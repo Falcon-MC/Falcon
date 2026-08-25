@@ -13,9 +13,14 @@ public:
     CraftingTableBlock()
           : Block(BlockTypeIds::CRAFTING_TABLE, "minecraft:crafting_table", "Crafting Table") {}
 
-    static bool onInteract(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position);
+    explicit CraftingTableBlock(const Block &block) : Block(block) {}
 
-    static bool matches(const BlockState &state) { return state.mName == "minecraft:crafting_table"; }
+    bool onInteract(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,
+                    const BlockState &state) const override;
+
+    static bool matches(const BlockState &state) { return matches(state.mName); }
+
+    static bool matches(const std::string &identifier) { return identifier == "minecraft:crafting_table"; }
 
     int getFuelTime() const { return 300; }
 };
