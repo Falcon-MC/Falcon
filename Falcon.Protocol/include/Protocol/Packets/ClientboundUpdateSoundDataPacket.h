@@ -23,21 +23,8 @@ public:
 
     int64_t mServerSoundHandle = 0;
 
-    bool mHasStop = false;
-
-    bool mHasVolume = false;
     SetVolumeSoundData mVolume;
-
-    bool mHasPitch = false;
     SetPitchSoundData mPitch;
-
-    bool mHasFade = false;
     FadeSoundData mFade;
-
-    bool mHasSeekTo = false;
     SeekToSoundData mSeekTo;
-
-    bool mHasPause = false;
-
-    bool mHasResume = false;
 };
