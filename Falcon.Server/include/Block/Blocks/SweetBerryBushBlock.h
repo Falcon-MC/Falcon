@@ -11,4 +11,7 @@ public:
 
     void onRandomTick(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                       const BlockState &state) const override;
+
+    void onActorInside(ServerNetworkHandler &owner, Actor &actor, const Vector3i &position,
+                       const BlockState &state) const override;
 };
