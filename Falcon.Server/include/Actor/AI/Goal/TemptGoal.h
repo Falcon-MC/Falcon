@@ -5,8 +5,6 @@
 
 #include <cstdint>
 
-class ServerPlayer;
-
 class TemptGoal : public Goal {
 public:
     TemptGoal(float speed, float range, BehaviorItems items, float stopDistance);
@@ -20,8 +18,6 @@ public:
     void tick(ServerNetworkHandler &owner, MobActor &mob) override;
 
 private:
-    ServerPlayer *_findTempter(ServerNetworkHandler &owner, const MobActor &mob) const;
-
     float mSpeed;
     float mRange;
     BehaviorItems mItems;
