@@ -9,7 +9,7 @@ class ServerPlayer;
 
 class TemptGoal : public Goal {
 public:
-    TemptGoal(float speed, float range, BehaviorItems items);
+    TemptGoal(float speed, float range, BehaviorItems items, float stopDistance);
 
     bool canUse(ServerNetworkHandler &owner, MobActor &mob) override;
 
@@ -25,5 +25,6 @@ private:
     float mSpeed;
     float mRange;
     BehaviorItems mItems;
+    float mStopDistanceSquared;
     int32_t mTicksUntilRepath = 0;
 };
