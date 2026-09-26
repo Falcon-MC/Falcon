@@ -21,8 +21,6 @@ public:
     void tick(ServerNetworkHandler &owner, MobActor &mob) override;
 
 private:
-    ServerPlayer *_findOwner(ServerNetworkHandler &owner, const MobActor &mob) const;
-
     float mSpeed;
     float mStartDistance;
     float mStopDistance;
