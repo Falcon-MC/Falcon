@@ -162,11 +162,6 @@ public:
         return mJoinBurst;
     }
 
-    // a player is still waiting for its spawn chunks: the others' generation requests wait for theirs
-    bool hasPlayersAwaitingTerrain() const {
-        return mAwaitingTerrain;
-    }
-
     uint64_t getChunkStreamTick() const {
         return mChunkStreamTick;
     }
@@ -1010,7 +1005,7 @@ public:
 
     void _sendChunks(ServerPlayer &player);
 
-    void _loadDeferredChunks();
+    void _admitPlayerChunks();
 
     void _handleFallDamage(ServerPlayer &player, const Block *supportBlock = nullptr);
 
@@ -1333,7 +1328,7 @@ public:
 private:
     static const unsigned CHUNKS_PER_TICK = 32;
     static const int64_t HEAP_RELEASE_INTERVAL_TICKS = 600;
-    static const unsigned CHUNK_REQUESTS_PER_TICK = 64;
+    static constexpr unsigned CHUNK_REQUEST_BATCH = 32;
     static const size_t SPAWN_CHUNK_THRESHOLD = 56;
 
     void _tickOverworld(World &world);
@@ -1521,7 +1516,12 @@ private:
     int64_t mPlayerIdleTimeoutTicks = 0;
     uint64_t mChunkStreamTick = 0;
     bool mJoinBurst = false;
-    bool mAwaitingTerrain = false;
+    struct ChunkAdmission {
+        uint64_t mNextPlayer = 0;
+        unsigned mRemaining = 0;
+        std::vector<ServerPlayer *> mPlayers;
+    };
+    std::unordered_map<Level *, ChunkAdmission> mChunkAdmissions;
     static const int64_t JOIN_BURST_TICKS = 200;
     static const uint64_t CHUNK_PACKET_EXPIRY_INTERVAL = 20;
     std::chrono::steady_clock::time_point mStartTime = std::chrono::steady_clock::now();

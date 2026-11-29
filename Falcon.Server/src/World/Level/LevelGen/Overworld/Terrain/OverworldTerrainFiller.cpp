@@ -121,19 +121,14 @@ namespace {
             mAlongX[1] = (mAlongZ[3] - mAlongZ[2]) * t + mAlongZ[2];
         }
 
-        void selectY(float t) {
-            mValue = (mAlongX[1] - mAlongX[0]) * t + mAlongX[0];
-        }
-
-        float value() const {
-            return mValue;
+        float valueAt(float t) const {
+            return (mAlongX[1] - mAlongX[0]) * t + mAlongX[0];
         }
 
     private:
         float mCorners[8] = {};
         float mAlongZ[4] = {};
         float mAlongX[2] = {};
-        float mValue = 0.0f;
     };
 
 }
@@ -473,23 +468,21 @@ void OverworldTerrainFiller::_fill(int32_t chunkX, int32_t chunkZ, LevelChunk *c
                         for (int32_t layer = 0; layer < 8; layer++) {
                             const int32_t localY = HeightsOnly ? 7 - layer : layer;
                             const float ty = 0.125f * static_cast<float>(localY);
-                            for (size_t i = 0; i < interpolatorCount; i++)
-                                interpolators[i]->selectY(ty);
 
                             const int32_t y = MIN_Y + cellY * 8 + localY;
                             const int32_t worldX = baseX + x;
                             const int32_t worldZ = baseZ + z;
 
-                            const float scaled = clampUnit(density.value() * 0.005f);
+                            const float scaled = clampUnit(density.valueAt(ty) * 0.005f);
                             float value = scaled * scaled * scaled / -24.0f + scaled * 0.5f;
-                            if (y >= MIN_Y + 4 && value > 0.0f && noodleToggle.value() >= 0.0f) {
-                                const float thickness = halfMapped(noodleThickness.value());
+                            if (y >= MIN_Y + 4 && value > 0.0f && noodleToggle.valueAt(ty) >= 0.0f) {
+                                const float thickness = halfMapped(noodleThickness.valueAt(ty));
                                 float width = 0.05f;
                                 if (thickness >= 0.0f)
                                     width = thickness <= 1.0f ? thickness * 0.05f + 0.05f : 0.1f;
 
-                                const float ridgeA = std::fabs(noodleRidgeA.value() * 1.5f) - width;
-                                const float ridgeB = std::fabs(noodleRidgeB.value() * 1.5f) - width;
+                                const float ridgeA = std::fabs(noodleRidgeA.valueAt(ty) * 1.5f) - width;
+                                const float ridgeB = std::fabs(noodleRidgeB.valueAt(ty) * 1.5f) - width;
                                 value = std::fmin(std::fmax(ridgeB, ridgeA), value);
                             }
 
@@ -524,7 +517,7 @@ void OverworldTerrainFiller::_fill(int32_t chunkX, int32_t chunkZ, LevelChunk *c
                                         state = &deepslateState();
                                 }
 
-                                const float toggle = veinToggle.value();
+                                const float toggle = veinToggle.valueAt(ty);
                                 const VeinType &vein = toggle > 0.0f ? copperVein() : ironVein();
                                 const float aboveMin = static_cast<float>(y) - static_cast<float>(vein.mMinY);
                                 const float belowMax = static_cast<float>(vein.mMaxY) - static_cast<float>(y);
@@ -535,8 +528,8 @@ void OverworldTerrainFiller::_fill(int32_t chunkX, int32_t chunkZ, LevelChunk *c
                                     if (edge + strength >= 0.4f) {
                                         XoroshiroRandom random = mVeinFactory.at(worldX, y, worldZ);
                                         if (random.nextFloat() <= 0.7f
-                                            && std::fmax(std::fabs(veinRidgeA.value()) + -0.08f,
-                                                         std::fabs(veinRidgeB.value()) + -0.08f)
+                                            && std::fmax(std::fabs(veinRidgeA.valueAt(ty)) + -0.08f,
+                                                         std::fabs(veinRidgeB.valueAt(ty)) + -0.08f)
                                                        < 0.0f) {
                                             const float roll = random.nextFloat();
                                             const float richnessT = (strength + -0.4f) / 0.20000002f;

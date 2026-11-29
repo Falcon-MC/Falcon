@@ -4,6 +4,7 @@
 #include "Server/ServerHost.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Level/Chunk/ChunkWorker.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
@@ -20,6 +21,14 @@ class ServerTickProbe {
 public:
     static void nextChunkStreamTick(ServerNetworkHandler &owner) {
         ++owner.mChunkStreamTick;
+    }
+
+    static void admitChunks(ServerNetworkHandler &owner) {
+        owner._admitPlayerChunks();
+    }
+
+    static uint64_t nextAdmissionPlayer(const ServerNetworkHandler &owner, Level &level) {
+        return owner.mChunkAdmissions.at(&level).mNextPlayer;
     }
 };
 
@@ -55,6 +64,98 @@ namespace {
         require(player.getSentChunks().count(ChunkStreamHandler::packChunk(0, 0)) == 1,
                 "fully populated centre chunk waited for its neighbours");
         require(!level.isChunkResident(1, 0), "streaming synchronously loaded a neighbour");
+    }
+
+    void saturatedGenerationGivesPlayersATurn() {
+        const size_t capacity = ChunkWorker::MAX_OUTSTANDING_GENERATION;
+        ServerNetworkHandler owner("Chunk admission", "", (int) capacity + 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        level.startWorkers(1);
+
+        constexpr int32_t firstChunk = 32;
+        constexpr int32_t spacing = 32;
+        constexpr int32_t radius = 4;
+        for (size_t index = 0; index <= capacity; ++index) {
+            const NetworkIdentifier id("stream", 1000 + (uint32_t) index);
+            ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 10000 + index, nullptr).first->second;
+            player.setLoginState(ServerPlayer::LoginState::Spawned);
+            player.setSpawnChunksReady(true);
+            player.moveToLevel(level);
+            player.setPosition(Vector3f((float) (firstChunk + spacing * (int32_t) index) * 16.0f, 100.0f, 8.0f));
+            player.getChunkStreamState().mRadius = radius;
+            ChunkStreamHandler::tick(owner, player);
+        }
+        require(level.getChunkWorker()->getOutstandingGenerationCount() == 0,
+                "preparing a view spent a generation slot outside the admission pass");
+
+        // completed tasks keep their credits until drained, even if the worker finishes during admission
+        ServerTickProbe::nextChunkStreamTick(owner);
+        ServerTickProbe::admitChunks(owner);
+        require(level.getChunkWorker()->getOutstandingGenerationCount() == capacity,
+                "the admission pass did not fill the available generation slots");
+        for (size_t index = 0; index <= capacity; ++index) {
+            const int32_t center = firstChunk + spacing * (int32_t) index;
+            require(level.isChunkRequested(center, 0) == (index < 2),
+                    "each turn starts at the centre of a different view");
+        }
+        require(ServerTickProbe::nextAdmissionPlayer(owner, level) == 10001,
+                "the partially used turn must keep its place when workers run out of credits");
+        level.closeStorage();
+    }
+
+    void completedChunkPassesUnrequestedCentre() {
+        ServerNetworkHandler owner("Chunk completion", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        const NetworkIdentifier id("stream", 600);
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 9200, nullptr).first->second;
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.setSpawnChunksReady(true);
+        player.moveToLevel(level);
+        player.setPosition(Vector3f(8.0f, 100.0f, 8.0f));
+
+        ChunkStreamState &state = player.getChunkStreamState();
+        state.mRadius = 4;
+        ChunkStreamHandler::tick(owner, player);
+        const int64_t centre = ChunkStreamHandler::packChunk(0, 0);
+        const int64_t farther = ChunkStreamHandler::packChunk(0, 1);
+        state.mSendQueue = {centre};
+        state.mWaitingForLoad = {farther};
+        level.insertChunk(LevelChunk(0, 1)).setPopulated(true);
+        ServerTickProbe::nextChunkStreamTick(owner);
+        ChunkStreamHandler::tick(owner, player);
+
+        require(player.getSentChunks().contains(farther), "the missing centre stalled a completed chunk");
+        require(!level.isChunkRequested(0, 0), "collecting completions used a generation slot");
+    }
+
+    void anEvictedReadyChunkWaitsToLoadAgain() {
+        ServerNetworkHandler owner("Chunk eviction", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        const NetworkIdentifier id("stream", 700);
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 9300, nullptr).first->second;
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.setSpawnChunksReady(true);
+        player.moveToLevel(level);
+        player.setPosition(Vector3f(8.0f, 100.0f, 8.0f));
+
+        const int64_t centre = ChunkStreamHandler::packChunk(0, 0);
+        ChunkStreamState &state = player.getChunkStreamState();
+        state.mLastLoaderChunk = centre;
+        state.mInRadius.insert(centre);
+        level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+        state.mReadyToSend.push_back(centre);
+        level.dropChunk(0, 0);
+
+        ChunkStreamHandler::tick(owner, player);
+        require(!level.isChunkResident(0, 0), "sending a ready entry loaded an evicted chunk synchronously");
+        require(player.getSentChunks().empty(), "a missing chunk was marked sent");
+        require(state.mSendQueue.size() == 1 && state.mSendQueue.front() == centre,
+                "the evicted chunk was not returned to the load queue");
+
+        level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+        ServerTickProbe::nextChunkStreamTick(owner);
+        ChunkStreamHandler::tick(owner, player);
+        require(player.getSentChunks().contains(centre), "the chunk was not sent after it loaded again");
     }
 
     // a player crossing chunks while some wait to be sent: each one goes out once
@@ -137,6 +238,9 @@ int main() {
         require(grant(handler, id, player, 2) == 5, "a request under 5 chunks was not raised to 5");
         flyingSendsEachChunkOnce();
         populatedChunkSendsWithoutResidentNeighbours();
+        saturatedGenerationGivesPlayersATurn();
+        completedChunkPassesUnrequestedCentre();
+        anEvictedReadyChunkWaitsToLoadAgain();
         std::cout << "chunk stream checks passed\n";
         host.stop();
     } catch (const std::exception &error) {

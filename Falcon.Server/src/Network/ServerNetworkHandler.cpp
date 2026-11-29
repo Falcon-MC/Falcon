@@ -959,6 +959,7 @@ void ServerNetworkHandler::tick(bool paused) {
                     ChunkStreamHandler::invalidateChunk(player, hash);
             }
         }
+        _admitPlayerChunks();
         for (auto &entry: mPlayers) {
             ServerPlayer &player = entry.second;
             if (player.getLoginState() >= ServerPlayer::LoginState::StartGameSent && player.hasChunkPosition()) {
@@ -967,7 +968,6 @@ void ServerNetworkHandler::tick(bool paused) {
             }
             player.getAcknowledgements().flush(*this, entry.first);
         }
-        _loadDeferredChunks();
         return;
     }
 
@@ -1073,6 +1073,10 @@ void ServerNetworkHandler::tick(bool paused) {
             }
         }
     }
+    mProfiler.beginSection(ProfilerSection::ChunkStreaming);
+    _admitPlayerChunks();
+    mProfiler.endSection(ProfilerSection::ChunkStreaming);
+
     // after the world tick: the chunks it finished are among this tick's sends, which stay in the players' tick
     if (mChunkEncodeAhead != nullptr) {
         mProfiler.beginSection(ProfilerSection::ChunkStreaming);
@@ -1090,10 +1094,6 @@ void ServerNetworkHandler::tick(bool paused) {
     }
     mNetworkHandler->uncork();
     mProfiler.endSection(ProfilerSection::Players);
-
-    mProfiler.beginSection(ProfilerSection::ChunkStreaming);
-    _loadDeferredChunks();
-    mProfiler.endSection(ProfilerSection::ChunkStreaming);
 
     mProfiler.beginSection(ProfilerSection::BlockActors);
     for (Level *level: getLevels())
@@ -1269,26 +1269,66 @@ void ServerNetworkHandler::tick(bool paused) {
 void ServerNetworkHandler::_updateJoinBurst() {
     // bounded in time: a client stalling before its spawn must not slow the others for good
     mJoinBurst = false;
-    mAwaitingTerrain = false;
     for (const auto &entry: mPlayers) {
         const ServerPlayer &player = entry.second;
-        if (player.getLoginState() >= ServerPlayer::LoginState::StartGameSent && player.hasChunkPosition()
-            && !player.hasSpawnChunksReady())
-            mAwaitingTerrain = true;
         if (player.getLoginState() >= ServerPlayer::LoginState::LoggedIn && !player.hasSpawnChunksReady()
             && mCurrentTick - player.getLoggedInTick() < JOIN_BURST_TICKS)
             mJoinBurst = true;
     }
 }
 
-void ServerNetworkHandler::_loadDeferredChunks() {
-    if (!mAwaitingTerrain)
-        return;
-
+void ServerNetworkHandler::_admitPlayerChunks() {
     for (auto &entry: mPlayers) {
         ServerPlayer &player = entry.second;
-        if (player.getLoginState() >= ServerPlayer::LoginState::StartGameSent && player.hasChunkPosition())
-            ChunkStreamHandler::loadDeferred(*this, player);
+        if (player.getLoginState() < ServerPlayer::LoginState::StartGameSent || !player.hasChunkPosition())
+            continue;
+        const ChunkStreamState &stream = player.getChunkStreamState();
+        if (stream.mSendQueue.empty() && stream.mWaitingForLoad.empty())
+            continue;
+
+        ChunkStreamHandler::admitQueuedChunks(*this, player, 0);
+        if (!stream.mSendQueue.empty())
+            mChunkAdmissions[&getLevelFor(player)].mPlayers.push_back(&player);
+    }
+
+    for (auto it = mChunkAdmissions.begin(); it != mChunkAdmissions.end();) {
+        auto &[level, turn] = *it;
+        auto &players = turn.mPlayers;
+        if (players.empty()) {
+            it = mChunkAdmissions.erase(it);
+            continue;
+        }
+        ++it;
+
+        std::sort(players.begin(), players.end(), [](const ServerPlayer *a, const ServerPlayer *b) {
+            return a->getRuntimeId() < b->getRuntimeId();
+        });
+        auto start = std::lower_bound(players.begin(), players.end(), turn.mNextPlayer,
+                                      [](const ServerPlayer *player, uint64_t id) {
+                                          return player->getRuntimeId() < id;
+                                      });
+        if (start == players.end())
+            start = players.begin();
+
+        // Keep nearby requests together for terrain and decoration reuse. A full worker queue
+        // pauses the turn; it cannot reset that player's allowance or skip the next player.
+        size_t index = (size_t) (start - players.begin());
+        const unsigned batch = players.size() == 1 ? CHUNK_REQUEST_BATCH : 48;
+        unsigned remaining = (*start)->getRuntimeId() == turn.mNextPlayer && turn.mRemaining != 0
+                                     ? std::min(batch, turn.mRemaining)
+                                     : batch;
+        for (size_t visited = 0; visited < players.size() && level->canRequestChunk(); ++visited) {
+            ServerPlayer &player = *players[index];
+            remaining -= ChunkStreamHandler::admitQueuedChunks(*this, player, remaining);
+            if (remaining != 0 && !level->canRequestChunk() && !player.getChunkStreamState().mSendQueue.empty())
+                break;
+
+            index = (index + 1) % players.size();
+            remaining = batch;
+        }
+        turn.mNextPlayer = players[index]->getRuntimeId();
+        turn.mRemaining = remaining;
+        players.clear();
     }
 }
 
