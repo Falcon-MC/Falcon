@@ -66,7 +66,7 @@ namespace {
         require(!level.isChunkResident(1, 0), "streaming synchronously loaded a neighbour");
     }
 
-    void saturatedGenerationGivesPlayersATurn() {
+    void saturatedGenerationGivesPlayersATurn(bool teleport) {
         const size_t capacity = ChunkWorker::MAX_OUTSTANDING_GENERATION;
         ServerNetworkHandler owner("Chunk admission", "", (int) capacity + 1);
         Level &level = owner.getWorlds().getDefault().getOverworld();
@@ -88,15 +88,30 @@ namespace {
         require(level.getChunkWorker()->getOutstandingGenerationCount() == 0,
                 "preparing a view spent a generation slot outside the admission pass");
 
+        ServerPlayer &priority = owner.getPlayers().at(NetworkIdentifier("stream", 1000 + (uint32_t) capacity - 1));
+        ServerPlayer &nextPriority = owner.getPlayers().at(NetworkIdentifier("stream", 1000 + (uint32_t) capacity));
+        if (teleport) {
+            ChunkStreamHandler::handleTeleport(owner, priority);
+            ChunkStreamHandler::handleTeleport(owner, nextPriority);
+        } else {
+            priority.setLoginState(ServerPlayer::LoginState::StartGameSent);
+            nextPriority.setLoginState(ServerPlayer::LoginState::StartGameSent);
+            priority.setSpawnChunksReady(false);
+            nextPriority.setSpawnChunksReady(false);
+        }
+        require(level.getChunkWorker()->getOutstandingGenerationCount() == 0,
+                "preparing a priority view spent a generation slot outside the admission pass");
+
         // completed tasks keep their credits until drained, even if the worker finishes during admission
+        ServerTickProbe::nextChunkStreamTick(owner);
         ServerTickProbe::nextChunkStreamTick(owner);
         ServerTickProbe::admitChunks(owner);
         require(level.getChunkWorker()->getOutstandingGenerationCount() == capacity,
                 "the admission pass did not fill the available generation slots");
         for (size_t index = 0; index <= capacity; ++index) {
             const int32_t center = firstChunk + spacing * (int32_t) index;
-            require(level.isChunkRequested(center, 0) == (index < 2),
-                    "each turn starts at the centre of a different view");
+            require(level.isChunkRequested(center, 0) == (index < 2 || index == capacity - 1),
+                    "only one priority view joins the centres requested by the regular turns");
         }
         require(ServerTickProbe::nextAdmissionPlayer(owner, level) == 10001,
                 "the partially used turn must keep its place when workers run out of credits");
@@ -238,7 +253,8 @@ int main() {
         require(grant(handler, id, player, 2) == 5, "a request under 5 chunks was not raised to 5");
         flyingSendsEachChunkOnce();
         populatedChunkSendsWithoutResidentNeighbours();
-        saturatedGenerationGivesPlayersATurn();
+        saturatedGenerationGivesPlayersATurn(false);
+        saturatedGenerationGivesPlayersATurn(true);
         completedChunkPassesUnrequestedCentre();
         anEvictedReadyChunkWaitsToLoadAgain();
         std::cout << "chunk stream checks passed\n";

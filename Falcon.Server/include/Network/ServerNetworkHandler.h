@@ -1320,13 +1320,6 @@ private:
     // the game grants no radius below it and puts no cap above view-distance
     static const int MIN_VIEW_DISTANCE = 5;
 
-public:
-    unsigned getChunksPerTick() const {
-        return CHUNKS_PER_TICK;
-    }
-
-private:
-    static const unsigned CHUNKS_PER_TICK = 32;
     static const int64_t HEAP_RELEASE_INTERVAL_TICKS = 600;
     static constexpr unsigned CHUNK_REQUEST_BATCH = 32;
     static const size_t SPAWN_CHUNK_THRESHOLD = 56;

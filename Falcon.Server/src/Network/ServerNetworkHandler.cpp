@@ -1313,6 +1313,20 @@ void ServerNetworkHandler::_admitPlayerChunks() {
         // Keep nearby requests together for terrain and decoration reuse. A full worker queue
         // pauses the turn; it cannot reset that player's allowance or skip the next player.
         size_t index = (size_t) (start - players.begin());
+        // only reserve one slot every other tick so a long turn cannot delay a player's first chunk
+        if ((mChunkStreamTick & 1) == 0 && level->canRequestChunk()) {
+            for (size_t offset = 0; offset < players.size(); ++offset) {
+                ServerPlayer &player = *players[(index + offset) % players.size()];
+                const ChunkStreamState &stream = player.getChunkStreamState();
+                if (player.hasSpawnChunksReady() && stream.mDestinationPriorityUntil <= mChunkStreamTick)
+                    continue;
+                if (!player.getSentChunks().empty() || !stream.mWaitingForLoad.empty() || !stream.mReadyToSend.empty())
+                    continue;
+                if (ChunkStreamHandler::admitQueuedChunks(*this, player, 1) != 0)
+                    break;
+            }
+        }
+
         const unsigned batch = players.size() == 1 ? CHUNK_REQUEST_BATCH : 48;
         unsigned remaining = (*start)->getRuntimeId() == turn.mNextPlayer && turn.mRemaining != 0
                                      ? std::min(batch, turn.mRemaining)
