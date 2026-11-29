@@ -11,6 +11,7 @@ namespace {
 
     const int RAW_DEFLATE_WINDOW_BITS = -15;
     const size_t MAX_DECOMPRESSED_SIZE = 8 * 1024 * 1024;
+    const size_t LARGE_BATCH_SIZE = 4 * 1024;
 
     // the game deflates a batch at level 7, raw, memory level 8, in one go
     const int GAME_DEFLATE_LEVEL = 7;
@@ -20,7 +21,10 @@ namespace {
     const size_t MAX_COMPARED_SIZE = 256 * 1024;
 
     struct PacketDeflater {
+        explicit PacketDeflater(int level) : mLevel(level) {}
+
         z_stream mStream{};
+        const int mLevel;
         bool mInitialized = false;
 
         ~PacketDeflater() {
@@ -33,7 +37,7 @@ namespace {
                 return deflateReset(&mStream) == Z_OK;
 
             mStream = {};
-            mInitialized = deflateInit2(&mStream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, RAW_DEFLATE_WINDOW_BITS, 8,
+            mInitialized = deflateInit2(&mStream, mLevel, Z_DEFLATED, RAW_DEFLATE_WINDOW_BITS, 8,
                                         Z_DEFAULT_STRATEGY) == Z_OK;
             return mInitialized;
         }
@@ -104,7 +108,10 @@ void CompressedNetworkPeer::disableCompression() {
 
 bool CompressedNetworkPeer::_compressZlib(const std::string &input, std::string &outData) {
     // Each batch has its own deflate history. Reset it while retaining the per-thread work buffers.
-    static thread_local PacketDeflater deflater;
+    static thread_local PacketDeflater regular(Z_DEFAULT_COMPRESSION);
+    static thread_local PacketDeflater large(Z_BEST_SPEED);
+    // Large payloads such as chunk batches can use the faster deflate mode.
+    PacketDeflater &deflater = input.size() >= LARGE_BATCH_SIZE ? large : regular;
     if (!deflater.reset())
         return false;
 
