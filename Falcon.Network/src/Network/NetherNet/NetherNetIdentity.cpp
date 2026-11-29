@@ -11,11 +11,15 @@
 #include <openssl/pem.h>
 #include <openssl/x509.h>
 
-#ifndef _WIN32
 #include <fcntl.h>
+#ifdef _WIN32
+#include <io.h>
+#include <sys/stat.h>
+#else
 #include <unistd.h>
 #endif
 
+#include <cerrno>
 #include <cstdio>
 #include <ctime>
 #include <memory>
@@ -261,44 +265,75 @@ namespace nethernet {
         return issueToken();
     }
 
+    namespace {
+        // a new file for the private key, readable by the server's user only; null with errno EEXIST when one is
+        // already there: it is never truncated
+        FILE *createKeyFile(const std::string &keyPath) {
+#ifdef _WIN32
+            const int descriptor =
+                    _open(keyPath.c_str(), _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY, _S_IREAD | _S_IWRITE);
+            FILE *file = descriptor < 0 ? nullptr : _fdopen(descriptor, "wb");
+            if (file == nullptr && descriptor >= 0)
+                _close(descriptor);
+#else
+            const int descriptor = open(keyPath.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
+            FILE *file = descriptor < 0 ? nullptr : fdopen(descriptor, "wb");
+            if (file == nullptr && descriptor >= 0)
+                close(descriptor);
+#endif
+            return file;
+        }
+    }
+
     bool Identity::loadOrGenerate(const std::string &domain, const std::string &keyPath, bool &saved) {
         saved = false;
-        if (FILE *file = std::fopen(keyPath.c_str(), "rb")) {
-            EVP_PKEY *key = PEM_read_PrivateKey(file, nullptr, nullptr, nullptr);
-            std::fclose(file);
-            if (key == nullptr || EVP_PKEY_id(key) != EVP_PKEY_EC || EVP_PKEY_bits(key) != 384) {
-                if (key != nullptr)
-                    EVP_PKEY_free(key);
-                return false;
+        bool generated = false;
+        // twice at most: a second startup can save its key between this one's read and its write
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            if (FILE *file = std::fopen(keyPath.c_str(), "rb")) {
+                EVP_PKEY *key = PEM_read_PrivateKey(file, nullptr, nullptr, nullptr);
+                std::fclose(file);
+                if (key == nullptr || EVP_PKEY_id(key) != EVP_PKEY_EC || EVP_PKEY_bits(key) != 384) {
+                    if (key != nullptr)
+                        EVP_PKEY_free(key);
+                    return false;
+                }
+
+                if (mPrivateKey != nullptr)
+                    EVP_PKEY_free(mPrivateKey);
+                mPrivateKey = key;
+                mDomain = domain;
+                saved = true;
+                return issueToken();
             }
 
-            if (mPrivateKey != nullptr)
-                EVP_PKEY_free(mPrivateKey);
-            mPrivateKey = key;
-            mDomain = domain;
-            saved = true;
-            return issueToken();
+            // only a missing key is replaced: a read that failed any other way may hide a saved one
+            if (errno != ENOENT)
+                return false;
+
+            if (!generated) {
+                if (!generate(domain))
+                    return false;
+                generated = true;
+            }
+
+            FILE *file = createKeyFile(keyPath);
+            if (file == nullptr) {
+                if (errno == EEXIST)
+                    continue;
+                // kept for this run only
+                return true;
+            }
+
+            saved = PEM_write_PrivateKey(file, mPrivateKey, nullptr, nullptr, 0, nullptr, nullptr) == 1;
+            saved = std::fclose(file) == 0 && saved;
+            // the file is this startup's own, created above
+            if (!saved)
+                std::remove(keyPath.c_str());
+            return true;
         }
 
-        if (!generate(domain))
-            return false;
-
-        // private key: readable by the server's user only
-#ifdef _WIN32
-        FILE *file = std::fopen(keyPath.c_str(), "wb");
-#else
-        const int descriptor = open(keyPath.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
-        FILE *file = descriptor < 0 ? nullptr : fdopen(descriptor, "wb");
-        if (file == nullptr && descriptor >= 0)
-            close(descriptor);
-#endif
-        if (file == nullptr)
-            return true;
-
-        saved = PEM_write_PrivateKey(file, mPrivateKey, nullptr, nullptr, 0, nullptr, nullptr) == 1;
-        saved = std::fclose(file) == 0 && saved;
-        if (!saved)
-            std::remove(keyPath.c_str());
+        // created and removed again between the attempts: run with the generated key, unsaved
         return true;
     }
 
