@@ -144,6 +144,18 @@ public:
         return getString("signaling-acme-challenge");
     }
 
+    bool getEnableRedstone() const {
+        return getBool("enable-redstone");
+    }
+
+    bool getEnableMobAi() const {
+        return getBool("enable-mob-ai");
+    }
+
+    bool getEnableNaturalSpawning() const {
+        return getBool("enable-natural-spawning");
+    }
+
     bool getEnableLanVisibility() const {
         return getBool("enable-lan-visibility");
     }

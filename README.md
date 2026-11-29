@@ -45,11 +45,21 @@ configured path. New configurations use JSON-RPC signaling. Set `session.signali
 `"jsonrpc"` in an existing config for Bedrock 26.60 clients.
 
 Players add a broadcasting account as a friend and join it from Minecraft's Friends tab.
-The broadcaster transfers them to the configured destination. It supports the standalone
-[Falcon Broadcaster](https://github.com/Falcon-MC/Broadcaster) configuration, including multiple
-accounts, friend synchronization, and routes. The `broadcaster status`, `broadcaster friends`,
+The broadcaster transfers them to the configured destination. It supports existing standalone
+broadcaster configurations, including multiple accounts, friend synchronization, and routes.
+The `broadcaster status`, `broadcaster friends`,
 `broadcaster reload`, and `broadcaster stop` commands are available in the server console.
 Changes to accounts and the history path apply after a restart.
+
+## Simulation settings
+
+Set any of these properties to `false` in `server.properties` and restart Falcon. They all default to `true`.
+
+| Property | What disabling it does |
+| --- | --- |
+| `enable-redstone` | Stops circuit propagation and power queries. Redstone blocks remain placeable, and manual switches still work locally. |
+| `enable-mob-ai` | Stops mob sensors, AI goals, and pathfinding updates. Physics, lifecycle updates, and ridden controls still run. Some mobs have separate scripted or boss behaviour. |
+| `enable-natural-spawning` | Skips ambient mob spawning in every world. Spawn eggs, commands, and spawner blocks still work. |
 
 ## Supported versions
 

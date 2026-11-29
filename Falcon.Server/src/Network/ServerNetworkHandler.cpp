@@ -611,6 +611,8 @@ void ServerNetworkHandler::setProtocolVersion(int protocolVersion, const std::st
 
 void ServerNetworkHandler::setProperties(const PropertiesSettings &properties) {
     mProperties = properties;
+    mRedstoneEnabled = properties.getEnableRedstone();
+    mMobAiEnabled = properties.getEnableMobAi();
     _updateDiscoveryProperties();
     mPlayerIdleTimeoutTicks = (int64_t) mProperties.getPlayerIdleTimeout() * TICKS_PER_MINUTE;
 
@@ -1158,10 +1160,12 @@ void ServerNetworkHandler::tick(bool paused) {
         mProfiler.endSection(ProfilerSection::Precipitation);
     }
 
-    mProfiler.beginSection(ProfilerSection::NaturalSpawning);
-    for (Level *level: levels)
-        mNaturalSpawner.tick(*this, *level);
-    mProfiler.endSection(ProfilerSection::NaturalSpawning);
+    if (mProperties.getEnableNaturalSpawning()) {
+        mProfiler.beginSection(ProfilerSection::NaturalSpawning);
+        for (Level *level: levels)
+            mNaturalSpawner.tick(*this, *level);
+        mProfiler.endSection(ProfilerSection::NaturalSpawning);
+    }
 
     mProfiler.beginSection(ProfilerSection::Announcement);
     _updateServerAnnouncement();

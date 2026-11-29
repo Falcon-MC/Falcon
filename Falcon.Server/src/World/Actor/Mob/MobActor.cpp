@@ -395,6 +395,7 @@ void MobActor::tick(ServerNetworkHandler &owner) {
     if (_tickInstantDespawn(owner))
         return;
 
+    const bool aiEnabled = owner.isMobAiEnabled();
     if (!mGoalsRegistered || mGoalsDirty)
         _registerGoals(owner);
 
@@ -402,9 +403,10 @@ void MobActor::tick(ServerNetworkHandler &owner) {
         _syncBody(owner);
 
     _tickLifecycle(owner);
-    _tickSensors(owner);
+    if (aiEnabled)
+        _tickSensors(owner);
     mEquipmentChanged.tick(owner, *this);
-    if (!hasOwnAreaAttack())
+    if (aiEnabled && !hasOwnAreaAttack())
         mAreaAttack.tick(owner, *this);
     if (!hasOwnExplosion() && !mExplode.tick(owner, *this))
         return;
@@ -422,7 +424,8 @@ void MobActor::tick(ServerNetworkHandler &owner) {
     mAngerLevel.tick(owner, *this);
     mAmbientSounds.tick(owner, *this);
     mEffectAura.tick(owner, *this);
-    mTeleport.tick(owner, *this);
+    if (aiEnabled)
+        mTeleport.tick(owner, *this);
     mAdmiration.tick(owner, *this);
     mDweller.tick(owner, *this);
     mEconomy.tick(owner, *this);
@@ -434,14 +437,14 @@ void MobActor::tick(ServerNetworkHandler &owner) {
         return;
     }
 
-    if (runsGoals())
+    if (aiEnabled && runsGoals())
         mGoalSelector.tick(owner, *this);
     _syncTarget(owner);
     if (_tickInstantDespawn(owner))
         return;
 
     mLeash.tick(owner, *this);
-    if (runsGoals())
+    if (aiEnabled && runsGoals())
         mNavigation.tick(owner, *this);
     tickControls(owner);
     ServerActor::tick(owner);

@@ -272,7 +272,7 @@ bool HopperBlockActor::tick(ServerNetworkHandler &owner) {
 
     const BlockState state = *current;
 
-    if (isDisabled(state))
+    if (owner.isRedstoneEnabled() && isDisabled(state))
         return true;
 
     bool changed = _pushItems(level, state);
