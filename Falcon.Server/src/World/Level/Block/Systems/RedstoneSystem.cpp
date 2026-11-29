@@ -973,6 +973,8 @@ CircuitSystem &RedstoneSystem::circuitOf(Level &level) {
 }
 
 int RedstoneSystem::getStrength(Level &level, const Vector3i &position) {
+    if (const ServerNetworkHandler *owner = level.getOwner(); owner != nullptr && !owner->isRedstoneEnabled())
+        return 0;
     return std::max(stateOf(level).mCircuit->getStrength(position), 0);
 }
 
@@ -980,7 +982,8 @@ int RedstoneSystem::getStrength(Level &level, const Vector3i &position) {
 // side, a torch every side but its support, a diode or observer only the side it points to, and dust the block under it
 // and the sides it points into. Consumers, powered blocks and rails give no power
 int RedstoneSystem::getWeakPower(ServerNetworkHandler &owner, Level &level, const Vector3i &position, int face) {
-    (void) owner;
+    if (!owner.isRedstoneEnabled())
+        return 0;
     if (face < 0 || face >= RedstoneFace::COUNT)
         return 0;
     CircuitSystem &circuit = *stateOf(level).mCircuit;
@@ -1032,6 +1035,8 @@ int RedstoneSystem::getWeakPower(ServerNetworkHandler &owner, Level &level, cons
 
 // only through the block a producer hangs on, or the one a capacitor or wire points into
 int RedstoneSystem::getStrongPower(ServerNetworkHandler &owner, Level &level, const Vector3i &position, int face) {
+    if (!owner.isRedstoneEnabled())
+        return 0;
     const BaseCircuitComponent *component = stateOf(level).mCircuit->findComponent(position);
     if (component == nullptr || face < 0 || face >= RedstoneFace::COUNT)
         return 0;
@@ -1051,6 +1056,8 @@ int RedstoneSystem::getStrongPower(ServerNetworkHandler &owner, Level &level, co
 }
 
 int RedstoneSystem::getRedstonePower(ServerNetworkHandler &owner, Level &level, const Vector3i &position, int face) {
+    if (!owner.isRedstoneEnabled())
+        return 0;
     const BaseCircuitComponent *component = stateOf(level).mCircuit->getComponent(position);
     if (component != nullptr && component->getBaseType() == CircuitComponentType::PoweredBlock)
         return std::clamp(component->getStrength(), 0, MAX_SIGNAL);
@@ -1061,6 +1068,8 @@ int RedstoneSystem::getRedstonePower(ServerNetworkHandler &owner, Level &level, 
 // stands in, the strongest power its six neighbours give it from their side
 int RedstoneSystem::isBlockIndirectlyGettingPowered(ServerNetworkHandler &owner, Level &level,
                                                     const Vector3i &position) {
+    if (!owner.isRedstoneEnabled())
+        return 0;
     // placed or still waiting for the graph: a new consumer has no strength yet
     const BaseCircuitComponent *component = stateOf(level).mCircuit->findComponent(position);
     if (component != nullptr && (component->getBaseType() == CircuitComponentType::Consumer
@@ -1077,7 +1086,8 @@ bool RedstoneSystem::isGettingPower(ServerNetworkHandler &owner, Level &level, c
 }
 
 void RedstoneSystem::updateAroundRedstone(ServerNetworkHandler &owner, Level &level, const Vector3i &position) {
-    (void) owner;
+    if (!owner.isRedstoneEnabled())
+        return;
     if (!isChunkReady(level, position))
         return;
     refreshComponent(level, position, stateAt(level, position));
@@ -1085,6 +1095,8 @@ void RedstoneSystem::updateAroundRedstone(ServerNetworkHandler &owner, Level &le
 
 void RedstoneSystem::onBlockChanged(Level &level, const Vector3i &position, const BlockState &previous,
                                     const BlockState &current) {
+    if (const ServerNetworkHandler *owner = level.getOwner(); owner != nullptr && !owner->isRedstoneEnabled())
+        return;
     for (int face = 0; face < RedstoneFace::COUNT; ++face) {
         const Vector3i side = RedstoneFace::relative(position, face);
         const BlockState *watcher = level.peekBlockPtr(side.x, side.y, side.z);
@@ -1114,6 +1126,8 @@ void RedstoneSystem::onBlockChanged(Level &level, const Vector3i &position, cons
 // the game lights a moved observer; one already lit keeps its light and gets a tick here to put it out, since
 // the one it had stayed behind with its old cell
 void RedstoneSystem::onObserverMoved(ServerNetworkHandler &owner, Level &level, const Vector3i &position) {
+    if (!owner.isRedstoneEnabled())
+        return;
     const BlockState state = stateAt(level, position);
     if (!isA<ObserverBlock>(state))
         return;
@@ -1133,6 +1147,9 @@ void RedstoneSystem::onRedstoneUpdate(ServerNetworkHandler &owner, Level &level,
         return;
 
     const Block *block = VanillaBlocks::fromIdentifier(state.mName);
+    if (!owner.isRedstoneEnabled() && dynamic_cast<const ButtonBlock *>(block) == nullptr)
+        return;
+
     if (const RedstoneLampBlock *lamp = dynamic_cast<const RedstoneLampBlock *>(block)) {
         if (lamp->isLit() && getStrength(level, position) == 0)
             setLockedBlock(level, position, RedstoneLampBlock::getUnlitState(state));
@@ -1157,7 +1174,8 @@ void RedstoneSystem::onRedstoneUpdate(ServerNetworkHandler &owner, Level &level,
 }
 
 void RedstoneSystem::onChunkLoaded(ServerNetworkHandler &owner, Level &level, const LevelChunk &chunk) {
-    (void) owner;
+    if (!owner.isRedstoneEnabled())
+        return;
     scanChunk(level, chunk);
     stateOf(level).mCircuit->getSceneGraph().onChunkLoaded(chunk.getX(), chunk.getZ());
     stateOf(level).mCircuit->onChunkLoaded(chunk.getX(), chunk.getZ());
@@ -1234,6 +1252,8 @@ void RedstoneSystem::onComparatorActivated(ServerNetworkHandler &owner, Level &l
 }
 
 int RedstoneSystem::getComparatorOutput(Level &level, const Vector3i &position) {
+    if (const ServerNetworkHandler *owner = level.getOwner(); owner != nullptr && !owner->isRedstoneEnabled())
+        return 0;
     const BaseCircuitComponent *component = stateOf(level).mCircuit->getComponent(position);
     if (component == nullptr || component->getInstanceType() != CircuitComponentType::Comparator)
         return 0;
@@ -1241,16 +1261,21 @@ int RedstoneSystem::getComparatorOutput(Level &level, const Vector3i &position) 
 }
 
 void RedstoneSystem::queueRedstoneNotification(Level &level, const Vector3i &position) {
+    if (const ServerNetworkHandler *owner = level.getOwner(); owner != nullptr && !owner->isRedstoneEnabled())
+        return;
     stateOf(level).mPendingNotifications.push_back(position);
 }
 
 void RedstoneSystem::tickCircuit(ServerNetworkHandler &owner, Level &level) {
-    (void) owner;
+    if (!owner.isRedstoneEnabled())
+        return;
     RedstoneState &redstone = stateOf(level);
     redstone.mCircuit->tickRedstone(redstone.mSource.get());
 }
 
 void RedstoneSystem::tick(ServerNetworkHandler &owner, Level &level) {
+    if (!owner.isRedstoneEnabled())
+        return;
     RedstoneState &redstone = stateOf(level);
     CircuitSystem &circuit = *redstone.mCircuit;
 

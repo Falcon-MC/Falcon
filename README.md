@@ -35,6 +35,16 @@ On the first start, a setup wizard writes `server.properties`.
 
 Every setting is described on the [website](https://falcon-mc.com).
 
+## Simulation settings
+
+Set any of these properties to `false` in `server.properties` and restart Falcon. They all default to `true`.
+
+| Property | What disabling it does |
+| --- | --- |
+| `enable-redstone` | Stops circuit propagation and power queries. Redstone blocks remain placeable, and manual switches still work locally. |
+| `enable-mob-ai` | Stops mob sensors, AI goals, and pathfinding updates. Physics, lifecycle updates, and ridden controls still run. Some mobs have separate scripted or boss behaviour. |
+| `enable-natural-spawning` | Skips ambient mob spawning in every world. Spawn eggs, commands, and spawner blocks still work. |
+
 ## Supported versions
 
 Falcon speaks Minecraft **1.26.60** (protocol 2225). 1.26.52, 1.26.45 and 1.26.40 can join with
