@@ -406,7 +406,7 @@ void MobActor::tick(ServerNetworkHandler &owner) {
     if (aiEnabled)
         _tickSensors(owner);
     mEquipmentChanged.tick(owner, *this);
-    if (!hasOwnAreaAttack())
+    if (aiEnabled && !hasOwnAreaAttack())
         mAreaAttack.tick(owner, *this);
     if (!hasOwnExplosion() && !mExplode.tick(owner, *this))
         return;
@@ -424,7 +424,8 @@ void MobActor::tick(ServerNetworkHandler &owner) {
     mAngerLevel.tick(owner, *this);
     mAmbientSounds.tick(owner, *this);
     mEffectAura.tick(owner, *this);
-    mTeleport.tick(owner, *this);
+    if (aiEnabled)
+        mTeleport.tick(owner, *this);
     mAdmiration.tick(owner, *this);
     mDweller.tick(owner, *this);
     mEconomy.tick(owner, *this);

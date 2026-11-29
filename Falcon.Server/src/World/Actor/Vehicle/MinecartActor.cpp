@@ -420,7 +420,7 @@ void MinecartActor::tickMovement(ServerNetworkHandler &owner) {
         const BlockState railState = *state;
         _moveAlongRail(owner, level, rail, railState);
         resetFallDistance();
-        if (railState.mName == ACTIVATOR_RAIL)
+        if (owner.isRedstoneEnabled() && railState.mName == ACTIVATOR_RAIL)
             _activate(owner, railState.mStates.getByte(PoweredRailBlock::STATE_POWERED, 0) != 0);
         else
             _activate(owner, false);
@@ -485,7 +485,7 @@ void MinecartActor::_moveAlongRail(ServerNetworkHandler &owner, Level &level, co
     bool powered = false;
     bool brake = false;
     if (state.mName == GOLDEN_RAIL) {
-        powered = state.mStates.getByte(PoweredRailBlock::STATE_POWERED, 0) != 0;
+        powered = owner.isRedstoneEnabled() && state.mStates.getByte(PoweredRailBlock::STATE_POWERED, 0) != 0;
         brake = !powered;
     }
 

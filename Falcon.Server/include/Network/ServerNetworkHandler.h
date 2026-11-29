@@ -149,9 +149,13 @@ public:
         return mProperties;
     }
 
-    bool isRedstoneEnabled() const { return mRedstoneEnabled; }
+    bool isRedstoneEnabled() const {
+        return mRedstoneEnabled;
+    }
 
-    bool isMobAiEnabled() const { return mMobAiEnabled; }
+    bool isMobAiEnabled() const {
+        return mMobAiEnabled;
+    }
 
     int getActivePlayerCount() const {
         return (int) mNetworkHandler->getConnectionCount();
