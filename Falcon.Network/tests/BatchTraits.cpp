@@ -113,6 +113,17 @@ int main() {
         wire->mIncoming.push_back(std::string(1, '\x01') + snappy);
         require(receive(peer) == large, "the batch changed");
         require(peer.getBatchTraits().mOtherAlgorithm == 1, "the other algorithm went unseen");
+
+        const std::string regular = batchOf(4095);
+        const std::string boundary = batchOf(4096);
+        for (const std::string *batch: {&regular, &boundary, &large, &regular, &boundary}) {
+            std::string compressed;
+            require(CompressedNetworkPeer::compress(CompressedNetworkPeer::CompressionAlgorithm::ZLib, *batch,
+                                                    compressed),
+                    "zlib did not compress a batch");
+            wire->mIncoming.push_back(std::string(1, '\0') + compressed);
+            require(receive(peer) == *batch, "switching between deflate levels changed a batch");
+        }
     } catch (const std::exception &error) {
         std::cout << "FAIL: " << error.what() << std::endl;
         return 1;
