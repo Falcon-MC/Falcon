@@ -65,7 +65,7 @@ public:
     // spawn spiral generates each terrain about once with this many
     static constexpr size_t MAX_CACHED_CHUNKS = 8192;
     // about 45 KB each: what a decoration's writes take; evicted ones are decorated again, the same
-    static constexpr size_t MAX_DECORATION_BYTES = (size_t) 64 << 20;
+    static constexpr size_t MAX_DECORATION_BYTES = (size_t) 128 << 20;
 
     using Decoration = std::function<void(Level &, LevelChunk &)>;
 

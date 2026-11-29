@@ -56,7 +56,6 @@ protected:
     Level *mLevel;
     // keyed by hashXYZ, layer in the lowest bit; states interned (SubChunk::intern): recording copies no state,
     // placing finds the palette entry by address
-    std::unordered_map<int64_t, const BlockState *> mCaches;
     std::unordered_map<int64_t, const BlockState *> mPlaces;
     std::vector<GeneratedBlockChange> *mOverflowSink = nullptr;
     const BlockManager *mPending = nullptr;

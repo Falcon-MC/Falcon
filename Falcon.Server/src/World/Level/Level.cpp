@@ -37,11 +37,50 @@
 
 #if defined(__linux__) && defined(__GLIBC__)
 #include <malloc.h>
+#include <system_error>
+#include <thread>
 #elif defined(__APPLE__)
 #include <malloc/malloc.h>
 #endif
 
 namespace {
+#if defined(__linux__) && defined(__GLIBC__)
+    class HeapTrimWorker {
+    public:
+        ~HeapTrimWorker() {
+            mState.store(State::Stopping);
+            mState.notify_one();
+            mThread.join();
+        }
+
+        void request() {
+            State idle = State::Idle;
+            if (mState.compare_exchange_strong(idle, State::Requested))
+                mState.notify_one();
+        }
+
+    private:
+        enum class State { Idle, Requested, Stopping };
+
+        void run() {
+            for (;;) {
+                mState.wait(State::Idle);
+                if (mState.load() == State::Stopping)
+                    return;
+
+                // keep the request set until trimming ends: all levels share the same allocator
+                malloc_trim(0);
+                State requested = State::Requested;
+                if (!mState.compare_exchange_strong(requested, State::Idle))
+                    return;
+            }
+        }
+
+        std::atomic<State> mState{State::Idle};
+        std::thread mThread{[this] { run(); }};
+    };
+#endif
+
     // rises whenever a chunk leaves a level: a remembered chunk is good only for the epoch it was found in
     std::atomic<uint64_t> gChunkEpoch{1};
 
@@ -757,9 +796,18 @@ LevelChunk Level::extractChunk(int32_t chunkX, int32_t chunkZ) {
 }
 
 void Level::dropChunk(int32_t chunkX, int32_t chunkZ) {
-    mChunks.erase(_packChunk(chunkX, chunkZ));
-    RedstoneSystem::onChunkUnloaded(*this, chunkX, chunkZ);
-    gChunkEpoch.fetch_add(1, std::memory_order_relaxed);
+    const int64_t key = _packChunk(chunkX, chunkZ);
+    mChunks.erase(key);
+    if (mTerrainCache != nullptr && mOwner == nullptr) {
+        // decoration scratch chunks belong to one worker: invalidating the live world's memos
+        // on every scratch removal makes every worker compete for the same cache line
+        ChunkMemo &memo = chunkMemo(key);
+        if (memo.mLevel == this && memo.mKey == key)
+            memo.mLevel = nullptr;
+    } else {
+        RedstoneSystem::onChunkUnloaded(*this, chunkX, chunkZ);
+        gChunkEpoch.fetch_add(1, std::memory_order_relaxed);
+    }
     _dropPendingTicks(chunkX, chunkZ);
 }
 
@@ -1276,7 +1324,12 @@ void Level::releaseFreedHeap() {
     // the allocator keeps freed memory: RSS would stay at its peak after players leave or generation
     // stops copying chunks
 #if defined(__linux__) && defined(__GLIBC__)
-    malloc_trim(0);
+    try {
+        static HeapTrimWorker worker;
+        worker.request();
+    } catch (const std::system_error &) {
+        // trimming is optional: never fall back to synchronous allocator work
+    }
 #elif defined(__APPLE__)
     malloc_zone_pressure_relief(nullptr, 0);
 #endif

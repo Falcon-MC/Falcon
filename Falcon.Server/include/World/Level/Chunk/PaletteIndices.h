@@ -18,9 +18,9 @@ public:
         if (mWords.empty())
             return 0;
 
-        const uint32_t word = mWords[index >> (5 - mWidthLog2)];
-        const uint32_t shift = (uint32_t) (index & ((1u << (5 - mWidthLog2)) - 1u)) << mWidthLog2;
-        return (uint16_t) ((word >> shift) & _mask(mWidthLog2));
+        const size_t bit = index << mWidthLog2;
+        const uint32_t word = mWords[bit >> 5];
+        return (uint16_t) ((word >> (bit & 31)) & _mask(mWidthLog2));
     }
 
     void set(size_t index, uint16_t value) {
@@ -33,8 +33,9 @@ public:
         if (value > _mask(mWidthLog2))
             _widen(_widthFor(value));
 
-        uint32_t &word = mWords[index >> (5 - mWidthLog2)];
-        const uint32_t shift = (uint32_t) (index & ((1u << (5 - mWidthLog2)) - 1u)) << mWidthLog2;
+        const size_t bit = index << mWidthLog2;
+        uint32_t &word = mWords[bit >> 5];
+        const uint32_t shift = (uint32_t) (bit & 31);
         word = (word & ~(_mask(mWidthLog2) << shift)) | ((uint32_t) value << shift);
     }
 
@@ -87,7 +88,7 @@ public:
 
 private:
     static uint32_t _mask(uint32_t widthLog2) {
-        return widthLog2 >= 4 ? 0xFFFFu : (1u << (1u << widthLog2)) - 1u;
+        return (1u << (1u << widthLog2)) - 1u;
     }
 
     static uint32_t _widthFor(uint16_t value) {
