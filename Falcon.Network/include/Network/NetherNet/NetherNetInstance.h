@@ -101,7 +101,9 @@ public:
         return mExtraSignaling.getBoundPort();
     }
 
-    void setOnlineOnly(bool enabled) { mOnlineOnly = enabled; }
+    void setOnlineOnly(bool enabled) {
+        mOnlineOnly = enabled;
+    }
 
     void setServerDataProvider(const std::function<nethernet::ServerData()> &provider) {
         mServerDataProvider = provider;
