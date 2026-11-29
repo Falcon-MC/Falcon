@@ -53,7 +53,7 @@ struct BroadcasterConfig {
     int mMaxPlayers = 20;
     bool mQueryServer = true;
     int mUpdateIntervalSeconds = 30;
-    bool mWebSocketSignaling = true;
+    bool mWebSocketSignaling = false;
 
     std::vector<BroadcastAccountConfig> mAccounts;
 

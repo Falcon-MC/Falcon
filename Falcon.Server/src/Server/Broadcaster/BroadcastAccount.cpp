@@ -5,6 +5,7 @@
 #include "Network/Auth/MinecraftAuthentication.h"
 #include "Network/Auth/XboxLiveConfig.h"
 #include "Network/Crypto/KeyPair.h"
+#include "Network/LoginChainVerifier.h"
 #include "Network/Server/BedrockListener.h"
 #include "Network/Session/XboxPresenceService.h"
 #include "Protocol/Packets/ItemRegistryPacket.h"
@@ -94,6 +95,21 @@ bool BroadcastAccount::signIn(std::string &outError) {
 }
 
 void BroadcastAccount::run() {
+    int loginDelay = MIN_RECONNECT_SECONDS;
+    while (!mStopping.load()) {
+        std::string error;
+        if (signIn(error))
+            break;
+        if (!mStopping.load()) {
+            _setState(false, error);
+            LOG_WARN(LogAreaID::Network, "[%s] Could not sign in: %s", mAccount.mName.c_str(), error.c_str());
+            _wait(loginDelay);
+            loginDelay = std::min(loginDelay * 2, MAX_RECONNECT_SECONDS);
+        }
+    }
+    if (mStopping.load())
+        return;
+
     mWorkers.emplace_back(&BroadcastAccount::_keepPresence, this);
     mWorkers.emplace_back([this] {
         FriendSync(mAccount.mName, mConfigs, *mAuthentication, mHistory, mFriendCount, mStopping).run();
@@ -164,6 +180,16 @@ bool BroadcastAccount::_listen(std::string &outError) {
     settings.mOnlineSignaling =
             config->mWebSocketSignaling ? NetherNetSignalingType::WebSocket : NetherNetSignalingType::JsonRpc;
     settings.mPublishSession = true;
+    settings.mVerifyIdentity = [](const std::string &authJwt, const std::string &clientJwt, ClientIdentityData &identity) {
+        LoginChainVerifier verifier;
+        if (!verifier.verify(authJwt, clientJwt) || !verifier.isSigned() || verifier.getXuid().empty())
+            return false;
+        identity.mXuid = verifier.getXuid();
+        identity.mDisplayName = verifier.getDisplayName();
+        identity.mIdentity = verifier.getIdentity();
+        identity.mTitleId = verifier.getTitleId();
+        return true;
+    };
 
     std::unique_ptr<BedrockListener> listener = std::make_unique<BedrockListener>();
     if (!listener->listen(settings, outError))
@@ -330,7 +356,7 @@ void BroadcastAccount::_keepPresence() {
     while (!mStopping.load()) {
         int heartbeat = XboxPresenceService::DEFAULT_HEARTBEAT_SECONDS;
         std::string error;
-        if (!presence.update(heartbeat, error))
+        if (!presence.update(heartbeat, error, &mStopping))
             LOG_WARN(LogAreaID::Network, "[%s] Could not update the presence: %s", mAccount.mName.c_str(),
                      error.c_str());
         _wait(heartbeat);

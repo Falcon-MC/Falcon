@@ -535,10 +535,16 @@ bool BedrockListener::_handleLogin(PendingLogin &login, std::string payload) {
     incoming.mAuthJwt = packet->mAuthJwt;
     incoming.mClientJwt = packet->mClientJwt;
 
+    if (mSettings.mVerifyIdentity && !mSettings.mVerifyIdentity(packet->mAuthJwt, packet->mClientJwt,
+                                                              incoming.mIdentity)) {
+        connection.disconnect("disconnectionScreen.notAuthenticated");
+        return false;
+    }
+
     if (login.mRequiresNonce) {
         const std::string nonce = ConnectionRequest::findJsonString(
                 ConnectionRequest::readJwtPayload(packet->mClientJwt), NONCE_KEY);
-        if (mSessionHost == nullptr || !mSessionHost->validateNonce(request.getXuid(), nonce)) {
+        if (mSessionHost == nullptr || !mSessionHost->validateNonce(incoming.mIdentity.mXuid, nonce)) {
             connection.disconnect("disconnectionScreen.notAuthenticated");
             return false;
         }

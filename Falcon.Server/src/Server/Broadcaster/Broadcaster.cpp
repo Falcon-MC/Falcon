@@ -75,19 +75,10 @@ bool Broadcaster::run(std::string &outError) {
     mHistory.load();
 
     const std::shared_ptr<const BroadcasterConfig> config = mConfigs.get();
-    for (const BroadcastAccountConfig &accountConfig: config->mAccounts) {
-        if (mStopping.load())
-            return true;
-
-        std::unique_ptr<BroadcastAccount> account(new BroadcastAccount(accountConfig, mConfigs, mHistory, mStopping));
-        std::string error;
-        if (!account->signIn(error)) {
-            LOG_WARN(LogAreaID::Network, "[%s] Could not sign in, skipping this account: %s",
-                     accountConfig.mName.c_str(), error.c_str());
-            continue;
-        }
+    {
         std::lock_guard<std::mutex> guard(mAccountsMutex);
-        mAccounts.push_back(std::move(account));
+        for (const BroadcastAccountConfig &accountConfig: config->mAccounts)
+            mAccounts.emplace_back(std::make_unique<BroadcastAccount>(accountConfig, mConfigs, mHistory, mStopping));
     }
 
     std::vector<BroadcastAccount *> accounts;

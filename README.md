@@ -41,7 +41,8 @@ Set `xbox-broadcast=true` in `server.properties` to run the Xbox Live broadcaste
 dedicated server. It is disabled by default. The first enabled start creates `broadcaster.json`.
 Set `server.host` and `server.port` to the address players can reach, then restart. Falcon prints
 a Microsoft sign-in code for each configured account and caches each account's token at its
-configured path. Keep those token files private.
+configured path. New configurations use JSON-RPC signaling. Set `session.signaling` to
+`"jsonrpc"` in an existing config for Bedrock 26.60 clients.
 
 Players add a broadcasting account as a friend and join it from Minecraft's Friends tab.
 The broadcaster transfers them to the configured destination. It supports the standalone

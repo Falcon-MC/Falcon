@@ -577,11 +577,11 @@ void startServer(const ServerSettings &settings) {
     gRunning.store(false);
     if (consoleThread.joinable())
         consoleThread.join();
-    if (broadcastThread.joinable()) {
+    if (broadcaster != nullptr)
         broadcaster->stop();
-        broadcastThread.join();
-    }
     host.shutdown();
+    if (broadcastThread.joinable())
+        broadcastThread.join();
     ServerTelemetry::getInstance().stop();
     BedrockLog::shutdown();
 

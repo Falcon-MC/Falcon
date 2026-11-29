@@ -209,10 +209,9 @@ bool NetherNetInstance::host(const ConnectionDefinition &definition) {
 }
 
 void NetherNetInstance::disconnect() {
-    if (!mIsHosting)
+    if (!mIsHosting.exchange(false))
         return;
 
-    mIsHosting = false;
     _detachSignaling();
     mDiscovery.stop();
     if (mAcme != nullptr) {
@@ -243,8 +242,6 @@ void NetherNetInstance::disconnect() {
 
     for (const std::shared_ptr<nethernet::Connection> &connection: connections)
         connection->close();
-
-    mIsHosting = false;
 }
 
 bool NetherNetInstance::closeConnection(const NetworkIdentifier &id) {
@@ -357,10 +354,13 @@ void NetherNetInstance::_onSignal(const nethernet::Signal &signal) {
         return;
     }
 
-    if (signal.mType != nethernet::SIGNAL_TYPE_OFFER || !mIsHosting)
+    if (signal.mType != nethernet::SIGNAL_TYPE_OFFER)
         return;
 
     std::lock_guard<std::mutex> lock(mMutex);
+    if (!mIsHosting || mOnlineSignaling == nullptr)
+        return;
+
     mNegotiationThreads.emplace_back(&NetherNetInstance::_answerOffer, this, signal);
 }
 

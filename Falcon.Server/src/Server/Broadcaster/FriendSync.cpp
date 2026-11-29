@@ -66,8 +66,7 @@ int FriendSync::_removeInactiveFriends(const BroadcasterConfig &config) {
         if (mStopping.load())
             return remaining;
 
-        mHistory.recordIfUnknown(person.mXuid);
-        if (now - mHistory.lastSeen(person.mXuid) < limit)
+        if (now - mHistory.friendLastActive(mAccountName, person.mXuid) < limit)
             continue;
 
         if (!social.removeFriend(person.mXuid, error)) {
@@ -76,7 +75,6 @@ int FriendSync::_removeInactiveFriends(const BroadcasterConfig &config) {
             continue;
         }
 
-        mHistory.forget(person.mXuid);
         remaining--;
         LOG_INFO(LogAreaID::Network, "[%s] Removed %s, who has not joined for %d days", mAccountName.c_str(),
                  person.mGamertag.c_str(), config.mInactiveDays);
@@ -123,7 +121,7 @@ void FriendSync::_acceptRequests(const BroadcasterConfig &config, int friendCoun
 
         friendCount++;
         mFriendCount.store(friendCount);
-        mHistory.recordIfUnknown(person.mXuid);
+        mHistory.recordFriendAccepted(mAccountName, person.mXuid);
         LOG_INFO(LogAreaID::Network, "[%s] Accepted the friend request of %s", mAccountName.c_str(),
                  person.mGamertag.c_str());
     }

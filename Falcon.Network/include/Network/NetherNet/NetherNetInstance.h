@@ -176,6 +176,6 @@ private:
 
     unsigned long long mNextConnectionID;
     bool mIsServer;
-    bool mIsHosting;
+    std::atomic<bool> mIsHosting;
     bool mOnlineOnly = false;
 };

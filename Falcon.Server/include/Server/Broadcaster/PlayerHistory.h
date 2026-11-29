@@ -17,17 +17,9 @@ public:
 
     void recordSeen(const std::string &xuid);
 
-    /**
-     * The last time the player joined, in milliseconds since the epoch, or 0 when they never did.
-     */
-    int64_t lastSeen(const std::string &xuid) const;
+    int64_t friendLastActive(const std::string &account, const std::string &xuid);
 
-    /**
-     * Starts tracking a friend that was never seen, so a new friend gets the full inactivity delay.
-     */
-    void recordIfUnknown(const std::string &xuid);
-
-    void forget(const std::string &xuid);
+    void recordFriendAccepted(const std::string &account, const std::string &xuid);
 
 private:
     void _save() const;
