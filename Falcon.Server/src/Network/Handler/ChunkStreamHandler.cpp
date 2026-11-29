@@ -21,9 +21,8 @@
 
 namespace {
     const double MIN_FOV_CHECK_DISTANCE = 4.0;
-    // a Falcon choice: generation takes longer than this many ticks
-    const int64_t LOAD_RETRY_TICKS = 4;
-    // queued chunks looked at per tick, generating ones included
+    const uint64_t DESTINATION_PRIORITY_TICKS = 200;
+    // bound a scan of resident or client-built chunks after a view changes
     const size_t MAX_SCANNED_PER_TICK = 1024;
     // queued chunks a prediction of the next sends looks at: the nearest decide a tick's sends
     const size_t SEND_QUEUE_PEEK = 128;
@@ -54,27 +53,14 @@ namespace {
         return state.mRadius > 0 ? std::min(state.mRadius, level.getViewDistance()) : level.getViewDistance();
     }
 
-    void refreshComparatorContext(ChunkStreamState &state, const ServerPlayer &player) {
-        const Vector3f position = player.getPosition();
-        state.mComparatorChunkX = (int32_t) std::floor(position.x) >> 4;
-        state.mComparatorChunkZ = (int32_t) std::floor(position.z) >> 4;
-
-        const double yaw = (double) player.getRotation().y * MathConstants::DEGREES_TO_RADIANS;
-        state.mComparatorDirX = -std::sin(yaw);
-        state.mComparatorDirZ = std::cos(yaw);
-    }
-
     bool isInFieldOfView(const ChunkStreamState &state, int32_t dx, int32_t dz, double squaredDistance) {
         if (squaredDistance < MIN_FOV_CHECK_DISTANCE_SQUARED)
             return true;
 
-        const double length = std::sqrt(squaredDistance);
-        const double dot = state.mComparatorDirX * ((double) dx / length)
-                           + state.mComparatorDirZ * ((double) dz / length);
-
+        const double projection = state.mComparatorDirX * dx + state.mComparatorDirZ * dz;
         static const double cosFov = std::cos((double) ChunkStreamHandler::FIELD_OF_VIEW_DEGREES
                                               * MathConstants::DEGREES_TO_RADIANS);
-        return dot >= cosFov;
+        return projection >= 0.0 && projection * projection >= squaredDistance * cosFov * cosFov;
     }
 
     // chunks in front first, then nearest; the few closest always count as visible:
@@ -101,6 +87,29 @@ namespace {
     void makeQueue(const ChunkStreamState &state, std::vector<int64_t> &queue) {
         std::make_heap(queue.begin(), queue.end(),
                        [&state](int64_t left, int64_t right) { return comesBefore(state, right, left); });
+    }
+
+    void refreshComparatorContext(ChunkStreamState &state, const ServerPlayer &player) {
+        const Vector3f position = player.getPosition();
+        const int32_t x = (int32_t) std::floor(position.x) >> 4;
+        const int32_t z = (int32_t) std::floor(position.z) >> 4;
+        const float yaw = player.getRotation().y;
+        const bool moved = x != state.mComparatorChunkX || z != state.mComparatorChunkZ;
+        const bool turned = yaw != state.mComparatorYaw
+                            && std::abs(std::remainder(yaw - state.mComparatorYaw, 360.0f)) >= 15.0f;
+        if (!moved && !turned && (state.mComparatorDirX != 0.0 || state.mComparatorDirZ != 0.0))
+            return;
+
+        state.mComparatorChunkX = x;
+        state.mComparatorChunkZ = z;
+        state.mComparatorYaw = yaw;
+        const double yawRadians = (double) yaw * MathConstants::DEGREES_TO_RADIANS;
+        state.mComparatorDirX = -std::sin(yawRadians);
+        state.mComparatorDirZ = std::cos(yawRadians);
+
+        // both heaps must keep the comparator they were built with
+        makeQueue(state, state.mSendQueue);
+        makeQueue(state, state.mReadyToSend);
     }
 
     void pushQueue(const ChunkStreamState &state, std::vector<int64_t> &queue, int64_t hash) {
@@ -253,12 +262,14 @@ namespace {
     void updateChunkSendingQueue(ChunkStreamState &state, ServerPlayer &player) {
         const std::unordered_set<int64_t> &sent = player.getSentChunks();
 
-        // a chunk already waiting to be sent stays out: queued twice, it would be built and sent twice
-        const std::unordered_set<int64_t> ready(state.mReadyToSend.begin(), state.mReadyToSend.end());
+        // an overlapping view can keep its pending requests and packets
+        std::erase_if(state.mWaitingForLoad, [&state](int64_t hash) { return !state.mInRadius.contains(hash); });
+        std::unordered_set<int64_t> pending(state.mReadyToSend.begin(), state.mReadyToSend.end());
+        pending.insert(state.mWaitingForLoad.begin(), state.mWaitingForLoad.end());
         state.mSendQueue.clear();
-        state.mLoadRetryTick = 0;
+        state.mLoadTick = UINT64_MAX;
         for (const int64_t hash: state.mInRadius) {
-            if (sent.find(hash) == sent.end() && ready.find(hash) == ready.end())
+            if (!sent.contains(hash) && !pending.contains(hash))
                 state.mSendQueue.push_back(hash);
         }
 
@@ -281,86 +292,85 @@ namespace {
         makeQueue(state, queue);
     }
 
-    void pruneLoadingQueueOutOfRadius(ChunkStreamState &state) {
-        for (auto it = state.mLoading.begin(); it != state.mLoading.end();) {
-            if (state.mInRadius.find(*it) == state.mInRadius.end())
-                it = state.mLoading.erase(it);
-            else
-                ++it;
-        }
-    }
-
-    void loadQueuedChunks(ChunkStreamState &state, ServerNetworkHandler &owner, ServerPlayer &player,
-                          int32_t attempts) {
-        // chunk retries keep running while the world is paused
-        if (state.mSendQueue.empty() || owner.getChunkStreamTick() < state.mLoadRetryTick)
-            return;
+    unsigned loadQueuedChunks(ChunkStreamState &state, ServerNetworkHandler &owner, ServerPlayer &player,
+                              unsigned limit) {
+        if (state.mSendQueue.empty() && state.mWaitingForLoad.empty())
+            return 0;
+        state.mLoadTick = owner.getChunkStreamTick();
 
         Level &level = owner.getLevelFor(player);
         const bool clientSideGeneration = isClientSideGeneration(owner);
         BuildDecision decision(owner, player, level, streamRadius(state, level));
-        std::vector<int64_t> requeue;
-        // only new requests use up the attempts: chunks already generating would otherwise hold the nearest
-        // slots and leave the workers idle
-        int32_t requested = 0;
-        size_t scanned = 0;
-        bool progressed = false;
+        const auto letClientBuild = [&](int32_t x, int32_t z, int64_t hash) {
+            if (!clientSideGeneration || decision.isServerBuilt(x, z))
+                return false;
 
-        while (!state.mSendQueue.empty() && requested < attempts && scanned < MAX_SCANNED_PER_TICK) {
-            ++scanned;
-
-            const int64_t hash = popQueue(state, state.mSendQueue);
-
-            const int32_t chunkX = ChunkStreamHandler::unpackChunkX(hash);
-            const int32_t chunkZ = ChunkStreamHandler::unpackChunkZ(hash);
-
-            // The view leaves the chunk to the client: nothing is loaded for it.
-            if (clientSideGeneration && !decision.isServerBuilt(chunkX, chunkZ)) {
-                state.mLoading.erase(hash);
-                progressed = true;
-                if (isBuiltWithNeighbours(level, chunkX, chunkZ))
-                    pushQueue(state, state.mReadyToSend, hash);
-                else
-                    state.mClientBuilt.push_back(hash);
-                continue;
-            }
-
-            // the generator applies neighbouring decorations before marking the chunk populated
-            if (level.isChunkPopulated(chunkX, chunkZ)) {
-                state.mLoading.erase(hash);
+            if (isBuiltWithNeighbours(level, x, z))
                 pushQueue(state, state.mReadyToSend, hash);
-                progressed = true;
+            else
+                state.mClientBuilt.push_back(hash);
+            return true;
+        };
+
+        // a finished chunk can be sent even if a nearer chunk is still missing and all workers are busy
+        size_t waiting = 0;
+        for (const int64_t hash: state.mWaitingForLoad) {
+            const int32_t x = ChunkStreamHandler::unpackChunkX(hash);
+            const int32_t z = ChunkStreamHandler::unpackChunkZ(hash);
+            if (letClientBuild(x, z, hash))
+                continue;
+            if (level.isChunkPopulated(x, z)) {
+                pushQueue(state, state.mReadyToSend, hash);
+            } else if (level.isChunkRequested(x, z)) {
+                state.mWaitingForLoad[waiting++] = hash;
+            } else {
+                pushQueue(state, state.mSendQueue, hash);
+            }
+        }
+        state.mWaitingForLoad.resize(waiting);
+
+        unsigned requested = 0;
+        std::vector<int64_t> retry;
+        for (size_t scanned = 0; !state.mSendQueue.empty() && scanned < MAX_SCANNED_PER_TICK; ++scanned) {
+            const int64_t hash = state.mSendQueue.front();
+            const int32_t x = ChunkStreamHandler::unpackChunkX(hash);
+            const int32_t z = ChunkStreamHandler::unpackChunkZ(hash);
+
+            if (letClientBuild(x, z, hash)) {
+                popQueue(state, state.mSendQueue);
                 continue;
             }
-
-            requeue.push_back(hash);
-            const bool resident = level.isChunkResident(chunkX, chunkZ);
-            if (resident)
-                state.mLoading.erase(hash);
-            else
-                state.mLoading.insert(hash);
-            if (level.isChunkRequested(chunkX, chunkZ))
+            if (level.isChunkPopulated(x, z)) {
+                popQueue(state, state.mSendQueue);
+                pushQueue(state, state.mReadyToSend, hash);
                 continue;
-            // the workers are full: the chunks behind wait for the next tick as well
-            if (!level.canRequestChunk())
+            }
+            if (level.isChunkRequested(x, z)) {
+                popQueue(state, state.mSendQueue);
+                state.mWaitingForLoad.push_back(hash);
+                continue;
+            }
+            if (requested == limit || !level.canRequestChunk())
                 break;
 
-            level.requestChunkAsync(chunkX, chunkZ);
-            ++requested;
+            popQueue(state, state.mSendQueue);
+            level.requestChunkAsync(x, z);
+            if (level.isChunkRequested(x, z)) {
+                state.mWaitingForLoad.push_back(hash);
+                ++requested;
+            } else {
+                retry.push_back(hash);
+            }
         }
-
-        for (const int64_t hash: requeue)
+        for (const int64_t hash: retry)
             pushQueue(state, state.mSendQueue, hash);
-
-        // every chunk tried is still generating: sorting the same ones again each tick buys nothing
-        if (!progressed && requested == 0)
-            state.mLoadRetryTick = owner.getChunkStreamTick() + LOAD_RETRY_TICKS;
+        return requested;
     }
 
-    unsigned sendBudgetFor(ServerNetworkHandler &owner, bool spawning) {
+    unsigned sendBudgetFor(ServerNetworkHandler &owner, bool spawning, bool loadingDestination) {
         if (spawning)
             return (unsigned) ChunkStreamHandler::SPAWN_CHUNK_COUNT;
-        if (owner.isJoinBurst())
+        if (owner.isJoinBurst() && !loadingDestination)
             return ChunkStreamHandler::JOIN_BURST_SENDS_PER_TICK;
         return ChunkStreamHandler::getSendsPerTick(owner);
     }
@@ -391,7 +401,8 @@ namespace {
         // the spawn status waits on the nearest chunks: one tick sends them, their compression is shared;
         // meanwhile players already in hold back the link and the clients' decoding
         const bool spawning = !player.hasSpawnChunksReady();
-        const unsigned budget = sendBudgetFor(owner, spawning);
+        const bool loadingDestination = state.mDestinationPriorityUntil > owner.getChunkStreamTick();
+        const unsigned budget = sendBudgetFor(owner, spawning, loadingDestination);
         if (state.mReadyToSend.empty() || state.mSendsThisTick >= budget)
             return;
 
@@ -439,10 +450,17 @@ namespace {
 
             const int32_t chunkX = ChunkStreamHandler::unpackChunkX(hash);
             const int32_t chunkZ = ChunkStreamHandler::unpackChunkZ(hash);
+            if (!level.isChunkPopulated(chunkX, chunkZ)) {
+                // a delayed send can outlive an orphaned chunk
+                pushQueue(state, state.mSendQueue, hash);
+                continue;
+            }
 
             sendChunk(owner, player, level, chunkX, chunkZ, hash);
             level.registerChunkLoader(player.getRuntimeId(), chunkX, chunkZ);
             sent.insert(hash);
+            if (sent.size() >= ChunkStreamHandler::SPAWN_CHUNK_COUNT)
+                state.mDestinationPriorityUntil = 0;
             EventSignal<PlayerChunkSentAfterEvent> &chunkSent = owner.getEventBus().after().mPlayerChunkSent;
             if (chunkSent.hasSubscribers()) {
                 PlayerChunkSentAfterEvent event(player, level, chunkX, chunkZ);
@@ -510,7 +528,8 @@ void ChunkStreamHandler::peekNextSends(ServerNetworkHandler &owner, ServerPlayer
 
     // the limits sendReadyChunks applies at the start of its tick
     const bool spawning = !player.hasSpawnChunksReady();
-    const unsigned budget = sendBudgetFor(owner, spawning);
+    const bool loadingDestination = state.mDestinationPriorityUntil > owner.getChunkStreamTick();
+    const unsigned budget = sendBudgetFor(owner, spawning, loadingDestination);
     unsigned picked = state.mSendTick == owner.getChunkStreamTick() ? state.mSendsThisTick : 0;
     if (picked >= budget)
         return;
@@ -523,8 +542,7 @@ void ChunkStreamHandler::peekNextSends(ServerNetworkHandler &owner, ServerPlayer
     // most chunks reach the ready queue in loadQueuedChunks just before their send: the ones it would move now
     // join, from the front of the load queue
     Level &level = owner.getLevelFor(player);
-    if (!isClientSideGeneration(owner) && owner.getChunkStreamTick() >= state.mLoadRetryTick
-        && (spawning || !owner.hasPlayersAwaitingTerrain())) {
+    if (!isClientSideGeneration(owner) && state.mLoadTick != owner.getChunkStreamTick()) {
         std::vector<int64_t> loading = state.mSendQueue;
         for (size_t looked = 0; looked < SEND_QUEUE_PEEK && !loading.empty(); ++looked) {
             const int64_t hash = popQueue(state, loading);
@@ -582,7 +600,6 @@ namespace {
         state.mLastLoaderChunk = centre;
         updateInRadiusChunks(state, radius, position.x >> 4, position.z >> 4);
         removeOutOfRadiusChunks(state, owner, player);
-        pruneLoadingQueueOutOfRadius(state);
         pruneQueueOutOfRadius(state, state.mReadyToSend, level, player.getRuntimeId());
         // The chunks left to the client go back through the decision with the rest of the queue.
         state.mClientBuilt.clear();
@@ -642,8 +659,9 @@ bool ChunkStreamHandler::isPublisherUpdateDue(const ChunkStreamState &state, con
 
 void ChunkStreamHandler::dropPendingChunks(ChunkStreamState &state) {
     state.mSendQueue.clear();
-    state.mLoadRetryTick = 0;
-    state.mLoading.clear();
+    state.mWaitingForLoad.clear();
+    state.mLoadTick = UINT64_MAX;
+    state.mDestinationPriorityUntil = 0;
     state.mReadyToSend.clear();
     state.mClientBuilt.clear();
     state.mClientBuiltCursor = 0;
@@ -702,12 +720,8 @@ void ChunkStreamHandler::tick(ServerNetworkHandler &owner, ServerPlayer &player)
         }
     }
 
-    const int32_t attempts = player.hasSpawnChunksReady()
-                                     ? (int32_t) owner.getChunksPerTick()
-                                     : std::max((int32_t) owner.getChunksPerTick(), (int32_t) SPAWN_CHUNK_COUNT);
-    // generation admission goes first come: a spawned view loading its edge would take the slots a spawn waits on
-    if (!player.hasSpawnChunksReady() || !owner.hasPlayersAwaitingTerrain())
-        loadQueuedChunks(state, owner, player, attempts);
+    if (state.mLoadTick != owner.getChunkStreamTick())
+        loadQueuedChunks(state, owner, player, 0);
     sendReadyChunks(state, owner, player);
     if (clientSideGeneration)
         recheckClientBuilt(state, owner, player);
@@ -719,11 +733,8 @@ unsigned ChunkStreamHandler::getSendsPerTick(ServerNetworkHandler &owner) {
     return sendsPerTickFor(owner);
 }
 
-void ChunkStreamHandler::loadDeferred(ServerNetworkHandler &owner, ServerPlayer &player) {
-    if (!player.hasSpawnChunksReady() || !owner.hasPlayersAwaitingTerrain())
-        return;
-
-    loadQueuedChunks(player.getChunkStreamState(), owner, player, (int32_t) owner.getChunksPerTick());
+unsigned ChunkStreamHandler::admitQueuedChunks(ServerNetworkHandler &owner, ServerPlayer &player, unsigned limit) {
+    return loadQueuedChunks(player.getChunkStreamState(), owner, player, limit);
 }
 
 void ChunkStreamHandler::handleTeleport(ServerNetworkHandler &owner, ServerPlayer &player) {
@@ -735,25 +746,29 @@ void ChunkStreamHandler::handleTeleport(ServerNetworkHandler &owner, ServerPlaye
     if (isClientSideGeneration(owner)) {
         // the old view would keep sending and rearm the publisher delay; its chunks are never registered as loaded
         dropPendingChunks(state);
+        state.mDestinationPriorityUntil = owner.getChunkStreamTick() + DESTINATION_PRIORITY_TICKS;
         state.mForcePublisherMove = true;
         publishClientSideGeneration(state, owner, player);
-        loadQueuedChunks(state, owner, player, TELEPORT_LOAD_COUNT);
+        loadQueuedChunks(state, owner, player, 0);
         sendReadyChunks(state, owner, player);
         return;
     }
     state.mLastLoaderChunk = packChunk(state.mComparatorChunkX, state.mComparatorChunkZ);
 
     // the full view around the destination: a short hop keeps what the client holds, tick() only redoes
-    // this when the chunk changes; the destination's first chunks load now, not on the next tick
+    // this when the chunk changes
     updateInRadiusChunks(state, streamRadius(state, owner.getLevelFor(player)), state.mComparatorChunkX,
                          state.mComparatorChunkZ);
     removeOutOfRadiusChunks(state, owner, player);
 
-    pruneLoadingQueueOutOfRadius(state);
     pruneQueueOutOfRadius(state, state.mReadyToSend, owner.getLevelFor(player), player.getRuntimeId());
     updateChunkSendingQueue(state, player);
 
-    loadQueuedChunks(state, owner, player, TELEPORT_LOAD_COUNT);
+    state.mDestinationPriorityUntil =
+            player.getSentChunks().size() < SPAWN_CHUNK_COUNT
+                    ? owner.getChunkStreamTick() + DESTINATION_PRIORITY_TICKS
+                    : 0;
+    loadQueuedChunks(state, owner, player, 0);
     sendReadyChunks(state, owner, player);
 }
 
@@ -783,6 +798,5 @@ void ChunkStreamHandler::handleViewDistanceChange(ServerNetworkHandler &owner, S
     removeOutOfRadiusChunks(state, owner, player);
     pruneQueueOutOfRadius(state, state.mSendQueue, owner.getLevelFor(player), player.getRuntimeId());
     pruneQueueOutOfRadius(state, state.mReadyToSend, owner.getLevelFor(player), player.getRuntimeId());
-    pruneLoadingQueueOutOfRadius(state);
     updateChunkSendingQueue(state, player);
 }

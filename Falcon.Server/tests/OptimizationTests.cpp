@@ -686,7 +686,7 @@ int main() {
             state.mLastLoaderChunk = ChunkStreamHandler::packChunk(0, 0);
             const size_t budget = ChunkStreamHandler::getSendsPerTick(handler);
             for (int32_t x = 0; x < (int32_t) budget + 1; ++x) {
-                level.getChunk(x, 0);
+                level.getChunk(x, 0).setPopulated(true);
                 const int64_t hash = ChunkStreamHandler::packChunk(x, 0);
                 state.mInRadius.insert(hash);
                 player.getSentChunks().insert(hash);
@@ -709,7 +709,7 @@ int main() {
             player.setPosition(Vector3f(0, 140, 0));
             state.mLastLoaderChunk = ChunkStreamHandler::packChunk(0, 0);
             for (int32_t x = 0; x < 17; ++x) {
-                level.getChunk(x, 0);
+                level.getChunk(x, 0).setPopulated(true);
                 const int64_t hash = ChunkStreamHandler::packChunk(x, 0);
                 state.mInRadius.insert(hash);
                 player.getSentChunks().insert(hash);

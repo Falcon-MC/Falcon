@@ -20,15 +20,16 @@ class ServerPlayer;
 struct ChunkStreamState {
     std::unordered_set<int64_t> mInRadius;
     std::vector<int64_t> mSendQueue;
-    std::unordered_set<int64_t> mLoading;
+    std::vector<int64_t> mWaitingForLoad;
     std::vector<int64_t> mReadyToSend;
     int64_t mLastLoaderChunk = INT64_MAX;
     uint64_t mSendTick = UINT64_MAX;
-    // tick the send queue is looked at again: a pass that found every chunk still generating waits a few
-    uint64_t mLoadRetryTick = 0;
+    uint64_t mLoadTick = UINT64_MAX;
+    uint64_t mDestinationPriorityUntil = 0;
     unsigned mSendsThisTick = 0;
     int32_t mComparatorChunkX = 0;
     int32_t mComparatorChunkZ = 0;
+    float mComparatorYaw = 0.0f;
     double mComparatorDirX = 0.0;
     double mComparatorDirZ = 0.0;
     // Radius granted to the client in ChunkRadiusUpdated, 0 until it asks. The client drops chunks beyond it,
@@ -57,7 +58,6 @@ struct ChunkStreamState {
 class ChunkStreamHandler {
 public:
     static constexpr int32_t FIELD_OF_VIEW_DEGREES = 70;
-    static constexpr int32_t TELEPORT_LOAD_COUNT = 8;
     // with many players online; fewer players are each sent more
     static constexpr unsigned MAX_SENDS_PER_TICK = 16;
     // pending outbound bytes before more chunks are encoded for this player, with many players online
@@ -84,8 +84,7 @@ public:
 
     static void handleTeleport(ServerNetworkHandler &owner, ServerPlayer &player);
 
-    // after every player's tick: what the players waiting for their spawn chunks left of the generation slots
-    static void loadDeferred(ServerNetworkHandler &owner, ServerPlayer &player);
+    static unsigned admitQueuedChunks(ServerNetworkHandler &owner, ServerPlayer &player, unsigned limit);
 
     static void handleViewDistanceChange(ServerNetworkHandler &owner, ServerPlayer &player);
 

@@ -34,8 +34,10 @@
 #include "Protocol/BlockStateHasher.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
+#include <optional>
 #include <random>
 #include <vector>
 
@@ -214,32 +216,47 @@ void OverworldGenerator::_generateBiomeMap(LevelChunk &chunk) const {
     // the zoom takes the level's 32-bit seed
     const BiomeZoom zoom((uint32_t) mSeed, originX, originY, originZ, BIOME_SAMPLE_COUNT_XZ, BIOME_SAMPLE_COUNT_Y,
                          BIOME_SAMPLE_COUNT_XZ);
-    // A section only reads the 3x3x3 samples around it: when they all hold one biome, so does every block of it.
-    for (int32_t section = 0; section < LevelChunk::SUB_CHUNK_COUNT; section++) {
-        const int32_t sectionY = LevelChunk::MIN_Y + section * 16;
-        const int32_t first = samples[(size_t) zoom.sampleIndex(1, 2 * section + 1, 1)];
-        bool uniform = true;
-        for (int32_t indexX = 1; indexX <= 3 && uniform; indexX++) {
-            for (int32_t indexZ = 1; indexZ <= 3 && uniform; indexZ++) {
-                for (int32_t indexY = 2 * section + 1; indexY <= 2 * section + 3; indexY++) {
-                    if (samples[(size_t) zoom.sampleIndex(indexX, indexY, indexZ)] != first) {
-                        uniform = false;
-                        break;
-                    }
+    const auto uniformSamples = [&](int32_t startX, int32_t startY, int32_t startZ, int32_t size)
+            -> std::optional<int32_t> {
+        const int32_t first = samples[(size_t) zoom.sampleIndex(startX, startY, startZ)];
+        for (int32_t x = startX; x < startX + size; ++x) {
+            for (int32_t z = startZ; z < startZ + size; ++z) {
+                for (int32_t y = startY; y < startY + size; ++y) {
+                    if (samples[(size_t) zoom.sampleIndex(x, y, z)] != first)
+                        return std::nullopt;
                 }
             }
         }
+        return first;
+    };
 
-        if (uniform) {
-            chunk.fillSubChunkBiome(section, (uint32_t) first);
+    for (int32_t section = 0; section < LevelChunk::SUB_CHUNK_COUNT; ++section) {
+        const int32_t sectionY = LevelChunk::MIN_Y + section * 16;
+        const int32_t sampleY = 2 * section + 1;
+        if (const auto biome = uniformSamples(1, sampleY, 1, 3)) {
+            chunk.fillSubChunkBiome(section, (uint32_t) *biome);
             continue;
         }
 
-        for (int32_t x = 0; x < 16; x++) {
-            for (int32_t z = 0; z < 16; z++) {
-                for (int32_t y = sectionY; y < sectionY + 16; y++) {
-                    const int32_t sample = zoom.nearestSample((chunk.getX() << 4) + x, y, (chunk.getZ() << 4) + z);
-                    chunk.setBiomeAt(x, y, z, (uint32_t) samples[(size_t) sample]);
+        // inside one eight-block cell, the eight possible samples stay the same
+        std::array<std::optional<int32_t>, 8> uniformCells;
+        for (int32_t x = 0; x < 2; ++x) {
+            for (int32_t z = 0; z < 2; ++z) {
+                for (int32_t y = 0; y < 2; ++y)
+                    uniformCells[(size_t) (x * 4 + z * 2 + y)] = uniformSamples(1 + x, sampleY + y, 1 + z, 2);
+            }
+        }
+
+        const int32_t chunkX = chunk.getX() << 4;
+        const int32_t chunkZ = chunk.getZ() << 4;
+        for (int32_t x = 0; x < 16; ++x) {
+            for (int32_t z = 0; z < 16; ++z) {
+                const int32_t cell = (x >> 3) * 4 + (z >> 3) * 2;
+                for (int32_t y = 0; y < 16; ++y) {
+                    const auto &biome = uniformCells[(size_t) (cell + (y >> 3))];
+                    const int32_t selected = biome ? *biome
+                            : samples[(size_t) zoom.nearestSample(chunkX + x, sectionY + y, chunkZ + z)];
+                    chunk.setBiomeAt(x, sectionY + y, z, (uint32_t) selected);
                 }
             }
         }

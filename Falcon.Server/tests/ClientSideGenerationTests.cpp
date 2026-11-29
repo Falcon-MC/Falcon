@@ -159,12 +159,12 @@ namespace {
                 "a teleport moves the update without travelling");
 
         state.mSendQueue = {ChunkStreamHandler::packChunk(1, 2)};
-        state.mLoading = {ChunkStreamHandler::packChunk(3, 4)};
+        state.mWaitingForLoad = {ChunkStreamHandler::packChunk(3, 4)};
         state.mReadyToSend = {ChunkStreamHandler::packChunk(5, 6)};
         state.mClientBuilt = {ChunkStreamHandler::packChunk(7, 8)};
         state.mClientBuiltCursor = 1;
         ChunkStreamHandler::dropPendingChunks(state);
-        require(state.mSendQueue.empty() && state.mLoading.empty() && state.mReadyToSend.empty()
+        require(state.mSendQueue.empty() && state.mWaitingForLoad.empty() && state.mReadyToSend.empty()
                         && state.mClientBuilt.empty() && state.mClientBuiltCursor == 0,
                 "a teleport leaves nothing of the old view to send");
     }
