@@ -149,6 +149,10 @@ public:
         return mProperties;
     }
 
+    bool isRedstoneEnabled() const { return mRedstoneEnabled; }
+
+    bool isMobAiEnabled() const { return mMobAiEnabled; }
+
     int getActivePlayerCount() const {
         return (int) mNetworkHandler->getConnectionCount();
     }
@@ -1321,6 +1325,8 @@ private:
     std::unordered_map<int, std::unique_ptr<PacketCodecContext>> mProtocolContexts;
 
     PropertiesSettings mProperties;
+    bool mRedstoneEnabled = true;
+    bool mMobAiEnabled = true;
     static const int DEFAULT_VIEW_DISTANCE = 4;
     // the game grants no radius below it and puts no cap above view-distance
     static const int MIN_VIEW_DISTANCE = 5;
