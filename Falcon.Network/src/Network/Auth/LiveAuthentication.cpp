@@ -6,7 +6,19 @@
 #include "Network/Auth/XboxLiveAuthentication.h"
 #include "Network/Http/HttpClient.h"
 
+#include <openssl/rand.h>
+
+#ifdef _WIN32
+#include <windows.h>
+#include <sddl.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
+#include <array>
 #include <chrono>
+#include <filesystem>
 #include <cstdio>
 #include <fstream>
 #include <sstream>
@@ -24,6 +36,61 @@ namespace {
         HttpClient::Headers headers;
         headers.emplace_back("Content-Type", "application/x-www-form-urlencoded");
         return headers;
+    }
+
+
+    bool writePrivateCache(const std::filesystem::path &path, const std::string &contents) {
+        std::array<unsigned char, 16> randomBytes;
+        if (RAND_bytes(randomBytes.data(), static_cast<int>(randomBytes.size())) != 1)
+            return false;
+
+        std::string suffix = ".tmp-";
+        constexpr char hex[] = "0123456789abcdef";
+        for (unsigned char byte: randomBytes) {
+            suffix += hex[byte >> 4];
+            suffix += hex[byte & 15];
+        }
+        std::filesystem::path temporary = path;
+        temporary += suffix;
+
+#ifdef _WIN32
+        PSECURITY_DESCRIPTOR descriptor = nullptr;
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    L"D:P(A;;GA;;;OW)(A;;GA;;;SY)", SDDL_REVISION_1, &descriptor, nullptr))
+            return false;
+        SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), descriptor, FALSE};
+        const HANDLE file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, &attributes, CREATE_NEW,
+                                        FILE_ATTRIBUTE_NORMAL, nullptr);
+        LocalFree(descriptor);
+        if (file == INVALID_HANDLE_VALUE)
+            return false;
+
+        DWORD written = 0;
+        const bool saved = contents.size() <= MAXDWORD &&
+                           WriteFile(file, contents.data(), static_cast<DWORD>(contents.size()), &written, nullptr)
+                           && written == contents.size();
+        const bool closed = CloseHandle(file);
+        if (saved && closed && MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING))
+            return true;
+#else
+        const int fd = open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
+        if (fd < 0)
+            return false;
+
+        FILE *file = fdopen(fd, "wb");
+        if (file != nullptr) {
+            const bool saved = fwrite(contents.data(), 1, contents.size(), file) == contents.size();
+            const bool closed = fclose(file) == 0;
+            if (saved && closed && std::rename(temporary.c_str(), path.c_str()) == 0)
+                return true;
+        } else {
+            close(fd);
+        }
+#endif
+
+        std::error_code ignored;
+        std::filesystem::remove(temporary, ignored);
+        return false;
     }
 
 }
@@ -259,23 +326,11 @@ bool LiveAuthentication::saveCache() const {
     if (mCacheFilePath.empty())
         return false;
 
-    const std::string temporaryPath = mCacheFilePath + ".tmp";
-
-    {
-        std::ofstream file(temporaryPath, std::ios::binary | std::ios::trunc);
-        if (!file)
-            return false;
-
-        file << "{\"access_token\":\"" << json::escape(mToken.mAccessToken) << "\",\"refresh_token\":\""
-             << json::escape(mToken.mRefreshToken) << "\",\"token_type\":\"" << json::escape(mToken.mTokenType)
-             << "\",\"expiry\":" << mToken.mExpiry << "}";
-
-        if (!file)
-            return false;
-    }
-
-    std::remove(mCacheFilePath.c_str());
-    return std::rename(temporaryPath.c_str(), mCacheFilePath.c_str()) == 0;
+    const std::string contents = "{\"access_token\":\"" + json::escape(mToken.mAccessToken)
+                                 + "\",\"refresh_token\":\"" + json::escape(mToken.mRefreshToken)
+                                 + "\",\"token_type\":\"" + json::escape(mToken.mTokenType)
+                                 + "\",\"expiry\":" + std::to_string(mToken.mExpiry) + "}";
+    return writePrivateCache(mCacheFilePath, contents);
 }
 
 void LiveAuthentication::clearCache() {

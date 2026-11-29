@@ -35,6 +35,22 @@ On the first start, a setup wizard writes `server.properties`.
 
 Every setting is described on the [website](https://falcon-mc.com).
 
+## Xbox Live broadcasting
+
+Set `xbox-broadcast=true` in `server.properties` to run the Xbox Live broadcaster inside the
+dedicated server. It is disabled by default. The first enabled start creates `broadcaster.json`.
+Set `server.host` and `server.port` to the address players can reach, then restart. Falcon prints
+a Microsoft sign-in code for each configured account and caches each account's token at its
+configured path. New configurations use JSON-RPC signaling. Set `session.signaling` to
+`"jsonrpc"` in an existing config for Bedrock 26.60 clients.
+
+Players add a broadcasting account as a friend and join it from Minecraft's Friends tab.
+The broadcaster transfers them to the configured destination. It supports existing standalone
+broadcaster configurations, including multiple accounts, friend synchronization, and routes.
+The `broadcaster status`, `broadcaster friends`,
+`broadcaster reload`, and `broadcaster stop` commands are available in the server console.
+Changes to accounts and the history path apply after a restart.
+
 ## Simulation settings
 
 Set any of these properties to `false` in `server.properties` and restart Falcon. They all default to `true`.

@@ -58,6 +58,11 @@ bool BedrockListener::listen(const ListenerSettings &settings, std::string &outE
         return false;
     }
 
+    if (settings.mNetherNet && settings.mNetherNetOnlineOnly && settings.mAuthentication == nullptr) {
+        outError = "online-only NetherNet requires authentication";
+        return false;
+    }
+
     if ((settings.mRakNet && !_addConnector(TransportLayer::RakNet, outError))
         || (settings.mNetherNet && !_addConnector(TransportLayer::NetherNet, outError))) {
         for (std::unique_ptr<Connector> &connector: mConnectors)
@@ -82,6 +87,7 @@ bool BedrockListener::_addConnector(TransportLayer layer, std::string &outError)
 
     NetherNetInstance *netherNet = dynamic_cast<NetherNetInstance *>(connector.get());
     if (netherNet != nullptr) {
+        netherNet->setOnlineOnly(mSettings.mNetherNetOnlineOnly);
         netherNet->setServerDataProvider([this]() {
             nethernet::ServerData data;
             data.mServerName = mSettings.mServerName;
@@ -101,8 +107,16 @@ bool BedrockListener::_addConnector(TransportLayer layer, std::string &outError)
         return false;
     }
 
-    if (netherNet != nullptr && mSettings.mAuthentication != nullptr)
+    if (netherNet != nullptr && mSettings.mAuthentication != nullptr) {
         _goOnline(*netherNet);
+        if (mSettings.mNetherNetOnlineOnly && (mSignaling == nullptr
+                                              || (mSettings.mPublishSession && mSessionHost == nullptr))) {
+            outError = "could not start online NetherNet signaling or publish the session";
+            mSignaling.reset();
+            connector->disconnect();
+            return false;
+        }
+    }
 
     RakNetInstance *rakNet = dynamic_cast<RakNetInstance *>(connector.get());
     if (rakNet != nullptr) {
@@ -521,10 +535,16 @@ bool BedrockListener::_handleLogin(PendingLogin &login, std::string payload) {
     incoming.mAuthJwt = packet->mAuthJwt;
     incoming.mClientJwt = packet->mClientJwt;
 
+    if (mSettings.mVerifyIdentity && !mSettings.mVerifyIdentity(packet->mAuthJwt, packet->mClientJwt,
+                                                              incoming.mIdentity)) {
+        connection.disconnect("disconnectionScreen.notAuthenticated");
+        return false;
+    }
+
     if (login.mRequiresNonce) {
         const std::string nonce = ConnectionRequest::findJsonString(
                 ConnectionRequest::readJwtPayload(packet->mClientJwt), NONCE_KEY);
-        if (mSessionHost == nullptr || !mSessionHost->validateNonce(request.getXuid(), nonce)) {
+        if (mSessionHost == nullptr || !mSessionHost->validateNonce(incoming.mIdentity.mXuid, nonce)) {
             connection.disconnect("disconnectionScreen.notAuthenticated");
             return false;
         }

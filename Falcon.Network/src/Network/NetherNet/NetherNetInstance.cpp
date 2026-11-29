@@ -157,12 +157,12 @@ bool NetherNetInstance::host(const ConnectionDefinition &definition) {
         mExtraSignaling.setChallengeStore(mAcmeChallenges);
     }
 
-    if (!mSignaling.start(definition.mIPv4Address, definition.mPort, handler))
+    if (!mOnlineOnly && !mSignaling.start(definition.mIPv4Address, definition.mPort, handler))
         return false;
 
     // the game probes https://host and http://host beside the game port only when that port is 19132:
     // a refused extra port leaves the game port serving alone
-    if (mExtraSignalingPort != 0 && mExtraSignalingPort != mSignaling.getBoundPort()) {
+    if (!mOnlineOnly && mExtraSignalingPort != 0 && mExtraSignalingPort != mSignaling.getBoundPort()) {
         mExtraSignaling.setStatusProvider(status);
         if (!mExtraSignaling.start(definition.mIPv4Address, mExtraSignalingPort, handler))
             LOG_WARN(LogAreaID::Network, "NetherNet signaling could not also listen on TCP %u",
@@ -201,17 +201,17 @@ bool NetherNetInstance::host(const ConnectionDefinition &definition) {
                                   localSender && mAnonymousLanClientsAllowed, answerBudget, localSender);
             };
 
-    mDiscovery.start(mNetworkId, dataProvider, lanHandler);
+    if (!mOnlineOnly)
+        mDiscovery.start(mNetworkId, dataProvider, lanHandler);
 
     mIsHosting = true;
     return true;
 }
 
 void NetherNetInstance::disconnect() {
-    if (!mIsHosting)
+    if (!mIsHosting.exchange(false))
         return;
 
-    mIsHosting = false;
     _detachSignaling();
     mDiscovery.stop();
     if (mAcme != nullptr) {
@@ -242,8 +242,6 @@ void NetherNetInstance::disconnect() {
 
     for (const std::shared_ptr<nethernet::Connection> &connection: connections)
         connection->close();
-
-    mIsHosting = false;
 }
 
 bool NetherNetInstance::closeConnection(const NetworkIdentifier &id) {
@@ -356,10 +354,13 @@ void NetherNetInstance::_onSignal(const nethernet::Signal &signal) {
         return;
     }
 
-    if (signal.mType != nethernet::SIGNAL_TYPE_OFFER || !mIsHosting)
+    if (signal.mType != nethernet::SIGNAL_TYPE_OFFER)
         return;
 
     std::lock_guard<std::mutex> lock(mMutex);
+    if (!mIsHosting || mOnlineSignaling == nullptr)
+        return;
+
     mNegotiationThreads.emplace_back(&NetherNetInstance::_answerOffer, this, signal);
 }
 

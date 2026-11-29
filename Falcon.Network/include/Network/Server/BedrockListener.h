@@ -50,6 +50,8 @@ struct ListenerSettings {
     NetherNetSignalingType mOnlineSignaling = NetherNetSignalingType::JsonRpc;
     bool mPublishSession = true;
     bool mDeferResourcePacks = false;
+    bool mNetherNetOnlineOnly = false;
+    std::function<bool(const std::string &, const std::string &, ClientIdentityData &)> mVerifyIdentity;
 };
 
 struct IncomingConnection {

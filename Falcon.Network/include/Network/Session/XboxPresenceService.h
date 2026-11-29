@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <string>
 
 class MinecraftAuthentication;
@@ -18,7 +19,7 @@ public:
      * Marks the user as active in the title. On success, outHeartbeatSeconds
      * holds the delay Xbox Live asks for before the next update.
      */
-    bool update(int &outHeartbeatSeconds, std::string &outError);
+    bool update(int &outHeartbeatSeconds, std::string &outError, const std::atomic<bool> *cancel = nullptr);
 
 private:
     MinecraftAuthentication &mAuthentication;

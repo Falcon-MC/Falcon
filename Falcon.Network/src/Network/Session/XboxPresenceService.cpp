@@ -20,7 +20,7 @@ XboxPresenceService::XboxPresenceService(MinecraftAuthentication &authentication
         : mAuthentication(authentication) {
 }
 
-bool XboxPresenceService::update(int &outHeartbeatSeconds, std::string &outError) {
+bool XboxPresenceService::update(int &outHeartbeatSeconds, std::string &outError, const std::atomic<bool> *cancel) {
     outHeartbeatSeconds = DEFAULT_HEARTBEAT_SECONDS;
 
     XboxLiveToken token;
@@ -40,7 +40,8 @@ bool XboxPresenceService::update(int &outHeartbeatSeconds, std::string &outError
 
     const std::string url = std::string(PRESENCE_URL) + token.mXuid + PRESENCE_PATH;
     HttpResponse response;
-    if (!HttpClient::post(url, headers, ACTIVE_STATE, response, outError))
+    if (!HttpClient::request("POST", url, headers, ACTIVE_STATE, response, outError,
+                             HttpClient::DEFAULT_TIMEOUT_MS, 64 * 1024, cancel))
         return false;
 
     if (response.mStatus != 200 && response.mStatus != 201 && response.mStatus != 204) {
