@@ -35,6 +35,21 @@ On the first start, a setup wizard writes `server.properties`.
 
 Every setting is described on the [website](https://falcon-mc.com).
 
+## Xbox Live broadcasting
+
+Set `xbox-broadcast=true` in `server.properties` to run the Xbox Live broadcaster inside the
+dedicated server. It is disabled by default. The first enabled start creates `broadcaster.json`.
+Set `server.host` and `server.port` to the address players can reach, then restart. Falcon prints
+a Microsoft sign-in code for each configured account and caches each account's token at its
+configured path. Keep those token files private.
+
+Players add a broadcasting account as a friend and join it from Minecraft's Friends tab.
+The broadcaster transfers them to the configured destination. It supports the standalone
+[Falcon Broadcaster](https://github.com/Falcon-MC/Broadcaster) configuration, including multiple
+accounts, friend synchronization, and routes. The `broadcaster status`, `broadcaster friends`,
+`broadcaster reload`, and `broadcaster stop` commands are available in the server console.
+Changes to accounts and the history path apply after a restart.
+
 ## Supported versions
 
 Falcon speaks Minecraft **1.26.60** (protocol 2225). 1.26.52, 1.26.45 and 1.26.40 can join with

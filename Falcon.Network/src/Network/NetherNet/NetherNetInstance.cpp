@@ -157,12 +157,12 @@ bool NetherNetInstance::host(const ConnectionDefinition &definition) {
         mExtraSignaling.setChallengeStore(mAcmeChallenges);
     }
 
-    if (!mSignaling.start(definition.mIPv4Address, definition.mPort, handler))
+    if (!mOnlineOnly && !mSignaling.start(definition.mIPv4Address, definition.mPort, handler))
         return false;
 
     // the game probes https://host and http://host beside the game port only when that port is 19132:
     // a refused extra port leaves the game port serving alone
-    if (mExtraSignalingPort != 0 && mExtraSignalingPort != mSignaling.getBoundPort()) {
+    if (!mOnlineOnly && mExtraSignalingPort != 0 && mExtraSignalingPort != mSignaling.getBoundPort()) {
         mExtraSignaling.setStatusProvider(status);
         if (!mExtraSignaling.start(definition.mIPv4Address, mExtraSignalingPort, handler))
             LOG_WARN(LogAreaID::Network, "NetherNet signaling could not also listen on TCP %u",
@@ -201,7 +201,8 @@ bool NetherNetInstance::host(const ConnectionDefinition &definition) {
                                   localSender && mAnonymousLanClientsAllowed, answerBudget, localSender);
             };
 
-    mDiscovery.start(mNetworkId, dataProvider, lanHandler);
+    if (!mOnlineOnly)
+        mDiscovery.start(mNetworkId, dataProvider, lanHandler);
 
     mIsHosting = true;
     return true;

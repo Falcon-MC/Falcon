@@ -50,6 +50,7 @@ struct ListenerSettings {
     NetherNetSignalingType mOnlineSignaling = NetherNetSignalingType::JsonRpc;
     bool mPublishSession = true;
     bool mDeferResourcePacks = false;
+    bool mNetherNetOnlineOnly = false;
 };
 
 struct IncomingConnection {

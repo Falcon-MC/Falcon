@@ -67,6 +67,7 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
             {"allow-list", "false", PropertyKind::Bool, 0, 0, nullptr},
             {"server-port", "19132", PropertyKind::Int, 1, 65535, nullptr},
             {"server-portv6", "19133", PropertyKind::Int, 1, 65535, nullptr},
+            {"xbox-broadcast", "false", PropertyKind::Bool, 0, 0, nullptr},
             {"enable-lan-visibility", "true", PropertyKind::Bool, 0, 0, nullptr},
             {"view-distance", "32", PropertyKind::Int, 4, 96, nullptr},
             {"tick-distance", "4", PropertyKind::Int, 4, 12, nullptr},
