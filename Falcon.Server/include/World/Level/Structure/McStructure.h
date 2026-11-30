@@ -33,9 +33,10 @@ public:
         // the share of blocks kept, 1 keeps all
         float mIntegrity = 1.0f;
         uint32_t mSeed = 0;
-        // cells [mFromCell, mToCell) in y, x, z order: an animated placement sets them a step at a time
+        // animated placement slices use y, x, z order or a supplied permutation
         int64_t mFromCell = 0;
         int64_t mToCell = INT64_MAX;
+        const std::vector<int32_t> *mCellOrder = nullptr;
         // animated callers keep the changed positions until the final slice
         std::vector<Vector3i> *mPendingBlockUpdates = nullptr;
         bool mFinishBlockUpdates = true;
