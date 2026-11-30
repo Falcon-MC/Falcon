@@ -9,6 +9,7 @@
 #include "Protocol/Packets/CommandRequestPacket.h"
 #include "Protocol/Packets/SetActorMotionPacket.h"
 #include "World/Level/Block/BlockLightProperties.h"
+#include "World/Level/Block/Systems/LiquidBlocksFetch.h"
 #include "World/Level/BlockTickingQueue.h"
 #include "World/Level/Chunk/SubChunk.h"
 #include "World/Level/Chunk/LevelChunk.h"
@@ -130,6 +131,10 @@ public:
 // runs the queued main thread tasks: the tests have no server loop
 class ServerTickProbe {
 public:
+    static void tickOverworld(ServerNetworkHandler &owner, World &world) {
+        owner._tickOverworld(world);
+    }
+
     static void runMainThreadTasks(ServerNetworkHandler &owner) {
         std::vector<std::function<void()>> tasks;
         {
@@ -492,6 +497,21 @@ int main() {
             }
         }
     });
+    check("liquid contact crosses empty sections and chunk edges", []() {
+        Level level("LiquidEdges", 4, 1, DimensionType::Overworld);
+        LevelChunk &west = level.insertChunk(LevelChunk(0, 0));
+        LevelChunk &east = level.insertChunk(LevelChunk(1, 0));
+        const BlockState water("minecraft:water");
+        west.setBlock(3, 128, 3, water);
+        east.setBlock(0, 128, 3, water);
+
+        require(!LiquidBlocksFetch::at(level, Vector3f(3.5f, 144.5f, 3.5f)).water,
+                "An empty section reported water");
+        require(LiquidBlocksFetch::at(level, Vector3f(3.5f, 127.8f, 3.5f)).water,
+                "The body probe missed water in the next section");
+        require(LiquidBlocksFetch::at(level, Vector3f(15.9f, 128.0f, 3.5f)).water,
+                "The body probe missed water in the neighbouring chunk");
+    });
     check("active chunks track the sorted columns and their residency", []() {
         Level level("Active", 4, 1, DimensionType::Overworld);
         const int64_t west = BlockTickingQueue::column(-1, 2);
@@ -584,6 +604,29 @@ int main() {
             require(handler.getCommands().dispatch(origin, "testfor @e[name=\"Bob \\\"Junior\\\"\"]"),
                     "Escaped quote in entity name was lost");
             cow->setNameTag("Bob, Junior");
+        });
+        check("active column loads its stored actors when terrain becomes resident", [&]() {
+            const int32_t x = 48;
+            const int32_t z = 49;
+            const int64_t column = BlockTickingQueue::column(x, z);
+            World &world = handler.getWorldOf(level);
+            auto &loaded = world.getActorLoadedChunks(DimensionType::Overworld);
+            const Vector3f previous = player.getPosition();
+            player.setPosition(Vector3f((float) (x * 16) + 0.5f, 100.0f, (float) (z * 16) + 0.5f));
+
+            ServerTickProbe::tickOverworld(handler, world);
+            require(level.isColumnActive(x, z) && loaded.count(column) == 0,
+                    "Actor storage was loaded before its terrain was resident");
+
+            level.insertChunk(LevelChunk(x, z));
+            require(loaded.count(column) == 0, "Inserting terrain ran actor storage synchronously");
+            ServerTickProbe::tickOverworld(handler, world);
+            require(loaded.count(column) == 1 && level.getBlockActors().isChunkLoaded(x, z),
+                    "The unchanged view did not load storage for the arriving column");
+
+            player.setPosition(previous);
+            ServerTickProbe::tickOverworld(handler, world);
+            require(loaded.count(column) == 0, "The column stayed loaded after the view moved away");
         });
         check("a decoration that lands on a loaded chunk joins its loaded actors", [&]() {
             const int64_t column = ((int64_t) 41 << 32) | (uint32_t) 41;

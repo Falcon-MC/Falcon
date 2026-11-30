@@ -51,6 +51,8 @@ public:
     // cached until a palette changes; a palette may keep unused states: true only means worth scanning
     bool paletteMatches(PaletteQuery query, bool (*matches)(const BlockState &)) const;
 
+    bool mayHoldWater() const;
+
     bool hasRandomTickStates(bool (*mayTick)(const BlockState &)) const;
 
     uint16_t getRandomTickYMask() const {

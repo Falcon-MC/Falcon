@@ -85,7 +85,6 @@ public:
 
     std::vector<int64_t> mActiveCenters;
     int mActiveTickDistance = -1;
-    std::vector<int64_t> mDeferredActorColumns;
     // a ticking area came or went: the columns are built again even with every player where it was
     bool mActiveColumnsStale = true;
     bool mEnoughPlayersSleeping = false;

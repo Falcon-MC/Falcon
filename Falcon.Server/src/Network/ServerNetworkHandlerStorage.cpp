@@ -340,10 +340,6 @@ void ServerNetworkHandler::autoSave(bool wait) {
     LOG_INFO(LogAreaID::Server, "Auto-saved the world in %lld ms", elapsed);
 }
 
-bool ServerNetworkHandler::syncActorPersistence(Level &level, const std::vector<int64_t> &activeColumns) {
-    return _syncActorPersistence(level, activeColumns, nullptr);
-}
-
 bool ServerNetworkHandler::_loadActiveColumnActors(Level &level, std::unordered_set<int64_t> &loaded, int64_t column) {
     if (loaded.count(column) != 0)
         return true;
@@ -359,10 +355,7 @@ bool ServerNetworkHandler::_loadActiveColumnActors(Level &level, std::unordered_
     return true;
 }
 
-bool ServerNetworkHandler::_syncActorPersistence(Level &level, const std::vector<int64_t> &activeColumns,
-                                                std::vector<int64_t> *deferredColumns) {
-    if (deferredColumns != nullptr)
-        deferredColumns->clear();
+bool ServerNetworkHandler::syncActorPersistence(Level &level, const std::vector<int64_t> &activeColumns) {
     if (!level.isStorageOpen())
         return false;
 
@@ -372,11 +365,8 @@ bool ServerNetworkHandler::_syncActorPersistence(Level &level, const std::vector
     bool deferred = false;
 
     for (const int64_t column: activeColumns) {
-        if (!_loadActiveColumnActors(level, loadedChunks, column)) {
+        if (!_loadActiveColumnActors(level, loadedChunks, column))
             deferred = true;
-            if (deferredColumns != nullptr)
-                deferredColumns->push_back(column);
-        }
     }
 
     std::vector<int64_t> unloaded;

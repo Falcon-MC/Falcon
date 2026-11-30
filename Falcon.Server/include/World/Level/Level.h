@@ -546,6 +546,8 @@ public:
 
     void setActiveColumns(std::vector<int64_t> columns);
 
+    std::vector<int64_t> takeNewlyResidentActiveColumns();
+
     bool isColumnActive(int32_t chunkX, int32_t chunkZ) const;
 
     // the same columns in rows of x, as a view source walks them
@@ -753,6 +755,7 @@ private:
     // sorted by z, then x: block ticks run chunk by chunk in this order
     std::vector<int64_t> mActiveColumnOrder;
     std::vector<const LevelChunk *> mActiveChunkOrder;
+    std::vector<int64_t> mNewlyResidentActiveColumns;
     std::deque<ChunkLoadResult> mCompletedChunks;
     // Copying a chunk duplicates its whole palette, so queued saves are copied within a small time budget.
     static constexpr std::chrono::milliseconds DEFERRED_SAVE_BUDGET{3};

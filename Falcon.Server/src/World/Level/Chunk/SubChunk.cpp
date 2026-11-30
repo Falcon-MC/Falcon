@@ -8,6 +8,7 @@
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "Core/NBT/NbtIo.h"
 #include "World/Level/Block/BlockNames.h"
+#include "World/Level/Block/LiquidView.h"
 
 #include <algorithm>
 #include <bit>
@@ -406,6 +407,13 @@ bool SubChunk::paletteMatches(PaletteQuery query, bool (*matches)(const BlockSta
     }
 
     return cached == 1;
+}
+
+bool SubChunk::mayHoldWater() const {
+    return paletteMatches(PaletteQuery::Water, [](const BlockState &state) {
+        const LiquidView liquid(state);
+        return liquid.isWater() || liquid.isBubbleColumn();
+    });
 }
 
 bool SubChunk::hasRandomTickStates(bool (*mayTick)(const BlockState &)) const {

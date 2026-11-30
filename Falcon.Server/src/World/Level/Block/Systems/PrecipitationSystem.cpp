@@ -29,10 +29,6 @@ namespace {
         return level.peekBlockPtr(position.x, position.y, position.z);
     }
 
-    bool isWaterSource(const BlockState *state) {
-        return state != nullptr && WaterBlock::isSource(*state);
-    }
-
     bool isWater(const BlockState *state) {
         return state != nullptr && WaterBlock::matches(state->mName);
     }
@@ -58,7 +54,7 @@ void PrecipitationSystem::tick(ServerNetworkHandler &owner, Level &level) {
         if (chunk == nullptr)
             continue;
 
-        tickColumn(level, (chunk->getX() << 4) + RandomTickSystem::nextInt(16),
+        tickColumn(level, *chunk, (chunk->getX() << 4) + RandomTickSystem::nextInt(16),
                    (chunk->getZ() << 4) + RandomTickSystem::nextInt(16));
     }
 }
@@ -91,17 +87,19 @@ bool PrecipitationSystem::isCold(Level &level, const Vector3i &position) {
     return temperature < COLD_TEMPERATURE;
 }
 
-void PrecipitationSystem::tickColumn(Level &level, int32_t x, int32_t z) {
-    const LevelChunk *chunk = level.peekChunkPtr(x >> 4, z >> 4);
-    if (chunk == nullptr)
+void PrecipitationSystem::tickColumn(Level &level, const LevelChunk &chunk, int32_t x, int32_t z) {
+    const int32_t minY = level.getMinY();
+    const int first = chunk.getFirstNetworkSubChunk();
+    const int count = chunk.getNetworkSubChunkCount();
+    // a dry column only needs a surface search if it could freeze
+    if (count == 1 && first == LevelChunk::subChunkIndexFor(minY) && !level.isRaining()
+        && !chunk.getSubChunk(first).mayHoldWater())
         return;
 
-    const int32_t minY = level.getMinY();
-    const int sections = chunk->getFirstNetworkSubChunk() + chunk->getNetworkSubChunkCount();
-    int32_t surface = std::min(level.getMaxY(), LevelChunk::MIN_Y + sections * 16 - 1);
+    int32_t surface = std::min(level.getMaxY(), LevelChunk::MIN_Y + (first + count) * 16 - 1);
     while (surface >= minY) {
         const int index = LevelChunk::subChunkIndexFor(surface);
-        const auto &section = chunk->getSubChunk(index);
+        const auto &section = chunk.getSubChunk(index);
         const int32_t bottom = LevelChunk::MIN_Y + index * 16;
         const int top = section.getHighestBlockY(x & 15, z & 15, std::max(0, minY - bottom), surface - bottom);
         if (top >= 0) {
@@ -117,7 +115,7 @@ void PrecipitationSystem::tickColumn(Level &level, int32_t x, int32_t z) {
     const Vector3i below(x, surface, z);
     const Vector3i top(x, surface + 1, z);
 
-    if (shouldFreeze(level, below))
+    if (WaterBlock::isSource(chunk.getBlock(x & 15, surface, z & 15)) && shouldFreeze(level, below))
         BlockChangeSystem::change(level, below, BlockState(IceBlock::IDENTIFIER), BlockChangeCause::Form, true);
 
     if (level.isRaining() && level.canRainAt(x, z) && shouldSnow(level, top))
@@ -125,7 +123,7 @@ void PrecipitationSystem::tickColumn(Level &level, int32_t x, int32_t z) {
 }
 
 bool PrecipitationSystem::shouldFreeze(Level &level, const Vector3i &position) {
-    if (!isInRange(level, position) || !isWaterSource(stateAt(level, position)) || !isCold(level, position))
+    if (!isCold(level, position))
         return false;
 
     if (RandomTickSystem::getBlockLight(level, position) >= MAX_FREEZE_LIGHT)

@@ -1336,9 +1336,6 @@ private:
 
     void _tickOverworld(World &world);
 
-    bool _syncActorPersistence(Level &level, const std::vector<int64_t> &activeColumns,
-                               std::vector<int64_t> *deferred);
-
     bool _loadActiveColumnActors(Level &level, std::unordered_set<int64_t> &loaded, int64_t column);
 
     void _tickDimension(World &world, Level &level);

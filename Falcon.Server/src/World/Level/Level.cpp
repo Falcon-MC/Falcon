@@ -26,6 +26,7 @@
 #include <array>
 #include <atomic>
 #include <algorithm>
+#include <bit>
 #include <bitset>
 #include <cmath>
 #include <cstdlib>
@@ -93,7 +94,7 @@ namespace {
         return (int32_t) (left >> 32) < (int32_t) (right >> 32);
     }
 
-    // Actor and block queries often revisit a handful of neighbouring chunks.
+    // player ticks, redstone and visibility revisit the same chunks in separate passes
     struct ChunkMemo {
         const Level *mLevel = nullptr;
         int64_t mKey = 0;
@@ -101,9 +102,10 @@ namespace {
         uint64_t mEpoch = 0;
     };
     ChunkMemo &chunkMemo(int64_t key) {
-        thread_local std::array<ChunkMemo, 16> entries;
-        const uint64_t packed = (uint64_t) key;
-        return entries[(packed ^ ((packed >> 32) * 13)) & (entries.size() - 1)];
+        static constexpr size_t buckets = 2048;
+        thread_local std::array<ChunkMemo, buckets> entries;
+        const uint64_t mixed = (uint64_t) key * UINT64_C(0x9e3779b97f4a7c15);
+        return entries[mixed >> (64 - std::countr_zero(buckets))];
     }
 
     // a level without a server (tools, tests) tells no one
@@ -191,6 +193,7 @@ Level &Level::operator=(Level &&other) noexcept {
     mActiveColumns = std::move(other.mActiveColumns);
     mActiveColumnOrder = std::move(other.mActiveColumnOrder);
     mActiveChunkOrder = std::move(other.mActiveChunkOrder);
+    mNewlyResidentActiveColumns = std::move(other.mNewlyResidentActiveColumns);
     mCompletedChunks = std::move(other.mCompletedChunks);
     mDeferredSaves = std::move(other.mDeferredSaves);
     mIdleSaves = std::move(other.mIdleSaves);
@@ -1507,8 +1510,19 @@ void Level::_trackActiveChunk(int64_t column, const LevelChunk *chunk) {
         return;
 
     const auto position = std::lower_bound(mActiveColumnOrder.begin(), mActiveColumnOrder.end(), column, inViewOrder);
-    if (position != mActiveColumnOrder.end() && *position == column)
-        mActiveChunkOrder[(size_t) (position - mActiveColumnOrder.begin())] = chunk;
+    if (position == mActiveColumnOrder.end() || *position != column)
+        return;
+
+    mActiveChunkOrder[(size_t) (position - mActiveColumnOrder.begin())] = chunk;
+    if (chunk != nullptr && mDimension == DimensionType::Overworld && mOwner != nullptr && mStorage.isOpen())
+        mNewlyResidentActiveColumns.push_back(column);
+}
+
+std::vector<int64_t> Level::takeNewlyResidentActiveColumns() {
+    std::vector<int64_t> columns;
+    columns.swap(mNewlyResidentActiveColumns);
+    std::sort(columns.begin(), columns.end(), inViewOrder);
+    return columns;
 }
 
 void Level::setActiveColumns(std::vector<int64_t> columns) {

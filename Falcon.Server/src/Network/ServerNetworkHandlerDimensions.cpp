@@ -112,16 +112,19 @@ void ServerNetworkHandler::_tickOverworld(World &world) {
         level.setActiveColumns(std::move(activeColumns));
     }
 
-    // chunks still on their way keep the actors pending: the columns themselves have not moved
-    if (viewMoved || !world.mDeferredActorColumns.empty()) {
+    // square simulation corners may never enter a player's view; retry when terrain actually arrives
+    const std::vector<int64_t> residentColumns = level.takeNewlyResidentActiveColumns();
+    if (viewMoved || !residentColumns.empty()) {
         mProfiler.beginSection(ProfilerSection::ActorPersistence);
         if (viewMoved) {
-            _syncActorPersistence(level, level.getActiveColumnOrder(), &world.mDeferredActorColumns);
+            syncActorPersistence(level, level.getActiveColumnOrder());
         } else {
             auto &loaded = world.getActorLoadedChunks(DimensionType::Overworld);
-            std::erase_if(world.mDeferredActorColumns, [&](int64_t column) {
-                return _loadActiveColumnActors(level, loaded, column);
-            });
+            const auto &active = level.getActiveColumns();
+            for (const int64_t column: residentColumns) {
+                if (active.count(column) != 0)
+                    _loadActiveColumnActors(level, loaded, column);
+            }
         }
         mProfiler.endSection(ProfilerSection::ActorPersistence);
     }
