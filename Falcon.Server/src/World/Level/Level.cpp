@@ -262,6 +262,8 @@ bool Level::openStorage(const std::string &worldsDirectory) {
             mExperiments = readExperiments(levelDat);
             mBonusChestEnabled = levelDat.getByte("bonusChestEnabled", 0) != 0;
             mBonusChestSpawned = levelDat.getByte("bonusChestSpawned", 0) != 0;
+            mEducationFeaturesEnabled = levelDat.getByte("educationFeaturesEnabled", 0) != 0;
+            mEducationOffer = levelDat.getInt("eduOffer", 0);
 
             if (levelDat.contains("SpawnY") && levelDat.getInt("SpawnY") != UNSET_SPAWN_Y)
                 setSpawnPosition(

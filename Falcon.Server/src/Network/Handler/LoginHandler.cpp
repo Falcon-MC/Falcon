@@ -767,6 +767,8 @@ void LoginHandler::sendStartGame(ServerNetworkHandler &owner, ServerPlayer &play
     startGame.mBlockNetworkIdsHashed = owner.getProperties().getBlockNetworkIdsAreHashes();
     startGame.mInventoriesServerAuthoritative = true;
     startGame.mExperiments = enabledExperiments(owner);
+    startGame.mEduFeaturesEnabled = owner.getLevel().isEducationFeaturesEnabled();
+    startGame.mEduEditionOffers = (uint32_t) owner.getLevel().getEducationOffer();
     startGame.mExperimentsPreviouslyToggled = true;
     startGame.mRewindHistorySize = 40;
 
