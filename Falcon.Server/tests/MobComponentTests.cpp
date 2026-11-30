@@ -1,6 +1,11 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Server/PropertiesSettings.h"
 #include "Server/ServerPaths.h"
+#include "World/Actor/AI/Goal/BreedGoal.h"
+#include "World/Actor/AI/Goal/LayEggGoal.h"
+#include "World/Actor/AI/Goal/PlayDeadGoal.h"
+#include "World/Actor/AI/Goal/SwimUpForBreathGoal.h"
+#include "World/Actor/AI/Goal/TimerFlagGoal.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/KnockbackRules.h"
 #include "World/Actor/Mob/MobActor.h"
@@ -8,6 +13,9 @@
 #include "World/Actor/Movement/Systems/BlockClimberSystem.h"
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/MobEffect.h"
+#include "World/Actor/Player/ServerPlayer.h"
+#include "World/Level/Block/FrogSpawnBlock.h"
+#include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
@@ -55,6 +63,164 @@ namespace {
             return *mob;
         }
     };
+
+    void dolphinSurfacesForBreath(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 0; x < 3; ++x) {
+            for (int32_t z = 0; z < 3; ++z) {
+                for (int32_t y = 100; y < 104; ++y)
+                    arena.mLevel->setBlockState(x, y, z, BlockState("minecraft:water"));
+            }
+        }
+        MobActor &dolphin = arena.spawn("minecraft:dolphin", Vector3f(1.5f, 100.0f, 1.5f));
+        SwimUpForBreathGoal goal(dolphin.getMovementSpeed() * 1.4f, 4, 16, LiquidMaterial::Water);
+        require(!goal.canUse(arena.mOwner, dolphin), "a dolphin with full supply tried to surface");
+        dolphin.setAirSupply(150);
+        require(!goal.canUse(arena.mOwner, dolphin), "the shallow-water breathing threshold should be exclusive");
+        dolphin.setAirSupply(149);
+        require(goal.canUse(arena.mOwner, dolphin), "a submerged dolphin with low air did not try to surface");
+        goal.start(arena.mOwner, dolphin);
+        dolphin.getNavigation().tick(arena.mOwner, dolphin);
+        require(dolphin.getNavigation().getPath() != nullptr, "a dolphin found no path toward open air");
+        dolphin.setAirSupply(dolphin.getMaxAirSupply());
+        require(!goal.canContinueToUse(arena.mOwner, dolphin), "a dolphin with refilled air kept trying to surface");
+    }
+
+    void axolotlPlaysDeadAfterAllowedDamage(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t y = 100; y < 103; ++y)
+            arena.mLevel->setBlockState(2, y, 2, BlockState("minecraft:water"));
+        MobActor &axolotl = arena.spawn("minecraft:axolotl", Vector3f(2.5f, 100.0f, 2.5f));
+        MobActor &drowned = arena.spawn("minecraft:drowned", Vector3f(3.5f, 100.0f, 2.5f));
+        PlayDeadGoal::Settings settings;
+        settings.mDamageCauses = {"entity_attack"};
+        settings.mFilters = std::shared_ptr<json::Value>(json::parse(R"({"test":"in_water","value":true})"));
+        settings.mDuration = 200;
+        settings.mForceBelowHealth = 8;
+        settings.mRegeneration = true;
+        PlayDeadGoal goal(std::move(settings));
+        axolotl.setHealth(7);
+        ActorDamageSource source;
+        source.mCause = "fall";
+        axolotl.setLastHurtSource(source);
+        axolotl.onDamaged(arena.mOwner, nullptr);
+        require(!goal.canUse(arena.mOwner, axolotl), "a fall triggered play-dead");
+        source.mCause = "entity_attack";
+        axolotl.setLastHurtSource(source);
+        axolotl.onDamaged(arena.mOwner, &drowned);
+        require(goal.canUse(arena.mOwner, axolotl), "valid damage at low health did not trigger play-dead");
+        goal.start(arena.mOwner, axolotl);
+        require(axolotl.getFlags().get(ActorFlag::PlayingDead) && axolotl.hasEffect(MobEffectId::Regeneration)
+                        && !drowned.canTarget(axolotl),
+                "playing dead omitted its flag, regeneration or targeting protection");
+        goal.stop(arena.mOwner, axolotl);
+        require(!axolotl.getFlags().get(ActorFlag::PlayingDead) && drowned.canTarget(axolotl),
+                "an axolotl stayed untargetable after play-dead");
+    }
+
+    void frogCroaksOnLand(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &frog = arena.spawn("minecraft:frog", Vector3f(2.5f, 100.0f, 2.5f));
+        const auto dry = std::shared_ptr<json::Value>(json::parse(R"({"test":"in_water","value":false})"));
+        TimerFlagGoal delay(ActorFlag::Croaking, 1, 1, 200, 200, {}, {}, 0, dry, true);
+        require(!delay.canUse(arena.mOwner, frog), "croaking skipped its initial interval");
+        TimerFlagGoal croak(ActorFlag::Croaking, 1, 1, 0, 0, {}, {}, 0, dry, true);
+        require(croak.canUse(arena.mOwner, frog), "a dry frog did not croak");
+        croak.start(arena.mOwner, frog);
+        require(frog.getFlags().get(ActorFlag::Croaking), "the croak flag was not sent");
+        for (int32_t y = 100; y < 103; ++y)
+            arena.mLevel->setBlockState(2, y, 2, BlockState("minecraft:water"));
+        require(!croak.canContinueToUse(arena.mOwner, frog), "a frog kept croaking underwater");
+        croak.stop(arena.mOwner, frog);
+        require(!frog.getFlags().get(ActorFlag::Croaking), "the croak flag stayed set");
+    }
+
+    void turtleLaysOnSand(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 0; x < 5; ++x) {
+            for (int32_t z = 0; z < 5; ++z)
+                arena.mLevel->setBlockState(x, 99, z, BlockState("minecraft:sand"));
+        }
+        MobActor &turtle = arena.spawn("minecraft:turtle", Vector3f(2.5f, 100.0f, 2.5f));
+        BaseMoveToBlockGoal::Settings move;
+        move.mSearchRange = 2;
+        move.mGoalRadius = 2.0f;
+        LayEggGoal goal(move, "minecraft:turtle_egg", {"minecraft:sand"}, 2, {}, {});
+        require(goal.canUse(arena.mOwner, turtle), "the turtle did not find a reachable sandy site");
+        goal.start(arena.mOwner, turtle);
+        goal.tick(arena.mOwner, turtle);
+        require(goal.canContinueToUse(arena.mOwner, turtle), "the turtle laid the egg before the delay");
+        goal.tick(arena.mOwner, turtle);
+        require(arena.mLevel->getBlockState(2, 100, 2).mName == "minecraft:turtle_egg", "the turtle did not lay an egg");
+    }
+
+    void frogBreedingEnablesEggLaying(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        const NetworkIdentifier id("frog breeder", 99);
+        auto &player = arena.mOwner.getPlayers().try_emplace(id, id, 99).first->second;
+        player.moveToLevel(*arena.mLevel);
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.getInventoryManager().attach(&player, &arena.mOwner);
+        MobActor &first = arena.spawn("minecraft:frog", Vector3f(2.5f, 100.0f, 2.5f));
+        MobActor &second = arena.spawn("minecraft:frog", Vector3f(3.5f, 100.0f, 2.5f));
+        for (auto *frog: {&first, &second}) {
+            frog->startDefinition(arena.mOwner);
+            player.getInventory().setItem(0, arena.mOwner.createItemStack("minecraft:slime_ball", 1));
+            require(frog->onInteract(arena.mOwner, player) && frog->isInLove(), "a frog did not accept a slimeball");
+        }
+        BreedGoal breed(1.0f);
+        require(breed.canUse(arena.mOwner, first), "the frogs did not find each other");
+        breed.start(arena.mOwner, first);
+        for (int32_t tick = 0; tick < 60; ++tick)
+            breed.tick(arena.mOwner, first);
+        require(!first.isInLove() && !second.isInLove() && first.getComponent("minecraft:behavior.lay_egg") != nullptr,
+                "breeding did not activate egg laying");
+        for (const auto &entry: arena.mOwner.getActors())
+            require(entry.second->getTypeId() != "minecraft:tadpole", "breeding skipped frogspawn");
+    }
+
+    void frogLaysOverSourceWater(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 0; x < 5; ++x) {
+            for (int32_t z = 0; z < 5; ++z) {
+                arena.mLevel->setBlockState(x, 98, z, BlockState("minecraft:stone"));
+                arena.mLevel->setBlockState(x, 99, z, BlockState("minecraft:water"));
+            }
+        }
+        MobActor &frog = arena.spawn("minecraft:frog", Vector3f(2.5f, 99.0f, 2.5f));
+        BaseMoveToBlockGoal::Settings move;
+        move.mSearchRange = 2;
+        move.mSearchHeight = 2;
+        move.mGoalRadius = 1.7f;
+        LayEggGoal goal(move, "minecraft:frog_spawn", {"minecraft:water"}, 1, {}, {});
+        require(goal.canUse(arena.mOwner, frog), "the frog did not find a source-water site");
+        goal.start(arena.mOwner, frog);
+        goal.tick(arena.mOwner, frog);
+        const Vector3i spawn(2, 100, 2);
+        require(arena.mLevel->getBlockState(spawn.x, spawn.y, spawn.z).mName == "minecraft:frog_spawn"
+                        && arena.mLevel->isUpdateScheduled(spawn),
+                "the frog did not lay frogspawn and schedule its hatch");
+    }
+
+    void frogspawnHatches(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        Level &level = *arena.mLevel;
+        const Vector3i position(2, 101, 2);
+        level.setBlockState(2, 100, 2, BlockState("minecraft:water"));
+        level.setBlockState(2, 101, 2, BlockState("minecraft:frog_spawn"));
+        FrogSpawnBlock spawn(VanillaBlocks::FROG_SPAWN());
+        require(FrogSpawnBlock::canRestAt(level, position), "frogspawn rejected source water");
+        FrogSpawnBlock::scheduleHatch(level, position);
+        require(level.isUpdateScheduled(position), "frogspawn did not schedule its hatch");
+        spawn.onScheduledUpdate(arena.mOwner, level, position, level.getBlockState(2, 101, 2));
+        require(level.getBlockState(2, 101, 2).mName == "minecraft:air", "frogspawn remained after hatching");
+        int32_t tadpoles = 0;
+        for (const auto &entry: arena.mOwner.getActors()) {
+            if (entry.second->getTypeId() == "minecraft:tadpole")
+                ++tadpoles;
+        }
+        require(tadpoles >= 2 && tadpoles <= 6, "frogspawn hatched an invalid number of tadpoles");
+    }
 
     void effectImmunity(const std::filesystem::path &directory) {
         Arena arena(directory);
@@ -175,6 +341,13 @@ int main() {
         std::filesystem::create_directories(directory);
         ServerPaths::setRoot(directory);
         EntityDefinitions::initialize();
+        dolphinSurfacesForBreath(directory);
+        axolotlPlaysDeadAfterAllowedDamage(directory);
+        frogCroaksOnLand(directory);
+        turtleLaysOnSand(directory);
+        frogBreedingEnablesEggLaying(directory);
+        frogLaysOverSourceWater(directory);
+        frogspawnHatches(directory);
         effectImmunity(directory);
         blockClimber(directory);
         drownedKnockback(directory);

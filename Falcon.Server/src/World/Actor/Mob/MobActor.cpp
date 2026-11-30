@@ -3120,7 +3120,8 @@ Actor *MobActor::getTarget(ServerNetworkHandler &owner) const {
 }
 
 bool MobActor::canTarget(const Actor &actor) const {
-    if (&actor == this || !actor.sharesLevelWith(*this) || !actor.isAlive() || actor.isDead())
+    if (&actor == this || !actor.sharesLevelWith(*this) || !actor.isAlive() || actor.isDead()
+        || actor.getFlags().get(ActorFlag::PlayingDead))
         return false;
 
     const ServerPlayer *player = dynamic_cast<const ServerPlayer *>(&actor);

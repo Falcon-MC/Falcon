@@ -1,6 +1,7 @@
 #include "World/Actor/AI/Goal/TimerFlagGoal.h"
 
 #include "World/Actor/Definition/EntityEvents.h"
+#include "World/Actor/Definition/EntityFilter.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "Network/ServerNetworkHandler.h"
 
@@ -17,9 +18,11 @@ namespace {
 
 TimerFlagGoal::TimerFlagGoal(ActorFlag flag, int32_t minDuration, int32_t maxDuration, int32_t minCooldown,
                              int32_t maxCooldown, std::shared_ptr<json::Value> onStart,
-                             std::shared_ptr<json::Value> onEnd, uint8_t controlFlags)
+                             std::shared_ptr<json::Value> onEnd, uint8_t controlFlags,
+                             std::shared_ptr<json::Value> filters, bool delayFirst)
         : mFlag(flag), mMinDuration(minDuration), mMaxDuration(maxDuration), mMinCooldown(minCooldown),
-          mMaxCooldown(maxCooldown), mOnStart(std::move(onStart)), mOnEnd(std::move(onEnd)) {
+          mMaxCooldown(maxCooldown), mOnStart(std::move(onStart)), mOnEnd(std::move(onEnd)),
+          mFilters(std::move(filters)), mDelayFirst(delayFirst) {
     setRequiredControlFlags(controlFlags);
 }
 
@@ -38,16 +41,23 @@ void TimerFlagGoal::_setFlag(ServerNetworkHandler &owner, MobActor &mob, bool va
     owner.syncActorFlags(mob);
 }
 
-bool TimerFlagGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
-    (void) mob;
+bool TimerFlagGoal::_passesFilters(ServerNetworkHandler &owner, MobActor &mob) const {
+    return mFilters == nullptr || EntityFilter::test(*mFilters, owner, mob);
+}
 
-    return owner.getCurrentTick() >= mCooldownEndTick;
+bool TimerFlagGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
+    if (!_passesFilters(owner, mob)) {
+        mCooldownEndTick = 0;
+        return false;
+    }
+    const int64_t now = owner.getCurrentTick();
+    if (mDelayFirst && mCooldownEndTick == 0)
+        mCooldownEndTick = now + _roll(mMinCooldown, mMaxCooldown);
+    return now >= mCooldownEndTick;
 }
 
 bool TimerFlagGoal::canContinueToUse(ServerNetworkHandler &owner, MobActor &mob) {
-    (void) mob;
-
-    return owner.getCurrentTick() < mEndTick;
+    return owner.getCurrentTick() < mEndTick && _passesFilters(owner, mob);
 }
 
 void TimerFlagGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
@@ -57,7 +67,7 @@ void TimerFlagGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
 }
 
 void TimerFlagGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
-    mCooldownEndTick = owner.getCurrentTick() + std::max(1, _roll(mMinCooldown, mMaxCooldown));
+    mCooldownEndTick = mDelayFirst ? 0 : owner.getCurrentTick() + std::max(1, _roll(mMinCooldown, mMaxCooldown));
     _setFlag(owner, mob, false);
     EntityEvents::fireTrigger(owner, mob, mOnEnd.get());
 }
