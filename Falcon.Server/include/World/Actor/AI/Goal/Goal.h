@@ -2,6 +2,10 @@
 
 #include <cstdint>
 
+namespace json {
+    struct Value;
+}
+
 class MobActor;
 class ServerNetworkHandler;
 
@@ -37,6 +41,10 @@ public:
     // without one (zombie, drowned) a mob sinks and walks on the bottom
     virtual bool keepsAfloat() const {
         return false;
+    }
+
+    virtual const json::Value *getRebuildKey() const {
+        return nullptr;
     }
 
     uint8_t getRequiredControlFlags() const {

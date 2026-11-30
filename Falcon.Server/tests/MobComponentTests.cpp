@@ -4,6 +4,7 @@
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/KnockbackRules.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/AI/Goal/SearchAndDigGoal.h"
 #include "World/Actor/Movement/Systems/BlockClimberSystem.h"
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/MobEffect.h"
@@ -94,6 +95,42 @@ namespace {
                 "scaffolding over air counted as descending");
     }
 
+    void snifferContinuesAfterComponentChange(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 0; x < 5; ++x) {
+            for (int32_t z = 0; z < 5; ++z)
+                arena.mLevel->setBlockState(x, 99, z, BlockState("minecraft:dirt"));
+        }
+        MobActor &sniffer = arena.spawn("minecraft:sniffer", Vector3f(2.5f, 100.0f, 2.5f));
+        const auto definition = std::unique_ptr<json::Value>(json::parse("{}"));
+        BaseMoveToBlockGoal::Settings move;
+        move.mSearchRange = 2;
+        move.mGoalRadius = 2.0f;
+        SearchAndDigGoal::DigSettings dig;
+        dig.mBlocks = {"minecraft:dirt"};
+        dig.mMinDigTicks = dig.mMaxDigTicks = 3;
+        dig.mDropTick = 2;
+        dig.mLootTable = "loot_tables/gameplay/entities/sniffer_seeds.json";
+        dig.mDigStarted = std::shared_ptr<json::Value>(json::parse(R"({"event":"on_digging_start","target":"self"})"));
+        dig.mFound = std::shared_ptr<json::Value>(json::parse(R"({"event":"on_item_found","target":"self"})"));
+        sniffer.addComponentGroup("pushable");
+        GoalSelector selector;
+        selector.addGoal(5, std::make_unique<SearchAndDigGoal>(move, dig, *definition));
+        selector.tick(arena.mOwner, sniffer);
+        require(sniffer.getFlags().get(ActorFlag::Digging)
+                        && sniffer.getComponent("minecraft:pushable_by_entity") == nullptr,
+                "a sniffer did not start digging");
+
+        GoalSelector rebuilt;
+        rebuilt.addGoal(5, std::make_unique<SearchAndDigGoal>(move, dig, *definition));
+        selector.rebuild(arena.mOwner, sniffer, std::move(rebuilt));
+        selector.tick(arena.mOwner, sniffer);
+        require(sniffer.getComponent("minecraft:behavior.timer_flag_3") != nullptr,
+                "rebuilding the goals reset the sniffer's dig progress");
+        selector.tick(arena.mOwner, sniffer);
+        require(!sniffer.getFlags().get(ActorFlag::Digging), "a sniffer kept digging after its timer ended");
+    }
+
     void mobKnockbackLift(const std::filesystem::path &directory) {
         Arena arena(directory);
         MobActor &zombie = arena.spawn("minecraft:zombie", Vector3f(0.5f, 100.0f, 0.5f));
@@ -142,6 +179,7 @@ int main() {
         blockClimber(directory);
         drownedKnockback(directory);
         mobKnockbackLift(directory);
+        snifferContinuesAfterComponentChange(directory);
         std::cout << "mob component checks passed\n";
     } catch (const std::exception &error) {
         std::cout << error.what() << '\n';

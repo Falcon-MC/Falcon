@@ -80,6 +80,7 @@
 #include "World/Actor/AI/Goal/RandomStrollGoal.h"
 #include "World/Actor/AI/Goal/RiseToLiquidLevelGoal.h"
 #include "World/Actor/AI/Goal/RandomSwimGoal.h"
+#include "World/Actor/AI/Goal/SearchAndDigGoal.h"
 #include "World/Actor/AI/Goal/RangedAttackGoal.h"
 #include "World/Actor/AI/Goal/ReceiveLoveGoal.h"
 #include "World/Actor/AI/Goal/RunAroundLikeCrazyGoal.h"
@@ -1632,6 +1633,42 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
             settings.mFilters.push_back(cloneOf(types->get("filters")));
         }
         return std::make_unique<ShareItemsGoal>(std::move(settings));
+    }
+
+    if (behavior == "random_search_and_dig") {
+        const auto *blocks = component.get("target_blocks");
+        if (blocks == nullptr || !blocks->isArray())
+            return nullptr;
+
+        BaseMoveToBlockGoal::Settings move;
+        move.mSpeed = speed;
+        move.mSearchRange = (int32_t) std::clamp(numberOf(component, "search_range_xz", 0.0f), 0.0f, 64.0f);
+        move.mSearchHeight = (int32_t) std::clamp(numberOf(component, "search_range_y", 0.0f), 0.0f, 32.0f);
+        move.mSearchCount = (int32_t) std::clamp(numberOf(component, "find_valid_position_retries", 1.0f), 1.0f, 32.0f);
+        move.mGoalRadius = std::clamp(numberOf(component, "goal_radius", 2.0f), 0.25f, 4.0f);
+
+        SearchAndDigGoal::DigSettings dig;
+        for (const auto &block: blocks->mArray) {
+            const std::string name = block->string();
+            if (!name.empty())
+                dig.mBlocks.push_back(name);
+        }
+        if (dig.mBlocks.empty())
+            return nullptr;
+        dig.mLootTable = stringOf(component, "item_table");
+        dig.mMinDigTicks = std::max(1, secondsToTicks(
+                std::clamp(rangeValue(component, "digging_duration_range", "min", 0.0f), 0.0f, 60.0f)));
+        dig.mMaxDigTicks = std::max(dig.mMinDigTicks, secondsToTicks(
+                std::clamp(rangeValue(component, "digging_duration_range", "max", 0.0f), 0.0f, 60.0f)));
+        dig.mDropTick = secondsToTicks(std::clamp(numberOf(component, "spawn_item_after_seconds", 0.0f), 0.0f, 60.0f));
+        dig.mDropOffset = std::clamp(numberOf(component, "spawn_item_pos_offset", 0.0f), 0.0f, 8.0f);
+        dig.mSearchStarted = cloneOf(component.get("on_searching_start"));
+        dig.mSearchFailed = cloneOf(component.get("on_fail_during_searching"));
+        dig.mDigStarted = cloneOf(component.get("on_digging_start"));
+        dig.mDigFailed = cloneOf(component.get("on_fail_during_digging"));
+        dig.mFound = cloneOf(component.get("on_item_found"));
+        dig.mSucceeded = cloneOf(component.get("on_success"));
+        return std::make_unique<SearchAndDigGoal>(move, std::move(dig), component);
     }
 
     if (behavior == "harvest_farm_block") {
