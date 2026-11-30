@@ -84,11 +84,13 @@ void ChunkWorker::start(size_t threadCount) {
         mQueues.push_back(std::unique_ptr<TaskQueue<ChunkTask>>(new TaskQueue<ChunkTask>()));
 
     mSources.clear();
-    mSources.reserve(count);
     mTerrainCache.reset(new TerrainCache(mGenerator));
-    for (size_t i = 0; i < count; ++i)
-        mSources.push_back(std::unique_ptr<GeneratorChunkSource>(
-                new GeneratorChunkSource(mGenerator.getSeed(), mGenerator.getDimensionType(), *mTerrainCache)));
+    if (mGenerator.hasDecoration()) {
+        mSources.reserve(count);
+        for (size_t i = 0; i < count; ++i)
+            mSources.push_back(std::unique_ptr<GeneratorChunkSource>(
+                    new GeneratorChunkSource(mGenerator.getSeed(), mGenerator.getDimensionType(), *mTerrainCache)));
+    }
 
     mRunning.store(true);
     mDiscardGeneration.store(false);
@@ -362,7 +364,15 @@ void ChunkWorker::_finishChunk(std::unique_ptr<LevelChunk> chunk, size_t sourceI
         }
     };
 
-    if (generated && sourceIndex >= mSources.size()) {
+    if (!mGenerator.hasDecoration()) {
+        if (generated)
+            mGenerator.generate(*chunk);
+        const bool wasUnpopulated = !chunk->isPopulated();
+        chunk->setPopulated(true);
+        applySpilled();
+        if (wasUnpopulated)
+            chunk->markDirty();
+    } else if (generated && sourceIndex >= mSources.size()) {
         *chunk = mTerrainCache->terrain(result.mX, result.mZ);
         applySpilled();
     } else if (!chunk->isPopulated() && sourceIndex < mSources.size()) {

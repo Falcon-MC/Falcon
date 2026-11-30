@@ -243,6 +243,35 @@ namespace {
         return change;
     }
 
+    void workersLeaveFlatTerrainUndecorated() {
+        const auto generator = DimensionFactory::createGenerator(DimensionType::Overworld, SEED,
+                                                                  DimensionFactory::GeneratorType::Flat);
+        LevelStorage storage;
+        ChunkWorker worker(*generator, storage);
+        worker.start(2);
+
+        std::vector<GeneratedBlockChange> noChanges;
+        require(worker.requestLoad(7, -4, noChanges), "the clean flat chunk load was refused");
+        ChunkLoadResult clean = awaitResult(worker);
+        require(clean.mChunk != nullptr && clean.mGenerated && clean.mChunk->isPopulated() && !clean.mChunk->isDirty(),
+                "pristine flat terrain should not be queued for saving");
+
+        const GeneratedBlockChange gold = goldAt(8, -4);
+        std::vector<GeneratedBlockChange> parked{gold};
+        require(worker.requestLoad(8, -4, parked), "the flat chunk load was refused");
+        ChunkLoadResult fresh = awaitResult(worker);
+        require(fresh.mChunk != nullptr && fresh.mGenerated && fresh.mChunk->isPopulated(),
+                "the flat chunk was not ready");
+        LevelChunk expected(8, -4);
+        generator->generate(expected);
+        expected.setBlock(3, 300, 5, *gold.mState);
+        require(hashBlocks(*fresh.mChunk) == hashBlocks(expected), "the worker changed the flat terrain");
+        require(fresh.mChunk->isDirty(), "the flat chunk with a parked block was not queued for saving");
+        require(fresh.mBlockActors.empty() && fresh.mEntities.empty() && worker.getDecorationCount() == 0,
+                "the worker decorated flat terrain");
+        worker.stop();
+    }
+
     void workersFinishChunks() {
         const std::filesystem::path worlds = std::filesystem::temp_directory_path()
                                              / ("falcon-decoration-order-"
@@ -319,6 +348,7 @@ int main() {
     check("a decoration's write needs the block it saw", writesNeedTheBlockSeen);
     check("decorations write into their neighbours", writesReachNeighbours);
     check("request orders and threads give the same chunks", ordersAgree);
+    check("workers leave flat terrain undecorated", workersLeaveFlatTerrainUndecorated);
     check("workers finish chunks with their parked blocks", workersFinishChunks);
 
     BedrockLog::flush();

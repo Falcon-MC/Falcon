@@ -213,8 +213,10 @@ void Profiler::recordPlayer(const std::string &name, double milliseconds, uint32
     if (!mActive)
         return;
 
-    ProfilerPlayerStats &stats = mPlayers[name];
-    stats.mName = name;
+    auto [entry, inserted] = mPlayers.try_emplace(name);
+    ProfilerPlayerStats &stats = entry->second;
+    if (inserted)
+        stats.mName = name;
     stats.mTotalMs += milliseconds;
     stats.mTicks++;
     stats.mChunksSent += chunksSent;

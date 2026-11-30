@@ -1,6 +1,7 @@
 #include "World/Level/Block/Systems/FireBlocksFetch.h"
 
 #include "World/Level/Block/Block.h"
+#include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/FireBlock.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Level.h"
@@ -27,7 +28,8 @@ FireContact FireBlocksFetch::at(Level &level, const Vector3f &feet) {
             for (int32_t z = minZ; z <= maxZ; ++z) {
                 // unloaded chunk: no fire; a lookup would generate it on the main thread for an actor outrunning terrain
                 const BlockState *state = level.peekBlockPtr(x, y, z);
-                if (state == nullptr || VanillaBlocks::getAs<FireBlock>(state->mName) == nullptr)
+                if (state == nullptr || state->mName == BlockNames::AIR
+                    || dynamic_cast<const FireBlock *>(VanillaBlocks::fromState(*state)) == nullptr)
                     continue;
 
                 return FireContact{true, state->mName == "minecraft:soul_fire" ? 2.0f : 1.0f, Vector3i(x, y, z)};

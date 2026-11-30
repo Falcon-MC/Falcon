@@ -1336,6 +1336,8 @@ private:
 
     void _tickOverworld(World &world);
 
+    bool _loadActiveColumnActors(Level &level, std::unordered_set<int64_t> &loaded, int64_t column);
+
     void _tickDimension(World &world, Level &level);
 
     void _processChunkUnloads(Level &level);

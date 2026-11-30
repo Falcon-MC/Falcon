@@ -340,6 +340,21 @@ void ServerNetworkHandler::autoSave(bool wait) {
     LOG_INFO(LogAreaID::Server, "Auto-saved the world in %lld ms", elapsed);
 }
 
+bool ServerNetworkHandler::_loadActiveColumnActors(Level &level, std::unordered_set<int64_t> &loaded, int64_t column) {
+    if (loaded.count(column) != 0)
+        return true;
+
+    const int32_t chunkX = (int32_t) (column >> 32);
+    const int32_t chunkZ = (int32_t) (column & 0xffffffff);
+    if (!level.isChunkResident(chunkX, chunkZ))
+        return false;
+
+    loadActorsForChunk(level, chunkX, chunkZ);
+    loadBlockActorsForChunk(level, chunkX, chunkZ);
+    loaded.insert(column);
+    return true;
+}
+
 bool ServerNetworkHandler::syncActorPersistence(Level &level, const std::vector<int64_t> &activeColumns) {
     if (!level.isStorageOpen())
         return false;
@@ -350,19 +365,8 @@ bool ServerNetworkHandler::syncActorPersistence(Level &level, const std::vector<
     bool deferred = false;
 
     for (const int64_t column: activeColumns) {
-        if (loadedChunks.count(column) != 0)
-            continue;
-
-        const int32_t chunkX = (int32_t) (column >> 32);
-        const int32_t chunkZ = (int32_t) (column & 0xffffffff);
-        if (!level.isChunkResident(chunkX, chunkZ)) {
+        if (!_loadActiveColumnActors(level, loadedChunks, column))
             deferred = true;
-            continue;
-        }
-
-        loadActorsForChunk(level, chunkX, chunkZ);
-        loadBlockActorsForChunk(level, chunkX, chunkZ);
-        loadedChunks.insert(column);
     }
 
     std::vector<int64_t> unloaded;

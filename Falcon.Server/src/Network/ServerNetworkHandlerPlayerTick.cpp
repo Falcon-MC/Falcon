@@ -21,11 +21,12 @@ namespace {
     class ProfiledPlayerScope {
     public:
         ProfiledPlayerScope(Profiler &profiler, const ServerPlayer &player)
-                : mProfiler(profiler), mPlayer(player), mChunksBefore(player.getSentChunkCount()),
-                  mStart(std::chrono::steady_clock::now()) {}
+                : mProfiler(profiler), mPlayer(player), mActive(profiler.isActive()),
+                  mChunksBefore(mActive ? player.getSentChunkCount() : 0),
+                  mStart(mActive ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{}) {}
 
         ~ProfiledPlayerScope() {
-            if (!mProfiler.isActive())
+            if (!mActive)
                 return;
 
             const double elapsed =
@@ -38,6 +39,7 @@ namespace {
     private:
         Profiler &mProfiler;
         const ServerPlayer &mPlayer;
+        bool mActive;
         size_t mChunksBefore;
         std::chrono::steady_clock::time_point mStart;
     };
@@ -178,7 +180,8 @@ void ServerNetworkHandler::_tickPlayer(ServerPlayer &player) {
     player.tickSpawnInvulnerability();
 
     const bool wasSprinting = player.getFlags().get(ActorFlag::Sprinting);
-    const bool naturalRegeneration = getWorldFor(player).getOverworld().getGameRules().getBool("naturalregeneration");
+    const bool naturalRegeneration = player.isSpawned() && player.isHungerEnabled()
+                                     && getWorldFor(player).getOverworld().getGameRules().getBool("naturalregeneration");
     const bool hungerChanged = player.isSpawned()
                                && player.tickHunger(1, (int) mProperties.getDifficulty(), naturalRegeneration);
     if (hungerChanged)

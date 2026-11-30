@@ -69,11 +69,13 @@ void MapHandler::tickPlayer(ServerNetworkHandler &owner, ServerPlayer &player) {
         return changed;
     };
 
-    for (int slot = 0; slot < inventory.getContainerSize(); ++slot) {
-        if (!MapItem::isFilledMap(inventory.getItem(slot)))
+    const auto &items = inventory.getContents();
+    for (int slot = 0; slot < (int) items.size(); ++slot) {
+        const ItemStack &current = items[(size_t) slot];
+        if (current.isAir() || !MapItem::isFilledMap(current))
             continue;
 
-        ItemStack item = inventory.getItem(slot);
+        ItemStack item = current;
         if (tickItem(item, slot == inventory.getSelectedSlot())) {
             inventory.setItem(slot, std::move(item));
             player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, slot);

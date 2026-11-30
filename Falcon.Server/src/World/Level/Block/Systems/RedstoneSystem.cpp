@@ -1361,18 +1361,18 @@ void RedstoneSystem::_touchPressurePlate(ServerNetworkHandler &owner, Level &lev
     const Vector3f &feet = actor.getPosition();
     const Vector3i position((int32_t) std::floor(feet.x), (int32_t) std::floor(feet.y), (int32_t) std::floor(feet.z));
 
+    if (position.y < level.getMinY() || position.y > level.getMaxY())
+        return;
+
+    const BlockState *state = level.peekBlockPtr(position.x, position.y, position.z);
+    if (state == nullptr || state->mName == BlockNames::AIR)
+        return;
+
     const int64_t key = packPosition(position);
-    if (!visited.insert(key).second)
+    if (!visited.insert(key).second || !isA<PressurePlateBlock>(*state))
         return;
 
-    if (!isChunkReady(level, position))
-        return;
-
-    const BlockState state = stateAt(level, position);
-    if (!isA<PressurePlateBlock>(state))
-        return;
-
-    if (std::clamp(stateInt(state, "redstone_signal", 0), 0, MAX_SIGNAL) != 0)
+    if (std::clamp(stateInt(*state, "redstone_signal", 0), 0, MAX_SIGNAL) != 0)
         return;
 
     pressurePlateUpdateState(owner, level, position, 0, &actor);

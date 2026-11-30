@@ -165,20 +165,21 @@ void RecipeUnlockSystem::tick(ServerNetworkHandler &owner, ServerPlayer &player)
     }
 
     // the slots are read every tick, so an item seen while everything was unlocked is not seen as new later
-    PlayerInventory &inventory = player.getInventory();
+    const auto &items = player.getInventory().getContents();
     std::array<bool, PlayerInventory::CONTAINER_SIZE> changed{};
     bool anyChanged = false;
     int32_t stacks = 0;
-    for (int slot = 0; slot < PlayerInventory::CONTAINER_SIZE; ++slot) {
-        const ItemStack &item = inventory.getItem(slot);
-        const std::pair<const ItemDefinition *, int32_t> seen(item.isAir() ? nullptr : item.mDefinition.get(),
-                                                              item.isAir() ? 0 : item.mDamage);
+    for (size_t slot = 0; slot < items.size(); ++slot) {
+        const ItemStack &item = items[slot];
+        const bool empty = item.isAir();
+        const std::pair<const ItemDefinition *, int32_t> seen(empty ? nullptr : item.mDefinition.get(),
+                                                              empty ? 0 : item.mDamage);
         if (seen.first != nullptr)
             ++stacks;
-        if (unlocks.mSeenSlots[(size_t) slot] == seen)
+        if (unlocks.mSeenSlots[slot] == seen)
             continue;
-        unlocks.mSeenSlots[(size_t) slot] = seen;
-        changed[(size_t) slot] = seen.first != nullptr;
+        unlocks.mSeenSlots[slot] = seen;
+        changed[slot] = seen.first != nullptr;
         anyChanged = true;
     }
 
@@ -198,9 +199,9 @@ void RecipeUnlockSystem::tick(ServerNetworkHandler &owner, ServerPlayer &player)
             _unlockContext(player, index, Context::PlayerHasManyItems, unlocked);
 
         std::vector<std::string> candidates;
-        for (int slot = 0; slot < PlayerInventory::CONTAINER_SIZE; ++slot) {
-            if (changed[(size_t) slot])
-                index.collectUnlockedBy(inventory.getItem(slot), candidates);
+        for (size_t slot = 0; slot < items.size(); ++slot) {
+            if (changed[slot])
+                index.collectUnlockedBy(items[slot], candidates);
         }
         for (const std::string &recipe: candidates) {
             if (_unlock(player, recipe))
