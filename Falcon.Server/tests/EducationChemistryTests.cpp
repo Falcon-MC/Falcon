@@ -4,7 +4,14 @@
 #include "Server/ServerPaths.h"
 #include "World/Inventory/ChemistryRecipes.h"
 #include "World/Inventory/ItemStackRequestHandler.h"
+#include "World/Actor/ActorAttributes.h"
+#include "World/Actor/Misc/BalloonActor.h"
+#include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Player/ServerPlayer.h"
+#include "World/Item/ChemistryStickItem.h"
 #include "World/Item/CraftingRecipeTable.h"
+#include "World/Item/VanillaItems.h"
+#include "World/Level/Chunk/LevelChunk.h"
 #include "World/Item/MedicineItem.h"
 #include "World/Level/Block/Inventory/SimpleContainerInventory.h"
 #include "World/Level/Level.h"
@@ -201,6 +208,55 @@ namespace {
         require(!MedicineItem::curedEffect(4, effect), "an unknown medicine cures something");
     }
 
+    // a glow stick lights once, keeps its color in its data value and burns in its tag's Damage; a lit sparkler dies
+    // in water
+    void checkSticks(ServerNetworkHandler &server) {
+        Level &level = server.getWorlds().getDefault().getOverworld();
+        level.insertChunk(LevelChunk(0, 0));
+        NetworkIdentifier id;
+        ServerPlayer &player = server.getPlayers().try_emplace(id, id, 4303).first->second;
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.moveToLevel(level);
+        player.setPosition(Vector3f(2.5f, 100.0f, 2.5f));
+
+        const Item *stick = VanillaItems::fromIdentifier("minecraft:glow_stick");
+        require(stick != nullptr && stick->keepsDurabilityInTag()
+                        && server.getItemDefinitions().getDefinition("minecraft:glow_stick")->keepsDurabilityInTag(),
+                "the glow stick mixes its color into its durability");
+        const int slot = player.getInventory().getSelectedSlot();
+        player.getInventory().setItem(slot, item(server, "minecraft:glow_stick", 1, 4));
+        require(stick->onUse(server, player, player.getInventory().getItemInHand())
+                        && player.getInventory().getItemInHand().mDamage == 4 + ChemistryStickItem::LIT,
+                "the blue glow stick did not light");
+        require(!stick->onUse(server, player, player.getInventory().getItemInHand()), "a lit glow stick lit again");
+        for (int32_t tick = 0; tick < ChemistryStickItem::BURN_INTERVAL_TICKS; ++tick)
+            ChemistryStickItem::tickPlayer(server, player);
+        const ItemStack &burning = player.getInventory().getItemInHand();
+        require(burning.mDamage == 4 + ChemistryStickItem::LIT && burning.mTag.getInt("Damage", 0) == 1,
+                "the lit glow stick did not burn in its tag");
+
+        const Item *sparkler = VanillaItems::fromIdentifier("minecraft:sparkler");
+        require(sparkler != nullptr && sparkler->allowsOffHand() && !stick->allowsOffHand(),
+                "only the sparkler goes in the off hand");
+    }
+
+    // a balloon ties to a mob that takes one, never twice, and pops when hit
+    void checkBalloon(ServerNetworkHandler &server) {
+        Level &level = server.getWorlds().getDefault().getOverworld();
+        level.insertChunk(LevelChunk(1, 1));
+        ServerActor *spawned = server.spawnActor(level, "minecraft:pig", Vector3f(20.5f, 100.0f, 20.5f));
+        auto *pig = dynamic_cast<MobActor *>(spawned);
+        require(pig != nullptr, "no pig");
+        const ItemStack balloon = item(server, "minecraft:balloon", 1, 14);
+        require(BalloonActor::tieTo(server, *pig, balloon), "the pig took no balloon");
+        BalloonActor *tied = BalloonActor::tiedTo(server, pig->getUniqueId());
+        require(tied != nullptr && tied->getAnchorId() == pig->getUniqueId(), "the balloon is not tied to the pig");
+        require(!BalloonActor::tieTo(server, *pig, balloon), "the pig took a second balloon");
+        tied->pop(server);
+        require(tied->isExpired() && BalloonActor::tiedTo(server, pig->getUniqueId()) == nullptr,
+                "the popped balloon stayed");
+    }
+
     void writeLevelDat(const std::filesystem::path &root) {
         Tag data = Tag::ofCompound();
         data.putString("LevelName", "Chemistry");
@@ -257,6 +313,8 @@ int main() {
         checkCompoundCreator(server);
         checkLabTable(server);
         checkMedicine();
+        checkSticks(server);
+        checkBalloon(server);
         checkRecipesGated(directory / "worlds");
     } catch (const std::exception &error) {
         std::clog << "Education chemistry regression failed: " << error.what() << '\n';

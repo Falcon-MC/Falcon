@@ -873,6 +873,8 @@ private:
 
     bool _tryLeash(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &held);
 
+    bool _tryBalloon(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &held);
+
     bool _tryTieLeads(ServerNetworkHandler &owner, ServerPlayer &player);
 
     bool _tryFeedMount(ServerNetworkHandler &owner, const ItemStack &held, bool &used);

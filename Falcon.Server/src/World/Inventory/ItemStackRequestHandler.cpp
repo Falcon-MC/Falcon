@@ -21,6 +21,7 @@
 #include "World/Item/EnchantmentHelper.h"
 #include "World/Item/Components/ItemComponentTypes.h"
 #include "World/Item/ItemData.h"
+#include "World/Item/VanillaItems.h"
 #include "World/Item/ItemEnchantments.h"
 #include "World/Item/ItemProperties.h"
 #include "World/Level/Block/Actor/BeaconBlockActor.h"
@@ -1571,6 +1572,9 @@ namespace {
         if (ItemDataTable::find(identifier) == nullptr)
             return false;
 
+        const Item *type = VanillaItems::fromIdentifier(identifier);
+        if (type != nullptr && type->allowsOffHand())
+            return false;
         return ItemDataTable::getComponents(identifier).get<AllowOffHandItemComponent>() == nullptr;
     }
 

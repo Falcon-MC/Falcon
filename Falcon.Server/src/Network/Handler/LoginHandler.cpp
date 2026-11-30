@@ -24,6 +24,7 @@
 #include "World/Inventory/GridRecipes.h"
 #include "World/Inventory/CartographyRecipes.h"
 #include "World/Item/ItemNetworkIdTable.h"
+#include "World/Item/VanillaItems.h"
 #include "World/Level/Level.h"
 #include "Network/ConnectionRequest.h"
 #include "Network/Crypto/EncryptionHandshake.h"
@@ -238,8 +239,11 @@ void LoginHandler::registerVanillaDefinitions(ServerNetworkHandler &owner) {
     for (size_t index = 0; index < ItemNetworkIdTable::getCount(); ++index) {
         const ItemNetworkIdEntry &entry = ItemNetworkIdTable::getEntries()[index];
 
-        owner.getItemDefinitions().registerDefinition(std::make_shared<ItemDefinition>(
-                entry.mIdentifier, entry.mNetworkId, entry.mComponentBased, entry.mComponents));
+        auto definition = std::make_shared<ItemDefinition>(entry.mIdentifier, entry.mNetworkId, entry.mComponentBased,
+                                                           entry.mComponents);
+        const Item *type = VanillaItems::fromIdentifier(entry.mIdentifier);
+        definition->setDurabilityInTag(type != nullptr && type->keepsDurabilityInTag());
+        owner.getItemDefinitions().registerDefinition(std::move(definition));
     }
 
     LOG_TRACE(LogAreaID::Server, "Registered %zu block(s) and %zu item definition(s)", VanillaBlocks::getAll().size(),
