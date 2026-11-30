@@ -778,11 +778,15 @@ void LiquidPhysicsSystem::_migrate(LevelChunk &chunk) {
 }
 
 LiquidInfo LiquidPhysicsSystem::getLiquidInfo(int32_t x, int32_t y, int32_t z) {
-    const Scope scope(*this);
     LiquidInfo result;
     if (y < LevelChunk::MIN_Y || y > LevelChunk::MAX_Y)
         return result;
 
+    const LevelChunk *chunk = mLevel.peekChunkPtr(x >> 4, z >> 4);
+    if (chunk == nullptr || chunk->getSubChunk(LevelChunk::subChunkIndexFor(y)).isEmpty())
+        return result;
+
+    const Scope scope(*this);
     const Vector3i position(x, y, z);
     const BlockState &layer0 = _stateAt(position);
     const LiquidView block(LiquidView(layer0).isBubbleColumn() ? layer0 : *_liquidAt(position).state);

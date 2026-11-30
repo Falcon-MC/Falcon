@@ -7,6 +7,8 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -157,12 +159,17 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
 }
 
 const PropertyDefinition *PropertiesSettings::findDefinition(const std::string &key) {
-    for (const PropertyDefinition &definition: getDefinitions()) {
-        if (key == definition.mKey)
-            return &definition;
-    }
+    static const auto byKey = [] {
+        const auto &definitions = getDefinitions();
+        std::unordered_map<std::string_view, const PropertyDefinition *> index;
+        index.reserve(definitions.size());
+        for (const PropertyDefinition &definition: definitions)
+            index.emplace(definition.mKey, &definition);
+        return index;
+    }();
 
-    return nullptr;
+    const auto found = byKey.find(key);
+    return found == byKey.end() ? nullptr : found->second;
 }
 
 std::string PropertiesSettings::getDefaultContents() {

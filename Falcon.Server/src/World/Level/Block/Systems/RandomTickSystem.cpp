@@ -165,36 +165,32 @@ void RandomTickSystem::tick(ServerNetworkHandler &owner, Level &level) {
     std::array<TickClassification, 1024> classifications{};
     const auto skips = skippedSections((uint32_t) speed);
     uint32_t lcgState = updateState();
-    const auto &columns = level.getActiveColumnOrder();
+    const auto &chunks = level.getActiveChunkOrder();
     struct ActiveChunk {
         const LevelChunk *mChunk;
         LevelChunk::RandomTickSections mSections;
     };
     std::array<ActiveChunk, 16> batch;
-    for (size_t first = 0; first < columns.size(); first += batch.size()) {
+    for (size_t first = 0; first < chunks.size(); first += batch.size()) {
         size_t count = 0;
-        for (size_t i = first; i < columns.size() && i < first + batch.size(); ++i) {
-            const int64_t column = columns[i];
-            const LevelChunk *chunk = level.peekChunkPtr((int32_t) (column >> 32), (int32_t) column);
+        for (size_t i = first; i < chunks.size() && i < first + batch.size(); ++i) {
+            const LevelChunk *chunk = chunks[i];
             if (chunk == nullptr)
                 continue;
-            __builtin_prefetch(chunk);
+            chunk->prefetchRandomTickSections();
             batch[count++].mChunk = chunk;
         }
 
-        // Fetch the eligible section headers before drawing samples from their index buffers.
+        // read the section masks before drawing samples from their index buffers
         for (size_t i = 0; i < count; ++i) {
             const LevelChunk &chunk = *batch[i].mChunk;
             batch[i].mSections = chunk.getRandomTickSections(stateTicksRandomly);
-            for (uint32_t eligible = batch[i].mSections.mEligible; eligible != 0; eligible &= eligible - 1)
-                __builtin_prefetch(&chunk.getSubChunk(std::countr_zero(eligible)));
         }
 
         for (size_t i = 0; i < count; ++i) {
             const LevelChunk *chunk = batch[i].mChunk;
-            const int32_t chunkX = chunk->getX();
-            const int32_t chunkZ = chunk->getZ();
             auto sections = batch[i].mSections;
+            uint16_t yMask = sections.mFirstEligibleYMask;
             while (sections.mEligible != 0) {
                 const int index = std::countr_zero(sections.mEligible);
                 const uint32_t bit = uint32_t{1} << index;
@@ -202,15 +198,16 @@ void RandomTickSystem::tick(ServerNetworkHandler &owner, Level &level) {
                 sections.mNonEmpty &= ~(bit | (bit - 1));
                 sections.mEligible &= ~bit;
 
-                const SubChunk &subChunk = chunk->getSubChunk(index);
                 for (int32_t attempt = 0; attempt < speed; attempt++) {
                     lcgState = lcgState * 3 + UPDATE_INCREMENT;
                     const uint32_t lcg = lcgState >> 2;
-                    const int localX = (int) (lcg & 0x0f);
                     const int localY = (int) ((lcg >> 8) & 0x0f);
+                    if ((yMask & (1u << localY)) == 0)
+                        continue;
+                    const int localX = (int) (lcg & 0x0f);
                     const int localZ = (int) ((lcg >> 16) & 0x0f);
 
-                    const BlockState *state = subChunk.getPotentialRandomTickState(localX, localY, localZ);
+                    const BlockState *state = chunk->getSubChunk(index).getPotentialRandomTickState(localX, localY, localZ);
                     if (state == nullptr)
                         continue;
                     const uintptr_t address = reinterpret_cast<uintptr_t>(state);
@@ -221,13 +218,15 @@ void RandomTickSystem::tick(ServerNetworkHandler &owner, Level &level) {
                         continue;
 
                     Candidate candidate;
-                    candidate.mPosition = Vector3i((chunkX << 4) + localX, LevelChunk::MIN_Y + index * 16 + localY,
-                                                   (chunkZ << 4) + localZ);
+                    candidate.mPosition = Vector3i((chunk->getX() << 4) + localX,
+                                                   LevelChunk::MIN_Y + index * 16 + localY,
+                                                   (chunk->getZ() << 4) + localZ);
                     candidate.mBlock = lookup.mResult.mBlock;
                     if (candidate.mBlock == nullptr)
                         candidate.mCustom = state->mName;
                     candidates.push_back(candidate);
                 }
+                yMask = UINT16_MAX;
             }
             lcgState = skips[std::popcount(sections.mNonEmpty)].apply(lcgState);
         }

@@ -18,6 +18,12 @@ public:
         return mAllocated;
     }
 
+    void fill(uint8_t value) {
+        mSections.clear();
+        mUniform.fill(value);
+        mAllocated = true;
+    }
+
     int get(int x, int32_t y, int z) const {
         if (!mAllocated)
             return 0;

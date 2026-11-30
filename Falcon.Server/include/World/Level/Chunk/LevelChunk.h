@@ -170,6 +170,7 @@ public:
     SubChunk &getSubChunk(int index) {
         _ensureUnpacked();
         mRandomTickDirtySections |= uint32_t{1} << index;
+        mNetworkSubChunkCount = -1;
         return mSubChunks[index];
     }
 
@@ -181,7 +182,12 @@ public:
     struct RandomTickSections {
         uint32_t mNonEmpty = 0;
         uint32_t mEligible = 0;
+        uint16_t mFirstEligibleYMask = 0;
     };
+
+    void prefetchRandomTickSections() const {
+        __builtin_prefetch(&mRandomTickSections);
+    }
 
     RandomTickSections getRandomTickSections(bool (*mayTick)(const BlockState &)) const;
 
@@ -200,6 +206,8 @@ public:
     int getSkyLight(int x, int32_t y, int z) const;
 
     void setSkyLight(int x, int32_t y, int z, int value);
+
+    void fillSkyLight(uint8_t value);
 
     int getBlockLight(int x, int32_t y, int z) const;
 
@@ -305,6 +313,7 @@ private:
     DimensionType mDimension = DimensionType::Overworld;
     int mFirstNetworkSubChunk = 0;
     int mNetworkSubChunkLimit = SUB_CHUNK_COUNT;
+    mutable int mNetworkSubChunkCount = -1;
     bool mDirty;
     bool mPopulated = false;
     std::string mPendingTicks;

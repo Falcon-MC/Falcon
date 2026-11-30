@@ -239,6 +239,7 @@ bool MovementHandler::checkGroundState(Level &level, const Vector3f &previousFee
         return true;
     // Y resolves before X/Z: a move sliding off an edge lands on the column it left
     return feetPosition.y <= previousFeet.y
+           && (previousFeet.x != feetPosition.x || previousFeet.z != feetPosition.z)
            && checkGroundState(level, Vector3f(previousFeet.x, feetPosition.y, previousFeet.z), actor);
 }
 

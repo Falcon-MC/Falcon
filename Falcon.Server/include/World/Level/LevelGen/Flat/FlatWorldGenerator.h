@@ -19,6 +19,10 @@ public:
 
     void generate(LevelChunk &chunk) const override;
 
+    bool hasDecoration() const override {
+        return false;
+    }
+
     void decorate(Level &level, LevelChunk &chunk, std::vector<GeneratedBlockChange> *overflow) const override;
 
     int64_t getSeed() const override {

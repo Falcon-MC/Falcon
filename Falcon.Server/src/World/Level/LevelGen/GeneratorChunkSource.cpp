@@ -352,7 +352,7 @@ std::shared_ptr<const ChunkDecoration> GeneratorChunkSource::_decorate(int32_t c
     if (mCache.getDecoration())
         mCache.getDecoration()(mScratch, center);
     else
-        mScratch.decorate(center, nullptr);
+        mCache.getGenerator().decorate(mScratch, center, nullptr);
 
     std::shared_ptr<ChunkDecoration> decorated = std::make_shared<ChunkDecoration>();
     BlockActorStore &generatedActors = mScratch.getBlockActors();

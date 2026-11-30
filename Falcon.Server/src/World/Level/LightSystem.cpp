@@ -245,11 +245,13 @@ void LightSystem::computeHeightmap(LevelChunk &chunk) {
     }
 }
 
-void LightSystem::_computeSkyColumn(LevelChunk &chunk, int x, int z) {
+void LightSystem::_computeSkyColumn(LevelChunk &chunk, int x, int z, bool writeOpenSky) {
     const int32_t height = chunk.getHeight(x, z);
 
-    for (int32_t y = LevelChunk::MAX_Y; y >= height; --y)
-        chunk.setSkyLight(x, y, z, MAX_LIGHT);
+    if (writeOpenSky) {
+        for (int32_t y = LevelChunk::MAX_Y; y >= height; --y)
+            chunk.setSkyLight(x, y, z, MAX_LIGHT);
+    }
 
     // below the heightmap the loss accumulates: each filtering block adds to it for every block further
     // down; the first opaque block cuts to zero
@@ -281,10 +283,11 @@ void LightSystem::computeSkyLight(LevelChunk &chunk) {
         return;
 
     computeHeightmap(chunk);
+    chunk.fillSkyLight(MAX_LIGHT);
 
     for (int x = 0; x < 16; ++x) {
         for (int z = 0; z < 16; ++z)
-            _computeSkyColumn(chunk, x, z);
+            _computeSkyColumn(chunk, x, z, false);
     }
 
     chunk.compactLight();
@@ -331,7 +334,7 @@ void LightSystem::relightColumn(LevelChunk &chunk, int x, int z) {
         updateHeightAt(chunk, x, z);
 
     if (chunk.hasSkyLight())
-        _computeSkyColumn(chunk, x, z);
+        _computeSkyColumn(chunk, x, z, true);
 }
 
 void LightSystem::updateBlockLight(Level &level, std::unordered_set<int64_t> &pending) {

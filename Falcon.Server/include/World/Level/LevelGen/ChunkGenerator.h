@@ -19,6 +19,10 @@ public:
 
     virtual void generate(LevelChunk &chunk) const = 0;
 
+    virtual bool hasDecoration() const {
+        return true;
+    }
+
     virtual void decorate(Level &level, LevelChunk &chunk, std::vector<GeneratedBlockChange> *overflow) const = 0;
 
     virtual int64_t getSeed() const = 0;

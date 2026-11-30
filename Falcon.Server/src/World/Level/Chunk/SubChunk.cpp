@@ -8,6 +8,7 @@
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "Core/NBT/NbtIo.h"
 #include "World/Level/Block/BlockNames.h"
+#include "World/Level/Block/LiquidView.h"
 
 #include <algorithm>
 #include <bit>
@@ -349,7 +350,10 @@ void SubChunk::setBlock(int x, int y, int z, const BlockState &state) {
         mBlocks.assign(BLOCK_COUNT, 0);
     }
 
-    mBlocks.set(_index(x, y, z), _paletteIndexFor(state));
+    const uint16_t index = _paletteIndexFor(state);
+    mBlocks.set(_index(x, y, z), index);
+    if (mRandomTickPaletteValid && ((mRandomTickPaletteMask >> (index & 63)) & 1) != 0)
+        mRandomTickYMask |= (uint16_t) (1u << y);
 }
 
 void SubChunk::_ensureLayer1() {
@@ -405,6 +409,13 @@ bool SubChunk::paletteMatches(PaletteQuery query, bool (*matches)(const BlockSta
     return cached == 1;
 }
 
+bool SubChunk::mayHoldWater() const {
+    return paletteMatches(PaletteQuery::Water, [](const BlockState &state) {
+        const LiquidView liquid(state);
+        return liquid.isWater() || liquid.isBubbleColumn();
+    });
+}
+
 bool SubChunk::hasRandomTickStates(bool (*mayTick)(const BlockState &)) const {
     if (!mRandomTickPaletteValid) {
         mRandomTickPaletteMask = 0;
@@ -420,16 +431,23 @@ bool SubChunk::hasRandomTickStates(bool (*mayTick)(const BlockState &)) const {
                     mRandomTickPaletteMask |= uint64_t{1} << i;
             }
         }
+
+        mRandomTickYMask = 0;
+        if (mRandomTickPaletteMask == UINT64_MAX || (mBlocks.empty() && (mRandomTickPaletteMask & 1) != 0)) {
+            mRandomTickYMask = UINT16_MAX;
+        } else if (mRandomTickPaletteMask != 0 && !mBlocks.empty()) {
+            // never touch the index storage for picks in air or inert layers
+            for (int base = 0; base < BLOCK_COUNT && mRandomTickYMask != UINT16_MAX; base += 16) {
+                for (uint32_t ys = (uint16_t) ~mRandomTickYMask; ys != 0; ys &= ys - 1) {
+                    const int y = std::countr_zero(ys);
+                    if (((mRandomTickPaletteMask >> mBlocks[base + y]) & 1) != 0)
+                        mRandomTickYMask |= (uint16_t) (1u << y);
+                }
+            }
+        }
         mRandomTickPaletteValid = true;
     }
     return mRandomTickPaletteMask != 0;
-}
-
-const BlockState *SubChunk::getPotentialRandomTickState(int x, int y, int z) const {
-    const uint16_t index = mBlocks.empty() ? 0 : mBlocks[_index(x, y, z)];
-    if (mRandomTickPaletteMask != UINT64_MAX && ((mRandomTickPaletteMask >> (index & 63)) & 1) == 0)
-        return nullptr;
-    return mPalette[index];
 }
 
 bool SubChunk::hasLightEmitter() const {
@@ -439,6 +457,32 @@ bool SubChunk::hasLightEmitter() const {
     }
 
     return false;
+}
+
+int SubChunk::getHighestBlockY(int x, int z, int minY, int maxY) const {
+    if (mBlocks.words().empty())
+        return mPalette.front()->mName == BlockNames::AIR ? -1 : maxY;
+
+    const int base = _index(x, 0, z);
+    const uint32_t width = mBlocks.bitsPerIndex();
+    if (width <= 2 && mPalette.front()->mName == BlockNames::AIR
+        && std::none_of(mPalette.begin() + 1, mPalette.end(),
+                        [](const BlockState *state) { return state->mName == BlockNames::AIR; })) {
+        // a sixteen-block column at this width fits in one storage word
+        const uint32_t bit = (uint32_t) base * width;
+        const uint32_t mask = UINT32_MAX >> (32 - (maxY + 1) * width);
+        const uint32_t column = (mBlocks.words()[bit >> 5] >> (bit & 31)) & mask;
+        if (column == 0)
+            return -1;
+        const int top = (int) ((std::bit_width(column) - 1) / width);
+        return top >= minY ? top : -1;
+    }
+
+    for (int y = maxY; y >= minY; --y) {
+        if (mPalette[mBlocks[base + y]]->mName != BlockNames::AIR)
+            return y;
+    }
+    return -1;
 }
 
 bool SubChunk::isLayerEmpty(int layer) const {

@@ -135,6 +135,11 @@ void LevelChunk::setSkyLight(int x, int32_t y, int z, int value) {
     mSkyLight.set(x, y, z, value);
 }
 
+void LevelChunk::fillSkyLight(uint8_t value) {
+    _ensureUnpacked();
+    mSkyLight.fill(value);
+}
+
 int LevelChunk::getBlockLight(int x, int32_t y, int z) const {
     _ensureUnpacked();
     if (y < MIN_Y || y > MAX_Y)
@@ -198,6 +203,7 @@ void LevelChunk::setBlock(int x, int32_t y, int z, const BlockState &state) {
 
     const int index = subChunkIndexFor(y);
     mRandomTickDirtySections |= uint32_t{1} << index;
+    mNetworkSubChunkCount = -1;
     if (mWriteLog.mWrites != nullptr) {
         const BlockState &before = mSubChunks[index].getBlock(x, y & 15, z);
         mSubChunks[index].setBlock(x, y & 15, z, state);
@@ -228,6 +234,7 @@ void LevelChunk::setBlock(int x, int32_t y, int z, int layer, const BlockState &
 
     const int index = subChunkIndexFor(y);
     mRandomTickDirtySections |= uint32_t{1} << index;
+    mNetworkSubChunkCount = -1;
     if (mWriteLog.mWrites != nullptr) {
         const BlockState &before = mSubChunks[index].getBlock(x, y & 15, z, layer);
         mSubChunks[index].setBlock(x, y & 15, z, layer, state);
@@ -244,6 +251,9 @@ void LevelChunk::setBlock(int x, int32_t y, int z, int layer, const BlockState &
 }
 
 LevelChunk::RandomTickSections LevelChunk::getRandomTickSections(bool (*mayTick)(const BlockState &)) const {
+    if (mRandomTickDirtySections == 0)
+        return mRandomTickSections;
+
     _ensureUnpacked();
     while (mRandomTickDirtySections != 0) {
         const int index = std::countr_zero(mRandomTickDirtySections);
@@ -258,6 +268,10 @@ LevelChunk::RandomTickSections LevelChunk::getRandomTickSections(bool (*mayTick)
         }
         mRandomTickDirtySections &= ~bit;
     }
+    mRandomTickSections.mFirstEligibleYMask = mRandomTickSections.mEligible == 0
+                                                  ? 0
+                                                  : mSubChunks[std::countr_zero(mRandomTickSections.mEligible)]
+                                                            .getRandomTickYMask();
     return mRandomTickSections;
 }
 
@@ -276,19 +290,23 @@ void LevelChunk::setDimension(DimensionType dimension) {
     mDimension = dimension;
     mFirstNetworkSubChunk = Dimension::getLowestSubChunkIndex(dimension);
     mNetworkSubChunkLimit = Dimension::getSubChunkCount(dimension);
+    mNetworkSubChunkCount = -1;
     mNetworkAnchorValid = false;
 }
 
 int LevelChunk::getNetworkSubChunkCount() const {
+    if (mNetworkSubChunkCount >= 0)
+        return mNetworkSubChunkCount;
+
     _ensureUnpacked();
     const int last = mFirstNetworkSubChunk + mNetworkSubChunkLimit - 1;
 
     for (int i = last; i >= mFirstNetworkSubChunk; i--) {
         if (!mSubChunks[i].isEmpty())
-            return i - mFirstNetworkSubChunk + 1;
+            return mNetworkSubChunkCount = i - mFirstNetworkSubChunk + 1;
     }
 
-    return 0;
+    return mNetworkSubChunkCount = 0;
 }
 
 void LevelChunk::setBiome(uint32_t biomeId) {
@@ -297,15 +315,8 @@ void LevelChunk::setBiome(uint32_t biomeId) {
     mBiomeId = biomeId;
     mNetworkAnchorValid = false;
 
-    for (int32_t y = MIN_Y; y <= MAX_Y; y += 16) {
-        SubChunk &subChunk = mSubChunks[subChunkIndexFor(y)];
-        for (int x = 0; x < 16; x++) {
-            for (int z = 0; z < 16; z++) {
-                for (int localY = 0; localY < 16; localY++)
-                    subChunk.setBiome(x, localY, z, biomeId);
-            }
-        }
-    }
+    for (SubChunk &subChunk: mSubChunks)
+        subChunk.fillBiome(biomeId);
 }
 
 void LevelChunk::setBiomeAt(int x, int32_t y, int z, uint32_t biomeId) {

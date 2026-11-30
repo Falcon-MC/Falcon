@@ -403,6 +403,11 @@ void CommandBlockSystem::tickCommandBlocks(ServerNetworkHandler &owner, Level &l
             entry.second.erase(key);
     }
 
+    if (commandBlocks.empty()) {
+        syncedRevisions.clear();
+        return;
+    }
+
     for (auto it = syncedRevisions.begin(); it != syncedRevisions.end();) {
         const auto player = owner.getPlayers().find(it->first);
         if (player == owner.getPlayers().end() || !player->second.isIn(level))
