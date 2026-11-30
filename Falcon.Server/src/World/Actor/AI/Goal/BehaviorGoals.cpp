@@ -43,6 +43,7 @@
 #include "World/Actor/AI/Goal/HurtByTargetGoal.h"
 #include "World/Actor/AI/Goal/InspectBookshelfGoal.h"
 #include "World/Actor/AI/Goal/JumpToBlockGoal.h"
+#include "World/Actor/AI/Goal/LayEggGoal.h"
 #include "World/Actor/AI/Goal/LeapAtTargetGoal.h"
 #include "World/Actor/AI/Goal/LookAtEntityGoal.h"
 #include "World/Actor/AI/Goal/LookAtPlayerGoal.h"
@@ -71,6 +72,7 @@
 #include "World/Actor/AI/Goal/PanicGoal.h"
 #include "World/Actor/AI/Goal/PetSleepWithOwnerGoal.h"
 #include "World/Actor/AI/Goal/PickupItemsGoal.h"
+#include "World/Actor/AI/Goal/PlayDeadGoal.h"
 #include "World/Actor/AI/Goal/PlayGoal.h"
 #include "World/Actor/AI/Goal/PlaceBlockGoal.h"
 #include "World/Actor/AI/Goal/PlayerRideTamedGoal.h"
@@ -96,6 +98,7 @@
 #include "World/Actor/AI/Goal/SummonEntityGoal.h"
 #include "World/Actor/AI/Goal/SwellGoal.h"
 #include "World/Actor/AI/Goal/SwimIdleGoal.h"
+#include "World/Actor/AI/Goal/SwimUpForBreathGoal.h"
 #include "World/Actor/AI/Goal/SwoopAttackGoal.h"
 #include "World/Actor/AI/Goal/TakeBlockGoal.h"
 #include "World/Actor/AI/Goal/TemptGoal.h"
@@ -1315,6 +1318,58 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         return std::make_unique<LookAtEntityGoal>(settings);
     }
 
+    if (behavior == "croak") {
+        return std::make_unique<TimerFlagGoal>(
+                ActorFlag::Croaking, rangeTicks(component, "duration", "min", 4.5f),
+                rangeTicks(component, "duration", "max", 4.5f), rangeTicks(component, "interval", "min", 10.0f),
+                rangeTicks(component, "interval", "max", 20.0f), nullptr, nullptr, controlFlagsOf(component),
+                cloneOf(component.get("filters")), true);
+    }
+
+    if (behavior == "play_dead") {
+        PlayDeadGoal::Settings settings;
+        if (const auto *sources = component.get("damage_sources"); sources != nullptr && sources->isArray()) {
+            for (const auto &source: sources->mArray)
+                settings.mDamageCauses.push_back(source->string());
+        }
+        settings.mFilters = cloneOf(component.get("filters"));
+        settings.mDuration = secondsToTicks(std::clamp(numberOf(component, "duration", 0.0f), 0.0f, 60.0f));
+        settings.mForceBelowHealth = (int32_t) std::clamp(numberOf(component, "force_below_health", 0.0f), 0.0f,
+                                                           10000.0f);
+        settings.mMinDamage = (int32_t) std::clamp(
+                rangeValue(component, "random_damage_range", "min", 0.0f), 0.0f, 10000.0f);
+        settings.mMaxDamage = (int32_t) std::clamp(
+                rangeValue(component, "random_damage_range", "max", 0.0f), (float) settings.mMinDamage, 10000.0f);
+        settings.mChance = std::clamp(numberOf(component, "random_start_chance", 0.0f), 0.0f, 1.0f);
+        settings.mRegeneration = isFlagSet(component, "apply_regeneration");
+        return std::make_unique<PlayDeadGoal>(std::move(settings));
+    }
+
+    if (behavior == "lay_egg") {
+        BaseMoveToBlockGoal::Settings move;
+        move.mSpeed = speed;
+        move.mSearchRange = (int32_t) std::clamp(numberOf(component, "search_range", 0.0f), 0.0f, 32.0f);
+        move.mSearchHeight = (int32_t) std::clamp(numberOf(component, "search_height", 1.0f), 1.0f, 16.0f);
+        move.mGoalRadius = std::clamp(numberOf(component, "goal_radius", 0.5f), 0.25f, 4.0f);
+        std::vector<std::string> supports;
+        const auto *blocks = component.get("target_blocks");
+        if (blocks != nullptr && blocks->isArray()) {
+            for (const auto &block: blocks->mArray)
+                supports.push_back(blockName(block->string()));
+        } else {
+            supports.emplace_back("minecraft:sand");
+        }
+        const int32_t ticks = secondsToTicks(std::clamp(numberOf(component, "lay_seconds", 10.0f), 0.0f, 60.0f));
+        const auto *egg = component.get("egg_type");
+        const auto *sound = component.get("lay_egg_sound");
+        const auto *animation = component.get("use_default_animation");
+        return std::make_unique<LayEggGoal>(move, egg == nullptr ? "minecraft:turtle_egg" : blockName(egg->string()),
+                                            std::move(supports), ticks,
+                                            sound == nullptr ? "lay_egg" : sound->string(),
+                                            cloneOf(component.get("on_lay")),
+                                            animation == nullptr || animation->boolean(true));
+    }
+
     if (behavior == "stomp_turtle_egg")
         return std::make_unique<StompTurtleEggGoal>(speed, (int32_t) numberOf(component, "search_range", 0.0f),
                                                     (int32_t) numberOf(component, "search_height", 0.0f),
@@ -1331,6 +1386,17 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         return std::make_unique<RandomSwimGoal>(
                 speed, (int32_t) numberOf(component, "look_ahead", SWIM_WANDER_DEFAULT_LOOK_AHEAD),
                 SWIM_WANDER_VERTICAL_RANGE, chance > 0.0f ? (int32_t) std::lround(1.0f / chance) : 1);
+    }
+
+    if (behavior == "swim_up_for_breath") {
+        const auto *materialSetting = component.get("material_type");
+        const std::string material = materialSetting == nullptr ? "water" : materialSetting->string();
+        const auto liquid = material == "water" ? LiquidMaterial::Water
+                          : material == "lava" ? LiquidMaterial::Lava : LiquidMaterial::None;
+        return std::make_unique<SwimUpForBreathGoal>(
+                mob.getMovementSpeed() * std::clamp(numberOf(component, "speed_mod", 1.4f), 0.0f, 16.0f),
+                (int32_t) std::clamp(numberOf(component, "search_radius", 4.0f), 0.0f, 16.0f),
+                (int32_t) std::clamp(numberOf(component, "search_height", 16.0f), 1.0f, 64.0f), liquid);
     }
 
     if (behavior == "swim_idle")
