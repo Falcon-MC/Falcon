@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include "World/Actor/Actor.h"
+#include "World/Actor/ActorPropertyValues.h"
 #include "World/Actor/Movement/BlockCollisionEngine.h"
 #include "World/Actor/Movement/ServerPlayerMovementComponent.h"
 #include "World/Actor/Movement/PlayerMovementValidator.h"
@@ -744,6 +745,19 @@ public:
         return mDynamicProperties;
     }
 
+    ActorPropertyValues &getPropertyValues() {
+        return mPropertyValues;
+    }
+
+    const ActorPropertyValues &getPropertyValues() const {
+        return mPropertyValues;
+    }
+
+    // a behavior pack's player.json replaces the vanilla properties
+    static const std::vector<ActorPropertyDescription> *getPropertySchema();
+
+    EntityProperties getNetworkProperties() const;
+
     int64_t getLastItemUseTick() const {
         return mLastItemUseTick;
     }
@@ -1379,6 +1393,7 @@ private:
     std::optional<std::string> mPluginNameTag;
     std::string mUuid;
     std::unordered_map<std::string, DynamicPropertyValue> mDynamicProperties;
+    ActorPropertyValues mPropertyValues;
     int64_t mLastItemUseTick = -1000;
     std::string mXuid;
     std::string mPlayFabId;

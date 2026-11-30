@@ -179,11 +179,7 @@ namespace {
         owner.getNetworkHandler().sendShared(player.getNetworkIdentifier(), cached);
     }
 
-    void sendPropertySchema(ServerNetworkHandler &owner, const ServerPlayer &player, const std::string &identifier,
-                            const std::vector<ActorPropertyDescription> &schema) {
-        if (schema.empty())
-            return;
-
+    Tag propertySchemaTag(const std::string &identifier, const std::vector<ActorPropertyDescription> &schema) {
         Tag properties = Tag::ofList(Tag::Type::Compound);
         for (const ActorPropertyDescription &property: schema) {
             Tag entry = Tag::ofCompound();
@@ -219,9 +215,16 @@ namespace {
         Tag data = Tag::ofCompound();
         data.putString("type", identifier);
         data.put("properties", properties);
+        return data;
+    }
+
+    void sendPropertySchema(ServerNetworkHandler &owner, const ServerPlayer &player, const std::string &identifier,
+                            const std::vector<ActorPropertyDescription> &schema) {
+        if (schema.empty())
+            return;
 
         SyncActorPropertyPacket packet;
-        packet.mData = data;
+        packet.mData = propertySchemaTag(identifier, schema);
         owner.getNetworkHandler().send(player.getNetworkIdentifier(), packet, owner.getCodecContext());
     }
 }
@@ -777,6 +780,10 @@ void LoginHandler::sendStartGame(ServerNetworkHandler &owner, ServerPlayer &play
     startGame.mBlockProperties.insert(startGame.mBlockProperties.end(), customBlocks.begin(), customBlocks.end());
 
     startGame.mGamerules = world.getGameRules().toNetwork();
+    // the game lists the player's property schema here too, besides its SyncActorProperty
+    const std::vector<ActorPropertyDescription> *playerProperties = ServerPlayer::getPropertySchema();
+    if (playerProperties != nullptr && !playerProperties->empty())
+        startGame.mPlayerPropertyData = propertySchemaTag(player.getIdentifier(), *playerProperties);
 
     sendSharedLoginPacket(
             owner, player, ServerNetworkHandler::SharedLoginPacket::JigsawStructures,

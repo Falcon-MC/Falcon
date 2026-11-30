@@ -138,27 +138,8 @@ namespace {
     }
 
     EntityProperties buildActorProperties(ServerActor &actor) {
-        EntityProperties properties;
-
         const std::vector<ActorPropertyDescription> *schema = actor.getPropertySchema();
-        if (schema == nullptr)
-            return properties;
-
-        for (const ActorPropertyDescription &descriptor: *schema) {
-            if (descriptor.mType == ActorPropertyDescription::Type::Float) {
-                FloatEntityProperty property;
-                property.mIndex = descriptor.mIndex;
-                property.mValue = actor.getFloatProperty(descriptor.mName, descriptor.mDefaultFloat);
-                properties.mFloatProperties.push_back(property);
-            } else {
-                IntEntityProperty property;
-                property.mIndex = descriptor.mIndex;
-                property.mValue = actor.getIntProperty(descriptor.mName, descriptor.mDefaultInt);
-                properties.mIntProperties.push_back(property);
-            }
-        }
-
-        return properties;
+        return schema == nullptr ? EntityProperties() : actor.getPropertyValues().toNetwork(*schema);
     }
 }
 

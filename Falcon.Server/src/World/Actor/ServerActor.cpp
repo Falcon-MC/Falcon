@@ -68,69 +68,6 @@ namespace {
         }
         return Tag::ofList(Tag::Type::Compound, std::move(list));
     }
-
-    Tag propertiesTag(const ServerActor &actor) {
-        Tag properties = Tag::ofCompound();
-        const std::vector<ActorPropertyDescription> *schema = actor.getPropertySchema();
-        if (schema == nullptr)
-            return properties;
-
-        for (const ActorPropertyDescription &descriptor: *schema) {
-            switch (descriptor.mType) {
-                case ActorPropertyDescription::Type::Int:
-                    properties.putInt(descriptor.mName, actor.getIntProperty(descriptor.mName, descriptor.mDefaultInt));
-                    break;
-                case ActorPropertyDescription::Type::Float:
-                    properties.putFloat(descriptor.mName,
-                                        actor.getFloatProperty(descriptor.mName, descriptor.mDefaultFloat));
-                    break;
-                case ActorPropertyDescription::Type::Bool:
-                    properties.putByte(
-                            descriptor.mName,
-                            actor.getIntProperty(descriptor.mName, descriptor.mDefaultBool ? 1 : 0) != 0 ? 1 : 0);
-                    break;
-                case ActorPropertyDescription::Type::Enum: {
-                    const int32_t index = actor.getIntProperty(descriptor.mName, descriptor.mDefaultInt);
-                    if (index >= 0 && index < (int32_t) descriptor.mEnumValues.size())
-                        properties.putString(descriptor.mName, descriptor.mEnumValues[(size_t) index]);
-                    break;
-                }
-            }
-        }
-        return properties;
-    }
-
-    void loadProperties(ServerActor &actor, const Tag &properties) {
-        const std::vector<ActorPropertyDescription> *schema = actor.getPropertySchema();
-        if (schema == nullptr)
-            return;
-
-        for (const ActorPropertyDescription &descriptor: *schema) {
-            const Tag *value = properties.get(descriptor.mName);
-            if (value == nullptr)
-                continue;
-
-            switch (descriptor.mType) {
-                case ActorPropertyDescription::Type::Int:
-                    actor.setIntProperty(descriptor.mName, properties.getInt(descriptor.mName, descriptor.mDefaultInt));
-                    break;
-                case ActorPropertyDescription::Type::Float:
-                    actor.setFloatProperty(descriptor.mName,
-                                           properties.getFloat(descriptor.mName, descriptor.mDefaultFloat));
-                    break;
-                case ActorPropertyDescription::Type::Bool:
-                    actor.setIntProperty(descriptor.mName, properties.getByte(descriptor.mName, 0) != 0 ? 1 : 0);
-                    break;
-                case ActorPropertyDescription::Type::Enum: {
-                    const int32_t index = descriptor.findEnumIndex(
-                            properties.getString(descriptor.mName, std::string()));
-                    if (index >= 0)
-                        actor.setIntProperty(descriptor.mName, index);
-                    break;
-                }
-            }
-        }
-    }
 }
 
 ServerActor::ServerActor(uint64_t runtimeId, const std::string &identifier)
@@ -345,16 +282,6 @@ void ServerActor::kill(ServerNetworkHandler &owner, ServerPlayer *source, int32_
     owner.getScriptEngine().onEntityDie(*this, fallback);
 }
 
-int32_t ServerActor::getIntProperty(const std::string &name, int32_t fallback) const {
-    const auto it = mIntProperties.find(name);
-    return it == mIntProperties.end() ? fallback : it->second;
-}
-
-float ServerActor::getFloatProperty(const std::string &name, float fallback) const {
-    const auto it = mFloatProperties.find(name);
-    return it == mFloatProperties.end() ? fallback : it->second;
-}
-
 const ProjectileComponent &ServerActor::getProjectileComponent() const {
     if (!mProjectileComponentRead) {
         if (!ProjectileComponent::find(mIdentifier, mDefinition, mProjectileComponent))
@@ -482,9 +409,11 @@ Tag ServerActor::saveNbt() const {
         data.put("LinksTag", Tag::ofList(Tag::Type::Compound, std::move(links)));
     }
 
-    const Tag properties = propertiesTag(*this);
-    if (!properties.getKeys().empty())
-        data.put("properties", properties);
+    if (const auto *schema = getPropertySchema()) {
+        Tag properties = mPropertyValues.toNbt(*schema);
+        if (!properties.getKeys().empty())
+            data.put("properties", std::move(properties));
+    }
 
     data.put("DynamicProperties", serializeDynamicProperties(mDynamicProperties));
 
@@ -547,19 +476,19 @@ void ServerActor::loadNbt(const Tag &data) {
     }
 
     const Tag *properties = data.get("properties");
-    if (properties != nullptr && properties->isCompound())
-        loadProperties(*this, *properties);
+    if (const auto *schema = getPropertySchema(); properties != nullptr && properties->isCompound() && schema != nullptr)
+        mPropertyValues.loadNbt(*properties, *schema);
 
     const Tag *intProperties = data.get("IntProperties");
     if (intProperties != nullptr && intProperties->isCompound()) {
         for (const std::string &name: intProperties->getKeys())
-            mIntProperties[name] = intProperties->getInt(name, 0);
+            setIntProperty(name, intProperties->getInt(name, 0));
     }
 
     const Tag *floatProperties = data.get("FloatProperties");
     if (floatProperties != nullptr && floatProperties->isCompound()) {
         for (const std::string &name: floatProperties->getKeys())
-            mFloatProperties[name] = floatProperties->getFloat(name, 0.0f);
+            setFloatProperty(name, floatProperties->getFloat(name, 0.0f));
     }
 
     const Tag *dynamicProperties = data.get("DynamicProperties");
