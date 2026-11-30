@@ -95,6 +95,7 @@
 #include "World/Actor/AI/Goal/SummonEntityGoal.h"
 #include "World/Actor/AI/Goal/SwellGoal.h"
 #include "World/Actor/AI/Goal/SwimIdleGoal.h"
+#include "World/Actor/AI/Goal/SwimUpForBreathGoal.h"
 #include "World/Actor/AI/Goal/SwoopAttackGoal.h"
 #include "World/Actor/AI/Goal/TakeBlockGoal.h"
 #include "World/Actor/AI/Goal/TemptGoal.h"
@@ -1330,6 +1331,16 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         return std::make_unique<RandomSwimGoal>(
                 speed, (int32_t) numberOf(component, "look_ahead", SWIM_WANDER_DEFAULT_LOOK_AHEAD),
                 SWIM_WANDER_VERTICAL_RANGE, chance > 0.0f ? (int32_t) std::lround(1.0f / chance) : 1);
+    }
+
+    if (behavior == "swim_up_for_breath") {
+        const std::string material = stringOf(component, "material_type");
+        const auto liquid = material == "lava" ? LiquidMaterial::Lava
+                          : material == "any" ? LiquidMaterial::None : LiquidMaterial::Water;
+        return std::make_unique<SwimUpForBreathGoal>(
+                mob.getMovementSpeed() * std::clamp(numberOf(component, "speed_mod", 1.4f), 0.0f, 16.0f),
+                (int32_t) std::clamp(numberOf(component, "search_radius", 4.0f), 0.0f, 16.0f),
+                (int32_t) std::clamp(numberOf(component, "search_height", 16.0f), 1.0f, 64.0f), liquid);
     }
 
     if (behavior == "swim_idle")

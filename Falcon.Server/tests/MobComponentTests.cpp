@@ -1,6 +1,7 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Server/PropertiesSettings.h"
 #include "Server/ServerPaths.h"
+#include "World/Actor/AI/Goal/SwimUpForBreathGoal.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/KnockbackRules.h"
 #include "World/Actor/Mob/MobActor.h"
@@ -54,6 +55,26 @@ namespace {
             return *mob;
         }
     };
+
+    void dolphinSurfacesForBreath(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 0; x < 3; ++x) {
+            for (int32_t z = 0; z < 3; ++z) {
+                for (int32_t y = 100; y < 104; ++y)
+                    arena.mLevel->setBlockState(x, y, z, BlockState("minecraft:water"));
+            }
+        }
+        MobActor &dolphin = arena.spawn("minecraft:dolphin", Vector3f(1.5f, 100.0f, 1.5f));
+        SwimUpForBreathGoal goal(dolphin.getMovementSpeed() * 1.4f, 4, 16, LiquidMaterial::Water);
+        require(!goal.canUse(arena.mOwner, dolphin), "a dolphin with full supply tried to surface");
+        dolphin.setAirSupply(20);
+        require(goal.canUse(arena.mOwner, dolphin), "a submerged dolphin with low air did not try to surface");
+        goal.start(arena.mOwner, dolphin);
+        dolphin.getNavigation().tick(arena.mOwner, dolphin);
+        require(dolphin.getNavigation().getPath() != nullptr, "a dolphin found no path toward open air");
+        dolphin.setAirSupply(dolphin.getMaxAirSupply());
+        require(!goal.canContinueToUse(arena.mOwner, dolphin), "a dolphin with refilled air kept trying to surface");
+    }
 
     void effectImmunity(const std::filesystem::path &directory) {
         Arena arena(directory);
@@ -138,6 +159,7 @@ int main() {
         std::filesystem::create_directories(directory);
         ServerPaths::setRoot(directory);
         EntityDefinitions::initialize();
+        dolphinSurfacesForBreath(directory);
         effectImmunity(directory);
         blockClimber(directory);
         drownedKnockback(directory);
