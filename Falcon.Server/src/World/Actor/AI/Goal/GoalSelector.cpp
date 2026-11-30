@@ -52,6 +52,26 @@ void GoalSelector::clear(ServerNetworkHandler &owner, MobActor &mob) {
     mKeepsAfloat = false;
 }
 
+void GoalSelector::rebuild(ServerNetworkHandler &owner, MobActor &mob, GoalSelector next) {
+    // a goal can change unrelated component groups without finishing its current action
+    for (auto &old: mGoals) {
+        const auto *key = old.mGoal->getRebuildKey();
+        if (key != nullptr) {
+            const auto match = std::find_if(next.mGoals.begin(), next.mGoals.end(), [key](const auto &candidate) {
+                return candidate.mGoal->getRebuildKey() == key;
+            });
+            if (match != next.mGoals.end()) {
+                match->mGoal = std::move(old.mGoal);
+                match->mRunning = old.mRunning;
+                continue;
+            }
+        }
+        if (old.mRunning)
+            old.mGoal->stop(owner, mob);
+    }
+    *this = std::move(next);
+}
+
 bool GoalSelector::_canReplaceConflicts(const PrioritizedGoal &candidate) const {
     const uint8_t flags = candidate.mGoal->getRequiredControlFlags();
     for (const PrioritizedGoal &running: mGoals) {
