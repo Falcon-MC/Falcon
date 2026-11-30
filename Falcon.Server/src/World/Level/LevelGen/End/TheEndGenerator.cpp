@@ -186,8 +186,10 @@ void TheEndGenerator::generate(LevelChunk &chunk) const {
     chunk.clearDirty();
 }
 
-void TheEndGenerator::decorate(Level &level, LevelChunk &chunk, std::vector<GeneratedBlockChange> *overflow) const {
-    // structures go first: the game post processes them before any feature runs
+void TheEndGenerator::placeStructures(Level &level, LevelChunk &chunk, std::vector<GeneratedBlockChange> *) const {
     EndCityStructure::place(*this, level, chunk);
+}
+
+void TheEndGenerator::decorate(Level &level, LevelChunk &chunk, std::vector<GeneratedBlockChange> *overflow) const {
     TheEndFeatureBuilder::apply(level, chunk, *mNoiseHolder, overflow);
 }

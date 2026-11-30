@@ -71,7 +71,7 @@ public:
     static std::vector<std::shared_ptr<const std::vector<JigsawPiece>>> plansNear(const ChunkGenerator &generator,
                                                                                   int32_t chunkX, int32_t chunkZ);
 
-    // a block of a chunk already post-processed, null for a chunk the village has not reached yet
+    // a block of a chunk already post-processed, null for one not post-processed yet
     using Neighbours = std::function<const BlockState *(int32_t x, int32_t y, int32_t z)>;
 
     // features: the world the pieces go into in order, templates included; without it feature pieces are skipped

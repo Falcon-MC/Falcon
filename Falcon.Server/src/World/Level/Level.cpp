@@ -156,6 +156,7 @@ Level::~Level() {
 }
 
 void Level::decorate(LevelChunk &chunk, std::vector<GeneratedBlockChange> *overflow) {
+    mGenerator->placeStructures(*this, chunk, overflow);
     mGenerator->decorate(*this, chunk, overflow);
 }
 

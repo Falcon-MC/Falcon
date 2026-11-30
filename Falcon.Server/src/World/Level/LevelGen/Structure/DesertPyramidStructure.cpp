@@ -74,18 +74,26 @@ namespace {
         return lowest;
     }
 
-    // first draw: the piece keeps the floor of the first
-    // chunk it is post processed in, whatever the others see
+    // first draw: the piece keeps the floor of the first chunk it is post processed in, whatever the others see;
+    // the game takes whichever chunk comes first, here always the earliest class, read on its bare terrain
     int32_t floorY(Level &level, const LevelChunk &chunk, int32_t startX, int32_t startZ, int32_t lowered) {
         const int32_t minX = startX * 16;
         const int32_t minZ = startZ * 16;
         TerrainCache *cache = level.getTerrainCache();
         int32_t floor = 0;
-        if (cache != nullptr && cache->findStartValue(START, startX, startZ, floor))
+        if (cache == nullptr)
+            return lowestGround(chunk, minX, minZ) - lowered;
+        if (cache->findStartValue(START, startX, startZ, floor))
             return floor;
 
-        floor = lowestGround(chunk, minX, minZ) - lowered;
-        return cache == nullptr ? floor : cache->storeStartValue(START, startX, startZ, floor);
+        std::tuple<int32_t, int32_t, int32_t> first(4, 0, 0);
+        for (int32_t x = minX >> 4; x <= (minX + WIDTH - 1) >> 4; x++) {
+            for (int32_t z = minZ >> 4; z <= (minZ + DEPTH - 1) >> 4; z++)
+                first = std::min(first, std::make_tuple(TerrainCache::decorationClass(x, z), x, z));
+        }
+        const std::shared_ptr<const LevelChunk> terrain = cache->sharedTerrain(std::get<1>(first), std::get<2>(first));
+        floor = lowestGround(*terrain, minX, minZ) - lowered;
+        return cache->storeStartValue(START, startX, startZ, floor);
     }
 
     void placeTower(ScatteredPiece &piece, const Blocks &blocks, int32_t x, const std::array<BlockState, 4> &stairs) {

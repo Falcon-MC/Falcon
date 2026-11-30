@@ -28,6 +28,8 @@ public:
 
     void generate(LevelChunk &chunk) const override;
 
+    void placeStructures(Level &level, LevelChunk &chunk, std::vector<GeneratedBlockChange> *overflow) const override;
+
     void decorate(Level &level, LevelChunk &chunk, std::vector<GeneratedBlockChange> *overflow) const override;
 
     void decorateBeforePortal(Level &level, LevelChunk &chunk, std::vector<GeneratedBlockChange> *overflow) const;
