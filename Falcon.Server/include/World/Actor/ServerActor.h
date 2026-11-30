@@ -2,6 +2,7 @@
 
 #include "World/Actor/Actor.h"
 #include "World/Actor/ActorPropertySchema.h"
+#include "World/Actor/ActorPropertyValues.h"
 #include "World/Actor/ActorSize.h"
 #include "World/Actor/ActorDamageSource.h"
 #include "World/Actor/DynamicPropertyValue.h"
@@ -328,24 +329,28 @@ public:
     }
 
     void setIntProperty(const std::string &name, int32_t value) {
-        mIntProperties[name] = value;
+        mPropertyValues.setInt(name, value);
     }
 
     void setFloatProperty(const std::string &name, float value) {
-        mFloatProperties[name] = value;
+        mPropertyValues.setFloat(name, value);
     }
 
     bool hasIntProperty(const std::string &name) const {
-        return mIntProperties.count(name) != 0;
+        return mPropertyValues.hasInt(name);
     }
 
     bool hasFloatProperty(const std::string &name) const {
-        return mFloatProperties.count(name) != 0;
+        return mPropertyValues.hasFloat(name);
     }
 
-    int32_t getIntProperty(const std::string &name, int32_t fallback = 0) const;
+    int32_t getIntProperty(const std::string &name, int32_t fallback = 0) const {
+        return mPropertyValues.getInt(name, fallback);
+    }
 
-    float getFloatProperty(const std::string &name, float fallback = 0.0f) const;
+    float getFloatProperty(const std::string &name, float fallback = 0.0f) const {
+        return mPropertyValues.getFloat(name, fallback);
+    }
 
     const std::vector<ActorPropertyDescription> *getPropertySchema() const;
 
@@ -355,12 +360,8 @@ public:
 
     bool assignProperty(const ActorPropertyDescription &descriptor, const json::Value &value);
 
-    std::unordered_map<std::string, int32_t> &getIntProperties() {
-        return mIntProperties;
-    }
-
-    std::unordered_map<std::string, float> &getFloatProperties() {
-        return mFloatProperties;
+    ActorPropertyValues &getPropertyValues() {
+        return mPropertyValues;
     }
 
     std::unordered_map<std::string, DynamicPropertyValue> &getDynamicProperties() {
@@ -568,7 +569,6 @@ private:
     int32_t mDeathExperience = 0;
     bool mDeathDropsHeld = false;
 
-    std::unordered_map<std::string, int32_t> mIntProperties;
-    std::unordered_map<std::string, float> mFloatProperties;
+    ActorPropertyValues mPropertyValues;
     std::unordered_map<std::string, DynamicPropertyValue> mDynamicProperties;
 };

@@ -2016,6 +2016,7 @@ void ServerNetworkHandler::_sendEntityData(ServerPlayer &player) {
     entityData.mRuntimeActorId = (int64_t) player.getRuntimeId();
     entityData.mTick = 0;
     entityData.mMetadata = _buildPlayerData(player);
+    entityData.mProperties = player.getNetworkProperties();
 
     std::vector<NetworkIdentifier> recipients;
     for (const auto &entry: mPlayers) {
@@ -2023,6 +2024,15 @@ void ServerNetworkHandler::_sendEntityData(ServerPlayer &player) {
             recipients.push_back(entry.first);
     }
     mNetworkHandler->sendToMany(recipients, entityData, mCodecContext);
+}
+
+// the game sends a player's property change to that player too: its own renderer reads them
+void ServerNetworkHandler::syncPlayerProperties(ServerPlayer &player) {
+    SetActorDataPacket entityData;
+    entityData.mRuntimeActorId = (int64_t) player.getRuntimeId();
+    entityData.mProperties = player.getNetworkProperties();
+    entityData.mTick = (int64_t) mCurrentTick;
+    sendToPlayerViewers(player, entityData, true);
 }
 
 void ServerNetworkHandler::updatePlayerNameTag(ServerPlayer &player, std::string nameTag) {

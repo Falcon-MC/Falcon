@@ -5,6 +5,7 @@
 
 #include "World/Actor/DynamicPropertyStore.h"
 #include "World/Actor/ActorClassRegistry.h"
+#include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Projectile/ProjectileActor.h"
 #include "World/Level/Block/Inventory/EnderChestInventoryStore.h"
@@ -202,6 +203,19 @@ float ServerPlayer::getArmorKnockbackResistance() const {
     for (int slot = 0; slot < PlayerInventory::ARMOR_SIZE; ++slot)
         resistance += ItemProperties::getArmorKnockbackResistance(getInventory().getArmor(slot));
     return resistance;
+}
+
+const std::vector<ActorPropertyDescription> *ServerPlayer::getPropertySchema() {
+    static const std::string IDENTIFIER = "minecraft:player";
+    const CustomActorDefinition *definition = CustomContentRegistry::getInstance().getActorDefinition(IDENTIFIER);
+    if (definition != nullptr)
+        return &definition->mProperties;
+    return EntityDefinitions::findProperties(IDENTIFIER);
+}
+
+EntityProperties ServerPlayer::getNetworkProperties() const {
+    const std::vector<ActorPropertyDescription> *schema = getPropertySchema();
+    return schema == nullptr ? EntityProperties() : mPropertyValues.toNetwork(*schema);
 }
 
 ServerPlayer::ServerPlayer(const NetworkIdentifier &id, uint64_t runtimeId, PacketSender *sender)
@@ -1102,6 +1116,12 @@ Tag ServerPlayer::saveNbt(const std::string &levelName) const {
     }
     data.put(TAG_ACTIVE_EFFECTS, activeEffects);
 
+    if (const auto *schema = getPropertySchema()) {
+        Tag properties = mPropertyValues.toNbt(*schema);
+        if (!properties.getKeys().empty())
+            data.put("properties", std::move(properties));
+    }
+
     data.put("DynamicProperties", serializeDynamicProperties(mDynamicProperties));
     saveTags(data);
     mRecipeUnlocks.save(data);
@@ -1117,6 +1137,11 @@ void ServerPlayer::loadNbt(const Tag &data, const PacketCodecContext &context) {
 
     if (data.getType() != Tag::Type::Compound)
         return;
+
+    mPropertyValues = ActorPropertyValues();
+    const auto *properties = data.get("properties");
+    if (const auto *schema = getPropertySchema(); properties != nullptr && properties->isCompound() && schema != nullptr)
+        mPropertyValues.loadNbt(*properties, *schema);
 
     if (data.contains("UniqueID"))
         setUniqueId(data.getLong("UniqueID"));

@@ -532,6 +532,8 @@ public:
 
     void syncActorProperties(ServerActor &actor);
 
+    void syncPlayerProperties(ServerPlayer &player);
+
     void queueActorCommand(ServerActor &actor, const std::string &command, bool useActorAsExecutor = false);
 
     void runQueuedActorCommands();
