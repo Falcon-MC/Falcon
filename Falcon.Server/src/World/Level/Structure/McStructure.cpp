@@ -335,8 +335,10 @@ void McStructure::place(ServerNetworkHandler &owner, Level &level, const Vector3
         std::vector<Vector3i> immediateUpdates;
         auto &updates = options.mPendingBlockUpdates == nullptr ? immediateUpdates : *options.mPendingBlockUpdates;
         const int64_t layerCells = (int64_t) mSize.x * mSize.z;
-        const int64_t end = std::min(options.mToCell, layerCells * mSize.y);
-        for (int64_t cell = std::max<int64_t>(0, options.mFromCell); cell < end; ++cell) {
+        const int64_t cells = options.mCellOrder == nullptr ? layerCells * mSize.y : (int64_t) options.mCellOrder->size();
+        const int64_t end = std::min(options.mToCell, cells);
+        for (int64_t index = std::max<int64_t>(0, options.mFromCell); index < end; ++index) {
+            const int64_t cell = options.mCellOrder == nullptr ? index : (*options.mCellOrder)[(size_t) index];
             const int64_t inLayer = cell % layerCells;
             const Vector3i local((int32_t) (inLayer / mSize.z), (int32_t) (cell / layerCells),
                                  (int32_t) (inLayer % mSize.z));

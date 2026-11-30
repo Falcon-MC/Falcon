@@ -38,6 +38,7 @@ private:
         int64_t mUnits;
         int64_t mCellsPerUnit;
         std::vector<Vector3i> mPendingBlockUpdates;
+        std::vector<int32_t> mCellOrder;
     };
 
     ScriptStructureRegistry &_registry(ServerNetworkHandler &owner, Level &level);
