@@ -3,6 +3,7 @@
 
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "Scripting/ScriptEngine.h"
+#include "World/Level/Block/Actor/DataDrivenBlockActor.h"
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/Block.h"
 #include "World/Level/Block/Systems/DetectorSystem.h"
@@ -43,6 +44,8 @@ void Level::setBlock(const Vector3i &position, const BlockState &state, bool upd
     if (mOwner != nullptr)
         BlockActionHandler::broadcastBlockUpdate(*mOwner, *this, position, placed);
 
+    if (placesCustom && previous.mName != placed.mName)
+        DataDrivenBlockActor::attach(*this, position, placed);
     if (placesCustom && mOwner != nullptr && previous.mName != placed.mName)
         mOwner->getScriptEngine().onCustomBlockPlaced(*this, position, placed, previous);
     else if (placesCustom && mOwner != nullptr && !(previous.mStates == placed.mStates))

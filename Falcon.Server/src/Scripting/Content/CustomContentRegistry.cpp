@@ -12,6 +12,7 @@
 #include "Protocol/Types/ItemDefinitionRegistry.h"
 #include "Scripting/BehaviorPackManager.h"
 #include "World/Actor/Definition/Molang.h"
+#include "World/Level/Block/Actor/DataDrivenBlockActor.h"
 #include "World/Level/Block/NoteBlock.h"
 
 #include <algorithm>
@@ -1539,7 +1540,8 @@ void CustomContentRegistry::_loadPackBlocks(const std::string &packPath, ItemDef
                 // container and entity_storage need the experiment, the document fails without it
                 const json::Value *storage = blockEntity->get("entity_storage");
                 const bool storesEntities = storage != nullptr && storage->boolean(false);
-                if (!mUpcomingCreatorFeatures && blockEntity->get("container") != nullptr) {
+                const json::Value *container = blockEntity->get("container");
+                if (!mUpcomingCreatorFeatures && container != nullptr) {
                     LOG_ERROR(LogAreaID::Script, "To use 'container' in 'minecraft:block_entity', experimental "
                                                  "creator features are required");
                     continue;
@@ -1549,6 +1551,29 @@ void CustomContentRegistry::_loadPackBlocks(const std::string &packPath, ItemDef
                                                  "creator features are required");
                     continue;
                 }
+                if (container != nullptr) {
+                    // the crafting table opens its own screen: the game refuses both on one block
+                    if (components->get("minecraft:crafting_table") != nullptr) {
+                        LOG_ERROR(LogAreaID::Script, "Block cannot have both a \"container\" in "
+                                                     "\"minecraft:block_entity\" and a \"minecraft:crafting_table\" "
+                                                     "component.");
+                        continue;
+                    }
+                    const json::Value *slots = container->isObject() ? container->get("slot_count") : nullptr;
+                    const int32_t count = slots != nullptr && slots->isNumber() ? slots->integer(0) : 0;
+                    if (count < DataDrivenBlockActor::MIN_SLOTS || count > DataDrivenBlockActor::MAX_SLOTS) {
+                        LOG_WARN(LogAreaID::Script, "Skipping custom block %s: container slot_count must be 1 to 54",
+                                 definition.mIdentifier.c_str());
+                        continue;
+                    }
+                    definition.mContainerSlots = count;
+                    const json::Value *title = container->get("title");
+                    if (title != nullptr && title->isString())
+                        definition.mContainerTitle = title->string();
+                }
+                const json::Value *dynamic = blockEntity->get("dynamic_properties");
+                definition.mBlockEntity = true;
+                definition.mDynamicProperties = dynamic != nullptr && dynamic->boolean(false);
                 definition.mEntityStorage = storesEntities;
             }
 

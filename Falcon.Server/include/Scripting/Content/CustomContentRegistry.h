@@ -7,6 +7,7 @@
 #include "Protocol/Types/StartGameTypes.h"
 #include "World/Item/ItemTypes.h"
 
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -195,8 +196,15 @@ struct CustomBlockDefinition {
     // minecraft:vibration_properties, both optional and false by default
     bool mCanDampenVibrations = false;
     bool mCanOccludeVibrations = false;
-    // minecraft:block_entity entity_storage: a data-driven block actor keeps entities for scripts
+    // minecraft:block_entity: the block keeps a data-driven block actor
+    bool mBlockEntity = false;
+    // its dynamic_properties: scripts may add dynamic properties to the block
+    bool mDynamicProperties = false;
+    // its entity_storage: the block actor keeps entities for scripts
     bool mEntityStorage = false;
+    // its container: slot_count slots, 0 without one, and an optional title
+    int32_t mContainerSlots = 0;
+    std::optional<std::string> mContainerTitle;
 };
 
 struct CustomActorDefinition {
