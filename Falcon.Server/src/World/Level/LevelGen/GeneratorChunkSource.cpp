@@ -151,19 +151,73 @@ void TerrainCache::clear() {
     std::lock_guard<std::mutex> lock(mMutex);
     mChunks.clear();
     mOrder.clear();
+    mStructures.clear();
     mDecorations.clear();
-    mDecorationOrder.clear();
-    mDecorationBytes = 0;
+}
+
+std::shared_ptr<const ChunkDecoration> TerrainCache::DecorationStore::find(int64_t key) {
+    const auto found = mEntries.find(key);
+    if (found == mEntries.end())
+        return nullptr;
+
+    mOrder.splice(mOrder.end(), mOrder, found->second.mOrder);
+    return found->second.mDecoration;
+}
+
+bool TerrainCache::DecorationStore::store(int64_t key, std::shared_ptr<const ChunkDecoration> decoration,
+                                          size_t maxBytes) {
+    if (mEntries.find(key) != mEntries.end())
+        return false;
+
+    mBytes += decoration->bytes();
+    mOrder.push_back(key);
+    DecorationEntry &entry = mEntries[key];
+    entry.mDecoration = std::move(decoration);
+    entry.mOrder = std::prev(mOrder.end());
+    // evicted ones are built again when asked for: same result, more time
+    while (mBytes > maxBytes && mOrder.size() > 1) {
+        const auto oldest = mEntries.find(mOrder.front());
+        mBytes -= oldest->second.mDecoration->bytes();
+        mEntries.erase(oldest);
+        mOrder.pop_front();
+    }
+    return true;
+}
+
+void TerrainCache::DecorationStore::clear() {
+    mEntries.clear();
+    mOrder.clear();
+    mBytes = 0;
+}
+
+bool TerrainCache::claimStructures(int32_t chunkX, int32_t chunkZ, std::shared_ptr<const ChunkDecoration> &found) {
+    const int64_t key = _packChunk(chunkX, chunkZ);
+    std::unique_lock<std::mutex> lock(mMutex);
+    while (true) {
+        found = mStructures.find(key);
+        if (found != nullptr)
+            return false;
+        if (mPlacingStructures.insert(key).second)
+            return true;
+
+        mStructuresPlaced.wait(lock);
+    }
+}
+
+void TerrainCache::storeStructures(int32_t chunkX, int32_t chunkZ, std::shared_ptr<const ChunkDecoration> structures) {
+    const int64_t key = _packChunk(chunkX, chunkZ);
+    {
+        std::lock_guard<std::mutex> lock(mMutex);
+        mPlacingStructures.erase(key);
+        if (structures != nullptr)
+            mStructures.store(key, std::move(structures), MAX_STRUCTURE_BYTES);
+    }
+    mStructuresPlaced.notify_all();
 }
 
 std::shared_ptr<const ChunkDecoration> TerrainCache::findDecoration(int32_t chunkX, int32_t chunkZ) {
     std::lock_guard<std::mutex> lock(mMutex);
-    const auto found = mDecorations.find(_packChunk(chunkX, chunkZ));
-    if (found == mDecorations.end())
-        return nullptr;
-
-    mDecorationOrder.splice(mDecorationOrder.end(), mDecorationOrder, found->second.mOrder);
-    return found->second.mDecoration;
+    return mDecorations.find(_packChunk(chunkX, chunkZ));
 }
 
 bool TerrainCache::claimDecoration(int32_t chunkX, int32_t chunkZ, std::shared_ptr<const ChunkDecoration> &found,
@@ -171,11 +225,9 @@ bool TerrainCache::claimDecoration(int32_t chunkX, int32_t chunkZ, std::shared_p
     const int64_t key = _packChunk(chunkX, chunkZ);
     std::unique_lock<std::mutex> lock(mMutex);
     while (true) {
-        const auto cached = mDecorations.find(key);
-        if (cached != mDecorations.end()) {
-            found = cached->second.mDecoration;
+        found = mDecorations.find(key);
+        if (found != nullptr)
             return false;
-        }
         if (mDecorating.insert(key).second)
             return true;
         if (!wait) {
@@ -192,21 +244,8 @@ void TerrainCache::storeDecoration(int32_t chunkX, int32_t chunkZ, std::shared_p
     {
         std::lock_guard<std::mutex> lock(mMutex);
         mDecorating.erase(key);
-        if (decoration != nullptr && mDecorations.find(key) == mDecorations.end()) {
+        if (decoration != nullptr && mDecorations.store(key, std::move(decoration), MAX_DECORATION_BYTES))
             mDecorationCount++;
-            mDecorationBytes += decoration->bytes();
-            mDecorationOrder.push_back(key);
-            DecorationEntry &entry = mDecorations[key];
-            entry.mDecoration = std::move(decoration);
-            entry.mOrder = std::prev(mDecorationOrder.end());
-            // evicted ones are decorated again when asked for: same result, more time
-            while (mDecorationBytes > MAX_DECORATION_BYTES && mDecorationOrder.size() > 1) {
-                const auto oldest = mDecorations.find(mDecorationOrder.front());
-                mDecorationBytes -= oldest->second.mDecoration->bytes();
-                mDecorations.erase(oldest);
-                mDecorationOrder.pop_front();
-            }
-        }
     }
     mDecorated.notify_all();
 }
@@ -301,67 +340,58 @@ std::shared_ptr<const ChunkDecoration> GeneratorChunkSource::_decoration(int32_t
     return decorated;
 }
 
-std::shared_ptr<const ChunkDecoration> GeneratorChunkSource::_decorate(int32_t chunkX, int32_t chunkZ,
-                                                                       const std::vector<Earlier> &earlier) {
-    const int32_t own = TerrainCache::decorationClass(chunkX, chunkZ);
+// the scratch level empty again, even when a structure or a feature throws
+struct GeneratorChunkSource::Staged {
+    Level &mScratch;
+    int32_t mChunkX;
+    int32_t mChunkZ;
+    std::array<std::vector<ChunkWrite>, 9> mLogs;
+    std::array<LevelChunk *, 9> mChunks{};
+
+    LevelChunk &centre() {
+        return *mChunks[(size_t) slotOf(0, 0)];
+    }
+
+    ~Staged() {
+        for (int32_t offsetX = -1; offsetX <= 1; offsetX++) {
+            for (int32_t offsetZ = -1; offsetZ <= 1; offsetZ++) {
+                mScratch.getBlockActors().unloadChunk(mChunkX + offsetX, mChunkZ + offsetZ);
+                mScratch.dropChunk(mChunkX + offsetX, mChunkZ + offsetZ);
+            }
+        }
+        mScratch.takeGeneratedEntities();
+    }
+};
+
+std::unique_ptr<GeneratorChunkSource::Staged>
+GeneratorChunkSource::_stage(int32_t chunkX, int32_t chunkZ,
+                             const std::function<LevelChunk(int32_t, int32_t)> &chunkAt) {
+    std::unique_ptr<Staged> staged(new Staged{mScratch, chunkX, chunkZ, {}, {}});
     // neighbours first, the centre last
-    std::array<std::pair<int32_t, int32_t>, 9> slots;
-    size_t count = 0;
     for (int32_t offsetX = -1; offsetX <= 1; offsetX++) {
         for (int32_t offsetZ = -1; offsetZ <= 1; offsetZ++) {
             if (offsetX != 0 || offsetZ != 0)
-                slots[count++] = {offsetX, offsetZ};
+                staged->mChunks[(size_t) slotOf(offsetX, offsetZ)] =
+                        &mScratch.insertChunk(chunkAt(chunkX + offsetX, chunkZ + offsetZ));
         }
     }
-    slots[count] = {0, 0};
-
-    // the scratch level empty again, even when a feature throws
-    struct Unstage {
-        Level &mScratch;
-        int32_t mChunkX;
-        int32_t mChunkZ;
-
-        ~Unstage() {
-            for (int32_t offsetX = -1; offsetX <= 1; offsetX++) {
-                for (int32_t offsetZ = -1; offsetZ <= 1; offsetZ++) {
-                    mScratch.getBlockActors().unloadChunk(mChunkX + offsetX, mChunkZ + offsetZ);
-                    mScratch.dropChunk(mChunkX + offsetX, mChunkZ + offsetZ);
-                }
-            }
-            mScratch.takeGeneratedEntities();
-        }
-    } unstage{mScratch, chunkX, chunkZ};
-    std::array<std::vector<ChunkWrite>, 9> logs;
-    std::array<LevelChunk *, 9> staged{};
-    for (const auto &slot: slots) {
-        const int32_t x = chunkX + slot.first;
-        const int32_t z = chunkZ + slot.second;
-        LevelChunk chunk = mCache.terrain(x, z);
-        for (const Earlier &other: earlier) {
-            if (std::abs(other.mX - x) <= 1 && std::abs(other.mZ - z) <= 1)
-                apply(chunk, *other.mDecoration, (size_t) slotOf(x - other.mX, z - other.mZ));
-        }
-        // the decorated ones: structure pieces read their blocks
-        chunk.setPopulated(TerrainCache::decorationClass(x, z) < own);
-        staged[(size_t) slotOf(slot.first, slot.second)] = &mScratch.insertChunk(std::move(chunk));
-    }
+    staged->mChunks[(size_t) slotOf(0, 0)] = &mScratch.insertChunk(chunkAt(chunkX, chunkZ));
     for (size_t slot = 0; slot < 9; slot++)
-        staged[slot]->setWriteLog(&logs[slot]);
+        staged->mChunks[slot]->setWriteLog(&staged->mLogs[slot]);
+    return staged;
+}
 
-    LevelChunk &center = *staged[(size_t) slotOf(0, 0)];
-    if (mCache.getDecoration())
-        mCache.getDecoration()(mScratch, center);
-    else
-        mCache.getGenerator().decorate(mScratch, center, nullptr);
-
+std::shared_ptr<ChunkDecoration> GeneratorChunkSource::_collect(Staged &staged, bool centreOnly) {
     std::shared_ptr<ChunkDecoration> decorated = std::make_shared<ChunkDecoration>();
     BlockActorStore &generatedActors = mScratch.getBlockActors();
     for (int32_t offsetX = -1; offsetX <= 1; offsetX++) {
         for (int32_t offsetZ = -1; offsetZ <= 1; offsetZ++) {
             const size_t slot = (size_t) slotOf(offsetX, offsetZ);
-            staged[slot]->setWriteLog(nullptr);
-            addNetWrites(*decorated, slot, logs[slot]);
-            std::vector<Tag> actors = generatedActors.saveChunk(chunkX + offsetX, chunkZ + offsetZ);
+            staged.mChunks[slot]->setWriteLog(nullptr);
+            if (centreOnly && (offsetX != 0 || offsetZ != 0))
+                continue;
+            addNetWrites(*decorated, slot, staged.mLogs[slot]);
+            std::vector<Tag> actors = generatedActors.saveChunk(staged.mChunkX + offsetX, staged.mChunkZ + offsetZ);
             decorated->mBlockActors.insert(decorated->mBlockActors.end(), std::make_move_iterator(actors.begin()),
                                            std::make_move_iterator(actors.end()));
         }
@@ -369,9 +399,64 @@ std::shared_ptr<const ChunkDecoration> GeneratorChunkSource::_decorate(int32_t c
     std::sort(decorated->mBlockActors.begin(), decorated->mBlockActors.end(),
               [](const Tag &a, const Tag &b) { return positionOf(a) < positionOf(b); });
     decorated->mEntities = mScratch.takeGeneratedEntities();
-    decorated->mStructures = center.getStructureBounds();
-    decorated->mPendingTicks = center.getPendingTicks();
     return decorated;
+}
+
+std::shared_ptr<const ChunkDecoration> GeneratorChunkSource::structures(int32_t chunkX, int32_t chunkZ) {
+    std::shared_ptr<const ChunkDecoration> found;
+    if (!mCache.claimStructures(chunkX, chunkZ, found))
+        return found;
+
+    std::shared_ptr<const ChunkDecoration> placed;
+    try {
+        placed = _placeStructures(chunkX, chunkZ);
+    } catch (...) {
+        mCache.storeStructures(chunkX, chunkZ, nullptr);
+        throw;
+    }
+    mCache.storeStructures(chunkX, chunkZ, placed);
+    return placed;
+}
+
+std::shared_ptr<const ChunkDecoration> GeneratorChunkSource::_placeStructures(int32_t chunkX, int32_t chunkZ) {
+    // the pieces are clipped to the chunk: what they write into a neighbour is that neighbour's to place
+    const std::unique_ptr<Staged> staged = _stage(chunkX, chunkZ, [this](int32_t x, int32_t z) {
+        return mCache.terrain(x, z);
+    });
+    LevelChunk &centre = staged->centre();
+    mCache.getGenerator().placeStructures(mScratch, centre, nullptr);
+
+    const std::shared_ptr<ChunkDecoration> placed = _collect(*staged, true);
+    placed->mStructures = centre.getStructureBounds();
+    placed->mPendingTicks = centre.getPendingTicks();
+    return placed;
+}
+
+std::shared_ptr<const ChunkDecoration> GeneratorChunkSource::_decorate(int32_t chunkX, int32_t chunkZ,
+                                                                       const std::vector<Earlier> &earlier) {
+    // placed before the scratch level holds the 3x3: placing stages its own
+    std::array<std::shared_ptr<const ChunkDecoration>, 9> placed;
+    for (int32_t offsetX = -1; offsetX <= 1; offsetX++) {
+        for (int32_t offsetZ = -1; offsetZ <= 1; offsetZ++)
+            placed[(size_t) slotOf(offsetX, offsetZ)] = structures(chunkX + offsetX, chunkZ + offsetZ);
+    }
+
+    const std::unique_ptr<Staged> staged = _stage(chunkX, chunkZ, [&](int32_t x, int32_t z) {
+        LevelChunk chunk = mCache.terrain(x, z);
+        apply(chunk, *placed[(size_t) slotOf(x - chunkX, z - chunkZ)], (size_t) slotOf(0, 0));
+        for (const Earlier &other: earlier) {
+            if (std::abs(other.mX - x) <= 1 && std::abs(other.mZ - z) <= 1)
+                apply(chunk, *other.mDecoration, (size_t) slotOf(x - other.mX, z - other.mZ));
+        }
+        return chunk;
+    });
+    LevelChunk &centre = staged->centre();
+    if (mCache.getDecoration())
+        mCache.getDecoration()(mScratch, centre);
+    else
+        mCache.getGenerator().decorate(mScratch, centre, nullptr);
+
+    return _collect(*staged, false);
 }
 
 LevelChunk GeneratorChunkSource::generate(int32_t chunkX, int32_t chunkZ, std::vector<Tag> &blockActors,
@@ -414,11 +499,12 @@ std::vector<GeneratorChunkSource::Need> GeneratorChunkSource::missing(int32_t ch
         }
     }
 
+    // a decoration's 3x3 holds its structures, placed on the bare terrain of their own 3x3
     std::vector<Need> needs;
     std::unordered_set<int64_t> terrains;
     for (const Need &decoration: decorations) {
-        for (int32_t offsetX = -1; offsetX <= 1; offsetX++) {
-            for (int32_t offsetZ = -1; offsetZ <= 1; offsetZ++) {
+        for (int32_t offsetX = -2; offsetX <= 2; offsetX++) {
+            for (int32_t offsetZ = -2; offsetZ <= 2; offsetZ++) {
                 const int32_t x = decoration.mX + offsetX;
                 const int32_t z = decoration.mZ + offsetZ;
                 if (terrains.insert(pack(x, z)).second && !mCache.hasTerrain(x, z))
@@ -475,6 +561,10 @@ void GeneratorChunkSource::_finish(LevelChunk &chunk, std::vector<Tag> &blockAct
                                     return (skipped >> slotOf(other.mX - chunkX, other.mZ - chunkZ) & 1) != 0;
                                 }),
                  around.end());
+    // its structures under every decoration, left out with its own
+    const bool own = (skipped >> slotOf(0, 0) & 1) == 0;
+    if (own)
+        around.insert(around.begin(), {chunkX, chunkZ, structures(chunkX, chunkZ)});
 
     // a block actor stays while its block is its decoration's: its own write placed, no later one over it; one
     // per decoration, two may place one at a position
@@ -530,10 +620,14 @@ void GeneratorChunkSource::_finish(LevelChunk &chunk, std::vector<Tag> &blockAct
             blockActors.push_back(*kept->mTag);
     }
 
+    // the structures first, then the decoration: what each placed in the chunk itself
+    entities.clear();
     for (const Earlier &other: around) {
         if (other.mX != chunkX || other.mZ != chunkZ)
             continue;
-        entities = other.mDecoration->mEntities;
+        entities.insert(entities.end(), other.mDecoration->mEntities.begin(), other.mDecoration->mEntities.end());
+        if (&other != &around.front())
+            continue;
         chunk.getStructureBounds() = other.mDecoration->mStructures;
         if (!other.mDecoration->mPendingTicks.empty())
             chunk.setPendingTicks(other.mDecoration->mPendingTicks);

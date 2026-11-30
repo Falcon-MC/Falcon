@@ -113,8 +113,8 @@ int32_t OverworldGenerator::getPreliminarySurfaceLevel(int32_t quartX, int32_t q
     return mClimate->preliminarySurfaceLevel(quartX, quartZ);
 }
 
-void OverworldGenerator::decorate(Level &level, LevelChunk &chunk, std::vector<GeneratedBlockChange> *overflow) const {
-    // structures go first: the game post processes them before any feature runs
+void OverworldGenerator::placeStructures(Level &level, LevelChunk &chunk,
+                                         std::vector<GeneratedBlockChange> *overflow) const {
     IglooStructure::place(*this, level, chunk);
     SwampHutStructure::place(*this, level, chunk);
     DesertPyramidStructure::place(*this, level, chunk);
@@ -135,6 +135,9 @@ void OverworldGenerator::decorate(Level &level, LevelChunk &chunk, std::vector<G
     MonumentStructure::place(*this, level, chunk);
     JigsawStructures::get().place(*this, level, chunk, overflow);
     JigsawStructures::packStructures().place(*this, level, chunk, overflow);
+}
+
+void OverworldGenerator::decorate(Level &level, LevelChunk &chunk, std::vector<GeneratedBlockChange> *overflow) const {
     OverworldFeatureBuilder::apply(level, chunk, *mClimate, overflow);
 }
 
