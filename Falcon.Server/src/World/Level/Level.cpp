@@ -1914,7 +1914,7 @@ void Level::setBlockState(int32_t x, int32_t y, int32_t z, const BlockState &sta
     chunk.setBlock(x & 15, y, z & 15, state);
     if (previous.mName != state.mName) {
         mBlockActors.onBlockReplaced(Vector3i(x, y, z));
-        removeForeignBlockActor(Vector3i(x, y, z), state);
+        removeForeignBlockActor(Vector3i(x, y, z), state, true);
     }
     if (mOwner != nullptr && CustomContentRegistry::getInstance().hasNeighborListeners())
         _recordNeighborChange(x, y, z, previous, state);
@@ -1932,7 +1932,7 @@ void Level::setBlockState(int32_t x, int32_t y, int32_t z, const BlockState &sta
         RedstoneSystem::onBlockChanged(*this, Vector3i(x, y, z), previous, state);
 }
 
-void Level::removeForeignBlockActor(const Vector3i &position, const BlockState &state) {
+void Level::removeForeignBlockActor(const Vector3i &position, const BlockState &state, bool identifierChanged) {
     BlockActor *actor = mBlockActors.find(position);
     if (actor == nullptr)
         return;
@@ -1940,8 +1940,8 @@ void Level::removeForeignBlockActor(const Vector3i &position, const BlockState &
     const char *carried = block == nullptr ? nullptr : block->getBlockActorId();
     if (carried != nullptr && std::strcmp(carried, actor->getBlockActorId()) == 0)
         return;
-    // pack blocks share the data-driven actor
-    if (dynamic_cast<DataDrivenBlockActor *>(actor) != nullptr
+    // pack blocks share the actor type, but changing identifiers starts a new actor
+    if (!identifierChanged && dynamic_cast<DataDrivenBlockActor *>(actor) != nullptr
         && CustomContentRegistry::getInstance().isCustomBlock(state.mName))
         return;
     mBlockActors.remove(position);

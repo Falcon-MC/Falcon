@@ -489,7 +489,7 @@ public:
     void setBlockState(int32_t x, int32_t y, int32_t z, const BlockState &state);
 
     // an actor stays only under a block carrying its type
-    void removeForeignBlockActor(const Vector3i &position, const BlockState &state);
+    void removeForeignBlockActor(const Vector3i &position, const BlockState &state, bool identifierChanged = false);
 
     BlockState getBlockStateAtLayer(int32_t x, int32_t y, int32_t z, int layer);
 

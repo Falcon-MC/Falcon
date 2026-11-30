@@ -229,6 +229,25 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
 
         BlockActionHandler::destroyBlock(owner, level, at, BlockState("test:crate"), true, ItemStack::air());
         require(level.getBlockActors().find(at) == nullptr, "the broken crate kept its block actor");
+
+        level.setBlock(at, BlockState("test:crate"), false);
+        crate = level.getBlockActors().find<DataDrivenBlockActor>(at);
+        require(crate != nullptr && crate->getContainer() != nullptr, "the crate was not recreated");
+        crate->getContainer()->setContainerItem(4, apple);
+        crate->enableEntityStorage();
+        Tag states = Tag::ofCompound();
+        states.putInt("test:variant", 1);
+        level.setBlock(at, BlockState("test:crate", states), false);
+        require(level.getBlockActors().find(at) == crate && crate->getContainer()->getContainerItem(4).mCount == 3,
+                "a state change discarded the same block's actor");
+
+        level.setBlock(at, BlockState("test:other_crate"), false);
+        auto *replacement = level.getBlockActors().find<DataDrivenBlockActor>(at);
+        require(replacement != nullptr && replacement->getContainer() != nullptr
+                        && replacement->getContainer()->getContainerItem(4).isAir()
+                        && replacement->getEntityStorage() == nullptr
+                        && replacement->getTitle() == "Other crate",
+                "the replacement block inherited the old crate's data");
     }
 
     // the saved tag round-trips: buckets by module, the entity save with UniqueID and Definition
@@ -265,6 +284,8 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         writeFile(packs / "storage" / "blocks" / "jar.json", JAR_BLOCK);
         writeFile(packs / "storage" / "blocks" / "crate.json",
                   blockFile("test:crate", CRATE));
+        writeFile(packs / "storage" / "blocks" / "other_crate.json",
+                  blockFile("test:other_crate", R"({"container": {"slot_count": 5, "title": "Other crate"}})"));
         CustomContentRegistry::getInstance().setUpcomingCreatorFeatures(true);
 
         ServerNetworkHandler owner("Script block storage", "", 1);
