@@ -474,15 +474,15 @@ void MobActor::_registerGoals(ServerNetworkHandler &owner) {
     mMoveControl.setFlying(options.mMode == NavigationMode::Fly);
     mNavigation.setOptions(std::move(options));
 
-    mGoalSelector.clear(owner, *this);
+    GoalSelector next;
     if (!mBehaviorsRemoved) {
-        registerGoals(mGoalSelector);
-        if (mGoalSelector.isEmpty())
-            BehaviorGoals::build(*this, mGoalSelector);
+        registerGoals(next);
+        if (next.isEmpty())
+            BehaviorGoals::build(*this, next);
     }
+    mGoalSelector.rebuild(owner, *this, std::move(next));
 
     mGoalsRegistered = true;
-    mGoalsDirty = false;
 }
 
 void MobActor::_setFlag(ServerNetworkHandler &owner, ActorFlag flag, bool value) {

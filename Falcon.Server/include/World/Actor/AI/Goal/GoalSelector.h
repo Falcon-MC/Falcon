@@ -24,6 +24,8 @@ public:
 
     void clear(ServerNetworkHandler &owner, MobActor &mob);
 
+    void rebuild(ServerNetworkHandler &owner, MobActor &mob, GoalSelector next);
+
 private:
     struct PrioritizedGoal {
         int32_t mPriority;
