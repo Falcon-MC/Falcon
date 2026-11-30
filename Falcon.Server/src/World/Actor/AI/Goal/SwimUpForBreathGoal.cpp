@@ -7,10 +7,10 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
 
 namespace {
-    constexpr int32_t LOW_AIR_TICKS = 40;
+    constexpr int32_t MIN_REQUIRED_AIR = 150;
+    constexpr int32_t AIR_PER_ASCENT_BLOCK = 5;
     constexpr int32_t REPATH_TICKS = 10;
 }
 
@@ -21,17 +21,47 @@ SwimUpForBreathGoal::SwimUpForBreathGoal(float speed, int32_t searchRadius, int3
 }
 
 bool SwimUpForBreathGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
-    return mob.getAirSupply() <= LOW_AIR_TICKS && canContinueToUse(owner, mob);
+    if (mob.getComponent("minecraft:breathable") == nullptr)
+        return false;
+
+    Level &level = owner.getLevelFor(mob);
+    const auto &position = mob.getPosition();
+    const int32_t air = mob.getAirSupply();
+    const int32_t baseY = (int32_t) std::floor(position.y);
+    const int32_t maxRise = level.getMaxY() - baseY;
+    if (air >= std::max(MIN_REQUIRED_AIR, maxRise * AIR_PER_ASCENT_BLOCK))
+        return false;
+    mRequiredAir = MIN_REQUIRED_AIR;
+    if (air < mRequiredAir && maxRise < MIN_REQUIRED_AIR / AIR_PER_ASCENT_BLOCK)
+        return true;
+
+    const int32_t x = (int32_t) std::floor(position.x);
+    const int32_t z = (int32_t) std::floor(position.z);
+    for (int32_t rise = 0; rise <= maxRise; ++rise) {
+        for (int32_t dx = -mSearchRadius; dx <= mSearchRadius; ++dx) {
+            for (int32_t dz = -mSearchRadius; dz <= mSearchRadius; ++dz) {
+                if (!_isAirAboveMaterial(level, Vector3i(x + dx, baseY + rise, z + dz)))
+                    continue;
+                mRequiredAir = std::max(MIN_REQUIRED_AIR, rise * AIR_PER_ASCENT_BLOCK);
+                return air < mRequiredAir;
+            }
+        }
+    }
+    return air < mRequiredAir;
 }
 
-bool SwimUpForBreathGoal::canContinueToUse(ServerNetworkHandler &owner, MobActor &mob) {
-    if (mob.getComponent("minecraft:breathable") == nullptr || mob.getAirSupply() >= mob.getMaxAirSupply())
+bool SwimUpForBreathGoal::canContinueToUse(ServerNetworkHandler &, MobActor &mob) {
+    return mob.getAirSupply() < mRequiredAir;
+}
+
+bool SwimUpForBreathGoal::_isAirAboveMaterial(Level &level, const Vector3i &position) const {
+    const auto *state = level.peekBlockPtr(position.x, position.y, position.z);
+    if (state == nullptr || state->mName != BlockNames::AIR)
         return false;
-    const auto &position = mob.getPosition();
-    const LiquidInfo liquid = owner.getLevelFor(mob).getLiquidInfo(
-            (int32_t) std::floor(position.x), (int32_t) std::floor(position.y + mob.getSize().mHeight),
-            (int32_t) std::floor(position.z));
-    return (liquid.water && mMaterial != LiquidMaterial::Lava) || (liquid.lava && mMaterial != LiquidMaterial::Water);
+    if (mMaterial == LiquidMaterial::None)
+        return true;
+    const auto liquid = level.getLiquidInfo(position.x, position.y - 1, position.z);
+    return mMaterial == LiquidMaterial::Water ? liquid.water : liquid.lava;
 }
 
 void SwimUpForBreathGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
@@ -58,30 +88,20 @@ void SwimUpForBreathGoal::_findSurface(ServerNetworkHandler &owner, MobActor &mo
     const int32_t baseZ = (int32_t) std::floor(position.z);
     const int32_t top = std::min(baseY + mSearchHeight, level.getMaxY());
     Vector3f target(position.x, (float) top, position.z);
-    int32_t nearest = std::numeric_limits<int32_t>::max();
-
-    for (int32_t y = baseY + 1; y <= top; ++y) {
-        const int32_t rise = y - baseY;
-        if (rise * rise >= nearest)
-            break;
+    for (int32_t y = baseY; y <= top; ++y) {
+        bool found = false;
         for (int32_t dx = -mSearchRadius; dx <= mSearchRadius; ++dx) {
             for (int32_t dz = -mSearchRadius; dz <= mSearchRadius; ++dz) {
-                const int32_t distance = rise * rise + dx * dx + dz * dz;
-                if (distance >= nearest || dx * dx + dz * dz > mSearchRadius * mSearchRadius)
+                const Vector3i cell(baseX + dx, y, baseZ + dz);
+                if (!_isAirAboveMaterial(level, cell))
                     continue;
-                const int32_t x = baseX + dx;
-                const int32_t z = baseZ + dz;
-                const auto *state = level.peekBlockPtr(x, y, z);
-                if (state == nullptr || state->mName != BlockNames::AIR)
-                    continue;
-                const LiquidInfo below = level.getLiquidInfo(x, y - 1, z);
-                if ((below.water && mMaterial != LiquidMaterial::Lava)
-                    || (below.lava && mMaterial != LiquidMaterial::Water)) {
-                    nearest = distance;
-                    target = Vector3f((float) x + 0.5f, (float) y, (float) z + 0.5f);
-                }
+                found = true;
+                if (std::abs(dx) + std::abs(dz) <= mSearchRadius)
+                    target = Vector3f((float) cell.x + 0.5f, (float) cell.y, (float) cell.z + 0.5f);
             }
         }
+        if (found)
+            break;
     }
 
     mob.getNavigation().moveTo(target, mSpeed);
