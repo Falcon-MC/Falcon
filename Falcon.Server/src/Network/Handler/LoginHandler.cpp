@@ -1051,9 +1051,13 @@ void LoginHandler::buildCraftingData(ServerNetworkHandler &owner) {
     std::vector<uint32_t> &recipeSourceIndices = owner.getRecipeSourceIndicesMutable();
 
     const std::unordered_set<std::string> &disabled = CustomContentRegistry::getInstance().getDisabledRecipes();
+    // the game registers the chemistry recipes only in a world with Education Edition features
+    const bool chemistry = owner.getLevel().isEducationFeaturesEnabled();
     for (size_t index = 0; index < CraftingRecipeTable::getRecipeCount(); ++index) {
         const CraftingRecipeData &source = recipes[index];
         if (!disabled.empty() && disabled.count(source.mRecipeId) != 0)
+            continue;
+        if (source.mChemistry && !chemistry)
             continue;
 
         CraftingRecipeEntry entry;
@@ -1115,7 +1119,9 @@ void LoginHandler::buildCraftingData(ServerNetworkHandler &owner) {
 
         addUnlocking(owner, entry, CraftingRecipeTable::baseRecipeId(source.mRecipeId),
                      CraftingRecipeTable::getUnlockRequirement(source.mRecipeId));
-        if (source.mWidth > 0)
+        if (source.mChemistry)
+            (source.mWidth > 0 ? cached.mShapedChemistryRecipes : cached.mShapelessChemistryRecipes).push_back(entry);
+        else if (source.mWidth > 0)
             cached.mShapedRecipes.push_back(entry);
         else
             cached.mShapelessRecipes.push_back(entry);
@@ -1303,6 +1309,22 @@ void LoginHandler::buildCraftingData(ServerNetworkHandler &owner) {
             owner.getVanillaRecipeIdsMutable()[entry.mRecipeNetId] = entry.mRecipeId;
             target.push_back(std::move(entry));
         }
+    }
+
+    // with the chemistry recipes: the client's material reducer shows what each input breaks into
+    for (const MaterialReductionData &reduction: CraftingRecipeTable::getMaterialReductions()) {
+        const ItemNetworkIdEntry *input = chemistry ? ItemNetworkIdTable::find(reduction.mInputId) : nullptr;
+        if (input == nullptr)
+            continue;
+        MaterialReducerEntry entry;
+        entry.mInputId = input->mNetworkId;
+        entry.mInputMeta = reduction.mInputMeta;
+        for (const MaterialReductionData::Output &output: reduction.mOutputs) {
+            const ItemNetworkIdEntry *item = ItemNetworkIdTable::find(output.mItemId);
+            if (item != nullptr)
+                entry.mOutputs.push_back({item->mNetworkId, output.mCount});
+        }
+        cached.mMaterialReducers.push_back(std::move(entry));
     }
 
     cached.mCleanRecipes = true;

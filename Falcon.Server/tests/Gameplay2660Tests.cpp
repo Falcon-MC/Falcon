@@ -320,7 +320,7 @@ namespace {
                         && getPotionEffects(48).front().mDuration == 1800,
                 "incorrect freezing potion durations");
         for (const char *potion: {"minecraft:potion", "minecraft:splash_potion", "minecraft:lingering_potion"}) {
-            const BrewingMixData *mix = CraftingRecipeTable::findBrewingMix(potion, 4, "minecraft:ice_ball", 0);
+            const BrewingMixData *mix = CraftingRecipeTable::findBrewingMix(potion, 4, "minecraft:ice_ball", 0, false);
             require(mix != nullptr && mix->mOutputMeta == 47, "missing freezing brewing recipe");
         }
         require(ItemDataTable::find("minecraft:ice_ball")->mMaxStackSize == 16, "incorrect ice ball stack size");

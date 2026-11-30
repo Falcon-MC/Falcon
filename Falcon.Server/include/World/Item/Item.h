@@ -147,9 +147,10 @@ public:
         return false;
     }
 
-    virtual bool canConsume(ServerNetworkHandler &owner, ServerPlayer &player) const {
+    virtual bool canConsume(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item) const {
         (void) owner;
         (void) player;
+        (void) item;
         return true;
     }
 
