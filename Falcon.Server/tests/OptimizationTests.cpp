@@ -469,6 +469,16 @@ int main() {
                         && section.getHighestBlockY(1, 1, 0, 15) == 14
                         && section.getHighestBlockY(1, 2, 0, 15) == -1,
                 "Surface search returned a block outside the column or bounds");
+
+        SubChunk cleared(0);
+        cleared.setBlock(1, 3, 0, BlockState("minecraft:stone"));
+        cleared.setBlock(1, 3, 0, BlockState());
+        BinaryStream persistent;
+        cleared.writePersistent(persistent);
+        ReadOnlyBinaryStream input(persistent.getBuffer());
+        SubChunk restored(0);
+        require(restored.readPersistent(input), "Section with an unused palette entry did not reload");
+        require(restored.getHighestBlockY(1, 0, 0, 15) == -1, "Implicit air indices produced a surface");
     });
     check("heightmap walks nonempty sections without changing light blocking", []() {
         LevelChunk chunk(0, 0);

@@ -370,7 +370,7 @@ void ChunkWorker::_finishChunk(std::unique_ptr<LevelChunk> chunk, size_t sourceI
         const bool wasUnpopulated = !chunk->isPopulated();
         chunk->setPopulated(true);
         applySpilled();
-        if (generated || wasUnpopulated)
+        if (wasUnpopulated)
             chunk->markDirty();
     } else if (generated && sourceIndex >= mSources.size()) {
         *chunk = mTerrainCache->terrain(result.mX, result.mZ);

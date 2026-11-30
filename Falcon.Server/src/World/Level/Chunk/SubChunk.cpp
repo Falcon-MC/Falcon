@@ -460,7 +460,7 @@ bool SubChunk::hasLightEmitter() const {
 }
 
 int SubChunk::getHighestBlockY(int x, int z, int minY, int maxY) const {
-    if (mBlocks.empty())
+    if (mBlocks.words().empty())
         return mPalette.front()->mName == BlockNames::AIR ? -1 : maxY;
 
     const int base = _index(x, 0, z);

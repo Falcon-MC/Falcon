@@ -250,6 +250,12 @@ namespace {
         ChunkWorker worker(*generator, storage);
         worker.start(2);
 
+        std::vector<GeneratedBlockChange> noChanges;
+        require(worker.requestLoad(7, -4, noChanges), "the clean flat chunk load was refused");
+        ChunkLoadResult clean = awaitResult(worker);
+        require(clean.mChunk != nullptr && clean.mGenerated && clean.mChunk->isPopulated() && !clean.mChunk->isDirty(),
+                "pristine flat terrain should not be queued for saving");
+
         const GeneratedBlockChange gold = goldAt(8, -4);
         std::vector<GeneratedBlockChange> parked{gold};
         require(worker.requestLoad(8, -4, parked), "the flat chunk load was refused");
@@ -260,6 +266,7 @@ namespace {
         generator->generate(expected);
         expected.setBlock(3, 300, 5, *gold.mState);
         require(hashBlocks(*fresh.mChunk) == hashBlocks(expected), "the worker changed the flat terrain");
+        require(fresh.mChunk->isDirty(), "the flat chunk with a parked block was not queued for saving");
         require(fresh.mBlockActors.empty() && fresh.mEntities.empty() && worker.getDecorationCount() == 0,
                 "the worker decorated flat terrain");
         worker.stop();
