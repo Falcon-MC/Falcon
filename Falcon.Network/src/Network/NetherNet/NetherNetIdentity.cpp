@@ -9,10 +9,12 @@
 #include <openssl/evp.h>
 #include <openssl/obj_mac.h>
 #include <openssl/pem.h>
+#include <openssl/rand.h>
 #include <openssl/x509.h>
 
 #include <fcntl.h>
 #ifdef _WIN32
+#include <windows.h>
 #include <io.h>
 #include <sys/stat.h>
 #else
@@ -283,6 +285,48 @@ namespace nethernet {
 #endif
             return file;
         }
+
+        // the whole key on disk before it is published: a crash leaves no partial file at the key path
+        bool writeKeyFile(FILE *file, EVP_PKEY *key) {
+            bool written = PEM_write_PrivateKey(file, key, nullptr, nullptr, 0, nullptr, nullptr) == 1;
+            written = std::fflush(file) == 0 && written;
+#ifdef _WIN32
+            written = _commit(_fileno(file)) == 0 && written;
+#else
+            written = fsync(fileno(file)) == 0 && written;
+#endif
+            return std::fclose(file) == 0 && written;
+        }
+
+        // moves the written key to keyPath unless a key is already there; errno EEXIST then
+        bool publishKeyFile(const std::string &temporaryPath, const std::string &keyPath) {
+#ifdef _WIN32
+            if (MoveFileExA(temporaryPath.c_str(), keyPath.c_str(), MOVEFILE_WRITE_THROUGH))
+                return true;
+            const DWORD error = GetLastError();
+            errno = error == ERROR_ALREADY_EXISTS || error == ERROR_FILE_EXISTS ? EEXIST : EIO;
+            return false;
+#else
+            // a hard link never replaces the target, unlike rename
+            if (link(temporaryPath.c_str(), keyPath.c_str()) != 0)
+                return false;
+            std::remove(temporaryPath.c_str());
+            return true;
+#endif
+        }
+
+        std::string temporaryKeyPath(const std::string &keyPath) {
+            unsigned char random[8];
+            if (RAND_bytes(random, sizeof(random)) != 1)
+                return std::string();
+            static const char *const DIGITS = "0123456789abcdef";
+            std::string path = keyPath + ".tmp-";
+            for (unsigned char byte: random) {
+                path += DIGITS[byte >> 4];
+                path += DIGITS[byte & 15];
+            }
+            return path;
+        }
     }
 
     bool Identity::loadOrGenerate(const std::string &domain, const std::string &keyPath, bool &saved) {
@@ -317,23 +361,27 @@ namespace nethernet {
                 generated = true;
             }
 
-            FILE *file = createKeyFile(keyPath);
-            if (file == nullptr) {
-                if (errno == EEXIST)
-                    continue;
-                // kept for this run only
+            const std::string temporaryPath = temporaryKeyPath(keyPath);
+            FILE *file = temporaryPath.empty() ? nullptr : createKeyFile(temporaryPath);
+            // kept for this run only
+            if (file == nullptr)
+                return true;
+            if (!writeKeyFile(file, mPrivateKey)) {
+                std::remove(temporaryPath.c_str());
                 return true;
             }
 
-            saved = PEM_write_PrivateKey(file, mPrivateKey, nullptr, nullptr, 0, nullptr, nullptr) == 1;
-            saved = std::fclose(file) == 0 && saved;
-            // the file is this startup's own, created above
-            if (!saved)
-                std::remove(keyPath.c_str());
-            return true;
+            saved = publishKeyFile(temporaryPath, keyPath);
+            if (saved)
+                return true;
+            const int error = errno;
+            std::remove(temporaryPath.c_str());
+            // another startup published its key first: that one is loaded
+            if (error != EEXIST)
+                return true;
         }
 
-        // created and removed again between the attempts: run with the generated key, unsaved
+        // published and removed again between the attempts: run with the generated key, unsaved
         return true;
     }
 

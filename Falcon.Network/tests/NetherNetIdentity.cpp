@@ -35,6 +35,9 @@ namespace {
         require(second.loadOrGenerate(TEST_DOMAIN, keyPath, saved) && saved, "the saved key did not load");
         require(second.fingerprint() == first.fingerprint(), "the restart got a different key");
         require(readAll(keyPath) == written, "loading the saved key rewrote it");
+        for (const auto &entry: std::filesystem::directory_iterator(directory))
+            require(entry.path().filename().string().find(".tmp-") == std::string::npos,
+                    "the temporary key file was left behind");
     }
 
     // a key file that can't be read as a key is left untouched, never replaced by a new key
