@@ -583,8 +583,9 @@ namespace {
         if (!declaresEntityStorage(level, position))
             return nullptr;
         if (actor == nullptr)
-            actor = &level.getBlockActors().getOrCreate<DataDrivenBlockActor>(position);
-        return &actor->enableEntityStorage();
+            actor = DataDrivenBlockActor::attach(level, position, level.getBlockState(position.x, position.y,
+                                                                                     position.z));
+        return actor == nullptr ? nullptr : &actor->enableEntityStorage();
     }
 
     bool hasEntityStorageAt(Level &level, const Vector3i &position) {
@@ -597,13 +598,16 @@ namespace {
         std::vector<std::string> ids;
         const BlockState state = level.getBlockState(position.x, position.y, position.z);
         BlockActor *actor = level.getBlockActors().find(position);
-        if (actor != nullptr)
+        const CustomBlockDefinition *custom = CustomContentRegistry::getInstance().findBlock(state.mName);
+        // a pack block's actor takes them only when its minecraft:block_entity asks for them
+        if (actor != nullptr
+            && (dynamic_cast<DataDrivenBlockActor *>(actor) == nullptr
+                || (custom != nullptr && custom->mDynamicProperties)))
             ids.emplace_back("minecraft:dynamic_properties");
         if (hasEntityStorageAt(level, position))
             ids.emplace_back("minecraft:entity_storage");
         if (CauldronBlock::matches(state.mName))
             ids.emplace_back("minecraft:fluid_container");
-        const CustomBlockDefinition *custom = CustomContentRegistry::getInstance().findBlock(state.mName);
         if (custom != nullptr && custom->mInstrumentSound)
             ids.emplace_back("minecraft:instrument_sound");
         if (actor != nullptr && actor->getContainer() != nullptr && dynamic_cast<JukeboxBlockActor *>(actor) == nullptr)

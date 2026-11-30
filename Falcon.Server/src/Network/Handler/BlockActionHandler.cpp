@@ -13,10 +13,12 @@
 #include "World/Level/Block/SnowLayerBlock.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
+#include "World/Level/Block/Actor/DataDrivenBlockActor.h"
 #include "World/Level/Block/BlockIdentifier.h"
 #include "World/Level/Block/BlockPickItem.h"
 #include "Core/Math/MathConstants.h"
 #include "World/Actor/ActorClassRegistry.h"
+#include "World/Containers/Managers/Models/BlockContainerManagerModel.h"
 #include "World/Actor/Definition/BlockSensor.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -63,6 +65,18 @@
 
 namespace {
     const float MOVEMENT_BLOCK_RANGE = 3.0f;
+
+    // the container of a pack block's minecraft:block_entity opens as a chest does
+    bool openDataDrivenContainer(ServerNetworkHandler &owner, ServerPlayer &player, Level &level,
+                                 const Vector3i &position, const BlockState &state) {
+        DataDrivenBlockActor *actor = DataDrivenBlockActor::attach(level, position, state);
+        if (actor == nullptr || actor->getContainer() == nullptr)
+            return false;
+        actor->unpackLoot(owner);
+        BlockContainerManagerModel model(ContainerType::Container);
+        model.open(owner, player, position);
+        return true;
+    }
 
     // the sound and particle packets plugins may filter; null for any other packet
     EventSignal<WorldEffectBeforeEvent> *worldEffectSignal(ServerNetworkHandler &owner, const Packet &packet) {
@@ -846,6 +860,8 @@ void BlockActionHandler::destroyBlock(ServerNetworkHandler &owner, Level &level,
 
     if (brokenBlock != nullptr)
         brokenBlock->onBroken(owner, level, position, brokenState);
+    else if (DataDrivenBlockActor *actor = level.getBlockActors().find<DataDrivenBlockActor>(position))
+        actor->dropContents(owner, level);
 
     level.onBlockBroken(position, brokenState);
     if (brokenBlock == nullptr)
@@ -1322,6 +1338,10 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
                                       transaction.mClickPosition))
         return true;
 
+    if (!onCooldown && useBlock && clickedBlock == nullptr
+        && openDataDrivenContainer(owner, player, level, transaction.mBlockPosition, clickedState))
+        return true;
+
     if (!itemFirst && itemType != nullptr
         && itemType->onUseOnBlock(owner, player, interactItem, transaction.mBlockPosition, transaction.mBlockFace,
                                   transaction.mClickPosition))
@@ -1556,6 +1576,8 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
 
     if (placedBlock != nullptr)
         placedBlock->onPlaced(owner, player, target, placedState, placedWithItem, placementFace);
+    else
+        DataDrivenBlockActor::attach(level, target, placedState);
 
     BlockActor *blockActor = level.getBlockActors().find(target);
     if (blockActor != nullptr) {
