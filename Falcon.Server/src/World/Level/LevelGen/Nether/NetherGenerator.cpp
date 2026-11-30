@@ -68,10 +68,13 @@ void NetherGenerator::decorate(Level &level, LevelChunk &chunk, std::vector<Gene
     RuinedPortalStructure::place(*this, level, chunk);
 }
 
-void NetherGenerator::decorateBeforePortal(Level &level, LevelChunk &chunk,
-                                           std::vector<GeneratedBlockChange> *overflow) const {
+void NetherGenerator::placeStructures(Level &level, LevelChunk &chunk, std::vector<GeneratedBlockChange> *) const {
     NetherFortressStructure::place(*this, level, chunk);
     NetherStructures::place(*this, level, chunk);
+}
+
+void NetherGenerator::decorateBeforePortal(Level &level, LevelChunk &chunk,
+                                           std::vector<GeneratedBlockChange> *overflow) const {
     NetherFeatureBuilder::apply(level, chunk, overflow);
 }
 

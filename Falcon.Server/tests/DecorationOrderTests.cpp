@@ -19,6 +19,7 @@
 #include <mutex>
 #include <random>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -210,6 +211,60 @@ namespace {
 }
 
 namespace {
+    bool isPlant(const BlockState &block) {
+        return block.mName.find("seagrass") != std::string::npos || block.mName.find("kelp") != std::string::npos;
+    }
+
+    bool isMonumentBlock(const BlockState &block) {
+        return block.mName.find("prismarine") != std::string::npos || block.mName == "minecraft:sea_lantern";
+    }
+
+    // the game places a chunk's structures before any neighbour decorates: plants a neighbour of an earlier class
+    // grows over the monument of seed 777 (chunks 45 to 49, -47 to -43) stand on its roof
+    void neighbourFeaturesLandOnStructures() {
+        const int64_t seed = 777;
+        const std::unique_ptr<ChunkGenerator> generator = DimensionFactory::createGenerator(DimensionType::Overworld,
+                                                                                         seed);
+        TerrainCache cache(*generator);
+        GeneratorChunkSource source(seed, DimensionType::Overworld, cache);
+        const size_t own = (size_t) ((0 + 1) * 3 + (0 + 1));
+        size_t landed = 0;
+        for (int32_t chunkX = 45; chunkX <= 49; chunkX++) {
+            for (int32_t chunkZ = -47; chunkZ <= -43; chunkZ++) {
+                const std::shared_ptr<const ChunkDecoration> placed = source.structures(chunkX, chunkZ);
+                for (size_t slot = 0; slot < 9; slot++)
+                    require(slot == own || placed->mWrites[slot].empty(), "structures wrote outside their chunk");
+                if (placed->mWrites[own].empty())
+                    continue;
+
+                std::vector<Tag> blockActors;
+                std::vector<Tag> entities;
+                const LevelChunk chunk = source.generate(chunkX, chunkZ, blockActors, entities);
+                for (int32_t offsetX = -1; offsetX <= 1; offsetX++) {
+                    for (int32_t offsetZ = -1; offsetZ <= 1; offsetZ++) {
+                        if (TerrainCache::decorationClass(chunkX + offsetX, chunkZ + offsetZ)
+                            >= TerrainCache::decorationClass(chunkX, chunkZ))
+                            continue;
+                        const std::shared_ptr<const ChunkDecoration> decoration =
+                                source.decoration(chunkX + offsetX, chunkZ + offsetZ);
+                        const size_t slot = (size_t) ((-offsetX + 1) * 3 + (-offsetZ + 1));
+                        for (size_t index = 0; index < decoration->mWrites[slot].size(); index++) {
+                            const ChunkWrite write = decoration->get(slot, index);
+                            const int x = (int) (write.mIndex & 15);
+                            const int z = (int) ((write.mIndex >> 4) & 15);
+                            const int32_t y = (int32_t) ((write.mIndex >> 8) & 511) + LevelChunk::MIN_Y;
+                            if ((write.mIndex >> 17) == 0 && isPlant(*write.mAfter)
+                                && &chunk.getBlock(x, y, z) == write.mAfter
+                                && isMonumentBlock(chunk.getBlock(x, y - 1, z)))
+                                landed++;
+                        }
+                    }
+                }
+            }
+        }
+        require(landed != 0, "no plant of an earlier neighbour stands on the monument");
+    }
+
     uint64_t hashBlocks(const LevelChunk &chunk) {
         uint64_t hash = 0;
         for (int x = 0; x < 16; x++) {
@@ -348,6 +403,7 @@ int main() {
     check("a decoration's write needs the block it saw", writesNeedTheBlockSeen);
     check("decorations write into their neighbours", writesReachNeighbours);
     check("request orders and threads give the same chunks", ordersAgree);
+    check("neighbour features land on structures", neighbourFeaturesLandOnStructures);
     check("workers leave flat terrain undecorated", workersLeaveFlatTerrainUndecorated);
     check("workers finish chunks with their parked blocks", workersFinishChunks);
 

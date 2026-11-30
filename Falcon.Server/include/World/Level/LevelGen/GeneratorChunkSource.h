@@ -24,7 +24,8 @@
 class ChunkGenerator;
 class LevelChunk;
 
-// what one chunk's decoration changed in its 3x3, net per block; the same for every load order
+// what one chunk's decoration changed in its 3x3, net per block; the same for every load order. Also what its
+// structures changed: those only in the chunk itself
 struct ChunkDecoration {
     // a ChunkWrite with its states numbered in mStates: thousands per decoration, thousands of decorations kept
     struct Write {
@@ -55,17 +56,21 @@ struct ChunkDecoration {
     std::string mPendingTicks;
 };
 
-// shared by every worker: raw terrain and decorations, both functions of the seed and the position only.
-// The game decorates two neighbours in decorationClass order (measured in BDS worlds); here a decoration
-// reads the terrain of its 3x3 with the writes of the earlier-class decorations around it, and never
-// those of its own class or later ones: a chunk is the same whatever order chunks are asked for in
+// shared by every worker: raw terrain, structures and decorations, all functions of the seed and the position only.
+// The game places a chunk's structures once its 3x3 has terrain, and decorates a chunk only once its whole 3x3
+// holds its structures, two neighbours in decorationClass order (measured in BDS worlds); here structures read
+// the bare terrain, and a decoration reads its 3x3 with their structures and the writes of the earlier-class
+// decorations around it, never those of its own class or later ones: a chunk is the same whatever order chunks
+// are asked for in
 class TerrainCache {
 public:
-    // a decoration reads the terrain of chunks up to 5 away from the chunks asked for; at view distance 32 a
+    // a decoration reads the terrain of chunks up to 6 away from the chunks asked for; at view distance 32 a
     // spawn spiral generates each terrain about once with this many
     static constexpr size_t MAX_CACHED_CHUNKS = 8192;
     // about 45 KB each: what a decoration's writes take; evicted ones are decorated again, the same
     static constexpr size_t MAX_DECORATION_BYTES = (size_t) 128 << 20;
+    // most chunks hold no structure: a few hundred bytes each, a village chunk tens of KB
+    static constexpr size_t MAX_STRUCTURE_BYTES = (size_t) 32 << 20;
 
     using Decoration = std::function<void(Level &, LevelChunk &)>;
 
@@ -91,7 +96,7 @@ public:
 
     bool hasTerrain(int32_t chunkX, int32_t chunkZ);
 
-    // drops every cached terrain and decoration; what is in use stays alive until released
+    // drops every cached terrain, structure and decoration; what is in use stays alive until released
     void clear();
 
     uint64_t getTerrainGenerations() const {
@@ -110,6 +115,13 @@ public:
         return mDecoration;
     }
 
+    // true: the caller places the chunk's structures and stores them; false: `found` holds them, waited for when
+    // another worker is placing them: they only ever wait on terrain, never in a circle
+    bool claimStructures(int32_t chunkX, int32_t chunkZ, std::shared_ptr<const ChunkDecoration> &found);
+
+    // null only releases the claim
+    void storeStructures(int32_t chunkX, int32_t chunkZ, std::shared_ptr<const ChunkDecoration> structures);
+
     std::shared_ptr<const ChunkDecoration> findDecoration(int32_t chunkX, int32_t chunkZ);
 
     // true: the caller decorates the chunk and stores it; false: `found` holds it, another worker's, or is null
@@ -122,9 +134,9 @@ public:
     // until a decoration is stored, at most `timeout`
     void awaitDecoration(std::chrono::milliseconds timeout);
 
-    // a value the first decorated chunk of a structure start fixes for the whole start, as the game keeps it in the
-    // piece every chunk shares; that chunk is the start's earliest class, decorated before the others; in memory
-    // only, as in the game: temple starts and pieces are only ever built by createStart, never loaded
+    // a value one chunk of a structure start fixes for the whole start, as the game keeps it in the piece every
+    // chunk shares; in memory only, as in the game: temple starts and pieces are only ever built by createStart,
+    // never loaded
     bool findStartValue(const std::string &structure, int32_t startX, int32_t startZ, int32_t &value);
 
     // keeps the value stored first for the start and returns it
@@ -140,6 +152,20 @@ private:
     struct DecorationEntry {
         std::shared_ptr<const ChunkDecoration> mDecoration;
         std::list<int64_t>::iterator mOrder;
+    };
+
+    // decorations or structures, kept within a byte budget, the oldest used dropped first
+    struct DecorationStore {
+        std::unordered_map<int64_t, DecorationEntry> mEntries;
+        std::list<int64_t> mOrder;
+        size_t mBytes = 0;
+
+        std::shared_ptr<const ChunkDecoration> find(int64_t key);
+
+        // false when one is stored already
+        bool store(int64_t key, std::shared_ptr<const ChunkDecoration> decoration, size_t maxBytes);
+
+        void clear();
     };
 
     // releases the claim even when generation throws: waiting workers carry on
@@ -163,11 +189,13 @@ private:
     std::unordered_map<int64_t, Entry> mChunks;
     std::list<int64_t> mOrder;
 
+    std::unordered_set<int64_t> mPlacingStructures;
+    std::condition_variable mStructuresPlaced;
+    DecorationStore mStructures;
+
     std::unordered_set<int64_t> mDecorating;
     std::condition_variable mDecorated;
-    std::unordered_map<int64_t, DecorationEntry> mDecorations;
-    std::list<int64_t> mDecorationOrder;
-    size_t mDecorationBytes = 0;
+    DecorationStore mDecorations;
 
     std::atomic<uint64_t> mTerrainGenerations{0};
     std::atomic<uint64_t> mDecorationCount{0};
@@ -185,8 +213,8 @@ public:
 
     GeneratorChunkSource &operator=(const GeneratorChunkSource &) = delete;
 
-    // the chunk with every decoration reaching it: its terrain, then the decorations of its 3x3 in
-    // decorationClass order; `blockActors` and `entities`: what they placed in it; `skipped`: bit
+    // the chunk with every decoration reaching it: its terrain and its structures, then the decorations of its 3x3
+    // in decorationClass order; `blockActors` and `entities`: what they placed in it; `skipped`: bit
     // (dx + 1) * 3 + (dz + 1) set leaves out that neighbour's decoration
     LevelChunk generate(int32_t chunkX, int32_t chunkZ, std::vector<Tag> &blockActors, std::vector<Tag> &entities,
                         uint16_t skipped = 0);
@@ -211,6 +239,9 @@ public:
     std::shared_ptr<const ChunkDecoration> decoration(int32_t chunkX, int32_t chunkZ) {
         return _decoration(chunkX, chunkZ, true);
     }
+
+    // what the chunk's structures changed in it, placed on its bare terrain
+    std::shared_ptr<const ChunkDecoration> structures(int32_t chunkX, int32_t chunkZ);
 
     // the decoration's writes in `slot`, each placed only if the block is still the one the decoration saw:
     // the first of one class wins
@@ -237,6 +268,17 @@ private:
 
     std::shared_ptr<const ChunkDecoration> _decorate(int32_t chunkX, int32_t chunkZ,
                                                      const std::vector<Earlier> &earlier);
+
+    std::shared_ptr<const ChunkDecoration> _placeStructures(int32_t chunkX, int32_t chunkZ);
+
+    // stages the 3x3 around the chunk in the scratch level, each from `chunkAt(x, z)`, the centre last; the write
+    // logs record from then on; unstaged when the returned guard goes
+    struct Staged;
+    std::unique_ptr<Staged> _stage(int32_t chunkX, int32_t chunkZ,
+                                   const std::function<LevelChunk(int32_t, int32_t)> &chunkAt);
+
+    // what `staged` changed, net per block: every slot, or the centre's alone
+    std::shared_ptr<ChunkDecoration> _collect(Staged &staged, bool centreOnly);
 
     void _finish(LevelChunk &chunk, std::vector<Tag> &blockActors, std::vector<Tag> &entities, uint16_t skipped);
 
