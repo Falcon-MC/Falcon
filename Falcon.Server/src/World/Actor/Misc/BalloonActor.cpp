@@ -110,13 +110,15 @@ bool BalloonActor::tieTo(ServerNetworkHandler &owner, MobActor &mob, const ItemS
     const Vector3f at = mob.getPosition();
     const float soft = number(mob.getComponent(BALLOONABLE), "soft_distance", DEFAULT_SOFT_DISTANCE);
     const Vector3f above(at.x, at.y + mob.getSize().mHeight + soft, at.z);
-    ServerActor *spawned = owner.spawnActor(level, IDENTIFIER, above);
-    auto *balloon = dynamic_cast<BalloonActor *>(spawned);
-    if (balloon == nullptr)
+    ServerActor *spawned = owner.spawnActor(level, IDENTIFIER, above, [&](ServerActor &actor) {
+        if (auto *balloon = dynamic_cast<BalloonActor *>(&actor)) {
+            balloon->mColor = (int8_t) item.mDamage;
+            balloon->mAnchorId = mob.getUniqueId();
+            balloon->mFallStartY = at.y;
+        }
+    });
+    if (dynamic_cast<BalloonActor *>(spawned) == nullptr)
         return false;
-    balloon->mColor = (int8_t) item.mDamage;
-    balloon->_anchorTo(owner, mob.getUniqueId(), false);
-    balloon->mFallStartY = at.y;
     if (_massOf(mob) > 1.0f) {
         Vector3f motion = mob.getMotion();
         motion.y += HEAVY_YANK;
@@ -131,23 +133,21 @@ bool BalloonActor::tieToFence(ServerNetworkHandler &owner, Level &level, const V
     ServerActor *knot = owner.spawnActor(level, KNOT, top);
     if (knot == nullptr)
         return false;
-    ServerActor *spawned = owner.spawnActor(level, IDENTIFIER,
-                                            Vector3f(top.x, top.y + DEFAULT_SOFT_DISTANCE, top.z));
-    auto *balloon = dynamic_cast<BalloonActor *>(spawned);
-    if (balloon == nullptr) {
-        static_cast<LeashKnotActor *>(knot)->expire();
+    const Vector3f above(top.x, top.y + DEFAULT_SOFT_DISTANCE, top.z);
+    ServerActor *spawned = owner.spawnActor(level, IDENTIFIER, above, [&](ServerActor &actor) {
+        if (auto *balloon = dynamic_cast<BalloonActor *>(&actor)) {
+            balloon->mColor = (int8_t) item.mDamage;
+            balloon->mAnchorId = knot->getUniqueId();
+            balloon->mAnchorIsKnot = true;
+        }
+    });
+    if (dynamic_cast<BalloonActor *>(spawned) == nullptr) {
+        if (auto *leashKnot = dynamic_cast<LeashKnotActor *>(knot))
+            leashKnot->expire();
         return false;
     }
-    balloon->mColor = (int8_t) item.mDamage;
-    balloon->_anchorTo(owner, knot->getUniqueId(), true);
     owner.playNamedSound(level, "balloon.place", top, 1.0f, 1.0f);
     return true;
-}
-
-void BalloonActor::_anchorTo(ServerNetworkHandler &owner, int64_t anchorId, bool knot) {
-    mAnchorId = anchorId;
-    mAnchorIsKnot = knot;
-    _syncAnchor(owner);
 }
 
 void BalloonActor::_syncAnchor(ServerNetworkHandler &owner) {

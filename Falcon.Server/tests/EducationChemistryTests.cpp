@@ -5,6 +5,7 @@
 #include "World/Inventory/ChemistryRecipes.h"
 #include "World/Inventory/ItemStackRequestHandler.h"
 #include "World/Actor/ActorAttributes.h"
+#include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Misc/BalloonActor.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -208,10 +209,27 @@ namespace {
         require(!MedicineItem::curedEffect(4, effect), "an unknown medicine cures something");
     }
 
+    void writeLevelDat(const std::filesystem::path &root) {
+        Tag data = Tag::ofCompound();
+        data.putString("LevelName", "Chemistry");
+        data.putByte("educationFeaturesEnabled", 1);
+        BinaryStream body;
+        NbtIo::writeTag(body, data, NbtVariant::LittleEndian);
+        BinaryStream file;
+        file.putLInt(10);
+        file.putLInt((uint32_t) body.getBuffer().size());
+        file.put(body.getBuffer());
+        std::filesystem::create_directories(root);
+        std::ofstream(root / "level.dat", std::ios::binary) << file.getBuffer();
+    }
+
     // a glow stick lights once, keeps its color in its data value and burns in its tag's Damage; a lit sparkler dies
     // in water
-    void checkSticks(ServerNetworkHandler &server) {
+    void checkSticks(const std::filesystem::path &worlds) {
+        ServerNetworkHandler server("Chemistry sticks", "", 1);
         Level &level = server.getWorlds().getDefault().getOverworld();
+        writeLevelDat(worlds / level.getName());
+        require(level.openStorage(worlds.string()) && level.isEducationFeaturesEnabled(), "the world did not open");
         level.insertChunk(LevelChunk(0, 0));
         NetworkIdentifier id;
         ServerPlayer &player = server.getPlayers().try_emplace(id, id, 4303).first->second;
@@ -229,8 +247,9 @@ namespace {
                         && player.getInventory().getItemInHand().mDamage == 4 + ChemistryStickItem::LIT,
                 "the blue glow stick did not light");
         require(!stick->onUse(server, player, player.getInventory().getItemInHand()), "a lit glow stick lit again");
-        for (int32_t tick = 0; tick < ChemistryStickItem::BURN_INTERVAL_TICKS; ++tick)
-            ChemistryStickItem::tickPlayer(server, player);
+        require(server.getCurrentTick() % ChemistryStickItem::BURN_INTERVAL_TICKS == 0,
+                "the fixture is not on a durability tick");
+        ChemistryStickItem::tickPlayer(server, player, false);
         const ItemStack &burning = player.getInventory().getItemInHand();
         require(burning.mDamage == 4 + ChemistryStickItem::LIT && burning.mTag.getInt("Damage", 0) == 1,
                 "the lit glow stick did not burn in its tag");
@@ -238,6 +257,9 @@ namespace {
         const Item *sparkler = VanillaItems::fromIdentifier("minecraft:sparkler");
         require(sparkler != nullptr && sparkler->allowsOffHand() && !stick->allowsOffHand(),
                 "only the sparkler goes in the off hand");
+        player.getInventory().setOffhand(item(server, "minecraft:sparkler", 1, ChemistryStickItem::LIT));
+        ChemistryStickItem::tickPlayer(server, player, true);
+        require(player.getInventory().getOffhand().isAir(), "the lit sparkler stayed in water");
     }
 
     // a balloon ties to a mob that takes one, never twice, and pops when hit
@@ -255,20 +277,6 @@ namespace {
         tied->pop(server);
         require(tied->isExpired() && BalloonActor::tiedTo(server, pig->getUniqueId()) == nullptr,
                 "the popped balloon stayed");
-    }
-
-    void writeLevelDat(const std::filesystem::path &root) {
-        Tag data = Tag::ofCompound();
-        data.putString("LevelName", "Chemistry");
-        data.putByte("educationFeaturesEnabled", 1);
-        BinaryStream body;
-        NbtIo::writeTag(body, data, NbtVariant::LittleEndian);
-        BinaryStream file;
-        file.putLInt(10);
-        file.putLInt((uint32_t) body.getBuffer().size());
-        file.put(body.getBuffer());
-        std::filesystem::create_directories(root);
-        std::ofstream(root / "level.dat", std::ios::binary) << file.getBuffer();
     }
 
     // the chemistry recipes reach the client and the crafting grid only in a world with Education Edition features
@@ -306,6 +314,7 @@ int main() {
     try {
         std::filesystem::create_directories(directory);
         ServerPaths::setRoot(directory);
+        EntityDefinitions::initialize();
         ServerNetworkHandler server("Chemistry", "", 1);
         checkFormulas();
         checkReactions(server);
@@ -313,7 +322,7 @@ int main() {
         checkCompoundCreator(server);
         checkLabTable(server);
         checkMedicine();
-        checkSticks(server);
+        checkSticks(directory / "sticks");
         checkBalloon(server);
         checkRecipesGated(directory / "worlds");
     } catch (const std::exception &error) {

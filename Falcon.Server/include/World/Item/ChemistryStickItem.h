@@ -30,7 +30,7 @@ public:
     static bool isLit(const ItemStack &item);
 
     // a tick of the lit sticks a player carries: they burn, and a sparkler in water goes out for good
-    static void tickPlayer(ServerNetworkHandler &owner, ServerPlayer &player);
+    static void tickPlayer(ServerNetworkHandler &owner, ServerPlayer &player, bool inWater);
 
 private:
     bool isSparkler() const;

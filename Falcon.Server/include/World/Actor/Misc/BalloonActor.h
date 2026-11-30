@@ -69,8 +69,6 @@ public:
     }
 
 private:
-    void _anchorTo(ServerNetworkHandler &owner, int64_t anchorId, bool knot);
-
     void _syncAnchor(ServerNetworkHandler &owner);
 
     void _removeKnot(ServerNetworkHandler &owner);

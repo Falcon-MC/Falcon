@@ -25,7 +25,7 @@ public:
     static bool checkGroundState(Level &level, const Vector3f &previousFeet, const Vector3f &feetPosition,
                                  const Actor *actor = nullptr);
 
-    static void tickFluidEffects(ServerNetworkHandler &owner, ServerPlayer &player);
+    static bool tickFluidEffects(ServerNetworkHandler &owner, ServerPlayer &player);
 
     // one air per tick with eyes in water, a drowning hit every 20 ticks once empty; turtle helmet: 200 ticks
     // of breath after diving in; water breathing or conduit power stop the drop; creative/spectator never lose air

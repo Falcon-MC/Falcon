@@ -6,8 +6,8 @@
 #include "World/Item/ItemClassRegistry.h"
 #include "World/Item/ItemData.h"
 #include "World/Item/VanillaItems.h"
-#include "World/Level/Block/Systems/LiquidBlocksFetch.h"
-#include "World/Level/Level.h"
+
+#include <optional>
 
 FALCON_REGISTER_ITEM(ChemistryStickItem, 100);
 
@@ -62,41 +62,43 @@ bool ChemistryStickItem::_burn(ItemStack &item, int32_t maxDurability) {
     return true;
 }
 
-void ChemistryStickItem::tickPlayer(ServerNetworkHandler &owner, ServerPlayer &player) {
+void ChemistryStickItem::tickPlayer(ServerNetworkHandler &owner, ServerPlayer &player, bool inWater) {
     const bool burns = owner.getCurrentTick() % BURN_INTERVAL_TICKS == 0;
-    Level &level = owner.getLevelFor(player);
-    const bool inWater = LiquidBlocksFetch::at(level, player.getPosition()).water;
+    if (!burns && !inWater)
+        return;
+
+    if (!owner.getWorldFor(player).getOverworld().isEducationFeaturesEnabled())
+        return;
+
     PlayerInventory &inventory = player.getInventory();
 
-    const auto tick = [&](ItemStack item, bool &changed) {
+    const auto tick = [&](const ItemStack &item) -> std::optional<ItemStack> {
+        if (!isLit(item))
+            return std::nullopt;
         const ChemistryStickItem *stick = stickOf(item);
-        if (stick == nullptr || !isLit(item))
-            return item;
-        if (stick->isSparkler() && inWater) {
-            changed = true;
+        if (stick == nullptr)
+            return std::nullopt;
+        if (stick->isSparkler() && inWater)
             return ItemStack::air();
-        }
         if (!burns)
-            return item;
+            return std::nullopt;
         const ItemData *data = ItemDataTable::find(item.mDefinition->getIdentifier());
-        changed = true;
-        _burn(item, data == nullptr ? 0 : data->mMaxDurability);
-        return item;
+        ItemStack updated = item;
+        _burn(updated, data == nullptr ? 0 : data->mMaxDurability);
+        return updated;
     };
 
-    for (int slot = 0; slot < (int) inventory.getContents().size(); ++slot) {
-        bool changed = false;
-        ItemStack item = tick(inventory.getContents()[(size_t) slot], changed);
-        if (!changed)
+    const auto &contents = inventory.getContents();
+    for (int slot = 0; slot < (int) contents.size(); ++slot) {
+        auto item = tick(contents[(size_t) slot]);
+        if (!item)
             continue;
-        inventory.setItem(slot, std::move(item));
+        inventory.setItem(slot, std::move(*item));
         player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, slot);
     }
 
-    bool changed = false;
-    ItemStack offhand = tick(inventory.getOffhand(), changed);
-    if (changed) {
-        inventory.setOffhand(std::move(offhand));
+    if (auto offhand = tick(inventory.getOffhand())) {
+        inventory.setOffhand(std::move(*offhand));
         player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Offhand, 0);
     }
 }
