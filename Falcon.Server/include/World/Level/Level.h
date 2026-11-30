@@ -553,6 +553,11 @@ public:
         return mActiveColumnOrder;
     }
 
+    // missing chunks keep their slot in the column order
+    const std::vector<const LevelChunk *> &getActiveChunkOrder() const {
+        return mActiveChunkOrder;
+    }
+
     const std::unordered_set<int64_t> &getActiveColumns() const {
         return mActiveColumns;
     }
@@ -648,6 +653,8 @@ private:
     static constexpr int MAX_UPDATE_DEPTH = 512;
 
     static int64_t _packChunk(int32_t x, int32_t z);
+
+    void _trackActiveChunk(int64_t column, const LevelChunk *chunk);
 
     void _generate(LevelChunk &chunk);
 
@@ -745,6 +752,7 @@ private:
     std::unordered_set<int64_t> mActiveColumns;
     // sorted by z, then x: block ticks run chunk by chunk in this order
     std::vector<int64_t> mActiveColumnOrder;
+    std::vector<const LevelChunk *> mActiveChunkOrder;
     std::deque<ChunkLoadResult> mCompletedChunks;
     // Copying a chunk duplicates its whole palette, so queued saves are copied within a small time budget.
     static constexpr std::chrono::milliseconds DEFERRED_SAVE_BUDGET{3};

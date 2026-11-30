@@ -109,13 +109,20 @@ void ServerNetworkHandler::_tickOverworld(World &world) {
         }
 
         world.getTickingAreas().appendColumns(DimensionType::Overworld, activeColumns);
-        level.setActiveColumns(activeColumns);
+        level.setActiveColumns(std::move(activeColumns));
     }
 
     // chunks still on their way keep the actors pending: the columns themselves have not moved
-    if (viewMoved || world.mActorPersistencePending) {
+    if (viewMoved || !world.mDeferredActorColumns.empty()) {
         mProfiler.beginSection(ProfilerSection::ActorPersistence);
-        world.mActorPersistencePending = syncActorPersistence(level, level.getActiveColumnOrder());
+        if (viewMoved) {
+            _syncActorPersistence(level, level.getActiveColumnOrder(), &world.mDeferredActorColumns);
+        } else {
+            auto &loaded = world.getActorLoadedChunks(DimensionType::Overworld);
+            std::erase_if(world.mDeferredActorColumns, [&](int64_t column) {
+                return _loadActiveColumnActors(level, loaded, column);
+            });
+        }
         mProfiler.endSection(ProfilerSection::ActorPersistence);
     }
 

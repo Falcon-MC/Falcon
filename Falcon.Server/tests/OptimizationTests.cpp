@@ -9,6 +9,7 @@
 #include "Protocol/Packets/CommandRequestPacket.h"
 #include "Protocol/Packets/SetActorMotionPacket.h"
 #include "World/Level/Block/BlockLightProperties.h"
+#include "World/Level/BlockTickingQueue.h"
 #include "World/Level/Chunk/SubChunk.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Chunk/LightStorage.h"
@@ -399,6 +400,12 @@ int main() {
         require(section.getPotentialRandomTickState(0, 0, 0) == &section.getBlock(0, 0, 0)
                         && section.getPotentialRandomTickState(1, 0, 0) == nullptr,
                 "small palette did not filter the sampled entries");
+        chunk.setBlock(0, LevelChunk::MIN_Y + 8, 0, leaves);
+        verify(1u, 1u);
+        require(section.getPotentialRandomTickState(0, 8, 0) == &section.getBlock(0, 8, 0),
+                "reusing a palette entry did not enable random ticks at its new height");
+        require(chunk.getRandomTickSections(mayTick).mFirstEligibleYMask == (1u | 1u << 8),
+                "Chunk metadata did not track eligible heights in the first section");
 
         chunk.setBlock(0, LevelChunk::MIN_Y + 16, 0, 1, water);
         chunk.setBlock(0, LevelChunk::MIN_Y + 16, 0, 1, leaves);
@@ -415,6 +422,48 @@ int main() {
         require(large.getPotentialRandomTickState(0, 0, 0) == &large.getBlock(0, 0, 0)
                         && large.getPotentialRandomTickState(0, 1, 0) == &large.getBlock(0, 1, 0),
                 "large palette did not fall back to classifying sampled entries");
+    });
+    check("bulk skylight matches relighting each column", []() {
+        LevelChunk bulk(0, 0);
+        bulk.setBlock(1, 64, 3, BlockState("minecraft:stone"));
+        bulk.setBlock(4, LevelChunk::MIN_Y + 3, 2, BlockState("minecraft:oak_leaves"));
+        bulk.setBlock(5, LevelChunk::MAX_Y, 6, BlockState("minecraft:glass"));
+        LevelChunk byColumn = bulk;
+        byColumn.setSkyLight(0, LevelChunk::MIN_Y, 0, 0);
+        LightSystem::computeHeightmap(byColumn);
+        LightSystem::computeSkyLight(bulk);
+        require(bulk.hasSkyLight(), "Bulk skylight was not allocated");
+        for (int x = 0; x < 16; ++x) {
+            for (int z = 0; z < 16; ++z) {
+                LightSystem::relightColumn(byColumn, x, z);
+                for (int y = LevelChunk::MIN_Y; y <= LevelChunk::MAX_Y; ++y)
+                    require(bulk.getSkyLight(x, y, z) == byColumn.getSkyLight(x, y, z),
+                            "Bulk skylight differed from column relighting");
+            }
+        }
+    });
+    check("the top network section changes after edits", []() {
+        LevelChunk chunk(0, 0);
+        require(chunk.getNetworkSubChunkCount() == 0, "Empty chunk had a top section");
+        chunk.setBlock(0, LevelChunk::MAX_Y, 0, BlockState("minecraft:stone"));
+        require(chunk.getNetworkSubChunkCount() == LevelChunk::SUB_CHUNK_COUNT, "Top block did not extend the chunk");
+        chunk.setDimension(DimensionType::Nether);
+        require(chunk.getNetworkSubChunkCount() == 0, "Dimension did not update the network range");
+        const int first = chunk.getFirstNetworkSubChunk();
+        chunk.getSubChunk(first).setBlock(0, 0, 0, BlockState("minecraft:stone"));
+        require(chunk.getNetworkSubChunkCount() == 1, "Direct section edit did not extend the chunk");
+    });
+    check("column surface queries respect local height bounds", []() {
+        SubChunk section(0);
+        section.setBlock(1, 3, 0, BlockState("minecraft:dirt"));
+        section.setBlock(1, 10, 0, BlockState("minecraft:stone"));
+        section.setBlock(1, 14, 1, BlockState("minecraft:grass_block"));
+        require(section.getHighestBlockY(1, 0, 0, 15) == 10
+                        && section.getHighestBlockY(1, 0, 0, 9) == 3
+                        && section.getHighestBlockY(1, 0, 4, 9) == -1
+                        && section.getHighestBlockY(1, 1, 0, 15) == 14
+                        && section.getHighestBlockY(1, 2, 0, 15) == -1,
+                "Surface search returned a block outside the column or bounds");
     });
     check("heightmap walks nonempty sections without changing light blocking", []() {
         LevelChunk chunk(0, 0);
@@ -442,6 +491,26 @@ int main() {
                 require(chunk.getHeight(x, z) == expected, "Single column height differs from a block-by-block scan");
             }
         }
+    });
+    check("active chunks track the sorted columns and their residency", []() {
+        Level level("Active", 4, 1, DimensionType::Overworld);
+        const int64_t west = BlockTickingQueue::column(-1, 2);
+        const int64_t east = BlockTickingQueue::column(1, 2);
+        const LevelChunk &resident = level.insertChunk(LevelChunk(1, 2));
+        level.setActiveColumns({east, west, east});
+        require(level.getActiveColumnOrder() == std::vector<int64_t>{west, east}
+                        && level.getActiveChunkOrder() == std::vector<const LevelChunk *>{nullptr, &resident},
+                "Sorted columns lost their resident chunk slots");
+
+        const LevelChunk &loaded = level.insertChunk(LevelChunk(-1, 2));
+        require(level.getActiveChunkOrder().front() == &loaded, "Arriving chunk did not fill its slot");
+        level.extractChunk(1, 2);
+        require(level.getActiveChunkOrder().back() == nullptr, "Extracted chunk stayed active");
+        level.setActiveColumns({west});
+        require(!level.isColumnActive(1, 2) && level.getActiveChunkOrder() == std::vector<const LevelChunk *>{&loaded},
+                "Shrinking the active view left stale columns");
+        level.dropChunk(-1, 2);
+        require(level.getActiveChunkOrder().front() == nullptr, "Dropped chunk stayed active");
     });
     try {
         std::filesystem::create_directories(root);

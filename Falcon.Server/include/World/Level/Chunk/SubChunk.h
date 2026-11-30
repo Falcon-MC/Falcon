@@ -39,6 +39,8 @@ public:
 
     bool isLayerEmpty(int layer) const;
 
+    int getHighestBlockY(int x, int z, int minY, int maxY) const;
+
     bool hasLightEmitter() const;
 
     bool hasDynamicShapes() const;
@@ -51,8 +53,20 @@ public:
 
     bool hasRandomTickStates(bool (*mayTick)(const BlockState &)) const;
 
+    uint16_t getRandomTickYMask() const {
+        return mRandomTickYMask;
+    }
+
     // After hasRandomTickStates, rejects known inert entries before dereferencing the palette.
-    const BlockState *getPotentialRandomTickState(int x, int y, int z) const;
+    const BlockState *getPotentialRandomTickState(int x, int y, int z) const {
+        if ((mRandomTickYMask & (1u << y)) == 0)
+            return nullptr;
+
+        const uint16_t index = mBlocks.empty() ? 0 : mBlocks[_index(x, y, z)];
+        if (((mRandomTickPaletteMask >> (index & 63)) & 1) == 0)
+            return nullptr;
+        return mPalette[index];
+    }
 
     uint32_t getBiome(int x, int y, int z) const;
 
@@ -108,6 +122,7 @@ private:
     uint16_t _biomePaletteIndexFor(uint32_t biomeId);
 
     int8_t mY;
+    mutable uint16_t mRandomTickYMask = 0;
     // interned states: an entry costs a pointer
     std::vector<const BlockState *> mPalette;
     PaletteIndices mBlocks;

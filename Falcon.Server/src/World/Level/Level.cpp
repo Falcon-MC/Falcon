@@ -84,6 +84,15 @@ namespace {
     // rises whenever a chunk leaves a level: a remembered chunk is good only for the epoch it was found in
     std::atomic<uint64_t> gChunkEpoch{1};
 
+    // a view source walks its bounds in rows of x when it does not shuffle
+    bool inViewOrder(int64_t left, int64_t right) {
+        const int32_t leftZ = (int32_t) (left & 0xffffffff);
+        const int32_t rightZ = (int32_t) (right & 0xffffffff);
+        if (leftZ != rightZ)
+            return leftZ < rightZ;
+        return (int32_t) (left >> 32) < (int32_t) (right >> 32);
+    }
+
     // Actor and block queries often revisit a handful of neighbouring chunks.
     struct ChunkMemo {
         const Level *mLevel = nullptr;
@@ -181,6 +190,7 @@ Level &Level::operator=(Level &&other) noexcept {
     mPendingChunks = std::move(other.mPendingChunks);
     mActiveColumns = std::move(other.mActiveColumns);
     mActiveColumnOrder = std::move(other.mActiveColumnOrder);
+    mActiveChunkOrder = std::move(other.mActiveChunkOrder);
     mCompletedChunks = std::move(other.mCompletedChunks);
     mDeferredSaves = std::move(other.mDeferredSaves);
     mIdleSaves = std::move(other.mIdleSaves);
@@ -682,6 +692,7 @@ LevelChunk &Level::getChunk(int32_t chunkX, int32_t chunkZ) {
     mPendingChunks.erase(key);
 
     LevelChunk &inserted = mChunks.emplace(key, std::move(chunk)).first->second;
+    _trackActiveChunk(key, &inserted);
     _loadPendingTicks(inserted);
     _replayPendingChanges(key);
     _refreshChunkShapes(chunkX, chunkZ);
@@ -704,6 +715,7 @@ LevelChunk &Level::generateTerrainChunk(int32_t chunkX, int32_t chunkZ) {
     _generate(chunk);
 
     LevelChunk &inserted = mChunks.emplace(key, std::move(chunk)).first->second;
+    _trackActiveChunk(key, &inserted);
     if (inserted.isPopulated())
         emitChunkEvent(*this, &LevelAfterSignals::mChunkPopulate, chunkX, chunkZ, true);
     return inserted;
@@ -715,6 +727,7 @@ LevelChunk &Level::insertChunk(LevelChunk chunk) {
     auto result = mChunks.emplace(key, std::move(chunk));
     if (result.second) {
         LevelChunk &inserted = result.first->second;
+        _trackActiveChunk(key, &inserted);
         _loadPendingTicks(inserted);
         _refreshChunkShapes(inserted.getX(), inserted.getZ());
         if (mOwner != nullptr)
@@ -788,6 +801,7 @@ LevelChunk Level::extractChunk(int32_t chunkX, int32_t chunkZ) {
     }
 
     LevelChunk chunk = std::move(it->second);
+    _trackActiveChunk(key, nullptr);
     mChunks.erase(it);
     RedstoneSystem::onChunkUnloaded(*this, chunkX, chunkZ);
     gChunkEpoch.fetch_add(1, std::memory_order_relaxed);
@@ -797,6 +811,7 @@ LevelChunk Level::extractChunk(int32_t chunkX, int32_t chunkZ) {
 
 void Level::dropChunk(int32_t chunkX, int32_t chunkZ) {
     const int64_t key = _packChunk(chunkX, chunkZ);
+    _trackActiveChunk(key, nullptr);
     mChunks.erase(key);
     if (mTerrainCache != nullptr && mOwner == nullptr) {
         // decoration scratch chunks belong to one worker: invalidating the live world's memos
@@ -1301,6 +1316,7 @@ size_t Level::processChunkUnloads() {
 
         const int32_t chunkX = chunk->second.getX();
         const int32_t chunkZ = chunk->second.getZ();
+        _trackActiveChunk(key, nullptr);
         mChunks.erase(chunk);
         gChunkEpoch.fetch_add(1, std::memory_order_relaxed);
         _dropPendingTicks(chunkX, chunkZ);
@@ -1486,26 +1502,44 @@ bool Level::isColumnActive(int32_t chunkX, int32_t chunkZ) const {
     return mActiveColumns.find(_packChunk(chunkX, chunkZ)) != mActiveColumns.end();
 }
 
+void Level::_trackActiveChunk(int64_t column, const LevelChunk *chunk) {
+    if (mActiveColumnOrder.empty())
+        return;
+
+    const auto position = std::lower_bound(mActiveColumnOrder.begin(), mActiveColumnOrder.end(), column, inViewOrder);
+    if (position != mActiveColumnOrder.end() && *position == column)
+        mActiveChunkOrder[(size_t) (position - mActiveColumnOrder.begin())] = chunk;
+}
+
 void Level::setActiveColumns(std::vector<int64_t> columns) {
-    std::unordered_set<int64_t> previous;
-    previous.swap(mActiveColumns);
-    mActiveColumnOrder.clear();
     for (int64_t column: columns) {
-        if (!mActiveColumns.insert(column).second)
-            continue;
-        mActiveColumnOrder.push_back(column);
-        // updates due while inactive were parked: resume them
-        if (previous.find(column) == previous.end())
+        // updates due while inactive resume in the original activation order
+        if (mActiveColumns.insert(column).second)
             mBlockUpdates.activateColumn((int32_t) (column >> 32), (int32_t) (column & 0xffffffff));
     }
-    // a view source walks its bounds in rows of x when it does not shuffle
-    std::sort(mActiveColumnOrder.begin(), mActiveColumnOrder.end(), [](int64_t left, int64_t right) {
-        const int32_t leftZ = (int32_t) (left & 0xffffffff);
-        const int32_t rightZ = (int32_t) (right & 0xffffffff);
-        if (leftZ != rightZ)
-            return leftZ < rightZ;
-        return (int32_t) (left >> 32) < (int32_t) (right >> 32);
-    });
+    std::sort(columns.begin(), columns.end(), inViewOrder);
+    columns.erase(std::unique(columns.begin(), columns.end()), columns.end());
+
+    std::vector<const LevelChunk *> chunks;
+    chunks.reserve(columns.size());
+    auto previous = mActiveColumnOrder.begin();
+    const auto previousEnd = mActiveColumnOrder.end();
+    for (int64_t column: columns) {
+        while (previous != previousEnd && inViewOrder(*previous, column))
+            mActiveColumns.erase(*previous++);
+        if (previous != previousEnd && *previous == column) {
+            chunks.push_back(mActiveChunkOrder[(size_t) (previous - mActiveColumnOrder.begin())]);
+            ++previous;
+            continue;
+        }
+
+        const auto resident = mChunks.find(column);
+        chunks.push_back(resident == mChunks.end() ? nullptr : &resident->second);
+    }
+    while (previous != previousEnd)
+        mActiveColumns.erase(*previous++);
+    mActiveColumnOrder = std::move(columns);
+    mActiveChunkOrder = std::move(chunks);
 }
 
 void Level::startWorkers(size_t threadCount) {
@@ -1617,6 +1651,7 @@ size_t Level::drainCompletedChunks() {
             const bool populated = result.mChunk->isPopulated() && (canReplace || result.mGenerated);
             if (canInsert) {
                 LevelChunk &inserted = mChunks.emplace(key, std::move(*result.mChunk)).first->second;
+                _trackActiveChunk(key, &inserted);
                 _loadPendingTicks(inserted);
                 emitChunkEvent(*this, &LevelAfterSignals::mChunkLoad, result.mX, result.mZ, result.mGenerated);
             } else {
