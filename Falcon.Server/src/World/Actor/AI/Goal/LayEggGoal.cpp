@@ -13,10 +13,21 @@
 #include <algorithm>
 #include <array>
 
+namespace {
+    constexpr ActorFlag LAYING_EGG = (ActorFlag) 60;
+
+    void setLaying(ServerNetworkHandler &owner, MobActor &mob, bool laying) {
+        if (mob.getFlags().get(LAYING_EGG) == laying)
+            return;
+        mob.getFlags().set(LAYING_EGG, laying);
+        owner.syncActorFlags(mob);
+    }
+}
+
 LayEggGoal::LayEggGoal(Settings movement, std::string egg, std::vector<std::string> supports, int32_t layTicks,
-                      std::string sound, std::shared_ptr<json::Value> onLay)
+                      std::string sound, std::shared_ptr<json::Value> onLay, bool animate)
         : BaseMoveToBlockGoal(movement), mEgg(std::move(egg)), mSupports(std::move(supports)), mLayTicks(layTicks),
-          mSound(std::move(sound)), mOnLay(std::move(onLay)) {}
+          mSound(std::move(sound)), mOnLay(std::move(onLay)), mAnimate(animate) {}
 
 bool LayEggGoal::isValidTarget(ServerNetworkHandler &owner, MobActor &mob, const Vector3i &position) {
     Level &level = owner.getLevelFor(mob);
@@ -42,17 +53,29 @@ void LayEggGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
     BaseMoveToBlockGoal::start(owner, mob);
 }
 
+void LayEggGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
+    BaseMoveToBlockGoal::stop(owner, mob);
+    if (mAnimate)
+        setLaying(owner, mob, false);
+}
+
 void LayEggGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     BaseMoveToBlockGoal::tick(owner, mob);
     if (!isReached()) {
         mElapsedTicks = 0;
+        if (mAnimate)
+            setLaying(owner, mob, false);
         return;
     }
     mob.getNavigation().stop(mob);
+    if (mAnimate)
+        setLaying(owner, mob, true);
     if (++mElapsedTicks < mLayTicks)
         return;
 
     mFinished = true;
+    if (mAnimate)
+        setLaying(owner, mob, false);
     const Vector3i &support = getTarget();
     const Vector3i position(support.x, support.y + 1, support.z);
     Level &level = owner.getLevelFor(mob);

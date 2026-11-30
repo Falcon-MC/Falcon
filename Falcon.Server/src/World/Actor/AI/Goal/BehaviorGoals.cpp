@@ -72,6 +72,7 @@
 #include "World/Actor/AI/Goal/PanicGoal.h"
 #include "World/Actor/AI/Goal/PetSleepWithOwnerGoal.h"
 #include "World/Actor/AI/Goal/PickupItemsGoal.h"
+#include "World/Actor/AI/Goal/PlayDeadGoal.h"
 #include "World/Actor/AI/Goal/PlayGoal.h"
 #include "World/Actor/AI/Goal/PlaceBlockGoal.h"
 #include "World/Actor/AI/Goal/PlayerRideTamedGoal.h"
@@ -1316,6 +1317,33 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         return std::make_unique<LookAtEntityGoal>(settings);
     }
 
+    if (behavior == "croak") {
+        return std::make_unique<TimerFlagGoal>(
+                ActorFlag::Croaking, rangeTicks(component, "duration", "min", 4.5f),
+                rangeTicks(component, "duration", "max", 4.5f), rangeTicks(component, "interval", "min", 10.0f),
+                rangeTicks(component, "interval", "max", 20.0f), nullptr, nullptr, controlFlagsOf(component),
+                cloneOf(component.get("filters")), true);
+    }
+
+    if (behavior == "play_dead") {
+        PlayDeadGoal::Settings settings;
+        if (const auto *sources = component.get("damage_sources"); sources != nullptr && sources->isArray()) {
+            for (const auto &source: sources->mArray)
+                settings.mDamageCauses.push_back(source->string());
+        }
+        settings.mFilters = cloneOf(component.get("filters"));
+        settings.mDuration = secondsToTicks(std::clamp(numberOf(component, "duration", 0.0f), 0.0f, 60.0f));
+        settings.mForceBelowHealth = (int32_t) std::clamp(numberOf(component, "force_below_health", 0.0f), 0.0f,
+                                                           10000.0f);
+        settings.mMinDamage = (int32_t) std::clamp(
+                rangeValue(component, "random_damage_range", "min", 0.0f), 0.0f, 10000.0f);
+        settings.mMaxDamage = (int32_t) std::clamp(
+                rangeValue(component, "random_damage_range", "max", 0.0f), (float) settings.mMinDamage, 10000.0f);
+        settings.mChance = std::clamp(numberOf(component, "random_start_chance", 0.0f), 0.0f, 1.0f);
+        settings.mRegeneration = isFlagSet(component, "apply_regeneration");
+        return std::make_unique<PlayDeadGoal>(std::move(settings));
+    }
+
     if (behavior == "lay_egg") {
         BaseMoveToBlockGoal::Settings move;
         move.mSpeed = speed;
@@ -1333,10 +1361,12 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         const int32_t ticks = secondsToTicks(std::clamp(numberOf(component, "lay_seconds", 10.0f), 0.0f, 60.0f));
         const auto *egg = component.get("egg_type");
         const auto *sound = component.get("lay_egg_sound");
+        const auto *animation = component.get("use_default_animation");
         return std::make_unique<LayEggGoal>(move, egg == nullptr ? "minecraft:turtle_egg" : blockName(egg->string()),
                                             std::move(supports), ticks,
                                             sound == nullptr ? "lay_egg" : sound->string(),
-                                            cloneOf(component.get("on_lay")));
+                                            cloneOf(component.get("on_lay")),
+                                            animation == nullptr || animation->boolean(true));
     }
 
     if (behavior == "stomp_turtle_egg")

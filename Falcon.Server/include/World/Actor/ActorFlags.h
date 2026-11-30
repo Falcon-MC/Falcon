@@ -65,9 +65,11 @@ enum class ActorFlag : int {
     Celebrating = 93,
     Admiring = 94,
     CelebratingSpecial = 95,
+    PlayingDead = 98,
     // the same layers: scaffolding resting on something, or powder snow the actor stands on
     InAscendingBlock = 99,
     OverDescendingBlock = 100,
+    Croaking = 101,
     JumpGoalJump = 103,
     Emerging = 104,
     Sniffing = 105,

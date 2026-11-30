@@ -1,5 +1,6 @@
 #include "World/Actor/AI/Goal/BreedGoal.h"
 
+#include "World/Actor/Definition/EntityEvents.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
@@ -143,13 +144,20 @@ void BreedGoal::_breed(ServerNetworkHandler &owner, MobActor &mob, MobActor &par
     }
 
     Level &level = owner.getLevelFor(mob);
-    ServerActor *child = owner.spawnBabyActor(level, babyType, mob.getPosition(), BABY_SCALE);
-    if (MobActor *childMob = dynamic_cast<MobActor *>(child)) {
-        childMob->setParent(mob.getRuntimeId());
-        childMob->inheritOwner(owner, mob, partner);
-        childMob->inheritVariant(mob, partner);
-        childMob->startDefinition(owner);
-        childMob->inheritColor(owner, mob, partner);
+    const auto *breedable = mob.getComponent("minecraft:breedable");
+    const auto *pregnancy = breedable == nullptr ? nullptr : breedable->get("causes_pregnancy");
+    if (pregnancy != nullptr && pregnancy->boolean(false)) {
+        const auto *event = entry == nullptr ? nullptr : entry->get("breed_event");
+        EntityEvents::fireTrigger(owner, mob, event == nullptr ? entry : event, &partner);
+    } else {
+        ServerActor *child = owner.spawnBabyActor(level, babyType, mob.getPosition(), BABY_SCALE);
+        if (MobActor *childMob = dynamic_cast<MobActor *>(child)) {
+            childMob->setParent(mob.getRuntimeId());
+            childMob->inheritOwner(owner, mob, partner);
+            childMob->inheritVariant(mob, partner);
+            childMob->startDefinition(owner);
+            childMob->inheritColor(owner, mob, partner);
+        }
     }
     const int experience = mob.getBreedingExperience();
     owner.spawnExperienceOrbs(level, mob.getPosition(),
