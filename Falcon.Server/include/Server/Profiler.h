@@ -123,6 +123,8 @@ private:
     std::chrono::steady_clock::time_point mStartTime;
     std::chrono::steady_clock::time_point mStopTime;
 
+    std::chrono::steady_clock::time_point mFirstSampleStart;
+    std::chrono::steady_clock::time_point mLastSampleStart;
     std::chrono::steady_clock::time_point mTickStart;
     std::chrono::steady_clock::time_point mSectionStart;
     double mTickCpuStartMs = -1.0;
