@@ -236,8 +236,9 @@ namespace {
         edit.mEditorData.mSettings.mAnimationSeconds = 0.1f;
         edit.handle(id, server);
         world.getStructureBlocks().tick(server, level);
-        require(stateAt(animatedTorch).mName == torch.mName && stateAt(animatedSupport).mName == BlockNames::AIR,
-                "the first animation slice did not leave the torch in place");
+        const bool torchPlaced = stateAt(animatedTorch).mName == torch.mName;
+        const bool supportPlaced = stateAt(animatedSupport).mName == stone.mName;
+        require(torchPlaced != supportPlaced, "the first animation slice did not place exactly one block");
         world.getStructureBlocks().tick(server, level);
         require(stateAt(animatedTorch).mName == torch.mName && stateAt(animatedSupport).mName == stone.mName,
                 "the animated torch did not survive until its support was placed");

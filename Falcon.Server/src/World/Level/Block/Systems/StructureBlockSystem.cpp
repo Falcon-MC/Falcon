@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <numeric>
 #include <random>
 
 namespace {
@@ -256,8 +257,15 @@ void StructureBlockSystem::activate(ServerNetworkHandler &owner, Level &level, c
     const auto &size = structure->getSize();
     const int64_t layerCells = (int64_t) size.x * size.z;
     const int64_t cellsPerUnit = actor.mAnimationMode == (uint8_t) StructureAnimationMode::Layer ? layerCells : 1;
-    mPending.push_back({&level, std::move(structure), std::move(options), from, ticks, 0,
-                         layerCells * size.y / cellsPerUnit, cellsPerUnit, {}});
+    const int64_t units = layerCells * size.y / cellsPerUnit;
+    Placement job{&level, std::move(structure), std::move(options), from, ticks, 0, units, cellsPerUnit, {}, {}};
+    if (actor.mAnimationMode == (uint8_t) StructureAnimationMode::Blocks) {
+        job.mCellOrder.resize((size_t) units);
+        std::iota(job.mCellOrder.begin(), job.mCellOrder.end(), 0);
+        std::mt19937 random(job.mOptions.mSeed);
+        std::shuffle(job.mCellOrder.begin(), job.mCellOrder.end(), random);
+    }
+    mPending.push_back(std::move(job));
 }
 
 void StructureBlockSystem::tick(ServerNetworkHandler &owner, Level &level) {
@@ -280,6 +288,8 @@ void StructureBlockSystem::tick(ServerNetworkHandler &owner, Level &level) {
         options.mFromCell = (job.mUnits * job.mTick / job.mTicks) * job.mCellsPerUnit;
         ++job.mTick;
         options.mToCell = (job.mUnits * job.mTick / job.mTicks) * job.mCellsPerUnit;
+        if (!job.mCellOrder.empty())
+            options.mCellOrder = &job.mCellOrder;
         options.mPendingBlockUpdates = &job.mPendingBlockUpdates;
         options.mFinishBlockUpdates = job.mTick == job.mTicks;
         options.mEntities = options.mEntities && options.mFinishBlockUpdates;
