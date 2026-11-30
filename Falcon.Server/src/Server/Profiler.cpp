@@ -1,6 +1,7 @@
 #include "Server/Profiler.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <ctime>
 #include <fstream>
@@ -9,6 +10,7 @@
 
 #ifdef _WIN32
 #include <direct.h>
+#include <windows.h>
 #else
 #include <sys/stat.h>
 #endif
@@ -60,7 +62,16 @@ namespace {
             "#ffb020", "#d98c00", "#7b61ff", "#8fd94f", "#00b8d4", "#f97583", "#9aa4b2"};
 
     double threadCpuMs() {
-#ifdef __linux__
+#ifdef _WIN32
+        FILETIME created{}, exited{}, kernel{}, user{};
+        if (GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user)) {
+            const auto milliseconds = [](FILETIME value) {
+                const uint64_t ticks = (uint64_t{value.dwHighDateTime} << 32) | value.dwLowDateTime;
+                return static_cast<double>(ticks) / 10000.0;
+            };
+            return milliseconds(kernel) + milliseconds(user);
+        }
+#elif defined(CLOCK_THREAD_CPUTIME_ID)
         timespec time{};
         if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time) == 0)
             return static_cast<double>(time.tv_sec) * 1000.0 + static_cast<double>(time.tv_nsec) / 1000000.0;
@@ -183,6 +194,9 @@ void Profiler::endTick(uint32_t playerCount, uint32_t loadedChunks, uint32_t pen
     mCurrent.mFluidProcessed = fluidProcessed;
     mCurrent.mFluidScheduled = fluidScheduled;
 
+    if (mSamples.empty())
+        mFirstSampleStart = mTickStart;
+    mLastSampleStart = mTickStart;
     mSamples.push_back(mCurrent);
 }
 
@@ -255,6 +269,10 @@ bool Profiler::stop(const std::string &directory, std::string &outPath, std::str
     const std::string report = _buildReport();
     file.write(report.data(), (std::streamsize) report.size());
     file.close();
+    if (!file) {
+        outError = "Could not finish writing " + path;
+        return false;
+    }
 
     outPath = path;
     return true;
@@ -282,9 +300,28 @@ std::string Profiler::_buildReport() const {
         }
     }
 
+    std::vector<const ProfilerTickSample *> slowest;
+    slowest.reserve(mSamples.size());
+    for (const ProfilerTickSample &sample: mSamples)
+        slowest.push_back(&sample);
+
+    std::sort(slowest.begin(), slowest.end(), [](const ProfilerTickSample *left, const ProfilerTickSample *right) {
+        return left->mTotalMs > right->mTotalMs;
+    });
+
+    const auto percentile = [&slowest](double fraction) {
+        const double rank = (1.0 - fraction) * (double) (slowest.size() - 1);
+        const size_t index = (size_t) rank;
+        const size_t next = std::min(index + 1, slowest.size() - 1);
+        return std::lerp(slowest[index]->mTotalMs, slowest[next]->mTotalMs, rank - (double) index);
+    };
+
     const double sampleCount = (double) mSamples.size();
     const double averageMs = totalMs / sampleCount;
-    const double averageTps = durationSeconds > 0.0 ? std::min(20.0, sampleCount / durationSeconds) : 20.0;
+    const double sampledSeconds = std::chrono::duration<double>(mLastSampleStart - mFirstSampleStart).count();
+    const double averageTps = sampledSeconds > 0.0 ? std::min(20.0, (sampleCount - 1.0) / sampledSeconds) : 0.0;
+    const auto slowTicks = std::count_if(slowest.begin(), slowest.end(),
+                                        [](const ProfilerTickSample *sample) { return sample->mTotalMs > 50.0; });
 
     std::vector<ProfilerPlayerStats> players;
     players.reserve(mPlayers.size());
@@ -340,9 +377,15 @@ std::string Profiler::_buildReport() const {
 
     out << "<div class=\"cards\">"
         << "<div class=\"card\"><div class=\"k\">Average TPS</div><div class=\"v " << tpsClass << "\">"
-        << formatNumber(averageTps) << "</div></div>"
+        << (sampledSeconds > 0.0 ? formatNumber(averageTps) : "N/A") << "</div></div>"
         << "<div class=\"card\"><div class=\"k\">Average MSPT</div><div class=\"v " << msptClass << "\">"
         << formatNumber(averageMs) << " ms</div></div>"
+        << "<div class=\"card\"><div class=\"k\">p95 MSPT</div><div class=\"v\">" << formatNumber(percentile(0.95))
+        << " ms</div></div>"
+        << "<div class=\"card\"><div class=\"k\">p99 MSPT</div><div class=\"v\">" << formatNumber(percentile(0.99))
+        << " ms</div></div>"
+        << "<div class=\"card\"><div class=\"k\">Ticks over 50 ms</div><div class=\"v\">" << slowTicks
+        << "</div></div>"
         << "<div class=\"card\"><div class=\"k\">Peak MSPT</div><div class=\"v\">" << formatNumber(peakMs)
         << " ms</div></div>"
         << "<div class=\"card\"><div class=\"k\">Lowest MSPT</div><div class=\"v\">" << formatNumber(minMs)
@@ -443,15 +486,6 @@ std::string Profiler::_buildReport() const {
         << "<th class=\"n\">Players</th><th class=\"n\">Chunks</th><th class=\"n\">LevelChunk queue</th>"
         << "<th class=\"n\">Fluid done</th><th class=\"n\">Fluid queue</th>"
         << "</tr></thead><tbody>";
-
-    std::vector<const ProfilerTickSample *> slowest;
-    slowest.reserve(mSamples.size());
-    for (const ProfilerTickSample &sample: mSamples)
-        slowest.push_back(&sample);
-
-    std::sort(slowest.begin(), slowest.end(), [](const ProfilerTickSample *left, const ProfilerTickSample *right) {
-        return left->mTotalMs > right->mTotalMs;
-    });
 
     const size_t slowestCount = std::min<size_t>(15, slowest.size());
     for (size_t i = 0; i < slowestCount; ++i) {
