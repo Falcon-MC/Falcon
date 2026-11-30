@@ -14,12 +14,10 @@
 #include <array>
 
 namespace {
-    constexpr ActorFlag LAYING_EGG = (ActorFlag) 60;
-
     void setLaying(ServerNetworkHandler &owner, MobActor &mob, bool laying) {
-        if (mob.getFlags().get(LAYING_EGG) == laying)
+        if (mob.getFlags().get(ActorFlag::LayingEgg) == laying)
             return;
-        mob.getFlags().set(LAYING_EGG, laying);
+        mob.getFlags().set(ActorFlag::LayingEgg, laying);
         owner.syncActorFlags(mob);
     }
 }
