@@ -317,6 +317,16 @@ public:
 
     float getRegionalDifficulty(int32_t difficulty) const;
 
+    // the world's Education Edition toggle, kept in level.dat as the game keeps it
+    bool isEducationFeaturesEnabled() const {
+        return mEducationFeaturesEnabled;
+    }
+
+    // level.dat's eduOffer: which Education Edition offer made the world, 0 for none
+    int32_t getEducationOffer() const {
+        return mEducationOffer;
+    }
+
     bool isBonusChestPending() const {
         return mBonusChestEnabled && !mBonusChestSpawned;
     }
@@ -699,6 +709,8 @@ private:
     bool mHasDefaultSpawnPosition = false;
     bool mBonusChestEnabled = false;
     bool mBonusChestSpawned = false;
+    bool mEducationFeaturesEnabled = false;
+    int32_t mEducationOffer = 0;
     uint32_t mWorldStartCount = DEFAULT_WORLD_START_COUNT;
     bool mHasSpawnPosition = false;
     BlockUpdateScheduler mBlockUpdates;
