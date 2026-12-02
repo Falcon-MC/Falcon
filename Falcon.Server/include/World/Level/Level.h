@@ -22,6 +22,8 @@
 #include "World/Village/PoiManager.h"
 #include "World/Village/VillageManager.h"
 
+#include <entt/entity/fwd.hpp>
+
 #include <chrono>
 #include <cstdint>
 #include <deque>
@@ -43,6 +45,7 @@ class TerrainCache;
 // one dimension; main thread only: loading and generation go to a ChunkWorker, back via drainCompletedChunks()
 class Level {
     friend class LevelPersistenceProbe;
+    friend class Actor;
 
 public:
     // ticks in a day
@@ -59,6 +62,14 @@ public:
     ~Level();
 
     Level &operator=(Level &&other) noexcept;
+
+    entt::registry &getActorRegistry() {
+        return *mActorRegistry;
+    }
+
+    const entt::registry &getActorRegistry() const {
+        return *mActorRegistry;
+    }
 
     const std::string &getName() const {
         return mName;
@@ -829,4 +840,7 @@ private:
     std::vector<Tag> mGeneratedEntities;
     PacketBroadcaster mPacketBroadcaster;
     std::unordered_set<int64_t> mBlockLightQueue;
+
+    void _detachActors();
+    std::unique_ptr<entt::registry> mActorRegistry;
 };

@@ -198,7 +198,7 @@ target_include_directories(FalconCore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
         ${OPENSSL_INCLUDE_DIR})
 target_include_directories(FalconCore SYSTEM PRIVATE ${stb_image_SOURCE_DIR})
 target_link_libraries(FalconCore PUBLIC FalconNetwork FalconProtocol FalconBlockStateUpdater leveldb qjs LibDataChannel::LibDataChannelStatic
-        Falcon::PluginAPI wasmtime ${CMAKE_DL_LIBS})
+        Falcon::PluginAPI EnTT::EnTT wasmtime ${CMAKE_DL_LIBS})
 
 if(WIN32)
     target_compile_definitions(FalconCore PRIVATE WIN32_LEAN_AND_MEAN)
@@ -264,6 +264,7 @@ if(FALCON_BUILD_EMBEDDED_TESTS)
     endfunction()
     falcon_add_test(embedded-lifecycle FalconEmbeddedTests tests/EmbeddedServerTests.cpp TIMEOUT 120)
     falcon_add_test(startup-persistence FalconStartupTests tests/StartupTests.cpp)
+    falcon_add_test(actor-level-registry FalconActorLevelRegistryTests tests/ActorLevelRegistryTests.cpp)
     falcon_add_test(movement-input-timeline FalconMovementInputTests tests/MovementInputTests.cpp)
     falcon_add_test(block-breaking-settings FalconBlockBreakingTests tests/BlockBreakingTests.cpp)
     falcon_add_test(ride-control-regressions FalconRideControlTests tests/RideControlTests.cpp)

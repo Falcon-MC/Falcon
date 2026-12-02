@@ -10,6 +10,8 @@
 #include "World/Level/Vibration/MovementGameEvents.h"
 #include "Protocol/Types/ItemStack.h"
 
+#include <entt/entity/fwd.hpp>
+
 #include <cstdint>
 #include <algorithm>
 #include <functional>
@@ -38,8 +40,10 @@ enum class ActorTypeFlag : uint8_t {
 class Actor {
 public:
     explicit Actor(uint64_t runtimeId);
+    Actor(const Actor &) = delete;
+    Actor &operator=(const Actor &) = delete;
 
-    virtual ~Actor() = default;
+    virtual ~Actor();
 
     virtual const char *getIdentifier() const = 0;
 
@@ -116,9 +120,7 @@ public:
         return mDimension;
     }
 
-    void setDimension(DimensionType dimension) {
-        mDimension = dimension;
-    }
+    void setDimension(DimensionType dimension);
 
     uint32_t getWorldId() const {
         return mWorldId;
@@ -126,6 +128,10 @@ public:
 
     // dimension and world change together
     void moveToLevel(const Level &level);
+
+    // a transfer replaces the handle; the actor's external ids stay the same
+    entt::handle getLevelEntity();
+    entt::const_handle getLevelEntity() const;
 
     // the bus of the server whose level the actor was last moved into; null before that
     EventBus *getEventBus() const {
@@ -650,4 +656,12 @@ protected:
     bool mKnockbackOverrideUsed = false;
     float mKnockbackHorizontal = 0.0f;
     float mKnockbackVertical = 0.0f;
+
+private:
+    friend class Level;
+
+    void _releaseLevelEntity();
+
+    entt::registry *mActorRegistry = nullptr;
+    entt::entity mLevelEntity;
 };
