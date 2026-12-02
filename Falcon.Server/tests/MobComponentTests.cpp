@@ -230,11 +230,12 @@ namespace {
                 }
             }
         })";
+        Arena arena(directory);
         BehaviorPack pack;
         pack.mPath = packRoot.string();
         EntityDefinitions::loadPacks({pack});
+        require(EntityDefinitions::find("test:breeding") != nullptr, "the breeding test pack did not load");
 
-        Arena arena(directory);
         const NetworkIdentifier id("pack breeder", 99);
         auto &player = arena.mOwner.getPlayers().try_emplace(id, id, 99).first->second;
         player.moveToLevel(*arena.mLevel);

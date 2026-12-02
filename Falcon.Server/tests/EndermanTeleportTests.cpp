@@ -158,13 +158,19 @@ namespace {
             require(cow.getPosition().y == 61.0f && countdown() == 3, "the resumed countdown missed its due teleport");
 
             CowActor restored(502, "test:teleport");
+            restored.getAttributes() = ActorAttributes::createActorDefaults();
             restored.loadNbt(cow.saveNbt());
             restored.moveToLevel(level);
             restored.setPosition(from);
-            require(!restored.getLevelEntity().all_of<MobTeleportStateComponent>(),
+            require(restored.isAlive() && restored.hasComponentGroup("timed"),
+                    "the restored mob lacked health or its timed teleport group");
+            const auto restoredEntity = restored.getLevelEntity();
+            require(!restoredEntity.all_of<MobTeleportStateComponent>(),
                     "a transient teleport countdown persisted in NBT");
             teleport.tick(owner, restored);
-            require(restored.getPosition().y == 61.0f, "a loaded mob did not begin with a fresh countdown");
+            const auto *state = restoredEntity.try_get<MobTeleportStateComponent>();
+            require(restored.getPosition().y == 61.0f && state != nullptr && state->mCountdown == 3,
+                    "a loaded mob did not begin with a fresh countdown");
         }
 
         EntityDefinitions::loadPacks({});
