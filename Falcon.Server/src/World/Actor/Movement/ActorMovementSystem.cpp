@@ -35,7 +35,9 @@ namespace {
 
 void ActorMovementSystem::tick(ServerNetworkHandler &owner, ServerActor &actor) {
     Level &level = owner.getLevelFor(actor);
-    const PhysicsComponent physics = actor.getPhysics();
+    PhysicsComponent physics = actor.getPhysics();
+    if (physics.mPushable && owner._queuePostMoveMobPush(actor))
+        physics.mPushable = false;
     const Vector3f position = actor._movementState().mPosition;
 
     const LiquidContact feet = LiquidBlocksFetch::at(level, position);
@@ -44,7 +46,7 @@ void ActorMovementSystem::tick(ServerNetworkHandler &owner, ServerActor &actor) 
     const bool eyesInWater = feet.water && LiquidBlocksFetch::at(level, eyes).water;
 
     const BuoyancyContact buoyancy = BuoyancySystem::contact(level, position, physics.mBuoyancy);
-    // keep the pending move local: push callbacks run before collision commits it
+    // legacy push callbacks can run before collision commits the move
     Vector3f motion = PreMoveTravelVelocitySystem::apply(owner, actor, physics, feet, eyesInWater, buoyancy.floats(),
                                                          actor._movementState().mMotion);
 

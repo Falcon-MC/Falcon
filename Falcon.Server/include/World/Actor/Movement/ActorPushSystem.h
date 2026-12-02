@@ -3,7 +3,11 @@
 #include "Core/Math/AxisAlignedBB.h"
 #include "Core/Math/Vector3f.h"
 
+#include <cstdint>
+#include <vector>
+
 class Actor;
+class MobActor;
 class ServerActor;
 class ServerNetworkHandler;
 struct PushableByEntityPreset;
@@ -17,7 +21,12 @@ public:
     // a minecraft:pushable_by_entity ball preset adds its kick to the default push
     static Vector3f computePush(ServerNetworkHandler &owner, ServerActor &actor, const Vector3f &motion);
 
+    static void applyAfterMove(ServerNetworkHandler &owner, MobActor &actor);
+
 private:
+    static Vector3f _computePush(ServerNetworkHandler &owner, ServerActor &actor, const Vector3f &offset,
+                                 std::vector<int64_t> *pendingContacts);
+
     static void _playKickSound(ServerNetworkHandler &owner, ServerActor &actor, const PushableByEntityPreset &preset,
                                const Vector3f &kick);
 

@@ -60,6 +60,38 @@ AxisAlignedBB ActorPushSystem::boundingBoxOf(const Actor &actor) {
 }
 
 Vector3f ActorPushSystem::computePush(ServerNetworkHandler &owner, ServerActor &actor, const Vector3f &motion) {
+    return _computePush(owner, actor, motion, nullptr);
+}
+
+void ActorPushSystem::applyAfterMove(ServerNetworkHandler &owner, MobActor &actor) {
+    const auto entity = actor.getLevelEntity();
+    if (!entity || !actor.getPhysics().mPushable || !actor.getPushPresets().mPresets.empty())
+        return;
+
+    const int64_t uniqueId = actor.getUniqueId();
+    std::vector<int64_t> contacts;
+    // a committed box takes no predicted displacement; the impulse feeds the next move
+    const Vector3f push = _computePush(owner, actor, Vector3f(0.0f, 0.0f, 0.0f), &contacts);
+    if (push.x != 0.0f || push.z != 0.0f) {
+        Vector3f motion = actor.getMotion();
+        motion.x += push.x;
+        motion.z += push.z;
+        actor.setMotion(motion);
+    }
+
+    ServerActor *receiver = &actor;
+    for (const int64_t pusher: contacts) {
+        receiver->onPushedBy(owner, pusher);
+        receiver = owner.getActor(uniqueId);
+        if (receiver == nullptr || receiver->getLevelEntity() != entity || !receiver->isAlive()
+            || receiver->isExpired())
+            return;
+    }
+
+}
+
+Vector3f ActorPushSystem::_computePush(ServerNetworkHandler &owner, ServerActor &actor, const Vector3f &offset,
+                                      std::vector<int64_t> *pendingContacts) {
     const entt::const_handle entity = std::as_const(actor).getLevelEntity();
     const entt::registry *registry = entity.registry();
     const auto *paintings = registry == nullptr ? nullptr : registry->storage<PaintingFlagComponent>();
@@ -73,7 +105,7 @@ Vector3f ActorPushSystem::computePush(ServerNetworkHandler &owner, ServerActor &
     const Vector3f position = actor.getPosition();
     const bool isPainting = registry == nullptr ? actor.hasTypeFlag(ActorTypeFlag::PaintingFlagComponent)
                                                  : paintings != nullptr && paintings->contains(entity.entity());
-    const AxisAlignedBB self = serverActorBounds(actor, isPainting, position).offset(motion.x, motion.y, motion.z);
+    const AxisAlignedBB self = serverActorBounds(actor, isPainting, position).offset(offset.x, offset.y, offset.z);
     const bool isMob = registry == nullptr ? actor.hasTypeFlag(ActorTypeFlag::MobFlagComponent)
                                             : entity.all_of<MobFlagComponent>();
     const MobActor *mob = isMob ? &static_cast<const MobActor &>(actor) : nullptr;
@@ -82,7 +114,8 @@ Vector3f ActorPushSystem::computePush(ServerNetworkHandler &owner, ServerActor &
         return (registry == nullptr || candidate.registry() == nullptr || registry == candidate.registry())
                && other.sharesLevelWith(actor);
     };
-    const PushableByEntityPresets *presets = mob == nullptr ? nullptr : &mob->getPushPresets();
+    const PushableByEntityPresets *presets = mob == nullptr || pendingContacts != nullptr
+                                                   ? nullptr : &mob->getPushPresets();
     if (presets != nullptr && presets->mPresets.empty())
         presets = nullptr;
     const float reach = presets == nullptr ? 0.0f : presets->mReach;
@@ -143,7 +176,7 @@ Vector3f ActorPushSystem::computePush(ServerNetworkHandler &owner, ServerActor &
     // keep it out of the pair loop
     // no farther than a pusher can touch from: its own half width past this box, or the ball reach
     const float selfReach = std::max(std::max(self.mMaxX - self.mMinX, self.mMaxZ - self.mMinZ) * 0.5f
-                                             + std::max(std::fabs(motion.x), std::fabs(motion.z)),
+                                             + std::max(std::fabs(offset.x), std::fabs(offset.z)),
                                      reach);
     const float searchRadius = std::min(PUSH_SEARCH_RADIUS,
                                         selfReach + owner.getWidestActorHalfWidth() + PUSH_SEARCH_MARGIN);
@@ -186,8 +219,12 @@ Vector3f ActorPushSystem::computePush(ServerNetworkHandler &owner, ServerActor &
     });
 
     // told after the walk: a reaction may add or remove actors
-    for (const int64_t pusher: pushers)
-        actor.onPushedBy(owner, pusher);
+    if (pendingContacts != nullptr) {
+        *pendingContacts = std::move(pushers);
+    } else {
+        for (const int64_t pusher: pushers)
+            actor.onPushedBy(owner, pusher);
+    }
     if (!touched)
         return kick;
 

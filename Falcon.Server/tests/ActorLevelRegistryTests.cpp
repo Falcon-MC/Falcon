@@ -8,6 +8,7 @@
 #include "World/Actor/Misc/ExperienceOrbActor.h"
 #include "World/Actor/Misc/PaintingActor.h"
 #include "World/Actor/Mob/Hostile/SlimeActor.h"
+#include "World/Actor/Mob/Passive/CowActor.h"
 #include "World/Actor/Movement/ActorMovementSystem.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Actor/Movement/PostMoveTravelVelocitySystem.h"
@@ -22,6 +23,7 @@
 #include <entt/entity/registry.hpp>
 
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <iostream>
 #include <memory>
@@ -399,6 +401,153 @@ namespace {
                 "the pending move must commit to the destination after the callback");
     }
 
+    class MovingPushMob final : public CowActor {
+    public:
+        struct Observations {
+            int mFinished = 0;
+            int mContacts = 0;
+            int mFinishedBeforeFirstContact = -1;
+            Vector3f mPositionDuringPush;
+            Vector3f mMotionDuringPush;
+        };
+
+        MovingPushMob(int64_t id, Observations &observations)
+                : CowActor(id, "test:moving_push"), mObservations(observations) {
+            getAttributes() = ActorAttributes::createActorDefaults();
+        }
+
+        PhysicsComponent getPhysics() const override {
+            PhysicsComponent physics;
+            physics.mHasGravity = false;
+            physics.mHasCollision = mCollides;
+            physics.mPushable = mReceivesPushes;
+            return physics;
+        }
+
+        void tick(ServerNetworkHandler &owner) override {
+            owner.getWidestActorHalfWidth();
+            ActorMovementSystem::tick(owner, *this);
+            ++mObservations.mFinished;
+        }
+
+        void onPushedBy(ServerNetworkHandler &owner, int64_t) override {
+            if (++mObservations.mContacts == 1) {
+                mObservations.mFinishedBeforeFirstContact = mObservations.mFinished;
+                mObservations.mPositionDuringPush = getPosition();
+                mObservations.mMotionDuringPush = getMotion();
+            }
+            if (mDestination != nullptr)
+                moveToLevel(*mDestination);
+            if (mRemoveSelf)
+                owner.removeActor(getUniqueId());
+        }
+
+        Observations &mObservations;
+        Level *mDestination = nullptr;
+        bool mCollides = false;
+        bool mReceivesPushes = true;
+        bool mRemoveSelf = false;
+    };
+
+    MovingPushMob &addMovingPushMob(ServerNetworkHandler &owner, Level &level, int64_t id, float x,
+                                   MovingPushMob::Observations &observations) {
+        auto mob = std::make_unique<MovingPushMob>(id, observations);
+        mob->setPosition(Vector3f(x, 64.0f, 0.5f));
+        mob->moveToLevel(level);
+        return static_cast<MovingPushMob &>(*owner.getActors().emplace(id, std::move(mob)).first->second);
+    }
+
+    void mobPushUsesFinalPositionsAndVelocities() {
+        MovingPushMob::Observations observations;
+        ServerNetworkHandler owner("post-move-push", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        auto &receiver = addMovingPushMob(owner, level, 71, 15.5f, observations);
+        auto &pusher = addMovingPushMob(owner, level, 72, 34.8f, observations);
+        pusher.mReceivesPushes = false;
+        receiver.setMotion(Vector3f(0.25f, 0.0f, 0.0f));
+        pusher.setMotion(Vector3f(-20.0f, 0.0f, 0.0f));
+
+        owner.tickActors();
+        const float travel = 0.25f * PreMoveTravelVelocitySystem::AIR_FRICTION;
+        require(observations.mFinishedBeforeFirstContact == 2 && observations.mContacts == 1,
+                "normal push missed a pusher that crossed chunks or fired before the move pass finished");
+        require(receiver.getPosition() == observations.mPositionDuringPush
+                        && std::fabs(receiver.getPosition().x - (15.5f + travel)) < 0.00001f,
+                "the post-move push changed displacement on the movement tick");
+        const auto motion = receiver.getMotion();
+        require(observations.mMotionDuringPush == motion && motion.x < travel
+                        && std::fabs(std::hypot(motion.x - travel, motion.z) - 0.064f) < 0.00001f,
+                "normal push did not add its horizontal impulse to the finalized velocity");
+    }
+
+    void mobPushSeesTheClippedBox() {
+        MovingPushMob::Observations observations;
+        ServerNetworkHandler owner("post-move-push-wall", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+        level.setBlockState(1, 64, 0, BlockState("minecraft:stone"));
+        level.setBlockState(1, 65, 0, BlockState("minecraft:stone"));
+        auto &receiver = addMovingPushMob(owner, level, 78, 0.5f, observations);
+        receiver.mCollides = true;
+        receiver.setMotion(Vector3f(2.0f, 0.0f, 0.0f));
+        addMovingPushMob(owner, level, 79, 2.5f, observations).mReceivesPushes = false;
+
+        owner.tickActors();
+        require(receiver.hasHorizontalCollision() && receiver.getPosition().x < 1.0f
+                        && receiver.getMotion().x == 0.0f && observations.mContacts == 0,
+                "a wall-clipped move still pushed against the projected box beyond the wall");
+    }
+
+    void mobPushRechecksMembershipAfterCallbacks() {
+        for (const bool remove: {false, true}) {
+            MovingPushMob::Observations observations;
+            ServerNetworkHandler owner("post-move-push-mutation", "", 1);
+            World &world = owner.getWorlds().getDefault();
+            Level &level = world.getOverworld();
+            auto &receiver = addMovingPushMob(owner, level, 73, 1.0f, observations);
+            addMovingPushMob(owner, level, 74, 0.7f, observations).mReceivesPushes = false;
+            addMovingPushMob(owner, level, 75, 1.2f, observations).mReceivesPushes = false;
+            if (remove)
+                receiver.mRemoveSelf = true;
+            else
+                receiver.mDestination = &world.getLevel(DimensionType::Nether);
+
+            owner.tickActors();
+            require(observations.mContacts == 1 && observations.mFinishedBeforeFirstContact == 3,
+                    "an invalidated receiver still got a second source-level callback");
+            if (remove) {
+                require(owner.getActor(73) == nullptr, "a push callback failed to remove its receiver");
+            } else {
+                require(receiver.getDimension() == DimensionType::Nether
+                                && receiver.getMotion() == observations.mMotionDuringPush
+                                && receiver.getMotion() != Vector3f(0.0f, 0.0f, 0.0f),
+                        "the transfer changed an impulse the receiver already had");
+            }
+        }
+    }
+
+    void standaloneMobPushStaysBeforeMove() {
+        MovingPushMob::Observations observations;
+        ServerNetworkHandler owner("standalone-mob-push", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        addMovingPushMob(owner, level, 76, 1.15f, observations).mReceivesPushes = false;
+        const Vector3f start(1.0f, 64.0f, 0.5f);
+        const Vector3f noMotion(0.0f, 0.0f, 0.0f);
+        for (const bool attached: {false, true}) {
+            observations = {};
+            MovingPushMob standalone(77, observations);
+            standalone.setPosition(start);
+            if (attached)
+                standalone.moveToLevel(level);
+            standalone.setMotion(noMotion);
+            standalone.tick(owner);
+            require(observations.mContacts == 1 && observations.mFinishedBeforeFirstContact == 0
+                            && observations.mPositionDuringPush == start && observations.mMotionDuringPush == noMotion
+                            && standalone.getPosition() != start,
+                    "a standalone mob skipped its pre-move push");
+        }
+    }
+
     void collisionCommitsClippedState() {
         Level level("collision-registry", 1);
         GravityActor actor;
@@ -659,6 +808,10 @@ int main() {
         pushUsesLiveLevelState();
         velocityStaysInMovementOrder();
         pushTransferCommitsToDestination();
+        mobPushUsesFinalPositionsAndVelocities();
+        mobPushSeesTheClippedBox();
+        mobPushRechecksMembershipAfterCallbacks();
+        standaloneMobPushStaysBeforeMove();
         collisionCommitsClippedState();
         ownerFollowsTheActor();
         physicsKindsFollowConstructorsAndTransfer();
