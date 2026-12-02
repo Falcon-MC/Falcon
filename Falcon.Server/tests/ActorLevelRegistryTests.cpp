@@ -1148,6 +1148,12 @@ namespace {
             return physics;
         }
 
+        bool hasGravity() const override {
+            if (mOnGravityCheck)
+                mOnGravityCheck();
+            return false;
+        }
+
         void tickMovement(ServerNetworkHandler &owner) override {
             ServerActor::tickMovement(owner);
             mPhases.push_back(MobPhase::Movement);
@@ -1161,6 +1167,7 @@ namespace {
 
         Level *mDestination = nullptr;
         OrderedGoal::Action mOnGoal;
+        std::function<void()> mOnGravityCheck;
 
     protected:
         void registerGoals(GoalSelector &selector) override {
@@ -1206,7 +1213,40 @@ namespace {
                     "controls changed the previous phase's displacement or skipped the jump request");
             require(first.getRotation().y == 0.0f && !first.getMoveControl().hasWanted(),
                     "body control ran before move control cleared its reached destination");
+            require(first.getFlags().get(ActorFlag::Moving) && second.getFlags().get(ActorFlag::Moving),
+                    "managed movement did not publish the MoveControl state");
         }
+    }
+
+    void managedMoveControlSurvivesItsOwnTransfer() {
+        std::vector<MobPhase> phases;
+        ServerNetworkHandler owner("control-transfer", "", 1);
+        World &world = owner.getWorlds().getDefault();
+        auto actor = std::make_unique<AiOrderMob>(84, phases, 0);
+        actor->setPosition(Vector3f(2.0f, 100.0f, 0.5f));
+        actor->moveToLevel(world.getOverworld());
+        auto &mob = static_cast<AiOrderMob &>(ActorLevelRegistryProbe::addActor(owner, std::move(actor)));
+        const auto initial = mob.getLevelEntity();
+        const auto *const controls = initial.get<MobMovementControlComponent>().mControls.get();
+        Level &destination = world.getLevel(DimensionType::Nether);
+        bool inControlPhase = false;
+        mob.mOnGoal = [&](ServerNetworkHandler &, MobActor &) { inControlPhase = true; };
+        mob.mOnGravityCheck = [&] {
+            if (inControlPhase) {
+                inControlPhase = false;
+                mob.moveToLevel(destination);
+            }
+        };
+
+        owner.tickActors();
+
+        require(!initial && mob.getLevelEntity().registry() == &destination.getActorRegistry()
+                        && mob.getLevelEntity().get<MobMovementControlComponent>().mControls.get() == controls,
+                "move control lost its state during a synchronous level transfer");
+        require(mob.getMoveControl().isMoving() && mob.getMotion().x > 0.0f,
+                "transfer interrupted the in-progress move control");
+        require(mob.getMotion().y == 0.0f && !mob.getFlags().get(ActorFlag::Moving),
+                "a transferred mob still ran jump control or moving-flag sync in its old request");
     }
 
     void managedMobWithoutGoalsStillRunsTargetSyncAndControls() {
@@ -1403,6 +1443,7 @@ int main() {
         physicsTickKeepsItsIdSnapshot();
         movementControlsFollowTheActor();
         managedMobAiRunsAfterMovementAndPush();
+        managedMoveControlSurvivesItsOwnTransfer();
         managedMobWithoutGoalsStillRunsTargetSyncAndControls();
         mobAiRequestsRecheckOwnershipAndRegistry();
         directMobAiKeepsItsInlineOrder();

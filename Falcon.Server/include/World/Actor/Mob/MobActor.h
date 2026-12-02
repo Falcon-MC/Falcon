@@ -721,8 +721,8 @@ private:
     friend class MobEntitySpawner;
 
     void _tickGoalSelector(ServerNetworkHandler &owner);
-    void _tickBodyControl();
-    void _syncMoveControl(ServerNetworkHandler &owner);
+    void _tickBodyControl(const MoveControl &moveControl, const LookControl &lookControl);
+    void _syncMoveControl(ServerNetworkHandler &owner, const MoveControl &moveControl);
 
     // the minecraft:inventory slots of the mob's equipment, as a container the UI can show
     class InventoryView : public Container {

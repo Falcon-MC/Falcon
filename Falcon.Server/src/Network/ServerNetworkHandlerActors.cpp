@@ -18,6 +18,7 @@
 #include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/Component/ActorRegistryLifetime.h"
 #include "World/Actor/Component/GoalSelectorComponent.h"
+#include "World/Actor/Component/MobMovementControlComponent.h"
 #include "World/Actor/Mob/Component/PostMoveMobAiRequestComponent.h"
 #include "World/Actor/DynamicPropertyStore.h"
 #include "World/Actor/ActorClassRegistry.h"
@@ -2145,8 +2146,9 @@ void ServerNetworkHandler::_applyPostMoveMobAi(std::vector<int64_t> &expired) {
 
     mActorIndexDirty = true;
     using Request = const PostMoveMobAiRequestComponent;
+    using Controls = const MobMovementControlComponent;
     using RequestView = decltype(std::declval<const entt::registry &>().view<Request, const ActorComponent,
-                                                                         const MobFlagComponent>());
+                                                                         const MobFlagComponent, Controls>());
     std::vector<RequestView> views;
     views.reserve(mPostMoveMobAiLevels.size());
     for (const auto &level: mPostMoveMobAiLevels) {
@@ -2154,7 +2156,7 @@ void ServerNetworkHandler::_applyPostMoveMobAi(std::vector<int64_t> &expired) {
             views.emplace_back();
         else
             views.push_back(std::as_const(*level.mRegistry).view<Request, const ActorComponent,
-                                                               const MobFlagComponent>());
+                                                               const MobFlagComponent, Controls>());
     }
 
     const auto resolve = [&](const MobAiEntry &queued) -> MobActor * {
@@ -2192,13 +2194,24 @@ void ServerNetworkHandler::_applyPostMoveMobAi(std::vector<int64_t> &expired) {
         if (auto *current = ready(queued))
             current->_tickInstantDespawn(*this);
     });
-    runPhase([this](const auto &, MobActor &mob) { mob.getNavigation().tick(*this, mob); });
-    runPhase([this](const auto &, MobActor &mob) { mob.getMoveControl().tick(*this, mob, mob.getJumpControl()); });
-    runPhase([this](const auto &, MobActor &mob) { mob.getJumpControl().tick(*this, mob); });
-    runPhase([](const auto &, MobActor &mob) { mob.getLookControl().tick(mob); });
-    runPhase([this](const auto &, MobActor &mob) {
-        mob._tickBodyControl();
-        mob._syncMoveControl(*this);
+    const auto runControlPhase = [&](const auto &tick) {
+        runPhase([&](const MobAiEntry &queued, MobActor &mob) {
+            // Keep the controls alive if a callback releases their registry entry.
+            const auto controls = views[queued.mLevel].get<Controls>(queued.mEntity).mControls;
+            tick(mob, *controls);
+        });
+    };
+    runControlPhase([this](MobActor &mob, MobMovementControls &controls) {
+        controls.mNavigation._tick(*this, mob, controls.mMove);
+    });
+    runControlPhase([this](MobActor &mob, MobMovementControls &controls) {
+        controls.mMove._tick(*this, mob, controls.mJump, controls.mNavigation.getOptions());
+    });
+    runControlPhase([this](MobActor &mob, MobMovementControls &controls) { controls.mJump.tick(*this, mob); });
+    runControlPhase([](MobActor &mob, MobMovementControls &controls) { controls.mLook.tick(mob); });
+    runControlPhase([this](MobActor &mob, MobMovementControls &controls) {
+        mob._tickBodyControl(controls.mMove, controls.mLook);
+        mob._syncMoveControl(*this, controls.mMove);
     });
     for (const MobAiEntry &queued: mPostMoveMobAi) {
         const auto *mob = resolve(queued);

@@ -3404,20 +3404,20 @@ void MobActor::_tickGoalSelector(ServerNetworkHandler &owner) {
 }
 
 void MobActor::tickControls(ServerNetworkHandler &owner) {
-    _tickBodyControl();
+    _tickBodyControl(getMoveControl(), getLookControl());
     getMoveControl().tick(owner, *this, getJumpControl());
     getJumpControl().tick(owner, *this);
     getLookControl().tick(*this);
-    _syncMoveControl(owner);
+    _syncMoveControl(owner, getMoveControl());
 }
 
-void MobActor::_tickBodyControl() {
+void MobActor::_tickBodyControl(const MoveControl &moveControl, const LookControl &lookControl) {
     if (!getFlags().get(ActorFlag::BodyRotationBlocked))
-        BodyControl{}.tick(*this, getMoveControl(), getLookControl());
+        BodyControl{}.tick(*this, moveControl, lookControl);
 }
 
-void MobActor::_syncMoveControl(ServerNetworkHandler &owner) {
-    _setFlag(owner, ActorFlag::Moving, getMoveControl().isMoving());
+void MobActor::_syncMoveControl(ServerNetworkHandler &owner, const MoveControl &moveControl) {
+    _setFlag(owner, ActorFlag::Moving, moveControl.isMoving());
 }
 
 float MobActor::resolveMaxHealth(Difficulty difficulty) const {
