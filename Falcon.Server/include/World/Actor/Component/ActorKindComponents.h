@@ -10,3 +10,4 @@ struct ThrownProjectileActorFlagComponent {};
 struct ArrowFlagComponent {};
 struct FireworksRocketFlagComponent {};
 struct MinecartFlagComponent {};
+struct BoatFlagComponent {};

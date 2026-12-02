@@ -2,6 +2,7 @@
 #include "World/Actor/Mob/Passive/CowActor.h"
 #include "World/Actor/Movement/ActorMovementSystem.h"
 #include "World/Actor/Movement/ActorMovementTickNeededComponent.h"
+#include "World/Actor/Movement/BoatMovementInputComponent.h"
 #include "World/Actor/Movement/PreMoveTravelVelocitySystem.h"
 #include "World/Actor/Movement/ServerPlayerMovementComponent.h"
 #include "World/Actor/Movement/PlayerMovementSimulator.h"
@@ -12,6 +13,7 @@
 #include "World/Actor/Movement/Systems/ClientAcceptanceSystem.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/RideSystem.h"
+#include "World/Actor/Vehicle/BoatActor.h"
 #include "World/Actor/Vehicle/MinecartActor.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Network/Handler/MovementHandler.h"
@@ -1414,6 +1416,70 @@ namespace {
                 "The catch-up rounds repeated a world tick, left the passenger behind or kept the movement marker");
     }
 
+    void checkBoatCatchup() {
+        for (const bool steering: {true, false}) {
+            ServerNetworkHandler owner("Boat movement regression", "", 1);
+            const NetworkIdentifier controllerId("boat-controller", 1037);
+            const NetworkIdentifier passengerId("boat-passenger", 1038);
+            auto &controller = owner.getPlayers().try_emplace(controllerId, controllerId, 1037).first->second;
+            auto &passenger = owner.getPlayers().try_emplace(passengerId, passengerId, 1038).first->second;
+            Level &level = owner.getLevelFor(controller);
+            loadChunksAround(level, 0, 0);
+            for (int x = 1; x < 12; ++x)
+                for (int y = 247; y < 254; ++y)
+                    for (int z = 2; z < 7; ++z)
+                        level.setBlockState(x, y, z, BlockState("minecraft:air"));
+
+            auto boatOwner = std::make_unique<BoatActor>(1039, BoatActor::BOAT);
+            auto &boat = *boatOwner;
+            boat.moveToLevel(level);
+            boat.setPosition(Vector3f(2.5f, 250.0f, 4.5f));
+            boat.setMotion(Vector3f(0.25f, 0.0f, 0.0f));
+            owner.getActors().emplace(boat.getUniqueId(), std::move(boatOwner));
+            for (auto *rider: {&controller, &passenger}) {
+                rider->moveToLevel(level);
+                rider->setLoginState(ServerPlayer::LoginState::Spawned);
+                rider->setGameType((int32_t) GameType::Creative);
+                boat._addPassenger(rider->getUniqueId());
+                rider->_setVehicleId(boat.getUniqueId());
+            }
+            RideSystem::syncPassengerPositions(owner, boat);
+
+            ServerPlayer &rider = steering ? controller : passenger;
+            const auto &id = rider.getNetworkIdentifier();
+            MovementInputProbe::step(owner, rider, 1, 0.0, false);
+            for (int64_t tick = 301; tick <= 303; ++tick) {
+                auto packet = input(tick, 7.0f + (float) (tick - 301));
+                packet.mPosition.z = 4.5f;
+                packet.mMotionY = 1.0f;
+                MovementInputProbe::receive(owner, id, packet);
+            }
+            MovementInputProbe::step(owner, rider, 6, 50.0, false);
+            require(rider.getMovementInputs().lastProcessedTick() == 301,
+                    "The world step consumed an extra boat rider input");
+            owner.tickActors();
+            const float ordinaryX = boat.getPosition().x;
+
+            std::vector<float> positionsDuringInput;
+            auto &move = owner.getEventBus().before().mPlayerMove;
+            const auto observer = move.subscribe([&](PlayerMoveBeforeEvent &) {
+                positionsDuringInput.push_back(boat.getPosition().x);
+            });
+            MovementInputProbe::catchup(owner);
+            move.unsubscribe(observer);
+            require(rider.getMovementInputs().lastProcessedTick() == 303 && positionsDuringInput.size() == 2
+                            && positionsDuringInput.front() == ordinaryX
+                            && positionsDuringInput.back() > ordinaryX
+                            && boat.getPosition().x > positionsDuringInput.back(),
+                    "Boat motion was applied before input commit, skipped, or applied twice per round");
+            require(boat.getLifetimeTicks() == 1
+                            && std::fabs(rider.getPosition().x - boat.getPosition().x) < BoatActor::WIDTH
+                            && !boat.getLevelEntity().any_of<ActorMovementTickNeededComponent,
+                                                            BoatMovementInputComponent>(),
+                    "Boat catch-up repeated a world tick, left a passenger behind or kept a request");
+        }
+    }
+
     void checkServerPipeline() {
         ServerNetworkHandler owner("Input regression", "", 2);
         const auto path = ServerPaths::getRoot() / "timeline.properties";
@@ -1924,6 +1990,7 @@ int main() {
         checkServerPipeline();
         checkPostMovePlayerPush(directory);
         checkMinecartCatchup();
+        checkBoatCatchup();
         checkSimulationSettings();
         checkTravelPhysics();
         checkTravelReplay();

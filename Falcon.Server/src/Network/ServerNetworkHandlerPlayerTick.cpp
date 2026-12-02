@@ -4,7 +4,9 @@
 #include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Movement/ActorMovementTickNeededComponent.h"
+#include "World/Actor/Movement/BoatMovementInputComponent.h"
 #include "World/Actor/Movement/RideControlSystem.h"
+#include "World/Actor/Vehicle/BoatActor.h"
 #include "World/Actor/Vehicle/MinecartActor.h"
 #include "World/Actor/Movement/PlayerPushRequestComponent.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -40,7 +42,7 @@ namespace {
         if (!riderEntity || !vehicleEntity || riderEntity.registry() != vehicleEntity.registry())
             return nullptr;
 
-        if (vehicleEntity.all_of<MinecartFlagComponent>()) {
+        if (vehicleEntity.any_of<BoatFlagComponent, MinecartFlagComponent>()) {
             const auto &passengers = vehicle->getPassengers();
             return std::find(passengers.begin(), passengers.end(), player.getUniqueId()) != passengers.end()
                            ? vehicle : nullptr;
@@ -171,7 +173,7 @@ void ServerNetworkHandler::_tickPlayerMovementCatchup() {
     mNetworkHandler->cork();
     for (size_t round = 0; round < rounds && !mPlayerMovementCatchup.empty(); ++round) {
         mounts.clear();
-        std::erase_if(mPlayerMovementCatchup, [&](const auto &entry) {
+        std::erase_if(mPlayerMovementCatchup, [&](const std::pair<NetworkIdentifier, uint64_t> &entry) {
             auto *player = _getPlayer(entry.first);
             if (player == nullptr || player->getRuntimeId() != entry.second
                 || player->getLoginState() < ServerPlayer::LoginState::StartGameSent
@@ -179,15 +181,24 @@ void ServerNetworkHandler::_tickPlayerMovementCatchup() {
                 return true;
 
             ActorTickMembership vehicle{};
+            bool stagesBoatInput = false;
             if (player->isRiding()) {
                 auto *mount = catchupVehicle(*this, *player);
                 if (mount == nullptr)
                     return true;
                 const auto entity = mount->getLevelEntity();
                 vehicle = {mount->getUniqueId(), entity.registry(), entity.entity()};
+                stagesBoatInput = entity.all_of<BoatFlagComponent>()
+                                  && mount->getPassengers().front() == player->getUniqueId();
+                if (stagesBoatInput)
+                    entity.emplace_or_replace<BoatMovementInputComponent>(player->getUniqueId());
             }
 
             const auto result = _consumePlayerMovementInput(*player);
+            if (stagesBoatInput && result != PlayerMovementInputResult::Committed) {
+                if (auto *mount = resolveMount(vehicle))
+                    mount->getLevelEntity().remove<BoatMovementInputComponent>();
+            }
             if (result == PlayerMovementInputResult::Empty)
                 return true;
 
@@ -215,13 +226,15 @@ void ServerNetworkHandler::_tickPlayerMovementCatchup() {
                 continue;
             if (entity.all_of<MinecartFlagComponent>())
                 static_cast<MinecartActor &>(*mount).tickMovementCatchup(*this);
+            else if (entity.all_of<BoatFlagComponent>())
+                static_cast<BoatActor &>(*mount).tickMovementCatchup(*this);
             else
                 RideControlSystem::tickMovementCatchup(*this, static_cast<MobActor &>(*mount), *rider);
         }
         // Remove a request whose rider dismounted or transferred after admission.
         for (const auto &move: mounts) {
             if (auto *mount = resolveMount(move.mVehicle))
-                mount->getLevelEntity().remove<ActorMovementTickNeededComponent>();
+                mount->getLevelEntity().remove<ActorMovementTickNeededComponent, BoatMovementInputComponent>();
         }
 
         // All admitted movement is committed before the round's push pass.
