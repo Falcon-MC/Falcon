@@ -19,6 +19,7 @@
 #include "World/Actor/Mob/Component/MobAdmiration.h"
 #include "World/Actor/Mob/Component/MobAreaAttack.h"
 #include "World/Actor/Mob/Component/MobBreedingStateComponent.h"
+#include "World/Actor/Mob/Component/MobTamingStateComponent.h"
 #include "World/Actor/Mob/Component/MobEquipmentChanged.h"
 #include "World/Actor/Mob/Component/MobExplode.h"
 #include "World/Actor/ActorLeash.h"
@@ -411,21 +412,21 @@ public:
     void inheritOwner(ServerNetworkHandler &owner, const MobActor &firstParent, const MobActor &secondParent);
 
     bool isTamed() const {
-        return mOwnerId != NO_OWNER || !mLegacyOwnerName.empty() || mOwnerless;
+        return mTamingState->mOwnerId != NO_OWNER || !mTamingState->mLegacyOwnerName.empty() || mTamingState->mOwnerless;
     }
 
     int64_t getOwnerId() const {
-        return mOwnerId;
+        return mTamingState->mOwnerId;
     }
 
     bool isOwnedBy(const Actor &actor) const {
-        return mOwnerId != NO_OWNER && actor.getUniqueId() == mOwnerId;
+        return mTamingState->mOwnerId != NO_OWNER && actor.getUniqueId() == mTamingState->mOwnerId;
     }
 
-    static constexpr int64_t NO_OWNER = -1;
+    static constexpr int64_t NO_OWNER = MobTamingStateComponent::NO_OWNER;
 
     bool isSitting() const {
-        return mSitting;
+        return mTamingState->mSitting;
     }
 
     // a bell rang close by: it hides until its hide goal is done with it
@@ -938,11 +939,8 @@ private:
     bool mTargetEscaped = false;
     MobBreedingStateComponent mDetachedBreedingState;
     int32_t mInteractCooldown = 0;
-    int64_t mOwnerId = NO_OWNER;
-    std::string mLegacyOwnerName;
-    bool mOwnerless = false;
-    int64_t mSyncedOwnerId = NO_OWNER;
-    bool mSitting = false;
+    MobTamingStateComponent mDetachedTamingState;
+    MobTamingStateComponent *mTamingState = &mDetachedTamingState;
     std::optional<int32_t> mColor;
     bool mHeardBell = false;
     bool mGoalsRegistered = false;
@@ -1028,7 +1026,6 @@ private:
     InventoryView mInventoryView{*this};
     MobEntitySpawner mEntitySpawner;
     std::vector<int32_t> mEntitySensorCooldowns;
-    int32_t mTemper = 0;
     mutable float mRolledMovementSpeed = -1.0f;
     float mMovementModifier = 0.0f;
     mutable float mRolledJumpStrength = -1.0f;
