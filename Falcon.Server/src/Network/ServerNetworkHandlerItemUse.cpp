@@ -385,7 +385,7 @@ void ServerNetworkHandler::_useHeldItem(ServerPlayer &player) {
         return;
 
     const Item *consumedType = itemTypeOf(heldItem);
-    if (consumedType != nullptr && !consumedType->canConsume(*this, player))
+    if (consumedType != nullptr && !consumedType->canConsume(*this, player, heldItem))
         return;
 
     if (player.isAwaitingConsumableRelease())
@@ -448,7 +448,7 @@ void ServerNetworkHandler::_consumeHeldItem(ServerPlayer &player) {
     if (!consumable)
         return;
 
-    if (itemType != nullptr && !itemType->canConsume(*this, player)) {
+    if (itemType != nullptr && !itemType->canConsume(*this, player, heldItem)) {
         player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, slot);
         return;
     }

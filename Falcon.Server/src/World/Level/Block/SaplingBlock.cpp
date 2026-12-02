@@ -159,13 +159,13 @@ void SaplingBlock::onRandomTick(ServerNetworkHandler &, Level &level, const Vect
 }
 
 bool SaplingBlock::fertilize(Level &level, const Vector3i &position, const BlockState &state,
-                             ServerPlayer *player) const {
+                             ServerPlayer *player, bool instantly) const {
     const auto *features = featuresFor(state.mName);
     if (features == nullptr || (!features->mSingle && !squareOrigin(level, position, *features)))
         return false;
     const bool creative = player != nullptr && player->isCreative();
-    if (creative || RandomTickSystem::nextFloat() < 0.45f)
-        advanceGrowth(level, position, state, player, creative);
+    if (instantly || creative || RandomTickSystem::nextFloat() < 0.45f)
+        advanceGrowth(level, position, state, player, instantly || creative);
     return true;
 }
 

@@ -20,7 +20,8 @@ namespace BlockClip {
     // cells the game walks at most along one segment
     constexpr int32_t MAX_STEPS = 200;
 
-    // the first collision box the segment enters, liquids ignored; actor: whose per actor shapes count, may be null.
-    // an unloaded chunk ends the walk without a hit
-    bool clip(Level &level, const Vector3f &from, const Vector3f &to, const Actor *actor, BlockClipHit &hit);
+    // the first collision box the segment enters, liquids ignored unless `water`: then a water cell stops it as a
+    // full block; actor: whose per actor shapes count, may be null. An unloaded chunk ends the walk without a hit
+    bool clip(Level &level, const Vector3f &from, const Vector3f &to, const Actor *actor, BlockClipHit &hit,
+              bool water = false);
 }

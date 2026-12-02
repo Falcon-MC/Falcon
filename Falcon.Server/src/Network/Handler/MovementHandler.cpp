@@ -322,9 +322,9 @@ void MovementHandler::handleMovement(ServerNetworkHandler &owner, ServerPlayer &
         MovementGameEvents::track(owner, player);
 }
 
-void MovementHandler::tickFluidEffects(ServerNetworkHandler &owner, ServerPlayer &player) {
+bool MovementHandler::tickFluidEffects(ServerNetworkHandler &owner, ServerPlayer &player) {
     if (!player.isSpawned() || player.isDead())
-        return;
+        return false;
 
     const LiquidContact contact = liquidContact(owner.getLevelFor(player), player, player.getPosition());
     const FireContact fireContact = FireBlocksFetch::at(owner.getLevelFor(player), player.getPosition());
@@ -344,6 +344,7 @@ void MovementHandler::tickFluidEffects(ServerNetworkHandler &owner, ServerPlayer
     }
 
     tickBreathing(owner, player, contact.eyeInWater);
+    return contact.water;
 }
 
 void MovementHandler::tickBreathing(ServerNetworkHandler &owner, ServerPlayer &player, bool eyeInWater) {

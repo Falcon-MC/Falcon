@@ -266,7 +266,7 @@ FallingBlock *ServerNetworkHandler::spawnFallingBlock(Level &level, const BlockS
 }
 
 PrimedTntActor *ServerNetworkHandler::spawnPrimedTnt(Level &level, const Vector3f &position, const Vector3f &motion,
-                                                     int32_t fuse) {
+                                                     int32_t fuse, bool allowUnderwater) {
     const uint64_t runtimeId = allocateRuntimeId();
 
     std::unique_ptr<PrimedTntActor> actor(new PrimedTntActor(runtimeId, fuse));
@@ -274,6 +274,7 @@ PrimedTntActor *ServerNetworkHandler::spawnPrimedTnt(Level &level, const Vector3
     actor->moveToLevel(level);
     actor->setPosition(position);
     actor->setMotion(motion);
+    actor->setAllowUnderwater(allowUnderwater);
 
     PrimedTntActor *result = actor.get();
     _registerActor(std::move(actor));
@@ -1897,8 +1898,10 @@ void ServerNetworkHandler::_flushExplosions() {
     // over blocks that stay as they are, and share one read of them
     const auto quietEnd = std::stable_partition(
             mPendingExplosions.begin(), mPendingExplosions.end(), [this](const PendingExplosion &pending) {
-                return mActors.find(pending.mSourceId) != mActors.end()
-                       && (Explosion::breaksNothingAt(*pending.mLevel, pending.mCenter)
+                const auto source = mActors.find(pending.mSourceId);
+                return source != mActors.end()
+                       && ((!source->second->explodesUnderwater()
+                            && Explosion::breaksNothingAt(*pending.mLevel, pending.mCenter))
                            || (pending.mSize >= 0.1
                                && Explosion::isReachEmpty(*pending.mLevel, pending.mCenter, pending.mSize)));
             });
@@ -2249,7 +2252,8 @@ void ServerNetworkHandler::tickActors() {
 
             BlockClipHit blockHit;
             const bool struckBlock = actor.getLifetimeTicks() > 1
-                                     && BlockClip::clip(level, previousPosition, position, &actor, blockHit);
+                                     && BlockClip::clip(level, previousPosition, position, &actor, blockHit,
+                                                        settings.mHitWater);
 
             if (actor.getLifetimeTicks() > 1) {
                 // only what stands before the struck block is in its way

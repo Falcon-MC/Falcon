@@ -405,7 +405,9 @@ public:
 
     FallingBlock *spawnFallingBlock(Level &level, const BlockState &state, const Vector3f &position);
 
-    PrimedTntActor *spawnPrimedTnt(Level &level, const Vector3f &position, const Vector3f &motion, int32_t fuse);
+    // allowUnderwater: from underwater TNT, its blast breaks blocks in water too
+    PrimedTntActor *spawnPrimedTnt(Level &level, const Vector3f &position, const Vector3f &motion, int32_t fuse,
+                                   bool allowUnderwater = false);
 
     void spawnExperienceOrbs(Level &level, const Vector3f &position, int amount);
 

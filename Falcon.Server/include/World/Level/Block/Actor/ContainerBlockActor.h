@@ -358,3 +358,17 @@ public:
         return BLOCK_ACTOR_ID;
     }
 };
+
+// the lab table's: what it holds for the next reaction
+class ChemistryTableBlockActor final : public ContainerBlockActor {
+public:
+    static constexpr const char *BLOCK_ACTOR_ID = "ChemistryTable";
+
+    static const int SIZE = 9;
+
+    ChemistryTableBlockActor() : ContainerBlockActor(SIZE) {}
+
+    const char *getBlockActorId() const override {
+        return BLOCK_ACTOR_ID;
+    }
+};

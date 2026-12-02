@@ -31,6 +31,8 @@ struct ProjectileComponent {
     float mUncertaintyBase = 0.0f;
     float mUncertaintyMultiplier = 0.0f;
     bool mCatchFire = false;
+    // water stops it as a block would: the ice bomb freezes the surface it lands on
+    bool mHitWater = false;
     bool mCritParticleOnHurt = false;
     bool mDestroyOnHurt = false;
     bool mLightning = false;

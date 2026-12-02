@@ -25,6 +25,14 @@ public:
         mFuse = fuse;
     }
 
+    void setAllowUnderwater(bool allow) {
+        mAllowUnderwater = allow;
+    }
+
+    bool explodesUnderwater() const override {
+        return mAllowUnderwater;
+    }
+
     // the box it moves with is the one blasts and blocks see
     ActorSize getSize() const override {
         return ActorSize{SIZE, SIZE};
@@ -63,4 +71,5 @@ private:
 
     int32_t mFuse;
     bool mExpired = false;
+    bool mAllowUnderwater = false;
 };

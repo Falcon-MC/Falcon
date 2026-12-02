@@ -10,15 +10,18 @@
 #include "World/Inventory/BundleInventory.h"
 #include "World/Inventory/BannerRecipes.h"
 #include "World/Inventory/CartographyRecipes.h"
+#include "World/Inventory/ChemistryRecipes.h"
 #include "World/Inventory/GridRecipes.h"
 #include "World/Inventory/GrindstoneRepair.h"
 #include "World/Inventory/StonecutterRecipes.h"
 #include "World/Actor/Trade/MerchantOffers.h"
 #include "World/Item/ArmorTrims.h"
+#include "World/Item/CraftingRecipeTable.h"
 #include "World/Item/EnchantmentData.h"
 #include "World/Item/EnchantmentHelper.h"
 #include "World/Item/Components/ItemComponentTypes.h"
 #include "World/Item/ItemData.h"
+#include "World/Item/VanillaItems.h"
 #include "World/Item/ItemEnchantments.h"
 #include "World/Item/ItemProperties.h"
 #include "World/Level/Block/Actor/BeaconBlockActor.h"
@@ -27,6 +30,8 @@
 
 #include <functional>
 #include <algorithm>
+#include <map>
+#include <random>
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -135,6 +140,17 @@ namespace {
         int32_t mEnchantCost = 0;
         int32_t mEnchantOptionId = 0;
         const MerchantOffers *mTradeOffers = nullptr;
+        // the open compound creator, element constructor, material reducer or lab table
+        ContainerType mChemistryTable = ContainerType::None;
+        bool mChemistryActive = false;
+        // the craft's other results, each the created output once the one before is taken
+        std::vector<ItemStack> mChemistryOutputs;
+        // the elements the compound craft takes by atomic number, and what consumes took so far
+        std::map<int32_t, int32_t> mCompoundRequired;
+        std::map<int32_t, int32_t> mCompoundConsumed;
+        int32_t mReducerRequired = 0;
+        int32_t mReducerConsumed = 0;
+        LabTableCombine mLabTableCombine;
         int32_t mBeaconLevels = -1;
         bool mBeaconActive = false;
         int32_t mBeaconConsumed = 0;
@@ -265,7 +281,26 @@ namespace {
             return context.mSmithingActive && slot == 50 ? &context.mCreatedOutput : nullptr;
         // the client calls the created output slot 0 or 50: both map to the per-request virtual slot
         if (container == ContainerSlotType::CreatedOutput) {
-            return (slot == 0 || slot == 50) ? &context.mCreatedOutput : nullptr;
+            if (slot != 0 && slot != 50)
+                return nullptr;
+            if (context.mCreatedOutput.isAir() && !context.mChemistryOutputs.empty()) {
+                context.mCreatedOutput = std::move(context.mChemistryOutputs.front());
+                context.mChemistryOutputs.erase(context.mChemistryOutputs.begin());
+            }
+            return &context.mCreatedOutput;
+        }
+        if (container == ContainerSlotType::CompoundCreatorInput
+            && context.mChemistryTable != ContainerType::CompoundCreator)
+            return nullptr;
+        if ((container == ContainerSlotType::MaterialReducerInput
+             || container == ContainerSlotType::MaterialReducerOutput)
+            && context.mChemistryTable != ContainerType::MaterialReducer)
+            return nullptr;
+        if (container == ContainerSlotType::LabTableInput) {
+            if (context.mChemistryTable != ContainerType::LabTable || context.mOpenContainer == nullptr || slot < 0
+                || (size_t) slot >= context.mContainerSlots.size())
+                return nullptr;
+            return &context.mContainerSlots[(size_t) slot];
         }
         if (container == ContainerSlotType::LevelEntity || container == ContainerSlotType::HorseEquip
             || container == ContainerSlotType::Barrel || container == ContainerSlotType::ShulkerBox
@@ -742,6 +777,22 @@ namespace {
             }
         }
 
+        // a compound takes its formula's elements; a reduction takes the one input it broke down
+        if (action.mType == ItemStackRequestActionType::Consume) {
+            const ContainerSlotType container = action.mSource.mContainerName.mContainer;
+            if (container == ContainerSlotType::CompoundCreatorInput) {
+                const int32_t element = ChemistryRecipes::elementNumber(source->mDefinition->getIdentifier());
+                if (!context.mChemistryActive || element <= 0
+                    || context.mCompoundConsumed[element] + action.mCount > context.mCompoundRequired[element])
+                    return false;
+                context.mCompoundConsumed[element] += action.mCount;
+            } else if (container == ContainerSlotType::MaterialReducerInput) {
+                if (!context.mChemistryActive || context.mReducerConsumed + action.mCount > context.mReducerRequired)
+                    return false;
+                context.mReducerConsumed += action.mCount;
+            }
+        }
+
         if (context.mStonecutterActive && action.mType == ItemStackRequestActionType::Consume
             && action.mSource.mContainerName.mContainer == ContainerSlotType::StonecutterInput)
             context.mStonecutterInputConsumed += action.mCount;
@@ -1162,6 +1213,119 @@ namespace {
         return true;
     }
 
+    // summed by kind: one result item per kind and count, however the client split them
+    std::map<std::pair<std::string, int32_t>, int32_t> countByKind(const std::vector<ItemStack> &items) {
+        std::map<std::pair<std::string, int32_t>, int32_t> counts;
+        for (const ItemStack &item: items) {
+            if (!item.isAir() && item.mDefinition != nullptr && item.mCount > 0)
+                counts[{item.mDefinition->getIdentifier(), item.mDamage}] += item.mCount;
+        }
+        return counts;
+    }
+
+    // the chemistry screens never became server authoritative: the client names its results, and each table's
+    // rule is checked here instead of a recipe id; other screens keep passing the action through
+    bool craftChemistry(PlayerInventory &inventory, RequestContext &context, const ItemStackRequestAction &action) {
+        const ContainerType table = context.mChemistryTable;
+        if (table != ContainerType::CompoundCreator && table != ContainerType::ElementConstructor
+            && table != ContainerType::MaterialReducer)
+            return true;
+        if (context.mCraftRecipeSeen || context.mCreatedOutputActive || action.mResultItems.empty())
+            return false;
+        context.mCraftRecipeSeen = true;
+        for (const ItemStack &result: action.mResultItems) {
+            if (result.isAir() || result.mDefinition == nullptr || result.mCount <= 0
+                || result.mCount > PlayerInventory::getMaxStackSize(result))
+                return false;
+        }
+
+        std::vector<ItemStack> results;
+        // the client's descriptor: only the kind and count are its to name
+        for (ItemStack result: action.mResultItems) {
+            result.mUsingNetId = false;
+            result.mNetId = 0;
+            result.mUserData.clear();
+            result.mTag = Tag();
+            results.push_back(std::move(result));
+        }
+
+        if (table == ContainerType::ElementConstructor) {
+            // the unknown element only comes out of the material reducer
+            const std::string &identifier = results.front().mDefinition->getIdentifier();
+            if (results.size() != 1 || ChemistryRecipes::elementNumber(identifier) <= 0)
+                return false;
+        } else if (table == ContainerType::CompoundCreator) {
+            const ItemStack &result = results.front();
+            if (results.size() != 1 || result.mCount != 1
+                || result.mDefinition->getIdentifier() != ChemistryRecipes::COMPOUND)
+                return false;
+            // the grid holds the formula exactly, stack sizes included, and nothing else
+            std::map<int32_t, int32_t> held;
+            for (int index = 0; index < PlayerInventory::COMPOUND_CREATOR_SIZE; ++index) {
+                const ItemStack &item = inventory.getCompoundCreatorItem(index);
+                if (item.isAir())
+                    continue;
+                const int32_t element = item.mDefinition == nullptr
+                                                ? -1
+                                                : ChemistryRecipes::elementNumber(item.mDefinition->getIdentifier());
+                if (element <= 0)
+                    return false;
+                held[element] += item.mCount;
+            }
+            const std::vector<ChemistryRecipes::Count> heldCounts(held.begin(), held.end());
+            if (ChemistryRecipes::compoundFor(heldCounts) != result.mDamage)
+                return false;
+            context.mCompoundRequired = held;
+        } else {
+            const ItemStack &input = inventory.getMaterialReducerInput();
+            const int crafts = action.mTimesCrafted <= 0 ? 1 : action.mTimesCrafted;
+            const MaterialReductionData *reduction =
+                    input.isAir() || input.mDefinition == nullptr
+                            ? nullptr
+                            : CraftingRecipeTable::findMaterialReduction(input.mDefinition->getIdentifier(),
+                                                                         input.mDamage);
+            if (reduction == nullptr || crafts > input.mCount)
+                return false;
+            std::map<std::pair<std::string, int32_t>, int32_t> expected;
+            for (const MaterialReductionData::Output &output: reduction->mOutputs)
+                expected[{output.mItemId, 0}] += output.mCount * crafts;
+            if (countByKind(results) != expected)
+                return false;
+            context.mReducerRequired = crafts;
+        }
+
+        context.mCreatedOutput = std::move(results.front());
+        context.mChemistryOutputs.assign(std::make_move_iterator(results.begin() + 1),
+                                         std::make_move_iterator(results.end()));
+        context.mCreatedOutputActive = true;
+        context.mChemistryActive = true;
+        return true;
+    }
+
+    // the lab table reacts with everything it holds and keeps nothing; the product comes out of the table once
+    // the reaction plays
+    bool combineLabTable(RequestContext &context, std::vector<TouchedSlot> &touched) {
+        if (context.mChemistryTable != ContainerType::LabTable || context.mOpenContainer == nullptr
+            || context.mLabTableCombine.mCombined)
+            return false;
+
+        static std::mt19937 random{std::random_device{}()};
+        const ChemistryRecipes::Reaction reaction = ChemistryRecipes::react(context.mContainerSlots, random);
+        if (reaction.mType == LabTableReactionType::None)
+            return false;
+
+        FullContainerName name;
+        name.mContainer = ContainerSlotType::LabTableInput;
+        for (size_t slot = 0; slot < context.mContainerSlots.size(); ++slot) {
+            if (context.mContainerSlots[slot].isAir())
+                continue;
+            context.mContainerSlots[slot] = ItemStack::air();
+            markTouched(touched, name, (int) slot);
+        }
+        context.mLabTableCombine = {true, reaction};
+        return true;
+    }
+
     struct MultiCraft {
         ItemStack mResult = ItemStack::air();
         std::vector<int32_t> mRequiredBySlot;
@@ -1408,6 +1572,9 @@ namespace {
         if (ItemDataTable::find(identifier) == nullptr)
             return false;
 
+        const Item *type = VanillaItems::fromIdentifier(identifier);
+        if (type != nullptr && type->allowsOffHand())
+            return false;
         return ItemDataTable::getComponents(identifier).get<AllowOffHandItemComponent>() == nullptr;
     }
 
@@ -1417,7 +1584,9 @@ namespace {
                || container == ContainerSlotType::AnvilMaterial || container == ContainerSlotType::CartographyInput
                || container == ContainerSlotType::CartographyAdditional
                || container == ContainerSlotType::StonecutterInput || PlayerInventory::smithingIndex(container) >= 0
-               || PlayerInventory::grindstoneIndex(container) >= 0 || PlayerInventory::loomIndex(container) >= 0;
+               || PlayerInventory::grindstoneIndex(container) >= 0 || PlayerInventory::loomIndex(container) >= 0
+               || container == ContainerSlotType::CompoundCreatorInput
+               || container == ContainerSlotType::MaterialReducerInput;
     }
 
     // the result was made from what the input slots held: until it is paid, they only give to a consume, or
@@ -1425,7 +1594,7 @@ namespace {
     bool rejectedByPendingCraft(const RequestContext &context, const ItemStackRequestAction &action) {
         if (!context.mCraftingActive && !context.mEnchantActive && !context.mAnvilActive && !context.mCartographyActive
             && !context.mStonecutterActive && !context.mSmithingActive && !context.mGrindstoneActive
-            && !context.mLoomActive)
+            && !context.mLoomActive && !context.mChemistryActive)
             return false;
 
         switch (action.mType) {
@@ -1585,11 +1754,15 @@ namespace {
                     return craftCartography(inventory, context, action);
                 return craftAnvil(inventory, context, action);
 
-            case ItemStackRequestActionType::Create:
             case ItemStackRequestActionType::CraftResultsDeprecated:
+                return craftChemistry(inventory, context, action);
+
+            case ItemStackRequestActionType::LabTableCombine:
+                return combineLabTable(context, touched);
+
+            case ItemStackRequestActionType::Create:
             case ItemStackRequestActionType::CraftNonImplemented:
             case ItemStackRequestActionType::MineBlock:
-            case ItemStackRequestActionType::LabTableCombine:
                 return true;
 
             case ItemStackRequestActionType::BeaconPayment:
@@ -1615,7 +1788,8 @@ ItemStackResponseEntry ItemStackRequestHandler::execute(
         const MerchantOffers *tradeOffers, TradeCraft *outTrade, const CraftingDataPacket *smithingRecipes,
         int32_t clientProtocol, bool grindstoneOpen, int32_t *outGrindstoneXpCost, int32_t beaconLevels,
         BeaconChoice *outBeacon, bool loomOpen, const CartographyRecipes::Maps *craftingMaps,
-        CartographyExpansion *outCartographyExpansion, ServerPlayer *eventPlayer, EventBus *eventBus) {
+        CartographyExpansion *outCartographyExpansion, ServerPlayer *eventPlayer, EventBus *eventBus,
+        ContainerType chemistryTable, LabTableCombine *outLabTableCombine) {
     ItemStackResponseEntry entry;
     entry.mRequestId = request.mRequestId;
     entry.mResult = RESULT_OK;
@@ -1649,6 +1823,7 @@ ItemStackResponseEntry ItemStackRequestHandler::execute(
     context.mClientProtocol = clientProtocol;
     context.mTradeOffers = tradeOffers;
     context.mBeaconLevels = beaconLevels;
+    context.mChemistryTable = chemistryTable;
     context.mObserveCraft = eventPlayer != nullptr && eventBus != nullptr
                             && eventBus->before().mCraftItem.hasSubscribers();
     context.mObserveEnchant = eventPlayer != nullptr && eventBus != nullptr
@@ -1733,6 +1908,14 @@ ItemStackResponseEntry ItemStackRequestHandler::execute(
 
     if (context.mGrindstoneActive
         && std::any_of(context.mGrindstoneOwed.begin(), context.mGrindstoneOwed.end(), [](bool owed) { return owed; })) {
+        entry.mResult = RESULT_ERROR;
+        entry.mContainers.clear();
+        return entry;
+    }
+
+    if (context.mChemistryActive
+        && (context.mCompoundConsumed != context.mCompoundRequired
+            || context.mReducerConsumed != context.mReducerRequired || !context.mChemistryOutputs.empty())) {
         entry.mResult = RESULT_ERROR;
         entry.mContainers.clear();
         return entry;
@@ -1843,6 +2026,9 @@ ItemStackResponseEntry ItemStackRequestHandler::execute(
     if (outBeacon != nullptr)
         *outBeacon = context.mBeaconChoice;
 
+    if (outLabTableCombine != nullptr)
+        *outLabTableCombine = context.mLabTableCombine;
+
     for (const TouchedSlot &slot: touched) {
         if (slot.mContainerName.mContainer == ContainerSlotType::CreatedOutput
             || slot.mContainerName.mContainer == ContainerSlotType::SmithingTableResult
@@ -1872,7 +2058,8 @@ ItemStackResponseEntry ItemStackRequestHandler::execute(
             || slot.mContainerName.mContainer == ContainerSlotType::HorseEquip
             || slot.mContainerName.mContainer == ContainerSlotType::Barrel
             || slot.mContainerName.mContainer == ContainerSlotType::ShulkerBox
-            || slot.mContainerName.mContainer == ContainerSlotType::CrafterBlockContainer) {
+            || slot.mContainerName.mContainer == ContainerSlotType::CrafterBlockContainer
+            || slot.mContainerName.mContainer == ContainerSlotType::LabTableInput) {
             const int index = openContainer == nullptr
                                       ? -1 : openContainer->getNetworkSlotIndex(slot.mContainerName.mContainer, slot.mSlot);
             if (index < 0 || (size_t) index >= context.mContainerSlots.size())

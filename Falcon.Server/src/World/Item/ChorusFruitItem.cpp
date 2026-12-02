@@ -36,7 +36,7 @@ bool ChorusFruitItem::matches(const std::string &identifier) {
 }
 
 
-bool ChorusFruitItem::canConsume(ServerNetworkHandler &owner, ServerPlayer &player) const {
+bool ChorusFruitItem::canConsume(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &) const {
     return !LiquidBlocksFetch::at(owner.getLevelFor(player), player.getPosition()).water;
 }
 

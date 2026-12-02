@@ -191,6 +191,11 @@ public:
         return false;
     }
 
+    // its explosion breaks blocks under water too, as Education Edition's underwater TNT does
+    virtual bool explodesUnderwater() const {
+        return false;
+    }
+
     virtual void fillSpawnMetadata(EntityDataMap &metadata) const {
         (void) metadata;
     }

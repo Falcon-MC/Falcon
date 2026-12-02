@@ -1,6 +1,7 @@
 #include "Protocol/ItemCodec.h"
 
 #include "Core/NBT/NbtIo.h"
+#include "Protocol/Types/ItemDefinition.h"
 
 namespace {
     const std::string BLOCKING_ID = "minecraft:shield";
@@ -14,8 +15,12 @@ namespace {
         return length;
     }
 
+    bool durabilityInTag(const ItemStack &item) {
+        return item.mDefinition != nullptr && item.mDefinition->keepsDurabilityInTag();
+    }
+
     Tag networkItemTag(const ItemStack &item) {
-        if (item.mDamage <= 0)
+        if (item.mDamage <= 0 || durabilityInTag(item))
             return item.mTag;
 
         Tag tag = item.mTag.isCompound() ? item.mTag : Tag::ofCompound();
@@ -103,7 +108,7 @@ namespace {
     }
 
     void applyNetworkDamage(ItemStack &item) {
-        if (item.mTag.isCompound() && item.mTag.get("Damage") != nullptr)
+        if (!durabilityInTag(item) && item.mTag.isCompound() && item.mTag.get("Damage") != nullptr)
             item.mDamage = item.mTag.getInt("Damage", item.mDamage);
     }
 }

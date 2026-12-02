@@ -527,7 +527,7 @@ bool Explosion::_findAffectedBlocks() {
     if (mInWater.has_value()) {
         if (*mInWater)
             return true;
-    } else if (mSourceActor != nullptr && breaksNothingAt(mLevel, mSource)) {
+    } else if (mSourceActor != nullptr && !mSourceActor->explodesUnderwater() && breaksNothingAt(mLevel, mSource)) {
         return true;
     }
 
