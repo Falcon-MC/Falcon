@@ -449,6 +449,10 @@ void ServerHost::tick(bool paused) {
 }
 
 void ServerHost::waitForNextTick(std::chrono::steady_clock::time_point nextTick) {
+    // Spend a bounded movement-only frame when the previous world step left eligible inputs.
+    if (mHandler != nullptr && !mShutDown && std::chrono::steady_clock::now() < nextTick)
+        mHandler->pumpMovementCatchup();
+
     const std::chrono::nanoseconds pollInterval(2000000);
 
     for (;;) {

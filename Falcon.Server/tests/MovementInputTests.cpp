@@ -54,6 +54,7 @@ public:
                                     (int32_t) std::floor(player.getPosition().z) >> 4);
         owner.mTickDurationSamples.clear();
         owner.mTickDurationSamples.push_back(milliseconds);
+        owner.mPlayerMovementCatchup.clear();
         owner._tickPlayer(player);
         if (runCatchup)
             catchup(owner);
@@ -1383,7 +1384,7 @@ namespace {
             packet.mPosition.z = 4.5f;
             MovementInputProbe::receive(owner, id, packet);
         }
-        MovementInputProbe::step(owner, rider, 6, 50.0, false);
+        MovementInputProbe::step(owner, rider, 6, 0.0, false);
         require(rider.getMovementInputs().lastProcessedTick() == 201 && cart.getPosition().x == 2.5f,
                 "The world step consumed an extra rider input or advanced the cart early");
 
@@ -1398,8 +1399,12 @@ namespace {
             positionsDuringInput.push_back(cart.getPosition().x);
         });
         MovementInputProbe::catchup(owner);
+        require(rider.getMovementInputs().lastProcessedTick() == 202 && rider.getMovementInputs().pendingCount() == 1,
+                "The world step's catch-up exhausted more inputs than its movement budget");
+        MovementInputProbe::catchup(owner);
         move.unsubscribe(observer);
-        require(rider.getMovementInputs().lastProcessedTick() == 203 && positionsDuringInput.size() == 2
+        require(owner.getCurrentTick() == 6 && rider.getMovementInputs().lastProcessedTick() == 203
+                        && positionsDuringInput.size() == 2
                         && positionsDuringInput.front() == ordinaryX
                         && positionsDuringInput.back() > ordinaryX
                         && cart.getPosition().x > positionsDuringInput.back(),

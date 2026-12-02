@@ -1088,6 +1088,7 @@ void ServerNetworkHandler::tick(bool paused) {
     }
 
     mProfiler.beginSection(ProfilerSection::Players);
+    mPlayerMovementCatchup.clear();
     mNetworkHandler->cork();
     for (auto &entry: mPlayers) {
         if (entry.second.isSimulated())

@@ -138,6 +138,8 @@ public:
     // between ticks: packets of players still logging in, before their StartGame
     void pumpLoginEvents();
 
+    void pumpMovementCatchup();
+
     void setMotd(const std::string &serverName, const std::string &subName);
 
     std::string getMotd() const;

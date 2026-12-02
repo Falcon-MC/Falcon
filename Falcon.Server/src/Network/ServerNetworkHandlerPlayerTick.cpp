@@ -228,7 +228,17 @@ void ServerNetworkHandler::_tickPlayerMovementCatchup() {
         _applyPostMovePlayerPushes();
     }
     mNetworkHandler->uncork();
-    mPlayerMovementCatchup.clear();
+}
+
+void ServerNetworkHandler::pumpMovementCatchup() {
+    if (!mIsListening || mSimulationPaused || mPlayerMovementCatchup.empty())
+        return;
+
+    _tickPlayerMovementCatchup();
+    mNetworkHandler->cork();
+    for (auto &entry: mPlayers)
+        broadcastPlayerMove(entry.second);
+    mNetworkHandler->uncork();
 }
 
 void ServerNetworkHandler::_tickPlayer(ServerPlayer &player) {
