@@ -590,6 +590,9 @@ public:
 protected:
     // populate only the candidate so a failed attachment leaves the source intact
     virtual void _transferLevelEntityState(entt::handle destination) const;
+
+    // release detached ownership only after the candidate becomes the current entity
+    virtual void _commitLevelEntityState() noexcept {}
     virtual void _detachLevelEntityState() noexcept {}
 
     bool mHandledBySculkCatalyst = false;

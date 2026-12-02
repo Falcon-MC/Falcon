@@ -1,4 +1,5 @@
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Component/GoalSelectorComponent.h"
 
 #include "Protocol/Packets/UpdateTradePacket.h"
 #include "World/Actor/Misc/BalloonActor.h"
@@ -442,8 +443,8 @@ void MobActor::tick(ServerNetworkHandler &owner) {
         return;
     }
 
-    if (aiEnabled && runsGoals())
-        mGoalSelector.tick(owner, *this);
+    if (aiEnabled && runsGoals() && mGoalSelector != nullptr)
+        mGoalSelector->tick(owner, *this);
     _syncTarget(owner);
     if (_tickInstantDespawn(owner))
         return;
@@ -464,7 +465,8 @@ void MobActor::tickDeath(ServerNetworkHandler &owner) {
 
 void MobActor::removeBehaviors(ServerNetworkHandler &owner) {
     mBehaviorsRemoved = true;
-    mGoalSelector.clear(owner, *this);
+    if (mGoalSelector != nullptr)
+        mGoalSelector->clear(owner, *this);
 }
 
 void MobActor::_registerGoals(ServerNetworkHandler &owner) {
@@ -485,7 +487,17 @@ void MobActor::_registerGoals(ServerNetworkHandler &owner) {
         if (next.isEmpty())
             BehaviorGoals::build(*this, next);
     }
-    mGoalSelector.rebuild(owner, *this, std::move(next));
+    if (mGoalSelector != nullptr) {
+        mGoalSelector->rebuild(owner, *this, std::move(next));
+    } else if (!next.isEmpty()) {
+        auto selector = std::make_shared<GoalSelector>(std::move(next));
+        const auto entity = getLevelEntity();
+        if (entity)
+            entity.emplace<GoalSelectorComponent>(selector);
+        else
+            mDetachedGoalSelector = selector;
+        mGoalSelector = selector.get();
+    }
 
     mGoalsRegistered = true;
 }
@@ -1009,11 +1021,22 @@ void MobActor::_transferLevelEntityState(entt::handle destination) const {
     const auto *state = source ? source.try_get<DamageOverTimeComponent>() : &mDetachedDamageOverTime;
     if (state != nullptr && state->mSource != nullptr)
         destination.emplace<DamageOverTimeComponent>(*state);
+    if (mGoalSelector != nullptr) {
+        const auto &selector = source ? source.get<GoalSelectorComponent>().mSelector : mDetachedGoalSelector;
+        destination.emplace<GoalSelectorComponent>(selector);
+    }
+}
+
+void MobActor::_commitLevelEntityState() noexcept {
+    mDetachedGoalSelector.reset();
 }
 
 void MobActor::_detachLevelEntityState() noexcept {
     mDetachedBreedingState = _breedingState();
-    const auto *state = getLevelEntity().try_get<DamageOverTimeComponent>();
+    const auto source = getLevelEntity();
+    if (mGoalSelector != nullptr)
+        mDetachedGoalSelector = source.get<GoalSelectorComponent>().mSelector;
+    const auto *state = source.try_get<DamageOverTimeComponent>();
     mDetachedDamageOverTime = state == nullptr ? DamageOverTimeComponent{} : *state;
 }
 
@@ -1279,7 +1302,7 @@ PhysicsComponent MobActor::getPhysics() const {
     const DefinitionPhysics &definition = _getDefinitionPhysics();
     physics.mHasCollision = definition.mHasCollision;
     physics.mSwims = definition.mSwims;
-    physics.mFloatsInLiquid = mGoalSelector.keepsAfloat();
+    physics.mFloatsInLiquid = mGoalSelector != nullptr && mGoalSelector->keepsAfloat();
     physics.mClimbsLadders = definition.mClimbsLadders;
     physics.mClimbsWalls = definition.mClimbsWalls;
     physics.mBlockClimber = definition.mBlockClimber;

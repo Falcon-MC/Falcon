@@ -190,7 +190,8 @@ public:
 
     // the running goals stop; they may start again on the next tick
     void stopGoals(ServerNetworkHandler &owner) {
-        mGoalSelector.stopAll(owner, *this);
+        if (mGoalSelector != nullptr)
+            mGoalSelector->stopAll(owner, *this);
     }
 
     MobExplode &getExplode() {
@@ -687,6 +688,7 @@ public:
 
 protected:
     void _transferLevelEntityState(entt::handle destination) const override;
+    void _commitLevelEntityState() noexcept override;
     void _detachLevelEntityState() noexcept override;
 
     virtual void registerGoals(GoalSelector &goalSelector) {
@@ -928,7 +930,8 @@ private:
 
     void _syncOwner(ServerNetworkHandler &owner);
 
-    GoalSelector mGoalSelector;
+    std::shared_ptr<GoalSelector> mDetachedGoalSelector;
+    GoalSelector *mGoalSelector = nullptr;
     bool mTargetAcquired = false;
     bool mTargetEscaped = false;
     MobBreedingStateComponent mDetachedBreedingState;

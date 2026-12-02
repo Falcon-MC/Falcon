@@ -173,6 +173,7 @@ void Actor::moveToLevel(const Level &level) {
         mActorRegistry = &destination;
         mLevelEntity = entity;
         mStateVector = state;
+        _commitLevelEntityState();
     }
 
     mDimension = level.getDimensionType();

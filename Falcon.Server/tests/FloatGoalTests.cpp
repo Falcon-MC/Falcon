@@ -1,4 +1,7 @@
 #include "Network/ServerNetworkHandler.h"
+#include "Scripting/BehaviorPackManager.h"
+#include "World/Actor/Component/GoalSelectorComponent.h"
+#include "World/Actor/Mob/Passive/CowActor.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/AI/Goal/FloatGoal.h"
 #include "World/Actor/AI/Goal/GoalSelector.h"
@@ -9,9 +12,13 @@
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
 
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
+
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -152,6 +159,147 @@ namespace {
         selector.stopAll(arena.mOwner, sheep);
     }
 
+    struct GoalCalls {
+        int32_t mStarts = 0;
+        int32_t mStops = 0;
+        int32_t mTicks = 0;
+        const Goal *mLastTick = nullptr;
+    };
+
+    class TransferProbeGoal final : public Goal {
+    public:
+        TransferProbeGoal(GoalCalls &calls, const json::Value *key) : mCalls(calls), mKey(key) {}
+
+        const json::Value *getRebuildKey() const override {
+            return mKey;
+        }
+
+        bool canUse(ServerNetworkHandler &, MobActor &) override {
+            return true;
+        }
+
+        void start(ServerNetworkHandler &, MobActor &) override {
+            ++mCalls.mStarts;
+        }
+
+        void stop(ServerNetworkHandler &, MobActor &) override {
+            ++mCalls.mStops;
+        }
+
+        void tick(ServerNetworkHandler &, MobActor &) override {
+            ++mCalls.mTicks;
+            mCalls.mLastTick = this;
+        }
+
+    private:
+        GoalCalls &mCalls;
+        const json::Value *mKey;
+    };
+
+    class TransferProbeCow final : public CowActor {
+    public:
+        using CowActor::CowActor;
+
+        GoalCalls mCalls;
+        bool mRejectTransfer = false;
+
+    protected:
+        void registerGoals(GoalSelector &selector) override {
+            selector.addGoal(0, std::make_unique<TransferProbeGoal>(mCalls, getDefinition()));
+        }
+
+        void _transferLevelEntityState(entt::handle destination) const override {
+            CowActor::_transferLevelEntityState(destination);
+            if (mRejectTransfer)
+                throw std::runtime_error("probe rejected the candidate");
+        }
+    };
+
+    void selectorFollowsTheActor() {
+        Arena arena;
+        TransferProbeCow cow(501, "minecraft:cow");
+        cow.setPosition(Vector3f(0.5f, 100.0f, 0.5f));
+        cow.tick(arena.mOwner);
+        require(!cow.getLevelEntity() && cow.mCalls.mStarts == 1, "detached selector did not start a goal");
+        const auto *goal = cow.mCalls.mLastTick;
+        require(goal != nullptr, "detached selector did not tick its goal");
+
+        cow.mRejectTransfer = true;
+        bool rejected = false;
+        try {
+            cow.moveToLevel(arena.mLevel);
+        } catch (const std::runtime_error &) {
+            rejected = true;
+        }
+        require(rejected && !cow.getLevelEntity(), "failed attachment changed actor membership");
+        cow.tick(arena.mOwner);
+        require(cow.mCalls.mTicks == 2 && cow.mCalls.mLastTick == goal && cow.mCalls.mStarts == 1,
+                "failed attachment lost detached goal state");
+
+        cow.mRejectTransfer = false;
+        cow.moveToLevel(arena.mLevel);
+        const auto original = cow.getLevelEntity();
+        const auto *selector = original.get<GoalSelectorComponent>().mSelector.get();
+        require(selector != nullptr && original.get<GoalSelectorComponent>().mSelector.use_count() == 1,
+                "attached actor retained detached selector ownership");
+        {
+            Level destination("goal-selector-transfer", 1);
+            destination.setWorldId(arena.mLevel.getWorldId());
+            cow.moveToLevel(destination);
+            require(!original && cow.getLevelEntity().get<GoalSelectorComponent>().mSelector.get() == selector,
+                    "transfer changed the selector object");
+        }
+        require(!cow.getLevelEntity(), "level teardown left a registry handle");
+        cow.tick(arena.mOwner);
+        cow.moveToLevel(arena.mLevel);
+        require(cow.getLevelEntity().get<GoalSelectorComponent>().mSelector.get() == selector,
+                "reattachment changed the selector object");
+
+        cow.addComponentGroup("test:unrelated");
+        cow.tick(arena.mOwner);
+        require(cow.mCalls.mTicks == 4 && cow.mCalls.mLastTick == goal && cow.mCalls.mStarts == 1
+                        && cow.mCalls.mStops == 0,
+                "membership change or group rebuild restarted the running goal");
+        cow.removeBehaviors(arena.mOwner);
+        cow.tick(arena.mOwner);
+        require(cow.mCalls.mStops == 1 && cow.mCalls.mTicks == 4 && selector->isEmpty(),
+                "behavior removal did not stop and clear the selector");
+    }
+
+    void selectorUsesTheCurrentPack(const std::filesystem::path &directory) {
+        const auto packRoot = directory / "goal-pack";
+        std::filesystem::create_directories(packRoot / "entities");
+        const auto load = [&](const char *components) {
+            std::ofstream(packRoot / "entities" / "test.json")
+                << R"({"minecraft:entity":{"description":{"identifier":"test:swimmer"},"components":)"
+                << components << "}}";
+            BehaviorPack pack;
+            pack.mPath = packRoot.string();
+            EntityDefinitions::loadPacks({pack});
+        };
+
+        load(R"({"minecraft:behavior.float":{"priority":0}})");
+        {
+            Arena arena;
+            CowActor cow(501, "test:swimmer");
+            cow.moveToLevel(arena.mLevel);
+            cow.tick(arena.mOwner);
+            require(cow.getPhysics().mFloatsInLiquid, "pack float goal did not set the buoyancy hint");
+            require(cow.getLevelEntity().all_of<GoalSelectorComponent>(), "pack goal had no registry selector");
+        }
+
+        load("{}");
+        {
+            Arena arena;
+            CowActor cow(501, "test:swimmer");
+            cow.moveToLevel(arena.mLevel);
+            cow.tick(arena.mOwner);
+            require(!cow.getPhysics().mFloatsInLiquid, "pack replacement inherited the previous buoyancy hint");
+            require(!cow.getLevelEntity().all_of<GoalSelectorComponent>(), "empty replacement pack created a selector");
+        }
+        EntityDefinitions::loadPacks({});
+    }
+
     void grazing() {
         Arena arena;
         arena.fill(-FIELD_RADIUS, FLOOR_Y, -FIELD_RADIUS, FIELD_RADIUS, FLOOR_Y, FIELD_RADIUS,
@@ -194,6 +342,8 @@ int main() {
         EntityDefinitions::initialize();
         onlyInLiquid();
         freesTheJumpOnLand();
+        selectorFollowsTheActor();
+        selectorUsesTheCurrentPack(directory);
         grazing();
         floating();
         std::cout << "float goal checks passed\n";
