@@ -1,6 +1,8 @@
 #include "World/Actor/Actor.h"
 
+#include "World/Actor/Component/ActorAttributesComponent.h"
 #include "World/Actor/Component/ActorComponent.h"
+#include "World/Actor/Component/ActorEffectsComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/Movement/PlayerPushRequestComponent.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -71,8 +73,8 @@ const float Actor::EXHAUSTION_PER_UNIT = 4.0f;
 const float Actor::FALL_DAMAGE_THRESHOLD = 3.0f;
 
 Actor::Actor(uint64_t runtimeId)
-        : mRuntimeId(runtimeId), mUniqueId((int64_t) runtimeId), mEffects(*this),
-          mDetachedActorState(std::make_shared<StateBacking>()),
+        : mRuntimeId(runtimeId), mUniqueId((int64_t) runtimeId),
+          mDetachedActorState(std::make_shared<StateBacking>(*this)),
           mLevelEntity(entt::null) {}
 
 Actor::~Actor() {
@@ -201,10 +203,13 @@ void Actor::moveToLevel(const Level &level) {
             const auto movement = mActorRegistry == nullptr
                                           ? std::shared_ptr<StateVector::State>(mDetachedActorState, &mActorState->mMovement)
                                           : mActorRegistry->get<StateVector>(mLevelEntity).mState;
-            // both components alias the same backing to keep facade references valid
+            // facade components alias one backing to keep references valid
             destination.emplace<StateVector>(entity, movement);
             destination.emplace<ActorMetadataComponent>(
                     entity, std::shared_ptr<ActorMetadataComponent::State>(movement, &mActorState->mMetadata));
+            destination.emplace<ActorAttributesComponent>(
+                    entity, std::shared_ptr<ActorAttributes>(movement, &mAttributes));
+            destination.emplace<ActorEffectsComponent>(entity, std::shared_ptr<MobEffectManager>(movement, &mEffects));
             collision = &destination.emplace<ActorCollisionStateComponent>(entity, *mCollisionState);
             dimensions = &destination.emplace<AABBDimensionsComponent>(entity, size);
             _transferLevelEntityState(entt::handle(destination, entity));
