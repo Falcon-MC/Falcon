@@ -415,7 +415,7 @@ void MobActor::tick(ServerNetworkHandler &owner) {
     mAmbientSounds.tick(owner, *this);
     MobEffectAura{}.tick(owner, *this);
     if (aiEnabled)
-        mTeleport.tick(owner, *this);
+        MobTeleport{}.tick(owner, *this);
     mAdmiration.tick(owner, *this);
     mDweller.tick(owner, *this);
     mEconomy.tick(owner, *this);
@@ -1039,6 +1039,10 @@ void MobActor::_transferLevelEntityState(entt::handle destination) const {
     const auto *aura = source ? source.try_get<MobEffectAuraStateComponent>() : &mDetachedEffectAura;
     if (aura != nullptr && aura->mNextTick)
         destination.emplace<MobEffectAuraStateComponent>(*aura);
+    const auto *teleport = source ? source.try_get<MobTeleportStateComponent>()
+                                   : (mDetachedTeleport ? &*mDetachedTeleport : nullptr);
+    if (teleport != nullptr)
+        destination.emplace<MobTeleportStateComponent>(*teleport);
     destination.emplace<MobMovementControlComponent>(
             source ? source.get<MobMovementControlComponent>().mControls : mDetachedMovementControls);
     destination.emplace<MobEquipmentComponent>(_equipmentState());
@@ -1063,6 +1067,7 @@ void MobActor::_commitLevelEntityState() noexcept {
     mDetachedAttackCooldown = {};
     mDetachedSensors.reset();
     mDetachedEffectAura = {};
+    mDetachedTeleport.reset();
 }
 
 void MobActor::_detachLevelEntityState() noexcept {
@@ -1085,6 +1090,8 @@ void MobActor::_detachLevelEntityState() noexcept {
             equipmentChanged == nullptr ? MobEquipmentChangedComponent{} : *equipmentChanged;
     const auto *aura = source.try_get<MobEffectAuraStateComponent>();
     mDetachedEffectAura = aura == nullptr ? MobEffectAuraStateComponent{} : *aura;
+    const auto *teleport = source.try_get<MobTeleportStateComponent>();
+    mDetachedTeleport = teleport == nullptr ? std::nullopt : std::optional(*teleport);
     const auto *timer = source.try_get<MobTimerComponent>();
     mDetachedTimer = timer == nullptr ? MobTimerComponent{} : *timer;
     const auto *scheduler = source.try_get<MobSchedulerComponent>();

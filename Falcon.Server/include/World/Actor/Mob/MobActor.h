@@ -205,12 +205,12 @@ public:
     void onDamaged(ServerNetworkHandler &owner, Actor *attacker) override;
 
     bool dodgeProjectile(ServerNetworkHandler &owner, const ServerActor &projectile) override {
-        return mTeleport.dodge(owner, *this, projectile);
+        return MobTeleport{}.dodge(owner, *this, projectile);
     }
 
     // one try at a spot of minecraft:teleport's random_teleport_cube; false without the component
     bool randomTeleport(ServerNetworkHandler &owner) {
-        return mTeleport.randomTeleport(owner, *this);
+        return MobTeleport{}.randomTeleport(owner, *this);
     }
 
     bool senseDamage(ServerNetworkHandler &owner, float &amount, const ActorDamageSource &source) override;
@@ -715,6 +715,7 @@ protected:
 private:
     friend class ServerNetworkHandler;
     friend class MobEffectAura;
+    friend class MobTeleport;
     friend class LookedAtSensor;
     friend class MobEntitySpawner;
 
@@ -1034,7 +1035,7 @@ private:
     MobAngerLevel mAngerLevel;
     MobAmbientSounds mAmbientSounds;
     MobEffectAuraStateComponent mDetachedEffectAura;
-    MobTeleport mTeleport;
+    std::optional<MobTeleportStateComponent> mDetachedTeleport;
     std::optional<Vector3i> mSuspectPosition;
     int64_t mSuspectTick = 0;
     MobDweller mDweller;

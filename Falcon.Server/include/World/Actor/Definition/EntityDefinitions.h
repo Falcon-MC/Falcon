@@ -29,7 +29,7 @@ public:
         MovementBasic, MovementAmphibious, MovementFly, MovementGeneric, MovementHover, MovementJump, MovementSkip,
         MovementSway, StaticJump, NavigationGeneric, NavigationWalk, NavigationSwim, NavigationClimb,
         Ageable, Breedable, IsBaby, LookedAt, Variant, MarkVariant, SkinId, SpawnEntity, OnEquipmentChanged,
-        Rideable, EffectAura, Count
+        Rideable, EffectAura, Teleport, Count
     };
 
     struct NumericValue {
@@ -252,6 +252,19 @@ public:
         bool mAmbient = false;
     };
 
+    struct Teleport {
+        Vector3f mRandomCube{32.0f, 16.0f, 32.0f};
+        std::shared_ptr<const EntityFilter::Group> mProjectileFilter;
+        float mTargetDistanceSquared = 256.0f;
+        float mTargetChance = 1.0f;
+        float mLightChance = 0.01f;
+        float mDarkChance = 0.01f;
+        int32_t mMinimumTicks = 0;
+        int32_t mMaximumTicks = 400;
+        bool mRandomTeleports = true;
+        bool mDodgeProjectiles = false;
+    };
+
     struct Component {
         uint32_t mId;
         const json::Value *mJson;
@@ -261,7 +274,7 @@ public:
                      MovementControl, StaticJump, NavigationCapabilities, Ageable,
                      std::shared_ptr<const Breedable>, std::shared_ptr<const LookedAt>,
                      std::shared_ptr<const PushableByEntityPresets>, VariantValue, SpawnEntity,
-                     OnEquipmentChanged, std::shared_ptr<const Rideable>, EffectAura> mFields;
+                     OnEquipmentChanged, std::shared_ptr<const Rideable>, EffectAura, Teleport> mFields;
     };
 
     using ComponentGroup = std::vector<Component>;

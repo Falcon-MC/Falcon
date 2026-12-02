@@ -1,12 +1,17 @@
 #include "Network/ServerNetworkHandler.h"
+#include "Scripting/BehaviorPackManager.h"
 #include "Server/PropertiesSettings.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Mob/Passive/CowActor.h"
 #include "World/Level/Block/BlockState.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
+
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
 
 #include <chrono>
 #include <cmath>
@@ -59,6 +64,111 @@ namespace {
         require(std::fabs(landed.x - 0.5f) <= 16.0f && std::fabs(landed.z - 0.5f) <= 16.0f,
                 "the enderman left its teleport cube");
     }
+    void randomCountdownFollowsTheActor(const std::filesystem::path &directory) {
+        const auto packRoot = directory / "teleport-pack";
+        std::filesystem::create_directories(packRoot / "entities");
+        std::ofstream(packRoot / "entities" / "teleport.json") << R"({
+            "minecraft:entity": {
+                "description": {"identifier": "test:teleport"},
+                "component_groups": {
+                    "timed": {"minecraft:teleport": {
+                        "light_teleport_chance": 0, "dark_teleport_chance": 0,
+                        "target_teleport_chance": 0, "target_distance": 1,
+                        "random_teleport_cube": [0, 0, 0],
+                        "min_random_teleport_time": 0.15, "max_random_teleport_time": 0.15,
+                        "teleports_on_projectile_hit": true,
+                        "projectile_filter": {"test": "is_family", "subject": "other", "value": "snowball"}
+                    }},
+                    "disabled": {"minecraft:teleport": {
+                        "light_teleport_chance": 0, "dark_teleport_chance": 0, "random_teleports": false,
+                        "random_teleport_cube": [0, 0, 0]
+                    }},
+                    "light": {"minecraft:teleport": {
+                        "light_teleport_chance": 1, "dark_teleport_chance": 1, "random_teleports": false,
+                        "random_teleport_cube": [0, 0, 0]
+                    }}
+                }
+            }
+        })";
+        BehaviorPack pack;
+        pack.mPath = packRoot.string();
+        EntityDefinitions::loadPacks({pack});
+
+        {
+            ServerNetworkHandler owner("Teleport countdown", "", 1);
+            Level &level = owner.getWorlds().getDefault().getOverworld();
+            level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+            level.setBlockState(2, 60, 2, BlockState("minecraft:stone"));
+            CowActor cow(501, "test:teleport");
+            cow.getAttributes() = ActorAttributes::createActorDefaults();
+            const Vector3f from(2.5f, 65.0f, 2.5f);
+            cow.setPosition(from);
+            cow.moveToLevel(level);
+            cow.addComponentGroup("timed");
+
+            auto *snowball = owner.spawnActor(level, "minecraft:snowball", Vector3f(2.5f, 61.0f, 5.5f));
+            require(snowball != nullptr && cow.dodgeProjectile(owner, *snowball) && cow.getPosition().y == 61.0f,
+                    "the authored projectile filter did not override the snowball exclusion");
+            require(!cow.getLevelEntity().all_of<MobTeleportStateComponent>(),
+                    "a projectile dodge allocated the normal random countdown");
+
+            MobTeleport teleport;
+            const auto countdown = [&] {
+                return cow.getLevelEntity().get<MobTeleportStateComponent>().mCountdown;
+            };
+            cow.setPosition(from);
+            teleport.tick(owner, cow);
+            require(cow.getPosition().y == 61.0f && countdown() == 3,
+                    "the first random teleport did not use the compiled cube and interval");
+            {
+                Level temporary("teleport-transfer", 1);
+                temporary.setWorldId(level.getWorldId());
+                cow.moveToLevel(temporary);
+                require(countdown() == 3, "a level transfer restarted the countdown");
+            }
+            cow.moveToLevel(level);
+
+            auto *target = owner.spawnActor(level, "minecraft:pig", Vector3f(2.5f, 61.0f, 5.5f));
+            require(target != nullptr, "the teleport fixture target did not spawn");
+            cow.setTarget(owner, target->getRuntimeId());
+            cow.setPosition(from);
+            teleport.tick(owner, cow);
+            require(cow.getPosition() == from && countdown() == 3, "target tracking advanced the random countdown");
+            cow.clearTarget();
+
+            cow.addComponentGroup("disabled");
+            teleport.tick(owner, cow);
+            require(cow.getPosition() == from && countdown() == 3, "disabling random teleports changed the timer");
+            require(cow.randomTeleport(owner) && cow.getPosition().y == 61.0f && countdown() == 3,
+                    "an explicit random teleport obeyed or advanced the tick countdown");
+            cow.removeComponentGroup("disabled");
+
+            cow.addComponentGroup("light");
+            cow.setPosition(from);
+            teleport.tick(owner, cow);
+            require(cow.getPosition().y == 61.0f && countdown() == 3,
+                    "the light-triggered branch advanced the random countdown");
+            cow.removeComponentGroup("light");
+
+            cow.setPosition(from);
+            teleport.tick(owner, cow);
+            teleport.tick(owner, cow);
+            require(cow.getPosition() == from && countdown() == 1, "restoring the component restarted its countdown");
+            teleport.tick(owner, cow);
+            require(cow.getPosition().y == 61.0f && countdown() == 3, "the resumed countdown missed its due teleport");
+
+            CowActor restored(502, "test:teleport");
+            restored.loadNbt(cow.saveNbt());
+            restored.moveToLevel(level);
+            restored.setPosition(from);
+            require(!restored.getLevelEntity().all_of<MobTeleportStateComponent>(),
+                    "a transient teleport countdown persisted in NBT");
+            teleport.tick(owner, restored);
+            require(restored.getPosition().y == 61.0f, "a loaded mob did not begin with a fresh countdown");
+        }
+
+        EntityDefinitions::loadPacks({});
+    }
 }
 
 int main() {
@@ -73,6 +183,7 @@ int main() {
         ServerPaths::setRoot(directory);
         EntityDefinitions::initialize();
         dodge(directory);
+        randomCountdownFollowsTheActor(directory);
         std::cout << "enderman teleport checks passed\n";
     } catch (const std::exception &error) {
         std::cout << error.what() << '\n';

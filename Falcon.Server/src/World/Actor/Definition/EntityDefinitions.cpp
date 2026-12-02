@@ -39,7 +39,7 @@ namespace {
                                       "minecraft:ageable", "minecraft:breedable", "minecraft:is_baby",
                                       "minecraft:looked_at", "minecraft:variant", "minecraft:mark_variant",
                                       "minecraft:skin_id", "minecraft:spawn_entity", "minecraft:on_equipment_changed",
-                                      "minecraft:rideable", "minecraft:mob_effect"};
+                                      "minecraft:rideable", "minecraft:mob_effect", "minecraft:teleport"};
     static_assert(BUILTIN_NAMES.size() == (size_t) ComponentId::Count);
 
     struct ComponentIds {
@@ -422,6 +422,28 @@ namespace {
                                                        * TICKS_PER_SECOND);
                 aura.mAmbient = boolean(data.get("ambient"), false);
                 aura.mFilter = EntityFilter::compile(data.get("entity_filter"));
+                break;
+            }
+            case ComponentId::Teleport: {
+                constexpr float TICKS_PER_SECOND = 20.0f;
+                auto &teleport = result.mFields.emplace<EntityDefinitions::Teleport>();
+                const float distance = number(data.get("target_distance")).value_or(16.0f);
+                teleport.mTargetDistanceSquared = distance * distance;
+                teleport.mTargetChance = number(data.get("target_teleport_chance")).value_or(1.0f);
+                teleport.mLightChance = number(data.get("light_teleport_chance")).value_or(0.01f);
+                teleport.mDarkChance = number(data.get("dark_teleport_chance")).value_or(0.01f);
+                teleport.mMinimumTicks = (int32_t) (number(data.get("min_random_teleport_time")).value_or(0.0f)
+                                                    * TICKS_PER_SECOND);
+                teleport.mMaximumTicks = (int32_t) (number(data.get("max_random_teleport_time")).value_or(20.0f)
+                                                    * TICKS_PER_SECOND);
+                teleport.mRandomTeleports = boolean(data.get("random_teleports"), true);
+                teleport.mDodgeProjectiles = boolean(data.get("teleports_on_projectile_hit"), false);
+                teleport.mProjectileFilter = EntityFilter::compile(data.get("projectile_filter"));
+                if (const auto *cube = data.get("random_teleport_cube"); cube != nullptr && cube->mArray.size() >= 3) {
+                    teleport.mRandomCube = Vector3f(number(cube->mArray[0].get()).value_or(teleport.mRandomCube.x),
+                                                     number(cube->mArray[1].get()).value_or(teleport.mRandomCube.y),
+                                                     number(cube->mArray[2].get()).value_or(teleport.mRandomCube.z));
+                }
                 break;
             }
             case ComponentId::EntitySensor:
