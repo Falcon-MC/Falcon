@@ -67,7 +67,9 @@ namespace nethernet {
 
         void stop();
 
-        bool isRunning() const { return mRunning.load(); }
+        bool isRunning() const {
+            return mRunning.load();
+        }
 
     private:
         void _run();

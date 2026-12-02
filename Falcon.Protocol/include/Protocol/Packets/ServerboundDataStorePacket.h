@@ -9,9 +9,13 @@ public:
 
     ServerboundDataStorePacket();
 
-    MinecraftPacketIds getId() const override { return ID; }
+    MinecraftPacketIds getId() const override {
+        return ID;
+    }
 
-    const char *getName() const override { return "ServerboundDataStorePacket"; }
+    const char *getName() const override {
+        return "ServerboundDataStorePacket";
+    }
 
     void write(BinaryStream &stream, const PacketCodecContext &context) const override;
 

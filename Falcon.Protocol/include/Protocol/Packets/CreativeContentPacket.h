@@ -25,9 +25,13 @@ public:
 
     CreativeContentPacket();
 
-    MinecraftPacketIds getId() const override { return ID; }
+    MinecraftPacketIds getId() const override {
+        return ID;
+    }
 
-    const char *getName() const override { return "CreativeContentPacket"; }
+    const char *getName() const override {
+        return "CreativeContentPacket";
+    }
 
     void write(BinaryStream &stream, const PacketCodecContext &context) const override;
 

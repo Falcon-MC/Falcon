@@ -38,9 +38,13 @@ public:
      */
     void removePacket(MinecraftPacketIds id);
 
-    const ProtocolCapabilities &getCapabilities() const { return mCapabilities; }
+    const ProtocolCapabilities &getCapabilities() const {
+        return mCapabilities;
+    }
 
-    int getProtocolVersion() const { return mCapabilities.mProtocolVersion; }
+    int getProtocolVersion() const {
+        return mCapabilities.mProtocolVersion;
+    }
 
     bool supports(MinecraftPacketIds id) const;
 

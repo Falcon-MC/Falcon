@@ -20,9 +20,13 @@ namespace RakNet {
 
         void Reset();
 
-        void ResetReadPointer() { readOffset = 0; }
+        void ResetReadPointer() {
+            readOffset = 0;
+        }
 
-        void ResetWritePointer() { numberOfBitsUsed = 0; }
+        void ResetWritePointer() {
+            numberOfBitsUsed = 0;
+        }
 
         void WriteBits(const unsigned char *inByteArray, BitSize_t numberOfBitsToWrite, bool rightAlignedBits = true);
 
@@ -52,25 +56,41 @@ namespace RakNet {
         template<class templateType>
         bool Read(templateType &var);
 
-        unsigned char *GetData() const { return data.empty() ? nullptr : const_cast<unsigned char *>(data.data()); }
+        unsigned char *GetData() const {
+            return data.empty() ? nullptr : const_cast<unsigned char *>(data.data());
+        }
 
-        BitSize_t GetNumberOfBitsUsed() const { return numberOfBitsUsed; }
+        BitSize_t GetNumberOfBitsUsed() const {
+            return numberOfBitsUsed;
+        }
 
-        BitSize_t GetNumberOfBytesUsed() const { return BITS_TO_BYTES(numberOfBitsUsed); }
+        BitSize_t GetNumberOfBytesUsed() const {
+            return BITS_TO_BYTES(numberOfBitsUsed);
+        }
 
-        BitSize_t GetReadOffset() const { return readOffset; }
+        BitSize_t GetReadOffset() const {
+            return readOffset;
+        }
 
-        void SetReadOffset(BitSize_t offset) { readOffset = offset; }
+        void SetReadOffset(BitSize_t offset) {
+            readOffset = offset;
+        }
 
-        void SetWriteOffset(BitSize_t offset) { numberOfBitsUsed = offset; }
+        void SetWriteOffset(BitSize_t offset) {
+            numberOfBitsUsed = offset;
+        }
 
         BitSize_t GetNumberOfUnreadBits() const {
             return numberOfBitsUsed > readOffset ? numberOfBitsUsed - readOffset : 0;
         }
 
-        void IgnoreBits(BitSize_t numberOfBits) { readOffset += numberOfBits; }
+        void IgnoreBits(BitSize_t numberOfBits) {
+            readOffset += numberOfBits;
+        }
 
-        void IgnoreBytes(unsigned int numberOfBytes) { IgnoreBits(BYTES_TO_BITS(numberOfBytes)); }
+        void IgnoreBytes(unsigned int numberOfBytes) {
+            IgnoreBits(BYTES_TO_BITS(numberOfBytes));
+        }
 
         static bool DoEndianSwap();
 

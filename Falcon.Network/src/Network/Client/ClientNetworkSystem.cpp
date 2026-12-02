@@ -70,13 +70,19 @@ namespace {
         path = location.front() == '/' ? location : path.substr(0, path.rfind('/') + 1) + location;
         std::string suffix;
         size_t query = path.find_first_of("?#");
-        if (query != std::string::npos) { suffix = path.substr(query); path.resize(query); }
+        if (query != std::string::npos) {
+            suffix = path.substr(query);
+            path.resize(query);
+        }
         std::vector<std::string> segments;
         for (size_t start = 1; start <= path.size();) {
             size_t end = path.find('/', start);
             std::string part = path.substr(start, end == std::string::npos ? end : end - start);
-            if (part == "..") { if (!segments.empty()) segments.pop_back(); }
-            else if (part != ".") segments.push_back(part);
+            if (part == "..") {
+                if (!segments.empty())
+                    segments.pop_back();
+            } else if (part != ".")
+                segments.push_back(part);
             if (end == std::string::npos) break;
             start = end + 1;
         }
@@ -272,9 +278,15 @@ namespace {
 
             if (decision == ResourcePackDecision::Skip) {
                 for (const auto &download : mDownloads)
-                    if (download.mOffer.mRequired) { outError = "required resource packs were declined"; return false; }
+                    if (download.mOffer.mRequired) {
+                        outError = "required resource packs were declined";
+                        return false;
+                    }
                 for (const auto &offer : mCdnDownloads)
-                    if (offer.mRequired) { outError = "required resource packs were declined"; return false; }
+                    if (offer.mRequired) {
+                        outError = "required resource packs were declined";
+                        return false;
+                    }
                 mOfferedPacks.erase(std::remove_if(mOfferedPacks.begin(), mOfferedPacks.end(), [&](const ResourcePackOffer &offer) {
                     for (const auto &download : mDownloads)
                         if (download.mOffer.mPackId == offer.mPackId && download.mOffer.mPackVersion == offer.mPackVersion) return true;
@@ -291,7 +303,10 @@ namespace {
 
             if (!_downloadCdnPacks(outError)) return false;
             mLastActivity = std::chrono::steady_clock::now();
-            if (mSettings.mCancel && mSettings.mCancel->load()) { outError = "pack download cancelled"; return false; }
+            if (mSettings.mCancel && mSettings.mCancel->load()) {
+                outError = "pack download cancelled";
+                return false;
+            }
 
             ResourcePackClientResponsePacket request;
             request.mStatus = ResourcePackClientResponsePacket::Status::SendPacks;
@@ -389,7 +404,10 @@ namespace {
                 mCdnPendingBytes -= offer.mPackSize;
                 mCdnReceived = 0;
                 std::string error;
-                if (pack.mData.size() > MAX_STACK_SIZE - mAcquiredPackBytes) { outError = "resource pack stack exceeds memory budget"; return false; }
+                if (pack.mData.size() > MAX_STACK_SIZE - mAcquiredPackBytes) {
+                    outError = "resource pack stack exceeds memory budget";
+                    return false;
+                }
                 if (pack.mData.empty() || (mSettings.mResourcePacks.mValidate && !mSettings.mResourcePacks.mValidate(pack, error))) {
                     _trace("CDN fallback to server chunks pack=" + offer.mPackId + " reason=" + (error.empty() ? "HTTP download failed or size mismatch" : error));
                     LOG_WARN(LogAreaID::Network, "CDN pack %s unavailable or invalid; requesting server chunks", offer.mPackId.c_str());
@@ -478,7 +496,10 @@ namespace {
             download->mChunkSize = packet->mMaxChunkSize;
             download->mChunkCount = expectedChunks;
             const uint64_t archiveBytes = static_cast<uint64_t>(packet->mCompressedPackSize);
-            if (archiveBytes > MAX_STACK_SIZE - mAcquiredPackBytes) { outError = "resource pack stack exceeds memory budget"; return false; }
+            if (archiveBytes > MAX_STACK_SIZE - mAcquiredPackBytes) {
+                outError = "resource pack stack exceeds memory budget";
+                return false;
+            }
             mAcquiredPackBytes += archiveBytes;
             download->mData.assign(static_cast<size_t>(archiveBytes), '\0');
 
@@ -513,11 +534,17 @@ namespace {
                 return false;
             }
 
-            if (packet->mChunkIndex >= download->mChunkCount) { outError = "invalid resource pack chunk index"; return false; }
+            if (packet->mChunkIndex >= download->mChunkCount) {
+                outError = "invalid resource pack chunk index";
+                return false;
+            }
             const size_t index = static_cast<size_t>(packet->mChunkIndex);
             const size_t offset = index * static_cast<size_t>(download->mChunkSize);
             const size_t expected = std::min(static_cast<size_t>(download->mChunkSize), download->mData.size() - offset);
-            if (packet->mData.size() != expected) { outError = "truncated resource pack chunk"; return false; }
+            if (packet->mData.size() != expected) {
+                outError = "truncated resource pack chunk";
+                return false;
+            }
             if (download->mReceived[index]) return true;
             download->mData.replace(offset, expected, packet->mData);
             download->mReceived[index] = true;
@@ -822,7 +849,10 @@ namespace {
             mCompletedPacks.clear();
             mAcquiredPackBytes = 0;
 
-            if (packet->mResourcePackInfos.size() > MAX_PACK_COUNT) { outError = "resource pack count exceeds limit"; return false; }
+            if (packet->mResourcePackInfos.size() > MAX_PACK_COUNT) {
+                outError = "resource pack count exceeds limit";
+                return false;
+            }
             uint64_t offeredBytes = 0;
             for (const ResourcePacksInfoPacket::Entry &entry: packet->mResourcePackInfos) {
                 ResourcePackOffer offer;
@@ -835,9 +865,15 @@ namespace {
                 offer.mRequired = packet->mForcedToAccept;
                 _trace("pack offered id=" + offer.mPackId + " version=" + offer.mPackVersion + " bytes=" + std::to_string(offer.mPackSize)
                        + " cdn=" + (offer.mCdnUrl.empty() ? "no" : "yes") + " encrypted=" + (offer.mContentKey.empty() ? "no" : "yes"));
-                if (offer.mPackSize > MAX_PACK_SIZE) { outError = "resource pack exceeds 512 MiB limit"; return false; }
+                if (offer.mPackSize > MAX_PACK_SIZE) {
+                    outError = "resource pack exceeds 512 MiB limit";
+                    return false;
+                }
                 const uint64_t reservedBytes = offer.mPackSize;
-                if (reservedBytes > MAX_STACK_SIZE - offeredBytes) { outError = "resource pack stack exceeds memory budget"; return false; }
+                if (reservedBytes > MAX_STACK_SIZE - offeredBytes) {
+                    outError = "resource pack stack exceeds memory budget";
+                    return false;
+                }
                 offeredBytes += reservedBytes;
                 mOfferedPacks.push_back(offer);
 
@@ -858,7 +894,10 @@ namespace {
             if (offers.empty() || !mSettings.mResourcePacks.mOffer) {
                 if (!offers.empty()) {
                     for (const auto &offer : offers) {
-                        if (offer.mRequired) { outError = "required resource packs have no download handler"; return false; }
+                        if (offer.mRequired) {
+                            outError = "required resource packs have no download handler";
+                            return false;
+                        }
                     }
                     mSkippedPacks = true;
                 }

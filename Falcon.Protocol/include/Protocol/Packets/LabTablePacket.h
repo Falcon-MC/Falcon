@@ -11,9 +11,13 @@ public:
 
     LabTablePacket();
 
-    MinecraftPacketIds getId() const override { return ID; }
+    MinecraftPacketIds getId() const override {
+        return ID;
+    }
 
-    const char *getName() const override { return "LabTablePacket"; }
+    const char *getName() const override {
+        return "LabTablePacket";
+    }
 
     void write(BinaryStream &stream, const PacketCodecContext &context) const override;
 

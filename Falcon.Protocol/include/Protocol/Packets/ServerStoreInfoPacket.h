@@ -10,9 +10,13 @@ public:
 
     ServerStoreInfoPacket();
 
-    MinecraftPacketIds getId() const override { return ID; }
+    MinecraftPacketIds getId() const override {
+        return ID;
+    }
 
-    const char *getName() const override { return "ServerStoreInfoPacket"; }
+    const char *getName() const override {
+        return "ServerStoreInfoPacket";
+    }
 
     void write(BinaryStream &stream, const PacketCodecContext &context) const override;
 

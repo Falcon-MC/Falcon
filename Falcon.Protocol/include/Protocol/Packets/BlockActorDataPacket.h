@@ -10,9 +10,13 @@ public:
 
     BlockActorDataPacket();
 
-    MinecraftPacketIds getId() const override { return ID; }
+    MinecraftPacketIds getId() const override {
+        return ID;
+    }
 
-    const char *getName() const override { return "BlockActorDataPacket"; }
+    const char *getName() const override {
+        return "BlockActorDataPacket";
+    }
 
     void write(BinaryStream &stream, const PacketCodecContext &context) const override;
 

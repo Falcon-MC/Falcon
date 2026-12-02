@@ -395,7 +395,9 @@ namespace {
     // LevelDB's recovery and lock files must never touch the original BDS world
     class WorldCopy {
     public:
-        const std::filesystem::path &root() const { return mRoot; }
+        const std::filesystem::path &root() const {
+            return mRoot;
+        }
         ~WorldCopy() {
             if (mRoot.empty())
                 return;

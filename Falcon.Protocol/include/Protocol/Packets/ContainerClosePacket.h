@@ -11,9 +11,13 @@ public:
 
     ContainerClosePacket();
 
-    MinecraftPacketIds getId() const override { return ID; }
+    MinecraftPacketIds getId() const override {
+        return ID;
+    }
 
-    const char *getName() const override { return "ContainerClosePacket"; }
+    const char *getName() const override {
+        return "ContainerClosePacket";
+    }
 
     void write(BinaryStream &stream, const PacketCodecContext &context) const override;
 

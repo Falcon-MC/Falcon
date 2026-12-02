@@ -67,7 +67,10 @@ bool BatchedNetworkPeer::_unbatch(std::string batch) {
             const auto byte = static_cast<unsigned char>(batch[cursor++]);
             if (shift == 28 && (byte & 0xf0)) return false;
             length |= uint32_t(byte & 0x7f) << shift;
-            if (!(byte & 0x80)) { complete = true; break; }
+            if (!(byte & 0x80)) {
+                complete = true;
+                break;
+            }
         }
         if (!complete || length == 0 || length > batch.size() - cursor) return false;
         frames.emplace_back(cursor, length);
@@ -88,7 +91,10 @@ NetworkPeer::DataStatus BatchedNetworkPeer::receivePacket(std::string &outData) 
         mIncomingIndex = 0;
         std::string batch;
         if (mPeer->receivePacket(batch) == DataStatus::NoData) return DataStatus::NoData;
-        if (!_unbatch(std::move(batch))) { mFailed = true; return DataStatus::NoData; }
+        if (!_unbatch(std::move(batch))) {
+            mFailed = true;
+            return DataStatus::NoData;
+        }
     }
     const auto [offset, length] = mIncomingPackets[mIncomingIndex++];
     outData.assign(mIncomingBatch, offset, length);

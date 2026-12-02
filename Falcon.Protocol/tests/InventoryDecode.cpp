@@ -64,8 +64,10 @@ int main()
         truncated.putUnsignedVarInt(10);
         ReadOnlyBinaryStream bad(truncated.getBuffer());
         bool rejected = false;
-        try { ItemCodec::readNetworkItemStackDescriptor(bad, context); }
-        catch (const std::exception&) { rejected = true; }
+        try { ItemCodec::readNetworkItemStackDescriptor(bad, context);
+        } catch (const std::exception &) {
+            rejected = true;
+        }
         require(rejected, "accepted a truncated item");
 
         // Some servers stamp empty slots with a net id and user data too, and

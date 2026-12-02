@@ -35,7 +35,9 @@ namespace nethernet {
 
         void stop();
 
-        bool isRunning() const { return mRunning.load(); }
+        bool isRunning() const {
+            return mRunning.load();
+        }
 
         // the request line and headers of the join request being handled on this thread, empty outside
         // of an offer handler: an offer that came another way has none
@@ -49,7 +51,9 @@ namespace nethernet {
             return mSecure.load();
         }
 
-        unsigned short getBoundPort() const { return mBoundPort; }
+        unsigned short getBoundPort() const {
+            return mBoundPort;
+        }
 
         void setCertificate(const std::string &certificatePath, const std::string &privateKeyPath);
 

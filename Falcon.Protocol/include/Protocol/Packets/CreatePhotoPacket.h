@@ -11,9 +11,13 @@ public:
 
     CreatePhotoPacket();
 
-    MinecraftPacketIds getId() const override { return ID; }
+    MinecraftPacketIds getId() const override {
+        return ID;
+    }
 
-    const char *getName() const override { return "CreatePhotoPacket"; }
+    const char *getName() const override {
+        return "CreatePhotoPacket";
+    }
 
     void write(BinaryStream &stream, const PacketCodecContext &context) const override;
 

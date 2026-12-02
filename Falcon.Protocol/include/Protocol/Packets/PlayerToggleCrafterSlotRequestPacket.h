@@ -11,9 +11,13 @@ public:
 
     PlayerToggleCrafterSlotRequestPacket();
 
-    MinecraftPacketIds getId() const override { return ID; }
+    MinecraftPacketIds getId() const override {
+        return ID;
+    }
 
-    const char *getName() const override { return "PlayerToggleCrafterSlotRequestPacket"; }
+    const char *getName() const override {
+        return "PlayerToggleCrafterSlotRequestPacket";
+    }
 
     void write(BinaryStream &stream, const PacketCodecContext &context) const override;
 

@@ -9,9 +9,13 @@ public:
 
     ClientboundControlSchemeSetPacket();
 
-    MinecraftPacketIds getId() const override { return ID; }
+    MinecraftPacketIds getId() const override {
+        return ID;
+    }
 
-    const char *getName() const override { return "ClientboundControlSchemeSetPacket"; }
+    const char *getName() const override {
+        return "ClientboundControlSchemeSetPacket";
+    }
 
     void write(BinaryStream &stream, const PacketCodecContext &context) const override;
 

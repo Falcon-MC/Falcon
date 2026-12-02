@@ -39,7 +39,9 @@ namespace RakNet {
 
         bool RecvFrom(RNS2RecvStruct *recvStruct, int timeoutMs);
 
-        const SystemAddress &GetBoundAddress() const { return boundAddress; }
+        const SystemAddress &GetBoundAddress() const {
+            return boundAddress;
+        }
 
     private:
         int sock;

@@ -10,28 +10,48 @@ class ConnectionRequest {
 public:
     bool parse(const std::string &authJwt, const std::string &clientJwt);
 
-    const std::string &getDisplayName() const { return mDisplayName; }
+    const std::string &getDisplayName() const {
+        return mDisplayName;
+    }
 
-    const std::string &getIdentity() const { return mIdentity; }
+    const std::string &getIdentity() const {
+        return mIdentity;
+    }
 
-    const std::string &getXuid() const { return mXuid; }
+    const std::string &getXuid() const {
+        return mXuid;
+    }
 
-    const std::string &getPlayFabId() const { return mPlayFabId; }
+    const std::string &getPlayFabId() const {
+        return mPlayFabId;
+    }
 
-    const std::string &getDeviceId() const { return mDeviceId; }
+    const std::string &getDeviceId() const {
+        return mDeviceId;
+    }
 
-    const std::string &getTitleId() const { return mTitleId; }
+    const std::string &getTitleId() const {
+        return mTitleId;
+    }
 
-    int getBuildPlatform() const { return mBuildPlatform; }
+    int getBuildPlatform() const {
+        return mBuildPlatform;
+    }
 
-    const std::string &getLanguageCode() const { return mLanguageCode; }
+    const std::string &getLanguageCode() const {
+        return mLanguageCode;
+    }
 
-    const SerializedSkin &getSkin() const { return mSkin; }
+    const SerializedSkin &getSkin() const {
+        return mSkin;
+    }
 
     /**
      * The decoded client data payload, as the JSON object the client signed.
      */
-    const std::string &getClientData() const { return mClientData; }
+    const std::string &getClientData() const {
+        return mClientData;
+    }
 
     static std::string decodeBase64Url(const std::string &value);
 

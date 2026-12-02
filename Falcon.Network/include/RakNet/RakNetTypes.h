@@ -28,7 +28,9 @@ namespace RakNet {
 
         uint24_t(uint32_t v) : val(v & 0x00ffffff) {}
 
-        operator uint32_t() const { return val; }
+        operator uint32_t() const {
+            return val;
+        }
 
         uint24_t &operator++() {
             val = (val + 1) & 0x00ffffff;
@@ -93,11 +95,17 @@ namespace RakNet {
 
         std::string ToString() const;
 
-        bool operator==(const RakNetGUID &right) const { return g == right.g; }
+        bool operator==(const RakNetGUID &right) const {
+            return g == right.g;
+        }
 
-        bool operator!=(const RakNetGUID &right) const { return g != right.g; }
+        bool operator!=(const RakNetGUID &right) const {
+            return g != right.g;
+        }
 
-        bool operator<(const RakNetGUID &right) const { return g < right.g; }
+        bool operator<(const RakNetGUID &right) const {
+            return g < right.g;
+        }
     };
 
     extern const SystemAddress UNASSIGNED_SYSTEM_ADDRESS;
@@ -164,7 +172,9 @@ namespace RakNet {
         char hostAddress[64];
         short socketFamily;
 
-        SocketDescriptor() : port(0), socketFamily(AF_INET) { hostAddress[0] = 0; }
+        SocketDescriptor() : port(0), socketFamily(AF_INET) {
+            hostAddress[0] = 0;
+        }
 
         SocketDescriptor(unsigned short _port, const char *_hostAddress)
                 : port(_port), socketFamily(AF_INET) {

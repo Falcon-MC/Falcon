@@ -43,11 +43,15 @@ namespace RakNet {
 
         void Shutdown(unsigned int blockDuration) override;
 
-        bool IsActive() const override { return endThreads == false; }
+        bool IsActive() const override {
+            return endThreads == false;
+        }
 
         void SetMaximumIncomingConnections(unsigned short numberAllowed) override;
 
-        unsigned short GetMaximumIncomingConnections() const override { return maximumIncomingConnections; }
+        unsigned short GetMaximumIncomingConnections() const override {
+            return maximumIncomingConnections;
+        }
 
         unsigned short NumberOfConnections() const override;
 
@@ -66,9 +70,13 @@ namespace RakNet {
 
         void SetOfflinePingResponse(const char *data, unsigned int length) override;
 
-        RakNetGUID GetMyGUID() const override { return myGuid; }
+        RakNetGUID GetMyGUID() const override {
+            return myGuid;
+        }
 
-        SystemAddress GetMyBoundAddress() const override { return socket.GetBoundAddress(); }
+        SystemAddress GetMyBoundAddress() const override {
+            return socket.GetBoundAddress();
+        }
 
         SystemAddress GetSystemAddressFromGuid(const RakNetGUID input) const override;
 

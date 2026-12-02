@@ -39,7 +39,9 @@ public:
 
     std::shared_ptr<NetworkPeer> getPeerForUser(const NetworkIdentifier &id) override;
 
-    TransportLayer getNetworkType() const override { return TransportLayer::NetherNet; }
+    TransportLayer getNetworkType() const override {
+        return TransportLayer::NetherNet;
+    }
 
     bool isIPv4Supported() const override;
 
@@ -109,11 +111,17 @@ public:
         mServerDataProvider = provider;
     }
 
-    const ConnectionDefinition &getConnectionDefinition() const { return mConnectionDefinition; }
+    const ConnectionDefinition &getConnectionDefinition() const {
+        return mConnectionDefinition;
+    }
 
-    uint64_t getNetworkId() const { return mNetworkId; }
+    uint64_t getNetworkId() const {
+        return mNetworkId;
+    }
 
-    unsigned short getBoundPort() const { return mSignaling.getBoundPort(); }
+    unsigned short getBoundPort() const {
+        return mSignaling.getBoundPort();
+    }
 
     void attachSignaling(const std::shared_ptr<nethernet::Signaling> &signaling);
 

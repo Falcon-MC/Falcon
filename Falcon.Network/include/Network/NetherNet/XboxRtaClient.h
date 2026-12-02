@@ -44,7 +44,9 @@ namespace nethernet {
 
         void close();
 
-        bool isOpen() const { return mSocket.isOpen(); }
+        bool isOpen() const {
+            return mSocket.isOpen();
+        }
 
     private:
         struct Pending {

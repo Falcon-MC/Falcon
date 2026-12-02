@@ -9,9 +9,13 @@ public:
 
     CameraInstructionPacket();
 
-    MinecraftPacketIds getId() const override { return ID; }
+    MinecraftPacketIds getId() const override {
+        return ID;
+    }
 
-    const char *getName() const override { return "CameraInstructionPacket"; }
+    const char *getName() const override {
+        return "CameraInstructionPacket";
+    }
 
     void write(BinaryStream &stream, const PacketCodecContext &context) const override;
 

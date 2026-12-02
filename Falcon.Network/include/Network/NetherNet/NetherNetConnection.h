@@ -36,11 +36,17 @@ namespace nethernet {
 
         NetworkStatus getNetworkStatus() const override;
 
-        bool usesGamePacketId() const override { return false; }
+        bool usesGamePacketId() const override {
+            return false;
+        }
 
-        bool encryptsGamePackets() const override { return false; }
+        bool encryptsGamePackets() const override {
+            return false;
+        }
 
-        const NetworkIdentifier &getNetworkIdentifier() const { return mId; }
+        const NetworkIdentifier &getNetworkIdentifier() const {
+            return mId;
+        }
 
         // gives the identifier the host of the chosen ICE pair; nothing changes until a pair is chosen
         void resolveRemoteAddress();
@@ -49,19 +55,31 @@ namespace nethernet {
         static std::string hostOfEndpoint(const std::string &endpoint);
 
         // the certificate the peer announced in its offer, as written there
-        const std::string &getRemoteFingerprint() const { return mRemoteFingerprint; }
+        const std::string &getRemoteFingerprint() const {
+            return mRemoteFingerprint;
+        }
 
-        void setRemoteFingerprint(const std::string &fingerprint) { mRemoteFingerprint = fingerprint; }
+        void setRemoteFingerprint(const std::string &fingerprint) {
+            mRemoteFingerprint = fingerprint;
+        }
 
         // the offer the peer made, as it was received
-        const std::string &getRemoteOffer() const { return mRemoteOffer; }
+        const std::string &getRemoteOffer() const {
+            return mRemoteOffer;
+        }
 
-        void setRemoteOffer(const std::string &offer) { mRemoteOffer = offer; }
+        void setRemoteOffer(const std::string &offer) {
+            mRemoteOffer = offer;
+        }
 
         // the request line and headers the offer came with, empty when it did not come over HTTP
-        const std::string &getRemoteRequest() const { return mRemoteRequest; }
+        const std::string &getRemoteRequest() const {
+            return mRemoteRequest;
+        }
 
-        void setRemoteRequest(const std::string &request) { mRemoteRequest = request; }
+        void setRemoteRequest(const std::string &request) {
+            mRemoteRequest = request;
+        }
 
         // the candidates the peer signalled after its offer, as received, a line each
         std::string getRemoteCandidates() const;

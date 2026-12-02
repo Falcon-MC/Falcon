@@ -18,9 +18,13 @@ public:
 
     ServerboundDataDrivenScreenClosedPacket();
 
-    MinecraftPacketIds getId() const override { return ID; }
+    MinecraftPacketIds getId() const override {
+        return ID;
+    }
 
-    const char *getName() const override { return "ServerboundDataDrivenScreenClosedPacket"; }
+    const char *getName() const override {
+        return "ServerboundDataDrivenScreenClosedPacket";
+    }
 
     void write(BinaryStream &stream, const PacketCodecContext &context) const override;
 

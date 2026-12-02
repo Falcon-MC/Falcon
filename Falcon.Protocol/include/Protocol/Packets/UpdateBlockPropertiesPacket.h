@@ -9,9 +9,13 @@ public:
 
     UpdateBlockPropertiesPacket();
 
-    MinecraftPacketIds getId() const override { return ID; }
+    MinecraftPacketIds getId() const override {
+        return ID;
+    }
 
-    const char *getName() const override { return "UpdateBlockPropertiesPacket"; }
+    const char *getName() const override {
+        return "UpdateBlockPropertiesPacket";
+    }
 
     void write(BinaryStream &stream, const PacketCodecContext &context) const override;
 

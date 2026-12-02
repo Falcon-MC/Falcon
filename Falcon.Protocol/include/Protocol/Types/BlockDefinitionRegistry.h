@@ -17,7 +17,9 @@ public:
 
     bool isRegistered(const std::shared_ptr<BlockDefinition> &definition) const;
 
-    size_t size() const { return mByRuntimeId.size(); }
+    size_t size() const {
+        return mByRuntimeId.size();
+    }
 
 private:
     std::unordered_map<int, std::shared_ptr<BlockDefinition>> mByRuntimeId;

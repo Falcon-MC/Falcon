@@ -32,9 +32,13 @@ public:
 
     void disableCompression();
 
-    bool isCompressionEnabled() const { return mCompressionEnabled; }
+    bool isCompressionEnabled() const {
+        return mCompressionEnabled;
+    }
 
-    const BatchTraits &getBatchTraits() const { return mBatchTraits; }
+    const BatchTraits &getBatchTraits() const {
+        return mBatchTraits;
+    }
 
     void sendPacket(const std::string &data, Reliability reliability, Compressibility compressibility) override;
 

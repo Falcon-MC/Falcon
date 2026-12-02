@@ -16,9 +16,13 @@ public:
 
     SetScoreboardIdentityPacket();
 
-    MinecraftPacketIds getId() const override { return ID; }
+    MinecraftPacketIds getId() const override {
+        return ID;
+    }
 
-    const char *getName() const override { return "SetScoreboardIdentityPacket"; }
+    const char *getName() const override {
+        return "SetScoreboardIdentityPacket";
+    }
 
     void write(BinaryStream &stream, const PacketCodecContext &context) const override;
 

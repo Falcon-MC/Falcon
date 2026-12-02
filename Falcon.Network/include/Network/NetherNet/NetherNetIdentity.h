@@ -27,7 +27,9 @@ namespace nethernet {
         // signaling threads negotiate concurrently, so the token is copied under the lock that guards its reissue
         std::string getToken() const;
 
-        const std::string &getDomain() const { return mDomain; }
+        const std::string &getDomain() const {
+            return mDomain;
+        }
 
         std::string signDetached(const std::string &payload) const;
 

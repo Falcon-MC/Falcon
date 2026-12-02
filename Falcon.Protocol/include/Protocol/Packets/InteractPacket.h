@@ -17,9 +17,13 @@ public:
 
     InteractPacket();
 
-    MinecraftPacketIds getId() const override { return ID; }
+    MinecraftPacketIds getId() const override {
+        return ID;
+    }
 
-    const char *getName() const override { return "InteractPacket"; }
+    const char *getName() const override {
+        return "InteractPacket";
+    }
 
     void write(BinaryStream &stream, const PacketCodecContext &context) const override;
 
