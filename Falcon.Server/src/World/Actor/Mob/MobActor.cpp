@@ -3288,6 +3288,15 @@ void MobActor::dropLoot(ServerNetworkHandler &owner, Level &level, const ServerP
     context.mRegionalDifficulty = level.getRegionalDifficulty(context.mDifficulty);
     context.mKilledByPlayer = killer != nullptr;
     context.mOnFire = isOnFire();
+    context.mIsBaby = getComponent("minecraft:is_baby") != nullptr;
+    context.mEntity = this;
+    if (isRiding()) {
+        if (const Actor *vehicle = RideSystem::resolve(owner, getVehicleId())) {
+            const std::string type = vehicle->getIdentifier();
+            const size_t colon = type.find(':');
+            context.mVehicleType = colon == std::string::npos ? type : type.substr(colon + 1);
+        }
+    }
     if (killer != nullptr)
         context.mKillerIdentifier = killer->getIdentifier();
 
