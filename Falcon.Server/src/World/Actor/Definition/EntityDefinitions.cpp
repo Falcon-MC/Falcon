@@ -39,7 +39,8 @@ namespace {
                                       "minecraft:looked_at", "minecraft:variant", "minecraft:mark_variant",
                                       "minecraft:skin_id", "minecraft:spawn_entity",
                                       "minecraft:rideable", "minecraft:mob_effect", "minecraft:teleport",
-                                      "minecraft:heartbeat", "minecraft:ambient_sound_interval"};
+                                      "minecraft:heartbeat", "minecraft:ambient_sound_interval",
+                                      "minecraft:conditional_bandwidth_optimization"};
     static_assert(BUILTIN_NAMES.size() == (size_t) ComponentId::Count);
 
     struct ComponentIds {
@@ -317,6 +318,20 @@ namespace {
         return rideable;
     }
 
+    BandwidthOptimization::Values bandwidthValues(const json::Value &section) {
+        BandwidthOptimization::Values values;
+        values.mMaxOptimizedDistance = number(section.get("max_optimized_distance")).value_or(
+                values.mMaxOptimizedDistance);
+        if (const auto *dropped = section.get("max_dropped_ticks")) {
+            const double ticks = dropped->number((double) values.mMaxDroppedTicks);
+            constexpr double EXCLUSIVE_MAX = -(double) INT64_MIN;
+            if (ticks >= (double) INT64_MIN && ticks < EXCLUSIVE_MAX)
+                values.mMaxDroppedTicks = (int64_t) ticks;
+        }
+        values.mUseMotionPredictionHints = boolean(section.get("use_motion_prediction_hints"), false);
+        return values;
+    }
+
     EntityDefinitions::Component compileComponent(uint32_t id, const json::Value &data) {
         EntityDefinitions::Component result{id, &data, {}};
         switch ((ComponentId) id) {
@@ -435,6 +450,19 @@ namespace {
                         const auto *name = entry->get("event_name");
                         if (condition != nullptr && name != nullptr)
                             ambient.mEvents.push_back({condition->string(), name->string()});
+                    }
+                }
+                break;
+            }
+            case ComponentId::BandwidthOptimization: {
+                auto &settings = result.mFields.emplace<EntityDefinitions::BandwidthSettings>();
+                if (const auto *defaults = data.get("default_values"))
+                    settings.mDefaults = bandwidthValues(*defaults);
+                if (const auto *rules = data.get("conditional_values"); rules != nullptr && rules->isArray()) {
+                    settings.mRules.reserve(rules->mArray.size());
+                    for (const auto &entry: rules->mArray) {
+                        settings.mRules.push_back({bandwidthValues(*entry),
+                                                  EntityFilter::compile(entry->get("conditional_values"))});
                     }
                 }
                 break;
@@ -609,6 +637,11 @@ namespace {
             }
         };
         compileGroup(definition.get("components"), result.mBase);
+        const auto bandwidth = std::find_if(result.mBase.begin(), result.mBase.end(), [](const auto &component) {
+            return component.mId == (uint32_t) ComponentId::BandwidthOptimization;
+        });
+        if (bandwidth != result.mBase.end())
+            result.mBaseBandwidthIndex = (size_t) (bandwidth - result.mBase.begin());
         if (const auto *groups = definition.get("component_groups")) {
             for (const auto &group: groups->mKeys)
                 compileGroup(groups->get(group), result.mGroups[group]);

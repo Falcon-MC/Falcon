@@ -719,6 +719,7 @@ protected:
     void tickControls(ServerNetworkHandler &owner);
 
 private:
+    friend class BandwidthOptimization;
     friend class MobAmbientSounds;
     friend class MobEffectAura;
     friend class MobTeleport;

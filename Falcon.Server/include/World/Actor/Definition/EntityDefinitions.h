@@ -3,6 +3,7 @@
 #include "World/Actor/ActorPropertySchema.h"
 #include "World/Actor/AI/Goal/BehaviorItems.h"
 #include "World/Actor/Definition/EntityFilter.h"
+#include "World/Actor/Movement/BandwidthOptimization.h"
 #include "Core/Json/Json.h"
 #include "Core/Math/Vector3f.h"
 
@@ -29,7 +30,7 @@ public:
         MovementBasic, MovementAmphibious, MovementFly, MovementGeneric, MovementHover, MovementJump, MovementSkip,
         MovementSway, StaticJump, NavigationGeneric, NavigationWalk, NavigationSwim, NavigationClimb,
         Ageable, Breedable, IsBaby, LookedAt, Variant, MarkVariant, SkinId, SpawnEntity,
-        Rideable, EffectAura, Teleport, Heartbeat, AmbientSoundInterval, Count
+        Rideable, EffectAura, Teleport, Heartbeat, AmbientSoundInterval, BandwidthOptimization, Count
     };
 
     struct NumericValue {
@@ -274,6 +275,16 @@ public:
         int32_t mIntervalTicks = 160;
     };
 
+    struct BandwidthSettings {
+        struct Rule {
+            BandwidthOptimization::Values mValues;
+            std::shared_ptr<const EntityFilter::Group> mFilter;
+        };
+
+        BandwidthOptimization::Values mDefaults;
+        std::vector<Rule> mRules;
+    };
+
     struct Component {
         uint32_t mId;
         const json::Value *mJson;
@@ -283,7 +294,8 @@ public:
                      MovementControl, StaticJump, NavigationCapabilities, Ageable,
                      std::shared_ptr<const Breedable>, std::shared_ptr<const LookedAt>,
                      std::shared_ptr<const PushableByEntityPresets>, VariantValue, SpawnEntity,
-                     std::shared_ptr<const Rideable>, EffectAura, Teleport, Heartbeat, AmbientSoundInterval> mFields;
+                     std::shared_ptr<const Rideable>, EffectAura, Teleport, Heartbeat, AmbientSoundInterval,
+                     BandwidthSettings> mFields;
     };
 
     using ComponentGroup = std::vector<Component>;
@@ -292,6 +304,7 @@ public:
         ComponentGroup mBase;
         std::map<std::string, ComponentGroup, std::less<>> mGroups;
         size_t mComponentSlots = 0;
+        std::optional<size_t> mBaseBandwidthIndex;
     };
 
     static const CompiledDefinition *findCompiled(const json::Value *definition);
