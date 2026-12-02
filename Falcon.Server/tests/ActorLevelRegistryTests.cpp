@@ -1,5 +1,6 @@
 #include "World/Actor/Actor.h"
 #include "World/Actor/Component/ActorComponent.h"
+#include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Level/Level.h"
 
 #include <entt/entity/handle.hpp>
@@ -13,6 +14,10 @@ namespace {
     class TestActor final : public Actor {
     public:
         using Actor::Actor;
+
+        explicit TestActor(ActorTypeFlag kind) : Actor(13) {
+            addTypeFlag(kind);
+        }
 
         const char *getIdentifier() const override {
             return "test:actor";
@@ -56,6 +61,40 @@ namespace {
         require(!nether.getActorRegistry().valid(netherEntity), "the actor's entity survived destruction");
     }
 
+    template <typename Kind>
+    void kindTagFollowsTheActor(ActorTypeFlag kind) {
+        Level first("registry-first", 1);
+        Level second("registry-second", 1);
+        TestActor untagged(14);
+        untagged.moveToLevel(first);
+        entt::entity secondEntity = entt::null;
+        {
+            TestActor tagged(kind);
+            require(tagged.hasTypeFlag(kind) && !tagged.getLevelEntity(), "a detached actor lost its kind");
+
+            tagged.moveToLevel(first);
+            const entt::handle original = tagged.getLevelEntity();
+            require(original.all_of<Kind>(), "the kind tag was missing after attachment");
+            require(!untagged.getLevelEntity().all_of<Kind>(), "an unrelated actor acquired the kind tag");
+
+            tagged.moveToLevel(second);
+            require(!first.getActorRegistry().all_of<Kind>(original.entity()), "the source kept the transferred tag");
+
+            const entt::handle transferred = tagged.getLevelEntity();
+            require(transferred.registry() == &second.getActorRegistry() && transferred.all_of<Kind>(),
+                    "the destination did not receive the kind tag");
+            tagged.setDimension(DimensionType::Nether);
+            require(!tagged.getLevelEntity() && tagged.hasTypeFlag(kind), "detaching lost the actor's kind");
+            require(!second.getActorRegistry().all_of<Kind>(transferred.entity()), "the tag survived detachment");
+
+            tagged.moveToLevel(second);
+            const entt::handle reattached = tagged.getLevelEntity();
+            require(reattached.all_of<Kind>(), "reattachment did not restore the kind tag");
+            secondEntity = reattached.entity();
+        }
+        require(!second.getActorRegistry().all_of<Kind>(secondEntity), "the tag survived actor destruction");
+    }
+
     void registryFollowsTheLevel() {
         Level destination("registry-destination", 1);
         TestActor incoming(11);
@@ -85,6 +124,10 @@ namespace {
 int main() {
     try {
         membershipFollowsTheActor();
+        kindTagFollowsTheActor<PlayerComponent>(ActorTypeFlag::PlayerComponent);
+        kindTagFollowsTheActor<ItemActorFlagComponent>(ActorTypeFlag::ItemActorFlagComponent);
+        kindTagFollowsTheActor<MobFlagComponent>(ActorTypeFlag::MobFlagComponent);
+        kindTagFollowsTheActor<PaintingFlagComponent>(ActorTypeFlag::PaintingFlagComponent);
         registryFollowsTheLevel();
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
