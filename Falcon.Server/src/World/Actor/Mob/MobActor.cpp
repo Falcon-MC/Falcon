@@ -273,34 +273,29 @@ namespace {
         return *choices.mArray.back();
     }
 
-    float weightedChoice(const json::Value &choices) {
-        return numberIn(&weightedPick(choices), "value", 0.0f);
-    }
-
     // time_between_hurt in seconds, truncated to ticks: 0 hurts every tick
     int32_t hurtIntervalTicks(const EntityDefinitions::DamageOverTime &fields) {
         return (int32_t) (fields.mSecondsBetweenHurt * 20.0f);
     }
 
-    int32_t timerTicks(const json::Value &timer) {
-        const json::Value *choices = timer.get("random_time_choices");
-        if (choices != nullptr && choices->isArray() && !choices->mArray.empty())
-            return secondsToTicks(weightedChoice(*choices));
+    int32_t timerTicks(const EntityDefinitions::Timer &timer) {
+        if (!timer.mChoices.empty()) {
+            const int64_t total = timer.mChoices.back().mEndWeight;
+            if (total == 0)
+                return secondsToTicks(timer.mChoices.front().mSeconds);
 
-        const json::Value *time = timer.get("time");
-        if (time == nullptr || !time->isArray())
-            return secondsToTicks(time == nullptr ? 0.0f : (float) time->number(0.0));
+            const int64_t roll = total <= INT32_MAX
+                                 ? std::uniform_int_distribution<int32_t>(0, (int32_t) total - 1)(lifecycleRandom())
+                                 : std::uniform_int_distribution<int64_t>(0, total - 1)(lifecycleRandom());
+            const auto choice = std::upper_bound(timer.mChoices.begin(), timer.mChoices.end(), roll,
+                    [](int64_t value, const auto &entry) { return value < entry.mEndWeight; });
+            return secondsToTicks(choice->mSeconds);
+        }
 
-        if (time->mArray.empty())
-            return secondsToTicks(0.0f);
-
-        const float minimum = (float) time->mArray.front()->number(0.0);
-        const float maximum = (float) time->mArray.back()->number(0.0);
-        const json::Value *randomInterval = timer.get("randomInterval");
-        if ((randomInterval != nullptr && !randomInterval->boolean(true)) || maximum <= minimum)
-            return secondsToTicks(minimum);
-
-        return secondsToTicks(std::uniform_real_distribution<float>(minimum, maximum)(lifecycleRandom()));
+        if (timer.mMaximumSeconds <= timer.mMinimumSeconds)
+            return secondsToTicks(timer.mMinimumSeconds);
+        return secondsToTicks(std::uniform_real_distribution<float>(
+                timer.mMinimumSeconds, timer.mMaximumSeconds)(lifecycleRandom()));
     }
 
     int32_t transformationTicks(const json::Value &transformation) {
@@ -941,32 +936,44 @@ void MobActor::_tickSpellEffects() {
 }
 
 void MobActor::_tickTimer(ServerNetworkHandler &owner) {
-    const json::Value *timer = getComponent(ComponentId::Timer);
-    if (timer != mTimerComponent) {
-        mTimerComponent = timer;
-        // a loaded timer keeps its saved stamp; any other start rolls a new duration
-        if (timer != nullptr && !mTimerLoaded) {
-            mTimerStamp = owner.getWorldFor(*this).getOverworld().getWorldTick() + timerTicks(*timer);
-            mTimerExecuted = false;
+    const auto *source = _component(ComponentId::Timer);
+    const auto entity = getLevelEntity();
+    auto *state = entity ? entity.try_get<MobTimerComponent>() : &mDetachedTimer;
+    if (source == nullptr) {
+        if (state != nullptr) {
+            state->mSource = nullptr;
+            if (entity && !state->mLoaded)
+                entity.remove<MobTimerComponent>();
         }
-        if (timer != nullptr)
-            mTimerLoaded = false;
+        return;
     }
-    if (timer == nullptr || mTimerExecuted)
+    if (state == nullptr)
+        state = &entity.emplace<MobTimerComponent>();
+
+    const auto &timer = *std::get<std::shared_ptr<const EntityDefinitions::Timer>>(source->mFields);
+    if (source != state->mSource) {
+        state->mSource = source;
+        // a loaded timer keeps its saved stamp; any other start rolls a new duration
+        if (!state->mLoaded) {
+            state->mStamp = owner.getWorldFor(*this).getOverworld().getWorldTick() + timerTicks(timer);
+            state->mExecuted = false;
+        }
+        state->mLoaded = false;
+    }
+    if (state->mExecuted)
         return;
 
-    // the game counts against the level's tick: a mob out of a ticking chunk still runs out on time
+    // the overworld clock also advances while the mob is outside a ticking chunk
     const int64_t now = owner.getWorldFor(*this).getOverworld().getWorldTick();
-    if (now < mTimerStamp)
+    if (now < state->mStamp)
         return;
 
-    const json::Value *looping = timer->get("looping");
-    if (looping == nullptr || looping->boolean(true))
-        mTimerStamp = now + timerTicks(*timer);
+    if (timer.mLooping)
+        state->mStamp = now + timerTicks(timer);
     else
-        mTimerExecuted = true;
+        state->mExecuted = true;
 
-    EntityEvents::fireTrigger(owner, *this, timer->get("time_down_event"));
+    EntityEvents::fireTrigger(owner, *this, timer.mTrigger);
 }
 
 void MobActor::_tickBreakBlocks(ServerNetworkHandler &owner) {
@@ -1030,6 +1037,12 @@ void MobActor::_transferLevelEntityState(entt::handle destination) const {
         const auto &selector = source ? source.get<GoalSelectorComponent>().mSelector : mDetachedGoalSelector;
         destination.emplace<GoalSelectorComponent>(selector);
     }
+    const auto *timer = source ? source.try_get<MobTimerComponent>() : &mDetachedTimer;
+    if (timer != nullptr && (timer->mSource != nullptr || timer->mLoaded))
+        destination.emplace<MobTimerComponent>(*timer);
+    const auto *scheduler = source ? source.try_get<MobSchedulerComponent>() : &mDetachedScheduler;
+    if (scheduler != nullptr && scheduler->mSource != nullptr)
+        destination.emplace<MobSchedulerComponent>(*scheduler);
     destination.emplace<MobEquipmentComponent>(
             source ? source.get<MobEquipmentComponent>().mEquipment : mDetachedEquipment);
 }
@@ -1040,6 +1053,8 @@ void MobActor::_commitLevelEntityState() noexcept {
     mDetachedTamingState = {};
     mDetachedGoalSelector.reset();
     mDetachedEquipment.reset();
+    mDetachedTimer = {};
+    mDetachedScheduler = {};
 }
 
 void MobActor::_detachLevelEntityState() noexcept {
@@ -1051,6 +1066,10 @@ void MobActor::_detachLevelEntityState() noexcept {
     if (mGoalSelector != nullptr)
         mDetachedGoalSelector = source.get<GoalSelectorComponent>().mSelector;
     mDetachedEquipment = source.get<MobEquipmentComponent>().mEquipment;
+    const auto *timer = source.try_get<MobTimerComponent>();
+    mDetachedTimer = timer == nullptr ? MobTimerComponent{} : *timer;
+    const auto *scheduler = source.try_get<MobSchedulerComponent>();
+    mDetachedScheduler = scheduler == nullptr ? MobSchedulerComponent{} : *scheduler;
     const auto *state = source.try_get<DamageOverTimeComponent>();
     mDetachedDamageOverTime = state == nullptr ? DamageOverTimeComponent{} : *state;
 }
@@ -1083,34 +1102,40 @@ void MobActor::_tickDamageOverTime(ServerNetworkHandler &owner) {
 }
 
 void MobActor::_tickScheduler(ServerNetworkHandler &owner) {
-    const json::Value *scheduler = getComponent(ComponentId::Scheduler);
-    if (scheduler != mSchedulerComponent) {
-        mSchedulerComponent = scheduler;
-        mScheduledEvent = -1;
-    }
-
-    const json::Value *events = scheduler == nullptr ? nullptr : scheduler->get("scheduled_events");
-    if (events == nullptr || !events->isArray())
+    const auto *source = _component(ComponentId::Scheduler);
+    const auto entity = getLevelEntity();
+    auto *state = entity ? entity.try_get<MobSchedulerComponent>() : &mDetachedScheduler;
+    if (source == nullptr) {
+        if (entity && state != nullptr)
+            entity.remove<MobSchedulerComponent>();
+        else if (!entity)
+            mDetachedScheduler = {};
         return;
+    }
+    if (state == nullptr)
+        state = &entity.emplace<MobSchedulerComponent>();
+    if (source != state->mSource)
+        *state = MobSchedulerComponent{source};
 
-    const auto holds = [this, &owner](const json::Value &entry) {
-        const json::Value *filters = entry.get("filters");
-        return filters == nullptr || EntityFilter::test(*filters, owner, *this);
+    const auto &events = std::get<EntityDefinitions::Scheduler>(source->mFields);
+    const auto holds = [this, &owner](const EntityDefinitions::ScheduledEvent &entry) {
+        return entry.mFilter == nullptr || EntityFilter::test(*entry.mFilter, owner, *this);
     };
 
     // nothing fires while the last event's filters still hold: it runs once per change of slot
-    const int32_t count = (int32_t) events->mArray.size();
-    if (mScheduledEvent >= 0 && mScheduledEvent < count && holds(*events->mArray[(size_t) mScheduledEvent]))
+    const int32_t count = (int32_t) events.size();
+    const int32_t previous = state->mScheduledEvent;
+    if (previous >= 0 && previous < count && holds(events[(size_t) previous]))
         return;
 
-    mScheduledEvent = -1;
+    state->mScheduledEvent = -1;
     for (int32_t index = 0; index < count; ++index) {
-        const json::Value &entry = *events->mArray[(size_t) index];
+        const auto &entry = events[(size_t) index];
         if (!holds(entry))
             continue;
 
-        mScheduledEvent = index;
-        EntityEvents::fireTrigger(owner, *this, &entry);
+        state->mScheduledEvent = index;
+        EntityEvents::fireTrigger(owner, *this, entry.mTrigger);
         return;
     }
 }
@@ -2952,8 +2977,12 @@ void MobActor::removeComponentGroup(const std::string &group) {
     const json::Value *definition = getDefinition();
     const json::Value *groups = definition == nullptr ? nullptr : definition->get("component_groups");
     const json::Value *removed = groups == nullptr ? nullptr : groups->get(group);
-    if (removed != nullptr && removed->get(TIMER_COMPONENT) != nullptr)
-        mTimerComponent = nullptr;
+    if (removed != nullptr && removed->get(TIMER_COMPONENT) != nullptr) {
+        const auto entity = getLevelEntity();
+        auto *timer = entity ? entity.try_get<MobTimerComponent>() : &mDetachedTimer;
+        if (timer != nullptr)
+            timer->mSource = nullptr;
+    }
 }
 
 void MobActor::_markComponentsChanged() {
@@ -3069,9 +3098,11 @@ Tag MobActor::saveNbt() const {
     data.putByte("Sheared", getComponent("minecraft:is_sheared") != nullptr ? 1 : 0);
     data.putInt("InLove", breeding.mLoveTicks);
     data.putInt(TAG_TEMPER, mTamingState->mTemper);
-    if (mTimerComponent != nullptr || mTimerLoaded) {
-        data.putLong(TAG_TIMER_STAMP, mTimerStamp);
-        data.putByte(TAG_TIMER_EXECUTED, mTimerExecuted ? 1 : 0);
+    const auto entity = getLevelEntity();
+    const auto *timer = entity ? entity.try_get<MobTimerComponent>() : &mDetachedTimer;
+    if (timer != nullptr && (timer->mSource != nullptr || timer->mLoaded)) {
+        data.putLong(TAG_TIMER_STAMP, timer->mStamp);
+        data.putByte(TAG_TIMER_EXECUTED, timer->mExecuted ? 1 : 0);
     }
     if (mTargetCaptainId != 0)
         data.putLong(TAG_TARGET_CAPTAIN, mTargetCaptainId);
@@ -3108,10 +3139,17 @@ void MobActor::loadNbt(const Tag &data) {
     mAngerLevel.load(data);
 
     mSpawnEvent = data.getString(TAG_SPAWN_EVENT, mSpawnEvent);
-    mTimerLoaded = data.contains(TAG_TIMER_STAMP);
-    if (mTimerLoaded) {
-        mTimerStamp = data.getLong(TAG_TIMER_STAMP, 0);
-        mTimerExecuted = data.getByte(TAG_TIMER_EXECUTED, 0) != 0;
+    const auto entity = getLevelEntity();
+    auto *timer = entity ? entity.try_get<MobTimerComponent>() : &mDetachedTimer;
+    const bool timerLoaded = data.contains(TAG_TIMER_STAMP);
+    if (timerLoaded && timer == nullptr)
+        timer = &entity.emplace<MobTimerComponent>();
+    if (timer != nullptr) {
+        timer->mLoaded = timerLoaded;
+        if (timerLoaded) {
+            timer->mStamp = data.getLong(TAG_TIMER_STAMP, 0);
+            timer->mExecuted = data.getByte(TAG_TIMER_EXECUTED, 0) != 0;
+        }
     }
 
     breeding.mAgeTicks = data.getInt(TAG_AGE, 0);

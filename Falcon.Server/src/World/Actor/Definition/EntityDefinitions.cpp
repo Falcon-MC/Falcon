@@ -57,6 +57,38 @@ namespace {
         return value != nullptr && value->isNumber() ? std::optional<float>((float) value->number()) : std::nullopt;
     }
 
+    std::shared_ptr<const EntityDefinitions::Timer> compileTimer(const json::Value &data) {
+        auto timer = std::make_shared<EntityDefinitions::Timer>();
+        timer->mTrigger = data.get("time_down_event");
+        if (const auto *looping = data.get("looping"))
+            timer->mLooping = looping->boolean(true);
+
+        const auto *choices = data.get("random_time_choices");
+        if (choices != nullptr && choices->isArray() && !choices->mArray.empty()) {
+            timer->mChoices.reserve(choices->mArray.size());
+            int64_t weightSum = 0;
+            for (const auto &choice: choices->mArray) {
+                const auto *weight = choice->get("weight");
+                const double amount = weight == nullptr ? 1.0 : weight->number(1.0);
+                if (amount > 0.0)
+                    weightSum += amount >= (double) INT32_MAX + 1.0 ? 1 : (int32_t) amount;
+                timer->mChoices.push_back({weightSum, number(choice->get("value")).value_or(0.0f)});
+            }
+            return timer;
+        }
+
+        const auto *time = data.get("time");
+        timer->mMinimumSeconds = number(time).value_or(0.0f);
+        timer->mMaximumSeconds = timer->mMinimumSeconds;
+        if (time != nullptr && time->isArray() && !time->mArray.empty()) {
+            const auto *randomInterval = data.get("randomInterval");
+            timer->mMinimumSeconds = number(time->mArray.front().get()).value_or(0.0f);
+            timer->mMaximumSeconds = randomInterval == nullptr || randomInterval->boolean(true)
+                                     ? number(time->mArray.back().get()).value_or(0.0f) : timer->mMinimumSeconds;
+        }
+        return timer;
+    }
+
     EntityDefinitions::Component compileComponent(uint32_t id, const json::Value &data) {
         EntityDefinitions::Component result{id, &data, {}};
         switch ((ComponentId) id) {
@@ -92,6 +124,18 @@ namespace {
             case ComponentId::CollisionBox:
                 result.mFields = EntityDefinitions::CollisionBox{number(data.get("width")), number(data.get("height"))};
                 break;
+            case ComponentId::Timer:
+                result.mFields = compileTimer(data);
+                break;
+            case ComponentId::Scheduler: {
+                auto &scheduler = result.mFields.emplace<EntityDefinitions::Scheduler>();
+                if (const auto *events = data.get("scheduled_events"); events != nullptr && events->isArray()) {
+                    scheduler.reserve(events->mArray.size());
+                    for (const auto &entry: events->mArray)
+                        scheduler.push_back({entry.get(), EntityFilter::compile(entry->get("filters"))});
+                }
+                break;
+            }
             case ComponentId::DamageOverTime:
                 result.mFields = EntityDefinitions::DamageOverTime{
                     number(data.get("time_between_hurt")).value_or(0.0f),

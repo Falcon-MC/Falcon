@@ -1,6 +1,7 @@
 #pragma once
 
 #include "World/Actor/ActorPropertySchema.h"
+#include "World/Actor/Definition/EntityFilter.h"
 #include "Core/Json/Json.h"
 
 #include <cstdint>
@@ -54,11 +55,31 @@ public:
         float mDamagePerHurt = 1.0f;
     };
 
+    struct Timer {
+        struct Choice {
+            int64_t mEndWeight;
+            float mSeconds;
+        };
+
+        std::vector<Choice> mChoices;
+        float mMinimumSeconds = 0.0f;
+        float mMaximumSeconds = 0.0f;
+        const json::Value *mTrigger = nullptr;
+        bool mLooping = true;
+    };
+
+    struct ScheduledEvent {
+        const json::Value *mTrigger;
+        std::shared_ptr<const EntityFilter::Group> mFilter;
+    };
+
+    using Scheduler = std::vector<ScheduledEvent>;
+
     struct Component {
         uint32_t mId;
         const json::Value *mJson;
         std::variant<std::monostate, std::vector<std::string>, NumericValue, Inventory, Strength, CollisionBox,
-                     Equippable, DamageOverTime> mFields;
+                     Equippable, DamageOverTime, std::shared_ptr<const Timer>, Scheduler> mFields;
     };
 
     using ComponentGroup = std::vector<Component>;

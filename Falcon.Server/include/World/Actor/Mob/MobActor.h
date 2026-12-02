@@ -1,6 +1,7 @@
 #pragma once
 
 #include "World/Actor/Component/DamageOverTimeComponent.h"
+#include "World/Actor/Component/MobTimedEventsComponent.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 
 #include "World/Actor/ActorDamageSource.h"
@@ -956,18 +957,11 @@ private:
     MobActor *mTransformedFrom = nullptr;
     bool mEquipmentInherited = false;
     const json::Value *mSpellEffectsComponent = nullptr;
-    const json::Value *mTimerComponent = nullptr;
-    // the world tick the timer runs out on, as saved; a loaded timer resumes from it
-    int64_t mTimerStamp = 0;
-    bool mTimerExecuted = false;
-    // a saved stamp waiting for the timer component to come back after a load
-    bool mTimerLoaded = false;
+    MobTimerComponent mDetachedTimer;
     const json::Value *mBreakBlocksComponent = nullptr;
     std::unordered_set<std::string> mBreakableBlocks;
     DamageOverTimeComponent mDetachedDamageOverTime;
-    const json::Value *mSchedulerComponent = nullptr;
-    // the scheduled event whose filters held last; -1 for none
-    int32_t mScheduledEvent = -1;
+    MobSchedulerComponent mDetachedScheduler;
     const json::Value *mTransformationComponent = nullptr;
     int32_t mTransformationTicks = 0;
     bool mTransformed = false;
