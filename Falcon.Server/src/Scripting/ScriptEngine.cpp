@@ -155,6 +155,19 @@ namespace {
         list.push_back(PendingRejection{ctx, JS_DupValue(ctx, promise), JS_DupValue(ctx, reason)});
     }
 
+    // a reason that cannot be turned into a string (a Symbol, a throwing toString) gets the fallback, and the
+    // exception the conversion raised is consumed so it never surfaces as an unrelated script error later
+    std::string rejectionText(JSContext *ctx, JSValueConst value, const char *fallback) {
+        const char *chars = JS_ToCString(ctx, value);
+        if (chars == nullptr) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            return fallback;
+        }
+        std::string result(chars);
+        JS_FreeCString(ctx, chars);
+        return result;
+    }
+
     // log: false only frees them (engine teardown)
     void flushRejections(const void *engine, bool log) {
         auto found = pendingRejections().find(engine);
@@ -167,11 +180,14 @@ namespace {
                 const ScriptApi *api = ScriptApi::fromContext(entry.mContext);
                 const std::string pack = api == nullptr ? std::string("script") : api->packName();
                 LOG_ERROR(LogAreaID::Script, "[%s] Unhandled promise rejection: %s", pack.c_str(),
-                          toString(entry.mContext, entry.mReason).c_str());
+                          rejectionText(entry.mContext, entry.mReason, "(reason cannot be shown)").c_str());
                 if (JS_IsObject(entry.mReason)) {
+                    // a throwing stack getter must not leave its exception behind either
                     JSValue stack = JS_GetPropertyStr(entry.mContext, entry.mReason, "stack");
-                    if (JS_IsString(stack)) {
-                        const std::string trace = toString(entry.mContext, stack);
+                    if (JS_IsException(stack)) {
+                        JS_FreeValue(entry.mContext, JS_GetException(entry.mContext));
+                    } else if (JS_IsString(stack)) {
+                        const std::string trace = rejectionText(entry.mContext, stack, "");
                         if (!trace.empty())
                             LOG_ERROR(LogAreaID::Script, "%s", trace.c_str());
                     }
@@ -181,6 +197,14 @@ namespace {
             JS_FreeValue(entry.mContext, entry.mPromise);
             JS_FreeValue(entry.mContext, entry.mReason);
         }
+    }
+
+    // called only between ticks: a native call such as Entity.addEffect dispatches events and pumps jobs while the
+    // caller's JavaScript is still on the stack, and that caller may still attach a handler once it resumes.
+    // A job left queued (one threw and stopped the pump) may attach one too.
+    void reportRejections(const void *engine, JSRuntime *runtime) {
+        if (!JS_IsJobPending(runtime))
+            flushRejections(engine, true);
     }
 
     // collapses "." and ".." and keeps a leading slash
@@ -667,6 +691,7 @@ void ScriptEngine::shutdown() {
         api->shutdown();
         _pumpJobs();
     }
+    reportRejections(this, mRuntime);
 }
 
 void ScriptEngine::_pumpJobs() {
@@ -682,7 +707,6 @@ void ScriptEngine::_pumpJobs() {
             break;
         }
     }
-    flushRejections(this, true);
     _dispatchWatchdog();
 }
 
@@ -2047,6 +2071,7 @@ void ScriptEngine::tick(int64_t currentTick) {
     _arm();
     mGameTests.tick();
     _pumpJobs();
+    reportRejections(this, mRuntime);
 }
 
 namespace {
