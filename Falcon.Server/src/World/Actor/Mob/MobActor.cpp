@@ -2243,7 +2243,8 @@ std::vector<ItemStack> MobActor::rollLoot(ServerNetworkHandler &owner, const std
     LootContext context(lootRandom());
     context.mDifficulty = (int32_t) owner.getProperties().getDifficulty();
     context.mColorIndex = getColor();
-    context.mMarkVariant = (int32_t) numberIn(getComponent("minecraft:mark_variant"), "value", 0.0f);
+    const auto *mark = getDefinitionVariant(ComponentId::MarkVariant);
+    context.mMarkVariant = mark == nullptr ? 0 : mark->mDataValue;
 
     for (const LootDrop &drop: table->roll(context)) {
         ItemStack stack = LootItems::toItemStack(owner, drop);
@@ -2533,7 +2534,12 @@ void MobActor::inheritOwner(ServerNetworkHandler &owner, const MobActor &firstPa
 }
 
 int32_t MobActor::getVariant() const {
-    return (int32_t) numberIn(getComponent("minecraft:variant"), "value", 0.0f);
+    const auto *variant = getDefinitionVariant(ComponentId::Variant);
+    return variant == nullptr ? 0 : variant->mDataValue;
+}
+
+const EntityDefinitions::VariantValue *MobActor::getDefinitionVariant(ComponentId kind) const {
+    return _fields<EntityDefinitions::VariantValue>(kind);
 }
 
 void MobActor::setVariant(int32_t variant) {
@@ -2707,10 +2713,10 @@ void MobActor::_appendDefinitionData(EntityDataMap &metadata) const {
         metadata.mEntries.push_back(entry);
     };
 
-    if (const json::Value *variant = getComponent("minecraft:variant"))
-        pushInt(ActorFlags::VARIANT_DATA_ID, (int32_t) numberIn(variant, "value", 0.0f));
-    if (const json::Value *mark = getComponent("minecraft:mark_variant"))
-        pushInt(ActorFlags::MARK_VARIANT_DATA_ID, (int32_t) numberIn(mark, "value", 0.0f));
+    if (const auto *variant = getDefinitionVariant(ComponentId::Variant))
+        pushInt(ActorFlags::VARIANT_DATA_ID, variant->mDataValue);
+    if (const auto *mark = getDefinitionVariant(ComponentId::MarkVariant))
+        pushInt(ActorFlags::MARK_VARIANT_DATA_ID, mark->mDataValue);
     if (mHasCarriedBlock) {
         EntityDataEntry carried;
         carried.mId = ActorFlags::CARRIED_BLOCK_DATA_ID;
@@ -3089,9 +3095,11 @@ Tag MobActor::saveNbt() const {
     if (!mTamingState->mLegacyOwnerName.empty())
         data.putString(TAG_TAMED_BY, mTamingState->mLegacyOwnerName);
     data.putByte(TAG_SITTING, mTamingState->mSitting ? 1 : 0);
-    data.putInt("Variant", (int32_t) numberIn(getComponent("minecraft:variant"), "value", 0.0f));
-    data.putInt("MarkVariant", (int32_t) numberIn(getComponent("minecraft:mark_variant"), "value", 0.0f));
-    data.putInt("SkinID", (int32_t) numberIn(getComponent("minecraft:skin_id"), "value", 0.0f));
+    data.putInt("Variant", getVariant());
+    const auto *mark = getDefinitionVariant(ComponentId::MarkVariant);
+    const auto *skin = getDefinitionVariant(ComponentId::SkinId);
+    data.putInt("MarkVariant", mark == nullptr ? 0 : mark->mDataValue);
+    data.putInt("SkinID", skin == nullptr ? 0 : skin->mDataValue);
     data.putByte(TAG_COLOR, (int8_t) getColor());
     data.putByte("Color2", (int8_t) numberIn(getComponent("minecraft:color2"), "value", 0.0f));
     data.putByte("IsBaby", getComponent("minecraft:is_baby") != nullptr ? 1 : 0);

@@ -26,7 +26,7 @@ public:
         EntitySensor, EnvironmentSensor, HurtOnCondition, TargetNearbySensor, PushThrough,
         MovementBasic, MovementAmphibious, MovementFly, MovementGeneric, MovementHover, MovementJump, MovementSkip,
         MovementSway, StaticJump, NavigationGeneric, NavigationWalk, NavigationSwim, NavigationClimb,
-        Ageable, Breedable, IsBaby, LookedAt, Count
+        Ageable, Breedable, IsBaby, LookedAt, Variant, MarkVariant, SkinId, Count
     };
 
     struct NumericValue {
@@ -162,6 +162,11 @@ public:
         float mValue = 0.0f;
     };
 
+    struct VariantValue {
+        std::optional<int32_t> mFilterValue;
+        int32_t mDataValue = 0;
+    };
+
     struct MovementControl {
         float mMaxTurn = 30.0f;
     };
@@ -204,7 +209,7 @@ public:
                      EntitySensor, EnvironmentSensor, HurtOnCondition, TargetNearbySensor, PushThrough,
                      MovementControl, StaticJump, NavigationCapabilities, Ageable,
                      std::shared_ptr<const Breedable>, std::shared_ptr<const LookedAt>,
-                     std::shared_ptr<const PushableByEntityPresets>> mFields;
+                     std::shared_ptr<const PushableByEntityPresets>, VariantValue> mFields;
     };
 
     using ComponentGroup = std::vector<Component>;

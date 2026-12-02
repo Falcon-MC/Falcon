@@ -380,6 +380,8 @@ public:
 
     int32_t getVariant() const;
 
+    const EntityDefinitions::VariantValue *getDefinitionVariant(EntityDefinitions::ComponentId kind) const;
+
     // air in ticks; a mob that never breathed yet holds its full supply
     int32_t getAirSupply() const;
 

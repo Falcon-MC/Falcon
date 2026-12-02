@@ -299,11 +299,10 @@ namespace {
         return false;
     }
 
-    int32_t componentValue(const Actor &actor, const char *component) {
+    int32_t variantValue(const Actor &actor, EntityDefinitions::ComponentId kind, int32_t fallback) {
         const MobActor *mob = mobOf(actor);
-        const json::Value *data = mob == nullptr ? nullptr : mob->getComponent(component);
-        const json::Value *value = data == nullptr ? nullptr : data->get("value");
-        return value == nullptr ? -1 : value->integer(-1);
+        const auto *value = mob == nullptr ? nullptr : mob->getDefinitionVariant(kind);
+        return value == nullptr ? fallback : value->mFilterValue.value_or(fallback);
     }
 }
 
@@ -1051,14 +1050,10 @@ namespace {
             }
             case FilterTestType::IsVariant:
             case FilterTestType::IsMarkVariant: {
-                const MobActor *mob = mobOf(*target);
-                const char *name = filter.mType == FilterTestType::IsVariant ? "minecraft:variant"
-                                                                             : "minecraft:mark_variant";
-                const json::Value *component = mob == nullptr ? nullptr : mob->getComponent(name);
-                const json::Value *current = component == nullptr ? nullptr : component->get("value");
+                using Id = EntityDefinitions::ComponentId;
+                const Id kind = filter.mType == FilterTestType::IsVariant ? Id::Variant : Id::MarkVariant;
                 return hasValue(filter)
-                       && compareNumbers((int64_t) (current == nullptr ? 0 : current->integer(0)), wholeOf(filter),
-                                         filter.mOperator);
+                       && compareNumbers(variantValue(*target, kind, 0), wholeOf(filter), filter.mOperator);
             }
             case FilterTestType::BoolProperty:
             case FilterTestType::EnumProperty:
@@ -1203,7 +1198,7 @@ namespace {
             }
             case FilterTestType::IsSkinId:
                 return hasValue(filter)
-                       && compareNumbers(componentValue(*target, "minecraft:skin_id"), wholeOf(filter),
+                       && compareNumbers(variantValue(*target, EntityDefinitions::ComponentId::SkinId, -1), wholeOf(filter),
                                          filter.mOperator);
             case FilterTestType::HasRangedWeapon: {
                 const std::vector<const ItemStack *> hand = equipmentOf(*target, "hand");

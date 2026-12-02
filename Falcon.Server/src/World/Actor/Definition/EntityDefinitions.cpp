@@ -34,7 +34,8 @@ namespace {
                                       "minecraft:navigation.generic", "minecraft:navigation.walk",
                                       "minecraft:navigation.swim", "minecraft:navigation.climb",
                                       "minecraft:ageable", "minecraft:breedable", "minecraft:is_baby",
-                                      "minecraft:looked_at"};
+                                      "minecraft:looked_at", "minecraft:variant", "minecraft:mark_variant",
+                                      "minecraft:skin_id"};
     static_assert(BUILTIN_NAMES.size() == (size_t) ComponentId::Count);
 
     struct ComponentIds {
@@ -345,6 +346,22 @@ namespace {
             case ComponentId::PushThrough:
                 result.mFields = EntityDefinitions::PushThrough{number(data.get("value")).value_or(0.0f)};
                 break;
+            case ComponentId::Variant:
+            case ComponentId::MarkVariant:
+            case ComponentId::SkinId: {
+                auto &variant = result.mFields.emplace<EntityDefinitions::VariantValue>();
+                const auto *value = data.get("value");
+                if (value != nullptr && value->isNumber()) {
+                    // filtering uses the original number, while actor metadata and NBT use float rounding
+                    const double exact = std::trunc(value->number());
+                    const double rounded = std::trunc((double) (float) value->number());
+                    if (exact >= INT32_MIN && exact <= INT32_MAX)
+                        variant.mFilterValue = (int32_t) exact;
+                    if (rounded >= INT32_MIN && rounded <= INT32_MAX)
+                        variant.mDataValue = (int32_t) rounded;
+                }
+                break;
+            }
             case ComponentId::MovementBasic:
             case ComponentId::MovementAmphibious:
             case ComponentId::MovementFly:

@@ -208,6 +208,9 @@ namespace {
                 "description": {"identifier": "test:typed"},
                 "components": {
                     "minecraft:type_family": {"family": ["base"]},
+                    "minecraft:variant": {"value": 16777217},
+                    "minecraft:mark_variant": {"value": 2.75},
+                    "minecraft:skin_id": {"value": 4},
                     "minecraft:inventory": {"inventory_size": 9},
                     "minecraft:movement": {"value": 0.25},
                     "minecraft:movement.generic": {"max_turn": 17.5},
@@ -219,6 +222,9 @@ namespace {
                 "component_groups": {
                     "first": {
                         "minecraft:type_family": {"family": ["first"]},
+                        "minecraft:variant": {"value": 3},
+                        "minecraft:mark_variant": {},
+                        "minecraft:skin_id": {"value": "invalid"},
                         "minecraft:movement": {"value": 0.5},
                         "minecraft:movement.basic": {"max_turn": 12.5},
                         "minecraft:navigation.generic": {"can_walk": false, "can_swim": false},
@@ -248,12 +254,20 @@ namespace {
             const auto *definition = actor.getDefinition();
             require(definition != nullptr, "test pack entity did not load");
             const auto &filter = *definition->get("events")->get("test:family")->get("filters");
+            const auto variant = json::parse(R"({"test":"is_variant","value":16777217})");
+            const auto mark = json::parse(R"({"test":"is_mark_variant","value":2})");
+            const auto skin = json::parse(R"({"test":"is_skin_id","value":4})");
+            const auto missingSkin = json::parse(R"({"test":"is_skin_id","value":-1})");
             require(actor.getMovementSpeed() == 0.25f && actor.getInventoryCapacity() == 9,
                     "base pack components were not selected");
             require(actor.getMaxTurn() == 17.5f && actor.getJumpPower() == 0.5f && actor.canWalk() && actor.canSwim(),
                     "base movement settings were not selected");
             require(actor.getPushPresets().mUsesOrdinaryFallback && &actor.getPushPresets() == &other.getPushPresets(),
                     "mobs with the same definition did not share the compiled push settings");
+            require(EntityFilter::test(*variant, arena.mOwner, actor) && EntityFilter::test(*mark, arena.mOwner, actor)
+                            && EntityFilter::test(*skin, arena.mOwner, actor)
+                            && actor.getVariant() == 16777216 && actor.saveNbt().getInt("Variant", -1) == 16777216,
+                    "the variant lost its distinct filter and saved value conversions");
             require(!EntityFilter::test(filter, arena.mOwner, actor), "the group filter matched the base family");
             require(actor.getAirSupply() == 65 && !actor.saveNbt().contains("Air"),
                     "the default air supply was rounded or saved incorrectly");
@@ -262,6 +276,10 @@ namespace {
                     "compiled fields were not applied with the group");
             require(actor.getMaxTurn() == 12.5f && !actor.canWalk() && actor.canSwim(),
                     "movement or navigation component precedence changed");
+            require(actor.getVariant() == 3 && !EntityFilter::test(*variant, arena.mOwner, actor)
+                            && !EntityFilter::test(*mark, arena.mOwner, actor)
+                            && EntityFilter::test(*missingSkin, arena.mOwner, actor),
+                    "active variant filters or malformed skin defaults did not follow replacement");
             const auto &presets = actor.getPushPresets();
             require(presets.mReach == 2.5f && !presets.mUsesOrdinaryFallback
                             && PushableByEntity::findPreset(arena.mOwner, actor, presets, other) != nullptr
