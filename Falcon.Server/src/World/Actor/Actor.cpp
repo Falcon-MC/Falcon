@@ -83,35 +83,36 @@ Actor::~Actor() {
 
 void Actor::setOnFire(bool onFire) {
     if (onFire)
-        setFireTicks(std::max(mFireTicks, 160));
+        setFireTicks(std::max(_combatState().mFireTicks, 160));
     else
         extinguish();
 }
 
 void Actor::setFireTicks(int fireTicks) {
-    mFireTicks = std::max(0, std::min(fireTicks, 32767));
-    mFlags.set(ActorFlag::OnFire, mFireTicks > 0);
+    _combatState().mFireTicks = std::max(0, std::min(fireTicks, 32767));
+    mFlags.set(ActorFlag::OnFire, _combatState().mFireTicks > 0);
 }
 
 void Actor::extinguish() {
-    mFireTicks = 0;
+    _combatState().mFireTicks = 0;
     mFlags.set(ActorFlag::OnFire, false);
 }
 
 bool Actor::tickFire() {
-    if (mFireTicks <= 0) {
+    auto &fireTicks = _combatState().mFireTicks;
+    if (fireTicks <= 0) {
         mFlags.set(ActorFlag::OnFire, false);
         return false;
     }
 
-    --mFireTicks;
-    if (mFireTicks <= 0) {
+    --fireTicks;
+    if (fireTicks <= 0) {
         mFlags.set(ActorFlag::OnFire, false);
         return false;
     }
 
     mFlags.set(ActorFlag::OnFire, true);
-    return mFireTicks % 20 == 0;
+    return fireTicks % 20 == 0;
 }
 
 void Actor::_releaseLevelEntity() {
@@ -207,6 +208,8 @@ void Actor::moveToLevel(const Level &level) {
             destination.emplace<StateVector>(entity, movement);
             destination.emplace<ActorMetadataComponent>(
                     entity, std::shared_ptr<ActorMetadataComponent::State>(movement, &mActorState->mMetadata));
+            destination.emplace<ActorCombatComponent>(
+                    entity, std::shared_ptr<ActorCombatComponent::State>(movement, &mActorState->mCombat));
             destination.emplace<ActorAttributesComponent>(
                     entity, std::shared_ptr<ActorAttributes>(movement, &mAttributes));
             destination.emplace<ActorEffectsComponent>(entity, std::shared_ptr<MobEffectManager>(movement, &mEffects));
@@ -290,7 +293,7 @@ bool Actor::catchFireFrom(const Actor &attacker, Difficulty difficulty) {
         return false;
 
     const int fireTicks = 2 * (int) difficulty * 20;
-    if (fireTicks <= mFireTicks)
+    if (fireTicks <= _combatState().mFireTicks)
         return false;
 
     setFireTicks(fireTicks);
@@ -312,19 +315,21 @@ void Actor::tickCombat(int tickDiff) {
         return;
 
     clearKnockbackOverride();
-    mNoDamageTicks = std::max(0, mNoDamageTicks - tickDiff);
-    mAttackTime = std::max(0, mAttackTime - tickDiff);
-    if (mNoDamageTicks == 0)
-        mLastDamageAmount = 0.0f;
+    auto &combat = _combatState();
+    combat.mNoDamageTicks = std::max(0, combat.mNoDamageTicks - tickDiff);
+    combat.mAttackTime = std::max(0, combat.mAttackTime - tickDiff);
+    if (combat.mNoDamageTicks == 0)
+        combat.mLastDamageAmount = 0.0f;
 }
 
 void Actor::knockBack(float x, float z, float force, float verticalLimit) {
-    if (mKnockbackOverride) {
-        if (mKnockbackOverrideUsed)
+    auto &combat = _combatState();
+    if (combat.mKnockbackOverride) {
+        if (combat.mKnockbackOverrideUsed)
             return;
-        mKnockbackOverrideUsed = true;
-        force = mKnockbackHorizontal;
-        verticalLimit = mKnockbackVertical;
+        combat.mKnockbackOverrideUsed = true;
+        force = combat.mKnockbackHorizontal;
+        verticalLimit = combat.mKnockbackVertical;
     }
     const float length = std::sqrt(x * x + z * z);
     if (length <= 0.0f || force <= 0.0f)
@@ -630,7 +635,7 @@ bool Actor::tickHunger(int tickDiff, int difficulty, bool naturalRegeneration) {
 }
 
 void Actor::kill() {
-    mIsDead = true;
+    _combatState().mIsDead = true;
     mEffects.clear();
     // a respawn starts thawed
     mEffects.resetFreezing();
@@ -640,9 +645,10 @@ void Actor::kill() {
     _healthChanged(previous);
     setMotion(Vector3f(0.0f, 0.0f, 0.0f));
     resetFallDistance();
-    mNoDamageTicks = 0;
-    mAttackTime = 0;
-    mLastDamageAmount = 0.0f;
+    auto &combat = _combatState();
+    combat.mNoDamageTicks = 0;
+    combat.mAttackTime = 0;
+    combat.mLastDamageAmount = 0.0f;
 }
 
 float Actor::reduceHealth(float amount) {

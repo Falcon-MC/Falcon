@@ -1307,5 +1307,5 @@ int32_t ServerPlayer::takeDeathExperience(ServerNetworkHandler &owner) {
 
 void ServerPlayer::clearSculkCatalystState() {
     mDeathExperienceTaken = false;
-    mHandledBySculkCatalyst = false;
+    _clearSculkCatalystDeathMarker();
 }
