@@ -11,12 +11,14 @@
 #include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/Component/ActorMetadataComponent.h"
 #include "World/Actor/Component/ActorOwnerComponent.h"
+#include "World/Actor/Component/ActorRideComponent.h"
 #include "World/Actor/Misc/ExperienceOrbActor.h"
 #include "World/Actor/Misc/PaintingActor.h"
 #include "World/Actor/Mob/Hostile/SlimeActor.h"
 #include "World/Actor/Mob/Passive/CowActor.h"
 #include "World/Actor/Movement/ActorMovementSystem.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
+#include "World/Actor/Movement/PlayerPushRequestComponent.h"
 #include "World/Actor/Movement/PostMoveTravelVelocitySystem.h"
 
 #include "World/Actor/Movement/PreMoveTravelVelocitySystem.h"
@@ -364,6 +366,72 @@ namespace {
         require(!second.getActorRegistry().all_of<Kind>(secondEntity), "the tag survived actor destruction");
     }
 
+    void rideStateFollowsTheActor() {
+        Level first("ride-first", 1);
+        ServerActor actor(10, "test:ride");
+        actor.getAttributes() = ActorAttributes::createActorDefaults();
+        actor.setUniqueId(60);
+        actor._setVehicleId(71);
+        actor._addPassenger(75);
+        actor._addPassenger(73);
+        const auto *const passengers = &actor.getPassengers();
+
+        actor.moveToLevel(first);
+        const auto source = actor.getLevelEntity();
+        const auto &movement = source.get<ActorComponents::StateVectorComponent>().mState;
+        const auto &ride = source.get<ActorRideComponent>().mState;
+        const std::weak_ptr<ActorRideComponent::State> lifetime = ride;
+        require(!movement.owner_before(ride) && !ride.owner_before(movement)
+                        && ride->mVehicleId == 71 && &ride->mPassengers == passengers
+                        && *passengers == std::vector<int64_t>{75, 73},
+                "attachment did not retain the detached ride state in the actor backing");
+        ride->mPassengers.push_back(72);
+        actor._removePassenger(73);
+
+        {
+            Level second("ride-second", 1, 0, DimensionType::Nether);
+            actor.moveToLevel(second);
+            const auto destination = actor.getLevelEntity();
+            require(!source && destination.get<ActorRideComponent>().mState == lifetime.lock()
+                            && actor.getUniqueId() == 60 && actor.getRuntimeId() == 10 && actor.getVehicleId() == 71,
+                    "transfer changed the ride backing or external actor identity");
+            require(&actor.getPassengers() == passengers && *passengers == std::vector<int64_t>{75, 72},
+                    "transfer changed the passenger order or invalidated the facade reference");
+
+            const Tag saved = actor.saveNbt();
+            const Tag *links = saved.get("LinksTag");
+            require(links != nullptr && links->isList() && links->getList().size() == 2
+                            && links->getList()[0].getInt("linkID", -1) == 0
+                            && links->getList()[1].getInt("linkID", -1) == 1,
+                    "the ride backing changed the saved seat indexes");
+            ServerActor restored(11, "test:ride");
+            restored.getAttributes() = ActorAttributes::createActorDefaults();
+            restored.loadNbt(saved);
+            require(restored.getPendingPassengers() == *passengers && !restored.hasPassengers() && !restored.isRiding(),
+                    "loading no longer staged the saved passenger links in order");
+        }
+
+        require(!actor.getLevelEntity() && !lifetime.expired() && actor.isRiding() && actor.hasPassengers()
+                        && &actor.getPassengers() == passengers && *passengers == std::vector<int64_t>{75, 72},
+                "level teardown lost the detached ride state");
+        actor._setVehicleId(0);
+        actor._clearPassengers();
+        actor.moveToLevel(first);
+        require(!actor.isRiding() && !actor.hasPassengers() && &actor.getPassengers() == passengers,
+                "reattachment lost detached changes to ride state");
+
+        ServerPlayer player(NetworkIdentifier("ride-push", 61), 61);
+        player.moveToLevel(first);
+        const auto playerEntity = player.getLevelEntity();
+        playerEntity.emplace<PlayerPushRequestComponent>(1, player.getPosition());
+        player._setVehicleId(0);
+        require(playerEntity.all_of<PlayerPushRequestComponent>(), "a no-op ride update invalidated the pending push");
+        player._setVehicleId(actor.getUniqueId());
+        require(!playerEntity.all_of<PlayerPushRequestComponent>()
+                        && playerEntity.get<ActorRideComponent>().mState->mVehicleId == actor.getUniqueId(),
+                "a changed ride link kept its pending player push");
+    }
+
     struct RejectDimensions {
         entt::handle mCandidate;
 
@@ -386,11 +454,14 @@ namespace {
         const auto *const motionReference = &actor.getMotion();
         actor.getFlags().set(ActorFlag::Sprinting, true);
         actor.setNoDamageTicks(5);
+        actor._setVehicleId(41);
+        actor._addPassenger(42);
         const auto *const flagsReference = &actor.getFlags();
         const auto *const attributesReference = &actor.getAttributes();
         const auto *const effectsReference = &actor.getEffects();
         const auto source = actor.getLevelEntity();
         const auto *const combat = source.get<ActorCombatComponent>().mState.get();
+        const auto *const ride = source.get<ActorRideComponent>().mState.get();
 
         RejectDimensions probe;
         const entt::scoped_connection listener{
@@ -412,6 +483,9 @@ namespace {
                 "transfer failure invalidated metadata");
         require(source.get<ActorCombatComponent>().mState.get() == combat && actor.getNoDamageTicks() == 5,
                 "transfer failure invalidated combat state");
+        require(source.get<ActorRideComponent>().mState.get() == ride && actor.getVehicleId() == 41
+                        && &actor.getPassengers() == &ride->mPassengers && ride->mPassengers == std::vector<int64_t>{42},
+                "transfer failure invalidated ride state");
         require(source.get<ActorAttributesComponent>().mAttributes.get() == attributesReference
                         && source.get<ActorEffectsComponent>().mEffects.get() == effectsReference
                         && &actor.getAttributes() == attributesReference && &actor.getEffects() == effectsReference,
@@ -1549,6 +1623,7 @@ int main() {
         metadataFollowsTheActor();
         attributesAndEffectsFollowTheActor();
         combatStateFollowsTheActor();
+        rideStateFollowsTheActor();
         kindTagFollowsTheActor<PlayerComponent>(ActorTypeFlag::PlayerComponent);
         kindTagFollowsTheActor<ItemActorFlagComponent>(ActorTypeFlag::ItemActorFlagComponent);
         kindTagFollowsTheActor<MobFlagComponent>(ActorTypeFlag::MobFlagComponent);

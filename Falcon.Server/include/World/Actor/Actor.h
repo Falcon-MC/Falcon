@@ -6,6 +6,7 @@
 #include "World/Actor/Component/ActorCollisionStateComponent.h"
 #include "World/Actor/Component/ActorCombatComponent.h"
 #include "World/Actor/Component/ActorMetadataComponent.h"
+#include "World/Actor/Component/ActorRideComponent.h"
 #include "World/Actor/Component/StateVectorComponent.h"
 #include "World/Actor/MobEffect.h"
 #include "World/Actor/Player/ExperienceManager.h"
@@ -198,33 +199,33 @@ public:
     }
 
     int64_t getVehicleId() const {
-        return mVehicleId;
+        return mActorState->mRide.mVehicleId;
     }
 
     bool isRiding() const {
-        return mVehicleId != 0;
+        return getVehicleId() != 0;
     }
 
     const std::vector<int64_t> &getPassengers() const {
-        return mPassengers;
+        return mActorState->mRide.mPassengers;
     }
 
     bool hasPassengers() const {
-        return !mPassengers.empty();
+        return !getPassengers().empty();
     }
 
     void _setVehicleId(int64_t vehicleId);
 
     void _addPassenger(int64_t passengerId) {
-        mPassengers.push_back(passengerId);
+        mActorState->mRide.mPassengers.push_back(passengerId);
     }
 
     void _removePassenger(int64_t passengerId) {
-        mPassengers.erase(std::remove(mPassengers.begin(), mPassengers.end(), passengerId), mPassengers.end());
+        std::erase(mActorState->mRide.mPassengers, passengerId);
     }
 
     void _clearPassengers() {
-        mPassengers.clear();
+        mActorState->mRide.mPassengers.clear();
     }
 
     ActorFlags &getFlags() {
@@ -654,8 +655,6 @@ protected:
     uint16_t mTypeFlags = 0;
     uint64_t mRuntimeId;
     int64_t mUniqueId;
-    int64_t mVehicleId = 0;
-    std::vector<int64_t> mPassengers;
     DimensionType mDimension = DimensionType::Overworld;
     uint32_t mWorldId = 0;
     EventBus *mEventBus = nullptr;
@@ -702,6 +701,7 @@ private:
         ActorComponents::StateVectorComponent::State mMovement;
         ActorMetadataComponent::State mMetadata;
         ActorCombatComponent::State mCombat;
+        ActorRideComponent::State mRide;
         ActorAttributes mAttributes;
         MobEffectManager mEffects;
     };

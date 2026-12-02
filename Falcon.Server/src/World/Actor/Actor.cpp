@@ -163,10 +163,10 @@ entt::const_handle Actor::getLevelEntity() const {
 }
 
 void Actor::_setVehicleId(int64_t vehicleId) {
-    if (mVehicleId != vehicleId) {
+    if (getVehicleId() != vehicleId) {
         if (const auto entity = getLevelEntity())
             entity.remove<PlayerPushRequestComponent>();
-        mVehicleId = vehicleId;
+        mActorState->mRide.mVehicleId = vehicleId;
     }
 }
 
@@ -210,6 +210,8 @@ void Actor::moveToLevel(const Level &level) {
                     entity, std::shared_ptr<ActorMetadataComponent::State>(movement, &mActorState->mMetadata));
             destination.emplace<ActorCombatComponent>(
                     entity, std::shared_ptr<ActorCombatComponent::State>(movement, &mActorState->mCombat));
+            destination.emplace<ActorRideComponent>(
+                    entity, std::shared_ptr<ActorRideComponent::State>(movement, &mActorState->mRide));
             destination.emplace<ActorAttributesComponent>(
                     entity, std::shared_ptr<ActorAttributes>(movement, &mAttributes));
             destination.emplace<ActorEffectsComponent>(entity, std::shared_ptr<MobEffectManager>(movement, &mEffects));
