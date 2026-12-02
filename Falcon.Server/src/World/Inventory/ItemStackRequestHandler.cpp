@@ -34,12 +34,15 @@
 #include <random>
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace {
+
+    using ItemCounts = std::map<std::pair<std::string, int32_t>, int32_t>;
 
     bool isTradeSlot(ContainerSlotType container) {
         return container == ContainerSlotType::Trade2Ingredient1 || container == ContainerSlotType::Trade2Ingredient2
@@ -78,6 +81,9 @@ namespace {
         std::vector<int32_t> mCraftingConsumed;
         int mCraftingGridWidth = 0;
         bool mCraftingActive = false;
+        bool mAutoCraft = false;
+        bool mAutoCraftResultSeen = false;
+        ItemCounts mAutoCraftIngredients;
         bool mCraftRecipeSeen = false;
         bool mCreatedOutputActive = false;
         bool mCreatedOutputCreative = false;
@@ -712,7 +718,16 @@ namespace {
             return false;
         }
 
-        if (context.mCraftingActive && action.mType == ItemStackRequestActionType::Consume) {
+        if (context.mAutoCraft && action.mType == ItemStackRequestActionType::Consume) {
+            if (!isInventorySlot(action.mSource.mContainerName.mContainer))
+                return false;
+            context.mAutoCraftIngredients[{source->mDefinition->getIdentifier(), source->mDamage}] += action.mCount;
+            if (context.mObserveCraft) {
+                ItemStack ingredient = *source;
+                ingredient.mCount = action.mCount;
+                context.mCraftInputs.push_back(std::move(ingredient));
+            }
+        } else if (context.mCraftingActive && action.mType == ItemStackRequestActionType::Consume) {
             const int gridSlot = craftingSlotIndex(action.mSource.mContainerName.mContainer, action.mSource.mSlot,
                                                    context.mCraftingGridWidth);
             if (gridSlot < 0 || (size_t) gridSlot >= context.mCraftingRequired.size()
@@ -1214,13 +1229,99 @@ namespace {
     }
 
     // summed by kind: one result item per kind and count, however the client split them
-    std::map<std::pair<std::string, int32_t>, int32_t> countByKind(const std::vector<ItemStack> &items) {
-        std::map<std::pair<std::string, int32_t>, int32_t> counts;
+    ItemCounts countByKind(const std::vector<ItemStack> &items) {
+        ItemCounts counts;
         for (const ItemStack &item: items) {
             if (!item.isAir() && item.mDefinition != nullptr && item.mCount > 0)
                 counts[{item.mDefinition->getIdentifier(), item.mDamage}] += item.mCount;
         }
         return counts;
+    }
+
+    bool validateAutoCraft(RequestContext &context) {
+        if (context.mAutoCraftIngredients.empty())
+            return false;
+        const size_t sourceIndex = (*context.mRecipeSourceIndices)[(size_t) context.mCraftRecipeId - 1];
+        const int gridWidth = context.mCraftingGridWidth;
+        std::vector<CraftingIngredientData> required;
+        if (sourceIndex < CraftingRecipeTable::getRecipeCount()) {
+            const CraftingRecipeData &recipe = CraftingRecipeTable::getRecipes()[sourceIndex];
+            if (recipe.mWidth > gridWidth || recipe.mHeight > gridWidth
+                || recipe.mIngredientCount > (uint32_t) CraftingGrid::getSize(gridWidth))
+                return false;
+            const CraftingIngredientData *ingredients = CraftingRecipeTable::getIngredients() + recipe.mIngredientOffset;
+            required.assign(ingredients, ingredients + recipe.mIngredientCount);
+            context.mCraftingMatch.mRecipe = &recipe;
+        } else {
+            const size_t customIndex = sourceIndex - CraftingRecipeTable::getRecipeCount();
+            const auto &recipes = CustomContentRegistry::getInstance().getRecipes();
+            if (customIndex >= recipes.size())
+                return false;
+            const CustomRecipe &recipe = recipes[customIndex];
+            if (recipe.mWidth > gridWidth || recipe.mHeight > gridWidth
+                || recipe.mInputs.size() > (size_t) CraftingGrid::getSize(gridWidth))
+                return false;
+            for (const CustomRecipeIngredient &ingredient: recipe.mInputs) {
+                if (!ingredient.mEmpty)
+                    required.push_back({ingredient.mItemId.c_str(), -1, ingredient.mCount});
+            }
+        }
+
+        ItemCounts &consumed = context.mAutoCraftIngredients;
+        // fixed variants get first pick when the same item is also required with any aux value
+        for (const CraftingIngredientData &ingredient: required) {
+            if (ingredient.mItemId == nullptr || ingredient.mAuxValue < 0)
+                continue;
+            const auto found = consumed.find({ingredient.mItemId, ingredient.mAuxValue});
+            const int64_t count = (int64_t) ingredient.mCount * context.mCraftRepetitions;
+            if (count <= 0 || found == consumed.end() || found->second < count)
+                return false;
+            found->second -= (int) count;
+        }
+        for (const CraftingIngredientData &ingredient: required) {
+            if (ingredient.mItemId == nullptr || ingredient.mAuxValue >= 0)
+                continue;
+            int64_t remaining = (int64_t) ingredient.mCount * context.mCraftRepetitions;
+            if (remaining <= 0)
+                return false;
+            for (auto &[key, count]: consumed) {
+                if (key.first != ingredient.mItemId)
+                    continue;
+                const int used = (int) std::min<int64_t>(count, remaining);
+                count -= used;
+                remaining -= used;
+            }
+            if (remaining != 0)
+                return false;
+        }
+        return std::all_of(consumed.begin(), consumed.end(), [](const auto &entry) { return entry.second == 0; });
+    }
+
+    bool handleAutoCraftAction(RequestContext &context, const ItemStackRequestAction &action) {
+        switch (action.mType) {
+            case ItemStackRequestActionType::CraftResultsDeprecated:
+                if (context.mAutoCraftResultSeen || context.mCraftingActive || !context.mAutoCraftIngredients.empty()
+                    || action.mTimesCrafted <= 0 || action.mTimesCrafted > 255)
+                    return false;
+                // the recipe book includes the completed batch size in its predicted result
+                context.mAutoCraftResultSeen = true;
+                context.mCraftRepetitions = action.mTimesCrafted;
+                context.mCreatedOutput.mCount = context.mCraftedRecipeOutput.mCount * context.mCraftRepetitions;
+                return true;
+            case ItemStackRequestActionType::Consume:
+                return !context.mCraftingActive;
+            case ItemStackRequestActionType::Take:
+            case ItemStackRequestActionType::Place:
+                if (action.mSource.mContainerName.mContainer != ContainerSlotType::CreatedOutput
+                    || (!isInventorySlot(action.mDestination.mContainerName.mContainer)
+                        && action.mDestination.mContainerName.mContainer != ContainerSlotType::Cursor))
+                    return false;
+                if (!context.mCraftingActive)
+                    context.mCraftingActive = validateAutoCraft(context);
+                return context.mCraftingActive;
+            default:
+                return false;
+        }
     }
 
     // the chemistry screens never became server authoritative: the client names its results, and each table's
@@ -1457,7 +1558,7 @@ namespace {
         }
 
         const int32_t netId = action.mRecipeNetworkId;
-        if (context.mRecipeSourceIndices == nullptr || netId <= 0
+        if (context.mRecipeSourceIndices == nullptr || netId <= 0 || (size_t) netId > context.mRecipeOutputs->size()
             || (size_t) netId > context.mRecipeSourceIndices->size()) {
             return false;
         }
@@ -1470,6 +1571,27 @@ namespace {
         const int repetitions = action.mNumberOfRequestedCrafts <= 0 ? 1 : action.mNumberOfRequestedCrafts;
         if (repetitions > 256) {
             return false;
+        }
+
+        if (action.mType == ItemStackRequestActionType::CraftRecipeAuto
+            && std::any_of(context.mRequest->mActions.begin(), context.mRequest->mActions.end(),
+                           [](const ItemStackRequestAction &entry) {
+                               return entry.mType == ItemStackRequestActionType::Consume
+                                      && isInventorySlot(entry.mSource.mContainerName.mContainer);
+                           })) {
+            if (output.mCount <= 0 || output.mCount > std::numeric_limits<int>::max() / 256)
+                return false;
+            context.mAutoCraft = true;
+            context.mCraftingGridWidth = context.mCraftingTableOpen ? CraftingGrid::TABLE_WIDTH
+                                                                   : CraftingGrid::SMALL_WIDTH;
+            context.mCraftRepetitions = repetitions;
+            context.mCraftRecipeId = netId;
+            context.mCraftedRecipeOutput = output;
+            context.mCraftedRecipe = true;
+            context.mCreatedOutput = output;
+            context.mCreatedOutput.mCount *= repetitions;
+            context.mCreatedOutputActive = true;
+            return true;
         }
 
         bool tableHasItems = false;
@@ -1630,6 +1752,13 @@ namespace {
 
     bool applyAction(PlayerInventory &inventory, RequestContext &context, const ItemStackRequestAction &action,
                      std::vector<TouchedSlot> &touched) {
+        if (context.mAutoCraft) {
+            if (!handleAutoCraftAction(context, action))
+                return false;
+            if (action.mType == ItemStackRequestActionType::CraftResultsDeprecated)
+                return true;
+        }
+
         if (context.mGrindstoneActive) {
             switch (action.mType) {
                 case ItemStackRequestActionType::Take:
