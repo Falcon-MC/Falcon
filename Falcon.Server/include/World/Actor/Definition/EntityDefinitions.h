@@ -4,6 +4,7 @@
 #include "World/Actor/AI/Goal/BehaviorItems.h"
 #include "World/Actor/Definition/EntityFilter.h"
 #include "Core/Json/Json.h"
+#include "Core/Math/Vector3f.h"
 
 #include <cstdint>
 #include <map>
@@ -26,7 +27,8 @@ public:
         EntitySensor, EnvironmentSensor, HurtOnCondition, TargetNearbySensor, PushThrough,
         MovementBasic, MovementAmphibious, MovementFly, MovementGeneric, MovementHover, MovementJump, MovementSkip,
         MovementSway, StaticJump, NavigationGeneric, NavigationWalk, NavigationSwim, NavigationClimb,
-        Ageable, Breedable, IsBaby, LookedAt, Variant, MarkVariant, SkinId, SpawnEntity, OnEquipmentChanged, Count
+        Ageable, Breedable, IsBaby, LookedAt, Variant, MarkVariant, SkinId, SpawnEntity, OnEquipmentChanged,
+        Rideable, Count
     };
 
     struct NumericValue {
@@ -226,6 +228,20 @@ public:
         std::vector<Entry> mEntries;
     };
 
+    struct Rideable {
+        struct Seat {
+            std::optional<Vector3f> mPosition;
+            int32_t mMinimumRiders = 0;
+            std::optional<int32_t> mMaximumRiders;
+        };
+
+        std::vector<Seat> mSeats;
+        std::optional<std::string> mOnRiderEnter;
+        std::optional<std::string> mOnRiderExit;
+        bool mSingleSeat = false;
+        bool mDismountOnTop = false;
+    };
+
     struct Component {
         uint32_t mId;
         const json::Value *mJson;
@@ -235,7 +251,7 @@ public:
                      MovementControl, StaticJump, NavigationCapabilities, Ageable,
                      std::shared_ptr<const Breedable>, std::shared_ptr<const LookedAt>,
                      std::shared_ptr<const PushableByEntityPresets>, VariantValue, SpawnEntity,
-                     OnEquipmentChanged> mFields;
+                     OnEquipmentChanged, std::shared_ptr<const Rideable>> mFields;
     };
 
     using ComponentGroup = std::vector<Component>;

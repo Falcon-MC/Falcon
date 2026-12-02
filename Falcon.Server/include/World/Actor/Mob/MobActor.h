@@ -904,7 +904,9 @@ private:
 
     bool _tryTrade(ServerNetworkHandler &owner, ServerPlayer &player);
 
-    const json::Value *_seatFor(size_t index, size_t passengerCount) const;
+    const EntityDefinitions::Rideable *_rideable() const;
+
+    const EntityDefinitions::Rideable::Seat *_seatFor(size_t index, size_t passengerCount) const;
 
     float _rolledValue(const EntityDefinitions::NumericValue *component, float &rolled, float fallback) const;
 

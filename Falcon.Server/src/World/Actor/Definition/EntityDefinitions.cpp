@@ -37,7 +37,8 @@ namespace {
                                       "minecraft:navigation.swim", "minecraft:navigation.climb",
                                       "minecraft:ageable", "minecraft:breedable", "minecraft:is_baby",
                                       "minecraft:looked_at", "minecraft:variant", "minecraft:mark_variant",
-                                      "minecraft:skin_id", "minecraft:spawn_entity", "minecraft:on_equipment_changed"};
+                                      "minecraft:skin_id", "minecraft:spawn_entity", "minecraft:on_equipment_changed",
+                                      "minecraft:rideable"};
     static_assert(BUILTIN_NAMES.size() == (size_t) ComponentId::Count);
 
     struct ComponentIds {
@@ -110,7 +111,7 @@ namespace {
         return value == nullptr ? fallback : value->boolean(fallback);
     }
 
-    int32_t sensorCount(const json::Value *value, int32_t fallback) {
+    int32_t truncatedCount(const json::Value *value, int32_t fallback) {
         const float count = number(value).value_or((float) fallback);
         return std::isnan(count) ? fallback
                                  : (int32_t) std::clamp((double) count, (double) INT32_MIN, (double) INT32_MAX);
@@ -143,7 +144,7 @@ namespace {
             const auto *event = subsensor->get("event");
             sensor.mSubsensors.push_back({
                 horizontal, vertical, number(subsensor->get("y_offset")).value_or(0.0f),
-                sensorCount(subsensor->get("minimum_count"), 1), sensorCount(subsensor->get("maximum_count"), -1),
+                truncatedCount(subsensor->get("minimum_count"), 1), truncatedCount(subsensor->get("maximum_count"), -1),
                 number(subsensor->get("cooldown")).value_or(-1.0f),
                 event == nullptr ? std::nullopt : std::optional(event->string()),
                 EntityFilter::compile(subsensor->get("event_filters"))});
@@ -277,6 +278,44 @@ namespace {
         return settings;
     }
 
+    EntityDefinitions::Rideable::Seat compileSeat(const json::Value &seat) {
+        EntityDefinitions::Rideable::Seat result;
+        if (const auto *position = seat.get("position");
+            position != nullptr && position->isArray() && position->mArray.size() >= 3) {
+            result.mPosition.emplace(number(position->mArray[0].get()).value_or(0.0f),
+                                     number(position->mArray[1].get()).value_or(0.0f),
+                                     number(position->mArray[2].get()).value_or(0.0f));
+        }
+
+        result.mMinimumRiders = truncatedCount(seat.get("min_rider_count"), 0);
+        const auto *maximum = seat.get("max_rider_count");
+        if (const auto count = number(maximum); count && !std::isnan(*count))
+            result.mMaximumRiders = truncatedCount(maximum, 0);
+        return result;
+    }
+
+    std::shared_ptr<const EntityDefinitions::Rideable> compileRideable(const json::Value &data) {
+        auto rideable = std::make_shared<EntityDefinitions::Rideable>();
+        if (const auto *mode = data.get("dismount_mode"))
+            rideable->mDismountOnTop = mode->string() == "on_top_center";
+        if (const auto *event = data.get("on_rider_enter_event"))
+            rideable->mOnRiderEnter = event->string();
+        if (const auto *event = data.get("on_rider_exit_event"))
+            rideable->mOnRiderExit = event->string();
+
+        if (const auto *seats = data.get("seats")) {
+            if (seats->isArray()) {
+                rideable->mSeats.reserve(seats->mArray.size());
+                for (const auto &seat: seats->mArray)
+                    rideable->mSeats.push_back(compileSeat(*seat));
+            } else {
+                rideable->mSingleSeat = true;
+                rideable->mSeats.push_back(compileSeat(*seats));
+            }
+        }
+        return rideable;
+    }
+
     EntityDefinitions::Component compileComponent(uint32_t id, const json::Value &data) {
         EntityDefinitions::Component result{id, &data, {}};
         switch ((ComponentId) id) {
@@ -330,6 +369,9 @@ namespace {
                 }
                 break;
             }
+            case ComponentId::Rideable:
+                result.mFields = compileRideable(data);
+                break;
             case ComponentId::Strength:
                 result.mFields = EntityDefinitions::Strength{number(data.get("value")).value_or(0.0f),
                     number(data.get("max")).value_or(5.0f)};

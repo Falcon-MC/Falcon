@@ -196,7 +196,6 @@ namespace {
     const char *const TRADE_RESUPPLY_COMPONENT = "minecraft:trade_resupply";
     const char *const TAMEMOUNT_COMPONENT = "minecraft:tamemount";
     const char *const JUMP_STRENGTH_COMPONENT = "minecraft:horse.jump_strength";
-    const char *const DISMOUNT_ON_TOP_CENTER = "on_top_center";
     const char *const PLAYER_FAMILY = "player";
     const char *const MAD_SOUND = "mad";
     const int32_t DEFAULT_TEMPER_ATTEMPT_MOD = 5;
@@ -1977,44 +1976,42 @@ bool MobActor::_tryMount(ServerNetworkHandler &owner, ServerPlayer &player) {
     return RideSystem::mount(owner, player, *this, true);
 }
 
-const json::Value *MobActor::_seatFor(size_t index, size_t passengerCount) const {
-    const json::Value *rideable = getComponent(RIDEABLE_COMPONENT);
-    const json::Value *seats = rideable == nullptr ? nullptr : rideable->get("seats");
-    if (seats == nullptr)
+const EntityDefinitions::Rideable *MobActor::_rideable() const {
+    const auto *fields = _fields<std::shared_ptr<const EntityDefinitions::Rideable>>(ComponentId::Rideable);
+    return fields == nullptr ? nullptr : fields->get();
+}
+
+const EntityDefinitions::Rideable::Seat *MobActor::_seatFor(size_t index, size_t passengerCount) const {
+    const auto *rideable = _rideable();
+    if (rideable == nullptr)
         return nullptr;
 
-    if (!seats->isArray())
-        return seats;
+    if (rideable->mSingleSeat)
+        return &rideable->mSeats.front();
 
-    size_t applicable = 0;
-    for (const std::unique_ptr<json::Value> &seat: seats->mArray) {
-        const int32_t minimum = (int32_t) numberIn(seat.get(), "min_rider_count", 0.0f);
-        const int32_t maximum = (int32_t) numberIn(seat.get(), "max_rider_count", (float) passengerCount);
-        if ((int32_t) passengerCount < minimum || (int32_t) passengerCount > maximum)
+    const auto count = (int32_t) passengerCount;
+    for (const auto &seat: rideable->mSeats) {
+        if (count < seat.mMinimumRiders || (seat.mMaximumRiders && count > *seat.mMaximumRiders))
             continue;
 
-        if (applicable == index)
-            return seat.get();
-        applicable++;
+        if (index-- == 0)
+            return &seat;
     }
     return nullptr;
 }
 
 Vector3f MobActor::getSeatOffset(size_t index, size_t passengerCount) const {
-    const json::Value *seat = _seatFor(index, passengerCount);
-    const json::Value *position = seat == nullptr ? nullptr : seat->get("position");
-    if (position == nullptr || !position->isArray() || position->mArray.size() < 3)
+    const auto *seat = _seatFor(index, passengerCount);
+    if (seat == nullptr || !seat->mPosition)
         return ServerActor::getSeatOffset(index, passengerCount);
 
-    return Vector3f((float) position->mArray[0]->number(0.0) * mScale,
-                    (float) position->mArray[1]->number(0.0) * mScale,
-                    (float) position->mArray[2]->number(0.0) * mScale);
+    const Vector3f &position = *seat->mPosition;
+    return Vector3f(position.x * mScale, position.y * mScale, position.z * mScale);
 }
 
 Vector3f MobActor::getDismountPosition(size_t index, size_t passengerCount) const {
-    const json::Value *rideable = getComponent(RIDEABLE_COMPONENT);
-    const json::Value *mode = rideable == nullptr ? nullptr : rideable->get("dismount_mode");
-    if (mode == nullptr || mode->string() != DISMOUNT_ON_TOP_CENTER)
+    const auto *rideable = _rideable();
+    if (rideable == nullptr || !rideable->mDismountOnTop)
         return ServerActor::getDismountPosition(index, passengerCount);
 
     const Vector3f position = getPosition();
@@ -2025,20 +2022,18 @@ void MobActor::onPassengerAdded(ServerNetworkHandler &owner, Actor &passenger) {
     RideControlSystem::reset(*this);
     getNavigation().stop(*this);
 
-    const json::Value *rideable = getComponent(RIDEABLE_COMPONENT);
-    const json::Value *event = rideable == nullptr ? nullptr : rideable->get("on_rider_enter_event");
-    if (event != nullptr)
-        fireEvent(owner, event->string(), &passenger);
+    const auto *rideable = _rideable();
+    if (rideable != nullptr && rideable->mOnRiderEnter)
+        fireEvent(owner, *rideable->mOnRiderEnter, &passenger);
 }
 
 void MobActor::onPassengerRemoved(ServerNetworkHandler &owner, Actor &passenger) {
     RideControlSystem::reset(*this);
     _setFlag(owner, ActorFlag::Rearing, false);
 
-    const json::Value *rideable = getComponent(RIDEABLE_COMPONENT);
-    const json::Value *event = rideable == nullptr ? nullptr : rideable->get("on_rider_exit_event");
-    if (event != nullptr)
-        fireEvent(owner, event->string(), &passenger);
+    const auto *rideable = _rideable();
+    if (rideable != nullptr && rideable->mOnRiderExit)
+        fireEvent(owner, *rideable->mOnRiderExit, &passenger);
 }
 
 bool MobActor::isMountTaming() const {
