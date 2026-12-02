@@ -16,8 +16,11 @@
 #include "World/Actor/DynamicPropertyStore.h"
 #include "World/Actor/ActorClassRegistry.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/Mob/Component/MobShooter.h"
+#include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Actor/Movement/BandwidthOptimization.h"
+#include "World/Actor/Movement/PlayerPushRequestComponent.h"
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Misc/PaintingActor.h"
@@ -68,6 +71,9 @@
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/Handler/ItemActorHandler.h"
 #include "Scripting/Content/CustomContentRegistry.h"
+
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
 
 #include <algorithm>
 #include "Network/Handler/ChunkStreamHandler.h"
@@ -2033,9 +2039,75 @@ void ServerNetworkHandler::_flushExplosions() {
     mPendingExplosions.clear();
 }
 
+bool ServerNetworkHandler::_queuePostMoveMobPush(ServerActor &actor) {
+    if (&actor != mMovingActor)
+        return false;
+
+    const entt::const_handle entity = std::as_const(actor).getLevelEntity();
+    if (!entity || !entity.all_of<MobFlagComponent>()
+        || !static_cast<const MobActor &>(actor).getPushPresets().mPresets.empty())
+        return false;
+
+    mPostMoveMobPushes.push_back({actor.getUniqueId(), entity.registry(), entity.entity()});
+    return true;
+}
+
+MobActor *ServerNetworkHandler::_resolvePostMoveMob(const ActorTickMembership &queued) {
+    auto *actor = getActor(queued.mUniqueId);
+    if (actor == nullptr)
+        return nullptr;
+
+    const auto entity = actor->getLevelEntity();
+    if (entity.registry() != queued.mRegistry || entity.entity() != queued.mEntity
+        || !entity.all_of<MobFlagComponent>())
+        return nullptr;
+
+    return static_cast<MobActor *>(actor);
+}
+
+void ServerNetworkHandler::_applyPostMoveMobPushes() {
+    if (mPostMoveMobPushes.empty())
+        return;
+
+    ProfilerScopedSection physics(mProfiler, ProfilerSection::ActorPhysics, true);
+    // earlier queries may have indexed actors before they crossed a chunk boundary
+    mActorIndexDirty = true;
+    for (const ActorTickMembership &queued: mPostMoveMobPushes) {
+        auto *mob = _resolvePostMoveMob(queued);
+        if (mob != nullptr && mob->isAlive() && !mob->isExpired())
+            ActorPushSystem::applyAfterMove(*this, *mob);
+    }
+    mPostMoveMobPushes.clear();
+}
+
+void ServerNetworkHandler::_applyPostMovePlayerPushes() {
+    if (mPostMovePlayerPushes.empty())
+        return;
+
+    ProfilerScopedSection physics(mProfiler, ProfilerSection::ActorPhysics, true);
+    mActorIndexDirty = true;
+    const auto getPendingPlayer = [this](const PlayerPushMembership &queued) -> ServerPlayer * {
+        auto *player = _getPlayer(queued.mNetworkId);
+        if (player == nullptr || player->getUniqueId() != queued.mActor.mUniqueId)
+            return nullptr;
+        const auto entity = player->getLevelEntity();
+        return entity.registry() == queued.mActor.mRegistry && entity.entity() == queued.mActor.mEntity && entity
+                       ? player : nullptr;
+    };
+    for (const auto &queued: mPostMovePlayerPushes) {
+        auto *player = getPendingPlayer(queued);
+        if (player != nullptr && ActorPushSystem::hasPlayerPushRequest(*this, *player))
+            ActorPushSystem::applyAfterPlayerMove(*this, *player);
+        if (auto *remaining = getPendingPlayer(queued))
+            remaining->getLevelEntity().remove<PlayerPushRequestComponent>();
+    }
+    mPostMovePlayerPushes.clear();
+}
+
 void ServerNetworkHandler::tickActors() {
     mActorIndexDirty = true;
     mTickingActors = true;
+    mPostMoveMobPushes.clear();
     // the moves of a crowd leave together at the end of the pass
     mNetworkHandler->cork();
     std::vector<int64_t> expired;
@@ -2489,13 +2561,18 @@ void ServerNetworkHandler::tickActors() {
             continue;
         }
 
+        mMovingActor = &actor;
         actor.tick(*this);
+        mMovingActor = nullptr;
         if (actor.isAlive() && !actor.isExpired())
             ServerAnimations::tick(*this, actor);
 
         if (actor.isExpired())
             expired.push_back(actorId);
     }
+
+    _applyPostMoveMobPushes();
+    _applyPostMovePlayerPushes();
 
     std::vector<int64_t> expiredClouds;
     // ids first: an effect can kill, and the death's script events can spawn another cloud

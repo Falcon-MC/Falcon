@@ -298,7 +298,7 @@ public:
         return mActors;
     }
 
-    // index rebuilt at most once per tick: positions can lag one tick; callers check exact distances
+    // bucket membership can lag between rebuilds; callers check exact distances
     template <typename Visitor>
     void forEachActorNear(const Vector3f &position, float radius, Visitor &&visit) {
         // a walk nested in a visitor (a collision query) keeps the index: a refresh clears the outer walk's buckets
@@ -1133,6 +1133,7 @@ public:
     void closeDataDrivenScreen(ServerPlayer &player, int32_t formId);
 
 private:
+    friend class ActorMovementSystem;
     friend class MovementInputProbe;
     friend class ServerTickProbe;
 
@@ -1303,7 +1304,7 @@ private:
 
     void _tickWeather(World &world);
 
-    void _applyPendingPlayerMove(ServerPlayer &player);
+    bool _applyPendingPlayerMove(ServerPlayer &player);
 
     void _tickPlayer(ServerPlayer &player);
 
@@ -1450,7 +1451,24 @@ private:
     int32_t mPackHoldTicks = 0;
     bool mJoinedTracked = false;
     std::vector<ActorChange> mActorChanges;
+    struct ActorTickMembership {
+        int64_t mUniqueId;
+        const entt::registry *mRegistry;
+        entt::entity mEntity;
+    };
+    bool _queuePostMoveMobPush(ServerActor &actor);
+    void _applyPostMoveMobPushes();
+    void _applyPostMovePlayerPushes();
+    MobActor *_resolvePostMoveMob(const ActorTickMembership &queued);
+
     bool mTickingActors = false;
+    const ServerActor *mMovingActor = nullptr;
+    std::vector<ActorTickMembership> mPostMoveMobPushes;
+    struct PlayerPushMembership {
+        NetworkIdentifier mNetworkId;
+        ActorTickMembership mActor;
+    };
+    std::vector<PlayerPushMembership> mPostMovePlayerPushes;
     std::unordered_map<uint64_t, int64_t> mActorUniqueIdsByRuntimeId;
     std::unordered_set<int64_t> mVehiclesWithPendingPassengers;
     uint32_t mActorUniqueIdCounter = 0;

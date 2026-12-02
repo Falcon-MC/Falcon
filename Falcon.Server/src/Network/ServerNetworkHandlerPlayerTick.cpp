@@ -1,6 +1,7 @@
 #include "Network/ServerNetworkHandler.h"
 
 #include "World/Actor/ActorFlags.h"
+#include "World/Actor/Movement/PlayerPushRequestComponent.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/Systems/BlockContactSystem.h"
 #include "World/Level/Block/Systems/FurnaceSystem.h"
@@ -13,6 +14,9 @@
 #include "Network/Handler/MovementHandler.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "Protocol/Packets/PlayerAuthInputPacket.h"
+
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
 
 #include <chrono>
 
@@ -46,7 +50,7 @@ namespace {
     };
 }
 
-void ServerNetworkHandler::_applyPendingPlayerMove(ServerPlayer &player) {
+bool ServerNetworkHandler::_applyPendingPlayerMove(ServerPlayer &player) {
     EventSignal<PlayerMoveBeforeEvent> &move = mEventBus.before().mPlayerMove;
     if (player.hasPendingMove() && player.getPendingMovePosition() != player.getPosition() && move.hasSubscribers()) {
         PlayerMoveBeforeEvent moveEvent(player, player.getPosition(), player.getPendingMovePosition());
@@ -74,7 +78,9 @@ void ServerNetworkHandler::_applyPendingPlayerMove(ServerPlayer &player) {
                                                                            player.getPosition(), &player));
         }
         player.clearPendingMove();
+        return true;
     }
+    return false;
 }
 
 void ServerNetworkHandler::_tickPlayer(ServerPlayer &player) {
@@ -98,6 +104,9 @@ void ServerNetworkHandler::_tickPlayer(ServerPlayer &player) {
             return;
         MovementHandler::requestFlight(*this, player.getNetworkIdentifier(), player, flying);
     };
+    size_t committedInputs = 0;
+    entt::handle pushEntity;
+    Vector3f pushPosition;
     for (size_t step = 0; step < steps; ++step) {
         if (player.isDead() || player.isAwaitingDimensionAck()) {
             inputs.clearPending();
@@ -109,9 +118,17 @@ void ServerNetworkHandler::_tickPlayer(ServerPlayer &player) {
         bool flying;
         while (inputs.takeFlightRequest(packet->mTick, false, flying))
             applyFlightRequest(flying);
+        const auto inputEntity = player.getLevelEntity();
+        const bool wasRiding = player.isRiding();
         MovementHandler::handlePlayerAuthInput(*this, player.getNetworkIdentifier(), player, *packet);
         // collision state, position and plugin cancellation settle before the next replay step
-        _applyPendingPlayerMove(player);
+        if (_applyPendingPlayerMove(player)) {
+            ++committedInputs;
+            if (committedInputs == 1 && !wasRiding && !player.isRiding() && inputEntity == player.getLevelEntity()) {
+                pushEntity = inputEntity;
+                pushPosition = player.getPosition();
+            }
+        }
         while (inputs.takeFlightRequest(packet->mTick, true, flying))
             applyFlightRequest(flying);
     }
@@ -127,7 +144,14 @@ void ServerNetworkHandler::_tickPlayer(ServerPlayer &player) {
     ElytraItem::tickGliding(*this, player);
     FurnaceSystem::tick(*this, player);
 
-    _applyPendingPlayerMove(player);
+    const bool committedOtherMove = _applyPendingPlayerMove(player);
+    // only a single committed input maps to the ordinary world movement phase
+    if (!committedOtherMove && committedInputs == 1 && pushEntity == player.getLevelEntity() && pushEntity
+        && !player.isSpectator() && !player.isRiding() && player.getPosition() == pushPosition) {
+        pushEntity.emplace_or_replace<PlayerPushRequestComponent>(mCurrentTick, pushPosition);
+        mPostMovePlayerPushes.push_back({player.getNetworkIdentifier(),
+                                        {player.getUniqueId(), pushEntity.registry(), pushEntity.entity()}});
+    }
 
     _handleVoidDamage(player);
     _handleSuffocationDamage(player);
