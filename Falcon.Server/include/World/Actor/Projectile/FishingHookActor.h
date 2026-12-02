@@ -12,7 +12,7 @@ public:
     FishingHookActor(uint64_t runtimeId, const std::string &identifier);
 
     ActorSize getSize() const override {
-        return ActorSize{0.15f, 0.15f};
+        return nominalSizeOr({0.15f, 0.15f});
     }
 
     void tick(ServerNetworkHandler &owner) override;

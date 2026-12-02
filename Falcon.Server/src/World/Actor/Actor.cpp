@@ -3,6 +3,7 @@
 #include "World/Actor/Component/ActorComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Actor/ServerActor.h"
 #include "World/Item/EnchantmentData.h"
 #include "World/Item/ItemEnchantments.h"
 #include "World/Level/Level.h"
@@ -69,7 +70,9 @@ const float Actor::EXHAUSTION_PER_UNIT = 4.0f;
 const float Actor::FALL_DAMAGE_THRESHOLD = 3.0f;
 
 Actor::Actor(uint64_t runtimeId)
-        : mRuntimeId(runtimeId), mUniqueId((int64_t) runtimeId), mEffects(*this), mLevelEntity(entt::null) {}
+        : mRuntimeId(runtimeId), mUniqueId((int64_t) runtimeId), mEffects(*this),
+          mDetachedStateVector(std::make_shared<ActorComponents::StateVectorComponent::State>()),
+          mLevelEntity(entt::null) {}
 
 Actor::~Actor() {
     _releaseLevelEntity();
@@ -112,7 +115,18 @@ void Actor::_releaseLevelEntity() {
     if (mActorRegistry == nullptr)
         return;
 
-    mActorRegistry->destroy(mLevelEntity);
+    entt::registry &registry = *mActorRegistry;
+    const entt::entity entity = mLevelEntity;
+    _resetLevelEntity();
+    registry.destroy(entity);
+}
+
+void Actor::_resetLevelEntity() {
+    mDetachedStateVector = mActorRegistry->get<ActorComponents::StateVectorComponent>(mLevelEntity).mState;
+    mDetachedCollisionState = *mCollisionState;
+    mCollisionState = &mDetachedCollisionState;
+    mDetachedSize = mNominalDimensions->mSize;
+    mNominalDimensions = nullptr;
     mActorRegistry = nullptr;
     mLevelEntity = entt::null;
 }
@@ -138,7 +152,13 @@ entt::const_handle Actor::getLevelEntity() const {
 void Actor::moveToLevel(const Level &level) {
     entt::registry &destination = *level.mActorRegistry;
     if (mActorRegistry != &destination) {
+        const auto *serverActor = dynamic_cast<const ServerActor *>(this);
+        const ActorSize size = serverActor != nullptr
+                                       ? serverActor->getSize()
+                                       : nominalSizeOr({ServerActor::DEFAULT_WIDTH, ServerActor::DEFAULT_HEIGHT});
         const entt::entity entity = destination.create();
+        ActorCollisionStateComponent *collision;
+        AABBDimensionsComponent *dimensions;
         try {
             destination.emplace<ActorComponent>(entity, this);
             if (hasTypeFlag(ActorTypeFlag::PlayerComponent))
@@ -149,6 +169,12 @@ void Actor::moveToLevel(const Level &level) {
                 destination.emplace<MobFlagComponent>(entity);
             if (hasTypeFlag(ActorTypeFlag::PaintingFlagComponent))
                 destination.emplace<PaintingFlagComponent>(entity);
+            const auto &state = mActorRegistry == nullptr
+                                        ? mDetachedStateVector
+                                        : mActorRegistry->get<ActorComponents::StateVectorComponent>(mLevelEntity).mState;
+            destination.emplace<ActorComponents::StateVectorComponent>(entity, state);
+            collision = &destination.emplace<ActorCollisionStateComponent>(entity, *mCollisionState);
+            dimensions = &destination.emplace<AABBDimensionsComponent>(entity, size);
         } catch (...) {
             destination.destroy(entity);
             throw;
@@ -157,6 +183,9 @@ void Actor::moveToLevel(const Level &level) {
         _releaseLevelEntity();
         mActorRegistry = &destination;
         mLevelEntity = entity;
+        mDetachedStateVector.reset();
+        mCollisionState = collision;
+        mNominalDimensions = dimensions;
     }
 
     mDimension = level.getDimensionType();
@@ -170,9 +199,9 @@ bool Actor::isIn(const Level &level) const {
 }
 
 void Actor::teleport(const Vector3f &position) {
-    mPosition = position;
-    mMotion = Vector3f(0.0f, 0.0f, 0.0f);
-    mOnGround = true;
+    setPosition(position);
+    setMotion(Vector3f(0.0f, 0.0f, 0.0f));
+    setOnGround(true);
     resetFallDistance();
 }
 

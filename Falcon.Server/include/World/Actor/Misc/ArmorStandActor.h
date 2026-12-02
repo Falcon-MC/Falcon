@@ -26,7 +26,7 @@ public:
     }
 
     ActorSize getSize() const override {
-        return ActorSize{0.5f, 1.975f};
+        return nominalSizeOr({0.5f, 1.975f});
     }
 
     bool isExpired() const override {

@@ -12,7 +12,7 @@ public:
 
     // minecraft:cushion collision_box: 0.999 wide, 0.249 tall
     ActorSize getSize() const override {
-        return ActorSize{0.999f, 0.249f};
+        return nominalSizeOr({0.999f, 0.249f});
     }
 
     // minecraft:rideable seat position [0, 0.0625, 0]; the synced seat adds the rider's height offset on top

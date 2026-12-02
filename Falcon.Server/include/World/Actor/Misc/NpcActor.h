@@ -40,7 +40,7 @@ public:
     NpcActor(uint64_t runtimeId, const std::string &identifier);
 
     ActorSize getSize() const override {
-        return ActorSize{0.6f, 2.1f};
+        return nominalSizeOr({0.6f, 2.1f});
     }
 
     const std::vector<Skin> &getSkins() const {

@@ -20,6 +20,9 @@
 #include "World/Level/World.h"
 #include "Protocol/Types/ItemDefinition.h"
 
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
+
 #include <cmath>
 #include <iostream>
 #include <map>
@@ -82,6 +85,23 @@ namespace {
             mob.tick(mOwner);
         }
     };
+
+    void checkDimensions() {
+        Fixture fixture;
+        MobActor &mob = fixture.cube(Vector3f(0.5f, 64.0f, 0.5f));
+        const auto &dimensions = mob.getLevelEntity().get<AABBDimensionsComponent>();
+        require(dimensions.mSize.mWidth == 0.98f && dimensions.mSize.mHeight == 0.98f,
+                "the medium cube starts with its definition dimensions");
+
+        mob.addComponentGroup("minecraft:sulfur_cube_small");
+        require(dimensions.mSize.mWidth == 0.49f && dimensions.mSize.mHeight == 0.49f,
+                "the small collision box reached the registry before the next movement tick");
+        require(mob.getSize().mWidth == 0.49f && mob.getSize().mHeight == 0.49f,
+                "the nominal size getter reflected the new collision box");
+        mob.removeComponentGroup("minecraft:sulfur_cube_small");
+        require(dimensions.mSize.mWidth == 0.98f && dimensions.mSize.mHeight == 0.98f,
+                "removing the component group restored the medium collision box");
+    }
 
     std::string archetypeOf(const MobActor &mob) {
         const ActorPropertyDescription *description = mob.findPropertyDescription(ARCHETYPE);
@@ -410,6 +430,7 @@ int main() {
     try {
         EntityDefinitions::initialize();
         SpawnRules::initialize();
+        checkDimensions();
         checkKick();
         checkBuoyancy();
         checkSpawnRule();
