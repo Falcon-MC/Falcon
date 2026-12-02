@@ -41,6 +41,7 @@
 #include "Server/PropertiesSettings.h"
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <random>
 #include <string>
@@ -222,11 +223,11 @@ public:
     void causeFallDamage(ServerNetworkHandler &owner, float distance) override;
 
     float absorbDamage(float amount, const ActorDamageSource &source) const override {
-        return mEquipment.absorbDamage(amount, source);
+        return getEquipment().absorbDamage(amount, source);
     }
 
     void hurtArmor(ServerNetworkHandler &owner, float amount, const ActorDamageSource &source) override {
-        mEquipment.hurtArmor(owner, *this, amount, source);
+        getEquipment().hurtArmor(owner, *this, amount, source);
     }
 
     bool ignoresMovementSlowdown(const std::string &blockName) const override;
@@ -537,11 +538,11 @@ public:
     void useSpawnEquipment(ServerNetworkHandler &owner, const std::string &table, float dropChance);
 
     MobEquipment &getEquipment() {
-        return mEquipment;
+        return *mEquipment;
     }
 
     const MobEquipment &getEquipment() const {
-        return mEquipment;
+        return *mEquipment;
     }
 
     ActorLeash &getLeash() {
@@ -1016,7 +1017,8 @@ private:
     LookControl mLookControl;
     JumpControl mJumpControl;
     BodyControl mBodyControl;
-    MobEquipment mEquipment;
+    std::shared_ptr<MobEquipment> mDetachedEquipment;
+    MobEquipment *const mEquipment = mDetachedEquipment.get();
     MobEconomy mEconomy;
     bool _isMountInventory() const;
     int _equippableSlotCount() const;

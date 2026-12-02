@@ -12,13 +12,19 @@
 #include "Protocol/Packets/ItemStackResponsePacket.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
+#include "World/Actor/Mob/Component/MobEquipmentComponent.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Mob/Passive/HorseActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/RideSystem.h"
+#include "World/Inventory/ItemStackNbt.h"
 #include "World/Inventory/ItemStackRequestHandler.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
+
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -32,6 +38,20 @@ namespace {
         if (!condition)
             throw std::runtime_error(message);
     }
+
+    class EquipmentTransferProbe : public HorseActor {
+    public:
+        using HorseActor::HorseActor;
+
+        bool mRejectTransfer = false;
+
+    protected:
+        void _transferLevelEntityState(entt::handle destination) const override {
+            HorseActor::_transferLevelEntityState(destination);
+            if (mRejectTransfer)
+                throw std::runtime_error("equipment transfer refused");
+        }
+    };
 
     struct Arena {
         ServerNetworkHandler mOwner{"Mount inventories", "", 1};
@@ -336,6 +356,95 @@ namespace {
         arena.close(player);
     }
 
+    void equipmentRegistry(Arena &arena) {
+        Level nether("mount-equipment-transfer", 1, 0, DimensionType::Nether);
+        EquipmentTransferProbe horse(9601, HorseActor::IDENTIFIER);
+        MobEquipment &equipment = horse.getEquipment();
+        const ItemStack armor = arena.mOwner.createItemStack("minecraft:iron_horse_armor", 1);
+        const ItemStack cargo = arena.mOwner.createItemStack("minecraft:stone", 3);
+        Tag legacy = Tag::ofCompound();
+        legacy.put("Body", Tag::ofList(Tag::Type::Compound, {ItemStackNbt::write(armor)}));
+        legacy.put("EquippableItems", Tag::ofList(Tag::Type::Compound, {ItemStackNbt::write(cargo, 4)}));
+        legacy.putFloat("FalconEquipmentDropChance", 0.25f);
+
+        horse.getEquipment().loadNbt(legacy, arena.mOwner.getCodecContext());
+        require(!horse.getLevelEntity(), "loading legacy equipment attached the horse");
+        require(!equipment.getSlot(MobEquipment::BODY).isAir()
+                && equipment.getSlot(MobEquipment::BODY).mDefinition->getIdentifier() == "minecraft:iron_horse_armor",
+                "legacy body armor was lost");
+        require(!equipment.getInventoryItem(4).isAir() && equipment.getInventoryItem(4).mCount == 3,
+                "legacy inventory cargo was lost");
+
+        horse.moveToLevel(arena.mLevel);
+        const entt::handle source = horse.getLevelEntity();
+        const std::weak_ptr<MobEquipment> lifetime = source.get<MobEquipmentComponent>().mEquipment;
+        require(lifetime.use_count() == 1 && &horse.getEquipment() == &equipment,
+                "the source registry did not take ownership of the original equipment");
+
+        horse.mRejectTransfer = true;
+        bool rejected = false;
+        try {
+            horse.moveToLevel(nether);
+        } catch (const std::runtime_error &) {
+            rejected = true;
+        }
+        require(rejected && horse.getLevelEntity() == source, "a rejected transfer lost the source entity");
+        require(lifetime.use_count() == 1 && &horse.getEquipment() == &equipment,
+                "a rejected transfer changed equipment ownership or identity");
+
+        horse.mRejectTransfer = false;
+        horse.moveToLevel(nether);
+        const auto destination = horse.getLevelEntity();
+        require(!source && destination.registry() == &nether.getActorRegistry()
+                && destination.get<MobEquipmentComponent>().mEquipment.get() == &equipment
+                && lifetime.use_count() == 1, "transfer did not move ownership of the same equipment");
+        require(&horse.getEquipment() == &equipment && equipment.getInventoryItem(4).mCount == 3,
+                "transfer changed the equipment address or cargo");
+
+        equipment.setInventoryItem(4, arena.mOwner.createItemStack("minecraft:stone", 2));
+        const Tag saved = horse.saveNbt();
+        const Tag *chest = saved.get("ChestItems");
+        require(chest != nullptr && chest->isList() && chest->getList().size() == 5,
+                "the transferred horse did not save its inventory slots");
+        const Tag &stored = chest->getList()[4];
+        const ItemStack restored = ItemStackNbt::read(stored, arena.mOwner.getCodecContext());
+        require(ItemStackNbt::readSlot(stored) == 4 && restored.mCount == 2,
+                "the save lost a mutation through the retained equipment reference");
+        const Tag *worn = saved.get("Armor");
+        require(saved.getFloat("FalconEquipmentDropChance", -1.0f) == 0.25f && worn != nullptr && worn->isList()
+                && worn->getList().size() == MobEquipment::BODY - MobEquipment::HEAD + 1,
+                "the transfer changed the equipment save format");
+
+        horse.setDimension(DimensionType::Overworld);
+        require(!destination && &horse.getEquipment() == &equipment && lifetime.use_count() == 1,
+                "detaching did not return ownership of the same equipment to the horse");
+        require(equipment.getInventoryItem(4).mCount == 2, "detaching lost live cargo");
+    }
+
+    void liveEquipmentTransfer(Arena &arena) {
+        World &world = arena.mOwner.getWorldOf(arena.mLevel);
+        Level &nether = world.getLevel(DimensionType::Nether);
+        nether.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+        world.getActorLoadedChunks(DimensionType::Nether).insert(0);
+
+        ServerPlayer &player = arena.player(9602);
+        MobActor &horse = arena.spawn(HorseActor::IDENTIFIER, player);
+        Container *const inventory = horse.getEntityContainer();
+        require(inventory != nullptr, "a tamed horse had no container");
+        MobEquipment &equipment = horse.getEquipment();
+        equipment.setSlot(MobEquipment::BODY, arena.mOwner.createItemStack("minecraft:iron_horse_armor", 1));
+        const int64_t uniqueId = horse.getUniqueId();
+        const uint64_t runtimeId = horse.getRuntimeId();
+
+        arena.mOwner.changeActorLevel(horse, nether, Vector3f(0.5f, 64.0f, 0.5f));
+        require(horse.isIn(nether) && arena.mOwner.getActor(uniqueId) == &horse
+                && arena.mOwner.getActorByRuntimeId(runtimeId) == &horse,
+                "live transfer changed the actor's identity");
+        require(&horse.getEquipment() == &equipment && horse.getEntityContainer() == inventory,
+                "live transfer replaced a borrowed equipment or container object");
+        require(!equipment.getSlot(MobEquipment::BODY).isAir(), "live transfer lost the equipped armor");
+    }
+
     void donkey(Arena &arena) {
         auto &player = arena.player(5400);
         auto &donkey = arena.spawn("minecraft:donkey", player);
@@ -409,6 +518,8 @@ int main() {
             llama(arena, strength);
         bredLlama(arena);
         donkey(arena);
+        equipmentRegistry(arena);
+        liveEquipmentTransfer(arena);
         std::cout << "mount inventory checks passed\n";
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

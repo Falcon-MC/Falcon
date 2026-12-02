@@ -1,5 +1,6 @@
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Component/GoalSelectorComponent.h"
+#include "World/Actor/Mob/Component/MobEquipmentComponent.h"
 
 #include "Protocol/Packets/UpdateTradePacket.h"
 #include "World/Actor/Misc/BalloonActor.h"
@@ -354,7 +355,8 @@ bool MobActor::canStandOnPowderSnow() const {
     return !boots.isAir() && boots.mDefinition->getIdentifier() == MovementPhysics::LEATHER_BOOTS;
 }
 
-MobActor::MobActor(uint64_t runtimeId, const std::string &identifier) : ServerActor(runtimeId, identifier) {
+MobActor::MobActor(uint64_t runtimeId, const std::string &identifier)
+        : ServerActor(runtimeId, identifier), mDetachedEquipment(std::make_shared<MobEquipment>()) {
     addTypeFlag(ActorTypeFlag::MobFlagComponent);
 }
 
@@ -374,14 +376,14 @@ void MobActor::startDefinition(ServerNetworkHandler &owner) {
             fireEvent(owner, !mSpawnEvent.empty() ? mSpawnEvent : mBorn ? BORN_EVENT : SPAWNED_EVENT);
         mTransformedFrom = nullptr;
         if (!mEquipmentInherited)
-            mEquipment.equipFromTable(owner, *this);
+            getEquipment().equipFromTable(owner, *this);
     }
 }
 
 void MobActor::useSpawnEquipment(ServerNetworkHandler &owner, const std::string &table, float dropChance) {
-    if (mEquipment.equipFromTable(owner, *this, table)) {
+    if (getEquipment().equipFromTable(owner, *this, table)) {
         mEquipmentInherited = true;
-        mEquipment.setDropChanceOverride(dropChance);
+        getEquipment().setDropChanceOverride(dropChance);
     }
 }
 
@@ -1025,10 +1027,13 @@ void MobActor::_transferLevelEntityState(entt::handle destination) const {
         const auto &selector = source ? source.get<GoalSelectorComponent>().mSelector : mDetachedGoalSelector;
         destination.emplace<GoalSelectorComponent>(selector);
     }
+    destination.emplace<MobEquipmentComponent>(
+            source ? source.get<MobEquipmentComponent>().mEquipment : mDetachedEquipment);
 }
 
 void MobActor::_commitLevelEntityState() noexcept {
     mDetachedGoalSelector.reset();
+    mDetachedEquipment.reset();
 }
 
 void MobActor::_detachLevelEntityState() noexcept {
@@ -1036,6 +1041,7 @@ void MobActor::_detachLevelEntityState() noexcept {
     const auto source = getLevelEntity();
     if (mGoalSelector != nullptr)
         mDetachedGoalSelector = source.get<GoalSelectorComponent>().mSelector;
+    mDetachedEquipment = source.get<MobEquipmentComponent>().mEquipment;
     const auto *state = source.try_get<DamageOverTimeComponent>();
     mDetachedDamageOverTime = state == nullptr ? DamageOverTimeComponent{} : *state;
 }
@@ -1376,7 +1382,7 @@ int MobActor::_equippableSlotCount() const {
 Container *MobActor::getEntityContainer() {
     if (!_isMountInventory() || !isTamed() || getInventoryCapacity() <= 0)
         return nullptr;
-    mEquipment.ensureInventorySize(getInventoryCapacity());
+    getEquipment().ensureInventorySize(getInventoryCapacity());
     return &mInventoryView;
 }
 
@@ -1402,7 +1408,7 @@ int MobActor::getInventoryCapacity() const {
 }
 
 Container &MobActor::getInventoryContainer() {
-    mEquipment.ensureInventorySize(getInventoryCapacity());
+    getEquipment().ensureInventorySize(getInventoryCapacity());
     return mInventoryView;
 }
 
@@ -1443,7 +1449,7 @@ void MobActor::onEquippableItemsChanged(ServerNetworkHandler &owner, const std::
     }
 
     if (changed)
-        mEquipment.broadcast(owner, *this);
+        getEquipment().broadcast(owner, *this);
 }
 
 void MobActor::_tickTransformation(ServerNetworkHandler &owner) {
@@ -1550,7 +1556,7 @@ void MobActor::_transform(ServerNetworkHandler &owner, const json::Value &transf
         mob->mSpawnEvent = spawnEvent;
         mob->mTransformedFrom = this;
         if (preserveEquipment) {
-            mob->mEquipment = mEquipment;
+            mob->getEquipment() = getEquipment();
             mob->mEquipmentInherited = true;
         }
     };
@@ -1574,9 +1580,9 @@ void MobActor::_transform(ServerNetworkHandler &owner, const json::Value &transf
     }
 
     if (flagIn(transformation, "drop_equipment"))
-        mEquipment.dropAll(owner, level, getPosition());
+        getEquipment().dropAll(owner, level, getPosition());
     else if (flagIn(transformation, "drop_inventory"))
-        mEquipment.dropInventory(owner, level, getPosition());
+        getEquipment().dropInventory(owner, level, getPosition());
 
     const json::Value *sound = transformation.get("transformation_sound");
     if (sound != nullptr)
@@ -2015,9 +2021,9 @@ bool MobActor::_tryInteract(ServerNetworkHandler &owner, ServerPlayer &player) {
         const json::Value *repair = interaction->get("repair_entity_item");
         const json::Value *repairSlot = repair == nullptr ? nullptr : repair->get("slot");
         if (repairSlot != nullptr
-            && mEquipment.repairSlot(MobEquipment::slotIndexOf(repairSlot->string()),
+            && getEquipment().repairSlot(MobEquipment::slotIndexOf(repairSlot->string()),
                                      (int32_t) numberIn(repair, "amount", 0.0f)))
-            mEquipment.broadcast(owner, *this);
+            getEquipment().broadcast(owner, *this);
 
         const json::Value *useItem = interaction->get("use_item");
         if (equipSlot == nullptr && useItem != nullptr && useItem->boolean(false))
@@ -2094,12 +2100,12 @@ bool MobActor::_equipFromHand(ServerNetworkHandler &owner, ServerPlayer &player,
     held.mCount = 1;
     const int32_t equipmentSlot = MobEquipment::slotIndexOf(slotName);
     if (equipmentSlot >= 0) {
-        if (!mEquipment.getSlot(equipmentSlot).isAir())
+        if (!getEquipment().getSlot(equipmentSlot).isAir())
             return false;
 
-        mEquipment.setSlot(equipmentSlot, std::move(held));
+        getEquipment().setSlot(equipmentSlot, std::move(held));
         player.consumeOneHeldItem();
-        mEquipment.broadcast(owner, *this);
+        getEquipment().broadcast(owner, *this);
         return true;
     }
 
@@ -2114,22 +2120,22 @@ bool MobActor::_equipFromHand(ServerNetworkHandler &owner, ServerPlayer &player,
 
     _setEquippableItem(inventorySlot, std::move(held));
     player.consumeOneHeldItem();
-    mEquipment.broadcast(owner, *this);
+    getEquipment().broadcast(owner, *this);
     EntityEvents::fireTrigger(owner, *this, slot->get("on_equip"), &player);
     return true;
 }
 
 const ItemStack &MobActor::_equippableItem(int32_t index) const {
     if (_isBodySlot(index))
-        return mEquipment.getSlot(MobEquipment::BODY);
-    return mEquipment.getInventoryItem(index);
+        return getEquipment().getSlot(MobEquipment::BODY);
+    return getEquipment().getInventoryItem(index);
 }
 
 void MobActor::_setEquippableItem(int32_t index, ItemStack item) {
     if (_isBodySlot(index))
-        mEquipment.setSlot(MobEquipment::BODY, std::move(item));
+        getEquipment().setSlot(MobEquipment::BODY, std::move(item));
     else
-        mEquipment.setInventoryItem(index, std::move(item));
+        getEquipment().setInventoryItem(index, std::move(item));
 }
 
 bool MobActor::_acceptsInEquippableSlot(int32_t index, const ItemStack &item) const {
@@ -2145,8 +2151,8 @@ void MobActor::_dropEquipmentSlot(ServerNetworkHandler &owner, const std::string
 
     const int32_t equipmentSlot = MobEquipment::slotIndexOf(slotName);
     if (equipmentSlot >= 0) {
-        if (mEquipment.dropSlot(owner, level, dropPosition, slotName))
-            mEquipment.broadcast(owner, *this);
+        if (getEquipment().dropSlot(owner, level, dropPosition, slotName))
+            getEquipment().broadcast(owner, *this);
         return;
     }
 
@@ -2156,7 +2162,7 @@ void MobActor::_dropEquipmentSlot(ServerNetworkHandler &owner, const std::string
         return;
 
     _setEquippableItem(inventorySlot, ItemStack::air());
-    mEquipment.broadcast(owner, *this);
+    getEquipment().broadcast(owner, *this);
     owner.dropItem(level, dropPosition, item, ItemActorHandler::randomDropMotion(),
                    ItemActorHandler::DROP_PICKUP_DELAY);
 
@@ -2821,7 +2827,7 @@ bool MobActor::shieldFromSunlight() const {
     const json::Value *component = getComponent(ComponentId::BurnsInDaylight);
     const json::Value *slotName = component == nullptr ? nullptr : component->get("protection_slot");
     const int slot = slotName == nullptr ? MobEquipment::HEAD : MobEquipment::slotIndexOf(slotName->string());
-    return !mEquipment.getSlot(slot < 0 ? MobEquipment::HEAD : slot).isAir();
+    return !getEquipment().getSlot(slot < 0 ? MobEquipment::HEAD : slot).isAir();
 }
 
 const std::vector<std::string> &MobActor::getTypeFamilies() const {
@@ -3050,7 +3056,7 @@ Tag MobActor::saveNbt() const {
     if (trader)
         mEconomy.saveNbt(data);
     mEconomy.savePersistingNbt(data, trader);
-    mEquipment.saveNbt(data);
+    getEquipment().saveNbt(data);
     mEntitySpawner.saveNbt(data);
     mLeash.saveNbt(data);
     mDweller.saveNbt(*this, data);
@@ -3324,7 +3330,7 @@ void MobActor::dropDeathRewards(ServerNetworkHandler &owner, ServerPlayer *kille
     Level &level = owner.getLevelFor(*this);
     const int experience = _deathExperience(killer);
     dropLoot(owner, level, killer, lootingLevel);
-    mEquipment.dropOnDeath(owner, level, *this, killer != nullptr, lootingLevel);
+    getEquipment().dropOnDeath(owner, level, *this, killer != nullptr, lootingLevel);
     mLeash.detach(owner, *this, true);
 
     if (experience > 0 && !mDeathExperienceTaken)
