@@ -685,6 +685,12 @@ protected:
 
 private:
     friend class Level;
+    friend class ActorMovementSystem;
+    friend class PostMoveTravelVelocitySystem;
+
+    StateVectorComponent &_movementState() {
+        return *mStateVector;
+    }
 
     void _releaseLevelEntity();
     void _resetLevelEntity();

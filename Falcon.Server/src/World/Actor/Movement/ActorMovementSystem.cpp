@@ -36,7 +36,7 @@ namespace {
 void ActorMovementSystem::tick(ServerNetworkHandler &owner, ServerActor &actor) {
     Level &level = owner.getLevelFor(actor);
     const PhysicsComponent physics = actor.getPhysics();
-    const Vector3f position = actor.getPosition();
+    const Vector3f position = actor._movementState().mPosition;
 
     const LiquidContact feet = LiquidBlocksFetch::at(level, position);
     const Vector3f eyes(position.x, position.y + actor.getSize().mHeight * EYE_HEIGHT_RATIO, position.z);
@@ -44,7 +44,9 @@ void ActorMovementSystem::tick(ServerNetworkHandler &owner, ServerActor &actor) 
     const bool eyesInWater = feet.water && LiquidBlocksFetch::at(level, eyes).water;
 
     const BuoyancyContact buoyancy = BuoyancySystem::contact(level, position, physics.mBuoyancy);
-    Vector3f motion = PreMoveTravelVelocitySystem::apply(owner, actor, physics, feet, eyesInWater, buoyancy.floats());
+    // keep the pending move local: push callbacks run before collision commits it
+    Vector3f motion = PreMoveTravelVelocitySystem::apply(owner, actor, physics, feet, eyesInWater, buoyancy.floats(),
+                                                         actor._movementState().mMotion);
 
     const bool climbing = _isClimbing(level, actor, physics);
     if (climbing) {
@@ -85,17 +87,18 @@ void ActorMovementSystem::tick(ServerNetworkHandler &owner, ServerActor &actor) 
         gravity = _applyRestitution(level, actor, physics, motion, result);
 
     if (physics.mGravityAfterMove && !isStuck) {
-        Vector3f after = actor.getMotion();
+        auto &state = actor._movementState();
+        Vector3f after = state.mMotion;
         if (buoyancy.floats()) {
             if (physics.mBuoyancy.mApplyGravity)
                 after.y -= physics.mGravity;
-            after.y = BuoyancySystem::floatVelocity(after.y, actor.getPosition().y, actor.getBuoyancyTimer(),
+            after.y = BuoyancySystem::floatVelocity(after.y, state.mPosition.y, actor.getBuoyancyTimer(),
                                                     physics.mBuoyancy, buoyancy,
                                                     actor.getFlags().get(ActorFlag::Leashed));
         } else {
             PreMoveTravelVelocitySystem::applyVerticalAfterMove(after, physics, feet, gravity);
         }
-        actor.setMotion(after);
+        state.mMotion = after;
     }
 
     if (physics.mDefinitionFriction && !isStuck && !feet.water && !feet.lava)
@@ -103,17 +106,16 @@ void ActorMovementSystem::tick(ServerNetworkHandler &owner, ServerActor &actor) 
 
     if (physics.mBuoyancy.mEnabled)
         actor.setBuoyancyTimer(BuoyancySystem::advanceTimer(actor.getBuoyancyTimer(), physics.mBuoyancy,
-                                                            actor.getMotion(), _random()));
+                                                            actor._movementState().mMotion, _random()));
 
     if (isStuck) {
-        actor.setMotion(Vector3f(0.0f, 0.0f, 0.0f));
+        actor._movementState().mMotion = Vector3f(0.0f, 0.0f, 0.0f);
     } else {
         const float speedFactor = _speedFactorBelow(level, actor);
         if (speedFactor != 1.0f) {
-            Vector3f slowed = actor.getMotion();
-            slowed.x *= speedFactor;
-            slowed.z *= speedFactor;
-            actor.setMotion(slowed);
+            Vector3f &velocity = actor._movementState().mMotion;
+            velocity.x *= speedFactor;
+            velocity.z *= speedFactor;
         }
     }
 
@@ -141,8 +143,8 @@ float ActorMovementSystem::_applyRestitution(Level &level, ServerActor &actor, c
         return physics.mGravity;
 
     // ApplyRestitutionSystem adds onto the velocity the collision zeroed
-    const Vector3f current = actor.getMotion();
-    actor.setMotion(Vector3f(current.x + restitution.x, current.y + restitution.y, current.z + restitution.z));
+    Vector3f &current = actor._movementState().mMotion;
+    current = Vector3f(current.x + restitution.x, current.y + restitution.y, current.z + restitution.z);
     // RequestGravityCorrectionSystem: only a vertical bounce after a real move is corrected
     if (std::fabs(restitution.y) <= RestitutionSystem::EPSILON
         || std::fabs(result.mMoved.y) <= RestitutionSystem::EPSILON)
@@ -159,11 +161,10 @@ void ActorMovementSystem::_applyMovementFriction(Level &level, ServerActor &acto
         friction = below == nullptr ? DEFAULT_BLOCK_FRICTION : below->getFrictionFactor();
     }
 
-    Vector3f velocity = actor.getMotion();
     MobMovementFrictionSystem::apply(
-            velocity, MobMovementFrictionSystem::factor(friction, physics.mFrictionModifier, physics.mAirDragModifier),
+            actor._movementState().mMotion,
+            MobMovementFrictionSystem::factor(friction, physics.mFrictionModifier, physics.mAirDragModifier),
             physics.mUniformAirDrag);
-    actor.setMotion(velocity);
 }
 
 std::mt19937 &ActorMovementSystem::_random() {

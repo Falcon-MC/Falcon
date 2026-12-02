@@ -5,8 +5,12 @@
 #include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/Misc/PaintingActor.h"
 #include "World/Actor/Mob/Hostile/SlimeActor.h"
+#include "World/Actor/Movement/ActorMovementSystem.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
+#include "World/Actor/Movement/PostMoveTravelVelocitySystem.h"
+#include "World/Actor/Movement/PreMoveTravelVelocitySystem.h"
 #include "World/Actor/SizedActor.h"
+#include "World/Level/Block/Systems/LiquidBlocksFetch.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
 
@@ -279,6 +283,114 @@ namespace {
                 "removal in the first callback changed the queued contacts");
     }
 
+    class GravityActor final : public ServerActor {
+    public:
+        GravityActor() : ServerActor(40, "test:gravity") {}
+
+        PhysicsComponent getPhysics() const override {
+            PhysicsComponent physics;
+            physics.mGravity = 0.125f;
+            physics.mGravityAfterMove = mGravityAfterMove;
+            physics.mHasCollision = false;
+            physics.mPushable = mDestination != nullptr;
+            return physics;
+        }
+
+        void onPushedBy(ServerNetworkHandler &, int64_t) override {
+            mMotionDuringPush = getMotion();
+            moveToLevel(*mDestination);
+        }
+
+        bool mGravityAfterMove = false;
+        Level *mDestination = nullptr;
+        Vector3f mMotionDuringPush;
+    };
+
+    void velocityStaysInMovementOrder() {
+        ServerNetworkHandler owner("gravity-registry", "", 1);
+        Level &level = owner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
+        GravityActor actor;
+        const Vector3f start(0.0f, 64.0f, 0.0f);
+        const Vector3f upward(0.0f, 0.5f, 0.0f);
+        const float afterGravity = (upward.y - actor.getPhysics().mGravity) * PreMoveTravelVelocitySystem::AIR_FRICTION;
+        actor.setPosition(start);
+        actor.setMotion(upward);
+        ActorMovementSystem::tick(owner, actor);
+        require(actor.getPosition().y == start.y + afterGravity && actor.getMotion().y == afterGravity,
+                "detached actors must apply pre-move gravity and drag before displacement");
+
+        actor.moveToLevel(level);
+        auto &state = actor.getLevelEntity().get<StateVectorComponent>();
+        state = {start, upward};
+        ActorMovementSystem::tick(owner, actor);
+        require(state.mPosition.y == start.y + afterGravity && state.mMotion.y == afterGravity,
+                "attached actors must use and commit the same pre-move state");
+
+        actor.mGravityAfterMove = true;
+        state = {start, upward};
+        ActorMovementSystem::tick(owner, actor);
+        require(state.mPosition.y == start.y + upward.y && state.mMotion.y == afterGravity,
+                "post-move gravity must affect velocity only after displacement");
+
+        state = {start, upward};
+        actor.makeStuckInBlock(Vector3f(1.0f, 0.5f, 1.0f));
+        ActorMovementSystem::tick(owner, actor);
+        require(state.mPosition.y == start.y + 0.25f && state.mMotion == Vector3f(0.0f, 0.0f, 0.0f),
+                "the stuck multiplier must affect the move before motion is reset");
+    }
+
+    void pushTransferCommitsToDestination() {
+        ServerNetworkHandler owner("gravity-transfer", "", 1);
+        Level &source = owner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
+        Level destination("gravity-destination", 1);
+        destination.setWorldId(source.getWorldId());
+        GravityActor actor;
+        actor.moveToLevel(source);
+        actor.mDestination = &destination;
+        actor.setPosition(Vector3f(0.0f, 64.0f, 0.0f));
+        const Vector3f upward(0.0f, 0.5f, 0.0f);
+        actor.setMotion(upward);
+        const auto old = actor.getLevelEntity();
+
+        auto pusher = std::make_unique<ServerActor>(41, "test:gravity_pusher");
+        pusher->getAttributes() = ActorAttributes::createActorDefaults();
+        pusher->moveToLevel(source);
+        pusher->setPosition(Vector3f(0.1f, 64.0f, 0.0f));
+        owner.getActors().emplace(41, std::move(pusher));
+
+        ActorMovementSystem::tick(owner, actor);
+        const auto moved = actor.getLevelEntity();
+        require(!old && moved.registry() == &destination.getActorRegistry() && actor.mMotionDuringPush == upward,
+                "the callback must see the committed input motion before it transfers the actor");
+        const auto &state = moved.get<StateVectorComponent>();
+        const float afterGravity = (upward.y - actor.getPhysics().mGravity) * PreMoveTravelVelocitySystem::AIR_FRICTION;
+        require(state.mPosition.y == 64.0f + afterGravity && state.mMotion.y == afterGravity,
+                "the pending move must commit to the destination after the callback");
+    }
+
+    void collisionCommitsClippedState() {
+        Level level("collision-registry", 1);
+        GravityActor actor;
+        actor.moveToLevel(level);
+        actor.setCollisionScale(0.5f);
+        actor.setHighestPosition(67.0f);
+
+        const float raised = actor.getSize().mHeight * (1.0f - actor.getCollisionScale()) * 0.5f;
+        const AxisAlignedBB box(-0.15f, 64.0f + raised, -0.15f, 0.15f, 65.0f, 0.15f);
+        ActorMoveResult result;
+        result.mCollidedX = true;
+        result.mCollidedY = true;
+        result.mOnGround = true;
+        float fallDistance = 0.0f;
+        PostMoveTravelVelocitySystem::apply(actor, actor.getPhysics(), box, Vector3f(1.0f, -2.0f, 3.0f), result,
+                                            LiquidContact{}, fallDistance);
+        const auto &state = actor.getLevelEntity().get<StateVectorComponent>();
+        require(state.mPosition == Vector3f(0.0f, 64.0f, 0.0f) && state.mMotion == Vector3f(0.0f, 0.0f, 3.0f),
+                "post-move must restore scaled feet and clip the collided motion axes");
+        require(actor.isOnGround() && fallDistance == 3.0f && actor.getFallDistance() == 0.0f,
+                "landing must observe the committed position before resetting fall distance");
+    }
+
     void registryFollowsTheLevel() {
         Level destination("registry-destination", 1);
         TestActor incoming(11);
@@ -326,6 +438,9 @@ int main() {
         dimensionsFollowTheActor();
         paintingDimensionsFollowTheMotive();
         pushUsesLiveLevelState();
+        velocityStaysInMovementOrder();
+        pushTransferCommitsToDestination();
+        collisionCommitsClippedState();
         registryFollowsTheLevel();
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
