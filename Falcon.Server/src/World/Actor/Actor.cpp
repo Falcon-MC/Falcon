@@ -1,10 +1,14 @@
 #include "World/Actor/Actor.h"
 
+#include "World/Actor/Component/ActorComponent.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Item/EnchantmentData.h"
 #include "World/Item/ItemEnchantments.h"
 #include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
+
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -63,7 +67,12 @@ namespace {
 const float Actor::EXHAUSTION_PER_UNIT = 4.0f;
 const float Actor::FALL_DAMAGE_THRESHOLD = 3.0f;
 
-Actor::Actor(uint64_t runtimeId) : mRuntimeId(runtimeId), mUniqueId((int64_t) runtimeId), mEffects(*this) {}
+Actor::Actor(uint64_t runtimeId)
+        : mRuntimeId(runtimeId), mUniqueId((int64_t) runtimeId), mEffects(*this), mLevelEntity(entt::null) {}
+
+Actor::~Actor() {
+    _releaseLevelEntity();
+}
 
 void Actor::setOnFire(bool onFire) {
     if (onFire)
@@ -98,7 +107,49 @@ bool Actor::tickFire() {
     return mFireTicks % 20 == 0;
 }
 
+void Actor::_releaseLevelEntity() {
+    if (mActorRegistry == nullptr)
+        return;
+
+    mActorRegistry->destroy(mLevelEntity);
+    mActorRegistry = nullptr;
+    mLevelEntity = entt::null;
+}
+
+void Actor::setDimension(DimensionType dimension) {
+    if (mDimension != dimension)
+        _releaseLevelEntity();
+    mDimension = dimension;
+}
+
+entt::handle Actor::getLevelEntity() {
+    if (mActorRegistry == nullptr)
+        return {};
+    return entt::handle(*mActorRegistry, mLevelEntity);
+}
+
+entt::const_handle Actor::getLevelEntity() const {
+    if (mActorRegistry == nullptr)
+        return {};
+    return entt::const_handle(*mActorRegistry, mLevelEntity);
+}
+
 void Actor::moveToLevel(const Level &level) {
+    entt::registry &destination = *level.mActorRegistry;
+    if (mActorRegistry != &destination) {
+        const entt::entity entity = destination.create();
+        try {
+            destination.emplace<ActorComponent>(entity, this);
+        } catch (...) {
+            destination.destroy(entity);
+            throw;
+        }
+
+        _releaseLevelEntity();
+        mActorRegistry = &destination;
+        mLevelEntity = entity;
+    }
+
     mDimension = level.getDimensionType();
     mWorldId = level.getWorldId();
     ServerNetworkHandler *owner = level.getOwner();
