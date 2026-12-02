@@ -26,7 +26,7 @@ public:
         EntitySensor, EnvironmentSensor, HurtOnCondition, TargetNearbySensor, PushThrough,
         MovementBasic, MovementAmphibious, MovementFly, MovementGeneric, MovementHover, MovementJump, MovementSkip,
         MovementSway, StaticJump, NavigationGeneric, NavigationWalk, NavigationSwim, NavigationClimb,
-        Ageable, Breedable, IsBaby, LookedAt, Variant, MarkVariant, SkinId, Count
+        Ageable, Breedable, IsBaby, LookedAt, Variant, MarkVariant, SkinId, SpawnEntity, Count
     };
 
     struct NumericValue {
@@ -201,6 +201,23 @@ public:
         SetTarget mSetTarget = SetTarget::OnceAndStop;
     };
 
+    struct SpawnEntity {
+        struct Entry {
+            std::string mEntity;
+            std::string mItem;
+            std::string mSpawnEvent;
+            std::string mSound;
+            const json::Value *mItemEvent = nullptr;
+            std::shared_ptr<const EntityFilter::Group> mFilter;
+            int32_t mMinimumWait = 0;
+            int32_t mMaximumWait = 0;
+            int32_t mCount = 1;
+            bool mSingleUse = false;
+        };
+
+        std::vector<Entry> mEntries;
+    };
+
     struct Component {
         uint32_t mId;
         const json::Value *mJson;
@@ -209,7 +226,7 @@ public:
                      EntitySensor, EnvironmentSensor, HurtOnCondition, TargetNearbySensor, PushThrough,
                      MovementControl, StaticJump, NavigationCapabilities, Ageable,
                      std::shared_ptr<const Breedable>, std::shared_ptr<const LookedAt>,
-                     std::shared_ptr<const PushableByEntityPresets>, VariantValue> mFields;
+                     std::shared_ptr<const PushableByEntityPresets>, VariantValue, SpawnEntity> mFields;
     };
 
     using ComponentGroup = std::vector<Component>;

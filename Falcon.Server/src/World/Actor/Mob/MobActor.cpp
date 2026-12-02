@@ -19,6 +19,7 @@
 #include "World/Actor/Definition/LookedAtSensor.h"
 #include "World/Actor/Definition/Molang.h"
 #include "World/Actor/Mob/Hostile/WitherActor.h"
+#include "World/Actor/Mob/MobEntitySpawner.h"
 #include "World/Actor/Movement/BuoyancySystem.h"
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -1034,6 +1035,8 @@ void MobActor::_transferLevelEntityState(entt::handle destination) const {
     const auto *attackCooldown = source ? source.try_get<MobAttackCooldownComponent>() : &mDetachedAttackCooldown;
     if (attackCooldown != nullptr && attackCooldown->mSource != nullptr)
         destination.emplace<MobAttackCooldownComponent>(*attackCooldown);
+    if (const auto spawner = _findEntitySpawner())
+        destination.emplace<MobEntitySpawnerComponent>(spawner);
     destination.emplace<MobMovementControlComponent>(
             source ? source.get<MobMovementControlComponent>().mControls : mDetachedMovementControls);
     destination.emplace<MobEquipmentComponent>(
@@ -1048,6 +1051,7 @@ void MobActor::_commitLevelEntityState() noexcept {
     mDetachedGoalSelector.reset();
     mDetachedMovementControls.reset();
     mDetachedEquipment.reset();
+    mDetachedEntitySpawner.reset();
     mDetachedTimer = {};
     mDetachedScheduler = {};
     mDetachedAttackCooldown = {};
@@ -1068,6 +1072,7 @@ void MobActor::_detachLevelEntityState() noexcept {
         mDetachedGoalSelector = source.get<GoalSelectorComponent>().mSelector;
     mDetachedMovementControls = source.get<MobMovementControlComponent>().mControls;
     mDetachedEquipment = source.get<MobEquipmentComponent>().mEquipment;
+    mDetachedEntitySpawner = _findEntitySpawner();
     const auto *timer = source.try_get<MobTimerComponent>();
     mDetachedTimer = timer == nullptr ? MobTimerComponent{} : *timer;
     const auto *scheduler = source.try_get<MobSchedulerComponent>();
@@ -1539,8 +1544,31 @@ void MobActor::_tickTransformation(ServerNetworkHandler &owner) {
     _transform(owner, *transformation);
 }
 
+std::shared_ptr<MobEntitySpawner> MobActor::_findEntitySpawner() const {
+    const auto entity = getLevelEntity();
+    if (!entity)
+        return mDetachedEntitySpawner;
+
+    const auto *component = entity.try_get<MobEntitySpawnerComponent>();
+    return component == nullptr ? nullptr : component->mState;
+}
+
+void MobActor::_storeEntitySpawner(const std::shared_ptr<MobEntitySpawner> &state) {
+    const auto entity = getLevelEntity();
+    if (entity)
+        entity.emplace<MobEntitySpawnerComponent>(state);
+    else
+        mDetachedEntitySpawner = state;
+}
+
 bool MobActor::_tickInstantDespawn(ServerNetworkHandler &owner) {
-    mEntitySpawner.tick(owner, *this);
+    auto spawner = _findEntitySpawner();
+    if (spawner == nullptr && _component(ComponentId::SpawnEntity) != nullptr) {
+        spawner = std::make_shared<MobEntitySpawner>();
+        _storeEntitySpawner(spawner);
+    }
+    if (spawner != nullptr)
+        spawner->tick(owner, *this);
     if (getComponent(ComponentId::InstantDespawn) == nullptr)
         return false;
 
@@ -3139,7 +3167,8 @@ Tag MobActor::saveNbt() const {
         mEconomy.saveNbt(data);
     mEconomy.savePersistingNbt(data, trader);
     getEquipment().saveNbt(data);
-    mEntitySpawner.saveNbt(data);
+    if (const auto spawner = _findEntitySpawner())
+        spawner->saveNbt(data);
     mLeash.saveNbt(data);
     mDweller.saveNbt(*this, data);
 
@@ -3202,7 +3231,14 @@ void MobActor::loadNbt(const Tag &data) {
     }
     getFlags().set(ActorFlag::Tamed, isTamed());
     getFlags().set(ActorFlag::Sitting, mTamingState->mSitting);
-    mEntitySpawner.loadNbt(data);
+    if (const auto spawner = _findEntitySpawner()) {
+        spawner->loadNbt(data);
+    } else {
+        MobEntitySpawner pending;
+        pending.loadNbt(data);
+        if (pending.hasSavedTicks())
+            _storeEntitySpawner(std::make_shared<MobEntitySpawner>(std::move(pending)));
+    }
     mLeash.loadNbt(data);
     getFlags().set(ActorFlag::Leashed, mLeash.isLeashed());
 

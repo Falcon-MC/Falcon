@@ -32,7 +32,6 @@
 #include "World/Actor/Mob/Component/MobTeleport.h"
 #include "World/Actor/Mob/Component/MobDweller.h"
 #include "World/Actor/Mob/Component/MobEconomy.h"
-#include "World/Actor/Mob/MobEntitySpawner.h"
 #include "World/Actor/Mob/MobEquipment.h"
 #include "World/Actor/Movement/PushableByEntity.h"
 #include "World/Actor/Movement/RideControlSystem.h"
@@ -55,6 +54,7 @@
 
 class Level;
 class LootTable;
+class MobEntitySpawner;
 struct MobMovementControls;
 class ServerNetworkHandler;
 class ServerPlayer;
@@ -714,6 +714,7 @@ protected:
 private:
     friend class ServerNetworkHandler;
     friend class LookedAtSensor;
+    friend class MobEntitySpawner;
 
     void _tickGoalSelector(ServerNetworkHandler &owner);
     void _tickBodyControl();
@@ -854,6 +855,9 @@ private:
     bool _traceSight(ServerNetworkHandler &owner, const Actor &other) const;
 
     bool _tickInstantDespawn(ServerNetworkHandler &owner);
+
+    std::shared_ptr<MobEntitySpawner> _findEntitySpawner() const;
+    void _storeEntitySpawner(const std::shared_ptr<MobEntitySpawner> &state);
 
     int32_t _transformationAssist(ServerNetworkHandler &owner, const json::Value &delay);
 
@@ -1014,7 +1018,7 @@ private:
     int _equippableSlotCount() const;
     int mLoadedInventoryStrength = -1;
     InventoryView mInventoryView{*this};
-    MobEntitySpawner mEntitySpawner;
+    std::shared_ptr<MobEntitySpawner> mDetachedEntitySpawner;
     std::optional<MobSensorStateComponent> mDetachedSensors;
     mutable float mRolledMovementSpeed = -1.0f;
     float mMovementModifier = 0.0f;

@@ -10,6 +10,7 @@
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/KnockbackRules.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Mob/MobEntitySpawner.h"
 #include "World/Actor/Mob/Passive/CowActor.h"
 #include "World/Actor/AI/Goal/SearchAndDigGoal.h"
 #include "World/Actor/Movement/Systems/BlockClimberSystem.h"
@@ -22,6 +23,9 @@
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
 
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
+
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -29,6 +33,13 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+
+class ServerTickProbe {
+public:
+    static void advance(ServerNetworkHandler &owner) {
+        ++owner.mCurrentTick;
+    }
+};
 
 namespace {
     void require(bool condition, const char *message) {
@@ -428,6 +439,119 @@ namespace {
         require(closeTo(zombie.getMotion().x, 0.4f), "the horizontal push changed");
     }
 
+    void entitySpawnCountdownFollowsTheActor(const std::filesystem::path &directory) {
+        const auto packRoot = directory / "spawner-pack";
+        std::filesystem::create_directories(packRoot / "entities");
+        std::ofstream(packRoot / "entities" / "spawner.json") << R"({
+            "minecraft:entity": {
+                "description": {"identifier": "test:spawner"},
+                "component_groups": {
+                    "active": {"minecraft:spawn_entity": {"entities": [
+                        {"spawn_entity": "chicken", "spawn_event": "test:emerged",
+                         "min_wait_time": 0.15, "max_wait_time": 0.15, "single_use": true},
+                        {"spawn_item": "egg", "spawn_item_event": "test:blocked", "single_use": true,
+                         "min_wait_time": 0.1, "max_wait_time": 0.1,
+                         "filters": {"test": "is_family", "value": "missing_family"}},
+                        {"spawn_item": "egg", "spawn_item_event": "test:dropped", "single_use": true,
+                         "min_wait_time": 0.1, "max_wait_time": 0.1}
+                    ]}},
+                    "replacement": {"minecraft:spawn_entity": {"entities": {
+                        "min_wait_time": 0.15, "max_wait_time": 0.15
+                    }}}
+                },
+                "events": {
+                    "test:blocked": {"add": {"component_groups": ["blocked_mark"]}},
+                    "test:dropped": {"add": {"component_groups": ["dropped_mark"]}}
+                }
+            }
+        })";
+        BehaviorPack pack;
+        pack.mPath = packRoot.string();
+        EntityDefinitions::loadPacks({pack});
+
+        {
+            Arena arena(directory);
+            auto &owner = arena.mOwner;
+            Level &level = *arena.mLevel;
+            CowActor cow(501, "test:spawner");
+            cow.setPosition(Vector3f(2.5f, 100.0f, 2.5f));
+            cow.moveToLevel(level);
+            cow.tick(owner);
+            require(!cow.getLevelEntity().all_of<MobEntitySpawnerComponent>(),
+                    "a mob without an active spawner allocated countdown state");
+            cow.setDimension(DimensionType::Nether);
+            cow.setDimension(DimensionType::Overworld);
+            cow.addComponentGroup("active");
+
+            const auto timers = [](const MobActor &mob) {
+                const Tag saved = mob.saveNbt();
+                const Tag *value = saved.get("SpawnEntityTimers");
+                return value == nullptr ? std::vector<int32_t>{} : value->asIntArray();
+            };
+            cow.tick(owner);
+            cow.tick(owner);
+            require(timers(cow) == std::vector<int32_t>{2, 1, 1}, "the detached countdown advanced twice in one tick");
+            cow.moveToLevel(level);
+
+            {
+                CowActor restored(502, "test:spawner");
+                restored.loadNbt(cow.saveNbt());
+                require(timers(restored) == std::vector<int32_t>{2, 1, 1},
+                        "a load did not preserve the timers before its first tick");
+                restored.moveToLevel(level);
+                restored.tick(owner);
+                require(timers(restored) == std::vector<int32_t>{1, 0, 0},
+                        "the first tick discarded the saved countdowns");
+            }
+
+            const auto state = cow.getLevelEntity().get<MobEntitySpawnerComponent>().mState;
+            {
+                Level temporary("entity-spawner-transfer", 1);
+                temporary.setWorldId(level.getWorldId());
+                cow.moveToLevel(temporary);
+                ServerTickProbe::advance(owner);
+                cow.tick(owner);
+                require(cow.getLevelEntity().get<MobEntitySpawnerComponent>().mState == state
+                                && timers(cow) == std::vector<int32_t>{1, 0, 0},
+                        "a level transfer restarted or relocated the live countdowns");
+            }
+            require(!cow.getLevelEntity(), "level teardown left the spawner attached");
+            cow.moveToLevel(level);
+            ServerTickProbe::advance(owner);
+            cow.tick(owner);
+            require(timers(cow) == std::vector<int32_t>{0, -1, -1}
+                            && cow.hasComponentGroup("dropped_mark") && !cow.hasComponentGroup("blocked_mark"),
+                    "the due item timers did not apply their filters and single-use rules");
+
+            Level destination("entity-spawner-callback", 1);
+            destination.setWorldId(level.getWorldId());
+            auto &spawnSignal = owner.getEventBus().before().mActorSpawn;
+            const uint32_t subscription = spawnSignal.subscribe([&](ActorSpawnBeforeEvent &) { cow.moveToLevel(destination); });
+            ServerTickProbe::advance(owner);
+            cow.tick(owner);
+            spawnSignal.unsubscribe(subscription);
+            require(cow.getLevelEntity().registry() == &destination.getActorRegistry()
+                            && cow.getLevelEntity().get<MobEntitySpawnerComponent>().mState == state
+                            && timers(cow) == std::vector<int32_t>{-1, -1, -1},
+                    "a spawn callback changed the destination countdown or single-use state");
+            const auto &actors = owner.getActors();
+            const auto *child = actors.size() == 1 ? dynamic_cast<const MobActor *>(actors.begin()->second.get()) : nullptr;
+            require(child != nullptr && child->getTypeId() == "minecraft:chicken" && child->getSpawnEvent() == "test:emerged",
+                    "the compiled spawn identifier or child event changed");
+
+            cow.addComponentGroup("replacement");
+            cow.tick(owner);
+            require(timers(cow) == std::vector<int32_t>{2},
+                    "a singleton replacement did not restart timers in the same tick");
+            cow.removeComponentGroup("replacement");
+            cow.removeComponentGroup("active");
+            cow.tick(owner);
+            require(timers(cow).empty(), "removing the effective component kept active timers in the save");
+        }
+
+        EntityDefinitions::loadPacks({});
+    }
+
     void drownedKnockback(const std::filesystem::path &directory) {
         Arena arena(directory);
         MobActor &drowned = arena.spawn("minecraft:drowned", Vector3f(0.5f, 100.0f, 0.5f));
@@ -476,6 +600,7 @@ int main() {
         mobKnockbackLift(directory);
         snifferContinuesAfterComponentChange(directory);
         breedablePackRules(directory);
+        entitySpawnCountdownFollowsTheActor(directory);
         std::cout << "mob component checks passed\n";
     } catch (const std::exception &error) {
         std::cout << error.what() << '\n';

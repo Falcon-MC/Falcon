@@ -2,6 +2,7 @@
 
 #include "Core/Debug/BedrockLog.h"
 #include "Core/Math/MathConstants.h"
+#include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Scripting/BehaviorPackManager.h"
 #include "World/Actor/DamageCause.h"
 #include "World/Actor/Definition/EntityFilter.h"
@@ -35,7 +36,7 @@ namespace {
                                       "minecraft:navigation.swim", "minecraft:navigation.climb",
                                       "minecraft:ageable", "minecraft:breedable", "minecraft:is_baby",
                                       "minecraft:looked_at", "minecraft:variant", "minecraft:mark_variant",
-                                      "minecraft:skin_id"};
+                                      "minecraft:skin_id", "minecraft:spawn_entity"};
     static_assert(BUILTIN_NAMES.size() == (size_t) ComponentId::Count);
 
     struct ComponentIds {
@@ -232,6 +233,49 @@ namespace {
         return sensor;
     }
 
+    EntityDefinitions::SpawnEntity compileSpawnEntity(const json::Value &data) {
+        constexpr float TICKS_PER_SECOND = 20.0f;
+        const auto textOf = [](const json::Value &entry, const char *key, const char *fallback) {
+            const auto *value = entry.get(key);
+            return value == nullptr ? std::string(fallback) : value->string();
+        };
+        const auto compileEntry = [&](const json::Value &data) {
+            EntityDefinitions::SpawnEntity::Entry entry;
+            entry.mEntity = textOf(data, "spawn_entity", "");
+            if (entry.mEntity.empty()) {
+                entry.mItem = textOf(data, "spawn_item", "egg");
+                entry.mItemEvent = data.get("spawn_item_event");
+            } else {
+                if (entry.mEntity.find(':') == std::string::npos)
+                    entry.mEntity.insert(0, "minecraft:");
+                entry.mSpawnEvent = textOf(data, "spawn_event", "minecraft:entity_born");
+            }
+
+            entry.mSound = textOf(data, "spawn_sound", LevelSoundEvent::PLOP);
+            entry.mFilter = EntityFilter::compile(data.get("filters"));
+            entry.mMinimumWait = (int32_t) std::lround(number(data.get("min_wait_time")).value_or(300.0f)
+                                                      * TICKS_PER_SECOND);
+            entry.mMaximumWait = (int32_t) std::lround(number(data.get("max_wait_time")).value_or(600.0f)
+                                                      * TICKS_PER_SECOND);
+            if (const auto *count = data.get("num_to_spawn"))
+                entry.mCount = std::max(1, count->integer(1));
+            entry.mSingleUse = boolean(data.get("single_use"), false);
+            return entry;
+        };
+
+        EntityDefinitions::SpawnEntity settings;
+        if (const auto *list = data.get("entities")) {
+            if (list->isArray()) {
+                settings.mEntries.reserve(list->mArray.size());
+                for (const auto &entry: list->mArray)
+                    settings.mEntries.push_back(compileEntry(*entry));
+            } else {
+                settings.mEntries.push_back(compileEntry(*list));
+            }
+        }
+        return settings;
+    }
+
     EntityDefinitions::Component compileComponent(uint32_t id, const json::Value &data) {
         EntityDefinitions::Component result{id, &data, {}};
         switch ((ComponentId) id) {
@@ -310,6 +354,9 @@ namespace {
                 break;
             case ComponentId::LookedAt:
                 result.mFields = std::make_shared<const EntityDefinitions::LookedAt>(compileLookedAt(data));
+                break;
+            case ComponentId::SpawnEntity:
+                result.mFields = compileSpawnEntity(data);
                 break;
             case ComponentId::EnvironmentSensor: {
                 auto &sensor = result.mFields.emplace<EntityDefinitions::EnvironmentSensor>();
