@@ -1261,9 +1261,10 @@ void ServerNetworkHandler::changeActorLevel(Actor &actor, Level &destination, co
     if (mob != nullptr && mob->getComponent("minecraft:dimension_bound") != nullptr)
         return;
 
+    const Vector3f destinationPosition = position;
     broadcastActorRemove(*traveller);
     traveller->moveToLevel(destination);
-    traveller->setPosition(position);
+    traveller->setPosition(destinationPosition);
     traveller->setMotion(Vector3f(0.0f, 0.0f, 0.0f));
     traveller->resetFallDistance();
     detachActorIfUnloaded(*traveller, destination);

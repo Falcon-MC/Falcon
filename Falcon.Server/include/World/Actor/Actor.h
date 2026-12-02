@@ -2,6 +2,7 @@
 
 #include "World/Actor/ActorAttributes.h"
 #include "World/Actor/ActorFlags.h"
+#include "World/Actor/Component/StateVectorComponent.h"
 #include "World/Actor/MobEffect.h"
 #include "World/Actor/Player/ExperienceManager.h"
 #include "Core/Math/Vector3f.h"
@@ -107,11 +108,11 @@ public:
     }
 
     const Vector3f &getPosition() const {
-        return mPosition;
+        return mStateVector->mPosition;
     }
 
     void setPosition(const Vector3f &position) {
-        mPosition = position;
+        mStateVector->mPosition = position;
     }
 
     void teleport(const Vector3f &position);
@@ -179,11 +180,11 @@ public:
     }
 
     const Vector3f &getMotion() const {
-        return mMotion;
+        return mStateVector->mMotion;
     }
 
     void setMotion(const Vector3f &motion) {
-        mMotion = motion;
+        mStateVector->mMotion = motion;
     }
 
     int64_t getVehicleId() const {
@@ -301,12 +302,12 @@ public:
     }
 
     void updateFallDistance() {
-        mFallDistance = mHighestPosition - mPosition.y;
+        mFallDistance = mHighestPosition - getPosition().y;
     }
 
     void resetFallDistance() {
         mFallDistance = 0.0f;
-        mHighestPosition = mPosition.y;
+        mHighestPosition = getPosition().y;
     }
 
     ExperienceManager &getExperience() {
@@ -614,7 +615,6 @@ protected:
     int64_t mUniqueId;
     int64_t mVehicleId = 0;
     std::vector<int64_t> mPassengers;
-    Vector3f mPosition;
     DimensionType mDimension = DimensionType::Overworld;
     uint32_t mWorldId = 0;
     EventBus *mEventBus = nullptr;
@@ -626,7 +626,6 @@ protected:
     int64_t mSentVisibleEffects = 0;
     std::vector<std::string> mTags;
     Vector3f mRotation;
-    Vector3f mMotion;
     ActorFlags mFlags;
     // data 140, defined at 64 for every actor
     float mNameplateRenderDistance = 64.0f;
@@ -661,7 +660,10 @@ private:
     friend class Level;
 
     void _releaseLevelEntity();
+    void _resetLevelEntity();
 
+    StateVectorComponent mDetachedStateVector;
+    StateVectorComponent *mStateVector = &mDetachedStateVector;
     entt::registry *mActorRegistry = nullptr;
     entt::entity mLevelEntity;
 };

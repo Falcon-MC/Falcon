@@ -7,6 +7,7 @@
 #include <entt/entity/registry.hpp>
 
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <utility>
 
@@ -36,8 +37,13 @@ namespace {
         nether.setWorldId(2);
         entt::entity netherEntity = entt::null;
         {
+            auto neighbour = std::make_unique<TestActor>(9);
+            neighbour->moveToLevel(overworld);
             TestActor actor(10);
             actor.setUniqueId(20);
+            const Vector3f position(3.0f, 64.0f, -8.0f);
+            const Vector3f motion(0.25f, 0.1f, 0.75f);
+            actor.setPosition(position);
             require(!actor.getLevelEntity(), "a detached actor has a registry entity");
 
             actor.moveToLevel(overworld);
@@ -47,6 +53,14 @@ namespace {
                     "the actor did not join the overworld registry");
             actor.moveToLevel(overworld);
             require(actor.getLevelEntity() == first, "reentering the same level replaced the entity");
+            auto &state = first.get<StateVectorComponent>();
+            require(state.mPosition == position && &state.mPosition == &actor.getPosition(),
+                    "the facade did not resolve its position through the registry");
+            state.mMotion = motion;
+            require(actor.getMotion() == motion, "the facade did not resolve its motion through the registry");
+            neighbour.reset();
+            require(&state.mPosition == &actor.getPosition() && actor.getPosition() == position,
+                    "removing another actor relocated this actor's position");
 
             actor.moveToLevel(nether);
             const entt::const_handle transferred = std::as_const(actor).getLevelEntity();
@@ -56,6 +70,8 @@ namespace {
             require(actor.getRuntimeId() == 10 && actor.getUniqueId() == 20
                             && actor.getWorldId() == 2 && actor.getDimension() == DimensionType::Nether,
                     "the transfer changed an external id or selected the wrong dimension");
+            require(actor.getPosition() == position && actor.getMotion() == motion,
+                    "a level transfer lost position or motion");
             netherEntity = transferred.entity();
         }
         require(!nether.getActorRegistry().valid(netherEntity), "the actor's entity survived destruction");
@@ -116,8 +132,11 @@ namespace {
         {
             Level temporary("registry-temporary", 1);
             incoming.moveToLevel(temporary);
+            incoming.setPosition(Vector3f(1.0f, 71.0f, 13.0f));
         }
         require(!incoming.getLevelEntity(), "destroying a level left an actor with a stale registry");
+        require(incoming.getPosition() == Vector3f(1.0f, 71.0f, 13.0f),
+                "destroying the level discarded the actor's position");
     }
 }
 

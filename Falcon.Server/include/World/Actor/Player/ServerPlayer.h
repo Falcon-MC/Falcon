@@ -1316,11 +1316,11 @@ public:
     }
 
     bool hasMovedSinceBroadcast() const {
-        return mPosition != mBroadcastPosition || mRotation != mBroadcastRotation;
+        return getPosition() != mBroadcastPosition || mRotation != mBroadcastRotation;
     }
 
     void markMoveBroadcast() {
-        mBroadcastPosition = mPosition;
+        mBroadcastPosition = getPosition();
         mBroadcastRotation = mRotation;
     }
 

@@ -849,8 +849,9 @@ void ServerPlayer::tickItemCooldowns(int64_t currentTick) {
 }
 
 Vector3i ServerPlayer::getSpawnStandPositionHere() const {
-    return Vector3i((int32_t) std::floor(mPosition.x), (int32_t) std::ceil(mPosition.y),
-                    (int32_t) std::floor(mPosition.z));
+    const Vector3f &position = getPosition();
+    return Vector3i((int32_t) std::floor(position.x), (int32_t) std::ceil(position.y),
+                    (int32_t) std::floor(position.z));
 }
 
 void ServerPlayer::consumeOneHeldItem() {
@@ -1035,8 +1036,10 @@ Tag ServerPlayer::saveNbt(const std::string &levelName) const {
     data.putLong(FalconDataVersion::TAG, FalconDataVersion::CURRENT);
     data.putString("identifier", "minecraft:player");
     data.putLong("UniqueID", getUniqueId());
-    data.put(TAG_POS, floatList(mPosition.x, mPosition.y, mPosition.z));
-    data.put(TAG_MOTION, floatList(mMotion.x, mMotion.y, mMotion.z));
+    const Vector3f &position = getPosition();
+    const Vector3f &motion = getMotion();
+    data.put(TAG_POS, floatList(position.x, position.y, position.z));
+    data.put(TAG_MOTION, floatList(motion.x, motion.y, motion.z));
     data.put(TAG_ROTATION, floatList(mRotation.x, mRotation.y, mRotation.z));
 
     data.putFloat(TAG_HEALTH, mAttributes.get("minecraft:health"));
@@ -1152,11 +1155,12 @@ void ServerPlayer::loadNbt(const Tag &data, const PacketCodecContext &context) {
     mWardenSpawnTracker.load(data);
     FogStack::load(mFogStack, data);
 
-    mPosition = Vector3f(listValue(data, TAG_POS, 0, mPosition.x), listValue(data, TAG_POS, 1, mPosition.y),
-                         listValue(data, TAG_POS, 2, mPosition.z));
+    const Vector3f position = getPosition();
+    setPosition(Vector3f(listValue(data, TAG_POS, 0, position.x), listValue(data, TAG_POS, 1, position.y),
+                         listValue(data, TAG_POS, 2, position.z)));
 
-    mMotion = Vector3f(listValue(data, TAG_MOTION, 0, 0.0f), listValue(data, TAG_MOTION, 1, 0.0f),
-                       listValue(data, TAG_MOTION, 2, 0.0f));
+    setMotion(Vector3f(listValue(data, TAG_MOTION, 0, 0.0f), listValue(data, TAG_MOTION, 1, 0.0f),
+                       listValue(data, TAG_MOTION, 2, 0.0f)));
 
     mRotation = Vector3f(listValue(data, TAG_ROTATION, 0, 0.0f), listValue(data, TAG_ROTATION, 1, 0.0f),
                          listValue(data, TAG_ROTATION, 2, 0.0f));

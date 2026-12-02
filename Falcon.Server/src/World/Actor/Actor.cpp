@@ -112,7 +112,15 @@ void Actor::_releaseLevelEntity() {
     if (mActorRegistry == nullptr)
         return;
 
-    mActorRegistry->destroy(mLevelEntity);
+    entt::registry &registry = *mActorRegistry;
+    const entt::entity entity = mLevelEntity;
+    _resetLevelEntity();
+    registry.destroy(entity);
+}
+
+void Actor::_resetLevelEntity() {
+    mDetachedStateVector = *mStateVector;
+    mStateVector = &mDetachedStateVector;
     mActorRegistry = nullptr;
     mLevelEntity = entt::null;
 }
@@ -139,6 +147,7 @@ void Actor::moveToLevel(const Level &level) {
     entt::registry &destination = *level.mActorRegistry;
     if (mActorRegistry != &destination) {
         const entt::entity entity = destination.create();
+        StateVectorComponent *state;
         try {
             destination.emplace<ActorComponent>(entity, this);
             if (hasTypeFlag(ActorTypeFlag::PlayerComponent))
@@ -149,6 +158,7 @@ void Actor::moveToLevel(const Level &level) {
                 destination.emplace<MobFlagComponent>(entity);
             if (hasTypeFlag(ActorTypeFlag::PaintingFlagComponent))
                 destination.emplace<PaintingFlagComponent>(entity);
+            state = &destination.emplace<StateVectorComponent>(entity, *mStateVector);
         } catch (...) {
             destination.destroy(entity);
             throw;
@@ -157,6 +167,7 @@ void Actor::moveToLevel(const Level &level) {
         _releaseLevelEntity();
         mActorRegistry = &destination;
         mLevelEntity = entity;
+        mStateVector = state;
     }
 
     mDimension = level.getDimensionType();
@@ -170,8 +181,8 @@ bool Actor::isIn(const Level &level) const {
 }
 
 void Actor::teleport(const Vector3f &position) {
-    mPosition = position;
-    mMotion = Vector3f(0.0f, 0.0f, 0.0f);
+    setPosition(position);
+    setMotion(Vector3f(0.0f, 0.0f, 0.0f));
     mOnGround = true;
     resetFallDistance();
 }
