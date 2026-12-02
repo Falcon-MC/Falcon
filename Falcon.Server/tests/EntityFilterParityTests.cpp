@@ -16,6 +16,9 @@
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
 
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
+
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -206,16 +209,19 @@ namespace {
                 "components": {
                     "minecraft:type_family": {"family": ["base"]},
                     "minecraft:inventory": {"inventory_size": 9},
-                    "minecraft:movement": {"value": 0.25}
+                    "minecraft:movement": {"value": 0.25},
+                    "minecraft:breathable": {"total_supply": 3.25, "breathes_water": true}
                 },
                 "component_groups": {
                     "first": {
                         "minecraft:type_family": {"family": ["first"]},
-                        "minecraft:movement": {"value": 0.5}
+                        "minecraft:movement": {"value": 0.5},
+                        "minecraft:breathable": {"total_supply": 2.5, "breathes_air": false}
                     },
                     "second": {
                         "minecraft:type_family": {"family": ["second"]},
-                        "minecraft:inventory": {"inventory_size": 12}
+                        "minecraft:inventory": {"inventory_size": 12},
+                        "minecraft:breathable": {"total_supply": "invalid", "breathes_lava": "invalid"}
                     }
                 },
                 "events": {"test:family": {"filters": {"test": "is_family", "value": "first"}}}
@@ -232,18 +238,41 @@ namespace {
             require(actor.getMovementSpeed() == 0.25f && actor.getInventoryCapacity() == 9,
                     "base pack components were not selected");
             require(!EntityFilter::test(filter, arena.mOwner, actor), "the group filter matched the base family");
+            require(actor.getAirSupply() == 65 && !actor.saveNbt().contains("Air"),
+                    "the default air supply was rounded or saved incorrectly");
             actor.addComponentGroup("first");
             require(actor.getMovementSpeed() == 0.5f && EntityFilter::test(filter, arena.mOwner, actor),
                     "compiled fields were not applied with the group");
+            require(actor.getAirSupply() == 50, "the first group did not replace the default air supply");
             actor.addComponentGroup("second");
             require(actor.getInventoryCapacity() == 12 && !EntityFilter::test(filter, arena.mOwner, actor),
                     "the last active group did not replace the family and inventory");
+            require(actor.getAirSupply() == 300, "a malformed air supply did not use the default");
             actor.removeComponentGroup("second");
             require(actor.getInventoryCapacity() == 9 && EntityFilter::test(filter, arena.mOwner, actor),
                     "removing the last group did not restore the previous components");
             actor.removeComponentGroup("first");
             require(actor.getMovementSpeed() == 0.25f && actor.getTypeFamilies() == std::vector<std::string>{"base"},
                     "removing the groups did not restore the base");
+            require(actor.getAirSupply() == 65, "removing the groups did not restore the base air supply");
+
+            actor.setAirSupply(17);
+            actor.moveToLevel(*arena.mLevel);
+            auto first = actor.getLevelEntity();
+            require(first.get<MobBreathingComponent>().mAirSupply == 17, "attach lost the detached air supply");
+            first.get<MobBreathingComponent>().mAirSupply = -4;
+            auto &nether = arena.mOwner.getWorlds().getDefault().getLevel(DimensionType::Nether);
+            actor.moveToLevel(nether);
+            require(!first && actor.getAirSupply() == -4, "transfer lost the registry air supply");
+            actor.setDimension(DimensionType::Overworld);
+            require(!actor.getLevelEntity() && actor.getAirSupply() == -4, "detach lost the registry air supply");
+
+            const Tag saved = actor.saveNbt();
+            require(saved.getShort("Air", 0) == -4, "the air supply did not use its existing save field");
+            CowActor reloaded(54322, "test:typed");
+            reloaded.loadNbt(saved);
+            reloaded.moveToLevel(*arena.mLevel);
+            require(reloaded.getAirSupply() == -4, "loading a saved air supply before attachment lost it");
         }
         EntityDefinitions::loadPacks({});
     }

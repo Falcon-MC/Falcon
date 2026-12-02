@@ -19,6 +19,7 @@
 #include "World/Actor/Mob/Component/MobAddRider.h"
 #include "World/Actor/Mob/Component/MobAdmiration.h"
 #include "World/Actor/Mob/Component/MobAreaAttack.h"
+#include "World/Actor/Mob/Component/MobBreathingComponent.h"
 #include "World/Actor/Mob/Component/MobBreedingStateComponent.h"
 #include "World/Actor/Mob/Component/MobTamingStateComponent.h"
 #include "World/Actor/Mob/Component/MobEquipmentChanged.h"
@@ -1042,8 +1043,8 @@ private:
     int32_t mAttackCooldownTicks = 0;
     int32_t mCelebrationTicks = 0;
     int32_t mCelebrationSoundTicks = 0;
-    static constexpr int32_t UNSET_AIR_SUPPLY = INT32_MIN;
-    int32_t mAirSupply = UNSET_AIR_SUPPLY;
+    MobBreathingComponent mDetachedBreathing;
+    MobBreathingComponent *mBreathing = &mDetachedBreathing;
     bool mPanicking = false;
     bool mAvoidingMobs = false;
     int32_t mInactivityTicks = 0;

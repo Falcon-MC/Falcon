@@ -55,6 +55,13 @@ public:
         float mDamagePerHurt = 1.0f;
     };
 
+    struct Breathable {
+        int32_t mTotalSupplyTicks = 300;
+        bool mBreathesAir = true;
+        bool mBreathesWater = false;
+        bool mBreathesLava = true;
+    };
+
     struct Timer {
         struct Choice {
             int64_t mEndWeight;
@@ -79,7 +86,7 @@ public:
         uint32_t mId;
         const json::Value *mJson;
         std::variant<std::monostate, std::vector<std::string>, NumericValue, Inventory, Strength, CollisionBox,
-                     Equippable, DamageOverTime, std::shared_ptr<const Timer>, Scheduler> mFields;
+                     Equippable, DamageOverTime, Breathable, std::shared_ptr<const Timer>, Scheduler> mFields;
     };
 
     using ComponentGroup = std::vector<Component>;

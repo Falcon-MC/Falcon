@@ -136,7 +136,6 @@ namespace {
     const char *const PHYSICS_COMPONENT = "minecraft:physics";
     const char *const MOB_EFFECT_IMMUNITY_COMPONENT = "minecraft:mob_effect_immunity";
     const char *const SLOWDOWN_IMMUNITY_COMPONENT = "minecraft:block_movement_slowdown_immunity";
-    const float DEFAULT_AIR_SECONDS = 15.0f;
     const float EYE_HEIGHT_RATIO = 0.85f;
     const int32_t AIR_REFILL_PER_TICK = 5;
     const int32_t DROWNING_AIR = MobActor::MIN_AIR_SUPPLY;
@@ -146,10 +145,6 @@ namespace {
     const char *const FLOP_SOUND = "flop";
     const char *const TAG_AIR = "Air";
 
-    bool flagOr(const json::Value &component, const char *key, bool fallback) {
-        const json::Value *value = component.get(key);
-        return value == nullptr ? fallback : value->boolean(fallback);
-    }
     const char *const CLIMB_NAVIGATION_COMPONENT = "minecraft:navigation.climb";
     const char *const DAMAGE_SENSOR_COMPONENT = "minecraft:damage_sensor";
     const char *const BODY_ROTATION_BLOCKED_COMPONENT = "minecraft:body_rotation_blocked";
@@ -1028,6 +1023,7 @@ void MobActor::_tickBreakBlocks(ServerNetworkHandler &owner) {
 void MobActor::_transferLevelEntityState(entt::handle destination) const {
     ServerActor::_transferLevelEntityState(destination);
     destination.emplace<MobBreedingStateComponent>(_breedingState());
+    destination.emplace<MobBreathingComponent>(*mBreathing);
     destination.emplace<MobTamingStateComponent>(*mTamingState);
     const auto source = getLevelEntity();
     const auto *state = source ? source.try_get<DamageOverTimeComponent>() : &mDetachedDamageOverTime;
@@ -1049,6 +1045,7 @@ void MobActor::_transferLevelEntityState(entt::handle destination) const {
 
 void MobActor::_commitLevelEntityState() noexcept {
     ServerActor::_commitLevelEntityState();
+    mBreathing = &getLevelEntity().get<MobBreathingComponent>();
     mTamingState = &getLevelEntity().get<MobTamingStateComponent>();
     mDetachedTamingState = {};
     mDetachedGoalSelector.reset();
@@ -1059,6 +1056,8 @@ void MobActor::_commitLevelEntityState() noexcept {
 
 void MobActor::_detachLevelEntityState() noexcept {
     ServerActor::_detachLevelEntityState();
+    mDetachedBreathing = *mBreathing;
+    mBreathing = &mDetachedBreathing;
     mDetachedTamingState = std::move(*mTamingState);
     mTamingState = &mDetachedTamingState;
     mDetachedBreedingState = _breedingState();
@@ -1164,25 +1163,30 @@ void MobActor::_tickAttackCooldown(ServerNetworkHandler &owner) {
 }
 
 int32_t MobActor::getAirSupply() const {
-    return mAirSupply == UNSET_AIR_SUPPLY ? getMaxAirSupply() : mAirSupply;
+    const int32_t supply = mBreathing->mAirSupply;
+    return supply == MobBreathingComponent::UNSET_AIR_SUPPLY ? getMaxAirSupply() : supply;
 }
 
 void MobActor::setAirSupply(int32_t ticks) {
-    mAirSupply = ticks;
+    mBreathing->mAirSupply = ticks;
 }
 
 int32_t MobActor::getMaxAirSupply() const {
-    return secondsToTicks(numberIn(getComponent(ComponentId::Breathable), "total_supply", DEFAULT_AIR_SECONDS));
+    const auto *source = _component(ComponentId::Breathable);
+    if (source == nullptr)
+        return EntityDefinitions::Breathable{}.mTotalSupplyTicks;
+    return std::get<EntityDefinitions::Breathable>(source->mFields).mTotalSupplyTicks;
 }
 
 void MobActor::_tickBreathing(ServerNetworkHandler &owner) {
-    const json::Value *breathable = getComponent(ComponentId::Breathable);
-    if (breathable == nullptr)
+    const auto *source = _component(ComponentId::Breathable);
+    if (source == nullptr)
         return;
 
-    const int32_t totalSupply = secondsToTicks(numberIn(breathable, "total_supply", DEFAULT_AIR_SECONDS));
-    if (mAirSupply == UNSET_AIR_SUPPLY || mAirSupply > totalSupply)
-        mAirSupply = totalSupply;
+    const auto &breathable = std::get<EntityDefinitions::Breathable>(source->mFields);
+    const int32_t totalSupply = breathable.mTotalSupplyTicks;
+    if (mBreathing->mAirSupply == MobBreathingComponent::UNSET_AIR_SUPPLY || mBreathing->mAirSupply > totalSupply)
+        mBreathing->mAirSupply = totalSupply;
 
     Level &level = owner.getLevelFor(*this);
     const Vector3f position = getPosition();
@@ -1191,24 +1195,25 @@ void MobActor::_tickBreathing(ServerNetworkHandler &owner) {
 
     bool breathing;
     if (eyeContact.water)
-        breathing = flagOr(*breathable, "breathes_water", false) || hasEffect(MobEffectId::WaterBreathing)
+        breathing = breathable.mBreathesWater || hasEffect(MobEffectId::WaterBreathing)
                     || hasEffect(MobEffectId::ConduitPower);
     else if (eyeContact.lava)
-        breathing = flagOr(*breathable, "breathes_lava", true);
+        breathing = breathable.mBreathesLava;
     else
-        breathing = flagOr(*breathable, "breathes_air", true);
+        breathing = breathable.mBreathesAir;
 
     _setFlag(owner, ActorFlag::Breathing, breathing);
 
     if (breathing) {
-        mAirSupply = std::min(totalSupply, mAirSupply + AIR_REFILL_PER_TICK);
+        const auto refilled = (int64_t) mBreathing->mAirSupply + AIR_REFILL_PER_TICK;
+        mBreathing->mAirSupply = (int32_t) std::min<int64_t>(totalSupply, refilled);
         return;
     }
 
-    if (--mAirSupply > DROWNING_AIR)
+    if (--mBreathing->mAirSupply > DROWNING_AIR)
         return;
 
-    mAirSupply = 0;
+    mBreathing->mAirSupply = 0;
     if (owner.getWorldFor(*this).getOverworld().getGameRules().getBool("drowningdamage"))
         hurt(owner, DROWNING_DAMAGE, ActorDamageSource::environment("death.attack.drown", getName()));
 }
@@ -3106,8 +3111,8 @@ Tag MobActor::saveNbt() const {
     }
     if (mTargetCaptainId != 0)
         data.putLong(TAG_TARGET_CAPTAIN, mTargetCaptainId);
-    if (mAirSupply != UNSET_AIR_SUPPLY)
-        data.putShort(TAG_AIR, (int16_t) std::max(-32768, std::min(32767, mAirSupply)));
+    if (mBreathing->mAirSupply != MobBreathingComponent::UNSET_AIR_SUPPLY)
+        data.putShort(TAG_AIR, (int16_t) std::clamp(mBreathing->mAirSupply, -32768, 32767));
     if (mRolledMovementSpeed >= 0.0f)
         data.putFloat(TAG_MOVEMENT_SPEED, mRolledMovementSpeed);
     if (mRolledJumpStrength >= 0.0f)
@@ -3172,7 +3177,7 @@ void MobActor::loadNbt(const Tag &data) {
     mDweller.loadNbt(data);
     mAdmiration.resumeAfterLoad();
     if (data.contains(TAG_AIR))
-        mAirSupply = data.getShort(TAG_AIR, 0);
+        setAirSupply(data.getShort(TAG_AIR, 0));
     mRolledMovementSpeed = data.getFloat(TAG_MOVEMENT_SPEED, attributeIn(data, "minecraft:movement", -1.0f));
     mRolledJumpStrength = data.getFloat(TAG_JUMP_STRENGTH, attributeIn(data, JUMP_STRENGTH_COMPONENT, -1.0f));
     const Tag *home = data.get(TAG_HOME);

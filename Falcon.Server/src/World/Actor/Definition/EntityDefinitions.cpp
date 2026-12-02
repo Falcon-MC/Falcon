@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <deque>
 #include <unordered_map>
 
@@ -141,6 +142,22 @@ namespace {
                     number(data.get("time_between_hurt")).value_or(0.0f),
                     number(data.get("damage_per_hurt")).value_or(1.0f)};
                 break;
+            case ComponentId::Breathable: {
+                constexpr float TICKS_PER_SECOND = 20.0f;
+                auto &breathing = result.mFields.emplace<EntityDefinitions::Breathable>();
+                if (const auto seconds = number(data.get("total_supply"))) {
+                    const double ticks = std::round((double) (*seconds * TICKS_PER_SECOND));
+                    if (!std::isnan(ticks))
+                        breathing.mTotalSupplyTicks = (int32_t) std::clamp(ticks, 1.0, (double) INT32_MAX);
+                }
+                if (const auto *air = data.get("breathes_air"))
+                    breathing.mBreathesAir = air->boolean(breathing.mBreathesAir);
+                if (const auto *water = data.get("breathes_water"))
+                    breathing.mBreathesWater = water->boolean(breathing.mBreathesWater);
+                if (const auto *lava = data.get("breathes_lava"))
+                    breathing.mBreathesLava = lava->boolean(breathing.mBreathesLava);
+                break;
+            }
             case ComponentId::Movement:
             case ComponentId::JumpStrength:
             case ComponentId::FollowRange: {
