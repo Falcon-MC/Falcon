@@ -210,17 +210,25 @@ namespace {
                     "minecraft:type_family": {"family": ["base"]},
                     "minecraft:inventory": {"inventory_size": 9},
                     "minecraft:movement": {"value": 0.25},
+                    "minecraft:movement.generic": {"max_turn": 17.5},
+                    "minecraft:jump.static": {"jump_power": 0.5},
+                    "minecraft:navigation.walk": {"can_walk": true, "can_swim": true},
                     "minecraft:breathable": {"total_supply": 3.25, "breathes_water": true}
                 },
                 "component_groups": {
                     "first": {
                         "minecraft:type_family": {"family": ["first"]},
                         "minecraft:movement": {"value": 0.5},
+                        "minecraft:movement.basic": {"max_turn": 12.5},
+                        "minecraft:navigation.generic": {"can_walk": false, "can_swim": false},
                         "minecraft:breathable": {"total_supply": 2.5, "breathes_air": false}
                     },
                     "second": {
                         "minecraft:type_family": {"family": ["second"]},
                         "minecraft:inventory": {"inventory_size": 12},
+                        "minecraft:movement.basic": {"max_turn": "invalid"},
+                        "minecraft:jump.static": {"jump_power": false},
+                        "minecraft:navigation.walk": {"can_walk": true, "can_swim": false},
                         "minecraft:breathable": {"total_supply": "invalid", "breathes_lava": "invalid"}
                     }
                 },
@@ -237,16 +245,22 @@ namespace {
             const auto &filter = *definition->get("events")->get("test:family")->get("filters");
             require(actor.getMovementSpeed() == 0.25f && actor.getInventoryCapacity() == 9,
                     "base pack components were not selected");
+            require(actor.getMaxTurn() == 17.5f && actor.getJumpPower() == 0.5f && actor.canWalk() && actor.canSwim(),
+                    "base movement settings were not selected");
             require(!EntityFilter::test(filter, arena.mOwner, actor), "the group filter matched the base family");
             require(actor.getAirSupply() == 65 && !actor.saveNbt().contains("Air"),
                     "the default air supply was rounded or saved incorrectly");
             actor.addComponentGroup("first");
             require(actor.getMovementSpeed() == 0.5f && EntityFilter::test(filter, arena.mOwner, actor),
                     "compiled fields were not applied with the group");
+            require(actor.getMaxTurn() == 12.5f && !actor.canWalk() && actor.canSwim(),
+                    "movement or navigation component precedence changed");
             require(actor.getAirSupply() == 50, "the first group did not replace the default air supply");
             actor.addComponentGroup("second");
             require(actor.getInventoryCapacity() == 12 && !EntityFilter::test(filter, arena.mOwner, actor),
                     "the last active group did not replace the family and inventory");
+            require(actor.getMaxTurn() == 30.0f && actor.getJumpPower() == 0.42f && !actor.canSwim(),
+                    "movement settings did not use defaults or refresh after replacement");
             require(actor.getAirSupply() == 300, "a malformed air supply did not use the default");
             actor.removeComponentGroup("second");
             require(actor.getInventoryCapacity() == 9 && EntityFilter::test(filter, arena.mOwner, actor),
@@ -254,6 +268,8 @@ namespace {
             actor.removeComponentGroup("first");
             require(actor.getMovementSpeed() == 0.25f && actor.getTypeFamilies() == std::vector<std::string>{"base"},
                     "removing the groups did not restore the base");
+            require(actor.getMaxTurn() == 17.5f && actor.getJumpPower() == 0.5f && actor.canWalk() && actor.canSwim(),
+                    "removing the groups did not restore movement settings");
             require(actor.getAirSupply() == 65, "removing the groups did not restore the base air supply");
 
             actor.setAirSupply(17);

@@ -130,8 +130,6 @@ namespace {
     const char *const ITEM_DISPLAY_TAG = "display";
     const char *const ITEM_DISPLAY_NAME_TAG = "Name";
     const char *const EXPERIENCE_REWARD_COMPONENT = "minecraft:experience_reward";
-    const char *const NAVIGATION_COMPONENTS[] = {"minecraft:navigation.generic", "minecraft:navigation.walk",
-                                                 "minecraft:navigation.swim", "minecraft:navigation.climb"};
     const char *const CAN_CLIMB_COMPONENT = "minecraft:can_climb";
     const char *const BLOCK_CLIMBER_COMPONENT = "minecraft:block_climber";
     const char *const PHYSICS_COMPONENT = "minecraft:physics";
@@ -146,7 +144,6 @@ namespace {
     const char *const FLOP_SOUND = "flop";
     const char *const TAG_AIR = "Air";
 
-    const char *const CLIMB_NAVIGATION_COMPONENT = "minecraft:navigation.climb";
     const char *const DAMAGE_SENSOR_COMPONENT = "minecraft:damage_sensor";
     const char *const BODY_ROTATION_BLOCKED_COMPONENT = "minecraft:body_rotation_blocked";
     const char *const IS_ILLAGER_CAPTAIN_COMPONENT = "minecraft:is_illager_captain";
@@ -164,6 +161,8 @@ namespace {
     const char *const AUTO_STEP_COMPONENT = "minecraft:variable_max_auto_step";
     const char *const HEALTH_COMPONENT = "minecraft:health";
     using ComponentId = EntityDefinitions::ComponentId;
+    constexpr ComponentId NAVIGATION_COMPONENTS[] = {ComponentId::NavigationGeneric, ComponentId::NavigationWalk,
+                                                     ComponentId::NavigationSwim, ComponentId::NavigationClimb};
 
     struct MovementAttribute {
         const char *mComponent;
@@ -184,13 +183,10 @@ namespace {
     // bounds the slots a pack lists
     const int32_t MAX_EQUIPPABLE_SLOTS = 64;
     const float INACTIVITY_PLAYER_RANGE_SQUARED = 32.0f * 32.0f;
-    const char *const MOVEMENT_COMPONENTS[] = {"minecraft:movement.basic", "minecraft:movement.amphibious",
-                                               "minecraft:movement.fly",   "minecraft:movement.generic",
-                                               "minecraft:movement.hover", "minecraft:movement.jump",
-                                               "minecraft:movement.skip",  "minecraft:movement.sway"};
-    const char *const STATIC_JUMP_COMPONENT = "minecraft:jump.static";
-    const float DEFAULT_MAX_TURN = 30.0f;
-    const float DEFAULT_JUMP_POWER = 0.42f;
+    constexpr ComponentId MOVEMENT_COMPONENTS[] = {ComponentId::MovementBasic, ComponentId::MovementAmphibious,
+                                                   ComponentId::MovementFly, ComponentId::MovementGeneric,
+                                                   ComponentId::MovementHover, ComponentId::MovementJump,
+                                                   ComponentId::MovementSkip, ComponentId::MovementSway};
     const double SIGHT_STEP = 0.25;
     const float SIGHT_EYE_RATIO = 0.85f;
     using MovementPhysics::PLAYER_EYE_HEIGHT;
@@ -757,17 +753,11 @@ void MobActor::_tickInactivity(ServerNetworkHandler &owner) {
 }
 
 float MobActor::getMaxTurn() const {
-    for (const char *name: MOVEMENT_COMPONENTS) {
-        const json::Value *movement = getComponent(name);
-        if (movement != nullptr)
-            return numberIn(movement, "max_turn", DEFAULT_MAX_TURN);
-    }
-    return DEFAULT_MAX_TURN;
+    return _getDefinitionPhysics().mMovement.mMaxTurn;
 }
 
 float MobActor::getJumpPower() const {
-    const json::Value *jump = getComponent(STATIC_JUMP_COMPONENT);
-    return jump == nullptr ? DEFAULT_JUMP_POWER : numberIn(jump, "jump_power", DEFAULT_JUMP_POWER);
+    return _getDefinitionPhysics().mJump.mPower;
 }
 
 bool MobActor::canSee(ServerNetworkHandler &owner, const Actor &other) const {
@@ -1252,15 +1242,7 @@ void MobActor::_tickFlopping(ServerNetworkHandler &owner) {
 }
 
 bool MobActor::canWalk() const {
-    for (const char *name: NAVIGATION_COMPONENTS) {
-        const json::Value *navigation = getComponent(name);
-        if (navigation == nullptr)
-            continue;
-
-        const json::Value *walk = navigation->get("can_walk");
-        return walk == nullptr || walk->boolean(true);
-    }
-    return true;
+    return _getDefinitionPhysics().mWalks;
 }
 
 void MobActor::_tickShaking(ServerNetworkHandler &owner) {
@@ -1337,13 +1319,7 @@ ServerPlayer *MobActor::getOwner(ServerNetworkHandler &owner) const {
 }
 
 bool MobActor::canSwim() const {
-    for (const char *name: NAVIGATION_COMPONENTS) {
-        const json::Value *navigation = getComponent(name);
-        const json::Value *swim = navigation == nullptr ? nullptr : navigation->get("can_swim");
-        if (swim != nullptr && swim->boolean(false))
-            return true;
-    }
-    return false;
+    return _getDefinitionPhysics().mSwims;
 }
 
 bool MobActor::canBeAffected(MobEffectId id) const {
@@ -1395,9 +1371,27 @@ const MobActor::DefinitionPhysics &MobActor::_getDefinitionPhysics() const {
     const json::Value *physics = getComponent(PHYSICS_COMPONENT);
     const json::Value *collision = physics == nullptr ? nullptr : physics->get("has_collision");
     definition.mHasCollision = collision == nullptr || collision->boolean(true);
-    definition.mSwims = canSwim();
+    for (const ComponentId kind: MOVEMENT_COMPONENTS) {
+        if (const auto *movement = _fields<EntityDefinitions::MovementControl>(kind)) {
+            definition.mMovement = *movement;
+            break;
+        }
+    }
+    if (const auto *jump = _fields<EntityDefinitions::StaticJump>(ComponentId::StaticJump))
+        definition.mJump = *jump;
+
+    bool firstNavigation = true;
+    for (const ComponentId kind: NAVIGATION_COMPONENTS) {
+        if (const auto *navigation = _fields<EntityDefinitions::NavigationCapabilities>(kind)) {
+            if (firstNavigation) {
+                definition.mWalks = navigation->mCanWalk;
+                firstNavigation = false;
+            }
+            definition.mSwims |= navigation->mCanSwim;
+        }
+    }
     definition.mClimbsLadders = getComponent(CAN_CLIMB_COMPONENT) != nullptr;
-    definition.mClimbsWalls = getComponent(CLIMB_NAVIGATION_COMPONENT) != nullptr;
+    definition.mClimbsWalls = _component(ComponentId::NavigationClimb) != nullptr;
     definition.mBlockClimber = getComponent(BLOCK_CLIMBER_COMPONENT) != nullptr;
 
     const json::Value *bounciness = getComponent(BOUNCINESS_COMPONENT);

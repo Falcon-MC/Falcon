@@ -24,7 +24,13 @@ namespace {
                                       "minecraft:can_stand_on_powder_snow", "minecraft:equippable",
                                       "minecraft:pushable_by_entity", "minecraft:entity_sensor",
                                       "minecraft:environment_sensor", "minecraft:hurt_on_condition",
-                                      "minecraft:target_nearby_sensor", "minecraft:push_through"};
+                                      "minecraft:target_nearby_sensor", "minecraft:push_through",
+                                      "minecraft:movement.basic", "minecraft:movement.amphibious",
+                                      "minecraft:movement.fly", "minecraft:movement.generic",
+                                      "minecraft:movement.hover", "minecraft:movement.jump",
+                                      "minecraft:movement.skip", "minecraft:movement.sway", "minecraft:jump.static",
+                                      "minecraft:navigation.generic", "minecraft:navigation.walk",
+                                      "minecraft:navigation.swim", "minecraft:navigation.climb"};
     static_assert(BUILTIN_NAMES.size() == (size_t) ComponentId::Count);
 
     struct ComponentIds {
@@ -231,6 +237,32 @@ namespace {
             case ComponentId::PushThrough:
                 result.mFields = EntityDefinitions::PushThrough{number(data.get("value")).value_or(0.0f)};
                 break;
+            case ComponentId::MovementBasic:
+            case ComponentId::MovementAmphibious:
+            case ComponentId::MovementFly:
+            case ComponentId::MovementGeneric:
+            case ComponentId::MovementHover:
+            case ComponentId::MovementJump:
+            case ComponentId::MovementSkip:
+            case ComponentId::MovementSway: {
+                auto &movement = result.mFields.emplace<EntityDefinitions::MovementControl>();
+                movement.mMaxTurn = number(data.get("max_turn")).value_or(movement.mMaxTurn);
+                break;
+            }
+            case ComponentId::StaticJump: {
+                auto &jump = result.mFields.emplace<EntityDefinitions::StaticJump>();
+                jump.mPower = number(data.get("jump_power")).value_or(jump.mPower);
+                break;
+            }
+            case ComponentId::NavigationGeneric:
+            case ComponentId::NavigationWalk:
+            case ComponentId::NavigationSwim:
+            case ComponentId::NavigationClimb: {
+                auto &navigation = result.mFields.emplace<EntityDefinitions::NavigationCapabilities>();
+                navigation.mCanWalk = boolean(data.get("can_walk"), navigation.mCanWalk);
+                navigation.mCanSwim = boolean(data.get("can_swim"), navigation.mCanSwim);
+                break;
+            }
             case ComponentId::TargetNearbySensor: {
                 const float inside = number(data.get("inside_range")).value_or(1.0f);
                 const float outside = number(data.get("outside_range")).value_or(5.0f);

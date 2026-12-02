@@ -21,7 +21,9 @@ public:
         TypeFamily, Inventory, Strength, Movement, JumpStrength, FollowRange, IsChested, CollisionBox,
         Transformation, InstantDespawn, SpellEffects, Timer, BreakBlocks, DamageOverTime, Scheduler, AttackCooldown,
         Breathable, IsShaking, BurnsInDaylight, CanStandOnPowderSnow, Equippable, PushableByEntity,
-        EntitySensor, EnvironmentSensor, HurtOnCondition, TargetNearbySensor, PushThrough, Count
+        EntitySensor, EnvironmentSensor, HurtOnCondition, TargetNearbySensor, PushThrough,
+        MovementBasic, MovementAmphibious, MovementFly, MovementGeneric, MovementHover, MovementJump, MovementSkip,
+        MovementSway, StaticJump, NavigationGeneric, NavigationWalk, NavigationSwim, NavigationClimb, Count
     };
 
     struct NumericValue {
@@ -131,12 +133,26 @@ public:
         float mValue = 0.0f;
     };
 
+    struct MovementControl {
+        float mMaxTurn = 30.0f;
+    };
+
+    struct StaticJump {
+        float mPower = 0.42f;
+    };
+
+    struct NavigationCapabilities {
+        bool mCanWalk = true;
+        bool mCanSwim = false;
+    };
+
     struct Component {
         uint32_t mId;
         const json::Value *mJson;
         std::variant<std::monostate, std::vector<std::string>, NumericValue, Inventory, Strength, CollisionBox,
                      Equippable, DamageOverTime, Breathable, std::shared_ptr<const Timer>, Scheduler, AttackCooldown,
-                     EntitySensor, EnvironmentSensor, HurtOnCondition, TargetNearbySensor, PushThrough> mFields;
+                     EntitySensor, EnvironmentSensor, HurtOnCondition, TargetNearbySensor, PushThrough,
+                     MovementControl, StaticJump, NavigationCapabilities> mFields;
     };
 
     using ComponentGroup = std::vector<Component>;

@@ -755,6 +755,9 @@ private:
     struct DefinitionPhysics {
         bool mHasCollision = true;
         bool mSwims = false;
+        bool mWalks = true;
+        EntityDefinitions::MovementControl mMovement;
+        EntityDefinitions::StaticJump mJump;
         bool mClimbsLadders = false;
         bool mClimbsWalls = false;
         bool mBlockClimber = false;
