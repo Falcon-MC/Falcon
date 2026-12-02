@@ -25,7 +25,7 @@ public:
         EntitySensor, EnvironmentSensor, HurtOnCondition, TargetNearbySensor, PushThrough,
         MovementBasic, MovementAmphibious, MovementFly, MovementGeneric, MovementHover, MovementJump, MovementSkip,
         MovementSway, StaticJump, NavigationGeneric, NavigationWalk, NavigationSwim, NavigationClimb,
-        Ageable, Breedable, IsBaby, Count
+        Ageable, Breedable, IsBaby, LookedAt, Count
     };
 
     struct NumericValue {
@@ -174,6 +174,27 @@ public:
         bool mCanSwim = false;
     };
 
+    struct LookedAt {
+        struct Point {
+            float mHeightRatio;
+            float mOffset;
+        };
+
+        enum class SetTarget { Never, IfNone, OnceAndStop };
+
+        std::vector<Point> mLocations;
+        std::shared_ptr<const EntityFilter::Group> mFilter;
+        const json::Value *mLookedAtEvent = nullptr;
+        const json::Value *mNotLookedAtEvent = nullptr;
+        float mRadius = 0.0f;
+        float mRadiusSquared = 0.0f;
+        float mTolerance = 0.0f;
+        int32_t mInterval = 1;
+        int32_t mMinimumTicks = 0;
+        bool mScaleByDistance = true;
+        SetTarget mSetTarget = SetTarget::OnceAndStop;
+    };
+
     struct Component {
         uint32_t mId;
         const json::Value *mJson;
@@ -181,7 +202,7 @@ public:
                      Equippable, DamageOverTime, Breathable, std::shared_ptr<const Timer>, Scheduler, AttackCooldown,
                      EntitySensor, EnvironmentSensor, HurtOnCondition, TargetNearbySensor, PushThrough,
                      MovementControl, StaticJump, NavigationCapabilities, Ageable,
-                     std::shared_ptr<const Breedable>> mFields;
+                     std::shared_ptr<const Breedable>, std::shared_ptr<const LookedAt>> mFields;
     };
 
     using ComponentGroup = std::vector<Component>;

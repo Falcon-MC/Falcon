@@ -2,8 +2,11 @@
 #include "Scripting/BehaviorPackManager.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/Component/MobTimedEventsComponent.h"
+#include "World/Actor/Definition/LookedAtSensor.h"
 #include "World/Actor/Mob/Component/MobSensorStateComponent.h"
 #include "World/Actor/Mob/Passive/CowActor.h"
+#include "World/Actor/Movement/MovementConstants.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
@@ -16,6 +19,13 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+
+class ServerTickProbe {
+public:
+    static void advance(ServerNetworkHandler &owner, int64_t ticks) {
+        owner.mCurrentTick += ticks;
+    }
+};
 
 namespace {
     void require(bool condition, const char *message) {
@@ -162,6 +172,35 @@ namespace {
                     "test:start": {"add": {"component_groups": ["phase_first"]}},
                     "test:first_done": {"add": {"component_groups": ["phase_ready", "phase_next"]}},
                     "test:next_done": {"add": {"component_groups": ["next_done"]}}
+                }
+            }
+        })";
+        std::ofstream(directory / "entities" / "looked_at.json") << R"({
+            "minecraft:entity": {
+                "description": {"identifier": "test:looked_at"},
+                "component_groups": {
+                    "sensing": {"minecraft:looked_at": {
+                        "search_radius": 8,
+                        "field_of_view": 5,
+                        "scale_fov_by_distance": false,
+                        "looked_at_cooldown": 0.1,
+                        "min_looked_at_duration": 0.3,
+                        "look_at_locations": ["feet", {"location": "body", "vertical_offset": 0.5}],
+                        "filters": {"test": "is_sneaking", "subject": "other", "value": true},
+                        "looked_at_event": {"event": "test:seen", "target": "self"},
+                        "not_looked_at_event": "test:not_seen"
+                    }},
+                    "replacement": {"minecraft:looked_at": {
+                        "looked_at_cooldown": 0.1,
+                        "min_looked_at_duration": 0.3,
+                        "look_at_locations": [{"location": "body", "vertical_offset": 0.5}],
+                        "filters": {"test": "is_sneaking", "subject": "other", "value": true},
+                        "set_target": "never"
+                    }}
+                },
+                "events": {
+                    "test:seen": {"add": {"component_groups": ["seen_mark"]}},
+                    "test:not_seen": {"add": {"component_groups": ["not_seen_mark"]}}
                 }
             }
         })";
@@ -365,6 +404,102 @@ namespace {
                 "the next tick missed the completed cooldown or its replacement");
     }
 
+    void lookedAtDwellFollowsTheActor() {
+        Arena arena;
+        CowActor cow(501, "test:looked_at");
+        LookedAtSensor sensor;
+        cow.setPosition(Vector3f(2.5f, 100.0f, 4.5f));
+        cow.moveToLevel(arena.mLevel);
+        sensor.tick(arena.mOwner, cow);
+        require(!cow.getLevelEntity().all_of<MobSensorStateComponent>(),
+                "a mob without a sensor allocated dwell state");
+        cow.setDimension(DimensionType::Nether);
+        cow.setDimension(DimensionType::Overworld);
+        cow.addComponentGroup("sensing");
+
+        const float eyeHeight = 100.0f + cow.getSize().mHeight * 0.5f + 0.5f;
+        const auto addPlayer = [&](uint64_t id, float z, bool sneaking) -> ServerPlayer & {
+            const NetworkIdentifier network("looked-at-player", id);
+            auto &player = arena.mOwner.getPlayers().try_emplace(network, network, id).first->second;
+            player.moveToLevel(arena.mLevel);
+            player.getAttributes() = ActorAttributes::createPlayerDefaults();
+            player.setLoginState(ServerPlayer::LoginState::Spawned);
+            player.setGameType((int32_t) GameType::Survival);
+            player.setPosition(Vector3f(2.5f, eyeHeight - MovementPhysics::PLAYER_EYE_HEIGHT, z));
+            player.getFlags().set(ActorFlag::Sneaking, sneaking);
+            return player;
+        };
+        ServerPlayer &looker = addPlayer(701, 0.5f, true);
+        addPlayer(702, 1.5f, false);
+        const auto state = [&]() -> const MobLookedAtState & {
+            return cow.getLevelEntity().get<MobSensorStateComponent>().mLookedAt.value();
+        };
+        const auto expectDwell = [&](int32_t ticks) {
+            require(state().mLookTicks.size() == 1 && state().mLookTicks.at(looker.getRuntimeId()) == ticks,
+                    "the qualifying player lost dwell time or the closer filtered player passed");
+        };
+
+        sensor.tick(arena.mOwner, cow);
+        require(!cow.getLevelEntity() && cow.hasComponentGroup("not_seen_mark") && !cow.hasComponentGroup("seen_mark"),
+                "the first detached scan fired before the minimum dwell");
+        cow.moveToLevel(arena.mLevel);
+        expectDwell(2);
+
+        ServerTickProbe::advance(arena.mOwner, 1);
+        sensor.tick(arena.mOwner, cow);
+        expectDwell(2);
+        {
+            Level temporary("looked-at-transfer", 1);
+            temporary.setWorldId(arena.mLevel.getWorldId());
+            cow.moveToLevel(temporary);
+            ServerTickProbe::advance(arena.mOwner, 1);
+            sensor.tick(arena.mOwner, cow);
+            expectDwell(4);
+        }
+        require(!cow.getLevelEntity(), "level teardown left the sensor attached");
+        cow.moveToLevel(arena.mLevel);
+
+        Level destination("looked-at-target-event", 1);
+        destination.setWorldId(arena.mLevel.getWorldId());
+        auto &targeting = arena.mOwner.getEventBus().before().mActorTarget;
+        const uint32_t subscription = targeting.subscribe([&](ActorTargetBeforeEvent &) { cow.moveToLevel(destination); });
+        ServerTickProbe::advance(arena.mOwner, 2);
+        sensor.tick(arena.mOwner, cow);
+        targeting.unsubscribe(subscription);
+        expectDwell(6);
+        require(cow.getLevelEntity().registry() == &destination.getActorRegistry() && state().mStopped
+                        && cow.getTarget(arena.mOwner) == &looker && cow.hasComponentGroup("seen_mark"),
+                "targeting after the dwell threshold lost the stopped state or looked-at event during transfer");
+
+        looker.setRotation(Vector3f(0.0f, 180.0f, 0.0f));
+        ServerTickProbe::advance(arena.mOwner, 2);
+        sensor.tick(arena.mOwner, cow);
+        expectDwell(6);
+
+        looker.setRotation(Vector3f(0.0f, 0.0f, 0.0f));
+        cow.clearTarget();
+        cow.addComponentGroup("replacement");
+        sensor.tick(arena.mOwner, cow);
+        expectDwell(2);
+        require(!state().mStopped && state().mNextScanTick == arena.mOwner.getCurrentTick() + 2,
+                "a replacement sensor kept the previous stop flag or cooldown");
+        for (int scan = 0; scan < 2; ++scan) {
+            ServerTickProbe::advance(arena.mOwner, 2);
+            sensor.tick(arena.mOwner, cow);
+        }
+        expectDwell(6);
+        require(cow.getTarget(arena.mOwner) == nullptr, "the never-target sensor selected a player");
+
+        cow.removeComponentGroup("replacement");
+        cow.removeComponentGroup("sensing");
+        sensor.tick(arena.mOwner, cow);
+        require(!cow.getLevelEntity().get<MobSensorStateComponent>().mLookedAt,
+                "removing the effective sensor kept its dwell state");
+        cow.addComponentGroup("sensing");
+        sensor.tick(arena.mOwner, cow);
+        expectDwell(2);
+    }
+
     void pendingSaveAndRestart() {
         Arena arena;
         Tag saved;
@@ -446,6 +581,7 @@ int main() {
         loadPack(directory / "pack");
         transferAndOrder();
         sensorTransferAndOrder();
+        lookedAtDwellFollowsTheActor();
         cooldownTransferAndGroupReplacement();
         cooldownDefaultsAndPhaseOrder();
         pendingSaveAndRestart();

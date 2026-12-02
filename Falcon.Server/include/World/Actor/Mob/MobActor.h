@@ -15,7 +15,6 @@
 #include "World/Actor/ActorCategory.h"
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/ActorSize.h"
-#include "World/Actor/Definition/LookedAtSensor.h"
 #include "World/Actor/Mob/Component/MobAddRider.h"
 #include "World/Actor/Mob/Component/MobAdmiration.h"
 #include "World/Actor/Mob/Component/MobAreaAttack.h"
@@ -712,6 +711,7 @@ protected:
 
 private:
     friend class ServerNetworkHandler;
+    friend class LookedAtSensor;
 
     void _tickGoalSelector(ServerNetworkHandler &owner);
     void _tickBodyControl();
@@ -985,7 +985,6 @@ private:
     BlockState mCarriedBlock;
     bool mHasCarriedBlock = false;
     bool mDespawned = false;
-    LookedAtSensor mLookedAtSensor;
     std::vector<std::string> mComponentGroups;
     std::vector<std::string> mGoalGroups;
     std::vector<std::string> mBodyGroups;

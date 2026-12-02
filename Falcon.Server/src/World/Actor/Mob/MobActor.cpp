@@ -16,6 +16,7 @@
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/EntityEvents.h"
 #include "World/Actor/Definition/EntityFilter.h"
+#include "World/Actor/Definition/LookedAtSensor.h"
 #include "World/Actor/Definition/Molang.h"
 #include "World/Actor/Mob/Hostile/WitherActor.h"
 #include "World/Actor/Movement/BuoyancySystem.h"
@@ -572,7 +573,7 @@ void MobActor::_tickSensors(ServerNetworkHandler &owner) {
         _fireComponentEvent(owner, "minecraft:on_target_escape");
     }
 
-    mLookedAtSensor.tick(owner, *this);
+    LookedAtSensor{}.tick(owner, *this);
     _tickEntitySensor(owner);
     _tickTargetNearbySensor(owner);
     _tickHurtOnCondition(owner);

@@ -1,6 +1,7 @@
 #include "World/Actor/Definition/EntityDefinitions.h"
 
 #include "Core/Debug/BedrockLog.h"
+#include "Core/Math/MathConstants.h"
 #include "Scripting/BehaviorPackManager.h"
 #include "World/Actor/DamageCause.h"
 #include "World/Actor/Definition/EntityFilter.h"
@@ -31,7 +32,8 @@ namespace {
                                       "minecraft:movement.skip", "minecraft:movement.sway", "minecraft:jump.static",
                                       "minecraft:navigation.generic", "minecraft:navigation.walk",
                                       "minecraft:navigation.swim", "minecraft:navigation.climb",
-                                      "minecraft:ageable", "minecraft:breedable", "minecraft:is_baby"};
+                                      "minecraft:ageable", "minecraft:breedable", "minecraft:is_baby",
+                                      "minecraft:looked_at"};
     static_assert(BUILTIN_NAMES.size() == (size_t) ComponentId::Count);
 
     struct ComponentIds {
@@ -180,6 +182,54 @@ namespace {
         return breedable;
     }
 
+    EntityDefinitions::LookedAt compileLookedAt(const json::Value &data) {
+        constexpr float DEFAULT_SEARCH_RADIUS = 10.0f;
+        constexpr float DEFAULT_FIELD_OF_VIEW = 26.0f;
+        constexpr float HEAD_HEIGHT_RATIO = 0.85f;
+        constexpr float BODY_HEIGHT_RATIO = 0.5f;
+        constexpr float TICKS_PER_SECOND = 20.0f;
+
+        EntityDefinitions::LookedAt sensor;
+        sensor.mRadius = number(data.get("search_radius")).value_or(DEFAULT_SEARCH_RADIUS);
+        sensor.mRadiusSquared = sensor.mRadius * sensor.mRadius;
+        const float halfAngle = number(data.get("field_of_view")).value_or(DEFAULT_FIELD_OF_VIEW) * 0.5f
+                                * MathConstants::DEGREES_TO_RADIANS_F;
+        sensor.mTolerance = 1.0f - std::cos(halfAngle);
+        sensor.mScaleByDistance = boolean(data.get("scale_fov_by_distance"), true);
+        sensor.mInterval = std::max(1, (int32_t) std::lround(
+                number(data.get("looked_at_cooldown")).value_or(0.0f) * TICKS_PER_SECOND));
+        sensor.mMinimumTicks = (int32_t) std::lround(
+                number(data.get("min_looked_at_duration")).value_or(0.0f) * TICKS_PER_SECOND);
+        sensor.mFilter = EntityFilter::compile(data.get("filters"));
+        sensor.mLookedAtEvent = data.get("looked_at_event");
+        sensor.mNotLookedAtEvent = data.get("not_looked_at_event");
+
+        using SetTarget = EntityDefinitions::LookedAt::SetTarget;
+        if (const auto *target = data.get("set_target")) {
+            const std::string mode = target->string();
+            if (mode == "never")
+                sensor.mSetTarget = SetTarget::Never;
+            else if (mode != "once_and_stop_scanning")
+                sensor.mSetTarget = SetTarget::IfNone;
+        }
+
+        const auto *locations = data.get("look_at_locations");
+        if (locations != nullptr && locations->isArray()) {
+            sensor.mLocations.reserve(locations->mArray.size());
+            for (const auto &entry: locations->mArray) {
+                const auto *location = entry->isString() ? entry.get() : entry->get("location");
+                const std::string name = location == nullptr ? std::string() : location->string();
+                const float ratio = name == "feet" ? 0.0f : name == "body" ? BODY_HEIGHT_RATIO : HEAD_HEIGHT_RATIO;
+                const float offset = entry->isObject()
+                                             ? number(entry->get("vertical_offset")).value_or(0.0f) : 0.0f;
+                sensor.mLocations.push_back({ratio, offset});
+            }
+        }
+        if (sensor.mLocations.empty())
+            sensor.mLocations.push_back({HEAD_HEIGHT_RATIO, 0.0f});
+        return sensor;
+    }
+
     EntityDefinitions::Component compileComponent(uint32_t id, const json::Value &data) {
         EntityDefinitions::Component result{id, &data, {}};
         switch ((ComponentId) id) {
@@ -255,6 +305,9 @@ namespace {
             }
             case ComponentId::EntitySensor:
                 result.mFields = compileEntitySensor(data);
+                break;
+            case ComponentId::LookedAt:
+                result.mFields = std::make_shared<const EntityDefinitions::LookedAt>(compileLookedAt(data));
                 break;
             case ComponentId::EnvironmentSensor: {
                 auto &sensor = result.mFields.emplace<EntityDefinitions::EnvironmentSensor>();
