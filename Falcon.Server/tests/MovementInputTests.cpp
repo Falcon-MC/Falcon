@@ -406,7 +406,8 @@ namespace {
         owner.setProperties(PropertiesSettings(path.string()));
         NetworkIdentifier id;
         ServerPlayer immediate(id, 2002);
-        ServerPlayer delayed(id, 2003);
+        const NetworkIdentifier delayedId("strict-replay", 2003);
+        ServerPlayer &delayed = owner.getPlayers().try_emplace(delayedId, delayedId, 2003).first->second;
         Level &level = owner.getLevelFor(immediate);
         loadChunksAround(level, 2, 0);
         level.getBlockActors().loadChunk(2, 0, {}, owner.getCodecContext());
@@ -951,8 +952,8 @@ namespace {
         const auto path = ServerPaths::getRoot() / "flight-transitions.properties";
         std::ofstream(path) << "simulation=true\nserver-authoritative-movement-strict=true\n";
         owner.setProperties(PropertiesSettings(path.string()));
-        NetworkIdentifier id;
-        ServerPlayer player(id, 7300);
+        const NetworkIdentifier id("flight-replay", 7300);
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 7300).first->second;
         player.setLoginState(ServerPlayer::LoginState::Spawned);
         player.getAttributes() = ActorAttributes::createPlayerDefaults();
         player.setGameType((int32_t) GameType::Creative);
@@ -1155,7 +1156,10 @@ namespace {
                                             : y >= 250 ? liquid
                                                        : BlockState("minecraft:air"));
             ServerPlayer immediate(id, 4001 + scenario * 2);
-            ServerPlayer delayed(id, 4002 + scenario * 2);
+            const uint64_t delayedRuntimeId = 4002 + scenario * 2;
+            const NetworkIdentifier delayedId("travel-replay", delayedRuntimeId);
+            ServerPlayer &delayed =
+                    owner.getPlayers().try_emplace(delayedId, delayedId, delayedRuntimeId).first->second;
             for (ServerPlayer *player: {&immediate, &delayed}) {
                 player->setLoginState(ServerPlayer::LoginState::Spawned);
                 // like a fresh login: keep lava damage out of the replay comparison
@@ -1217,6 +1221,7 @@ namespace {
             require(immediate.isOnGround() == delayed.isOnGround() && immediate.getJumpDelay() == delayed.getJumpDelay()
                             && delayed.getMovementInputs().lastProcessedTick() == 24,
                     "Catch-up lost collision, jump cooldown or input timeline state");
+            owner.getPlayers().erase(delayedId);
         }
     }
 
