@@ -647,6 +647,31 @@ namespace {
         require(observations.mContacts.empty(), "a riding mob participated in the ordinary push pair");
     }
 
+    void mountedMobSkipsDeferredPush() {
+        MovingPushMob::Observations observations;
+        ServerNetworkHandler owner("post-move-push-mounted", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        auto &mob = addMovingPushMob(owner, level, 86, 0.5f, observations);
+
+        auto actor = std::make_unique<GravityActor>();
+        actor->getAttributes() = ActorAttributes::createActorDefaults();
+        actor->setPosition(Vector3f(0.75f, 64.0f, 0.5f));
+        actor->moveToLevel(level);
+        const int64_t actorId = actor->getUniqueId();
+        owner.getActors().emplace(actorId, std::move(actor));
+        mob._setVehicleId(actorId);
+
+        owner.tickActors();
+        require(observations.mFinished == 1 && observations.mContacts.empty() && mob.getMotion().x == 0.0f,
+                "a passenger got a deferred contact impulse from a non-mob actor");
+
+        mob._setVehicleId(0);
+        owner.tickActors();
+        require(observations.mContacts.size() == 1 && observations.mContacts.front().mPusher == actorId
+                        && mob.getMotion().x < 0.0f,
+                "a free-standing mob missed the existing non-mob contact");
+    }
+
     void standaloneMobPushStaysBeforeMove() {
         MovingPushMob::Observations observations;
         ServerNetworkHandler owner("standalone-mob-push", "", 1);
@@ -915,6 +940,7 @@ int main() {
         mobPushSkipsReciprocalWhenTheReceiverLeaves();
         mobPushPairsRunInBothDirections();
         mobPushRejectsTouchingBoxesAndRiders();
+        mountedMobSkipsDeferredPush();
         standaloneMobPushStaysBeforeMove();
         EntityDefinitions::loadPacks({});
         collisionCommitsClippedState();

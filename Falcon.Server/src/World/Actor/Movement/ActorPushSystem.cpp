@@ -135,7 +135,7 @@ Vector3f ActorPushSystem::computePush(ServerNetworkHandler &owner, ServerActor &
 
 void ActorPushSystem::applyAfterMove(ServerNetworkHandler &owner, MobActor &actor) {
     const auto entity = actor.getLevelEntity();
-    if (!entity || !actor.getPhysics().mPushable || !actor.getPushPresets().mPresets.empty())
+    if (!entity || actor.isRiding() || !actor.getPhysics().mPushable || !actor.getPushPresets().mPresets.empty())
         return;
 
     const int64_t uniqueId = actor.getUniqueId();
