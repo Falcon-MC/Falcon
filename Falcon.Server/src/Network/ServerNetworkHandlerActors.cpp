@@ -57,7 +57,6 @@
 #include "World/Item/EnchantmentData.h"
 #include "World/Level/Block/Systems/BlockContactSystem.h"
 #include "World/Level/Block/Systems/LiquidBlocksFetch.h"
-#include "World/Actor/Misc/ExperienceOrbActor.h"
 #include "World/Actor/Projectile/ProjectileActor.h"
 #include "World/Actor/Projectile/ProjectileSystem.h"
 #include "World/Level/Block/LiquidView.h"
@@ -1879,9 +1878,18 @@ namespace {
     const size_t CROWDED_EXPLOSIONS = 16;
     const size_t APART_EXPLOSIONS = 32;
 
+    template <typename Tag, ActorTypeFlag flag>
+    bool hasActorKind(const Actor &actor) {
+        const entt::const_handle entity = actor.getLevelEntity();
+        return entity.registry() != nullptr ? entity.all_of<Tag>() : actor.hasTypeFlag(flag);
+    }
+
     ThrownProjectileActor *heldAfterHit(ServerActor &actor) {
-        ThrownProjectileActor *thrown = dynamic_cast<ThrownProjectileActor *>(&actor);
-        return thrown != nullptr && thrown->isHeldAfterHit() ? thrown : nullptr;
+        if (!hasActorKind<ThrownProjectileActorFlagComponent, ActorTypeFlag::ThrownProjectileActorFlagComponent>(actor))
+            return nullptr;
+
+        auto &thrown = static_cast<ThrownProjectileActor &>(actor);
+        return thrown.isHeldAfterHit() ? &thrown : nullptr;
     }
 }
 
@@ -2123,8 +2131,9 @@ void ServerNetworkHandler::tickActors() {
             continue;
 
         ServerActor &actor = *actorEntry->second;
-        const MobActor *mob = dynamic_cast<const MobActor *>(&actor);
-        if (mob != nullptr && mProperties.getDifficulty() == Difficulty::Peaceful && mob->shouldRemoveInPeaceful()) {
+        if (mProperties.getDifficulty() == Difficulty::Peaceful
+            && hasActorKind<MobFlagComponent, ActorTypeFlag::MobFlagComponent>(actor)
+            && static_cast<const MobActor &>(actor).shouldRemoveInPeaceful()) {
             expired.push_back(actorId);
             continue;
         }
@@ -2151,7 +2160,8 @@ void ServerNetworkHandler::tickActors() {
             continue;
         }
 
-        if (dynamic_cast<ExperienceOrbActor *>(&actor) != nullptr || dynamic_cast<PaintingActor *>(&actor) != nullptr) {
+        if (hasActorKind<ExperienceOrbFlagComponent, ActorTypeFlag::ExperienceOrbFlagComponent>(actor)
+            || hasActorKind<PaintingFlagComponent, ActorTypeFlag::PaintingFlagComponent>(actor)) {
             actor.tick(*this);
             if (actor.isExpired())
                 expired.push_back(actorId);
@@ -2184,7 +2194,7 @@ void ServerNetworkHandler::tickActors() {
         if (actor.isProjectile() && !actor.isExpired())
             ServerAnimations::tick(*this, actor);
 
-        if (dynamic_cast<FireworksRocketActor *>(&actor) != nullptr) {
+        if (hasActorKind<FireworksRocketFlagComponent, ActorTypeFlag::FireworksRocketFlagComponent>(actor)) {
             ProjectileData &firework = actor.getProjectileData();
 
             ServerPlayer *rider = nullptr;
@@ -2244,7 +2254,10 @@ void ServerNetworkHandler::tickActors() {
 
         if (actor.isProjectile()) {
             Vector3f motion = actor.getMotion();
-            ProjectileActor *steered = dynamic_cast<ProjectileActor *>(&actor);
+            ProjectileActor *steered =
+                    hasActorKind<ProjectileActorFlagComponent, ActorTypeFlag::ProjectileActorFlagComponent>(actor)
+                            ? static_cast<ProjectileActor *>(&actor)
+                            : nullptr;
             const ProjectileActor *projectile = steered;
             const ProjectileComponent &settings = actor.getProjectileComponent();
             const Vector3f &at = actor.getPosition();
@@ -2254,7 +2267,7 @@ void ServerNetworkHandler::tickActors() {
             // liquid_inertia replaces inertia when the tick starts in water
             const bool inWater = LiquidView(level.getBlockState(atX, atY, atZ)).isWater()
                                  || LiquidView(level.getBlockStateAtLayer(atX, atY, atZ, 1)).isWater();
-            const bool arrowLike = dynamic_cast<const ArrowActor *>(&actor) != nullptr;
+            const bool arrowLike = hasActorKind<ArrowFlagComponent, ActorTypeFlag::ArrowFlagComponent>(actor);
 
             bool drifting = false;
             if (arrowLike && actor.getProjectileData().mReturning) {
@@ -2379,7 +2392,9 @@ void ServerNetworkHandler::tickActors() {
                         return;
 
                     const ActorSize size = ActorClassRegistry::getSize(candidate.getTypeId());
-                    const auto *painting = dynamic_cast<const PaintingActor *>(&candidate);
+                    const auto *painting = hasActorKind<PaintingFlagComponent, ActorTypeFlag::PaintingFlagComponent>(candidate)
+                                                   ? static_cast<const PaintingActor *>(&candidate)
+                                                   : nullptr;
                     const auto box = painting == nullptr
                                              ? projectileHitBox(candidate.getPosition(), size.mWidth, size.mHeight)
                                              : painting->getPaintingBounds().expand(PROJECTILE_HIT_GROW,

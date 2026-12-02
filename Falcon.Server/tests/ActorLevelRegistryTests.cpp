@@ -4,6 +4,7 @@
 #include "World/Actor/Actor.h"
 #include "World/Actor/Component/ActorComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
+#include "World/Actor/Misc/ExperienceOrbActor.h"
 #include "World/Actor/Misc/PaintingActor.h"
 #include "World/Actor/Mob/Hostile/SlimeActor.h"
 #include "World/Actor/Mob/Passive/CowActor.h"
@@ -14,6 +15,7 @@
 #include "World/Actor/Movement/PreMoveTravelVelocitySystem.h"
 #include "World/Actor/Movement/PushableByEntity.h"
 #include "World/Actor/Movement/RestitutionSystem.h"
+#include "World/Actor/Projectile/ProjectileActor.h"
 #include "World/Actor/SizedActor.h"
 #include "World/Level/Block/Systems/LiquidBlocksFetch.h"
 #include "World/Level/Level.h"
@@ -748,6 +750,112 @@ namespace {
                 "landing did not retain the fall distance and observe the final motion");
     }
 
+    void physicsKindsFollowConstructorsAndTransfer() {
+        Level first("physics-kinds-first", 1);
+        Level second("physics-kinds-second", 1, 0, DimensionType::Nether);
+        const ActorSize size{0.25f, 0.25f};
+        ExperienceOrbActor orb(50, "minecraft:xp_orb");
+        FireworksRocketActor firework(51, "minecraft:fireworks_rocket", size);
+        ThrownTridentActor trident(52, "minecraft:thrown_trident", size);
+        ThrownProjectileActor thrown(53, "test:thrown", size);
+        SizedActor dataProjectile(54, "test:data_projectile", size, true);
+        require(orb.hasTypeFlag(ActorTypeFlag::ExperienceOrbFlagComponent)
+                        && firework.hasTypeFlag(ActorTypeFlag::FireworksRocketFlagComponent)
+                        && trident.hasTypeFlag(ActorTypeFlag::ArrowFlagComponent)
+                        && thrown.hasTypeFlag(ActorTypeFlag::ThrownProjectileActorFlagComponent),
+                "detached actor constructors did not set their physics kinds");
+
+        for (Actor *actor: std::initializer_list<Actor *>{&orb, &firework, &trident, &thrown, &dataProjectile})
+            actor->moveToLevel(first);
+        require(orb.getLevelEntity().all_of<ExperienceOrbFlagComponent>()
+                        && firework.getLevelEntity().all_of<ProjectileActorFlagComponent, FireworksRocketFlagComponent>()
+                        && trident.getLevelEntity().all_of<ProjectileActorFlagComponent, ArrowFlagComponent>()
+                        && thrown.getLevelEntity().all_of<ProjectileActorFlagComponent, ThrownProjectileActorFlagComponent>(),
+                "attachment lost an exact or inherited physics kind");
+        require(dataProjectile.isProjectile() && !dataProjectile.getLevelEntity().all_of<ProjectileActorFlagComponent>(),
+                "the projectile state flag must not imply a native projectile class");
+
+        const auto old = trident.getLevelEntity();
+        trident.moveToLevel(second);
+        require(!first.getActorRegistry().any_of<ProjectileActorFlagComponent, ArrowFlagComponent>(old.entity())
+                        && trident.getLevelEntity().all_of<ProjectileActorFlagComponent, ArrowFlagComponent>(),
+                "native projectile kinds did not transfer with the actor");
+    }
+
+    void attachedAndDetachedFireworksUseTheSamePhysics() {
+        ServerNetworkHandler owner("firework-kinds", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        const Vector3f start(0.0f, 64.0f, 0.0f);
+        const Vector3f motion(0.25f, 0.125f, -0.5f);
+        const auto addRocket = [&](int64_t id) -> ServerActor & {
+            auto rocket = std::make_unique<FireworksRocketActor>(id, "minecraft:fireworks_rocket", ActorSize{0.25f, 0.25f});
+            rocket->getAttributes() = ActorAttributes::createActorDefaults();
+            rocket->setPosition(start);
+            rocket->setMotion(motion);
+            rocket->getProjectileData().mFireworkLifetime = 100;
+            return *owner.getActors().emplace(id, std::move(rocket)).first->second;
+        };
+        ServerActor &attached = addRocket(55);
+        attached.moveToLevel(level);
+        ServerActor &detached = addRocket(56);
+
+        owner.tickActors();
+        require(attached.getProjectileData().mFireworkAge == 1 && detached.getProjectileData().mFireworkAge == 1,
+                "a rocket skipped the firework movement branch");
+        require(attached.getMotion() == detached.getMotion() && attached.getPosition() == detached.getPosition(),
+                "registry and detached rockets diverged");
+    }
+
+    class SnapshotActor final : public ServerActor {
+    public:
+        SnapshotActor(int64_t id, std::vector<int64_t> &ticks) : ServerActor(id, "test:snapshot"), mTicks(ticks) {}
+
+        bool isDrawnByPlugin() const override {
+            return true;
+        }
+
+        void tick(ServerNetworkHandler &owner) override {
+            mTicks.push_back(getUniqueId());
+            if (mRemove == 0)
+                return;
+
+            owner.removeActor(mRemove);
+            const int64_t spawned = 59;
+            auto next = std::make_unique<SnapshotActor>(spawned, mTicks);
+            next->moveToLevel(owner.getLevelFor(*this));
+            owner.getActors().emplace(spawned, std::move(next));
+            mRemove = 0;
+        }
+
+        int64_t mRemove = 0;
+
+    private:
+        std::vector<int64_t> &mTicks;
+    };
+
+    void physicsTickKeepsItsIdSnapshot() {
+        std::vector<int64_t> ticks;
+        ServerNetworkHandler owner("physics-snapshot", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        auto &actors = owner.getActors();
+        for (const int64_t id: {57, 58}) {
+            auto actor = std::make_unique<SnapshotActor>(id, ticks);
+            actor->getAttributes() = ActorAttributes::createActorDefaults();
+            actor->moveToLevel(level);
+            actors.emplace(id, std::move(actor));
+        }
+        const int64_t first = actors.begin()->first;
+        static_cast<SnapshotActor &>(*actors.begin()->second).mRemove = 57 + 58 - first;
+
+        owner.tickActors();
+        require(ticks == std::vector<int64_t>{first} && actors.contains(59),
+                "the physics snapshot included a removed or newly added actor");
+        ticks.clear();
+        owner.tickActors();
+        require(ticks.size() == 2 && (ticks[0] == 59 || ticks[1] == 59),
+                "the next physics snapshot omitted the added actor");
+    }
+
     void registryFollowsTheLevel() {
         Level destination("registry-destination", 1);
         TestActor incoming(11);
@@ -811,6 +919,9 @@ int main() {
         EntityDefinitions::loadPacks({});
         collisionCommitsClippedState();
         restitutionUsesCommittedPositionAndRequestedMotion();
+        physicsKindsFollowConstructorsAndTransfer();
+        attachedAndDetachedFireworksUseTheSamePhysics();
+        physicsTickKeepsItsIdSnapshot();
         registryFollowsTheLevel();
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

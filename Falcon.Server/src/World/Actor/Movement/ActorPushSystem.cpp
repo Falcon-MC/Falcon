@@ -79,14 +79,14 @@ namespace {
         return PushableByEntity::defaultImpulse(from.x - to.x, from.z - to.z, receiver.getPushThrough());
     }
 
-    void applyDefaultPair(ServerNetworkHandler &owner, MobActor &initiator, MobActor &receiver) {
+    MobActor *applyDefaultPair(ServerNetworkHandler &owner, MobActor &initiator, MobActor &receiver) {
         if (initiator.isRiding() || !usesDefaultMobPush(initiator))
-            return;
+            return &initiator;
 
         const auto push = defaultPairImpulse(initiator.getPosition(), ActorPushSystem::boundingBoxOf(initiator),
                                              receiver);
         if (!push)
-            return;
+            return &initiator;
 
         const auto initiatingEntity = initiator.getLevelEntity();
         const auto receivingEntity = receiver.getLevelEntity();
@@ -96,18 +96,19 @@ namespace {
         receiver.onPushedBy(owner, initiatingId);
 
         // either actor can leave the level during the receiving actor's callback
-        auto *remainingInitiator = resolveContact(owner, initiatingId, initiatingEntity.registry(),
-                                                   initiatingEntity.entity());
-        if (remainingInitiator == nullptr
-            || resolveContact(owner, receivingId, receivingEntity.registry(), receivingEntity.entity()) == nullptr)
-            return;
+        const auto resolveInitiator = [&] {
+            return static_cast<MobActor *>(resolveContact(owner, initiatingId, initiatingEntity.registry(),
+                                                         initiatingEntity.entity()));
+        };
+        auto *mob = resolveInitiator();
+        if (mob == nullptr
+            || resolveContact(owner, receivingId, receivingEntity.registry(), receivingEntity.entity()) == nullptr
+            || mob->isRiding() || !mob->isPushable() || !usesDefaultMobPush(*mob))
+            return mob;
 
-        auto &mob = static_cast<MobActor &>(*remainingInitiator);
-        if (mob.isRiding() || !mob.isPushable() || !usesDefaultMobPush(mob))
-            return;
-
-        addHorizontalPush(mob, push->x, push->z);
-        mob.onPushedBy(owner, receivingId);
+        addHorizontalPush(*mob, push->x, push->z);
+        mob->onPushedBy(owner, receivingId);
+        return resolveInitiator();
     }
 }
 
@@ -144,16 +145,16 @@ void ActorPushSystem::applyAfterMove(ServerNetworkHandler &owner, MobActor &acto
     if (push.x != 0.0f || push.z != 0.0f)
         addHorizontalPush(actor, push.x, push.z);
 
-    ServerActor *initiator = &actor;
+    MobActor *initiator = &actor;
     for (const Contact &contact: contacts) {
         if (contact.mEntity == entt::null) {
             initiator->onPushedBy(owner, contact.mUniqueId);
+            initiator = static_cast<MobActor *>(resolveContact(owner, uniqueId, entity.registry(), entity.entity()));
         } else if (auto *other = resolveContact(owner, contact.mUniqueId, entity.registry(), contact.mEntity)) {
             // each mob request owns its own pair call, including the reverse of an earlier request
-            applyDefaultPair(owner, static_cast<MobActor &>(*initiator), static_cast<MobActor &>(*other));
+            initiator = applyDefaultPair(owner, *initiator, static_cast<MobActor &>(*other));
         }
 
-        initiator = resolveContact(owner, uniqueId, entity.registry(), entity.entity());
         if (initiator == nullptr)
             return;
     }

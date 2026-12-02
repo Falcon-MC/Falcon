@@ -34,11 +34,16 @@ struct NetherPortalSearch;
 enum class HealCause { Heal, Regeneration, SelfHeal, TotemOfUndying };
 
 // the game's empty tag components for actor kinds, one bit each: a kind is checked without a cast
-enum class ActorTypeFlag : uint8_t {
+enum class ActorTypeFlag : uint16_t {
     PlayerComponent = 1 << 0,
     ItemActorFlagComponent = 1 << 1,
     MobFlagComponent = 1 << 2,
-    PaintingFlagComponent = 1 << 3
+    PaintingFlagComponent = 1 << 3,
+    ExperienceOrbFlagComponent = 1 << 4,
+    ProjectileActorFlagComponent = 1 << 5,
+    ThrownProjectileActorFlagComponent = 1 << 6,
+    ArrowFlagComponent = 1 << 7,
+    FireworksRocketFlagComponent = 1 << 8
 };
 
 class Actor {
@@ -58,7 +63,7 @@ public:
     }
 
     bool hasTypeFlag(ActorTypeFlag flag) const {
-        return (mTypeFlags & (uint8_t) flag) != 0;
+        return (mTypeFlags & (uint16_t) flag) != 0;
     }
 
     // falling blocks and actors with can_stand_on_powder_snow or leather boots
@@ -626,10 +631,10 @@ protected:
 
     // set by the constructor of each kind
     void addTypeFlag(ActorTypeFlag flag) {
-        mTypeFlags |= (uint8_t) flag;
+        mTypeFlags |= (uint16_t) flag;
     }
 
-    uint8_t mTypeFlags = 0;
+    uint16_t mTypeFlags = 0;
     uint64_t mRuntimeId;
     int64_t mUniqueId;
     int64_t mVehicleId = 0;

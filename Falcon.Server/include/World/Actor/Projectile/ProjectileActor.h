@@ -8,7 +8,9 @@ public:
     static constexpr float DEFAULT_GRAVITY = 0.05f;
 
     ProjectileActor(uint64_t runtimeId, const std::string &identifier, const ActorSize &size)
-            : SizedActor(runtimeId, identifier, size, true) {}
+            : SizedActor(runtimeId, identifier, size, true) {
+        addTypeFlag(ActorTypeFlag::ProjectileActorFlagComponent);
+    }
 
     virtual float getGravity() const {
         return DEFAULT_GRAVITY;
@@ -54,7 +56,10 @@ protected:
 
 class ThrownProjectileActor : public ProjectileActor {
 public:
-    using ProjectileActor::ProjectileActor;
+    ThrownProjectileActor(uint64_t runtimeId, const std::string &identifier, const ActorSize &size)
+            : ProjectileActor(runtimeId, identifier, size) {
+        addTypeFlag(ActorTypeFlag::ThrownProjectileActorFlagComponent);
+    }
 
     float getGravity() const override {
         return 0.03f;
@@ -291,7 +296,10 @@ private:
 
 class ArrowActor : public ProjectileActor {
 public:
-    using ProjectileActor::ProjectileActor;
+    ArrowActor(uint64_t runtimeId, const std::string &identifier, const ActorSize &size)
+            : ProjectileActor(runtimeId, identifier, size) {
+        addTypeFlag(ActorTypeFlag::ArrowFlagComponent);
+    }
 
     float getInertia() const override {
         return 0.99f;
@@ -305,7 +313,10 @@ public:
 
 class FireworksRocketActor : public ProjectileActor {
 public:
-    using ProjectileActor::ProjectileActor;
+    FireworksRocketActor(uint64_t runtimeId, const std::string &identifier, const ActorSize &size)
+            : ProjectileActor(runtimeId, identifier, size) {
+        addTypeFlag(ActorTypeFlag::FireworksRocketFlagComponent);
+    }
 
     // not a projectile to the game: the default snow shape
     bool collidesAtSnowLayerLook() const override {

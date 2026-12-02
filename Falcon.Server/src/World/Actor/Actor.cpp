@@ -178,6 +178,16 @@ void Actor::moveToLevel(const Level &level) {
                 destination.emplace<MobFlagComponent>(entity);
             if (hasTypeFlag(ActorTypeFlag::PaintingFlagComponent))
                 destination.emplace<PaintingFlagComponent>(entity);
+            if (hasTypeFlag(ActorTypeFlag::ExperienceOrbFlagComponent))
+                destination.emplace<ExperienceOrbFlagComponent>(entity);
+            if (hasTypeFlag(ActorTypeFlag::ProjectileActorFlagComponent))
+                destination.emplace<ProjectileActorFlagComponent>(entity);
+            if (hasTypeFlag(ActorTypeFlag::ThrownProjectileActorFlagComponent))
+                destination.emplace<ThrownProjectileActorFlagComponent>(entity);
+            if (hasTypeFlag(ActorTypeFlag::ArrowFlagComponent))
+                destination.emplace<ArrowFlagComponent>(entity);
+            if (hasTypeFlag(ActorTypeFlag::FireworksRocketFlagComponent))
+                destination.emplace<FireworksRocketFlagComponent>(entity);
             const auto &state = mActorRegistry == nullptr
                                         ? mDetachedStateVector
                                         : mActorRegistry->get<ActorComponents::StateVectorComponent>(mLevelEntity).mState;
