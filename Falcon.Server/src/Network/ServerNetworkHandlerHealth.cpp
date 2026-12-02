@@ -647,4 +647,8 @@ void ServerNetworkHandler::_respawnPlayer(ServerPlayer &player) {
     _sendChunks(player);
 
     LOG_INFO(LogAreaID::Server, "%s respawned at %.2f %.2f %.2f", player.getName().c_str(), spawn.x, spawn.y, spawn.z);
+
+    // world.afterEvents.playerSpawn fires on every respawn too, with initialSpawn false
+    PlayerSpawnAfterEvent spawnEvent(player, false);
+    mEventBus.after().mPlayerSpawn.emit(spawnEvent);
 }
