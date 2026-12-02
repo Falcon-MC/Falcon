@@ -35,7 +35,7 @@ public:
 
     // the box it moves with is the one blasts and blocks see
     ActorSize getSize() const override {
-        return ActorSize{SIZE, SIZE};
+        return nominalSizeOr({SIZE, SIZE});
     }
 
     float getBaseOffset() const override {

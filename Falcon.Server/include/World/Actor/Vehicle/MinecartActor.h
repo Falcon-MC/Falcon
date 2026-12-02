@@ -38,7 +38,7 @@ public:
     }
 
     ActorSize getSize() const override {
-        return ActorSize{WIDTH, HEIGHT};
+        return nominalSizeOr({WIDTH, HEIGHT});
     }
 
     Vector3f getSeatOffset(size_t index, size_t passengerCount) const override;

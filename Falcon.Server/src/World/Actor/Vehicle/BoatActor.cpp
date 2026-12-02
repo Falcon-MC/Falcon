@@ -169,7 +169,7 @@ std::string BoatActor::itemOf(int32_t variant, bool chest) {
 }
 
 ActorSize BoatActor::getSize() const {
-    return ActorSize{WIDTH, HEIGHT};
+    return nominalSizeOr({WIDTH, HEIGHT});
 }
 
 // the seats of the can_ride group the spawn event adds by variant; a sunk boat has none

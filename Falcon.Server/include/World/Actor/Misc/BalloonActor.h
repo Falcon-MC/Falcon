@@ -18,7 +18,7 @@ public:
     BalloonActor(uint64_t runtimeId, const std::string &identifier);
 
     ActorSize getSize() const override {
-        return ActorSize{SIZE, SIZE};
+        return nominalSizeOr({SIZE, SIZE});
     }
 
     bool hasGravity() const override {

@@ -9,7 +9,7 @@ public:
     using NeutralActor::NeutralActor;
 
     ActorSize getSize() const override {
-        return ActorSize{0.9f, 0.6f};
+        return nominalSizeOr({0.9f, 0.6f});
     }
 
     float getDefaultMaxHealth() const override {
