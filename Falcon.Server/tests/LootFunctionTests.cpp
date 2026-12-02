@@ -1,8 +1,11 @@
 #include "World/Level/Storage/Loot/LootContext.h"
+#include "World/Level/Storage/Loot/LootFunction.h"
 #include "World/Level/Storage/Loot/LootTableRegistry.h"
 
 #include <functional>
 #include <iostream>
+#include <memory>
+#include <set>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -30,6 +33,51 @@ namespace {
             }
         }
         return found;
+    }
+
+    // the values one loot function gives over 200 applications, built from `text`
+    std::set<int32_t> applied(const std::string &text, const std::function<int32_t(const LootDrop &)> &value) {
+        const std::unique_ptr<json::Value> definition = json::parse(text);
+        require(definition != nullptr, "bad test JSON: " + text);
+        const std::unique_ptr<LootFunction> function = LootFunction::create(*definition);
+        require(function != nullptr, "not understood: " + text);
+        std::mt19937 random(9);
+        std::set<int32_t> seen;
+        for (int roll = 0; roll < 200; ++roll) {
+            LootContext context(random);
+            LootDrop drop;
+            function->run(drop, context);
+            seen.insert(value(drop));
+        }
+        return seen;
+    }
+
+    int32_t enchantLevel(const LootDrop &drop) {
+        return drop.mEnchantments.empty() ? 0 : drop.mEnchantments[0].mLevel;
+    }
+
+    // numbers from loot-table JSON are checked before they are used: reversed ranges are put in order, huge or
+    // negative ones are clamped, and values that aren't finite numbers are dropped
+    void badNumbersAreHandled() {
+        const std::string book = R"({"function": "enchant_book_for_trading", "enchantments": [)";
+        require(applied(book + R"({"name": "sharpness", "min": 3, "max": 1}]})", enchantLevel) == std::set<int32_t>{1, 2, 3},
+                "a reversed enchantment range didn't give levels 1-3");
+        const std::set<int32_t> huge = applied(book + R"({"name": "sharpness", "min": 1e300, "max": -1e300}]})", enchantLevel);
+        require(*huge.begin() >= 1 && *huge.rbegin() <= 255, "an out-of-range enchantment level wasn't kept to 1-255");
+        require(applied(book + R"({"name": "sharpness", "min": "x"}]})", enchantLevel) == std::set<int32_t>{0},
+                "an enchantment with a non-number bound was kept");
+
+        const auto data = [](const LootDrop &drop) { return drop.mData; };
+        const std::string bottle = R"({"function": "set_ominous_bottle_amplifier", "amplifier": )";
+        require(applied(bottle + R"({"min": 3, "max": 1}})", data) == std::set<int32_t>{1, 2, 3},
+                "a reversed amplifier range didn't give levels 1-3");
+        const std::set<int32_t> levels = applied(bottle + R"({"min": 1e300, "max": -1e300}})", data);
+        require(*levels.begin() >= 0 && *levels.rbegin() <= 4, "an out-of-range amplifier wasn't kept to 0-4");
+        require(applied(bottle + R"("x"})", data) == std::set<int32_t>{0}, "a non-number amplifier wasn't level I");
+
+        const std::string stew = R"({"function": "set_stew_effect", "effects": [{"id": 1e300}, {"id": -1}, {"id": 2.5},
+                                     {"id": "x"}, {"id": 13}, {"id": 3}]})";
+        require(applied(stew, data) == std::set<int32_t>{3}, "a stew kept an effect id that isn't one");
     }
 
     // vault books carry one of the listed enchantments (enchant_book_for_trading)
@@ -86,6 +134,7 @@ int main() {
         ominousBottlesGetTheirLevel();
         trialChamberArmorIsTrimmed();
         iceBoxStewHasItsEffect();
+        badNumbersAreHandled();
     } catch (const std::exception &error) {
         std::cerr << "FAIL: " << error.what() << std::endl;
         return 1;
