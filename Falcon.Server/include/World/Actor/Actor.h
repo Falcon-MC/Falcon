@@ -693,15 +693,15 @@ private:
     friend class ActorMovementSystem;
     friend class PostMoveTravelVelocitySystem;
 
-    StateVectorComponent &_movementState() {
+    ActorComponents::StateVectorComponent &_movementState() {
         return *mStateVector;
     }
 
     void _releaseLevelEntity();
     void _resetLevelEntity();
 
-    StateVectorComponent mDetachedStateVector;
-    StateVectorComponent *mStateVector = &mDetachedStateVector;
+    ActorComponents::StateVectorComponent mDetachedStateVector;
+    ActorComponents::StateVectorComponent *mStateVector = &mDetachedStateVector;
     mutable std::optional<ActorSize> mDetachedSize;
     AABBDimensionsComponent *mNominalDimensions = nullptr;
     entt::registry *mActorRegistry = nullptr;

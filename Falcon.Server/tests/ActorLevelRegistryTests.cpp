@@ -88,7 +88,7 @@ namespace {
                     "the actor did not join the overworld registry");
             actor.moveToLevel(overworld);
             require(actor.getLevelEntity() == first, "reentering the same level replaced the entity");
-            auto &state = first.get<StateVectorComponent>();
+            auto &state = first.get<ActorComponents::StateVectorComponent>();
             require(state.mPosition == position && &state.mPosition == &actor.getPosition(),
                     "the facade did not resolve its position through the registry");
             state.mMotion = motion;
@@ -271,7 +271,7 @@ namespace {
                 "push included a candidate from another registry with the same logical level ids");
         right.moveToLevel(level);
 
-        auto &state = right.getLevelEntity().get<StateVectorComponent>();
+        auto &state = right.getLevelEntity().get<ActorComponents::StateVectorComponent>();
         state.mPosition.x = 2.0f;
         receiver.mPushers.clear();
         const auto moved = ActorPushSystem::computePush(owner, receiver, noMotion);
@@ -323,7 +323,7 @@ namespace {
                 "detached actors must apply pre-move gravity and drag before displacement");
 
         actor.moveToLevel(level);
-        auto &state = actor.getLevelEntity().get<StateVectorComponent>();
+        auto &state = actor.getLevelEntity().get<ActorComponents::StateVectorComponent>();
         state = {start, upward};
         ActorMovementSystem::tick(owner, actor);
         require(state.mPosition.y == start.y + afterGravity && state.mMotion.y == afterGravity,
@@ -365,7 +365,7 @@ namespace {
         const auto moved = actor.getLevelEntity();
         require(!old && moved.registry() == &destination.getActorRegistry() && actor.mMotionDuringPush == upward,
                 "the callback must see the committed input motion before it transfers the actor");
-        const auto &state = moved.get<StateVectorComponent>();
+        const auto &state = moved.get<ActorComponents::StateVectorComponent>();
         const float afterGravity = (upward.y - actor.getPhysics().mGravity) * PreMoveTravelVelocitySystem::AIR_FRICTION;
         require(state.mPosition.y == 64.0f + afterGravity && state.mMotion.y == afterGravity,
                 "the pending move must commit to the destination after the callback");
@@ -387,7 +387,7 @@ namespace {
         float fallDistance = 0.0f;
         PostMoveTravelVelocitySystem::apply(actor, actor.getPhysics(), box, Vector3f(1.0f, -2.0f, 3.0f), result,
                                             LiquidContact{}, fallDistance);
-        const auto &state = actor.getLevelEntity().get<StateVectorComponent>();
+        const auto &state = actor.getLevelEntity().get<ActorComponents::StateVectorComponent>();
         require(state.mPosition == Vector3f(0.0f, 64.0f, 0.0f) && state.mMotion == Vector3f(0.0f, 0.0f, 3.0f),
                 "post-move must restore scaled feet and clip the collided motion axes");
         require(actor.isOnGround() && fallDistance == 3.0f && actor.getFallDistance() == 0.0f,

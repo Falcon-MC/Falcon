@@ -63,9 +63,9 @@ Vector3f ActorPushSystem::computePush(ServerNetworkHandler &owner, ServerActor &
     const entt::const_handle entity = std::as_const(actor).getLevelEntity();
     const entt::registry *registry = entity.registry();
     const auto *paintings = registry == nullptr ? nullptr : registry->storage<PaintingFlagComponent>();
-    const auto *states = registry == nullptr ? nullptr : registry->storage<StateVectorComponent>();
+    const auto *states = registry == nullptr ? nullptr : registry->storage<ActorComponents::StateVectorComponent>();
     // sample the level's live state in spatial traversal order
-    const auto stateOf = [&](const entt::const_handle &candidate) -> const StateVectorComponent * {
+    const auto stateOf = [&](const entt::const_handle &candidate) -> const ActorComponents::StateVectorComponent * {
         return states != nullptr && candidate.registry() == registry ? &states->get(candidate.entity()) : nullptr;
     };
     const auto *actorState = stateOf(entity);

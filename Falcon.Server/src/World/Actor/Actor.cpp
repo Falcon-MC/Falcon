@@ -158,7 +158,7 @@ void Actor::moveToLevel(const Level &level) {
                                        ? serverActor->getSize()
                                        : nominalSizeOr({ServerActor::DEFAULT_WIDTH, ServerActor::DEFAULT_HEIGHT});
         const entt::entity entity = destination.create();
-        StateVectorComponent *state;
+        ActorComponents::StateVectorComponent *state;
         AABBDimensionsComponent *dimensions;
         try {
             destination.emplace<ActorComponent>(entity, this);
@@ -180,7 +180,7 @@ void Actor::moveToLevel(const Level &level) {
                 destination.emplace<ArrowFlagComponent>(entity);
             if (hasTypeFlag(ActorTypeFlag::FireworksRocketFlagComponent))
                 destination.emplace<FireworksRocketFlagComponent>(entity);
-            state = &destination.emplace<StateVectorComponent>(entity, *mStateVector);
+            state = &destination.emplace<ActorComponents::StateVectorComponent>(entity, *mStateVector);
             dimensions = &destination.emplace<AABBDimensionsComponent>(entity, size);
             _transferLevelEntityState(entt::handle(destination, entity));
         } catch (...) {
