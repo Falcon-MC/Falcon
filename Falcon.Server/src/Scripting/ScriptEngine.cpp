@@ -33,6 +33,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 using namespace ScriptValues;
@@ -123,6 +124,63 @@ namespace {
         }
         JS_FreeValue(ctx, stack);
         JS_FreeValue(ctx, exception);
+    }
+
+    // a rejected promise nobody handled, logged like the game's "Unhandled promise rejection" once the
+    // microtasks ran (a handler attached in the meantime takes it back off the list)
+    struct PendingRejection {
+        JSContext *mContext;
+        JSValue mPromise;
+        JSValue mReason;
+    };
+
+    std::unordered_map<const void *, std::vector<PendingRejection>> &pendingRejections() {
+        static std::unordered_map<const void *, std::vector<PendingRejection>> pending;
+        return pending;
+    }
+
+    void trackRejection(JSContext *ctx, JSValueConst promise, JSValueConst reason, bool handled, void *opaque) {
+        std::vector<PendingRejection> &list = pendingRejections()[opaque];
+        if (handled) {
+            for (auto it = list.begin(); it != list.end(); ++it) {
+                if (JS_VALUE_GET_PTR(it->mPromise) == JS_VALUE_GET_PTR(promise)) {
+                    JS_FreeValue(it->mContext, it->mPromise);
+                    JS_FreeValue(it->mContext, it->mReason);
+                    list.erase(it);
+                    return;
+                }
+            }
+            return;
+        }
+        list.push_back(PendingRejection{ctx, JS_DupValue(ctx, promise), JS_DupValue(ctx, reason)});
+    }
+
+    // log: false only frees them (engine teardown)
+    void flushRejections(const void *engine, bool log) {
+        auto found = pendingRejections().find(engine);
+        if (found == pendingRejections().end())
+            return;
+        std::vector<PendingRejection> list = std::move(found->second);
+        pendingRejections().erase(found);
+        for (PendingRejection &entry: list) {
+            if (log) {
+                const ScriptApi *api = ScriptApi::fromContext(entry.mContext);
+                const std::string pack = api == nullptr ? std::string("script") : api->packName();
+                LOG_ERROR(LogAreaID::Script, "[%s] Unhandled promise rejection: %s", pack.c_str(),
+                          toString(entry.mContext, entry.mReason).c_str());
+                if (JS_IsObject(entry.mReason)) {
+                    JSValue stack = JS_GetPropertyStr(entry.mContext, entry.mReason, "stack");
+                    if (JS_IsString(stack)) {
+                        const std::string trace = toString(entry.mContext, stack);
+                        if (!trace.empty())
+                            LOG_ERROR(LogAreaID::Script, "%s", trace.c_str());
+                    }
+                    JS_FreeValue(entry.mContext, stack);
+                }
+            }
+            JS_FreeValue(entry.mContext, entry.mPromise);
+            JS_FreeValue(entry.mContext, entry.mReason);
+        }
     }
 
     // collapses "." and ".." and keeps a leading slash
@@ -252,6 +310,7 @@ ScriptEngine::ScriptEngine() : mRuntime(nullptr), mWatchdogMs(DEFAULT_WATCHDOG_M
     JS_SetMaxStackSize(mRuntime, SCRIPT_MAX_STACK_BYTES);
 
     JS_SetInterruptHandler(mRuntime, _scriptInterruptHandler, this);
+    JS_SetHostPromiseRejectionTracker(mRuntime, trackRejection, this);
     JS_SetModuleLoaderFunc(mRuntime, scriptModuleNormalize, scriptModuleLoader, nullptr);
 
     JS_NewClassID(mRuntime, &mNativeClassId);
@@ -268,6 +327,8 @@ ScriptEngine::~ScriptEngine() {
     MobEffectManager::setAddListener(nullptr);
     Actor::setHealHooks(nullptr, nullptr);
     Actor::setHealthListener(nullptr);
+    // the held promises go before their contexts
+    flushRejections(this, false);
 
     for (std::unique_ptr<ScriptApi> &api: mApis) {
         JSContext *context = api->context();
@@ -621,6 +682,7 @@ void ScriptEngine::_pumpJobs() {
             break;
         }
     }
+    flushRejections(this, true);
     _dispatchWatchdog();
 }
 
