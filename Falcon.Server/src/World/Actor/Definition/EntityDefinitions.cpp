@@ -40,7 +40,9 @@ namespace {
                                       "minecraft:skin_id", "minecraft:spawn_entity",
                                       "minecraft:rideable", "minecraft:mob_effect", "minecraft:teleport",
                                       "minecraft:heartbeat", "minecraft:ambient_sound_interval",
-                                      "minecraft:conditional_bandwidth_optimization"};
+                                      "minecraft:conditional_bandwidth_optimization", "minecraft:item_controllable",
+                                      "minecraft:input_ground_controlled", "minecraft:free_camera_controlled",
+                                      "minecraft:underwater_movement"};
     static_assert(BUILTIN_NAMES.size() == (size_t) ComponentId::Count);
 
     struct ComponentIds {
@@ -371,6 +373,9 @@ namespace {
             }
             case ComponentId::Breedable:
                 result.mFields = compileBreedable(data);
+                break;
+            case ComponentId::ItemControllable:
+                result.mFields = EntityDefinitions::ItemControllable{BehaviorItems(data.get("control_items"))};
                 break;
             case ComponentId::Rideable:
                 result.mFields = compileRideable(data);

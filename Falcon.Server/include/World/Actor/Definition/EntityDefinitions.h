@@ -30,7 +30,8 @@ public:
         MovementBasic, MovementAmphibious, MovementFly, MovementGeneric, MovementHover, MovementJump, MovementSkip,
         MovementSway, StaticJump, NavigationGeneric, NavigationWalk, NavigationSwim, NavigationClimb,
         Ageable, Breedable, IsBaby, LookedAt, Variant, MarkVariant, SkinId, SpawnEntity,
-        Rideable, EffectAura, Teleport, Heartbeat, AmbientSoundInterval, BandwidthOptimization, Count
+        Rideable, EffectAura, Teleport, Heartbeat, AmbientSoundInterval, BandwidthOptimization,
+        ItemControllable, InputGroundControlled, FreeCameraControlled, UnderwaterMovement, Count
     };
 
     struct NumericValue {
@@ -285,6 +286,10 @@ public:
         std::vector<Rule> mRules;
     };
 
+    struct ItemControllable {
+        BehaviorItems mControlItems;
+    };
+
     struct Component {
         uint32_t mId;
         const json::Value *mJson;
@@ -295,7 +300,7 @@ public:
                      std::shared_ptr<const Breedable>, std::shared_ptr<const LookedAt>,
                      std::shared_ptr<const PushableByEntityPresets>, VariantValue, SpawnEntity,
                      std::shared_ptr<const Rideable>, EffectAura, Teleport, Heartbeat, AmbientSoundInterval,
-                     BandwidthSettings> mFields;
+                     BandwidthSettings, ItemControllable> mFields;
     };
 
     using ComponentGroup = std::vector<Component>;

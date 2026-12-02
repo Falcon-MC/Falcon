@@ -70,6 +70,10 @@ public:
         mob.setRotation(Vector3f(0, 0, 0));
     }
 
+    static bool holdsControlItem(const MobActor &mob, const ServerPlayer &player) {
+        return RideControlSystem::_holdsControlItem(mob, player);
+    }
+
     static void giveScale(MobActor &mob, float scale) {
         mob.mScale = scale;
     }
@@ -129,6 +133,64 @@ namespace {
             cushion._removePassenger(rider.getUniqueId());
             rider._setVehicleId(0);
         }
+    }
+
+    void checkControlSelectionAndItems() {
+        TestMount mount(1010);
+        const NetworkIdentifier id;
+        ServerPlayer rider(id, 1011);
+        const auto base = json::parse(R"({"minecraft:underwater_movement": false})");
+        const auto groups = json::parse(R"({
+            "camera": {"minecraft:free_camera_controlled": null},
+            "ground": {"minecraft:input_ground_controlled": false},
+            "missing_items": {"minecraft:item_controllable": null},
+            "legacy_items": {"minecraft:item_controllable": {"control_items": [{"item": "minecraft:wool:14"}]}},
+            "invalid_items": {"minecraft:item_controllable": {"control_items": false}}
+        })");
+        RideControlProbe::components(mount, *base, groups.get());
+
+        const auto hold = [&rider](const char *name) {
+            ItemStack item;
+            item.mDefinition = std::make_shared<ItemDefinition>(name, 1, false, Tag());
+            item.mCount = 1;
+            rider.getInventory().setItemInHand(std::move(item));
+        };
+        hold("minecraft:red_wool");
+        require(RideControlSystem::controlTypeOf(mount) == RideControlType::None
+                        && !RideControlProbe::holdsControlItem(mount, rider),
+                "underwater movement alone enabled steering or an absent item control accepted an item");
+
+        mount.addComponentGroup("camera");
+        require(RideControlSystem::controlTypeOf(mount) == RideControlType::Water,
+                "present malformed camera and underwater components lost their presence semantics");
+        mount.addComponentGroup("ground");
+        require(RideControlSystem::controlTypeOf(mount) == RideControlType::Ground, "camera control took priority");
+        mount.addComponentGroup("missing_items");
+        require(RideControlSystem::controlTypeOf(mount) == RideControlType::Item
+                        && !RideControlProbe::holdsControlItem(mount, rider),
+                "a present item component fell through to ground steering or accepted unspecified items");
+
+        mount.addComponentGroup("legacy_items");
+        require(RideControlProbe::holdsControlItem(mount, rider), "the legacy item variant was not accepted");
+        hold("minecraft:blue_wool");
+        require(!RideControlProbe::holdsControlItem(mount, rider), "a different legacy variant was accepted");
+        hold("minecraft:red_wool");
+        mount.addComponentGroup("invalid_items");
+        require(!RideControlProbe::holdsControlItem(mount, rider), "a malformed replacement accepted items");
+        mount.removeComponentGroup("invalid_items");
+        require(RideControlProbe::holdsControlItem(mount, rider), "removing the replacement lost the previous rule");
+
+        mount.removeComponentGroup("legacy_items");
+        mount.removeComponentGroup("missing_items");
+        require(RideControlSystem::controlTypeOf(mount) == RideControlType::Ground, "removal did not restore ground");
+        mount.removeComponentGroup("ground");
+        require(RideControlSystem::controlTypeOf(mount) == RideControlType::Water, "removal did not restore camera");
+        mount.removeComponentGroup("camera");
+        require(RideControlSystem::controlTypeOf(mount) == RideControlType::None, "removed steering stayed active");
+
+        const auto dry = json::parse(R"({"minecraft:free_camera_controlled": {}})");
+        RideControlProbe::components(mount, *dry);
+        require(RideControlSystem::controlTypeOf(mount) == RideControlType::Air, "dry camera control was not air");
     }
 
     void checkRideableSeats() {
@@ -381,6 +443,7 @@ int main() {
         ServerPaths::setRoot(directory);
         checkRideControl();
         checkRideControlKinds();
+        checkControlSelectionAndItems();
         checkRideableSeats();
     } catch (const std::exception &error) {
         std::clog << "Ride control regression failed: " << error.what() << '\n';

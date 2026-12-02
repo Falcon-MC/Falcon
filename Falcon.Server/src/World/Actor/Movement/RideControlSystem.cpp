@@ -30,9 +30,7 @@
 #include <utility>
 
 namespace {
-    const char *const INPUT_GROUND_CONTROLLED = "minecraft:input_ground_controlled";
     const char *const FREE_CAMERA_CONTROLLED = "minecraft:free_camera_controlled";
-    const char *const ITEM_CONTROLLABLE = "minecraft:item_controllable";
     const char *const CONTROLLED_BY_PLAYER = "minecraft:behavior.controlled_by_player";
     const char *const UNDERWATER_MOVEMENT = "minecraft:underwater_movement";
     const char *const FLYING_SPEED = "minecraft:flying_speed";
@@ -285,14 +283,15 @@ namespace {
 }
 
 RideControlType RideControlSystem::controlTypeOf(const MobActor &mob) {
-    if (mob.getComponent(ITEM_CONTROLLABLE) != nullptr)
+    using Id = EntityDefinitions::ComponentId;
+    if (mob._component(Id::ItemControllable) != nullptr)
         return RideControlType::Item;
 
-    if (mob.getComponent(INPUT_GROUND_CONTROLLED) != nullptr)
+    if (mob._component(Id::InputGroundControlled) != nullptr)
         return RideControlType::Ground;
 
-    if (mob.getComponent(FREE_CAMERA_CONTROLLED) != nullptr)
-        return mob.getComponent(UNDERWATER_MOVEMENT) != nullptr ? RideControlType::Water : RideControlType::Air;
+    if (mob._component(Id::FreeCameraControlled) != nullptr)
+        return mob._component(Id::UnderwaterMovement) != nullptr ? RideControlType::Water : RideControlType::Air;
 
     return RideControlType::None;
 }
@@ -386,11 +385,9 @@ bool RideControlSystem::tick(ServerNetworkHandler &owner, MobActor &mob) {
 }
 
 bool RideControlSystem::_holdsControlItem(const MobActor &mob, const ServerPlayer &player) {
-    const json::Value *controllable = mob.getComponent(ITEM_CONTROLLABLE);
-    if (controllable == nullptr)
-        return false;
-
-    return BehaviorItems(controllable->get("control_items")).contains(player.getInventory().getItemInHand());
+    const auto *settings = mob._fields<EntityDefinitions::ItemControllable>(
+            EntityDefinitions::ComponentId::ItemControllable);
+    return settings != nullptr && settings->mControlItems.contains(player.getInventory().getItemInHand());
 }
 
 void RideControlSystem::_tickCooldowns(ServerNetworkHandler &owner, MobActor &mob) {
