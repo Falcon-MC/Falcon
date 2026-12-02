@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <algorithm>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -20,6 +21,8 @@ enum class Difficulty : int;
 class EventBus;
 class ServerNetworkHandler;
 class Level;
+class PortalBlock;
+struct NetherPortalSearch;
 
 // the EntityHealCause values
 enum class HealCause { Heal, Regeneration, SelfHeal, TotemOfUndying };
@@ -157,6 +160,8 @@ public:
 
     void setPortalTicks(int32_t ticks) {
         mPortalTicks = ticks;
+        if (ticks == 0)
+            mNetherPortalSearch.reset();
     }
 
     const Vector3f &getRotation() const {
@@ -609,6 +614,8 @@ protected:
     EventBus *mEventBus = nullptr;
     int32_t mPortalCooldown = 0;
     int32_t mPortalTicks = 0;
+    friend class PortalBlock;
+    std::shared_ptr<NetherPortalSearch> mNetherPortalSearch;
     int64_t mLastPortalTick = -1;
     int64_t mSentVisibleEffects = 0;
     std::vector<std::string> mTags;

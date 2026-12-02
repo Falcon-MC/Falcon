@@ -14,12 +14,14 @@
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 class ChunkGenerator;
 class LevelStorage;
 class GeneratorChunkSource;
 class TerrainCache;
+struct SavedPortalSearch;
 
 struct ChunkTask {
     enum class Kind : int {
@@ -30,7 +32,8 @@ struct ChunkTask {
         PersistChanges = 4,
         EraseEntities = 5,
         // terrain or a decoration another worker's chunk needs, taken ahead of the queue
-        Prepare = 6
+        Prepare = 6,
+        SearchSavedPortals = 7
     };
 
     Kind mKind = Kind::Load;
@@ -42,6 +45,7 @@ struct ChunkTask {
     std::shared_ptr<std::promise<std::vector<GeneratedBlockChange>>> mChangesResult;
     std::vector<int64_t> mEntityIds;
     bool mPrepareDecoration = false;
+    std::shared_ptr<SavedPortalSearch> mPortalSearch;
 };
 
 struct ChunkLoadResult {
@@ -102,6 +106,9 @@ public:
 
     // off the main thread; the future completes once every deletion ran
     std::future<void> requestEraseEntities(std::vector<int64_t> uniqueIds);
+
+    std::future<std::vector<Vector3i>> requestSavedPortals(const Vector3i &origin, int32_t minY, int32_t maxY,
+                                                          std::vector<std::pair<int32_t, int32_t>> columns);
 
     size_t getOutstandingGenerationCount() const {
         return mOutstandingGeneration.load();
@@ -180,6 +187,7 @@ private:
     std::atomic<bool> mRunning;
     std::atomic<bool> mDiscardGeneration;
     std::atomic<size_t> mOutstandingGeneration{0};
+    std::atomic<size_t> mOutstandingPortalSearches{0};
     std::atomic<uint64_t> mGeneratedCount;
     std::atomic<uint64_t> mLoadedCount;
     std::atomic<uint64_t> mSavedCount;

@@ -46,7 +46,7 @@ public:
     bool hasDynamicShapes() const;
 
     // cached palette questions; each always comes with the same test
-    enum class PaletteQuery : uint8_t { Water, DynamicLiquid, Shaped, Circuit };
+    enum class PaletteQuery : uint8_t { Water, DynamicLiquid, Shaped, Circuit, NetherPortal };
 
     // cached until a palette changes; a palette may keep unused states: true only means worth scanning
     bool paletteMatches(PaletteQuery query, bool (*matches)(const BlockState &)) const;
@@ -138,12 +138,13 @@ private:
         mPaletteQueries[1] = -1;
         mPaletteQueries[2] = -1;
         mPaletteQueries[3] = -1;
+        mPaletteQueries[4] = -1;
         mEmptyCache = -1;
         mRandomTickPaletteValid = false;
     }
 
     // per PaletteQuery: -1 until asked, then whether a palette state matched
-    mutable int8_t mPaletteQueries[4] = {-1, -1, -1, -1};
+    mutable int8_t mPaletteQueries[5] = {-1, -1, -1, -1, -1};
     // -1 until isEmpty() runs, then its answer; it only changes with a palette or the second layer's blocks
     mutable int8_t mEmptyCache = -1;
     mutable bool mRandomTickPaletteValid = false;

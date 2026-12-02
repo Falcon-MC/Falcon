@@ -1,5 +1,6 @@
 #include "World/Level/Chunk/ChunkWorker.h"
 
+#include "World/Level/Block/PortalBlock.h"
 #include "World/Level/LevelGen/GeneratorChunkSource.h"
 #include "World/Level/LevelGen/ChunkGenerator.h"
 #include "World/Level/Storage/LevelStorage.h"
@@ -20,6 +21,14 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 #endif
+
+struct SavedPortalSearch {
+    Vector3i mOrigin;
+    int32_t mMinY;
+    int32_t mMaxY;
+    std::vector<std::pair<int32_t, int32_t>> mColumns;
+    std::promise<std::vector<Vector3i>> mResult;
+};
 
 namespace {
 #ifdef __linux__
@@ -262,6 +271,21 @@ std::future<void> ChunkWorker::requestEraseEntities(std::vector<int64_t> uniqueI
     return done;
 }
 
+std::future<std::vector<Vector3i>> ChunkWorker::requestSavedPortals(
+        const Vector3i &origin, int32_t minY, int32_t maxY, std::vector<std::pair<int32_t, int32_t>> columns) {
+    static constexpr size_t MAX_SEARCHES = 2;
+    if (!mRunning.load() || mDiscardGeneration.load() || mOutstandingPortalSearches.load() >= MAX_SEARCHES)
+        return {};
+
+    ChunkTask task;
+    task.mKind = ChunkTask::Kind::SearchSavedPortals;
+    task.mPortalSearch = std::make_shared<SavedPortalSearch>(origin, minY, maxY, std::move(columns));
+    auto result = task.mPortalSearch->mResult.get_future();
+    mOutstandingPortalSearches.fetch_add(1);
+    mQueues[_queueIndexFor(origin.x >> 4, origin.z >> 4)]->push(std::move(task));
+    return result;
+}
+
 std::vector<ChunkLoadResult> ChunkWorker::drainCompleted() {
     auto results = mCompleted.drain();
     mOutstandingGeneration.fetch_sub(results.size());
@@ -500,6 +524,29 @@ void ChunkWorker::_run(size_t queueIndex) {
             task.mEntityIds.clear();
             task.mBarrier->set_value();
             task.mBarrier.reset();
+            continue;
+        }
+        if (task.mKind == ChunkTask::Kind::SearchSavedPortals) {
+            std::shared_ptr<SavedPortalSearch> search = std::move(task.mPortalSearch);
+            try {
+                std::vector<Vector3i> portals;
+                for (const auto &[x, z]: search->mColumns) {
+                    if (mDiscardGeneration.load())
+                        break;
+
+                    LevelChunk chunk(x, z);
+                    chunk.setDimension(mGenerator.getDimensionType());
+                    if (!mStorage.loadChunk(chunk))
+                        continue;
+
+                    if (auto portal = PortalBlock::findPortalInChunk(chunk, search->mOrigin, search->mMinY, search->mMaxY))
+                        portals.push_back(*portal);
+                }
+                search->mResult.set_value(std::move(portals));
+            } catch (...) {
+                search->mResult.set_exception(std::current_exception());
+            }
+            mOutstandingPortalSearches.fetch_sub(1);
             continue;
         }
         // saves never dropped: player changes would be lost
