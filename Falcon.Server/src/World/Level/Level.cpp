@@ -1,5 +1,6 @@
 #include "World/Level/Level.h"
 
+#include "World/Actor/Component/ActorComponent.h"
 #include "World/Level/Biome/BiomeRegistry.h"
 #include "World/Level/LevelGen/Biome/BiomeIds.h"
 #include "World/Level/LevelGen/DimensionFactory.h"
@@ -22,6 +23,8 @@
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Chunk/SubChunk.h"
 #include "World/Level/Block/LiquidView.h"
+
+#include <entt/entity/registry.hpp>
 
 #include <array>
 #include <atomic>
@@ -149,10 +152,23 @@ bool Level::hasExperiment(const std::string &name) const {
 
 Level::Level(const std::string &name, int viewDistance, int64_t seed, DimensionType dimension)
         : mName(name), mViewDistance(viewDistance), mSeed(seed), mDimension(dimension),
-          mGenerator(DimensionFactory::createGenerator(dimension, seed)), mLiquidPhysics(*this) {}
+          mGenerator(DimensionFactory::createGenerator(dimension, seed)), mLiquidPhysics(*this),
+          mActorRegistry(std::make_unique<entt::registry>()) {}
 
 Level::~Level() {
+    _detachActors();
     RedstoneSystem::forgetLevel(*this);
+}
+
+void Level::_detachActors() {
+    const auto actors = std::as_const(*mActorRegistry).view<const ActorComponent>();
+    for (const entt::entity entity: actors) {
+        Actor &actor = *actors.get<const ActorComponent>(entity).mActor;
+        actor.mActorRegistry = nullptr;
+        actor.mLevelEntity = entt::null;
+        actor.mEventBus = nullptr;
+    }
+    mActorRegistry->clear();
 }
 
 void Level::decorate(LevelChunk &chunk, std::vector<GeneratedBlockChange> *overflow) {
@@ -223,6 +239,11 @@ Level &Level::operator=(Level &&other) noexcept {
     mPacketBroadcaster = std::move(other.mPacketBroadcaster);
     mBlockLightQueue = std::move(other.mBlockLightQueue);
     mBlockActors.moveStateFrom(std::move(other.mBlockActors));
+    _detachActors();
+    mActorRegistry.swap(other.mActorRegistry);
+    const auto actors = std::as_const(*mActorRegistry).view<const ActorComponent>();
+    for (const entt::entity entity: actors)
+        actors.get<const ActorComponent>(entity).mActor->moveToLevel(*this);
     return *this;
 }
 

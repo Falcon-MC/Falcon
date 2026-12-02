@@ -1161,7 +1161,7 @@ void ServerPlayer::loadNbt(const Tag &data, const PacketCodecContext &context) {
     mRotation = Vector3f(listValue(data, TAG_ROTATION, 0, 0.0f), listValue(data, TAG_ROTATION, 1, 0.0f),
                          listValue(data, TAG_ROTATION, 2, 0.0f));
 
-    mDimension = Dimension::fromId(data.getInt("DimensionId", 0));
+    setDimension(Dimension::fromId(data.getInt("DimensionId", 0)));
 
     const float storedHealth = data.getFloat(TAG_HEALTH, 20.0f);
     mAttributes.set("minecraft:health", storedHealth);
