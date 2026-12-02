@@ -1,6 +1,7 @@
 #include "World/Actor/Movement/RideControlSystem.h"
 
 #include "World/Actor/ActorFlags.h"
+#include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/AI/Goal/BehaviorItems.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
@@ -18,6 +19,9 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/PlayerAuthInputPacket.h"
 #include "Protocol/Types/StartGameTypes.h"
+
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -263,6 +267,21 @@ namespace {
     std::string itemIdentifier(const std::string &name) {
         return LegacyItemMapper::getInstance().resolve(name, 0);
     }
+
+    MobActor *controlledMount(ServerNetworkHandler &owner, const ServerPlayer &player) {
+        auto *vehicle = RideSystem::resolve(owner, player.getVehicleId());
+        if (vehicle == nullptr)
+            return nullptr;
+
+        const auto entity = std::as_const(*vehicle).getLevelEntity();
+        const bool isMob = entity.registry() != nullptr ? entity.all_of<MobFlagComponent>()
+                                                        : vehicle->hasTypeFlag(ActorTypeFlag::MobFlagComponent);
+        if (!isMob)
+            return nullptr;
+
+        auto *mount = static_cast<MobActor *>(vehicle);
+        return RideControlSystem::isControlledBy(*mount, player) ? mount : nullptr;
+    }
 }
 
 RideControlType RideControlSystem::controlTypeOf(const MobActor &mob) {
@@ -288,13 +307,20 @@ ServerPlayer *RideControlSystem::controllerOf(ServerNetworkHandler &owner, const
     if (passengers.empty())
         return nullptr;
 
-    return dynamic_cast<ServerPlayer *>(RideSystem::resolve(owner, passengers.front()));
+    auto *rider = RideSystem::resolve(owner, passengers.front());
+    if (rider == nullptr)
+        return nullptr;
+
+    const auto entity = std::as_const(*rider).getLevelEntity();
+    const bool isPlayer = entity.registry() != nullptr ? entity.all_of<PlayerComponent>()
+                                                       : rider->hasTypeFlag(ActorTypeFlag::PlayerComponent);
+    return isPlayer ? static_cast<ServerPlayer *>(rider) : nullptr;
 }
 
 void RideControlSystem::receiveInput(ServerNetworkHandler &owner, ServerPlayer &player,
                                      const PlayerAuthInputPacket &packet) {
-    MobActor *mob = dynamic_cast<MobActor *>(RideSystem::resolve(owner, player.getVehicleId()));
-    if (mob == nullptr || !isControlledBy(*mob, player))
+    MobActor *mob = controlledMount(owner, player);
+    if (mob == nullptr)
         return;
 
     const auto has = [&packet](PlayerAuthInputData flag) { return packet.hasInputFlag((int32_t) flag); };
@@ -817,8 +843,8 @@ void RideControlSystem::_tickItem(MobActor &mob) {
 }
 
 bool RideControlSystem::tryBoost(ServerNetworkHandler &owner, ServerPlayer &player) {
-    MobActor *mob = dynamic_cast<MobActor *>(RideSystem::resolve(owner, player.getVehicleId()));
-    if (mob == nullptr || !isControlledBy(*mob, player))
+    MobActor *mob = controlledMount(owner, player);
+    if (mob == nullptr)
         return false;
 
     const json::Value *boostable = mob->getComponent(BOOSTABLE);
