@@ -2227,7 +2227,8 @@ std::vector<ItemStack> MobActor::rollLoot(ServerNetworkHandler &owner, const std
     LootContext context(lootRandom());
     context.mDifficulty = (int32_t) owner.getProperties().getDifficulty();
     context.mColorIndex = getColor();
-    context.mMarkVariant = (int32_t) numberIn(getComponent("minecraft:mark_variant"), "value", 0.0f);
+    const auto *mark = getDefinitionVariant(ComponentId::MarkVariant);
+    context.mMarkVariant = mark == nullptr ? 0 : mark->mDataValue;
     context.mEntity = this;
     if (killed != nullptr)
         context.mKilledIdentifier = killed->getIdentifier();
