@@ -438,12 +438,16 @@ void Actor::consumeFood(int nutrition, float saturation) {
     addSaturation(saturation);
 }
 
-void Actor::resetHungerAndExperience() {
+void Actor::resetHunger() {
     mAttributes.setClamped(ATTRIBUTE_HUNGER, getMaxFood());
     mAttributes.setClamped(ATTRIBUTE_SATURATION, mAttributes.getMaximum(ATTRIBUTE_SATURATION));
     mAttributes.setClamped(ATTRIBUTE_EXHAUSTION, 0.0f);
     mFoodTickTimer = 0;
+    mPendingStarveDamage = false;
+}
 
+void Actor::resetHungerAndExperience() {
+    resetHunger();
     mExperience.reset();
     syncExperience();
 }

@@ -11,6 +11,7 @@
 #include "Protocol/BlockStateHasher.h"
 #include "Protocol/Packets/ChangeDimensionPacket.h"
 #include "Protocol/Packets/MovePlayerPacket.h"
+#include "Protocol/Packets/ShowCreditsPacket.h"
 #include "Protocol/Packets/UpdateBlockPacket.h"
 
 #include <algorithm>
@@ -184,6 +185,7 @@ void ServerNetworkHandler::_tickDimension(World &world, Level &level) {
         }
     }
 
+    const int tickDistance = mProperties.getTickDistance();
     std::vector<int64_t> activeColumns;
     for (auto &entry: mPlayers) {
         ServerPlayer &player = entry.second;
@@ -193,15 +195,15 @@ void ServerNetworkHandler::_tickDimension(World &world, Level &level) {
         const int32_t centerX = (int32_t) std::floor(player.getPosition().x) >> 4;
         const int32_t centerZ = (int32_t) std::floor(player.getPosition().z) >> 4;
 
-        for (int32_t dx = -1; dx <= 1; ++dx) {
-            for (int32_t dz = -1; dz <= 1; ++dz)
+        for (int32_t dx = -tickDistance; dx <= tickDistance; ++dx) {
+            for (int32_t dz = -tickDistance; dz <= tickDistance; ++dz)
                 activeColumns.push_back(((int64_t) (centerX + dx) << 32) | (uint32_t) (centerZ + dz));
         }
     }
 
     world.getTickingAreas().appendColumns(level.getDimensionType(), activeColumns);
-    level.setActiveColumns(activeColumns);
-    syncActorPersistence(level, activeColumns);
+    level.setActiveColumns(std::move(activeColumns));
+    syncActorPersistence(level, level.getActiveColumnOrder());
     level.tick();
     if (level.getDimensionType() == DimensionType::TheEnd)
         world.getDragonFight().tick(*this, level);
@@ -246,6 +248,44 @@ void ServerNetworkHandler::_processChunkUnloads(Level &level) {
         level.packIdleChunks();
 }
 
+void ServerNetworkHandler::leaveTheEnd(ServerPlayer &player) {
+    if (player.isWatchingEndCredits())
+        return;
+
+    if (!player.hasSeenEndCredits() && !player.isSimulated()) {
+        player.setWatchingEndCredits(true);
+        player.clearPendingMove();
+        player.getMovementInputs().clearPending();
+        ShowCreditsPacket credits;
+        credits.mRuntimeActorId = player.getRuntimeId();
+        sendPacketTo(player.getNetworkIdentifier(), credits);
+        return;
+    }
+
+    Level *destination = nullptr;
+    std::optional<Vector3i> anchor;
+    const Vector3f spawn = _respawnPositionFor(player, destination, anchor);
+    // the anchor supplies a return point without spending a respawn charge
+    if (destination->getDimensionType() != DimensionType::TheEnd) {
+        changePlayerLevel(player, *destination, spawn);
+    } else {
+        Level &overworld = getWorldFor(player).getOverworld();
+        changePlayerLevel(player, overworld, overworld.getSpawnPositionForPlayer());
+    }
+}
+
+void ServerNetworkHandler::handle(const NetworkIdentifier &id, const ShowCreditsPacket &packet) {
+    ServerPlayer *player = _getPlayer(id);
+    if (player == nullptr || !player->isSpawned() || !player->isWatchingEndCredits()
+        || player->getDimension() != DimensionType::TheEnd || packet.mRuntimeActorId != player->getRuntimeId()
+        || packet.mStatus != ShowCreditsPacket::Status::EndCredits)
+        return;
+
+    player->setWatchingEndCredits(false);
+    player->markEndCreditsSeen();
+    leaveTheEnd(*player);
+}
+
 void ServerNetworkHandler::changePlayerDimension(ServerPlayer &player, DimensionType dimension,
                                                  const Vector3f &position) {
     changePlayerLevel(player, getWorldFor(player).getLevel(dimension), position);
@@ -285,6 +325,7 @@ void ServerNetworkHandler::changePlayerLevel(ServerPlayer &player, Level &destin
     const Vector3f fromLocation = player.getPosition();
     previous.unregisterAllChunkLoaders(player.getRuntimeId());
 
+    player.setWatchingEndCredits(false);
     player.moveToLevel(destinationLevel);
     // an awake player leaving the overworld can bring the remaining sleepers up to the threshold
     _updateSleepingPlayerList(previousWorld);

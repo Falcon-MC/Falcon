@@ -44,7 +44,6 @@ namespace {
     const int THROW_PICKUP_DELAY = 40;
     const float ITEM_DROP_HEIGHT = 1.3f;
     const float EYE_HEIGHT_FACTOR = 0.9f;
-    const float PLAYER_COLLISION_HEIGHT = 1.8f;
     const float SUFFOCATION_DAMAGE = 1.0f;
 
     bool isDamageDisabledByGameRule(const GameRules &rules, const std::string &deathMessageKey) {
@@ -135,7 +134,13 @@ void ServerNetworkHandler::_handleSuffocationDamage(ServerPlayer &player) {
     if (gameType == (int32_t) GameType::Creative || gameType == (int32_t) GameType::Spectator)
         return;
 
-    if (!_isEyeInsideSolidBlock(getLevelFor(player), player.getPosition(), PLAYER_COLLISION_HEIGHT))
+    const ActorFlags &flags = player.getFlags();
+    const float height = flags.get(ActorFlag::Swimming) || flags.get(ActorFlag::Gliding)
+                                 || flags.get(ActorFlag::Crawling)
+                                 ? MovementPhysics::PLAYER_CRAWLING_HEIGHT
+                         : flags.get(ActorFlag::Sneaking) ? MovementPhysics::PLAYER_SNEAKING_HEIGHT
+                                                          : MovementPhysics::PLAYER_HEIGHT;
+    if (!_isEyeInsideSolidBlock(getLevelFor(player), player.getPosition(), height * player.getScale()))
         return;
 
     hurt(player, SUFFOCATION_DAMAGE, ActorDamageSource::environment("death.attack.inWall", player.getName()));
@@ -144,7 +149,7 @@ void ServerNetworkHandler::_handleSuffocationDamage(ServerPlayer &player) {
 DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, const ActorDamageSource &source) {
     const std::string &key = source.mDeathMessageKey;
     // a hit for nothing still lands: the player flinches and is pushed, health untouched
-    if (!player.isSpawned() || player.isDead() || amount < 0.0f)
+    if (!player.isSpawned() || player.isDead() || player.isWatchingEndCredits() || amount < 0.0f)
         return DamageResult::Ignored;
 
     const int32_t gameType = player.getGameType();
@@ -566,13 +571,17 @@ Vector3f ServerNetworkHandler::_respawnPositionFor(ServerPlayer &player, Level *
     }
 
     const Vector3i bed = player.getSpawnPoint();
-    if (!BedBlock::isValidAt(overworld, bed)) {
+    const Vector3i &previous = player.getSpawnStandPosition();
+    const Vector3f previousPosition((float) previous.x + 0.5f, (float) previous.y, (float) previous.z + 0.5f);
+    Vector3i stand;
+    if (!BedBlock::isValidAt(overworld, bed) || !BedBlock::findStandUpPosition(overworld, bed, previousPosition, stand)) {
         player.clearSpawnPoint();
         player.sendTranslation("§7%tile.bed.notValid", {});
         return overworld.getSpawnPositionForPlayer();
     }
 
-    return Vector3f((float) bed.x + 0.5f, (float) bed.y + BED_HEIGHT, (float) bed.z + 0.5f);
+    const bool onBed = BedBlock::matches(overworld.getBlockState(stand.x, stand.y, stand.z).mName);
+    return Vector3f((float) stand.x + 0.5f, (float) stand.y + (onBed ? BED_HEIGHT : 0.0f), (float) stand.z + 0.5f);
 }
 
 void ServerNetworkHandler::_respawnPlayer(ServerPlayer &player) {
@@ -604,6 +613,7 @@ void ServerNetworkHandler::_respawnPlayer(ServerPlayer &player) {
 
     player.setDead(false);
     player.grantSpawnInvulnerability();
+    player.resetHunger();
     player.setHealth(player.getMaxHealth());
     player.teleport(spawn);
     player.markTeleported();

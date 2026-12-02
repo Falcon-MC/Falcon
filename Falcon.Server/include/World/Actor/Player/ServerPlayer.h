@@ -895,6 +895,22 @@ public:
         return mChunkStreamState;
     }
 
+    bool isWatchingEndCredits() const {
+        return mWatchingEndCredits;
+    }
+
+    void setWatchingEndCredits(bool watching) {
+        mWatchingEndCredits = watching;
+    }
+
+    bool hasSeenEndCredits() const {
+        return mSeenEndCredits;
+    }
+
+    void markEndCreditsSeen() {
+        mSeenEndCredits = true;
+    }
+
     bool isAwaitingDimensionAck() const {
         return mAwaitingDimensionAck;
     }
@@ -1411,6 +1427,8 @@ private:
     int32_t mSpinAttackTicks = 0;
     ChunkStreamState mChunkStreamState;
     bool mAwaitingDimensionAck = false;
+    bool mWatchingEndCredits = false;
+    bool mSeenEndCredits = false;
     bool mPendingDimensionHop = false;
     static constexpr int32_t DEEP_SLEEP_TICKS = 100;
 

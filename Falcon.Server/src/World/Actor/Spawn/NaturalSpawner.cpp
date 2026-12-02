@@ -237,8 +237,16 @@ void NaturalSpawner::_tickChunk(ServerNetworkHandler &owner, Level &level, int32
         if (y <= minY)
             return;
 
+        int32_t siteY = y;
+        if (surface && LiquidView(chunk->getBlock(localX, y, localZ)).isWater()) {
+            int32_t top = y;
+            while (top + 1 < level.getMaxY() && LiquidView(chunk->getBlock(localX, top + 1, localZ)).isWater())
+                ++top;
+            siteY += _nextInt(top - y + 1);
+        }
+
         SpawnSite site;
-        if (_makeSite(level, Vector3i(x, y, z), players, surface, site)) {
+        if (_makeSite(level, Vector3i(x, siteY, z), players, surface, site)) {
             Counts counts;
             _count(owner, level, chunkX, chunkZ, counts);
             _spawnCluster(owner, level, site, difficulty, mobCount, counts);

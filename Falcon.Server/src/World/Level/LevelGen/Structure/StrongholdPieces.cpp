@@ -680,6 +680,16 @@ namespace {
         std::array<bool, 12> eyes{};
         for (bool &eye: eyes)
             eye = GameRandom::nextFloat(random) > FRAME_EYE_CHANCE;
+
+        // the slices of one portal must see the same twelve eyes before deciding whether to activate it
+        const int32_t firstX = piece.worldX(3, 8);
+        const int32_t firstZ = piece.worldZ(3, 8);
+        if ((firstX >> 4) != (piece.worldX(7, 12) >> 4) || (firstZ >> 4) != (piece.worldZ(7, 12) >> 4)) {
+            std::mt19937 portalRandom(StructureFeature::getPostProcessSeed(level.getSeed() ^ piece.worldY(3),
+                                                                         firstX, firstZ));
+            for (bool &eye: eyes)
+                eye = GameRandom::nextFloat(portalRandom) > FRAME_EYE_CHANCE;
+        }
         StrongholdStructure::placePortal(piece, level, chunk, eyes);
         writer.spawner(5, 3, 6);
     }

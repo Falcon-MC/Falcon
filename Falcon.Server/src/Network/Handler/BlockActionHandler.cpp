@@ -1373,7 +1373,10 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
     const bool cocoaBeans = heldItem.mDefinition != nullptr
                             && heldItem.mDefinition->getIdentifier() == "minecraft:cocoa_beans";
     // Planting is an item use. The client may omit a successful block-placement prediction.
-    if (transaction.mClientInteractPrediction != ItemUsePredictedResult::Success && seed == nullptr && !cocoaBeans)
+    const bool evaporatingWater = level.getDimensionType() == DimensionType::Nether
+                                  && BucketItem::getContent(heldItem) == BucketItem::Content::Water;
+    if (transaction.mClientInteractPrediction != ItemUsePredictedResult::Success && seed == nullptr && !cocoaBeans
+        && !evaporatingWater)
         return true;
 
     // a pack item with minecraft:block_placer places that block, on the blocks it lists when it lists any

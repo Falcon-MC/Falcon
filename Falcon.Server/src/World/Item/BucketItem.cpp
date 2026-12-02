@@ -250,6 +250,12 @@ bool BucketItem::use(ServerNetworkHandler &owner, ServerPlayer &player, const It
         return true;
     }
 
+    const bool evaporates = content == Content::Water && level.getDimensionType() == DimensionType::Nether;
+    const auto evaporate = [&](const Vector3i &position) {
+        sendSound(owner, level, position, "fizz");
+        return applyResult(owner, player, heldItem, "minecraft:bucket");
+    };
+
     if (content == Content::Water) {
         const int face = transaction.mBlockFace;
         const Vector3i adjacent(clickedPosition.x + BLOCK_FACE_OFFSETS[face][0],
@@ -269,6 +275,10 @@ bool BucketItem::use(ServerNetworkHandler &owner, ServerPlayer &player, const It
                 return false;
             }
             sendArmSwing(owner, player, clickedPosition);
+            if (evaporates) {
+                sendBlockUpdate(owner, level, waterlogged, overlay, 1);
+                return evaporate(waterlogged);
+            }
             const BlockState water = makeLiquidState(content);
             level.setBlockStateAtLayer(waterlogged.x, waterlogged.y, waterlogged.z, 1, water);
             level.scheduleFluidTick(waterlogged, level.getLiquidPhysics().getTickDelay(LiquidMaterial::Water));
@@ -306,6 +316,10 @@ bool BucketItem::use(ServerNetworkHandler &owner, ServerPlayer &player, const It
         return false;
     }
     sendArmSwing(owner, player, clickedPosition);
+    if (evaporates) {
+        sendBlockUpdate(owner, level, target, targetState);
+        return evaporate(target);
+    }
 
     if (targetLiquid.isLiquid()) {
         const std::string result = content == Content::Water ? targetLiquid.isSource()        ? "minecraft:obsidian"

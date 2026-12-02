@@ -17,15 +17,52 @@
 #include "Protocol/Types/StartGameTypes.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <future>
 #include <string>
+#include <tuple>
+#include <vector>
 
 FALCON_REGISTER_BLOCK(PortalBlock, 5);
 
 using namespace PortalHelpers;
 
+struct NetherPortalSearch {
+    uint32_t mWorldId;
+    DimensionType mSourceDimension;
+    Vector3i mLanding;
+    std::vector<std::pair<int32_t, int32_t>> mColumns;
+    std::vector<Vector3i> mUnloadedCandidates;
+    std::future<std::vector<Vector3i>> mSavedPortals;
+};
+
 namespace {
     const char *BEDROCK_IDENTIFIER = "minecraft:bedrock";
+
+    Vector3i portalOrigin(const Vector3f &position, DimensionType target) {
+        const int32_t scale = (int32_t) Dimension::NETHER_COORDINATE_SCALE;
+        const int32_t x = (int32_t) std::floor(position.x);
+        const int32_t z = (int32_t) std::floor(position.z);
+        return target == DimensionType::Nether ? Vector3i(x / scale, 0, z / scale)
+                                               : Vector3i(x * scale, 0, z * scale);
+    }
+
+    auto portalRank(const Vector3i &origin, const Vector3i &portal) {
+        const int64_t dx = (int64_t) portal.x - origin.x;
+        const int64_t dy = (int64_t) portal.y - origin.y;
+        const int64_t dz = (int64_t) portal.z - origin.z;
+        return std::tuple(dx * dx + dz * dz, dy * dy, portal.x >> 4, portal.z >> 4, portal.x, portal.z, portal.y);
+    }
+
+    bool requestPortalSite(Level &level, const Vector3i &landing) {
+        bool ready = true;
+        for (int32_t x = (landing.x - 2) >> 4; x <= (landing.x + 4) >> 4; ++x) {
+            for (int32_t z = (landing.z - 1) >> 4; z <= (landing.z + 1) >> 4; ++z)
+                ready = level.requestChunkAsync(x, z) && ready;
+        }
+        return ready;
+    }
 }
 
 bool PortalBlock::matches(const std::string &identifier) {
@@ -64,20 +101,17 @@ void PortalBlock::onActorInside(ServerNetworkHandler &owner, Actor &actor, const
     (void) position;
     (void) state;
 
-    if (actor.getPortalCooldown() > 0)
+    if (actor.getPortalCooldown() > 0 || actor.getLastPortalTick() == owner.getCurrentTick())
         return;
 
     actor.setLastPortalTick(owner.getCurrentTick());
 
-    const int32_t ticks = actor.getPortalTicks() + 1;
-    actor.setPortalTicks(ticks);
-
     const ServerPlayer *player = dynamic_cast<const ServerPlayer *>(&actor);
-    const bool instant = player != nullptr && player->isCreative();
-    if (ticks < (instant ? 1 : PORTAL_DELAY_TICKS))
+    const int32_t delay = player != nullptr && player->isCreative() ? 1 : PORTAL_DELAY_TICKS;
+    const int32_t ticks = std::min(actor.getPortalTicks() + 1, delay);
+    actor.setPortalTicks(ticks);
+    if (ticks < delay)
         return;
-
-    actor.setPortalTicks(0);
 
     Level &level = owner.getLevelFor(actor);
     const DimensionType current = level.getDimensionType();
@@ -85,27 +119,91 @@ void PortalBlock::onActorInside(ServerNetworkHandler &owner, Actor &actor, const
         return;
 
     const DimensionType target = current == DimensionType::Overworld ? DimensionType::Nether : DimensionType::Overworld;
-
     Level &destination = owner.getWorldOf(level).getLevel(target);
 
-    const Vector3f actorPosition = actor.getPosition();
-    const Vector3i source((int32_t) std::floor(actorPosition.x), (int32_t) std::floor(actorPosition.y),
-                          (int32_t) std::floor(actorPosition.z));
+    auto &search = actor.mNetherPortalSearch;
+    if (search != nullptr && (search->mWorldId != level.getWorldId() || search->mSourceDimension != current))
+        search.reset();
 
-    Vector3i landing(0, 0, 0);
-    if (!findDestination(destination, source, landing))
-        return;
+    if (search == nullptr) {
+        const Vector3i origin = portalOrigin(actor.getPosition(), target);
+        if (!destination.requestChunkAsync(origin.x >> 4, origin.z >> 4))
+            return;
 
-    Vector3i existing(0, 0, 0);
-    Vector3f arrival(0.0f, 0.0f, 0.0f);
+        auto next = std::make_shared<NetherPortalSearch>();
+        next->mWorldId = level.getWorldId();
+        next->mSourceDimension = current;
+        next->mLanding = findLanding(destination, origin);
+        std::vector<std::pair<int32_t, int32_t>> unloaded;
+        for (int32_t x = (origin.x - PORTAL_SEARCH_RADIUS) >> 4; x <= (origin.x + PORTAL_SEARCH_RADIUS) >> 4; ++x) {
+            for (int32_t z = (origin.z - PORTAL_SEARCH_RADIUS) >> 4; z <= (origin.z + PORTAL_SEARCH_RADIUS) >> 4; ++z) {
+                next->mColumns.emplace_back(x, z);
+                if (!destination.isChunkResident(x, z))
+                    unloaded.emplace_back(x, z);
+            }
+        }
+        if (!unloaded.empty() && destination.isStorageOpen()) {
+            next->mSavedPortals = destination.requestSavedPortals(next->mLanding, std::move(unloaded));
+            if (!next->mSavedPortals.valid())
+                return;
 
-    if (findNearestPortal(destination, landing, existing)) {
-        arrival = Vector3f((float) existing.x + 0.5f, (float) existing.y, (float) existing.z + 0.5f);
+            // a column can unload while the worker is searching the other columns
+            for (const auto &[x, z]: next->mColumns) {
+                if (const LevelChunk *chunk = destination.peekChunkPtr(x, z)) {
+                    if (auto portal = findPortalInChunk(*chunk, next->mLanding, destination.getMinY(),
+                                                       destination.getMaxY()))
+                        next->mUnloadedCandidates.push_back(*portal);
+                }
+            }
+        }
+        search = std::move(next);
+    }
+
+    if (search->mSavedPortals.valid()) {
+        if (search->mSavedPortals.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+            return;
+        try {
+            const auto saved = search->mSavedPortals.get();
+            search->mUnloadedCandidates.insert(search->mUnloadedCandidates.end(), saved.begin(), saved.end());
+        } catch (...) {
+            search.reset();
+            return;
+        }
+    }
+
+    const Vector3i landing = search->mLanding;
+    std::optional<Vector3i> nearest;
+    const auto consider = [&](const Vector3i &portal) {
+        if (!nearest || portalRank(landing, portal) < portalRank(landing, *nearest))
+            nearest = portal;
+    };
+
+    for (const Vector3i &portal: search->mUnloadedCandidates) {
+        if (!destination.isChunkResident(portal.x >> 4, portal.z >> 4))
+            consider(portal);
+    }
+    for (const auto &[x, z]: search->mColumns) {
+        const LevelChunk *chunk = destination.peekChunkPtr(x, z);
+        if (chunk == nullptr)
+            continue;
+        if (auto portal = findPortalInChunk(*chunk, landing, destination.getMinY(), destination.getMaxY()))
+            consider(*portal);
+    }
+
+    Vector3f arrival;
+    if (nearest) {
+        // once resident, its live state replaces the disk result on the next tick
+        if (!destination.requestChunkAsync(nearest->x >> 4, nearest->z >> 4))
+            return;
+        arrival = Vector3f((float) nearest->x + 0.5f, (float) nearest->y, (float) nearest->z + 0.5f);
     } else {
+        if (!requestPortalSite(destination, landing))
+            return;
         spawnPortal(destination, landing, &owner);
         arrival = Vector3f((float) landing.x + 1.0f, (float) landing.y + 1.0f, (float) landing.z + 0.5f);
     }
 
+    actor.setPortalTicks(0);
     actor.setPortalCooldown(PORTAL_COOLDOWN_TICKS);
     owner.changeActorLevel(actor, destination, arrival);
 }
@@ -168,87 +266,47 @@ void PortalBlock::spawnPortal(Level &level, const Vector3i &position, ServerNetw
     writeBlock(level, Vector3i(x + 3, y, z), obsidian, owner);
 }
 
-bool PortalBlock::findNearestPortal(Level &level, const Vector3i &origin, Vector3i &out) {
-    const int32_t minChunkX = (origin.x - PORTAL_SEARCH_RADIUS) >> 4;
-    const int32_t maxChunkX = (origin.x + PORTAL_SEARCH_RADIUS) >> 4;
-    const int32_t minChunkZ = (origin.z - PORTAL_SEARCH_RADIUS) >> 4;
-    const int32_t maxChunkZ = (origin.z + PORTAL_SEARCH_RADIUS) >> 4;
+std::optional<Vector3i> PortalBlock::findPortalInChunk(const LevelChunk &chunk, const Vector3i &origin,
+                                                          int32_t minY, int32_t maxY) {
+    std::optional<Vector3i> nearest;
+    const int32_t baseX = chunk.getX() * 16;
+    const int32_t baseZ = chunk.getZ() * 16;
+    const int32_t firstX = std::max(origin.x - PORTAL_SEARCH_RADIUS, baseX);
+    const int32_t lastX = std::min(origin.x + PORTAL_SEARCH_RADIUS, baseX + 15);
+    const int32_t firstZ = std::max(origin.z - PORTAL_SEARCH_RADIUS, baseZ);
+    const int32_t lastZ = std::min(origin.z + PORTAL_SEARCH_RADIUS, baseZ + 15);
+    minY = std::max(minY, (int32_t) LevelChunk::MIN_Y);
+    maxY = std::min(maxY, (int32_t) LevelChunk::MAX_Y);
 
-    const int32_t minY = std::max(level.getMinY(), (int32_t) LevelChunk::MIN_Y);
-    const int32_t maxY = std::min(level.getMaxY(), (int32_t) LevelChunk::MAX_Y);
-
-    bool found = false;
-    int64_t bestDistance = 0;
-    int64_t bestHeight = 0;
-
-    for (int32_t chunkX = minChunkX; chunkX <= maxChunkX; ++chunkX) {
-        for (int32_t chunkZ = minChunkZ; chunkZ <= maxChunkZ; ++chunkZ) {
-            if (!level.isChunkResident(chunkX, chunkZ))
-                continue;
-
-            for (int32_t localX = 0; localX < 16; ++localX) {
-                const int32_t x = (chunkX << 4) + localX;
-
-                if (x < origin.x - PORTAL_SEARCH_RADIUS || x > origin.x + PORTAL_SEARCH_RADIUS)
-                    continue;
-
-                for (int32_t localZ = 0; localZ < 16; ++localZ) {
-                    const int32_t z = (chunkZ << 4) + localZ;
-
-                    if (z < origin.z - PORTAL_SEARCH_RADIUS || z > origin.z + PORTAL_SEARCH_RADIUS)
-                        continue;
-
-                    const int64_t deltaX = (int64_t) x - (int64_t) origin.x;
-                    const int64_t deltaZ = (int64_t) z - (int64_t) origin.z;
-                    const int64_t distance = deltaX * deltaX + deltaZ * deltaZ;
-
-                    if (found && distance > bestDistance)
-                        continue;
-
-                    for (int32_t y = minY; y <= maxY; ++y) {
-                        const BlockState *state = level.peekBlockPtr(x, y, z);
-                        if (state == nullptr || state->mName != PORTAL_IDENTIFIER)
+    for (int32_t y = minY; y <= maxY;) {
+        const int section = LevelChunk::subChunkIndexFor(y);
+        const int32_t lastY = std::min(y | 15, maxY);
+        if (chunk.getSubChunk(section).paletteMatches(SubChunk::PaletteQuery::NetherPortal, [](const BlockState &state) {
+                return matches(state.mName);
+            })) {
+            for (int32_t x = firstX; x <= lastX; ++x) {
+                for (int32_t z = firstZ; z <= lastZ; ++z) {
+                    for (int32_t blockY = y; blockY <= lastY; ++blockY) {
+                        if (!matches(chunk.getBlock(x & 15, blockY, z & 15).mName))
                             continue;
-
-                        const BlockState *below = level.peekBlockPtr(x, y - 1, z);
-                        if (below != nullptr && below->mName == PORTAL_IDENTIFIER)
+                        if (blockY > LevelChunk::MIN_Y && matches(chunk.getBlock(x & 15, blockY - 1, z & 15).mName))
                             continue;
-
-                        const int64_t deltaY = (int64_t) origin.y - (int64_t) y;
-                        const int64_t height = deltaY * deltaY;
-
-                        if (!found || distance < bestDistance || (distance == bestDistance && height < bestHeight)) {
-                            found = true;
-                            bestDistance = distance;
-                            bestHeight = height;
-                            out = Vector3i(x, y, z);
-                        }
+                        const Vector3i portal(x, blockY, z);
+                        if (!nearest || portalRank(origin, portal) < portalRank(origin, *nearest))
+                            nearest = portal;
                     }
                 }
             }
         }
+        y = lastY + 1;
     }
-
-    return found;
+    return nearest;
 }
 
-bool PortalBlock::findDestination(Level &destination, const Vector3i &source, Vector3i &out) {
-    const int32_t scale = (int32_t) Dimension::NETHER_COORDINATE_SCALE;
+Vector3i PortalBlock::findLanding(Level &destination, const Vector3i &origin) {
     const bool toNether = destination.getDimensionType() == DimensionType::Nether;
-
-    int32_t x;
-    int32_t z;
-
-    if (toNether) {
-        x = source.x / scale;
-        z = source.z / scale;
-    } else {
-        x = source.x * scale;
-        z = source.z * scale;
-    }
-
-    (void) destination.getChunk(x >> 4, z >> 4);
-
+    const int32_t x = origin.x;
+    const int32_t z = origin.z;
     int32_t y = destination.getHeightAt(x, z);
     if (toNether)
         y = std::min(y, NETHER_ROOF_LIMIT);
@@ -278,6 +336,5 @@ bool PortalBlock::findDestination(Level &destination, const Vector3i &source, Ve
     }
 
     const int32_t clamped = std::max(destination.getMinY(), std::min(destination.getMaxY(), y));
-    out = Vector3i(x, clamped + 1, z);
-    return true;
+    return Vector3i(x, clamped + 1, z);
 }

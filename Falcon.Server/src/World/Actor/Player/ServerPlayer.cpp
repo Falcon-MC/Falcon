@@ -1046,6 +1046,7 @@ Tag ServerPlayer::saveNbt(const std::string &levelName) const {
     data.putInt("DimensionId", Dimension::toId(mDimension));
     data.putInt(TAG_GAME_MODE, mGameType);
     data.putInt(TAG_TIME_SINCE_REST, mTimeSinceRest);
+    data.putBool("HasSeenCredits", mSeenEndCredits);
     data.putLong(TAG_FIRST_PLAYED, mFirstPlayed == 0 ? currentTimeMillis() : mFirstPlayed);
     data.putLong(TAG_LAST_PLAYED, currentTimeMillis());
     data.putString(TAG_LAST_KNOWN_XUID, mXuid);
@@ -1167,6 +1168,7 @@ void ServerPlayer::loadNbt(const Tag &data, const PacketCodecContext &context) {
     mAirSupply = std::clamp(data.getInt(TAG_AIR, MAX_AIR_SUPPLY), -20, MAX_AIR_SUPPLY);
     mGameType = data.getInt(TAG_GAME_MODE, mGameType);
     mTimeSinceRest = data.getInt(TAG_TIME_SINCE_REST, mTimeSinceRest);
+    mSeenEndCredits = data.getBool("HasSeenCredits");
     mFirstPlayed = data.getLong(TAG_FIRST_PLAYED, 0);
 
     mHasSpawnPoint = data.contains(TAG_SPAWN_BLOCK_X) || data.contains(TAG_SPAWN_X);

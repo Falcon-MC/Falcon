@@ -1646,6 +1646,7 @@ void ServerNetworkHandler::onDataReceived(const NetworkIdentifier &id, const std
                 case MinecraftPacketIds::RequestChunkRadius:
                 case MinecraftPacketIds::SubChunkRequest:
                 case MinecraftPacketIds::NetworkStackLatency:
+                case MinecraftPacketIds::ShowCredits:
                 case MinecraftPacketIds::PacketViolationWarning:
                     break;
                 default:
@@ -1753,6 +1754,7 @@ const std::unordered_set<MinecraftPacketIds> &ServerNetworkHandler::_serverbound
             MinecraftPacketIds::Interact,
             MinecraftPacketIds::PlayerAction,
             MinecraftPacketIds::Respawn,
+            MinecraftPacketIds::ShowCredits,
             MinecraftPacketIds::SetPlayerGameType,
             MinecraftPacketIds::BlockActorData,
             MinecraftPacketIds::CommandBlockUpdate,
@@ -1806,6 +1808,13 @@ ServerNetworkHandler::LoginGate ServerNetworkHandler::_checkLoginState(const Net
     const ServerPlayer *player = _getPlayer(id);
     if (packetId == MinecraftPacketIds::RequestNetworkSettings)
         return player == nullptr ? LoginGate::Accept : LoginGate::Reject;
+
+    const bool watchingCredits = player != nullptr && player->isWatchingEndCredits();
+    if (packetId == MinecraftPacketIds::ShowCredits)
+        return watchingCredits ? LoginGate::Accept : LoginGate::Ignore;
+    if (watchingCredits && packetId != MinecraftPacketIds::NetworkStackLatency
+        && packetId != MinecraftPacketIds::RequestChunkRadius && packetId != MinecraftPacketIds::SubChunkRequest)
+        return LoginGate::Ignore;
 
     bool expected;
     switch (packetId) {

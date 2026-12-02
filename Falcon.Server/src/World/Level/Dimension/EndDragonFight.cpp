@@ -126,7 +126,8 @@ namespace {
 
 }
 
-EndDragonFight::EndDragonFight(int64_t seed) : mSeed(seed) {}
+EndDragonFight::EndDragonFight(int64_t seed)
+        : mSeed(seed), mVersion(CURRENT_VERSION), mGateways(createGatewayOrder(seed)) {}
 
 EndDragonFight::RespawnStep EndDragonFight::stepRespawn(RespawnStage stage, int32_t ticks, size_t spikeCount) {
     RespawnStep step;
@@ -239,8 +240,7 @@ void EndDragonFight::load(const Tag &dimensionData) {
         mDragonSpawned = fight->getByte(DRAGON_SPAWNED_TAG) != 0;
         mPreviouslyKilled = fight->getByte(PREVIOUSLY_KILLED_TAG) != 0;
 
-        if (fight->contains(VERSION_TAG))
-            mVersion = (uint8_t) fight->getByte(VERSION_TAG);
+        mVersion = (uint8_t) fight->getByte(VERSION_TAG);
 
         // a fight saved before the version tag forgets the earlier kill, like the game does
         if (mVersion == 0) {
@@ -256,6 +256,24 @@ void EndDragonFight::load(const Tag &dimensionData) {
         const Tag *exit = fight->get(EXIT_PORTAL_TAG);
         if (exit != nullptr && exit->isList())
             mExitPortalLocation = Vector3i(listInt(*exit, 0), listInt(*exit, 1), listInt(*exit, 2));
+    }
+
+    mDragonDeathTicks = std::clamp(fight->getInt("FalconDragonDeathTicks", -1), -1, DEATH_DURATION);
+    mRecoveringDragonDeath = mDragonDeathTicks >= 0;
+    mDragonDeathPosition = Vector3f(fight->getFloat("FalconDragonDeathX"), fight->getFloat("FalconDragonDeathY"),
+                                    fight->getFloat("FalconDragonDeathZ"));
+    mGatewayRequests.clear();
+    mGatewayEndsRequested = false;
+    if (const Tag *requests = fight->get("FalconPendingGateways"); requests != nullptr && requests->isList()) {
+        for (const Tag &request: requests->getList()) {
+            const Tag *gateway = request.get("Gateway");
+            const Tag *exit = request.get("Exit");
+            if (gateway != nullptr && gateway->isList() && exit != nullptr && exit->isList()) {
+                mGatewayRequests.push_back({
+                    false, Vector3i(listInt(*gateway, 0), listInt(*gateway, 1), listInt(*gateway, 2)),
+                    Vector3i(listInt(*exit, 0), listInt(*exit, 1), listInt(*exit, 2)), true});
+            }
+        }
     }
 
     mGateways.clear();
@@ -282,14 +300,25 @@ void EndDragonFight::save(Tag &dimensionData) const {
         fight.put(EXIT_PORTAL_TAG, intList({mExitPortalLocation->x, mExitPortalLocation->y, mExitPortalLocation->z}));
     }
 
-    fight.put(GATEWAYS_TAG, intList(mGateways.empty() ? createGatewayOrder(mSeed) : mGateways));
+    fight.put(GATEWAYS_TAG, intList(mGateways));
+    if (mDragonDeathTicks >= 0) {
+        fight.putInt("FalconDragonDeathTicks", mDragonDeathTicks);
+        fight.putFloat("FalconDragonDeathX", mDragonDeathPosition.x);
+        fight.putFloat("FalconDragonDeathY", mDragonDeathPosition.y);
+        fight.putFloat("FalconDragonDeathZ", mDragonDeathPosition.z);
+    }
+    Tag requests = Tag::ofList(Tag::Type::Compound);
+    for (const GatewayRequest &request: mGatewayRequests) {
+        if (!request.mPlaceGateway)
+            continue;
+        Tag pending = Tag::ofCompound();
+        pending.put("Gateway", intList({request.mGateway.x, request.mGateway.y, request.mGateway.z}));
+        pending.put("Exit", intList({request.mExit.x, request.mExit.y, request.mExit.z}));
+        requests.addToList(std::move(pending));
+    }
+    if (!requests.getList().empty())
+        fight.put("FalconPendingGateways", std::move(requests));
     dimensionData.put(DRAGON_FIGHT_TAG, fight);
-}
-
-std::vector<int32_t> &EndDragonFight::_gatewayOrder() {
-    if (mGateways.empty())
-        mGateways = createGatewayOrder(mSeed);
-    return mGateways;
 }
 
 bool EndDragonFight::_isArenaLoaded(Level &level) const {
@@ -338,7 +367,17 @@ void EndDragonFight::tick(ServerNetworkHandler &owner, Level &level) {
 
 void EndDragonFight::_tickDragon(ServerNetworkHandler &owner, Level &level) {
     EnderDragon *dragon = _findDragon(owner, level);
-    if (dragon != nullptr) {
+    if (mDragonDeathTicks >= 0 && (mRecoveringDragonDeath || dragon == nullptr)) {
+        if (dragon != nullptr && dragon->getUniqueId() == mDragonUniqueId)
+            owner.removeActor(mDragonUniqueId);
+        level.eraseEntity(mDragonUniqueId);
+        int32_t remainingExperience = 0;
+        for (int32_t tick = mDragonDeathTicks + 1; tick <= DEATH_DURATION; ++tick)
+            remainingExperience += getDeathExperience(tick, mPreviouslyKilled);
+        if (remainingExperience > 0)
+            owner.spawnExperienceOrbs(level, mDragonDeathPosition, remainingExperience);
+        _completeDragonKill(owner, level);
+    } else if (dragon != nullptr) {
         _attachDragon(*dragon);
     } else if (!mDragonSpawned || !level.hasStoredEntity(mDragonUniqueId)) {
         // a spawned dragon saved in an unloaded chunk is waited for instead
@@ -440,9 +479,11 @@ void EndDragonFight::_spawnExitPortal(ServerNetworkHandler &owner, Level &level,
 }
 
 void EndDragonFight::_spawnNewGateway(Level &level) {
-    std::vector<int32_t> &gateways = _gatewayOrder();
-    const Vector3i position = getGatewayPosition(gateways.back());
-    gateways.pop_back();
+    if (mGateways.empty())
+        return;
+
+    const Vector3i position = getGatewayPosition(mGateways.back());
+    mGateways.pop_back();
     requestGatewayExit(level, position, true);
 }
 
@@ -653,10 +694,21 @@ void EndDragonFight::_checkGatewayExit(ServerNetworkHandler &owner, Level &level
     BlockActionHandler::broadcastBlockActorData(owner, level, *gateway);
 }
 
-void EndDragonFight::onDragonKilled(ServerNetworkHandler &owner, Level &level, const EnderDragon &dragon) {
-    if (dragon.getUniqueId() != mDragonUniqueId)
-        return;
+void EndDragonFight::recordDragonDeath(const EnderDragon &dragon) {
+    if (dragon.getUniqueId() == mDragonUniqueId) {
+        mDragonDeathTicks = dragon.getDeathTicks();
+        mDragonDeathPosition = dragon.getPosition();
+    }
+}
 
+void EndDragonFight::onDragonKilled(ServerNetworkHandler &owner, Level &level, const EnderDragon &dragon) {
+    if (dragon.getUniqueId() == mDragonUniqueId && !mDragonKilled)
+        _completeDragonKill(owner, level);
+}
+
+void EndDragonFight::_completeDragonKill(ServerNetworkHandler &owner, Level &level) {
+    mDragonDeathTicks = -1;
+    mRecoveringDragonDeath = false;
     _spawnExitPortal(owner, level, true);
     _spawnNewGateway(level);
 

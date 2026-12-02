@@ -441,6 +441,9 @@ public:
 
     bool requestChunkAsync(int32_t chunkX, int32_t chunkZ);
 
+    std::future<std::vector<Vector3i>> requestSavedPortals(const Vector3i &origin,
+                                                          std::vector<std::pair<int32_t, int32_t>> columns);
+
     size_t drainCompletedChunks();
 
     void startWorkers(size_t threadCount);
