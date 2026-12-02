@@ -339,7 +339,7 @@ bool MobActor::canStandOnPowderSnow() const {
 
 MobActor::MobActor(uint64_t runtimeId, const std::string &identifier)
         : ServerActor(runtimeId, identifier), mDetachedMovementControls(std::make_shared<MobMovementControls>()),
-          mDetachedEquipment(std::make_shared<MobEquipment>()) {
+          mDetachedEquipment{std::make_shared<MobEquipment>()} {
     addTypeFlag(ActorTypeFlag::MobFlagComponent);
 }
 
@@ -396,7 +396,7 @@ void MobActor::tick(ServerNetworkHandler &owner) {
     _tickLifecycle(owner);
     if (aiEnabled)
         _tickSensors(owner);
-    mEquipmentChanged.tick(owner, *this);
+    MobEquipmentChanged::tick(owner, *this);
     if (aiEnabled && !hasOwnAreaAttack())
         mAreaAttack.tick(owner, *this);
     if (!hasOwnExplosion() && !mExplode.tick(owner, *this))
@@ -1039,8 +1039,11 @@ void MobActor::_transferLevelEntityState(entt::handle destination) const {
         destination.emplace<MobEntitySpawnerComponent>(spawner);
     destination.emplace<MobMovementControlComponent>(
             source ? source.get<MobMovementControlComponent>().mControls : mDetachedMovementControls);
-    destination.emplace<MobEquipmentComponent>(
-            source ? source.get<MobEquipmentComponent>().mEquipment : mDetachedEquipment);
+    destination.emplace<MobEquipmentComponent>(_equipmentState());
+    const auto *equipmentChanged =
+            source ? source.try_get<MobEquipmentChangedComponent>() : &mDetachedEquipmentChanged;
+    if (equipmentChanged != nullptr && equipmentChanged->mItems != nullptr)
+        destination.emplace<MobEquipmentChangedComponent>(*equipmentChanged);
 }
 
 void MobActor::_commitLevelEntityState() noexcept {
@@ -1050,8 +1053,9 @@ void MobActor::_commitLevelEntityState() noexcept {
     mDetachedTamingState = {};
     mDetachedGoalSelector.reset();
     mDetachedMovementControls.reset();
-    mDetachedEquipment.reset();
     mDetachedEntitySpawner.reset();
+    mDetachedEquipment = {};
+    mDetachedEquipmentChanged = {};
     mDetachedTimer = {};
     mDetachedScheduler = {};
     mDetachedAttackCooldown = {};
@@ -1071,8 +1075,11 @@ void MobActor::_detachLevelEntityState() noexcept {
     if (mGoalSelector != nullptr)
         mDetachedGoalSelector = source.get<GoalSelectorComponent>().mSelector;
     mDetachedMovementControls = source.get<MobMovementControlComponent>().mControls;
-    mDetachedEquipment = source.get<MobEquipmentComponent>().mEquipment;
     mDetachedEntitySpawner = _findEntitySpawner();
+    mDetachedEquipment = source.get<MobEquipmentComponent>();
+    const auto *equipmentChanged = source.try_get<MobEquipmentChangedComponent>();
+    mDetachedEquipmentChanged =
+            equipmentChanged == nullptr ? MobEquipmentChangedComponent{} : *equipmentChanged;
     const auto *timer = source.try_get<MobTimerComponent>();
     mDetachedTimer = timer == nullptr ? MobTimerComponent{} : *timer;
     const auto *scheduler = source.try_get<MobSchedulerComponent>();
@@ -1452,11 +1459,22 @@ Container *MobActor::getEntityContainer() {
     return &mInventoryView;
 }
 
+MobEquipmentComponent &MobActor::_equipmentState() {
+    const auto entity = getLevelEntity();
+    return entity ? entity.get<MobEquipmentComponent>() : mDetachedEquipment;
+}
+
+const MobEquipmentComponent &MobActor::_equipmentState() const {
+    const auto entity = getLevelEntity();
+    return entity ? entity.get<MobEquipmentComponent>() : mDetachedEquipment;
+}
+
 int MobActor::getInventoryStrength() const {
     const auto *strength = _fields<EntityDefinitions::Strength>(ComponentId::Strength);
     const int maximum = strength == nullptr ? 5 : std::clamp((int) strength->mMaximum, 0, 255);
-    if (mLoadedInventoryStrength >= 0)
-        return std::min(mLoadedInventoryStrength, maximum);
+    const int32_t loaded = _equipmentState().mLoadedStrength;
+    if (loaded >= 0)
+        return std::min(loaded, maximum);
     const int value = strength == nullptr ? 0 : (int) strength->mValue;
     return std::clamp(value, 0, maximum);
 }
@@ -2993,7 +3011,7 @@ void MobActor::addComponentGroup(const std::string &group) {
     const json::Value *groups = definition == nullptr ? nullptr : definition->get("component_groups");
     const json::Value *added = groups == nullptr ? nullptr : groups->get(group);
     if (added != nullptr && added->get("minecraft:strength") != nullptr)
-        mLoadedInventoryStrength = -1;
+        _equipmentState().mLoadedStrength = -1;
     // only an added group sets the color: one loaded back keeps the saved, maybe dyed, color
     if (const json::Value *color = added == nullptr ? nullptr : added->get(COLOR_COMPONENT))
         mColor = (int32_t) numberIn(color, "value", 0.0f);
@@ -3208,7 +3226,7 @@ void MobActor::loadNbt(const Tag &data) {
         mColor = (int32_t) data.getByte(TAG_COLOR, 0);
     breeding.mLoveTicks = std::max(0, data.getInt("InLove", 0));
     mTamingState->mTemper = data.getInt(TAG_TEMPER, 0);
-    mLoadedInventoryStrength = data.getInt("Strength", -1);
+    _equipmentState().mLoadedStrength = data.getInt("Strength", -1);
     mTargetCaptainId = data.getLong(TAG_TARGET_CAPTAIN, 0);
     mEconomy.loadNbt(data);
     mDweller.loadNbt(data);

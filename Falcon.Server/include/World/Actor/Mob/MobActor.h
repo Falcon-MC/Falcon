@@ -23,6 +23,7 @@
 #include "World/Actor/Mob/Component/MobBreedingStateComponent.h"
 #include "World/Actor/Mob/Component/MobTamingStateComponent.h"
 #include "World/Actor/Mob/Component/MobEquipmentChanged.h"
+#include "World/Actor/Mob/Component/MobEquipmentComponent.h"
 #include "World/Actor/Mob/Component/MobExplode.h"
 #include "World/Actor/ActorLeash.h"
 #include "World/Actor/Mob/Component/MobAnger.h"
@@ -753,6 +754,7 @@ private:
         MobActor &mMob;
     };
 
+    friend class MobEquipmentChanged;
     friend class RideControlSystem;
     friend class RideControlProbe;
 
@@ -1011,12 +1013,13 @@ private:
     uint64_t mSyncedTargetRuntimeId = 0;
     std::shared_ptr<MobMovementControls> mDetachedMovementControls;
     MobMovementControls *const mMovementControls = mDetachedMovementControls.get();
-    std::shared_ptr<MobEquipment> mDetachedEquipment;
-    MobEquipment *const mEquipment = mDetachedEquipment.get();
+    MobEquipmentComponent mDetachedEquipment;
+    MobEquipment *const mEquipment = mDetachedEquipment.mEquipment.get();
     MobEconomy mEconomy;
     bool _isMountInventory() const;
     int _equippableSlotCount() const;
-    int mLoadedInventoryStrength = -1;
+    MobEquipmentComponent &_equipmentState();
+    const MobEquipmentComponent &_equipmentState() const;
     InventoryView mInventoryView{*this};
     std::shared_ptr<MobEntitySpawner> mDetachedEntitySpawner;
     std::optional<MobSensorStateComponent> mDetachedSensors;
@@ -1037,7 +1040,7 @@ private:
     ActorLeash mLeash;
     MobAreaAttack mAreaAttack;
     MobExplode mExplode;
-    MobEquipmentChanged mEquipmentChanged;
+    MobEquipmentChangedComponent mDetachedEquipmentChanged;
     int32_t mCelebrationTicks = 0;
     int32_t mCelebrationSoundTicks = 0;
     MobBreathingComponent mDetachedBreathing;

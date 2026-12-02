@@ -10,8 +10,10 @@
 #include "Protocol/Packets/InventoryContentPacket.h"
 #include "Protocol/Packets/ItemStackRequestPacket.h"
 #include "Protocol/Packets/ItemStackResponsePacket.h"
+#include "Scripting/BehaviorPackManager.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
+#include "World/Actor/Mob/Component/MobEquipmentChanged.h"
 #include "World/Actor/Mob/Component/MobEquipmentComponent.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Mob/Passive/HorseActor.h"
@@ -29,6 +31,7 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -366,7 +369,10 @@ namespace {
         legacy.put("Body", Tag::ofList(Tag::Type::Compound, {ItemStackNbt::write(armor)}));
         legacy.put("EquippableItems", Tag::ofList(Tag::Type::Compound, {ItemStackNbt::write(cargo, 4)}));
         legacy.putFloat("FalconEquipmentDropChance", 0.25f);
+        legacy.putInt("Strength", 4);
 
+        horse.loadNbt(legacy);
+        require(horse.getInventoryStrength() == 4, "legacy strength was lost before attachment");
         horse.getEquipment().loadNbt(legacy, arena.mOwner.getCodecContext());
         require(!horse.getLevelEntity(), "loading legacy equipment attached the horse");
         require(!equipment.getSlot(MobEquipment::BODY).isAir()
@@ -391,6 +397,8 @@ namespace {
         require(rejected && horse.getLevelEntity() == source, "a rejected transfer lost the source entity");
         require(lifetime.use_count() == 1 && &horse.getEquipment() == &equipment,
                 "a rejected transfer changed equipment ownership or identity");
+        require(source.get<MobEquipmentComponent>().mLoadedStrength == 4 && horse.getInventoryStrength() == 4,
+                "a rejected transfer changed the source's legacy strength");
 
         horse.mRejectTransfer = false;
         horse.moveToLevel(nether);
@@ -400,6 +408,8 @@ namespace {
                 && lifetime.use_count() == 1, "transfer did not move ownership of the same equipment");
         require(&horse.getEquipment() == &equipment && equipment.getInventoryItem(4).mCount == 3,
                 "transfer changed the equipment address or cargo");
+        require(destination.get<MobEquipmentComponent>().mLoadedStrength == 4 && horse.getInventoryStrength() == 4,
+                "transfer did not preserve legacy strength");
 
         equipment.setInventoryItem(4, arena.mOwner.createItemStack("minecraft:stone", 2));
         const Tag saved = horse.saveNbt();
@@ -418,7 +428,116 @@ namespace {
         horse.setDimension(DimensionType::Overworld);
         require(!destination && &horse.getEquipment() == &equipment && lifetime.use_count() == 1,
                 "detaching did not return ownership of the same equipment to the horse");
-        require(equipment.getInventoryItem(4).mCount == 2, "detaching lost live cargo");
+        require(equipment.getInventoryItem(4).mCount == 2 && horse.getInventoryStrength() == 4,
+                "detaching lost live cargo or legacy strength");
+        require(!saved.contains("Strength"), "the horse saved a strength without a matching definition");
+    }
+
+    void equipmentEventsAndTransformation(Arena &arena, const std::filesystem::path &directory) {
+        const auto packRoot = directory / "equipment-event-pack";
+        std::filesystem::create_directories(packRoot / "entities");
+        std::ofstream(packRoot / "entities" / "equipment.json") << R"({
+            "minecraft:entity": {
+                "description": {"identifier": "test:equipment_events"},
+                "components": {"minecraft:strength": {"value": 2}},
+                "component_groups": {
+                    "listen": {"minecraft:on_equipment_changed": {"slots": [
+                        {"slot": "not_a_slot", "on_equip": "test:unexpected"},
+                        {"slot": "slot.weapon.mainhand", "on_unequip": "test:unequip",
+                         "on_equip": {"event": "test:equip", "target": "self"}},
+                        {"slot": "slot.weapon.mainhand", "on_equip": "test:unexpected"},
+                        {"slot": "slot.weapon.offhand", "on_equip": "test:offhand"}
+                    ]}},
+                    "reacted": {
+                        "minecraft:type_family": {"family": ["unequipped"]},
+                        "minecraft:on_equipment_changed": {"slots": [
+                            {"slot": "slot.weapon.offhand", "on_equip": "test:next_tick"}
+                        ]}
+                    },
+                    "transfer_rider": {"minecraft:addrider": {"entity_type": "minecraft:chicken"}},
+                    "new_strength": {"minecraft:strength": {"value": 3}},
+                    "transform": {"minecraft:transformation": {"into": "minecraft:horse", "preserve_equipment": true}}
+                },
+                "events": {
+                    "test:unequip": {"add": {"component_groups": ["reacted", "transfer_rider"]}},
+                    "test:equip": {"filters": {"test": "is_family", "value": "unequipped"},
+                                   "add": {"component_groups": ["equipped"]}},
+                    "test:offhand": {"filters": {"test": "is_family", "value": "unequipped"},
+                                     "add": {"component_groups": ["offhand"]}},
+                    "test:next_tick": {"add": {"component_groups": ["next_tick"]}},
+                    "test:unexpected": {"add": {"component_groups": ["unexpected"]}}
+                }
+            }
+        })";
+        BehaviorPack pack;
+        pack.mPath = packRoot.string();
+        EntityDefinitions::loadPacks({pack});
+
+        EquipmentTransferProbe horse(9603, "test:equipment_events");
+        horse.getAttributes() = ActorAttributes::createActorDefaults();
+        horse.setPosition(Vector3f(1.0f, 64.0f, 1.0f));
+        Tag legacy = Tag::ofCompound();
+        legacy.putInt("Strength", 4);
+        legacy.put("Mainhand", Tag::ofList(Tag::Type::Compound, {
+            ItemStackNbt::write(arena.mOwner.createItemStack("minecraft:iron_sword", 1))}));
+        horse.loadNbt(legacy);
+        horse.getEquipment().loadNbt(legacy, arena.mOwner.getCodecContext());
+        horse.moveToLevel(arena.mLevel);
+        horse.addComponentGroup("listen");
+        MobEquipmentChanged::tick(arena.mOwner, horse);
+        const auto first = horse.getLevelEntity();
+        const auto remembered = std::weak_ptr(first.get<MobEquipmentChangedComponent>().mItems);
+        require(!remembered.expired() && !horse.hasComponentGroup("equipped") && !horse.hasComponentGroup("unexpected"),
+                "the first scan fired an event for the loaded item");
+
+        horse.removeComponentGroup("listen");
+        horse.getEquipment().setSlot(MobEquipment::MAINHAND, arena.mOwner.createItemStack("minecraft:iron_pickaxe", 1));
+        horse.getEquipment().setSlot(MobEquipment::OFFHAND, arena.mOwner.createItemStack("minecraft:shield", 1));
+        MobEquipmentChanged::tick(arena.mOwner, horse);
+        require(!horse.hasComponentGroup("reacted") && !horse.hasComponentGroup("offhand"),
+                "an absent definition still dispatched equipment changes");
+
+        auto &nether = arena.mOwner.getWorldOf(arena.mLevel).getLevel(DimensionType::Nether);
+        if (!nether.isChunkPopulated(0, 0))
+            nether.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+        auto &spawns = arena.mOwner.getEventBus().before().mActorSpawn;
+        const auto spawnSubscription = spawns.subscribe([&](ActorSpawnBeforeEvent &event) {
+            if (event.mActor.getTypeId() == "minecraft:chicken") {
+                horse.moveToLevel(nether);
+                event.cancel();
+            }
+        });
+        horse.addComponentGroup("listen");
+        MobEquipmentChanged::tick(arena.mOwner, horse);
+        spawns.unsubscribe(spawnSubscription);
+        require(!first && horse.getLevelEntity().get<MobEquipmentChangedComponent>().mItems == remembered.lock(),
+                "the callback's transfer discarded the remembered slots");
+        require(horse.hasComponentGroup("reacted") && horse.hasComponentGroup("equipped") && horse.hasComponentGroup("offhand")
+                        && !horse.hasComponentGroup("next_tick") && !horse.hasComponentGroup("unexpected"),
+                "the original slot order or callback-selected settings changed within the scan");
+        horse.getEquipment().setSlot(MobEquipment::OFFHAND, arena.mOwner.createItemStack("minecraft:totem_of_undying", 1));
+        MobEquipmentChanged::tick(arena.mOwner, horse);
+        require(horse.hasComponentGroup("next_tick"), "a callback's replacement listener was not active next tick");
+
+        require(horse.getInventoryStrength() == 4 && horse.saveNbt().getInt("Strength", -1) == 4,
+                "the transfer changed the recognized legacy strength save");
+        horse.addComponentGroup("new_strength");
+        require(horse.getInventoryStrength() == 3, "a strength group did not replace the loaded override");
+        horse.loadNbt(legacy);
+        horse.addComponentGroup("transform");
+
+        MobActor *replacement = nullptr;
+        auto &transform = arena.mOwner.getEventBus().after().mActorTransform;
+        const auto transformSubscription = transform.subscribe([&](ActorTransformAfterEvent &event) {
+            replacement = dynamic_cast<MobActor *>(&event.mResult);
+        });
+        horse.tick(arena.mOwner);
+        transform.unsubscribe(transformSubscription);
+        require(replacement != nullptr && replacement->getInventoryStrength() == 0,
+                "copying equipment during transformation also copied saved strength");
+        const auto &held = replacement->getEquipment().getSlot(MobEquipment::MAINHAND);
+        require(!held.isAir() && held.mDefinition->getIdentifier() == "minecraft:iron_pickaxe",
+                "the transformation lost the held item");
     }
 
     void liveEquipmentTransfer(Arena &arena) {
@@ -520,11 +639,13 @@ int main() {
         donkey(arena);
         equipmentRegistry(arena);
         liveEquipmentTransfer(arena);
+        equipmentEventsAndTransformation(arena, directory);
         std::cout << "mount inventory checks passed\n";
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
         result = 1;
     }
+    EntityDefinitions::loadPacks({});
     ServerPaths::setRoot(originalRoot);
     std::error_code ignored;
     std::filesystem::remove_all(directory, ignored);

@@ -6,6 +6,7 @@
 #include "Scripting/BehaviorPackManager.h"
 #include "World/Actor/DamageCause.h"
 #include "World/Actor/Definition/EntityFilter.h"
+#include "World/Actor/Mob/MobEquipment.h"
 #include "World/Actor/Movement/PushableByEntity.h"
 #include "EntityDefinitionsJson.h"
 
@@ -36,7 +37,7 @@ namespace {
                                       "minecraft:navigation.swim", "minecraft:navigation.climb",
                                       "minecraft:ageable", "minecraft:breedable", "minecraft:is_baby",
                                       "minecraft:looked_at", "minecraft:variant", "minecraft:mark_variant",
-                                      "minecraft:skin_id", "minecraft:spawn_entity"};
+                                      "minecraft:skin_id", "minecraft:spawn_entity", "minecraft:on_equipment_changed"};
     static_assert(BUILTIN_NAMES.size() == (size_t) ComponentId::Count);
 
     struct ComponentIds {
@@ -316,6 +317,19 @@ namespace {
             case ComponentId::Breedable:
                 result.mFields = compileBreedable(data);
                 break;
+            case ComponentId::OnEquipmentChanged: {
+                auto &events = result.mFields.emplace<EntityDefinitions::OnEquipmentChanged>();
+                if (const auto *slots = data.get("slots"); slots != nullptr && slots->isArray()) {
+                    events.reserve(slots->mArray.size());
+                    for (const auto &slot: slots->mArray) {
+                        const auto *name = slot->get("slot");
+                        const int index = name == nullptr ? -1 : MobEquipment::slotIndexOf(name->string());
+                        if (index >= 0 && index < MobEquipment::SLOT_COUNT)
+                            events.push_back({index, slot->get("on_equip"), slot->get("on_unequip")});
+                    }
+                }
+                break;
+            }
             case ComponentId::Strength:
                 result.mFields = EntityDefinitions::Strength{number(data.get("value")).value_or(0.0f),
                     number(data.get("max")).value_or(5.0f)};

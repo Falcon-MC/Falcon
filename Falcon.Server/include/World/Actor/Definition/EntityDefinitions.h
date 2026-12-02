@@ -26,7 +26,7 @@ public:
         EntitySensor, EnvironmentSensor, HurtOnCondition, TargetNearbySensor, PushThrough,
         MovementBasic, MovementAmphibious, MovementFly, MovementGeneric, MovementHover, MovementJump, MovementSkip,
         MovementSway, StaticJump, NavigationGeneric, NavigationWalk, NavigationSwim, NavigationClimb,
-        Ageable, Breedable, IsBaby, LookedAt, Variant, MarkVariant, SkinId, SpawnEntity, Count
+        Ageable, Breedable, IsBaby, LookedAt, Variant, MarkVariant, SkinId, SpawnEntity, OnEquipmentChanged, Count
     };
 
     struct NumericValue {
@@ -71,6 +71,14 @@ public:
         bool mAllowSitting = false;
         bool mCausesPregnancy = false;
     };
+
+    struct EquipmentChangedSlot {
+        int32_t mSlot;
+        const json::Value *mOnEquip;
+        const json::Value *mOnUnequip;
+    };
+
+    using OnEquipmentChanged = std::vector<EquipmentChangedSlot>;
 
     struct Strength {
         float mValue = 0.0f;
@@ -226,7 +234,8 @@ public:
                      EntitySensor, EnvironmentSensor, HurtOnCondition, TargetNearbySensor, PushThrough,
                      MovementControl, StaticJump, NavigationCapabilities, Ageable,
                      std::shared_ptr<const Breedable>, std::shared_ptr<const LookedAt>,
-                     std::shared_ptr<const PushableByEntityPresets>, VariantValue, SpawnEntity> mFields;
+                     std::shared_ptr<const PushableByEntityPresets>, VariantValue, SpawnEntity,
+                     OnEquipmentChanged> mFields;
     };
 
     using ComponentGroup = std::vector<Component>;
