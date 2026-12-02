@@ -20,7 +20,8 @@ public:
     enum class ComponentId : uint32_t {
         TypeFamily, Inventory, Strength, Movement, JumpStrength, FollowRange, IsChested, CollisionBox,
         Transformation, InstantDespawn, SpellEffects, Timer, BreakBlocks, DamageOverTime, Scheduler, AttackCooldown,
-        Breathable, IsShaking, BurnsInDaylight, CanStandOnPowderSnow, Equippable, PushableByEntity, Count
+        Breathable, IsShaking, BurnsInDaylight, CanStandOnPowderSnow, Equippable, PushableByEntity,
+        EntitySensor, EnvironmentSensor, HurtOnCondition, TargetNearbySensor, Count
     };
 
     struct NumericValue {
@@ -82,11 +83,50 @@ public:
 
     using Scheduler = std::vector<ScheduledEvent>;
 
+    struct EntitySensor {
+        struct Subsensor {
+            float mHorizontalRange;
+            float mVerticalRange;
+            float mYOffset;
+            int32_t mMinimumCount;
+            int32_t mMaximumCount;
+            float mCooldown;
+            std::optional<std::string> mEvent;
+            std::shared_ptr<const EntityFilter::Group> mFilter;
+        };
+
+        std::vector<Subsensor> mSubsensors;
+        bool mPlayersOnly = false;
+        bool mRelativeRange = true;
+    };
+
+    struct EnvironmentSensor {
+        std::vector<ScheduledEvent> mTriggers;
+    };
+
+    struct DamageCondition {
+        float mDamage;
+        const char *mDeathMessageKey;
+        std::shared_ptr<const EntityFilter::Group> mFilter;
+    };
+
+    using HurtOnCondition = std::vector<DamageCondition>;
+
+    struct TargetNearbySensor {
+        const json::Value *mOnInsideRange;
+        const json::Value *mOnOutsideRange;
+        const json::Value *mOnVisionLostInsideRange;
+        float mInsideRangeSquared;
+        float mOutsideRangeSquared;
+        bool mMustSee;
+    };
+
     struct Component {
         uint32_t mId;
         const json::Value *mJson;
         std::variant<std::monostate, std::vector<std::string>, NumericValue, Inventory, Strength, CollisionBox,
-                     Equippable, DamageOverTime, Breathable, std::shared_ptr<const Timer>, Scheduler> mFields;
+                     Equippable, DamageOverTime, Breathable, std::shared_ptr<const Timer>, Scheduler,
+                     EntitySensor, EnvironmentSensor, HurtOnCondition, TargetNearbySensor> mFields;
     };
 
     using ComponentGroup = std::vector<Component>;

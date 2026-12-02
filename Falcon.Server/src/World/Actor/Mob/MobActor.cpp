@@ -183,12 +183,6 @@ namespace {
     const int32_t EQUIPPABLE_BODY_SLOT = 1;
     // bounds the slots a pack lists
     const int32_t MAX_EQUIPPABLE_SLOTS = 64;
-    const char *const ENTITY_SENSOR_COMPONENT = "minecraft:entity_sensor";
-    const char *const TARGET_NEARBY_SENSOR_COMPONENT = "minecraft:target_nearby_sensor";
-    const char *const HURT_ON_CONDITION_COMPONENT = "minecraft:hurt_on_condition";
-    const char *const ENVIRONMENT_SENSOR_COMPONENT = "minecraft:environment_sensor";
-    const float TARGET_NEARBY_DEFAULT_INSIDE = 1.0f;
-    const float TARGET_NEARBY_DEFAULT_OUTSIDE = 5.0f;
     const float INACTIVITY_PLAYER_RANGE_SQUARED = 32.0f * 32.0f;
     const char *const MOVEMENT_COMPONENTS[] = {"minecraft:movement.basic", "minecraft:movement.amphibious",
                                                "minecraft:movement.fly",   "minecraft:movement.generic",
@@ -200,7 +194,6 @@ namespace {
     const double SIGHT_STEP = 0.25;
     const float SIGHT_EYE_RATIO = 0.85f;
     using MovementPhysics::PLAYER_EYE_HEIGHT;
-    const float ENTITY_SENSOR_DEFAULT_RANGE = 10.0f;
     const char *const RIDEABLE_COMPONENT = "minecraft:rideable";
     const char *const ADD_RIDER_COMPONENT = "minecraft:addrider";
     const char *const TRADE_RESUPPLY_COMPONENT = "minecraft:trade_resupply";
@@ -584,84 +577,69 @@ void MobActor::_tickSensors(ServerNetworkHandler &owner) {
     _tickHurtOnCondition(owner);
     _tickInactivity(owner);
 
-    const json::Value *sensor = _getSensorComponents().mEnvironmentSensor;
-    const json::Value *triggers = sensor == nullptr ? nullptr : sensor->get("triggers");
-    if (triggers == nullptr)
+    const auto *sensor = _fields<EntityDefinitions::EnvironmentSensor>(ComponentId::EnvironmentSensor);
+    if (sensor == nullptr)
         return;
 
-    const auto run = [this, &owner](const json::Value &trigger) {
-        const json::Value *filters = trigger.get("filters");
-        if (filters == nullptr || EntityFilter::test(*filters, owner, *this))
-            EntityEvents::fireTrigger(owner, *this, &trigger);
-    };
-
-    if (!triggers->isArray()) {
-        run(*triggers);
-        return;
+    for (const auto &trigger: sensor->mTriggers) {
+        if (trigger.mFilter == nullptr || EntityFilter::test(*trigger.mFilter, owner, *this))
+            EntityEvents::fireTrigger(owner, *this, trigger.mTrigger);
     }
+}
 
-    for (const std::unique_ptr<json::Value> &trigger: triggers->mArray)
-        run(*trigger);
+MobSensorStateComponent &MobActor::_sensorState() {
+    const auto entity = getLevelEntity();
+    if (entity)
+        return entity.get_or_emplace<MobSensorStateComponent>();
+    return mDetachedSensors ? *mDetachedSensors : mDetachedSensors.emplace();
+}
+
+MobSensorStateComponent *MobActor::_findSensorState() {
+    const auto entity = getLevelEntity();
+    return entity ? entity.try_get<MobSensorStateComponent>() : (mDetachedSensors ? &*mDetachedSensors : nullptr);
 }
 
 void MobActor::_tickEntitySensor(ServerNetworkHandler &owner) {
-    const json::Value *sensor = _getSensorComponents().mEntitySensor;
-    const json::Value *subsensors = sensor == nullptr ? nullptr : sensor->get("subsensors");
-    if (subsensors == nullptr || !subsensors->isArray()) {
-        mEntitySensorCooldowns.clear();
+    const auto *sensor = _fields<EntityDefinitions::EntitySensor>(ComponentId::EntitySensor);
+    if (sensor == nullptr || sensor->mSubsensors.empty()) {
+        if (auto *state = _findSensorState())
+            state->mEntityCooldowns.clear();
         return;
     }
 
-    mEntitySensorCooldowns.resize(subsensors->mArray.size(), 0);
-    const bool playersOnly = flagIn(*sensor, "find_players_only");
-    const json::Value *relative = sensor->get("relative_range");
-    const bool relativeRange = relative == nullptr || relative->boolean(true);
-
-    for (size_t index = 0; index < subsensors->mArray.size(); ++index) {
-        if (mEntitySensorCooldowns[index] > 0) {
-            mEntitySensorCooldowns[index]--;
+    _sensorState().mEntityCooldowns.resize(sensor->mSubsensors.size(), 0);
+    for (size_t index = 0; index < sensor->mSubsensors.size(); ++index) {
+        // an event can transfer the mob: look up the cooldown slot again after every callback
+        int32_t &cooldown = _sensorState().mEntityCooldowns[index];
+        if (cooldown > 0) {
+            --cooldown;
             continue;
         }
 
-        const json::Value &subsensor = *subsensors->mArray[index];
-        const int32_t count = _countSensedEntities(owner, subsensor, playersOnly, relativeRange);
-        const int32_t minimum = (int32_t) numberIn(&subsensor, "minimum_count", 1.0f);
-        const int32_t maximum = (int32_t) numberIn(&subsensor, "maximum_count", -1.0f);
-        if (count < minimum || (maximum >= 0 && count > maximum))
+        const auto &subsensor = sensor->mSubsensors[index];
+        const int32_t count = _countSensedEntities(owner, *sensor, subsensor);
+        if (count < subsensor.mMinimumCount || (subsensor.mMaximumCount >= 0 && count > subsensor.mMaximumCount))
             continue;
 
-        const float cooldown = numberIn(&subsensor, "cooldown", -1.0f);
-        if (cooldown > 0.0f)
-            mEntitySensorCooldowns[index] = secondsToTicks(cooldown);
-
-        const json::Value *event = subsensor.get("event");
-        if (event != nullptr)
-            fireEvent(owner, event->string());
+        if (subsensor.mCooldown > 0.0f)
+            cooldown = secondsToTicks(subsensor.mCooldown);
+        if (subsensor.mEvent)
+            fireEvent(owner, *subsensor.mEvent);
     }
 }
 
-int32_t MobActor::_countSensedEntities(ServerNetworkHandler &owner, const json::Value &subsensor, bool playersOnly,
-                                       bool relativeRange) {
-    float horizontal = ENTITY_SENSOR_DEFAULT_RANGE;
-    float vertical = ENTITY_SENSOR_DEFAULT_RANGE;
-    const json::Value *range = subsensor.get("range");
-    if (range != nullptr && range->isArray() && range->mArray.size() >= 2) {
-        horizontal = (float) range->mArray[0]->number(horizontal);
-        vertical = (float) range->mArray[1]->number(vertical);
-    } else if (range != nullptr) {
-        horizontal = (float) range->number(horizontal);
-        vertical = horizontal;
-    }
-
-    if (relativeRange) {
+int32_t MobActor::_countSensedEntities(ServerNetworkHandler &owner, const EntityDefinitions::EntitySensor &sensor,
+                                       const EntityDefinitions::EntitySensor::Subsensor &subsensor) {
+    float horizontal = subsensor.mHorizontalRange;
+    float vertical = subsensor.mVerticalRange;
+    if (sensor.mRelativeRange) {
         const ActorSize size = getSize();
         horizontal += size.mWidth * 0.5f;
         vertical += size.mHeight * 0.5f;
     }
 
     const Vector3f position = getPosition();
-    const Vector3f center(position.x, position.y + numberIn(&subsensor, "y_offset", 0.0f), position.z);
-    const json::Value *filters = subsensor.get("event_filters");
+    const Vector3f center(position.x, position.y + subsensor.mYOffset, position.z);
 
     const auto inRange = [&](const Actor &actor) {
         if (&actor == this || !actor.isAlive() || !actor.sharesLevelWith(*this))
@@ -674,7 +652,7 @@ int32_t MobActor::_countSensedEntities(ServerNetworkHandler &owner, const json::
     };
 
     const auto passesFilters = [&](const Actor &actor) {
-        return filters == nullptr || EntityFilter::test(*filters, owner, *this, &actor);
+        return subsensor.mFilter == nullptr || EntityFilter::test(*subsensor.mFilter, owner, *this, &actor);
     };
 
     int32_t count = 0;
@@ -683,7 +661,7 @@ int32_t MobActor::_countSensedEntities(ServerNetworkHandler &owner, const json::
             count++;
     });
 
-    if (playersOnly)
+    if (sensor.mPlayersOnly)
         return count;
 
     // the index holds every actor around: the exact range is checked on each
@@ -697,57 +675,49 @@ int32_t MobActor::_countSensedEntities(ServerNetworkHandler &owner, const json::
 // minecraft:target_nearby_sensor events on transitions only: entering inside range, leaving past outside range,
 // losing sight while inside; the gap between ranges is hysteresis: no toggling on the boundary
 void MobActor::_tickTargetNearbySensor(ServerNetworkHandler &owner) {
-    const json::Value *sensor = _getSensorComponents().mTargetNearbySensor;
+    const auto *sensor = _fields<EntityDefinitions::TargetNearbySensor>(ComponentId::TargetNearbySensor);
     const Actor *target = sensor == nullptr ? nullptr : getTarget(owner);
     if (target == nullptr) {
-        mTargetInsideRange = false;
-        mTargetOutsideRange = false;
-        mTargetSeenInsideRange = false;
-        return;
-    }
-
-    const float inside = numberIn(sensor, "inside_range", TARGET_NEARBY_DEFAULT_INSIDE);
-    const float outside = numberIn(sensor, "outside_range", TARGET_NEARBY_DEFAULT_OUTSIDE);
-    const bool mustSee = flagIn(*sensor, "must_see");
-    const float distanceSquared = distanceSquaredTo(*target);
-    const bool visible = !mustSee || canSee(owner, *target);
-
-    if (distanceSquared <= inside * inside) {
-        mTargetOutsideRange = false;
-        if (visible && !mTargetSeenInsideRange) {
-            mTargetInsideRange = true;
-            mTargetSeenInsideRange = true;
-            EntityEvents::fireTrigger(owner, *this, sensor->get("on_inside_range"), getTarget(owner));
-        } else if (!visible && mTargetSeenInsideRange) {
-            mTargetSeenInsideRange = false;
-            EntityEvents::fireTrigger(owner, *this, sensor->get("on_vision_lost_inside_range"), getTarget(owner));
+        if (auto *state = _findSensorState()) {
+            state->mTargetOutsideRange = false;
+            state->mTargetSeenInsideRange = false;
         }
         return;
     }
 
-    if (distanceSquared > outside * outside && !mTargetOutsideRange) {
-        mTargetOutsideRange = true;
-        mTargetInsideRange = false;
-        mTargetSeenInsideRange = false;
-        EntityEvents::fireTrigger(owner, *this, sensor->get("on_outside_range"), getTarget(owner));
+    auto &state = _sensorState();
+    const float distanceSquared = distanceSquaredTo(*target);
+    const bool visible = !sensor->mMustSee || canSee(owner, *target);
+
+    if (distanceSquared <= sensor->mInsideRangeSquared) {
+        state.mTargetOutsideRange = false;
+        if (visible && !state.mTargetSeenInsideRange) {
+            state.mTargetSeenInsideRange = true;
+            EntityEvents::fireTrigger(owner, *this, sensor->mOnInsideRange, getTarget(owner));
+        } else if (!visible && state.mTargetSeenInsideRange) {
+            state.mTargetSeenInsideRange = false;
+            EntityEvents::fireTrigger(owner, *this, sensor->mOnVisionLostInsideRange, getTarget(owner));
+        }
+        return;
+    }
+
+    if (distanceSquared > sensor->mOutsideRangeSquared && !state.mTargetOutsideRange) {
+        state.mTargetOutsideRange = true;
+        state.mTargetSeenInsideRange = false;
+        EntityEvents::fireTrigger(owner, *this, sensor->mOnOutsideRange, getTarget(owner));
     }
 }
 
 void MobActor::_tickHurtOnCondition(ServerNetworkHandler &owner) {
-    const json::Value *component = _getSensorComponents().mHurtOnCondition;
-    const json::Value *conditions = component == nullptr ? nullptr : component->get("damage_conditions");
-    if (conditions == nullptr || !conditions->isArray())
+    const auto *conditions = _fields<EntityDefinitions::HurtOnCondition>(ComponentId::HurtOnCondition);
+    if (conditions == nullptr)
         return;
 
-    for (const std::unique_ptr<json::Value> &condition: conditions->mArray) {
-        const json::Value *filters = condition->get("filters");
-        if (filters != nullptr && !EntityFilter::test(*filters, owner, *this))
+    for (const auto &condition: *conditions) {
+        if (condition.mFilter != nullptr && !EntityFilter::test(*condition.mFilter, owner, *this))
             continue;
 
-        const float damage = numberIn(condition.get(), "damage_per_tick", 1.0f);
-        const json::Value *cause = condition->get("cause");
-        const char *key = cause == nullptr ? nullptr : DamageCause::findDeathMessageKey(cause->string());
-        hurt(owner, damage, ActorDamageSource::environment(key == nullptr ? "death.attack.generic" : key, getName()));
+        hurt(owner, condition.mDamage, ActorDamageSource::environment(condition.mDeathMessageKey, getName()));
         if (isDead())
             return;
     }
@@ -1048,6 +1018,10 @@ void MobActor::_transferLevelEntityState(entt::handle destination) const {
     destination.emplace<MobBreathingComponent>(*mBreathing);
     destination.emplace<MobTamingStateComponent>(*mTamingState);
     const auto source = getLevelEntity();
+    const auto *sensors = source ? source.try_get<MobSensorStateComponent>()
+                                 : (mDetachedSensors ? &*mDetachedSensors : nullptr);
+    if (sensors != nullptr)
+        destination.emplace<MobSensorStateComponent>(*sensors);
     const auto *state = source ? source.try_get<DamageOverTimeComponent>() : &mDetachedDamageOverTime;
     if (state != nullptr && state->mSource != nullptr)
         destination.emplace<DamageOverTimeComponent>(*state);
@@ -1077,6 +1051,7 @@ void MobActor::_commitLevelEntityState() noexcept {
     mDetachedEquipment.reset();
     mDetachedTimer = {};
     mDetachedScheduler = {};
+    mDetachedSensors.reset();
 }
 
 void MobActor::_detachLevelEntityState() noexcept {
@@ -1087,6 +1062,8 @@ void MobActor::_detachLevelEntityState() noexcept {
     mTamingState = &mDetachedTamingState;
     mDetachedBreedingState = _breedingState();
     const auto source = getLevelEntity();
+    if (auto *sensors = source.try_get<MobSensorStateComponent>())
+        mDetachedSensors.emplace(std::move(*sensors));
     if (mGoalSelector != nullptr)
         mDetachedGoalSelector = source.get<GoalSelectorComponent>().mSelector;
     mDetachedMovementControls = source.get<MobMovementControlComponent>().mControls;
@@ -2827,7 +2804,6 @@ const json::Value *MobActor::getDefinition() const {
 void MobActor::_rebuildComponents() const {
     mComponents.clear();
     mComponentsDirty = false;
-    mSensorComponentsStale = true;
     mDefinitionPhysicsStale = true;
     const auto *definition = EntityDefinitions::findCompiled(getDefinition());
     if (definition == nullptr) {
@@ -2854,20 +2830,6 @@ const std::unordered_map<std::string, const json::Value *> &MobActor::getCompone
     if (mComponentsDirty)
         _rebuildComponents();
     return mComponents;
-}
-
-const MobActor::SensorComponents &MobActor::_getSensorComponents() const {
-    if (mComponentsDirty)
-        _rebuildComponents();
-    if (!mSensorComponentsStale)
-        return mSensorComponents;
-
-    mSensorComponents.mEntitySensor = getComponent(ENTITY_SENSOR_COMPONENT);
-    mSensorComponents.mEnvironmentSensor = getComponent(ENVIRONMENT_SENSOR_COMPONENT);
-    mSensorComponents.mHurtOnCondition = getComponent(HURT_ON_CONDITION_COMPONENT);
-    mSensorComponents.mTargetNearbySensor = getComponent(TARGET_NEARBY_SENSOR_COMPONENT);
-    mSensorComponentsStale = false;
-    return mSensorComponents;
 }
 
 const json::Value *MobActor::getComponent(const std::string &name) const {

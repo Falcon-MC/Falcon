@@ -20,6 +20,7 @@
 #include "World/Actor/Mob/Component/MobAdmiration.h"
 #include "World/Actor/Mob/Component/MobAreaAttack.h"
 #include "World/Actor/Mob/Component/MobBreathingComponent.h"
+#include "World/Actor/Mob/Component/MobSensorStateComponent.h"
 #include "World/Actor/Mob/Component/MobBreedingStateComponent.h"
 #include "World/Actor/Mob/Component/MobTamingStateComponent.h"
 #include "World/Actor/Mob/Component/MobEquipmentChanged.h"
@@ -742,14 +743,6 @@ private:
     friend class RideControlSystem;
     friend class RideControlProbe;
 
-    // read by every mob every tick: resolved once per component change, not by name
-    struct SensorComponents {
-        const json::Value *mEntitySensor = nullptr;
-        const json::Value *mEnvironmentSensor = nullptr;
-        const json::Value *mHurtOnCondition = nullptr;
-        const json::Value *mTargetNearbySensor = nullptr;
-    };
-
     // read by getPhysics() every tick: resolved once per component change
     struct DefinitionPhysics {
         bool mHasCollision = true;
@@ -784,7 +777,8 @@ private:
         return component == nullptr ? nullptr : std::get_if<Fields>(&component->mFields);
     }
 
-    const SensorComponents &_getSensorComponents() const;
+    MobSensorStateComponent &_sensorState();
+    MobSensorStateComponent *_findSensorState();
 
     void _registerGoals(ServerNetworkHandler &owner);
 
@@ -810,8 +804,8 @@ private:
 
     void _tickInactivity(ServerNetworkHandler &owner);
 
-    int32_t _countSensedEntities(ServerNetworkHandler &owner, const json::Value &subsensor, bool playersOnly,
-                                 bool relativeRange);
+    int32_t _countSensedEntities(ServerNetworkHandler &owner, const EntityDefinitions::EntitySensor &sensor,
+                                 const EntityDefinitions::EntitySensor::Subsensor &subsensor);
 
     void _tickTimer(ServerNetworkHandler &owner);
 
@@ -988,8 +982,6 @@ private:
     mutable std::optional<ActorSize> mDefinitionSizeFallback;
     mutable bool mComponentsDirty = true;
     mutable std::vector<const EntityDefinitions::Component *> mActiveComponents;
-    mutable SensorComponents mSensorComponents;
-    mutable bool mSensorComponentsStale = true;
     int64_t mLastHurtTick = INT64_MIN / 2;
     uint64_t mLastHurtBy = 0;
     uint64_t mLastHurtMob = 0;
@@ -1008,7 +1000,7 @@ private:
     int mLoadedInventoryStrength = -1;
     InventoryView mInventoryView{*this};
     MobEntitySpawner mEntitySpawner;
-    std::vector<int32_t> mEntitySensorCooldowns;
+    std::optional<MobSensorStateComponent> mDetachedSensors;
     mutable float mRolledMovementSpeed = -1.0f;
     float mMovementModifier = 0.0f;
     mutable float mRolledJumpStrength = -1.0f;
@@ -1036,9 +1028,6 @@ private:
     bool mPanicking = false;
     bool mAvoidingMobs = false;
     int32_t mInactivityTicks = 0;
-    bool mTargetInsideRange = false;
-    bool mTargetOutsideRange = false;
-    bool mTargetSeenInsideRange = false;
     const json::Value *mCelebrationComponent = nullptr;
     mutable DefinitionPhysics mDefinitionPhysics;
     mutable bool mDefinitionPhysicsStale = true;

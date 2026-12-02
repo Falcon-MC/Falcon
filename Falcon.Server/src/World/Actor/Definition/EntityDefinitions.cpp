@@ -2,6 +2,7 @@
 
 #include "Core/Debug/BedrockLog.h"
 #include "Scripting/BehaviorPackManager.h"
+#include "World/Actor/DamageCause.h"
 #include "World/Actor/Definition/EntityFilter.h"
 #include "EntityDefinitionsJson.h"
 
@@ -21,7 +22,9 @@ namespace {
                                       "minecraft:scheduler", "minecraft:attack_cooldown", "minecraft:breathable",
                                       "minecraft:is_shaking", "minecraft:burns_in_daylight",
                                       "minecraft:can_stand_on_powder_snow", "minecraft:equippable",
-                                      "minecraft:pushable_by_entity"};
+                                      "minecraft:pushable_by_entity", "minecraft:entity_sensor",
+                                      "minecraft:environment_sensor", "minecraft:hurt_on_condition",
+                                      "minecraft:target_nearby_sensor"};
     static_assert(BUILTIN_NAMES.size() == (size_t) ComponentId::Count);
 
     struct ComponentIds {
@@ -90,6 +93,51 @@ namespace {
         return timer;
     }
 
+    bool boolean(const json::Value *value, bool fallback) {
+        return value == nullptr ? fallback : value->boolean(fallback);
+    }
+
+    int32_t sensorCount(const json::Value *value, int32_t fallback) {
+        const float count = number(value).value_or((float) fallback);
+        return std::isnan(count) ? fallback
+                                 : (int32_t) std::clamp((double) count, (double) INT32_MIN, (double) INT32_MAX);
+    }
+
+    EntityDefinitions::EntitySensor compileEntitySensor(const json::Value &data) {
+        constexpr float DEFAULT_RANGE = 10.0f;
+        EntityDefinitions::EntitySensor sensor;
+        sensor.mPlayersOnly = boolean(data.get("find_players_only"), false);
+        sensor.mRelativeRange = boolean(data.get("relative_range"), true);
+
+        const auto *subsensors = data.get("subsensors");
+        if (subsensors == nullptr || !subsensors->isArray())
+            return sensor;
+
+        sensor.mSubsensors.reserve(subsensors->mArray.size());
+        for (const auto &subsensor: subsensors->mArray) {
+            float horizontal = DEFAULT_RANGE;
+            float vertical = DEFAULT_RANGE;
+            if (const auto *range = subsensor->get("range")) {
+                if (range->isArray() && range->mArray.size() >= 2) {
+                    horizontal = number(range->mArray[0].get()).value_or(DEFAULT_RANGE);
+                    vertical = number(range->mArray[1].get()).value_or(DEFAULT_RANGE);
+                } else {
+                    horizontal = number(range).value_or(DEFAULT_RANGE);
+                    vertical = horizontal;
+                }
+            }
+
+            const auto *event = subsensor->get("event");
+            sensor.mSubsensors.push_back({
+                horizontal, vertical, number(subsensor->get("y_offset")).value_or(0.0f),
+                sensorCount(subsensor->get("minimum_count"), 1), sensorCount(subsensor->get("maximum_count"), -1),
+                number(subsensor->get("cooldown")).value_or(-1.0f),
+                event == nullptr ? std::nullopt : std::optional(event->string()),
+                EntityFilter::compile(subsensor->get("event_filters"))});
+        }
+        return sensor;
+    }
+
     EntityDefinitions::Component compileComponent(uint32_t id, const json::Value &data) {
         EntityDefinitions::Component result{id, &data, {}};
         switch ((ComponentId) id) {
@@ -135,6 +183,43 @@ namespace {
                     for (const auto &entry: events->mArray)
                         scheduler.push_back({entry.get(), EntityFilter::compile(entry->get("filters"))});
                 }
+                break;
+            }
+            case ComponentId::EntitySensor:
+                result.mFields = compileEntitySensor(data);
+                break;
+            case ComponentId::EnvironmentSensor: {
+                auto &sensor = result.mFields.emplace<EntityDefinitions::EnvironmentSensor>();
+                if (const auto *triggers = data.get("triggers")) {
+                    if (triggers->isArray()) {
+                        sensor.mTriggers.reserve(triggers->mArray.size());
+                        for (const auto &trigger: triggers->mArray)
+                            sensor.mTriggers.push_back({trigger.get(), EntityFilter::compile(trigger->get("filters"))});
+                    } else {
+                        sensor.mTriggers.push_back({triggers, EntityFilter::compile(triggers->get("filters"))});
+                    }
+                }
+                break;
+            }
+            case ComponentId::HurtOnCondition: {
+                auto &conditions = result.mFields.emplace<EntityDefinitions::HurtOnCondition>();
+                if (const auto *list = data.get("damage_conditions"); list != nullptr && list->isArray()) {
+                    conditions.reserve(list->mArray.size());
+                    for (const auto &entry: list->mArray) {
+                        const auto *cause = entry->get("cause");
+                        const char *key = cause == nullptr ? nullptr : DamageCause::findDeathMessageKey(cause->string());
+                        conditions.push_back({number(entry->get("damage_per_tick")).value_or(1.0f),
+                            key == nullptr ? "death.attack.generic" : key, EntityFilter::compile(entry->get("filters"))});
+                    }
+                }
+                break;
+            }
+            case ComponentId::TargetNearbySensor: {
+                const float inside = number(data.get("inside_range")).value_or(1.0f);
+                const float outside = number(data.get("outside_range")).value_or(5.0f);
+                result.mFields = EntityDefinitions::TargetNearbySensor{
+                    data.get("on_inside_range"), data.get("on_outside_range"), data.get("on_vision_lost_inside_range"),
+                    inside * inside, outside * outside, boolean(data.get("must_see"), false)};
                 break;
             }
             case ComponentId::DamageOverTime:

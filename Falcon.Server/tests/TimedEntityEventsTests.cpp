@@ -2,6 +2,7 @@
 #include "Scripting/BehaviorPackManager.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/Component/MobTimedEventsComponent.h"
+#include "World/Actor/Mob/Component/MobSensorStateComponent.h"
 #include "World/Actor/Mob/Passive/CowActor.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
@@ -76,6 +77,54 @@ namespace {
                 }
             }
         })";
+        std::ofstream(directory / "entities" / "sensors.json") << R"({
+            "minecraft:entity": {
+                "description": {"identifier": "test:sensors"},
+                "components": {
+                    "minecraft:entity_sensor": {"relative_range": false, "subsensors": [
+                        {"range": [2, 1], "minimum_count": 1, "maximum_count": 1, "cooldown": 0.15,
+                         "event_filters": {"test": "is_family", "subject": "other", "value": "cow"},
+                         "event": "test:activate"},
+                        {"minimum_count": 0, "maximum_count": 0, "event_filters": false, "event": "test:followup"}
+                    ]},
+                    "minecraft:environment_sensor": {"triggers": "test:unexpected"}
+                },
+                "component_groups": {
+                    "active": {
+                        "minecraft:entity_sensor": {"find_players_only": true, "subsensors": [
+                            {"minimum_count": 0, "maximum_count": 0, "event": "test:override"}
+                        ]},
+                        "minecraft:target_nearby_sensor": {
+                            "on_inside_range": "test:inside",
+                            "on_outside_range": {"event": "test:outside", "target": "self"}
+                        },
+                        "minecraft:hurt_on_condition": {"damage_conditions": [
+                            {"damage_per_tick": 40, "filters": false},
+                            {"damage_per_tick": 2, "cause": "drowning",
+                             "filters": {"test": "is_family", "value": "in_range"}}
+                        ]},
+                        "minecraft:environment_sensor": {"triggers": [
+                            {"filters": false, "event": "test:unexpected"},
+                            {"event": "test:environment"},
+                            {"filters": {"test": "is_family", "value": "environment"},
+                             "event": "test:environment_followup"}
+                        ]}
+                    },
+                    "inside": {"minecraft:type_family": {"family": ["in_range"]}},
+                    "environment": {"minecraft:type_family": {"family": ["environment"]}}
+                },
+                "events": {
+                    "test:activate": {"add": {"component_groups": ["active"]}},
+                    "test:followup": {"add": {"component_groups": ["followup"]}},
+                    "test:override": {"add": {"component_groups": ["override_mark"]}},
+                    "test:inside": {"add": {"component_groups": ["inside"]}},
+                    "test:outside": {"add": {"component_groups": ["outside"]}},
+                    "test:environment": {"add": {"component_groups": ["environment"]}},
+                    "test:environment_followup": {"add": {"component_groups": ["environment_followup"]}},
+                    "test:unexpected": {"add": {"component_groups": ["unexpected"]}}
+                }
+            }
+        })";
         BehaviorPack pack;
         pack.mPath = directory.string();
         EntityDefinitions::loadPacks({pack});
@@ -121,6 +170,66 @@ namespace {
         cow.removeComponentGroup("alternate");
         arena.advance(cow, 1);
         require(cow.hasComponentGroup("scheduled_mark"), "removing the override did not restore the scheduler");
+    }
+
+    void sensorTransferAndOrder() {
+        Arena arena;
+        const Vector3f origin(0.5f, 100.0f, 0.5f);
+        auto *target = arena.mOwner.spawnActor(arena.mLevel, "minecraft:cow", Vector3f(1.25f, 100.0f, 0.5f));
+        require(target != nullptr, "the sensor target did not spawn");
+
+        CowActor cow(501, "test:sensors");
+        cow.getAttributes() = ActorAttributes::createActorDefaults();
+        cow.applyDefaults(arena.mOwner.getProperties().getDifficulty());
+        cow.setPosition(origin);
+        cow.setTarget(arena.mOwner, target->getRuntimeId());
+        const float initialHealth = cow.getHealth();
+        arena.advance(cow, 1);
+        require(!cow.getLevelEntity(), "detached sensor ticking attached the cow");
+        require(cow.hasComponentGroup("followup"), "a callback replaced the active subsensor iteration");
+        require(cow.hasComponentGroup("inside"), "the target sensor missed a group added by the entity sensor");
+        require(cow.getHealth() == initialHealth - 2 && cow.getLastHurtSource().mDeathMessageKey == "death.attack.drown",
+                "conditional damage missed the target sensor's group or used the wrong damage cause");
+        require(cow.hasComponentGroup("environment_followup") && !cow.hasComponentGroup("unexpected"),
+                "environment triggers did not run in order with the current group and filters");
+
+        cow.moveToLevel(arena.mLevel);
+        auto first = cow.getLevelEntity();
+        const auto &state = first.get<MobSensorStateComponent>();
+        require(state.mEntityCooldowns == std::vector<int32_t>{3, 0} && state.mTargetSeenInsideRange,
+                "attachment lost the detached sensor state");
+        {
+            Level destination("sensor-transfer", 1);
+            destination.setWorldId(arena.mLevel.getWorldId());
+            cow.moveToLevel(destination);
+            require(!first && cow.getLevelEntity().get<MobSensorStateComponent>().mTargetSeenInsideRange,
+                    "transfer lost the target hysteresis state");
+        }
+
+        cow.removeComponentGroup("inside");
+        cow.setPosition(origin);
+        arena.advance(cow, 1);
+        require(!cow.getLevelEntity() && !cow.hasComponentGroup("inside") && !cow.hasComponentGroup("override_mark"),
+                "teardown lost the target hysteresis or subsensor cooldown");
+        cow.moveToLevel(arena.mLevel);
+        require(cow.getLevelEntity().get<MobSensorStateComponent>().mEntityCooldowns == std::vector<int32_t>{2},
+                "the replacement subsensor did not retain and decrement its cooldown slot");
+        const Tag saved = cow.saveNbt();
+
+        target->setPosition(Vector3f(2.5f, 100.0f, 0.5f));
+        cow.setPosition(origin);
+        arena.advance(cow, 1);
+        require(!cow.hasComponentGroup("outside"), "the target left the inside range without crossing the outside range");
+        target->setPosition(Vector3f(7.5f, 100.0f, 0.5f));
+        cow.setPosition(origin);
+        arena.advance(cow, 1);
+        require(cow.hasComponentGroup("outside") && !cow.hasComponentGroup("override_mark"),
+                "the outside transition or the final cooldown tick was skipped");
+
+        CowActor reloaded(502, "test:sensors");
+        reloaded.loadNbt(saved);
+        arena.advance(reloaded, 1);
+        require(reloaded.hasComponentGroup("override_mark"), "the subsensor cooldown was saved as persistent state");
     }
 
     void pendingSaveAndRestart() {
@@ -203,6 +312,7 @@ int main() {
         EntityDefinitions::initialize();
         loadPack(directory / "pack");
         transferAndOrder();
+        sensorTransferAndOrder();
         pendingSaveAndRestart();
         defaultsAndWeights();
         std::cout << "timed entity event checks passed\n";
