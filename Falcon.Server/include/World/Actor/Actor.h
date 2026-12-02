@@ -4,6 +4,7 @@
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Component/AABBDimensionsComponent.h"
 #include "World/Actor/Component/ActorCollisionStateComponent.h"
+#include "World/Actor/Component/ActorCombatComponent.h"
 #include "World/Actor/Component/ActorMetadataComponent.h"
 #include "World/Actor/Component/StateVectorComponent.h"
 #include "World/Actor/MobEffect.h"
@@ -261,7 +262,7 @@ public:
     void extinguish();
 
     int getFireTicks() const {
-        return mFireTicks;
+        return _combatState().mFireTicks;
     }
 
     bool tickFire();
@@ -357,61 +358,62 @@ public:
     }
 
     void markInFreezingBlock(int64_t tick) {
-        mFreezingBlockTick = tick;
+        _combatState().mFreezingBlockTick = tick;
     }
 
     bool touchedFreezingBlock(int64_t tick) const {
-        return mFreezingBlockTick == tick;
+        return _combatState().mFreezingBlockTick == tick;
     }
 
     int getNoDamageTicks() const {
-        return mNoDamageTicks;
+        return _combatState().mNoDamageTicks;
     }
 
     void setNoDamageTicks(int ticks) {
-        mNoDamageTicks = std::max(0, ticks);
+        _combatState().mNoDamageTicks = std::max(0, ticks);
     }
 
     static constexpr int SPAWN_INVULNERABILITY_TICKS = 60;
 
     bool isSpawnInvulnerable() const {
-        return mSpawnInvulnerabilityTicks > 0;
+        return _combatState().mSpawnInvulnerabilityTicks > 0;
     }
 
     void grantSpawnInvulnerability() {
-        mSpawnInvulnerabilityTicks = SPAWN_INVULNERABILITY_TICKS;
+        _combatState().mSpawnInvulnerabilityTicks = SPAWN_INVULNERABILITY_TICKS;
     }
 
     void tickSpawnInvulnerability() {
-        if (mSpawnInvulnerabilityTicks > 0)
-            --mSpawnInvulnerabilityTicks;
+        auto &ticks = _combatState().mSpawnInvulnerabilityTicks;
+        if (ticks > 0)
+            --ticks;
     }
 
     float getLastDamageAmount() const {
-        return mLastDamageAmount;
+        return _combatState().mLastDamageAmount;
     }
 
     void setLastDamageAmount(float amount) {
-        mLastDamageAmount = std::max(0.0f, amount);
+        _combatState().mLastDamageAmount = std::max(0.0f, amount);
     }
 
     int getAttackTime() const {
-        return mAttackTime;
+        return _combatState().mAttackTime;
     }
 
     void setAttackTime(int ticks) {
-        mAttackTime = std::max(0, ticks);
+        _combatState().mAttackTime = std::max(0, ticks);
     }
 
     void tickCombat(int tickDiff = 1);
 
     // a sculk catalyst handles each death once
     bool isHandledBySculkCatalyst() const {
-        return mHandledBySculkCatalyst;
+        return _combatState().mHandledBySculkCatalyst;
     }
 
     void setHandledBySculkCatalyst() {
-        mHandledBySculkCatalyst = true;
+        _combatState().mHandledBySculkCatalyst = true;
     }
 
     MovementGameEventState &getMovementGameEventState() {
@@ -429,15 +431,16 @@ public:
     // the push a plugin set for the hit being dealt: the next knockback this tick uses it in place of its own, the
     // others of that hit are skipped; tickCombat forgets it
     void setKnockbackOverride(float horizontal, float vertical) {
-        mKnockbackOverride = true;
-        mKnockbackOverrideUsed = false;
-        mKnockbackHorizontal = horizontal;
-        mKnockbackVertical = vertical;
+        auto &combat = _combatState();
+        combat.mKnockbackOverride = true;
+        combat.mKnockbackOverrideUsed = false;
+        combat.mKnockbackHorizontal = horizontal;
+        combat.mKnockbackVertical = vertical;
     }
 
     void clearKnockbackOverride() {
-        mKnockbackOverride = false;
-        mKnockbackOverrideUsed = false;
+        _combatState().mKnockbackOverride = false;
+        _combatState().mKnockbackOverrideUsed = false;
     }
 
     // the game's knockback with its own powers, as minecraft:apply_knockback_rules sets them; (x, z) points away
@@ -500,11 +503,11 @@ public:
     bool tickHunger(int tickDiff, int difficulty, bool naturalRegeneration);
 
     bool isDead() const {
-        return mIsDead;
+        return _combatState().mIsDead;
     }
 
     void setDead(bool isDead) {
-        mIsDead = isDead;
+        _combatState().mIsDead = isDead;
     }
 
     void kill();
@@ -623,7 +626,10 @@ protected:
             mDetachedSize = size;
     }
 
-    bool mHandledBySculkCatalyst = false;
+    void _clearSculkCatalystDeathMarker() {
+        _combatState().mHandledBySculkCatalyst = false;
+    }
+
     MovementGameEventState mMovementGameEventState;
     void _changeFood(float food);
 
@@ -662,7 +668,6 @@ protected:
     std::vector<std::string> mTags;
     // data 140, defined at 64 for every actor
     float mNameplateRenderDistance = 64.0f;
-    int mFireTicks = 0;
     ExperienceManager mExperience;
     int mFoodTickTimer = 0;
     // never reset: the peaceful food and health cadence
@@ -670,16 +675,6 @@ protected:
     bool mHungerEnabled = true;
     int mDifficulty = 2;
     bool mPendingStarveDamage = false;
-    bool mIsDead = false;
-    int64_t mFreezingBlockTick = -1;
-    int mNoDamageTicks = 0;
-    int mSpawnInvulnerabilityTicks = 0;
-    int mAttackTime = 0;
-    float mLastDamageAmount = 0.0f;
-    bool mKnockbackOverride = false;
-    bool mKnockbackOverrideUsed = false;
-    float mKnockbackHorizontal = 0.0f;
-    float mKnockbackVertical = 0.0f;
 
 private:
     friend class Level;
@@ -690,6 +685,14 @@ private:
         return mActorState->mMovement;
     }
 
+    ActorCombatComponent::State &_combatState() {
+        return mActorState->mCombat;
+    }
+
+    const ActorCombatComponent::State &_combatState() const {
+        return mActorState->mCombat;
+    }
+
     void _releaseLevelEntity();
     void _resetLevelEntity();
 
@@ -698,6 +701,7 @@ private:
 
         ActorComponents::StateVectorComponent::State mMovement;
         ActorMetadataComponent::State mMetadata;
+        ActorCombatComponent::State mCombat;
         ActorAttributes mAttributes;
         MobEffectManager mEffects;
     };
