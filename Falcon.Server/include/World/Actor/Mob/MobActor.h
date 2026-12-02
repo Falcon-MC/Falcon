@@ -19,6 +19,7 @@
 #include "World/Actor/Mob/Component/MobAdmiration.h"
 #include "World/Actor/Mob/Component/MobAreaAttack.h"
 #include "World/Actor/Mob/Component/MobBreathingComponent.h"
+#include "World/Actor/Mob/Component/MobDefinitionComponent.h"
 #include "World/Actor/Mob/Component/MobSensorStateComponent.h"
 #include "World/Actor/Mob/Component/MobBreedingStateComponent.h"
 #include "World/Actor/Mob/Component/MobTamingStateComponent.h"
@@ -790,10 +791,11 @@ private:
     const json::Value *getComponent(EntityDefinitions::ComponentId id) const;
 
     const EntityDefinitions::Component *_component(EntityDefinitions::ComponentId id) const {
-        if (mComponentsDirty) [[unlikely]]
+        const auto &state = *mDefinitionState;
+        if (state.mComponentsDirty) [[unlikely]]
             _rebuildComponents();
         const auto index = (uint32_t) id;
-        return index < mActiveComponents.size() ? mActiveComponents[index] : nullptr;
+        return index < state.mActiveComponents.size() ? state.mActiveComponents[index] : nullptr;
     }
 
     template<class Fields>
@@ -1002,16 +1004,12 @@ private:
     BlockState mCarriedBlock;
     bool mHasCarriedBlock = false;
     bool mDespawned = false;
-    std::vector<std::string> mComponentGroups;
+    std::shared_ptr<MobDefinitionState> mDetachedDefinitionState;
+    MobDefinitionState *const mDefinitionState = mDetachedDefinitionState.get();
     std::vector<std::string> mGoalGroups;
     std::vector<std::string> mBodyGroups;
     bool mBodySynced = false;
-    mutable const json::Value *mDefinition = nullptr;
-    mutable bool mDefinitionResolved = false;
-    mutable std::unordered_map<std::string, const json::Value *> mComponents;
     mutable std::optional<ActorSize> mDefinitionSizeFallback;
-    mutable bool mComponentsDirty = true;
-    mutable std::vector<const EntityDefinitions::Component *> mActiveComponents;
     int64_t mLastHurtTick = INT64_MIN / 2;
     uint64_t mLastHurtBy = 0;
     uint64_t mLastHurtMob = 0;

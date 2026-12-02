@@ -9,6 +9,7 @@
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/EntityFilter.h"
+#include "World/Actor/Mob/Component/MobDefinitionComponent.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Mob/Passive/CowActor.h"
 #include "World/Actor/MobEffect.h"
@@ -304,23 +305,66 @@ namespace {
                     "removing the push group did not restore the ordinary default");
             require(actor.getAirSupply() == 65, "removing the groups did not restore the base air supply");
 
+            const auto &componentView = actor.getComponents();
+            actor.addComponentGroup("first");
+            actor.addComponentGroup("second");
             actor.setAirSupply(17);
             actor.moveToLevel(*arena.mLevel);
             auto first = actor.getLevelEntity();
+            const auto &state = first.get<MobDefinitionComponent>().mState;
+            const std::weak_ptr<MobDefinitionState> lifetime = state;
+            require(state.use_count() == 1 && state->mComponentsDirty && &state->mComponents == &componentView,
+                    "attach replaced the JSON facade or rebuilt the detached dirty component state");
+            require(&actor.getComponents() == &componentView
+                            && componentView.at("minecraft:type_family")
+                               == definition->get("component_groups")->get("second")->get("minecraft:type_family")
+                            && actor.getInventoryCapacity() == 12,
+                    "attached lookups did not follow base and group precedence");
             require(first.get<MobBreathingComponent>().mAirSupply == 17, "attach lost the detached air supply");
             first.get<MobBreathingComponent>().mAirSupply = -4;
             auto &nether = arena.mOwner.getWorlds().getDefault().getLevel(DimensionType::Nether);
             actor.moveToLevel(nether);
             require(!first && actor.getAirSupply() == -4, "transfer lost the registry air supply");
+            require(lifetime.use_count() == 1
+                            && actor.getLevelEntity().get<MobDefinitionComponent>().mState == lifetime.lock()
+                            && &actor.getComponents() == &componentView && actor.getDefinition() == definition,
+                    "transfer changed the definition state or JSON facade");
             actor.setDimension(DimensionType::Overworld);
             require(!actor.getLevelEntity() && actor.getAirSupply() == -4, "detach lost the registry air supply");
+            require(lifetime.use_count() == 1 && &actor.getComponents() == &componentView
+                            && actor.getTypeFamilies() == std::vector<std::string>{"second"},
+                    "detach lost groups or replaced the JSON facade");
 
             const Tag saved = actor.saveNbt();
             require(saved.getShort("Air", 0) == -4, "the air supply did not use its existing save field");
+            const auto *groups = saved.get("definitions");
+            require(groups != nullptr && groups->isList() && groups->getList().size() == 3
+                            && groups->getList()[0].asString() == "+test:typed"
+                            && groups->getList()[1].asString() == "+first"
+                            && groups->getList()[2].asString() == "+second",
+                    "saving detached groups changed their order or format");
             CowActor reloaded(54323, "test:typed");
             reloaded.loadNbt(saved);
+            const auto &restoredView = reloaded.getComponents();
+            require(!reloaded.getLevelEntity() && reloaded.getInventoryCapacity() == 12,
+                    "loading before attachment lost active component precedence");
             reloaded.moveToLevel(*arena.mLevel);
             require(reloaded.getAirSupply() == -4, "loading a saved air supply before attachment lost it");
+            require(&reloaded.getComponents() == &restoredView
+                            && reloaded.getTypeFamilies() == std::vector<std::string>{"second"},
+                    "attaching a reloaded mob changed its definition facade or precedence");
+            reloaded.removeComponentGroup("second");
+            require(reloaded.getTypeFamilies() == std::vector<std::string>{"first"}
+                            && actor.getTypeFamilies() == std::vector<std::string>{"second"},
+                    "removing a reloaded group changed the original actor's active state");
+
+            Tag legacy = Tag::ofCompound();
+            legacy.put("ComponentGroups", Tag::ofList(Tag::Type::String,
+                                                     {Tag::ofString("second"), Tag::ofString("first")}));
+            CowActor legacyMob(54324, "test:typed");
+            legacyMob.loadNbt(legacy);
+            require(legacyMob.getTypeFamilies() == std::vector<std::string>{"first"},
+                    "the legacy group list lost its saved precedence");
         }
         EntityDefinitions::loadPacks({});
     }

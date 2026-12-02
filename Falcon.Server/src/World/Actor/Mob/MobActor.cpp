@@ -337,7 +337,8 @@ bool MobActor::canStandOnPowderSnow() const {
 }
 
 MobActor::MobActor(uint64_t runtimeId, const std::string &identifier)
-        : ServerActor(runtimeId, identifier), mDetachedMovementControls(std::make_shared<MobMovementControls>()),
+        : ServerActor(runtimeId, identifier), mDetachedDefinitionState(std::make_shared<MobDefinitionState>()),
+          mDetachedMovementControls(std::make_shared<MobMovementControls>()),
           mDetachedEquipment{std::make_shared<MobEquipment>()} {
     addTypeFlag(ActorTypeFlag::MobFlagComponent);
 }
@@ -482,12 +483,13 @@ void MobActor::removeBehaviors(ServerNetworkHandler &owner) {
 
 void MobActor::_registerGoals(ServerNetworkHandler &owner) {
     mGoalsDirty = false;
-    const bool sameGroups = mGoalGroups.size() == mComponentGroups.size()
-                            && std::is_permutation(mGoalGroups.begin(), mGoalGroups.end(), mComponentGroups.begin());
+    const auto &groups = mDefinitionState->mComponentGroups;
+    const bool sameGroups = mGoalGroups.size() == groups.size()
+                            && std::is_permutation(mGoalGroups.begin(), mGoalGroups.end(), groups.begin());
     if (mGoalsRegistered && sameGroups)
         return;
 
-    mGoalGroups = mComponentGroups;
+    mGoalGroups = groups;
     PathOptions options = PathOptions::read(*this);
     getMoveControl().setFlying(options.mMode == NavigationMode::Fly);
     getNavigation().setOptions(std::move(options));
@@ -1014,6 +1016,8 @@ void MobActor::_transferLevelEntityState(entt::handle destination) const {
     destination.emplace<MobBreathingComponent>(*mBreathing);
     destination.emplace<MobTamingStateComponent>(*mTamingState);
     const auto source = getLevelEntity();
+    destination.emplace<MobDefinitionComponent>(
+            source ? source.get<MobDefinitionComponent>().mState : mDetachedDefinitionState);
     const auto *sensors = source ? source.try_get<MobSensorStateComponent>()
                                  : (mDetachedSensors ? &*mDetachedSensors : nullptr);
     if (sensors != nullptr)
@@ -1058,6 +1062,7 @@ void MobActor::_commitLevelEntityState() noexcept {
     mTamingState = &getLevelEntity().get<MobTamingStateComponent>();
     mDetachedTamingState = {};
     mDetachedGoalSelector.reset();
+    mDetachedDefinitionState.reset();
     mDetachedMovementControls.reset();
     mDetachedEntitySpawner.reset();
     mDetachedEquipment = {};
@@ -1078,6 +1083,7 @@ void MobActor::_detachLevelEntityState() noexcept {
     mTamingState = &mDetachedTamingState;
     mDetachedBreedingState = _breedingState();
     const auto source = getLevelEntity();
+    mDetachedDefinitionState = source.get<MobDefinitionComponent>().mState;
     if (auto *sensors = source.try_get<MobSensorStateComponent>())
         mDetachedSensors.emplace(std::move(*sensors));
     if (mGoalSelector != nullptr)
@@ -1383,7 +1389,7 @@ PhysicsComponent MobActor::getPhysics() const {
 }
 
 const MobActor::DefinitionPhysics &MobActor::_getDefinitionPhysics() const {
-    if (mComponentsDirty)
+    if (mDefinitionState->mComponentsDirty)
         _rebuildComponents();
     if (!mDefinitionPhysicsStale)
         return mDefinitionPhysics;
@@ -2657,12 +2663,13 @@ void MobActor::finishBreeding(ServerNetworkHandler &owner) {
 
 void MobActor::_syncBody(ServerNetworkHandler &owner) {
     mBodyDirty = false;
-    const bool sameGroups = mBodyGroups.size() == mComponentGroups.size()
-                            && std::is_permutation(mBodyGroups.begin(), mBodyGroups.end(), mComponentGroups.begin());
+    const auto &groups = mDefinitionState->mComponentGroups;
+    const bool sameGroups = mBodyGroups.size() == groups.size()
+                            && std::is_permutation(mBodyGroups.begin(), mBodyGroups.end(), groups.begin());
     if (getDefinition() == nullptr || (mBodySynced && sameGroups))
         return;
 
-    mBodyGroups = mComponentGroups;
+    mBodyGroups = groups;
     mBodySynced = true;
 
     _setFlag(owner, ActorFlag::Baby, getComponent("minecraft:is_baby") != nullptr);
@@ -2724,7 +2731,8 @@ ActorSize MobActor::_resolveDefinitionSize(const ActorSize &fallback) const {
     };
 
     const EntityDefinitions::Component *box = nullptr;
-    for (auto name = mComponentGroups.rbegin(); name != mComponentGroups.rend() && box == nullptr; ++name) {
+    const auto &groups = mDefinitionState->mComponentGroups;
+    for (auto name = groups.rbegin(); name != groups.rend() && box == nullptr; ++name) {
         const auto group = definition->mGroups.find(*name);
         if (group != definition->mGroups.end())
             box = findBox(group->second);
@@ -2866,42 +2874,45 @@ void MobActor::_syncOwner(ServerNetworkHandler &owner) {
 }
 
 const json::Value *MobActor::getDefinition() const {
-    if (!mDefinitionResolved) {
-        mDefinition = EntityDefinitions::find(getIdentifier());
-        mDefinitionResolved = true;
+    auto &state = *mDefinitionState;
+    if (!state.mDefinitionResolved) {
+        state.mDefinition = EntityDefinitions::find(getIdentifier());
+        state.mDefinitionResolved = true;
     }
-    return mDefinition;
+    return state.mDefinition;
 }
 
 void MobActor::_rebuildComponents() const {
-    mComponents.clear();
-    mComponentsDirty = false;
+    auto &state = *mDefinitionState;
+    state.mComponents.clear();
+    state.mComponentsDirty = false;
     mDefinitionPhysicsStale = true;
     const auto *definition = EntityDefinitions::findCompiled(getDefinition());
     if (definition == nullptr) {
-        mActiveComponents.clear();
+        state.mActiveComponents.clear();
         return;
     }
 
-    mActiveComponents.assign(definition->mComponentSlots, nullptr);
+    state.mActiveComponents.assign(definition->mComponentSlots, nullptr);
     const auto apply = [&](const EntityDefinitions::ComponentGroup &group) {
         for (const auto &component: group) {
-            mActiveComponents[component.mId] = &component;
+            state.mActiveComponents[component.mId] = &component;
             // equal-priority goal order depends on the original map population order
-            mComponents[EntityDefinitions::getComponentName(component.mId)] = component.mJson;
+            state.mComponents[EntityDefinitions::getComponentName(component.mId)] = component.mJson;
         }
     };
     apply(definition->mBase);
-    for (const auto &name: mComponentGroups) {
+    for (const auto &name: state.mComponentGroups) {
         if (const auto group = definition->mGroups.find(name); group != definition->mGroups.end())
             apply(group->second);
     }
 }
 
 const std::unordered_map<std::string, const json::Value *> &MobActor::getComponents() const {
-    if (mComponentsDirty)
+    auto &state = *mDefinitionState;
+    if (state.mComponentsDirty)
         _rebuildComponents();
-    return mComponents;
+    return state.mComponents;
 }
 
 const json::Value *MobActor::getComponent(const std::string &name) const {
@@ -2998,14 +3009,15 @@ float MobActor::_rolledValue(const EntityDefinitions::NumericValue *component, f
 }
 
 bool MobActor::hasComponentGroup(const std::string &group) const {
-    return std::find(mComponentGroups.begin(), mComponentGroups.end(), group) != mComponentGroups.end();
+    const auto &groups = mDefinitionState->mComponentGroups;
+    return std::find(groups.begin(), groups.end(), group) != groups.end();
 }
 
 void MobActor::addComponentGroup(const std::string &group) {
     if (hasComponentGroup(group))
         return;
 
-    mComponentGroups.push_back(group);
+    mDefinitionState->mComponentGroups.push_back(group);
     _markComponentsChanged();
 
     const json::Value *definition = getDefinition();
@@ -3024,17 +3036,18 @@ void MobActor::addComponentGroup(const std::string &group) {
 }
 
 void MobActor::removeComponentGroup(const std::string &group) {
-    const auto found = std::find(mComponentGroups.begin(), mComponentGroups.end(), group);
-    if (found == mComponentGroups.end())
+    auto &groups = mDefinitionState->mComponentGroups;
+    const auto found = std::find(groups.begin(), groups.end(), group);
+    if (found == groups.end())
         return;
 
-    mComponentGroups.erase(found);
+    groups.erase(found);
     _markComponentsChanged();
 
     // removing the timer drops its count: adding it back in the same event starts it over
     const json::Value *definition = getDefinition();
-    const json::Value *groups = definition == nullptr ? nullptr : definition->get("component_groups");
-    const json::Value *removed = groups == nullptr ? nullptr : groups->get(group);
+    const json::Value *definedGroups = definition == nullptr ? nullptr : definition->get("component_groups");
+    const json::Value *removed = definedGroups == nullptr ? nullptr : definedGroups->get(group);
     if (removed != nullptr && removed->get(TIMER_COMPONENT) != nullptr) {
         const auto entity = getLevelEntity();
         auto *timer = entity ? entity.try_get<MobTimerComponent>() : &mDetachedTimer;
@@ -3044,7 +3057,7 @@ void MobActor::removeComponentGroup(const std::string &group) {
 }
 
 void MobActor::_markComponentsChanged() {
-    mComponentsDirty = true;
+    mDefinitionState->mComponentsDirty = true;
     mGoalsDirty = true;
     mBodyDirty = true;
     if (mDefinitionSizeFallback)
@@ -3129,7 +3142,7 @@ Tag MobActor::saveNbt() const {
 
     std::vector<Tag> definitions;
     definitions.push_back(Tag::ofString(DEFINITION_ADDED_PREFIX + getTypeId()));
-    for (const std::string &group: mComponentGroups)
+    for (const std::string &group: mDefinitionState->mComponentGroups)
         definitions.push_back(Tag::ofString(DEFINITION_ADDED_PREFIX + group));
     data.put(TAG_DEFINITIONS, Tag::ofList(Tag::Type::String, std::move(definitions)));
     mAngerLevel.save(data);
@@ -3261,10 +3274,11 @@ void MobActor::loadNbt(const Tag &data) {
     mLeash.loadNbt(data);
     getFlags().set(ActorFlag::Leashed, mLeash.isLeashed());
 
+    auto &groups = mDefinitionState->mComponentGroups;
     const Tag *definitions = data.get(TAG_DEFINITIONS);
     const Tag *legacyGroups = data.get(TAG_COMPONENT_GROUPS);
     if (definitions != nullptr && definitions->getType() == Tag::Type::List) {
-        mComponentGroups.clear();
+        groups.clear();
         for (const Tag &entry: definitions->getList()) {
             const std::string definition = entry.asString();
             if (definition.size() < 2 || definition[0] != DEFINITION_ADDED_PREFIX[0])
@@ -3272,12 +3286,12 @@ void MobActor::loadNbt(const Tag &data) {
 
             const std::string group = definition.substr(1);
             if (group != getTypeId())
-                mComponentGroups.push_back(group);
+                groups.push_back(group);
         }
     } else if (legacyGroups != nullptr && legacyGroups->getType() == Tag::Type::List) {
-        mComponentGroups.clear();
+        groups.clear();
         for (const Tag &group: legacyGroups->getList())
-            mComponentGroups.push_back(group.asString());
+            groups.push_back(group.asString());
     } else if (!data.contains(FalconDataVersion::TAG, Tag::Type::Long)
                || !data.contains("UniqueID", Tag::Type::Long)) {
         // chunk generation also loads actor tags here, before their first spawn

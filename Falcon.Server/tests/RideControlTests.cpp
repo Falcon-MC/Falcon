@@ -61,8 +61,8 @@ public:
         BehaviorPack pack;
         pack.mPath = packRoot.string();
         EntityDefinitions::loadPacks({pack});
-        mob.mDefinitionResolved = false;
-        mob.mComponentsDirty = true;
+        mob.mDefinitionState->mDefinitionResolved = false;
+        mob.mDefinitionState->mComponentsDirty = true;
         RideControlSystem::reset(mob);
         mob.setOnGround(true);
         mob.setMotion(Vector3f(0, 0, 0));
