@@ -8,7 +8,7 @@
 #include "World/Actor/ActorDamageSource.h"
 #include "World/Actor/DynamicPropertyValue.h"
 #include "World/Actor/Movement/PhysicsComponent.h"
-#include "World/Actor/Projectile/ProjectileComponent.h"
+#include "World/Actor/Component/ProjectileStateComponent.h"
 #include "Core/Math/Vector3f.h"
 #include "Core/NBT/Tag.h"
 #include "Protocol/PacketCodecContext.h"
@@ -17,6 +17,7 @@
 #include "Protocol/Types/ItemStack.h"
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -31,35 +32,6 @@ namespace json {
     struct Value;
 }
 class ServerPlayer;
-
-struct ProjectileData {
-    int32_t mPotionId = -1;
-    float mBaseDamage = 0.0f;
-    // impact_damage.damage rolled at launch; unset (-1) scales mBaseDamage by speed instead
-    int32_t mImpactDamage = -1;
-    bool mCritical = false;
-    int32_t mPunchLevel = 0;
-    int32_t mFlameTicks = 0;
-    int32_t mLoyaltyLevel = 0;
-    int32_t mImpalingLevel = 0;
-    int32_t mPiercingLevel = 0;
-    int32_t mLootingLevel = 0;
-    bool mReturning = false;
-    bool mHadCollision = false;
-    // arrows and tridents planted in a block: they stay until picked up, the block goes, or 1200 ticks pass
-    bool mStuck = false;
-    int32_t mStuckTicks = 0;
-    Vector3i mStuckBlock;
-    // the point it struck: it stays while that point is inside the block's shape
-    Vector3f mStuckAt;
-    bool mPickupCreativeOnly = false;
-    ItemStack mPickupItem;
-    int32_t mFavoredSlot = -1;
-    Tag mFireworkData;
-    int32_t mFireworkLifetime = 0;
-    int32_t mFireworkAge = 0;
-    bool mFireworkAttached = false;
-};
 
 class ServerActor : public Actor {
 public:
@@ -402,13 +374,9 @@ public:
         mIsProjectile = value;
     }
 
-    ProjectileData &getProjectileData() {
-        return mProjectileData;
-    }
+    ProjectileData &getProjectileData();
 
-    const ProjectileData &getProjectileData() const {
-        return mProjectileData;
-    }
+    const ProjectileData &getProjectileData() const;
 
     // read from the definition on first use; scripts may change it afterwards
     ProjectileComponent &getProjectileComponent();
@@ -547,6 +515,9 @@ protected:
     }
 
 private:
+    ProjectileState &_projectileState() const;
+    ProjectileComponent &_projectileConfig() const;
+
     std::string mIdentifier;
     float mCollisionScale = 1.0f;
     bool mDiscardsFriction = false;
@@ -567,9 +538,8 @@ private:
     int32_t mDeathTicks = 0;
     int32_t mExperienceValue = 0;
     int32_t mPickupDelay = 0;
-    ProjectileData mProjectileData;
-    mutable ProjectileComponent mProjectileComponent;
-    mutable bool mProjectileComponentRead = false;
+    mutable std::shared_ptr<ProjectileState> mDetachedProjectileState;
+    mutable ProjectileState *mProjectileState = nullptr;
     std::string mNameTag;
     bool mPersistent = true;
     int32_t mFarFromPlayerTicks = 0;
