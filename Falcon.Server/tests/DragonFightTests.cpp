@@ -176,6 +176,23 @@ namespace {
         regenerated.load(withoutGateways);
         require(regenerated.getGateways() == EndDragonFight::createGatewayOrder(7),
                 "A fight without gateways shuffles them from the seed");
+
+        fight.put("Gateways", Tag::ofList(Tag::Type::Int));
+        Tag exhaustedData = Tag::ofCompound();
+        exhaustedData.put("DragonFight", fight);
+        EndDragonFight exhausted(7);
+        exhausted.load(exhaustedData);
+        require(exhausted.getGateways().empty(), "An exhausted order stays empty");
+        exhausted.save(exhaustedData);
+        regenerated.load(exhaustedData);
+        require(regenerated.getGateways().empty(), "Saving an exhausted order does not regenerate it");
+
+        Level level("dragon-test", 4, 7, DimensionType::TheEnd);
+        exhausted.requestGatewayExit(level, Vector3i(0, 75, 96), true);
+        exhausted.requestGatewayCheck(Vector3i(0, 75, 96), Vector3i(0, 75, 1024));
+        exhausted.save(exhaustedData);
+        regenerated.load(exhaustedData);
+        require(regenerated.getGatewayRequestCount() == 1, "The gateway waiting to be built survives a restart");
     }
 
     void checkSpikes() {
@@ -292,6 +309,23 @@ namespace {
         require(arena.mFight.getDragonUniqueId() == dragon.getUniqueId(), "The fight keeps the dying dragon");
     }
 
+    void checkInterruptedVictory() {
+        ArenaFixture before;
+        before.mFight.tick(before.mOwner, before.mEnd);
+        EnderDragon &dragon = *before.dragons().front();
+        dragon.finishDying(before.mOwner);
+        before.tickDeath(dragon);
+
+        Tag stored = Tag::ofCompound();
+        before.mFight.save(stored);
+
+        ArenaFixture after;
+        after.mFight.load(stored);
+        after.mFight.tick(after.mOwner, after.mEnd);
+        require(after.mFight.isDragonKilled() && after.dragons().empty(), "The interrupted death completes on reload");
+        require(after.mFight.getGatewayRequestCount() == 1, "The recovered victory schedules one gateway");
+    }
+
     void checkDyingDragonRecord() {
         const std::filesystem::path directory =
                 std::filesystem::temp_directory_path()
@@ -357,6 +391,7 @@ int main() {
         checkNodes();
         checkDyingDragon();
         checkDyingDragonRecord();
+        checkInterruptedVictory();
         checkRespawnCrystals();
     } catch (const std::exception &exception) {
         std::cout << "Dragon fight check failed: " << exception.what() << '\n';

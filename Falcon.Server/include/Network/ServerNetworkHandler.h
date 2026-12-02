@@ -276,6 +276,8 @@ public:
 
     void changeActorLevel(Actor &actor, Level &destination, const Vector3f &position);
 
+    void leaveTheEnd(ServerPlayer &player);
+
     /**
      * Saves an actor into its column and drops it once nothing loads that column for actors, as the game keeps an
      * actor sent into an unloaded chunk until the chunk loads. True when the actor was detached.
@@ -1202,6 +1204,7 @@ private:
     void handle(const NetworkIdentifier &id, const PlayerActionPacket &packet) override;
 
     void handle(const NetworkIdentifier &id, const RespawnPacket &packet) override;
+    void handle(const NetworkIdentifier &id, const ShowCreditsPacket &packet) override;
 
     void handle(const NetworkIdentifier &id, const SetPlayerGameTypePacket &packet) override;
 

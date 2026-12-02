@@ -4,6 +4,7 @@
 #include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Level/Block/RespawnAnchorBlock.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "Core/Debug/BedrockLog.h"
 #include "World/Level/Level.h"
@@ -102,11 +103,19 @@ void ServerNetworkHandler::_loadPlayerData(ServerPlayer &player) {
     }
 
     if (player.getHealth() <= 0.0f) {
+        Level *destination = nullptr;
+        std::optional<Vector3i> anchor;
+        const Vector3f spawn = _respawnPositionFor(player, destination, anchor);
+        if (anchor.has_value())
+            RespawnAnchorBlock::addCharge(*this, *destination, *anchor, -1);
+
         player.setDead(false);
+        player.resetHunger();
+        player.resetAirSupply();
         player.setHealth(player.getMaxHealth());
-        Level &overworld = getWorldFor(player).getOverworld();
-        player.moveToLevel(overworld);
-        player.setPosition(overworld.getSpawnPositionForPlayer());
+        player.moveToLevel(*destination);
+        player.setPosition(spawn);
+        player.setMotion(Vector3f());
         player.resetFallDistance();
     }
 }

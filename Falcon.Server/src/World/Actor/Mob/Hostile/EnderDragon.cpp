@@ -848,6 +848,9 @@ void EnderDragon::tickDeath(ServerNetworkHandler &owner) {
     owner.broadcastActorMove(*this);
     markMovementSynced();
 
+    if (level.getDimensionType() == DimensionType::TheEnd)
+        owner.getWorldOf(level).getDragonFight().recordDragonDeath(*this);
+
     const int32_t experience = EndDragonFight::getDeathExperience(ticks, mPreviouslyKilled);
     if (experience > 0)
         owner.spawnExperienceOrbs(level, getPosition(), experience);
@@ -901,6 +904,9 @@ void EnderDragon::onDamaged(ServerNetworkHandler &owner, Actor *attacker) {
         setHealth(1.0f);
         if (!mDying) {
             mDying = true;
+            Level &level = owner.getLevelFor(*this);
+            if (level.getDimensionType() == DimensionType::TheEnd)
+                owner.getWorldOf(level).getDragonFight().recordDragonDeath(*this);
             fireTrigger(owner, ON_DEATH_TRIGGER);
         }
     }
@@ -925,6 +931,9 @@ bool EnderDragon::hurtPart(ServerNetworkHandler &owner, Part part, float amount,
 void EnderDragon::finishDying(ServerNetworkHandler &owner) {
     mDeathRequested = true;
     kill(owner);
+    Level &level = owner.getLevelFor(*this);
+    if (level.getDimensionType() == DimensionType::TheEnd)
+        owner.getWorldOf(level).getDragonFight().recordDragonDeath(*this);
 }
 
 void EnderDragon::kill(ServerNetworkHandler &owner, ServerPlayer *source, int32_t lootingLevel) {

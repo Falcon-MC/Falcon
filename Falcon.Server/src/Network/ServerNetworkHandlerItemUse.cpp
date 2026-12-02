@@ -2,10 +2,13 @@
 
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Movement/RideControlSystem.h"
+#include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "Core/Event/GameEvents.h"
 #include "World/Inventory/InventoryManager.h"
 #include "World/Item/Item.h"
+#include "World/Item/EnchantedGoldenAppleItem.h"
+#include "World/Item/GoldenAppleItem.h"
 #include "World/Item/ItemData.h"
 #include "World/Item/ItemNetworkIdTable.h"
 #include "World/Item/ItemProperties.h"
@@ -22,6 +25,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <random>
 #include <string>
 
 namespace {
@@ -159,8 +163,23 @@ bool ServerNetworkHandler::applyFood(ServerPlayer &player, const ItemStack &item
     for (const FoodEffect &effect: food->getEffects())
         addEffect(player, (MobEffectId) effect.mEffectId, effect.mAmplifier, effect.mDurationTicks);
 
-    // cured effects (poison for the honey bottle) come only from the vanilla components
     const Tag *vanilla = vanillaFood(item);
+    const Tag *effects = vanilla == nullptr ? nullptr : vanilla->get("effects");
+    const Item *type = itemTypeOf(item);
+    // golden apples apply their effects in onConsumed
+    if (effects != nullptr && effects->isList() && dynamic_cast<const GoldenAppleItem *>(type) == nullptr
+        && dynamic_cast<const EnchantedGoldenAppleItem *>(type) == nullptr) {
+        static std::mt19937 random(std::random_device{}());
+        std::uniform_real_distribution<float> chance(0.0f, 1.0f);
+        for (const Tag &effect: effects->getList()) {
+            const int32_t id = effect.getInt("id");
+            const int32_t seconds = effect.getInt("duration");
+            if (isKnownMobEffect(id) && seconds > 0 && chance(random) < effect.getFloat("chance", 1.0f))
+                addEffect(player, (MobEffectId) id, effect.getInt("amplifier"), seconds * 20);
+        }
+    }
+
+    // cured effects (poison for the honey bottle) come only from the vanilla components
     const Tag *removed = vanilla == nullptr ? nullptr : vanilla->get("remove_effects");
     if (removed != nullptr && removed->isList()) {
         for (const Tag &effect: removed->getList())
@@ -496,20 +515,26 @@ void ServerNetworkHandler::_consumeHeldItem(ServerPlayer &player) {
     if (ate)
         playLevelSound(getLevelFor(player), LevelSoundEvent::BURP, player.getPosition());
 
+    const std::string convertsTo = usingConvertsTo(usedItem);
+    ItemStack container = convertsTo.empty() ? ItemStack::air() : createItemStack(convertsTo, 1);
     ItemStack remaining = inventory.getItemInHand();
     remaining.mCount -= 1;
     if (remaining.mCount <= 0) {
-        const std::string convertsTo = usingConvertsTo(usedItem);
-        remaining = ItemStack::air();
-        if (!convertsTo.empty()) {
-            remaining.mDefinition = mItemDefinitions.getDefinition(convertsTo);
-            remaining.mBlockDefinition = mBlockDefinitions.getDefinition(convertsTo);
-            remaining.mCount = remaining.mDefinition == nullptr ? 0 : 1;
-        }
+        remaining = std::move(container);
+        container = ItemStack::air();
     }
 
     inventory.setItemInHand(std::move(remaining));
-    player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, slot);
+    InventoryManager &manager = player.getInventoryManager();
+    manager.syncSlot(InventoryManager::InventoryId::Inventory, slot);
+    if (!container.isAir()) {
+        std::vector<int> touchedSlots;
+        const int overflow = inventory.addItemPartial(container, touchedSlots);
+        for (const int touched: touchedSlots)
+            manager.syncSlot(InventoryManager::InventoryId::Inventory, touched);
+        if (overflow > 0)
+            dropItem(getLevelFor(player), player.getPosition(), container, Vector3f(), ItemActor::DEFAULT_PICKUP_DELAY);
+    }
 
     player.startItemCooldown(usedItem, mCurrentTick);
     player.setAwaitingConsumableRelease();

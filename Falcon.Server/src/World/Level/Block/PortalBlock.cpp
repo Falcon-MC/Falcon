@@ -19,6 +19,8 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <tuple>
+#include <vector>
 
 FALCON_REGISTER_BLOCK(PortalBlock, 5);
 
@@ -64,7 +66,7 @@ void PortalBlock::onActorInside(ServerNetworkHandler &owner, Actor &actor, const
     (void) position;
     (void) state;
 
-    if (actor.getPortalCooldown() > 0)
+    if (actor.getPortalCooldown() > 0 || actor.getLastPortalTick() == owner.getCurrentTick())
         return;
 
     actor.setLastPortalTick(owner.getCurrentTick());
@@ -181,48 +183,58 @@ bool PortalBlock::findNearestPortal(Level &level, const Vector3i &origin, Vector
     int64_t bestDistance = 0;
     int64_t bestHeight = 0;
 
+    std::vector<std::tuple<int64_t, int32_t, int32_t>> columns;
     for (int32_t chunkX = minChunkX; chunkX <= maxChunkX; ++chunkX) {
         for (int32_t chunkZ = minChunkZ; chunkZ <= maxChunkZ; ++chunkZ) {
-            if (!level.isChunkResident(chunkX, chunkZ))
+            const int32_t nearX = std::clamp(origin.x, chunkX * 16, chunkX * 16 + 15);
+            const int32_t nearZ = std::clamp(origin.z, chunkZ * 16, chunkZ * 16 + 15);
+            const int64_t dx = (int64_t) nearX - origin.x;
+            const int64_t dz = (int64_t) nearZ - origin.z;
+            columns.emplace_back(dx * dx + dz * dz, chunkX, chunkZ);
+        }
+    }
+    std::sort(columns.begin(), columns.end());
+
+    for (const auto &[distanceToColumn, chunkX, chunkZ]: columns) {
+        if (found && distanceToColumn > bestDistance)
+            break;
+
+        if (!level.isChunkResident(chunkX, chunkZ)) {
+            if (!level.isChunkSaved(chunkX, chunkZ))
                 continue;
+            level.getChunk(chunkX, chunkZ);
+        }
 
-            for (int32_t localX = 0; localX < 16; ++localX) {
-                const int32_t x = (chunkX << 4) + localX;
+        const int32_t firstX = std::max(origin.x - PORTAL_SEARCH_RADIUS, chunkX * 16);
+        const int32_t lastX = std::min(origin.x + PORTAL_SEARCH_RADIUS, chunkX * 16 + 15);
+        const int32_t firstZ = std::max(origin.z - PORTAL_SEARCH_RADIUS, chunkZ * 16);
+        const int32_t lastZ = std::min(origin.z + PORTAL_SEARCH_RADIUS, chunkZ * 16 + 15);
 
-                if (x < origin.x - PORTAL_SEARCH_RADIUS || x > origin.x + PORTAL_SEARCH_RADIUS)
+        for (int32_t x = firstX; x <= lastX; ++x) {
+            for (int32_t z = firstZ; z <= lastZ; ++z) {
+                const int64_t dx = (int64_t) x - origin.x;
+                const int64_t dz = (int64_t) z - origin.z;
+                const int64_t distance = dx * dx + dz * dz;
+                if (found && distance > bestDistance)
                     continue;
 
-                for (int32_t localZ = 0; localZ < 16; ++localZ) {
-                    const int32_t z = (chunkZ << 4) + localZ;
-
-                    if (z < origin.z - PORTAL_SEARCH_RADIUS || z > origin.z + PORTAL_SEARCH_RADIUS)
+                for (int32_t y = minY; y <= maxY; ++y) {
+                    const BlockState *state = level.peekBlockPtr(x, y, z);
+                    if (state == nullptr || state->mName != PORTAL_IDENTIFIER)
                         continue;
 
-                    const int64_t deltaX = (int64_t) x - (int64_t) origin.x;
-                    const int64_t deltaZ = (int64_t) z - (int64_t) origin.z;
-                    const int64_t distance = deltaX * deltaX + deltaZ * deltaZ;
-
-                    if (found && distance > bestDistance)
+                    const BlockState *below = level.peekBlockPtr(x, y - 1, z);
+                    if (below != nullptr && below->mName == PORTAL_IDENTIFIER)
                         continue;
 
-                    for (int32_t y = minY; y <= maxY; ++y) {
-                        const BlockState *state = level.peekBlockPtr(x, y, z);
-                        if (state == nullptr || state->mName != PORTAL_IDENTIFIER)
-                            continue;
-
-                        const BlockState *below = level.peekBlockPtr(x, y - 1, z);
-                        if (below != nullptr && below->mName == PORTAL_IDENTIFIER)
-                            continue;
-
-                        const int64_t deltaY = (int64_t) origin.y - (int64_t) y;
-                        const int64_t height = deltaY * deltaY;
-
-                        if (!found || distance < bestDistance || (distance == bestDistance && height < bestHeight)) {
-                            found = true;
-                            bestDistance = distance;
-                            bestHeight = height;
-                            out = Vector3i(x, y, z);
-                        }
+                    const int64_t dy = (int64_t) origin.y - y;
+                    const int64_t height = dy * dy;
+                    if (!found || std::tuple(distance, height, chunkX, chunkZ, x, z, y)
+                                    < std::tuple(bestDistance, bestHeight, out.x >> 4, out.z >> 4, out.x, out.z, out.y)) {
+                        found = true;
+                        bestDistance = distance;
+                        bestHeight = height;
+                        out = Vector3i(x, y, z);
                     }
                 }
             }

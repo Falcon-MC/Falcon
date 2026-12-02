@@ -475,6 +475,7 @@ public:
 
     void consumeFood(int nutrition, float saturation);
 
+    void resetHunger();
     void resetHungerAndExperience();
 
     bool tickHunger(int tickDiff, int difficulty, bool naturalRegeneration);
