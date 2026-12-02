@@ -5,11 +5,13 @@
 #include "World/Actor/Misc/CushionActor.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Server/ServerPaths.h"
+#include "Scripting/BehaviorPackManager.h"
 #include "Protocol/Packets/PlayerAuthInputPacket.h"
 
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -43,11 +45,18 @@ namespace {
 class RideControlProbe {
 public:
     static void components(MobActor &mob, const json::Value &definition) {
-        mob.mComponents.clear();
-        mob.mRecentComponents.clear();
-        for (const std::string &key: definition.mKeys)
-            mob.mComponents[key] = definition.get(key);
-        mob.mComponentsDirty = false;
+        const auto packRoot = ServerPaths::getRoot() / "ride-test-pack";
+        std::filesystem::create_directories(packRoot / "entities");
+        {
+            std::ofstream entity(packRoot / "entities" / "mount.json");
+            entity << R"({"minecraft:entity":{"description":{"identifier":"test:mount"},"components":)"
+                   << json::stringify(definition) << "}}";
+        }
+        BehaviorPack pack;
+        pack.mPath = packRoot.string();
+        EntityDefinitions::loadPacks({pack});
+        mob.mDefinitionResolved = false;
+        mob.mComponentsDirty = true;
         RideControlSystem::reset(mob);
         mob.setOnGround(true);
         mob.setMotion(Vector3f(0, 0, 0));
