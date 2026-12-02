@@ -5,6 +5,7 @@
 #include "Scripting/BehaviorPackManager.h"
 #include "World/Actor/DamageCause.h"
 #include "World/Actor/Definition/EntityFilter.h"
+#include "World/Actor/Movement/PushableByEntity.h"
 #include "EntityDefinitionsJson.h"
 
 #include <algorithm>
@@ -333,6 +334,12 @@ namespace {
                             key == nullptr ? "death.attack.generic" : key, EntityFilter::compile(entry->get("filters"))});
                     }
                 }
+                break;
+            }
+            case ComponentId::PushableByEntity: {
+                auto presets = std::make_shared<PushableByEntityPresets>();
+                presets->refresh(&data);
+                result.mFields = std::move(presets);
                 break;
             }
             case ComponentId::PushThrough:

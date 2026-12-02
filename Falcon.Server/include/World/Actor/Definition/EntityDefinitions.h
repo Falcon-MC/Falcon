@@ -15,6 +15,7 @@
 #include <vector>
 
 struct BehaviorPack;
+struct PushableByEntityPresets;
 
 class EntityDefinitions {
 public:
@@ -202,7 +203,8 @@ public:
                      Equippable, DamageOverTime, Breathable, std::shared_ptr<const Timer>, Scheduler, AttackCooldown,
                      EntitySensor, EnvironmentSensor, HurtOnCondition, TargetNearbySensor, PushThrough,
                      MovementControl, StaticJump, NavigationCapabilities, Ageable,
-                     std::shared_ptr<const Breedable>, std::shared_ptr<const LookedAt>> mFields;
+                     std::shared_ptr<const Breedable>, std::shared_ptr<const LookedAt>,
+                     std::shared_ptr<const PushableByEntityPresets>> mFields;
     };
 
     using ComponentGroup = std::vector<Component>;

@@ -213,6 +213,7 @@ namespace {
                     "minecraft:movement.generic": {"max_turn": 17.5},
                     "minecraft:jump.static": {"jump_power": 0.5},
                     "minecraft:navigation.walk": {"can_walk": true, "can_swim": true},
+                    "minecraft:pushable_by_entity": {},
                     "minecraft:breathable": {"total_supply": 3.25, "breathes_water": true}
                 },
                 "component_groups": {
@@ -221,6 +222,9 @@ namespace {
                         "minecraft:movement": {"value": 0.5},
                         "minecraft:movement.basic": {"max_turn": 12.5},
                         "minecraft:navigation.generic": {"can_walk": false, "can_swim": false},
+                        "minecraft:pushable_by_entity": {"presets": [{"push_mode": "ball", "max_distance": 2.5,
+                            "require_collision_overlap": false, "filters": {"test": "is_family", "subject": "other",
+                            "value": "base"}}]},
                         "minecraft:breathable": {"total_supply": 2.5, "breathes_air": false}
                     },
                     "second": {
@@ -240,6 +244,7 @@ namespace {
         EntityDefinitions::loadPacks({pack});
         {
             CowActor actor(54321, "test:typed");
+            CowActor other(54322, "test:typed");
             const auto *definition = actor.getDefinition();
             require(definition != nullptr, "test pack entity did not load");
             const auto &filter = *definition->get("events")->get("test:family")->get("filters");
@@ -247,6 +252,8 @@ namespace {
                     "base pack components were not selected");
             require(actor.getMaxTurn() == 17.5f && actor.getJumpPower() == 0.5f && actor.canWalk() && actor.canSwim(),
                     "base movement settings were not selected");
+            require(actor.getPushPresets().mUsesOrdinaryFallback && &actor.getPushPresets() == &other.getPushPresets(),
+                    "mobs with the same definition did not share the compiled push settings");
             require(!EntityFilter::test(filter, arena.mOwner, actor), "the group filter matched the base family");
             require(actor.getAirSupply() == 65 && !actor.saveNbt().contains("Air"),
                     "the default air supply was rounded or saved incorrectly");
@@ -255,6 +262,11 @@ namespace {
                     "compiled fields were not applied with the group");
             require(actor.getMaxTurn() == 12.5f && !actor.canWalk() && actor.canSwim(),
                     "movement or navigation component precedence changed");
+            const auto &presets = actor.getPushPresets();
+            require(presets.mReach == 2.5f && !presets.mUsesOrdinaryFallback
+                            && PushableByEntity::findPreset(arena.mOwner, actor, presets, other) != nullptr
+                            && PushableByEntity::findPreset(arena.mOwner, actor, presets, actor) == nullptr,
+                    "compiled push mode, reach or filter did not follow the active group");
             require(actor.getAirSupply() == 50, "the first group did not replace the default air supply");
             actor.addComponentGroup("second");
             require(actor.getInventoryCapacity() == 12 && !EntityFilter::test(filter, arena.mOwner, actor),
@@ -270,6 +282,8 @@ namespace {
                     "removing the groups did not restore the base");
             require(actor.getMaxTurn() == 17.5f && actor.getJumpPower() == 0.5f && actor.canWalk() && actor.canSwim(),
                     "removing the groups did not restore movement settings");
+            require(actor.getPushPresets().mUsesOrdinaryFallback && actor.getPushPresets().mPresets.empty(),
+                    "removing the push group did not restore the ordinary default");
             require(actor.getAirSupply() == 65, "removing the groups did not restore the base air supply");
 
             actor.setAirSupply(17);
@@ -285,7 +299,7 @@ namespace {
 
             const Tag saved = actor.saveNbt();
             require(saved.getShort("Air", 0) == -4, "the air supply did not use its existing save field");
-            CowActor reloaded(54322, "test:typed");
+            CowActor reloaded(54323, "test:typed");
             reloaded.loadNbt(saved);
             reloaded.moveToLevel(*arena.mLevel);
             require(reloaded.getAirSupply() == -4, "loading a saved air supply before attachment lost it");

@@ -1042,6 +1042,5 @@ private:
     const json::Value *mCelebrationComponent = nullptr;
     mutable DefinitionPhysics mDefinitionPhysics;
     mutable bool mDefinitionPhysicsStale = true;
-    mutable PushableByEntityPresets mPushPresets;
     bool mDeathExperienceTaken = false;
 };

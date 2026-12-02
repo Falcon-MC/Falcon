@@ -1415,8 +1415,9 @@ const MobActor::DefinitionPhysics &MobActor::_getDefinitionPhysics() const {
 }
 
 const PushableByEntityPresets &MobActor::getPushPresets() const {
-    mPushPresets.refresh(getComponent(ComponentId::PushableByEntity));
-    return mPushPresets;
+    static const PushableByEntityPresets noPresets;
+    const auto *fields = _fields<std::shared_ptr<const PushableByEntityPresets>>(ComponentId::PushableByEntity);
+    return fields == nullptr ? noPresets : **fields;
 }
 
 float MobActor::getPushThrough() const {
