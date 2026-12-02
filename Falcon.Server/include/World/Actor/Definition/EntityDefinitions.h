@@ -49,7 +49,14 @@ public:
     };
 
     struct Equippable {
-        size_t mSlots = 0;
+        struct Slot {
+            bool mBody;
+            std::optional<BehaviorItems> mAccepted;
+            const json::Value *mOnEquip;
+            const json::Value *mOnUnequip;
+        };
+
+        std::vector<Slot> mSlots;
     };
 
     struct Ageable {

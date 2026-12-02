@@ -360,9 +360,18 @@ namespace {
                 break;
             }
             case ComponentId::Equippable: {
-                const auto *slots = data.get("slots");
-                result.mFields = EntityDefinitions::Equippable{
-                    slots != nullptr && slots->isArray() ? slots->mArray.size() : 0};
+                constexpr int32_t BODY_SLOT = 1;
+                auto &entries = result.mFields.emplace<EntityDefinitions::Equippable>().mSlots;
+                if (const auto *slots = data.get("slots"); slots != nullptr && slots->isArray()) {
+                    entries.reserve(slots->mArray.size());
+                    for (const auto &slot: slots->mArray) {
+                        const auto *number = slot->get("slot");
+                        const auto *accepted = slot->get("accepted_items");
+                        entries.push_back({number != nullptr && number->integer(-1) == BODY_SLOT,
+                            accepted == nullptr ? std::nullopt : std::optional<BehaviorItems>(std::in_place, accepted),
+                            slot->get("on_equip"), slot->get("on_unequip")});
+                    }
+                }
                 break;
             }
             case ComponentId::Ageable: {

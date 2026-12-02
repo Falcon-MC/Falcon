@@ -180,7 +180,6 @@ namespace {
             {"minecraft:air_drag_modifier", "minecraft:air_drag_modifier", 0.0f, 256.0f, 1.0f}};
     const char *const LEGACY_ZOMBIE_PIGMAN = "minecraft:pig_zombie";
     const char *const ZOMBIE_PIGMAN = "minecraft:zombie_pigman";
-    const int32_t EQUIPPABLE_BODY_SLOT = 1;
     // bounds the slots a pack lists
     const int32_t MAX_EQUIPPABLE_SLOTS = 64;
     const float INACTIVITY_PLAYER_RANGE_SQUARED = 32.0f * 32.0f;
@@ -1464,9 +1463,13 @@ bool MobActor::_isMountInventory() const {
     return inventory != nullptr && inventory->mMount;
 }
 
-int MobActor::_equippableSlotCount() const {
+size_t MobActor::getEquippableSlotCount() const {
     const auto *equippable = _fields<EntityDefinitions::Equippable>(ComponentId::Equippable);
-    return equippable == nullptr ? 0 : (int) std::min(equippable->mSlots, (size_t) MAX_EQUIPPABLE_SLOTS);
+    return equippable == nullptr ? 0 : equippable->mSlots.size();
+}
+
+int MobActor::_equippableSlotCount() const {
+    return (int) std::min(getEquippableSlotCount(), (size_t) MAX_EQUIPPABLE_SLOTS);
 }
 
 Container *MobActor::getEntityContainer() {
@@ -1515,14 +1518,10 @@ Container &MobActor::getInventoryContainer() {
 
 std::vector<ItemStack> MobActor::getEquippableItems() const {
     std::vector<ItemStack> items;
-    const json::Value *equippable = getComponent(ComponentId::Equippable);
-    const json::Value *slots = equippable == nullptr ? nullptr : equippable->get("slots");
-    if (slots == nullptr || !slots->isArray())
-        return items;
-
-    const size_t count = std::min(slots->mArray.size(), (size_t) MAX_EQUIPPABLE_SLOTS);
-    for (size_t index = 0; index < count; ++index)
-        items.push_back(_equippableItem((int32_t) index));
+    const int count = _equippableSlotCount();
+    items.reserve((size_t) count);
+    for (int index = 0; index < count; ++index)
+        items.push_back(_equippableItem(index));
     return items;
 }
 
@@ -1543,10 +1542,11 @@ void MobActor::onEquippableItemsChanged(ServerNetworkHandler &owner, const std::
             continue;
 
         changed = true;
-        const json::Value *slot = _equippableSlot((int32_t) index);
+        // An earlier trigger may have changed the active component group.
+        const auto *slot = _equippableSlot((int32_t) index);
         if (slot == nullptr || previous.isAir() == current.isAir())
             continue;
-        EntityEvents::fireTrigger(owner, *this, slot->get(current.isAir() ? "on_unequip" : "on_equip"), changer);
+        EntityEvents::fireTrigger(owner, *this, current.isAir() ? slot->mOnUnequip : slot->mOnEquip, changer);
     }
 
     if (changed)
@@ -2223,18 +2223,16 @@ bool MobActor::_tryInteract(ServerNetworkHandler &owner, ServerPlayer &player) {
     return false;
 }
 
-const json::Value *MobActor::_equippableSlot(int32_t index) const {
-    const json::Value *equippable = getComponent(ComponentId::Equippable);
-    const json::Value *slots = equippable == nullptr ? nullptr : equippable->get("slots");
-    if (slots == nullptr || !slots->isArray() || index < 0 || (size_t) index >= slots->mArray.size())
+const EntityDefinitions::Equippable::Slot *MobActor::_equippableSlot(int32_t index) const {
+    const auto *equippable = _fields<EntityDefinitions::Equippable>(ComponentId::Equippable);
+    if (equippable == nullptr || index < 0 || (size_t) index >= equippable->mSlots.size())
         return nullptr;
-    return slots->mArray[(size_t) index].get();
+    return &equippable->mSlots[(size_t) index];
 }
 
 bool MobActor::_isBodySlot(int32_t index) const {
-    const json::Value *slot = _equippableSlot(index);
-    const json::Value *number = slot == nullptr ? nullptr : slot->get("slot");
-    return number != nullptr && number->integer(-1) == EQUIPPABLE_BODY_SLOT;
+    const auto *slot = _equippableSlot(index);
+    return slot != nullptr && slot->mBody;
 }
 
 bool MobActor::_equipFromHand(ServerNetworkHandler &owner, ServerPlayer &player, const std::string &slotName) {
@@ -2255,18 +2253,17 @@ bool MobActor::_equipFromHand(ServerNetworkHandler &owner, ServerPlayer &player,
     }
 
     const int32_t inventorySlot = (int32_t) std::strtol(slotName.c_str(), nullptr, 10);
-    const json::Value *slot = _equippableSlot(inventorySlot);
+    const auto *slot = _equippableSlot(inventorySlot);
     if (slot == nullptr || !_equippableItem(inventorySlot).isAir())
         return false;
 
-    const json::Value *accepted = slot->get("accepted_items");
-    if (accepted != nullptr && !BehaviorItems(accepted).contains(held))
+    if (slot->mAccepted && !slot->mAccepted->contains(held))
         return false;
 
     _setEquippableItem(inventorySlot, std::move(held));
     player.consumeOneHeldItem();
     getEquipment().broadcast(owner, *this);
-    EntityEvents::fireTrigger(owner, *this, slot->get("on_equip"), &player);
+    EntityEvents::fireTrigger(owner, *this, slot->mOnEquip, &player);
     return true;
 }
 
@@ -2284,9 +2281,8 @@ void MobActor::_setEquippableItem(int32_t index, ItemStack item) {
 }
 
 bool MobActor::_acceptsInEquippableSlot(int32_t index, const ItemStack &item) const {
-    const json::Value *slot = _equippableSlot(index);
-    const json::Value *accepted = slot == nullptr ? nullptr : slot->get("accepted_items");
-    return accepted == nullptr || BehaviorItems(accepted).contains(item);
+    const auto *slot = _equippableSlot(index);
+    return slot == nullptr || !slot->mAccepted || slot->mAccepted->contains(item);
 }
 
 void MobActor::_dropEquipmentSlot(ServerNetworkHandler &owner, const std::string &slotName, float yOffset) {
@@ -2311,9 +2307,8 @@ void MobActor::_dropEquipmentSlot(ServerNetworkHandler &owner, const std::string
     owner.dropItem(level, dropPosition, item, ItemActorHandler::randomDropMotion(),
                    ItemActorHandler::DROP_PICKUP_DELAY);
 
-    const json::Value *slot = _equippableSlot(inventorySlot);
-    if (slot != nullptr)
-        EntityEvents::fireTrigger(owner, *this, slot->get("on_unequip"));
+    if (const auto *slot = _equippableSlot(inventorySlot))
+        EntityEvents::fireTrigger(owner, *this, slot->mOnUnequip);
 }
 
 std::vector<ItemStack> MobActor::rollLoot(ServerNetworkHandler &owner, const std::string &path, const Actor *killed) {
