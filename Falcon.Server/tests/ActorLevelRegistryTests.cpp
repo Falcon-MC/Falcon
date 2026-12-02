@@ -3,6 +3,7 @@
 #include "World/Actor/Actor.h"
 #include "World/Actor/Component/ActorComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
+#include "World/Actor/Component/ActorOwnerComponent.h"
 #include "World/Actor/Misc/PaintingActor.h"
 #include "World/Actor/Mob/Hostile/SlimeActor.h"
 #include "World/Actor/Movement/ActorMovementSystem.h"
@@ -391,6 +392,33 @@ namespace {
                 "landing must observe the committed position before resetting fall distance");
     }
 
+    void ownerFollowsTheActor() {
+        Level overworld("owner-overworld", 1);
+        SlimeActor actor(41, "minecraft:slime");
+        actor.setOwnerUniqueId(501);
+        actor.moveToLevel(overworld);
+        const auto initial = actor.getLevelEntity();
+        require(initial.get<ActorOwnerComponent>().mUniqueId == 501,
+                "attaching a mob did not preserve the detached owner");
+        initial.get<ActorOwnerComponent>().mUniqueId = 702;
+        require(actor.getOwnerUniqueId() == 702 && actor.saveNbt().getLong("OwnerNew", -1) == 702,
+                "registry owner did not reach the facade and save");
+        {
+            Level nether("owner-nether", 1, 0, DimensionType::Nether);
+            actor.moveToLevel(nether);
+            require(!initial && actor.getLevelEntity().get<ActorOwnerComponent>().mUniqueId == 702,
+                    "the mob lost its owner during transfer");
+        }
+        require(!actor.getLevelEntity() && actor.getOwnerUniqueId() == 702,
+                "level teardown discarded the detached owner");
+
+        ServerActor restored(42, "test:actor");
+        restored.loadNbt(actor.saveNbt());
+        restored.moveToLevel(overworld);
+        require(restored.getLevelEntity().get<ActorOwnerComponent>().mUniqueId == 702,
+                "loading a detached save discarded the owner");
+    }
+
     void registryFollowsTheLevel() {
         Level destination("registry-destination", 1);
         TestActor incoming(11);
@@ -441,6 +469,7 @@ int main() {
         velocityStaysInMovementOrder();
         pushTransferCommitsToDestination();
         collisionCommitsClippedState();
+        ownerFollowsTheActor();
         registryFollowsTheLevel();
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

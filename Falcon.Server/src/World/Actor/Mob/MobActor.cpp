@@ -1018,6 +1018,7 @@ void MobActor::_tickBreakBlocks(ServerNetworkHandler &owner) {
 }
 
 void MobActor::_transferLevelEntityState(entt::handle destination) const {
+    ServerActor::_transferLevelEntityState(destination);
     destination.emplace<MobBreedingStateComponent>(_breedingState());
     const auto source = getLevelEntity();
     const auto *state = source ? source.try_get<DamageOverTimeComponent>() : &mDetachedDamageOverTime;
@@ -1032,11 +1033,13 @@ void MobActor::_transferLevelEntityState(entt::handle destination) const {
 }
 
 void MobActor::_commitLevelEntityState() noexcept {
+    ServerActor::_commitLevelEntityState();
     mDetachedGoalSelector.reset();
     mDetachedEquipment.reset();
 }
 
 void MobActor::_detachLevelEntityState() noexcept {
+    ServerActor::_detachLevelEntityState();
     mDetachedBreedingState = _breedingState();
     const auto source = getLevelEntity();
     if (mGoalSelector != nullptr)

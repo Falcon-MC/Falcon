@@ -1,6 +1,7 @@
 #pragma once
 
 #include "World/Actor/Actor.h"
+#include "World/Actor/Component/ActorOwnerComponent.h"
 #include "World/Actor/ActorPropertySchema.h"
 #include "World/Actor/ActorPropertyValues.h"
 #include "World/Actor/ActorSize.h"
@@ -374,11 +375,11 @@ public:
     }
 
     void setOwnerUniqueId(int64_t owner) {
-        mOwnerUniqueId = owner;
+        mActorOwner->mUniqueId = owner;
     }
 
     int64_t getOwnerUniqueId() const {
-        return mOwnerUniqueId;
+        return mActorOwner->mUniqueId;
     }
 
     void setOwnerPlayerHandle(uint32_t handle) {
@@ -524,6 +525,10 @@ public:
     virtual void loadNbt(const Tag &data);
 
 protected:
+    void _transferLevelEntityState(entt::handle destination) const override;
+    void _commitLevelEntityState() noexcept override;
+    void _detachLevelEntityState() noexcept override;
+
     // the component of an entity whose definition has no minecraft:projectile
     virtual ProjectileComponent _undefinedProjectileComponent() const {
         return ProjectileComponent();
@@ -553,7 +558,8 @@ private:
     std::unordered_map<uint64_t, MoveSent> mMovesSent;
     const CustomActorDefinition *mDefinition = nullptr;
     bool mIsProjectile = false;
-    int64_t mOwnerUniqueId = -1;
+    ActorOwnerComponent mDetachedActorOwner;
+    ActorOwnerComponent *mActorOwner = &mDetachedActorOwner;
     uint32_t mOwnerPlayerHandle = 0xFFFFFFFF;
     int32_t mLifetimeTicks = 0;
     // -1: no limited life

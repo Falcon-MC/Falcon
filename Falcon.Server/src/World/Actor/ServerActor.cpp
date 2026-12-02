@@ -20,6 +20,9 @@
 #include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Scripting/Content/CustomContentRegistry.h"
 
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
+
 #include <algorithm>
 #include <cmath>
 
@@ -72,6 +75,19 @@ namespace {
 
 ServerActor::ServerActor(uint64_t runtimeId, const std::string &identifier)
         : Actor(runtimeId), mIdentifier(identifier) {}
+
+void ServerActor::_transferLevelEntityState(entt::handle destination) const {
+    destination.emplace<ActorOwnerComponent>(*mActorOwner);
+}
+
+void ServerActor::_commitLevelEntityState() noexcept {
+    mActorOwner = &getLevelEntity().get<ActorOwnerComponent>();
+}
+
+void ServerActor::_detachLevelEntityState() noexcept {
+    mDetachedActorOwner = *mActorOwner;
+    mActorOwner = &mDetachedActorOwner;
+}
 
 void ServerActor::tick(ServerNetworkHandler &owner) {
     owner.getProfiler().beginSection(ProfilerSection::ActorEnvironment);
@@ -396,7 +412,7 @@ Tag ServerActor::saveNbt() const {
         data.putString("CustomName", mNameTag);
     data.putByte("Persistent", mPersistent ? 1 : 0);
     // the game's key for any actor's owner: a mob saved after this writes its tamer over it
-    data.putLong("OwnerNew", mOwnerUniqueId);
+    data.putLong("OwnerNew", getOwnerUniqueId());
     saveTags(data);
 
     if (hasPassengers()) {
@@ -465,7 +481,7 @@ void ServerActor::loadNbt(const Tag &data) {
 
     mNameTag = data.getString("CustomName", data.getString("NameTag", mNameTag));
     mPersistent = data.getByte("Persistent", 1) != 0;
-    mOwnerUniqueId = data.getLong("OwnerNew", mOwnerUniqueId);
+    setOwnerUniqueId(data.getLong("OwnerNew", getOwnerUniqueId()));
 
     loadTags(data);
 
