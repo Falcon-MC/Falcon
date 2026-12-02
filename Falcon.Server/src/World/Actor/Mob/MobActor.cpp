@@ -3293,8 +3293,7 @@ void MobActor::dropLoot(ServerNetworkHandler &owner, Level &level, const ServerP
     if (isRiding()) {
         if (const Actor *vehicle = RideSystem::resolve(owner, getVehicleId())) {
             const std::string type = vehicle->getIdentifier();
-            const size_t colon = type.find(':');
-            context.mVehicleType = colon == std::string::npos ? type : type.substr(colon + 1);
+            context.mVehicleType = type.find(':') == std::string::npos ? "minecraft:" + type : type;
         }
     }
     if (killer != nullptr)

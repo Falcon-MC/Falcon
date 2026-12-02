@@ -22,7 +22,7 @@ struct LootContext {
     bool mKilledByPet = false;
     bool mOnFire = false;
     bool mIsBaby = false;
-    // what the dead mob was riding, without the namespace; empty when nothing
+    // what the dead mob was riding, with its namespace (minecraft:chicken); empty when nothing
     std::string mVehicleType;
     // the dead mob, for its properties
     const ServerActor *mEntity = nullptr;

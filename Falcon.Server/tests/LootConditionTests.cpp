@@ -1,7 +1,9 @@
+#include "World/Level/Storage/Loot/LootCondition.h"
 #include "World/Level/Storage/Loot/LootContext.h"
 #include "World/Level/Storage/Loot/LootTableRegistry.h"
 
 #include <iostream>
+#include <memory>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -37,10 +39,33 @@ namespace {
             const std::string name(table);
             require(discDrops(table, false, "") == 0, name + ": an adult zombie dropped the disc");
             require(discDrops(table, true, "") == 0, name + ": a baby on foot dropped the disc");
-            require(discDrops(table, false, "chicken") == 0, name + ": an adult on a chicken dropped the disc");
-            require(discDrops(table, true, "spider") == 0, name + ": a baby on a spider dropped the disc");
-            require(discDrops(table, true, "chicken") == 50, name + ": a chicken jockey did not drop the disc");
+            require(discDrops(table, false, "minecraft:chicken") == 0, name + ": an adult on a chicken dropped the disc");
+            require(discDrops(table, true, "minecraft:spider") == 0, name + ": a baby on a spider dropped the disc");
+            require(discDrops(table, true, "minecraft:chicken") == 50, name + ": a chicken jockey did not drop the disc");
+            // a pack's own chicken is not the vanilla one
+            require(discDrops(table, true, "mypack:chicken") == 0, name + ": a baby on a pack's chicken dropped the disc");
         }
+    }
+
+    bool passengerOf(const char *entityType, const std::string &vehicle) {
+        const std::unique_ptr<json::Value> definition = json::parse(std::string("{\"condition\":\"passenger_of_entity\",\"entity_type\":\"")
+                                                   + entityType + "\"}");
+        const std::unique_ptr<LootCondition> condition = LootCondition::create(*definition);
+        require(condition != nullptr, "passenger_of_entity was not understood");
+        std::mt19937 random(3);
+        LootContext context(random);
+        context.mVehicleType = vehicle;
+        return condition->test(context);
+    }
+
+    // entity_type without a namespace means the vanilla entity; a pack's entity is only matched by its full name
+    void passengerOfEntityKeepsTheNamespace() {
+        require(passengerOf("chicken", "minecraft:chicken"), "chicken did not match minecraft:chicken");
+        require(passengerOf("minecraft:chicken", "minecraft:chicken"), "minecraft:chicken did not match itself");
+        require(!passengerOf("chicken", "mypack:chicken"), "chicken matched mypack:chicken");
+        require(!passengerOf("minecraft:chicken", "mypack:chicken"), "minecraft:chicken matched mypack:chicken");
+        require(passengerOf("mypack:chicken", "mypack:chicken"), "mypack:chicken did not match itself");
+        require(!passengerOf("mypack:chicken", "minecraft:chicken"), "mypack:chicken matched minecraft:chicken");
     }
 
     int countOf(const char *table, const char *item) {
@@ -68,6 +93,7 @@ namespace {
 int main() {
     try {
         lavaChickenDiscOnlyFromChickenJockeys();
+        passengerOfEntityKeepsTheNamespace();
         copperGolemPoppyOnlyWithAFlower();
     } catch (const std::exception &error) {
         std::cerr << "FAIL: " << error.what() << std::endl;

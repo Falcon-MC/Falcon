@@ -15,6 +15,11 @@ namespace {
         const size_t separator = name.find(':');
         return separator == std::string::npos ? name : name.substr(separator + 1);
     }
+
+    // an entity named without a namespace is a vanilla one
+    std::string qualified(const std::string &name) {
+        return name.empty() || name.find(':') != std::string::npos ? name : "minecraft:" + name;
+    }
 }
 
 std::unique_ptr<LootCondition> LootCondition::create(const json::Value &definition) {
@@ -153,7 +158,7 @@ bool IsBabyCondition::test(const LootContext &context) const {
 PassengerOfEntityCondition::PassengerOfEntityCondition(const json::Value &definition) {
     const json::Value *type = definition.get("entity_type");
     if (type != nullptr)
-        mEntityType = withoutNamespace(type->string());
+        mEntityType = qualified(type->string());
 }
 
 bool PassengerOfEntityCondition::test(const LootContext &context) const {
