@@ -6,6 +6,7 @@
 #include "World/Actor/Component/GoalSelectorComponent.h"
 #include "World/Actor/Component/MobMovementControlComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
+#include "World/Actor/Component/ActorOwnerComponent.h"
 #include "World/Actor/Misc/ExperienceOrbActor.h"
 #include "World/Actor/Misc/PaintingActor.h"
 #include "World/Actor/Mob/Hostile/SlimeActor.h"
@@ -1213,6 +1214,40 @@ namespace {
                 "a direct mob tick deferred its goal, jump or body rotation");
     }
 
+    void ownerFollowsTheActor() {
+        Level overworld("owner-overworld", 1);
+        SlimeActor actor(41, "minecraft:slime");
+        actor.setOwnerUniqueId(501);
+        actor.moveToLevel(overworld);
+        const auto initial = actor.getLevelEntity();
+        require(initial.get<ActorOwnerComponent>().mUniqueId == 501,
+                "attaching a mob did not preserve the detached owner");
+        initial.get<ActorOwnerComponent>().mUniqueId = 702;
+        require(actor.getOwnerUniqueId() == 702, "registry owner did not reach the mob facade");
+        require(actor.saveNbt().getLong("OwnerNew", 0) == MobActor::NO_OWNER,
+                "the mob save must use the tame owner field");
+        {
+            Level nether("owner-nether", 1, 0, DimensionType::Nether);
+            actor.moveToLevel(nether);
+            require(!initial && actor.getLevelEntity().get<ActorOwnerComponent>().mUniqueId == 702,
+                    "the mob lost its owner during transfer");
+        }
+        require(!actor.getLevelEntity() && actor.getOwnerUniqueId() == 702,
+                "level teardown discarded the detached owner");
+
+        ServerActor ordinary(42, "test:actor");
+        ordinary.moveToLevel(overworld);
+        ordinary.getLevelEntity().get<ActorOwnerComponent>().mUniqueId = 702;
+        const Tag saved = ordinary.saveNbt();
+        require(saved.getLong("OwnerNew", -1) == 702, "registry owner did not reach the ordinary actor save");
+
+        ServerActor restored(43, "test:actor");
+        restored.loadNbt(saved);
+        restored.moveToLevel(overworld);
+        require(restored.getLevelEntity().get<ActorOwnerComponent>().mUniqueId == 702,
+                "loading a detached save discarded the owner");
+    }
+
     void registryFollowsTheLevel() {
         Level destination("registry-destination", 1);
         TestActor incoming(11);
@@ -1286,6 +1321,7 @@ int main() {
         managedMobWithoutGoalsStillRunsTargetSyncAndControls();
         mobAiRequestsRecheckOwnershipAndRegistry();
         directMobAiKeepsItsInlineOrder();
+        ownerFollowsTheActor();
         registryFollowsTheLevel();
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
