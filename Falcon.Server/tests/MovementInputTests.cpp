@@ -1,6 +1,7 @@
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/Passive/CowActor.h"
 #include "World/Actor/Movement/ActorMovementSystem.h"
+#include "World/Actor/Movement/ActorMovementTickNeededComponent.h"
 #include "World/Actor/Movement/PreMoveTravelVelocitySystem.h"
 #include "World/Actor/Movement/ServerPlayerMovementComponent.h"
 #include "World/Actor/Movement/PlayerMovementSimulator.h"
@@ -10,12 +11,15 @@
 #include "World/Actor/Movement/Systems/PlayerPredictionSystem.h"
 #include "World/Actor/Movement/Systems/ClientAcceptanceSystem.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Actor/RideSystem.h"
+#include "World/Actor/Vehicle/MinecartActor.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Network/Handler/MovementHandler.h"
 #include "Server/PropertiesSettings.h"
 #include "Server/ServerPaths.h"
 #include "Scripting/BehaviorPackManager.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
+#include "World/Level/Block/BaseRailBlock.h"
 #include "World/Level/Block/WaterBlock.h"
 #include "World/Level/Block/LavaBlock.h"
 #include "World/Level/Block/Systems/LiquidBlocksFetch.h"
@@ -24,6 +28,9 @@
 #include "Protocol/Packets/PlayerAuthInputPacket.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "Core/Debug/BedrockLog.h"
+
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
 
 #include <chrono>
 #include <filesystem>
@@ -1344,6 +1351,64 @@ namespace {
         EntityDefinitions::loadPacks({});
     }
 
+    void checkMinecartCatchup() {
+        ServerNetworkHandler owner("Minecart movement regression", "", 1);
+        NetworkIdentifier id;
+        ServerPlayer &rider = owner.getPlayers().try_emplace(id, id, 1035).first->second;
+        Level &level = owner.getLevelFor(rider);
+        loadChunksAround(level, 0, 0);
+        rider.moveToLevel(level);
+        rider.setLoginState(ServerPlayer::LoginState::Spawned);
+        rider.setGameType((int32_t) GameType::Creative);
+        Tag rail = Tag::ofCompound();
+        rail.putInt("rail_direction", BaseRailBlock::STRAIGHT_EAST_WEST);
+        for (int x = 1; x < 12; ++x) {
+            level.setBlockState(x, 249, 4, BlockState("minecraft:stone"));
+            level.setBlockState(x, 250, 4, BlockState("minecraft:rail", rail));
+        }
+
+        auto cartOwner = std::make_unique<MinecartActor>(1036, "minecraft:minecart");
+        auto &cart = *cartOwner;
+        cart.moveToLevel(level);
+        cart.setPosition(Vector3f(2.5f, 250.0f, 4.5f));
+        cart.setMotion(Vector3f(0.25f, 0.0f, 0.0f));
+        owner.getActors().emplace(cart.getUniqueId(), std::move(cartOwner));
+        cart._addPassenger(rider.getUniqueId());
+        rider._setVehicleId(cart.getUniqueId());
+        RideSystem::syncPassengerPositions(owner, cart);
+
+        MovementInputProbe::step(owner, rider, 1, 0.0, false);
+        for (int64_t tick = 201; tick <= 203; ++tick) {
+            auto packet = input(tick, 3.0f + (float) (tick - 201));
+            packet.mPosition.z = 4.5f;
+            MovementInputProbe::receive(owner, id, packet);
+        }
+        MovementInputProbe::step(owner, rider, 6, 50.0, false);
+        require(rider.getMovementInputs().lastProcessedTick() == 201 && cart.getPosition().x == 2.5f,
+                "The world step consumed an extra rider input or advanced the cart early");
+
+        owner.tickActors();
+        const float ordinaryX = cart.getPosition().x;
+        const int32_t lifetime = cart.getLifetimeTicks();
+        require(ordinaryX > 2.5f && lifetime == 1, "The ordinary minecart tick did not move");
+
+        std::vector<float> positionsDuringInput;
+        auto &move = owner.getEventBus().before().mPlayerMove;
+        const auto observer = move.subscribe([&](PlayerMoveBeforeEvent &) {
+            positionsDuringInput.push_back(cart.getPosition().x);
+        });
+        MovementInputProbe::catchup(owner);
+        move.unsubscribe(observer);
+        require(rider.getMovementInputs().lastProcessedTick() == 203 && positionsDuringInput.size() == 2
+                        && positionsDuringInput.front() == ordinaryX
+                        && positionsDuringInput.back() > ordinaryX
+                        && cart.getPosition().x > positionsDuringInput.back(),
+                "The cart did not advance once per input before the next catch-up round");
+        require(cart.getLifetimeTicks() == lifetime && rider.getPosition().x == cart.getPosition().x
+                        && !cart.getLevelEntity().all_of<ActorMovementTickNeededComponent>(),
+                "The catch-up rounds repeated a world tick, left the passenger behind or kept the movement marker");
+    }
+
     void checkServerPipeline() {
         ServerNetworkHandler owner("Input regression", "", 2);
         const auto path = ServerPaths::getRoot() / "timeline.properties";
@@ -1853,6 +1918,7 @@ int main() {
         checkCorrectionDiagnostics();
         checkServerPipeline();
         checkPostMovePlayerPush(directory);
+        checkMinecartCatchup();
         checkSimulationSettings();
         checkTravelPhysics();
         checkTravelReplay();

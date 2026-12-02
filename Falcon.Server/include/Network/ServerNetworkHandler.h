@@ -1314,7 +1314,9 @@ private:
 
     bool _applyPendingPlayerMove(ServerPlayer &player);
 
-    bool _consumePlayerMovementInput(ServerPlayer &player);
+    enum class PlayerMovementInputResult { Empty, Consumed, Committed };
+
+    PlayerMovementInputResult _consumePlayerMovementInput(ServerPlayer &player);
 
     void _tickPlayer(ServerPlayer &player);
 

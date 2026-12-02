@@ -47,7 +47,8 @@ enum class ActorTypeFlag : uint16_t {
     ProjectileActorFlagComponent = 1 << 5,
     ThrownProjectileActorFlagComponent = 1 << 6,
     ArrowFlagComponent = 1 << 7,
-    FireworksRocketFlagComponent = 1 << 8
+    FireworksRocketFlagComponent = 1 << 8,
+    MinecartFlagComponent = 1 << 9
 };
 
 class Actor {
