@@ -3,6 +3,7 @@
 #include "Core/Math/MathConstants.h"
 #include "World/Actor/ActorClassRegistry.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/RideSystem.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Inventory/PlayerInventory.h"
 #include "World/Item/ItemEnchantments.h"
@@ -225,14 +226,16 @@ bool FishingHookActor::_anglerKeepsHook(const ServerPlayer &angler) const {
 }
 
 void FishingHookActor::_tickHooked(ServerNetworkHandler &owner) {
-    ServerActor *hooked = owner.getActor(mHookedUniqueId);
+    Actor *hooked = RideSystem::resolve(owner, mHookedUniqueId);
     if (hooked == nullptr || !hooked->isAlive() || !hooked->sharesLevelWith(*this)) {
         _setHooked(owner, 0);
         return;
     }
 
     Vector3f position = hooked->getPosition();
-    position.y += hooked->getSize().mHeight * HOOKED_HEIGHT_RATIO;
+    const ServerPlayer *player = dynamic_cast<const ServerPlayer *>(hooked);
+    const float height = player != nullptr ? player->getBodyHeight() : static_cast<ServerActor *>(hooked)->getSize().mHeight;
+    position.y += height * HOOKED_HEIGHT_RATIO;
     setPosition(position);
     setMotion(hooked->getMotion());
     owner.broadcastActorMove(*this);
@@ -295,6 +298,21 @@ void FishingHookActor::_move(ServerNetworkHandler &owner, Level &level, float wa
 }
 
 void FishingHookActor::_tryHookActor(ServerNetworkHandler &owner, const Vector3f &from, const Vector3f &to) {
+    for (auto &entry: owner.getPlayers()) {
+        ServerPlayer &player = entry.second;
+        if (!player.isSpawned() || player.isDead() || player.isSpectator() || !player.isRiding()
+            || player.getUniqueId() == getOwnerUniqueId() || !player.sharesLevelWith(*this))
+            continue;
+
+        const Vector3f &position = player.getPosition();
+        const float width = player.getBodyWidth();
+        const float height = player.getBodyHeight();
+        if (containsPoint(position, width, height, to) || containsPoint(position, width, height, from)) {
+            _setHooked(owner, player.getUniqueId());
+            return;
+        }
+    }
+
     for (auto &entry: owner.getActors()) {
         MobActor *mob = dynamic_cast<MobActor *>(entry.second.get());
         if (mob == nullptr || !mob->isAlive() || !mob->sharesLevelWith(*this))
@@ -446,9 +464,13 @@ int32_t FishingHookActor::retrieve(ServerNetworkHandler &owner, ServerPlayer &an
 
     int32_t durability = 0;
     if (mHookedUniqueId != 0) {
-        ServerActor *hooked = owner.getActor(mHookedUniqueId);
-        if (hooked != nullptr && hooked->isAlive() && _allowReel(owner, angler, hooked)) {
-            _pullTowards(owner, *hooked, angler);
+        Actor *hooked = RideSystem::resolve(owner, mHookedUniqueId);
+        if (hooked != nullptr && hooked->isAlive() && hooked->sharesLevelWith(*this)
+            && _allowReel(owner, angler, hooked)) {
+            if (hooked->isRiding())
+                RideSystem::dismount(owner, *hooked, false);
+            else
+                _pullTowards(owner, *hooked, angler);
             durability = DURABILITY_ACTOR;
         }
     } else if (mNibble > 0 && _allowReel(owner, angler, nullptr)) {

@@ -78,7 +78,7 @@ void ServerNetworkHandler::_applyPendingPlayerMove(ServerPlayer &player) {
 }
 
 void ServerNetworkHandler::_tickPlayer(ServerPlayer &player) {
-    if (player.getLoginState() < ServerPlayer::LoginState::StartGameSent)
+    if (player.getLoginState() < ServerPlayer::LoginState::StartGameSent || player.isWatchingEndCredits())
         return;
 
     ProfiledPlayerScope playerScope(mProfiler, player);

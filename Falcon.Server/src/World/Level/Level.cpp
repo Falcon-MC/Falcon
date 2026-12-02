@@ -1623,6 +1623,13 @@ bool Level::requestChunkAsync(int32_t chunkX, int32_t chunkZ) {
     return false;
 }
 
+std::future<std::vector<Vector3i>> Level::requestSavedPortals(
+        const Vector3i &origin, std::vector<std::pair<int32_t, int32_t>> columns) {
+    if (mChunkWorker == nullptr)
+        return {};
+    return mChunkWorker->requestSavedPortals(origin, getMinY(), getMaxY(), std::move(columns));
+}
+
 void Level::_storeGeneratedContent(ChunkLoadResult &result) {
     if (mOwner == nullptr)
         return;
