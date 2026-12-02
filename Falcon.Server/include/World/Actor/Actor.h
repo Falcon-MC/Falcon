@@ -4,6 +4,7 @@
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Component/AABBDimensionsComponent.h"
 #include "World/Actor/Component/ActorCollisionStateComponent.h"
+#include "World/Actor/Component/ActorMetadataComponent.h"
 #include "World/Actor/Component/StateVectorComponent.h"
 #include "World/Actor/MobEffect.h"
 #include "World/Actor/Player/ExperienceManager.h"
@@ -116,11 +117,11 @@ public:
     }
 
     const Vector3f &getPosition() const {
-        return mStateVector->mPosition;
+        return mActorState->mMovement.mPosition;
     }
 
     void setPosition(const Vector3f &position) {
-        mStateVector->mPosition = position;
+        mActorState->mMovement.mPosition = position;
     }
 
     void teleport(const Vector3f &position);
@@ -188,11 +189,11 @@ public:
     }
 
     const Vector3f &getMotion() const {
-        return mStateVector->mMotion;
+        return mActorState->mMovement.mMotion;
     }
 
     void setMotion(const Vector3f &motion) {
-        mStateVector->mMotion = motion;
+        mActorState->mMovement.mMotion = motion;
     }
 
     int64_t getVehicleId() const {
@@ -659,8 +660,6 @@ protected:
     int64_t mLastPortalTick = -1;
     int64_t mSentVisibleEffects = 0;
     std::vector<std::string> mTags;
-    Vector3f mRotation;
-    ActorFlags mFlags;
     // data 140, defined at 64 for every actor
     float mNameplateRenderDistance = 64.0f;
     ActorAttributes mAttributes;
@@ -690,18 +689,27 @@ private:
     friend class PostMoveTravelVelocitySystem;
 
     ActorComponents::StateVectorComponent::State &_movementState() {
-        return *mStateVector;
+        return mActorState->mMovement;
     }
 
     void _releaseLevelEntity();
     void _resetLevelEntity();
 
-    std::shared_ptr<ActorComponents::StateVectorComponent::State> mDetachedStateVector;
-    ActorComponents::StateVectorComponent::State *const mStateVector = mDetachedStateVector.get();
+    struct StateBacking {
+        ActorComponents::StateVectorComponent::State mMovement;
+        ActorMetadataComponent::State mMetadata;
+    };
+
+    std::shared_ptr<StateBacking> mDetachedActorState;
+    StateBacking *const mActorState = mDetachedActorState.get();
     ActorCollisionStateComponent mDetachedCollisionState;
     ActorCollisionStateComponent *mCollisionState = &mDetachedCollisionState;
     mutable std::optional<ActorSize> mDetachedSize;
     AABBDimensionsComponent *mNominalDimensions = nullptr;
     entt::registry *mActorRegistry = nullptr;
     entt::entity mLevelEntity;
+
+protected:
+    Vector3f &mRotation = mActorState->mMetadata.mRotation;
+    ActorFlags &mFlags = mActorState->mMetadata.mFlags;
 };

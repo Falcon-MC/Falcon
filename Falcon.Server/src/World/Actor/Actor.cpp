@@ -72,7 +72,7 @@ const float Actor::FALL_DAMAGE_THRESHOLD = 3.0f;
 
 Actor::Actor(uint64_t runtimeId)
         : mRuntimeId(runtimeId), mUniqueId((int64_t) runtimeId), mEffects(*this),
-          mDetachedStateVector(std::make_shared<ActorComponents::StateVectorComponent::State>()),
+          mDetachedActorState(std::make_shared<StateBacking>()),
           mLevelEntity(entt::null) {}
 
 Actor::~Actor() {
@@ -123,7 +123,8 @@ void Actor::_releaseLevelEntity() {
 }
 
 void Actor::_resetLevelEntity() {
-    mDetachedStateVector = mActorRegistry->get<ActorComponents::StateVectorComponent>(mLevelEntity).mState;
+    const auto &movement = mActorRegistry->get<ActorComponents::StateVectorComponent>(mLevelEntity).mState;
+    mDetachedActorState = std::shared_ptr<StateBacking>(movement, mActorState);
     mDetachedCollisionState = *mCollisionState;
     mCollisionState = &mDetachedCollisionState;
     mDetachedSize = mNominalDimensions->mSize;
@@ -196,10 +197,14 @@ void Actor::moveToLevel(const Level &level) {
                 destination.emplace<ArrowFlagComponent>(entity);
             if (hasTypeFlag(ActorTypeFlag::FireworksRocketFlagComponent))
                 destination.emplace<FireworksRocketFlagComponent>(entity);
-            const auto &state = mActorRegistry == nullptr
-                                        ? mDetachedStateVector
-                                        : mActorRegistry->get<ActorComponents::StateVectorComponent>(mLevelEntity).mState;
-            destination.emplace<ActorComponents::StateVectorComponent>(entity, state);
+            using StateVector = ActorComponents::StateVectorComponent;
+            const auto movement = mActorRegistry == nullptr
+                                          ? std::shared_ptr<StateVector::State>(mDetachedActorState, &mActorState->mMovement)
+                                          : mActorRegistry->get<StateVector>(mLevelEntity).mState;
+            // both components alias the same backing to keep facade references valid
+            destination.emplace<StateVector>(entity, movement);
+            destination.emplace<ActorMetadataComponent>(
+                    entity, std::shared_ptr<ActorMetadataComponent::State>(movement, &mActorState->mMetadata));
             collision = &destination.emplace<ActorCollisionStateComponent>(entity, *mCollisionState);
             dimensions = &destination.emplace<AABBDimensionsComponent>(entity, size);
             _transferLevelEntityState(entt::handle(destination, entity));
@@ -211,7 +216,7 @@ void Actor::moveToLevel(const Level &level) {
         _releaseLevelEntity();
         mActorRegistry = &destination;
         mLevelEntity = entity;
-        mDetachedStateVector.reset();
+        mDetachedActorState.reset();
         mCollisionState = collision;
         mNominalDimensions = dimensions;
         _commitLevelEntityState();

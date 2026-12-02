@@ -4,6 +4,7 @@
 #include "World/Actor/Actor.h"
 #include "World/Actor/Component/ActorComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
+#include "World/Actor/Component/ActorMetadataComponent.h"
 #include "World/Actor/Component/ActorOwnerComponent.h"
 #include "World/Actor/Component/MobMovementControlComponent.h"
 #include "World/Actor/Misc/ExperienceOrbActor.h"
@@ -152,6 +153,73 @@ namespace {
         require(!nether.getActorRegistry().valid(netherEntity), "the actor's entity survived destruction");
     }
 
+    class MetadataActor final : public ServerActor {
+    public:
+        using ServerActor::ServerActor;
+
+        void configure(const Vector3f &rotation) {
+            mRotation = rotation;
+            mFlags.set(ActorFlag::Sprinting, true);
+        }
+    };
+
+    void metadataFollowsTheActor() {
+        Level first("metadata-first", 1);
+        std::weak_ptr<ActorMetadataComponent::State> lifetime;
+        {
+            MetadataActor actor(10, "test:metadata");
+            const Vector3f initial(10.0f, 20.0f, 30.0f);
+            actor.configure(initial);
+            const auto &rotation = actor.getRotation();
+            auto &flags = actor.getFlags();
+            require(rotation == initial && flags.get(ActorFlag::Sprinting), "protected fields bypassed the facade");
+
+            actor.moveToLevel(first);
+            const auto original = actor.getLevelEntity();
+            const auto &movement = original.get<ActorComponents::StateVectorComponent>().mState;
+            const auto &metadata = original.get<ActorMetadataComponent>().mState;
+            lifetime = metadata;
+            require(!movement.owner_before(metadata) && !metadata.owner_before(movement)
+                            && &metadata->mRotation == &rotation && &metadata->mFlags == &flags,
+                    "the registry did not share the facade's backing allocation");
+
+            *movement = {Vector3f(1.0f, 64.0f, 1.0f), Vector3f(0.0f, 0.0f, 0.0f)};
+            actor.markMovementSynced();
+            const Vector3f spun(45.0f, 60.0f, 75.0f);
+            metadata->mRotation = spun;
+            actor.setFireTicks(40);
+            require(actor.needsMovementSync(), "changing registry rotation did not mark movement for sync");
+            *movement = {movement->mPosition, Vector3f(0.25f, 0.0f, 0.0f)};
+            require(rotation == spun && flags.get(ActorFlag::OnFire) && flags.get(ActorFlag::Sprinting),
+                    "movement or actor updates did not preserve the registry metadata");
+            const Tag saved = actor.saveNbt();
+            const auto *angles = saved.get("Rotation");
+            require(angles != nullptr && angles->isList() && angles->getList().size() == 2
+                            && angles->getList()[0].asFloat() == spun.y && angles->getList()[1].asFloat() == spun.x,
+                    "the registry rotation changed the saved yaw and pitch format");
+
+            {
+                Level second("metadata-second", 1, 0, DimensionType::Nether);
+                actor.moveToLevel(second);
+                const auto moved = actor.getLevelEntity();
+                require(!original && moved.get<ActorMetadataComponent>().mState == lifetime.lock()
+                                && &actor.getRotation() == &rotation && &actor.getFlags() == &flags,
+                        "transfer replaced the metadata references");
+
+                actor.setDimension(DimensionType::Overworld);
+                require(!moved && &actor.getRotation() == &rotation && &actor.getFlags() == &flags,
+                        "direct detach replaced the metadata references");
+                actor.moveToLevel(second);
+                require(actor.getLevelEntity().get<ActorMetadataComponent>().mState == lifetime.lock(),
+                        "reattachment replaced the metadata backing");
+            }
+            require(!actor.getLevelEntity() && &actor.getRotation() == &rotation && rotation == spun
+                            && &actor.getFlags() == &flags && flags.get(ActorFlag::OnFire),
+                    "level teardown lost rotation or flag metadata");
+        }
+        require(lifetime.expired(), "the metadata survived actor destruction");
+    }
+
     template <typename Kind>
     void kindTagFollowsTheActor(ActorTypeFlag kind) {
         Level first("registry-first", 1);
@@ -193,6 +261,8 @@ namespace {
         actor.moveToLevel(first);
         actor.setPosition(Vector3f(2.0f, 64.0f, 3.0f));
         const auto *const positionReference = &actor.getPosition();
+        actor.getFlags().set(ActorFlag::Sprinting, true);
+        const auto *const flagsReference = &actor.getFlags();
         const auto source = actor.getLevelEntity();
         bool failed = false;
         try {
@@ -206,6 +276,8 @@ namespace {
         require(actor.getDimension() == DimensionType::Overworld && actor.getPosition() == Vector3f(2.0f, 64.0f, 3.0f)
                         && &actor.getPosition() == positionReference,
                 "transfer failure changed dimension or invalidated the position reference");
+        require(&actor.getFlags() == flagsReference && flagsReference->get(ActorFlag::Sprinting),
+                "transfer failure invalidated metadata");
     }
 
     void dimensionsFollowTheActor() {
@@ -1192,6 +1264,7 @@ int main() {
         std::filesystem::create_directories(directory);
         ServerPaths::setRoot(directory);
         membershipFollowsTheActor();
+        metadataFollowsTheActor();
         kindTagFollowsTheActor<PlayerComponent>(ActorTypeFlag::PlayerComponent);
         kindTagFollowsTheActor<ItemActorFlagComponent>(ActorTypeFlag::ItemActorFlagComponent);
         kindTagFollowsTheActor<MobFlagComponent>(ActorTypeFlag::MobFlagComponent);
