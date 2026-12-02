@@ -956,6 +956,7 @@ private:
     std::unordered_set<std::string> mBreakableBlocks;
     DamageOverTimeComponent mDetachedDamageOverTime;
     MobSchedulerComponent mDetachedScheduler;
+    MobAttackCooldownComponent mDetachedAttackCooldown;
     const json::Value *mTransformationComponent = nullptr;
     int32_t mTransformationTicks = 0;
     bool mTransformed = false;
@@ -1027,8 +1028,6 @@ private:
     MobAreaAttack mAreaAttack;
     MobExplode mExplode;
     MobEquipmentChanged mEquipmentChanged;
-    const json::Value *mAttackCooldownComponent = nullptr;
-    int32_t mAttackCooldownTicks = 0;
     int32_t mCelebrationTicks = 0;
     int32_t mCelebrationSoundTicks = 0;
     MobBreathingComponent mDetachedBreathing;

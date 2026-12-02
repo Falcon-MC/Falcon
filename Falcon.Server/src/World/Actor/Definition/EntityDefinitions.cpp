@@ -176,6 +176,20 @@ namespace {
             case ComponentId::Timer:
                 result.mFields = compileTimer(data);
                 break;
+            case ComponentId::AttackCooldown: {
+                auto &cooldown = result.mFields.emplace<EntityDefinitions::AttackCooldown>();
+                cooldown.mTrigger = data.get("attack_cooldown_complete_event");
+                const auto *time = data.get("attack_cooldown_time");
+                if (time != nullptr && time->isArray() && !time->mArray.empty()) {
+                    cooldown.mMinimumSeconds = number(time->mArray.front().get()).value_or(0.0f);
+                    cooldown.mMaximumSeconds =
+                            number(time->mArray.back().get()).value_or(cooldown.mMinimumSeconds);
+                } else {
+                    cooldown.mMinimumSeconds = number(time).value_or(0.0f);
+                    cooldown.mMaximumSeconds = cooldown.mMinimumSeconds;
+                }
+                break;
+            }
             case ComponentId::Scheduler: {
                 auto &scheduler = result.mFields.emplace<EntityDefinitions::Scheduler>();
                 if (const auto *events = data.get("scheduled_events"); events != nullptr && events->isArray()) {

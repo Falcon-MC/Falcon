@@ -126,6 +126,45 @@ namespace {
                 }
             }
         })";
+        std::ofstream(directory / "entities" / "cooldowns.json") << R"({
+            "minecraft:entity": {
+                "description": {"identifier": "test:cooldown"},
+                "component_groups": {
+                    "slow": {"minecraft:attack_cooldown": {"attack_cooldown_time": 0.25,
+                                                          "attack_cooldown_complete_event": "test:slow_done"}},
+                    "fast": {"minecraft:attack_cooldown": {"attack_cooldown_time": [0.1, -3],
+                                                          "attack_cooldown_complete_event":
+                                                              {"event": "test:fast_done", "target": "self"}}},
+                    "no_time": {"minecraft:attack_cooldown": {"attack_cooldown_complete_event": "test:done"}},
+                    "invalid_time": {"minecraft:attack_cooldown": {"attack_cooldown_time": {},
+                                                                  "attack_cooldown_complete_event": "test:done"}},
+                    "empty_range": {"minecraft:attack_cooldown": {"attack_cooldown_time": [],
+                                                                 "attack_cooldown_complete_event": "test:done"}},
+                    "invalid_maximum": {"minecraft:attack_cooldown": {"attack_cooldown_time": [0.1, false],
+                                                                     "attack_cooldown_complete_event": "test:done"}},
+                    "random": {"minecraft:attack_cooldown": {"attack_cooldown_time": [0.2, 1000, 0.3]}},
+                    "phase": {
+                        "minecraft:type_family": {"family": ["cooldown_waiting"]},
+                        "minecraft:scheduler": {"scheduled_events": [
+                            {"filters": {"test": "is_family", "value": "cooldown_ready"}, "event": "test:saw_first"},
+                            {"filters": {"test": "is_family", "value": "cooldown_waiting"}, "event": "test:start"}
+                        ]}
+                    },
+                    "phase_first": {"minecraft:attack_cooldown": {"attack_cooldown_complete_event": "test:first_done"}},
+                    "phase_ready": {"minecraft:type_family": {"family": ["cooldown_ready"]}},
+                    "phase_next": {"minecraft:attack_cooldown": {"attack_cooldown_complete_event": "test:next_done"}}
+                },
+                "events": {
+                    "test:slow_done": {"add": {"component_groups": ["slow_done"]}},
+                    "test:fast_done": {"add": {"component_groups": ["fast_done"]}},
+                    "test:done": {"add": {"component_groups": ["done"]}},
+                    "test:saw_first": {"add": {"component_groups": ["saw_first"]}},
+                    "test:start": {"add": {"component_groups": ["phase_first"]}},
+                    "test:first_done": {"add": {"component_groups": ["phase_ready", "phase_next"]}},
+                    "test:next_done": {"add": {"component_groups": ["next_done"]}}
+                }
+            }
+        })";
         BehaviorPack pack;
         pack.mPath = directory.string();
         EntityDefinitions::loadPacks({pack});
@@ -233,6 +272,99 @@ namespace {
         require(reloaded.hasComponentGroup("override_mark"), "the subsensor cooldown was saved as persistent state");
     }
 
+    void cooldownTransferAndGroupReplacement() {
+        Arena arena;
+        CowActor cow(501, "test:cooldown");
+        cow.setPosition(Vector3f(0.5f, 100.0f, 0.5f));
+        cow.addComponentGroup("slow");
+        arena.advance(cow, 1);
+        cow.moveToLevel(arena.mLevel);
+        const auto countdown = [&cow] {
+            return cow.getLevelEntity().get<MobAttackCooldownComponent>().mTicksRemaining;
+        };
+        require(countdown() == 4, "attachment did not preserve the detached countdown");
+
+        cow.removeComponentGroup("slow");
+        cow.addComponentGroup("slow");
+        arena.advance(cow, 1);
+        require(countdown() == 3, "a group change that coalesced before the tick restarted the cooldown");
+        {
+            Level destination("cooldown-transfer", 1);
+            destination.setWorldId(arena.mLevel.getWorldId());
+            cow.moveToLevel(destination);
+            require(countdown() == 3, "transfer restarted the cooldown");
+        }
+        require(!cow.getLevelEntity(), "level teardown left the cooldown actor attached");
+        arena.advance(cow, 1);
+        cow.moveToLevel(arena.mLevel);
+        require(countdown() == 2 && !cow.hasComponentGroup("slow_done"),
+                "teardown lost the detached countdown");
+        const Tag saved = cow.saveNbt();
+
+        cow.addComponentGroup("fast");
+        arena.advance(cow, 1);
+        require(countdown() == 1 && !cow.hasComponentGroup("fast_done"), "the override countdown was not selected");
+        arena.advance(cow, 1);
+        require(countdown() == 0 && cow.hasComponentGroup("fast_done") && !cow.hasComponentGroup("slow_done"),
+                "the selected override did not complete with its own event");
+        cow.removeComponentGroup("fast_done");
+        arena.advance(cow, 1);
+        require(!cow.hasComponentGroup("fast_done"), "the cooldown repeated without a source change");
+        cow.removeComponentGroup("fast");
+        arena.advance(cow, 1);
+        require(countdown() == 4, "removing an override did not restart the restored source");
+        cow.removeComponentGroup("slow");
+        arena.advance(cow, 1);
+        require(!cow.getLevelEntity().all_of<MobAttackCooldownComponent>(), "the inactive cooldown retained live state");
+
+        CowActor reloaded(502, "test:cooldown");
+        reloaded.loadNbt(saved);
+        reloaded.setUniqueId(502);
+        reloaded.moveToLevel(arena.mLevel);
+        arena.advance(reloaded, 1);
+        require(reloaded.getLevelEntity().get<MobAttackCooldownComponent>().mTicksRemaining == 4,
+                "a fresh actor restored a transient cooldown from the save");
+    }
+
+    void cooldownDefaultsAndPhaseOrder() {
+        Arena arena;
+        CowActor cow(501, "test:cooldown");
+        cow.setPosition(Vector3f(0.5f, 100.0f, 0.5f));
+        cow.moveToLevel(arena.mLevel);
+        for (const char *group: {"no_time", "invalid_time", "empty_range"}) {
+            cow.addComponentGroup(group);
+            arena.advance(cow, 1);
+            require(cow.hasComponentGroup("done"), "a missing or malformed time did not use the first tick");
+            cow.removeComponentGroup(group);
+            cow.removeComponentGroup("done");
+        }
+
+        cow.addComponentGroup("invalid_maximum");
+        arena.advance(cow, 1);
+        require(!cow.hasComponentGroup("done"), "an invalid range maximum replaced the minimum");
+        arena.advance(cow, 1);
+        require(cow.hasComponentGroup("done"), "the malformed maximum did not fall back to the minimum");
+        cow.removeComponentGroup("invalid_maximum");
+
+        cow.addComponentGroup("random");
+        arena.advance(cow, 1);
+        const auto &random = cow.getLevelEntity().get<MobAttackCooldownComponent>();
+        const auto &fields = std::get<EntityDefinitions::AttackCooldown>(random.mSource->mFields);
+        require(fields.mMinimumSeconds == 0.2f && fields.mMaximumSeconds == 0.3f
+                        && random.mTicksRemaining >= 3 && random.mTicksRemaining <= 5,
+                "the random range did not use its first and last entries");
+        cow.removeComponentGroup("random");
+
+        cow.addComponentGroup("phase");
+        arena.advance(cow, 1);
+        require(cow.hasComponentGroup("phase_ready") && !cow.hasComponentGroup("saw_first")
+                        && !cow.hasComponentGroup("next_done"),
+                "scheduler and cooldown completion no longer run in their original phase order");
+        arena.advance(cow, 1);
+        require(cow.hasComponentGroup("saw_first") && cow.hasComponentGroup("next_done"),
+                "the next tick missed the completed cooldown or its replacement");
+    }
+
     void pendingSaveAndRestart() {
         Arena arena;
         Tag saved;
@@ -314,6 +446,8 @@ int main() {
         loadPack(directory / "pack");
         transferAndOrder();
         sensorTransferAndOrder();
+        cooldownTransferAndGroupReplacement();
+        cooldownDefaultsAndPhaseOrder();
         pendingSaveAndRestart();
         defaultsAndWeights();
         std::cout << "timed entity event checks passed\n";

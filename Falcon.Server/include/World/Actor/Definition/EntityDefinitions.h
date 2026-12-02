@@ -76,6 +76,12 @@ public:
         bool mLooping = true;
     };
 
+    struct AttackCooldown {
+        float mMinimumSeconds = 0.0f;
+        float mMaximumSeconds = 0.0f;
+        const json::Value *mTrigger = nullptr;
+    };
+
     struct ScheduledEvent {
         const json::Value *mTrigger;
         std::shared_ptr<const EntityFilter::Group> mFilter;
@@ -129,7 +135,7 @@ public:
         uint32_t mId;
         const json::Value *mJson;
         std::variant<std::monostate, std::vector<std::string>, NumericValue, Inventory, Strength, CollisionBox,
-                     Equippable, DamageOverTime, Breathable, std::shared_ptr<const Timer>, Scheduler,
+                     Equippable, DamageOverTime, Breathable, std::shared_ptr<const Timer>, Scheduler, AttackCooldown,
                      EntitySensor, EnvironmentSensor, HurtOnCondition, TargetNearbySensor, PushThrough> mFields;
     };
 

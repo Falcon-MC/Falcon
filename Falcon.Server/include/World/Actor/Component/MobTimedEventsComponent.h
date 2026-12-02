@@ -13,3 +13,8 @@ struct MobSchedulerComponent {
     const EntityDefinitions::Component *mSource = nullptr;
     int32_t mScheduledEvent = -1;
 };
+
+struct MobAttackCooldownComponent {
+    const EntityDefinitions::Component *mSource = nullptr;
+    int32_t mTicksRemaining = 0;
+};

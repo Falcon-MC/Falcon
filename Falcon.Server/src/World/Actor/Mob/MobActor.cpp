@@ -1042,6 +1042,9 @@ void MobActor::_transferLevelEntityState(entt::handle destination) const {
     const auto *scheduler = source ? source.try_get<MobSchedulerComponent>() : &mDetachedScheduler;
     if (scheduler != nullptr && scheduler->mSource != nullptr)
         destination.emplace<MobSchedulerComponent>(*scheduler);
+    const auto *attackCooldown = source ? source.try_get<MobAttackCooldownComponent>() : &mDetachedAttackCooldown;
+    if (attackCooldown != nullptr && attackCooldown->mSource != nullptr)
+        destination.emplace<MobAttackCooldownComponent>(*attackCooldown);
     destination.emplace<MobMovementControlComponent>(
             source ? source.get<MobMovementControlComponent>().mControls : mDetachedMovementControls);
     destination.emplace<MobEquipmentComponent>(
@@ -1058,6 +1061,7 @@ void MobActor::_commitLevelEntityState() noexcept {
     mDetachedEquipment.reset();
     mDetachedTimer = {};
     mDetachedScheduler = {};
+    mDetachedAttackCooldown = {};
     mDetachedSensors.reset();
 }
 
@@ -1079,6 +1083,8 @@ void MobActor::_detachLevelEntityState() noexcept {
     mDetachedTimer = timer == nullptr ? MobTimerComponent{} : *timer;
     const auto *scheduler = source.try_get<MobSchedulerComponent>();
     mDetachedScheduler = scheduler == nullptr ? MobSchedulerComponent{} : *scheduler;
+    const auto *attackCooldown = source.try_get<MobAttackCooldownComponent>();
+    mDetachedAttackCooldown = attackCooldown == nullptr ? MobAttackCooldownComponent{} : *attackCooldown;
     const auto *state = source.try_get<DamageOverTimeComponent>();
     mDetachedDamageOverTime = state == nullptr ? DamageOverTimeComponent{} : *state;
 }
@@ -1150,26 +1156,28 @@ void MobActor::_tickScheduler(ServerNetworkHandler &owner) {
 }
 
 void MobActor::_tickAttackCooldown(ServerNetworkHandler &owner) {
-    const json::Value *cooldown = getComponent(ComponentId::AttackCooldown);
-    if (cooldown != mAttackCooldownComponent) {
-        mAttackCooldownComponent = cooldown;
-        const json::Value *time = cooldown == nullptr ? nullptr : cooldown->get("attack_cooldown_time");
-        float seconds = 0.0f;
-        if (time != nullptr && time->isArray() && !time->mArray.empty()) {
-            const float minimum = (float) time->mArray.front()->number(0.0);
-            const float maximum = (float) time->mArray.back()->number(minimum);
-            seconds = maximum > minimum ? std::uniform_real_distribution<float>(minimum, maximum)(lifecycleRandom())
-                                        : minimum;
-        } else if (time != nullptr) {
-            seconds = (float) time->number(0.0);
-        }
-        mAttackCooldownTicks = cooldown == nullptr ? 0 : secondsToTicks(seconds);
+    const auto *source = _component(ComponentId::AttackCooldown);
+    const auto entity = getLevelEntity();
+    if (source == nullptr) {
+        if (!entity)
+            mDetachedAttackCooldown = {};
+        else if (entity.all_of<MobAttackCooldownComponent>())
+            entity.remove<MobAttackCooldownComponent>();
+        return;
     }
 
-    if (cooldown == nullptr || mAttackCooldownTicks <= 0 || --mAttackCooldownTicks > 0)
-        return;
+    auto &state = entity ? entity.get_or_emplace<MobAttackCooldownComponent>() : mDetachedAttackCooldown;
+    const auto &fields = std::get<EntityDefinitions::AttackCooldown>(source->mFields);
+    if (state.mSource != source) {
+        const float minimum = fields.mMinimumSeconds;
+        const float maximum = fields.mMaximumSeconds;
+        const float seconds = maximum > minimum ? std::uniform_real_distribution<float>(minimum, maximum)(lifecycleRandom())
+                                                 : minimum;
+        state = {source, secondsToTicks(seconds)};
+    }
 
-    EntityEvents::fireTrigger(owner, *this, cooldown->get("attack_cooldown_complete_event"));
+    if (state.mTicksRemaining > 0 && --state.mTicksRemaining == 0)
+        EntityEvents::fireTrigger(owner, *this, fields.mTrigger);
 }
 
 int32_t MobActor::getAirSupply() const {
