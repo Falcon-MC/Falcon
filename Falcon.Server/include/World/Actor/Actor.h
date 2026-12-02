@@ -2,6 +2,9 @@
 
 #include "World/Actor/ActorAttributes.h"
 #include "World/Actor/ActorFlags.h"
+#include "World/Actor/Component/AABBDimensionsComponent.h"
+#include "World/Actor/Component/ActorCollisionStateComponent.h"
+#include "World/Actor/Component/StateVectorComponent.h"
 #include "World/Actor/MobEffect.h"
 #include "World/Actor/Player/ExperienceManager.h"
 #include "Core/Math/Vector3f.h"
@@ -16,6 +19,7 @@
 #include <algorithm>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -107,11 +111,11 @@ public:
     }
 
     const Vector3f &getPosition() const {
-        return mPosition;
+        return mStateVector->mPosition;
     }
 
     void setPosition(const Vector3f &position) {
-        mPosition = position;
+        mStateVector->mPosition = position;
     }
 
     void teleport(const Vector3f &position);
@@ -179,11 +183,11 @@ public:
     }
 
     const Vector3f &getMotion() const {
-        return mMotion;
+        return mStateVector->mMotion;
     }
 
     void setMotion(const Vector3f &motion) {
-        mMotion = motion;
+        mStateVector->mMotion = motion;
     }
 
     int64_t getVehicleId() const {
@@ -259,54 +263,54 @@ public:
     bool tickFire();
 
     bool isOnGround() const {
-        return mOnGround;
+        return mCollisionState->mOnGround;
     }
 
     void setOnGround(bool onGround) {
-        mOnGround = onGround;
+        mCollisionState->mOnGround = onGround;
     }
 
     bool hasHorizontalCollision() const {
-        return mHorizontalCollision;
+        return mCollisionState->mHorizontalCollision;
     }
 
     void setHorizontalCollision(bool collision) {
-        mHorizontalCollision = collision;
+        mCollisionState->mHorizontalCollision = collision;
     }
 
     void makeStuckInBlock(const Vector3f &multiplier) {
-        mStuckMultiplier = multiplier;
-        mStuck = true;
+        mCollisionState->mStuckMultiplier = multiplier;
+        mCollisionState->mStuck = true;
     }
 
     bool takeStuckMultiplier(Vector3f &multiplier) {
-        if (!mStuck)
+        if (!mCollisionState->mStuck)
             return false;
 
-        multiplier = mStuckMultiplier;
-        mStuck = false;
+        multiplier = mCollisionState->mStuckMultiplier;
+        mCollisionState->mStuck = false;
         return true;
     }
 
     float getFallDistance() const {
-        return mFallDistance;
+        return mCollisionState->mFallDistance;
     }
 
     float getHighestPosition() const {
-        return mHighestPosition;
+        return mCollisionState->mHighestPosition;
     }
 
     void setHighestPosition(float highestPosition) {
-        mHighestPosition = highestPosition;
+        mCollisionState->mHighestPosition = highestPosition;
     }
 
     void updateFallDistance() {
-        mFallDistance = mHighestPosition - mPosition.y;
+        mCollisionState->mFallDistance = mCollisionState->mHighestPosition - getPosition().y;
     }
 
     void resetFallDistance() {
-        mFallDistance = 0.0f;
-        mHighestPosition = mPosition.y;
+        mCollisionState->mFallDistance = 0.0f;
+        mCollisionState->mHighestPosition = getPosition().y;
     }
 
     ExperienceManager &getExperience() {
@@ -587,6 +591,24 @@ public:
     float computeFallDamage(float distance) const;
 
 protected:
+    const ActorSize *storedNominalSize() const {
+        if (mNominalDimensions != nullptr)
+            return &mNominalDimensions->mSize;
+        return mDetachedSize ? &*mDetachedSize : nullptr;
+    }
+
+    ActorSize nominalSizeOr(ActorSize fallback) const {
+        const ActorSize *size = storedNominalSize();
+        return size != nullptr ? *size : fallback;
+    }
+
+    void setNominalSize(ActorSize size) const {
+        if (mNominalDimensions != nullptr)
+            mNominalDimensions->mSize = size;
+        else
+            mDetachedSize = size;
+    }
+
     bool mHandledBySculkCatalyst = false;
     MovementGameEventState mMovementGameEventState;
     void _changeFood(float food);
@@ -614,7 +636,6 @@ protected:
     int64_t mUniqueId;
     int64_t mVehicleId = 0;
     std::vector<int64_t> mPassengers;
-    Vector3f mPosition;
     DimensionType mDimension = DimensionType::Overworld;
     uint32_t mWorldId = 0;
     EventBus *mEventBus = nullptr;
@@ -626,18 +647,11 @@ protected:
     int64_t mSentVisibleEffects = 0;
     std::vector<std::string> mTags;
     Vector3f mRotation;
-    Vector3f mMotion;
     ActorFlags mFlags;
     // data 140, defined at 64 for every actor
     float mNameplateRenderDistance = 64.0f;
     ActorAttributes mAttributes;
-    bool mOnGround = false;
-    bool mHorizontalCollision = false;
-    bool mStuck = false;
-    Vector3f mStuckMultiplier;
     int mFireTicks = 0;
-    float mFallDistance = 0.0f;
-    float mHighestPosition = 0.0f;
     ExperienceManager mExperience;
     MobEffectManager mEffects;
     int mFoodTickTimer = 0;
@@ -661,7 +675,14 @@ private:
     friend class Level;
 
     void _releaseLevelEntity();
+    void _resetLevelEntity();
 
+    std::shared_ptr<ActorComponents::StateVectorComponent::State> mDetachedStateVector;
+    ActorComponents::StateVectorComponent::State *const mStateVector = mDetachedStateVector.get();
+    ActorCollisionStateComponent mDetachedCollisionState;
+    ActorCollisionStateComponent *mCollisionState = &mDetachedCollisionState;
+    mutable std::optional<ActorSize> mDetachedSize;
+    AABBDimensionsComponent *mNominalDimensions = nullptr;
     entt::registry *mActorRegistry = nullptr;
     entt::entity mLevelEntity;
 };

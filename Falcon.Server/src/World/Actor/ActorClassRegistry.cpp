@@ -19,7 +19,7 @@ namespace {
         }
 
         ActorSize getSize() const override {
-            return definitionSize(ServerActor::getSize());
+            return definitionSize({DEFAULT_WIDTH, DEFAULT_HEIGHT});
         }
 
         float getDefaultMaxHealth() const override {

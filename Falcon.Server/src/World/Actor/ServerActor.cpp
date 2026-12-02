@@ -382,12 +382,14 @@ Tag ServerActor::saveNbt() const {
     data.putString("identifier", mIdentifier);
     data.putLong("UniqueID", getUniqueId());
     data.putLong(FalconDataVersion::TAG, FalconDataVersion::CURRENT);
-    data.put("Pos", floatList3(mPosition.x, mPosition.y, mPosition.z));
+    const Vector3f &position = getPosition();
+    data.put("Pos", floatList3(position.x, position.y, position.z));
     Tag rotation = Tag::ofList(Tag::Type::Float);
     rotation.addToList(Tag::ofFloat(mRotation.y));
     rotation.addToList(Tag::ofFloat(mRotation.x));
     data.put("Rotation", rotation);
-    data.put("Motion", floatList3(mMotion.x, mMotion.y, mMotion.z));
+    const Vector3f &motion = getMotion();
+    data.put("Motion", floatList3(motion.x, motion.y, motion.z));
 
     data.put("Attributes", attributesTag(getAttributes()));
     if (!mNameTag.empty())
@@ -427,8 +429,9 @@ void ServerActor::loadNbt(const Tag &data) {
     if (data.contains("UniqueID"))
         setUniqueId(data.getLong("UniqueID"));
 
-    mPosition = Vector3f(listValue(data, "Pos", 0, mPosition.x), listValue(data, "Pos", 1, mPosition.y),
-                         listValue(data, "Pos", 2, mPosition.z));
+    const Vector3f position = getPosition();
+    setPosition(Vector3f(listValue(data, "Pos", 0, position.x), listValue(data, "Pos", 1, position.y),
+                         listValue(data, "Pos", 2, position.z)));
 
     if (data.contains(FalconDataVersion::TAG) && !data.contains("Attributes")) {
         mRotation = Vector3f(listValue(data, "Rotation", 0, 0.0f), listValue(data, "Rotation", 1, 0.0f),
@@ -438,8 +441,8 @@ void ServerActor::loadNbt(const Tag &data) {
         mRotation = Vector3f(listValue(data, "Rotation", 1, 0.0f), yaw, yaw);
     }
 
-    mMotion = Vector3f(listValue(data, "Motion", 0, 0.0f), listValue(data, "Motion", 1, 0.0f),
-                       listValue(data, "Motion", 2, 0.0f));
+    setMotion(Vector3f(listValue(data, "Motion", 0, 0.0f), listValue(data, "Motion", 1, 0.0f),
+                       listValue(data, "Motion", 2, 0.0f)));
 
     const Tag *attributes = data.get("Attributes");
     if (attributes != nullptr && attributes->isList()) {

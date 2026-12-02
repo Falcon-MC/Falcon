@@ -81,7 +81,7 @@ public:
     }
 
     virtual ActorSize getSize() const {
-        return ActorSize{DEFAULT_WIDTH, DEFAULT_HEIGHT};
+        return nominalSizeOr({DEFAULT_WIDTH, DEFAULT_HEIGHT});
     }
 
     // the listener an entity carries for game events, as a block actor can
