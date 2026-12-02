@@ -662,10 +662,8 @@ protected:
     std::vector<std::string> mTags;
     // data 140, defined at 64 for every actor
     float mNameplateRenderDistance = 64.0f;
-    ActorAttributes mAttributes;
     int mFireTicks = 0;
     ExperienceManager mExperience;
-    MobEffectManager mEffects;
     int mFoodTickTimer = 0;
     // never reset: the peaceful food and health cadence
     int mHungerTicks = 0;
@@ -696,8 +694,12 @@ private:
     void _resetLevelEntity();
 
     struct StateBacking {
+        explicit StateBacking(Actor &actor) : mEffects(actor) {}
+
         ActorComponents::StateVectorComponent::State mMovement;
         ActorMetadataComponent::State mMetadata;
+        ActorAttributes mAttributes;
+        MobEffectManager mEffects;
     };
 
     std::shared_ptr<StateBacking> mDetachedActorState;
@@ -712,4 +714,6 @@ private:
 protected:
     Vector3f &mRotation = mActorState->mMetadata.mRotation;
     ActorFlags &mFlags = mActorState->mMetadata.mFlags;
+    ActorAttributes &mAttributes = mActorState->mAttributes;
+    MobEffectManager &mEffects = mActorState->mEffects;
 };

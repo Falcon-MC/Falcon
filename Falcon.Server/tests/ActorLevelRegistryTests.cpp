@@ -2,7 +2,9 @@
 #include "Scripting/BehaviorPackManager.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/Actor.h"
+#include "World/Actor/Component/ActorAttributesComponent.h"
 #include "World/Actor/Component/ActorComponent.h"
+#include "World/Actor/Component/ActorEffectsComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/Component/ActorMetadataComponent.h"
 #include "World/Actor/Component/ActorOwnerComponent.h"
@@ -221,6 +223,75 @@ namespace {
         require(lifetime.expired(), "the metadata survived actor destruction");
     }
 
+    class AttributeEffectActor final : public ServerActor {
+    public:
+        using ServerActor::ServerActor;
+
+        void configure() {
+            mAttributes = ActorAttributes::createActorDefaults();
+        }
+
+        MobEffectManager &effectManager() {
+            return mEffects;
+        }
+    };
+
+    void attributesAndEffectsFollowTheActor() {
+        Level first("attributes-first", 1);
+        std::weak_ptr<ActorAttributes> attributesLifetime;
+        std::weak_ptr<MobEffectManager> effectsLifetime;
+        {
+            AttributeEffectActor actor(10, "test:attributes");
+            auto &attributes = actor.getAttributes();
+            auto &effects = actor.effectManager();
+            actor.configure();
+            Tag data = Tag::ofCompound();
+            data.putFloat("MaxHealth", 18.0f);
+            data.putFloat("Health", 16.0f);
+            actor.loadNbt(data);
+            require(actor.getHealth() == 16.0f && actor.getMaxHealth() == 18.0f && &effects == &actor.getEffects(),
+                    "detached NBT load did not use the facade's attributes and effects");
+
+            actor.moveToLevel(first);
+            const auto original = actor.getLevelEntity();
+            const auto &movement = original.get<ActorComponents::StateVectorComponent>().mState;
+            const auto &registeredAttributes = original.get<ActorAttributesComponent>().mAttributes;
+            const auto &registeredEffects = original.get<ActorEffectsComponent>().mEffects;
+            require(!movement.owner_before(registeredAttributes) && !registeredAttributes.owner_before(movement)
+                            && !movement.owner_before(registeredEffects) && !registeredEffects.owner_before(movement)
+                            && registeredAttributes.get() == &attributes && registeredEffects.get() == &effects,
+                    "the registry did not share the facade's attributes and effects backing");
+            attributesLifetime = registeredAttributes;
+            effectsLifetime = registeredEffects;
+
+            {
+                Level second("attributes-second", 1, 0, DimensionType::Nether);
+                effects.setEventCallback([&](const MobEffectInstance &entry, MobEffectEvent event) {
+                    require(event == MobEffectEvent::Add && entry.mId == MobEffectId::Invisibility
+                                    && actor.hasEffect(entry.mId) && actor.getFlags().get(ActorFlag::Invisible)
+                                    && effects.consumeAttributesDirty(),
+                            "the effect event ran before the effect, metadata and dirty state were applied");
+                    actor.moveToLevel(second);
+                });
+                require(actor.addEffect({MobEffectId::Invisibility, 20, 0}), "the actor rejected invisibility");
+                effects.setEventCallback({});
+                const auto moved = actor.getLevelEntity();
+                require(!original && moved && moved.registry() == &second.getActorRegistry()
+                                && moved.get<ActorAttributesComponent>().mAttributes == attributesLifetime.lock()
+                                && moved.get<ActorEffectsComponent>().mEffects == effectsLifetime.lock(),
+                        "transfer from an effect event replaced the attributes or effect manager");
+            }
+            require(!actor.getLevelEntity() && &actor.getAttributes() == &attributes && &actor.getEffects() == &effects
+                            && actor.getHealth() == 16.0f && actor.hasEffect(MobEffectId::Invisibility),
+                    "level teardown lost attributes or a running effect");
+            require(actor.removeEffect(MobEffectId::Invisibility) && !actor.getFlags().get(ActorFlag::Invisible),
+                    "the detached effect manager could not update its owner");
+            actor.moveToLevel(first);
+        }
+        require(attributesLifetime.expired() && effectsLifetime.expired(),
+                "attributes or effects survived actor destruction");
+    }
+
     template <typename Kind>
     void kindTagFollowsTheActor(ActorTypeFlag kind) {
         Level first("registry-first", 1);
@@ -264,6 +335,8 @@ namespace {
         const auto *const positionReference = &actor.getPosition();
         actor.getFlags().set(ActorFlag::Sprinting, true);
         const auto *const flagsReference = &actor.getFlags();
+        const auto *const attributesReference = &actor.getAttributes();
+        const auto *const effectsReference = &actor.getEffects();
         const auto source = actor.getLevelEntity();
         bool failed = false;
         try {
@@ -279,6 +352,10 @@ namespace {
                 "transfer failure changed dimension or invalidated the position reference");
         require(&actor.getFlags() == flagsReference && flagsReference->get(ActorFlag::Sprinting),
                 "transfer failure invalidated metadata");
+        require(source.get<ActorAttributesComponent>().mAttributes.get() == attributesReference
+                        && source.get<ActorEffectsComponent>().mEffects.get() == effectsReference
+                        && &actor.getAttributes() == attributesReference && &actor.getEffects() == effectsReference,
+                "transfer failure invalidated attributes or effects");
     }
 
     void dimensionsFollowTheActor() {
@@ -1297,6 +1374,7 @@ int main() {
         ServerPaths::setRoot(directory);
         membershipFollowsTheActor();
         metadataFollowsTheActor();
+        attributesAndEffectsFollowTheActor();
         kindTagFollowsTheActor<PlayerComponent>(ActorTypeFlag::PlayerComponent);
         kindTagFollowsTheActor<ItemActorFlagComponent>(ActorTypeFlag::ItemActorFlagComponent);
         kindTagFollowsTheActor<MobFlagComponent>(ActorTypeFlag::MobFlagComponent);
