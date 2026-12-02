@@ -35,6 +35,11 @@ void MoveControl::stop() {
 }
 
 void MoveControl::tick(ServerNetworkHandler &owner, MobActor &mob, JumpControl &jumpControl) {
+    _tick(owner, mob, jumpControl, mob.getNavigation().getOptions());
+}
+
+void MoveControl::_tick(ServerNetworkHandler &owner, MobActor &mob, JumpControl &jumpControl,
+                        const PathOptions &navigation) {
     mMoving = false;
 
     if (!mHasWanted)
@@ -53,7 +58,7 @@ void MoveControl::tick(ServerNetworkHandler &owner, MobActor &mob, JumpControl &
         return;
     }
     // a mob without gravity has no jump arc to wait out; a lava walker rising in lava has none either
-    const bool lavaWalking = feet.lava && mob.getNavigation().getOptions().mCanWalkInLava;
+    const bool lavaWalking = feet.lava && navigation.mCanWalkInLava;
     if (mob.hasGravity() && !jumpControl.isCoolingDown() && !mob.isOnGround() && !inWater && !lavaWalking
         && motion.y > 0.0f)
         return;

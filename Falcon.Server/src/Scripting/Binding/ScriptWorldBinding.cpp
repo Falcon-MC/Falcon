@@ -1135,7 +1135,7 @@ JSValue ScriptApi::queryEntities(JSValueConst options, const Level *level, bool 
     };
 
     if (!playersOnly) {
-        for (auto &entry: mHost.getActors()) {
+        for (auto &entry: mHost.getActorMap()) {
             ServerActor &actor = *entry.second;
             if (actor.isAlive() && (level == nullptr || actor.isIn(*level)))
                 consider(makeActor(actor), actor.getPosition());

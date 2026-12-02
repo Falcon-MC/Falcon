@@ -88,7 +88,7 @@ void CreeperActor::_explode(ServerNetworkHandler &owner) {
 
     std::vector<int64_t> headCandidates;
     if (mPowered) {
-        for (auto &entry: owner.getActors()) {
+        for (auto &entry: owner.getActorMap()) {
             ServerActor &actor = *entry.second;
             if (&actor != this && actor.isAlive() && headOf(actor.getTypeId()) != nullptr)
                 headCandidates.push_back(entry.first);
@@ -106,8 +106,8 @@ void CreeperActor::_explode(ServerNetworkHandler &owner) {
 
 void CreeperActor::_dropChargedHead(ServerNetworkHandler &owner, const std::vector<int64_t> &candidates) {
     for (const int64_t id: candidates) {
-        const auto found = owner.getActors().find(id);
-        if (found == owner.getActors().end())
+        const auto found = owner.getActorMap().find(id);
+        if (found == owner.getActorMap().end())
             continue;
 
         ServerActor &actor = *found->second;

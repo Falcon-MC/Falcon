@@ -158,7 +158,7 @@ void MobAnger::_broadcast(ServerNetworkHandler &owner, MobActor &mob, const json
     const float range = (float) (int32_t) numberIn(component, "broadcast_range", DEFAULT_BROADCAST_RANGE);
     const std::vector<std::string> families = broadcastTargets(component);
 
-    for (auto &entry: owner.getActors()) {
+    for (auto &entry: owner.getActorMap()) {
         MobActor *ally = dynamic_cast<MobActor *>(entry.second.get());
         if (ally == nullptr || ally == &mob || !ally->isAlive() || !ally->sharesLevelWith(mob) || ally->isTamed()
             || !hasAnyFamily(*ally, families) || !withinBox(mob, *ally, range) || !ally->canTarget(target))

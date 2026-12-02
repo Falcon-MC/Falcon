@@ -5,6 +5,7 @@
 class LeapAtTargetGoal : public Goal {
 public:
     LeapAtTargetGoal(float height, bool mustBeOnGround);
+    LeapAtTargetGoal(float height, bool mustBeOnGround, uint8_t controlFlags);
 
     bool canUse(ServerNetworkHandler &owner, MobActor &mob) override;
 
