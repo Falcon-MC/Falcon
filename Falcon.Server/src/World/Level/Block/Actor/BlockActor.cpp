@@ -1,6 +1,8 @@
 #include "World/Level/Block/Actor/BlockActor.h"
 
 #include "World/Actor/DynamicPropertyStore.h"
+#include "World/Level/Chunk/LevelChunk.h"
+#include "World/Level/Level.h"
 #include "World/Level/Storage/FalconDataVersion.h"
 #include "World/Level/Storage/Loot/LootItems.h"
 #include "World/Level/Storage/Loot/LootTable.h"
@@ -81,5 +83,11 @@ void BlockActor::unpackLoot(ServerNetworkHandler &owner) {
     // no player reaches the roll in the game: same seed, same content, whoever opens it
     std::mt19937 random(mLootSeed != 0 ? (uint32_t) mLootSeed : std::random_device{}());
     LootContext context(random);
+    if (mLevel != nullptr) {
+        // biome_has_tag (the abandoned camp's maps)
+        LevelChunk *chunk = mLevel->peekChunkPtr(mPosition.x >> 4, mPosition.z >> 4);
+        if (chunk != nullptr)
+            context.mBiome = (int32_t) chunk->getBiomeAt(mPosition.x & 15, mPosition.y, mPosition.z & 15);
+    }
     LootItems::fillContainer(owner, *container, table->roll(context), random);
 }
