@@ -29,7 +29,7 @@ public:
         MovementBasic, MovementAmphibious, MovementFly, MovementGeneric, MovementHover, MovementJump, MovementSkip,
         MovementSway, StaticJump, NavigationGeneric, NavigationWalk, NavigationSwim, NavigationClimb,
         Ageable, Breedable, IsBaby, LookedAt, Variant, MarkVariant, SkinId, SpawnEntity,
-        Rideable, EffectAura, Teleport, Count
+        Rideable, EffectAura, Teleport, Heartbeat, AmbientSoundInterval, Count
     };
 
     struct NumericValue {
@@ -257,6 +257,23 @@ public:
         bool mDodgeProjectiles = false;
     };
 
+    struct Heartbeat {
+        std::string mIntervalExpression;
+    };
+
+    struct AmbientSoundInterval {
+        struct Event {
+            std::string mCondition;
+            std::string mName;
+        };
+
+        std::vector<Event> mEvents;
+        std::string mName = "ambient";
+        float mSeconds = 8.0f;
+        float mRange = 16.0f;
+        int32_t mIntervalTicks = 160;
+    };
+
     struct Component {
         uint32_t mId;
         const json::Value *mJson;
@@ -266,7 +283,7 @@ public:
                      MovementControl, StaticJump, NavigationCapabilities, Ageable,
                      std::shared_ptr<const Breedable>, std::shared_ptr<const LookedAt>,
                      std::shared_ptr<const PushableByEntityPresets>, VariantValue, SpawnEntity,
-                     std::shared_ptr<const Rideable>, EffectAura, Teleport> mFields;
+                     std::shared_ptr<const Rideable>, EffectAura, Teleport, Heartbeat, AmbientSoundInterval> mFields;
     };
 
     using ComponentGroup = std::vector<Component>;

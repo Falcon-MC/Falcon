@@ -25,7 +25,6 @@
 #include "World/Actor/Mob/Component/MobExplode.h"
 #include "World/Actor/ActorLeash.h"
 #include "World/Actor/Mob/Component/MobAnger.h"
-#include "World/Actor/Mob/Component/MobAmbientSounds.h"
 #include "World/Actor/Mob/Component/MobAngerLevel.h"
 #include "World/Actor/Mob/Component/MobEffectAura.h"
 #include "World/Actor/Mob/Component/MobTeleport.h"
@@ -601,7 +600,7 @@ public:
     }
 
     const MobAmbientSounds &getAmbientSounds() const {
-        return mAmbientSounds;
+        return mDefinitionState->mAmbientSounds;
     }
 
     // minecraft:suspect_tracking: the block something last disturbed the mob from, and the tick it did
@@ -720,6 +719,7 @@ protected:
     void tickControls(ServerNetworkHandler &owner);
 
 private:
+    friend class MobAmbientSounds;
     friend class MobEffectAura;
     friend class MobTeleport;
     friend class LookedAtSensor;
@@ -1039,7 +1039,6 @@ private:
     RideControlState mRideControl;
     MobAnger mAnger;
     MobAngerLevel mAngerLevel;
-    MobAmbientSounds mAmbientSounds;
     MobEffectAuraStateComponent mDetachedEffectAura;
     std::optional<MobTeleportStateComponent> mDetachedTeleport;
     std::optional<Vector3i> mSuspectPosition;

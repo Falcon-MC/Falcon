@@ -38,7 +38,8 @@ namespace {
                                       "minecraft:ageable", "minecraft:breedable", "minecraft:is_baby",
                                       "minecraft:looked_at", "minecraft:variant", "minecraft:mark_variant",
                                       "minecraft:skin_id", "minecraft:spawn_entity",
-                                      "minecraft:rideable", "minecraft:mob_effect", "minecraft:teleport"};
+                                      "minecraft:rideable", "minecraft:mob_effect", "minecraft:teleport",
+                                      "minecraft:heartbeat", "minecraft:ambient_sound_interval"};
     static_assert(BUILTIN_NAMES.size() == (size_t) ComponentId::Count);
 
     struct ComponentIds {
@@ -408,6 +409,34 @@ namespace {
                                                        * TICKS_PER_SECOND);
                 aura.mAmbient = boolean(data.get("ambient"), false);
                 aura.mFilter = EntityFilter::compile(data.get("entity_filter"));
+                break;
+            }
+            case ComponentId::Heartbeat: {
+                const auto *interval = data.get("interval");
+                result.mFields = EntityDefinitions::Heartbeat{
+                    interval == nullptr ? std::string("1.00")
+                    : interval->isString() ? interval->string() : std::to_string(interval->number(1.0))};
+                break;
+            }
+            case ComponentId::AmbientSoundInterval: {
+                constexpr float TICKS_PER_SECOND = 20.0f;
+                auto &ambient = result.mFields.emplace<EntityDefinitions::AmbientSoundInterval>();
+                ambient.mSeconds = number(data.get("value")).value_or(ambient.mSeconds);
+                ambient.mRange = number(data.get("range")).value_or(ambient.mRange);
+                // The client waits at least one second. Leave room for the tick after this interval.
+                ambient.mIntervalTicks = (int32_t) std::clamp(
+                        (double) (ambient.mSeconds * TICKS_PER_SECOND), 20.0, (double) INT32_MAX - 1.0);
+                if (const auto *name = data.get("event_name"))
+                    ambient.mName = name->string();
+                if (const auto *events = data.get("event_names"); events != nullptr && events->isArray()) {
+                    ambient.mEvents.reserve(events->mArray.size());
+                    for (const auto &entry: events->mArray) {
+                        const auto *condition = entry->get("condition");
+                        const auto *name = entry->get("event_name");
+                        if (condition != nullptr && name != nullptr)
+                            ambient.mEvents.push_back({condition->string(), name->string()});
+                    }
+                }
                 break;
             }
             case ComponentId::Teleport: {

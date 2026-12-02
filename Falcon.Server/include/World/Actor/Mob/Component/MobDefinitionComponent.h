@@ -1,6 +1,7 @@
 #pragma once
 
 #include "World/Actor/Definition/EntityDefinitions.h"
+#include "World/Actor/Mob/Component/MobAmbientSounds.h"
 
 #include <memory>
 #include <string>
@@ -14,6 +15,7 @@ struct MobDefinitionState {
     std::vector<std::string> mComponentGroups;
     std::unordered_map<std::string, const json::Value *> mComponents;
     std::vector<const EntityDefinitions::Component *> mActiveComponents;
+    MobAmbientSounds mAmbientSounds;
 };
 
 struct MobDefinitionComponent {

@@ -406,7 +406,7 @@ void MobActor::tick(ServerNetworkHandler &owner) {
     _tickCelebration(owner);
     mAnger.tick(owner, *this);
     mAngerLevel.tick(owner, *this);
-    mAmbientSounds.tick(owner, *this);
+    mDefinitionState->mAmbientSounds.tick(owner, *this);
     MobEffectAura{}.tick(owner, *this);
     if (aiEnabled)
         MobTeleport{}.tick(owner, *this);
@@ -2772,7 +2772,7 @@ void MobActor::fillSpawnMetadata(EntityDataMap &metadata) const {
 
     mLeash.appendSpawnMetadata(metadata);
     _appendDefinitionData(metadata);
-    mAmbientSounds.fillSpawnMetadata(*this, metadata);
+    getAmbientSounds().fillSpawnMetadata(*this, metadata);
 }
 
 void MobActor::_syncOwner(ServerNetworkHandler &owner) {
