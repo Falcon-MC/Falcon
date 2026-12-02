@@ -13,6 +13,7 @@
 #include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Actor/Movement/PostMoveTravelVelocitySystem.h"
 #include "World/Actor/Movement/PreMoveTravelVelocitySystem.h"
+#include "World/Actor/Movement/RestitutionSystem.h"
 #include "World/Actor/Projectile/ProjectileActor.h"
 #include "World/Actor/SizedActor.h"
 #include "World/Level/Block/Systems/LiquidBlocksFetch.h"
@@ -571,6 +572,63 @@ namespace {
                 "landing must observe the committed position before resetting fall distance");
     }
 
+    class RestitutionActor final : public ServerActor {
+    public:
+        RestitutionActor() : ServerActor(84, "test:restitution") {}
+
+        PhysicsComponent getPhysics() const override {
+            PhysicsComponent physics;
+            physics.mPushable = false;
+            physics.mStepHeight = 0.0f;
+            physics.mGravityAfterMove = true;
+            physics.mDefinitionFriction = true;
+            physics.mBounciness = 0.5f;
+            physics.mFrictionModifier = 0.0f;
+            physics.mAirDragModifier = 0.0f;
+            physics.mUniformAirDrag = true;
+            return physics;
+        }
+
+        void causeFallDamage(ServerNetworkHandler &, float distance) override {
+            mLandingDistance = distance;
+            mLandingMotion = getMotion();
+        }
+
+        float mLandingDistance = 0.0f;
+        Vector3f mLandingMotion;
+    };
+
+    void restitutionUsesCommittedPositionAndRequestedMotion() {
+        ServerNetworkHandler owner("restitution-order", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+        const BlockState stone("minecraft:stone");
+        level.setBlockState(0, 63, 0, stone);
+        level.setBlockState(1, 63, 0, BlockState("minecraft:slime"));
+        level.setBlockState(2, 64, 0, stone);
+        level.setBlockState(2, 65, 0, stone);
+
+        RestitutionActor actor;
+        actor.moveToLevel(level);
+        actor.setPosition(Vector3f(0.5f, 64.25f, 0.5f));
+        actor.setHighestPosition(67.0f);
+        actor.setMotion(Vector3f(1.5f, -0.5f, 0.125f));
+        actor.getFlags().set(ActorFlag::Sneaking, true);
+        ActorMovementSystem::tick(owner, actor);
+
+        const Vector3f position = actor.getPosition();
+        require(std::fabs(position.x - 1.7f) < 0.00001f && position.y == 64.0f && position.z == 0.625f
+                        && actor.isOnGround() && actor.hasHorizontalCollision(),
+                "the corner collision did not commit the clipped feet position");
+        // the committed feet are over slime, while the move started above stone
+        const float corrected = RestitutionSystem::correctedGravity(PhysicsComponent::DEFAULT_GRAVITY, -0.5f, -0.25f);
+        const Vector3f motion = actor.getMotion();
+        require(motion.x == -0.75f && std::fabs(motion.y - (0.5f + corrected)) < 0.00001f && motion.z == 0.125f,
+                "wall and floor restitution must use the requested motion and the final block below");
+        require(actor.mLandingDistance == 3.0f && actor.getFallDistance() == 0.0f && actor.mLandingMotion == motion,
+                "landing did not retain the fall distance and observe the final motion");
+    }
+
     void ownerFollowsTheActor() {
         Level overworld("owner-overworld", 1);
         SlimeActor actor(41, "minecraft:slime");
@@ -925,6 +983,7 @@ int main() {
         mobPushRechecksMembershipAfterCallbacks();
         standaloneMobPushStaysBeforeMove();
         collisionCommitsClippedState();
+        restitutionUsesCommittedPositionAndRequestedMotion();
         ownerFollowsTheActor();
         physicsKindsFollowConstructorsAndTransfer();
         attachedAndDetachedFireworksUseTheSamePhysics();

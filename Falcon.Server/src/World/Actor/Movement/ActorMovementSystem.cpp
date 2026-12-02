@@ -80,13 +80,25 @@ void ActorMovementSystem::tick(ServerNetworkHandler &owner, ServerActor &actor) 
         result.mMoved = motion;
     }
 
-    float landingFallDistance = 0.0f;
-    PostMoveTravelVelocitySystem::apply(actor, physics, box, motion, result, feet, landingFallDistance);
-    actor.setHorizontalCollision(result.mCollidedX || result.mCollidedZ);
+    PostMoveTravelVelocitySystem::_commitPosition(actor, box);
 
+    Vector3f restitution(0.0f, 0.0f, 0.0f);
     float gravity = physics.mGravity;
-    if (physics.mDefinitionFriction && !isStuck)
-        gravity = _applyRestitution(level, actor, physics, motion, result);
+    if (physics.mDefinitionFriction && !isStuck) {
+        restitution = _computeRestitution(level, actor.getPosition(), motion, result, physics.mBounciness);
+        // a real vertical bounce only gets the fraction of the gravity left after contact
+        if (std::fabs(restitution.y) > RestitutionSystem::EPSILON
+            && std::fabs(result.mMoved.y) > RestitutionSystem::EPSILON)
+            gravity = -RestitutionSystem::correctedGravity(physics.mGravity, motion.y, result.mMoved.y);
+    }
+
+    PostMoveTravelVelocitySystem::_resetCollisionMotion(actor, motion, result);
+    actor.setHorizontalCollision(result.mCollidedX || result.mCollidedZ);
+    if (restitution.x != 0.0f || restitution.y != 0.0f || restitution.z != 0.0f) {
+        Vector3f &current = actor._movementState().mMotion;
+        current = Vector3f(current.x + restitution.x, current.y + restitution.y, current.z + restitution.z);
+    }
+    const float landingFallDistance = PostMoveTravelVelocitySystem::_updateFallDistance(actor, physics, feet);
 
     if (physics.mGravityAfterMove && !isStuck) {
         auto &state = actor._movementState();
@@ -131,28 +143,15 @@ void ActorMovementSystem::tick(ServerNetworkHandler &owner, ServerActor &actor) 
         actor.causeFallDamage(owner, landingFallDistance);
 }
 
-float ActorMovementSystem::_applyRestitution(Level &level, ServerActor &actor, const PhysicsComponent &physics,
-                                             const Vector3f &velocity, const ActorMoveResult &result) {
-    Vector3f restitution = RestitutionSystem::compute(velocity, result, physics.mBounciness);
+Vector3f ActorMovementSystem::_computeRestitution(Level &level, const Vector3f &position, const Vector3f &velocity,
+                                                  const ActorMoveResult &result, float bounciness) {
+    Vector3f restitution = RestitutionSystem::compute(velocity, result, bounciness);
     if (result.mCollidedY && velocity.y < 0.0f) {
-        const Vector3f position = actor.getPosition();
         const Block *below = _blockAt(level, Vector3f(position.x, position.y - GROUND_PROBE_DEPTH, position.z));
         if (below != nullptr)
             RestitutionSystem::applyBlock(restitution, velocity, below->getBehavior().getLandingBounce());
     }
-
-    if (restitution.x == 0.0f && restitution.y == 0.0f && restitution.z == 0.0f)
-        return physics.mGravity;
-
-    // ApplyRestitutionSystem adds onto the velocity the collision zeroed
-    Vector3f &current = actor._movementState().mMotion;
-    current = Vector3f(current.x + restitution.x, current.y + restitution.y, current.z + restitution.z);
-    // RequestGravityCorrectionSystem: only a vertical bounce after a real move is corrected
-    if (std::fabs(restitution.y) <= RestitutionSystem::EPSILON
-        || std::fabs(result.mMoved.y) <= RestitutionSystem::EPSILON)
-        return physics.mGravity;
-
-    return -RestitutionSystem::correctedGravity(physics.mGravity, velocity.y, result.mMoved.y);
+    return restitution;
 }
 
 void ActorMovementSystem::_applyMovementFriction(Level &level, ServerActor &actor, const PhysicsComponent &physics) {
