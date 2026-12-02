@@ -3252,6 +3252,24 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
                 owner.removeActor(copy->getUniqueId());
             }
         }
+        {
+            // indices follow the sorted names: blend, form, level, on
+            const EntityProperties sent = player.getNetworkProperties();
+            require(sent.mFloatProperties.size() == 1 && sent.mFloatProperties[0].mIndex == 0
+                            && sent.mFloatProperties[0].mValue == 0.25f && sent.mIntProperties.size() == 3
+                            && sent.mIntProperties[0].mIndex == 1 && sent.mIntProperties[0].mValue == 1
+                            && sent.mIntProperties[1].mIndex == 2 && sent.mIntProperties[1].mValue == 3
+                            && sent.mIntProperties[2].mIndex == 3 && sent.mIntProperties[2].mValue == 1,
+                    "the player's properties are not sent as the game indexes them");
+
+            ServerPlayer restored(player.getNetworkIdentifier(), player.getRuntimeId());
+            restored.getAttributes() = ActorAttributes::createPlayerDefaults();
+            restored.loadNbt(player.saveNbt("script-api"), owner.getCodecContext());
+            const ActorPropertyValues &values = restored.getPropertyValues();
+            require(values.getInt("test:form") == 1 && values.getInt("test:on") == 1
+                            && values.getInt("test:level") == 3 && values.getFloat("test:blend") == 0.25f,
+                    "the player's properties did not survive saving and loading");
+        }
         // the player is erased below: later checks keep its id, never the reference
         const int64_t playerUniqueId = player.getUniqueId();
         engine.beforePlayerLeave(player);
@@ -3395,24 +3413,6 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         expect(e, "playerProperties",
                "human|3|0.25|false|ok|ok|ArgumentOutOfBoundsError: Unsupported or out of bounds value passed to "
                "function argument [1]: number property, Value: 99, Argument bounds: [0, 10]|ok|cube|7|3||1|0");
-        {
-            // indices follow the sorted names: blend, form, level, on
-            const EntityProperties sent = player.getNetworkProperties();
-            require(sent.mFloatProperties.size() == 1 && sent.mFloatProperties[0].mIndex == 0
-                            && sent.mFloatProperties[0].mValue == 0.25f && sent.mIntProperties.size() == 3
-                            && sent.mIntProperties[0].mIndex == 1 && sent.mIntProperties[0].mValue == 1
-                            && sent.mIntProperties[1].mIndex == 2 && sent.mIntProperties[1].mValue == 3
-                            && sent.mIntProperties[2].mIndex == 3 && sent.mIntProperties[2].mValue == 1,
-                    "the player's properties are not sent as the game indexes them");
-
-            ServerPlayer restored(player.getNetworkIdentifier(), player.getRuntimeId());
-            restored.getAttributes() = ActorAttributes::createPlayerDefaults();
-            restored.loadNbt(player.saveNbt("script-api"), owner.getCodecContext());
-            const ActorPropertyValues &values = restored.getPropertyValues();
-            require(values.getInt("test:form") == 1 && values.getInt("test:on") == 1
-                            && values.getInt("test:level") == 3 && values.getFloat("test:blend") == 0.25f,
-                    "the player's properties did not survive saving and loading");
-        }
         expect(e, "aabb", "true:true");
         expect(e, "sneaking", "true");
         expect(e, "hurt", "true");
