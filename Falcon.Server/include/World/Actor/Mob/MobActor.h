@@ -6,11 +6,8 @@
 
 #include "World/Actor/ActorDamageSource.h"
 
-#include "World/Actor/AI/Control/JumpControl.h"
-#include "World/Actor/AI/Control/LookControl.h"
-#include "World/Actor/AI/Control/MoveControl.h"
 #include "World/Actor/AI/Goal/GoalSelector.h"
-#include "World/Actor/AI/Navigation/PathNavigation.h"
+#include "World/Actor/Component/MobMovementControlComponent.h"
 #include "World/Actor/ActorCategory.h"
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/ActorSize.h"
@@ -56,7 +53,6 @@ class Level;
 class LootTable;
 class MobEntitySpawner;
 class ServerNetworkHandler;
-struct MobMovementControls;
 class ServerPlayer;
 
 class MobActor : public ServerActor {
@@ -688,7 +684,7 @@ public:
     }
 
     RideControlState &getRideControl() {
-        return mRideControl;
+        return mMovementControls->mRideControl;
     }
 
 protected:
@@ -1037,7 +1033,6 @@ private:
     mutable float mRolledMovementSpeed = -1.0f;
     float mMovementModifier = 0.0f;
     mutable float mRolledJumpStrength = -1.0f;
-    RideControlState mRideControl;
     MobAnger mAnger;
     MobAngerLevel mAngerLevel;
     MobEffectAuraStateComponent mDetachedEffectAura;

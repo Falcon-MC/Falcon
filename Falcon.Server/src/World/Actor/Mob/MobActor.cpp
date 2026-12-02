@@ -2072,7 +2072,7 @@ void MobActor::attemptMountTame(ServerNetworkHandler &owner, ServerPlayer &rider
     const int32_t modifier = (int32_t) numberIn(tamemount, "attempt_temper_mod", (float) DEFAULT_TEMPER_ATTEMPT_MOD);
     mTamingState->mTemper = std::min(maximum, mTamingState->mTemper + modifier);
     RideSystem::dismount(owner, rider, false);
-    mRideControl.mRearingTicks = TAME_FAILED_REARING_TICKS;
+    getRideControl().mRearingTicks = TAME_FAILED_REARING_TICKS;
     _setFlag(owner, ActorFlag::Rearing, true);
     owner.broadcastActorEvent(*this, EntityEventType::TamingFailed);
     owner.playLevelSound(owner.getLevelFor(*this), MAD_SOUND, getPosition(), getIdentifier());
