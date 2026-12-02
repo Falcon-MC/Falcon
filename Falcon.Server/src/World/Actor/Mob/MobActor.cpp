@@ -2912,13 +2912,6 @@ const json::Value *MobActor::getComponent(const char *name) const {
     return _findComponent(name);
 }
 
-const EntityDefinitions::Component *MobActor::_component(ComponentId id) const {
-    if (mComponentsDirty)
-        _rebuildComponents();
-    const auto index = (uint32_t) id;
-    return index < mActiveComponents.size() ? mActiveComponents[index] : nullptr;
-}
-
 const json::Value *MobActor::_findComponent(std::string_view name) const {
     return getComponent((ComponentId) EntityDefinitions::findComponentId(name));
 }

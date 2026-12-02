@@ -789,7 +789,12 @@ private:
 
     const json::Value *getComponent(EntityDefinitions::ComponentId id) const;
 
-    const EntityDefinitions::Component *_component(EntityDefinitions::ComponentId id) const;
+    const EntityDefinitions::Component *_component(EntityDefinitions::ComponentId id) const {
+        if (mComponentsDirty) [[unlikely]]
+            _rebuildComponents();
+        const auto index = (uint32_t) id;
+        return index < mActiveComponents.size() ? mActiveComponents[index] : nullptr;
+    }
 
     template<class Fields>
     const Fields *_fields(EntityDefinitions::ComponentId id) const {
