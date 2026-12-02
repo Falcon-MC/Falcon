@@ -1,7 +1,10 @@
 #pragma once
 
 #include "World/Actor/ActorPropertySchema.h"
+#include "World/Actor/AI/Goal/BehaviorItems.h"
+#include "World/Actor/Definition/EntityFilter.h"
 #include "Core/Json/Json.h"
+#include "Core/Math/Vector3f.h"
 
 #include <cstdint>
 #include <map>
@@ -13,13 +16,20 @@
 #include <vector>
 
 struct BehaviorPack;
+enum class MobEffectId : int32_t;
+struct PushableByEntityPresets;
 
 class EntityDefinitions {
 public:
     enum class ComponentId : uint32_t {
         TypeFamily, Inventory, Strength, Movement, JumpStrength, FollowRange, IsChested, CollisionBox,
         Transformation, InstantDespawn, SpellEffects, Timer, BreakBlocks, DamageOverTime, Scheduler, AttackCooldown,
-        Breathable, IsShaking, BurnsInDaylight, CanStandOnPowderSnow, Equippable, PushableByEntity, PushThrough, Count
+        Breathable, IsShaking, BurnsInDaylight, CanStandOnPowderSnow, Equippable, PushableByEntity, PushThrough,
+        EntitySensor, EnvironmentSensor, HurtOnCondition, TargetNearbySensor,
+        MovementBasic, MovementAmphibious, MovementFly, MovementGeneric, MovementHover, MovementJump, MovementSkip,
+        MovementSway, StaticJump, NavigationGeneric, NavigationWalk, NavigationSwim, NavigationClimb,
+        Ageable, Breedable, IsBaby, LookedAt, Variant, MarkVariant, SkinId, SpawnEntity,
+        Rideable, EffectAura, Teleport, Count
     };
 
     struct NumericValue {
@@ -39,6 +49,32 @@ public:
         size_t mSlots = 0;
     };
 
+    struct Ageable {
+        float mDurationTicks;
+        const json::Value *mGrowUp;
+        std::shared_ptr<const BehaviorItems> mFeedItems;
+    };
+
+    struct Breedable {
+        struct Mate {
+            std::optional<std::string> mBabyType;
+            const json::Value *mTrigger;
+        };
+
+        const Mate *findMate(std::string_view identifier) const {
+            const auto found = mMates.find(identifier);
+            return found == mMates.end() ? nullptr : &found->second;
+        }
+
+        BehaviorItems mBreedItems{nullptr};
+        std::map<std::string, Mate, std::less<>> mMates;
+        bool mHasMateRules = false;
+        bool mRequireTame = false;
+        bool mRequireFullHealth = false;
+        bool mAllowSitting = false;
+        bool mCausesPregnancy = false;
+    };
+
     struct Strength {
         float mValue = 0.0f;
         float mMaximum = 5.0f;
@@ -49,15 +85,188 @@ public:
         std::optional<float> mHeight;
     };
 
+    struct DamageOverTime {
+        float mSecondsBetweenHurt = 0.0f;
+        float mDamagePerHurt = 1.0f;
+    };
+
+    struct Breathable {
+        int32_t mTotalSupplyTicks = 300;
+        bool mBreathesAir = true;
+        bool mBreathesWater = false;
+        bool mBreathesLava = true;
+    };
+
+    struct Timer {
+        struct Choice {
+            int64_t mEndWeight;
+            float mSeconds;
+        };
+
+        std::vector<Choice> mChoices;
+        float mMinimumSeconds = 0.0f;
+        float mMaximumSeconds = 0.0f;
+        const json::Value *mTrigger = nullptr;
+        bool mLooping = true;
+    };
+
+    struct AttackCooldown {
+        float mMinimumSeconds = 0.0f;
+        float mMaximumSeconds = 0.0f;
+        const json::Value *mTrigger = nullptr;
+    };
+
+    struct ScheduledEvent {
+        const json::Value *mTrigger;
+        std::shared_ptr<const EntityFilter::Group> mFilter;
+    };
+
+    using Scheduler = std::vector<ScheduledEvent>;
+
+    struct EntitySensor {
+        struct Subsensor {
+            float mHorizontalRange;
+            float mVerticalRange;
+            float mYOffset;
+            int32_t mMinimumCount;
+            int32_t mMaximumCount;
+            float mCooldown;
+            std::optional<std::string> mEvent;
+            std::shared_ptr<const EntityFilter::Group> mFilter;
+        };
+
+        std::vector<Subsensor> mSubsensors;
+        bool mPlayersOnly = false;
+        bool mRelativeRange = true;
+    };
+
+    struct EnvironmentSensor {
+        std::vector<ScheduledEvent> mTriggers;
+    };
+
+    struct DamageCondition {
+        float mDamage;
+        const char *mDeathMessageKey;
+        std::shared_ptr<const EntityFilter::Group> mFilter;
+    };
+
+    using HurtOnCondition = std::vector<DamageCondition>;
+
+    struct TargetNearbySensor {
+        const json::Value *mOnInsideRange;
+        const json::Value *mOnOutsideRange;
+        const json::Value *mOnVisionLostInsideRange;
+        float mInsideRangeSquared;
+        float mOutsideRangeSquared;
+        bool mMustSee;
+    };
+
     struct PushThrough {
         float mValue = 0.0f;
+    };
+
+    struct VariantValue {
+        std::optional<int32_t> mFilterValue;
+        int32_t mDataValue = 0;
+    };
+
+    struct MovementControl {
+        float mMaxTurn = 30.0f;
+    };
+
+    struct StaticJump {
+        float mPower = 0.42f;
+    };
+
+    struct NavigationCapabilities {
+        bool mCanWalk = true;
+        bool mCanSwim = false;
+    };
+
+    struct LookedAt {
+        struct Point {
+            float mHeightRatio;
+            float mOffset;
+        };
+
+        enum class SetTarget { Never, IfNone, OnceAndStop };
+
+        std::vector<Point> mLocations;
+        std::shared_ptr<const EntityFilter::Group> mFilter;
+        const json::Value *mLookedAtEvent = nullptr;
+        const json::Value *mNotLookedAtEvent = nullptr;
+        float mRadius = 0.0f;
+        float mRadiusSquared = 0.0f;
+        float mTolerance = 0.0f;
+        int32_t mInterval = 1;
+        int32_t mMinimumTicks = 0;
+        bool mScaleByDistance = true;
+        SetTarget mSetTarget = SetTarget::OnceAndStop;
+    };
+
+    struct SpawnEntity {
+        struct Entry {
+            std::string mEntity;
+            std::string mItem;
+            std::string mSpawnEvent;
+            std::string mSound;
+            const json::Value *mItemEvent = nullptr;
+            std::shared_ptr<const EntityFilter::Group> mFilter;
+            int32_t mMinimumWait = 0;
+            int32_t mMaximumWait = 0;
+            int32_t mCount = 1;
+            bool mSingleUse = false;
+        };
+
+        std::vector<Entry> mEntries;
+    };
+
+    struct Rideable {
+        struct Seat {
+            std::optional<Vector3f> mPosition;
+            int32_t mMinimumRiders = 0;
+            std::optional<int32_t> mMaximumRiders;
+        };
+
+        std::vector<Seat> mSeats;
+        std::optional<std::string> mOnRiderEnter;
+        std::optional<std::string> mOnRiderExit;
+        bool mSingleSeat = false;
+        bool mDismountOnTop = false;
+    };
+
+    struct EffectAura {
+        std::optional<MobEffectId> mEffect;
+        std::shared_ptr<const EntityFilter::Group> mFilter;
+        float mRange = 0.2f;
+        int64_t mCooldown = 0;
+        int32_t mDuration = 200;
+        bool mAmbient = false;
+    };
+
+    struct Teleport {
+        Vector3f mRandomCube{32.0f, 16.0f, 32.0f};
+        std::shared_ptr<const EntityFilter::Group> mProjectileFilter;
+        float mTargetDistanceSquared = 256.0f;
+        float mTargetChance = 1.0f;
+        float mLightChance = 0.01f;
+        float mDarkChance = 0.01f;
+        int32_t mMinimumTicks = 0;
+        int32_t mMaximumTicks = 400;
+        bool mRandomTeleports = true;
+        bool mDodgeProjectiles = false;
     };
 
     struct Component {
         uint32_t mId;
         const json::Value *mJson;
         std::variant<std::monostate, std::vector<std::string>, NumericValue, Inventory, Strength, CollisionBox,
-                     Equippable, PushThrough> mFields;
+                     Equippable, DamageOverTime, Breathable, std::shared_ptr<const Timer>, Scheduler, AttackCooldown,
+                     EntitySensor, EnvironmentSensor, HurtOnCondition, TargetNearbySensor, PushThrough,
+                     MovementControl, StaticJump, NavigationCapabilities, Ageable,
+                     std::shared_ptr<const Breedable>, std::shared_ptr<const LookedAt>,
+                     std::shared_ptr<const PushableByEntityPresets>, VariantValue, SpawnEntity,
+                     std::shared_ptr<const Rideable>, EffectAura, Teleport> mFields;
     };
 
     using ComponentGroup = std::vector<Component>;

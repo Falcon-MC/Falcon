@@ -1,5 +1,7 @@
 #pragma once
 
+#include "World/Actor/Component/DamageOverTimeComponent.h"
+#include "World/Actor/Component/MobTimedEventsComponent.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 
 #include "World/Actor/ActorDamageSource.h"
@@ -13,10 +15,12 @@
 #include "World/Actor/ActorCategory.h"
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/ActorSize.h"
-#include "World/Actor/Definition/LookedAtSensor.h"
 #include "World/Actor/Mob/Component/MobAddRider.h"
 #include "World/Actor/Mob/Component/MobAdmiration.h"
 #include "World/Actor/Mob/Component/MobAreaAttack.h"
+#include "World/Actor/Mob/Component/MobBreathingComponent.h"
+#include "World/Actor/Mob/Component/MobDefinitionComponent.h"
+#include "World/Actor/Mob/Component/MobSensorStateComponent.h"
 #include "World/Actor/Mob/Component/MobEquipmentChanged.h"
 #include "World/Actor/Mob/Component/MobExplode.h"
 #include "World/Actor/ActorLeash.h"
@@ -27,7 +31,6 @@
 #include "World/Actor/Mob/Component/MobTeleport.h"
 #include "World/Actor/Mob/Component/MobDweller.h"
 #include "World/Actor/Mob/Component/MobEconomy.h"
-#include "World/Actor/Mob/MobEntitySpawner.h"
 #include "World/Actor/Mob/MobEquipment.h"
 #include "World/Actor/Movement/PushableByEntity.h"
 #include "World/Actor/Movement/RideControlSystem.h"
@@ -39,6 +42,7 @@
 #include "Server/PropertiesSettings.h"
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <random>
 #include <string>
@@ -49,6 +53,7 @@
 
 class Level;
 class LootTable;
+class MobEntitySpawner;
 class ServerNetworkHandler;
 class ServerPlayer;
 
@@ -206,12 +211,12 @@ public:
     void onDamaged(ServerNetworkHandler &owner, Actor *attacker) override;
 
     bool dodgeProjectile(ServerNetworkHandler &owner, const ServerActor &projectile) override {
-        return mTeleport.dodge(owner, *this, projectile);
+        return MobTeleport{}.dodge(owner, *this, projectile);
     }
 
     // one try at a spot of minecraft:teleport's random_teleport_cube; false without the component
     bool randomTeleport(ServerNetworkHandler &owner) {
-        return mTeleport.randomTeleport(owner, *this);
+        return MobTeleport{}.randomTeleport(owner, *this);
     }
 
     bool senseDamage(ServerNetworkHandler &owner, float &amount, const ActorDamageSource &source) override;
@@ -251,6 +256,8 @@ public:
     const PushableByEntityPresets &getPushPresets() const;
 
     float getPushThrough() const;
+
+    const EntityDefinitions::Breedable *getBreedable() const;
 
     std::vector<std::string> getFamilies() const;
 
@@ -379,6 +386,8 @@ public:
     void finishBreeding(ServerNetworkHandler &owner);
 
     virtual int32_t getVariant() const;
+
+    const EntityDefinitions::VariantValue *getDefinitionVariant(EntityDefinitions::ComponentId kind) const;
 
     // air in ticks; a mob that never breathed yet holds its full supply
     int32_t getAirSupply() const;
@@ -687,6 +696,10 @@ public:
     }
 
 protected:
+    void _transferLevelEntityState(entt::handle destination) const override;
+    void _commitLevelEntityState() noexcept override;
+    void _detachLevelEntityState() noexcept override;
+
     virtual void registerGoals(GoalSelector &goalSelector) {
         (void) goalSelector;
     }
@@ -707,6 +720,11 @@ protected:
     void tickControls(ServerNetworkHandler &owner);
 
 private:
+    friend class MobEffectAura;
+    friend class MobTeleport;
+    friend class LookedAtSensor;
+    friend class MobEntitySpawner;
+
     // the minecraft:inventory slots of the mob's equipment, as a container the UI can show
     class InventoryView : public Container {
     public:
@@ -743,18 +761,13 @@ private:
     friend class RideControlSystem;
     friend class RideControlProbe;
 
-    // read by every mob every tick: resolved once per component change, not by name
-    struct SensorComponents {
-        const json::Value *mEntitySensor = nullptr;
-        const json::Value *mEnvironmentSensor = nullptr;
-        const json::Value *mHurtOnCondition = nullptr;
-        const json::Value *mTargetNearbySensor = nullptr;
-    };
-
     // read by getPhysics() every tick: resolved once per component change
     struct DefinitionPhysics {
         bool mHasCollision = true;
         bool mSwims = false;
+        bool mWalks = true;
+        EntityDefinitions::MovementControl mMovement;
+        EntityDefinitions::StaticJump mJump;
         bool mClimbsLadders = false;
         bool mClimbsWalls = false;
         bool mBlockClimber = false;
@@ -777,7 +790,13 @@ private:
 
     const json::Value *getComponent(EntityDefinitions::ComponentId id) const;
 
-    const EntityDefinitions::Component *_component(EntityDefinitions::ComponentId id) const;
+    const EntityDefinitions::Component *_component(EntityDefinitions::ComponentId id) const {
+        const auto &state = *mDefinitionState;
+        if (state.mComponentsDirty) [[unlikely]]
+            _rebuildComponents();
+        const auto index = (uint32_t) id;
+        return index < state.mActiveComponents.size() ? state.mActiveComponents[index] : nullptr;
+    }
 
     template<class Fields>
     const Fields *_fields(EntityDefinitions::ComponentId id) const {
@@ -785,7 +804,8 @@ private:
         return component == nullptr ? nullptr : std::get_if<Fields>(&component->mFields);
     }
 
-    const SensorComponents &_getSensorComponents() const;
+    MobSensorStateComponent &_sensorState();
+    MobSensorStateComponent *_findSensorState();
 
     void _registerGoals(ServerNetworkHandler &owner);
 
@@ -808,8 +828,8 @@ private:
 
     void _tickInactivity(ServerNetworkHandler &owner);
 
-    int32_t _countSensedEntities(ServerNetworkHandler &owner, const json::Value &subsensor, bool playersOnly,
-                                 bool relativeRange);
+    int32_t _countSensedEntities(ServerNetworkHandler &owner, const EntityDefinitions::EntitySensor &sensor,
+                                 const EntityDefinitions::EntitySensor::Subsensor &subsensor);
 
     void _tickTimer(ServerNetworkHandler &owner);
 
@@ -843,6 +863,9 @@ private:
     bool _traceSight(ServerNetworkHandler &owner, const Actor &other) const;
 
     bool _tickInstantDespawn(ServerNetworkHandler &owner);
+
+    std::shared_ptr<MobEntitySpawner> _findEntitySpawner() const;
+    void _storeEntitySpawner(const std::shared_ptr<MobEntitySpawner> &state);
 
     int32_t _transformationAssist(ServerNetworkHandler &owner, const json::Value &delay);
 
@@ -887,7 +910,9 @@ private:
 
     bool _tryTrade(ServerNetworkHandler &owner, ServerPlayer &player);
 
-    const json::Value *_seatFor(size_t index, size_t passengerCount) const;
+    const EntityDefinitions::Rideable *_rideable() const;
+
+    const EntityDefinitions::Rideable::Seat *_seatFor(size_t index, size_t passengerCount) const;
 
     float _rolledValue(const EntityDefinitions::NumericValue *component, float &rolled, float fallback) const;
 
@@ -951,19 +976,12 @@ private:
     MobActor *mTransformedFrom = nullptr;
     bool mEquipmentInherited = false;
     const json::Value *mSpellEffectsComponent = nullptr;
-    const json::Value *mTimerComponent = nullptr;
-    // the world tick the timer runs out on, as saved; a loaded timer resumes from it
-    int64_t mTimerStamp = 0;
-    bool mTimerExecuted = false;
-    // a saved stamp waiting for the timer component to come back after a load
-    bool mTimerLoaded = false;
+    MobTimerComponent mDetachedTimer;
     const json::Value *mBreakBlocksComponent = nullptr;
     std::unordered_set<std::string> mBreakableBlocks;
-    const json::Value *mDamageOverTimeComponent = nullptr;
-    int32_t mHurtCountdown = 0;
-    const json::Value *mSchedulerComponent = nullptr;
-    // the scheduled event whose filters held last; -1 for none
-    int32_t mScheduledEvent = -1;
+    DamageOverTimeComponent mDetachedDamageOverTime;
+    MobSchedulerComponent mDetachedScheduler;
+    MobAttackCooldownComponent mDetachedAttackCooldown;
     const json::Value *mTransformationComponent = nullptr;
     int32_t mTransformationTicks = 0;
     bool mTransformed = false;
@@ -987,19 +1005,12 @@ private:
     BlockState mCarriedBlock;
     bool mHasCarriedBlock = false;
     bool mDespawned = false;
-    LookedAtSensor mLookedAtSensor;
-    std::vector<std::string> mComponentGroups;
+    std::shared_ptr<MobDefinitionState> mDetachedDefinitionState;
+    MobDefinitionState *const mDefinitionState = mDetachedDefinitionState.get();
     std::vector<std::string> mGoalGroups;
     std::vector<std::string> mBodyGroups;
     bool mBodySynced = false;
-    mutable const json::Value *mDefinition = nullptr;
-    mutable bool mDefinitionResolved = false;
-    mutable std::unordered_map<std::string, const json::Value *> mComponents;
     mutable std::optional<ActorSize> mDefinitionSizeFallback;
-    mutable bool mComponentsDirty = true;
-    mutable std::vector<const EntityDefinitions::Component *> mActiveComponents;
-    mutable SensorComponents mSensorComponents;
-    mutable bool mSensorComponentsStale = true;
     int64_t mLastHurtTick = INT64_MIN / 2;
     uint64_t mLastHurtBy = 0;
     uint64_t mLastHurtMob = 0;
@@ -1019,8 +1030,8 @@ private:
     int _equippableSlotCount() const;
     int mLoadedInventoryStrength = -1;
     InventoryView mInventoryView{*this};
-    MobEntitySpawner mEntitySpawner;
-    std::vector<int32_t> mEntitySensorCooldowns;
+    std::shared_ptr<MobEntitySpawner> mDetachedEntitySpawner;
+    std::optional<MobSensorStateComponent> mDetachedSensors;
     int32_t mTemper = 0;
     mutable float mRolledMovementSpeed = -1.0f;
     float mMovementModifier = 0.0f;
@@ -1029,8 +1040,8 @@ private:
     MobAnger mAnger;
     MobAngerLevel mAngerLevel;
     MobAmbientSounds mAmbientSounds;
-    MobEffectAura mEffectAura;
-    MobTeleport mTeleport;
+    MobEffectAuraStateComponent mDetachedEffectAura;
+    std::optional<MobTeleportStateComponent> mDetachedTeleport;
     std::optional<Vector3i> mSuspectPosition;
     int64_t mSuspectTick = 0;
     MobDweller mDweller;
@@ -1040,21 +1051,15 @@ private:
     MobAreaAttack mAreaAttack;
     MobExplode mExplode;
     MobEquipmentChanged mEquipmentChanged;
-    const json::Value *mAttackCooldownComponent = nullptr;
-    int32_t mAttackCooldownTicks = 0;
     int32_t mCelebrationTicks = 0;
     int32_t mCelebrationSoundTicks = 0;
-    static constexpr int32_t UNSET_AIR_SUPPLY = INT32_MIN;
-    int32_t mAirSupply = UNSET_AIR_SUPPLY;
+    MobBreathingComponent mDetachedBreathing;
+    MobBreathingComponent *mBreathing = &mDetachedBreathing;
     bool mPanicking = false;
     bool mAvoidingMobs = false;
     int32_t mInactivityTicks = 0;
-    bool mTargetInsideRange = false;
-    bool mTargetOutsideRange = false;
-    bool mTargetSeenInsideRange = false;
     const json::Value *mCelebrationComponent = nullptr;
     mutable DefinitionPhysics mDefinitionPhysics;
     mutable bool mDefinitionPhysicsStale = true;
-    mutable PushableByEntityPresets mPushPresets;
     bool mDeathExperienceTaken = false;
 };

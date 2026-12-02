@@ -45,23 +45,33 @@ namespace {
 // private access only for component fixtures and isolated system steps
 class RideControlProbe {
 public:
-    static void components(MobActor &mob, const json::Value &definition) {
+    static void components(MobActor &mob, const json::Value &definition, const json::Value *groups = nullptr,
+                           const json::Value *events = nullptr) {
         const auto packRoot = ServerPaths::getRoot() / "ride-test-pack";
         std::filesystem::create_directories(packRoot / "entities");
         {
             std::ofstream entity(packRoot / "entities" / "mount.json");
             entity << R"({"minecraft:entity":{"description":{"identifier":"test:mount"},"components":)"
-                   << json::stringify(definition) << "}}";
+                   << json::stringify(definition);
+            if (groups != nullptr)
+                entity << R"(,"component_groups":)" << json::stringify(*groups);
+            if (events != nullptr)
+                entity << R"(,"events":)" << json::stringify(*events);
+            entity << "}}";
         }
         BehaviorPack pack;
         pack.mPath = packRoot.string();
         EntityDefinitions::loadPacks({pack});
-        mob.mDefinitionResolved = false;
-        mob.mComponentsDirty = true;
+        mob.mDefinitionState->mDefinitionResolved = false;
+        mob.mDefinitionState->mComponentsDirty = true;
         RideControlSystem::reset(mob);
         mob.setOnGround(true);
         mob.setMotion(Vector3f(0, 0, 0));
         mob.setRotation(Vector3f(0, 0, 0));
+    }
+
+    static void giveScale(MobActor &mob, float scale) {
+        mob.mScale = scale;
     }
 
     static void rotate(MobActor &mob, float target) {
@@ -119,6 +129,83 @@ namespace {
             cushion._removePassenger(rider.getUniqueId());
             rider._setVehicleId(0);
         }
+    }
+
+    void checkRideableSeats() {
+        ServerNetworkHandler owner("Rideable seats", "", 1);
+        World &world = owner.getWorlds().getDefault();
+        Level &overworld = world.getOverworld();
+        auto mountOwner = std::make_unique<TestMount>(2000);
+        auto &mount = *mountOwner;
+        owner.getActors().emplace(mount.getUniqueId(), std::move(mountOwner));
+        const auto addRider = [&](int64_t id) -> ServerActor & {
+            auto actor = std::make_unique<ServerActor>(id, "test:passenger");
+            actor->moveToLevel(overworld);
+            return *owner.getActors().emplace(id, std::move(actor)).first->second;
+        };
+        auto &one = addRider(2001);
+        auto &two = addRider(2002);
+
+        const auto base = json::parse(R"({
+            "minecraft:rideable":{
+                "on_rider_enter_event":"test:joined",
+                "seats":{"position":[3,4,0], "min_rider_count":99, "max_rider_count":0}
+            }
+        })");
+        const auto groups = json::parse(R"({
+            "layout": {"minecraft:rideable":{
+                "dismount_mode":"on_top_center", "on_rider_exit_event":"test:left",
+                "seats":[
+                    {"position":[3,4,0], "max_rider_count":1},
+                    {"position":[1,2,-1], "min_rider_count":2, "max_rider_count":2.9},
+                    {"position":[0,1]},
+                    {"position":[7,8,false], "min_rider_count":2, "max_rider_count":"invalid"}
+                ]
+            }}
+        })");
+        const auto events = json::parse(R"({
+            "test:joined":{"add":{"component_groups":["layout"]}},
+            "test:left":{"add":{"component_groups":["left"]}}
+        })");
+        RideControlProbe::components(mount, *base, groups.get(), events.get());
+        mount.moveToLevel(overworld);
+        mount.setPosition(Vector3f(10.0f, 64.0f, 20.0f));
+
+        near(mount.getSeatOffset(5, 2).x, 3.0f, "a singular seat was filtered by its index or rider bounds");
+        require(RideSystem::mount(owner, one, mount, false) && mount.hasComponentGroup("layout"),
+                "the enter event did not activate the replacement seat layout");
+        near(one.getPosition().x, 13.0f, "an enter event changed the seat before the rider initially mounted");
+        require(RideSystem::mount(owner, two, mount, false), "the second rider did not mount");
+        near(mount.getSeatOffset(0, 1).x, 3.0f, "the one-rider seat was skipped at its maximum");
+        near(mount.getSeatOffset(0, 2).x, 1.0f, "seat selection missed the inclusive two-rider range");
+        near(mount.getSeatOffset(0, 3).x, 0.0f, "fractional rider maximum did not truncate");
+        near(mount.getSeatOffset(1, 2).y, 0.0f, "a malformed seat did not retain its fallback slot");
+        near(mount.getSeatOffset(2, 2).x, 7.0f, "a malformed rider maximum did not use the rider count");
+        near(mount.getSeatOffset(2, 2).z, 0.0f, "a malformed seat coordinate did not fall back to zero");
+
+        RideControlProbe::giveScale(mount, 2.0f);
+        mount.setRotation(Vector3f(0.0f, 90.0f, 0.0f));
+        RideSystem::syncPassengerPositions(owner, mount);
+        near(one.getPosition().x, 12.0f, "live scale or yaw did not apply to the rider's X position");
+        near(one.getPosition().y, 68.0f, "live scale did not apply to the rider's feet height");
+        near(one.getPosition().z, 22.0f, "live scale or yaw did not apply to the rider's Z position");
+        near(two.getPosition().y, 64.0f, "the second rider did not keep its fallback seat");
+
+        const NetworkIdentifier id;
+        ServerPlayer player(id, 2003);
+        near(RideSystem::syncedSeatOf(mount, player, 0, 2).y, 4.0f + 1.62f,
+             "synced seat did not add the player height after scaling");
+
+        Level &nether = world.getLevel(DimensionType::Nether);
+        mount.moveToLevel(nether);
+        one.moveToLevel(nether);
+        two.moveToLevel(nether);
+        mount.setPosition(Vector3f(10.0f, 70.0f, 20.0f));
+        RideSystem::syncPassengerPositions(owner, mount);
+        near(one.getPosition().y, 74.0f, "transfer lost the active seat layout or scale");
+        RideSystem::dismount(owner, two, false);
+        require(mount.hasComponentGroup("left"), "the active layout did not fire its exit event");
+        near(two.getPosition().y, 72.0f, "top-center dismount did not use scaled height");
     }
 
     void checkRideControl() {
@@ -294,10 +381,12 @@ int main() {
         ServerPaths::setRoot(directory);
         checkRideControl();
         checkRideControlKinds();
+        checkRideableSeats();
     } catch (const std::exception &error) {
         std::clog << "Ride control regression failed: " << error.what() << '\n';
         result = 1;
     }
+    EntityDefinitions::loadPacks({});
     ServerPaths::setRoot(originalRoot);
     std::error_code ignored;
     std::filesystem::remove_all(directory, ignored);
