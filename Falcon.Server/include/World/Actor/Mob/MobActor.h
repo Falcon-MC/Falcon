@@ -18,6 +18,7 @@
 #include "World/Actor/Mob/Component/MobAddRider.h"
 #include "World/Actor/Mob/Component/MobAdmiration.h"
 #include "World/Actor/Mob/Component/MobAreaAttack.h"
+#include "World/Actor/Mob/Component/MobBreedingStateComponent.h"
 #include "World/Actor/Mob/Component/MobEquipmentChanged.h"
 #include "World/Actor/Mob/Component/MobExplode.h"
 #include "World/Actor/ActorLeash.h"
@@ -372,7 +373,7 @@ public:
     }
 
     bool isInLove() const {
-        return mLoveTicks > 0;
+        return _breedingState().mLoveTicks > 0;
     }
 
     void finishBreeding(ServerNetworkHandler &owner);
@@ -796,6 +797,9 @@ private:
 
     void _markComponentsChanged();
 
+    MobBreedingStateComponent &_breedingState();
+    const MobBreedingStateComponent &_breedingState() const;
+
     void _tickLifecycle(ServerNetworkHandler &owner);
 
     void _tickSensors(ServerNetworkHandler &owner);
@@ -927,10 +931,8 @@ private:
     GoalSelector mGoalSelector;
     bool mTargetAcquired = false;
     bool mTargetEscaped = false;
-    int32_t mLoveTicks = 0;
-    int32_t mBreedCooldown = 0;
+    MobBreedingStateComponent mDetachedBreedingState;
     int32_t mInteractCooldown = 0;
-    int32_t mAgeTicks = 0;
     int64_t mOwnerId = NO_OWNER;
     std::string mLegacyOwnerName;
     bool mOwnerless = false;
