@@ -399,7 +399,7 @@ EnderDragon *EndDragonFight::_findDragon(ServerNetworkHandler &owner, Level &lev
             return known;
     }
 
-    for (auto &entry: owner.getActors()) {
+    for (auto &entry: owner.getActorMap()) {
         EnderDragon *dragon = dynamic_cast<EnderDragon *>(entry.second.get());
         if (dragon == nullptr || !dragon->isIn(level) || dragon->isDead())
             continue;
@@ -726,7 +726,7 @@ std::vector<EndCrystalActor *> EndDragonFight::_findCrystals(ServerNetworkHandle
                                                              float maxZ) {
     const AxisAlignedBB area(minX, minY, minZ, maxX, maxY, maxZ);
     std::vector<EndCrystalActor *> crystals;
-    for (auto &entry: owner.getActors()) {
+    for (auto &entry: owner.getActorMap()) {
         EndCrystalActor *crystal = dynamic_cast<EndCrystalActor *>(entry.second.get());
         if (crystal == nullptr || crystal->isExpired() || !crystal->isIn(level))
             continue;

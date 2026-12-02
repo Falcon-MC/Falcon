@@ -13,7 +13,10 @@
 #include "World/Actor/Definition/KnockbackRules.h"
 #include "World/Actor/ActorClassRegistry.h"
 #include "World/Actor/ActorFlags.h"
+#include "World/Actor/Component/ActorComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
+#include "World/Actor/Component/ActorRegistryLifetime.h"
+#include "World/Actor/Mob/Component/PostMoveMobAiRequestComponent.h"
 #include "World/Actor/DynamicPropertyStore.h"
 #include "World/Actor/ActorClassRegistry.h"
 #include "World/Actor/Mob/MobActor.h"
@@ -2121,7 +2124,16 @@ bool ServerNetworkHandler::_queuePostMoveMobAi(MobActor &mob) {
     if (!entity)
         return false;
 
-    mPostMoveMobAi.push_back({mob.getUniqueId(), entity.registry(), entity.entity()});
+    auto *registry = entity.registry();
+    const auto level = std::find_if(mPostMoveMobAiLevels.begin(), mPostMoveMobAiLevels.end(),
+                                    [registry](const MobAiLevel &candidate) {
+        return candidate.mRegistry == registry && !candidate.mLifetime.expired();
+    });
+    const size_t index = static_cast<size_t>(level - mPostMoveMobAiLevels.begin());
+    if (level == mPostMoveMobAiLevels.end())
+        mPostMoveMobAiLevels.push_back({registry, registry->ctx().get<std::shared_ptr<ActorRegistryLifetime>>()});
+    entity.emplace_or_replace<PostMoveMobAiRequestComponent>(mPostMoveMobAiRun);
+    mPostMoveMobAi.push_back({mob.getUniqueId(), entity.entity(), index});
     return true;
 }
 
@@ -2130,18 +2142,43 @@ void ServerNetworkHandler::_applyPostMoveMobAi(std::vector<int64_t> &expired) {
         return;
 
     mActorIndexDirty = true;
-    const auto ready = [this](const ActorTickMembership &queued) -> MobActor * {
-        auto *mob = _resolvePostMoveMob(queued);
+    using Request = const PostMoveMobAiRequestComponent;
+    using RequestView = decltype(std::declval<const entt::registry &>().view<Request, const ActorComponent,
+                                                                         const MobFlagComponent>());
+    std::vector<RequestView> views;
+    views.reserve(mPostMoveMobAiLevels.size());
+    for (const auto &level: mPostMoveMobAiLevels) {
+        if (level.mLifetime.expired())
+            views.emplace_back();
+        else
+            views.push_back(std::as_const(*level.mRegistry).view<Request, const ActorComponent,
+                                                               const MobFlagComponent>());
+    }
+
+    const auto resolve = [&](const MobAiEntry &queued) -> MobActor * {
+        const auto &view = views[queued.mLevel];
+        if (mPostMoveMobAiLevels[queued.mLevel].mLifetime.expired() || !view.contains(queued.mEntity)
+            || view.get<Request>(queued.mEntity).mRun != mPostMoveMobAiRun)
+            return nullptr;
+
+        auto *mob = static_cast<MobActor *>(view.get<const ActorComponent>(queued.mEntity).mActor);
+        // a caller holding the mutable owner map can extract an actor without destroying its registry entry
+        if (mActorMapExposed && getActor(queued.mUniqueId) != mob)
+            return nullptr;
+        return mob;
+    };
+    const auto ready = [&](const MobAiEntry &queued) -> MobActor * {
+        auto *mob = resolve(queued);
         return mob != nullptr && mob->isAlive() && !mob->isExpired() ? mob : nullptr;
     };
     const auto runPhase = [&](const auto &tick) {
         // a callback can remove or transfer a mob before its next system runs
-        for (const ActorTickMembership &queued: mPostMoveMobAi) {
+        for (const MobAiEntry &queued: mPostMoveMobAi) {
             if (auto *mob = ready(queued))
                 tick(queued, *mob);
         }
     };
-    runPhase([&](const ActorTickMembership &queued, MobActor &mob) {
+    runPhase([&](const MobAiEntry &queued, MobActor &mob) {
         mob._tickGoalSelector(*this);
         if (auto *current = ready(queued))
             current->_syncTarget(*this);
@@ -2156,12 +2193,17 @@ void ServerNetworkHandler::_applyPostMoveMobAi(std::vector<int64_t> &expired) {
         mob._tickBodyControl();
         mob._syncMoveControl(*this);
     });
-    for (const ActorTickMembership &queued: mPostMoveMobAi) {
-        const auto *mob = _resolvePostMoveMob(queued);
+    for (const MobAiEntry &queued: mPostMoveMobAi) {
+        const auto *mob = resolve(queued);
         if (mob != nullptr && mob->isExpired()
             && std::find(expired.begin(), expired.end(), queued.mUniqueId) == expired.end())
             expired.push_back(queued.mUniqueId);
     }
+    for (const auto &level: mPostMoveMobAiLevels) {
+        if (!level.mLifetime.expired())
+            level.mRegistry->clear<PostMoveMobAiRequestComponent>();
+    }
+    mPostMoveMobAiLevels.clear();
     mPostMoveMobAi.clear();
 }
 
@@ -2169,7 +2211,9 @@ void ServerNetworkHandler::tickActors() {
     mActorIndexDirty = true;
     mTickingActors = true;
     mPostMoveMobPushes.clear();
+    mPostMoveMobAiLevels.clear();
     mPostMoveMobAi.clear();
+    ++mPostMoveMobAiRun;
     // the moves of a crowd leave together at the end of the pass
     mNetworkHandler->cork();
     std::vector<int64_t> expired;

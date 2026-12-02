@@ -492,7 +492,7 @@ void EnderDragon::_tickCrystals(ServerNetworkHandler &owner, Level &level) {
                                                                             CRYSTAL_SEARCH_RANGE);
     float best = CRYSTAL_SEARCH_RANGE * CRYSTAL_SEARCH_RANGE;
     int64_t nearest = -1;
-    for (auto &entry: owner.getActors()) {
+    for (auto &entry: owner.getActorMap()) {
         EndCrystalActor *candidate = dynamic_cast<EndCrystalActor *>(entry.second.get());
         if (candidate == nullptr || candidate->isExpired() || !candidate->isIn(level))
             continue;

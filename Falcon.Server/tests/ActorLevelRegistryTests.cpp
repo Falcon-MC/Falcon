@@ -29,10 +29,18 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
 #include <utility>
+
+class ActorLevelRegistryProbe {
+public:
+    static ServerActor &addActor(ServerNetworkHandler &owner, std::unique_ptr<ServerActor> actor) {
+        return *owner._registerActor(std::move(actor));
+    }
+};
 
 namespace {
     class TestActor final : public Actor {
@@ -949,7 +957,10 @@ namespace {
 
     class OrderedGoal final : public Goal {
     public:
-        OrderedGoal(std::vector<MobPhase> &phases, int64_t peer) : mPhases(phases), mPeer(peer) {}
+        using Action = std::function<void(ServerNetworkHandler &, MobActor &)>;
+
+        OrderedGoal(std::vector<MobPhase> &phases, int64_t peer, const Action &action)
+                : mPhases(phases), mPeer(peer), mAction(action) {}
 
         bool canUse(ServerNetworkHandler &, MobActor &) override {
             return true;
@@ -963,11 +974,14 @@ namespace {
             const auto position = mob.getPosition();
             mob.getMoveControl().setWantedPosition(Vector3f(position.x + 0.1f, position.y, position.z), 1.0f);
             mob.getJumpControl().jump(0.3f);
+            if (mAction)
+                mAction(owner, mob);
         }
 
     private:
         std::vector<MobPhase> &mPhases;
         int64_t mPeer;
+        const Action &mAction;
     };
 
     class AiOrderMob final : public CowActor {
@@ -996,10 +1010,11 @@ namespace {
         }
 
         Level *mDestination = nullptr;
+        OrderedGoal::Action mOnGoal;
 
     protected:
         void registerGoals(GoalSelector &selector) override {
-            selector.addGoal(0, std::make_unique<OrderedGoal>(mPhases, mPeer));
+            selector.addGoal(0, std::make_unique<OrderedGoal>(mPhases, mPeer, mOnGoal));
         }
 
     private:
@@ -1041,6 +1056,85 @@ namespace {
                     "controls changed the previous phase's displacement or skipped the jump request");
             require(first.getRotation().y == 0.0f && !first.getMoveControl().hasWanted(),
                     "body control ran before move control cleared its reached destination");
+        }
+    }
+
+    void mobAiRequestsRecheckOwnershipAndRegistry() {
+        enum class Mutation { Remove, Extract, Transfer, MoveLevel, DestroyLevel };
+        for (const Mutation mutation: {Mutation::Remove, Mutation::Extract, Mutation::Transfer,
+                                       Mutation::MoveLevel, Mutation::DestroyLevel}) {
+            std::vector<MobPhase> phases;
+            std::vector<int64_t> goals;
+            ServerNetworkHandler owner("mob-ai-registry-lifecycle", "", 1);
+            World &world = owner.getWorlds().getDefault();
+            Level &normal = world.getOverworld();
+            auto temporary = std::make_unique<Level>("mob-ai-temporary", 1);
+            Level moved("mob-ai-moved", 1);
+            for (int64_t id = 100; id < 103; ++id) {
+                auto mob = std::make_unique<AiOrderMob>(id, phases, 0);
+                mob->setUniqueId(id + 1000);
+                mob->setPosition(Vector3f(static_cast<float>(id - 100) * 2.0f + 0.5f, 100.0f, 0.5f));
+                mob->moveToLevel(normal);
+                ActorLevelRegistryProbe::addActor(owner, std::move(mob));
+            }
+            const auto &actors = owner.getActorMap();
+            std::vector<int64_t> expected;
+            for (const auto &entry: actors) {
+                expected.push_back(entry.first);
+                static_cast<AiOrderMob &>(*entry.second).mOnGoal = [&](ServerNetworkHandler &, MobActor &mob) {
+                    goals.push_back(mob.getUniqueId());
+                };
+            }
+
+            const int64_t driverId = expected.front();
+            const int64_t victimId = expected[1];
+            auto &driver = static_cast<AiOrderMob &>(*actors.at(driverId));
+            auto &victim = static_cast<AiOrderMob &>(*actors.at(victimId));
+            if (mutation == Mutation::MoveLevel || mutation == Mutation::DestroyLevel)
+                victim.moveToLevel(*temporary);
+            const auto before = victim.getLevelEntity();
+            decltype(owner.getActors().extract(victimId)) extracted;
+            auto *exposedActors = mutation == Mutation::Extract ? &owner.getActors() : nullptr;
+            driver.mOnGoal = [&](ServerNetworkHandler &handler, MobActor &mob) {
+                goals.push_back(mob.getUniqueId());
+                switch (mutation) {
+                    case Mutation::Remove:
+                        handler.removeActor(victimId);
+                        break;
+                    case Mutation::Extract:
+                        extracted = exposedActors->extract(victimId);
+                        break;
+                    case Mutation::Transfer:
+                        victim.moveToLevel(world.getLevel(DimensionType::Nether));
+                        break;
+                    case Mutation::MoveLevel:
+                        moved = std::move(*temporary);
+                        temporary.reset();
+                        break;
+                    case Mutation::DestroyLevel:
+                        temporary.reset();
+                        break;
+                }
+            };
+
+            owner.tickActors();
+            if (mutation != Mutation::MoveLevel)
+                expected.erase(expected.begin() + 1);
+            require(goals == expected, "AI requests changed the actor order or survived an invalidated membership");
+            if (mutation == Mutation::MoveLevel) {
+                require(victim.getLevelEntity() == before && before.registry() == &moved.getActorRegistry()
+                                && victim.getMotion().y > 0.0f,
+                        "moving a level cancelled the requests of its transferred registry");
+            } else if (mutation == Mutation::Remove) {
+                require(owner.getActor(victimId) == nullptr, "the goal callback did not remove the actor");
+            } else {
+                require(victim.getMotion().y == 0.0f, "an invalidated AI request still ran jump control");
+                if (mutation == Mutation::Extract)
+                    require(!extracted.empty() && victim.getLevelEntity() == before,
+                            "the ownership fixture did not retain the extracted actor's level membership");
+                if (mutation == Mutation::DestroyLevel)
+                    require(!victim.getLevelEntity(), "tearing down a level left an AI request attached");
+            }
         }
     }
 
@@ -1126,6 +1220,7 @@ int main() {
         physicsTickKeepsItsIdSnapshot();
         movementControlsFollowTheActor();
         managedMobAiRunsAfterMovementAndPush();
+        mobAiRequestsRecheckOwnershipAndRegistry();
         directMobAiKeepsItsInlineOrder();
         registryFollowsTheLevel();
     } catch (const std::exception &error) {

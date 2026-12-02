@@ -23,7 +23,7 @@ namespace {
     // around it
     bool isOccupied(ServerNetworkHandler &owner, Level &level, const Vector3f &point) {
         const AxisAlignedBB probe(point.x, point.y - 0.001f, point.z, point.x, point.y + 0.001f, point.z);
-        for (auto &entry: owner.getActors()) {
+        for (auto &entry: owner.getActorMap()) {
             ServerActor &actor = *entry.second;
             if (actor.isDead() || actor.getTypeId() != CushionActor::IDENTIFIER || !actor.isIn(level))
                 continue;

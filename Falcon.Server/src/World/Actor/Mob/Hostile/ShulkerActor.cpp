@@ -171,7 +171,7 @@ bool ShulkerActor::_isOpenCell(ServerNetworkHandler &owner, const Vector3i &cell
 }
 
 bool ShulkerActor::_shulkerAt(ServerNetworkHandler &owner, const Vector3i &cell) const {
-    for (const auto &entry: owner.getActors()) {
+    for (const auto &entry: owner.getActorMap()) {
         const auto *other = dynamic_cast<const ShulkerActor *>(entry.second.get());
         if (other == nullptr || other == this || !other->isAlive() || !other->sharesLevelWith(*this))
             continue;
@@ -287,7 +287,7 @@ void ShulkerActor::_duplicate(ServerNetworkHandler &owner, const Vector3f &at) {
     const float reachY = size.mHeight * CROWD_REACH;
     const float middleY = at.y + size.mHeight * 0.5f;
     int32_t crowd = 0;
-    for (const auto &entry: owner.getActors()) {
+    for (const auto &entry: owner.getActorMap()) {
         const auto *other = dynamic_cast<const ShulkerActor *>(entry.second.get());
         if (other == nullptr || other == this || !other->isAlive() || !other->sharesLevelWith(*this))
             continue;

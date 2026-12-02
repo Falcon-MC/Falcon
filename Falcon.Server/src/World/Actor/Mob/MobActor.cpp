@@ -1286,7 +1286,7 @@ void MobActor::onKilledActor(ServerNetworkHandler &owner, Actor &victim) {
         return;
 
     const float radius = numberIn(celebrate, "radius", 0.0f);
-    for (auto &entry: owner.getActors()) {
+    for (auto &entry: owner.getActorMap()) {
         MobActor *ally = dynamic_cast<MobActor *>(entry.second.get());
         if (ally == nullptr || ally == this || !ally->isAlive() || !ally->sharesLevelWith(*this)
             || distanceSquaredTo(*ally) > radius * radius || std::strcmp(ally->getIdentifier(), getIdentifier()) != 0)
