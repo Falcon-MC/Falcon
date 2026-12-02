@@ -55,6 +55,7 @@
 
 class Level;
 class LootTable;
+struct MobMovementControls;
 class ServerNetworkHandler;
 class ServerPlayer;
 
@@ -173,17 +174,11 @@ public:
 
     void tickDeath(ServerNetworkHandler &owner) override;
 
-    MoveControl &getMoveControl() {
-        return mMoveControl;
-    }
+    MoveControl &getMoveControl();
 
-    LookControl &getLookControl() {
-        return mLookControl;
-    }
+    LookControl &getLookControl();
 
-    JumpControl &getJumpControl() {
-        return mJumpControl;
-    }
+    JumpControl &getJumpControl();
 
     // spawnWithoutBehaviors stops every goal for good
     void removeBehaviors(ServerNetworkHandler &owner);
@@ -202,13 +197,9 @@ public:
         return mExplode;
     }
 
-    PathNavigation &getNavigation() {
-        return mNavigation;
-    }
+    PathNavigation &getNavigation();
 
-    const PathNavigation &getNavigation() const {
-        return mNavigation;
-    }
+    const PathNavigation &getNavigation() const;
 
     void onDamaged(ServerNetworkHandler &owner, Actor *attacker) override;
 
@@ -1007,11 +998,8 @@ private:
     uint32_t mHurtCount = 0;
     uint64_t mTargetRuntimeId = 0;
     uint64_t mSyncedTargetRuntimeId = 0;
-    PathNavigation mNavigation;
-    MoveControl mMoveControl;
-    LookControl mLookControl;
-    JumpControl mJumpControl;
-    BodyControl mBodyControl;
+    std::shared_ptr<MobMovementControls> mDetachedMovementControls;
+    MobMovementControls *const mMovementControls = mDetachedMovementControls.get();
     std::shared_ptr<MobEquipment> mDetachedEquipment;
     MobEquipment *const mEquipment = mDetachedEquipment.get();
     MobEconomy mEconomy;

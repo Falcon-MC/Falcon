@@ -1,5 +1,6 @@
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Component/GoalSelectorComponent.h"
+#include "World/Actor/Component/MobMovementControlComponent.h"
 #include "World/Actor/Mob/Component/MobEquipmentComponent.h"
 
 #include "Protocol/Packets/UpdateTradePacket.h"
@@ -347,7 +348,8 @@ bool MobActor::canStandOnPowderSnow() const {
 }
 
 MobActor::MobActor(uint64_t runtimeId, const std::string &identifier)
-        : ServerActor(runtimeId, identifier), mDetachedEquipment(std::make_shared<MobEquipment>()) {
+        : ServerActor(runtimeId, identifier), mDetachedMovementControls(std::make_shared<MobMovementControls>()),
+          mDetachedEquipment(std::make_shared<MobEquipment>()) {
     addTypeFlag(ActorTypeFlag::MobFlagComponent);
 }
 
@@ -444,7 +446,7 @@ void MobActor::tick(ServerNetworkHandler &owner) {
 
     mLeash.tick(owner, *this);
     if (aiEnabled && runsGoals())
-        mNavigation.tick(owner, *this);
+        getNavigation().tick(owner, *this);
     tickControls(owner);
     ServerActor::tick(owner);
     MovementGameEvents::track(owner, *this);
@@ -454,6 +456,26 @@ void MobActor::tick(ServerNetworkHandler &owner) {
 void MobActor::tickDeath(ServerNetworkHandler &owner) {
     if (mConvertsOnDeath && !mTransformed)
         _tickTransformation(owner);
+}
+
+MoveControl &MobActor::getMoveControl() {
+    return mMovementControls->mMove;
+}
+
+LookControl &MobActor::getLookControl() {
+    return mMovementControls->mLook;
+}
+
+JumpControl &MobActor::getJumpControl() {
+    return mMovementControls->mJump;
+}
+
+PathNavigation &MobActor::getNavigation() {
+    return mMovementControls->mNavigation;
+}
+
+const PathNavigation &MobActor::getNavigation() const {
+    return mMovementControls->mNavigation;
 }
 
 void MobActor::removeBehaviors(ServerNetworkHandler &owner) {
@@ -471,8 +493,8 @@ void MobActor::_registerGoals(ServerNetworkHandler &owner) {
 
     mGoalGroups = mComponentGroups;
     PathOptions options = PathOptions::read(*this);
-    mMoveControl.setFlying(options.mMode == NavigationMode::Fly);
-    mNavigation.setOptions(std::move(options));
+    getMoveControl().setFlying(options.mMode == NavigationMode::Fly);
+    getNavigation().setOptions(std::move(options));
 
     GoalSelector next;
     if (!mBehaviorsRemoved) {
@@ -1039,6 +1061,8 @@ void MobActor::_transferLevelEntityState(entt::handle destination) const {
     const auto *scheduler = source ? source.try_get<MobSchedulerComponent>() : &mDetachedScheduler;
     if (scheduler != nullptr && scheduler->mSource != nullptr)
         destination.emplace<MobSchedulerComponent>(*scheduler);
+    destination.emplace<MobMovementControlComponent>(
+            source ? source.get<MobMovementControlComponent>().mControls : mDetachedMovementControls);
     destination.emplace<MobEquipmentComponent>(
             source ? source.get<MobEquipmentComponent>().mEquipment : mDetachedEquipment);
 }
@@ -1049,6 +1073,7 @@ void MobActor::_commitLevelEntityState() noexcept {
     mTamingState = &getLevelEntity().get<MobTamingStateComponent>();
     mDetachedTamingState = {};
     mDetachedGoalSelector.reset();
+    mDetachedMovementControls.reset();
     mDetachedEquipment.reset();
     mDetachedTimer = {};
     mDetachedScheduler = {};
@@ -1064,6 +1089,7 @@ void MobActor::_detachLevelEntityState() noexcept {
     const auto source = getLevelEntity();
     if (mGoalSelector != nullptr)
         mDetachedGoalSelector = source.get<GoalSelectorComponent>().mSelector;
+    mDetachedMovementControls = source.get<MobMovementControlComponent>().mControls;
     mDetachedEquipment = source.get<MobEquipmentComponent>().mEquipment;
     const auto *timer = source.try_get<MobTimerComponent>();
     mDetachedTimer = timer == nullptr ? MobTimerComponent{} : *timer;
@@ -1360,8 +1386,8 @@ PhysicsComponent MobActor::getPhysics() const {
     if (definition.mHasAutoStep)
         physics.mStepHeight = getPassengers().empty() ? definition.mAutoStep : definition.mControlledAutoStep;
     physics.mBuoyancy = definition.mBuoyancy;
-    physics.mWalksInLava = mNavigation.getOptions().mCanWalkInLava;
-    physics.mSinksInLava = mNavigation.getOptions().mCanSink;
+    physics.mWalksInLava = getNavigation().getOptions().mCanWalkInLava;
+    physics.mSinksInLava = getNavigation().getOptions().mCanSink;
     return physics;
 }
 
@@ -1955,7 +1981,7 @@ Vector3f MobActor::getDismountPosition(size_t index, size_t passengerCount) cons
 
 void MobActor::onPassengerAdded(ServerNetworkHandler &owner, Actor &passenger) {
     RideControlSystem::reset(*this);
-    mNavigation.stop(*this);
+    getNavigation().stop(*this);
 
     const json::Value *rideable = getComponent(RIDEABLE_COMPONENT);
     const json::Value *event = rideable == nullptr ? nullptr : rideable->get("on_rider_enter_event");
@@ -3322,14 +3348,15 @@ ServerPlayer *MobActor::findPlayer(ServerNetworkHandler &owner, uint64_t runtime
 }
 
 void MobActor::tickControls(ServerNetworkHandler &owner) {
+    MobMovementControls &controls = *mMovementControls;
     if (!getFlags().get(ActorFlag::BodyRotationBlocked))
-        mBodyControl.tick(*this, mMoveControl, mLookControl);
-    mMoveControl.tick(owner, *this, mJumpControl);
-    mJumpControl.tick(owner, *this);
-    mLookControl.tick(*this);
+        BodyControl{}.tick(*this, controls.mMove, controls.mLook);
+    controls.mMove.tick(owner, *this, controls.mJump);
+    controls.mJump.tick(owner, *this);
+    controls.mLook.tick(*this);
 
-    if (getFlags().get(ActorFlag::Moving) != mMoveControl.isMoving()) {
-        getFlags().set(ActorFlag::Moving, mMoveControl.isMoving());
+    if (getFlags().get(ActorFlag::Moving) != controls.mMove.isMoving()) {
+        getFlags().set(ActorFlag::Moving, controls.mMove.isMoving());
         owner.syncActorFlags(*this);
     }
 }

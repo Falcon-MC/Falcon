@@ -4,6 +4,7 @@
 #include "World/Actor/Component/ActorComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/Component/ActorOwnerComponent.h"
+#include "World/Actor/Component/MobMovementControlComponent.h"
 #include "World/Actor/Misc/ExperienceOrbActor.h"
 #include "World/Actor/Misc/PaintingActor.h"
 #include "World/Actor/Mob/Hostile/SlimeActor.h"
@@ -527,6 +528,59 @@ namespace {
                 "the next physics snapshot omitted the added actor");
     }
 
+    void movementControlsFollowTheActor() {
+        Level first("control-first", 1);
+        std::weak_ptr<MobMovementControls> controls;
+        {
+            SlimeActor mob(63, SlimeActor::IDENTIFIER);
+            auto &navigation = mob.getNavigation();
+            auto &move = mob.getMoveControl();
+            auto &look = mob.getLookControl();
+            auto &jump = mob.getJumpControl();
+            const Vector3f target(16.0f, 64.0f, 8.0f);
+            navigation.moveTo(target, 0.25f);
+            move.setWantedPosition(target, 0.25f);
+            look.setLookAt(target);
+            jump.jump(1.0f);
+
+            const auto verify = [&] {
+                require(&mob.getNavigation() == &navigation && &std::as_const(mob).getNavigation() == &navigation
+                                && &mob.getMoveControl() == &move && &mob.getLookControl() == &look
+                                && &mob.getJumpControl() == &jump,
+                        "membership changed a mob control reference");
+                require(!navigation.isDone() && move.hasWanted() && move.getWantedPosition() == target
+                                && look.hasLookAt(),
+                        "membership discarded a pending movement or look request");
+            };
+
+            mob.moveToLevel(first);
+            const auto initial = mob.getLevelEntity();
+            const auto &registered = initial.get<MobMovementControlComponent>().mControls;
+            controls = registered;
+            require(registered != nullptr && &registered->mNavigation == &navigation && &registered->mMove == &move
+                            && &registered->mLook == &look && &registered->mJump == &jump,
+                    "the mob facade did not use the movement control component");
+            verify();
+
+            {
+                Level second("control-second", 1, 0, DimensionType::Nether);
+                mob.moveToLevel(second);
+                const auto moved = mob.getLevelEntity();
+                require(!initial && moved.get<MobMovementControlComponent>().mControls == controls.lock(),
+                        "the transfer lost the movement control component");
+                verify();
+            }
+            require(!mob.getLevelEntity(), "level teardown left the mob attached");
+            verify();
+
+            mob.moveToLevel(first);
+            require(mob.getLevelEntity().get<MobMovementControlComponent>().mControls == controls.lock(),
+                    "reattachment did not restore the movement control component");
+            verify();
+        }
+        require(controls.expired(), "the movement controls survived actor destruction");
+    }
+
     void registryFollowsTheLevel() {
         Level destination("registry-destination", 1);
         TestActor incoming(11);
@@ -581,6 +635,7 @@ int main() {
         physicsKindsFollowConstructorsAndTransfer();
         attachedAndDetachedFireworksUseTheSamePhysics();
         physicsTickKeepsItsIdSnapshot();
+        movementControlsFollowTheActor();
         registryFollowsTheLevel();
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
