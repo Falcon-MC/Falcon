@@ -93,6 +93,14 @@ std::unique_ptr<LootFunction> LootFunction::create(const json::Value &definition
         return std::make_unique<ExplorationMapFunction>(definition);
     if (name == "specific_enchants")
         return std::make_unique<SpecificEnchantsFunction>(definition);
+    if (name == "enchant_book_for_trading")
+        return std::make_unique<EnchantBookFromListFunction>(definition);
+    if (name == "set_ominous_bottle_amplifier")
+        return std::make_unique<SetOminousBottleAmplifierFunction>(definition);
+    if (name == "set_armor_trim")
+        return std::make_unique<SetArmorTrimFunction>(definition);
+    if (name == "set_stew_effect")
+        return std::make_unique<SetStewEffectFunction>(definition);
     if (name == "set_potion")
         return std::make_unique<SetPotionFunction>(definition);
     if (name == "random_dye")
@@ -210,6 +218,75 @@ SetDataFromColorIndexFunction::SetDataFromColorIndexFunction(const json::Value &
 
 void SetDataFromColorIndexFunction::apply(LootDrop &drop, const LootContext &context) const {
     drop.mData = context.mColorIndex;
+}
+
+EnchantBookFromListFunction::EnchantBookFromListFunction(const json::Value &definition)
+        : LootFunction(definition) {
+    const json::Value *enchantments = definition.get("enchantments");
+    if (enchantments == nullptr || !enchantments->isArray())
+        return;
+
+    for (const std::unique_ptr<json::Value> &enchantment: enchantments->mArray) {
+        const json::Value *name = enchantment->get("name");
+        const EnchantmentData *data = name == nullptr ? nullptr : EnchantmentTable::findByName(name->string());
+        if (data == nullptr)
+            continue;
+        const json::Value *min = enchantment->get("min");
+        const json::Value *max = enchantment->get("max");
+        const int32_t low = std::max(1, min == nullptr ? 1 : (int32_t) min->number(1.0));
+        const int32_t high = std::max(low, max == nullptr ? low : (int32_t) max->number(low));
+        mEnchantments.push_back(Entry{data->mId, low, high});
+    }
+}
+
+void EnchantBookFromListFunction::apply(LootDrop &drop, const LootContext &context) const {
+    if (mEnchantments.empty())
+        return;
+    const Entry &chosen =
+            mEnchantments[(size_t) GameRandom::nextInt(context.mRandom, (int32_t) mEnchantments.size())];
+    const int32_t level = chosen.mMin + GameRandom::nextInt(context.mRandom, chosen.mMax - chosen.mMin + 1);
+    // a book with enchantments drops as an enchanted book (LootItems::toItemStack)
+    drop.mEnchantments.push_back(EnchantmentInstance{chosen.mId, level});
+}
+
+SetOminousBottleAmplifierFunction::SetOminousBottleAmplifierFunction(const json::Value &definition)
+        : LootFunction(definition), mAmplifier(LootRange::parse(definition.get("amplifier"), 0.0f)) {}
+
+void SetOminousBottleAmplifierFunction::apply(LootDrop &drop, const LootContext &context) const {
+    drop.mData = std::max(0, std::min(4, mAmplifier.rollInt(context.mRandom)));
+}
+
+SetArmorTrimFunction::SetArmorTrimFunction(const json::Value &definition)
+        : LootFunction(definition),
+          mMaterial(definition.get("material") == nullptr ? std::string() : definition.get("material")->string()),
+          mPattern(definition.get("pattern") == nullptr ? std::string() : definition.get("pattern")->string()) {}
+
+void SetArmorTrimFunction::apply(LootDrop &drop, const LootContext &context) const {
+    (void) context;
+    if (mMaterial.empty() || mPattern.empty())
+        return;
+    // as the smithing table writes it
+    Tag trim = Tag::ofCompound();
+    trim.putString("Pattern", mPattern);
+    trim.putString("Material", mMaterial);
+    drop.mExtraData.put("Trim", std::move(trim));
+}
+
+SetStewEffectFunction::SetStewEffectFunction(const json::Value &definition) : LootFunction(definition) {
+    const json::Value *effects = definition.get("effects");
+    if (effects == nullptr || !effects->isArray())
+        return;
+    for (const std::unique_ptr<json::Value> &effect: effects->mArray) {
+        const json::Value *id = effect->get("id");
+        if (id != nullptr)
+            mEffects.push_back((int32_t) id->number(0.0));
+    }
+}
+
+void SetStewEffectFunction::apply(LootDrop &drop, const LootContext &context) const {
+    if (mEffects.empty())
+        return;
+    drop.mData = mEffects[(size_t) GameRandom::nextInt(context.mRandom, (int32_t) mEffects.size())];
 }
 
 SpecificEnchantsFunction::SpecificEnchantsFunction(const json::Value &definition) : LootFunction(definition) {
