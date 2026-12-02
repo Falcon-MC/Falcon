@@ -5,6 +5,7 @@
 #include "World/Actor/Component/ActorAttributesComponent.h"
 #include "World/Actor/Component/ActorCombatComponent.h"
 #include "World/Actor/Component/ActorComponent.h"
+#include "World/Actor/Component/ActorLifetimeComponent.h"
 #include "World/Actor/Component/ActorEffectsComponent.h"
 #include "World/Actor/Component/GoalSelectorComponent.h"
 #include "World/Actor/Component/MobMovementControlComponent.h"
@@ -490,6 +491,102 @@ namespace {
                         && source.get<ActorEffectsComponent>().mEffects.get() == effectsReference
                         && &actor.getAttributes() == attributesReference && &actor.getEffects() == effectsReference,
                 "transfer failure invalidated attributes or effects");
+    }
+
+    void serverActorLifetimeFollowsTheActor() {
+        struct TickLog {
+            std::vector<std::pair<int32_t, int32_t>> mLiving;
+            std::vector<std::pair<int32_t, int32_t>> mDying;
+        };
+
+        class LifetimeProbe final : public ServerActor {
+        public:
+            LifetimeProbe(int64_t id, TickLog &log) : ServerActor(id, "test:lifetime"), mLog(log) {}
+
+            bool isDrawnByPlugin() const override {
+                return true;
+            }
+
+            int32_t getDeathDuration() const override {
+                return 2;
+            }
+
+            void tick(ServerNetworkHandler &) override {
+                mLog.mLiving.emplace_back(getLifetimeTicks(), getLimitedLifeTicks());
+            }
+
+            void tickDeath(ServerNetworkHandler &) override {
+                mLog.mDying.emplace_back(getLifetimeTicks(), getDeathTicks());
+            }
+
+        private:
+            TickLog &mLog;
+        };
+
+        TickLog log;
+        ServerNetworkHandler owner("actor lifetime", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        auto limited = std::make_unique<LifetimeProbe>(65, log);
+        require(limited->getLifetimeTicks() == 0 && limited->getDeathTicks() == 0
+                        && limited->getLimitedLifeTicks() == -1 && !limited->tickLimitedLife(),
+                "a detached server actor lost its lifetime defaults");
+        limited->addLifetimeTick();
+        limited->addDeathTick();
+        limited->setLimitedLife(2);
+        limited->moveToLevel(level);
+        const auto initial = limited->getLevelEntity();
+        const auto *const lifetime = initial.get<ActorLifetimeComponent>().mState.get();
+        require(lifetime->mLifetimeTicks == 1 && lifetime->mLimitedLifeTicks == 2 && lifetime->mDeathTicks == 1,
+                "the component missed the detached lifetime counters");
+
+        {
+            Level temporary("lifetime transfer", 1, 0, DimensionType::Nether);
+            {
+                RejectDimensions reject;
+                const entt::scoped_connection listener{
+                    temporary.getActorRegistry().on_construct<AABBDimensionsComponent>()
+                            .connect<&RejectDimensions::reject>(reject)};
+                bool failed = false;
+                try {
+                    limited->moveToLevel(temporary);
+                } catch (const std::runtime_error &) {
+                    failed = true;
+                }
+                require(failed && !reject.mCandidate && limited->getLevelEntity() == initial
+                                && initial.get<ActorLifetimeComponent>().mState.get() == lifetime,
+                        "a failed transfer discarded the source lifetime");
+            }
+            limited->moveToLevel(temporary);
+            require(limited->getLevelEntity().get<ActorLifetimeComponent>().mState.get() == lifetime,
+                    "transfer replaced the persistent lifetime state");
+        }
+        require(!limited->getLevelEntity() && limited->getLifetimeTicks() == 1
+                        && limited->getLimitedLifeTicks() == 2 && limited->getDeathTicks() == 1,
+                "level teardown discarded the lifetime counters");
+        limited->moveToLevel(level);
+        require(limited->getLevelEntity().get<ActorLifetimeComponent>().mState.get() == lifetime,
+                "reattachment replaced the lifetime state");
+
+        ServerActor restored(67, "test:lifetime");
+        restored.loadNbt(limited->saveNbt());
+        require(restored.getLifetimeTicks() == 0 && restored.getLimitedLifeTicks() == -1
+                        && restored.getDeathTicks() == 0,
+                "transient server actor lifetime persisted in NBT");
+
+        auto dying = std::make_unique<LifetimeProbe>(66, log);
+        dying->setDead(true);
+        dying->moveToLevel(level);
+        const int64_t limitedId = ActorLevelRegistryProbe::addActor(owner, std::move(limited)).getUniqueId();
+        const int64_t dyingId = ActorLevelRegistryProbe::addActor(owner, std::move(dying)).getUniqueId();
+
+        owner.tickActors();
+        require(owner.getActor(limitedId) != nullptr && owner.getActor(dyingId) != nullptr,
+                "lifetime cleanup ran a tick early");
+        owner.tickActors();
+        require(owner.getActor(limitedId) == nullptr && owner.getActor(dyingId) == nullptr
+                        && log.mLiving == std::vector<std::pair<int32_t, int32_t>>{{2, 1}}
+                        && log.mDying == std::vector<std::pair<int32_t, int32_t>>{{1, 1}, {2, 2}},
+                "limited life or death advanced at the wrong point in the cleanup tick");
     }
 
     void dimensionsFollowTheActor() {
@@ -1629,6 +1726,7 @@ int main() {
         kindTagFollowsTheActor<MobFlagComponent>(ActorTypeFlag::MobFlagComponent);
         kindTagFollowsTheActor<PaintingFlagComponent>(ActorTypeFlag::PaintingFlagComponent);
         failedTransferKeepsSource();
+        serverActorLifetimeFollowsTheActor();
         dimensionsFollowTheActor();
         paintingDimensionsFollowTheMotive();
         pushUsesLiveLevelState();

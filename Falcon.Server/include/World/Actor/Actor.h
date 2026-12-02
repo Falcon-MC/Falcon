@@ -5,6 +5,7 @@
 #include "World/Actor/Component/AABBDimensionsComponent.h"
 #include "World/Actor/Component/ActorCollisionStateComponent.h"
 #include "World/Actor/Component/ActorCombatComponent.h"
+#include "World/Actor/Component/ActorLifetimeComponent.h"
 #include "World/Actor/Component/ActorMetadataComponent.h"
 #include "World/Actor/Component/ActorRideComponent.h"
 #include "World/Actor/Component/StateVectorComponent.h"
@@ -609,6 +610,14 @@ protected:
     virtual void _commitLevelEntityState() noexcept {}
     virtual void _detachLevelEntityState() noexcept {}
 
+    ActorLifetimeComponent::State &_lifetimeState() {
+        return mActorState->mLifetime;
+    }
+
+    const ActorLifetimeComponent::State &_lifetimeState() const {
+        return mActorState->mLifetime;
+    }
+
     const ActorSize *storedNominalSize() const {
         if (mNominalDimensions != nullptr)
             return &mNominalDimensions->mSize;
@@ -701,6 +710,7 @@ private:
         ActorComponents::StateVectorComponent::State mMovement;
         ActorMetadataComponent::State mMetadata;
         ActorCombatComponent::State mCombat;
+        ActorLifetimeComponent::State mLifetime;
         ActorRideComponent::State mRide;
         ActorAttributes mAttributes;
         MobEffectManager mEffects;

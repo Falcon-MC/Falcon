@@ -210,6 +210,9 @@ void Actor::moveToLevel(const Level &level) {
                     entity, std::shared_ptr<ActorMetadataComponent::State>(movement, &mActorState->mMetadata));
             destination.emplace<ActorCombatComponent>(
                     entity, std::shared_ptr<ActorCombatComponent::State>(movement, &mActorState->mCombat));
+            if (serverActor != nullptr)
+                destination.emplace<ActorLifetimeComponent>(
+                        entity, std::shared_ptr<ActorLifetimeComponent::State>(movement, &mActorState->mLifetime));
             destination.emplace<ActorRideComponent>(
                     entity, std::shared_ptr<ActorRideComponent::State>(movement, &mActorState->mRide));
             destination.emplace<ActorAttributesComponent>(
