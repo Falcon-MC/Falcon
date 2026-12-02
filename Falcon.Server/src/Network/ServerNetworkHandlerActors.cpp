@@ -2060,6 +2060,19 @@ bool ServerNetworkHandler::_queuePostMoveMobPush(ServerActor &actor) {
     return true;
 }
 
+MobActor *ServerNetworkHandler::_resolvePostMoveMob(const ActorTickMembership &queued) {
+    auto *actor = getActor(queued.mUniqueId);
+    if (actor == nullptr)
+        return nullptr;
+
+    const auto entity = actor->getLevelEntity();
+    if (entity.registry() != queued.mRegistry || entity.entity() != queued.mEntity
+        || !entity.all_of<MobFlagComponent>())
+        return nullptr;
+
+    return static_cast<MobActor *>(actor);
+}
+
 void ServerNetworkHandler::_applyPostMoveMobPushes() {
     if (mPostMoveMobPushes.empty())
         return;
@@ -2067,22 +2080,71 @@ void ServerNetworkHandler::_applyPostMoveMobPushes() {
     ProfilerScopedSection physics(mProfiler, ProfilerSection::ActorPhysics, true);
     // earlier queries may have indexed actors before they crossed a chunk boundary
     mActorIndexDirty = true;
-    for (const PostMoveMobPush &push: mPostMoveMobPushes) {
-        auto *actor = getActor(push.mUniqueId);
-        if (actor == nullptr || !actor->isAlive() || actor->isExpired())
-            continue;
-
-        const auto entity = actor->getLevelEntity();
-        if (entity.registry() == push.mRegistry && entity.entity() == push.mEntity)
-            ActorPushSystem::applyAfterMove(*this, static_cast<MobActor &>(*actor));
+    for (const ActorTickMembership &queued: mPostMoveMobPushes) {
+        auto *mob = _resolvePostMoveMob(queued);
+        if (mob != nullptr && mob->isAlive() && !mob->isExpired())
+            ActorPushSystem::applyAfterMove(*this, *mob);
     }
     mPostMoveMobPushes.clear();
+}
+
+bool ServerNetworkHandler::_queuePostMoveMobAi(MobActor &mob) {
+    if (&mob != mMovingActor)
+        return false;
+
+    const auto entity = mob.getLevelEntity();
+    if (!entity)
+        return false;
+
+    mPostMoveMobAi.push_back({mob.getUniqueId(), entity.registry(), entity.entity()});
+    return true;
+}
+
+void ServerNetworkHandler::_applyPostMoveMobAi(std::vector<int64_t> &expired) {
+    if (mPostMoveMobAi.empty())
+        return;
+
+    mActorIndexDirty = true;
+    const auto ready = [this](const ActorTickMembership &queued) -> MobActor * {
+        auto *mob = _resolvePostMoveMob(queued);
+        return mob != nullptr && mob->isAlive() && !mob->isExpired() ? mob : nullptr;
+    };
+    const auto runPhase = [&](const auto &tick) {
+        // a callback can remove or transfer a mob before its next system runs
+        for (const ActorTickMembership &queued: mPostMoveMobAi) {
+            if (auto *mob = ready(queued))
+                tick(queued, *mob);
+        }
+    };
+    runPhase([&](const ActorTickMembership &queued, MobActor &mob) {
+        mob._tickGoalSelector(*this);
+        if (auto *current = ready(queued))
+            current->_syncTarget(*this);
+        if (auto *current = ready(queued))
+            current->_tickInstantDespawn(*this);
+    });
+    runPhase([this](const auto &, MobActor &mob) { mob.getNavigation().tick(*this, mob); });
+    runPhase([this](const auto &, MobActor &mob) { mob.getMoveControl().tick(*this, mob, mob.getJumpControl()); });
+    runPhase([this](const auto &, MobActor &mob) { mob.getJumpControl().tick(*this, mob); });
+    runPhase([](const auto &, MobActor &mob) { mob.getLookControl().tick(mob); });
+    runPhase([this](const auto &, MobActor &mob) {
+        mob._tickBodyControl();
+        mob._syncMoveControl(*this);
+    });
+    for (const ActorTickMembership &queued: mPostMoveMobAi) {
+        const auto *mob = _resolvePostMoveMob(queued);
+        if (mob != nullptr && mob->isExpired()
+            && std::find(expired.begin(), expired.end(), queued.mUniqueId) == expired.end())
+            expired.push_back(queued.mUniqueId);
+    }
+    mPostMoveMobAi.clear();
 }
 
 void ServerNetworkHandler::tickActors() {
     mActorIndexDirty = true;
     mTickingActors = true;
     mPostMoveMobPushes.clear();
+    mPostMoveMobAi.clear();
     // the moves of a crowd leave together at the end of the pass
     mNetworkHandler->cork();
     std::vector<int64_t> expired;
@@ -2554,6 +2616,7 @@ void ServerNetworkHandler::tickActors() {
     }
 
     _applyPostMoveMobPushes();
+    _applyPostMoveMobAi(expired);
 
     std::vector<int64_t> expiredClouds;
     // ids first: an effect can kill, and the death's script events can spawn another cloud

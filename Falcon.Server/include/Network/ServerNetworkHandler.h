@@ -1134,6 +1134,7 @@ public:
 
 private:
     friend class ActorMovementSystem;
+    friend class MobActor;
     friend class MovementInputProbe;
     friend class ServerTickProbe;
 
@@ -1451,17 +1452,21 @@ private:
     int32_t mPackHoldTicks = 0;
     bool mJoinedTracked = false;
     std::vector<ActorChange> mActorChanges;
-    struct PostMoveMobPush {
+    struct ActorTickMembership {
         int64_t mUniqueId;
         const entt::registry *mRegistry;
         entt::entity mEntity;
     };
     bool _queuePostMoveMobPush(ServerActor &actor);
     void _applyPostMoveMobPushes();
+    bool _queuePostMoveMobAi(MobActor &mob);
+    void _applyPostMoveMobAi(std::vector<int64_t> &expired);
+    MobActor *_resolvePostMoveMob(const ActorTickMembership &queued);
 
     bool mTickingActors = false;
     const ServerActor *mMovingActor = nullptr;
-    std::vector<PostMoveMobPush> mPostMoveMobPushes;
+    std::vector<ActorTickMembership> mPostMoveMobPushes;
+    std::vector<ActorTickMembership> mPostMoveMobAi;
     std::unordered_map<uint64_t, int64_t> mActorUniqueIdsByRuntimeId;
     std::unordered_set<int64_t> mVehiclesWithPendingPassengers;
     uint32_t mActorUniqueIdCounter = 0;

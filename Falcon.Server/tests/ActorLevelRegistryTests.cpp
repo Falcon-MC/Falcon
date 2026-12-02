@@ -757,6 +757,118 @@ namespace {
         require(controls.expired(), "the movement controls survived actor destruction");
     }
 
+    enum class MobPhase { Movement, Push, Goals };
+
+    class OrderedGoal final : public Goal {
+    public:
+        OrderedGoal(std::vector<MobPhase> &phases, int64_t peer) : mPhases(phases), mPeer(peer) {}
+
+        bool canUse(ServerNetworkHandler &, MobActor &) override {
+            return true;
+        }
+
+        void tick(ServerNetworkHandler &owner, MobActor &mob) override {
+            mPhases.push_back(MobPhase::Goals);
+            if (auto *peer = static_cast<MobActor *>(owner.getActor(mPeer)))
+                require(!peer->getMoveControl().isMoving(),
+                        "another mob ran a control before all goals finished");
+            const auto position = mob.getPosition();
+            mob.getMoveControl().setWantedPosition(Vector3f(position.x + 0.1f, position.y, position.z), 1.0f);
+            mob.getJumpControl().jump(0.3f);
+        }
+
+    private:
+        std::vector<MobPhase> &mPhases;
+        int64_t mPeer;
+    };
+
+    class AiOrderMob final : public CowActor {
+    public:
+        AiOrderMob(int64_t id, std::vector<MobPhase> &phases, int64_t peer)
+                : CowActor(id, "test:ai_order"), mPhases(phases), mPeer(peer) {
+            getAttributes() = ActorAttributes::createActorDefaults();
+        }
+
+        PhysicsComponent getPhysics() const override {
+            PhysicsComponent physics;
+            physics.mHasGravity = false;
+            physics.mHasCollision = false;
+            return physics;
+        }
+
+        void tickMovement(ServerNetworkHandler &owner) override {
+            ServerActor::tickMovement(owner);
+            mPhases.push_back(MobPhase::Movement);
+        }
+
+        void onPushedBy(ServerNetworkHandler &, int64_t) override {
+            mPhases.push_back(MobPhase::Push);
+            if (mDestination != nullptr)
+                moveToLevel(*mDestination);
+        }
+
+        Level *mDestination = nullptr;
+
+    protected:
+        void registerGoals(GoalSelector &selector) override {
+            selector.addGoal(0, std::make_unique<OrderedGoal>(mPhases, mPeer));
+        }
+
+    private:
+        std::vector<MobPhase> &mPhases;
+        int64_t mPeer;
+    };
+
+    void managedMobAiRunsAfterMovementAndPush() {
+        for (const bool transfer: {false, true}) {
+            std::vector<MobPhase> phases;
+            ServerNetworkHandler owner("mob-ai-order", "", 1);
+            World &world = owner.getWorlds().getDefault();
+            Level &level = world.getOverworld();
+            const auto add = [&](int64_t id, int64_t peer, float x) -> AiOrderMob & {
+                auto mob = std::make_unique<AiOrderMob>(id, phases, peer);
+                mob->setPosition(Vector3f(x, 100.0f, 0.5f));
+                mob->moveToLevel(level);
+                return static_cast<AiOrderMob &>(*owner.getActors().emplace(id, std::move(mob)).first->second);
+            };
+            AiOrderMob &first = add(81, 82, 2.0f);
+            AiOrderMob &second = add(82, 81, 2.3f);
+            if (transfer)
+                first.mDestination = &world.getLevel(DimensionType::Nether);
+
+            owner.tickActors();
+            if (transfer) {
+                require(first.getDimension() == DimensionType::Nether && !first.getMoveControl().isMoving(),
+                        "a mob transferred in the push phase still ran an AI control");
+                require(std::count(phases.begin(), phases.end(), MobPhase::Goals) == 1,
+                        "the AI queue ran a goal for an invalidated level membership");
+                continue;
+            }
+
+            require(phases == std::vector{MobPhase::Movement, MobPhase::Movement, MobPhase::Push, MobPhase::Push,
+                                          MobPhase::Goals, MobPhase::Goals},
+                    "managed mob goals ran before the finalized movement and push phase");
+            require(first.getPosition().x == 2.0f && second.getPosition().x == 2.3f
+                            && first.getMotion().y > 0.0f && second.getMotion().y > 0.0f,
+                    "controls changed the previous phase's displacement or skipped the jump request");
+            require(first.getRotation().y == 0.0f && !first.getMoveControl().hasWanted(),
+                    "body control ran before move control cleared its reached destination");
+        }
+    }
+
+    void directMobAiKeepsItsInlineOrder() {
+        std::vector<MobPhase> phases;
+        ServerNetworkHandler owner("direct-mob-ai", "", 1);
+        AiOrderMob mob(83, phases, 0);
+        mob.setPosition(Vector3f(2.0f, 100.0f, 0.5f));
+        mob.moveToLevel(owner.getWorlds().getDefault().getOverworld());
+
+        mob.tick(owner);
+        require(phases == std::vector{MobPhase::Goals, MobPhase::Movement} && mob.getPosition().y > 100.0f
+                        && mob.getRotation().y != 0.0f,
+                "a direct mob tick deferred its goal, jump or body rotation");
+    }
+
     void registryFollowsTheLevel() {
         Level destination("registry-destination", 1);
         TestActor incoming(11);
@@ -818,6 +930,8 @@ int main() {
         attachedAndDetachedFireworksUseTheSamePhysics();
         physicsTickKeepsItsIdSnapshot();
         movementControlsFollowTheActor();
+        managedMobAiRunsAfterMovementAndPush();
+        directMobAiKeepsItsInlineOrder();
         registryFollowsTheLevel();
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

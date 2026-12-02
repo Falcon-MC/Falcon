@@ -431,16 +431,23 @@ void MobActor::tick(ServerNetworkHandler &owner) {
         return;
     }
 
-    if (aiEnabled && runsGoals() && mGoalSelector != nullptr)
-        mGoalSelector->tick(owner, *this);
-    _syncTarget(owner);
-    if (_tickInstantDespawn(owner))
+    const bool deferAi = aiEnabled && runsGoals() && owner._queuePostMoveMobAi(*this);
+    if (!deferAi) {
+        if (aiEnabled && runsGoals())
+            _tickGoalSelector(owner);
+        _syncTarget(owner);
+        if (_tickInstantDespawn(owner))
+            return;
+    } else if (getComponent(ComponentId::InstantDespawn) != nullptr && _tickInstantDespawn(owner)) {
         return;
+    }
 
     mLeash.tick(owner, *this);
-    if (aiEnabled && runsGoals())
-        getNavigation().tick(owner, *this);
-    tickControls(owner);
+    if (!deferAi) {
+        if (aiEnabled && runsGoals())
+            getNavigation().tick(owner, *this);
+        tickControls(owner);
+    }
     ServerActor::tick(owner);
     MovementGameEvents::track(owner, *this);
     RideSystem::syncPassengerPositions(owner, *this);
@@ -3309,18 +3316,26 @@ ServerPlayer *MobActor::findPlayer(ServerNetworkHandler &owner, uint64_t runtime
     return owner.getPlayerByRuntimeId(runtimeId);
 }
 
-void MobActor::tickControls(ServerNetworkHandler &owner) {
-    MobMovementControls &controls = *mMovementControls;
-    if (!getFlags().get(ActorFlag::BodyRotationBlocked))
-        BodyControl{}.tick(*this, controls.mMove, controls.mLook);
-    controls.mMove.tick(owner, *this, controls.mJump);
-    controls.mJump.tick(owner, *this);
-    controls.mLook.tick(*this);
+void MobActor::_tickGoalSelector(ServerNetworkHandler &owner) {
+    if (mGoalSelector != nullptr)
+        mGoalSelector->tick(owner, *this);
+}
 
-    if (getFlags().get(ActorFlag::Moving) != controls.mMove.isMoving()) {
-        getFlags().set(ActorFlag::Moving, controls.mMove.isMoving());
-        owner.syncActorFlags(*this);
-    }
+void MobActor::tickControls(ServerNetworkHandler &owner) {
+    _tickBodyControl();
+    getMoveControl().tick(owner, *this, getJumpControl());
+    getJumpControl().tick(owner, *this);
+    getLookControl().tick(*this);
+    _syncMoveControl(owner);
+}
+
+void MobActor::_tickBodyControl() {
+    if (!getFlags().get(ActorFlag::BodyRotationBlocked))
+        BodyControl{}.tick(*this, getMoveControl(), getLookControl());
+}
+
+void MobActor::_syncMoveControl(ServerNetworkHandler &owner) {
+    _setFlag(owner, ActorFlag::Moving, getMoveControl().isMoving());
 }
 
 float MobActor::resolveMaxHealth(Difficulty difficulty) const {
