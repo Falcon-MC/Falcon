@@ -94,6 +94,15 @@ namespace {
                     "the facade did not resolve its position through the registry");
             state.mMotion = motion;
             require(actor.getMotion() == motion, "the facade did not resolve its motion through the registry");
+            actor.setOnGround(true);
+            actor.setHighestPosition(68.0f);
+            actor.updateFallDistance();
+            const Vector3f stuckMultiplier(0.25f, 0.5f, 0.75f);
+            actor.makeStuckInBlock(stuckMultiplier);
+            first.get<ActorCollisionStateComponent>().mHorizontalCollision = true;
+            require(actor.hasHorizontalCollision() && first.get<ActorCollisionStateComponent>().mFallDistance == 4.0f,
+                    "the facade did not use the registry's collision state");
+
             neighbour.reset();
             require(&state.mPosition == &actor.getPosition() && actor.getPosition() == position,
                     "removing another actor relocated this actor's position");
@@ -108,7 +117,17 @@ namespace {
                     "the transfer changed an external id or selected the wrong dimension");
             require(actor.getPosition() == position && actor.getMotion() == motion,
                     "a level transfer lost position or motion");
-            netherEntity = transferred.entity();
+            require(actor.isOnGround() && actor.hasHorizontalCollision() && actor.getFallDistance() == 4.0f,
+                    "the transfer lost the collision state");
+            actor.setDimension(DimensionType::Overworld);
+            Vector3f taken;
+            require(!transferred && actor.takeStuckMultiplier(taken) && taken == stuckMultiplier
+                            && !actor.takeStuckMultiplier(taken),
+                    "the detached actor did not retain and consume its pending stuck multiplier");
+            actor.moveToLevel(nether);
+            require(actor.isOnGround() && actor.getFallDistance() == 4.0f && !actor.takeStuckMultiplier(taken),
+                    "reattachment did not carry the remaining collision state");
+            netherEntity = actor.getLevelEntity().entity();
         }
         require(!nether.getActorRegistry().valid(netherEntity), "the actor's entity survived destruction");
     }

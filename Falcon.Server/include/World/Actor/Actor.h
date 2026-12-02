@@ -3,6 +3,7 @@
 #include "World/Actor/ActorAttributes.h"
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Component/AABBDimensionsComponent.h"
+#include "World/Actor/Component/ActorCollisionStateComponent.h"
 #include "World/Actor/Component/StateVectorComponent.h"
 #include "World/Actor/MobEffect.h"
 #include "World/Actor/Player/ExperienceManager.h"
@@ -267,54 +268,54 @@ public:
     bool tickFire();
 
     bool isOnGround() const {
-        return mOnGround;
+        return mCollisionState->mOnGround;
     }
 
     void setOnGround(bool onGround) {
-        mOnGround = onGround;
+        mCollisionState->mOnGround = onGround;
     }
 
     bool hasHorizontalCollision() const {
-        return mHorizontalCollision;
+        return mCollisionState->mHorizontalCollision;
     }
 
     void setHorizontalCollision(bool collision) {
-        mHorizontalCollision = collision;
+        mCollisionState->mHorizontalCollision = collision;
     }
 
     void makeStuckInBlock(const Vector3f &multiplier) {
-        mStuckMultiplier = multiplier;
-        mStuck = true;
+        mCollisionState->mStuckMultiplier = multiplier;
+        mCollisionState->mStuck = true;
     }
 
     bool takeStuckMultiplier(Vector3f &multiplier) {
-        if (!mStuck)
+        if (!mCollisionState->mStuck)
             return false;
 
-        multiplier = mStuckMultiplier;
-        mStuck = false;
+        multiplier = mCollisionState->mStuckMultiplier;
+        mCollisionState->mStuck = false;
         return true;
     }
 
     float getFallDistance() const {
-        return mFallDistance;
+        return mCollisionState->mFallDistance;
     }
 
     float getHighestPosition() const {
-        return mHighestPosition;
+        return mCollisionState->mHighestPosition;
     }
 
     void setHighestPosition(float highestPosition) {
-        mHighestPosition = highestPosition;
+        mCollisionState->mHighestPosition = highestPosition;
     }
 
     void updateFallDistance() {
-        mFallDistance = mHighestPosition - getPosition().y;
+        mCollisionState->mFallDistance = mCollisionState->mHighestPosition - getPosition().y;
     }
 
     void resetFallDistance() {
-        mFallDistance = 0.0f;
-        mHighestPosition = getPosition().y;
+        mCollisionState->mFallDistance = 0.0f;
+        mCollisionState->mHighestPosition = getPosition().y;
     }
 
     ExperienceManager &getExperience() {
@@ -662,13 +663,7 @@ protected:
     // data 140, defined at 64 for every actor
     float mNameplateRenderDistance = 64.0f;
     ActorAttributes mAttributes;
-    bool mOnGround = false;
-    bool mHorizontalCollision = false;
-    bool mStuck = false;
-    Vector3f mStuckMultiplier;
     int mFireTicks = 0;
-    float mFallDistance = 0.0f;
-    float mHighestPosition = 0.0f;
     ExperienceManager mExperience;
     MobEffectManager mEffects;
     int mFoodTickTimer = 0;
@@ -702,6 +697,8 @@ private:
 
     ActorComponents::StateVectorComponent mDetachedStateVector;
     ActorComponents::StateVectorComponent *mStateVector = &mDetachedStateVector;
+    ActorCollisionStateComponent mDetachedCollisionState;
+    ActorCollisionStateComponent *mCollisionState = &mDetachedCollisionState;
     mutable std::optional<ActorSize> mDetachedSize;
     AABBDimensionsComponent *mNominalDimensions = nullptr;
     entt::registry *mActorRegistry = nullptr;

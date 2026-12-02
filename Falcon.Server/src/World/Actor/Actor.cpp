@@ -122,6 +122,8 @@ void Actor::_releaseLevelEntity() {
 void Actor::_resetLevelEntity() {
     mDetachedStateVector = *mStateVector;
     mStateVector = &mDetachedStateVector;
+    mDetachedCollisionState = *mCollisionState;
+    mCollisionState = &mDetachedCollisionState;
     mDetachedSize = mNominalDimensions->mSize;
     mNominalDimensions = nullptr;
     mActorRegistry = nullptr;
@@ -159,6 +161,7 @@ void Actor::moveToLevel(const Level &level) {
                                        : nominalSizeOr({ServerActor::DEFAULT_WIDTH, ServerActor::DEFAULT_HEIGHT});
         const entt::entity entity = destination.create();
         ActorComponents::StateVectorComponent *state;
+        ActorCollisionStateComponent *collision;
         AABBDimensionsComponent *dimensions;
         try {
             destination.emplace<ActorComponent>(entity, this);
@@ -181,6 +184,7 @@ void Actor::moveToLevel(const Level &level) {
             if (hasTypeFlag(ActorTypeFlag::FireworksRocketFlagComponent))
                 destination.emplace<FireworksRocketFlagComponent>(entity);
             state = &destination.emplace<ActorComponents::StateVectorComponent>(entity, *mStateVector);
+            collision = &destination.emplace<ActorCollisionStateComponent>(entity, *mCollisionState);
             dimensions = &destination.emplace<AABBDimensionsComponent>(entity, size);
             _transferLevelEntityState(entt::handle(destination, entity));
         } catch (...) {
@@ -192,6 +196,7 @@ void Actor::moveToLevel(const Level &level) {
         mActorRegistry = &destination;
         mLevelEntity = entity;
         mStateVector = state;
+        mCollisionState = collision;
         mNominalDimensions = dimensions;
         _commitLevelEntityState();
     }
@@ -209,7 +214,7 @@ bool Actor::isIn(const Level &level) const {
 void Actor::teleport(const Vector3f &position) {
     setPosition(position);
     setMotion(Vector3f(0.0f, 0.0f, 0.0f));
-    mOnGround = true;
+    setOnGround(true);
     resetFallDistance();
 }
 
