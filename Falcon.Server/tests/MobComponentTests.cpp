@@ -466,15 +466,16 @@ namespace {
                 }
             }
         })";
-        BehaviorPack pack;
-        pack.mPath = packRoot.string();
-        EntityDefinitions::loadPacks({pack});
-
         {
             Arena arena(directory);
+            BehaviorPack pack;
+            pack.mPath = packRoot.string();
+            EntityDefinitions::loadPacks({pack});
+            require(EntityDefinitions::find("test:spawner") != nullptr, "the spawner test pack did not load");
             auto &owner = arena.mOwner;
             Level &level = *arena.mLevel;
             CowActor cow(501, "test:spawner");
+            cow.getAttributes() = ActorAttributes::createActorDefaults();
             cow.setPosition(Vector3f(2.5f, 100.0f, 2.5f));
             cow.moveToLevel(level);
             cow.tick(owner);
@@ -490,12 +491,14 @@ namespace {
                 return value == nullptr ? std::vector<int32_t>{} : value->asIntArray();
             };
             cow.tick(owner);
+            require(timers(cow) == std::vector<int32_t>{2, 1, 1}, "the detached countdown did not start");
             cow.tick(owner);
             require(timers(cow) == std::vector<int32_t>{2, 1, 1}, "the detached countdown advanced twice in one tick");
             cow.moveToLevel(level);
 
             {
                 CowActor restored(502, "test:spawner");
+                restored.getAttributes() = ActorAttributes::createActorDefaults();
                 restored.loadNbt(cow.saveNbt());
                 require(timers(restored) == std::vector<int32_t>{2, 1, 1},
                         "a load did not preserve the timers before its first tick");
@@ -535,10 +538,16 @@ namespace {
                             && cow.getLevelEntity().get<MobEntitySpawnerComponent>().mState == state
                             && timers(cow) == std::vector<int32_t>{-1, -1, -1},
                     "a spawn callback changed the destination countdown or single-use state");
-            const auto &actors = owner.getActors();
-            const auto *child = actors.size() == 1 ? dynamic_cast<const MobActor *>(actors.begin()->second.get()) : nullptr;
-            require(child != nullptr && child->getTypeId() == "minecraft:chicken" && child->getSpawnEvent() == "test:emerged",
-                    "the compiled spawn identifier or child event changed");
+            int32_t children = 0;
+            for (const auto &entry: owner.getActors()) {
+                const auto *child = dynamic_cast<const MobActor *>(entry.second.get());
+                if (child == nullptr || child->getTypeId() != "minecraft:chicken")
+                    continue;
+
+                require(child->getSpawnEvent() == "test:emerged", "the compiled child event changed");
+                ++children;
+            }
+            require(children == 1, "the spawner did not create exactly one chicken");
 
             cow.addComponentGroup("replacement");
             cow.tick(owner);
