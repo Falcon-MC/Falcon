@@ -10,15 +10,19 @@ void GoalSelector::addGoal(int32_t priority, std::unique_ptr<Goal> goal) {
 }
 
 void GoalSelector::tick(ServerNetworkHandler &owner, MobActor &mob) {
+    GoalSelectorSystem::tick(owner, mob, *this);
+}
+
+void GoalSelectorSystem::tick(ServerNetworkHandler &owner, MobActor &mob, GoalSelector &selector) {
     const bool playingDead = mob.getFlags().get(ActorFlag::PlayingDead);
     if (playingDead)
-        _stopTargetGoals(owner, mob);
+        selector._stopTargetGoals(owner, mob);
     else
-        _tickCategory(owner, mob, Goal::Category::Target);
+        selector._tickCategory(owner, mob, Goal::Category::Target);
 
-    _tickCategory(owner, mob, Goal::Category::Behavior);
+    selector._tickCategory(owner, mob, Goal::Category::Behavior);
     if (!playingDead && mob.getFlags().get(ActorFlag::PlayingDead))
-        _stopTargetGoals(owner, mob);
+        selector._stopTargetGoals(owner, mob);
 }
 
 void GoalSelector::_tickCategory(ServerNetworkHandler &owner, MobActor &mob, Goal::Category category) {

@@ -6,6 +6,7 @@
 #include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/Component/ActorMetadataComponent.h"
 #include "World/Actor/Component/ActorOwnerComponent.h"
+#include "World/Actor/Component/GoalSelectorComponent.h"
 #include "World/Actor/Component/MobMovementControlComponent.h"
 #include "World/Actor/Misc/ExperienceOrbActor.h"
 #include "World/Actor/Misc/PaintingActor.h"
@@ -1131,6 +1132,37 @@ namespace {
         }
     }
 
+    void managedMobWithoutGoalsStillRunsTargetSyncAndControls() {
+        class MobWithoutGoals final : public CowActor {
+        public:
+            using CowActor::CowActor;
+
+            bool syncsTargetData() const override {
+                ++mTargetChecks;
+                return true;
+            }
+
+            mutable int32_t mTargetChecks = 0;
+        };
+
+        ServerNetworkHandler owner("mob-ai-without-goals", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        auto actor = std::make_unique<MobWithoutGoals>(83, "test:without_goals");
+        actor->getAttributes() = ActorAttributes::createActorDefaults();
+        actor->setPosition(Vector3f(2.0f, 100.0f, 0.5f));
+        actor->moveToLevel(level);
+        auto &mob = static_cast<MobWithoutGoals &>(ActorLevelRegistryProbe::addActor(owner, std::move(actor)));
+        ServerActor *target = owner.spawnActor(level, "minecraft:pig", Vector3f(8.0f, 100.0f, 0.5f));
+        require(target != nullptr && mob.setTarget(owner, target->getRuntimeId()), "the target fixture did not start");
+        mob.getJumpControl().jump(0.3f);
+
+        owner.tickActors();
+
+        require(!mob.getLevelEntity().all_of<GoalSelectorComponent>(), "the fixture created a goal selector");
+        require(mob.mTargetChecks == 1 && mob.getMotion().y > 0.0f,
+                "a queued mob without goals skipped target sync or jump control");
+    }
+
     void mobAiRequestsRecheckOwnershipAndRegistry() {
         enum class Mutation { Remove, Extract, Transfer, MoveLevel, DestroyLevel };
         for (const Mutation mutation: {Mutation::Remove, Mutation::Extract, Mutation::Transfer,
@@ -1293,6 +1325,7 @@ int main() {
         physicsTickKeepsItsIdSnapshot();
         movementControlsFollowTheActor();
         managedMobAiRunsAfterMovementAndPush();
+        managedMobWithoutGoalsStillRunsTargetSyncAndControls();
         mobAiRequestsRecheckOwnershipAndRegistry();
         directMobAiKeepsItsInlineOrder();
         registryFollowsTheLevel();

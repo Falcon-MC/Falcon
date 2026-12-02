@@ -13,9 +13,11 @@
 #include "World/Actor/Definition/KnockbackRules.h"
 #include "World/Actor/ActorClassRegistry.h"
 #include "World/Actor/ActorFlags.h"
+#include "World/Actor/AI/Goal/GoalSelector.h"
 #include "World/Actor/Component/ActorComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/Component/ActorRegistryLifetime.h"
+#include "World/Actor/Component/GoalSelectorComponent.h"
 #include "World/Actor/Mob/Component/PostMoveMobAiRequestComponent.h"
 #include "World/Actor/DynamicPropertyStore.h"
 #include "World/Actor/ActorClassRegistry.h"
@@ -2179,7 +2181,12 @@ void ServerNetworkHandler::_applyPostMoveMobAi(std::vector<int64_t> &expired) {
         }
     };
     runPhase([&](const MobAiEntry &queued, MobActor &mob) {
-        mob._tickGoalSelector(*this);
+        const auto &registry = std::as_const(*mPostMoveMobAiLevels[queued.mLevel].mRegistry);
+        if (const auto *component = registry.try_get<GoalSelectorComponent>(queued.mEntity)) {
+            // A goal can transfer its actor or destroy the level that owned the selector.
+            const auto selector = component->mSelector;
+            GoalSelectorSystem::tick(*this, mob, *selector);
+        }
         if (auto *current = ready(queued))
             current->_syncTarget(*this);
         if (auto *current = ready(queued))

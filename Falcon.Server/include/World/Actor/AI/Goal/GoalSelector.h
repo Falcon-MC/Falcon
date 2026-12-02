@@ -6,6 +6,12 @@
 #include <memory>
 #include <vector>
 
+class GoalSelector;
+
+namespace GoalSelectorSystem {
+    void tick(ServerNetworkHandler &owner, MobActor &mob, GoalSelector &selector);
+}
+
 class GoalSelector {
 public:
     void addGoal(int32_t priority, std::unique_ptr<Goal> goal);
@@ -27,6 +33,8 @@ public:
     void rebuild(ServerNetworkHandler &owner, MobActor &mob, GoalSelector next);
 
 private:
+    friend void GoalSelectorSystem::tick(ServerNetworkHandler &owner, MobActor &mob, GoalSelector &selector);
+
     struct PrioritizedGoal {
         int32_t mPriority;
         std::unique_ptr<Goal> mGoal;
