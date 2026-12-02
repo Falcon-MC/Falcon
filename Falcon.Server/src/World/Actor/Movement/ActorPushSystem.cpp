@@ -5,6 +5,7 @@
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Misc/PaintingActor.h"
 #include "World/Actor/Movement/PushableByEntity.h"
+#include "World/Actor/Movement/PlayerPushRequestComponent.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "Network/ServerNetworkHandler.h"
@@ -68,17 +69,22 @@ namespace {
         actor.setMotion(motion);
     }
 
-    void applyDefaultPair(ServerNetworkHandler &owner, MobActor &initiator, MobActor &receiver) {
-        if (initiator.isRiding() || receiver.isRiding() || !receiver.isPushable()
-            || !usesDefaultMobPush(initiator) || !usesDefaultMobPush(receiver))
-            return;
+    std::optional<Vector3f> defaultPairImpulse(const Vector3f &from, const AxisAlignedBB &fromBox,
+                                               const MobActor &receiver) {
+        if (receiver.isRiding() || !receiver.isPushable() || !usesDefaultMobPush(receiver)
+            || !fromBox.intersectsWith(ActorPushSystem::boundingBoxOf(receiver), 0.0f))
+            return std::nullopt;
 
-        if (!ActorPushSystem::boundingBoxOf(initiator).intersectsWith(ActorPushSystem::boundingBoxOf(receiver), 0.0f))
-            return;
-
-        const Vector3f &from = initiator.getPosition();
         const Vector3f &to = receiver.getPosition();
-        const auto push = PushableByEntity::defaultImpulse(from.x - to.x, from.z - to.z, receiver.getPushThrough());
+        return PushableByEntity::defaultImpulse(from.x - to.x, from.z - to.z, receiver.getPushThrough());
+    }
+
+    void applyDefaultPair(ServerNetworkHandler &owner, MobActor &initiator, MobActor &receiver) {
+        if (initiator.isRiding() || !usesDefaultMobPush(initiator))
+            return;
+
+        const auto push = defaultPairImpulse(initiator.getPosition(), ActorPushSystem::boundingBoxOf(initiator),
+                                             receiver);
         if (!push)
             return;
 
@@ -151,6 +157,48 @@ void ActorPushSystem::applyAfterMove(ServerNetworkHandler &owner, MobActor &acto
         if (initiator == nullptr)
             return;
     }
+}
+
+bool ActorPushSystem::hasPlayerPushRequest(const ServerNetworkHandler &owner, const ServerPlayer &player) {
+    const auto entity = player.getLevelEntity();
+    if (!entity || !player.isSpawned() || player.isDead() || player.isSpectator() || player.isRiding()
+        || player.isAwaitingDimensionAck() || player.isAwaitingTeleport())
+        return false;
+
+    const auto *request = entity.try_get<PlayerPushRequestComponent>();
+    return request != nullptr && request->mTick == owner.getCurrentTick() && request->mPosition == player.getPosition();
+}
+
+void ActorPushSystem::applyAfterPlayerMove(ServerNetworkHandler &owner, ServerPlayer &player) {
+    const auto entity = std::as_const(player).getLevelEntity();
+    const auto id = player.getNetworkIdentifier();
+    const int64_t uniqueId = player.getUniqueId();
+    const Vector3f position = player.getPosition();
+    const float width = player.getBodyWidth();
+    const auto box = boxAround(position, width, player.getBodyHeight());
+    const float radius = std::min(PUSH_SEARCH_RADIUS, width * 0.5f + owner.getWidestActorHalfWidth()
+                                                      + PUSH_SEARCH_MARGIN);
+    owner.forEachActorNear(position, radius, [&](ServerActor &other) {
+        const auto candidate = other.getLevelEntity();
+        if (!candidate || candidate.registry() != entity.registry() || !candidate.all_of<MobFlagComponent>()
+            || !other.isAlive() || other.isExpired())
+            return;
+
+        auto &mob = static_cast<MobActor &>(other);
+        const auto push = defaultPairImpulse(position, box, mob);
+        if (!push)
+            return;
+
+        // a receiver callback can invalidate the player before the next contact
+        const auto found = owner.getPlayers().find(id);
+        if (found == owner.getPlayers().end() || found->second.getUniqueId() != uniqueId
+            || std::as_const(found->second).getLevelEntity() != entity || !mob.sharesLevelWith(found->second)
+            || !hasPlayerPushRequest(owner, found->second))
+            return;
+
+        addHorizontalPush(mob, -push->x, -push->z);
+        mob.onPushedBy(owner, uniqueId);
+    });
 }
 
 Vector3f ActorPushSystem::_computePush(ServerNetworkHandler &owner, ServerActor &actor, const Vector3f &offset,
@@ -278,7 +326,8 @@ Vector3f ActorPushSystem::_computePush(ServerNetworkHandler &owner, ServerActor 
     });
 
     owner.forEachPlayerNear(position, selfReach + PLAYER_WIDTH + PUSH_SEARCH_MARGIN, [&](const ServerPlayer &player) {
-        if (!player.isSpawned() || player.isDead())
+        if (!player.isSpawned() || player.isDead()
+            || (defaultMobPush && hasPlayerPushRequest(owner, player)))
             return;
 
         const entt::const_handle candidate = player.getLevelEntity();

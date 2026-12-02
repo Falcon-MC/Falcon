@@ -2,6 +2,7 @@
 
 #include "World/Actor/Component/ActorComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
+#include "World/Actor/Movement/PlayerPushRequestComponent.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Item/EnchantmentData.h"
@@ -155,6 +156,14 @@ entt::const_handle Actor::getLevelEntity() const {
     if (mActorRegistry == nullptr)
         return {};
     return entt::const_handle(*mActorRegistry, mLevelEntity);
+}
+
+void Actor::_setVehicleId(int64_t vehicleId) {
+    if (mVehicleId != vehicleId) {
+        if (const auto entity = getLevelEntity())
+            entity.remove<PlayerPushRequestComponent>();
+        mVehicleId = vehicleId;
+    }
 }
 
 void Actor::moveToLevel(const Level &level) {

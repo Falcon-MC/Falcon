@@ -9,6 +9,7 @@
 class Actor;
 class MobActor;
 class ServerActor;
+class ServerPlayer;
 class ServerNetworkHandler;
 struct PushableByEntityPreset;
 
@@ -22,6 +23,9 @@ public:
     static Vector3f computePush(ServerNetworkHandler &owner, ServerActor &actor, const Vector3f &motion);
 
     static void applyAfterMove(ServerNetworkHandler &owner, MobActor &actor);
+
+    static bool hasPlayerPushRequest(const ServerNetworkHandler &owner, const ServerPlayer &player);
+    static void applyAfterPlayerMove(ServerNetworkHandler &owner, ServerPlayer &player);
 
 private:
     struct Contact;

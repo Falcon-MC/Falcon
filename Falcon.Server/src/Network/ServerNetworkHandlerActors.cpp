@@ -19,6 +19,7 @@
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Mob/Component/MobShooter.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
+#include "World/Actor/Movement/PlayerPushRequestComponent.h"
 #include "World/Actor/Movement/BandwidthOptimization.h"
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/ServerActor.h"
@@ -2088,6 +2089,30 @@ void ServerNetworkHandler::_applyPostMoveMobPushes() {
     mPostMoveMobPushes.clear();
 }
 
+void ServerNetworkHandler::_applyPostMovePlayerPushes() {
+    if (mPostMovePlayerPushes.empty())
+        return;
+
+    ProfilerScopedSection physics(mProfiler, ProfilerSection::ActorPhysics, true);
+    mActorIndexDirty = true;
+    const auto getPendingPlayer = [this](const PlayerPushMembership &queued) -> ServerPlayer * {
+        auto *player = _getPlayer(queued.mNetworkId);
+        if (player == nullptr || player->getUniqueId() != queued.mActor.mUniqueId)
+            return nullptr;
+        const auto entity = player->getLevelEntity();
+        return entity.registry() == queued.mActor.mRegistry && entity.entity() == queued.mActor.mEntity && entity
+                       ? player : nullptr;
+    };
+    for (const auto &queued: mPostMovePlayerPushes) {
+        auto *player = getPendingPlayer(queued);
+        if (player != nullptr && ActorPushSystem::hasPlayerPushRequest(*this, *player))
+            ActorPushSystem::applyAfterPlayerMove(*this, *player);
+        if (auto *remaining = getPendingPlayer(queued))
+            remaining->getLevelEntity().remove<PlayerPushRequestComponent>();
+    }
+    mPostMovePlayerPushes.clear();
+}
+
 bool ServerNetworkHandler::_queuePostMoveMobAi(MobActor &mob) {
     if (&mob != mMovingActor)
         return false;
@@ -2616,6 +2641,7 @@ void ServerNetworkHandler::tickActors() {
     }
 
     _applyPostMoveMobPushes();
+    _applyPostMovePlayerPushes();
     _applyPostMoveMobAi(expired);
 
     std::vector<int64_t> expiredClouds;

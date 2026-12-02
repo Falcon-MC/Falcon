@@ -1,3 +1,7 @@
+#include "World/Actor/Definition/EntityDefinitions.h"
+#include "World/Actor/Mob/Passive/CowActor.h"
+#include "World/Actor/Movement/ActorMovementSystem.h"
+#include "World/Actor/Movement/PreMoveTravelVelocitySystem.h"
 #include "World/Actor/Movement/ServerPlayerMovementComponent.h"
 #include "World/Actor/Movement/PlayerMovementSimulator.h"
 #include "World/Actor/Movement/PlayerMovementContext.h"
@@ -10,6 +14,7 @@
 #include "Network/Handler/MovementHandler.h"
 #include "Server/PropertiesSettings.h"
 #include "Server/ServerPaths.h"
+#include "Scripting/BehaviorPackManager.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/WaterBlock.h"
 #include "World/Level/Block/LavaBlock.h"
@@ -1208,6 +1213,94 @@ namespace {
         }
     }
 
+    class PlayerPushMob final : public CowActor {
+    public:
+        explicit PlayerPushMob(int64_t id) : CowActor(id, "test:player_push") {
+            getAttributes() = ActorAttributes::createActorDefaults();
+        }
+
+        ActorSize getSize() const override {
+            return nominalSizeOr({0.5f, 1.3f});
+        }
+
+        PhysicsComponent getPhysics() const override {
+            PhysicsComponent physics;
+            physics.mHasGravity = false;
+            physics.mHasCollision = false;
+            return physics;
+        }
+
+        void tick(ServerNetworkHandler &owner) override {
+            ActorMovementSystem::tick(owner, *this);
+            ++mMoves;
+        }
+
+        void onPushedBy(ServerNetworkHandler &, int64_t pusher) override {
+            ++mPushes;
+            mPusher = pusher;
+            mMovesDuringPush = mMoves;
+            mMotionDuringPush = getMotion();
+        }
+
+        int mMoves = 0;
+        int mPushes = 0;
+        int64_t mPusher = 0;
+        int mMovesDuringPush = 0;
+        Vector3f mMotionDuringPush;
+    };
+
+    void checkPostMovePlayerPush(const std::filesystem::path &directory) {
+        const auto packRoot = directory / "player-push-pack";
+        std::filesystem::create_directories(packRoot / "entities");
+        std::ofstream(packRoot / "entities" / "player_push.json") << R"({
+            "minecraft:entity": {
+                "description": {"identifier": "test:player_push"},
+                "components": {"minecraft:pushable_by_entity": {}}
+            }
+        })";
+        BehaviorPack pack;
+        pack.mPath = packRoot.string();
+        EntityDefinitions::loadPacks({pack});
+
+        ServerNetworkHandler owner("Player push regression", "", 1);
+        NetworkIdentifier id;
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 1031).first->second;
+        Level &level = owner.getLevelFor(player);
+        loadChunksAround(level, 0, 0);
+        player.moveToLevel(level);
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.setGameType((int32_t) GameType::Creative);
+        player.setPosition(Vector3f(0.5f, 250.0f, 0.5f));
+
+        auto receiver = std::make_unique<PlayerPushMob>(1032);
+        auto &mob = *receiver;
+        receiver->moveToLevel(level);
+        owner.getActors().emplace(receiver->getUniqueId(), std::move(receiver));
+
+        for (int tick = 1; tick <= 2; ++tick) {
+            mob.setPosition(Vector3f(2.2f, 250.0f, 0.5f));
+            mob.setMotion(Vector3f(-0.5f, 0.0f, 0.0f));
+            MovementInputProbe::receive(owner, id, input(100 + tick, 1.5f));
+            MovementInputProbe::step(owner, player, tick);
+            require(player.getPosition().x == 1.5f && mob.mPushes == tick - 1,
+                    "Player input did not commit or pushed a mob before its movement");
+            const Vector3f playerMotion = player.getMotion();
+
+            owner.tickActors();
+            const float travel = -0.5f * PreMoveTravelVelocitySystem::AIR_FRICTION;
+            const float gap = mob.getPosition().x - player.getPosition().x;
+            const float impulse = std::sqrt(gap) * 0.05f;
+            require(mob.mPushes == tick && mob.mPusher == player.getUniqueId() && mob.mMovesDuringPush == tick,
+                    "A committed player input missed the late push pass or was counted twice");
+            require(std::fabs(mob.getPosition().x - (2.2f + travel)) < 0.00001f
+                            && std::fabs(mob.getMotion().x - (travel + impulse)) < 0.00001f
+                            && mob.getMotion() == mob.mMotionDuringPush,
+                    "Player push did not use the committed mob box or update only its next motion");
+            require(player.getMotion() == playerMotion, "The player received a reciprocal motion impulse");
+        }
+        EntityDefinitions::loadPacks({});
+    }
+
     void checkServerPipeline() {
         ServerNetworkHandler owner("Input regression", "", 2);
         const auto path = ServerPaths::getRoot() / "timeline.properties";
@@ -1716,6 +1809,7 @@ int main() {
         checkPredictionVelocityFeedback();
         checkCorrectionDiagnostics();
         checkServerPipeline();
+        checkPostMovePlayerPush(directory);
         checkSimulationSettings();
         checkTravelPhysics();
         checkTravelReplay();

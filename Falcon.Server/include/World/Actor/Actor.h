@@ -211,9 +211,7 @@ public:
         return !mPassengers.empty();
     }
 
-    void _setVehicleId(int64_t vehicleId) {
-        mVehicleId = vehicleId;
-    }
+    void _setVehicleId(int64_t vehicleId);
 
     void _addPassenger(int64_t passengerId) {
         mPassengers.push_back(passengerId);

@@ -1305,7 +1305,7 @@ private:
 
     void _tickWeather(World &world);
 
-    void _applyPendingPlayerMove(ServerPlayer &player);
+    bool _applyPendingPlayerMove(ServerPlayer &player);
 
     void _tickPlayer(ServerPlayer &player);
 
@@ -1459,6 +1459,7 @@ private:
     };
     bool _queuePostMoveMobPush(ServerActor &actor);
     void _applyPostMoveMobPushes();
+    void _applyPostMovePlayerPushes();
     bool _queuePostMoveMobAi(MobActor &mob);
     void _applyPostMoveMobAi(std::vector<int64_t> &expired);
     MobActor *_resolvePostMoveMob(const ActorTickMembership &queued);
@@ -1466,6 +1467,11 @@ private:
     bool mTickingActors = false;
     const ServerActor *mMovingActor = nullptr;
     std::vector<ActorTickMembership> mPostMoveMobPushes;
+    struct PlayerPushMembership {
+        NetworkIdentifier mNetworkId;
+        ActorTickMembership mActor;
+    };
+    std::vector<PlayerPushMembership> mPostMovePlayerPushes;
     std::vector<ActorTickMembership> mPostMoveMobAi;
     std::unordered_map<uint64_t, int64_t> mActorUniqueIdsByRuntimeId;
     std::unordered_set<int64_t> mVehiclesWithPendingPassengers;
