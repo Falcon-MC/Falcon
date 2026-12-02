@@ -323,7 +323,7 @@ bool SniffGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
 
 bool SniffGoal::canContinueToUse(ServerNetworkHandler &owner, MobActor &mob) {
     (void) mob;
-    return owner.getCurrentTick() <= mEndTick;
+    return mEndTick.has_value() && owner.getCurrentTick() <= *mEndTick;
 }
 
 void SniffGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
@@ -333,6 +333,11 @@ void SniffGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
 
 // the sniff ends on whoever is closest now: suspected, and angered when within the suspicion cylinder
 void SniffGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
+    // The selector can discard a pending sniff before it starts.
+    if (!mEndTick.has_value())
+        return;
+    mEndTick.reset();
+
     const int64_t now = owner.getCurrentTick();
     if (Actor *candidate = findCandidate(owner, mob)) {
         mob.setSuspectPosition(blockOf(candidate->getPosition()), now);

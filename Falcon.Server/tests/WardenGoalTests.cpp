@@ -1,5 +1,6 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Server/ServerPaths.h"
+#include "World/Actor/AI/Goal/GoalSelector.h"
 #include "World/Actor/AI/Goal/WardenGoals.h"
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
@@ -183,6 +184,43 @@ namespace {
                 "a player within the cylinder was not angered");
     }
 
+    void discardedSniffDoesNotAnger() {
+        class MoveGoal final : public Goal {
+        public:
+            explicit MoveGoal(bool &active) : mActive(active) {
+                setRequiredControlFlags((uint8_t) GoalControlFlag::Move);
+            }
+
+            bool canUse(ServerNetworkHandler &, MobActor &) override {
+                return mActive;
+            }
+
+        private:
+            bool &mActive;
+        };
+
+        Arena arena;
+        WardenActor &warden = arena.warden(at(0.5f, 0.5f));
+        MobActor &pig = arena.mob("minecraft:pig", at(4.5f, 0.5f));
+        bool blockSniff = true;
+        GoalSelector selector;
+        selector.addGoal(6, goalOf(warden, "sniff"));
+        selector.addGoal(5, std::make_unique<MoveGoal>(blockSniff));
+        selector.tick(arena.mOwner, warden);
+        require(!warden.getFlags().get(ActorFlag::Sniffing), "the displaced sniff started");
+        require(!warden.getSuspectPosition().has_value(), "a sniff that did not start created suspicion");
+        require(warden.getAngerLevel().getAngerAt(pig.getUniqueId()) == 0,
+                "a sniff that did not start added anger");
+
+        blockSniff = false;
+        selector.tick(arena.mOwner, warden);
+        selector.tick(arena.mOwner, warden);
+        require(warden.getFlags().get(ActorFlag::Sniffing), "a discarded sniff started its cooldown");
+        selector.stopAll(arena.mOwner, warden);
+        require(warden.getAngerLevel().getAngerAt(pig.getUniqueId()) == 35,
+                "a sniff that started did not add anger");
+    }
+
     // walks to the suspect block and forgets it there
     void investigate() {
         Arena arena;
@@ -254,6 +292,7 @@ int main() {
         dig();
         roar();
         sniff();
+        discardedSniffDoesNotAnger();
         investigate();
         sonicBoom();
         std::cout << "warden goal checks passed\n";
