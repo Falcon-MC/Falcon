@@ -214,6 +214,11 @@ namespace {
         require(potions.count() == 0, "the splash potion stayed in the dispenser");
         PotionActor *potion = dynamic_cast<PotionActor *>(potions.find("minecraft:splash_potion"));
         require(potion != nullptr && potion->getPotionId() == 21, "the splash potion lost its potion");
+        potion->getProjectileData().mPotionId = 7;
+        potion->setDimension(DimensionType::Nether);
+        potion->moveToLevel(potions.mLevel);
+        require(potion->getPotionId() == 21 && potion->getProjectileData().mPotionId == 7,
+                "reattachment changed or conflated the thrown and arrow potion IDs");
 
         Fixture fireballs;
         fireballs.load("minecraft:fire_charge", 1);

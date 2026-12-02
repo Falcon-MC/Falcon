@@ -497,6 +497,16 @@ protected:
     void _commitLevelEntityState() noexcept override;
     void _detachLevelEntityState() noexcept override;
 
+    ProjectileState &_projectileState() const;
+
+    ProjectileState *_findProjectileState() {
+        return mProjectileState;
+    }
+
+    const ProjectileState *_findProjectileState() const {
+        return mProjectileState;
+    }
+
     // the component of an entity whose definition has no minecraft:projectile
     virtual ProjectileComponent _undefinedProjectileComponent() const {
         return ProjectileComponent();
@@ -515,7 +525,6 @@ protected:
     }
 
 private:
-    ProjectileState &_projectileState() const;
     ProjectileComponent &_projectileConfig() const;
 
     std::string mIdentifier;

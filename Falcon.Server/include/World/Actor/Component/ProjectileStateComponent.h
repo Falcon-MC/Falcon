@@ -38,10 +38,21 @@ struct ProjectileData {
     bool mFireworkAttached = false;
 };
 
+struct HomingProjectileState {
+    int64_t mTargetId = -1;
+    Vector3f mTargetDelta;
+    int32_t mFlightSteps = 0;
+    // The axis of the current leg. X is 0, Y is 1, Z is 2, and -1 means no axis.
+    int32_t mAxis = -1;
+};
+
 struct ProjectileState {
     ProjectileData mData;
     ProjectileComponent mConfig;
     bool mConfigRead = false;
+    bool mHeldAfterHit = false;
+    int32_t mThrownPotionId = 0;
+    std::unique_ptr<HomingProjectileState> mHoming;
 };
 
 struct ProjectileStateComponent {
