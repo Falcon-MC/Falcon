@@ -12,6 +12,13 @@ public:
         return true;
     }
 
+    bool canPlaceAt(Level &level, const Vector3i &position, int blockFace) const override;
+
+    BlockState applyPlacementOrientation(const BlockState &state, const BlockPlacementContext &context) const override;
+
+    void onNeighbourChanged(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                            const BlockState &state) const override;
+
     void onRandomTick(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                       const BlockState &state) const override;
 
