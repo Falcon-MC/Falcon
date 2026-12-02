@@ -799,6 +799,7 @@ private:
     void _syncTarget(ServerNetworkHandler &owner);
 
     void _markComponentsChanged();
+    ActorSize _resolveDefinitionSize(const ActorSize &fallback) const;
 
     MobBreedingStateComponent &_breedingState();
     const MobBreedingStateComponent &_breedingState() const;
@@ -1000,6 +1001,7 @@ private:
     mutable const json::Value *mDefinition = nullptr;
     mutable bool mDefinitionResolved = false;
     mutable std::unordered_map<std::string, const json::Value *> mComponents;
+    mutable std::optional<ActorSize> mDefinitionSizeFallback;
     mutable bool mComponentsDirty = true;
     mutable std::vector<const EntityDefinitions::Component *> mActiveComponents;
     mutable SensorComponents mSensorComponents;

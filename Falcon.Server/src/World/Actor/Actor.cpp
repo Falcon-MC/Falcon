@@ -3,6 +3,7 @@
 #include "World/Actor/Component/ActorComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Actor/ServerActor.h"
 #include "World/Item/EnchantmentData.h"
 #include "World/Item/ItemEnchantments.h"
 #include "World/Level/Level.h"
@@ -121,6 +122,8 @@ void Actor::_releaseLevelEntity() {
 void Actor::_resetLevelEntity() {
     mDetachedStateVector = *mStateVector;
     mStateVector = &mDetachedStateVector;
+    mDetachedSize = mNominalDimensions->mSize;
+    mNominalDimensions = nullptr;
     mActorRegistry = nullptr;
     mLevelEntity = entt::null;
 }
@@ -150,8 +153,13 @@ entt::const_handle Actor::getLevelEntity() const {
 void Actor::moveToLevel(const Level &level) {
     entt::registry &destination = *level.mActorRegistry;
     if (mActorRegistry != &destination) {
+        const auto *serverActor = dynamic_cast<const ServerActor *>(this);
+        const ActorSize size = serverActor != nullptr
+                                       ? serverActor->getSize()
+                                       : nominalSizeOr({ServerActor::DEFAULT_WIDTH, ServerActor::DEFAULT_HEIGHT});
         const entt::entity entity = destination.create();
         StateVectorComponent *state;
+        AABBDimensionsComponent *dimensions;
         try {
             destination.emplace<ActorComponent>(entity, this);
             if (hasTypeFlag(ActorTypeFlag::PlayerComponent))
@@ -163,6 +171,7 @@ void Actor::moveToLevel(const Level &level) {
             if (hasTypeFlag(ActorTypeFlag::PaintingFlagComponent))
                 destination.emplace<PaintingFlagComponent>(entity);
             state = &destination.emplace<StateVectorComponent>(entity, *mStateVector);
+            dimensions = &destination.emplace<AABBDimensionsComponent>(entity, size);
             _transferLevelEntityState(entt::handle(destination, entity));
         } catch (...) {
             destination.destroy(entity);
@@ -173,6 +182,7 @@ void Actor::moveToLevel(const Level &level) {
         mActorRegistry = &destination;
         mLevelEntity = entity;
         mStateVector = state;
+        mNominalDimensions = dimensions;
         _commitLevelEntityState();
     }
 

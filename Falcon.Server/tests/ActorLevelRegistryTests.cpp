@@ -1,6 +1,10 @@
 #include "World/Actor/Actor.h"
 #include "World/Actor/Component/ActorComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
+#include "World/Actor/Misc/PaintingActor.h"
+#include "World/Actor/Mob/Hostile/SlimeActor.h"
+#include "World/Actor/Movement/ActorPushSystem.h"
+#include "World/Actor/SizedActor.h"
 #include "World/Level/Level.h"
 
 #include <entt/entity/handle.hpp>
@@ -150,6 +154,62 @@ namespace {
                 "transfer failure changed dimension or position");
     }
 
+    void dimensionsFollowTheActor() {
+        Level first("dimensions-first", 1);
+        Level second("dimensions-second", 1, 0, DimensionType::Nether);
+        SlimeActor slime(15, SlimeActor::IDENTIFIER);
+        slime.setSizeVariant(SlimeActor::SMALL_SIZE);
+        const ActorSize small = SlimeActor::getSizeForVariant(SlimeActor::SMALL_SIZE);
+        const ActorSize large = SlimeActor::getSizeForVariant(SlimeActor::LARGE_SIZE);
+        require(slime.getSize().mWidth == small.mWidth, "the detached slime lost its size variant");
+
+        slime.moveToLevel(first);
+        const entt::handle original = slime.getLevelEntity();
+        require(original.get<AABBDimensionsComponent>().mSize.mWidth == small.mWidth,
+                "attachment did not seed the dimensions");
+        slime.setSizeVariant(SlimeActor::LARGE_SIZE);
+        require(original.get<AABBDimensionsComponent>().mSize.mHeight == large.mHeight,
+                "changing a slime variant did not update the component");
+        slime.setPosition(Vector3f(0.0f, 0.0f, 0.0f));
+        slime.setCollisionScale(0.5f);
+        const AxisAlignedBB box = ActorPushSystem::boundingBoxOf(slime);
+        require(box.mMaxX - box.mMinX == large.mWidth * 0.5f && slime.getSize().mWidth == large.mWidth,
+                "collision scale changed the nominal dimensions");
+
+        slime.moveToLevel(second);
+        require(!first.getActorRegistry().all_of<AABBDimensionsComponent>(original.entity())
+                        && slime.getLevelEntity().get<AABBDimensionsComponent>().mSize.mWidth == large.mWidth,
+                "the dimensions did not transfer to the destination");
+        slime.setDimension(DimensionType::Overworld);
+        require(!slime.getLevelEntity() && slime.getSize().mWidth == large.mWidth,
+                "detachment lost the nominal dimensions");
+
+        SizedActor projectile(16, "test:sized", {0.25f, 0.5f}, true);
+        projectile.moveToLevel(first);
+        projectile.getLevelEntity().get<AABBDimensionsComponent>().mSize = {0.5f, 0.75f};
+        projectile.moveToLevel(second);
+        require(projectile.getSize().mHeight == 0.75f, "the facade ignored the transferred component value");
+    }
+
+    void paintingDimensionsFollowTheMotive() {
+        Level level("painting-dimensions", 1);
+        PaintingActor painting(17, PaintingActor::IDENTIFIER);
+        painting.setPosition(Vector3f(0.0f, 0.0f, 0.0f));
+        painting.moveToLevel(level);
+        Tag data = Tag::ofCompound();
+        data.putString("Motif", "Fighters");
+        data.putByte("Direction", 1);
+        painting.loadNbt(data);
+        const ActorSize size = painting.getLevelEntity().get<AABBDimensionsComponent>().mSize;
+        require(size.mWidth == 4.0f && size.mHeight == 2.0f, "loading a motive did not update its nominal size");
+        const AxisAlignedBB box = painting.getPaintingBounds();
+        require(box.mMaxX - box.mMinX == 0.0625f && box.mMaxZ - box.mMinZ == 3.9375f,
+                "nominal dimensions replaced the oriented painting bounds");
+        const Tag saved = painting.saveNbt();
+        require(saved.getString("Motif") == "Fighters" && saved.getByte("Direction") == 1,
+                "the painting lost its save format");
+    }
+
     void registryFollowsTheLevel() {
         Level destination("registry-destination", 1);
         TestActor incoming(11);
@@ -187,6 +247,8 @@ int main() {
         kindTagFollowsTheActor<MobFlagComponent>(ActorTypeFlag::MobFlagComponent);
         kindTagFollowsTheActor<PaintingFlagComponent>(ActorTypeFlag::PaintingFlagComponent);
         failedTransferKeepsSource();
+        dimensionsFollowTheActor();
+        paintingDimensionsFollowTheMotive();
         registryFollowsTheLevel();
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

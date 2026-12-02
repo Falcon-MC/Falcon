@@ -2590,10 +2590,37 @@ bool MobActor::_syncHealthComponent() {
 }
 
 ActorSize MobActor::definitionSize(const ActorSize &fallback) const {
-    const auto *box = _fields<EntityDefinitions::CollisionBox>(ComponentId::CollisionBox);
-    if (box == nullptr)
+    mDefinitionSizeFallback = fallback;
+    if (const ActorSize *size = storedNominalSize())
+        return *size;
+    return _resolveDefinitionSize(fallback);
+}
+
+ActorSize MobActor::_resolveDefinitionSize(const ActorSize &fallback) const {
+    // resolve just the box: rebuilding all components here changes when their tick caches become stale
+    const auto *definition = EntityDefinitions::findCompiled(getDefinition());
+    if (definition == nullptr)
         return fallback;
-    return ActorSize{box->mWidth.value_or(fallback.mWidth), box->mHeight.value_or(fallback.mHeight)};
+
+    const auto findBox = [](const EntityDefinitions::ComponentGroup &group) -> const EntityDefinitions::Component * {
+        const auto box = std::find_if(group.rbegin(), group.rend(), [](const auto &component) {
+            return component.mId == (uint32_t) ComponentId::CollisionBox;
+        });
+        return box == group.rend() ? nullptr : &*box;
+    };
+
+    const EntityDefinitions::Component *box = nullptr;
+    for (auto name = mComponentGroups.rbegin(); name != mComponentGroups.rend() && box == nullptr; ++name) {
+        const auto group = definition->mGroups.find(*name);
+        if (group != definition->mGroups.end())
+            box = findBox(group->second);
+    }
+    if (box == nullptr)
+        box = findBox(definition->mBase);
+    const auto *fields = box == nullptr ? nullptr : std::get_if<EntityDefinitions::CollisionBox>(&box->mFields);
+    if (fields == nullptr)
+        return fallback;
+    return ActorSize{fields->mWidth.value_or(fallback.mWidth), fields->mHeight.value_or(fallback.mHeight)};
 }
 
 bool MobActor::_syncMovementAttributes() {
@@ -2924,6 +2951,8 @@ void MobActor::_markComponentsChanged() {
     mComponentsDirty = true;
     mGoalsDirty = true;
     mBodyDirty = true;
+    if (mDefinitionSizeFallback)
+        setNominalSize(_resolveDefinitionSize(*mDefinitionSizeFallback));
 }
 
 void MobActor::markBorn() {

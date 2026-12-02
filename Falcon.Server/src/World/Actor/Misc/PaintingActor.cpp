@@ -64,6 +64,10 @@ namespace {
         return motive != std::end(MOTIVES) ? (size_t) (motive - std::begin(MOTIVES)) : 0;
     }
 
+    ActorSize sizeOf(const Motive &motive) {
+        return ActorSize{(float) motive.mWidth, (float) motive.mHeight};
+    }
+
     Vector3f centerOf(const Vector3i &support, int32_t direction, const Motive &motive) {
         const Vector3i &normal = NORMALS[direction];
         const Vector3i &across = WIDTH_AXES[direction];
@@ -73,10 +77,10 @@ namespace {
                         support.z + 0.5f + normal.z * WALL_OFFSET + across.z * shift);
     }
 
-    AxisAlignedBB boundsOf(const Vector3f &center, int32_t direction, const Motive &motive) {
-        const float x = NORMALS[direction].x == 0 ? motive.mWidth * 0.5f - HALF_THICKNESS : HALF_THICKNESS;
-        const float y = motive.mHeight * 0.5f - HALF_THICKNESS;
-        const float z = NORMALS[direction].z == 0 ? motive.mWidth * 0.5f - HALF_THICKNESS : HALF_THICKNESS;
+    AxisAlignedBB boundsOf(const Vector3f &center, int32_t direction, ActorSize size) {
+        const float x = NORMALS[direction].x == 0 ? size.mWidth * 0.5f - HALF_THICKNESS : HALF_THICKNESS;
+        const float y = size.mHeight * 0.5f - HALF_THICKNESS;
+        const float z = NORMALS[direction].z == 0 ? size.mWidth * 0.5f - HALF_THICKNESS : HALF_THICKNESS;
         return AxisAlignedBB(center.x - x, center.y - y, center.z - z, center.x + x, center.y + y, center.z + z);
     }
 
@@ -84,7 +88,7 @@ namespace {
 
     WallFit fitsWall(Level &level, const Vector3f &center, int32_t direction, const Motive &motive, bool placing) {
         const Vector3i &normal = NORMALS[direction];
-        const auto bounds = boundsOf(center, direction, motive);
+        const auto bounds = boundsOf(center, direction, sizeOf(motive));
         const int32_t x = (int32_t) std::floor(normal.x == 0 ? bounds.mMinX : center.x - normal.x * WALL_OFFSET);
         const int32_t y = (int32_t) std::floor(bounds.mMinY);
         const int32_t z = (int32_t) std::floor(normal.z == 0 ? bounds.mMinZ : center.z - normal.z * WALL_OFFSET);
@@ -140,7 +144,7 @@ bool PaintingActor::place(ServerNetworkHandler &owner, ServerPlayer &player, con
         if (fitsWall(level, center, direction, motive, true) != WallFit::Fits)
             continue;
 
-        const auto bounds = boundsOf(center, direction, motive);
+        const auto bounds = boundsOf(center, direction, sizeOf(motive));
         bool overlaps = false;
         owner.forEachActorNear(center, 4.0f, [&](ServerActor &actor) {
             const auto *painting = dynamic_cast<const PaintingActor *>(&actor);
@@ -165,18 +169,18 @@ bool PaintingActor::place(ServerNetworkHandler &owner, ServerPlayer &player, con
         if (auto *painting = dynamic_cast<PaintingActor *>(&actor)) {
             painting->mDirection = direction;
             painting->mMotive = (size_t) (selected - MOTIVES);
+            painting->setNominalSize(sizeOf(*selected));
             painting->setRotation(Vector3f(0.0f, YAWS[direction], YAWS[direction]));
         }
     }) != nullptr;
 }
 
 ActorSize PaintingActor::getSize() const {
-    const auto &motive = MOTIVES[mMotive];
-    return ActorSize{(float) motive.mWidth, (float) motive.mHeight};
+    return nominalSizeOr(sizeOf(MOTIVES[mMotive]));
 }
 
 AxisAlignedBB PaintingActor::getPaintingBounds() const {
-    return boundsOf(getPosition(), mDirection, MOTIVES[mMotive]);
+    return boundsOf(getPosition(), mDirection, getSize());
 }
 
 void PaintingActor::sendPaintingSpawn(ServerNetworkHandler &owner, const ServerPlayer &player) const {
@@ -245,6 +249,7 @@ Tag PaintingActor::saveNbt() const {
 void PaintingActor::loadNbt(const Tag &data) {
     ServerActor::loadNbt(data);
     mMotive = motiveIndex(data.getString("Motive", data.getString("Motif")));
+    setNominalSize(sizeOf(MOTIVES[mMotive]));
     const int32_t direction = data.getByte("Direction", -1);
     const int32_t legacy = std::clamp<int32_t>(data.getByte("Dir"), 0, 3);
     mDirection = direction >= 0 && direction < 4 ? direction : LEGACY_DIRECTIONS[legacy];

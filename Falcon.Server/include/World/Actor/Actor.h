@@ -2,6 +2,7 @@
 
 #include "World/Actor/ActorAttributes.h"
 #include "World/Actor/ActorFlags.h"
+#include "World/Actor/Component/AABBDimensionsComponent.h"
 #include "World/Actor/Component/StateVectorComponent.h"
 #include "World/Actor/MobEffect.h"
 #include "World/Actor/Player/ExperienceManager.h"
@@ -17,6 +18,7 @@
 #include <algorithm>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -595,6 +597,24 @@ protected:
     virtual void _commitLevelEntityState() noexcept {}
     virtual void _detachLevelEntityState() noexcept {}
 
+    const ActorSize *storedNominalSize() const {
+        if (mNominalDimensions != nullptr)
+            return &mNominalDimensions->mSize;
+        return mDetachedSize ? &*mDetachedSize : nullptr;
+    }
+
+    ActorSize nominalSizeOr(ActorSize fallback) const {
+        const ActorSize *size = storedNominalSize();
+        return size != nullptr ? *size : fallback;
+    }
+
+    void setNominalSize(ActorSize size) const {
+        if (mNominalDimensions != nullptr)
+            mNominalDimensions->mSize = size;
+        else
+            mDetachedSize = size;
+    }
+
     bool mHandledBySculkCatalyst = false;
     MovementGameEventState mMovementGameEventState;
     void _changeFood(float food);
@@ -671,6 +691,8 @@ private:
 
     StateVectorComponent mDetachedStateVector;
     StateVectorComponent *mStateVector = &mDetachedStateVector;
+    mutable std::optional<ActorSize> mDetachedSize;
+    AABBDimensionsComponent *mNominalDimensions = nullptr;
     entt::registry *mActorRegistry = nullptr;
     entt::entity mLevelEntity;
 };

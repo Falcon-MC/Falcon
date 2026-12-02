@@ -27,11 +27,21 @@ ActorCategory PluginActor::getCategory() const {
 
 ActorSize PluginActor::getSize() const {
     if (mWidth > 0.0f && mHeight > 0.0f)
-        return ActorSize{mWidth, mHeight};
+        return nominalSizeOr({mWidth, mHeight});
     const PluginContentRegistry::EntityEntry *entry = PluginContentRegistry::getInstance().findEntity(getTypeId());
-    if (entry == nullptr)
-        return ActorSize{DEFAULT_WIDTH, DEFAULT_HEIGHT};
-    return ActorSize{entry->mWidth, entry->mHeight};
+    const ActorSize size = entry == nullptr ? ActorSize{DEFAULT_WIDTH, DEFAULT_HEIGHT}
+                                            : ActorSize{entry->mWidth, entry->mHeight};
+    setNominalSize(size);
+    return size;
+}
+
+void PluginActor::setSize(float width, float height) {
+    mWidth = width;
+    mHeight = height;
+    if (width > 0.0f && height > 0.0f)
+        setNominalSize({width, height});
+    else
+        (void) getSize();
 }
 
 float PluginActor::getDefaultMaxHealth() const {
@@ -90,6 +100,5 @@ Tag PluginActor::saveNbt() const {
 void PluginActor::loadNbt(const Tag &data) {
     MobActor::loadNbt(data);
     mPluginDrawn = data.getByte(TAG_PLUGIN_DRAWN, 0) != 0;
-    mWidth = data.getFloat(TAG_PLUGIN_WIDTH, 0.0f);
-    mHeight = data.getFloat(TAG_PLUGIN_HEIGHT, 0.0f);
+    setSize(data.getFloat(TAG_PLUGIN_WIDTH, 0.0f), data.getFloat(TAG_PLUGIN_HEIGHT, 0.0f));
 }
