@@ -511,6 +511,7 @@ if(FALCON_BUILD_EMBEDDED_TESTS)
     falcon_add_test(op-ban-selectors FalconOpBanSelectorTests tests/OpBanSelectorTests.cpp)
     falcon_add_test(sulfur-cube FalconSulfurCubeTests tests/SulfurCubeTests.cpp TIMEOUT 120)
     falcon_add_test(entity-filter-parity FalconEntityFilterParityTests tests/EntityFilterParityTests.cpp TIMEOUT 300)
+    falcon_add_test(respawn-spawn-event FalconRespawnSpawnEventTests tests/PlayerRespawnSpawnEventTests.cpp)
     target_sources(FalconEntityFilterParityTests PRIVATE tests/JsonEntityFilter.cpp)
 endif()
 
