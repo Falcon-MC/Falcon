@@ -31,11 +31,16 @@ private:
         int32_t mPriority;
         std::unique_ptr<Goal> mGoal;
         bool mRunning = false;
+        bool mPendingStart = false;
     };
 
-    bool _canReplaceConflicts(const PrioritizedGoal &candidate) const;
+    void _tickCategory(ServerNetworkHandler &owner, MobActor &mob, Goal::Category category);
 
-    void _stopConflicts(ServerNetworkHandler &owner, MobActor &mob, const PrioritizedGoal &candidate);
+    void _stopTargetGoals(ServerNetworkHandler &owner, MobActor &mob);
+
+    bool _isCompatible(const PrioritizedGoal &candidate) const;
+
+    static void _stop(ServerNetworkHandler &owner, MobActor &mob, PrioritizedGoal &goal);
 
     std::vector<PrioritizedGoal> mGoals;
     bool mKeepsAfloat = false;

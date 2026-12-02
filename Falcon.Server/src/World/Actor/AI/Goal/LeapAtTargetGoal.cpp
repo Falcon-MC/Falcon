@@ -21,8 +21,12 @@ namespace {
 }
 
 LeapAtTargetGoal::LeapAtTargetGoal(float height, bool mustBeOnGround)
+        : LeapAtTargetGoal(height, mustBeOnGround, 0) {}
+
+LeapAtTargetGoal::LeapAtTargetGoal(float height, bool mustBeOnGround, uint8_t controlFlags)
         : mHeight(height), mMustBeOnGround(mustBeOnGround) {
-    setRequiredControlFlags((uint8_t) GoalControlFlag::Jump | (uint8_t) GoalControlFlag::Move);
+    const uint8_t defaults = (uint8_t) GoalControlFlag::Jump | (uint8_t) GoalControlFlag::Move;
+    setRequiredControlFlags(controlFlags == 0 ? defaults : controlFlags);
 }
 
 bool LeapAtTargetGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {

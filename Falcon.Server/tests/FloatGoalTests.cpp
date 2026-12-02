@@ -6,6 +6,10 @@
 #include "World/Actor/AI/Goal/BehaviorGoals.h"
 #include "World/Actor/AI/Goal/FloatGoal.h"
 #include "World/Actor/AI/Goal/GoalSelector.h"
+#include "World/Actor/AI/Goal/JumpAroundTargetGoal.h"
+#include "World/Actor/AI/Goal/JumpToBlockGoal.h"
+#include "World/Actor/AI/Goal/LeapAtTargetGoal.h"
+#include "World/Actor/AI/Goal/PlayDeadGoal.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Level/Block/VanillaBlocks.h"
@@ -24,6 +28,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace {
     const int32_t FLOOR_Y = 99;
@@ -161,6 +166,187 @@ namespace {
         selector.tick(arena.mOwner, sheep);
         require(mover.mRunning && jumper.mRunning, "leaving the water did not release movement");
         selector.stopAll(arena.mOwner, sheep);
+    }
+
+    struct SelectorProbe {
+        std::string mName;
+        bool mEligible = true;
+        bool mCanContinue = true;
+        bool mInterruptible = true;
+    };
+
+    class SelectorProbeGoal final : public Goal {
+    public:
+        SelectorProbeGoal(SelectorProbe &probe, std::vector<std::string> &trace, uint8_t mask,
+                          Category category = Category::Behavior)
+                : Goal(category), mProbe(probe), mTrace(trace) {
+            setRequiredControlFlags(mask);
+        }
+
+        bool canUse(ServerNetworkHandler &, MobActor &) override {
+            mTrace.push_back(mProbe.mName + " select");
+            return mProbe.mEligible;
+        }
+
+        bool canContinueToUse(ServerNetworkHandler &, MobActor &) override {
+            mTrace.push_back(mProbe.mName + " continue");
+            return mProbe.mCanContinue;
+        }
+
+        bool canBeInterrupted() const override {
+            return mProbe.mInterruptible;
+        }
+
+        void start(ServerNetworkHandler &, MobActor &) override {
+            mTrace.push_back(mProbe.mName + " start");
+        }
+
+        void stop(ServerNetworkHandler &, MobActor &) override {
+            mTrace.push_back(mProbe.mName + " stop");
+        }
+
+        void tick(ServerNetworkHandler &, MobActor &) override {
+            mTrace.push_back(mProbe.mName + " tick");
+        }
+
+    private:
+        SelectorProbe &mProbe;
+        std::vector<std::string> &mTrace;
+    };
+
+    void selectorRunsTargetThenBehaviorGoals() {
+        Arena arena;
+        CowActor cow(501, "minecraft:cow");
+        std::vector<std::string> trace;
+        SelectorProbe movement{"movement"};
+        SelectorProbe target{"target"};
+        SelectorProbe look{"look"};
+        GoalSelector selector;
+        selector.addGoal(4, std::make_unique<SelectorProbeGoal>(movement, trace, (uint8_t) GoalControlFlag::Move));
+        selector.addGoal(4, std::make_unique<SelectorProbeGoal>(target, trace, (uint8_t) GoalControlFlag::Move,
+                                                               Goal::Category::Target));
+        selector.addGoal(1, std::make_unique<SelectorProbeGoal>(look, trace, (uint8_t) GoalControlFlag::Look));
+
+        selector.tick(arena.mOwner, cow);
+        const std::vector<std::string> expected{"target select", "target start", "target tick", "movement select",
+                                                 "look select", "movement start", "movement tick", "look start",
+                                                 "look tick"};
+        require(trace == expected, "target and behavior phases did not select and execute in insertion order");
+    }
+
+    void selectorRevalidatesGoalsBeforeStartingNewOnes() {
+        Arena arena;
+        CowActor cow(501, "minecraft:cow");
+        std::vector<std::string> trace;
+        SelectorProbe lower{"lower"};
+        SelectorProbe higher{"higher", false};
+        GoalSelector selector;
+        selector.addGoal(5, std::make_unique<SelectorProbeGoal>(lower, trace, (uint8_t) GoalControlFlag::Move));
+        selector.addGoal(0, std::make_unique<SelectorProbeGoal>(higher, trace, (uint8_t) GoalControlFlag::Move));
+        selector.tick(arena.mOwner, cow);
+
+        trace.clear();
+        higher.mEligible = true;
+        selector.tick(arena.mOwner, cow);
+        require(trace == std::vector<std::string>{"lower continue", "higher select", "lower stop",
+                                                  "higher start", "higher tick"},
+                "a later selection did not displace a running goal before the execution pass");
+
+        trace.clear();
+        higher.mCanContinue = false;
+        selector.tick(arena.mOwner, cow);
+        require(trace == std::vector<std::string>{"higher continue", "higher stop", "higher select",
+                                                  "higher start", "higher tick"},
+                "a stopped goal did not recheck its eligibility in the same selection pass");
+    }
+
+    void interruptionCanBlockAcrossMasksAndCategories() {
+        Arena arena;
+        CowActor cow(501, "minecraft:cow");
+        std::vector<std::string> trace;
+        SelectorProbe target{"target"};
+        SelectorProbe jump{"jump", false, true, false};
+        GoalSelector selector;
+        selector.addGoal(0, std::make_unique<SelectorProbeGoal>(target, trace, (uint8_t) GoalControlFlag::Target,
+                                                               Goal::Category::Target));
+        selector.addGoal(5, std::make_unique<SelectorProbeGoal>(jump, trace, 0));
+        selector.tick(arena.mOwner, cow);
+
+        trace.clear();
+        jump.mEligible = true;
+        selector.tick(arena.mOwner, cow);
+        require(trace == std::vector<std::string>{"target continue", "target tick", "jump select",
+                                                  "target stop", "jump start", "jump tick"},
+                "a running goal bypassed cross-category interruption checks");
+
+        trace.clear();
+        selector.tick(arena.mOwner, cow);
+        require(trace == std::vector<std::string>{"jump continue", "jump tick"},
+                "an uninterruptible running goal allowed a higher-priority candidate with a different mask");
+    }
+
+    void playingDeadSuspendsTargetGoals() {
+        Arena arena;
+        MobActor &mob = arena.spawn("minecraft:axolotl", Vector3f(2.5f, 100.0f, 2.5f));
+        MobActor &attacker = arena.spawn("minecraft:drowned", Vector3f(3.5f, 100.0f, 2.5f));
+        std::vector<std::string> trace;
+        SelectorProbe target{"target"};
+        GoalSelector selector;
+        selector.addGoal(1, std::make_unique<SelectorProbeGoal>(target, trace, (uint8_t) GoalControlFlag::Target,
+                                                               Goal::Category::Target));
+        PlayDeadGoal::Settings settings;
+        settings.mDamageCauses = {"entity_attack"};
+        settings.mDuration = 200;
+        settings.mForceBelowHealth = 8;
+        selector.addGoal(0, std::make_unique<PlayDeadGoal>(std::move(settings)));
+
+        mob.setTarget(arena.mOwner, attacker.getRuntimeId());
+        selector.tick(arena.mOwner, mob);
+        require(mob.getTarget(arena.mOwner) == &attacker, "the play-dead fixture did not acquire a target");
+
+        trace.clear();
+        mob.setHealth(7);
+        ActorDamageSource source;
+        source.mCause = "entity_attack";
+        mob.setLastHurtSource(source);
+        mob.onDamaged(arena.mOwner, &attacker);
+        selector.tick(arena.mOwner, mob);
+        require(mob.getFlags().get(ActorFlag::PlayingDead) && mob.getTarget(arena.mOwner) == nullptr
+                        && trace == std::vector<std::string>{"target continue", "target tick", "target stop"},
+                "starting play-dead did not clear the target and stop its active goal");
+
+        trace.clear();
+        selector.tick(arena.mOwner, mob);
+        require(trace.empty(), "a target goal ran while the mob was playing dead");
+
+        selector.stopAll(arena.mOwner, mob);
+        selector.tick(arena.mOwner, mob);
+        require(trace == std::vector<std::string>{"target select", "target start", "target tick"},
+                "target selection did not resume after play-dead stopped");
+    }
+
+    void jumpGoalsUseTheirConfiguredControls() {
+        const auto move = (uint8_t) GoalControlFlag::Move;
+        const auto look = (uint8_t) GoalControlFlag::Look;
+        const auto jump = (uint8_t) GoalControlFlag::Jump;
+        JumpAroundTargetGoal around({});
+        LeapAtTargetGoal leap(0.0f, true);
+        JumpToBlockGoal toBlock({});
+        require(around.getRequiredControlFlags() == (move | look | jump) && around.canBeInterrupted(),
+                "jump-around-target used the wrong default mask or interruption rule");
+        require(leap.getRequiredControlFlags() == (move | jump), "leap-at-target used the wrong default mask");
+        require(toBlock.getRequiredControlFlags() == 0 && !toBlock.canBeInterrupted(),
+                "jump-to-block used the wrong default mask or interruption rule");
+
+        JumpAroundTargetGoal::Settings aroundOverride;
+        aroundOverride.mControlFlags = look;
+        JumpToBlockGoal::Settings blockOverride;
+        blockOverride.mControlFlags = look;
+        require(JumpAroundTargetGoal(aroundOverride).getRequiredControlFlags() == look
+                        && LeapAtTargetGoal(0.0f, true, look).getRequiredControlFlags() == look
+                        && JumpToBlockGoal(blockOverride).getRequiredControlFlags() == look
+                        && !JumpToBlockGoal(blockOverride).canBeInterrupted(),
+                "a nonzero control override did not replace the authored jump mask");
     }
 
     struct GoalCalls {
@@ -365,6 +551,11 @@ int main() {
         EntityDefinitions::initialize();
         onlyInLiquid();
         reservesMovementInLiquid();
+        selectorRunsTargetThenBehaviorGoals();
+        selectorRevalidatesGoalsBeforeStartingNewOnes();
+        interruptionCanBlockAcrossMasksAndCategories();
+        playingDeadSuspendsTargetGoals();
+        jumpGoalsUseTheirConfiguredControls();
         selectorFollowsTheActor();
         selectorUsesTheCurrentPack(directory);
         grazing();

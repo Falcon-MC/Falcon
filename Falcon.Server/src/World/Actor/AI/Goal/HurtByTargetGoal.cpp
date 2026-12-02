@@ -7,7 +7,8 @@
 
 #include <utility>
 
-HurtByTargetGoal::HurtByTargetGoal(std::shared_ptr<json::Value> filters) : mFilters(std::move(filters)) {
+HurtByTargetGoal::HurtByTargetGoal(std::shared_ptr<json::Value> filters)
+        : Goal(Category::Target), mFilters(std::move(filters)) {
     setRequiredControlFlags((uint8_t) GoalControlFlag::Target);
 }
 

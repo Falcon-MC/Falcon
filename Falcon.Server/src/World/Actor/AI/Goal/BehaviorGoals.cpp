@@ -1001,6 +1001,7 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         settings.mPreferredBlocks = blockNames(component.get("preferred_blocks"));
         settings.mPreferredBlocksChance = numberOf(component, "preferred_blocks_chance", 1.0f);
         settings.mForbiddenBlocks = blockNames(component.get("forbidden_blocks"));
+        settings.mControlFlags = controlFlagsOf(component);
         return std::make_unique<JumpToBlockGoal>(std::move(settings));
     }
 
@@ -1090,6 +1091,7 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         } else {
             settings.mJumpAngles = {40.0f, 55.0f, 60.0f, 75.0f, 80.0f};
         }
+        settings.mControlFlags = controlFlagsOf(component);
         return std::make_unique<JumpAroundTargetGoal>(std::move(settings));
     }
 
@@ -1460,7 +1462,8 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
     if (behavior == "leap_at_target") {
         const json::Value *onGround = component.get("must_be_on_ground");
         return std::make_unique<LeapAtTargetGoal>(numberOf(component, "yd", 0.0f),
-                                                  onGround == nullptr || onGround->boolean(true));
+                                                  onGround == nullptr || onGround->boolean(true),
+                                                  controlFlagsOf(component));
     }
 
     if (behavior == "flee_sun")

@@ -14,12 +14,24 @@ enum class GoalControlFlag : uint8_t { Move = 1 << 0, Look = 1 << 1, Jump = 1 <<
 
 class Goal {
 public:
+    enum class Category { Behavior, Target };
+
+    explicit Goal(Category category = Category::Behavior) : mCategory(category) {}
+
     virtual ~Goal() = default;
 
     virtual bool canUse(ServerNetworkHandler &owner, MobActor &mob) = 0;
 
     virtual bool canContinueToUse(ServerNetworkHandler &owner, MobActor &mob) {
         return canUse(owner, mob);
+    }
+
+    virtual bool canBeInterrupted() const {
+        return true;
+    }
+
+    Category category() const {
+        return mCategory;
     }
 
     virtual void start(ServerNetworkHandler &owner, MobActor &mob) {
@@ -57,5 +69,6 @@ protected:
     }
 
 private:
+    Category mCategory;
     uint8_t mRequiredControlFlags = 0;
 };

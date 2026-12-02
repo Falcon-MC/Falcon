@@ -89,7 +89,9 @@ namespace {
 
 JumpAroundTargetGoal::JumpAroundTargetGoal(Settings settings)
         : mSettings(std::move(settings)), mRandom(std::random_device{}()) {
-    setRequiredControlFlags((uint8_t) GoalControlFlag::Move | (uint8_t) GoalControlFlag::Look);
+    const uint8_t defaults = (uint8_t) GoalControlFlag::Move | (uint8_t) GoalControlFlag::Look
+                             | (uint8_t) GoalControlFlag::Jump;
+    setRequiredControlFlags(mSettings.mControlFlags == 0 ? defaults : mSettings.mControlFlags);
 }
 
 Vector3f JumpAroundTargetGoal::positionAroundTarget(const Actor &target, float spreadDegrees, float minDistance,
