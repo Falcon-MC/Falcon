@@ -70,7 +70,9 @@ const float Actor::EXHAUSTION_PER_UNIT = 4.0f;
 const float Actor::FALL_DAMAGE_THRESHOLD = 3.0f;
 
 Actor::Actor(uint64_t runtimeId)
-        : mRuntimeId(runtimeId), mUniqueId((int64_t) runtimeId), mEffects(*this), mLevelEntity(entt::null) {}
+        : mRuntimeId(runtimeId), mUniqueId((int64_t) runtimeId), mEffects(*this),
+          mDetachedStateVector(std::make_shared<ActorComponents::StateVectorComponent::State>()),
+          mLevelEntity(entt::null) {}
 
 Actor::~Actor() {
     _releaseLevelEntity();
@@ -120,8 +122,7 @@ void Actor::_releaseLevelEntity() {
 }
 
 void Actor::_resetLevelEntity() {
-    mDetachedStateVector = *mStateVector;
-    mStateVector = &mDetachedStateVector;
+    mDetachedStateVector = mActorRegistry->get<ActorComponents::StateVectorComponent>(mLevelEntity).mState;
     mDetachedCollisionState = *mCollisionState;
     mCollisionState = &mDetachedCollisionState;
     mDetachedSize = mNominalDimensions->mSize;
@@ -164,7 +165,6 @@ void Actor::moveToLevel(const Level &level) {
                                        ? serverActor->getSize()
                                        : nominalSizeOr({ServerActor::DEFAULT_WIDTH, ServerActor::DEFAULT_HEIGHT});
         const entt::entity entity = destination.create();
-        ActorComponents::StateVectorComponent *state;
         ActorCollisionStateComponent *collision;
         AABBDimensionsComponent *dimensions;
         try {
@@ -187,7 +187,10 @@ void Actor::moveToLevel(const Level &level) {
                 destination.emplace<ArrowFlagComponent>(entity);
             if (hasTypeFlag(ActorTypeFlag::FireworksRocketFlagComponent))
                 destination.emplace<FireworksRocketFlagComponent>(entity);
-            state = &destination.emplace<ActorComponents::StateVectorComponent>(entity, *mStateVector);
+            const auto &state = mActorRegistry == nullptr
+                                        ? mDetachedStateVector
+                                        : mActorRegistry->get<ActorComponents::StateVectorComponent>(mLevelEntity).mState;
+            destination.emplace<ActorComponents::StateVectorComponent>(entity, state);
             collision = &destination.emplace<ActorCollisionStateComponent>(entity, *mCollisionState);
             dimensions = &destination.emplace<AABBDimensionsComponent>(entity, size);
             _transferLevelEntityState(entt::handle(destination, entity));
@@ -199,7 +202,7 @@ void Actor::moveToLevel(const Level &level) {
         _releaseLevelEntity();
         mActorRegistry = &destination;
         mLevelEntity = entity;
-        mStateVector = state;
+        mDetachedStateVector.reset();
         mCollisionState = collision;
         mNominalDimensions = dimensions;
         _commitLevelEntityState();

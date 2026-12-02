@@ -65,11 +65,12 @@ Vector3f ActorPushSystem::computePush(ServerNetworkHandler &owner, ServerActor &
     const auto *paintings = registry == nullptr ? nullptr : registry->storage<PaintingFlagComponent>();
     const auto *states = registry == nullptr ? nullptr : registry->storage<ActorComponents::StateVectorComponent>();
     // sample the level's live state in spatial traversal order
-    const auto stateOf = [&](const entt::const_handle &candidate) -> const ActorComponents::StateVectorComponent * {
-        return states != nullptr && candidate.registry() == registry ? &states->get(candidate.entity()) : nullptr;
+    const auto stateOf = [&](const entt::const_handle &candidate)
+            -> const ActorComponents::StateVectorComponent::State * {
+        return states != nullptr && candidate.registry() == registry ? states->get(candidate.entity()).mState.get()
+                                                                     : nullptr;
     };
-    const auto *actorState = stateOf(entity);
-    const Vector3f &position = actorState != nullptr ? actorState->mPosition : actor.getPosition();
+    const Vector3f position = actor.getPosition();
     const bool isPainting = registry == nullptr ? actor.hasTypeFlag(ActorTypeFlag::PaintingFlagComponent)
                                                  : paintings != nullptr && paintings->contains(entity.entity());
     const AxisAlignedBB self = serverActorBounds(actor, isPainting, position).offset(motion.x, motion.y, motion.z);

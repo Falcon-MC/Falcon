@@ -691,15 +691,15 @@ private:
     friend class ActorMovementSystem;
     friend class PostMoveTravelVelocitySystem;
 
-    ActorComponents::StateVectorComponent &_movementState() {
+    ActorComponents::StateVectorComponent::State &_movementState() {
         return *mStateVector;
     }
 
     void _releaseLevelEntity();
     void _resetLevelEntity();
 
-    ActorComponents::StateVectorComponent mDetachedStateVector;
-    ActorComponents::StateVectorComponent *mStateVector = &mDetachedStateVector;
+    std::shared_ptr<ActorComponents::StateVectorComponent::State> mDetachedStateVector;
+    ActorComponents::StateVectorComponent::State *const mStateVector = mDetachedStateVector.get();
     ActorCollisionStateComponent mDetachedCollisionState;
     ActorCollisionStateComponent *mCollisionState = &mDetachedCollisionState;
     mutable std::optional<ActorSize> mDetachedSize;
