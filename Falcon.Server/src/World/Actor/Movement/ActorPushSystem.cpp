@@ -1,6 +1,7 @@
 #include "World/Actor/Movement/ActorPushSystem.h"
 
 #include "World/Actor/Component/ActorKindComponents.h"
+#include "World/Actor/Component/StateVectorComponent.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Misc/PaintingActor.h"
 #include "World/Actor/Movement/PushableByEntity.h"
@@ -32,22 +33,22 @@ namespace {
                              position.z + half);
     }
 
-    AxisAlignedBB serverActorBounds(const ServerActor &actor, bool painting) {
+    AxisAlignedBB serverActorBounds(const ServerActor &actor, bool painting, const Vector3f &position) {
         if (painting)
             return static_cast<const PaintingActor &>(actor).getPaintingBounds();
         const ActorSize size = actor.getSize();
         const float scale = actor.getCollisionScale();
         if (scale == 1.0f)
-            return boxAround(actor.getPosition(), size.mWidth, size.mHeight);
+            return boxAround(position, size.mWidth, size.mHeight);
         // scaled around the middle: the feet rise by what the height loses on each side
-        Vector3f feet = actor.getPosition();
+        Vector3f feet = position;
         feet.y += size.mHeight * (1.0f - scale) * 0.5f;
         return boxAround(feet, size.mWidth * scale, size.mHeight * scale);
     }
 }
 
 AxisAlignedBB ActorPushSystem::boundingBoxOf(const ServerActor &actor) {
-    return serverActorBounds(actor, actor.hasTypeFlag(ActorTypeFlag::PaintingFlagComponent));
+    return serverActorBounds(actor, actor.hasTypeFlag(ActorTypeFlag::PaintingFlagComponent), actor.getPosition());
 }
 
 AxisAlignedBB ActorPushSystem::boundingBoxOf(const Actor &actor) {
@@ -62,9 +63,16 @@ Vector3f ActorPushSystem::computePush(ServerNetworkHandler &owner, ServerActor &
     const entt::const_handle entity = std::as_const(actor).getLevelEntity();
     const entt::registry *registry = entity.registry();
     const auto *paintings = registry == nullptr ? nullptr : registry->storage<PaintingFlagComponent>();
+    const auto *states = registry == nullptr ? nullptr : registry->storage<StateVectorComponent>();
+    // sample the level's live state in spatial traversal order
+    const auto stateOf = [&](const entt::const_handle &candidate) -> const StateVectorComponent * {
+        return states != nullptr && candidate.registry() == registry ? &states->get(candidate.entity()) : nullptr;
+    };
+    const auto *actorState = stateOf(entity);
+    const Vector3f &position = actorState != nullptr ? actorState->mPosition : actor.getPosition();
     const bool isPainting = registry == nullptr ? actor.hasTypeFlag(ActorTypeFlag::PaintingFlagComponent)
                                                  : paintings != nullptr && paintings->contains(entity.entity());
-    const AxisAlignedBB self = serverActorBounds(actor, isPainting).offset(motion.x, motion.y, motion.z);
+    const AxisAlignedBB self = serverActorBounds(actor, isPainting, position).offset(motion.x, motion.y, motion.z);
     const bool isMob = registry == nullptr ? actor.hasTypeFlag(ActorTypeFlag::MobFlagComponent)
                                             : entity.all_of<MobFlagComponent>();
     const MobActor *mob = isMob ? &static_cast<const MobActor &>(actor) : nullptr;
@@ -87,18 +95,19 @@ Vector3f ActorPushSystem::computePush(ServerNetworkHandler &owner, ServerActor &
     std::vector<int64_t> pushers;
 
     // the box or the ball reach first: the presets' filters only run for a pusher in contact
-    const auto inContact = [&](const Actor &pusher, const AxisAlignedBB &box, float width) {
+    const auto inContact = [&](const Vector3f &pusherPosition, const AxisAlignedBB &box, float width) {
         if (box.intersectsWith(self))
             return true;
         if (reach <= 0.0f)
             return false;
-        const float dx = pusher.getPosition().x - actor.getPosition().x;
-        const float dz = pusher.getPosition().z - actor.getPosition().z;
+        const float dx = pusherPosition.x - position.x;
+        const float dz = pusherPosition.z - position.z;
         const float limit = reach + width * 0.5f;
         return dx * dx + dz * dz <= limit * limit;
     };
 
-    const auto pushBy = [&](const Actor &pusher, const AxisAlignedBB &box, float width, const Vector3f &velocity) {
+    const auto pushBy = [&](const Actor &pusher, const Vector3f &pusherPosition, const AxisAlignedBB &box, float width,
+                            const Vector3f &velocity) {
         const bool overlaps = box.intersectsWith(self);
         const PushableByEntityPreset *preset = presets == nullptr
                                                        ? nullptr
@@ -108,8 +117,8 @@ Vector3f ActorPushSystem::computePush(ServerNetworkHandler &owner, ServerActor &
             return;
 
         if (preset != nullptr && preset->mMode == PushMode::Ball) {
-            const float offsetX = pusher.getPosition().x - actor.getPosition().x;
-            const float offsetZ = pusher.getPosition().z - actor.getPosition().z;
+            const float offsetX = pusherPosition.x - position.x;
+            const float offsetZ = pusherPosition.z - position.z;
             if ((preset->mRequireCollisionOverlap && !overlaps)
                 || !PushableByEntity::inReach(*preset, offsetX, offsetZ, width))
                 return;
@@ -137,7 +146,7 @@ Vector3f ActorPushSystem::computePush(ServerNetworkHandler &owner, ServerActor &
                                      reach);
     const float searchRadius = std::min(PUSH_SEARCH_RADIUS,
                                         selfReach + owner.getWidestActorHalfWidth() + PUSH_SEARCH_MARGIN);
-    owner.forEachActorNear(actor.getPosition(), searchRadius, [&](const ServerActor &other) {
+    owner.forEachActorNear(position, searchRadius, [&](const ServerActor &other) {
         if (&other == &actor || other.isProjectile())
             return;
 
@@ -148,25 +157,31 @@ Vector3f ActorPushSystem::computePush(ServerNetworkHandler &owner, ServerActor &
         const bool painting = registry != nullptr && candidate.registry() == registry
                                       ? paintings != nullptr && paintings->contains(candidate.entity())
                                       : other.hasTypeFlag(ActorTypeFlag::PaintingFlagComponent);
-        const AxisAlignedBB box = serverActorBounds(other, painting);
+        const auto *state = stateOf(candidate);
+        const Vector3f &otherPosition = state != nullptr ? state->mPosition : other.getPosition();
+        const AxisAlignedBB box = serverActorBounds(other, painting, otherPosition);
         const float width = other.getSize().mWidth;
-        if (!inContact(other, box, width) || !other.isAlive() || !other.isPushable())
+        if (!inContact(otherPosition, box, width) || !other.isAlive() || !other.isPushable())
             return;
 
-        pushBy(other, box, width, other.getMotion());
+        pushBy(other, otherPosition, box, width, state != nullptr ? state->mMotion : other.getMotion());
     });
 
-    owner.forEachPlayerNear(actor.getPosition(), selfReach + PLAYER_WIDTH + PUSH_SEARCH_MARGIN,
-                            [&](const ServerPlayer &player) {
-        if (!player.isSpawned() || player.isDead() || !sharesLevel(player, player.getLevelEntity())
-            || player.isSpectator())
+    owner.forEachPlayerNear(position, selfReach + PLAYER_WIDTH + PUSH_SEARCH_MARGIN, [&](const ServerPlayer &player) {
+        if (!player.isSpawned() || player.isDead())
             return;
 
-        const AxisAlignedBB box = boxAround(player.getPosition(), PLAYER_WIDTH, PLAYER_HEIGHT);
-        if (!inContact(player, box, PLAYER_WIDTH))
+        const entt::const_handle candidate = player.getLevelEntity();
+        if (!sharesLevel(player, candidate) || player.isSpectator())
             return;
 
-        pushBy(player, box, PLAYER_WIDTH, player.getMotion());
+        const auto *state = stateOf(candidate);
+        const Vector3f &playerPosition = state != nullptr ? state->mPosition : player.getPosition();
+        const AxisAlignedBB box = boxAround(playerPosition, PLAYER_WIDTH, PLAYER_HEIGHT);
+        if (!inContact(playerPosition, box, PLAYER_WIDTH))
+            return;
+
+        pushBy(player, playerPosition, box, PLAYER_WIDTH, state != nullptr ? state->mMotion : player.getMotion());
     });
 
     // told after the walk: a reaction may add or remove actors

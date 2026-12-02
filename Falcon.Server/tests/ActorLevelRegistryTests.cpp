@@ -1,3 +1,5 @@
+#include "Network/ServerNetworkHandler.h"
+#include "Server/ServerPaths.h"
 #include "World/Actor/Actor.h"
 #include "World/Actor/Component/ActorComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
@@ -6,10 +8,13 @@
 #include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Actor/SizedActor.h"
 #include "World/Level/Level.h"
+#include "World/Level/World.h"
 
 #include <entt/entity/handle.hpp>
 #include <entt/entity/registry.hpp>
 
+#include <chrono>
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -210,6 +215,70 @@ namespace {
                 "the painting lost its save format");
     }
 
+    class PushReceiver final : public ServerActor {
+    public:
+        PushReceiver() : ServerActor(30, "test:push_receiver") {}
+
+        void onPushedBy(ServerNetworkHandler &owner, int64_t pusher) override {
+            mPushers.push_back(pusher);
+            if (mPushers.size() == 1 && mEraseOnFirst != 0)
+                owner.removeActor(mEraseOnFirst);
+        }
+
+        std::vector<int64_t> mPushers;
+        int64_t mEraseOnFirst = 0;
+    };
+
+    void pushUsesLiveLevelState() {
+        ServerNetworkHandler owner("push-registry", "", 1);
+        Level &level = owner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
+        Level foreign("push-foreign", 1);
+        foreign.setWorldId(level.getWorldId());
+        PushReceiver receiver;
+        receiver.setPosition(Vector3f(0.0f, 64.0f, 0.0f));
+
+        const auto addPusher = [&](int64_t id, const Vector3f &position) -> ServerActor & {
+            auto actor = std::make_unique<ServerActor>(id, "test:pusher");
+            actor->getAttributes() = ActorAttributes::createActorDefaults();
+            actor->setPosition(position);
+            return *owner.getActors().emplace(id, std::move(actor)).first->second;
+        };
+        ServerActor &left = addPusher(31, Vector3f(-0.2f, 64.0f, 0.0f));
+        ServerActor &right = addPusher(32, Vector3f(0.1f, 64.0f, 0.0f));
+        const Vector3f noMotion(0.0f, 0.0f, 0.0f);
+        const Vector3f detached = ActorPushSystem::computePush(owner, receiver, noMotion);
+        const auto order = receiver.mPushers;
+        require(order.size() == 2 && detached.x < 0.0f, "the detached push fixture did not produce both contacts");
+
+        receiver.moveToLevel(level);
+        left.moveToLevel(level);
+        right.moveToLevel(level);
+        receiver.mPushers.clear();
+        const auto attached = ActorPushSystem::computePush(owner, receiver, noMotion);
+        require(attached == detached && receiver.mPushers == order, "attached push changed force or callback order");
+
+        right.moveToLevel(foreign);
+        receiver.mPushers.clear();
+        const auto foreignPush = ActorPushSystem::computePush(owner, receiver, noMotion);
+        require(foreignPush.x > 0.0f && receiver.mPushers == std::vector<int64_t>{left.getUniqueId()},
+                "push included a candidate from another registry with the same logical level ids");
+        right.moveToLevel(level);
+
+        auto &state = right.getLevelEntity().get<StateVectorComponent>();
+        state.mPosition.x = 2.0f;
+        receiver.mPushers.clear();
+        const auto moved = ActorPushSystem::computePush(owner, receiver, noMotion);
+        require(moved == foreignPush && receiver.mPushers == std::vector<int64_t>{left.getUniqueId()},
+                "push used the indexed position instead of the current level state");
+
+        state.mPosition.x = 0.1f;
+        receiver.mPushers.clear();
+        receiver.mEraseOnFirst = order.back();
+        const auto removed = ActorPushSystem::computePush(owner, receiver, noMotion);
+        require(removed == detached && receiver.mPushers == order && !owner.getActors().contains(order.back()),
+                "removal in the first callback changed the queued contacts");
+    }
+
     void registryFollowsTheLevel() {
         Level destination("registry-destination", 1);
         TestActor incoming(11);
@@ -240,7 +309,14 @@ namespace {
 }
 
 int main() {
+    const auto originalRoot = ServerPaths::getRoot();
+    const auto directory = std::filesystem::temp_directory_path()
+                           / ("falcon-actor-registry-"
+                              + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    int result = 0;
     try {
+        std::filesystem::create_directories(directory);
+        ServerPaths::setRoot(directory);
         membershipFollowsTheActor();
         kindTagFollowsTheActor<PlayerComponent>(ActorTypeFlag::PlayerComponent);
         kindTagFollowsTheActor<ItemActorFlagComponent>(ActorTypeFlag::ItemActorFlagComponent);
@@ -249,10 +325,14 @@ int main() {
         failedTransferKeepsSource();
         dimensionsFollowTheActor();
         paintingDimensionsFollowTheMotive();
+        pushUsesLiveLevelState();
         registryFollowsTheLevel();
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
-        return 1;
+        result = 1;
     }
-    return 0;
+    ServerPaths::setRoot(originalRoot);
+    std::error_code ignored;
+    std::filesystem::remove_all(directory, ignored);
+    return result;
 }
