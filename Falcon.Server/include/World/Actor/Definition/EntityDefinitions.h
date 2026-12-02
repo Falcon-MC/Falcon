@@ -16,6 +16,7 @@
 #include <vector>
 
 struct BehaviorPack;
+enum class MobEffectId : int32_t;
 struct PushableByEntityPresets;
 
 class EntityDefinitions {
@@ -28,7 +29,7 @@ public:
         MovementBasic, MovementAmphibious, MovementFly, MovementGeneric, MovementHover, MovementJump, MovementSkip,
         MovementSway, StaticJump, NavigationGeneric, NavigationWalk, NavigationSwim, NavigationClimb,
         Ageable, Breedable, IsBaby, LookedAt, Variant, MarkVariant, SkinId, SpawnEntity, OnEquipmentChanged,
-        Rideable, Count
+        Rideable, EffectAura, Count
     };
 
     struct NumericValue {
@@ -242,6 +243,15 @@ public:
         bool mDismountOnTop = false;
     };
 
+    struct EffectAura {
+        std::optional<MobEffectId> mEffect;
+        std::shared_ptr<const EntityFilter::Group> mFilter;
+        float mRange = 0.2f;
+        int64_t mCooldown = 0;
+        int32_t mDuration = 200;
+        bool mAmbient = false;
+    };
+
     struct Component {
         uint32_t mId;
         const json::Value *mJson;
@@ -251,7 +261,7 @@ public:
                      MovementControl, StaticJump, NavigationCapabilities, Ageable,
                      std::shared_ptr<const Breedable>, std::shared_ptr<const LookedAt>,
                      std::shared_ptr<const PushableByEntityPresets>, VariantValue, SpawnEntity,
-                     OnEquipmentChanged, std::shared_ptr<const Rideable>> mFields;
+                     OnEquipmentChanged, std::shared_ptr<const Rideable>, EffectAura> mFields;
     };
 
     using ComponentGroup = std::vector<Component>;

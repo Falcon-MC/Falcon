@@ -714,6 +714,7 @@ protected:
 
 private:
     friend class ServerNetworkHandler;
+    friend class MobEffectAura;
     friend class LookedAtSensor;
     friend class MobEntitySpawner;
 
@@ -1032,7 +1033,7 @@ private:
     MobAnger mAnger;
     MobAngerLevel mAngerLevel;
     MobAmbientSounds mAmbientSounds;
-    MobEffectAura mEffectAura;
+    MobEffectAuraStateComponent mDetachedEffectAura;
     MobTeleport mTeleport;
     std::optional<Vector3i> mSuspectPosition;
     int64_t mSuspectTick = 0;

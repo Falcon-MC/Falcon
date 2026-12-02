@@ -7,22 +7,12 @@
 #include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Actor/Player/ServerPlayer.h"
 
-#include <cmath>
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
+
 #include <vector>
 
 namespace {
-    const char *const COMPONENT = "minecraft:mob_effect";
-    const float TICKS_PER_SECOND = 20.0f;
-    // the component documentation's defaults
-    const float DEFAULT_RANGE = 0.2f;
-    const float DEFAULT_TIME = 10.0f;
-    const float DEFAULT_COOLDOWN = 0.0f;
-
-    float numberOf(const json::Value &component, const char *key, float fallback) {
-        const json::Value *value = component.get(key);
-        return value == nullptr ? fallback : (float) value->number(fallback);
-    }
-
     // a spectator or a dead actor is left alone
     bool canBeAffected(const Actor &actor) {
         if (!actor.isAlive())
@@ -33,24 +23,20 @@ namespace {
 }
 
 void MobEffectAura::tick(ServerNetworkHandler &owner, MobActor &mob) {
-    const json::Value *component = mob.getComponent(COMPONENT);
-    if (component == nullptr)
-        return;
-    const json::Value *name = component->get("mob_effect");
-    MobEffectId effect;
-    if (name == nullptr || !parseMobEffect(name->string(), effect))
+    const auto *aura = mob._fields<EntityDefinitions::EffectAura>(EntityDefinitions::ComponentId::EffectAura);
+    if (aura == nullptr || !aura->mEffect)
         return;
 
-    const int64_t now = owner.getCurrentTick();
-    const int64_t cooldown = (int64_t) std::lround(numberOf(*component, "cooldown_time", DEFAULT_COOLDOWN)
-                                                   * TICKS_PER_SECOND);
-    if (cooldown != 0) {
-        if (mNextTick.has_value() && now <= *mNextTick)
+    if (aura->mCooldown != 0) {
+        const auto entity = mob.getLevelEntity();
+        auto &state = entity ? entity.get_or_emplace<MobEffectAuraStateComponent>() : mob.mDetachedEffectAura;
+        const int64_t now = owner.getCurrentTick();
+        if (state.mNextTick && now <= *state.mNextTick)
             return;
-        mNextTick = now + cooldown;
+        state.mNextTick = now + aura->mCooldown;
     }
 
-    const float range = numberOf(*component, "effect_range", DEFAULT_RANGE);
+    const float range = aura->mRange;
     const AxisAlignedBB area = ActorPushSystem::boundingBoxOf(mob).expand(range, range, range);
     std::vector<Actor *> targets;
     Level &level = owner.getLevelFor(mob);
@@ -66,17 +52,15 @@ void MobEffectAura::tick(ServerNetworkHandler &owner, MobActor &mob) {
             targets.push_back(&player);
     }
 
-    const json::Value *filter = component->get("entity_filter");
-    const json::Value *ambient = component->get("ambient");
     MobEffectInstance instance;
-    instance.mId = effect;
-    instance.mDuration = (int32_t) std::lround(numberOf(*component, "effect_time", DEFAULT_TIME) * TICKS_PER_SECOND);
+    instance.mId = *aura->mEffect;
+    instance.mDuration = aura->mDuration;
     instance.mAmplifier = 0;
-    instance.mAmbient = ambient != nullptr && ambient->boolean(false);
+    instance.mAmbient = aura->mAmbient;
     for (Actor *target: targets) {
         if (!canBeAffected(*target))
             continue;
-        if (filter != nullptr && !EntityFilter::test(*filter, owner, mob, target))
+        if (aura->mFilter != nullptr && !EntityFilter::test(*aura->mFilter, owner, mob, target))
             continue;
         const ServerActor *server = dynamic_cast<const ServerActor *>(target);
         if (server != nullptr && server->isInvulnerable())

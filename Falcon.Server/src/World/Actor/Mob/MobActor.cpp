@@ -413,7 +413,7 @@ void MobActor::tick(ServerNetworkHandler &owner) {
     mAnger.tick(owner, *this);
     mAngerLevel.tick(owner, *this);
     mAmbientSounds.tick(owner, *this);
-    mEffectAura.tick(owner, *this);
+    MobEffectAura{}.tick(owner, *this);
     if (aiEnabled)
         mTeleport.tick(owner, *this);
     mAdmiration.tick(owner, *this);
@@ -1036,6 +1036,9 @@ void MobActor::_transferLevelEntityState(entt::handle destination) const {
         destination.emplace<MobAttackCooldownComponent>(*attackCooldown);
     if (const auto spawner = _findEntitySpawner())
         destination.emplace<MobEntitySpawnerComponent>(spawner);
+    const auto *aura = source ? source.try_get<MobEffectAuraStateComponent>() : &mDetachedEffectAura;
+    if (aura != nullptr && aura->mNextTick)
+        destination.emplace<MobEffectAuraStateComponent>(*aura);
     destination.emplace<MobMovementControlComponent>(
             source ? source.get<MobMovementControlComponent>().mControls : mDetachedMovementControls);
     destination.emplace<MobEquipmentComponent>(_equipmentState());
@@ -1059,6 +1062,7 @@ void MobActor::_commitLevelEntityState() noexcept {
     mDetachedScheduler = {};
     mDetachedAttackCooldown = {};
     mDetachedSensors.reset();
+    mDetachedEffectAura = {};
 }
 
 void MobActor::_detachLevelEntityState() noexcept {
@@ -1079,6 +1083,8 @@ void MobActor::_detachLevelEntityState() noexcept {
     const auto *equipmentChanged = source.try_get<MobEquipmentChangedComponent>();
     mDetachedEquipmentChanged =
             equipmentChanged == nullptr ? MobEquipmentChangedComponent{} : *equipmentChanged;
+    const auto *aura = source.try_get<MobEffectAuraStateComponent>();
+    mDetachedEffectAura = aura == nullptr ? MobEffectAuraStateComponent{} : *aura;
     const auto *timer = source.try_get<MobTimerComponent>();
     mDetachedTimer = timer == nullptr ? MobTimerComponent{} : *timer;
     const auto *scheduler = source.try_get<MobSchedulerComponent>();

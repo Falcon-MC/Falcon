@@ -5,6 +5,7 @@
 #include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Scripting/BehaviorPackManager.h"
 #include "World/Actor/DamageCause.h"
+#include "World/Actor/MobEffect.h"
 #include "World/Actor/Definition/EntityFilter.h"
 #include "World/Actor/Mob/MobEquipment.h"
 #include "World/Actor/Movement/PushableByEntity.h"
@@ -38,7 +39,7 @@ namespace {
                                       "minecraft:ageable", "minecraft:breedable", "minecraft:is_baby",
                                       "minecraft:looked_at", "minecraft:variant", "minecraft:mark_variant",
                                       "minecraft:skin_id", "minecraft:spawn_entity", "minecraft:on_equipment_changed",
-                                      "minecraft:rideable"};
+                                      "minecraft:rideable", "minecraft:mob_effect"};
     static_assert(BUILTIN_NAMES.size() == (size_t) ComponentId::Count);
 
     struct ComponentIds {
@@ -403,6 +404,24 @@ namespace {
                     for (const auto &entry: events->mArray)
                         scheduler.push_back({entry.get(), EntityFilter::compile(entry->get("filters"))});
                 }
+                break;
+            }
+            case ComponentId::EffectAura: {
+                constexpr float TICKS_PER_SECOND = 20.0f;
+                auto &aura = result.mFields.emplace<EntityDefinitions::EffectAura>();
+                const auto *name = data.get("mob_effect");
+                MobEffectId effect;
+                if (name == nullptr || !parseMobEffect(name->string(), effect))
+                    break;
+
+                aura.mEffect = effect;
+                aura.mRange = number(data.get("effect_range")).value_or(0.2f);
+                aura.mCooldown = (int64_t) std::lround(number(data.get("cooldown_time")).value_or(0.0f)
+                                                       * TICKS_PER_SECOND);
+                aura.mDuration = (int32_t) std::lround(number(data.get("effect_time")).value_or(10.0f)
+                                                       * TICKS_PER_SECOND);
+                aura.mAmbient = boolean(data.get("ambient"), false);
+                aura.mFilter = EntityFilter::compile(data.get("entity_filter"));
                 break;
             }
             case ComponentId::EntitySensor:

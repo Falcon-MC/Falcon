@@ -204,6 +204,20 @@ namespace {
                 }
             }
         })";
+        std::ofstream(directory / "entities" / "effect_aura.json") << R"({
+            "minecraft:entity": {
+                "description": {"identifier": "test:effect_aura"},
+                "component_groups": {
+                    "aura": {"minecraft:mob_effect": {
+                        "mob_effect": "speed", "effect_range": 3, "effect_time": 1.5, "cooldown_time": 0.2,
+                        "ambient": true, "entity_filter": {"test": "is_family", "subject": "other", "value": "player"}
+                    }},
+                    "continuous": {"minecraft:mob_effect": {
+                        "mob_effect": "speed", "effect_range": 3, "effect_time": 0.1
+                    }}
+                }
+            }
+        })";
         BehaviorPack pack;
         pack.mPath = directory.string();
         EntityDefinitions::loadPacks({pack});
@@ -500,6 +514,74 @@ namespace {
         expectDwell(2);
     }
 
+    void effectAuraDeadlineFollowsTheActor() {
+        Arena arena;
+        auto &owner = arena.mOwner;
+        CowActor cow(501, "test:effect_aura");
+        cow.setPosition(Vector3f(2.5f, 100.0f, 2.5f));
+        cow.moveToLevel(arena.mLevel);
+        cow.addComponentGroup("aura");
+        MobEffectAura aura;
+
+        const NetworkIdentifier id("effect-aura-player", 710);
+        auto &player = owner.getPlayers().try_emplace(id, id, 710).first->second;
+        player.moveToLevel(arena.mLevel);
+        player.setPosition(Vector3f(3.5f, 100.0f, 2.5f));
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.setGameType((int32_t) GameType::Survival);
+        auto *pig = owner.spawnActor(arena.mLevel, "minecraft:pig", Vector3f(2.5f, 100.0f, 3.5f));
+        require(pig != nullptr, "the aura fixture pig did not spawn");
+
+        {
+            Level destination("effect-aura-transfer", 1);
+            destination.setWorldId(arena.mLevel.getWorldId());
+            auto &applied = owner.getEventBus().after().mEffectAdd;
+            const uint32_t subscription = applied.subscribe([&](EffectAddAfterEvent &) { cow.moveToLevel(destination); });
+            aura.tick(owner, cow);
+            applied.unsubscribe(subscription);
+            const auto *effect = player.getEffect(MobEffectId::Speed);
+            require(effect != nullptr && effect->mDuration == 30 && effect->mAmbient
+                            && !pig->hasEffect(MobEffectId::Speed),
+                    "the aura did not use the compiled duration, ambient flag and target filter");
+            require(cow.getLevelEntity().registry() == &destination.getActorRegistry()
+                            && cow.getLevelEntity().get<MobEffectAuraStateComponent>().mNextTick == 4,
+                    "an effect callback dropped the deadline during transfer");
+        }
+
+        player.removeEffect(MobEffectId::Speed);
+        cow.removeComponentGroup("aura");
+        aura.tick(owner, cow);
+        cow.addComponentGroup("aura");
+        cow.moveToLevel(arena.mLevel);
+        ServerTickProbe::advance(owner, 4);
+        aura.tick(owner, cow);
+        require(!player.hasEffect(MobEffectId::Speed), "group removal or teardown bypassed the inclusive deadline");
+
+        cow.addComponentGroup("continuous");
+        aura.tick(owner, cow);
+        const auto *effect = player.getEffect(MobEffectId::Speed);
+        require(effect != nullptr && effect->mDuration == 2 && !effect->mAmbient
+                        && cow.getLevelEntity().get<MobEffectAuraStateComponent>().mNextTick == 4,
+                "a zero cooldown did not bypass the deadline or overwrote it");
+        cow.removeComponentGroup("continuous");
+        player.removeEffect(MobEffectId::Speed);
+        ServerTickProbe::advance(owner, 1);
+        aura.tick(owner, cow);
+        require(player.hasEffect(MobEffectId::Speed)
+                        && cow.getLevelEntity().get<MobEffectAuraStateComponent>().mNextTick == 9,
+                "the aura did not start a new cooldown after its original deadline");
+
+        CowActor restored(502, "test:effect_aura");
+        restored.loadNbt(cow.saveNbt());
+        restored.moveToLevel(arena.mLevel);
+        require(!restored.getLevelEntity().all_of<MobEffectAuraStateComponent>(),
+                "a transient aura deadline persisted through NBT");
+        player.removeEffect(MobEffectId::Speed);
+        aura.tick(owner, restored);
+        require(player.hasEffect(MobEffectId::Speed), "the loaded aura did not start with a fresh cooldown");
+    }
+
     void pendingSaveAndRestart() {
         Arena arena;
         Tag saved;
@@ -582,6 +664,7 @@ int main() {
         transferAndOrder();
         sensorTransferAndOrder();
         lookedAtDwellFollowsTheActor();
+        effectAuraDeadlineFollowsTheActor();
         cooldownTransferAndGroupReplacement();
         cooldownDefaultsAndPhaseOrder();
         pendingSaveAndRestart();
