@@ -92,7 +92,8 @@ bool Broadcaster::run(std::string &outError) {
         return false;
     }
 
-    std::vector<std::jthread> threads;
+    std::vector<std::thread> threads;
+    threads.reserve(accounts.size());
     bool success = true;
     try {
         for (BroadcastAccount *account: accounts) {
@@ -110,8 +111,14 @@ bool Broadcaster::run(std::string &outError) {
         outError = error.what();
         stop();
         success = false;
+    } catch (...) {
+        stop();
+        for (std::thread &thread: threads)
+            thread.join();
+        throw;
     }
-    threads.clear();
+    for (std::thread &thread: threads)
+        thread.join();
 
     std::vector<std::unique_ptr<BroadcastAccount>> stopped;
     {
