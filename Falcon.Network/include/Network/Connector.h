@@ -36,7 +36,9 @@ public:
      * Drops one connection without notifying the remote system. Returns false when this connector does not
      * own it.
      */
-    virtual bool closeConnection(const NetworkIdentifier &) { return false; }
+    virtual bool closeConnection(const NetworkIdentifier &) {
+        return false;
+    }
 
     virtual TransportLayer getNetworkType() const = 0;
 
@@ -44,7 +46,9 @@ public:
 
     virtual bool isIPv6Supported() const = 0;
 
-    virtual void setCallbacks(ConnectionCallbacks *callbacks) { mCallbacks = callbacks; }
+    virtual void setCallbacks(ConnectionCallbacks *callbacks) {
+        mCallbacks = callbacks;
+    }
 
 protected:
     ConnectionCallbacks *mCallbacks = nullptr;

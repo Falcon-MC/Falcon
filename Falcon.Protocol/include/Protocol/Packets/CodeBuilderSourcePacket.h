@@ -9,9 +9,13 @@ public:
 
     CodeBuilderSourcePacket();
 
-    MinecraftPacketIds getId() const override { return ID; }
+    MinecraftPacketIds getId() const override {
+        return ID;
+    }
 
-    const char *getName() const override { return "CodeBuilderSourcePacket"; }
+    const char *getName() const override {
+        return "CodeBuilderSourcePacket";
+    }
 
     void write(BinaryStream &stream, const PacketCodecContext &context) const override;
 

@@ -11,9 +11,13 @@ public:
 
     CameraAimAssistActorPriorityPacket();
 
-    MinecraftPacketIds getId() const override { return ID; }
+    MinecraftPacketIds getId() const override {
+        return ID;
+    }
 
-    const char *getName() const override { return "CameraAimAssistActorPriorityPacket"; }
+    const char *getName() const override {
+        return "CameraAimAssistActorPriorityPacket";
+    }
 
     void write(BinaryStream &stream, const PacketCodecContext &context) const override;
 

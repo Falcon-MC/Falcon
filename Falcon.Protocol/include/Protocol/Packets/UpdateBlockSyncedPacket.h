@@ -18,9 +18,13 @@ public:
 
     UpdateBlockSyncedPacket();
 
-    MinecraftPacketIds getId() const override { return ID; }
+    MinecraftPacketIds getId() const override {
+        return ID;
+    }
 
-    const char *getName() const override { return "UpdateBlockSyncedPacket"; }
+    const char *getName() const override {
+        return "UpdateBlockSyncedPacket";
+    }
 
     void write(BinaryStream &stream, const PacketCodecContext &context) const override;
 

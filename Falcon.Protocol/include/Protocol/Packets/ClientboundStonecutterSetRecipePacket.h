@@ -10,9 +10,13 @@ public:
 
     ClientboundStonecutterSetRecipePacket();
 
-    MinecraftPacketIds getId() const override { return ID; }
+    MinecraftPacketIds getId() const override {
+        return ID;
+    }
 
-    const char *getName() const override { return "ClientboundStonecutterSetRecipePacket"; }
+    const char *getName() const override {
+        return "ClientboundStonecutterSetRecipePacket";
+    }
 
     void write(BinaryStream &stream, const PacketCodecContext &context) const override;
 

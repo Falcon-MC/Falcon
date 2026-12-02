@@ -16,9 +16,13 @@ public:
 
     PlayerLocationPacket();
 
-    MinecraftPacketIds getId() const override { return ID; }
+    MinecraftPacketIds getId() const override {
+        return ID;
+    }
 
-    const char *getName() const override { return "PlayerLocationPacket"; }
+    const char *getName() const override {
+        return "PlayerLocationPacket";
+    }
 
     void write(BinaryStream &stream, const PacketCodecContext &context) const override;
 

@@ -19,7 +19,9 @@ public:
 
     uint16_t getMtuSize() const override;
 
-    const NetworkIdentifier &getNetworkIdentifier() const { return mId; }
+    const NetworkIdentifier &getNetworkIdentifier() const {
+        return mId;
+    }
 
     void onDataReceived(const unsigned char *data, unsigned int length);
 

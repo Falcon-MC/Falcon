@@ -31,7 +31,9 @@ namespace RakNet {
 
         bool Deserialize(BitStream *in);
 
-        static BitSize_t GetDataHeaderBitLength() { return BYTES_TO_BITS(DATAGRAM_HEADER_SIZE); }
+        static BitSize_t GetDataHeaderBitLength() {
+            return BYTES_TO_BITS(DATAGRAM_HEADER_SIZE);
+        }
     };
 
     class RangeList {
@@ -43,13 +45,21 @@ namespace RakNet {
 
         void Insert(DatagramSequenceNumberType index);
 
-        void Clear() { ranges.clear(); }
+        void Clear() {
+            ranges.clear();
+        }
 
-        bool IsEmpty() const { return ranges.empty(); }
+        bool IsEmpty() const {
+            return ranges.empty();
+        }
 
-        size_t Size() const { return ranges.size(); }
+        size_t Size() const {
+            return ranges.size();
+        }
 
-        const std::vector<Range> &GetRanges() const { return ranges; }
+        const std::vector<Range> &GetRanges() const {
+            return ranges;
+        }
 
         void Serialize(BitStream *out) const;
 
@@ -71,9 +81,13 @@ namespace RakNet {
 
         void Reset(int MTUSize);
 
-        void SetTimeoutTime(TimeMS time) { timeoutTime = time; }
+        void SetTimeoutTime(TimeMS time) {
+            timeoutTime = time;
+        }
 
-        TimeMS GetTimeoutTime() const { return timeoutTime; }
+        TimeMS GetTimeoutTime() const {
+            return timeoutTime;
+        }
 
         bool HandleSocketReceiveFromConnectedPlayer(const char *buffer, unsigned int length, TimeMS time);
 
@@ -86,15 +100,25 @@ namespace RakNet {
 
         bool IsOutgoingDataWaiting() const;
 
-        bool AreAcksWaiting() const { return !acknowledgements.IsEmpty(); }
+        bool AreAcksWaiting() const {
+            return !acknowledgements.IsEmpty();
+        }
 
-        bool IsDeadConnection() const { return deadConnection; }
+        bool IsDeadConnection() const {
+            return deadConnection;
+        }
 
-        void KillConnection() { deadConnection = true; }
+        void KillConnection() {
+            deadConnection = true;
+        }
 
-        TimeMS GetLastReceivedTime() const { return lastReceiveTime; }
+        TimeMS GetLastReceivedTime() const {
+            return lastReceiveTime;
+        }
 
-        unsigned int GetAveragePing() const { return averagePing; }
+        unsigned int GetAveragePing() const {
+            return averagePing;
+        }
 
     private:
         typedef std::shared_ptr<InternalPacket> InternalPacketPtr;

@@ -22,7 +22,9 @@ public:
      */
     std::shared_ptr<const ProtocolCodec> find(int protocolVersion) const;
 
-    const ProtocolCodec &getDefault() const { return *mDefault; }
+    const ProtocolCodec &getDefault() const {
+        return *mDefault;
+    }
 
     std::vector<int> getProtocolVersions() const;
 

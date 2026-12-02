@@ -15,9 +15,13 @@ public:
 
     MobEffectPacket();
 
-    MinecraftPacketIds getId() const override { return ID; }
+    MinecraftPacketIds getId() const override {
+        return ID;
+    }
 
-    const char *getName() const override { return "MobEffectPacket"; }
+    const char *getName() const override {
+        return "MobEffectPacket";
+    }
 
     void write(BinaryStream &stream, const PacketCodecContext &context) const override;
 

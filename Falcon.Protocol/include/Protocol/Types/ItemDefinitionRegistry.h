@@ -17,7 +17,9 @@ public:
 
     std::vector<std::shared_ptr<ItemDefinition>> getAll() const;
 
-    size_t size() const { return mByRuntimeId.size(); }
+    size_t size() const {
+        return mByRuntimeId.size();
+    }
 
 private:
     std::vector<std::shared_ptr<ItemDefinition>> mOrdered;

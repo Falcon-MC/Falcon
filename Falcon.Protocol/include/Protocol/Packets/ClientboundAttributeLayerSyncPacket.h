@@ -9,9 +9,13 @@ public:
 
     ClientboundAttributeLayerSyncPacket();
 
-    MinecraftPacketIds getId() const override { return ID; }
+    MinecraftPacketIds getId() const override {
+        return ID;
+    }
 
-    const char *getName() const override { return "ClientboundAttributeLayerSyncPacket"; }
+    const char *getName() const override {
+        return "ClientboundAttributeLayerSyncPacket";
+    }
 
     void write(BinaryStream &stream, const PacketCodecContext &context) const override;
 
