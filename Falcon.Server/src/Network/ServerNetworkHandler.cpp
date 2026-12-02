@@ -1111,13 +1111,17 @@ void ServerNetworkHandler::tick(bool paused) {
     runQueuedActorCommands();
     mProfiler.endSection(ProfilerSection::ActorTick);
 
+    const bool catchup = !mPlayerMovementCatchup.empty();
+    const auto broadcastPlayerMoves = [this] {
+        for (auto &entry: mPlayers)
+            broadcastPlayerMove(entry.second);
+    };
     mProfiler.beginSection(ProfilerSection::Visibility);
     updateActorVisibility();
     mNetworkHandler->cork();
     updatePlayerVisibility();
-
-    for (auto &entry: mPlayers)
-        broadcastPlayerMove(entry.second);
+    if (!catchup)
+        broadcastPlayerMoves();
     mNetworkHandler->uncork();
     mProfiler.endSection(ProfilerSection::Visibility);
 
@@ -1243,6 +1247,18 @@ void ServerNetworkHandler::tick(bool paused) {
     }
 
     mProfiler.endSection(ProfilerSection::ClientMaintenance);
+
+    if (catchup) {
+        mProfiler.beginSection(ProfilerSection::Players);
+        _tickPlayerMovementCatchup();
+        mProfiler.endSection(ProfilerSection::Players);
+
+        mProfiler.beginSection(ProfilerSection::Visibility);
+        mNetworkHandler->cork();
+        broadcastPlayerMoves();
+        mNetworkHandler->uncork();
+        mProfiler.endSection(ProfilerSection::Visibility);
+    }
 
     mProfiler.beginSection(ProfilerSection::TickAccounting);
     uint32_t loadedChunks = 0;

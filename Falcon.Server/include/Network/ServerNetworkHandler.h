@@ -1306,7 +1306,11 @@ private:
 
     bool _applyPendingPlayerMove(ServerPlayer &player);
 
+    bool _consumePlayerMovementInput(ServerPlayer &player);
+
     void _tickPlayer(ServerPlayer &player);
+
+    void _tickPlayerMovementCatchup();
 
     void _registerCommands();
 
@@ -1469,6 +1473,7 @@ private:
         ActorTickMembership mActor;
     };
     std::vector<PlayerPushMembership> mPostMovePlayerPushes;
+    std::vector<std::pair<NetworkIdentifier, uint64_t>> mPlayerMovementCatchup;
     std::unordered_map<uint64_t, int64_t> mActorUniqueIdsByRuntimeId;
     std::unordered_set<int64_t> mVehiclesWithPendingPassengers;
     uint32_t mActorUniqueIdCounter = 0;

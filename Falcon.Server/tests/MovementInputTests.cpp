@@ -39,7 +39,8 @@ public:
         owner.handle(id, packet);
     }
 
-    static void step(ServerNetworkHandler &owner, ServerPlayer &player, int64_t tick, double milliseconds = 0) {
+    static void step(ServerNetworkHandler &owner, ServerPlayer &player, int64_t tick, double milliseconds = 0,
+                     bool runCatchup = true) {
         owner.mCurrentTick = tick;
         // movement only; chunk streaming has its own lifecycle tests
         player.setLastChunkPosition((int32_t) std::floor(player.getPosition().x) >> 4,
@@ -47,6 +48,12 @@ public:
         owner.mTickDurationSamples.clear();
         owner.mTickDurationSamples.push_back(milliseconds);
         owner._tickPlayer(player);
+        if (runCatchup)
+            catchup(owner);
+    }
+
+    static void catchup(ServerNetworkHandler &owner) {
+        owner._tickPlayerMovementCatchup();
     }
 };
 
@@ -1298,6 +1305,37 @@ namespace {
                     "Player push did not use the committed mob box or update only its next motion");
             require(player.getMotion() == playerMotion, "The player received a reciprocal motion impulse");
         }
+
+        const auto addReceiver = [&](uint64_t id, float x) -> PlayerPushMob & {
+            auto receiver = std::make_unique<PlayerPushMob>(id);
+            auto &mob = *receiver;
+            mob.moveToLevel(level);
+            mob.setPosition(Vector3f(x, 250.0f, 0.5f));
+            owner.getActors().emplace(mob.getUniqueId(), std::move(receiver));
+            return mob;
+        };
+        auto &second = addReceiver(1033, 3.75f);
+        auto &third = addReceiver(1034, 5.75f);
+        mob.setPosition(Vector3f(1.75f, 250.0f, 0.5f));
+        mob.setMotion(Vector3f(0.0f, 0.0f, 0.0f));
+        MovementInputProbe::receive(owner, id, input(103, 1.5f));
+        MovementInputProbe::receive(owner, id, input(104, 3.5f));
+        MovementInputProbe::receive(owner, id, input(105, 5.5f));
+
+        MovementInputProbe::step(owner, player, 7, 50.0, false);
+        require(player.getMovementInputs().lastProcessedTick() == 103 && mob.mPushes == 2,
+                "The world step consumed a catch-up input before ticking mobs");
+        owner.tickActors();
+        require(mob.mPushes == 3 && second.mPushes == 0 && third.mPushes == 0,
+                "The ordinary push used a catch-up input position");
+
+        MovementInputProbe::catchup(owner);
+        require(player.getMovementInputs().lastProcessedTick() == 105 && player.getPosition().x == 5.5f,
+                "Catch-up did not consume the two remaining credited inputs");
+        require(mob.mMoves == 3 && mob.mPushes == 3 && second.mPushes == 1 && third.mPushes == 1
+                        && second.mMovesDuringPush == 1 && third.mMovesDuringPush == 1,
+                "Catch-up skipped an intermediate contact or repeated ordinary mob movement");
+
         EntityDefinitions::loadPacks({});
     }
 
