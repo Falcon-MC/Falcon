@@ -11,6 +11,22 @@ bool DeopCommand::execute(CommandOrigin &sender, const std::vector<std::string> 
         return false;
     }
 
+    // a selector names the online players it picks: the list keeps their names, never "@a" itself
+    if (arguments[0].rfind('@', 0) == 0) {
+        const std::vector<ServerPlayer *> targets = mHandler.resolveTargets(sender, arguments[0]);
+        if (targets.empty()) {
+            sender.sendTranslation("commands.generic.noTargetMatch", {});
+            return false;
+        }
+        for (ServerPlayer *target: targets) {
+            const std::string name = target->getName();
+            mHandler.getOpList().removeOp(name);
+            mHandler.setPlayerOp(*target, false);
+            sender.sendTranslation("commands.deop.success", {name});
+        }
+        return true;
+    }
+
     mHandler.getOpList().removeOp(arguments[0]);
 
     ServerPlayer *target = mHandler.getPlayerByExactName(arguments[0]);
