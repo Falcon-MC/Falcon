@@ -45,7 +45,11 @@ std::vector<CommandOverloadData> DeopCommand::getOverloads() const {
     playerParameter.mEnumData.mIsSoft = true;
     playerParameter.mEnumData.mValues = mHandler.getOpList().getNames();
 
-    CommandOverloadData overload;
-    overload.mParameters.push_back(playerParameter);
-    return {overload};
+    // a selector for the players online, as op takes it; the soft enum suggests the names in the op list
+    CommandOverloadData target;
+    target.mParameters.push_back(makePlayerParameter("player"));
+
+    CommandOverloadData named;
+    named.mParameters.push_back(playerParameter);
+    return {target, named};
 }

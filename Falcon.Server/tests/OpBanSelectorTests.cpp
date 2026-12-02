@@ -88,6 +88,45 @@ namespace {
         require(run(op, {"Alex"}) == "commands.op.success|Alex", "op of an offline name failed");
         require(owner.getOpList().isOp("Alex", std::string()), "op of an offline name was not kept");
     }
+
+    // the client is offered a selector for deop, not only the names in the op list
+    void deopAdvertisesASelector(ServerNetworkHandler &owner) {
+        DeopCommand deop(owner);
+        bool target = false;
+        bool names = false;
+        for (const CommandOverloadData &overload: deop.getOverloads()) {
+            require(overload.mParameters.size() == 1, "a deop overload with other than one parameter");
+            const CommandParamData &parameter = overload.mParameters[0];
+            target = target || (parameter.mHasType && parameter.mType == CommandParamType::Target);
+            names = names || (parameter.mHasEnumData && parameter.mEnumData.mName == "OperatorTarget");
+        }
+        require(target, "deop offers no selector overload");
+        require(names, "deop no longer suggests the operators' names");
+    }
+
+    // ban @a bans every player it picks, each under their own name and account, with the reason
+    void banSelectorBansEveryone(ServerNetworkHandler &owner) {
+        const NetworkIdentifier second("selector", 2);
+        ServerPlayer &alex = owner.getPlayers().try_emplace(second, second, 2).first->second;
+        alex.setName("Alex");
+        alex.setXuid("2000");
+        alex.moveToLevel(owner.getWorlds().getDefault().getLevel(DimensionType::Overworld));
+        alex.setLoginState(ServerPlayer::LoginState::Spawned);
+        for (auto &entry: owner.getPlayers()) {
+            if (entry.second.getName() == "Steve")
+                entry.second.setXuid("1000");
+        }
+        require(owner.getPlayers().size() == 2, "the test needs two players online");
+
+        BanCommand ban(owner);
+        run(ban, {"@a", "griefing", "spawn"});
+        const BanEntry *steve = owner.getBanList().find("Steve");
+        const BanEntry *banned = owner.getBanList().find("Alex");
+        require(steve != nullptr && banned != nullptr, "ban @a did not ban both players");
+        require(steve->mXuid == "1000" && banned->mXuid == "2000", "ban @a did not keep each player's account");
+        require(steve->mReason == "griefing spawn" && banned->mReason == "griefing spawn", "ban @a lost the reason");
+        require(owner.getBanList().find("@a") == nullptr, "ban @a kept \"@a\" as a name");
+    }
 }
 
 int main() {
@@ -101,6 +140,8 @@ int main() {
         ServerPaths::setRoot(directory);
         ServerNetworkHandler owner("Op selectors", "", 1);
         selectorsNamePlayers(owner);
+        deopAdvertisesASelector(owner);
+        banSelectorBansEveryone(owner);
         std::cout << "op and ban selector checks passed\n";
     } catch (const std::exception &error) {
         std::cout << error.what() << '\n';
