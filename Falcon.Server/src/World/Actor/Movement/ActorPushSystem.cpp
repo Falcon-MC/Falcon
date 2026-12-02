@@ -1,5 +1,6 @@
 #include "World/Actor/Movement/ActorPushSystem.h"
 
+#include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Misc/PaintingActor.h"
 #include "World/Actor/Movement/PushableByEntity.h"
@@ -8,7 +9,11 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Types/StartGameTypes.h"
 
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
+
 #include <cmath>
+#include <utility>
 #include <limits>
 #include <vector>
 
@@ -26,19 +31,23 @@ namespace {
         return AxisAlignedBB(position.x - half, position.y, position.z - half, position.x + half, position.y + height,
                              position.z + half);
     }
+
+    AxisAlignedBB serverActorBounds(const ServerActor &actor, bool painting) {
+        if (painting)
+            return static_cast<const PaintingActor &>(actor).getPaintingBounds();
+        const ActorSize size = actor.getSize();
+        const float scale = actor.getCollisionScale();
+        if (scale == 1.0f)
+            return boxAround(actor.getPosition(), size.mWidth, size.mHeight);
+        // scaled around the middle: the feet rise by what the height loses on each side
+        Vector3f feet = actor.getPosition();
+        feet.y += size.mHeight * (1.0f - scale) * 0.5f;
+        return boxAround(feet, size.mWidth * scale, size.mHeight * scale);
+    }
 }
 
 AxisAlignedBB ActorPushSystem::boundingBoxOf(const ServerActor &actor) {
-    if (actor.hasTypeFlag(ActorTypeFlag::PaintingFlagComponent))
-        return static_cast<const PaintingActor &>(actor).getPaintingBounds();
-    const ActorSize size = actor.getSize();
-    const float scale = actor.getCollisionScale();
-    if (scale == 1.0f)
-        return boxAround(actor.getPosition(), size.mWidth, size.mHeight);
-    // scaled around the middle: the feet rise by what the height loses on each side
-    Vector3f feet = actor.getPosition();
-    feet.y += size.mHeight * (1.0f - scale) * 0.5f;
-    return boxAround(feet, size.mWidth * scale, size.mHeight * scale);
+    return serverActorBounds(actor, actor.hasTypeFlag(ActorTypeFlag::PaintingFlagComponent));
 }
 
 AxisAlignedBB ActorPushSystem::boundingBoxOf(const Actor &actor) {
@@ -50,9 +59,20 @@ AxisAlignedBB ActorPushSystem::boundingBoxOf(const Actor &actor) {
 }
 
 Vector3f ActorPushSystem::computePush(ServerNetworkHandler &owner, ServerActor &actor, const Vector3f &motion) {
-    const AxisAlignedBB self = boundingBoxOf(actor).offset(motion.x, motion.y, motion.z);
-    const MobActor *mob = actor.hasTypeFlag(ActorTypeFlag::MobFlagComponent) ? &static_cast<const MobActor &>(actor)
-                                                                              : nullptr;
+    const entt::const_handle entity = std::as_const(actor).getLevelEntity();
+    const entt::registry *registry = entity.registry();
+    const auto *paintings = registry == nullptr ? nullptr : registry->storage<PaintingFlagComponent>();
+    const bool isPainting = registry == nullptr ? actor.hasTypeFlag(ActorTypeFlag::PaintingFlagComponent)
+                                                 : paintings != nullptr && paintings->contains(entity.entity());
+    const AxisAlignedBB self = serverActorBounds(actor, isPainting).offset(motion.x, motion.y, motion.z);
+    const bool isMob = registry == nullptr ? actor.hasTypeFlag(ActorTypeFlag::MobFlagComponent)
+                                            : entity.all_of<MobFlagComponent>();
+    const MobActor *mob = isMob ? &static_cast<const MobActor &>(actor) : nullptr;
+    // detached actors still use logical level ids
+    const auto sharesLevel = [&](const Actor &other, const entt::const_handle &candidate) {
+        return (registry == nullptr || candidate.registry() == nullptr || registry == candidate.registry())
+               && other.sharesLevelWith(actor);
+    };
     const PushableByEntityPresets *presets = mob == nullptr ? nullptr : &mob->getPushPresets();
     if (presets != nullptr && presets->mPresets.empty())
         presets = nullptr;
@@ -118,10 +138,17 @@ Vector3f ActorPushSystem::computePush(ServerNetworkHandler &owner, ServerActor &
     const float searchRadius = std::min(PUSH_SEARCH_RADIUS,
                                         selfReach + owner.getWidestActorHalfWidth() + PUSH_SEARCH_MARGIN);
     owner.forEachActorNear(actor.getPosition(), searchRadius, [&](const ServerActor &other) {
-        if (&other == &actor || other.isProjectile() || !other.sharesLevelWith(actor))
+        if (&other == &actor || other.isProjectile())
             return;
 
-        const AxisAlignedBB box = boundingBoxOf(other);
+        const entt::const_handle candidate = other.getLevelEntity();
+        if (!sharesLevel(other, candidate))
+            return;
+
+        const bool painting = registry != nullptr && candidate.registry() == registry
+                                      ? paintings != nullptr && paintings->contains(candidate.entity())
+                                      : other.hasTypeFlag(ActorTypeFlag::PaintingFlagComponent);
+        const AxisAlignedBB box = serverActorBounds(other, painting);
         const float width = other.getSize().mWidth;
         if (!inContact(other, box, width) || !other.isAlive() || !other.isPushable())
             return;
@@ -131,7 +158,7 @@ Vector3f ActorPushSystem::computePush(ServerNetworkHandler &owner, ServerActor &
 
     owner.forEachPlayerNear(actor.getPosition(), selfReach + PLAYER_WIDTH + PUSH_SEARCH_MARGIN,
                             [&](const ServerPlayer &player) {
-        if (!player.isSpawned() || player.isDead() || !player.sharesLevelWith(actor)
+        if (!player.isSpawned() || player.isDead() || !sharesLevel(player, player.getLevelEntity())
             || player.isSpectator())
             return;
 

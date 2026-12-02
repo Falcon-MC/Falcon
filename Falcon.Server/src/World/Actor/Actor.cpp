@@ -1,6 +1,7 @@
 #include "World/Actor/Actor.h"
 
 #include "World/Actor/Component/ActorComponent.h"
+#include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Item/EnchantmentData.h"
 #include "World/Item/ItemEnchantments.h"
@@ -140,6 +141,14 @@ void Actor::moveToLevel(const Level &level) {
         const entt::entity entity = destination.create();
         try {
             destination.emplace<ActorComponent>(entity, this);
+            if (hasTypeFlag(ActorTypeFlag::PlayerComponent))
+                destination.emplace<PlayerComponent>(entity);
+            if (hasTypeFlag(ActorTypeFlag::ItemActorFlagComponent))
+                destination.emplace<ItemActorFlagComponent>(entity);
+            if (hasTypeFlag(ActorTypeFlag::MobFlagComponent))
+                destination.emplace<MobFlagComponent>(entity);
+            if (hasTypeFlag(ActorTypeFlag::PaintingFlagComponent))
+                destination.emplace<PaintingFlagComponent>(entity);
         } catch (...) {
             destination.destroy(entity);
             throw;
