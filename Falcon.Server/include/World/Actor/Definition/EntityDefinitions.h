@@ -31,7 +31,8 @@ public:
         MovementSway, StaticJump, NavigationGeneric, NavigationWalk, NavigationSwim, NavigationClimb,
         Ageable, Breedable, IsBaby, LookedAt, Variant, MarkVariant, SkinId, SpawnEntity,
         Rideable, EffectAura, Teleport, Heartbeat, AmbientSoundInterval, BandwidthOptimization,
-        ItemControllable, InputGroundControlled, FreeCameraControlled, UnderwaterMovement, Count
+        ItemControllable, InputGroundControlled, FreeCameraControlled, UnderwaterMovement,
+        FlyingSpeed, ControlledByPlayer, CanPowerJump, DashAction, Count
     };
 
     struct NumericValue {
@@ -290,6 +291,25 @@ public:
         BehaviorItems mControlItems;
     };
 
+    struct FreeCameraControl {
+        float mStrafeModifier = 0.4f;
+        float mBackwardsModifier = 0.5f;
+    };
+
+    struct ControlledByPlayer {
+        float mMountSpeedMultiplier = 1.0f;
+    };
+
+    struct DashAction {
+        enum class Direction { Entity, Passenger, PassengerYawOnly };
+
+        float mHorizontalMomentum = 1.0f;
+        float mVerticalMomentum = 0.1f;
+        float mCooldownSeconds = 1.0f;
+        Direction mDirection = Direction::Entity;
+        bool mCanDashUnderwater = false;
+    };
+
     struct Component {
         uint32_t mId;
         const json::Value *mJson;
@@ -300,7 +320,7 @@ public:
                      std::shared_ptr<const Breedable>, std::shared_ptr<const LookedAt>,
                      std::shared_ptr<const PushableByEntityPresets>, VariantValue, SpawnEntity,
                      std::shared_ptr<const Rideable>, EffectAura, Teleport, Heartbeat, AmbientSoundInterval,
-                     BandwidthSettings, ItemControllable> mFields;
+                     BandwidthSettings, ItemControllable, FreeCameraControl, ControlledByPlayer, DashAction> mFields;
     };
 
     using ComponentGroup = std::vector<Component>;

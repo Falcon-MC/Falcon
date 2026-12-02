@@ -42,7 +42,9 @@ namespace {
                                       "minecraft:heartbeat", "minecraft:ambient_sound_interval",
                                       "minecraft:conditional_bandwidth_optimization", "minecraft:item_controllable",
                                       "minecraft:input_ground_controlled", "minecraft:free_camera_controlled",
-                                      "minecraft:underwater_movement"};
+                                      "minecraft:underwater_movement", "minecraft:flying_speed",
+                                      "minecraft:behavior.controlled_by_player", "minecraft:can_power_jump",
+                                      "minecraft:dash_action"};
     static_assert(BUILTIN_NAMES.size() == (size_t) ComponentId::Count);
 
     struct ComponentIds {
@@ -377,6 +379,40 @@ namespace {
             case ComponentId::ItemControllable:
                 result.mFields = EntityDefinitions::ItemControllable{BehaviorItems(data.get("control_items"))};
                 break;
+            case ComponentId::FreeCameraControlled: {
+                auto &camera = result.mFields.emplace<EntityDefinitions::FreeCameraControl>();
+                camera.mStrafeModifier = number(data.get("strafe_speed_modifier")).value_or(camera.mStrafeModifier);
+                camera.mBackwardsModifier =
+                        number(data.get("backwards_movement_modifier")).value_or(camera.mBackwardsModifier);
+                break;
+            }
+            case ComponentId::FlyingSpeed:
+            case ComponentId::UnderwaterMovement:
+                result.mFields.emplace<EntityDefinitions::NumericValue>().mValue = number(data.get("value"));
+                break;
+            case ComponentId::ControlledByPlayer: {
+                auto &control = result.mFields.emplace<EntityDefinitions::ControlledByPlayer>();
+                control.mMountSpeedMultiplier =
+                        number(data.get("mount_speed_multiplier")).value_or(control.mMountSpeedMultiplier);
+                break;
+            }
+            case ComponentId::DashAction: {
+                auto &dash = result.mFields.emplace<EntityDefinitions::DashAction>();
+                dash.mHorizontalMomentum = number(data.get("horizontal_momentum")).value_or(dash.mHorizontalMomentum);
+                dash.mVerticalMomentum = number(data.get("vertical_momentum")).value_or(dash.mVerticalMomentum);
+                dash.mCooldownSeconds = std::max(0.0f, number(data.get("cooldown_time")).value_or(dash.mCooldownSeconds));
+                dash.mCanDashUnderwater = boolean(data.get("can_dash_underwater"), false);
+                if (const auto *value = data.get("direction")) {
+                    using Direction = EntityDefinitions::DashAction::Direction;
+                    const auto direction = value->string();
+                    if (direction == "passenger")
+                        dash.mDirection = Direction::Passenger;
+                    else if (direction != "entity")
+                        // Unrecognized directions use the rider's yaw with zero pitch.
+                        dash.mDirection = Direction::PassengerYawOnly;
+                }
+                break;
+            }
             case ComponentId::Rideable:
                 result.mFields = compileRideable(data);
                 break;

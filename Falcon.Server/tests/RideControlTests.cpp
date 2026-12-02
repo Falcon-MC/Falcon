@@ -293,7 +293,13 @@ namespace {
         CushionActor cushion(1004, CushionActor::IDENTIFIER);
         near(RideSystem::syncedSeatOf(cushion, rider, 0, 1).y, 0.0625f + 1.62f, "Cushion seat left the vanilla height");
         near(cushion.getDismountPosition(0, 1).y - cushion.getPosition().y, 0.249f, "Cushion dismount left its top");
-        RideControlProbe::components(mount, *air);
+        const auto airGroups = json::parse(R"({
+            "tuned_camera": {"minecraft:free_camera_controlled": {"strafe_speed_modifier": false,
+                                                                  "backwards_movement_modifier": 0.25},
+                             "minecraft:flying_speed": {"value": 0.032}},
+            "water_camera": {"minecraft:underwater_movement": {"value": 0.02}}
+        })");
+        RideControlProbe::components(mount, *air, airGroups.get());
         PlayerAuthInputPacket packet;
         packet.mMotionY = 1.0f;
         packet.mRawMoveVectorY = 1.0f;
@@ -352,6 +358,44 @@ namespace {
         mount.setMotion(Vector3f(0.2f, 0.3f, 0.4f));
         RideControlSystem::tick(owner, mount);
         near(mount.getMotion().z, 0.4f, "A missing request replayed old controls");
+
+        packet = PlayerAuthInputPacket();
+        mount.setRotation(Vector3f(0, 0, 0));
+        packet.mRawMoveVectorY = -1.0f;
+        mount.addComponentGroup("tuned_camera");
+        step();
+        near(mount.getMotion().z, -forwardSpeed * 0.5f, "The active camera did not replace speed and backward tuning");
+        packet.mRawMoveVectorX = 1.0f;
+        packet.mRawMoveVectorY = 0.0f;
+        step();
+        near(mount.getMotion().x, forwardSpeed * 0.8f, "The malformed strafe modifier did not use its default");
+        mount.removeComponentGroup("tuned_camera");
+        mount.addComponentGroup("water_camera");
+        step();
+        near(mount.getMotion().x, 0.02f * 2.4f * 0.97f, "Water control did not use the active underwater speed");
+
+        const auto item = json::parse(R"({
+            "minecraft:item_controllable": {"control_items": "stick"},
+            "minecraft:movement": {"value": 0.18}
+        })");
+        const auto itemGroups = json::parse(R"({
+            "item_speed": {"minecraft:behavior.controlled_by_player": {"mount_speed_multiplier": 1.5}}
+        })");
+        mount.removeComponentGroup("water_camera");
+        RideControlProbe::components(mount, *item, itemGroups.get());
+        ItemStack stick;
+        stick.mDefinition = std::make_shared<ItemDefinition>("minecraft:stick", 1, false, Tag());
+        stick.mCount = 1;
+        rider.getInventory().setItemInHand(std::move(stick));
+        mount.addComponentGroup("item_speed");
+        mount.getRideControl().mBoostTicks = 2;
+        mount.getRideControl().mBoostMultiplier = 2.0f;
+        step();
+        near(mount.getMotion().z, 0.09f, "Item control did not combine the active speed setting and current boost");
+        mount.removeComponentGroup("item_speed");
+        mount.setMotion(Vector3f(0, 0, 0));
+        step();
+        near(mount.getMotion().z, 0.03f, "Removing item speed did not restore its default after the boost expired");
 
         const auto ground = json::parse(
                 R"({"minecraft:input_ground_controlled":{},"minecraft:movement":{"value":0.2}})");
@@ -429,6 +473,30 @@ namespace {
         require(!RideControlProbe::dash(owner, mount, 1.0f), "Dash ignored its cooldown");
         RideControlSystem::reset(mount);
         require(!RideControlProbe::dash(owner, mount, 1.0f), "Remount reset the dash cooldown");
+
+        const auto defaultDash = json::parse(R"({
+            "minecraft:input_ground_controlled": {},
+            "minecraft:movement": {"value": 0.09},
+            "minecraft:dash_action": {"cooldown_time": -1}
+        })");
+        const auto dashGroups = json::parse(R"({
+            "invalid_dash": {"minecraft:dash_action": {"direction": false, "cooldown_time": 0}}
+        })");
+        // Recreate the state after the preceding test of remount persistence.
+        mount.getRideControl().mDashCooldownEndTick = -1;
+        RideControlProbe::components(mount, *defaultDash, dashGroups.get());
+        mount.setRotation(Vector3f(0, 90.0f, 90.0f));
+        mount.getRideControl().mInput.mPitch = 90.0f;
+        require(RideControlProbe::dash(owner, mount, 1.0f), "The default dash did not release");
+        near(mount.getMotion().x, -0.09f, "Missing dash direction did not use entity yaw");
+        near(mount.getMotion().y, 0.12f, "The default vertical momentum did not carry Jump Boost");
+        require(mount.getRideControl().mDashCooldownEndTick == -1, "Negative dash cooldown was not clamped");
+
+        mount.addComponentGroup("invalid_dash");
+        mount.setMotion(Vector3f(0, 0, 0));
+        require(RideControlProbe::dash(owner, mount, 1.0f), "The malformed dash lost component presence");
+        near(mount.getMotion().z, 0.09f, "A malformed dash direction did not use rider yaw");
+        near(mount.getMotion().y, 0.12f, "A malformed dash direction unexpectedly used rider pitch");
     }
 }
 
