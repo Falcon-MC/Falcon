@@ -107,7 +107,6 @@ namespace {
     const float DEFAULT_FOLLOW_RANGE = 16.0f;
     const int32_t LOVE_TICKS = 600;
     const int32_t BREED_COOLDOWN_TICKS = 6000;
-    const float DEFAULT_AGEABLE_SECONDS = 1200.0f;
     const int32_t TICKS_PER_SECOND = 20;
     const char *const LOOT_TABLE_PREFIX = "loot_tables/";
     const int64_t OWNER_SYNC_INTERVAL = 20;
@@ -546,17 +545,16 @@ void MobActor::_tickLifecycle(ServerNetworkHandler &owner) {
     if (loveTicks > 0 && --loveTicks == 0)
         _setFlag(owner, ActorFlag::InLove, false);
 
-    const json::Value *ageable = getComponent("minecraft:ageable");
-    if (ageable == nullptr || getComponent("minecraft:is_baby") == nullptr)
+    const auto *ageable = _fields<EntityDefinitions::Ageable>(ComponentId::Ageable);
+    if (ageable == nullptr || _component(ComponentId::IsBaby) == nullptr)
         return;
 
-    const float duration = numberIn(ageable, "duration", DEFAULT_AGEABLE_SECONDS) * TICKS_PER_SECOND;
     int32_t &ageTicks = _breedingState().mAgeTicks;
-    if (++ageTicks < (int32_t) duration)
+    if (++ageTicks < (int32_t) ageable->mDurationTicks)
         return;
 
     ageTicks = 0;
-    EntityEvents::fireTrigger(owner, *this, ageable->get("grow_up"));
+    EntityEvents::fireTrigger(owner, *this, ageable->mGrowUp);
 }
 
 void MobActor::_fireComponentEvent(ServerNetworkHandler &owner, const char *component) {
@@ -1423,6 +1421,11 @@ const PushableByEntityPresets &MobActor::getPushPresets() const {
 float MobActor::getPushThrough() const {
     const auto *fields = _fields<EntityDefinitions::PushThrough>(ComponentId::PushThrough);
     return fields == nullptr ? 0.0f : fields->mValue;
+}
+
+const EntityDefinitions::Breedable *MobActor::getBreedable() const {
+    const auto *fields = _fields<std::shared_ptr<const EntityDefinitions::Breedable>>(ComponentId::Breedable);
+    return fields == nullptr ? nullptr : fields->get();
 }
 
 bool MobActor::_isMountInventory() const {
@@ -2371,31 +2374,24 @@ bool MobActor::tameWithoutOwner(ServerNetworkHandler &owner, const char *compone
 }
 
 bool MobActor::_tryFeedBaby(ServerNetworkHandler &owner, const ItemStack &held, bool &used) {
-    const json::Value *ageable = getComponent("minecraft:ageable");
-    if (ageable == nullptr || getComponent("minecraft:is_baby") == nullptr
-        || !BehaviorItems(ageable->get("feed_items")).contains(held))
+    const auto *ageable = _fields<EntityDefinitions::Ageable>(ComponentId::Ageable);
+    if (ageable == nullptr || _component(ComponentId::IsBaby) == nullptr
+        || ageable->mFeedItems == nullptr || !ageable->mFeedItems->contains(held))
         return false;
 
     used = true;
-    const float duration = numberIn(ageable, "duration", DEFAULT_AGEABLE_SECONDS) * TICKS_PER_SECOND;
-    _breedingState().mAgeTicks += (int32_t) (duration * DEFAULT_FEED_GROWTH);
+    _breedingState().mAgeTicks += (int32_t) (ageable->mDurationTicks * DEFAULT_FEED_GROWTH);
     owner.broadcastActorEvent(*this, EntityEventType::BabyAge);
     return true;
 }
 
 bool MobActor::_tryStartLove(ServerNetworkHandler &owner, const ItemStack &held, bool &used) {
-    const json::Value *breedable = getComponent("minecraft:breedable");
-    if (breedable == nullptr || getComponent("minecraft:is_baby") != nullptr || isInLove()
-        || _breedingState().mBreedCooldown > 0
-        || !BehaviorItems(breedable->get("breed_items")).contains(held))
+    const auto *breedable = getBreedable();
+    if (breedable == nullptr || _component(ComponentId::IsBaby) != nullptr || isInLove()
+        || _breedingState().mBreedCooldown > 0 || !breedable->mBreedItems.contains(held))
         return false;
 
-    const json::Value *requireTame = breedable->get("require_tame");
-    if (requireTame != nullptr && requireTame->boolean(false) && !isTamed())
-        return false;
-
-    const json::Value *requireFullHealth = breedable->get("require_full_health");
-    if (requireFullHealth != nullptr && requireFullHealth->boolean(false) && getHealth() < getMaxHealth())
+    if ((breedable->mRequireTame && !isTamed()) || (breedable->mRequireFullHealth && getHealth() < getMaxHealth()))
         return false;
 
     used = true;

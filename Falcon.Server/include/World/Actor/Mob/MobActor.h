@@ -251,6 +251,8 @@ public:
 
     float getPushThrough() const;
 
+    const EntityDefinitions::Breedable *getBreedable() const;
+
     std::vector<std::string> getFamilies() const;
 
     const std::vector<std::string> &getTypeFamilies() const;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "World/Actor/ActorPropertySchema.h"
+#include "World/Actor/AI/Goal/BehaviorItems.h"
 #include "World/Actor/Definition/EntityFilter.h"
 #include "Core/Json/Json.h"
 
@@ -23,7 +24,8 @@ public:
         Breathable, IsShaking, BurnsInDaylight, CanStandOnPowderSnow, Equippable, PushableByEntity,
         EntitySensor, EnvironmentSensor, HurtOnCondition, TargetNearbySensor, PushThrough,
         MovementBasic, MovementAmphibious, MovementFly, MovementGeneric, MovementHover, MovementJump, MovementSkip,
-        MovementSway, StaticJump, NavigationGeneric, NavigationWalk, NavigationSwim, NavigationClimb, Count
+        MovementSway, StaticJump, NavigationGeneric, NavigationWalk, NavigationSwim, NavigationClimb,
+        Ageable, Breedable, IsBaby, Count
     };
 
     struct NumericValue {
@@ -41,6 +43,32 @@ public:
 
     struct Equippable {
         size_t mSlots = 0;
+    };
+
+    struct Ageable {
+        float mDurationTicks;
+        const json::Value *mGrowUp;
+        std::shared_ptr<const BehaviorItems> mFeedItems;
+    };
+
+    struct Breedable {
+        struct Mate {
+            std::optional<std::string> mBabyType;
+            const json::Value *mTrigger;
+        };
+
+        const Mate *findMate(std::string_view identifier) const {
+            const auto found = mMates.find(identifier);
+            return found == mMates.end() ? nullptr : &found->second;
+        }
+
+        BehaviorItems mBreedItems{nullptr};
+        std::map<std::string, Mate, std::less<>> mMates;
+        bool mHasMateRules = false;
+        bool mRequireTame = false;
+        bool mRequireFullHealth = false;
+        bool mAllowSitting = false;
+        bool mCausesPregnancy = false;
     };
 
     struct Strength {
@@ -152,7 +180,8 @@ public:
         std::variant<std::monostate, std::vector<std::string>, NumericValue, Inventory, Strength, CollisionBox,
                      Equippable, DamageOverTime, Breathable, std::shared_ptr<const Timer>, Scheduler, AttackCooldown,
                      EntitySensor, EnvironmentSensor, HurtOnCondition, TargetNearbySensor, PushThrough,
-                     MovementControl, StaticJump, NavigationCapabilities> mFields;
+                     MovementControl, StaticJump, NavigationCapabilities, Ageable,
+                     std::shared_ptr<const Breedable>> mFields;
     };
 
     using ComponentGroup = std::vector<Component>;

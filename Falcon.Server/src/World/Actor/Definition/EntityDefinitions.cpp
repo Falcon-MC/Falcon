@@ -30,7 +30,8 @@ namespace {
                                       "minecraft:movement.hover", "minecraft:movement.jump",
                                       "minecraft:movement.skip", "minecraft:movement.sway", "minecraft:jump.static",
                                       "minecraft:navigation.generic", "minecraft:navigation.walk",
-                                      "minecraft:navigation.swim", "minecraft:navigation.climb"};
+                                      "minecraft:navigation.swim", "minecraft:navigation.climb",
+                                      "minecraft:ageable", "minecraft:breedable", "minecraft:is_baby"};
     static_assert(BUILTIN_NAMES.size() == (size_t) ComponentId::Count);
 
     struct ComponentIds {
@@ -144,6 +145,41 @@ namespace {
         return sensor;
     }
 
+    std::shared_ptr<const EntityDefinitions::Breedable> compileBreedable(const json::Value &data) {
+        auto breedable = std::make_shared<EntityDefinitions::Breedable>();
+        breedable->mBreedItems = BehaviorItems(data.get("breed_items"));
+        breedable->mRequireTame = boolean(data.get("require_tame"), false);
+        breedable->mRequireFullHealth = boolean(data.get("require_full_health"), false);
+        breedable->mAllowSitting = boolean(data.get("allow_sitting"), false);
+        breedable->mCausesPregnancy = boolean(data.get("causes_pregnancy"), false);
+
+        const auto *breedsWith = data.get("breeds_with");
+        if (breedsWith == nullptr)
+            return breedable;
+
+        breedable->mHasMateRules = true;
+        const auto addMate = [&breedable](std::string type, const json::Value &entry) {
+            const auto *baby = entry.get("baby_type");
+            const auto *event = entry.get("breed_event");
+            breedable->mMates.try_emplace(std::move(type), EntityDefinitions::Breedable::Mate{
+                baby != nullptr && baby->isString() ? std::optional(baby->mString) : std::nullopt,
+                event != nullptr ? event : &entry});
+        };
+
+        if (breedsWith->isArray()) {
+            for (const auto &entry: breedsWith->mArray) {
+                if (const auto *mate = entry->get("mate_type"))
+                    addMate(mate->string(), *entry);
+            }
+        } else if (const auto *mate = breedsWith->get("mate_type")) {
+            addMate(mate->string(), *breedsWith);
+        } else {
+            for (const auto &type: breedsWith->mKeys)
+                addMate(type, *breedsWith->get(type));
+        }
+        return breedable;
+    }
+
     EntityDefinitions::Component compileComponent(uint32_t id, const json::Value &data) {
         EntityDefinitions::Component result{id, &data, {}};
         switch ((ComponentId) id) {
@@ -172,6 +208,18 @@ namespace {
                     slots != nullptr && slots->isArray() ? slots->mArray.size() : 0};
                 break;
             }
+            case ComponentId::Ageable: {
+                constexpr float DEFAULT_SECONDS = 1200.0f;
+                constexpr float TICKS_PER_SECOND = 20.0f;
+                const auto *feed = data.get("feed_items");
+                result.mFields = EntityDefinitions::Ageable{
+                    number(data.get("duration")).value_or(DEFAULT_SECONDS) * TICKS_PER_SECOND,
+                    data.get("grow_up"), feed == nullptr ? nullptr : std::make_shared<const BehaviorItems>(feed)};
+                break;
+            }
+            case ComponentId::Breedable:
+                result.mFields = compileBreedable(data);
+                break;
             case ComponentId::Strength:
                 result.mFields = EntityDefinitions::Strength{number(data.get("value")).value_or(0.0f),
                     number(data.get("max")).value_or(5.0f)};

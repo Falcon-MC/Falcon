@@ -1,4 +1,5 @@
 #include "Network/ServerNetworkHandler.h"
+#include "Scripting/BehaviorPackManager.h"
 #include "Server/PropertiesSettings.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/AI/Goal/BreedGoal.h"
@@ -9,6 +10,7 @@
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/KnockbackRules.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Mob/Passive/CowActor.h"
 #include "World/Actor/AI/Goal/SearchAndDigGoal.h"
 #include "World/Actor/Movement/Systems/BlockClimberSystem.h"
 #include "World/Actor/ActorFlags.h"
@@ -177,6 +179,126 @@ namespace {
                 "breeding did not activate egg laying");
         for (const auto &entry: arena.mOwner.getActors())
             require(entry.second->getTypeId() != "minecraft:tadpole", "breeding skipped frogspawn");
+    }
+
+    void breedablePackRules(const std::filesystem::path &directory) {
+        const auto packRoot = directory / "breeding-pack";
+        std::filesystem::create_directories(packRoot / "entities");
+        std::ofstream(packRoot / "entities" / "breeding.json") << R"({
+            "minecraft:entity": {
+                "description": {"identifier": "test:breeding"},
+                "components": {
+                    "minecraft:ageable": {"duration": 1200, "feed_items": "minecraft:carrot"},
+                    "minecraft:breedable": {"breed_items": "minecraft:wheat"},
+                    "minecraft:tameable": {"tame_items": "minecraft:carrot"}
+                },
+                "component_groups": {
+                    "baby": {"minecraft:is_baby": {}, "minecraft:ageable": {
+                        "duration": 0.5, "feed_items": [{"item": "minecraft:wheat"}], "grow_up": "test:grow_up"
+                    }},
+                    "gated": {"minecraft:breedable": {
+                        "breed_items": "minecraft:wheat", "require_tame": true, "require_full_health": true
+                    }},
+                    "closed": {"minecraft:breedable": {"breeds_with": {}}},
+                    "single": {"minecraft:breedable": {"breeds_with":
+                        {"mate_type": "minecraft:frog", "baby_type": "minecraft:tadpole", "minecraft:cow": {}}
+                    }},
+                    "keyed": {"minecraft:breedable": {"breeds_with": {"minecraft:frog": "test:selected_entry"}}},
+                    "array": {"minecraft:breedable": {"breeds_with": [
+                        {"mate_type": "minecraft:frog", "baby_type": "minecraft:pig", "breed_event": "test:selected_entry"},
+                        {"mate_type": "minecraft:frog", "baby_type": "minecraft:cow", "breed_event": "test:wrong_entry"}
+                    ]}},
+                    "pregnant": {"minecraft:breedable": {"causes_pregnancy": true, "breeds_with": {
+                        "mate_type": "minecraft:frog", "breed_event": "test:wrong_entry"
+                    }}}
+                },
+                "events": {
+                    "test:grow_up": {"remove": {"component_groups": ["baby"]}, "add": {"component_groups": ["grown"]}},
+                    "test:selected_entry": {"add": {"component_groups": ["selected_entry"]}},
+                    "test:wrong_entry": {"add": {"component_groups": ["wrong_entry"]}}
+                }
+            }
+        })";
+        BehaviorPack pack;
+        pack.mPath = packRoot.string();
+        EntityDefinitions::loadPacks({pack});
+
+        Arena arena(directory);
+        const NetworkIdentifier id("pack breeder", 99);
+        auto &player = arena.mOwner.getPlayers().try_emplace(id, id, 99).first->second;
+        player.moveToLevel(*arena.mLevel);
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.getInventoryManager().attach(&player, &arena.mOwner);
+        player.getInventory().setItem(0, arena.mOwner.createItemStack("minecraft:wheat", 3));
+
+        CowActor first(501, "test:breeding");
+        first.getAttributes() = ActorAttributes::createActorDefaults();
+        first.applyDefaults(arena.mOwner.getProperties().getDifficulty());
+        first.setPosition(Vector3f(2.5f, 100.0f, 2.5f));
+        first.addComponentGroup("baby");
+        require(first.onInteract(arena.mOwner, player) && first.saveNbt().getInt("AgeTicks", 0) == 1
+                        && player.getInventory().getItemInHand().mCount == 2 && !first.isInLove(),
+                "the active ageable group did not feed the baby without starting love");
+
+        CowActor reloaded(502, "test:breeding");
+        reloaded.getAttributes() = ActorAttributes::createActorDefaults();
+        reloaded.loadNbt(first.saveNbt());
+        reloaded.setUniqueId(502);
+        reloaded.moveToLevel(*arena.mLevel);
+        for (int tick = 0; tick < 8; ++tick)
+            reloaded.tick(arena.mOwner);
+        require(reloaded.hasComponentGroup("baby"), "restoring a fed baby shortened the compiled duration");
+        reloaded.tick(arena.mOwner);
+        require(!reloaded.hasComponentGroup("baby") && reloaded.hasComponentGroup("grown")
+                        && reloaded.saveNbt().getInt("AgeTicks", -1) == 0,
+                "the active growth event missed its tick or failed to reset the saved age");
+
+        reloaded.addComponentGroup("gated");
+        reloaded.onInteract(arena.mOwner, player);
+        require(!reloaded.isInLove(), "an untamed adult accepted gated breeding food");
+        require(reloaded.tameTo(arena.mOwner, player, "minecraft:tameable", false), "the fixture could not tame the adult");
+        reloaded.setHealth(reloaded.getMaxHealth() - 1.0f);
+        reloaded.onInteract(arena.mOwner, player);
+        require(!reloaded.isInLove(), "a hurt adult accepted gated breeding food");
+        reloaded.setHealth(reloaded.getMaxHealth());
+        require(reloaded.onInteract(arena.mOwner, player) && reloaded.isInLove(),
+                "the fully healed tame adult rejected its breeding food");
+        reloaded.removeComponentGroup("gated");
+        reloaded.setPosition(Vector3f(2.5f, 100.0f, 2.5f));
+        reloaded.setMotion(Vector3f(0.0f, 0.0f, 0.0f));
+
+        MobActor &frog = arena.spawn("minecraft:frog", Vector3f(3.0f, 100.0f, 2.5f));
+        frog.startDefinition(arena.mOwner);
+        player.getInventory().setItem(0, arena.mOwner.createItemStack("minecraft:slime_ball", 1));
+        require(frog.onInteract(arena.mOwner, player) && frog.isInLove(), "the mate did not enter love mode");
+        BreedGoal breed(1.0f);
+        require(!breed.canUse(arena.mOwner, reloaded) && !reloaded.getBreedable()->mHasMateRules,
+                "absent mate rules allowed another species");
+        reloaded.addComponentGroup("closed");
+        require(!breed.canUse(arena.mOwner, reloaded) && reloaded.getBreedable()->mHasMateRules,
+                "an explicit empty mate list was treated as absent");
+        reloaded.addComponentGroup("single");
+        require(breed.canUse(arena.mOwner, reloaded) && reloaded.getBreedable()->findMate("minecraft:cow") == nullptr,
+                "the single mate object was treated as a keyed list");
+        reloaded.addComponentGroup("keyed");
+        const auto *keyed = reloaded.getBreedable()->findMate("minecraft:frog");
+        require(breed.canUse(arena.mOwner, reloaded) && keyed != nullptr && keyed->mTrigger->isString(),
+                "the keyed mate object lost its direct event");
+
+        reloaded.addComponentGroup("array");
+        require(breed.canUse(arena.mOwner, reloaded), "the array rules did not select the mate");
+        int callbacks = 0;
+        arena.mOwner.getEventBus().before().mActorBreed.subscribe([&](ActorBreedBeforeEvent &event) {
+            ++callbacks;
+            require(!event.mParent.isInLove() && !event.mPartner.isInLove() && event.mBabyType == "minecraft:pig",
+                    "the breeding hook ran before clearing love or did not use the first matching mate");
+            reloaded.addComponentGroup("pregnant");
+        });
+        breed.start(arena.mOwner, reloaded);
+        for (int tick = 0; tick < 60; ++tick)
+            breed.tick(arena.mOwner, reloaded);
+        require(callbacks == 1 && reloaded.hasComponentGroup("selected_entry") && !reloaded.hasComponentGroup("wrong_entry"),
+                "the breeding hook did not reselect pregnancy while keeping the chosen mate event");
     }
 
     void frogLaysOverSourceWater(const std::filesystem::path &directory) {
@@ -353,11 +475,13 @@ int main() {
         drownedKnockback(directory);
         mobKnockbackLift(directory);
         snifferContinuesAfterComponentChange(directory);
+        breedablePackRules(directory);
         std::cout << "mob component checks passed\n";
     } catch (const std::exception &error) {
         std::cout << error.what() << '\n';
         result = 1;
     }
+    EntityDefinitions::loadPacks({});
     ServerPaths::setRoot(originalRoot);
     std::error_code ignored;
     std::filesystem::remove_all(directory, ignored);
