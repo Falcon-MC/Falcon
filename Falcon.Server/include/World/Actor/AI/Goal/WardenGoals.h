@@ -115,7 +115,7 @@ public:
 private:
     Settings mSettings;
     int64_t mNextUseTick = 0;
-    std::optional<int64_t> mEndTick;
+    int64_t mEndTick = 0;
 };
 
 // minecraft:behavior.investigate_suspicious_location: walks to the suspect block

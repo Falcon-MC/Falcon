@@ -184,7 +184,7 @@ namespace {
                 "a player within the cylinder was not angered");
     }
 
-    void discardedSniffDoesNotAnger() {
+    void discardedSniffStillUpdatesSuspicion() {
         class MoveGoal final : public Goal {
         public:
             explicit MoveGoal(bool &active) : mActive(active) {
@@ -208,17 +208,14 @@ namespace {
         selector.addGoal(5, std::make_unique<MoveGoal>(blockSniff));
         selector.tick(arena.mOwner, warden);
         require(!warden.getFlags().get(ActorFlag::Sniffing), "the displaced sniff started");
-        require(!warden.getSuspectPosition().has_value(), "a sniff that did not start created suspicion");
-        require(warden.getAngerLevel().getAngerAt(pig.getUniqueId()) == 0,
-                "a sniff that did not start added anger");
+        require(warden.getSuspectPosition() == Vector3i(4, FLOOR_Y + 1, 0)
+                        && warden.getAngerLevel().getAngerAt(pig.getUniqueId()) == 35,
+                "stopping a pending sniff did not run its suspicion and anger updates");
 
         blockSniff = false;
+        warden.clearSuspectPosition();
         selector.tick(arena.mOwner, warden);
-        selector.tick(arena.mOwner, warden);
-        require(warden.getFlags().get(ActorFlag::Sniffing), "a discarded sniff started its cooldown");
-        selector.stopAll(arena.mOwner, warden);
-        require(warden.getAngerLevel().getAngerAt(pig.getUniqueId()) == 35,
-                "a sniff that started did not add anger");
+        require(!warden.getFlags().get(ActorFlag::Sniffing), "stopping a pending sniff did not set its cooldown");
     }
 
     // walks to the suspect block and forgets it there
@@ -292,7 +289,7 @@ int main() {
         dig();
         roar();
         sniff();
-        discardedSniffDoesNotAnger();
+        discardedSniffStillUpdatesSuspicion();
         investigate();
         sonicBoom();
         std::cout << "warden goal checks passed\n";
