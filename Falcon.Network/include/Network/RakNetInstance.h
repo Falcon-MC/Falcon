@@ -24,7 +24,9 @@ public:
 
     bool closeConnection(const NetworkIdentifier &id) override;
 
-    TransportLayer getNetworkType() const override { return TransportLayer::RakNet; }
+    TransportLayer getNetworkType() const override {
+        return TransportLayer::RakNet;
+    }
 
     bool isIPv4Supported() const override;
 
@@ -32,11 +34,17 @@ public:
 
     void announceServer(const PingedCompatibleServer &announcement);
 
-    RakNetServerLocator &getServerLocator() { return mServerLocator; }
+    RakNetServerLocator &getServerLocator() {
+        return mServerLocator;
+    }
 
-    RakNet::RakPeerInterface *getPeer() const { return mRakPeer; }
+    RakNet::RakPeerInterface *getPeer() const {
+        return mRakPeer;
+    }
 
-    const ConnectionDefinition &getConnectionDefinition() const { return mConnectionDefinition; }
+    const ConnectionDefinition &getConnectionDefinition() const {
+        return mConnectionDefinition;
+    }
 
     unsigned short getConnectedPeerCount() const;
 

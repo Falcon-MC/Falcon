@@ -12,9 +12,13 @@ public:
 
     PacketViolationWarningPacket();
 
-    MinecraftPacketIds getId() const override { return ID; }
+    MinecraftPacketIds getId() const override {
+        return ID;
+    }
 
-    const char *getName() const override { return "PacketViolationWarningPacket"; }
+    const char *getName() const override {
+        return "PacketViolationWarningPacket";
+    }
 
     void write(BinaryStream &stream, const PacketCodecContext &context) const override;
 

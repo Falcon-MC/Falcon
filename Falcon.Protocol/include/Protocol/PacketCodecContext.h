@@ -28,9 +28,13 @@ public:
                        const ItemDefinitionRegistry &itemDefinitions,
                        std::shared_ptr<const ProtocolCodec> codec);
 
-    const BlockDefinitionRegistry &getBlockDefinitions() const { return mBlockDefinitions; }
+    const BlockDefinitionRegistry &getBlockDefinitions() const {
+        return mBlockDefinitions;
+    }
 
-    const ItemDefinitionRegistry &getItemDefinitions() const { return mItemDefinitions; }
+    const ItemDefinitionRegistry &getItemDefinitions() const {
+        return mItemDefinitions;
+    }
 
     const ProtocolCodec &getCodec() const;
 
@@ -60,7 +64,9 @@ public:
     /**
      * The block translation of this context, or nullptr when the client shares the server's block states.
      */
-    const BlockNetworkIdMap *getBlockNetworkIds() const { return mBlockNetworkIds.get(); }
+    const BlockNetworkIdMap *getBlockNetworkIds() const {
+        return mBlockNetworkIds.get();
+    }
 
     int32_t toNetworkBlockId(int32_t blockId) const;
 

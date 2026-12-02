@@ -14,9 +14,13 @@ public:
 
     PositionTrackingDBClientRequestPacket();
 
-    MinecraftPacketIds getId() const override { return ID; }
+    MinecraftPacketIds getId() const override {
+        return ID;
+    }
 
-    const char *getName() const override { return "PositionTrackingDBClientRequestPacket"; }
+    const char *getName() const override {
+        return "PositionTrackingDBClientRequestPacket";
+    }
 
     void write(BinaryStream &stream, const PacketCodecContext &context) const override;
 

@@ -12,9 +12,13 @@ public:
 
     ClientCacheMissResponsePacket() = default;
 
-    MinecraftPacketIds getId() const override { return ID; }
+    MinecraftPacketIds getId() const override {
+        return ID;
+    }
 
-    const char *getName() const override { return "ClientCacheMissResponsePacket"; }
+    const char *getName() const override {
+        return "ClientCacheMissResponsePacket";
+    }
 
     void write(BinaryStream &stream, const PacketCodecContext &context) const override;
 

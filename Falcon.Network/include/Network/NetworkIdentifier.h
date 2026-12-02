@@ -23,15 +23,25 @@ public:
 
     NetworkIdentifier(const std::string &networkID, unsigned long long connectionID);
 
-    Type getType() const { return mType; }
+    Type getType() const {
+        return mType;
+    }
 
-    const std::string &getNetworkID() const { return mNetworkID; }
+    const std::string &getNetworkID() const {
+        return mNetworkID;
+    }
 
-    unsigned long long getConnectionID() const { return mConnectionID; }
+    unsigned long long getConnectionID() const {
+        return mConnectionID;
+    }
 
-    const RakNet::RakNetGUID &getGuid() const { return mGuid; }
+    const RakNet::RakNetGUID &getGuid() const {
+        return mGuid;
+    }
 
-    const RakNet::SystemAddress &getSystemAddress() const { return mSystemAddress; }
+    const RakNet::SystemAddress &getSystemAddress() const {
+        return mSystemAddress;
+    }
 
     // a NetherNet peer names its own network id: once its transport is up this is the host its packets
     // come from instead

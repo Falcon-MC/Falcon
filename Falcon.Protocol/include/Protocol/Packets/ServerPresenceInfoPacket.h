@@ -10,9 +10,13 @@ public:
 
     ServerPresenceInfoPacket();
 
-    MinecraftPacketIds getId() const override { return ID; }
+    MinecraftPacketIds getId() const override {
+        return ID;
+    }
 
-    const char *getName() const override { return "ServerPresenceInfoPacket"; }
+    const char *getName() const override {
+        return "ServerPresenceInfoPacket";
+    }
 
     void write(BinaryStream &stream, const PacketCodecContext &context) const override;
 

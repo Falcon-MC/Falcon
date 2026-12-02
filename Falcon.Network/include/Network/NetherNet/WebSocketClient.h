@@ -30,7 +30,9 @@ namespace nethernet {
 
         void close();
 
-        bool isOpen() const { return mOpen.load(); }
+        bool isOpen() const {
+            return mOpen.load();
+        }
 
     private:
         bool _handshake(const std::string &host, const std::string &path, const std::string &key);

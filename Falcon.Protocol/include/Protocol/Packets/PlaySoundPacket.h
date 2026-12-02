@@ -26,9 +26,13 @@ public:
 
     PlaySoundPacket();
 
-    MinecraftPacketIds getId() const override { return ID; }
+    MinecraftPacketIds getId() const override {
+        return ID;
+    }
 
-    const char *getName() const override { return "PlaySoundPacket"; }
+    const char *getName() const override {
+        return "PlaySoundPacket";
+    }
 
     void write(BinaryStream &stream, const PacketCodecContext &context) const override;
 
