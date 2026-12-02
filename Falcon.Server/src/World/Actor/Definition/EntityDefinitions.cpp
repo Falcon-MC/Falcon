@@ -24,7 +24,7 @@ namespace {
                                       "minecraft:can_stand_on_powder_snow", "minecraft:equippable",
                                       "minecraft:pushable_by_entity", "minecraft:entity_sensor",
                                       "minecraft:environment_sensor", "minecraft:hurt_on_condition",
-                                      "minecraft:target_nearby_sensor"};
+                                      "minecraft:target_nearby_sensor", "minecraft:push_through"};
     static_assert(BUILTIN_NAMES.size() == (size_t) ComponentId::Count);
 
     struct ComponentIds {
@@ -214,6 +214,9 @@ namespace {
                 }
                 break;
             }
+            case ComponentId::PushThrough:
+                result.mFields = EntityDefinitions::PushThrough{number(data.get("value")).value_or(0.0f)};
+                break;
             case ComponentId::TargetNearbySensor: {
                 const float inside = number(data.get("inside_range")).value_or(1.0f);
                 const float outside = number(data.get("outside_range")).value_or(5.0f);

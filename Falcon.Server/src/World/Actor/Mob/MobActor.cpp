@@ -1418,6 +1418,11 @@ const PushableByEntityPresets &MobActor::getPushPresets() const {
     return mPushPresets;
 }
 
+float MobActor::getPushThrough() const {
+    const auto *fields = _fields<EntityDefinitions::PushThrough>(ComponentId::PushThrough);
+    return fields == nullptr ? 0.0f : fields->mValue;
+}
+
 bool MobActor::_isMountInventory() const {
     const auto *inventory = _fields<EntityDefinitions::Inventory>(ComponentId::Inventory);
     return inventory != nullptr && inventory->mMount;

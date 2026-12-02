@@ -1,4 +1,5 @@
 #include "Network/ServerNetworkHandler.h"
+#include "Scripting/BehaviorPackManager.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/Actor.h"
 #include "World/Actor/Component/ActorComponent.h"
@@ -13,6 +14,7 @@
 #include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Actor/Movement/PostMoveTravelVelocitySystem.h"
 #include "World/Actor/Movement/PreMoveTravelVelocitySystem.h"
+#include "World/Actor/Movement/PushableByEntity.h"
 #include "World/Actor/Movement/RestitutionSystem.h"
 #include "World/Actor/Projectile/ProjectileActor.h"
 #include "World/Actor/SizedActor.h"
@@ -26,6 +28,7 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -402,11 +405,33 @@ namespace {
                 "the pending move must commit to the destination after the callback");
     }
 
+    void defaultPushUsesAnInclusiveHorizontalThreshold() {
+        const float minimum = 0.1f;
+        require(!PushableByEntity::defaultImpulse(std::nextafter(minimum, 0.0f), 0.05f, 0.0f),
+                "ordinary push accepted a pair below the minimum horizontal separation");
+        const auto boundary = PushableByEntity::defaultImpulse(minimum, 0.05f, 0.0f);
+        require(boundary && std::fabs(boundary->x - 0.015811388f) < 0.000001f
+                         && std::fabs(boundary->z - 0.007905694f) < 0.000001f && boundary->y == 0.0f,
+                "ordinary push did not accept the minimum separation or changed the vector's direction");
+
+        const auto distant = PushableByEntity::defaultImpulse(4.0f, -1.0f, 0.5f);
+        require(distant && distant->x == 0.025f && distant->z == -0.00625f && distant->y == 0.0f,
+                "ordinary push did not apply distance falloff and push-through");
+    }
+
     class MovingPushMob final : public CowActor {
     public:
+        struct Contact {
+            int64_t mReceiver;
+            int64_t mPusher;
+            Vector3f mPosition;
+            Vector3f mMotion;
+            Vector3f mPusherMotion;
+        };
+
         struct Observations {
             int mFinished = 0;
-            int mContacts = 0;
+            std::vector<Contact> mContacts;
             int mFinishedBeforeFirstContact = -1;
             Vector3f mPositionDuringPush;
             Vector3f mMotionDuringPush;
@@ -415,6 +440,10 @@ namespace {
         MovingPushMob(int64_t id, Observations &observations)
                 : CowActor(id, "test:moving_push"), mObservations(observations) {
             getAttributes() = ActorAttributes::createActorDefaults();
+        }
+
+        ActorSize getSize() const override {
+            return nominalSizeOr({0.5f, 1.3f});
         }
 
         PhysicsComponent getPhysics() const override {
@@ -431,8 +460,11 @@ namespace {
             ++mObservations.mFinished;
         }
 
-        void onPushedBy(ServerNetworkHandler &owner, int64_t) override {
-            if (++mObservations.mContacts == 1) {
+        void onPushedBy(ServerNetworkHandler &owner, int64_t pusher) override {
+            const Actor *other = owner.getEntity(pusher);
+            mObservations.mContacts.push_back({getUniqueId(), pusher, getPosition(), getMotion(),
+                other == nullptr ? Vector3f(0.0f, 0.0f, 0.0f) : other->getMotion()});
+            if (mObservations.mContacts.size() == 1) {
                 mObservations.mFinishedBeforeFirstContact = mObservations.mFinished;
                 mObservations.mPositionDuringPush = getPosition();
                 mObservations.mMotionDuringPush = getMotion();
@@ -463,21 +495,24 @@ namespace {
         ServerNetworkHandler owner("post-move-push", "", 1);
         Level &level = owner.getWorlds().getDefault().getOverworld();
         auto &receiver = addMovingPushMob(owner, level, 71, 15.5f, observations);
-        auto &pusher = addMovingPushMob(owner, level, 72, 34.8f, observations);
+        auto &pusher = addMovingPushMob(owner, level, 72, 35.1f, observations);
         pusher.mReceivesPushes = false;
         receiver.setMotion(Vector3f(0.25f, 0.0f, 0.0f));
         pusher.setMotion(Vector3f(-20.0f, 0.0f, 0.0f));
 
         owner.tickActors();
         const float travel = 0.25f * PreMoveTravelVelocitySystem::AIR_FRICTION;
-        require(observations.mFinishedBeforeFirstContact == 2 && observations.mContacts == 1,
+        require(observations.mFinishedBeforeFirstContact == 2 && observations.mContacts.size() == 2,
                 "normal push missed a pusher that crossed chunks or fired before the move pass finished");
-        require(receiver.getPosition() == observations.mPositionDuringPush
+        const auto &contact = observations.mContacts.back();
+        require(contact.mReceiver == 71 && receiver.getPosition() == contact.mPosition
                         && std::fabs(receiver.getPosition().x - (15.5f + travel)) < 0.00001f,
                 "the post-move push changed displacement on the movement tick");
+        const float gap = pusher.getPosition().x - receiver.getPosition().x;
+        const float impulse = std::sqrt(gap) * 0.05f;
         const auto motion = receiver.getMotion();
-        require(observations.mMotionDuringPush == motion && motion.x < travel
-                        && std::fabs(std::hypot(motion.x - travel, motion.z) - 0.064f) < 0.00001f,
+        require(contact.mMotion == motion && std::fabs(motion.x - (travel - impulse)) < 0.00001f
+                        && motion.z == 0.0f,
                 "normal push did not add its horizontal impulse to the finalized velocity");
     }
 
@@ -495,7 +530,7 @@ namespace {
 
         owner.tickActors();
         require(receiver.hasHorizontalCollision() && receiver.getPosition().x < 1.0f
-                        && receiver.getMotion().x == 0.0f && observations.mContacts == 0,
+                        && receiver.getMotion().x == 0.0f && observations.mContacts.empty(),
                 "a wall-clipped move still pushed against the projected box beyond the wall");
     }
 
@@ -514,17 +549,104 @@ namespace {
                 receiver.mDestination = &world.getLevel(DimensionType::Nether);
 
             owner.tickActors();
-            require(observations.mContacts == 1 && observations.mFinishedBeforeFirstContact == 3,
-                    "an invalidated receiver still got a second source-level callback");
+            require(observations.mContacts.size() == 2 && observations.mFinishedBeforeFirstContact == 3,
+                    "an invalidated initiator still got a second source-level callback");
             if (remove) {
                 require(owner.getActor(73) == nullptr, "a push callback failed to remove its receiver");
             } else {
                 require(receiver.getDimension() == DimensionType::Nether
-                                && receiver.getMotion() == observations.mMotionDuringPush
+                                && receiver.getMotion() == observations.mContacts.back().mMotion
                                 && receiver.getMotion() != Vector3f(0.0f, 0.0f, 0.0f),
                         "the transfer changed an impulse the receiver already had");
             }
         }
+    }
+
+    void mobPushSkipsReciprocalWhenTheReceiverLeaves() {
+        for (const bool remove: {false, true}) {
+            MovingPushMob::Observations observations;
+            ServerNetworkHandler owner("post-move-push-reciprocal-mutation", "", 1);
+            World &world = owner.getWorlds().getDefault();
+            Level &level = world.getOverworld();
+            auto &initiator = addMovingPushMob(owner, level, 80, 0.5f, observations);
+            auto &receiver = addMovingPushMob(owner, level, 81, 0.75f, observations);
+            receiver.mReceivesPushes = false;
+            if (remove)
+                receiver.mRemoveSelf = true;
+            else
+                receiver.mDestination = &world.getLevel(DimensionType::Nether);
+
+            owner.tickActors();
+            require(observations.mContacts.size() == 1 && observations.mContacts.front().mReceiver == 81
+                            && std::fabs(observations.mContacts.front().mMotion.x - 0.025f) < 0.000001f
+                            && initiator.getMotion() == Vector3f(0.0f, 0.0f, 0.0f),
+                    "the reciprocal side ran after the receiving mob left");
+        }
+    }
+
+    void loadMovingPushPack(const std::filesystem::path &directory) {
+        const auto packRoot = directory / "push-through-pack";
+        std::filesystem::create_directories(packRoot / "entities");
+        std::ofstream(packRoot / "entities" / "moving_push.json") << R"({
+            "minecraft:entity": {
+                "description": {"identifier": "test:moving_push"},
+                "components": {"minecraft:pushable_by_entity": {}},
+                "component_groups": {"resistant": {"minecraft:push_through": {"value": 0.5}}}
+            }
+        })";
+        BehaviorPack pack;
+        pack.mPath = packRoot.string();
+        EntityDefinitions::loadPacks({pack});
+    }
+
+    void mobPushPairsRunInBothDirections() {
+        MovingPushMob::Observations observations;
+        ServerNetworkHandler owner("post-move-push-directions", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        auto &left = addMovingPushMob(owner, level, 82, 0.5f, observations);
+        auto &right = addMovingPushMob(owner, level, 83, 0.75f, observations);
+        right.setPosition(Vector3f(0.75f, 64.0f, 0.625f));
+        left.setMotion(Vector3f(0.0f, 0.25f, 0.0f));
+        right.addComponentGroup("resistant");
+        const int64_t first = owner.getActors().begin()->first;
+        const int64_t second = 82 + 83 - first;
+
+        owner.tickActors();
+        const auto &contacts = observations.mContacts;
+        require(contacts.size() == 4 && contacts[0].mReceiver == second && contacts[0].mPusher == first
+                        && contacts[1].mReceiver == first && contacts[1].mPusher == second
+                        && contacts[2].mReceiver == first && contacts[3].mReceiver == second,
+                "each initiator must push the candidate before its own reciprocal callback");
+        const float expectedFirst = second == 83 ? 0.0125f : -0.025f;
+        require(contacts[0].mPusherMotion.x == 0.0f
+                        && std::fabs(contacts[0].mMotion.x - expectedFirst) < 0.000001f
+                        && std::fabs(contacts[1].mMotion.x + expectedFirst) < 0.000001f
+                        && contacts[1].mPusherMotion == contacts[0].mMotion,
+                "the pair did not write each motion at its callback with the candidate's push-through");
+        require(std::fabs(left.getMotion().x + 0.0375f) < 0.000001f
+                        && std::fabs(right.getMotion().x - 0.0375f) < 0.000001f
+                        && std::fabs(left.getMotion().z + 0.01875f) < 0.000001f
+                        && std::fabs(right.getMotion().z - 0.01875f) < 0.000001f
+                        && left.getMotion().y == 0.25f * PreMoveTravelVelocitySystem::AIR_FRICTION
+                        && right.getMotion().y == 0.0f,
+                "the reverse pair did not add its own candidate-scaled horizontal impulse");
+    }
+
+    void mobPushRejectsTouchingBoxesAndRiders() {
+        MovingPushMob::Observations observations;
+        ServerNetworkHandler owner("post-move-push-exclusions", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        auto &left = addMovingPushMob(owner, level, 84, 0.5f, observations);
+        auto &right = addMovingPushMob(owner, level, 85, 1.0f, observations);
+
+        owner.tickActors();
+        require(observations.mContacts.empty(), "touching faces were counted as overlapping");
+
+        right.setPosition(Vector3f(0.75f, 64.0f, 0.5f));
+        right._setVehicleId(left.getUniqueId());
+        left._addPassenger(right.getUniqueId());
+        owner.tickActors();
+        require(observations.mContacts.empty(), "a riding mob participated in the ordinary push pair");
     }
 
     void standaloneMobPushStaysBeforeMove() {
@@ -542,7 +664,7 @@ namespace {
                 standalone.moveToLevel(level);
             standalone.setMotion(noMotion);
             standalone.tick(owner);
-            require(observations.mContacts == 1 && observations.mFinishedBeforeFirstContact == 0
+            require(observations.mContacts.size() == 1 && observations.mFinishedBeforeFirstContact == 0
                             && observations.mPositionDuringPush == start && observations.mMotionDuringPush == noMotion
                             && standalone.getPosition() != start,
                     "a standalone mob skipped its pre-move push");
@@ -979,10 +1101,16 @@ int main() {
         pushUsesLiveLevelState();
         velocityStaysInMovementOrder();
         pushTransferCommitsToDestination();
+        defaultPushUsesAnInclusiveHorizontalThreshold();
+        loadMovingPushPack(directory);
         mobPushUsesFinalPositionsAndVelocities();
         mobPushSeesTheClippedBox();
         mobPushRechecksMembershipAfterCallbacks();
+        mobPushSkipsReciprocalWhenTheReceiverLeaves();
+        mobPushPairsRunInBothDirections();
+        mobPushRejectsTouchingBoxesAndRiders();
         standaloneMobPushStaysBeforeMove();
+        EntityDefinitions::loadPacks({});
         collisionCommitsClippedState();
         restitutionUsesCommittedPositionAndRequestedMotion();
         ownerFollowsTheActor();

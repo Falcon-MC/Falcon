@@ -21,7 +21,7 @@ public:
         TypeFamily, Inventory, Strength, Movement, JumpStrength, FollowRange, IsChested, CollisionBox,
         Transformation, InstantDespawn, SpellEffects, Timer, BreakBlocks, DamageOverTime, Scheduler, AttackCooldown,
         Breathable, IsShaking, BurnsInDaylight, CanStandOnPowderSnow, Equippable, PushableByEntity,
-        EntitySensor, EnvironmentSensor, HurtOnCondition, TargetNearbySensor, Count
+        EntitySensor, EnvironmentSensor, HurtOnCondition, TargetNearbySensor, PushThrough, Count
     };
 
     struct NumericValue {
@@ -121,12 +121,16 @@ public:
         bool mMustSee;
     };
 
+    struct PushThrough {
+        float mValue = 0.0f;
+    };
+
     struct Component {
         uint32_t mId;
         const json::Value *mJson;
         std::variant<std::monostate, std::vector<std::string>, NumericValue, Inventory, Strength, CollisionBox,
                      Equippable, DamageOverTime, Breathable, std::shared_ptr<const Timer>, Scheduler,
-                     EntitySensor, EnvironmentSensor, HurtOnCondition, TargetNearbySensor> mFields;
+                     EntitySensor, EnvironmentSensor, HurtOnCondition, TargetNearbySensor, PushThrough> mFields;
     };
 
     using ComponentGroup = std::vector<Component>;

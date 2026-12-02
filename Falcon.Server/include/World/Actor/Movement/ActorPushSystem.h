@@ -24,8 +24,10 @@ public:
     static void applyAfterMove(ServerNetworkHandler &owner, MobActor &actor);
 
 private:
+    struct Contact;
+
     static Vector3f _computePush(ServerNetworkHandler &owner, ServerActor &actor, const Vector3f &offset,
-                                 std::vector<int64_t> *pendingContacts);
+                                 std::vector<Contact> *pendingContacts);
 
     static void _playKickSound(ServerNetworkHandler &owner, ServerActor &actor, const PushableByEntityPreset &preset,
                                const Vector3f &kick);
