@@ -1,5 +1,6 @@
 #include "World/Actor/Mob/MobActor.h"
 #include "Protocol/Packets/UpdateTradePacket.h"
+#include "World/Actor/Misc/BalloonActor.h"
 #include "World/Actor/Movement/MovementConstants.h"
 
 #include "Core/Color/DyeColor.h"
@@ -1574,6 +1575,7 @@ void MobActor::playDefinitionSound(ServerNetworkHandler &owner, const std::strin
 bool MobActor::onInteract(ServerNetworkHandler &owner, ServerPlayer &player) {
     const ItemStack held = player.getInventory().getItemInHand();
     if (_tryNameTag(owner, player, held) || _tryTieLeads(owner, player) || _tryLeash(owner, player, held)
+        || _tryBalloon(owner, player, held)
         || _tryInteract(owner, player)
         || _trySpawnEggBaby(owner, player, held) || _tryTame(owner, player, held) || _tryDye(owner, player, held))
         return true;
@@ -1698,6 +1700,16 @@ bool MobActor::_tryLeash(ServerNetworkHandler &owner, ServerPlayer &player, cons
         return false;
 
     mLeash.attach(owner, *this, player.getUniqueId());
+    player.consumeOneHeldItem();
+    return true;
+}
+
+// Education Edition's balloon ties on as a lead does
+bool MobActor::_tryBalloon(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &held) {
+    if (held.mDefinition == nullptr || held.mDefinition->getIdentifier() != BalloonActor::ITEM)
+        return false;
+    if (!BalloonActor::tieTo(owner, *this, held))
+        return false;
     player.consumeOneHeldItem();
     return true;
 }
@@ -3288,6 +3300,14 @@ void MobActor::dropLoot(ServerNetworkHandler &owner, Level &level, const ServerP
     context.mRegionalDifficulty = level.getRegionalDifficulty(context.mDifficulty);
     context.mKilledByPlayer = killer != nullptr;
     context.mOnFire = isOnFire();
+    context.mIsBaby = getComponent("minecraft:is_baby") != nullptr;
+    context.mEntity = this;
+    if (isRiding()) {
+        if (const Actor *vehicle = RideSystem::resolve(owner, getVehicleId())) {
+            const std::string type = vehicle->getIdentifier();
+            context.mVehicleType = type.find(':') == std::string::npos ? "minecraft:" + type : type;
+        }
+    }
     if (killer != nullptr)
         context.mKillerIdentifier = killer->getIdentifier();
 

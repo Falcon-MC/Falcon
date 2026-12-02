@@ -4,6 +4,7 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/Systems/BlockContactSystem.h"
 #include "World/Level/Block/Systems/FurnaceSystem.h"
+#include "World/Item/ChemistryStickItem.h"
 #include "World/Item/ElytraItem.h"
 #include "World/Level/Level.h"
 #include "World/Actor/FreezingSystem.h"
@@ -130,7 +131,7 @@ void ServerNetworkHandler::_tickPlayer(ServerPlayer &player) {
 
     _handleVoidDamage(player);
     _handleSuffocationDamage(player);
-    MovementHandler::tickFluidEffects(*this, player);
+    const bool inWater = MovementHandler::tickFluidEffects(*this, player);
     BlockContactSystem::tick(*this, player);
 
     const bool fireTickDamage = !player.isDead() && player.tickFire();
@@ -147,8 +148,10 @@ void ServerNetworkHandler::_tickPlayer(ServerPlayer &player) {
 
     _tickItemUse(player);
 
-    if (player.isSpawned())
+    if (player.isSpawned()) {
         MapHandler::tickPlayer(*this, player);
+        ChemistryStickItem::tickPlayer(*this, player, inWater);
+    }
 
     RecipeUnlockSystem::tick(*this, player);
 

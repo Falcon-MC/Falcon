@@ -67,6 +67,10 @@ namespace {
         bool mParticleOnOther = false;
         // the minecraft:explode of the groups the definition_event adds
         const json::Value *mExplode = nullptr;
+        // freeze_on_hit: the water this far from the impact turns to ice, in a cube or a sphere
+        float mFreezeSize = 0.0f;
+        bool mFreezeSphere = false;
+        bool mFreezeSnap = false;
     };
 
     const json::Value *explodeOf(const json::Value &definition, const json::Value *onHit) {
@@ -135,6 +139,14 @@ namespace {
             result.mParticleOnOther = flag(particle, "on_other_hit", false);
         }
 
+        if (const json::Value *freeze = onHit->get("freeze_on_hit")) {
+            const json::Value *size = freeze->get("size");
+            const json::Value *shape = freeze->get("shape");
+            result.mFreezeSize = size == nullptr ? 0.0f : (float) size->number(0.0);
+            result.mFreezeSphere = shape != nullptr && shape->string() == "sphere";
+            result.mFreezeSnap = flag(freeze, "snap_to_block", false);
+        }
+
         result.mExplode = explodeOf(*definition, onHit);
         return result;
     }
@@ -189,6 +201,33 @@ namespace {
             owner.syncActorFlags(*actor);
         else if (auto *player = dynamic_cast<ServerPlayer *>(&target))
             owner._sendEntityData(*player);
+    }
+
+    void freezeWater(Level &level, const Vector3f &hitPosition, const OnHit &onHit) {
+        static const BlockState ICE("minecraft:ice");
+        const Vector3f center = onHit.mFreezeSnap ? Vector3f(std::floor(hitPosition.x) + 0.5f,
+                                                             std::floor(hitPosition.y) + 0.5f,
+                                                             std::floor(hitPosition.z) + 0.5f)
+                                                  : hitPosition;
+        const int32_t reach = (int32_t) std::ceil(onHit.mFreezeSize);
+        for (int32_t x = (int32_t) std::floor(center.x) - reach; x <= (int32_t) std::floor(center.x) + reach; ++x) {
+            for (int32_t y = (int32_t) std::floor(center.y) - reach; y <= (int32_t) std::floor(center.y) + reach; ++y) {
+                for (int32_t z = (int32_t) std::floor(center.z) - reach; z <= (int32_t) std::floor(center.z) + reach;
+                     ++z) {
+                    const float dx = (float) x + 0.5f - center.x;
+                    const float dy = (float) y + 0.5f - center.y;
+                    const float dz = (float) z + 0.5f - center.z;
+                    const float size = onHit.mFreezeSize;
+                    const bool inside = onHit.mFreezeSphere ? dx * dx + dy * dy + dz * dz <= size * size
+                                                            : std::fabs(dx) <= size && std::fabs(dy) <= size
+                                                                      && std::fabs(dz) <= size;
+                    // water and flowing water only: a waterlogged block keeps its water
+                    const std::string &name = level.getBlockState(x, y, z).mName;
+                    if (inside && (name == "minecraft:water" || name == "minecraft:flowing_water"))
+                        level.setBlock(Vector3i(x, y, z), ICE, true);
+                }
+            }
+        }
     }
 
     void showParticle(ServerNetworkHandler &owner, Level &level, const Vector3f &position, int32_t particle) {
@@ -252,6 +291,9 @@ void DefinitionProjectileActor::_hitAnywhere(ServerNetworkHandler &owner, const 
                               (int32_t) std::floor(position.z - motion.z));
         FireSystem::ignite(owner, level, before);
     }
+
+    if (onHit.mFreezeSize > 0.0f)
+        freezeWater(level, hitPosition, onHit);
 
     if (onHit.mParticle != 0 && (struckActor ? onHit.mParticleOnActor : onHit.mParticleOnOther))
         showParticle(owner, level, hitPosition, onHit.mParticle);

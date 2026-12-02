@@ -21,7 +21,7 @@ namespace {
 
     using Mode = ThrowableItem::DispenseMode;
 
-    // snowball, egg and experience bottle; the ender pearl keeps its own dispense; ice ball and wind charge
+    // snowball, egg, experience bottle and ice bomb; the ender pearl keeps its own dispense; ice ball and wind charge
     // are items made of components: their minecraft:throwable launch power scales the projectile's
     const ThrowableDefinition THROWABLES[] = {
             {"minecraft:ice_ball", "minecraft:ice_ball", 1.0f, 0, Mode::ShootWithClick},
@@ -29,7 +29,8 @@ namespace {
             {"minecraft:egg", "minecraft:egg", 1.0f, 0, Mode::Shoot},
             {"minecraft:ender_pearl", "minecraft:ender_pearl", 1.0f, 20, Mode::None},
             {"minecraft:experience_bottle", "minecraft:xp_bottle", 1.0f, 0, Mode::Shoot},
-            {"minecraft:wind_charge", "minecraft:wind_charge_projectile", 1.5f, 10, Mode::ShootWithClick}};
+            {"minecraft:wind_charge", "minecraft:wind_charge_projectile", 1.5f, 10, Mode::ShootWithClick},
+            {"minecraft:ice_bomb", "minecraft:ice_bomb", 1.0f, 10, Mode::Shoot}};
 
     const ThrowableDefinition *findThrowable(const std::string &identifier) {
         for (const ThrowableDefinition &definition: THROWABLES) {

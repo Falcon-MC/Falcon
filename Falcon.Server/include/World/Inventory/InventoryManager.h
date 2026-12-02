@@ -93,6 +93,13 @@ public:
     bool isLoomOpenIn(const Level &level) const;
     void syncLoomInputs();
 
+    // the compound creator, element constructor or material reducer screen; the lab table holds its items in its
+    // block and opens as a container
+    bool onClientOpenChemistryTable(ContainerType type, const Vector3i &position);
+    bool isChemistryTableOpen() const;
+    // ContainerType::None while no such screen is open
+    ContainerType getOpenChemistryTable() const;
+
     bool onClientOpenSmithing(const Vector3i &position);
     bool isSmithingOpen() const;
     void syncSmithingInputs();

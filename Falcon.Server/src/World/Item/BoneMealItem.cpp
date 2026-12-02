@@ -85,7 +85,11 @@ namespace {
 BoneMealItem::BoneMealItem(const Item &base) : Item(base) {}
 
 bool BoneMealItem::matches(const std::string &identifier) {
-    return identifier == "minecraft:bone_meal";
+    return identifier == "minecraft:bone_meal" || identifier == "minecraft:rapid_fertilizer";
+}
+
+bool BoneMealItem::isRapid() const {
+    return getIdentifier() == "minecraft:rapid_fertilizer";
 }
 
 bool BoneMealItem::applyToGrass(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
@@ -118,17 +122,19 @@ bool BoneMealItem::applyToNylium(ServerNetworkHandler &owner, Level &level, cons
     return BlockChangeSystem::change(level, above, BlockState(grown), BlockChangeCause::Grow, false, player);
 }
 
-bool BoneMealItem::fertilize(ServerNetworkHandler &owner, Level &level, const Vector3i &position, ServerPlayer *player) {
+bool BoneMealItem::fertilize(ServerNetworkHandler &owner, Level &level, const Vector3i &position, bool rapid,
+                             ServerPlayer *player) {
     const BlockState state = level.getBlockState(position.x, position.y, position.z);
     if (const auto *crop = VanillaBlocks::getAs<CropBlock>(state.mName))
-        return crop->growBy(level, position, state, 2 + RandomTickSystem::nextInt(3), player);
+        return crop->growBy(level, position, state, rapid ? RAPID_CROP_GROWTH : 2 + RandomTickSystem::nextInt(3),
+                            player);
     if (state.mName == BlockNames::GRASS_BLOCK)
         return applyToGrass(owner, level, position, player);
     if (NyliumBlock::matches(state.mName))
         return applyToNylium(owner, level, position, state, player);
     const Block *block = VanillaBlocks::fromState(state);
     if (const auto *sapling = dynamic_cast<const SaplingBlock *>(block))
-        return sapling->fertilize(level, position, state, player);
+        return sapling->fertilize(level, position, state, player, rapid);
     if (const auto *leaf = dynamic_cast<const BigDripleafBlock *>(block))
         return leaf->fertilize(owner, level, position, player);
     if (const auto *leaf = dynamic_cast<const SmallDripleafBlock *>(block))
@@ -145,7 +151,7 @@ bool BoneMealItem::onUseOnBlock(ServerNetworkHandler &owner, ServerPlayer &playe
         return false;
 
     Level &level = owner.getLevelFor(player);
-    if (!fertilize(owner, level, blockPosition, &player))
+    if (!fertilize(owner, level, blockPosition, isRapid(), &player))
         return false;
 
     player.startItemCooldown(item, owner.getCurrentTick(), USE_COOLDOWN_TICKS);
@@ -158,7 +164,7 @@ bool BoneMealItem::onUseOnBlock(ServerNetworkHandler &owner, ServerPlayer &playe
 }
 
 bool BoneMealItem::fertilizeBlock(ServerNetworkHandler &owner, Level &level, const Vector3i &position) const {
-    if (!fertilize(owner, level, position))
+    if (!fertilize(owner, level, position, isRapid()))
         return false;
 
     owner.broadcastLevelEvent(level, BONE_MEAL_USE_EVENT, centerOf(position), 0);
@@ -170,7 +176,7 @@ bool BoneMealItem::fertilizeBlock(ServerNetworkHandler &owner, Level &level, con
 bool BoneMealItem::dispense(const DispenseSource &source) const {
     const Vector3i target((int32_t) std::floor(source.mPosition.x), (int32_t) std::floor(source.mPosition.y),
                           (int32_t) std::floor(source.mPosition.z));
-    if (!fertilize(source.mOwner, source.mLevel, target)) {
+    if (!fertilize(source.mOwner, source.mLevel, target, isRapid())) {
         source.mOwner.playLevelSound(source.mLevel, SOUND_DISPENSE_FAIL, source.mPosition, ":", FAIL_SOUND_DATA);
         return true;
     }

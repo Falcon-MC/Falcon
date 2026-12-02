@@ -82,6 +82,50 @@ namespace {
         require(level.getBlockState(position.x, position.y, position.z).mName == BlockNames::AIR,
                 "a vein with no support left stayed");
     }
+
+    void vineSupport() {
+        using namespace PlacementOrientation;
+        ServerNetworkHandler owner("Vines", "", 1);
+        Level &level = owner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
+        level.setOwner(&owner);
+        level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+        const Vector3i position(8, 70, 8);
+        const Vector3i lower = relativePosition(position, FACE_DOWN);
+        const Vector3i north = relativePosition(position, FACE_NORTH);
+        const Vector3i west = relativePosition(position, FACE_WEST);
+        const Vector3i ceiling = relativePosition(position, FACE_UP);
+        const BlockState stone = VanillaBlocks::STONE().toBlockState();
+        const BlockState air = VanillaBlocks::AIR().toBlockState();
+        const auto vineState = [&level](const Vector3i &pos) { return level.getBlockState(pos.x, pos.y, pos.z); };
+
+        const Block *block = VanillaBlocks::fromIdentifier("minecraft:vine");
+        require(block != nullptr, "the vine block was not registered");
+        BlockPlacementContext placement;
+        placement.mFace = FACE_SOUTH;
+        BlockState vine = block->applyPlacementOrientation(block->toBlockState(), placement);
+        require(vine.mStates.getInt("vine_direction_bits", 0) == 4, "the vine did not record its north support");
+
+        level.setBlock(north, stone, false);
+        level.setBlock(west, stone, false);
+        level.setBlock(lower, vine, false);
+        vine.mStates.putInt("vine_direction_bits", 6);
+        level.setBlock(position, vine, true);
+        require(vineState(lower).mName == "minecraft:vine", "the lower vine lost its support from above");
+
+        level.setBlock(north, air, true);
+        require(vineState(position).mStates.getInt("vine_direction_bits", 0) == 2,
+                "the vine did not keep only its west attachment");
+        require(vineState(lower).mName == BlockNames::AIR, "the lower vine kept its removed attachment");
+        level.setBlock(west, air, true);
+        require(vineState(position).mName == BlockNames::AIR, "an unsupported wall vine stayed");
+
+        placement.mFace = FACE_DOWN;
+        level.setBlock(ceiling, stone, false);
+        level.setBlock(position, block->applyPlacementOrientation(block->toBlockState(), placement), true);
+        require(vineState(position).mName == "minecraft:vine", "a ceiling vine lost its support");
+        level.setBlock(ceiling, air, true);
+        require(vineState(position).mName == BlockNames::AIR, "an unsupported ceiling vine stayed");
+    }
 }
 
 int main() {
@@ -95,6 +139,7 @@ int main() {
         ServerPaths::setRoot(directory);
         placement();
         support();
+        vineSupport();
         std::cout << "multiface block checks passed\n";
     } catch (const std::exception &error) {
         std::cout << error.what() << '\n';

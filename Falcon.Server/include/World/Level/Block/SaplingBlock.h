@@ -15,7 +15,9 @@ public:
         return true;
     }
 
-    bool fertilize(Level &level, const Vector3i &position, const BlockState &state, ServerPlayer *player) const;
+    // `instantly`: the tree grows at once, as Education Edition's super fertilizer makes it
+    bool fertilize(Level &level, const Vector3i &position, const BlockState &state, ServerPlayer *player,
+                   bool instantly = false) const;
 
 private:
     void advanceGrowth(Level &level, const Vector3i &position, const BlockState &state, ServerPlayer *player,

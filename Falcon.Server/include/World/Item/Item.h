@@ -82,6 +82,16 @@ public:
         return false;
     }
 
+    // its data value is not its damage: the durability is kept in the tag's Damage
+    virtual bool keepsDurabilityInTag() const {
+        return false;
+    }
+
+    // goes in the off hand though the game data gives it no minecraft:allow_off_hand
+    virtual bool allowsOffHand() const {
+        return false;
+    }
+
     // what a farmer puts in its composter, beyond what it keeps
     virtual bool isFarmerCompost() const {
         return false;
@@ -147,9 +157,10 @@ public:
         return false;
     }
 
-    virtual bool canConsume(ServerNetworkHandler &owner, ServerPlayer &player) const {
+    virtual bool canConsume(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item) const {
         (void) owner;
         (void) player;
+        (void) item;
         return true;
     }
 
