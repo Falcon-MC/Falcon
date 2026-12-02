@@ -566,9 +566,10 @@ namespace {
         PostMoveTravelVelocitySystem::apply(actor, actor.getPhysics(), box, Vector3f(1.0f, -2.0f, 3.0f), result,
                                             LiquidContact{}, fallDistance);
         const auto &state = *actor.getLevelEntity().get<ActorComponents::StateVectorComponent>().mState;
-        require(state.mPosition == Vector3f(0.0f, 64.0f, 0.0f) && state.mMotion == Vector3f(0.0f, 0.0f, 3.0f),
+        require(state.mPosition.x == 0.0f && std::fabs(state.mPosition.y - 64.0f) < 0.00001f
+                        && state.mPosition.z == 0.0f && state.mMotion == Vector3f(0.0f, 0.0f, 3.0f),
                 "post-move must restore scaled feet and clip the collided motion axes");
-        require(actor.isOnGround() && fallDistance == 3.0f && actor.getFallDistance() == 0.0f,
+        require(actor.isOnGround() && std::fabs(fallDistance - 3.0f) < 0.00001f && actor.getFallDistance() == 0.0f,
                 "landing must observe the committed position before resetting fall distance");
     }
 

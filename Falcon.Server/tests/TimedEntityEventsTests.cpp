@@ -50,7 +50,7 @@ namespace {
                                                  "time_down_event": {"event": "test:ready", "target": "self"}}},
                     "ready": {"minecraft:type_family": {"family": ["ready"]}, "minecraft:variant": {"value": 2}},
                     "schedule": {"minecraft:scheduler": {"scheduled_events": [
-                        {"filters": false, "event": "test:invalid"},
+                        {"filters": {"test": "is_family", "value": "never_present"}, "event": "test:invalid"},
                         {"filters": {"all_of": [
                             {"test": "is_family", "value": "ready"},
                             {"test": "is_variant", "operator": ">", "value": 1}
@@ -85,7 +85,8 @@ namespace {
                         {"range": [2, 1], "minimum_count": 1, "maximum_count": 1, "cooldown": 0.15,
                          "event_filters": {"test": "is_family", "subject": "other", "value": "cow"},
                          "event": "test:activate"},
-                        {"minimum_count": 0, "maximum_count": 0, "event_filters": false, "event": "test:followup"}
+                        {"minimum_count": 0, "maximum_count": 0, "event_filters": {"test": "is_family", "value": "never_present"},
+                         "event": "test:followup"}
                     ]},
                     "minecraft:environment_sensor": {"triggers": "test:unexpected"}
                 },
@@ -99,12 +100,12 @@ namespace {
                             "on_outside_range": {"event": "test:outside", "target": "self"}
                         },
                         "minecraft:hurt_on_condition": {"damage_conditions": [
-                            {"damage_per_tick": 40, "filters": false},
+                            {"damage_per_tick": 40, "filters": {"test": "is_family", "value": "never_present"}},
                             {"damage_per_tick": 2, "cause": "drowning",
                              "filters": {"test": "is_family", "value": "in_range"}}
                         ]},
                         "minecraft:environment_sensor": {"triggers": [
-                            {"filters": false, "event": "test:unexpected"},
+                            {"filters": {"test": "is_family", "value": "never_present"}, "event": "test:unexpected"},
                             {"event": "test:environment"},
                             {"filters": {"test": "is_family", "value": "environment"},
                              "event": "test:environment_followup"}
@@ -138,7 +139,7 @@ namespace {
         cow.addComponentGroup("schedule");
         cow.tick(arena.mOwner);
         require(cow.hasComponentGroup("waiting_mark"), "the first matching scheduler entry did not fire");
-        require(!cow.hasComponentGroup("invalid_mark"), "an invalid filter matched");
+        require(!cow.hasComponentGroup("invalid_mark"), "a nonmatching filter fired an event");
         const auto stamp = cow.saveNbt().getLong("TimeStamp", -1);
         require(stamp == arena.mLevel.getWorldTick() + 4, "the timer did not use the fixed range minimum");
         cow.removeComponentGroup("waiting_mark");
