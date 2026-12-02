@@ -16,9 +16,15 @@ public:
 
     const Tag &getComponentData() const { return mComponentData; }
 
+    // its data value is its own (a glow stick's color): the durability stays in the tag's Damage, never mixed in
+    bool keepsDurabilityInTag() const { return mDurabilityInTag; }
+
+    void setDurabilityInTag(bool inTag) { mDurabilityInTag = inTag; }
+
 private:
     std::string mIdentifier;
     int mRuntimeId;
     bool mComponentBased;
     Tag mComponentData;
+    bool mDurabilityInTag = false;
 };

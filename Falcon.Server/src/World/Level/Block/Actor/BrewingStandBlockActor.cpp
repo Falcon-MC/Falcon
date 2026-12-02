@@ -134,7 +134,9 @@ bool BrewingStandBlockActor::_hasMix() const {
         const ItemStack &potion = mInventory.getContainerItem(slot);
         const std::string potionId = identifierOf(potion);
         if (!potionId.empty()
-            && CraftingRecipeTable::findBrewingMix(potionId, potion.mDamage, reagentId, ingredient.mDamage) != nullptr)
+            && CraftingRecipeTable::findBrewingMix(potionId, potion.mDamage, reagentId, ingredient.mDamage,
+                                                   mLevel != nullptr && mLevel->isEducationFeaturesEnabled())
+                       != nullptr)
             return true;
     }
     return false;
@@ -186,8 +188,9 @@ void BrewingStandBlockActor::_brew(ServerNetworkHandler &owner) {
         if (potionId.empty())
             continue;
 
-        const BrewingMixData *mix = CraftingRecipeTable::findBrewingMix(potionId, potion.mDamage, reagentId,
-                                                                        ingredient.mDamage);
+        const BrewingMixData *mix = CraftingRecipeTable::findBrewingMix(
+                potionId, potion.mDamage, reagentId, ingredient.mDamage,
+                mLevel != nullptr && mLevel->isEducationFeaturesEnabled());
         if (mix == nullptr)
             continue;
 

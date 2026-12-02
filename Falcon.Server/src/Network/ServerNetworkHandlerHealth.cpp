@@ -473,6 +473,9 @@ void ServerNetworkHandler::_dropInventoryOnDeath(ServerPlayer &player) {
         inventory.setCartographyItem(slot, ItemStack::air());
     }
 
+    for (const ItemStack &item: inventory.takeChemistryItems())
+        dropOnDeath(item);
+
     for (int slot = 0; slot < PlayerInventory::TRADE_SIZE; ++slot) {
         dropOnDeath(inventory.getTradeItem(slot));
         inventory.setTradeItem(slot, ItemStack::air());

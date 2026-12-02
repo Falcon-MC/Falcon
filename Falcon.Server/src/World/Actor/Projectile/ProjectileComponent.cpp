@@ -148,6 +148,7 @@ ProjectileComponent ProjectileComponent::read(const json::Value &component) {
     readNumber(component, "uncertainty_base", "uncertaintyBase", projectile.mUncertaintyBase);
     readNumber(component, "uncertainty_multiplier", "uncertaintyMultiplier", projectile.mUncertaintyMultiplier);
     readFlag(component, "catch_fire", "catchFire", projectile.mCatchFire);
+    readFlag(component, "hit_water", "hitWater", projectile.mHitWater);
     readFlag(component, "crit_particle_on_hurt", "critParticleOnHurt", projectile.mCritParticleOnHurt);
     readFlag(component, "destroy_on_hurt", "destroyOnHurt", projectile.mDestroyOnHurt);
     readFlag(component, "lightning", nullptr, projectile.mLightning);
