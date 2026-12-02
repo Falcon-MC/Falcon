@@ -814,7 +814,7 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         return warden;
 
     if (behavior == "float")
-        return std::make_unique<FloatGoal>();
+        return std::make_unique<FloatGoal>(controlFlagsOf(component));
 
     if (behavior == "player_ride_tamed")
         return std::make_unique<PlayerRideTamedGoal>();

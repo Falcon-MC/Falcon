@@ -3,6 +3,7 @@
 #include "World/Actor/Component/GoalSelectorComponent.h"
 #include "World/Actor/Mob/Passive/CowActor.h"
 #include "Server/ServerPaths.h"
+#include "World/Actor/AI/Goal/BehaviorGoals.h"
 #include "World/Actor/AI/Goal/FloatGoal.h"
 #include "World/Actor/AI/Goal/GoalSelector.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
@@ -87,10 +88,10 @@ namespace {
         return sheep.getComponent("minecraft:is_sheared") != nullptr;
     }
 
-    class JumpProbeGoal : public Goal {
+    class ControlProbeGoal : public Goal {
     public:
-        JumpProbeGoal() {
-            setRequiredControlFlags((uint8_t) GoalControlFlag::Jump);
+        explicit ControlProbeGoal(GoalControlFlag control) {
+            setRequiredControlFlags((uint8_t) control);
         }
 
         bool canUse(ServerNetworkHandler &owner, MobActor &mob) override {
@@ -133,7 +134,7 @@ namespace {
         require(goal.canUse(arena.mOwner, sheep), "the float goal did not run in lava");
     }
 
-    void freesTheJumpOnLand() {
+    void reservesMovementInLiquid() {
         Arena arena;
         arena.fill(-2, FLOOR_Y, -2, 2, FLOOR_Y, 2, block("minecraft:stone"));
         arena.fill(POOL_X - 2, POOL_BOTTOM, -2, POOL_X + 2, POOL_BOTTOM, 2, block("minecraft:stone"));
@@ -142,20 +143,23 @@ namespace {
 
         GoalSelector selector;
         selector.addGoal(0, std::make_unique<FloatGoal>());
-        auto probe = std::make_unique<JumpProbeGoal>();
-        JumpProbeGoal &jumper = *probe;
-        selector.addGoal(1, std::move(probe));
+        auto move = std::make_unique<ControlProbeGoal>(GoalControlFlag::Move);
+        auto jump = std::make_unique<ControlProbeGoal>(GoalControlFlag::Jump);
+        const auto &mover = *move;
+        const auto &jumper = *jump;
+        selector.addGoal(1, std::move(move));
+        selector.addGoal(1, std::move(jump));
 
         selector.tick(arena.mOwner, sheep);
-        require(jumper.mRunning, "a goal using the jump did not start beside the float goal on land");
+        require(mover.mRunning && jumper.mRunning, "a dry mob reserved the float goal's controls");
 
         sheep.setPosition(Vector3f((float) POOL_X + 0.5f, 97.0f, 0.5f));
         selector.tick(arena.mOwner, sheep);
-        require(!jumper.mRunning, "the float goal did not take the jump back in water");
+        require(!mover.mRunning && jumper.mRunning, "the default float goal did not reserve just movement");
 
         sheep.setPosition(Vector3f(0.5f, 100.0f, 0.5f));
         selector.tick(arena.mOwner, sheep);
-        require(jumper.mRunning, "the jump goal did not start again out of the water");
+        require(mover.mRunning && jumper.mRunning, "leaving the water did not release movement");
         selector.stopAll(arena.mOwner, sheep);
     }
 
@@ -288,6 +292,25 @@ namespace {
             require(cow.getLevelEntity().all_of<GoalSelectorComponent>(), "pack goal had no registry selector");
         }
 
+        load(R"({"minecraft:behavior.float":{"priority":0,"control_flags":["jump"]}})");
+        {
+            Arena arena;
+            arena.fill(-1, 96, -1, 1, 99, 1, block("minecraft:water"));
+            CowActor cow(501, "test:swimmer");
+            cow.moveToLevel(arena.mLevel);
+            cow.setPosition(Vector3f(0.5f, 97.0f, 0.5f));
+            GoalSelector selector;
+            BehaviorGoals::build(cow, selector);
+            auto move = std::make_unique<ControlProbeGoal>(GoalControlFlag::Move);
+            auto jump = std::make_unique<ControlProbeGoal>(GoalControlFlag::Jump);
+            const auto &mover = *move;
+            const auto &jumper = *jump;
+            selector.addGoal(1, std::move(move));
+            selector.addGoal(1, std::move(jump));
+            selector.tick(arena.mOwner, cow);
+            require(mover.mRunning && !jumper.mRunning, "the float definition did not replace the default mask");
+        }
+
         load("{}");
         {
             Arena arena;
@@ -341,7 +364,7 @@ int main() {
         ServerPaths::setRoot(directory);
         EntityDefinitions::initialize();
         onlyInLiquid();
-        freesTheJumpOnLand();
+        reservesMovementInLiquid();
         selectorFollowsTheActor();
         selectorUsesTheCurrentPack(directory);
         grazing();
