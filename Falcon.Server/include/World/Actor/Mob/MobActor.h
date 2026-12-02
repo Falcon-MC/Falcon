@@ -1,5 +1,6 @@
 #pragma once
 
+#include "World/Actor/Component/DamageOverTimeComponent.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 
 #include "World/Actor/ActorDamageSource.h"
@@ -684,6 +685,9 @@ public:
     }
 
 protected:
+    void _transferLevelEntityState(entt::handle destination) const override;
+    void _detachLevelEntityState() noexcept override;
+
     virtual void registerGoals(GoalSelector &goalSelector) {
         (void) goalSelector;
     }
@@ -955,8 +959,7 @@ private:
     bool mTimerLoaded = false;
     const json::Value *mBreakBlocksComponent = nullptr;
     std::unordered_set<std::string> mBreakableBlocks;
-    const json::Value *mDamageOverTimeComponent = nullptr;
-    int32_t mHurtCountdown = 0;
+    DamageOverTimeComponent mDetachedDamageOverTime;
     const json::Value *mSchedulerComponent = nullptr;
     // the scheduled event whose filters held last; -1 for none
     int32_t mScheduledEvent = -1;

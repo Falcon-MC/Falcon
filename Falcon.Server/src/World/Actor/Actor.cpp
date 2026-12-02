@@ -125,9 +125,13 @@ void Actor::_resetLevelEntity() {
     mLevelEntity = entt::null;
 }
 
+void Actor::_transferLevelEntityState(entt::handle) const {}
+
 void Actor::setDimension(DimensionType dimension) {
-    if (mDimension != dimension)
+    if (mDimension != dimension && mActorRegistry != nullptr) {
+        _detachLevelEntityState();
         _releaseLevelEntity();
+    }
     mDimension = dimension;
 }
 
@@ -159,6 +163,7 @@ void Actor::moveToLevel(const Level &level) {
             if (hasTypeFlag(ActorTypeFlag::PaintingFlagComponent))
                 destination.emplace<PaintingFlagComponent>(entity);
             state = &destination.emplace<StateVectorComponent>(entity, *mStateVector);
+            _transferLevelEntityState(entt::handle(destination, entity));
         } catch (...) {
             destination.destroy(entity);
             throw;

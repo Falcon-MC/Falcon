@@ -1,4 +1,7 @@
 #include "World/Actor/Mob/MobActor.h"
+
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
 #include "Protocol/Packets/UpdateTradePacket.h"
 #include "World/Actor/Misc/BalloonActor.h"
 #include "World/Actor/Movement/MovementConstants.h"
@@ -271,8 +274,8 @@ namespace {
     }
 
     // time_between_hurt in seconds, truncated to ticks: 0 hurts every tick
-    int32_t hurtIntervalTicks(const json::Value &component) {
-        return (int32_t) (numberIn(&component, "time_between_hurt", 0.0f) * 20.0f);
+    int32_t hurtIntervalTicks(const EntityDefinitions::DamageOverTime &fields) {
+        return (int32_t) (fields.mSecondsBetweenHurt * 20.0f);
     }
 
     int32_t timerTicks(const json::Value &timer) {
@@ -986,19 +989,42 @@ void MobActor::_tickBreakBlocks(ServerNetworkHandler &owner) {
     }
 }
 
+void MobActor::_transferLevelEntityState(entt::handle destination) const {
+    const auto source = getLevelEntity();
+    const auto *state = source ? source.try_get<DamageOverTimeComponent>() : &mDetachedDamageOverTime;
+    if (state != nullptr && state->mSource != nullptr)
+        destination.emplace<DamageOverTimeComponent>(*state);
+}
+
+void MobActor::_detachLevelEntityState() noexcept {
+    const auto *state = getLevelEntity().try_get<DamageOverTimeComponent>();
+    mDetachedDamageOverTime = state == nullptr ? DamageOverTimeComponent{} : *state;
+}
+
 void MobActor::_tickDamageOverTime(ServerNetworkHandler &owner) {
-    const json::Value *component = getComponent(ComponentId::DamageOverTime);
-    if (component != mDamageOverTimeComponent) {
-        mDamageOverTimeComponent = component;
-        mHurtCountdown = component == nullptr ? 0 : hurtIntervalTicks(*component);
+    const auto *source = _component(ComponentId::DamageOverTime);
+    const auto entity = getLevelEntity();
+    if (source == nullptr) {
+        if (!entity)
+            mDetachedDamageOverTime = {};
+        else if (entity.all_of<DamageOverTimeComponent>())
+            entity.remove<DamageOverTimeComponent>();
+        return;
+    }
+
+    const auto &fields = std::get<EntityDefinitions::DamageOverTime>(source->mFields);
+    auto &state = entity ? entity.get_or_emplace<DamageOverTimeComponent>() : mDetachedDamageOverTime;
+    if (state.mSource != source) {
+        state.mSource = source;
+        state.mHurtCountdown = hurtIntervalTicks(fields);
     }
 
     // a dead mob keeps counting down; the countdown only restarts on a hurt
-    if (component == nullptr || --mHurtCountdown > 0 || !isAlive())
+    if (--state.mHurtCountdown > 0 || !isAlive())
         return;
 
-    mHurtCountdown = hurtIntervalTicks(*component);
-    const float damage = (float) (int32_t) numberIn(component, "damage_per_hurt", 1.0f);
+    state.mHurtCountdown = hurtIntervalTicks(fields);
+    const float damage = (float) (int32_t) fields.mDamagePerHurt;
     hurt(owner, damage, ActorDamageSource::environment("death.attack.generic", getName()));
 }
 

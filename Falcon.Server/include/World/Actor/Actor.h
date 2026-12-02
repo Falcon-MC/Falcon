@@ -588,6 +588,10 @@ public:
     float computeFallDamage(float distance) const;
 
 protected:
+    // populate only the candidate so a failed attachment leaves the source intact
+    virtual void _transferLevelEntityState(entt::handle destination) const;
+    virtual void _detachLevelEntityState() noexcept {}
+
     bool mHandledBySculkCatalyst = false;
     MovementGameEventState mMovementGameEventState;
     void _changeFood(float food);

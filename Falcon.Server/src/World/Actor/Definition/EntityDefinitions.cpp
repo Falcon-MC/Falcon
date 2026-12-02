@@ -92,6 +92,11 @@ namespace {
             case ComponentId::CollisionBox:
                 result.mFields = EntityDefinitions::CollisionBox{number(data.get("width")), number(data.get("height"))};
                 break;
+            case ComponentId::DamageOverTime:
+                result.mFields = EntityDefinitions::DamageOverTime{
+                    number(data.get("time_between_hurt")).value_or(0.0f),
+                    number(data.get("damage_per_hurt")).value_or(1.0f)};
+                break;
             case ComponentId::Movement:
             case ComponentId::JumpStrength:
             case ComponentId::FollowRange: {

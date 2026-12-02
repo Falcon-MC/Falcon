@@ -25,6 +25,25 @@ namespace {
         }
     };
 
+    class FailedTransferActor final : public Actor {
+    public:
+        using Actor::Actor;
+
+        const char *getIdentifier() const override {
+            return "test:failed_transfer";
+        }
+
+        mutable entt::handle mCandidate;
+
+    protected:
+        void _transferLevelEntityState(entt::handle destination) const override {
+            if (getLevelEntity()) {
+                mCandidate = destination;
+                throw std::runtime_error("transfer failed");
+            }
+        }
+    };
+
     void require(bool condition, const char *message) {
         if (!condition)
             throw std::runtime_error(message);
@@ -111,6 +130,26 @@ namespace {
         require(!second.getActorRegistry().all_of<Kind>(secondEntity), "the tag survived actor destruction");
     }
 
+    void failedTransferKeepsSource() {
+        Level first("transfer-source", 1);
+        Level second("transfer-destination", 1, 0, DimensionType::Nether);
+        FailedTransferActor actor(10);
+        actor.moveToLevel(first);
+        actor.setPosition(Vector3f(2.0f, 64.0f, 3.0f));
+        const auto source = actor.getLevelEntity();
+        bool failed = false;
+        try {
+            actor.moveToLevel(second);
+        } catch (const std::runtime_error &) {
+            failed = true;
+        }
+        require(failed && source && actor.getLevelEntity() == source, "transfer failure lost the source entity");
+        require(actor.mCandidate.registry() == &second.getActorRegistry() && !actor.mCandidate,
+                "transfer failure leaked the candidate entity");
+        require(actor.getDimension() == DimensionType::Overworld && actor.getPosition() == Vector3f(2.0f, 64.0f, 3.0f),
+                "transfer failure changed dimension or position");
+    }
+
     void registryFollowsTheLevel() {
         Level destination("registry-destination", 1);
         TestActor incoming(11);
@@ -147,6 +186,7 @@ int main() {
         kindTagFollowsTheActor<ItemActorFlagComponent>(ActorTypeFlag::ItemActorFlagComponent);
         kindTagFollowsTheActor<MobFlagComponent>(ActorTypeFlag::MobFlagComponent);
         kindTagFollowsTheActor<PaintingFlagComponent>(ActorTypeFlag::PaintingFlagComponent);
+        failedTransferKeepsSource();
         registryFollowsTheLevel();
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
