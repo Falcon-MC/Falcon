@@ -21,6 +21,7 @@
 #include "World/Actor/AI/Goal/ExploreOutskirtsGoal.h"
 #include "World/Actor/AI/Goal/FertilizeFarmBlockGoal.h"
 #include "World/Actor/AI/Goal/FindUnderwaterTreasureGoal.h"
+#include "World/Actor/AI/Goal/GiveItemsToOwnerGoal.h"
 #include "World/Actor/AI/Goal/FindMountGoal.h"
 #include "World/Actor/AI/Goal/FleeSunGoal.h"
 #include "World/Actor/AI/Goal/FloatGoal.h"
@@ -1295,10 +1296,20 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
                 numberOf(component, "goal_radius", PICKUP_DEFAULT_GOAL_RADIUS),
                 secondsToTicks(numberOf(component, "cooldown_after_being_attacked", 0.0f)),
                 isFlagSet(component, "stop_if_holding_item"), cloneOf(component.get("on_pickup_item_start")),
-                cloneOf(component.get("on_pickup_item_end")));
+                cloneOf(component.get("on_pickup_item_end")),
+                isFlagSet(component, "pickup_same_items_as_in_hand"));
 
     if (behavior == "charge_held_item")
         return std::make_unique<ChargeHeldItemGoal>();
+
+    if (behavior == "go_and_give_items_to_owner") {
+        const json::Value *sound = component.get("throw_sound");
+        return std::make_unique<GiveItemsToOwnerGoal>(
+                mob.getMovementSpeed() * numberOf(component, "run_speed", 1.0f),
+                numberOf(component, "reach_mob_distance", 3.0f), numberOf(component, "throw_force", 0.2f),
+                numberOf(component, "vertical_throw_mul", 1.5f), sound == nullptr ? "charge" : sound->string(),
+                cloneOf(component.get("on_item_throw")));
+    }
 
     if (behavior == "slime_float")
         return std::make_unique<SlimeFloatGoal>();

@@ -1922,6 +1922,31 @@ bool MobActor::_tryInteract(ServerNetworkHandler &owner, ServerPlayer &player) {
         if (admires && !mAdmiration.canAdmire(owner, *this))
             continue;
 
+        const bool takesItem = flagIn(*interaction, "take_item");
+        const bool givesItem = flagIn(*interaction, "give_item");
+        if (takesItem || givesItem) {
+            ItemStack held = player.getInventory().getItemInHand();
+            ItemStack carried = mEquipment.getSlot(MobEquipment::MAINHAND);
+            if (takesItem && carried.isAir() && !held.isAir()) {
+                held.mCount = 1;
+                mEquipment.setSlot(MobEquipment::MAINHAND, std::move(held));
+                mOwnerId = player.getUniqueId();
+                mLegacyOwnerName.clear();
+                setPersistent(true);
+                player.consumeOneHeldItem();
+            } else if (givesItem && !carried.isAir() && held.isAir()) {
+                mEquipment.setSlot(MobEquipment::MAINHAND, ItemStack::air());
+                mOwnerId = NO_OWNER;
+                mLegacyOwnerName.clear();
+                _givePlayerItem(owner, player, std::move(carried));
+                mEquipment.dropInventory(owner, owner.getLevelFor(*this), getPosition());
+            } else {
+                continue;
+            }
+            mEquipment.broadcast(owner, *this);
+            _syncOwner(owner);
+        }
+
         const json::Value *equipSlot = interaction->get("equip_item_slot");
         const json::Value *dropSlot = interaction->get("drop_item_slot");
         // dropping into the slot being filled is a swap: the old item leaves first
@@ -1960,7 +1985,7 @@ bool MobActor::_tryInteract(ServerNetworkHandler &owner, ServerPlayer &player) {
             mEquipment.broadcast(owner, *this);
 
         const json::Value *useItem = interaction->get("use_item");
-        if (equipSlot == nullptr && useItem != nullptr && useItem->boolean(false))
+        if (!takesItem && !givesItem && equipSlot == nullptr && useItem != nullptr && useItem->boolean(false))
             player.consumeOneHeldItem();
 
         const float healthAmount = numberIn(interaction, "health_amount", 0.0f);

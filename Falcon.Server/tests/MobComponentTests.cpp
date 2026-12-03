@@ -4,7 +4,9 @@
 #include "World/Actor/AI/Goal/BreedGoal.h"
 #include "World/Actor/AI/Goal/EatMobGoal.h"
 #include "World/Actor/AI/Goal/FindUnderwaterTreasureGoal.h"
+#include "World/Actor/AI/Goal/GiveItemsToOwnerGoal.h"
 #include "World/Actor/AI/Goal/LayEggGoal.h"
+#include "World/Actor/AI/Goal/PickupItemsGoal.h"
 #include "World/Actor/AI/Goal/PlayDeadGoal.h"
 #include "World/Actor/AI/Goal/RandomSwimGoal.h"
 #include "World/Actor/AI/Goal/SwimUpForBreathGoal.h"
@@ -12,6 +14,7 @@
 #include "World/Actor/AI/Goal/TimerFlagGoal.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/KnockbackRules.h"
+#include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Mob/Hostile/AbstractSlimeActor.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Mob/Neutral/DolphinActor.h"
@@ -70,6 +73,53 @@ namespace {
             return *mob;
         }
     };
+
+    void allayCollectsAndReturnsMatchingItems(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        const NetworkIdentifier id("allay-owner", 9001);
+        ServerPlayer &player = arena.mOwner.getPlayers().try_emplace(id, id, 9001).first->second;
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.moveToLevel(*arena.mLevel);
+        player.setPosition(Vector3f(3.5f, 100.0f, 2.5f));
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.getInventoryManager().attach(&player, &arena.mOwner);
+        player.getInventory().setItemInHand(arena.mOwner.createItemStack("minecraft:apple", 2));
+
+        MobActor &allay = arena.spawn("minecraft:allay", Vector3f(2.5f, 100.0f, 2.5f));
+        allay.startDefinition(arena.mOwner);
+        require(allay.onInteract(arena.mOwner, player), "the allay did not accept the reference item");
+        require(allay.isOwnedBy(player) && player.getInventory().getItemInHand().mCount == 1,
+                "the allay did not remember its owner or took an incorrect count");
+
+        PickupItemsGoal pickup(0.6f, 32.0f, 2.2f, 0, false, nullptr, nullptr, true);
+        ItemActor *other = arena.mOwner.dropItem(*arena.mLevel, allay.getPosition(),
+                                                arena.mOwner.createItemStack("minecraft:carrot", 1), {}, 0);
+        require(other != nullptr && !pickup.canUse(arena.mOwner, allay), "the allay chose a different item type");
+        ItemActor *matches = arena.mOwner.dropItem(*arena.mLevel, allay.getPosition(),
+                                                  arena.mOwner.createItemStack("minecraft:apple", 4), {}, 0);
+        require(matches != nullptr && pickup.canUse(arena.mOwner, allay), "the allay ignored matching apples");
+        pickup.start(arena.mOwner, allay);
+        pickup.tick(arena.mOwner, allay);
+        require(allay.getEquipment().getInventoryItem(0).mCount == 4 && !other->isRemoved(),
+                "the allay did not preserve the collected count or picked up the wrong item");
+
+        const auto trigger = std::shared_ptr<json::Value>(json::parse(R"([{"event":"pickup_item_delay"}])"));
+        GiveItemsToOwnerGoal delivery(0.8f, 3.0f, 0.2f, 1.5f, "item_thrown", trigger);
+        require(delivery.canUse(arena.mOwner, allay), "the allay did not find its owner with items to deliver");
+        delivery.start(arena.mOwner, allay);
+        delivery.tick(arena.mOwner, allay);
+        require(allay.getEquipment().getInventoryItem(0).isAir()
+                        && allay.getEquipment().getSlot(MobEquipment::MAINHAND).mCount == 1,
+                "the allay failed to deliver the collected items or lost its reference item");
+        require(allay.getComponent("minecraft:behavior.pickup_items") == nullptr,
+                "the allay did not start its pickup delay after throwing");
+
+        player.getInventory().setItemInHand(ItemStack::air());
+        require(allay.onInteract(arena.mOwner, player) && !allay.isOwnedBy(player)
+                        && player.getInventory().getItemInHand().mCount == 1
+                        && allay.getEquipment().getSlot(MobEquipment::MAINHAND).isAir(),
+                "the allay did not return its reference item and release its owner");
+    }
 
     void dolphinSurfacesForBreath(const std::filesystem::path &directory) {
         Arena arena(directory);
@@ -468,6 +518,7 @@ int main() {
         std::filesystem::create_directories(directory);
         ServerPaths::setRoot(directory);
         EntityDefinitions::initialize();
+        allayCollectsAndReturnsMatchingItems(directory);
         dolphinSurfacesForBreath(directory);
         dolphinFollowsSwimmers(directory);
         dolphinBreachesAtAnOpenSurface(directory);
