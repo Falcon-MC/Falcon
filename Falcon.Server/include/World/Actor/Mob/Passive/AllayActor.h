@@ -10,6 +10,14 @@ public:
     using PassiveActor::PassiveActor;
     using PassiveActor::getPosition;
 
+    void tick(ServerNetworkHandler &owner) override;
+
+    bool onInteract(ServerNetworkHandler &owner, ServerPlayer &player) override;
+
+    Tag saveNbt() const override;
+
+    void loadNbt(const Tag &data) override;
+
     GameEventListener *getGameEventListener() override;
 
     std::optional<Vector3i> getFavoriteNoteBlock(ServerNetworkHandler &owner);
@@ -31,6 +39,8 @@ public:
     }
 
 private:
+    bool _hearsJukebox(Level &level) const;
+
     void handleGameEvent(Level &level, const GameEvent &event, const GameEventContext &context) override;
     bool getPosition(Level &level, Vector3f &position) const override;
     uint32_t getRange() const override;
@@ -38,4 +48,5 @@ private:
     std::optional<Vector3i> mFavoriteNoteBlock;
     const Level *mFavoriteLevel = nullptr;
     int64_t mFavoriteUntil = 0;
+    int32_t mDuplicationCooldown = 0;
 };

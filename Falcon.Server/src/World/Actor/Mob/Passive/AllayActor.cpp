@@ -1,7 +1,10 @@
 #include "World/Actor/Mob/Passive/AllayActor.h"
 
+#include "Core/Math/VectorMath.h"
 #include "Network/ServerNetworkHandler.h"
 #include "World/Actor/ActorClassRegistry.h"
+#include "World/Actor/Player/ServerPlayer.h"
+#include "World/Level/Block/Actor/JukeboxBlockActor.h"
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Level.h"
 #include "World/Level/Vibration/GameEvent.h"
@@ -10,6 +13,84 @@
 #include <cmath>
 
 FALCON_REGISTER_ACTOR(AllayActor, AllayActor::IDENTIFIER);
+
+namespace {
+    constexpr int32_t DUPLICATION_COOLDOWN = 5 * 60 * 20;
+    constexpr int32_t MUSIC_CHECK_TICKS = 10;
+    constexpr float MUSIC_RANGE = 10.0f;
+    constexpr const char *DUPLICATION_COOLDOWN_TAG = "AllayDuplicationCooldown";
+}
+
+void AllayActor::tick(ServerNetworkHandler &owner) {
+    PassiveActor::tick(owner);
+    if (mDuplicationCooldown > 0)
+        --mDuplicationCooldown;
+    if (!isAlive() || (owner.getCurrentTick() + getRuntimeId()) % MUSIC_CHECK_TICKS != 0)
+        return;
+
+    const bool dancing = _hearsJukebox(owner.getLevelFor(*this));
+    if (dancing != getFlags().get(ActorFlag::Dancing)) {
+        getFlags().set(ActorFlag::Dancing, dancing);
+        owner.syncActorFlags(*this);
+    }
+}
+
+bool AllayActor::onInteract(ServerNetworkHandler &owner, ServerPlayer &player) {
+    const ItemStack &held = player.getInventory().getItemInHand();
+    Level &level = owner.getLevelFor(*this);
+    if (held.isAir() || held.mDefinition->getIdentifier() != "minecraft:amethyst_shard" || !_hearsJukebox(level))
+        return PassiveActor::onInteract(owner, player);
+    if (mDuplicationCooldown > 0)
+        return true;
+
+    mDuplicationCooldown = DUPLICATION_COOLDOWN;
+    ServerActor *duplicate = owner.spawnActor(level, IDENTIFIER, getPosition(), [](ServerActor &actor) {
+        auto &allay = static_cast<AllayActor &>(actor);
+        allay.mDuplicationCooldown = DUPLICATION_COOLDOWN;
+        allay.getFlags().set(ActorFlag::Dancing, true);
+    });
+    if (duplicate == nullptr) {
+        mDuplicationCooldown = 0;
+        return false;
+    }
+
+    player.consumeOneHeldItem();
+    owner.playLevelSound(level, "chime.amethyst_block", getPosition(), getIdentifier());
+    owner.broadcastActorEvent(*this, EntityEventType::LoveHearts);
+    return true;
+}
+
+Tag AllayActor::saveNbt() const {
+    Tag data = PassiveActor::saveNbt();
+    data.putInt(DUPLICATION_COOLDOWN_TAG, mDuplicationCooldown);
+    return data;
+}
+
+void AllayActor::loadNbt(const Tag &data) {
+    PassiveActor::loadNbt(data);
+    mDuplicationCooldown = std::clamp(data.getInt(DUPLICATION_COOLDOWN_TAG, 0), 0, DUPLICATION_COOLDOWN);
+    getFlags().set(ActorFlag::Dancing, false);
+}
+
+bool AllayActor::_hearsJukebox(Level &level) const {
+    const Vector3f &position = getPosition();
+    const int32_t minX = (int32_t) std::floor(position.x - MUSIC_RANGE) >> 4;
+    const int32_t maxX = (int32_t) std::floor(position.x + MUSIC_RANGE) >> 4;
+    const int32_t minZ = (int32_t) std::floor(position.z - MUSIC_RANGE) >> 4;
+    const int32_t maxZ = (int32_t) std::floor(position.z + MUSIC_RANGE) >> 4;
+    bool playing = false;
+    for (int32_t x = minX; x <= maxX && !playing; ++x) {
+        for (int32_t z = minZ; z <= maxZ && !playing; ++z) {
+            level.getBlockActors().forEachInChunk(x, z, [&](BlockActor &blockActor) {
+                const auto *jukebox = dynamic_cast<const JukeboxBlockActor *>(&blockActor);
+                playing = playing || (jukebox != nullptr && jukebox->isPlaying()
+                          && VectorMath::distanceSquared(position, VectorMath::centerOf(jukebox->getPosition()))
+                             <= MUSIC_RANGE * MUSIC_RANGE);
+            });
+        }
+    }
+    return playing;
+}
 
 GameEventListener *AllayActor::getGameEventListener() {
     return getComponent("minecraft:vibration_listener") != nullptr ? this : nullptr;
