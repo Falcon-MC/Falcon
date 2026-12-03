@@ -4,9 +4,12 @@
 #include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Mob/Component/MobShareables.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Inventory/PlayerInventory.h"
 #include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Core/Math/VectorMath.h"
+
+#include <algorithm>
 
 namespace {
     const int32_t REPATH_INTERVAL = 10;
@@ -16,16 +19,17 @@ namespace {
 
 PickupItemsGoal::PickupItemsGoal(float speed, float maxDistance, float goalRadius, int32_t hurtCooldownTicks,
                                  bool stopIfHolding, std::shared_ptr<json::Value> onStart,
-                                 std::shared_ptr<json::Value> onEnd)
+                                 std::shared_ptr<json::Value> onEnd, bool matchHeldItem)
         : mSpeed(speed), mMaxDistance(maxDistance), mGoalRadius(goalRadius), mHurtCooldownTicks(hurtCooldownTicks),
-          mStopIfHolding(stopIfHolding), mOnStart(std::move(onStart)), mOnEnd(std::move(onEnd)) {
+          mStopIfHolding(stopIfHolding), mMatchHeldItem(matchHeldItem), mOnStart(std::move(onStart)),
+          mOnEnd(std::move(onEnd)) {
     setRequiredControlFlags((uint8_t) GoalControlFlag::Move);
 }
 
 bool PickupItemsGoal::_isAvailable(ServerNetworkHandler &owner, const MobActor &mob, const ItemActor &item) const {
     return !item.isRemoved() && item.canPickup() && item.sharesLevelWith(mob)
            && distanceSquared(item.getPosition(), mob.getPosition()) <= mMaxDistance * mMaxDistance
-           && MobShareables::wants(owner, mob, item.getItem());
+           && (mMatchHeldItem ? _matchingPickupCount(mob, item) > 0 : MobShareables::wants(owner, mob, item.getItem()));
 }
 
 ItemActor *PickupItemsGoal::_findItem(ServerNetworkHandler &owner, const MobActor &mob) const {
@@ -101,17 +105,37 @@ void PickupItemsGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     mob.getNavigation().moveTo(item->getPosition(), mSpeed);
 }
 
+int PickupItemsGoal::_matchingPickupCount(const MobActor &mob, const ItemActor &item) const {
+    const ItemStack &stack = item.getItem();
+    const MobEquipment &equipment = mob.getEquipment();
+    if (!PlayerInventory::canStack(equipment.getSlot(MobEquipment::MAINHAND), stack))
+        return 0;
+
+    const int limit = PlayerInventory::getMaxStackSize(stack);
+    int room = 0;
+    for (int slot = 0; slot < mob.getInventoryCapacity(); ++slot) {
+        const ItemStack &stored = equipment.getInventoryItem(slot);
+        if (stored.isAir())
+            return std::min(limit, stack.mCount);
+        if (PlayerInventory::canStack(stored, stack))
+            room = std::max(room, limit - stored.mCount);
+    }
+    return std::min(room, stack.mCount);
+}
+
 void PickupItemsGoal::_pickUp(ServerNetworkHandler &owner, MobActor &mob, ItemActor &item) {
-    ItemStack single = item.getItem();
-    single.mCount = 1;
-    if (owner.getScriptEngine().beforeEntityItemPickup(mob, item, single))
+    ItemStack pickedUp = item.getItem();
+    pickedUp.mCount = mMatchHeldItem ? _matchingPickupCount(mob, item) : 1;
+    if (pickedUp.mCount <= 0 || owner.getScriptEngine().beforeEntityItemPickup(mob, item, pickedUp))
         return;
-    if (!MobShareables::take(owner, mob, single))
+    const bool stored = mMatchHeldItem ? mob.getEquipment().addInventoryItem(pickedUp, mob.getInventoryCapacity())
+                                       : MobShareables::take(owner, mob, pickedUp);
+    if (!stored)
         return;
-    owner.getScriptEngine().onEntityItemPickup(mob, single);
+    owner.getScriptEngine().onEntityItemPickup(mob, pickedUp);
 
     ItemStack &remaining = item.getItem();
-    remaining.mCount -= 1;
+    remaining.mCount -= pickedUp.mCount;
     if (remaining.mCount <= 0)
         ItemActorHandler::collect(owner, item, mob);
     else

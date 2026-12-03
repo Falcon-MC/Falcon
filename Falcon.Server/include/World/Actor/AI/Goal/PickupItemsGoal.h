@@ -12,7 +12,7 @@ class PickupItemsGoal : public Goal {
 public:
     PickupItemsGoal(float speed, float maxDistance, float goalRadius, int32_t hurtCooldownTicks,
                     bool stopIfHolding = false, std::shared_ptr<json::Value> onStart = nullptr,
-                    std::shared_ptr<json::Value> onEnd = nullptr);
+                    std::shared_ptr<json::Value> onEnd = nullptr, bool matchHeldItem = false);
 
     bool canUse(ServerNetworkHandler &owner, MobActor &mob) override;
 
@@ -31,6 +31,8 @@ private:
 
     ItemActor *_currentItem(ServerNetworkHandler &owner) const;
 
+    int _matchingPickupCount(const MobActor &mob, const ItemActor &item) const;
+
     void _pickUp(ServerNetworkHandler &owner, MobActor &mob, ItemActor &item);
 
     float mSpeed;
@@ -38,6 +40,7 @@ private:
     float mGoalRadius;
     int32_t mHurtCooldownTicks;
     bool mStopIfHolding;
+    bool mMatchHeldItem;
     std::shared_ptr<json::Value> mOnStart;
     std::shared_ptr<json::Value> mOnEnd;
     uint64_t mItemRuntimeId = 0;
