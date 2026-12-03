@@ -14,6 +14,7 @@
 #include "World/Actor/AI/Goal/RandomLookAroundAndSitGoal.h"
 #include "World/Actor/AI/Goal/RandomSwimGoal.h"
 #include "World/Actor/AI/Goal/ScaredGoal.h"
+#include "World/Actor/AI/Goal/RollGoal.h"
 #include "World/Actor/AI/Goal/StalkAndPounceGoal.h"
 #include "World/Actor/AI/Goal/SneezeGoal.h"
 #include "World/Actor/AI/Goal/SwimUpForBreathGoal.h"
@@ -754,6 +755,27 @@ namespace {
                 "the breeding hook did not reselect pregnancy while keeping the chosen mate event");
     }
 
+    void pandaRollsForwardInTimedBounces(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &panda = arena.spawn("minecraft:panda", Vector3f(2.5f, 100.0f, 2.5f));
+        panda.setOnGround(true);
+        RollGoal roll(1.0f);
+        require(roll.canUse(arena.mOwner, panda), "the panda could not roll on dry ground");
+        roll.start(arena.mOwner, panda);
+        roll.tick(arena.mOwner, panda);
+        require(panda.getFlags().get(ActorFlag::Rolling) && closeTo(panda.getMotion().y, 0.27f)
+                        && closeTo(panda.getMotion().z, panda.isBaby() ? 0.1f : 0.2f),
+                "the panda did not start rolling in its facing direction");
+        for (int32_t tick = 1; tick <= 7; ++tick)
+            roll.tick(arena.mOwner, panda);
+        require(closeTo(panda.getMotion().z, 0.0f), "the roll did not pause for its second bounce");
+        for (int32_t tick = 8; tick <= 32; ++tick)
+            roll.tick(arena.mOwner, panda);
+        require(!roll.canContinueToUse(arena.mOwner, panda), "the panda rolled past the final tick");
+        roll.stop(arena.mOwner, panda);
+        require(!panda.getFlags().get(ActorFlag::Rolling), "the rolling flag remained set after the goal stopped");
+    }
+
     void frogLaysOverSourceWater(const std::filesystem::path &directory) {
         Arena arena(directory);
         for (int32_t x = 0; x < 5; ++x) {
@@ -1071,6 +1093,7 @@ int main() {
         aquaticGoalsRunThroughTheRegistry(directory);
         turtleLaysOnSand(directory);
         frogBreedingEnablesEggLaying(directory);
+        pandaRollsForwardInTimedBounces(directory);
         frogLaysOverSourceWater(directory);
         frogspawnHatches(directory);
         effectImmunity(directory);
