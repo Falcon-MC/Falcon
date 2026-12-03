@@ -16,7 +16,9 @@
 #include <unistd.h>
 #endif
 
+#include <algorithm>
 #include <array>
+#include <cctype>
 #include <chrono>
 #include <filesystem>
 #include <cstdio>
@@ -100,7 +102,7 @@ bool LiveToken::isValid() const {
 }
 
 LiveAuthentication::LiveAuthentication(const XboxLiveConfig &config, const std::string &cacheFilePath)
-        : mConfig(config), mCacheFilePath(cacheFilePath), mCancel(nullptr) {
+        : mConfig(config), mCacheFilePath(cacheFilePath) {
     loadCache();
 }
 
@@ -110,12 +112,36 @@ void LiveAuthentication::setDeviceCodeCallback(const DeviceCodeCallback &callbac
 }
 
 void LiveAuthentication::setCancelFlag(const std::atomic<bool> *cancel) {
+    mCancel.store(cancel);
+}
+
+void LiveAuthentication::setCacheStorage(const CacheStorage &storage) {
     std::lock_guard<std::mutex> guard(mMutex);
-    mCancel = cancel;
+    if (storage.load || storage.save || storage.clear)
+        mCacheStorage = storage;
+    else
+        mCacheStorage.reset();
+    mToken = LiveToken();
+    _loadCache();
+}
+
+const std::atomic<bool> *LiveAuthentication::getCancelFlag() const {
+    return mCancel.load();
+}
+
+void LiveAuthentication::setDeviceCodeEnabled(bool enabled) {
+    std::lock_guard<std::mutex> guard(mMutex);
+    mDeviceCodeEnabled = enabled;
+}
+
+void LiveAuthentication::setDeviceCodeDetailsCallback(const DeviceCodeDetailsCallback &callback) {
+    std::lock_guard<std::mutex> guard(mMutex);
+    mDeviceCodeDetailsCallback = callback;
 }
 
 bool LiveAuthentication::_isCancelled() const {
-    return mCancel != nullptr && mCancel->load();
+    const auto *cancel = getCancelFlag();
+    return cancel != nullptr && cancel->load();
 }
 
 bool LiveAuthentication::_parseTokenResponse(const std::string &body, LiveToken &outToken,
@@ -157,17 +183,56 @@ bool LiveAuthentication::_parseTokenResponse(const std::string &body, LiveToken 
 }
 
 bool LiveAuthentication::requestDeviceCodeToken(LiveToken &outToken, std::string &outError) {
+    std::lock_guard<std::mutex> guard(mMutex);
+    return _requestDeviceCodeToken(outToken, outError);
+}
+
+bool LiveAuthentication::_requestDeviceCodeToken(LiveToken &outToken, std::string &outError) {
+    // An invalidated grant needs a NEW interactive session, not more polls of
+    // the rejected code. Recover once and publish the replacement to the UI.
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        bool restartRequired = false;
+        if (_pollDeviceCodeToken(outToken, outError, restartRequired)) {
+            outError.clear();
+            return true;
+        }
+        if (!restartRequired || _isCancelled()) return false;
+    }
+    return false;
+}
+
+bool LiveAuthentication::_pollDeviceCodeToken(LiveToken &outToken, std::string &outError, bool &restartRequired) {
     HttpClient::Headers fields;
     fields.emplace_back("client_id", mConfig.mClientId);
     fields.emplace_back("scope", LIVE_SCOPE);
     fields.emplace_back("response_type", "device_code");
 
     HttpResponse response;
-    if (!HttpClient::post(LIVE_CONNECT_URL, formHeaders(), HttpClient::encodeForm(fields), response, outError))
-        return false;
+    bool received = false;
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        if (_isCancelled()) {
+            outError = "Microsoft authentication was cancelled";
+            return false;
+        }
+        received = HttpClient::post(LIVE_CONNECT_URL, formHeaders(), HttpClient::encodeForm(fields), response,
+                                    outError, HttpClient::DEFAULT_TIMEOUT_MS, getCancelFlag());
+        if (received && response.mStatus != 429 && response.mStatus < 500) break;
+        if (attempt == 2) break;
+        for (int waited = 0; waited < (attempt + 1) * 1000; waited += POLL_STEP_MS) {
+            if (_isCancelled()) {
+                outError = "Microsoft authentication was cancelled";
+                return false;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(POLL_STEP_MS));
+        }
+    }
+    if (!received) return false;
 
     if (response.mStatus != 200) {
         outError = "POST " + std::string(LIVE_CONNECT_URL) + ": status " + std::to_string(response.mStatus);
+        const auto problem = json::parse(response.mBody);
+        const auto *description = problem ? problem->get("error_description") : nullptr;
+        if (description && !description->string().empty()) outError += ": " + description->string();
         return false;
     }
 
@@ -183,21 +248,40 @@ bool LiveAuthentication::requestDeviceCodeToken(LiveToken &outToken, std::string
     const json::Value *interval = root->get("interval");
     const json::Value *expiresIn = root->get("expires_in");
 
-    if (userCode == nullptr || deviceCode == nullptr || verificationUri == nullptr) {
+    if (userCode == nullptr || deviceCode == nullptr || verificationUri == nullptr ||
+        userCode->string().empty() || deviceCode->string().empty() || verificationUri->string().empty()) {
         outError = "device code response is missing fields";
         return false;
     }
 
-    const int intervalSeconds = interval != nullptr && interval->integer() > 0 ? interval->integer() : 5;
-    const int64_t deadline = AuthenticationUtils::currentUnixTime() +
-                             (expiresIn != nullptr && expiresIn->integer() > 0 ? expiresIn->integer() : 900);
+    int intervalSeconds = interval != nullptr && interval->integer() > 0 ? std::min(interval->integer(), 3600) : 5;
+    const int lifetime = expiresIn != nullptr && expiresIn->integer() > 0 ? expiresIn->integer() : 900;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(lifetime);
 
-    if (mDeviceCodeCallback != nullptr) {
+    if (mDeviceCodeDetailsCallback != nullptr) {
+        mDeviceCodeDetailsCallback(verificationUri->string(), userCode->string(), lifetime, intervalSeconds);
+    } else if (mDeviceCodeCallback != nullptr) {
         mDeviceCodeCallback(verificationUri->string(), userCode->string());
     } else {
         LOG_INFO(LogAreaID::Network, "Authenticate at %s using the code %s.", verificationUri->string().c_str(),
                  userCode->string().c_str());
     }
+
+    // Keep Microsoft's device-session cookies only for this session and host.
+    // Do not forward Set-Cookie attributes or retain them with account tokens.
+    auto pollHeaders = formHeaders();
+    std::string cookies;
+    for (const auto &header : response.mHeaders) {
+        std::string name = header.first;
+        std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return std::tolower(c); });
+        if (name != "set-cookie") continue;
+        const auto pair = header.second.substr(0, header.second.find(';'));
+        const auto equals = pair.find('=');
+        if (equals == std::string::npos || equals == 0 || pair.find_first_of("\r\n") != std::string::npos) continue;
+        if (!cookies.empty()) cookies += "; ";
+        cookies += pair;
+    }
+    if (!cookies.empty()) pollHeaders.emplace_back("Cookie", cookies);
 
     HttpClient::Headers pollFields;
     pollFields.emplace_back("client_id", mConfig.mClientId);
@@ -207,6 +291,10 @@ bool LiveAuthentication::requestDeviceCodeToken(LiveToken &outToken, std::string
 
     for (;;) {
         for (int waited = 0; waited < intervalSeconds * 1000; waited += POLL_STEP_MS) {
+            if (std::chrono::steady_clock::now() >= deadline) {
+                outError = "device code expired before authentication completed";
+                return false;
+            }
             if (_isCancelled()) {
                 outError = "device authentication cancelled";
                 return false;
@@ -215,29 +303,51 @@ bool LiveAuthentication::requestDeviceCodeToken(LiveToken &outToken, std::string
             std::this_thread::sleep_for(std::chrono::milliseconds(POLL_STEP_MS));
         }
 
-        if (AuthenticationUtils::currentUnixTime() > deadline) {
+        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+            deadline - std::chrono::steady_clock::now()).count();
+        if (remaining <= 0) {
             outError = "device code expired before authentication completed";
             return false;
         }
 
         HttpResponse poll;
-        if (!HttpClient::post(LIVE_TOKEN_URL, formHeaders(), pollBody, poll, outError))
-            return false;
+        if (!HttpClient::post(LIVE_TOKEN_URL, pollHeaders, pollBody, poll, outError,
+                              static_cast<int>(std::min<int64_t>(remaining, HttpClient::DEFAULT_TIMEOUT_MS)), getCancelFlag())) {
+            if (_isCancelled()) return false;
+            // A temporary network failure must not invalidate the displayed code.
+            intervalSeconds = std::max(intervalSeconds, std::min(intervalSeconds * 2, 60));
+            continue;
+        }
+        if (poll.mStatus == 429 || poll.mStatus >= 500) {
+            intervalSeconds += 5;
+            continue;
+        }
 
         XboxLiveAuthentication::updateServerTime(poll);
 
         std::string errorCode;
         std::string errorDescription;
 
-        if (_parseTokenResponse(poll.mBody, outToken, errorCode, errorDescription)) {
+        const bool parsed = _parseTokenResponse(poll.mBody, outToken, errorCode, errorDescription);
+        if (poll.mStatus == 200 && parsed) {
             LOG_INFO(LogAreaID::Network, "Authentication successful.");
             return true;
         }
 
-        if (errorCode == "authorization_pending")
+        if (errorCode == "authorization_pending") continue;
+        if (errorCode == "slow_down") {
+            intervalSeconds += 5;
             continue;
+        }
 
-        outError = "error polling for device auth: " + errorCode + ": " + errorDescription;
+        if (errorCode == "invalid_grant" || errorCode == "interaction_required") {
+            restartRequired = true;
+            outError = "Microsoft rejected the sign-in session. Try signing in again and complete all Microsoft approval steps. (HTTP "
+                + std::to_string(poll.mStatus) + ", " + errorCode + "): " + errorDescription;
+            return false;
+        }
+
+        outError = "error polling for device auth (HTTP " + std::to_string(poll.mStatus) + "): " + errorCode + ": " + errorDescription;
         return false;
     }
 }
@@ -250,7 +360,7 @@ bool LiveAuthentication::refreshToken(const LiveToken &token, LiveToken &outToke
     fields.emplace_back("refresh_token", token.mRefreshToken);
 
     HttpResponse response;
-    if (!HttpClient::post(LIVE_TOKEN_URL, formHeaders(), HttpClient::encodeForm(fields), response, outError))
+    if (!HttpClient::post(LIVE_TOKEN_URL, formHeaders(), HttpClient::encodeForm(fields), response, outError, HttpClient::DEFAULT_TIMEOUT_MS, getCancelFlag()))
         return false;
 
     XboxLiveAuthentication::updateServerTime(response);
@@ -258,18 +368,24 @@ bool LiveAuthentication::refreshToken(const LiveToken &token, LiveToken &outToke
     std::string errorCode;
     std::string errorDescription;
 
-    if (response.mStatus != 200 || !_parseTokenResponse(response.mBody, outToken, errorCode, errorDescription)) {
-        outError = "POST " + std::string(LIVE_TOKEN_URL) + ": refresh error: " + errorCode;
+    const bool parsed = _parseTokenResponse(response.mBody, outToken, errorCode, errorDescription);
+    if (response.mStatus != 200 || !parsed) {
+        outError = "POST " + std::string(LIVE_TOKEN_URL) + ": refresh error (HTTP " + std::to_string(response.mStatus) + "): " + errorCode + ": " + errorDescription;
         return false;
     }
 
     return true;
 }
 
-bool LiveAuthentication::getToken(LiveToken &outToken, std::string &outError) {
+bool LiveAuthentication::getToken(LiveToken &outToken, std::string &outError, bool forceDeviceCode) {
     std::lock_guard<std::mutex> guard(mMutex);
 
-    if (mToken.isValid()) {
+    if (_isCancelled()) {
+        outError = "Microsoft authentication was cancelled";
+        return false;
+    }
+    if (!forceDeviceCode && mToken.isValid()) {
+        outError.clear();
         outToken = mToken;
         return true;
     }
@@ -277,7 +393,7 @@ bool LiveAuthentication::getToken(LiveToken &outToken, std::string &outError) {
     LiveToken token;
     bool obtained = false;
 
-    if (!mToken.mRefreshToken.empty()) {
+    if (!forceDeviceCode && !mToken.mRefreshToken.empty()) {
         std::string refreshError;
         obtained = refreshToken(mToken, token, refreshError);
 
@@ -285,28 +401,50 @@ bool LiveAuthentication::getToken(LiveToken &outToken, std::string &outError) {
             LOG_WARN(LogAreaID::Network, "Could not refresh the cached Live token: %s", refreshError.c_str());
     }
 
-    if (!obtained && !requestDeviceCodeToken(token, outError))
+    if (_isCancelled()) {
+        outError = "Microsoft authentication was cancelled";
+        return false;
+    }
+    if (!obtained && !forceDeviceCode && !mDeviceCodeEnabled) {
+        outError = "Microsoft session expired. Sign in again to continue.";
+        return false;
+    }
+
+    if (!obtained && !_requestDeviceCodeToken(token, outError))
         return false;
 
+    outError.clear();
     mToken = token;
-    saveCache();
+    _saveCache();
 
     outToken = mToken;
     return true;
 }
 
 bool LiveAuthentication::loadCache() {
-    if (mCacheFilePath.empty())
-        return false;
+    std::lock_guard<std::mutex> guard(mMutex);
+    return _loadCache();
+}
 
-    std::ifstream file(mCacheFilePath, std::ios::binary);
-    if (!file)
-        return false;
+bool LiveAuthentication::_loadCache() {
+    std::string content;
+    if (mCacheStorage) {
+        if (!mCacheStorage->load || !mCacheStorage->load(content))
+            return false;
+    } else {
+        if (mCacheFilePath.empty())
+            return false;
 
-    std::stringstream content;
-    content << file.rdbuf();
+        std::ifstream file(mCacheFilePath, std::ios::binary);
+        if (!file)
+            return false;
 
-    std::unique_ptr<json::Value> root = json::parse(content.str());
+        std::stringstream stream;
+        stream << file.rdbuf();
+        content = stream.str();
+    }
+
+    std::unique_ptr<json::Value> root = json::parse(content);
     if (root == nullptr || !root->isObject())
         return false;
 
@@ -323,20 +461,29 @@ bool LiveAuthentication::loadCache() {
 }
 
 bool LiveAuthentication::saveCache() const {
-    if (mCacheFilePath.empty())
-        return false;
+    std::lock_guard<std::mutex> guard(mMutex);
+    return _saveCache();
+}
 
+bool LiveAuthentication::_saveCache() const {
     const std::string contents = "{\"access_token\":\"" + json::escape(mToken.mAccessToken)
                                  + "\",\"refresh_token\":\"" + json::escape(mToken.mRefreshToken)
                                  + "\",\"token_type\":\"" + json::escape(mToken.mTokenType)
                                  + "\",\"expiry\":" + std::to_string(mToken.mExpiry) + "}";
-    return writePrivateCache(mCacheFilePath, contents);
+    if (mCacheStorage)
+        return mCacheStorage->save && mCacheStorage->save(contents);
+
+    return !mCacheFilePath.empty() && writePrivateCache(mCacheFilePath, contents);
 }
 
 void LiveAuthentication::clearCache() {
     std::lock_guard<std::mutex> guard(mMutex);
     mToken = LiveToken();
 
-    if (!mCacheFilePath.empty())
+    if (mCacheStorage) {
+        if (mCacheStorage->clear)
+            mCacheStorage->clear();
+    } else if (!mCacheFilePath.empty()) {
         std::remove(mCacheFilePath.c_str());
+    }
 }

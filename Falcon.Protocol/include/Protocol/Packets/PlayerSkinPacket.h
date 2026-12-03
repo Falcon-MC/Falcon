@@ -31,4 +31,6 @@ public:
     std::string mNewSkinName;
     std::string mOldSkinName;
     bool mTrustedSkin = false;
+    // client updates leave the trust string unset and omit the trailing bool
+    bool mClientAuthored = false;
 };
