@@ -164,6 +164,7 @@ void Level::_detachActors() {
     const auto actors = std::as_const(*mActorRegistry).view<const ActorComponent>();
     for (const entt::entity entity: actors) {
         Actor &actor = *actors.get<const ActorComponent>(entity).mActor;
+        actor._detachLevelEntityState();
         actor._resetLevelEntity();
         actor.mEventBus = nullptr;
     }

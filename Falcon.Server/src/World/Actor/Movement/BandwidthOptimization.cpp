@@ -1,58 +1,38 @@
 #include "World/Actor/Movement/BandwidthOptimization.h"
 
-#include "Core/Json/Json.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/EntityFilter.h"
 #include "World/Actor/Mob/MobActor.h"
 
 #include <algorithm>
-#include <memory>
 
 namespace {
-    const char *const COMPONENT = "minecraft:conditional_bandwidth_optimization";
     // the game keeps three quarters of max_dropped_ticks as the widest gap
     const float GAP_SCALE = 0.75f;
-
-    void readValues(const json::Value &entry, BandwidthOptimization::Values &values) {
-        BandwidthOptimization::Values read;
-        if (const json::Value *distance = entry.get("max_optimized_distance"))
-            read.mMaxOptimizedDistance = (float) distance->number(read.mMaxOptimizedDistance);
-        if (const json::Value *dropped = entry.get("max_dropped_ticks"))
-            read.mMaxDroppedTicks = (int64_t) dropped->number((double) read.mMaxDroppedTicks);
-        if (const json::Value *hints = entry.get("use_motion_prediction_hints"))
-            read.mUseMotionPredictionHints = hints->boolean(false);
-        values = read;
-    }
-
-    const json::Value *componentOf(const ServerActor &actor) {
-        if (const MobActor *mob = dynamic_cast<const MobActor *>(&actor))
-            return mob->getComponent(COMPONENT);
-        const json::Value *definition = EntityDefinitions::find(actor.getIdentifier());
-        const json::Value *components = definition == nullptr ? nullptr : definition->get("components");
-        return components == nullptr ? nullptr : components->get(COMPONENT);
-    }
 }
 
 bool BandwidthOptimization::valuesOf(ServerNetworkHandler &owner, const ServerActor &actor, Values &values) {
-    const json::Value *component = componentOf(actor);
-    if (component == nullptr)
-        return false;
-
-    values = Values();
-    if (const json::Value *defaults = component->get("default_values"))
-        readValues(*defaults, values);
-
-    // the first entry whose filters hold for the actor replaces the defaults
-    const json::Value *conditional = component->get("conditional_values");
-    if (conditional == nullptr || !conditional->isArray())
-        return true;
-    for (const std::unique_ptr<json::Value> &entry: conditional->mArray) {
-        const json::Value *filters = entry->get("conditional_values");
-        if (filters != nullptr && !EntityFilter::test(*filters, owner, actor))
-            continue;
-        readValues(*entry, values);
-        break;
+    using Settings = EntityDefinitions::BandwidthSettings;
+    const Settings *settings;
+    if (const auto *mob = dynamic_cast<const MobActor *>(&actor)) {
+        settings = mob->_fields<Settings>(EntityDefinitions::ComponentId::BandwidthOptimization);
+        if (settings == nullptr)
+            return false;
+    } else {
+        const auto *definition = EntityDefinitions::findCompiled(EntityDefinitions::find(actor.getIdentifier()));
+        if (definition == nullptr || !definition->mBaseBandwidthIndex)
+            return false;
+        settings = &std::get<Settings>(definition->mBase[*definition->mBaseBandwidthIndex].mFields);
     }
+
+    // The first entry whose filters hold for the actor replaces the defaults.
+    for (const auto &rule: settings->mRules) {
+        if (rule.mFilter == nullptr || EntityFilter::test(*rule.mFilter, owner, actor)) {
+            values = rule.mValues;
+            return true;
+        }
+    }
+    values = settings->mDefaults;
     return true;
 }
 

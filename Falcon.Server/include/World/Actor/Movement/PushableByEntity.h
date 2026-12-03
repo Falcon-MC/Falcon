@@ -2,6 +2,7 @@
 
 #include "Core/Json/Json.h"
 #include "Core/Math/Vector3f.h"
+#include "World/Actor/Definition/EntityFilter.h"
 
 #include <cstdint>
 #include <optional>
@@ -39,7 +40,7 @@ struct PushableByEntityPreset {
     bool mPlaySound = false;
     float mSoundImpulseThreshold = 0.0f;
     int32_t mSoundCooldownTicks = 0;
-    const json::Value *mFilters = nullptr;
+    std::shared_ptr<const EntityFilter::Group> mFilters;
 
     static PushableByEntityPreset read(const json::Value &preset);
 };

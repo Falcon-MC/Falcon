@@ -594,6 +594,11 @@ public:
     float computeFallDamage(float distance) const;
 
 protected:
+    // Populate only the candidate so a failed attachment leaves the source intact.
+    virtual void _transferLevelEntityState(entt::handle destination) const;
+    virtual void _commitLevelEntityState() noexcept {}
+    virtual void _detachLevelEntityState() noexcept {}
+
     const ActorSize *storedNominalSize() const {
         if (mNominalDimensions != nullptr)
             return &mNominalDimensions->mSize;

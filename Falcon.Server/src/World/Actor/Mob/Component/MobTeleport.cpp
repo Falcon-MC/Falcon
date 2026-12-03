@@ -10,22 +10,14 @@
 #include "World/Level/Level.h"
 #include "World/Level/Vibration/GameEvent.h"
 
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <random>
 
 namespace {
-    const char *const COMPONENT = "minecraft:teleport";
-    const float TICKS_PER_SECOND = 20.0f;
-    // the definition's defaults
-    const bool DEFAULT_RANDOM_TELEPORTS = true;
-    const float DEFAULT_MIN_TIME = 0.0f;
-    const float DEFAULT_MAX_TIME = 20.0f;
-    const Vector3f DEFAULT_CUBE(32.0f, 16.0f, 32.0f);
-    const float DEFAULT_TARGET_DISTANCE = 16.0f;
-    const float DEFAULT_TARGET_CHANCE = 1.0f;
-    const float DEFAULT_LIGHT_CHANCE = 0.01f;
-    const float DEFAULT_DARK_CHANCE = 0.01f;
     // brighter than this counts as daylight, when the sky is in view
     const float DAYLIGHT_BRIGHTNESS = 0.5f;
     const float MAX_LIGHT = 15.0f;
@@ -48,29 +40,6 @@ namespace {
 
     float nextFloat() {
         return std::uniform_real_distribution<float>(0.0f, 1.0f)(teleportRandom());
-    }
-
-    float numberOf(const json::Value &component, const char *key, float fallback) {
-        const json::Value *value = component.get(key);
-        return value == nullptr ? fallback : (float) value->number(fallback);
-    }
-
-    bool flagOf(const json::Value &component, const char *key, bool fallback) {
-        const json::Value *value = component.get(key);
-        return value == nullptr ? fallback : value->boolean(fallback);
-    }
-
-    Vector3f cubeOf(const json::Value &component) {
-        const json::Value *cube = component.get("random_teleport_cube");
-        if (cube == nullptr || cube->mArray.size() < 3)
-            return DEFAULT_CUBE;
-        return Vector3f((float) cube->mArray[0]->number(DEFAULT_CUBE.x),
-                        (float) cube->mArray[1]->number(DEFAULT_CUBE.y),
-                        (float) cube->mArray[2]->number(DEFAULT_CUBE.z));
-    }
-
-    int32_t ticksOf(const json::Value &component, const char *key, float fallback) {
-        return (int32_t) (numberOf(component, key, fallback) * TICKS_PER_SECOND);
     }
 
     float brightnessAt(Level &level, const Vector3i &block) {
@@ -139,11 +108,10 @@ namespace {
         return Vector3f(position.x + x, position.y + y, position.z + z);
     }
 
-    bool dodges(ServerNetworkHandler &owner, const MobActor &mob, const json::Value &component,
+    bool dodges(ServerNetworkHandler &owner, const MobActor &mob, const EntityDefinitions::Teleport &teleport,
                 const ServerActor &projectile) {
-        const json::Value *filter = component.get("projectile_filter");
-        if (filter != nullptr)
-            return EntityFilter::test(*filter, owner, mob, &projectile);
+        if (teleport.mProjectileFilter != nullptr)
+            return EntityFilter::test(*teleport.mProjectileFilter, owner, mob, &projectile);
         for (const char *family: UNDODGED_FAMILIES) {
             if (EntityFilter::hasFamily(projectile, family))
                 return false;
@@ -162,12 +130,12 @@ namespace {
 
 // daylight under open sky, else darkness, may send it off; a far target pulls it closer; else the timer runs
 void MobTeleport::tick(ServerNetworkHandler &owner, MobActor &mob) {
-    const json::Value *component = mob.getComponent(COMPONENT);
-    if (component == nullptr || !mob.isAlive())
+    const auto *teleport = mob._fields<EntityDefinitions::Teleport>(EntityDefinitions::ComponentId::Teleport);
+    if (teleport == nullptr || !mob.isAlive())
         return;
 
-    const float lightChance = numberOf(*component, "light_teleport_chance", DEFAULT_LIGHT_CHANCE);
-    const float darkChance = numberOf(*component, "dark_teleport_chance", DEFAULT_DARK_CHANCE);
+    const float lightChance = teleport->mLightChance;
+    const float darkChance = teleport->mDarkChance;
     if (lightChance > 0.0f || darkChance > 0.0f) {
         Level &level = owner.getLevelFor(mob);
         const Vector3f position = mob.getPosition();
@@ -191,36 +159,37 @@ void MobTeleport::tick(ServerNetworkHandler &owner, MobActor &mob) {
         const float dx = to.x - from.x;
         const float dy = to.y - from.y;
         const float dz = to.z - from.z;
-        const float distance = numberOf(*component, "target_distance", DEFAULT_TARGET_DISTANCE);
-        if (dx * dx + dy * dy + dz * dz > distance * distance
-            && numberOf(*component, "target_teleport_chance", DEFAULT_TARGET_CHANCE) > nextFloat())
+        if (dx * dx + dy * dy + dz * dz > teleport->mTargetDistanceSquared && teleport->mTargetChance > nextFloat())
             _teleportTowards(owner, mob, Vector3f(to.x, to.y + eyeHeightOf(*target), to.z));
         return;
     }
 
-    if (!flagOf(*component, "random_teleports", DEFAULT_RANDOM_TELEPORTS))
+    if (!teleport->mRandomTeleports)
         return;
 
-    if (mCountdown > 1) {
-        --mCountdown;
+    const auto entity = mob.getLevelEntity();
+    if (!entity && !mob.mDetachedTeleport)
+        mob.mDetachedTeleport.emplace();
+    auto &state = entity ? entity.get_or_emplace<MobTeleportStateComponent>() : *mob.mDetachedTeleport;
+    if (state.mCountdown > 1) {
+        --state.mCountdown;
         return;
     }
 
-    const int32_t minimum = ticksOf(*component, "min_random_teleport_time", DEFAULT_MIN_TIME);
-    const int32_t maximum = ticksOf(*component, "max_random_teleport_time", DEFAULT_MAX_TIME);
-    mCountdown = minimum;
+    const int32_t minimum = teleport->mMinimumTicks;
+    const int32_t maximum = teleport->mMaximumTicks;
+    state.mCountdown = minimum;
     if (maximum > minimum)
-        mCountdown += std::uniform_int_distribution<int32_t>(0, maximum - minimum - 1)(teleportRandom());
+        state.mCountdown += std::uniform_int_distribution<int32_t>(0, maximum - minimum - 1)(teleportRandom());
     randomTeleport(owner, mob);
 }
 
 bool MobTeleport::dodge(ServerNetworkHandler &owner, MobActor &mob, const ServerActor &projectile) {
-    const json::Value *component = mob.getComponent(COMPONENT);
-    if (component == nullptr || !flagOf(*component, "teleports_on_projectile_hit", false)
-        || !dodges(owner, mob, *component, projectile))
+    const auto *teleport = mob._fields<EntityDefinitions::Teleport>(EntityDefinitions::ComponentId::Teleport);
+    if (teleport == nullptr || !teleport->mDodgeProjectiles || !dodges(owner, mob, *teleport, projectile))
         return false;
 
-    const Vector3f cube = cubeOf(*component);
+    const Vector3f cube = teleport->mRandomCube;
     for (int32_t attempt = 0; attempt < DODGE_ATTEMPTS; ++attempt) {
         if (teleportTo(owner, mob, randomSpot(mob, cube)))
             return true;
@@ -229,10 +198,8 @@ bool MobTeleport::dodge(ServerNetworkHandler &owner, MobActor &mob, const Server
 }
 
 bool MobTeleport::randomTeleport(ServerNetworkHandler &owner, MobActor &mob) {
-    const json::Value *component = mob.getComponent(COMPONENT);
-    if (component == nullptr)
-        return false;
-    return teleportTo(owner, mob, randomSpot(mob, cubeOf(*component)));
+    const auto *teleport = mob._fields<EntityDefinitions::Teleport>(EntityDefinitions::ComponentId::Teleport);
+    return teleport != nullptr && teleportTo(owner, mob, randomSpot(mob, teleport->mRandomCube));
 }
 
 // the eye of the target, seen from the middle of the mob

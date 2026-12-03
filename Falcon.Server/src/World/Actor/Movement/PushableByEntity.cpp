@@ -50,7 +50,7 @@ PushableByEntityPreset PushableByEntityPreset::read(const json::Value &preset) {
     result.mSoundImpulseThreshold = numberIn(preset, "play_sound_impulse_threshold", result.mSoundImpulseThreshold);
     result.mSoundCooldownTicks = (int32_t) (numberIn(preset, "play_sound_cooldown_in_seconds", 0.0f)
                                             * TICKS_PER_SECOND);
-    result.mFilters = preset.get("filters");
+    result.mFilters = EntityFilter::compile(preset.get("filters"));
     return result;
 }
 

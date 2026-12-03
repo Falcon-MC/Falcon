@@ -45,23 +45,37 @@ namespace {
 // private access only for component fixtures and isolated system steps
 class RideControlProbe {
 public:
-    static void components(MobActor &mob, const json::Value &definition) {
+    static void components(MobActor &mob, const json::Value &definition, const json::Value *groups = nullptr,
+                           const json::Value *events = nullptr) {
         const auto packRoot = ServerPaths::getRoot() / "ride-test-pack";
         std::filesystem::create_directories(packRoot / "entities");
         {
             std::ofstream entity(packRoot / "entities" / "mount.json");
             entity << R"({"minecraft:entity":{"description":{"identifier":"test:mount"},"components":)"
-                   << json::stringify(definition) << "}}";
+                   << json::stringify(definition);
+            if (groups != nullptr)
+                entity << R"(,"component_groups":)" << json::stringify(*groups);
+            if (events != nullptr)
+                entity << R"(,"events":)" << json::stringify(*events);
+            entity << "}}";
         }
         BehaviorPack pack;
         pack.mPath = packRoot.string();
         EntityDefinitions::loadPacks({pack});
-        mob.mDefinitionResolved = false;
-        mob.mComponentsDirty = true;
+        mob.mDefinitionState->mDefinitionResolved = false;
+        mob.mDefinitionState->mComponentsDirty = true;
         RideControlSystem::reset(mob);
         mob.setOnGround(true);
         mob.setMotion(Vector3f(0, 0, 0));
         mob.setRotation(Vector3f(0, 0, 0));
+    }
+
+    static bool holdsControlItem(const MobActor &mob, const ServerPlayer &player) {
+        return RideControlSystem::_holdsControlItem(mob, player);
+    }
+
+    static void giveScale(MobActor &mob, float scale) {
+        mob.mScale = scale;
     }
 
     static void rotate(MobActor &mob, float target) {
@@ -121,6 +135,141 @@ namespace {
         }
     }
 
+    void checkControlSelectionAndItems() {
+        TestMount mount(1010);
+        const NetworkIdentifier id;
+        ServerPlayer rider(id, 1011);
+        const auto base = json::parse(R"({"minecraft:underwater_movement": false})");
+        const auto groups = json::parse(R"({
+            "camera": {"minecraft:free_camera_controlled": null},
+            "ground": {"minecraft:input_ground_controlled": false},
+            "missing_items": {"minecraft:item_controllable": null},
+            "legacy_items": {"minecraft:item_controllable": {"control_items": [{"item": "minecraft:wool:14"}]}},
+            "invalid_items": {"minecraft:item_controllable": {"control_items": false}}
+        })");
+        RideControlProbe::components(mount, *base, groups.get());
+
+        const auto hold = [&rider](const char *name) {
+            ItemStack item;
+            item.mDefinition = std::make_shared<ItemDefinition>(name, 1, false, Tag());
+            item.mCount = 1;
+            rider.getInventory().setItemInHand(std::move(item));
+        };
+        hold("minecraft:red_wool");
+        require(RideControlSystem::controlTypeOf(mount) == RideControlType::None
+                        && !RideControlProbe::holdsControlItem(mount, rider),
+                "underwater movement alone enabled steering or an absent item control accepted an item");
+
+        mount.addComponentGroup("camera");
+        require(RideControlSystem::controlTypeOf(mount) == RideControlType::Water,
+                "present malformed camera and underwater components lost their presence semantics");
+        mount.addComponentGroup("ground");
+        require(RideControlSystem::controlTypeOf(mount) == RideControlType::Ground, "camera control took priority");
+        mount.addComponentGroup("missing_items");
+        require(RideControlSystem::controlTypeOf(mount) == RideControlType::Item
+                        && !RideControlProbe::holdsControlItem(mount, rider),
+                "a present item component fell through to ground steering or accepted unspecified items");
+
+        mount.addComponentGroup("legacy_items");
+        require(RideControlProbe::holdsControlItem(mount, rider), "the legacy item variant was not accepted");
+        hold("minecraft:blue_wool");
+        require(!RideControlProbe::holdsControlItem(mount, rider), "a different legacy variant was accepted");
+        hold("minecraft:red_wool");
+        mount.addComponentGroup("invalid_items");
+        require(!RideControlProbe::holdsControlItem(mount, rider), "a malformed replacement accepted items");
+        mount.removeComponentGroup("invalid_items");
+        require(RideControlProbe::holdsControlItem(mount, rider), "removing the replacement lost the previous rule");
+
+        mount.removeComponentGroup("legacy_items");
+        mount.removeComponentGroup("missing_items");
+        require(RideControlSystem::controlTypeOf(mount) == RideControlType::Ground, "removal did not restore ground");
+        mount.removeComponentGroup("ground");
+        require(RideControlSystem::controlTypeOf(mount) == RideControlType::Water, "removal did not restore camera");
+        mount.removeComponentGroup("camera");
+        require(RideControlSystem::controlTypeOf(mount) == RideControlType::None, "removed steering stayed active");
+
+        const auto dry = json::parse(R"({"minecraft:free_camera_controlled": {}})");
+        RideControlProbe::components(mount, *dry);
+        require(RideControlSystem::controlTypeOf(mount) == RideControlType::Air, "dry camera control was not air");
+    }
+
+    void checkRideableSeats() {
+        ServerNetworkHandler owner("Rideable seats", "", 1);
+        World &world = owner.getWorlds().getDefault();
+        Level &overworld = world.getOverworld();
+        auto mountOwner = std::make_unique<TestMount>(2000);
+        auto &mount = *mountOwner;
+        owner.getActors().emplace(mount.getUniqueId(), std::move(mountOwner));
+        const auto addRider = [&](int64_t id) -> ServerActor & {
+            auto actor = std::make_unique<ServerActor>(id, "test:passenger");
+            actor->moveToLevel(overworld);
+            return *owner.getActors().emplace(id, std::move(actor)).first->second;
+        };
+        auto &one = addRider(2001);
+        auto &two = addRider(2002);
+
+        const auto base = json::parse(R"({
+            "minecraft:rideable":{
+                "on_rider_enter_event":"test:joined",
+                "seats":{"position":[3,4,0], "min_rider_count":99, "max_rider_count":0}
+            }
+        })");
+        const auto groups = json::parse(R"({
+            "layout": {"minecraft:rideable":{
+                "dismount_mode":"on_top_center", "on_rider_exit_event":"test:left",
+                "seats":[
+                    {"position":[3,4,0], "max_rider_count":1},
+                    {"position":[1,2,-1], "min_rider_count":2, "max_rider_count":2.9},
+                    {"position":[0,1]},
+                    {"position":[7,8,false], "min_rider_count":2, "max_rider_count":"invalid"}
+                ]
+            }}
+        })");
+        const auto events = json::parse(R"({
+            "test:joined":{"add":{"component_groups":["layout"]}},
+            "test:left":{"add":{"component_groups":["left"]}}
+        })");
+        RideControlProbe::components(mount, *base, groups.get(), events.get());
+        mount.moveToLevel(overworld);
+        mount.setPosition(Vector3f(10.0f, 64.0f, 20.0f));
+
+        near(mount.getSeatOffset(5, 2).x, 3.0f, "a singular seat was filtered by its index or rider bounds");
+        require(RideSystem::mount(owner, one, mount, false) && mount.hasComponentGroup("layout"),
+                "the enter event did not activate the replacement seat layout");
+        near(one.getPosition().x, 13.0f, "an enter event changed the seat before the rider initially mounted");
+        require(RideSystem::mount(owner, two, mount, false), "the second rider did not mount");
+        near(mount.getSeatOffset(0, 1).x, 3.0f, "the one-rider seat was skipped at its maximum");
+        near(mount.getSeatOffset(0, 2).x, 1.0f, "seat selection missed the inclusive two-rider range");
+        near(mount.getSeatOffset(0, 3).x, 0.0f, "fractional rider maximum did not truncate");
+        near(mount.getSeatOffset(1, 2).y, 0.0f, "a malformed seat did not retain its fallback slot");
+        near(mount.getSeatOffset(2, 2).x, 7.0f, "a malformed rider maximum did not use the rider count");
+        near(mount.getSeatOffset(2, 2).z, 0.0f, "a malformed seat coordinate did not fall back to zero");
+
+        RideControlProbe::giveScale(mount, 2.0f);
+        mount.setRotation(Vector3f(0.0f, 90.0f, 0.0f));
+        RideSystem::syncPassengerPositions(owner, mount);
+        near(one.getPosition().x, 12.0f, "live scale or yaw did not apply to the rider's X position");
+        near(one.getPosition().y, 68.0f, "live scale did not apply to the rider's feet height");
+        near(one.getPosition().z, 22.0f, "live scale or yaw did not apply to the rider's Z position");
+        near(two.getPosition().y, 64.0f, "the second rider did not keep its fallback seat");
+
+        const NetworkIdentifier id;
+        ServerPlayer player(id, 2003);
+        near(RideSystem::syncedSeatOf(mount, player, 0, 2).y, 4.0f + 1.62f,
+             "synced seat did not add the player height after scaling");
+
+        Level &nether = world.getLevel(DimensionType::Nether);
+        mount.moveToLevel(nether);
+        one.moveToLevel(nether);
+        two.moveToLevel(nether);
+        mount.setPosition(Vector3f(10.0f, 70.0f, 20.0f));
+        RideSystem::syncPassengerPositions(owner, mount);
+        near(one.getPosition().y, 74.0f, "transfer lost the active seat layout or scale");
+        RideSystem::dismount(owner, two, false);
+        require(mount.hasComponentGroup("left"), "the active layout did not fire its exit event");
+        near(two.getPosition().y, 72.0f, "top-center dismount did not use scaled height");
+    }
+
     void checkRideControl() {
         ServerNetworkHandler owner("Ride regression", "", 1);
         NetworkIdentifier id;
@@ -144,7 +293,13 @@ namespace {
         CushionActor cushion(1004, CushionActor::IDENTIFIER);
         near(RideSystem::syncedSeatOf(cushion, rider, 0, 1).y, 0.0625f + 1.62f, "Cushion seat left the vanilla height");
         near(cushion.getDismountPosition(0, 1).y - cushion.getPosition().y, 0.249f, "Cushion dismount left its top");
-        RideControlProbe::components(mount, *air);
+        const auto airGroups = json::parse(R"({
+            "tuned_camera": {"minecraft:free_camera_controlled": {"strafe_speed_modifier": false,
+                                                                  "backwards_movement_modifier": 0.25},
+                             "minecraft:flying_speed": {"value": 0.032}},
+            "water_camera": {"minecraft:underwater_movement": {"value": 0.02}}
+        })");
+        RideControlProbe::components(mount, *air, airGroups.get());
         PlayerAuthInputPacket packet;
         packet.mMotionY = 1.0f;
         packet.mRawMoveVectorY = 1.0f;
@@ -203,6 +358,44 @@ namespace {
         mount.setMotion(Vector3f(0.2f, 0.3f, 0.4f));
         RideControlSystem::tick(owner, mount);
         near(mount.getMotion().z, 0.4f, "A missing request replayed old controls");
+
+        packet = PlayerAuthInputPacket();
+        mount.setRotation(Vector3f(0, 0, 0));
+        packet.mRawMoveVectorY = -1.0f;
+        mount.addComponentGroup("tuned_camera");
+        step();
+        near(mount.getMotion().z, -forwardSpeed * 0.5f, "The active camera did not replace speed and backward tuning");
+        packet.mRawMoveVectorX = 1.0f;
+        packet.mRawMoveVectorY = 0.0f;
+        step();
+        near(mount.getMotion().x, forwardSpeed * 0.8f, "The malformed strafe modifier did not use its default");
+        mount.removeComponentGroup("tuned_camera");
+        mount.addComponentGroup("water_camera");
+        step();
+        near(mount.getMotion().x, 0.02f * 2.4f * 0.97f, "Water control did not use the active underwater speed");
+
+        const auto item = json::parse(R"({
+            "minecraft:item_controllable": {"control_items": "stick"},
+            "minecraft:movement": {"value": 0.18}
+        })");
+        const auto itemGroups = json::parse(R"({
+            "item_speed": {"minecraft:behavior.controlled_by_player": {"mount_speed_multiplier": 1.5}}
+        })");
+        mount.removeComponentGroup("water_camera");
+        RideControlProbe::components(mount, *item, itemGroups.get());
+        ItemStack stick;
+        stick.mDefinition = std::make_shared<ItemDefinition>("minecraft:stick", 1, false, Tag());
+        stick.mCount = 1;
+        rider.getInventory().setItemInHand(std::move(stick));
+        mount.addComponentGroup("item_speed");
+        mount.getRideControl().mBoostTicks = 2;
+        mount.getRideControl().mBoostMultiplier = 2.0f;
+        step();
+        near(mount.getMotion().z, 0.09f, "Item control did not combine the active speed setting and current boost");
+        mount.removeComponentGroup("item_speed");
+        mount.setMotion(Vector3f(0, 0, 0));
+        step();
+        near(mount.getMotion().z, 0.03f, "Removing item speed did not restore its default after the boost expired");
 
         const auto ground = json::parse(
                 R"({"minecraft:input_ground_controlled":{},"minecraft:movement":{"value":0.2}})");
@@ -280,6 +473,30 @@ namespace {
         require(!RideControlProbe::dash(owner, mount, 1.0f), "Dash ignored its cooldown");
         RideControlSystem::reset(mount);
         require(!RideControlProbe::dash(owner, mount, 1.0f), "Remount reset the dash cooldown");
+
+        const auto defaultDash = json::parse(R"({
+            "minecraft:input_ground_controlled": {},
+            "minecraft:movement": {"value": 0.09},
+            "minecraft:dash_action": {"cooldown_time": -1}
+        })");
+        const auto dashGroups = json::parse(R"({
+            "invalid_dash": {"minecraft:dash_action": {"direction": false, "cooldown_time": 0}}
+        })");
+        // Recreate the state after the preceding test of remount persistence.
+        mount.getRideControl().mDashCooldownEndTick = -1;
+        RideControlProbe::components(mount, *defaultDash, dashGroups.get());
+        mount.setRotation(Vector3f(0, 90.0f, 90.0f));
+        mount.getRideControl().mInput.mPitch = 90.0f;
+        require(RideControlProbe::dash(owner, mount, 1.0f), "The default dash did not release");
+        near(mount.getMotion().x, -0.09f, "Missing dash direction did not use entity yaw");
+        near(mount.getMotion().y, 0.12f, "The default vertical momentum did not carry Jump Boost");
+        require(mount.getRideControl().mDashCooldownEndTick == -1, "Negative dash cooldown was not clamped");
+
+        mount.addComponentGroup("invalid_dash");
+        mount.setMotion(Vector3f(0, 0, 0));
+        require(RideControlProbe::dash(owner, mount, 1.0f), "The malformed dash lost component presence");
+        near(mount.getMotion().z, 0.09f, "A malformed dash direction did not use rider yaw");
+        near(mount.getMotion().y, 0.12f, "A malformed dash direction unexpectedly used rider pitch");
     }
 }
 
@@ -294,10 +511,13 @@ int main() {
         ServerPaths::setRoot(directory);
         checkRideControl();
         checkRideControlKinds();
+        checkControlSelectionAndItems();
+        checkRideableSeats();
     } catch (const std::exception &error) {
         std::clog << "Ride control regression failed: " << error.what() << '\n';
         result = 1;
     }
+    EntityDefinitions::loadPacks({});
     ServerPaths::setRoot(originalRoot);
     std::error_code ignored;
     std::filesystem::remove_all(directory, ignored);
