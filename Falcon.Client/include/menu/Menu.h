@@ -459,7 +459,9 @@ struct SessionInfo {
     bool dead = false;
     std::string deathMessage;
     bool changingDimension = false;
+    bool sleeping = false;
     std::string name;
+    std::string transport;
     std::string displayName;
     std::string levelName;
     std::string gameMode;
@@ -780,6 +782,7 @@ public:
      */
     std::vector<std::string> takeDressingRequests();
     void setSession(SessionInfo info);
+    bool takeLeaveBed() { return std::exchange(leaveBed, false); }
 
     bool debugVisible() const
     {
@@ -1332,6 +1335,7 @@ private:
     std::vector<std::string> dressingRequests;
     AccountRequest accountRequest = AccountRequest::None;
     SessionInfo session;
+    bool leaveBed = false;
     bool errorDetailsShown = false;
     float errorReasonScroll = 0.0f;
     float errorInfoScroll = 0.0f;

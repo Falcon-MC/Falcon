@@ -629,6 +629,19 @@ float4 actorSurface(texture2d_array<float> lightmap, texture2d_array<float> enti
             texel.rgb = mix(texel.rgb, dyed, armor.a > 0.0 ? 1.0 : 0.0);
         }
     }
+    if (mode == 9u) {
+        if (input.actorTextures.y != 0xffffffffu) {
+            float4 layer = actorTexture(entities, entitiesHigh, entities2, entities3, blockSampler, input.actorTextures.y, input.actorGrid1, uv);
+            texel.rgb = mix(texel.rgb, layer.rgb, layer.a);
+            texel.a += layer.a * (1.0 - texel.a);
+        }
+        if (input.actorTextures.z != 0xffffffffu) {
+            float4 layer = actorTexture(entities, entitiesHigh, entities2, entities3, blockSampler, input.actorTextures.z, input.actorGrid2, uv);
+            texel.rgb = mix(texel.rgb, layer.rgb, layer.a);
+            texel.a += layer.a * (1.0 - texel.a);
+        }
+        if (texel.a < 0.5) discard;
+    }
     if (mode == 4u) texel.rgb = mix(texel.rgb, texel.rgb * input.actorColor.rgb, texel.a);
     else if (mode != 5u && mode != 7u && mode != 8u) texel.rgb *= input.actorColor.rgb;
     texel.a *= input.actorColor.a;

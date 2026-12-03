@@ -51,6 +51,7 @@ public:
                 if (std::string_view(field) == "defines") {
                     entry.emissive = false;
                     entry.multitexture = false;
+                    entry.maskedMultitexture = false;
                     entry.glint = false;
                 }
                 for (const auto& define : defines->mArray) {
@@ -58,6 +59,9 @@ public:
                         entry.emissive = std::string_view(field) != "-defines";
                     }
                     if (define->isString() && define->mString == "GLINT") entry.glint = std::string_view(field) != "-defines";
+                    if (define->isString() && define->mString == "MASKED_MULTITEXTURE") {
+                        entry.maskedMultitexture = std::string_view(field) != "-defines";
+                    }
                     if (define->isString() && define->mString == "USE_MULTITEXTURE") {
                         entry.multitexture = std::string_view(field) != "-defines";
                     }
@@ -126,6 +130,11 @@ public:
         return feature(name, &Entry::multitexture);
     }
 
+    std::optional<bool> maskedMultitexture(const std::string& name) const
+    {
+        return feature(name, &Entry::maskedMultitexture);
+    }
+
     std::optional<bool> glint(const std::string& name) const
     {
         return feature(name, &Entry::glint);
@@ -137,6 +146,7 @@ private:
         std::optional<bool> blending;
         std::optional<bool> emissive;
         std::optional<bool> multitexture;
+        std::optional<bool> maskedMultitexture;
         std::optional<bool> glint;
         std::string source;
         std::string destination;

@@ -1,5 +1,6 @@
 #include "menu/Menu.h"
 #include "menu/TitleLayout.h"
+#include "Protocol/ProtocolInfo.h"
 
 #include "client/DebugLog.h"
 
@@ -277,7 +278,7 @@ bool Menu::worldVisible() const
 
 bool Menu::capturesMouse() const
 {
-    return inGame() && dialog == Dialog::None && screen == Screen::Title && !socialOpen && !inventory.active && !inventoryInputHandled && !inputBlocked && !forms.active() && !signs.active();
+    return inGame() && dialog == Dialog::None && screen == Screen::Title && !socialOpen && !inventory.active && !inventoryInputHandled && !inputBlocked && !forms.active() && !signs.active() && !session.sleeping;
 }
 
 void Menu::openForm(uint32_t id, const std::string& json)
@@ -336,6 +337,11 @@ void Menu::prepareInput(const InputState& input)
     }
     if (!inGame() && forms.active()) forms.closeAll();
     if (!inGame() || session.dead) signs.reset();
+    if (inGame() && session.sleeping && !session.dead && dialog == Dialog::None && screen == Screen::Title && !forms.active()) {
+        if (input.pressedKey == Key::Escape) leaveBed = true;
+        inputBlocked = true;
+        return;
+    }
     if (!signs.active()) prepareInventoryInput(input);
     if (dialog == Dialog::Chat && !chatSettingsOpen) field = Field::Chat;
     if (!forms.active() && !signs.active()) {
@@ -407,7 +413,7 @@ void Menu::setSession(SessionInfo info)
             char date[32] {};
             std::strftime(date, sizeof(date), "%Y-%m-%dT%H:%M:%SZ", &utc);
             errorDiagnostics = "Kestrel\nDate: " + std::string(date)
-                + "\nTransport: RakNet\nServer: " + session.name
+                + "\nTransport: " + session.transport + "\nServer: " + session.name
                 + "\nWorldName: " + session.levelName
                 + "\nPackets received: " + std::to_string(session.packetsReceived)
                 + "\nDimension: " + std::to_string(session.dimension);
@@ -509,6 +515,14 @@ void Menu::safeFrame(Context& ui, float width, float height)
     coverHud(inventory.active || forms.active() || signs.active() || dialog != Dialog::None || screen != Screen::Title, now);
 
     if (!inGame()) signs.reset();
+    if (inGame() && session.sleeping && !session.dead && dialog == Dialog::None && screen == Screen::Title && !forms.active() && !signs.active()) {
+        ui.setBlocked(false);
+        if (ui.classicButton("sleep:leave", tr("tile.bed.leaveBed", "Leave Bed"), { width * 0.5f - 85.0f, height - 40.0f, 170.0f, 20.0f }))
+            leaveBed = true;
+        toasts.draw(ui, width, height);
+        return;
+    }
+
     if (signs.active()) {
         ui.setBlocked(false);
         fadingHud(ui, width, height, now);
@@ -1216,8 +1230,8 @@ void Menu::title(Context& ui, float width, float height)
     playerModel(ui, modelX, modelY, ModelPixel, false, titleModelRotation);
 
     backedLabel(ui, "Kestrel, not affiliated with Mojang", CornerMargin, labelY);
-    constexpr std::string_view Version = "v1.26.52";
-    backedLabel(ui, Version, std::floor(width - CornerMargin - ui.measure(Version, TextStyle::Pixel)), labelY);
+    static const std::string version = std::string("v") + ProtocolInfo::MINECRAFT_VERSION_NETWORK;
+    backedLabel(ui, version, std::floor(width - CornerMargin - ui.measure(version, TextStyle::Pixel)), labelY);
     UpdateView update = updates.view();
     if (!update.version.empty() && update.status != UpdateStatus::Current
         && ui.classicButton("title:update", tr("kestrel.update.availableButton", "Update available"),
@@ -2147,8 +2161,11 @@ void Menu::openServerForm(std::optional<size_t> index)
         const SavedServer& server = store.servers()[*index];
         editName = server.name;
         editAddress = server.address;
+        const size_t scheme = editAddress.find("://");
+        const std::string_view endpoint = std::string_view(editAddress).substr(scheme == std::string::npos ? 0 : scheme + 3);
         size_t colon = editAddress.rfind(':');
-        if (colon != std::string::npos && editAddress.find(':') == colon) {
+        if (endpoint.starts_with('[') ? endpoint.find("]:") != std::string_view::npos
+                                     : endpoint.find(':') != std::string_view::npos && endpoint.find(':') == endpoint.rfind(':')) {
             editPort = editAddress.substr(colon + 1);
             editAddress.resize(colon);
         }
@@ -2162,7 +2179,10 @@ void Menu::openServerForm(std::optional<size_t> index)
 bool Menu::saveServerForm(bool andPlay)
 {
     std::string address = editAddress;
-    if (!editPort.empty() && address.find(':') == std::string::npos) {
+    const size_t scheme = address.find("://");
+    const std::string_view endpoint = std::string_view(address).substr(scheme == std::string::npos ? 0 : scheme + 3);
+    if (!endpoint.empty() && !editPort.empty()
+        && (endpoint.starts_with('[') ? endpoint.ends_with(']') : endpoint.find(':') == std::string_view::npos)) {
         address += ":" + editPort;
     }
     if (normalizeAddress(address).empty()) {

@@ -2,6 +2,8 @@
 #include "platform/System.h"
 #include "client/ActorEquipment.h"
 #include "client/ActorPose.h"
+#include "client/ServerPinger.h"
+#include "Protocol/ProtocolInfo.h"
 
 #include "Core/Json/Json.h"
 #include "Core/NBT/NbtIo.h"
@@ -22,6 +24,7 @@
 #include "world/PackSource.h"
 #include "Protocol/Packets/AddActorPacket.h"
 #include "Protocol/Packets/AnimatePacket.h"
+#include "Protocol/Packets/AnimateEntityPacket.h"
 #include "Protocol/Packets/AddPlayerPacket.h"
 #include "Protocol/Packets/BlockActorDataPacket.h"
 #include "Protocol/Packets/CameraInstructionPacket.h"
@@ -138,8 +141,6 @@ const BlockStateUpgrader& blockStateUpgrader()
     return upgrader;
 }
 
-constexpr int ProtocolVersion = 2193;
-constexpr const char* GameVersion = "1.26.52";
 constexpr const char* RealmPrefix = "realm_id/";
 constexpr const char* ExperiencePrefix = "experience_id/";
 constexpr const char* SessionHandlePrefix = "session_handle/";
@@ -441,6 +442,7 @@ void Session::resetSnapshot(std::string name, std::string target)
     current.name = std::move(name);
     current.target = std::move(target);
     ridingUnique = 0;
+    leaveBedRequested = false;
     actorRiders.clear();
     pendingChat.clear();
     pendingActionbar.reset();
@@ -474,12 +476,12 @@ void Session::disconnect()
 
 std::string_view Session::gameVersion()
 {
-    return GameVersion;
+    return ProtocolInfo::MINECRAFT_VERSION_NETWORK;
 }
 
 int Session::protocolVersion()
 {
-    return ProtocolVersion;
+    return ProtocolInfo::CURRENT_PROTOCOL;
 }
 
 SessionSnapshot Session::snapshot() const
@@ -905,6 +907,7 @@ std::optional<TargetBlock> Session::traceTarget()
     }
     TargetBlock target;
     target.cell = hit->cell;
+    target.distance = hit->distance;
     target.name = assets->blockName(hit->value, ids.hashed, ids.sequential.get());
     if (target.name.empty()) {
         target.name = hit->name;
@@ -988,10 +991,14 @@ void Session::updateActorLink(int64_t vehicle, int64_t rider, bool remove)
         }
         std::lock_guard<std::mutex> guard(mutex);
         current.riding = identifier.empty() ? "minecraft:unknown" : identifier;
-    } else if (rider == localUniqueId) {
+        if (current.mount != vehicle) current.mountSeat.reset();
+        current.mount = vehicle;
+    } else if (rider == localUniqueId && ridingUnique == vehicle) {
         ridingUnique = 0;
         std::lock_guard<std::mutex> guard(mutex);
         current.riding.clear();
+        current.mount.reset();
+        current.mountSeat.reset();
     }
 }
 
@@ -1012,6 +1019,7 @@ void Session::handleWorldPacket(std::string& payload)
     }
 
     switch (id) {
+    case MinecraftPacketIds::AnimateEntity:
     case MinecraftPacketIds::CameraInstruction:
     case MinecraftPacketIds::CameraPresets:
     case MinecraftPacketIds::CameraShake:
@@ -1161,6 +1169,10 @@ void Session::handleWorldPacket(std::string& payload)
     if (auto event = std::dynamic_pointer_cast<ActorEventPacket>(packet);
         event) {
         double now = secondsNow();
+        if (event->mRuntimeActorId == localRuntimeId && event->mEventId == static_cast<uint8_t>(EntityEventType::ConsumeTotem)) {
+            std::lock_guard guard(mutex);
+            current.hud.totemActivatedAt = now;
+        }
         if (auto actor = actors.find(event->mRuntimeActorId); actor != actors.end()) {
             if (event->mEventId == static_cast<uint8_t>(EntityEventType::HurtAnimation)) actor->second.lastHurt = now;
             if (event->mEventId == static_cast<uint8_t>(EntityEventType::DeathAnimation)
@@ -1179,6 +1191,29 @@ void Session::handleWorldPacket(std::string& payload)
                 if (attribute.mValue > 0.0f) actor->second.diedAt = 0.0;
             }
         }
+    }
+
+    if (auto animation = std::dynamic_pointer_cast<AnimateEntityPacket>(packet)) {
+        if (animation->mAnimation.empty() || animation->mAnimation.size() > 256 || animation->mController.size() > 256
+            || animation->mNextState.size() > 256 || animation->mStopExpression.size() > 1024
+            || !std::isfinite(animation->mBlendOutTime)) return;
+        const world::ServerAnimation request { animation->mAnimation, animation->mController, animation->mNextState,
+            world::molang::Script::compile(animation->mStopExpression, 0.0), std::clamp(animation->mBlendOutTime, 0.0f, 60.0f), ++serverAnimationRevision };
+        auto remember = [&](std::vector<world::ServerAnimation>& animations) {
+            const auto existing = std::find_if(animations.begin(), animations.end(), [&](const auto& other) { return other.controller == request.controller; });
+            if (existing != animations.end()) animations.erase(existing);
+            if (animations.size() >= 8) animations.erase(animations.begin());
+            animations.push_back(request);
+        };
+        for (auto runtime : animation->mRuntimeActorIds) {
+            if (runtime == localRuntimeId) {
+                std::lock_guard guard(mutex);
+                remember(current.localServerAnimations);
+            } else if (auto actor = actors.find(runtime); actor != actors.end()) {
+                remember(actor->second.serverAnimations);
+            }
+        }
+        return;
     }
 
     if (auto animation = std::dynamic_pointer_cast<AnimatePacket>(packet); animation && animation->mAction == AnimatePacket::Action::SwingArm) {
@@ -1414,13 +1449,26 @@ void Session::handleWorldPacket(std::string& payload)
         }
     } else if (auto data = std::dynamic_pointer_cast<SetActorDataPacket>(packet)) {
         if (static_cast<uint64_t>(data->mRuntimeActorId) == localRuntimeId) {
+            std::lock_guard guard(mutex);
             for (const EntityDataEntry& entry : data->mMetadata.mEntries) {
+                if (entry.mId == 56 && entry.mFormat == EntityDataFormat::Vector3f) {
+                    const auto& seat = entry.mVector3fValue;
+                    if (std::isfinite(seat.x) && std::isfinite(seat.y) && std::isfinite(seat.z)
+                        && std::max({ std::abs(seat.x), std::abs(seat.y), std::abs(seat.z) }) <= 32.0f)
+                        current.mountSeat = { seat.x, seat.y, seat.z };
+                }
+                if (entry.mId == 28 && entry.mFormat == EntityDataFormat::Vector3i) {
+                    const auto& position = entry.mVector3iValue;
+                    current.bed = { position.x, position.y, position.z };
+                }
                 applyActorAimAssist(entry, current.localAimAssistIndices);
                 if (entry.mFormat != EntityDataFormat::Long) continue;
                 if (entry.mId == 0) current.localActorFlags[0] = static_cast<uint64_t>(entry.mLongValue);
                 if (entry.mId == 92) current.localActorFlags[1] = static_cast<uint64_t>(entry.mLongValue);
                 if (entry.mId == 139) current.localActorFlags[2] = static_cast<uint64_t>(entry.mLongValue);
             }
+            constexpr uint64_t sleeping = 1ull << (76 - 64);
+            if (!(current.localActorFlags[1] & sleeping)) current.bed.reset();
         }
         if (auto actor = actors.find(static_cast<uint64_t>(data->mRuntimeActorId)); actor != actors.end()) {
             actor->second.scale = metadataScale(data->mMetadata, actor->second.scale);
@@ -1438,6 +1486,8 @@ void Session::handleWorldPacket(std::string& payload)
             ridingUnique = 0;
             std::lock_guard<std::mutex> guard(mutex);
             current.riding.clear();
+            current.mount.reset();
+            current.mountSeat.reset();
         }
         {
             std::lock_guard<std::mutex> guard(mutex);
@@ -1669,6 +1719,12 @@ void Session::handleWorldPacket(std::string& payload)
                 && !dynamic_cast<const CameraAimAssistActorPriorityPacket*>(event.get());
         });
         current.cameraFov = {};
+        ridingUnique = 0;
+        current.riding.clear();
+        current.mount.reset();
+        current.mountSeat.reset();
+        current.bed.reset();
+        current.localServerAnimations.clear();
         current.dimension = dimension->mDimension;
         current.changingDimension = true;
         startingTerrain = true;
@@ -2063,8 +2119,8 @@ std::optional<std::string> Session::join(const std::string& target, MinecraftAut
 {
     transferTarget.reset();
     ClientConnectionSettings settings;
-    settings.mProtocolVersion = ProtocolVersion;
-    settings.mGameVersion = GameVersion;
+    settings.mProtocolVersion = protocolVersion();
+    settings.mGameVersion = gameVersion();
     settings.mAuthentication = authentication;
     settings.mIdentity.mDisplayName = offlineName;
     settings.mClientData.mSkinColor = "#0";
@@ -2199,15 +2255,23 @@ std::optional<std::string> Session::join(const std::string& target, MinecraftAut
         std::lock_guard<std::mutex> guard(mutex);
         current.state = SessionState::Connecting;
         publishSnapshotLocked();
-    } else if (!parseHostPort(target, settings.mHost, settings.mPort)) {
-        fail("Invalid server address: " + target);
-        return std::nullopt;
+    } else {
+        const bool netherNet = target.starts_with(NetherNetAddressPrefix);
+        if (!parseHostPort(target.substr(netherNet ? NetherNetAddressPrefix.size() : 0), settings.mHost, settings.mPort)) {
+            fail("Invalid server address: " + target);
+            return std::nullopt;
+        }
+        if (netherNet || queryNetherNetServer(settings.mHost, settings.mPort, &cancelled)) {
+            settings.mTransportLayer = TransportLayer::NetherNet;
+            settings.mNetherNet.mSignalingType = NetherNetSignalingType::Http;
+        }
     }
 
     {
         std::string host = settings.mHost.find(':') != std::string::npos ? "[" + settings.mHost + "]" : settings.mHost;
         std::lock_guard<std::mutex> guard(mutex);
         current.endpoint = host + ":" + std::to_string(settings.mPort);
+        current.transport = settings.mTransportLayer == TransportLayer::NetherNet ? "NetherNet" : "RakNet";
         publishSnapshotLocked();
     }
 
@@ -2591,6 +2655,20 @@ std::optional<std::string> Session::join(const std::string& target, MinecraftAut
         for (uint32_t attacks = attackRequested.exchange(0); attacks > 0; --attacks) interact(false);
         if (int pick = pickRequested.exchange(0); pick != 0) {
             pickBlock(pick == 2);
+        }
+        if (leaveBedRequested.exchange(false)) {
+            std::optional<std::array<int32_t, 3>> bed;
+            {
+                std::lock_guard guard(mutex);
+                bed = current.bed;
+            }
+            if (bed) {
+                PlayerActionPacket stop;
+                stop.mRuntimeActorId = localRuntimeId;
+                stop.mAction = PlayerActionType::StopSleep;
+                stop.mBlockPosition = Vector3i((*bed)[0], (*bed)[1], (*bed)[2]);
+                transmit(stop);
+            }
         }
         flushInventory();
         flushChat();

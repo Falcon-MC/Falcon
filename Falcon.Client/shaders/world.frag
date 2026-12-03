@@ -239,6 +239,19 @@ vec4 actorSurface(vec2 uv)
             texel.rgb = mix(texel.rgb, dyed, armor.a > 0.0 ? 1.0 : 0.0);
         }
     }
+    if (mode == 9u) {
+        if (inActorTextures.y != 0xffffffffu) {
+            vec4 layer = actorTexture(inActorTextures.y, inActorGrid1, uv);
+            texel.rgb = mix(texel.rgb, layer.rgb, layer.a);
+            texel.a += layer.a * (1.0 - texel.a);
+        }
+        if (inActorTextures.z != 0xffffffffu) {
+            vec4 layer = actorTexture(inActorTextures.z, inActorGrid2, uv);
+            texel.rgb = mix(texel.rgb, layer.rgb, layer.a);
+            texel.a += layer.a * (1.0 - texel.a);
+        }
+        if (texel.a < 0.5) discard;
+    }
     if (mode == 4u) texel.rgb = mix(texel.rgb, texel.rgb * inActorColor.rgb, texel.a);
     else if (mode != 5u && mode != 7u && mode != 8u) texel.rgb *= inActorColor.rgb;
     texel.a *= inActorColor.a;

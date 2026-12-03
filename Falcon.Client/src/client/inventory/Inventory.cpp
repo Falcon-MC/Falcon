@@ -10,6 +10,13 @@ namespace kestrel {
 namespace {
 using namespace inventory;
 
+bool isBundle(const ItemStack& item)
+{
+    if (item.isAir()) return false;
+    const auto& id = item.mDefinition->getIdentifier();
+    return id == "minecraft:bundle" || (id.starts_with("minecraft:") && id.ends_with("_bundle"));
+}
+
 bool furnace(ContainerType type)
 {
     return type == ContainerType::Furnace || type == ContainerType::BlastFurnace || type == ContainerType::Smoker;
@@ -580,6 +587,98 @@ bool InventoryModel::craft(ItemStackRequest& request, const InventoryRecipe& ent
     return true;
 }
 
+void InventoryModel::updateBundle(const FullContainerName& container, const std::vector<ItemStack>& contents)
+{
+    if (!container.mHasDynamicId || container.mDynamicId < 0 || contents.size() > BundleCapacity) return;
+    if (bundles.size() >= 256 && !bundles.contains(container.mDynamicId)) bundles.erase(bundles.begin());
+    auto& inventory = bundles[container.mDynamicId];
+    inventory.fill(ItemStack::air());
+    std::copy(contents.begin(), contents.end(), inventory.begin());
+}
+
+void InventoryModel::updateBundleSlot(const FullContainerName& container, int slot, const ItemStack& item)
+{
+    if (!container.mHasDynamicId || slot < 0 || slot >= BundleCapacity) return;
+    if (auto bundle = bundles.find(container.mDynamicId); bundle != bundles.end()) bundle->second[slot] = item;
+}
+
+bool InventoryModel::useBundle(ItemStackRequest& request, int clicked)
+{
+    if (clicked == Cursor) return false;
+    const bool held = isBundle(slots[Cursor]);
+    const bool stored = isBundle(slots[clicked]);
+    if (!held && !stored) return false;
+    if (held && stored) return true;
+
+    const int owner = held ? Cursor : clicked;
+    const int loose = held ? clicked : Cursor;
+    const Tag& tag = slots[owner].mTag;
+    const int32_t id = tag.isCompound() ? tag.getInt("bundle_id", -1) : -1;
+    if (id < 0) return true;
+
+    const auto known = bundles.find(id);
+    std::array<ItemStack, BundleCapacity> emptyContents;
+    if (known == bundles.end()) {
+        const Tag* saved = tag.get("storage_item_component_content");
+        if (!saved || !saved->isList() || !saved->getList().empty()) return true;
+        emptyContents.fill(ItemStack::air());
+    }
+    const auto& contents = known == bundles.end() ? emptyContents : known->second;
+    ItemStack& item = slots[loose];
+    const bool extracting = empty(item);
+    int index = -1;
+    int count = 0;
+    if (extracting) {
+        const auto first = std::find_if(contents.begin(), contents.end(), [](const ItemStack& stack) { return !empty(stack); });
+        if (first == contents.end() || !accepts(loose, *first)) return true;
+        index = static_cast<int>(first - contents.begin());
+        count = loose >= Armor && loose <= Offhand ? 1 : first->mCount;
+    } else {
+        const auto weight = [](const ItemStack& stack) { return BundleCapacity / std::clamp(maxStack(stack), 1, BundleCapacity); };
+        int remaining = BundleCapacity;
+        for (const auto& entry : contents) {
+            if (empty(entry)) continue;
+            if (isBundle(entry) || entry.mCount > BundleCapacity) return true;
+            remaining -= weight(entry) * entry.mCount;
+        }
+        const int room = remaining / weight(item);
+        if (room <= 0) return true;
+        const auto compatible = std::find_if(contents.begin(), contents.end(), [&](const ItemStack& entry) {
+            return same(entry, item) && entry.mCount < maxStack(item);
+        });
+        const auto destination = compatible != contents.end()
+            ? compatible : std::find_if(contents.begin(), contents.end(), [](const ItemStack& entry) { return empty(entry); });
+        if (destination == contents.end()) return true;
+        index = static_cast<int>(destination - contents.begin());
+        count = std::min({ room, item.mCount, maxStack(item) - (empty(*destination) ? 0 : destination->mCount) });
+    }
+    if (count <= 0 || count > BundleCapacity) return true;
+
+    ItemStackRequestSlotData dynamic;
+    dynamic.mContainer = ContainerSlotType::DynamicContainer;
+    dynamic.mContainerName = { ContainerSlotType::DynamicContainer, true, id };
+    dynamic.mSlot = index;
+    dynamic.mStackNetworkId = empty(contents[index]) ? 0 : contents[index].mNetId;
+    ItemStackRequestAction action;
+    action.mType = extracting ? ItemStackRequestActionType::Take : ItemStackRequestActionType::Place;
+    action.mCount = count;
+    action.mSource = extracting ? dynamic : networkSlot(loose);
+    action.mDestination = extracting ? networkSlot(loose) : dynamic;
+    request.mActions.push_back(std::move(action));
+
+    if (extracting) {
+        item = contents[index];
+        item.mCount = count;
+        item.mNetId = request.mRequestId;
+    } else if (item.mCount == count) {
+        item = ItemStack::air();
+    } else {
+        item.mCount -= count;
+        item.mNetId = request.mRequestId;
+    }
+    return true;
+}
+
 ItemStackRequest InventoryModel::plan(const InventoryCommand& command, int requestId)
 {
     ItemStackRequest request;
@@ -606,6 +705,15 @@ ItemStackRequest InventoryModel::plan(const InventoryCommand& command, int reque
         return request;
     }
     if (command.action == InventoryAction::Enchant && type == ContainerType::Enchantment) {
+        constexpr int Input = Ui + 14;
+        constexpr int Lapis = Ui + 15;
+        if (empty(command.result) || empty(slots[Input]) || command.count < 0 ||
+            (command.count > 0 && (empty(slots[Lapis]) || slots[Lapis].mCount < command.count))) {
+            return request;
+        }
+        const bool stackedInput = slots[Input].mCount > 1;
+        if (stackedInput && inventoryRoom(command.result) < 1) return request;
+
         ItemStackRequestAction enchant;
         enchant.mType = ItemStackRequestActionType::CraftRecipe;
         enchant.mRecipeNetworkId = command.value;
@@ -614,7 +722,14 @@ ItemStackRequest InventoryModel::plan(const InventoryCommand& command, int reque
         ItemStackRequestAction results;
         results.mType = ItemStackRequestActionType::CraftResultsDeprecated;
         results.mTimesCrafted = 1;
-        request.mActions.push_back(results);
+        results.mResultItems.push_back(command.result);
+        request.mActions.push_back(std::move(results));
+        remove(request, Input, 1, ItemStackRequestActionType::Consume);
+        if (command.count > 0) remove(request, Lapis, command.count, ItemStackRequestActionType::Consume);
+        slots[Output] = command.result;
+        slots[Output].mNetId = requestId;
+        if (stackedInput) placeInInventory(request);
+        else move(request, Output, Input, 1);
         return request;
     }
     if (command.action == InventoryAction::Beacon && type == ContainerType::Beacon) {
@@ -751,8 +866,10 @@ ItemStackRequest InventoryModel::plan(const InventoryCommand& command, int reque
     }
     if (slot < 0 || slot >= SlotCount) return request;
     switch (command.action) {
-    case InventoryAction::Primary:
     case InventoryAction::Secondary:
+        if (useBundle(request, slot)) break;
+        [[fallthrough]];
+    case InventoryAction::Primary:
         if (empty(slots[Cursor])) move(request, slot, Cursor, command.action == InventoryAction::Secondary ? (slots[slot].mCount + 1) / 2 : slots[slot].mCount);
         else if (empty(slots[slot]) || same(slots[slot], slots[Cursor])) move(request, Cursor, slot, command.action == InventoryAction::Secondary ? 1 : slots[Cursor].mCount);
         else swap(request, slot, Cursor);

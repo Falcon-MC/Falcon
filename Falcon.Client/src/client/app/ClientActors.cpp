@@ -1,4 +1,5 @@
 #include "client/ActorExtent.h"
+#include "client/ActorTarget.h"
 #include "client/CrossbowItem.h"
 #include "client/BodyRotation.h"
 #include "client/Client.h"
@@ -42,7 +43,6 @@ constexpr double ExtraLineRaise = 0.125;
 constexpr double StandingHeight = 1.8;
 constexpr double SneakingHeight = 1.5;
 constexpr double ScoreTagDistance = 10.0;
-constexpr float CrosshairRadius = 48.0f;
 constexpr float NameTagPixelSize = 1.6f / 60.0f;
 constexpr uint64_t SneakingFlag = 1ull << 1;
 constexpr uint64_t UsingItemFlag = 1ull << 4;
@@ -825,6 +825,7 @@ void Client::buildActorQuads(const std::array<int32_t, 3>& origin, std::vector<w
         input.nativeVelocity = actor.velocity;
         input.metadataQueries = actor.animationQueries;
         input.properties = actor.animationProperties;
+        input.serverAnimations = actor.serverAnimations;
         input.skinId = actor.skinId;
         input.identifier = actor.identifier;
         input.name = actor.name;
@@ -1607,6 +1608,32 @@ void Client::buildActorQuads(const std::array<int32_t, 3>& origin, std::vector<w
     actorViews.resize(actualActors);
 }
 
+void Client::drawLeashes(mod::WorldPainter& painter)
+{
+    for (const ActorView& actor : actorViews) {
+        if (actor.leashHolder == -1) continue;
+
+        const double neckHeight = actorExtent(actor.height, 1.0, actor.scale) * 0.65;
+        const mod::Vec3 neck { actor.x, actor.y + neckHeight, actor.z };
+        mod::Vec3 hand {};
+        if (actor.leashHolder == cameraLocalUnique && playerView.active) {
+            const auto forward = camera.forward();
+            hand = { eyePosition[0] + forward[0] * 0.35 - forward[2] * 0.3,
+                eyePosition[1] - 0.45, eyePosition[2] + forward[2] * 0.35 + forward[0] * 0.3 };
+        } else {
+            const auto holder = std::find_if(actorViews.begin(), actorViews.end(), [&](const ActorView& other) {
+                return other.uniqueId == actor.leashHolder;
+            });
+            if (holder == actorViews.end()) continue;
+            const double height = actorExtent(holder->height, 1.0, holder->scale);
+            hand = { holder->x, holder->y + height * 0.65, holder->z };
+        }
+
+        const auto segments = fishingLine(neck, hand);
+        if (!segments.empty()) painter.lines(segments, { 124, 92, 54, 255 }, 0.038f, false);
+    }
+}
+
 void Client::drawFishingLines(mod::WorldPainter& painter)
 {
     for (const ActorView& actor : actorViews) {
@@ -1875,7 +1902,7 @@ bool Client::appendAttachable(const HudItem& held, double itemUseTicks, const wo
 /**
  * Names over entities the way the game floats them: every visible player,
  * anything flagged to always show its name, which is how servers put
- * floating text in the world, and show-name mobs near the crosshair, within
+ * floating text in the world, and show-name mobs under the look ray, within
  * each entity's nameplate distance. The score tag joins within ten blocks.
  * A tag hangs 0.7 blocks over the entity's box, 0.125 higher per extra line,
  * at 1.6/60 blocks per font pixel on a camera-facing plane; see-through tags
@@ -1910,6 +1937,21 @@ std::vector<menu::NameTag> Client::buildNameTags() const
         self.flags[0] = (self.flags[0] & ~SneakingFlag) | (playerView.sneaking ? SneakingFlag : 0);
         named.push_back(&self);
     }
+    const auto forward = camera.forward();
+    const std::array<double, 3> origin { camera.x(), camera.y(), camera.z() };
+    const std::array<double, 3> direction { forward[0], forward[1], forward[2] };
+    const ActorView* lookedAt = nullptr;
+    double reach = 20.0;
+    if (seenSessionSnapshot && seenSessionSnapshot->targetBlock && perspective == PerspectiveFirst && !cameraDetached) {
+        reach = std::min(reach, seenSessionSnapshot->targetBlock->distance);
+    }
+    for (const ActorView& actor : actorViews) {
+        if (actor.name.empty() || (actor.flags[0] & InvisibleFlag) != 0) continue;
+        auto hit = actorTargetDistance(actor, origin, direction, reach, 0.0);
+        if (!hit || *hit >= reach) continue;
+        reach = *hit;
+        lookedAt = &actor;
+    }
     for (const ActorView* candidate : named) {
         const ActorView& actor = *candidate;
         if (actor.name.empty() || (actor.flags[0] & InvisibleFlag) != 0) {
@@ -1918,7 +1960,7 @@ std::vector<menu::NameTag> Client::buildNameTags() const
         bool player = actor.identifier == "minecraft:player";
         bool sneaking = (actor.flags[0] & SneakingFlag) != 0;
         bool always = player || actor.alwaysShowName || (actor.flags[0] & AlwaysShowNameFlag) != 0;
-        if (!always && (actor.flags[0] & CanShowNameFlag) == 0) {
+        if (!always && ((actor.flags[0] & CanShowNameFlag) == 0 || &actor != lookedAt)) {
             continue;
         }
         std::array<double, 3> feet { actor.x, actor.y, actor.z };
@@ -1962,9 +2004,6 @@ std::vector<menu::NameTag> Client::buildNameTags() const
         }
         float pixelX = static_cast<float>(((*anchor)[0] + 1.0) * 0.5 * width);
         float pixelY = static_cast<float>((1.0 - (*anchor)[1]) * 0.5 * height);
-        if (!always && std::hypot(pixelX - width * 0.5f, pixelY - height * 0.5f) > CrosshairRadius) {
-            continue;
-        }
         menu::NameTag tag;
         for (size_t line = 0; line < lines.size(); ++line) {
             tag.text += (line ? "\n" : "") + lines[line];
@@ -2010,7 +2049,10 @@ ActorView Client::localActorView(float deltaSeconds)
     self.z = eyePosition[2];
     self.headYaw = localLookYaw;
     self.pitch = localLookPitch;
-    if (seenSessionSnapshot) self.flags = seenSessionSnapshot->localActorFlags;
+    if (seenSessionSnapshot) {
+        self.flags = seenSessionSnapshot->localActorFlags;
+        self.serverAnimations = seenSessionSnapshot->localServerAnimations;
+    }
     self.flags[0] &= ~((1ull << 1) | (1ull << 3) | (1ull << SwimmingFlag) | (1ull << GlidingFlag));
     self.flags[0] |= (playerView.sneaking ? 1ull << 1 : 0) | (playerView.sprinting ? 1ull << 3 : 0) | (swimming ? 1ull << SwimmingFlag : 0)
         | (playerView.gliding ? 1ull << GlidingFlag : 0);

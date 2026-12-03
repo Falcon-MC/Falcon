@@ -11,7 +11,7 @@
 
 <p align="center">
 	<img src="https://img.shields.io/badge/Bedrock-v1.26.60-56383E" alt="Bedrock">
-	<img src="https://img.shields.io/badge/protocol-2193-blue" alt="Protocol">
+	<img src="https://img.shields.io/badge/protocol-2225-blue" alt="Protocol">
 	<img src="https://img.shields.io/badge/language-C%2B%2B20-00599C" alt="C++20">
 	<img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey" alt="Platform">
 	<br>
@@ -115,6 +115,8 @@ Kestrel --connect play.example.net:19132   join a server straight away, skipping
 Kestrel --hidden --agent                   no visible window, frames drawn offscreen
 Kestrel --headless --connect <address>     no window and no rendering, chat printed to stdout
 ```
+
+A plain server address detects Falcon’s NetherNet endpoint before trying RakNet.
 
 `--agent` (or `--agent-port <port>`) opens a JSON control port on 127.0.0.1 for automation. The port and its
 token are written to `agent.json` in the data directory; set `KESTREL_AGENT_TOKEN` to choose the token. The

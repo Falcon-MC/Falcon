@@ -1,4 +1,5 @@
 #include "client/FeaturedServers.h"
+#include "Protocol/ProtocolInfo.h"
 
 #include "client/DebugLog.h"
 #include "Core/Json/Json.h"
@@ -14,7 +15,6 @@ namespace kestrel {
 
 namespace {
 
-constexpr const char* GameVersion = "1.26.52";
 constexpr const char* DiscoveryUrl = "https://client.discovery.minecraft-services.net/api/v1.0/discovery/MinecraftPE/builds/";
 constexpr const char* ServerScid = "4fc10100-5f7a-4470-899b-280835760c07";
 constexpr const char* ServerFilter = "(contentType eq '3PP_V2.0') and platforms/any(tp: tp eq 'android.googleplay') and platforms/any(tp: tp eq 'title.bedrockvanilla')";
@@ -263,7 +263,7 @@ void FeaturedServers::fetchList(const std::string& language)
 {
     HttpResponse response;
     std::string error;
-    if (!HttpClient::get(std::string(DiscoveryUrl) + GameVersion, {}, response, error) || response.mStatus != 200) {
+    if (!HttpClient::get(std::string(DiscoveryUrl) + ProtocolInfo::MINECRAFT_VERSION_NETWORK, {}, response, error) || response.mStatus != 200) {
         debugLog("featured servers: discovery failed, " + (error.empty() ? "status " + std::to_string(response.mStatus) : error));
         return;
     }
@@ -289,7 +289,7 @@ void FeaturedServers::fetchList(const std::string& language)
 
     std::unique_ptr<json::Value> session = postJson(authUri + "/api/v1.0/session/start", {},
         "{\"user\":{\"language\":\"en\",\"languageCode\":\"en-US\",\"regionCode\":\"US\",\"token\":\"" + json::escape(ticket) + "\",\"tokenType\":\"PlayFab\"},"
-        "\"device\":{\"applicationType\":\"MinecraftPE\",\"memory\":\"8589934592\",\"id\":\"" + randomUuid() + "\",\"gameVersion\":\"" + GameVersion + "\","
+        "\"device\":{\"applicationType\":\"MinecraftPE\",\"memory\":\"8589934592\",\"id\":\"" + randomUuid() + "\",\"gameVersion\":\"" + ProtocolInfo::MINECRAFT_VERSION_NETWORK + "\","
         "\"platform\":\"Windows10\",\"playFabTitleId\":\"" + json::escape(titleId) + "\",\"storePlatform\":\"uwp.store\",\"type\":\"Windows10\"}}");
     std::string authorization = text(path(session.get(), { "result", "authorizationHeader" }));
     if (authorization.empty() || stopping) {

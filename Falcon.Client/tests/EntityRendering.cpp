@@ -339,6 +339,10 @@ int main(int argc, char** argv)
     materials.parse(*materialDocument);
     require(materials.find("overlay") == EntityBlend::Additive, "Entity overlays must inherit additive blending through material parents");
     require(materials.find("alpha") == EntityBlend::Blend, "A child material must override inherited blend factors");
+    auto maskedDocument = json::parse(R"({"materials":{"entity_masked":{"defines":["MASKED_MULTITEXTURE"]},"villager:entity_masked":{},"plain:villager":{"-defines":["MASKED_MULTITEXTURE"]}}})");
+    materials.parse(*maskedDocument);
+    require(materials.maskedMultitexture("villager") == true && materials.maskedMultitexture("plain") == false,
+        "villager materials must inherit the masked overlay unless explicitly disabled");
     require(materials.find("opaque") == EntityBlend::Opaque && materials.find("reset") == EntityBlend::Opaque,
         "Removing or replacing states must disable inherited blending");
     require(!materials.find("missing") && !materials.find("cycle_a"), "Missing and cyclic material parents must not recurse indefinitely");

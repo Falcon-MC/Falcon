@@ -967,6 +967,66 @@ void EntityAnimator::play(const std::string& alias, double weight, int depth, bo
     }
 }
 
+void EntityAnimator::playServerAnimations(const std::vector<ServerAnimation>& requests)
+{
+    for (auto it = serverAnimationStates.begin(); it != serverAnimationStates.end();) {
+        if (std::any_of(requests.begin(), requests.end(), [&](const auto& request) { return request.controller == it->first; })) {
+            ++it;
+        } else {
+            clipStates.erase("server:" + it->first);
+            controllerStates.erase("server:" + it->first);
+            it = serverAnimationStates.erase(it);
+        }
+    }
+
+    if (!activeLibrary) return;
+    for (const auto& request : requests) {
+        const std::string key = "server:" + request.controller;
+        auto& state = serverAnimationStates[request.controller];
+        if (state.revision != request.revision) {
+            state = {};
+            state.revision = request.revision;
+            clipStates.erase(key);
+            controllerStates.erase(key);
+        }
+        const bool previousAll = finishedAll, previousAny = finishedAny;
+        finishedAll = finishedAny = state.finished;
+        if (!state.stopped && evaluate(request.stop, 0.0) != 0.0) {
+            state.stopped = true;
+            state.blendLeft = request.blendOut;
+            if (activeScripts) {
+                const auto alias = activeScripts->aliases.find(request.controller);
+                const std::string& controllerName = alias == activeScripts->aliases.end() ? request.controller : alias->second;
+                if (const auto* controller = activeLibrary->controller(controllerName); controller && controller->states.contains(request.nextState)) {
+                    const std::string& controllerKey = alias == activeScripts->aliases.end() ? controllerName : alias->first;
+                    auto& runtime = controllerStates[controllerKey];
+                    if (auto previous = controller->states.find(runtime.state); previous != controller->states.end()) runScripts(previous->second.onExit);
+                    runtime = {};
+                    runtime.entered = true;
+                    runtime.state = request.nextState;
+                    const auto& next = controller->states.at(runtime.state);
+                    for (const auto& [clip, expression] : next.animations) clipStates.erase(clip);
+                    runScripts(next.onEntry);
+                }
+            }
+        }
+
+        if (!state.stopped || state.blendLeft > 0.0) {
+            const double weight = state.stopped ? state.blendLeft / request.blendOut : 1.0;
+            const auto alias = activeScripts ? activeScripts->aliases.find(request.animation) : std::unordered_map<std::string, std::string>::const_iterator {};
+            const std::string& name = activeScripts && alias != activeScripts->aliases.end() ? alias->second : request.animation;
+            if (const auto* clip = activeLibrary->clip(name)) state.finished = playClip(key, *clip, weight);
+            else if (const auto* controller = activeLibrary->controller(name)) {
+                playController(key, *controller, weight, 0);
+                state.finished = controllerStates[key].anyFinished;
+            }
+            if (state.stopped) state.blendLeft = std::max(0.0, state.blendLeft - deltaTime);
+        }
+        finishedAll = previousAll;
+        finishedAny = previousAny;
+    }
+}
+
 std::vector<EntityBone> poseBonesForGeometry(const std::vector<EntityBone>& combined, const std::vector<EntityBone>& selected)
 {
     std::vector<EntityBone> output = combined;
@@ -1149,6 +1209,7 @@ void EntityAnimator::update(const EntityScripts* scripts, const AnimationLibrary
         }
     }
 
+    if (!input.serverAnimations.empty() || !serverAnimationStates.empty()) playServerAnimations(input.serverAnimations);
     boneMatrices.assign(bones.size(), identity());
     std::vector<uint8_t> done(bones.size(), 0);
     for (size_t start = 0; start < bones.size(); ++start) {

@@ -51,7 +51,7 @@ bool isCrossName(const std::string& name)
         "cornflower", "lily_of_the_valley", "wither_rose", "sunflower", "lilac", "rose_bush", "peony", "brown_mushroom",
         "red_mushroom", "crimson_fungus", "warped_fungus", "crimson_roots", "warped_roots", "nether_sprouts", "pitcher_plant",
         "mangrove_propagule", "hanging_roots", "pale_hanging_moss", "firefly_bush", "reeds", "weeping_vines",
-        "twisting_vines", "web", "fire", "soul_fire", "torchflower", "open_eyeblossom", "closed_eyeblossom", "pointed_dripstone", "sulfur_spike",
+        "twisting_vines", "web", "fire", "soul_fire", "torchflower", "open_eyeblossom", "closed_eyeblossom", "pointed_dripstone", "sulfur_spike", "icicle",
     };
     if (name == "chorus_flower") {
         return false;
@@ -112,7 +112,7 @@ Family classify(const std::string& name)
         || endsWith(name, "_carpet") || name == "carpet" || name == "snow_layer"
         || isAquaticName(name) || isCropName(name) || name == "vine" || name == "glow_lichen" || name == "sculk_vein" || name == "resin_clump" || name == "cactus"
         || name == "cake" || name == "farmland" || name == "grass_path" || name == "dirt_path" || isCrossName(name) || name == "ladder" || name == "waterlily" || name == "lily_pad" || name == "bamboo"
-        || name == "amethyst_cluster" || endsWith(name, "_amethyst_bud") || name == "chain" || endsWith(name, "_chain")) {
+        || name == "amethyst_cluster" || endsWith(name, "_amethyst_bud") || name == "ice_crystal" || name == "chain" || endsWith(name, "_chain")) {
         return Family::Model;
     }
     if (endsWith(name, "leaves") || endsWith(name, "leaves_flowered")) {
@@ -197,7 +197,7 @@ ModelKind modelKind(const std::string& name)
     if (name == "bamboo") {
         return ModelKind::Bamboo;
     }
-    if (name == "amethyst_cluster" || endsWith(name, "_amethyst_bud")) {
+    if (name == "amethyst_cluster" || endsWith(name, "_amethyst_bud") || name == "ice_crystal") {
         return ModelKind::Cluster;
     }
     if (contains(name, "trapdoor")) {

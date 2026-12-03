@@ -672,6 +672,19 @@ float4 actorSurface(WorldOut input, float2 uv)
             texel.rgb = lerp(texel.rgb, dyed, armor.a > 0.0 ? 1.0 : 0.0);
         }
     }
+    if (mode == 9u) {
+        if (input.actorTextures.y != 0xffffffffu) {
+            float4 layer = actorTexture(input.actorTextures.y, input.actorGrid1, uv);
+            texel.rgb = lerp(texel.rgb, layer.rgb, layer.a);
+            texel.a += layer.a * (1.0 - texel.a);
+        }
+        if (input.actorTextures.z != 0xffffffffu) {
+            float4 layer = actorTexture(input.actorTextures.z, input.actorGrid2, uv);
+            texel.rgb = lerp(texel.rgb, layer.rgb, layer.a);
+            texel.a += layer.a * (1.0 - texel.a);
+        }
+        if (texel.a < 0.5) discard;
+    }
     if (mode == 4u) texel.rgb = lerp(texel.rgb, texel.rgb * input.actorColor.rgb, texel.a);
     else if (mode != 5u && mode != 7u && mode != 8u) texel.rgb *= input.actorColor.rgb;
     texel.a *= input.actorColor.a;

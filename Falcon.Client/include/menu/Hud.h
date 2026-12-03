@@ -172,6 +172,8 @@ struct HudView {
     float maxHealth = 20.0f;
     float absorption = 0.0f;
     float hunger = 20.0f;
+    float mountHealth = 0.0f;
+    float mountMaxHealth = 0.0f;
     int32_t armor = 0;
     float experience = 0.0f;
     int32_t level = 0;

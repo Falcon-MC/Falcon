@@ -106,6 +106,50 @@ int main()
         require(requests.size() == 36 && tools.slots[Craft].mCount == 4, "unstackable results must stop at inventory capacity");
         for (int i = 0; i < 36; ++i) require(tools.slots[i].mCount == 1, "unstackable results must occupy separate slots");
 
+        InventoryModel enchanting;
+        enchanting.type = ContainerType::Enchantment;
+        enchanting.slots[Ui + 14] = stack("minecraft:diamond_sword", 1, 150);
+        enchanting.slots[Ui + 15] = stack("minecraft:lapis_lazuli", 3, 151);
+        InventoryCommand offer { InventoryAction::Enchant, -1, 78 };
+        offer.count = 2;
+        offer.result = stack("minecraft:diamond_sword", 1, 0);
+        offer.result.mTag = Tag::ofCompound();
+        offer.result.mTag.putString("test", "enchantment");
+        const auto enchant = enchanting.plan(offer, -15);
+        const auto& actions = enchant.mActions;
+        require(actions.size() == 5 && actions[0].mRecipeNetworkId == 78, "enchanting must select the server offer");
+        require(actions[1].mType == ItemStackRequestActionType::CraftResultsDeprecated && actions[1].mResultItems.size() == 1,
+            "an enchanting request must carry one result");
+        require(actions[2].mType == ItemStackRequestActionType::Consume && actions[2].mCount == 1 &&
+            actions[3].mType == ItemStackRequestActionType::Consume && actions[3].mCount == 2,
+            "enchanting must consume the item and the separate lapis cost");
+        require(actions[4].mSource.mContainer == ContainerSlotType::CreatedOutput &&
+            actions[4].mDestination.mContainer == ContainerSlotType::EnchantingInput &&
+            enchanting.slots[Ui + 14].mTag == offer.result.mTag && enchanting.slots[Ui + 15].mCount == 1,
+            "the enchanted result must return to the table");
+
+        InventoryModel storage;
+        storage.slots[Cursor] = stack("minecraft:bundle", 1, 152);
+        storage.slots[Cursor].mTag = Tag::ofCompound();
+        storage.slots[Cursor].mTag.putInt("bundle_id", 9);
+        storage.slots[0] = stack("minecraft:diamond", 8, 153);
+        const FullContainerName container { ContainerSlotType::DynamicContainer, true, 9 };
+        storage.updateBundle(container, {});
+        const auto insert = storage.plan({ InventoryAction::Secondary, 0 }, -17);
+        require(insert.mActions.size() == 1 && insert.mActions[0].mType == ItemStackRequestActionType::Place &&
+            insert.mActions[0].mDestination.mContainerName.mDynamicId == 9 && insert.mActions[0].mCount == 8,
+            "secondary click must insert the entire stack into the addressed bundle");
+        require(storage.slots[0].isAir() && !storage.slots[Cursor].isAir(), "insertion must keep the bundle on the cursor");
+
+        storage.updateBundleSlot(container, 0, stack("minecraft:diamond", 8, 154));
+        const auto extract = storage.plan({ InventoryAction::Secondary, 0 }, -19);
+        require(extract.mActions.size() == 1 && extract.mActions[0].mType == ItemStackRequestActionType::Take &&
+            extract.mActions[0].mSource.mStackNetworkId == 154 && storage.slots[0].mCount == 8,
+            "extraction must use the authoritative contained stack");
+        storage.updateBundle(container, { stack("minecraft:diamond", 64, 155) });
+        require(storage.plan({ InventoryAction::Secondary, 0 }, -21).mActions.empty() && storage.slots[0].mCount == 8,
+            "clicking a full bundle must preserve both stacks");
+
         auto wrapped = workbench(64);
         id = std::numeric_limits<int32_t>::min() + 3;
         requests = planInventoryRequests(wrapped, { InventoryAction::QuickMove, Output }, id);

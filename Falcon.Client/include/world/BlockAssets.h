@@ -219,6 +219,7 @@ struct BlockVisual {
     bool flatLighting = false;
     uint8_t doorState = 0;
     uint8_t redstoneConnections = 0;
+    bool stateConnectedModel = false;
 
     bool emitsCubeGeometry() const
     {
@@ -382,7 +383,7 @@ enum class EntityBlend : uint8_t {
 };
 
 enum class EntityMaterial : uint8_t {
-    Default, Dragon, DissolveDepth, DissolveColor, ColorMask, Multitexture, AlphaTest, DyedArmor, Horse,
+    Default, Dragon, DissolveDepth, DissolveColor, ColorMask, Multitexture, AlphaTest, DyedArmor, Horse, MaskedMultitexture,
 };
 
 struct EntityMaterialChoice {

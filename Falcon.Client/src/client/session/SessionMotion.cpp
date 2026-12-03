@@ -1,4 +1,5 @@
 #include "client/session/SessionData.h"
+#include "Protocol/Packets/InteractPacket.h"
 #include "client/AimAssistRay.h"
 
 #include "Network/BedrockConnection.h"
@@ -393,12 +394,26 @@ void Session::tickMotion()
  * tick resolved to and the input flags the server replays it with. While the
  * ground is missing the player is held in place and the tick says so.
  */
+std::optional<MotionVector> Session::mountedFeet() const
+{
+    if (!ridingUnique || !current.mountSeat) return {};
+    const auto runtime = runtimeByUnique.find(ridingUnique);
+    if (runtime == runtimeByUnique.end()) return {};
+    const auto found = actors.find(runtime->second);
+    if (found == actors.end()) return {};
+
+    const auto& mount = found->second;
+    const auto eye = riderSeatPosition({ mount.x, mount.y, mount.z }, mount.yaw, *current.mountSeat);
+    return MotionVector { float(eye[0]), float(eye[1] - EyeHeight), float(eye[2]) };
+}
+
 void Session::runMotionTick(double now)
 {
     MotionInput input;
     MotionVector before = motion.position();
     MotionTick tick;
     bool frozen = false;
+    bool sleeping = false;
     uint64_t trace = 0;
     {
         {
@@ -430,6 +445,7 @@ void Session::runMotionTick(double now)
         {
             std::lock_guard<std::mutex> guard(mutex);
             input.usingItem = itemInUse.has_value();
+            sleeping = current.bed.has_value();
             input.raining = current.rainLevel > 0.0f;
             if (input.swimDown && current.player.inWater && !(movementInputLocks & (MovementInputLock | SneakInputLock))) {
                 input.sneak = true;
@@ -488,8 +504,19 @@ void Session::runMotionTick(double now)
 
         inputLatency.mark(trace, InputLatency::Physics);
         before = motion.position();
-        frozen = waitingForWorld || !motionAreaLoaded(before);
-        if (!frozen) {
+        const auto mounted = mountedFeet();
+        frozen = sleeping || mounted.has_value() || waitingForWorld || !motionAreaLoaded(before);
+        if (mounted) {
+            motion.hold();
+            tick.position = *mounted;
+            if (input.sneak && !lastMotionInput.sneak) {
+                InteractPacket dismount;
+                dismount.mAction = InteractPacket::Action::StopRiding;
+                if (auto runtime = runtimeByUnique.find(ridingUnique); runtime != runtimeByUnique.end())
+                    dismount.mRuntimeActorId = runtime->second;
+                transmit(dismount);
+            }
+        } else if (!frozen) {
             std::vector<std::pair<std::array<int32_t, 3>, std::shared_ptr<const world::SubChunk>>> subChunks;
             PlayerMotion::CellLookup lookup = [this, &subChunks](int32_t x, int32_t y, int32_t z) {
                 std::array<int32_t, 3> key { x >> 4, y >> 4, z >> 4 };
@@ -537,6 +564,10 @@ void Session::runMotionTick(double now)
     float rawForward = frozen ? 0.0f : std::clamp(input.forward, -1.0f, 1.0f);
     PlayerAuthInputPacket packet;
     float eyeY = tick.position.y + EyeHeight;
+    if (sleeping) {
+        std::lock_guard guard(mutex);
+        if (current.bed) eyeY = (*current.bed)[1] + 0.90625f;
+    }
     packet.mPosition = Vector3f(tick.position.x, eyeY, tick.position.z);
     packet.mRotation = Vector3f(pitch, yaw, headYaw);
     packet.mMotionX = tick.moveSideways;
@@ -704,7 +735,7 @@ void Session::runMotionTick(double now)
     inputLatency.mark(trace, InputLatency::Network);
     lastMotionInput = input;
 
-    motion.anchor({ tick.position.x, eyeY - EyeHeight, tick.position.z });
+    motion.anchor(tick.position);
     if (!frozen) {
         motionHistory.push_back({ clientTick, input, motion, tick.knockedBack, tick.knockback });
         while (motionHistory.size() > MotionHistoryTicks) {

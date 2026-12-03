@@ -257,6 +257,7 @@ struct TargetBlock {
     std::array<int32_t, 3> cell {};
     std::string name;
     std::vector<std::string> states;
+    double distance = 0.0;
 };
 
 /**
@@ -276,6 +277,7 @@ struct ActorView {
     std::array<int32_t, 3> aimAssistIndices {-1, -1, -1};
     int64_t uniqueId = 0;
     int64_t fishingOwner = -1;
+    int64_t leashHolder = -1;
     double lastHurt = 0.0;
     double lastSwing = 0.0;
     double diedAt = 0.0;
@@ -283,6 +285,7 @@ struct ActorView {
     float health = 20.0f;
     float maxHealth = 20.0f;
     uint64_t horseFlags = 0;
+    std::vector<world::ServerAnimation> serverAnimations;
     std::unordered_map<std::string, double> animationQueries;
     std::unordered_map<std::string, double> animationProperties;
     uint64_t runtimeId = 0;
@@ -446,6 +449,7 @@ struct HudState {
     HealthFeedback healthFeedback;
     double lastHurt = 0.0;
     double lastSwing = 0.0;
+    double totemActivatedAt = 0.0;
     // When the selected item started being held in use, like a drawn bow, 0 while it is not.
     double itemUseStarted = 0.0;
     std::vector<HudEffect> effects;
@@ -484,7 +488,7 @@ struct PlayerView {
 
     double eyeHeight() const
     {
-        return swimming ? 0.4 : sneaking ? 1.54 : 1.62;
+        return (swimming || gliding) ? 0.4 : sneaking ? 1.54 : 1.62;
     }
     uint64_t teleports = 0;
 };
@@ -789,6 +793,7 @@ struct SessionSnapshot {
     // The host and port the target resolved to, once known. Realms and
     // featured servers only get one after asking an online service.
     std::string endpoint;
+    std::string transport;
     std::string displayName;
     std::string levelName;
     std::string gameMode;
@@ -833,6 +838,10 @@ struct SessionSnapshot {
     std::optional<BlockSelection> selection;
     // The identifier of the entity the local player rides, empty on foot.
     std::string riding;
+    std::vector<world::ServerAnimation> localServerAnimations;
+    std::optional<int64_t> mount;
+    std::optional<std::array<float, 3>> mountSeat;
+    std::optional<std::array<int32_t, 3>> bed;
     std::vector<BlockCrack> cracks;
     std::vector<ChestLidView> chestLids;
     std::vector<FrameItemView> frameItems;
@@ -962,6 +971,7 @@ public:
     void acknowledgeResourceReload(uint64_t serial, const world::BlockAssets* expectedAssets);
     void selectHotbarSlot(int slot);
     void requestRespawn();
+    void requestLeaveBed() { leaveBedRequested.store(true); }
     void setMotionInput(const MotionInput& input, uint64_t trace = 0);
     void enableFrameMotion() { frameDriven = true; }
     PlayerView advanceFrameMotion(const MotionInput& input, uint64_t trace, bool captured);
@@ -1310,7 +1320,10 @@ private:
     std::map<int64_t, uint64_t> runtimeByUnique;
     std::map<uint64_t, DebugShapeView> debugShapes;
     ActorRiders actorRiders;
+    uint64_t serverAnimationRevision = 0;
     int64_t ridingUnique = 0;
+    std::optional<MotionVector> mountedFeet() const;
+    std::atomic<bool> leaveBedRequested { false };
     std::map<uint64_t, std::string> uuidByRuntime;
     std::map<std::string, std::pair<uint32_t, bool>> skinByUuid;
     std::map<std::string, SerializedSkin> knownSkins;
@@ -1344,6 +1357,7 @@ private:
     std::atomic<int> latency { -1 };
     std::optional<std::array<ItemStack, inventory::SlotCount>> inventoryBefore;
     std::set<int> inventoryChangedSlots;
+    std::map<int, int> pendingBundleMoves;
     int32_t inventoryRequestId = -1;
     int32_t pendingInventoryRequest = 0;
     std::set<int32_t> pendingInventoryRequests;

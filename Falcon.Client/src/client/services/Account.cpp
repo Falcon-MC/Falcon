@@ -1,4 +1,5 @@
 #include "client/Account.h"
+#include "Protocol/ProtocolInfo.h"
 
 #include "Network/Auth/MinecraftAuthentication.h"
 #include "Network/Auth/XboxLiveAuthentication.h"
@@ -22,7 +23,6 @@ namespace kestrel {
 
 namespace {
 
-constexpr const char* GameVersion = "1.26.52";
 constexpr const char* XboxLiveRelyingParty = "http://xboxlive.com";
 constexpr const char* GameTitleId = "896928775";
 constexpr uint32_t IconWidth = 176;
@@ -153,7 +153,7 @@ void Account::start(bool interactive)
         current.state = AccountState::Connecting;
     }
 
-    authentication = std::make_shared<MinecraftAuthentication>(XboxLiveConfig::android(), cacheFile.string(), GameVersion);
+    authentication = std::make_shared<MinecraftAuthentication>(XboxLiveConfig::android(), cacheFile.string(), ProtocolInfo::MINECRAFT_VERSION_NETWORK);
     LiveAuthentication& live = authentication->getLiveAuthentication();
     live.setCancelFlag(&cancelled);
     live.setDeviceCodeCallback([this, interactive](const std::string& uri, const std::string& code) {

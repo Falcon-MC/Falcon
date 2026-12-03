@@ -56,7 +56,7 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(falcon_bedrock_data)
 
-set(FALCON_BEDROCK_DATA_PROTOCOL 2193)
+set(FALCON_BEDROCK_DATA_PROTOCOL 2225)
 include("${falcon_bedrock_data_SOURCE_DIR}/cmake/FalconBedrockData.cmake")
 falcon_bedrock_data_embed_binary(FILE block_palette.nbt NAMESPACE KestrelBlockPaletteData
         SYMBOL kBlockPaletteNbt OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/BlockPaletteNbt.h")

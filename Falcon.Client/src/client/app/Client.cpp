@@ -349,6 +349,19 @@ int Client::run()
                     playerView.previous[2] + (playerView.current[2] - playerView.previous[2]) * blend };
                 firstPersonMotion.advance(eyePosition, playerView.onGround, hudState.health > 0, environmentDeltaSeconds);
                 perspective = std::clamp(menu.option("third_person", PerspectiveFirst), PerspectiveFirst, PerspectiveFront);
+                if (seenSessionSnapshot && seenSessionSnapshot->bed) {
+                    const auto& bed = *seenSessionSnapshot->bed;
+                    perspective = PerspectiveFirst;
+                    eyePosition = { bed[0] + 0.5, bed[1] + 0.90625, bed[2] + 0.5 };
+                    if (const auto& blocks = seenSessionSnapshot->loaded) {
+                        for (const auto& state : blocks->states(bed[0], bed[1], bed[2])) {
+                            if (state == "minecraft:cardinal_direction: south") camera.setRotation(0.0f, 0.0f);
+                            if (state == "minecraft:cardinal_direction: west") camera.setRotation(90.0f, 0.0f);
+                            if (state == "minecraft:cardinal_direction: north") camera.setRotation(180.0f, 0.0f);
+                            if (state == "minecraft:cardinal_direction: east") camera.setRotation(270.0f, 0.0f);
+                        }
+                    }
+                }
                 session.setCameraPerspective(perspective);
                 if (captured && !serverCamera.controlsPerspective() && keys.pressedKey == bindings.perspective()) {
                     perspective = (perspective + 1) % 3;
@@ -402,6 +415,11 @@ int Client::run()
             serverCamera.update(camera, cameraContext, cameraEvents, deltaSeconds);
             if (!serverCamera.orbital()) session.setServerCameraBoom({}, {});
             if (!serverCamera.playerEffects()) camera.setHurtProgress(0.0f);
+            const double now = secondsNow();
+            constexpr int NauseaEffect = 9;
+            const bool nauseous = playerView.active && serverCamera.playerEffects() && std::any_of(hudState.effects.begin(), hudState.effects.end(),
+                [now](const HudEffect& effect) { return effect.id == NauseaEffect && (effect.expires < 0.0 || effect.expires > now); });
+            camera.setNausea(nauseous ? std::clamp(menu.option("screen_distortion", 100), 0, 100) / 100.0f : 0.0f, now);
             cameraDetached = serverCamera.detached();
             perspective = serverCamera.renderPerspective(playerPerspective);
             updateAimAssist();
@@ -502,7 +520,27 @@ int Client::run()
                     !cameraDetached && serverCamera.playerEffects(), localSpectatorRendering(true, hudState.gameType))) {
                 context.sprite({ 0.0f, 0.0f, window->width() / scale, window->height() / scale }, "textures/misc/pumpkinblur");
             }
+            if (worldShown && menu.worldVisible() && !menu.hudHidden() && spyglassActive()) {
+                constexpr std::string_view texture = "textures/ui/spyglass_scope";
+                if (skin.sprite(texture).valid) {
+                    const float width = window->width() / scale;
+                    const float height = window->height() / scale;
+                    const float size = std::min(width, height);
+                    const float x = (width - size) * 0.5f;
+                    const float y = (height - size) * 0.5f;
+                    constexpr ui::Color black { 0, 0, 0, 255 };
+                    context.fill({ 0, 0, width, y }, black);
+                    context.fill({ 0, y + size, width, y }, black);
+                    context.fill({ 0, y, x, size }, black);
+                    context.fill({ x + size, y, x, size }, black);
+                    context.sprite({ x, y, size, size }, texture);
+                }
+            }
+            if (worldShown && playerView.active && menu.worldVisible() && !menu.hudHidden() && serverCamera.playerEffects()) {
+                drawTotemActivation(context, window->width() / scale, window->height() / scale);
+            }
             menu.frame(context, window->width() / scale, window->height() / scale);
+            if (menu.takeLeaveBed()) session.requestLeaveBed();
             if (menu.capturesMouse() && !menu.hudHidden()) drawAimAssist(context, scale);
             if (menu.worldVisible() && !menu.hudHidden()) {
                 mods->drawHud(context, window->width() / scale, window->height() / scale, !menu.capturesMouse());
@@ -745,7 +783,8 @@ int Client::run()
                 appendConduits(entityOrigin, entityQuads);
                 appendBanners(entityOrigin, entityQuads, blendedQuads);
                 if (!menu.hudHidden()) {
-                    if (handVisible(menu.hudHidden(), menu.option("hide_hand", 0) != 0)) {
+                    if (handVisible(menu.hudHidden(), menu.option("hide_hand", 0) != 0) && !spyglassActive()
+                        && !(seenSessionSnapshot && seenSessionSnapshot->bed)) {
                         appendFirstPerson(entityOrigin, preciseHandQuads);
                     }
                     const uint32_t handLight = self ? lightCorners(self->x, self->y, self->z,
@@ -787,11 +826,15 @@ int Client::run()
             renderer->drawWorld(view);
             std::shared_ptr<const SessionSnapshot> shapesSnapshot = seenSessionSnapshot;
             std::function<void(modding::WorldCanvas&)> serverShapes;
-            if ((shapesSnapshot && !shapesSnapshot->debugShapes.empty()) || !signTextViews.empty() || !fishingRodTips.empty()) {
+            if ((shapesSnapshot && !shapesSnapshot->debugShapes.empty()) || !signTextViews.empty() || !fishingRodTips.empty()
+                || lightingWeather.shownRain() > 0.01f
+                || std::any_of(actorViews.begin(), actorViews.end(), [](const ActorView& actor) { return actor.leashHolder != -1; })) {
                 serverShapes = [this, shapesSnapshot](modding::WorldCanvas& painter) {
                     if (shapesSnapshot) drawDebugShapes(painter, *shapesSnapshot, secondsNow());
                     drawSignTexts(painter);
                     drawFishingLines(painter);
+                    drawLeashes(painter);
+                    drawPrecipitation(painter, secondsNow());
                 };
             }
             mods->drawWorld(view.viewProjection, environment.camera, serverShapes);
@@ -1665,6 +1708,7 @@ void Client::syncSession()
         timeState.thunderLevel = *visuals.thunder;
     }
     menu::SessionInfo info;
+    info.sleeping = snapshot.bed.has_value();
     switch (snapshot.state) {
     case SessionState::Idle:
         info.status = menu::SessionStatus::Idle;
@@ -1687,6 +1731,7 @@ void Client::syncSession()
         break;
     }
     info.name = snapshot.name;
+    info.transport = snapshot.transport;
     info.displayName = snapshot.displayName;
     info.levelName = snapshot.levelName;
     info.gameMode = snapshot.gameMode;

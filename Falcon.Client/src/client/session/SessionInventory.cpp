@@ -305,6 +305,10 @@ void Session::handleInventoryPacket(const std::shared_ptr<Packet>& packet)
         ++view.revision;
     } else if (auto content = std::dynamic_pointer_cast<InventoryContentPacket>(packet)) {
         std::lock_guard<std::mutex> guard(mutex);
+        if (content->mContainerNameData.mContainer == ContainerSlotType::DynamicContainer) {
+            inventoryModel.updateBundle(content->mContainerNameData, content->mContents);
+            return;
+        }
         if (content->mContainerId == 0) {
             // A full inventory is a resync, including when a proxy switches servers.
             // Retire old predictions before applying it so a late response or close
@@ -335,8 +339,23 @@ void Session::handleInventoryPacket(const std::shared_ptr<Packet>& packet)
         publishInventory();
     } else if (auto single = std::dynamic_pointer_cast<InventorySlotPacket>(packet)) {
         std::lock_guard<std::mutex> guard(mutex);
+        if (single->mHasContainerNameData && single->mContainerNameData.mContainer == ContainerSlotType::DynamicContainer) {
+            inventoryModel.updateBundleSlot(single->mContainerNameData, single->mSlot, single->mItem);
+            return;
+        }
         int slot = inventoryModel.packetSlot(single->mContainerId, single->mSlot);
         if (slot >= 0) {
+            // Falcon may assign an ID to a newly given bundle while accepting
+            // the request that moved it. The move response only carries counts and IDs.
+            if (inventoryBefore && single->mItem.mTag.isCompound() && single->mItem.mTag.contains("bundle_id", Tag::Type::Int)) {
+                if (auto move = pendingBundleMoves.find(slot); move != pendingBundleMoves.end()) {
+                    auto& predicted = inventoryModel.slots[move->second];
+                    if (predicted.mDefinition == single->mItem.mDefinition && (!predicted.mTag.isCompound() || !predicted.mTag.contains("bundle_id"))) {
+                        predicted.mTag = single->mItem.mTag;
+                        predicted.mUserData = single->mItem.mUserData;
+                    }
+                }
+            }
             inventoryModel.slots[slot] = single->mItem;
             if (inventoryBefore) (*inventoryBefore)[slot] = single->mItem;
             publishInventory();
@@ -770,10 +789,34 @@ void Session::flushInventory()
             return;
         }
         const auto& option = view.enchantments[command.value];
-        if (!inventoryModel.creativeMode && (current.hud.level < option.mCost || inventoryModel.slots[Ui + 15].mCount <= command.value)) {
+        const ItemStack& input = inventoryModel.slots[Ui + 14];
+        const int lapisCost = inventoryModel.creativeMode ? 0 : command.value + 1;
+        if (input.isAir() || option.mCost <= 0 ||
+            (!inventoryModel.creativeMode && (current.hud.level < option.mCost || inventoryModel.slots[Ui + 15].mCount < lapisCost))) {
             return;
         }
+        ItemStack result = input;
+        result.mCount = 1;
+        if (input.mDefinition->getIdentifier() == "minecraft:book") {
+            result.mDefinition = itemDefinitions.getDefinition("minecraft:enchanted_book");
+            if (!result.mDefinition) return;
+        }
+        Tag enchantments = Tag::ofList(Tag::Type::Compound);
+        for (const auto* group : { &option.mEnchants0, &option.mEnchants1, &option.mEnchants2 }) {
+            for (const auto& enchantment : *group) {
+                Tag entry = Tag::ofCompound();
+                entry.putShort("id", static_cast<int16_t>(enchantment.mType));
+                entry.putShort("lvl", static_cast<int16_t>(enchantment.mLevel));
+                enchantments.addToList(entry);
+            }
+        }
+        if (enchantments.getList().empty()) return;
+        if (!result.mTag.isCompound()) result.mTag = Tag::ofCompound();
+        result.mTag.put("ench", enchantments);
+        result.mUserData.clear();
         command.value = option.mEnchantNetId;
+        command.count = lapisCost;
+        command.result = std::move(result);
     }
     if (command.action == InventoryAction::Close) inventoryClosing = true;
     inventoryBefore = inventoryModel.slots;
@@ -802,6 +845,25 @@ void Session::flushInventory()
         if (before.mNetId != after.mNetId || before.mCount != after.mCount || before.mDefinition != after.mDefinition) inventoryChangedSlots.insert(i);
     }
     pendingInventoryRequests.clear();
+    pendingBundleMoves.clear();
+    if (requests.size() == 1) {
+        auto remember = [&](int from, int to) {
+            if (from < 0 || to < 0 || from == to) return;
+            const auto& original = (*inventoryBefore)[from];
+            if (original.isAir()) return;
+            const auto& identifier = original.mDefinition->getIdentifier();
+            if ((identifier == "minecraft:bundle" || identifier.ends_with("_bundle")) && (!original.mTag.isCompound() || !original.mTag.contains("bundle_id")))
+                pendingBundleMoves.emplace(from, to);
+        };
+        for (const auto& action : requests.front().mActions) {
+            if (action.mType != ItemStackRequestActionType::Take && action.mType != ItemStackRequestActionType::Place
+                && action.mType != ItemStackRequestActionType::Swap) continue;
+            const int from = inventoryModel.responseSlot(action.mSource.mContainer, action.mSource.mSlot);
+            const int to = inventoryModel.responseSlot(action.mDestination.mContainer, action.mDestination.mSlot);
+            remember(from, to);
+            if (action.mType == ItemStackRequestActionType::Swap) remember(to, from);
+        }
+    }
     for (const auto& request : requests) pendingInventoryRequests.insert(request.mRequestId);
     pendingInventoryRequest = requests.back().mRequestId;
     inventoryRequestTime = secondsNow();

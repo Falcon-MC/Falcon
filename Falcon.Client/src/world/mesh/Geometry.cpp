@@ -437,6 +437,41 @@ void GeometryLibrary::load(const std::vector<std::shared_ptr<const PackFiles>>& 
 
 void GeometryLibrary::expandVanillaModels()
 {
+    if (!byIdentifier.contains("geometry.boat")) {
+        Geometry boat;
+        boat.textureWidth = 128.0f;
+        boat.textureHeight = 64.0f;
+        boat.textureSizeSet = true;
+        auto piece = [&](std::string name, Vec3f origin, Vec3f size, std::array<float, 2> uv, Vec3f pivot = {}) -> GeometryBone& {
+            GeometryBone bone;
+            bone.name = std::move(name);
+            bone.pivot = pivot;
+            GeometryCube cube;
+            cube.origin = origin;
+            cube.size = size;
+            cube.uv = uv;
+            bone.cubes.push_back(cube);
+            boat.bones.push_back(std::move(bone));
+            return boat.bones.back();
+        };
+        piece("bottom", { -9, 0, -13 }, { 18, 3, 26 }, { 0, 0 });
+        piece("side_left", { -11, 2, -11 }, { 2, 6, 22 }, { 0, 28 });
+        piece("side_right", { 9, 2, -11 }, { 2, 6, 22 }, { 0, 28 });
+        piece("stern", { -9, 2, 11 }, { 18, 6, 3 }, { 52, 23 });
+        piece("bow", { -9, 2, -14 }, { 18, 6, 3 }, { 52, 23 });
+        for (int side : { -1, 1 }) {
+            const float edge = 10.0f * side;
+            auto& paddle = piece(side < 0 ? "paddle_left" : "paddle_right",
+                { edge - 0.5f, 4, -10 }, { 1, 1, 19 }, { 82, 0 }, { edge, 4, 1 });
+            paddle.rotation = { 12, 24.0f * side, 0 };
+            GeometryCube blade;
+            blade.origin = { edge - 1.5f, 3, -13 };
+            blade.size = { 3, 2, 6 };
+            blade.uv = { 82, 20 };
+            paddle.cubes.push_back(blade);
+        }
+        byIdentifier.emplace("geometry.boat", std::move(boat));
+    }
     auto found = byIdentifier.find("geometry.dragon");
     if (found == byIdentifier.end()) return;
     auto& bones = found->second.bones;

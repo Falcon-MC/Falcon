@@ -162,6 +162,35 @@ uint32_t Client::modHiddenElements() const
  * armor points, heart and hunger looks from active effects, the fading name
  * of a newly selected item and blinking effects about to expire.
  */
+void Client::drawTotemActivation(ui::Context& context, float width, float height)
+{
+    constexpr double duration = 2.0;
+    const double elapsed = secondsNow() - hudState.totemActivatedAt;
+    if (hudState.totemActivatedAt == 0.0 || elapsed < 0.0 || elapsed >= duration) return;
+
+    HudItem totem;
+    totem.identifier = "minecraft:totem_of_undying";
+    totem.count = 1;
+    const auto icon = inventoryIcon(totem);
+    if (icon.icon.empty()) return;
+
+    const float progress = static_cast<float>(elapsed / duration);
+    const float reveal = std::clamp(progress * 7.0f, 0.0f, 1.0f);
+    const float fade = std::clamp((1.0f - progress) * 5.0f, 0.0f, 1.0f);
+    const float size = std::min(width, height) * 0.37f * std::sin(reveal * 1.5707963f);
+    const float wobble = std::cos(progress * 15.0f) * (1.0f - progress);
+    const float x = width * 0.5f + height * 0.19f * wobble - size * 0.5f;
+    const float y = height * (0.50f + 0.45f * (1.0f - reveal)) - size * 0.5f;
+    context.sprite({ x, y, size, size }, icon.icon, { 255, 255, 255, static_cast<uint8_t>(255.0f * fade) });
+}
+
+bool Client::spyglassActive() const
+{
+    const auto& held = hudState.inventory[size_t(std::clamp(hudState.selectedSlot, 0, 8))];
+    return playerView.active && perspective == PerspectiveFirst && !cameraDetached
+        && serverCamera.playerEffects() && held.identifier == "minecraft:spyglass" && localItemUseTicks() > 0.0;
+}
+
 menu::HudView Client::buildHudView()
 {
     menu::HudView view;
@@ -191,7 +220,7 @@ menu::HudView Client::buildHudView()
         }
     }
     view.playerList = !(mods && mods->hidesHud(mod::HudElement::PlayerList));
-    view.crosshair = perspective == PerspectiveFirst && !cameraDetached && !view.hidden(menu::HudElement::Crosshair);
+    view.crosshair = perspective == PerspectiveFirst && !cameraDetached && !spyglassActive() && !view.hidden(menu::HudElement::Crosshair);
     view.showHotbar = state.gameType != 6;
     view.showStats = state.gameType == 0 || state.gameType == 2;
     view.selected = std::clamp(state.selectedSlot, 0, 8);
@@ -226,6 +255,18 @@ menu::HudView Client::buildHudView()
     view.maxHealth = state.maxHealth;
     view.absorption = state.absorption;
     view.hunger = state.hunger;
+    if (seenSessionSnapshot && seenSessionSnapshot->mount) {
+        const auto mount = std::find_if(actorViews.begin(), actorViews.end(), [&](const ActorView& actor) {
+            return actor.uniqueId == *seenSessionSnapshot->mount;
+        });
+        if (mount != actorViews.end() && (mount->identifier == "minecraft:horse" || mount->identifier == "minecraft:donkey"
+            || mount->identifier == "minecraft:mule" || mount->identifier == "minecraft:skeleton_horse"
+            || mount->identifier == "minecraft:zombie_horse" || mount->identifier == "minecraft:camel"
+            || mount->identifier == "minecraft:pig" || mount->identifier == "minecraft:strider" || mount->identifier == "minecraft:llama")) {
+            view.mountHealth = mount->health;
+            view.mountMaxHealth = mount->maxHealth;
+        }
+    }
     view.experience = state.experience;
     view.level = state.level;
     view.air = state.air;

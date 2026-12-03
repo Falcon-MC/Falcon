@@ -378,6 +378,7 @@ diorite_stairs 1.5 pickaxe 1 0
 diorite_wall 1.5 pickaxe 1 0
 dirt 0.6 shovel 0 1
 dirt_with_roots 0.5 shovel 0 1
+disc_press 0 pickaxe 1 1
 dispenser 10 none 0 1
 double_cut_copper_slab 3 pickaxe 2 0
 dragon_egg 3 none 0 1
@@ -643,6 +644,8 @@ horn_coral_block 1.5 pickaxe 0 0
 horn_coral_fan 0 none 0 1
 horn_coral_wall_fan 0 none 0 1
 ice 0.5 pickaxe 0 1
+ice_crystal 1.5 pickaxe 1 1
+icicle 0.5 pickaxe 1 1
 infested_chiseled_stone_bricks 0.75 pickaxe 0 1
 infested_cobblestone 1 pickaxe 0 1
 infested_cracked_stone_bricks 0.75 pickaxe 0 1

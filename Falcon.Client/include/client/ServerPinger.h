@@ -6,10 +6,14 @@
 #include <deque>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 
 namespace kestrel {
+
+inline constexpr std::string_view NetherNetAddressPrefix = "nethernet://";
 
 enum class PingState {
     Checking,
@@ -30,11 +34,10 @@ struct ServerPing {
     int latencyMs = -1;
 };
 
-/**
- * Pings Bedrock servers on a background thread with the unconnected ping every
- * server answers before anyone joins, to show their message of the day in the
- * server list.
- */
+std::optional<ServerPing> queryNetherNetServer(const std::string& host, unsigned short port,
+    const std::atomic<bool>* cancel = nullptr);
+
+// Query NetherNet status or the RakNet unconnected pong before joining.
 class ServerPinger {
 public:
     ServerPinger();

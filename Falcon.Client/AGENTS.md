@@ -109,11 +109,9 @@ repositories. Never edit their copies under `build/_deps`.
 - **Threads.** The session's network work and the mesh scheduler run off the main thread. The UI reads the
   state the session publishes under `Session`'s mutex. Don't reach into session internals from the render
   thread without it.
-- **The game version lives in several places.** A Bedrock update changes `GameVersion` and `ProtocolVersion`
-  in `src/client/session/Session.cpp`, `GameVersion` in `src/client/services/Account.cpp` and
-  `src/client/services/FeaturedServers.cpp`, the version label in `src/menu/Menu.cpp`,
-  `FALCON_BEDROCK_DATA_PROTOCOL` in `CMakeLists.txt` and the README badges. The release workflow refuses a tag
-  whose Bedrock part disagrees with the code.
+- **Game version.** The client uses `Falcon.Protocol/include/Protocol/ProtocolInfo.h` for the network
+  version and protocol number. Keep `FALCON_BEDROCK_DATA_PROTOCOL` in `CMakeLists.txt` and the README
+  badges in sync with it.
 
 ---
 

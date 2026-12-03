@@ -99,6 +99,19 @@ void carpetIsThin()
     }
 }
 
+void blockStates2660()
+{
+    require(statesOf("icicle").size() == 20, "Every 26.60 icicle state must be known");
+    require(statesOf("ice_crystal").size() == 6, "Every 26.60 ice crystal face must be known");
+    require(statesOf("disc_press").size() == 4, "Every 26.60 disc press orientation must be known");
+    for (const CollisionState* state : statesOf("redstone_wire")) {
+        require(alone(*state).empty(), "Connected redstone wire must not collide");
+    }
+    for (const CollisionState* state : statesOf("fire")) {
+        require(alone(*state).empty(), "Directional fire must not collide");
+    }
+}
+
 }
 
 int main()
@@ -107,4 +120,5 @@ int main()
     stairsAreTwoBoxes();
     fenceIsOneAndAHalfHigh();
     carpetIsThin();
+    blockStates2660();
 }

@@ -252,6 +252,9 @@ void applyActorMetadata(const EntityDataMap& metadata, ActorView& actor)
         case 2:
             if (entry.mFormat == EntityDataFormat::Int) actor.variant = entry.mIntValue;
             break;
+        case 37:
+            if (entry.mFormat == EntityDataFormat::Long) actor.leashHolder = entry.mLongValue;
+            break;
         case 43:
             actor.markVariant = entry.mIntValue;
             break;

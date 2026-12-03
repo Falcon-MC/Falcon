@@ -146,6 +146,8 @@ private:
     std::optional<std::array<float, 2>> glideRotation(const ActorView& actor, double now, float alpha) const;
     void appendFirstPerson(const std::array<int32_t, 3>& origin, ModelQuadOutput out);
     void drawFishingLines(mod::WorldPainter& painter);
+    void drawLeashes(mod::WorldPainter& painter);
+    void drawPrecipitation(mod::WorldPainter& painter, double now);
     std::unordered_map<int64_t, mod::Vec3> fishingRodTips;
     uint32_t heldItemLayer() const;
 
@@ -215,6 +217,8 @@ private:
     void appendThirdPersonItem(const HudItem& held, double itemUseTicks, HeldAttachable& attachable, const world::EntityRig& rig, const std::vector<world::BoneMatrix>& matrices, const std::function<std::array<float, 3>(const std::array<float, 3>&)>& toWorld, std::vector<world::ModelQuadGpu>& out, bool leftHand = false, std::array<float, 3>* rodTip = nullptr);
     bool appendAttachable(const HudItem& held, double itemUseTicks, const world::EntityRig& holder, const std::vector<world::BoneMatrix>& holderMatrices, bool firstPerson, HeldAttachable& state, const std::function<std::array<float, 3>(const std::array<float, 3>&)>& toWorld, ModelQuadOutput out, bool leftHand = false);
     double localItemUseTicks() const;
+    bool spyglassActive() const;
+    void drawTotemActivation(ui::Context& context, float width, float height);
     double actorItemUseTicks(const ActorView& actor, double now);
     void appendArmor(const std::array<std::string, 4>& armor, const world::EntityRig& rig, const std::vector<world::BoneMatrix>& matrices, const std::function<std::array<float, 3>(const std::array<float, 3>&)>& toWorld, uint32_t shadeFlags, ModelQuadOutput out, const std::vector<uint8_t>* shownBones = nullptr, const std::array<HudItem, 4>* items = nullptr);
     bool paperDollVisible();
@@ -444,6 +448,14 @@ private:
     uint32_t mapIconsHeight = 0;
     std::map<std::array<int32_t, 3>, float> chestLidShown;
     BlockParticles blockParticles;
+    struct PrecipitationColumn {
+        int32_t x, z, bottom;
+        bool snow;
+    };
+    double nextPrecipitationScan = 0.0;
+    int32_t precipitationDimension = -1;
+    std::array<int32_t, 3> precipitationCenter {};
+    std::vector<PrecipitationColumn> precipitationColumns;
     world::ParticleLibrary particleLibrary;
     world::ParticleSystem particleSystem { particleLibrary };
     ParticleRenderer particleRenderer;

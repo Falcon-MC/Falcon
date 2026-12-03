@@ -1,11 +1,23 @@
 #pragma once
 
+#include <array>
+#include <cmath>
+
 #include <cstdint>
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
 
 namespace kestrel {
+
+inline std::array<double, 3> riderSeatPosition(const std::array<double, 3>& mount, float yaw,
+    const std::array<float, 3>& seat)
+{
+    const double radians = yaw * 3.141592653589793 / 180.0;
+    const double cosine = std::cos(radians), sine = std::sin(radians);
+    return { mount[0] + seat[0] * cosine - seat[2] * sine, mount[1] + seat[1],
+        mount[2] + seat[0] * sine + seat[2] * cosine };
+}
 
 class ActorRiders {
 public:

@@ -108,6 +108,13 @@ float FreeCamera::halfVerticalTangent(float aspect) const
     return std::tan(vertical * 0.5f);
 }
 
+void FreeCamera::setNausea(float strength, double now)
+{
+    const double phase = std::fmod(now, 60.0) * (3.141592653589793 / 3.0);
+    nauseaRoll = static_cast<float>(std::sin(phase * 2.0)) * strength * 4.0f;
+    nauseaStretch = 1.0f + static_cast<float>(1.0 + std::cos(phase * 3.0)) * strength * 0.09f;
+}
+
 Mat4 FreeCamera::viewProjection(float aspect) const
 {
     float viewYaw = yaw + (facingSubject ? 3.14159265f : 0.0f);
@@ -133,13 +140,13 @@ Mat4 FreeCamera::viewProjection(float aspect) const
     constexpr float farPlane = 1024.0f;
     float f = 1.0f / halfVerticalTangent(aspect);
     Mat4 projection {
-        f / aspect, 0.0f, 0.0f, 0.0f,
+        f * nauseaStretch / aspect, 0.0f, 0.0f, 0.0f,
         0.0f, f, 0.0f, 0.0f,
         0.0f, 0.0f, farPlane / (nearPlane - farPlane), -1.0f,
         0.0f, 0.0f, nearPlane * farPlane / (nearPlane - farPlane), 0.0f,
     };
     float hurt = std::clamp(hurtProgress, 0.0f, 1.0f);
-    float roll = (-std::sin(hurt * hurt * hurt * hurt * 3.14159265f) * 14.0f + serverRoll) * 3.14159265f / 180.0f;
+    float roll = (-std::sin(hurt * hurt * hurt * hurt * 3.14159265f) * 14.0f + serverRoll + nauseaRoll) * 3.14159265f / 180.0f;
     float c = std::cos(roll), s = std::sin(roll);
     Mat4 tilt { c, s, 0.0f, 0.0f, -s, c, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f };
     return multiply(projection, multiply(tilt, view));

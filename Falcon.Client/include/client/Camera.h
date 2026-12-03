@@ -56,6 +56,7 @@ public:
     Mat4 viewProjection(float aspect) const;
     void setHurtProgress(float remaining) { hurtProgress = remaining; }
     void setServerRoll(float degrees) { serverRoll = degrees; }
+    void setNausea(float strength, double now);
 
     /**
      * Tangent of half the vertical field of view for a width to height ratio.
@@ -90,6 +91,8 @@ private:
     bool facingSubject = false;
     float hurtProgress = 0.0f;
     float serverRoll = 0.0f;
+    float nauseaRoll = 0.0f;
+    float nauseaStretch = 1.0f;
 };
 
 }

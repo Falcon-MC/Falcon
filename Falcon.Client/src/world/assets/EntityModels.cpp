@@ -1078,6 +1078,8 @@ void BlockAssets::buildEntityModels(PackSource& pack, const std::vector<std::sha
                     else if (named->second.find("change_color") != std::string::npos) choice.material = EntityMaterial::ColorMask;
                     else if (named->second == "wolf_armor") choice.material = EntityMaterial::DyedArmor;
                     else if (named->second == "horse" || named->second == "horse_leather_armor") choice.material = EntityMaterial::Horse;
+                    else if (materialBlends.maskedMultitexture(named->second).value_or(named->second.find("multitexture_masked") != std::string::npos))
+                        choice.material = EntityMaterial::MaskedMultitexture;
                     else if (materialBlends.multitexture(named->second).value_or(named->second.find("multitexture") != std::string::npos)) choice.material = EntityMaterial::Multitexture;
                 }
                 controller.materialChoices.push_back(choice);

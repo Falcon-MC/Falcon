@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -51,6 +53,12 @@ enum class FogMedium : uint8_t { Air, Weather, Water, Lava, LavaResistance, Powd
  */
 struct BiomeColors {
     bool precipitation = false;
+    float temperature = 0.8f;
+
+    bool snowyAt(int32_t y) const
+    {
+        return temperature - std::max(0, y - 80) * (0.05f / 40.0f) < 0.15f;
+    }
     std::optional<BiomeFog> airFog;
     std::optional<BiomeFog> lavaFog;
     std::optional<BiomeFog> lavaResistanceFog;

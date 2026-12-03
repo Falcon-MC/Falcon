@@ -958,6 +958,17 @@ bool BlockAssets::build(const std::vector<std::shared_ptr<const PackFiles>>& pac
                         pushTemplate(models::redstoneWire(materials[models::Up], materials[models::Down], mask), TemplateRedstoneWire);
                     }
                 });
+                if (record.states.contains("redstone_north")) {
+                    static constexpr const char* Connections[] = { "redstone_north", "redstone_east", "redstone_south", "redstone_west" };
+                    uint32_t mask = 0;
+                    for (uint32_t side = 0; side < 4; ++side) {
+                        auto connection = stateString(record.states, Connections[side]);
+                        if (connection == "side") mask |= 1u << side;
+                        if (connection == "up") mask |= 17u << side;
+                    }
+                    modelTemplate += mask;
+                    visual.stateConnectedModel = true;
+                }
                 break;
             }
             case ModelKind::Tripwire: {
@@ -1046,6 +1057,16 @@ bool BlockAssets::build(const std::vector<std::shared_ptr<const PackFiles>>& pac
                         pushTemplate(models::chorus(materials, mask), TemplateChorus);
                     }
                 });
+                if (record.states.contains("minecraft:connection_down")) {
+                    static constexpr const char* Connections[] = { "minecraft:connection_west", "minecraft:connection_east",
+                        "minecraft:connection_down", "minecraft:connection_up", "minecraft:connection_north", "minecraft:connection_south" };
+                    uint32_t mask = 0;
+                    for (uint32_t side = 0; side < 6; ++side) {
+                        if (flag(Connections[side])) mask |= 1u << side;
+                    }
+                    modelTemplate += mask;
+                    visual.stateConnectedModel = true;
+                }
                 break;
             }
             case ModelKind::SeaPickle: {
@@ -1443,7 +1464,7 @@ bool BlockAssets::build(const std::vector<std::shared_ptr<const PackFiles>>& pac
             case ModelKind::Cross: {
                 int face = models::Up;
                 if (textures && textures->isObject()) {
-                    if (name == "pointed_dripstone" || name == "sulfur_spike") {
+                    if (name == "pointed_dripstone" || name == "sulfur_spike" || name == "icicle") {
                         const std::string thickness = stateString(record.states, "dripstone_thickness");
                         face = thickness == "base" ? models::Up : thickness == "frustum" ? models::Down
                             : thickness == "middle" ? models::South : thickness == "merge" ? models::West : models::North;
@@ -1469,8 +1490,22 @@ bool BlockAssets::build(const std::vector<std::shared_ptr<const PackFiles>>& pac
                 if (material == DiagnosticMaterial || second == DiagnosticMaterial) {
                     break;
                 }
-                modelTemplate = intern(keyOf("cross", uniform(face), { material, second }), [&] {
-                    pushTemplate(models::cross(material, second), 0);
+                uint32_t fireSides = 0;
+                if (name == "fire") {
+                    static constexpr std::pair<const char*, uint32_t> Connections[] = {
+                        { "minecraft:connection_up", models::Up }, { "minecraft:connection_east", models::East },
+                        { "minecraft:connection_west", models::West }, { "minecraft:connection_north", models::North },
+                        { "minecraft:connection_south", models::South },
+                    };
+                    for (const auto& [state, side] : Connections) {
+                        if (flag(state)) fireSides |= 1u << side;
+                    }
+                }
+                const uint32_t facing = name == "icicle" && flag("hanging") ? models::Down : models::Up;
+                modelTemplate = intern(keyOf("cross", uniform(face), { material, second, fireSides, facing }), [&] {
+                    auto quads = fireSides ? models::attachedPlanes(material, fireSides)
+                                           : models::orientedCross(material, second, facing);
+                    pushTemplate(std::move(quads), 0);
                 });
                 break;
             }

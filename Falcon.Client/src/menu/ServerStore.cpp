@@ -1,5 +1,7 @@
 #include "menu/ServerStore.h"
 
+#include "client/ServerPinger.h"
+
 #include "util/Text.h"
 
 #include <algorithm>
@@ -34,9 +36,14 @@ std::string normalizeAddress(std::string address)
     if (address.empty()) {
         return address;
     }
-    bool bracketed = address.front() == '[';
-    size_t colon = address.rfind(':');
-    bool hasPort = bracketed ? address.find("]:") != std::string::npos : colon != std::string::npos && address.find(':') == colon;
+    std::string_view endpoint = address;
+    if (endpoint.starts_with(NetherNetAddressPrefix)) {
+        endpoint.remove_prefix(NetherNetAddressPrefix.size());
+        if (endpoint.empty()) return {};
+    }
+    const size_t colon = endpoint.find(':');
+    const bool hasPort = endpoint.starts_with('[') ? endpoint.find("]:") != std::string_view::npos
+        : colon != std::string_view::npos && endpoint.rfind(':') == colon;
     if (!hasPort) {
         address += ":19132";
     }

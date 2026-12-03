@@ -1106,6 +1106,9 @@ public:
     {
         uint32_t flags = flagsOf(visual);
         count = 1;
+        if (visual.stateConnectedModel) {
+            return { visual.modelTemplate, NoModelTemplate };
+        }
         if (flags & TemplateRedstoneWire) {
             return { visual.modelTemplate + redstoneMask(x, y, z), NoModelTemplate };
         }

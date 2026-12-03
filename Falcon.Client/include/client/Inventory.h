@@ -67,6 +67,7 @@ struct InventoryCommand {
     std::vector<int> slots;
     std::string text;
     int count = 0;
+    ItemStack result = ItemStack::air();
 };
 
 struct InventoryCatalogItem {
@@ -211,6 +212,8 @@ public:
     int responseSlot(ContainerSlotType container, int slot) const;
     ItemStackRequestSlotData networkSlot(int slot) const;
     ItemStackRequest plan(const InventoryCommand& command, int requestId);
+    void updateBundle(const FullContainerName& container, const std::vector<ItemStack>& contents);
+    void updateBundleSlot(const FullContainerName& container, int slot, const ItemStack& item);
     const InventoryRecipe* matchingRecipe(std::vector<std::pair<int, int>>* consumption = nullptr) const;
     const InventoryRecipe* matchingStationRecipe(std::vector<std::pair<int, int>>* consumption = nullptr) const;
     ItemStack stationRecipeResult(const InventoryRecipe& recipe) const;
@@ -235,6 +238,9 @@ public:
     bool ingredientMatches(const RecipeIngredientEntry& ingredient, const ItemStack& item) const;
 
 private:
+    static constexpr int BundleCapacity = 64;
+    std::map<int32_t, std::array<ItemStack, BundleCapacity>> bundles;
+    bool useBundle(ItemStackRequest& request, int clicked);
     int move(ItemStackRequest& request, int from, int to, int count);
     void swap(ItemStackRequest& request, int from, int to);
     void remove(ItemStackRequest& request, int slot, int count, ItemStackRequestActionType type);

@@ -147,6 +147,15 @@ std::vector<EntityBone> poseBonesForGeometry(const std::vector<EntityBone>& comb
 /**
  * Movement and look of one entity for a frame.
  */
+struct ServerAnimation {
+    std::string animation;
+    std::string controller;
+    std::string nextState;
+    molang::Script stop;
+    float blendOut = 0.0f;
+    uint64_t revision = 0;
+};
+
 struct AnimationInput {
     double x = 0.0;
     double y = 0.0;
@@ -197,6 +206,7 @@ struct AnimationInput {
     std::vector<std::pair<std::string, double>> contextVariables;
     // Animation aliases the engine plays besides the entity's own list, like the persona blink for animated faces.
     std::vector<std::string> extraAnimations;
+    std::vector<ServerAnimation> serverAnimations;
     // Clips found nowhere in the packs are looked up here, like the emotes mods add.
     const AnimationLibrary* extraLibrary = nullptr;
 };
@@ -281,6 +291,14 @@ private:
         bool relativeRotation = false;
     };
 
+    struct ServerAnimationState {
+        uint64_t revision = 0;
+        bool finished = false;
+        bool stopped = false;
+        double blendLeft = 0.0;
+    };
+
+    void playServerAnimations(const std::vector<ServerAnimation>& requests);
     void runScripts(const std::vector<molang::Script>& scripts);
     void play(const std::string& alias, double weight, int depth, bool* finished);
     void playController(const std::string& key, const AnimationController& controller, double weight, int depth);
@@ -293,6 +311,7 @@ private:
 
     std::unordered_map<std::string, double> variables;
     std::unordered_map<std::string, ClipState> clipStates;
+    std::unordered_map<std::string, ServerAnimationState> serverAnimationStates;
     std::unordered_map<std::string, ControllerRuntime> controllerStates;
     std::unordered_map<std::string, int32_t> boneIndex;
     std::vector<BonePose> poses;

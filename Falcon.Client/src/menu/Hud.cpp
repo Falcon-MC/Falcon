@@ -172,6 +172,19 @@ void drawHearts(ui::Context& ui, const HudView& view, float left, float top, ui:
     }
 }
 
+void drawMountHearts(ui::Context& ui, const HudView& view, float right, float top, ui::Color tint)
+{
+    const int count = static_cast<int>(std::ceil(std::clamp(view.mountMaxHealth, 0.0f, 60.0f) * 0.5f));
+    const int health = static_cast<int>(std::ceil(std::clamp(view.mountHealth, 0.0f, 60.0f)));
+    for (int index = 0; index < count; ++index) {
+        ui::Rect cell { right - IconSize - static_cast<float>(index % 10) * IconStep,
+            top - static_cast<float>(index / 10) * 10.0f, IconSize, IconSize };
+        ui.sprite(cell, "ui/heart_background", tint);
+        const int remaining = health - index * 2;
+        if (remaining > 0) ui.sprite(cell, remaining == 1 ? "ui/horse_heart_half" : "ui/horse_heart", tint);
+    }
+}
+
 void drawArmor(ui::Context& ui, const HudView& view, float left, float top, ui::Color tint)
 {
     int32_t healthHearts = 0;
@@ -322,8 +335,9 @@ ui::UiData hudData(const HudView& view)
     g["#is_not_riding_bubbles"] = flag(survival && view.air < view.maxAir && !view.hidden(HudElement::AirBubbles));
     g["#is_riding_bubbles"] = flag(false);
     g["#horse_hearts_touch"] = flag(false);
-    g["#creative_horse_hearts"] = flag(false);
-    g["#survival_horse_hearts"] = flag(false);
+    const bool mountHearts = hotbarShown && view.mountMaxHealth > 0.0f && !view.hidden(HudElement::HorseHealth);
+    g["#creative_horse_hearts"] = flag(mountHearts && !survival);
+    g["#survival_horse_hearts"] = flag(mountHearts && survival);
     g["#level_number"] = text(std::to_string(view.level));
     g["#level_number_visible"] = flag(experience && view.level > 0);
     // clip_ratio is the part cut away, so a quarter full bar clips three quarters.
@@ -480,8 +494,10 @@ void drawHudRenderer(ui::Context& ui, const HudView& view, const std::string& re
         if (!view.hidden(HudElement::Health)) drawHearts(ui, view, rect.x, rect.y, tint);
     } else if (renderer == "armor_renderer") {
         if (!view.hidden(HudElement::Armor)) drawArmor(ui, view, rect.x, rect.y, tint);
+    } else if (renderer == "horse_heart_renderer") {
+        if (!view.hidden(HudElement::HorseHealth)) drawMountHearts(ui, view, rect.right(), rect.y, tint);
     } else if (renderer == "hunger_renderer") {
-        if (!view.hidden(HudElement::Hunger)) drawHunger(ui, view, rect.right(), rect.y, tint);
+        if (view.mountMaxHealth <= 0.0f && !view.hidden(HudElement::Hunger)) drawHunger(ui, view, rect.right(), rect.y, tint);
     } else if (renderer == "bubbles_renderer") {
         if (!view.hidden(HudElement::AirBubbles)) drawBubbles(ui, view, rect.right(), rect.y, tint);
     } else if (renderer == "mob_effects_renderer") {

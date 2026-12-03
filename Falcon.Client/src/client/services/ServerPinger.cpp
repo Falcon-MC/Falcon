@@ -1,5 +1,10 @@
 #include "client/ServerPinger.h"
 
+#include "Core/Json/Json.h"
+#include "Network/Http/HttpClient.h"
+
+#include <algorithm>
+
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -169,6 +174,42 @@ std::optional<ServerPing> pingOnce(const std::string& address)
 
 }
 
+std::optional<ServerPing> queryNetherNetServer(const std::string& host, unsigned short port,
+    const std::atomic<bool>* cancel)
+{
+    if (host.empty() || host.find_first_of("/?#@") != std::string::npos) {
+        return std::nullopt;
+    }
+    const auto sent = std::chrono::steady_clock::now();
+    const std::string url = "http://" + host + ":" + std::to_string(port) + "/v1/join";
+    HttpResponse response;
+    std::string error;
+    if (!HttpClient::get(url, {}, response, error, AttemptMilliseconds, 16 * 1024, cancel) || response.mStatus != 200) {
+        return std::nullopt;
+    }
+    const auto status = json::parse(response.mBody);
+    const auto* protocol = status ? status->get("protocol") : nullptr;
+    const auto* name = status ? status->get("name") : nullptr;
+    const auto* version = status ? status->get("version") : nullptr;
+    if (!protocol || !protocol->isNumber() || protocol->number() <= 0 ||
+        !name || !name->isString() || !version || !version->isString()) {
+        return std::nullopt;
+    }
+    auto count = [&status](const char* key) {
+        const auto* value = status->get(key);
+        return value && value->isNumber() ? static_cast<int>(std::clamp(value->number(), 0.0, 1000000.0)) : 0;
+    };
+    ServerPing result;
+    result.state = PingState::Online;
+    result.motd = name->string();
+    result.version = version->string();
+    result.players = count("players");
+    result.maxPlayers = count("maxPlayers");
+    result.latencyMs = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - sent).count());
+    return result;
+}
+
 ServerPinger::ServerPinger()
 {
 #ifdef _WIN32
@@ -224,7 +265,12 @@ void ServerPinger::run()
             address = std::move(queue.front());
             queue.pop_front();
         }
-        std::optional<ServerPing> answer = pingOnce(address);
+        const bool netherNet = address.starts_with(NetherNetAddressPrefix);
+        auto [host, port] = splitAddress(address.substr(netherNet ? NetherNetAddressPrefix.size() : 0));
+        auto answer = queryNetherNetServer(host, port, &stopping);
+        if (!answer && !netherNet && !stopping) {
+            answer = pingOnce(address);
+        }
         std::lock_guard<std::mutex> guard(mutex);
         if (answer) {
             known[address] = std::move(*answer);

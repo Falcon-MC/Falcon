@@ -234,6 +234,7 @@ void SessionControl::writeSnapshot(JsonWriter& writer, const SessionSnapshot& sn
     writer.field("displayName", snapshot.displayName).field("levelName", snapshot.levelName);
     writer.field("gameMode", snapshot.gameMode).field("dimension", snapshot.dimension);
     writer.field("chunkRadius", snapshot.chunkRadius).field("packetsReceived", snapshot.packetsReceived);
+    writer.field("transport", snapshot.transport).field("bedrockProtocol", Session::protocolVersion());
     writer.field("runtimeId", snapshot.localRuntimeId);
     if (!snapshot.error.empty()) {
         writer.field("error", snapshot.error);

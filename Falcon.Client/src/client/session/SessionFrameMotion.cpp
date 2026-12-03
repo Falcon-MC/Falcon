@@ -64,6 +64,27 @@ PlayerView Session::advanceFrameMotion(const MotionInput& input, uint64_t trace,
     PlayerView view = snapshot->player;
     const auto& feed = snapshot->motionFeed;
     const auto& blocks = snapshot->loaded;
+    if (snapshot->bed || snapshot->mount) {
+        frameJoin = 0;
+        std::lock_guard guard(motionInputMutex);
+        bufferedFrameInput.reset(input);
+        if (snapshot->mount && snapshot->mountSeat) {
+            const auto mount = std::find_if(snapshot->actors.begin(), snapshot->actors.end(), [&](const ActorView& actor) {
+                return actor.uniqueId == *snapshot->mount;
+            });
+            if (mount != snapshot->actors.end()) {
+                const double now = secondsNow();
+                const auto& motion = mount->interpolation;
+                const auto position = motion.initialized ? motion.position(now) : std::array<double, 3> { mount->x, mount->y, mount->z };
+                const float yaw = motion.initialized ? motion.rotation(now)[0] : mount->yaw;
+                view.current = riderSeatPosition(position, yaw, *snapshot->mountSeat);
+                view.current[1] -= session::EyeHeight;
+                view.previous = view.current;
+                view.tickTime = now;
+            }
+        }
+        return view;
+    }
     if (snapshot->state != SessionState::Joined || snapshot->dead || !feed || !blocks || !view.active) {
         frameJoin = 0;
         std::lock_guard guard(motionInputMutex);
