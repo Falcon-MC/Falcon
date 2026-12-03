@@ -69,7 +69,6 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
             {"allow-list", "false", PropertyKind::Bool, 0, 0, nullptr},
             {"server-port", "19132", PropertyKind::Int, 1, 65535, nullptr},
             {"server-portv6", "19133", PropertyKind::Int, 1, 65535, nullptr},
-            {"xbox-broadcast", "false", PropertyKind::Bool, 0, 0, nullptr},
             {"enable-redstone", "true", PropertyKind::Bool, 0, 0, nullptr},
             {"enable-mob-ai", "true", PropertyKind::Bool, 0, 0, nullptr},
             {"enable-natural-spawning", "true", PropertyKind::Bool, 0, 0, nullptr},
