@@ -37,6 +37,7 @@
 #include "World/Actor/AI/Goal/HarvestFarmBlockGoal.h"
 #include "World/Actor/AI/Goal/HideGoal.h"
 #include "World/Actor/AI/Goal/DelayedAttackGoal.h"
+#include "World/Actor/AI/Goal/DefendTrustedTargetGoal.h"
 #include "World/Actor/AI/Goal/ChargeAttackGoal.h"
 #include "World/Actor/AI/Goal/DrinkPotionGoal.h"
 #include "World/Actor/AI/Goal/HoldGroundGoal.h"
@@ -85,6 +86,7 @@
 #include "World/Actor/AI/Goal/RandomHoverGoal.h"
 #include "World/Actor/AI/Goal/RandomLookAroundAndSitGoal.h"
 #include "World/Actor/AI/Goal/RandomLookAroundGoal.h"
+#include "World/Actor/AI/Goal/RandomPoseGoal.h"
 #include "World/Actor/AI/Goal/RandomStrollGoal.h"
 #include "World/Actor/AI/Goal/RiseToLiquidLevelGoal.h"
 #include "World/Actor/AI/Goal/RandomSwimGoal.h"
@@ -1288,6 +1290,11 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
     if (behavior == "run_around_like_crazy")
         return std::make_unique<RunAroundLikeCrazyGoal>(speed);
 
+    if (behavior == "defend_trusted_target")
+        return std::make_unique<DefendTrustedTargetGoal>(
+                numberOf(component, "within_radius", followRange(mob)), isFlagSet(component, "must_see"),
+                stringOf(component, "aggro_sound"), cloneOf(component.get("on_defend_start")));
+
     if (behavior == "follow_parent")
         return std::make_unique<FollowParentGoal>(speed);
 
@@ -1610,6 +1617,18 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         settings.mLootTable = stringOf(component, "loot_table");
         settings.mAffected = targetEntries(component);
         return std::make_unique<SneezeGoal>(std::move(settings));
+    }
+
+    if (behavior == "lay_down")
+        return std::make_unique<RandomPoseGoal>(ActorFlag::LyingDown,
+                1.0f / std::max(1.0f, numberOf(component, "interval", 120.0f)),
+                1.0f / std::max(1.0f, numberOf(component, "random_stop_interval", 120.0f)), 0, 0);
+
+    if (behavior == "random_sitting") {
+        const float cooldown = numberOf(component, "cooldown_time", numberOf(component, "cooldown", 100.0f));
+        return std::make_unique<RandomPoseGoal>(ActorFlag::Sitting, numberOf(component, "start_chance", 0.1f),
+                numberOf(component, "stop_chance", 0.3f), secondsToTicks(numberOf(component, "min_sit_time", 10.0f)),
+                secondsToTicks(cooldown));
     }
 
     if (behavior == "stay_while_sitting")
