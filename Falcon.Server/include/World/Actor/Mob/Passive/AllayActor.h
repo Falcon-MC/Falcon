@@ -3,6 +3,8 @@
 #include "World/Actor/Mob/Passive/PassiveActor.h"
 #include "World/Level/Vibration/GameEventListener.h"
 
+#include <utility>
+
 class AllayActor : public PassiveActor, private GameEventListener {
 public:
     static constexpr const char *IDENTIFIER = "minecraft:allay";
@@ -40,13 +42,14 @@ public:
 
 private:
     bool _hearsJukebox(Level &level) const;
+    bool _isInFavoriteLevel() const;
 
     void handleGameEvent(Level &level, const GameEvent &event, const GameEventContext &context) override;
     bool getPosition(Level &level, Vector3f &position) const override;
     uint32_t getRange() const override;
 
     std::optional<Vector3i> mFavoriteNoteBlock;
-    const Level *mFavoriteLevel = nullptr;
-    int64_t mFavoriteUntil = 0;
+    std::optional<std::pair<uint32_t, DimensionType>> mFavoriteLevel;
+    int64_t mFavoriteTicks = 0;
     int32_t mDuplicationCooldown = 0;
 };
