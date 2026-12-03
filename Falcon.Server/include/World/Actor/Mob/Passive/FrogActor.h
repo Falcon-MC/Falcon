@@ -15,4 +15,8 @@ public:
     float getDefaultMaxHealth() const override {
         return 10.0f;
     }
+
+    bool syncsTargetData() const override {
+        return true;
+    }
 };

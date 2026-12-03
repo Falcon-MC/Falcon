@@ -1,6 +1,7 @@
 #include "World/Level/Storage/Loot/LootCondition.h"
 
 #include "World/Actor/ServerActor.h"
+#include "World/Actor/Mob/MobActor.h"
 #include "World/Level/LevelGen/Biome/BiomeChunkGenDataRegistry.h"
 
 #include <algorithm>
@@ -20,6 +21,34 @@ namespace {
     std::string qualified(const std::string &name) {
         return name.empty() || name.find(':') != std::string::npos ? name : "minecraft:" + name;
     }
+
+    class EntityKilledCondition final : public LootCondition {
+    public:
+        explicit EntityKilledCondition(const json::Value &definition)
+                : mType(qualified(definition.get("entity_type") == nullptr
+                                           ? std::string() : definition.get("entity_type")->string())) {}
+
+        bool test(const LootContext &context) const override {
+            return !mType.empty() && qualified(context.mKilledIdentifier) == mType;
+        }
+
+    private:
+        std::string mType;
+    };
+
+    class HasVariantCondition final : public LootCondition {
+    public:
+        explicit HasVariantCondition(const json::Value &definition)
+                : mValue(definition.get("value") == nullptr ? 0 : definition.get("value")->integer(0)) {}
+
+        bool test(const LootContext &context) const override {
+            const auto *mob = dynamic_cast<const MobActor *>(context.mEntity);
+            return mob != nullptr && mob->getVariant() == mValue;
+        }
+
+    private:
+        int32_t mValue;
+    };
 }
 
 std::unique_ptr<LootCondition> LootCondition::create(const json::Value &definition) {
@@ -42,10 +71,14 @@ std::unique_ptr<LootCondition> LootCondition::create(const json::Value &definiti
         return std::make_unique<KilledByPlayerCondition>(true);
     if (name == "killed_by_entity")
         return std::make_unique<KilledByEntityCondition>(definition);
+    if (name == "entity_killed")
+        return std::make_unique<EntityKilledCondition>(definition);
     if (name == "damaged_by_entity")
         return std::make_unique<DamagedByEntityCondition>(definition);
     if (name == "has_mark_variant")
         return std::make_unique<HasMarkVariantCondition>(definition);
+    if (name == "has_variant")
+        return std::make_unique<HasVariantCondition>(definition);
     if (name == "entity_properties")
         return std::make_unique<EntityOnFireCondition>(definition);
     if (name == "is_baby")
