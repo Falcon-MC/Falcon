@@ -632,7 +632,7 @@ namespace {
         turtleEggs.start(arena.mOwner, turtle);
         turtle.getNavigation().tick(arena.mOwner, turtle);
         const Path *shorePath = turtle.getNavigation().getPath();
-        require(shorePath != nullptr && !shorePath->isEmpty() && shorePath->last().y >= 99.0f,
+        require(shorePath != nullptr && !shorePath->isEmpty() && shorePath->reachesTarget() && shorePath->last().y >= 100.0f,
                 "the turtle did not navigate toward the shore above the waterline");
 
         MobActor &frog = arena.spawn("minecraft:frog", Vector3f(1.5f, 97.0f, 2.5f));
