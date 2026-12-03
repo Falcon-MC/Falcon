@@ -94,6 +94,7 @@
 #include "World/Actor/AI/Goal/SearchAndDigGoal.h"
 #include "World/Actor/AI/Goal/ScaredGoal.h"
 #include "World/Actor/AI/Goal/RangedAttackGoal.h"
+#include "World/Actor/AI/Goal/RollGoal.h"
 #include "World/Actor/AI/Goal/ReceiveLoveGoal.h"
 #include "World/Actor/AI/Goal/RunAroundLikeCrazyGoal.h"
 #include "World/Actor/AI/Goal/SilverfishGoals.h"
@@ -1419,6 +1420,9 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
                 rangeTicks(component, "interval", "max", 20.0f), nullptr, nullptr, controlFlagsOf(component),
                 cloneOf(component.get("filters")), true);
     }
+
+    if (behavior == "roll")
+        return std::make_unique<RollGoal>(numberOf(component, "probability", 0.02f));
 
     if (behavior == "play_dead") {
         PlayDeadGoal::Settings settings;
