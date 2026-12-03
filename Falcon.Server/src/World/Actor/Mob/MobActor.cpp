@@ -3004,7 +3004,10 @@ Tag MobActor::saveNbt() const {
     data.putLong(TAG_OWNER, mOwnerId);
     if (!mLegacyOwnerName.empty())
         data.putString(TAG_TAMED_BY, mLegacyOwnerName);
-    data.putByte(TAG_SITTING, mSitting ? 1 : 0);
+    const json::Value *idleSit = getComponent("minecraft:behavior.random_look_around_and_sit");
+    const bool preservePose = idleSit != nullptr && flagIn(*idleSit, "continue_sitting_on_reload")
+                              && getComponent("minecraft:sittable") == nullptr;
+    data.putByte(TAG_SITTING, (mSitting || (preservePose && getFlags().get(ActorFlag::Sitting))) ? 1 : 0);
     data.putInt("Variant", (int32_t) numberIn(getComponent("minecraft:variant"), "value", 0.0f));
     data.putInt("MarkVariant", (int32_t) numberIn(getComponent("minecraft:mark_variant"), "value", 0.0f));
     data.putInt("SkinID", (int32_t) numberIn(getComponent("minecraft:skin_id"), "value", 0.0f));
@@ -3127,6 +3130,10 @@ void MobActor::loadNbt(const Tag &data) {
 
     mDefinitionStarted = true;
     _markComponentsChanged();
+    const json::Value *idleSit = getComponent("minecraft:behavior.random_look_around_and_sit");
+    if (idleSit != nullptr && flagIn(*idleSit, "continue_sitting_on_reload")
+        && getComponent("minecraft:sittable") == nullptr)
+        mSitting = false;
 }
 
 void MobActor::onDamaged(ServerNetworkHandler &owner, Actor *attacker) {

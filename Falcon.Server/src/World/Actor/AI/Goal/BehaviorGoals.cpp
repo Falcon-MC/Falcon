@@ -80,6 +80,7 @@
 #include "World/Actor/AI/Goal/PlayerRideTamedGoal.h"
 #include "World/Actor/AI/Goal/RamAttackGoal.h"
 #include "World/Actor/AI/Goal/RandomHoverGoal.h"
+#include "World/Actor/AI/Goal/RandomLookAroundAndSitGoal.h"
 #include "World/Actor/AI/Goal/RandomLookAroundGoal.h"
 #include "World/Actor/AI/Goal/RandomStrollGoal.h"
 #include "World/Actor/AI/Goal/RiseToLiquidLevelGoal.h"
@@ -1204,6 +1205,21 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
 
     if (behavior == "random_look_around")
         return std::make_unique<RandomLookAroundGoal>();
+
+    if (behavior == "random_look_around_and_sit") {
+        RandomLookAroundAndSitGoal::Settings settings;
+        settings.mProbability = numberOf(component, "probability", settings.mProbability);
+        settings.mMinAngle = numberOf(component, "min_angle_of_view_horizontal", settings.mMinAngle);
+        settings.mMaxAngle = numberOf(component, "max_angle_of_view_horizontal", settings.mMaxAngle);
+        settings.mMinLookCount = (int32_t) numberOf(component, "min_look_count", (float) settings.mMinLookCount);
+        settings.mMaxLookCount = (int32_t) numberOf(component, "max_look_count", (float) settings.mMaxLookCount);
+        settings.mMinLookTime = (int32_t) numberOf(component, "min_look_time", (float) settings.mMinLookTime);
+        settings.mMaxLookTime = (int32_t) numberOf(component, "max_look_time", (float) settings.mMaxLookTime);
+        settings.mCooldown = secondsToTicks(numberOf(component, "random_look_around_cooldown", 0.0f));
+        settings.mContinueIfLeashed = isFlagSet(component, "continue_if_leashed");
+        settings.mResumeSitting = isFlagSet(component, "continue_sitting_on_reload");
+        return std::make_unique<RandomLookAroundAndSitGoal>(settings);
+    }
 
     if (behavior == "tempt" || behavior == "float_tempt") {
         const float range = numberOf(component, "within_radius", 0.0f);
