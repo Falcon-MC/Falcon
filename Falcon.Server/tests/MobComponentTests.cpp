@@ -3,6 +3,7 @@
 #include "Server/ServerPaths.h"
 #include "World/Actor/AI/Goal/BreedGoal.h"
 #include "World/Actor/AI/Goal/EatCarriedItemGoal.h"
+#include "World/Actor/AI/Goal/DefendTrustedTargetGoal.h"
 #include "World/Actor/AI/Goal/EatMobGoal.h"
 #include "World/Actor/AI/Goal/FindUnderwaterTreasureGoal.h"
 #include "World/Actor/AI/Goal/GiveItemsGoal.h"
@@ -25,6 +26,7 @@
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Mob/Neutral/DolphinActor.h"
 #include "World/Actor/Mob/Passive/AllayActor.h"
+#include "World/Actor/Mob/Passive/FoxActor.h"
 #include "World/Actor/AI/Goal/SearchAndDigGoal.h"
 #include "World/Actor/Movement/Systems/BlockClimberSystem.h"
 #include "World/Actor/ActorFlags.h"
@@ -422,6 +424,40 @@ namespace {
                 "the fox remained asleep or ignored its nap cooldown");
     }
 
+    void foxDefendsItsTrustedFeeder(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        const NetworkIdentifier id("fox-feeder", 9004);
+        ServerPlayer &player = arena.mOwner.getPlayers().try_emplace(id, id, 9004).first->second;
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.moveToLevel(*arena.mLevel);
+        player.setPosition(Vector3f(3.5f, 100.0f, 2.5f));
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.getInventoryManager().attach(&player, &arena.mOwner);
+        player.getInventory().setItemInHand(arena.mOwner.createItemStack("minecraft:sweet_berries", 1));
+
+        auto *parent = dynamic_cast<FoxActor *>(arena.mOwner.spawnActor(
+                *arena.mLevel, "minecraft:fox", Vector3f(2.5f, 100.0f, 2.5f), [](ServerActor &actor) {
+                    auto &fox = static_cast<FoxActor &>(actor);
+                    fox.setSpawnEvent("");
+                    fox.addComponentGroup("minecraft:fox_adult");
+                }));
+        require(parent != nullptr && parent->onInteract(arena.mOwner, player) && parent->isInLove(),
+                "the parent fox did not record the player who fed it");
+        auto &child = static_cast<FoxActor &>(arena.spawn("minecraft:fox", Vector3f(2.5f, 100.0f, 2.5f)));
+        child.inheritTrust(*parent, nullptr);
+        const Tag saved = child.saveNbt();
+        child.loadNbt(saved);
+        require(child.trusts(player) && saved.getInt("TrustedPlayersAmount", 0) == 1,
+                "the fox did not keep its parent's feeder after a save and reload");
+
+        MobActor &attacker = arena.spawn("minecraft:zombie", Vector3f(5.5f, 100.0f, 2.5f));
+        player.recordHurtBy(attacker.getRuntimeId(), 1);
+        DefendTrustedTargetGoal defense(25.0f, false, "mad", nullptr);
+        require(defense.canUse(arena.mOwner, child), "the fox ignored an attack on its trusted player");
+        defense.start(arena.mOwner, child);
+        require(child.getTarget(arena.mOwner) == &attacker, "the fox did not target the attacker's actor");
+    }
+
     void frogCroaksOnLand(const std::filesystem::path &directory) {
         Arena arena(directory);
         MobActor &frog = arena.spawn("minecraft:frog", Vector3f(2.5f, 100.0f, 2.5f));
@@ -703,6 +739,7 @@ int main() {
         camelResumesSittingAfterReload(directory);
         foxPouncesAfterStalking(directory);
         foxNapsWhenSafe(directory);
+        foxDefendsItsTrustedFeeder(directory);
         frogCroaksOnLand(directory);
         frogSwallowsPrey(directory);
         turtleLaysOnSand(directory);

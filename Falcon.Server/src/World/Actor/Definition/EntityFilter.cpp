@@ -7,6 +7,7 @@
 #include "World/Actor/DamageCause.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Mob/Passive/FoxActor.h"
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/Block.h"
@@ -367,6 +368,7 @@ struct EntityFilter::Test {
         IsPersistent,
         IsTamed,
         IsOwner,
+        Trusts,
         WasLastHurtBy,
         IsAvoidingMobs,
         IsNavigating,
@@ -536,7 +538,7 @@ namespace {
             {"is_in_village", FilterTestType::IsInVillage},
             {"is_raider", FilterTestType::IsRaider},
             {"has_trade_supply", FilterTestType::Unsupported},
-            {"trusts", FilterTestType::Unsupported},
+            {"trusts", FilterTestType::Trusts},
             {"is_leashed_to", FilterTestType::Unsupported},
             {"is_block", FilterTestType::IsBlock},
             {"is_waterlogged", FilterTestType::IsWaterlogged}};
@@ -1166,6 +1168,10 @@ namespace {
             case FilterTestType::IsOwner: {
                 const MobActor *selfMob = mobOf(self);
                 return applyBoolean(selfMob != nullptr && selfMob->isOwnedBy(*target), filter);
+            }
+            case FilterTestType::Trusts: {
+                const auto *fox = dynamic_cast<const FoxActor *>(&self);
+                return applyBoolean(fox != nullptr && fox->trusts(*target), filter);
             }
             case FilterTestType::WasLastHurtBy: {
                 const MobActor *selfMob = mobOf(self);

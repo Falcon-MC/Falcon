@@ -2,6 +2,7 @@
 
 #include "World/Actor/Definition/EntityEvents.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Mob/Passive/FoxActor.h"
 #include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
 
@@ -157,6 +158,10 @@ void BreedGoal::_breed(ServerNetworkHandler &owner, MobActor &mob, MobActor &par
             childMob->inheritVariant(mob, partner);
             childMob->startDefinition(owner);
             childMob->inheritColor(owner, mob, partner);
+        auto *fox = dynamic_cast<FoxActor *>(childMob);
+        const auto *parentFox = dynamic_cast<const FoxActor *>(&mob);
+        if (fox != nullptr && parentFox != nullptr)
+            fox->inheritTrust(*parentFox, dynamic_cast<const FoxActor *>(&partner));
         }
     }
     const int experience = mob.getBreedingExperience();
