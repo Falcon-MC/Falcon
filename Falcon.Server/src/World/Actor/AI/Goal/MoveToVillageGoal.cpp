@@ -8,6 +8,7 @@
 #include "Network/ServerNetworkHandler.h"
 
 #include <cmath>
+#include <limits>
 #include <random>
 
 namespace {
@@ -18,8 +19,6 @@ namespace {
     const int32_t REPATH_INTERVAL = 100;
     // the start check runs every 50 to 99 ticks
     const int32_t START_INTERVAL = 50;
-    // a mob without the dweller component takes the closest village whose box grown by 64 holds it
-    const int32_t VILLAGE_SEARCH_RADIUS = 64;
     const float LEG_FRACTION = 0.75f;
     const float DIRECTION_EPSILON = 0.0001f;
     const float TARGET_HEIGHT_OFFSET = 1.0f;
@@ -56,11 +55,16 @@ bool MoveToVillageGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
         return false;
     }
 
-    if (mStartDelay > 0) {
-        --mStartDelay;
-        return false;
+    if (mSettings.mStrollChance.has_value()) {
+        if (std::uniform_real_distribution<float>(0.0f, 1.0f)(moveToVillageRandom()) >= *mSettings.mStrollChance)
+            return false;
+    } else {
+        if (mStartDelay > 0) {
+            --mStartDelay;
+            return false;
+        }
+        mStartDelay = START_INTERVAL + nextInt(START_INTERVAL);
     }
-    mStartDelay = START_INTERVAL + nextInt(START_INTERVAL);
 
     const std::shared_ptr<Village> village = _findVillage(owner, mob);
     return village != nullptr && !isInside(village->getBounds(), mob.getPosition());
@@ -102,6 +106,11 @@ void MoveToVillageGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
     mob.getNavigation().stop(mob);
     mTravelTicks = 0;
     mPathCheckPending = false;
+    if (mSettings.mStrollChance.has_value()) {
+        mCooldown = mSettings.mCooldownTicks;
+        mTicksAtTarget = 0;
+        mEnteredVillage = false;
+    }
 }
 
 void MoveToVillageGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
@@ -147,11 +156,12 @@ void MoveToVillageGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
 
 std::shared_ptr<Village> MoveToVillageGoal::_findVillage(ServerNetworkHandler &owner, const MobActor &mob) const {
     // a dweller only looks at its own village, even when it has none
-    if (mob.getDweller().isActive())
+    if (!mSettings.mStrollChance.has_value() && mob.getDweller().isActive())
         return mob.getDweller().getVillage();
 
     const Vector3i origin = blockOf(mob.getPosition());
-    return owner.getLevelFor(mob).getVillageManager().getClosestVillage(origin, VILLAGE_SEARCH_RADIUS);
+    const int32_t radius = mSettings.mSearchRadius <= 0 ? std::numeric_limits<int32_t>::max() : mSettings.mSearchRadius;
+    return owner.getLevelFor(mob).getVillageManager().getClosestVillage(origin, radius);
 }
 
 Vector3i MoveToVillageGoal::_selectTarget(ServerNetworkHandler &owner, const MobActor &mob) const {
