@@ -12,6 +12,7 @@
 #include "World/Actor/AI/Goal/NapGoal.h"
 #include "World/Actor/AI/Goal/PickupItemsGoal.h"
 #include "World/Actor/AI/Goal/PlayDeadGoal.h"
+#include "World/Actor/AI/Goal/RaidGardenGoal.h"
 #include "World/Actor/AI/Goal/RandomLookAroundAndSitGoal.h"
 #include "World/Actor/AI/Goal/RandomPoseGoal.h"
 #include "World/Actor/AI/Goal/RandomSwimGoal.h"
@@ -503,6 +504,43 @@ namespace {
         sneeze.stop(arena.mOwner, sneezing);
         require(!sneezing.getFlags().get(ActorFlag::Sneezing) && !sneeze.canUse(arena.mOwner, sneezing),
                 "the panda retained its sneeze pose or ignored the cooldown");
+    }
+
+    void foxRaidsRipeBerriesWhenGriefingIsAllowed(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 1; x <= 6; ++x) {
+            for (int32_t z = 1; z <= 3; ++z)
+                arena.mLevel->setBlockState(x, 99, z, BlockState("minecraft:stone"));
+        }
+        const char *bushType = "minecraft:sweet_berry_bush";
+        BlockState bush(bushType);
+        bush.mStates.putInt("growth", 3);
+        arena.mLevel->setBlockState(4, 100, 2, bush);
+        MobActor &fox = arena.spawn("minecraft:fox", Vector3f(2.5f, 100.0f, 2.5f));
+        fox.setOnGround(true);
+
+        BaseMoveToBlockGoal::Settings move;
+        move.mSpeed = fox.getMovementSpeed();
+        move.mSearchRange = 6;
+        move.mSearchHeight = 2;
+        move.mGoalRadius = 0.8f;
+        move.mTargetYOffset = 0.0f;
+        RaidGardenGoal::Timing timing;
+        timing.mInitialDelay = 2;
+        RaidGardenGoal raid(move, {bushType}, timing);
+        arena.mLevel->getGameRules().setFromString("mobgriefing", "false");
+        require(!raid.canUse(arena.mOwner, fox), "the fox ignored the mob griefing rule");
+        arena.mLevel->getGameRules().setFromString("mobgriefing", "true");
+        require(raid.canUse(arena.mOwner, fox), "the fox did not find the reachable ripe bush");
+        raid.start(arena.mOwner, fox);
+        fox.setPosition(Vector3f(4.5f, 100.0f, 2.5f));
+        raid.tick(arena.mOwner, fox);
+        require(arena.mLevel->getBlockState(4, 100, 2).mStates.getInt("growth") == 3,
+                "the fox raided the bush before the delay elapsed");
+        raid.tick(arena.mOwner, fox);
+        const BlockState remaining = arena.mLevel->getBlockState(4, 100, 2);
+        require(remaining.mName == bushType && remaining.mStates.getInt("growth") == 1,
+                "the fox did not collect the berries and leave a regrowing bush");
     }
 
     void frogCroaksOnLand(const std::filesystem::path &directory) {
@@ -1125,6 +1163,7 @@ int main() {
         camelResumesSittingAfterReload(directory);
         foxPouncesAfterStalking(directory);
         foxNapsWhenSafe(directory);
+        foxRaidsRipeBerriesWhenGriefingIsAllowed(directory);
         foxDefendsItsTrustedFeeder(directory);
         frogCroaksOnLand(directory);
         frogSwallowsPrey(directory);
