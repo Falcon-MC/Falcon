@@ -608,6 +608,47 @@ namespace {
                 "the panda retained an eating flag or skipped the snack cooldown");
     }
 
+    void breedingMobsCanReachEggSitesFromUnderwater(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 0; x < 8; ++x) {
+            for (int32_t z = 0; z < 5; ++z) {
+                arena.mLevel->setBlockState(x, 96, z, BlockState("minecraft:stone"));
+                for (int32_t y = 97; y < 100; ++y) {
+                    const char *block = x < 4 ? "minecraft:water" : y == 99 ? "minecraft:sand" : "minecraft:stone";
+                    arena.mLevel->setBlockState(x, y, z, BlockState(block));
+                }
+            }
+        }
+
+        BaseMoveToBlockGoal::Settings move;
+        move.mSearchRange = 10;
+        move.mSearchHeight = 4;
+        move.mGoalRadius = 1.5f;
+        MobActor &turtle = arena.spawn("minecraft:turtle", Vector3f(1.5f, 97.0f, 2.5f));
+        turtle.startDefinition(arena.mOwner);
+        turtle.getNavigation().setOptions(PathOptions::read(turtle));
+        LayEggGoal turtleEggs(move, "minecraft:turtle_egg", {"minecraft:sand"}, 2, {}, {});
+        require(turtleEggs.canUse(arena.mOwner, turtle), "the underwater turtle did not find the sandy bank");
+        turtleEggs.start(arena.mOwner, turtle);
+        turtle.getNavigation().tick(arena.mOwner, turtle);
+        const Path *shorePath = turtle.getNavigation().getPath();
+        require(shorePath != nullptr && !shorePath->isEmpty() && shorePath->last().y >= 99.0f,
+                "the turtle did not navigate toward the shore above the waterline");
+
+        MobActor &frog = arena.spawn("minecraft:frog", Vector3f(1.5f, 97.0f, 2.5f));
+        frog.startDefinition(arena.mOwner);
+        frog.getNavigation().setOptions(PathOptions::read(frog));
+        move.mSearchHeight = 3;
+        move.mGoalRadius = 1.7f;
+        LayEggGoal frogspawn(move, "minecraft:frog_spawn", {"minecraft:water"}, 2, {}, {});
+        require(frogspawn.canUse(arena.mOwner, frog), "the underwater frog did not find the water surface");
+        frogspawn.start(arena.mOwner, frog);
+        frog.getNavigation().tick(arena.mOwner, frog);
+        const Path *surfacePath = frog.getNavigation().getPath();
+        require(surfacePath != nullptr && !surfacePath->isEmpty() && surfacePath->last().y >= 99.0f,
+                "the frog did not navigate toward the surface");
+    }
+
     void frogSwallowsPrey(const std::filesystem::path &directory) {
         Arena arena(directory);
         MobActor &frog = arena.spawn("minecraft:frog", Vector3f(2.5f, 100.0f, 2.5f));
@@ -1221,6 +1262,7 @@ int main() {
         frogSwallowsPrey(directory);
         aquaticGoalsRunThroughTheRegistry(directory);
         turtleLaysOnSand(directory);
+        breedingMobsCanReachEggSitesFromUnderwater(directory);
         frogBreedingEnablesEggLaying(directory);
         pandaRollsForwardInTimedBounces(directory);
         frogLaysOverSourceWater(directory);
