@@ -3,6 +3,7 @@
 #include "Server/ServerPaths.h"
 #include "World/Actor/AI/Goal/BreedGoal.h"
 #include "World/Actor/AI/Goal/EatMobGoal.h"
+#include "World/Actor/AI/Goal/FindUnderwaterTreasureGoal.h"
 #include "World/Actor/AI/Goal/GiveItemsGoal.h"
 #include "World/Actor/AI/Goal/LayEggGoal.h"
 #include "World/Actor/AI/Goal/PickupItemsGoal.h"
@@ -10,6 +11,7 @@
 #include "World/Actor/AI/Goal/RandomLookAroundAndSitGoal.h"
 #include "World/Actor/AI/Goal/RandomSwimGoal.h"
 #include "World/Actor/AI/Goal/ScaredGoal.h"
+#include "World/Actor/AI/Goal/StalkAndPounceGoal.h"
 #include "World/Actor/AI/Goal/SwimUpForBreathGoal.h"
 #include "World/Actor/AI/Goal/SwimWithEntityGoal.h"
 #include "World/Actor/AI/Goal/TimerFlagGoal.h"
@@ -18,6 +20,7 @@
 #include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Mob/Hostile/AbstractSlimeActor.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Mob/Neutral/DolphinActor.h"
 #include "World/Actor/Mob/Passive/AllayActor.h"
 #include "World/Actor/AI/Goal/SearchAndDigGoal.h"
 #include "World/Actor/Movement/Systems/BlockClimberSystem.h"
@@ -25,6 +28,7 @@
 #include "World/Actor/MobEffect.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/FrogSpawnBlock.h"
+#include "World/Level/Block/Actor/ChestBlockActor.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
@@ -242,6 +246,45 @@ namespace {
         require(!goal.canContinueToUse(arena.mOwner, dolphin), "a dolphin kept following an invalid companion");
     }
 
+    void dolphinGuidesToNearbyTreasure(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 2; x <= 10; ++x)
+            arena.mLevel->setBlockState(x, 100, 2, BlockState("minecraft:water"));
+        const Vector3i treasure(10, 100, 2);
+        arena.mLevel->getBlockActors().getOrCreate<ChestBlockActor>(treasure)
+                .setLootTable("loot_tables/chests/shipwrecktreasure.json", 17);
+
+        const NetworkIdentifier id("dolphin-feeder", 9002);
+        ServerPlayer &player = arena.mOwner.getPlayers().try_emplace(id, id, 9002).first->second;
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.moveToLevel(*arena.mLevel);
+        player.setPosition(Vector3f(3.5f, 100.0f, 2.5f));
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.getInventoryManager().attach(&player, &arena.mOwner);
+        player.getInventory().setItemInHand(arena.mOwner.createItemStack("minecraft:salmon", 2));
+
+        DolphinActor *adult = dynamic_cast<DolphinActor *>(arena.mOwner.spawnActor(
+                *arena.mLevel, "minecraft:dolphin", Vector3f(2.5f, 100.0f, 2.5f), [](ServerActor &actor) {
+                    auto &dolphin = static_cast<DolphinActor &>(actor);
+                    dolphin.setSpawnEvent("");
+                    dolphin.addComponentGroup("dolphin_adult");
+                    dolphin.addComponentGroup("dolphin_swimming_navigation");
+                }));
+        require(adult != nullptr, "the adult dolphin did not spawn");
+        FindUnderwaterTreasureGoal goal(0.2f, 30, 50.0f);
+        require(!goal.canUse(arena.mOwner, *adult), "the dolphin searched before it received fish");
+        require(adult->onInteract(arena.mOwner, player) && player.getInventory().getItemInHand().mCount == 1,
+                "the dolphin did not accept raw salmon");
+        require(goal.canUse(arena.mOwner, *adult), "feeding did not start the treasure search");
+        goal.start(arena.mOwner, *adult);
+        goal.tick(arena.mOwner, *adult);
+        require(!adult->getNavigation().isDone(), "the dolphin did not start swimming toward the chest");
+        adult->setPosition(Vector3f(9.5f, 100.0f, 2.5f));
+        for (int index = 0; index < 10; ++index)
+            goal.tick(arena.mOwner, *adult);
+        require(!goal.canContinueToUse(arena.mOwner, *adult), "the dolphin kept guiding after reaching the chest");
+    }
+
     void camelResumesSittingAfterReload(const std::filesystem::path &directory) {
         Arena arena(directory);
         MobActor &camel = arena.spawn("minecraft:camel", Vector3f(2.5f, 100.0f, 2.5f));
@@ -271,20 +314,30 @@ namespace {
                 "the camel did not resume its idle sitting pose after loading");
     }
 
-    void worriedPandaReactsToThunder(const std::filesystem::path &directory) {
+    void foxPouncesAfterStalking(const std::filesystem::path &directory) {
         Arena arena(directory);
-        MobActor &panda = arena.spawn("minecraft:panda", Vector3f(2.5f, 100.0f, 2.5f));
-        ScaredGoal fear(0, 0);
-        arena.mLevel->setRainingState(true);
-        require(!fear.canUse(arena.mOwner, panda), "rain alone scared the panda");
-        arena.mLevel->setThunderingState(true);
-        require(fear.canUse(arena.mOwner, panda), "the panda ignored thunder");
-        fear.start(arena.mOwner, panda);
-        require(panda.getFlags().get(ActorFlag::Scared), "the panda did not show its fear pose");
-        arena.mLevel->setBlockState(2, 100, 2, BlockState("minecraft:water"));
-        require(!fear.canContinueToUse(arena.mOwner, panda), "the panda remained scared in water");
-        fear.stop(arena.mOwner, panda);
-        require(!panda.getFlags().get(ActorFlag::Scared), "the panda kept its fear pose after stopping");
+        MobActor &fox = arena.spawn("minecraft:fox", Vector3f(2.5f, 100.0f, 2.5f));
+        MobActor &chicken = arena.spawn("minecraft:chicken", Vector3f(6.5f, 100.0f, 2.5f));
+        fox.setOnGround(true);
+        fox.setTarget(arena.mOwner, chicken.getRuntimeId());
+        StalkAndPounceGoal::Settings settings;
+        settings.mSpeed = 0.3f;
+        settings.mInterestTicks = 2;
+        StalkAndPounceGoal goal(settings);
+        require(goal.canUse(arena.mOwner, fox), "the fox ignored prey within stalking range");
+        goal.start(arena.mOwner, fox);
+        require(fox.getFlags().get(ActorFlag::Stalking), "the fox did not start stalking");
+        goal.tick(arena.mOwner, fox);
+        require(fox.getFlags().get(ActorFlag::Interested) && fox.isOnGround(), "the fox skipped its windup");
+        goal.tick(arena.mOwner, fox);
+        require(!fox.getFlags().get(ActorFlag::Interested) && !fox.isOnGround() && fox.getMotion().y > 0.0f,
+                "the fox did not leap after the configured delay");
+        fox.setPosition(Vector3f(5.5f, 100.0f, 2.5f));
+        fox.setOnGround(true);
+        const float health = chicken.getHealth();
+        goal.tick(arena.mOwner, fox);
+        require(chicken.getHealth() < health && !goal.canContinueToUse(arena.mOwner, fox),
+                "the fox did not deal damage and finish when it reached its prey");
     }
 
     void frogCroaksOnLand(const std::filesystem::path &directory) {
@@ -497,6 +550,22 @@ namespace {
         require(!sniffer.getFlags().get(ActorFlag::Digging), "a sniffer kept digging after its timer ended");
     }
 
+    void worriedPandaReactsToThunder(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &panda = arena.spawn("minecraft:panda", Vector3f(2.5f, 100.0f, 2.5f));
+        ScaredGoal fear(0, 0);
+        arena.mLevel->setRainingState(true);
+        require(!fear.canUse(arena.mOwner, panda), "rain alone scared the panda");
+        arena.mLevel->setThunderingState(true);
+        require(fear.canUse(arena.mOwner, panda), "the panda ignored thunder");
+        fear.start(arena.mOwner, panda);
+        require(panda.getFlags().get(ActorFlag::Scared), "the panda did not show its fear pose");
+        arena.mLevel->setBlockState(2, 100, 2, BlockState("minecraft:water"));
+        require(!fear.canContinueToUse(arena.mOwner, panda), "the panda remained scared in water");
+        fear.stop(arena.mOwner, panda);
+        require(!panda.getFlags().get(ActorFlag::Scared), "the panda kept its fear pose after stopping");
+    }
+
     void mobKnockbackLift(const std::filesystem::path &directory) {
         Arena arena(directory);
         MobActor &zombie = arena.spawn("minecraft:zombie", Vector3f(0.5f, 100.0f, 0.5f));
@@ -545,9 +614,10 @@ int main() {
         dolphinSurfacesForBreath(directory);
         dolphinFollowsSwimmers(directory);
         dolphinBreachesAtAnOpenSurface(directory);
+        dolphinGuidesToNearbyTreasure(directory);
         axolotlPlaysDeadAfterAllowedDamage(directory);
         camelResumesSittingAfterReload(directory);
-        worriedPandaReactsToThunder(directory);
+        foxPouncesAfterStalking(directory);
         frogCroaksOnLand(directory);
         frogSwallowsPrey(directory);
         turtleLaysOnSand(directory);
@@ -557,6 +627,7 @@ int main() {
         effectImmunity(directory);
         blockClimber(directory);
         drownedKnockback(directory);
+        worriedPandaReactsToThunder(directory);
         mobKnockbackLift(directory);
         snifferContinuesAfterComponentChange(directory);
         std::cout << "mob component checks passed\n";
