@@ -223,7 +223,8 @@ public:
     }
 
     void _removePassenger(int64_t passengerId) {
-        std::erase(mActorState->mRide.mPassengers, passengerId);
+        auto &passengers = mActorState->mRide.mPassengers;
+        passengers.erase(std::remove(passengers.begin(), passengers.end(), passengerId), passengers.end());
     }
 
     void _clearPassengers() {
