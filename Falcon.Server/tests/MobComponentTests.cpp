@@ -10,6 +10,7 @@
 #include "World/Actor/AI/Goal/PlayDeadGoal.h"
 #include "World/Actor/AI/Goal/RandomLookAroundAndSitGoal.h"
 #include "World/Actor/AI/Goal/RandomSwimGoal.h"
+#include "World/Actor/AI/Goal/StalkAndPounceGoal.h"
 #include "World/Actor/AI/Goal/SwimUpForBreathGoal.h"
 #include "World/Actor/AI/Goal/SwimWithEntityGoal.h"
 #include "World/Actor/AI/Goal/TimerFlagGoal.h"
@@ -312,6 +313,32 @@ namespace {
                 "the camel did not resume its idle sitting pose after loading");
     }
 
+    void foxPouncesAfterStalking(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &fox = arena.spawn("minecraft:fox", Vector3f(2.5f, 100.0f, 2.5f));
+        MobActor &chicken = arena.spawn("minecraft:chicken", Vector3f(6.5f, 100.0f, 2.5f));
+        fox.setOnGround(true);
+        fox.setTarget(arena.mOwner, chicken.getRuntimeId());
+        StalkAndPounceGoal::Settings settings;
+        settings.mSpeed = 0.3f;
+        settings.mInterestTicks = 2;
+        StalkAndPounceGoal goal(settings);
+        require(goal.canUse(arena.mOwner, fox), "the fox ignored prey within stalking range");
+        goal.start(arena.mOwner, fox);
+        require(fox.getFlags().get(ActorFlag::Stalking), "the fox did not start stalking");
+        goal.tick(arena.mOwner, fox);
+        require(fox.getFlags().get(ActorFlag::Interested) && fox.isOnGround(), "the fox skipped its windup");
+        goal.tick(arena.mOwner, fox);
+        require(!fox.getFlags().get(ActorFlag::Interested) && !fox.isOnGround() && fox.getMotion().y > 0.0f,
+                "the fox did not leap after the configured delay");
+        fox.setPosition(Vector3f(5.5f, 100.0f, 2.5f));
+        fox.setOnGround(true);
+        const float health = chicken.getHealth();
+        goal.tick(arena.mOwner, fox);
+        require(chicken.getHealth() < health && !goal.canContinueToUse(arena.mOwner, fox),
+                "the fox did not deal damage and finish when it reached its prey");
+    }
+
     void frogCroaksOnLand(const std::filesystem::path &directory) {
         Arena arena(directory);
         MobActor &frog = arena.spawn("minecraft:frog", Vector3f(2.5f, 100.0f, 2.5f));
@@ -573,6 +600,7 @@ int main() {
         dolphinGuidesToNearbyTreasure(directory);
         axolotlPlaysDeadAfterAllowedDamage(directory);
         camelResumesSittingAfterReload(directory);
+        foxPouncesAfterStalking(directory);
         frogCroaksOnLand(directory);
         frogSwallowsPrey(directory);
         turtleLaysOnSand(directory);
