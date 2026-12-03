@@ -58,6 +58,18 @@ namespace {
             return *mob;
         }
 
+        MobActor &reload(const Tag &saved) {
+            const int64_t uniqueId = saved.getLong("UniqueID");
+            mOwner.removeActor(uniqueId);
+            require(mOwner.getActor(uniqueId) == nullptr, "the piglin remained registered after removal");
+            mOwner.spawnStoredActors(mLevel, {saved});
+            auto *mob = dynamic_cast<MobActor *>(mOwner.getActor(uniqueId));
+            require(mob != nullptr && mob->getUniqueId() == uniqueId
+                            && mOwner.getActorByRuntimeId(mob->getRuntimeId()) == mob,
+                    "the restored piglin was not registered under its saved identity");
+            return *mob;
+        }
+
         void ticks(int32_t count) {
             // the world tick moves with the overworld, as a server tick does
             for (int32_t tick = 0; tick < count; tick++) {
@@ -187,25 +199,18 @@ namespace {
         arena.ticks(4 * TICKS_PER_SECOND);
         require(piglin.getFlags().get(ActorFlag::Admiring), "the piglin stopped admiring early");
 
-        const Tag data = piglin.saveNbt();
-        const Vector3f position = piglin.getPosition();
-        arena.mOwner.removeActor(piglin.getUniqueId());
-        MobActor *loaded = dynamic_cast<MobActor *>(
-                arena.mOwner.spawnActor(arena.mLevel, "minecraft:piglin", position));
-        require(loaded != nullptr, "no piglin to load into");
-        loaded->loadNbt(data);
-        loaded->getEquipment().loadNbt(data, arena.mOwner.getCodecContext());
-        require(heldName(*loaded, MobEquipment::OFFHAND) == "minecraft:gold_ingot", "the reload lost the ingot");
+        MobActor &loaded = arena.reload(piglin.saveNbt());
+        require(heldName(loaded, MobEquipment::OFFHAND) == "minecraft:gold_ingot", "the reload lost the ingot");
 
         ServerNetworkHandler::DropCapture capture;
         arena.mOwner.setDropCapture(&capture);
         arena.ticks(1);
-        require(loaded->getFlags().get(ActorFlag::Admiring), "the reloaded piglin does not admire its ingot");
+        require(loaded.getFlags().get(ActorFlag::Admiring), "the reloaded piglin does not admire its ingot");
         arena.ticks(8 * TICKS_PER_SECOND + 20);
         arena.mOwner.setDropCapture(nullptr);
-        require(!loaded->getFlags().get(ActorFlag::Admiring), "the reloaded piglin admires forever");
+        require(!loaded.getFlags().get(ActorFlag::Admiring), "the reloaded piglin admires forever");
         require(!capture.mItems.empty(), "the reloaded piglin did not barter");
-        require(loaded->getEquipment().getSlot(MobEquipment::OFFHAND).isAir(), "the reloaded piglin kept the ingot");
+        require(loaded.getEquipment().getSlot(MobEquipment::OFFHAND).isAir(), "the reloaded piglin kept the ingot");
     }
 
     // 15 s of shaking outside the Nether, then a zombified piglin with the same gear; the countdown survives a reload
@@ -220,13 +225,7 @@ namespace {
 
         const Tag data = piglin.saveNbt();
         require(data.contains("TimeStamp") && data.getByte("HasExecuted", 1) == 0, "the zombification timer was not saved");
-        arena.mOwner.removeActor(piglin.getUniqueId());
-        MobActor *loaded = dynamic_cast<MobActor *>(
-                arena.mOwner.spawnActor(arena.mLevel, "minecraft:piglin", Vector3f(0.5f, 64.0f, 0.5f)));
-        require(loaded != nullptr, "no piglin to load into");
-        // the storage loads the equipment beside the actor
-        loaded->loadNbt(data);
-        loaded->getEquipment().loadNbt(data, arena.mOwner.getCodecContext());
+        arena.reload(data);
 
         arena.ticks(9 * TICKS_PER_SECOND);
         require(arena.countOf("minecraft:zombie_pigman") == 0, "the reloaded piglin converted early");

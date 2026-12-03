@@ -28,7 +28,7 @@ namespace {
 void BlockSensor::onBlockBroken(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                 const BlockState &state, Actor &source) {
     std::vector<MobActor *> sensing;
-    for (auto &entry: owner.getActors()) {
+    for (auto &entry: owner.getActorMap()) {
         MobActor *mob = dynamic_cast<MobActor *>(entry.second.get());
         if (mob == nullptr || !mob->isAlive() || mob->isExpired() || &owner.getLevelFor(*mob) != &level)
             continue;

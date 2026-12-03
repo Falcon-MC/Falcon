@@ -6,7 +6,6 @@
 
 #include "World/Actor/ActorDamageSource.h"
 
-#include "World/Actor/AI/Control/BodyControl.h"
 #include "World/Actor/AI/Control/JumpControl.h"
 #include "World/Actor/AI/Control/LookControl.h"
 #include "World/Actor/AI/Control/MoveControl.h"
@@ -54,6 +53,7 @@ class Level;
 class LootTable;
 class MobEntitySpawner;
 class ServerNetworkHandler;
+struct MobMovementControls;
 class ServerPlayer;
 
 class MobActor : public ServerActor {
@@ -171,17 +171,11 @@ public:
 
     void tickDeath(ServerNetworkHandler &owner) override;
 
-    MoveControl &getMoveControl() {
-        return mMoveControl;
-    }
+    MoveControl &getMoveControl();
 
-    LookControl &getLookControl() {
-        return mLookControl;
-    }
+    LookControl &getLookControl();
 
-    JumpControl &getJumpControl() {
-        return mJumpControl;
-    }
+    JumpControl &getJumpControl();
 
     // spawnWithoutBehaviors stops every goal for good
     void removeBehaviors(ServerNetworkHandler &owner);
@@ -192,20 +186,17 @@ public:
 
     // the running goals stop; they may start again on the next tick
     void stopGoals(ServerNetworkHandler &owner) {
-        mGoalSelector.stopAll(owner, *this);
+        if (mGoalSelector != nullptr)
+            mGoalSelector->stopAll(owner, *this);
     }
 
     MobExplode &getExplode() {
         return mExplode;
     }
 
-    PathNavigation &getNavigation() {
-        return mNavigation;
-    }
+    PathNavigation &getNavigation();
 
-    const PathNavigation &getNavigation() const {
-        return mNavigation;
-    }
+    const PathNavigation &getNavigation() const;
 
     void onDamaged(ServerNetworkHandler &owner, Actor *attacker) override;
 
@@ -721,10 +712,15 @@ protected:
 private:
     friend class BandwidthOptimization;
     friend class MobAmbientSounds;
+    friend class ServerNetworkHandler;
     friend class MobEffectAura;
     friend class MobTeleport;
     friend class LookedAtSensor;
     friend class MobEntitySpawner;
+
+    void _tickGoalSelector(ServerNetworkHandler &owner);
+    void _tickBodyControl(const MoveControl &moveControl, const LookControl &lookControl);
+    void _syncMoveControl(ServerNetworkHandler &owner, const MoveControl &moveControl);
 
     // the minecraft:inventory slots of the mob's equipment, as a container the UI can show
     class InventoryView : public Container {
@@ -950,7 +946,8 @@ private:
 
     void _syncOwner(ServerNetworkHandler &owner);
 
-    GoalSelector mGoalSelector;
+    std::shared_ptr<GoalSelector> mDetachedGoalSelector;
+    GoalSelector *mGoalSelector = nullptr;
     bool mTargetAcquired = false;
     bool mTargetEscaped = false;
     int32_t mLoveTicks = 0;
@@ -1020,11 +1017,8 @@ private:
     uint32_t mHurtCount = 0;
     uint64_t mTargetRuntimeId = 0;
     uint64_t mSyncedTargetRuntimeId = 0;
-    PathNavigation mNavigation;
-    MoveControl mMoveControl;
-    LookControl mLookControl;
-    JumpControl mJumpControl;
-    BodyControl mBodyControl;
+    std::shared_ptr<MobMovementControls> mDetachedMovementControls;
+    MobMovementControls *const mMovementControls = mDetachedMovementControls.get();
     MobEquipment mEquipment;
     MobEconomy mEconomy;
     bool _isMountInventory() const;

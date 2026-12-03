@@ -1,5 +1,6 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Server/ServerPaths.h"
+#include "World/Actor/AI/Goal/GoalSelector.h"
 #include "World/Actor/AI/Goal/WardenGoals.h"
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
@@ -183,6 +184,41 @@ namespace {
                 "a player within the cylinder was not angered");
     }
 
+    void discardedSniffStillUpdatesSuspicion() {
+        class MoveGoal final : public Goal {
+        public:
+            explicit MoveGoal(bool &active) : mActive(active) {
+                setRequiredControlFlags((uint8_t) GoalControlFlag::Move);
+            }
+
+            bool canUse(ServerNetworkHandler &, MobActor &) override {
+                return mActive;
+            }
+
+        private:
+            bool &mActive;
+        };
+
+        Arena arena;
+        WardenActor &warden = arena.warden(at(0.5f, 0.5f));
+        MobActor &pig = arena.mob("minecraft:pig", at(4.5f, 0.5f));
+        bool blockSniff = true;
+        GoalSelector selector;
+        selector.addGoal(6, goalOf(warden, "sniff"));
+        selector.addGoal(5, std::make_unique<MoveGoal>(blockSniff));
+        selector.tick(arena.mOwner, warden);
+        require(!warden.getFlags().get(ActorFlag::Sniffing), "the displaced sniff started");
+        require(warden.getSuspectPosition() == Vector3i(4, FLOOR_Y + 1, 0)
+                        && warden.getAngerLevel().getAngerAt(pig.getUniqueId()) == 35,
+                "stopping a pending sniff did not run its suspicion and anger updates");
+
+        blockSniff = false;
+        warden.clearSuspectPosition();
+        selector.tick(arena.mOwner, warden);
+        selector.tick(arena.mOwner, warden);
+        require(!warden.getFlags().get(ActorFlag::Sniffing), "stopping a pending sniff did not set its cooldown");
+    }
+
     // walks to the suspect block and forgets it there
     void investigate() {
         Arena arena;
@@ -254,6 +290,7 @@ int main() {
         dig();
         roar();
         sniff();
+        discardedSniffStillUpdatesSuspicion();
         investigate();
         sonicBoom();
         std::cout << "warden goal checks passed\n";

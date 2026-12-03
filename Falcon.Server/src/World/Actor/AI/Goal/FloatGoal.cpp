@@ -18,11 +18,11 @@ namespace {
     }
 }
 
-FloatGoal::FloatGoal() {
-    setRequiredControlFlags((uint8_t) GoalControlFlag::Jump);
-}
+FloatGoal::FloatGoal() : FloatGoal(0) {}
 
-// only in water or lava: out of it the jump control stays free for grazing, leaping or sitting
+FloatGoal::FloatGoal(uint8_t controlFlags) {
+    setRequiredControlFlags(controlFlags == 0 ? (uint8_t) GoalControlFlag::Move : controlFlags);
+}
 bool FloatGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
     const LiquidContact contact =
             LiquidBlocksFetch::at(owner.getLevelFor(mob), mob.getPosition(), false, mob.getSize().mHeight);

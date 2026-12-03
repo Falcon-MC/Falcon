@@ -286,7 +286,7 @@ namespace {
         const Level &target = *level(handle);
         uint32_t count = 0;
 
-        for (auto &entry: owner().getActors()) {
+        for (auto &entry: owner().getActorMap()) {
             if (entry.second->isIn(target))
                 count++;
         }
@@ -308,7 +308,7 @@ namespace {
         const Level &target = *level(handle);
         uint32_t current = 0;
 
-        for (auto &entry: owner().getActors()) {
+        for (auto &entry: owner().getActorMap()) {
             if (!entry.second->isIn(target))
                 continue;
             if (current == index)

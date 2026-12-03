@@ -511,7 +511,7 @@ void FireSystem::tick(ServerNetworkHandler &owner, Level &level) {
     for (auto &entry: owner.getPlayers())
         touchPlayer(owner, level, entry.second);
 
-    for (auto &entry: owner.getActors()) {
+    for (auto &entry: owner.getActorMap()) {
         ServerActor *actor = entry.second.get();
         if (actor != nullptr)
             touchActor(owner, level, *actor);

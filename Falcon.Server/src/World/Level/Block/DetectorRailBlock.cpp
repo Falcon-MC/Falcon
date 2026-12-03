@@ -28,7 +28,7 @@ namespace {
         const float maxY = (float) position.y + 0.8f;
         const float maxZ = (float) position.z + 0.8f;
 
-        for (auto &entry: owner.getActors()) {
+        for (auto &entry: owner.getActorMap()) {
             ServerActor *actor = entry.second.get();
             if (actor == nullptr || !actor->isMinecart() || actor->isDead() || !actor->isIn(level))
                 continue;

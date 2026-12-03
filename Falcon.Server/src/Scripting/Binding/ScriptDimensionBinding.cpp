@@ -246,7 +246,7 @@ namespace {
         };
         JSValue array = JS_NewArray(ctx);
         uint32_t index = 0;
-        for (auto &entry: api->host().getActors()) {
+        for (auto &entry: api->host().getActorMap()) {
             ServerActor &actor = *entry.second;
             if (actor.isAlive() && actor.isIn(level) && inside(actor.getPosition()))
                 JS_SetPropertyUint32(ctx, array, index++, api->makeActor(actor));

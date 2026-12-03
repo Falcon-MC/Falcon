@@ -94,7 +94,7 @@ float BalloonActor::_massOf(const MobActor &mob) {
 }
 
 BalloonActor *BalloonActor::tiedTo(ServerNetworkHandler &owner, int64_t anchorId) {
-    for (const auto &entry: owner.getActors()) {
+    for (const auto &entry: owner.getActorMap()) {
         auto *balloon = dynamic_cast<BalloonActor *>(entry.second.get());
         if (balloon != nullptr && !balloon->mExpired && balloon->mAnchorId == anchorId)
             return balloon;

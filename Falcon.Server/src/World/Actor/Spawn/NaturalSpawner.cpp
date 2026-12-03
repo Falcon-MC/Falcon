@@ -146,7 +146,7 @@ int32_t NaturalSpawner::countPopulationActors(ServerNetworkHandler &owner, Level
     int32_t count = 0;
     const char *lastIdentifier = nullptr;
     bool lastPopulated = false;
-    for (auto &entry: owner.getActors()) {
+    for (auto &entry: owner.getActorMap()) {
         const ServerActor &actor = *entry.second;
         if (!actor.isAlive() || !actor.isIn(level))
             continue;
@@ -268,7 +268,7 @@ void NaturalSpawner::_census(ServerNetworkHandler &owner, Level &level) {
     mCensusSerial = owner.getActorSetSerial();
     mCensusTick = owner.getCurrentTick();
     mCensus.clear();
-    for (auto &entry: owner.getActors()) {
+    for (auto &entry: owner.getActorMap()) {
         const ServerActor &actor = *entry.second;
         if (!actor.isAlive() || !actor.isIn(level))
             continue;
@@ -280,8 +280,8 @@ void NaturalSpawner::_census(ServerNetworkHandler &owner, Level &level) {
     }
 
     for (auto iterator = mSurfaceMobs.begin(); iterator != mSurfaceMobs.end();) {
-        const auto found = owner.getActors().find(*iterator);
-        if (found == owner.getActors().end() || !found->second->isAlive())
+        const auto found = owner.getActorMap().find(*iterator);
+        if (found == owner.getActorMap().end() || !found->second->isAlive())
             iterator = mSurfaceMobs.erase(iterator);
         else
             ++iterator;
@@ -446,7 +446,7 @@ void NaturalSpawner::_despawn(ServerNetworkHandler &owner, Level &level, const s
     // actors come in runs of one type: the rule of the last identifier asked is kept
     const char *lastIdentifier = nullptr;
     const DespawnRule *rule = nullptr;
-    for (auto &entry: owner.getActors()) {
+    for (auto &entry: owner.getActorMap()) {
         ServerActor &actor = *entry.second;
         const char *identifier = actor.getIdentifier();
         if (lastIdentifier == nullptr || (identifier != lastIdentifier && std::strcmp(identifier, lastIdentifier) != 0))

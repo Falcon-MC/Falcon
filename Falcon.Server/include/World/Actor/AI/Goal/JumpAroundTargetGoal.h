@@ -40,6 +40,7 @@ public:
         int32_t mRequiredVerticalSpace = 4;
         int32_t mSnapRange = 10;
         std::vector<float> mJumpAngles;
+        uint8_t mControlFlags = 0;
     };
 
     struct Jump {

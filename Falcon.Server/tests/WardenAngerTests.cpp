@@ -177,6 +177,8 @@ namespace {
         Arena arena;
         WardenActor &warden = arena.warden(at(0.5f, 0.5f));
         MobActor &pig = arena.mob("minecraft:pig", at(6.5f, 0.5f));
+        // Isolate hearing from sniffing, which can add anger when investigation interrupts it.
+        warden.removeBehaviors(arena.mOwner);
         GameEventContext context;
         context.mSource = &pig;
         require(warden.listensTo(arena.mOwner, context), "the warden did not listen");

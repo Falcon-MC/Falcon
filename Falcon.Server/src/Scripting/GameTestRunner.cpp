@@ -203,7 +203,7 @@ void GameTestRunner::_clearSpace(Level &level, const Vector3i &low, const Vector
         return position.x >= (float) from.x && position.x < (float) (to.x + 1) && position.y >= (float) from.y
                && position.y < (float) (to.y + 1) && position.z >= (float) from.z && position.z < (float) (to.z + 1);
     };
-    for (auto &entry: mHost->getActors()) {
+    for (auto &entry: mHost->getActorMap()) {
         if (entry.second->isIn(level) && inside(entry.second->getPosition()))
             removed.push_back(entry.first);
     }

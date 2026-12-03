@@ -132,7 +132,7 @@ Actor *SpearItem::findTarget(ServerNetworkHandler &owner, ServerPlayer &player, 
         best = &candidate;
     };
 
-    for (auto &entry: owner.getActors()) {
+    for (auto &entry: owner.getActorMap()) {
         ServerActor &candidate = *entry.second;
         if (!candidate.isAlive() || candidate.isDead() || candidate.isProjectile())
             continue;
@@ -206,7 +206,7 @@ Actor *SpearItem::findSweepTarget(ServerNetworkHandler &owner, ServerPlayer &pla
         best = &candidate;
     };
 
-    for (auto &entry: owner.getActors()) {
+    for (auto &entry: owner.getActorMap()) {
         ServerActor &candidate = *entry.second;
         if (!candidate.isAlive() || candidate.isDead() || candidate.isProjectile())
             continue;

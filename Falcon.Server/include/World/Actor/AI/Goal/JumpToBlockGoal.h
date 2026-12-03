@@ -22,6 +22,7 @@ public:
         std::unordered_set<std::string> mPreferredBlocks;
         float mPreferredBlocksChance = 0.0f;
         std::unordered_set<std::string> mForbiddenBlocks;
+        uint8_t mControlFlags = 0;
     };
 
     explicit JumpToBlockGoal(Settings settings);
@@ -29,6 +30,10 @@ public:
     bool canUse(ServerNetworkHandler &owner, MobActor &mob) override;
 
     bool canContinueToUse(ServerNetworkHandler &owner, MobActor &mob) override;
+
+    bool canBeInterrupted() const override {
+        return false;
+    }
 
     void start(ServerNetworkHandler &owner, MobActor &mob) override;
 

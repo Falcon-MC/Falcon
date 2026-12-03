@@ -1915,7 +1915,7 @@ void ExplosionBatch::_syncTargets(Level &level) {
         cell.second.clear();
     mTargetCount = 0;
 
-    for (auto &entry: mOwner.getActors()) {
+    for (auto &entry: mOwner.getActorMap()) {
         ServerActor *actor = entry.second.get();
         if (actor != nullptr && actor->isIn(level) && actor->isAlive())
             _addTarget(*actor);

@@ -79,6 +79,7 @@ class NetherNetInstance;
 class PluginManager;
 class PlayerMovementRegistry;
 struct KnockbackPreset;
+struct ActorRegistryLifetime;
 
 struct QueuedActorCommand {
     uint64_t mExecutor = 0;
@@ -295,6 +296,11 @@ public:
     void erasePlayer(const NetworkIdentifier &id);
 
     std::unordered_map<int64_t, std::unique_ptr<ServerActor>> &getActors() {
+        mActorMapExposed = true;
+        return mActors;
+    }
+
+    const std::unordered_map<int64_t, std::unique_ptr<ServerActor>> &getActorMap() const {
         return mActors;
     }
 
@@ -1134,7 +1140,9 @@ public:
 
 private:
     friend class ActorMovementSystem;
+    friend class MobActor;
     friend class MovementInputProbe;
+    friend class ActorLevelRegistryProbe;
     friend class ServerTickProbe;
 
     bool onValidateIncomingConnection(const NetworkIdentifier &id) override;
@@ -1463,6 +1471,8 @@ private:
     bool _queuePostMoveMobPush(ServerActor &actor);
     void _applyPostMoveMobPushes();
     void _applyPostMovePlayerPushes();
+    bool _queuePostMoveMobAi(MobActor &mob);
+    void _applyPostMoveMobAi(std::vector<int64_t> &expired);
     MobActor *_resolvePostMoveMob(const ActorTickMembership &queued);
 
     bool mTickingActors = false;
@@ -1474,6 +1484,19 @@ private:
     };
     std::vector<PlayerPushMembership> mPostMovePlayerPushes;
     std::vector<std::pair<NetworkIdentifier, uint64_t>> mPlayerMovementCatchup;
+    struct MobAiLevel {
+        entt::registry *mRegistry;
+        std::weak_ptr<ActorRegistryLifetime> mLifetime;
+    };
+    struct MobAiEntry {
+        int64_t mUniqueId;
+        entt::entity mEntity;
+        size_t mLevel;
+    };
+    std::vector<MobAiLevel> mPostMoveMobAiLevels;
+    std::vector<MobAiEntry> mPostMoveMobAi;
+    uint64_t mPostMoveMobAiRun = 0;
+    bool mActorMapExposed = false;
     std::unordered_map<uint64_t, int64_t> mActorUniqueIdsByRuntimeId;
     std::unordered_set<int64_t> mVehiclesWithPendingPassengers;
     uint32_t mActorUniqueIdCounter = 0;

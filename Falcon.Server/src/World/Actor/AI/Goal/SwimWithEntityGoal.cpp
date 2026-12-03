@@ -1,10 +1,14 @@
 #include "World/Actor/AI/Goal/SwimWithEntityGoal.h"
 
 #include "Network/ServerNetworkHandler.h"
+#include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/RideSystem.h"
 #include "World/Level/Block/Systems/LiquidBlocksFetch.h"
+
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -58,7 +62,8 @@ bool SwimWithEntityGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
             consider(player);
     });
     owner.forEachActorNear(mob.getPosition(), mSettings.mSearchRange, [&](ServerActor &actor) {
-        if (dynamic_cast<MobActor *>(&actor) != nullptr)
+        const auto entity = std::as_const(actor).getLevelEntity();
+        if (entity ? entity.all_of<MobFlagComponent>() : actor.hasTypeFlag(ActorTypeFlag::MobFlagComponent))
             consider(actor);
     });
     mCompanion = nearest != nullptr && closest > squared(mSettings.mStopDistance) ? nearest->getUniqueId() : 0;

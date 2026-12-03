@@ -277,7 +277,7 @@ McStructure McStructure::capture(ServerNetworkHandler &owner, Level &level, cons
     }
 
     if (entities) {
-        for (auto &entry: owner.getActors()) {
+        for (auto &entry: owner.getActorMap()) {
             ServerActor &actor = *entry.second;
             const Vector3f &position = actor.getPosition();
             if (!actor.isIn(level) || !actor.isAlive() || position.x < (float) low.x

@@ -6,7 +6,10 @@
 #include "Core/Color/DyeColor.h"
 #include "Core/Math/AxisAlignedBB.h"
 #include "Network/Handler/BlockActionHandler.h"
+#include "World/Actor/AI/Control/BodyControl.h"
 #include "World/Actor/AI/Goal/BehaviorGoals.h"
+#include "World/Actor/Component/GoalSelectorComponent.h"
+#include "World/Actor/Component/MobMovementControlComponent.h"
 #include "World/Actor/AI/Goal/BehaviorItems.h"
 #include "World/Actor/DamageCause.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
@@ -332,7 +335,8 @@ bool MobActor::canStandOnPowderSnow() const {
 }
 
 MobActor::MobActor(uint64_t runtimeId, const std::string &identifier)
-        : ServerActor(runtimeId, identifier), mDetachedDefinitionState(std::make_shared<MobDefinitionState>()) {
+        : ServerActor(runtimeId, identifier), mDetachedDefinitionState(std::make_shared<MobDefinitionState>()),
+          mDetachedMovementControls(std::make_shared<MobMovementControls>()) {
     addTypeFlag(ActorTypeFlag::MobFlagComponent);
 }
 
@@ -421,16 +425,23 @@ void MobActor::tick(ServerNetworkHandler &owner) {
         return;
     }
 
-    if (aiEnabled && runsGoals())
-        mGoalSelector.tick(owner, *this);
-    _syncTarget(owner);
-    if (_tickInstantDespawn(owner))
+    const bool deferAi = aiEnabled && runsGoals() && owner._queuePostMoveMobAi(*this);
+    if (!deferAi) {
+        if (aiEnabled && runsGoals())
+            _tickGoalSelector(owner);
+        _syncTarget(owner);
+        if (_tickInstantDespawn(owner))
+            return;
+    } else if (getComponent(ComponentId::InstantDespawn) != nullptr && _tickInstantDespawn(owner)) {
         return;
+    }
 
     mLeash.tick(owner, *this);
-    if (aiEnabled && runsGoals())
-        mNavigation.tick(owner, *this);
-    tickControls(owner);
+    if (!deferAi) {
+        if (aiEnabled && runsGoals())
+            getNavigation().tick(owner, *this);
+        tickControls(owner);
+    }
     ServerActor::tick(owner);
     MovementGameEvents::track(owner, *this);
     RideSystem::syncPassengerPositions(owner, *this);
@@ -441,9 +452,30 @@ void MobActor::tickDeath(ServerNetworkHandler &owner) {
         _tickTransformation(owner);
 }
 
+MoveControl &MobActor::getMoveControl() {
+    return mMovementControls->mMove;
+}
+
+LookControl &MobActor::getLookControl() {
+    return mMovementControls->mLook;
+}
+
+JumpControl &MobActor::getJumpControl() {
+    return mMovementControls->mJump;
+}
+
+PathNavigation &MobActor::getNavigation() {
+    return mMovementControls->mNavigation;
+}
+
+const PathNavigation &MobActor::getNavigation() const {
+    return mMovementControls->mNavigation;
+}
+
 void MobActor::removeBehaviors(ServerNetworkHandler &owner) {
     mBehaviorsRemoved = true;
-    mGoalSelector.clear(owner, *this);
+    if (mGoalSelector != nullptr)
+        mGoalSelector->clear(owner, *this);
 }
 
 void MobActor::_registerGoals(ServerNetworkHandler &owner) {
@@ -456,8 +488,8 @@ void MobActor::_registerGoals(ServerNetworkHandler &owner) {
 
     mGoalGroups = groups;
     PathOptions options = PathOptions::read(*this);
-    mMoveControl.setFlying(options.mMode == NavigationMode::Fly);
-    mNavigation.setOptions(std::move(options));
+    getMoveControl().setFlying(options.mMode == NavigationMode::Fly);
+    getNavigation().setOptions(std::move(options));
 
     GoalSelector next;
     if (!mBehaviorsRemoved) {
@@ -465,7 +497,17 @@ void MobActor::_registerGoals(ServerNetworkHandler &owner) {
         if (next.isEmpty())
             BehaviorGoals::build(*this, next);
     }
-    mGoalSelector.rebuild(owner, *this, std::move(next));
+    if (mGoalSelector != nullptr) {
+        mGoalSelector->rebuild(owner, *this, std::move(next));
+    } else if (!next.isEmpty()) {
+        auto selector = std::make_shared<GoalSelector>(std::move(next));
+        const auto entity = getLevelEntity();
+        if (entity)
+            entity.emplace<GoalSelectorComponent>(selector);
+        else
+            mDetachedGoalSelector = selector;
+        mGoalSelector = selector.get();
+    }
 
     mGoalsRegistered = true;
 }
@@ -957,6 +999,12 @@ void MobActor::_transferLevelEntityState(entt::handle destination) const {
     const auto source = getLevelEntity();
     destination.emplace<MobDefinitionComponent>(
             source ? source.get<MobDefinitionComponent>().mState : mDetachedDefinitionState);
+    if (mGoalSelector != nullptr) {
+        const auto &selector = source ? source.get<GoalSelectorComponent>().mSelector : mDetachedGoalSelector;
+        destination.emplace<GoalSelectorComponent>(selector);
+    }
+    destination.emplace<MobMovementControlComponent>(
+            source ? source.get<MobMovementControlComponent>().mControls : mDetachedMovementControls);
     const auto *sensors = source ? source.try_get<MobSensorStateComponent>()
                                  : (mDetachedSensors ? &*mDetachedSensors : nullptr);
     if (sensors != nullptr)
@@ -987,6 +1035,8 @@ void MobActor::_transferLevelEntityState(entt::handle destination) const {
 void MobActor::_commitLevelEntityState() noexcept {
     mBreathing = &getLevelEntity().get<MobBreathingComponent>();
     mDetachedDefinitionState.reset();
+    mDetachedGoalSelector.reset();
+    mDetachedMovementControls.reset();
     mDetachedEntitySpawner.reset();
     mDetachedTimer = {};
     mDetachedScheduler = {};
@@ -1001,6 +1051,9 @@ void MobActor::_detachLevelEntityState() noexcept {
     mBreathing = &mDetachedBreathing;
     const auto source = getLevelEntity();
     mDetachedDefinitionState = source.get<MobDefinitionComponent>().mState;
+    if (mGoalSelector != nullptr)
+        mDetachedGoalSelector = source.get<GoalSelectorComponent>().mSelector;
+    mDetachedMovementControls = source.get<MobMovementControlComponent>().mControls;
     if (auto *sensors = source.try_get<MobSensorStateComponent>())
         mDetachedSensors.emplace(std::move(*sensors));
     mDetachedEntitySpawner = _findEntitySpawner();
@@ -1202,7 +1255,7 @@ void MobActor::onKilledActor(ServerNetworkHandler &owner, Actor &victim) {
         return;
 
     const float radius = numberIn(celebrate, "radius", 0.0f);
-    for (auto &entry: owner.getActors()) {
+    for (auto &entry: owner.getActorMap()) {
         MobActor *ally = dynamic_cast<MobActor *>(entry.second.get());
         if (ally == nullptr || ally == this || !ally->isAlive() || !ally->sharesLevelWith(*this)
             || distanceSquaredTo(*ally) > radius * radius || std::strcmp(ally->getIdentifier(), getIdentifier()) != 0)
@@ -1280,7 +1333,7 @@ PhysicsComponent MobActor::getPhysics() const {
     const DefinitionPhysics &definition = _getDefinitionPhysics();
     physics.mHasCollision = definition.mHasCollision;
     physics.mSwims = definition.mSwims;
-    physics.mFloatsInLiquid = mGoalSelector.keepsAfloat();
+    physics.mFloatsInLiquid = mGoalSelector != nullptr && mGoalSelector->keepsAfloat();
     physics.mClimbsLadders = definition.mClimbsLadders;
     physics.mClimbsWalls = definition.mClimbsWalls;
     physics.mBlockClimber = definition.mBlockClimber;
@@ -1293,8 +1346,8 @@ PhysicsComponent MobActor::getPhysics() const {
     if (definition.mHasAutoStep)
         physics.mStepHeight = getPassengers().empty() ? definition.mAutoStep : definition.mControlledAutoStep;
     physics.mBuoyancy = definition.mBuoyancy;
-    physics.mWalksInLava = mNavigation.getOptions().mCanWalkInLava;
-    physics.mSinksInLava = mNavigation.getOptions().mCanSink;
+    physics.mWalksInLava = getNavigation().getOptions().mCanWalkInLava;
+    physics.mSinksInLava = getNavigation().getOptions().mCanSink;
     return physics;
 }
 
@@ -3327,17 +3380,26 @@ ServerPlayer *MobActor::findPlayer(ServerNetworkHandler &owner, uint64_t runtime
     return owner.getPlayerByRuntimeId(runtimeId);
 }
 
-void MobActor::tickControls(ServerNetworkHandler &owner) {
-    if (!getFlags().get(ActorFlag::BodyRotationBlocked))
-        mBodyControl.tick(*this, mMoveControl, mLookControl);
-    mMoveControl.tick(owner, *this, mJumpControl);
-    mJumpControl.tick(owner, *this);
-    mLookControl.tick(*this);
+void MobActor::_tickGoalSelector(ServerNetworkHandler &owner) {
+    if (mGoalSelector != nullptr)
+        mGoalSelector->tick(owner, *this);
+}
 
-    if (getFlags().get(ActorFlag::Moving) != mMoveControl.isMoving()) {
-        getFlags().set(ActorFlag::Moving, mMoveControl.isMoving());
-        owner.syncActorFlags(*this);
-    }
+void MobActor::tickControls(ServerNetworkHandler &owner) {
+    _tickBodyControl(getMoveControl(), getLookControl());
+    getMoveControl().tick(owner, *this, getJumpControl());
+    getJumpControl().tick(owner, *this);
+    getLookControl().tick(*this);
+    _syncMoveControl(owner, getMoveControl());
+}
+
+void MobActor::_tickBodyControl(const MoveControl &moveControl, const LookControl &lookControl) {
+    if (!getFlags().get(ActorFlag::BodyRotationBlocked))
+        BodyControl{}.tick(*this, moveControl, lookControl);
+}
+
+void MobActor::_syncMoveControl(ServerNetworkHandler &owner, const MoveControl &moveControl) {
+    _setFlag(owner, ActorFlag::Moving, moveControl.isMoving());
 }
 
 float MobActor::resolveMaxHealth(Difficulty difficulty) const {

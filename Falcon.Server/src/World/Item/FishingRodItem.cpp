@@ -16,7 +16,7 @@ bool FishingRodItem::matches(const std::string &identifier) {
 }
 
 FishingHookActor *FishingRodItem::_findHook(ServerNetworkHandler &owner, const ServerPlayer &player) {
-    for (auto &entry: owner.getActors()) {
+    for (auto &entry: owner.getActorMap()) {
         FishingHookActor *hook = dynamic_cast<FishingHookActor *>(entry.second.get());
         if (hook != nullptr && hook->isOwnedBy(player))
             return hook;

@@ -759,7 +759,7 @@ namespace {
             }
             hits.emplace_back(at, value);
         };
-        for (auto &entry: host.getActors()) {
+        for (auto &entry: host.getActorMap()) {
             ServerActor &actor = *entry.second;
             if (&actor != target.mActor && actor.isAlive() && actor.isIn(level))
                 consider(actor, target.mApi->makeActor(actor));
@@ -3336,7 +3336,7 @@ JSValue ScriptRayQueries::entitiesFromRay(JSContext *ctx, Level &level, const Ve
         }
         hits.emplace_back(at, value);
     };
-    for (auto &entry: host.getActors()) {
+    for (auto &entry: host.getActorMap()) {
         ServerActor &actor = *entry.second;
         if (&actor != except && actor.isAlive() && actor.isIn(level))
             consider(actor, api->makeActor(actor));

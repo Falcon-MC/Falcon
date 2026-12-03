@@ -75,7 +75,7 @@ void WitherRandomAttackPosGoal::stop(ServerNetworkHandler &owner, MobActor &mob)
         wither->endAerialAttack();
 }
 
-WitherTargetHighestDamageGoal::WitherTargetHighestDamageGoal() {
+WitherTargetHighestDamageGoal::WitherTargetHighestDamageGoal() : Goal(Category::Target) {
     setRequiredControlFlags((uint8_t) GoalControlFlag::Target);
 }
 
