@@ -4,10 +4,11 @@
 #include "World/Actor/AI/Goal/BreedGoal.h"
 #include "World/Actor/AI/Goal/EatMobGoal.h"
 #include "World/Actor/AI/Goal/FindUnderwaterTreasureGoal.h"
-#include "World/Actor/AI/Goal/GiveItemsToOwnerGoal.h"
+#include "World/Actor/AI/Goal/GiveItemsGoal.h"
 #include "World/Actor/AI/Goal/LayEggGoal.h"
 #include "World/Actor/AI/Goal/PickupItemsGoal.h"
 #include "World/Actor/AI/Goal/PlayDeadGoal.h"
+#include "World/Actor/AI/Goal/RandomLookAroundAndSitGoal.h"
 #include "World/Actor/AI/Goal/RandomSwimGoal.h"
 #include "World/Actor/AI/Goal/SwimUpForBreathGoal.h"
 #include "World/Actor/AI/Goal/SwimWithEntityGoal.h"
@@ -18,6 +19,7 @@
 #include "World/Actor/Mob/Hostile/AbstractSlimeActor.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Mob/Neutral/DolphinActor.h"
+#include "World/Actor/Mob/Passive/AllayActor.h"
 #include "World/Actor/AI/Goal/SearchAndDigGoal.h"
 #include "World/Actor/Movement/Systems/BlockClimberSystem.h"
 #include "World/Actor/ActorFlags.h"
@@ -29,6 +31,7 @@
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
+#include "World/Level/Vibration/GameEvent.h"
 
 #include <chrono>
 #include <cmath>
@@ -104,7 +107,7 @@ namespace {
                 "the allay did not preserve the collected count or picked up the wrong item");
 
         const auto trigger = std::shared_ptr<json::Value>(json::parse(R"([{"event":"pickup_item_delay"}])"));
-        GiveItemsToOwnerGoal delivery(0.8f, 3.0f, 0.2f, 1.5f, "item_thrown", trigger);
+        GiveItemsGoal delivery(0.8f, 3.0f, 0.2f, 1.5f, "item_thrown", trigger);
         require(delivery.canUse(arena.mOwner, allay), "the allay did not find its owner with items to deliver");
         delivery.start(arena.mOwner, allay);
         delivery.tick(arena.mOwner, allay);
@@ -113,6 +116,22 @@ namespace {
                 "the allay failed to deliver the collected items or lost its reference item");
         require(allay.getComponent("minecraft:behavior.pickup_items") == nullptr,
                 "the allay did not start its pickup delay after throwing");
+
+        auto &listener = static_cast<AllayActor &>(allay);
+        const Vector3i note(1, 100, 2);
+        arena.mLevel->setBlockState(note.x, note.y, note.z, BlockState("minecraft:noteblock"));
+        arena.mLevel->postGameEvent(GameEvents::NOTE_BLOCK_PLAY, Vector3f(1.5f, 100.5f, 2.5f));
+        require(listener.getFavoriteNoteBlock(arena.mOwner) == note, "the allay ignored a nearby note block");
+        allay.getEquipment().setInventoryItem(0, arena.mOwner.createItemStack("minecraft:apple", 3));
+        GiveItemsGoal noteDelivery(0.8f, 3.0f, 0.2f, 1.5f, "item_thrown", trigger, true);
+        require(noteDelivery.canUse(arena.mOwner, allay) && !delivery.canUse(arena.mOwner, allay),
+                "the allay did not switch delivery from the owner to the note block");
+        noteDelivery.start(arena.mOwner, allay);
+        noteDelivery.tick(arena.mOwner, allay);
+        require(allay.getEquipment().getInventoryItem(0).isAir(), "the allay did not deliver to the note block");
+
+        arena.mLevel->setBlockState(note.x, note.y, note.z, BlockState("minecraft:air"));
+        require(!listener.getFavoriteNoteBlock(arena.mOwner).has_value(), "a broken note block remained favored");
 
         player.getInventory().setItemInHand(ItemStack::air());
         require(allay.onInteract(arena.mOwner, player) && !allay.isOwnedBy(player)
@@ -262,6 +281,35 @@ namespace {
         for (int index = 0; index < 10; ++index)
             goal.tick(arena.mOwner, *adult);
         require(!goal.canContinueToUse(arena.mOwner, *adult), "the dolphin kept guiding after reaching the chest");
+    }
+
+    void camelResumesSittingAfterReload(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &camel = arena.spawn("minecraft:camel", Vector3f(2.5f, 100.0f, 2.5f));
+        camel.startDefinition(arena.mOwner);
+        camel.setOnGround(true);
+        RandomLookAroundAndSitGoal::Settings settings;
+        settings.mProbability = 1.0f;
+        settings.mCooldown = 20;
+        settings.mResumeSitting = true;
+        settings.mMinLookCount = settings.mMaxLookCount = 1;
+        settings.mMinLookTime = settings.mMaxLookTime = 2;
+        RandomLookAroundAndSitGoal sit(settings);
+        require(sit.canUse(arena.mOwner, camel), "the camel could not sit when idle on land");
+        sit.start(arena.mOwner, camel);
+        require(camel.getFlags().get(ActorFlag::Sitting), "the camel had no sitting pose");
+        const Tag saved = camel.saveNbt();
+        sit.tick(arena.mOwner, camel);
+        require(sit.canContinueToUse(arena.mOwner, camel), "the camel stood up on the first look tick");
+        sit.tick(arena.mOwner, camel);
+        require(!sit.canContinueToUse(arena.mOwner, camel), "the camel sat beyond the configured duration");
+        sit.stop(arena.mOwner, camel);
+        require(!camel.getFlags().get(ActorFlag::Sitting) && !sit.canUse(arena.mOwner, camel),
+                "the camel lost its cooldown or remained seated after stopping");
+
+        camel.loadNbt(saved);
+        require(camel.getFlags().get(ActorFlag::Sitting) && !camel.isSitting() && sit.canUse(arena.mOwner, camel),
+                "the camel did not resume its idle sitting pose after loading");
     }
 
     void frogCroaksOnLand(const std::filesystem::path &directory) {
@@ -524,6 +572,7 @@ int main() {
         dolphinBreachesAtAnOpenSurface(directory);
         dolphinGuidesToNearbyTreasure(directory);
         axolotlPlaysDeadAfterAllowedDamage(directory);
+        camelResumesSittingAfterReload(directory);
         frogCroaksOnLand(directory);
         frogSwallowsPrey(directory);
         turtleLaysOnSand(directory);

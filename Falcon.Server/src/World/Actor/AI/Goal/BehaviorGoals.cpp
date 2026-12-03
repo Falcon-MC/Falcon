@@ -21,7 +21,7 @@
 #include "World/Actor/AI/Goal/ExploreOutskirtsGoal.h"
 #include "World/Actor/AI/Goal/FertilizeFarmBlockGoal.h"
 #include "World/Actor/AI/Goal/FindUnderwaterTreasureGoal.h"
-#include "World/Actor/AI/Goal/GiveItemsToOwnerGoal.h"
+#include "World/Actor/AI/Goal/GiveItemsGoal.h"
 #include "World/Actor/AI/Goal/FindMountGoal.h"
 #include "World/Actor/AI/Goal/FleeSunGoal.h"
 #include "World/Actor/AI/Goal/FloatGoal.h"
@@ -81,6 +81,7 @@
 #include "World/Actor/AI/Goal/PlayerRideTamedGoal.h"
 #include "World/Actor/AI/Goal/RamAttackGoal.h"
 #include "World/Actor/AI/Goal/RandomHoverGoal.h"
+#include "World/Actor/AI/Goal/RandomLookAroundAndSitGoal.h"
 #include "World/Actor/AI/Goal/RandomLookAroundGoal.h"
 #include "World/Actor/AI/Goal/RandomStrollGoal.h"
 #include "World/Actor/AI/Goal/RiseToLiquidLevelGoal.h"
@@ -1206,6 +1207,21 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
     if (behavior == "random_look_around")
         return std::make_unique<RandomLookAroundGoal>();
 
+    if (behavior == "random_look_around_and_sit") {
+        RandomLookAroundAndSitGoal::Settings settings;
+        settings.mProbability = numberOf(component, "probability", settings.mProbability);
+        settings.mMinAngle = numberOf(component, "min_angle_of_view_horizontal", settings.mMinAngle);
+        settings.mMaxAngle = numberOf(component, "max_angle_of_view_horizontal", settings.mMaxAngle);
+        settings.mMinLookCount = (int32_t) numberOf(component, "min_look_count", (float) settings.mMinLookCount);
+        settings.mMaxLookCount = (int32_t) numberOf(component, "max_look_count", (float) settings.mMaxLookCount);
+        settings.mMinLookTime = (int32_t) numberOf(component, "min_look_time", (float) settings.mMinLookTime);
+        settings.mMaxLookTime = (int32_t) numberOf(component, "max_look_time", (float) settings.mMaxLookTime);
+        settings.mCooldown = secondsToTicks(numberOf(component, "random_look_around_cooldown", 0.0f));
+        settings.mContinueIfLeashed = isFlagSet(component, "continue_if_leashed");
+        settings.mResumeSitting = isFlagSet(component, "continue_sitting_on_reload");
+        return std::make_unique<RandomLookAroundAndSitGoal>(settings);
+    }
+
     if (behavior == "tempt" || behavior == "float_tempt") {
         const float range = numberOf(component, "within_radius", 0.0f);
         return std::make_unique<TemptGoal>(speed, range > 0.0f ? range : TEMPT_DEFAULT_RANGE,
@@ -1302,13 +1318,15 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
     if (behavior == "charge_held_item")
         return std::make_unique<ChargeHeldItemGoal>();
 
-    if (behavior == "go_and_give_items_to_owner") {
+    if (behavior == "go_and_give_items_to_owner" || behavior == "go_and_give_items_to_noteblock") {
+        const bool noteBlock = behavior == "go_and_give_items_to_noteblock";
         const json::Value *sound = component.get("throw_sound");
-        return std::make_unique<GiveItemsToOwnerGoal>(
+        return std::make_unique<GiveItemsGoal>(
                 mob.getMovementSpeed() * numberOf(component, "run_speed", 1.0f),
-                numberOf(component, "reach_mob_distance", 3.0f), numberOf(component, "throw_force", 0.2f),
+                numberOf(component, noteBlock ? "reach_block_distance" : "reach_mob_distance", 3.0f),
+                numberOf(component, "throw_force", 0.2f),
                 numberOf(component, "vertical_throw_mul", 1.5f), sound == nullptr ? "charge" : sound->string(),
-                cloneOf(component.get("on_item_throw")));
+                cloneOf(component.get("on_item_throw")), noteBlock);
     }
 
     if (behavior == "slime_float")
@@ -1519,7 +1537,14 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
 
     if (behavior == "follow_owner")
         return std::make_unique<FollowOwnerGoal>(speed, numberOf(component, "start_distance", FOLLOW_OWNER_START),
-                                                 numberOf(component, "stop_distance", FOLLOW_OWNER_STOP));
+                numberOf(component, "stop_distance", FOLLOW_OWNER_STOP),
+                isFlagSet(component, "ignore_vibration") ? FollowOwnerGoal::Destination::Owner
+                                                        : FollowOwnerGoal::Destination::OwnerUnlessNoteBlock);
+
+    if (behavior == "stay_near_noteblock")
+        return std::make_unique<FollowOwnerGoal>(mob.getMovementSpeed() * numberOf(component, "speed", 1.0f),
+                numberOf(component, "start_distance", 10.0f), numberOf(component, "stop_distance", 2.0f),
+                FollowOwnerGoal::Destination::NoteBlock);
 
     if (behavior == "stay_while_sitting")
         return std::make_unique<SitGoal>();
