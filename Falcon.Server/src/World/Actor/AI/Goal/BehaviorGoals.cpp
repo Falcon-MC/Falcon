@@ -93,6 +93,7 @@
 #include "World/Actor/AI/Goal/ShareItemsGoal.h"
 #include "World/Actor/AI/Goal/SitGoal.h"
 #include "World/Actor/AI/Goal/SleepGoal.h"
+#include "World/Actor/AI/Goal/StalkAndPounceGoal.h"
 #include "World/Actor/AI/Goal/SlimeGoals.h"
 #include "World/Actor/AI/Goal/SquidMovementGoal.h"
 #include "World/Actor/AI/Goal/StompAttackGoal.h"
@@ -893,6 +894,21 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
                 numberOf(component, "reach_mob_distance", 1.75f), numberOf(component, "pull_in_force", 0.75f),
                 std::max(1, secondsToTicks(numberOf(component, "eat_animation_time", 0.3f))),
                 stringOf(component, "eat_mob_sound"), stringOf(component, "loot_table"));
+    }
+
+    if (behavior == "stalk_and_pounce_on_target") {
+        StalkAndPounceGoal::Settings settings;
+        settings.mSpeed = mob.getMovementSpeed() * numberOf(component, "stalk_speed", 1.2f);
+        settings.mStalkRange = numberOf(component, "max_stalk_dist", settings.mStalkRange);
+        settings.mPounceRange = numberOf(component, "pounce_max_dist", settings.mPounceRange);
+        settings.mStrikeRange = numberOf(component, "strike_dist", settings.mStrikeRange);
+        settings.mLeapHeight = numberOf(component, "leap_height", settings.mLeapHeight);
+        settings.mLeapForce = numberOf(component, "leap_distance", numberOf(component, "leap_dist", settings.mLeapForce));
+        settings.mInterestTicks = secondsToTicks(numberOf(component, "interest_time", 2.0f));
+        settings.mStuckTicks = secondsToTicks(numberOf(component, "stuck_time", 2.0f));
+        settings.mSetPersistent = isFlagSet(component, "set_persistent");
+        settings.mStuckBlocks = cloneOf(component.get("stuck_blocks"));
+        return std::make_unique<StalkAndPounceGoal>(std::move(settings));
     }
 
     if (behavior == "ocelotattack") {

@@ -61,6 +61,7 @@ enum class ActorFlag : int {
     Roaring = 84,
     DelayedAttacking = 85,
     FacingTargetToRangeAttack = 88,
+    Stalking = 91,
     // read by Player.isEmoting
     Emoting = 92,
     Celebrating = 93,
