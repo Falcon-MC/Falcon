@@ -19,9 +19,13 @@ namespace {
     constexpr int32_t MUSIC_CHECK_TICKS = 10;
     constexpr float MUSIC_RANGE = 10.0f;
     constexpr const char *DUPLICATION_COOLDOWN_TAG = "AllayDuplicationCooldown";
+    constexpr const char *FAVORITE_NOTE_BLOCK_TAG = "FalconFavoriteNoteBlock";
+    constexpr const char *FAVORITE_TICKS_TAG = "FalconFavoriteNoteBlockTicks";
 }
 
 void AllayActor::tick(ServerNetworkHandler &owner) {
+    if (mFavoriteNoteBlock.has_value() && (!_isInFavoriteLevel() || --mFavoriteTicks <= 0))
+        mFavoriteNoteBlock.reset();
     PassiveActor::tick(owner);
     if (mDuplicationCooldown > 0)
         --mDuplicationCooldown;
@@ -63,6 +67,11 @@ bool AllayActor::onInteract(ServerNetworkHandler &owner, ServerPlayer &player) {
 Tag AllayActor::saveNbt() const {
     Tag data = PassiveActor::saveNbt();
     data.putInt(DUPLICATION_COOLDOWN_TAG, mDuplicationCooldown);
+    if (mFavoriteNoteBlock.has_value() && _isInFavoriteLevel()) {
+        const Vector3i &position = *mFavoriteNoteBlock;
+        data.put(FAVORITE_NOTE_BLOCK_TAG, Tag::ofIntArray({position.x, position.y, position.z}));
+        data.putLong(FAVORITE_TICKS_TAG, mFavoriteTicks);
+    }
     return data;
 }
 
@@ -70,6 +79,15 @@ void AllayActor::loadNbt(const Tag &data) {
     PassiveActor::loadNbt(data);
     mDuplicationCooldown = std::clamp(data.getInt(DUPLICATION_COOLDOWN_TAG, 0), 0, DUPLICATION_COOLDOWN);
     getFlags().set(ActorFlag::Dancing, false);
+    mFavoriteTicks = data.getLong(FAVORITE_TICKS_TAG);
+    mFavoriteNoteBlock.reset();
+    mFavoriteLevel.reset();
+    const Tag *noteBlock = data.get(FAVORITE_NOTE_BLOCK_TAG);
+    if (mFavoriteTicks > 0 && noteBlock != nullptr && noteBlock->getType() == Tag::Type::IntArray) {
+        const auto &position = noteBlock->asIntArray();
+        if (position.size() == 3)
+            mFavoriteNoteBlock.emplace(position[0], position[1], position[2]);
+    }
 }
 
 bool AllayActor::_hearsJukebox(Level &level) const {
@@ -96,13 +114,18 @@ GameEventListener *AllayActor::getGameEventListener() {
     return getComponent("minecraft:vibration_listener") != nullptr ? this : nullptr;
 }
 
+bool AllayActor::_isInFavoriteLevel() const {
+    return !mFavoriteLevel.has_value() || *mFavoriteLevel == std::pair(getWorldId(), getDimension());
+}
+
 std::optional<Vector3i> AllayActor::getFavoriteNoteBlock(ServerNetworkHandler &owner) {
-    Level &level = owner.getLevelFor(*this);
-    if (!mFavoriteNoteBlock.has_value() || mFavoriteLevel != &level || owner.getCurrentTick() >= mFavoriteUntil) {
+    if (!mFavoriteNoteBlock.has_value() || !_isInFavoriteLevel()) {
         mFavoriteNoteBlock.reset();
         return std::nullopt;
     }
 
+    mFavoriteLevel.emplace(getWorldId(), getDimension());
+    Level &level = owner.getLevelFor(*this);
     const Vector3i &position = *mFavoriteNoteBlock;
     const BlockState *block = level.peekBlockPtr(position.x, position.y, position.z);
     if (block == nullptr)
@@ -127,9 +150,11 @@ void AllayActor::handleGameEvent(Level &level, const GameEvent &event, const Gam
     const json::Value *stayNear = getComponent("minecraft:behavior.stay_near_noteblock");
     const json::Value *listenTime = stayNear == nullptr ? nullptr : stayNear->get("listen_time");
     const int64_t seconds = listenTime == nullptr ? 30 : std::max(0, listenTime->integer(30));
-    mFavoriteNoteBlock = position;
-    mFavoriteLevel = &level;
-    mFavoriteUntil = owner.getCurrentTick() + seconds * 20;
+    if (seconds > 0) {
+        mFavoriteNoteBlock = position;
+        mFavoriteLevel.emplace(getWorldId(), getDimension());
+        mFavoriteTicks = seconds * 20;
+    }
 }
 
 bool AllayActor::getPosition(Level &, Vector3f &position) const {
