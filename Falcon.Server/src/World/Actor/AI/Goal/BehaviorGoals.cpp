@@ -1407,6 +1407,12 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
                                                 (int32_t) numberOf(component, "y_dist", SWIM_DEFAULT_Y),
                                                 (int32_t) numberOf(component, "interval", 0.0f));
 
+    if (behavior == "random_breach")
+        return std::make_unique<RandomSwimGoal>(speed, (int32_t) numberOf(component, "xz_dist", 10.0f),
+                                                (int32_t) numberOf(component, "y_dist", 7.0f),
+                                                (int32_t) numberOf(component, "interval", 120.0f),
+                                                secondsToTicks(numberOf(component, "cooldown_time", 0.0f)));
+
     if (behavior == "swim_wander") {
         const float chance = numberOf(component, "interval", SWIM_WANDER_DEFAULT_CHANCE);
         return std::make_unique<RandomSwimGoal>(
