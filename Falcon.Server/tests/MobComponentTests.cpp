@@ -146,6 +146,7 @@ namespace {
                 "the allay did not start its pickup delay after throwing");
 
         auto &listener = static_cast<AllayActor &>(allay);
+        const Tag withoutPreference = listener.saveNbt();
         const Vector3i note(1, 100, 2);
         arena.mLevel->setBlockState(note.x, note.y, note.z, BlockState("minecraft:noteblock"));
         arena.mLevel->postGameEvent(GameEvents::NOTE_BLOCK_PLAY, Vector3f(1.5f, 100.5f, 2.5f));
@@ -158,8 +159,21 @@ namespace {
         noteDelivery.tick(arena.mOwner, allay);
         require(allay.getEquipment().getInventoryItem(0).isAir(), "the allay did not deliver to the note block");
 
+        Tag preference = listener.saveNbt();
+        listener.loadNbt(withoutPreference);
+        require(!listener.getFavoriteNoteBlock(arena.mOwner).has_value(), "an old save retained the previous preference");
+        listener.loadNbt(preference);
+        require(listener.getFavoriteNoteBlock(arena.mOwner) == note, "the note block preference was lost on reload");
         arena.mLevel->setBlockState(note.x, note.y, note.z, BlockState("minecraft:air"));
         require(!listener.getFavoriteNoteBlock(arena.mOwner).has_value(), "a broken note block remained favored");
+
+        arena.mLevel->setBlockState(note.x, note.y, note.z, BlockState("minecraft:noteblock"));
+        preference.putLong("FalconFavoriteNoteBlockTicks", 2);
+        listener.loadNbt(preference);
+        listener.tick(arena.mOwner);
+        require(listener.getFavoriteNoteBlock(arena.mOwner) == note, "the reloaded preference expired too early");
+        listener.tick(arena.mOwner);
+        require(!listener.getFavoriteNoteBlock(arena.mOwner).has_value(), "the reloaded preference did not expire");
 
         player.getInventory().setItemInHand(ItemStack::air());
         require(allay.onInteract(arena.mOwner, player) && !allay.isOwnedBy(player)
