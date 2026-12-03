@@ -12,6 +12,7 @@
 #include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/Component/ActorMetadataComponent.h"
 #include "World/Actor/Component/ActorPortalComponent.h"
+#include "World/Actor/Component/ActorTagsComponent.h"
 #include "World/Actor/Component/ActorOwnerComponent.h"
 #include "World/Actor/Component/ActorRideComponent.h"
 #include "World/Actor/Misc/ExperienceOrbActor.h"
@@ -313,6 +314,43 @@ namespace {
                     "detaching from a destroyed level lost portal progress");
         }
         require(lifetime.expired(), "portal state outlived its actor");
+    }
+
+    void tagsKeepTheirOrderAcrossTransferAndSave() {
+        Level overworld("actor-tags", 1);
+        Level nether("actor-tags", 1, 0, DimensionType::Nether);
+        TestActor actor(10);
+        const auto &tags = actor.getTags();
+        Tag legacy = Tag::ofCompound();
+        Tag list = Tag::ofList(Tag::Type::String);
+        list.addToList(Tag::ofString("first"));
+        list.addToList(Tag::ofString("second"));
+        list.addToList(Tag::ofString("first"));
+        list.addToList(Tag::ofString(""));
+        legacy.put("Tags", list);
+        actor.loadTags(legacy);
+        require(tags == std::vector<std::string>{"first", "second"},
+                "loading tags altered their order or kept duplicates");
+
+        actor.moveToLevel(overworld);
+        const auto source = actor.getLevelEntity();
+        require(source.get<ActorTagsComponent>().mTags.get() == &tags && actor.addTag("added"),
+                "the first registry lost the actor's tag list");
+        actor.moveToLevel(nether);
+        require(!source && actor.getLevelEntity().get<ActorTagsComponent>().mTags.get() == &tags
+                        && actor.removeTag("first") && actor.hasTag("added"),
+                "transfer replaced or lost the actor's tags");
+
+        Tag saved = Tag::ofCompound();
+        actor.saveTags(saved);
+        const Tag *stored = saved.get("Tags");
+        require(stored != nullptr && stored->isList() && stored->getList().size() == 2
+                        && stored->getList()[0].asString() == "second" && stored->getList()[1].asString() == "added",
+                "saving the transferred tags lost their previous NBT representation");
+        actor.setDimension(DimensionType::Overworld);
+        actor.loadTags(Tag::ofCompound());
+        require(!actor.getLevelEntity() && &actor.getTags() == &tags && tags.empty(),
+                "a detached tag reload left stale entries or replaced the facade reference");
     }
 
     void combatStateFollowsTheActor() {
@@ -1756,6 +1794,7 @@ int main() {
         membershipFollowsTheActor();
         metadataFollowsTheActor();
         portalStateFollowsTheActor();
+        tagsKeepTheirOrderAcrossTransferAndSave();
         attributesAndEffectsFollowTheActor();
         combatStateFollowsTheActor();
         rideStateFollowsTheActor();

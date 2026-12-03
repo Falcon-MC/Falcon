@@ -4,6 +4,7 @@
 #include "World/Actor/Component/ActorComponent.h"
 #include "World/Actor/Component/ActorEffectsComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
+#include "World/Actor/Component/ActorTagsComponent.h"
 #include "World/Actor/Movement/PlayerPushRequestComponent.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/ServerActor.h"
@@ -217,6 +218,8 @@ void Actor::moveToLevel(const Level &level) {
                     entity, std::shared_ptr<ActorPortalComponent::State>(movement, &mActorState->mPortal));
             destination.emplace<ActorRideComponent>(
                     entity, std::shared_ptr<ActorRideComponent::State>(movement, &mActorState->mRide));
+            destination.emplace<ActorTagsComponent>(
+                    entity, std::shared_ptr<std::vector<std::string>>(movement, &mActorState->mTags));
             destination.emplace<ActorAttributesComponent>(
                     entity, std::shared_ptr<ActorAttributes>(movement, &mAttributes));
             destination.emplace<ActorEffectsComponent>(entity, std::shared_ptr<MobEffectManager>(movement, &mEffects));
@@ -427,35 +430,37 @@ void Actor::setExhaustion(float exhaustion) {
 }
 
 bool Actor::hasTag(const std::string &tag) const {
-    return std::find(mTags.begin(), mTags.end(), tag) != mTags.end();
+    const auto &tags = getTags();
+    return std::find(tags.begin(), tags.end(), tag) != tags.end();
 }
 
 bool Actor::addTag(const std::string &tag) {
     if (tag.empty() || hasTag(tag))
         return false;
 
-    mTags.push_back(tag);
+    mActorState->mTags.push_back(tag);
     return true;
 }
 
 bool Actor::removeTag(const std::string &tag) {
-    const auto found = std::find(mTags.begin(), mTags.end(), tag);
-    if (found == mTags.end())
+    auto &tags = mActorState->mTags;
+    const auto found = std::find(tags.begin(), tags.end(), tag);
+    if (found == tags.end())
         return false;
 
-    mTags.erase(found);
+    tags.erase(found);
     return true;
 }
 
 void Actor::saveTags(Tag &data) const {
     Tag tags = Tag::ofList(Tag::Type::String);
-    for (const std::string &tag: mTags)
+    for (const std::string &tag: getTags())
         tags.addToList(Tag::ofString(tag));
     data.put("Tags", tags);
 }
 
 void Actor::loadTags(const Tag &data) {
-    mTags.clear();
+    mActorState->mTags.clear();
 
     const Tag *tags = data.get("Tags");
     if (tags == nullptr || tags->getType() != Tag::Type::List)

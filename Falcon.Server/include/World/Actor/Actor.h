@@ -563,7 +563,7 @@ public:
     }
 
     const std::vector<std::string> &getTags() const {
-        return mTags;
+        return mActorState->mTags;
     }
 
     bool hasTag(const std::string &tag) const;
@@ -669,7 +669,6 @@ protected:
     uint32_t mWorldId = 0;
     EventBus *mEventBus = nullptr;
     int64_t mSentVisibleEffects = 0;
-    std::vector<std::string> mTags;
     // data 140, defined at 64 for every actor
     float mNameplateRenderDistance = 64.0f;
     ExperienceManager mExperience;
@@ -718,6 +717,7 @@ private:
         ActorLifetimeComponent::State mLifetime;
         ActorPortalComponent::State mPortal;
         ActorRideComponent::State mRide;
+        std::vector<std::string> mTags;
         ActorAttributes mAttributes;
         MobEffectManager mEffects;
     };
