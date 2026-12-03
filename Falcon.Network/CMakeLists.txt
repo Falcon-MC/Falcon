@@ -62,6 +62,10 @@ else ()
     target_link_libraries(FalconNetwork PUBLIC ZLIB::ZLIB OpenSSL::SSL OpenSSL::Crypto)
 endif ()
 
+if (APPLE AND NOT IOS)
+    target_link_libraries(FalconNetwork PUBLIC "-framework Security" "-framework CoreFoundation")
+endif ()
+
 option(FALCON_NETWORK_BUILD_EXAMPLES "Build the Falcon.Network examples" OFF)
 
 if (FALCON_NETWORK_BUILD_EXAMPLES)

@@ -9,7 +9,8 @@ public:
     /**
      * Older versions carry the PlayFab ID inside the skin, right after the skin ID; pass it for them.
      */
-    static void writeSkin(BinaryStream &stream, const SerializedSkin &skin, const std::string *playFabId = nullptr);
+    static void writeSkin(BinaryStream &stream, const SerializedSkin &skin, const std::string *playFabId = nullptr,
+                          bool clientAuthored = false);
 
     static SerializedSkin readSkin(ReadOnlyBinaryStream &stream, std::string *outPlayFabId = nullptr);
 

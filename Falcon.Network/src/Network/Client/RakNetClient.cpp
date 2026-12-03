@@ -21,7 +21,6 @@
 
 namespace {
 
-    const unsigned int CONNECT_ATTEMPTS = 12;
     const unsigned int CONNECT_RETRY_INTERVAL_MS = 500;
     const int CONNECT_POLL_MS = 5;
 
@@ -114,7 +113,10 @@ bool RakNetClient::connect(const std::string &host, unsigned short port, unsigne
         return false;
     }
 
-    if (!mRakPeer->Connect(mResolvedAddress.c_str(), port, CONNECT_ATTEMPTS, CONNECT_RETRY_INTERVAL_MS)) {
+    // keep the handshake alive until the caller's deadline
+    const unsigned int attempts = timeoutMs / CONNECT_RETRY_INTERVAL_MS +
+                                  (timeoutMs % CONNECT_RETRY_INTERVAL_MS != 0) + 1;
+    if (!mRakPeer->Connect(mResolvedAddress.c_str(), port, attempts, CONNECT_RETRY_INTERVAL_MS)) {
         outError = "could not start connecting to " + mResolvedAddress;
         close();
         return false;

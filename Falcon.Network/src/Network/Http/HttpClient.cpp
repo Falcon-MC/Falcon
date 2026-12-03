@@ -18,9 +18,8 @@
 
 #include <fcntl.h>
 #include <netdb.h>
-#include <sys/select.h>
+#include <poll.h>
 #include <sys/socket.h>
-#include <sys/time.h>
 #include <unistd.h>
 
 #endif
@@ -38,6 +37,7 @@
 #include <algorithm>
 #include <chrono>
 #include <limits>
+#include <memory>
 
 #ifdef _WIN32
 typedef SOCKET HttpSocket;
@@ -99,66 +99,72 @@ namespace {
 #endif
     }
 
-    void setTimeouts(HttpSocket descriptor, int timeoutMs) {
+    bool waitSocket(HttpSocket descriptor, bool reading, bool writing,
+                    std::chrono::steady_clock::time_point deadline, const std::atomic<bool> *cancel) {
+        for (;;) {
+            if (cancel && cancel->load()) return false;
+            const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+                deadline - std::chrono::steady_clock::now()).count();
+            if (remaining <= 0) return false;
+            const int milliseconds = static_cast<int>(cancel ? std::min<int64_t>(remaining, 100) : remaining);
 #ifdef _WIN32
-        const DWORD value = (DWORD) timeoutMs;
-        setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, (const char *) &value, sizeof(value));
-        setsockopt(descriptor, SOL_SOCKET, SO_SNDTIMEO, (const char *) &value, sizeof(value));
+            fd_set readSet, writeSet, errorSet;
+            FD_ZERO(&readSet);
+            FD_ZERO(&writeSet);
+            FD_ZERO(&errorSet);
+            if (reading)
+                FD_SET(descriptor, &readSet);
+            if (writing)
+                FD_SET(descriptor, &writeSet);
+            FD_SET(descriptor, &errorSet);
+            timeval timeout{milliseconds / 1000, (milliseconds % 1000) * 1000};
+            const int result = select(0, reading ? &readSet : nullptr, writing ? &writeSet : nullptr, &errorSet, &timeout);
+            if (result < 0 && WSAGetLastError() != WSAEINTR)
+                return false;
 #else
-        timeval value;
-        value.tv_sec = timeoutMs / 1000;
-        value.tv_usec = (timeoutMs % 1000) * 1000;
-        setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &value, sizeof(value));
-        setsockopt(descriptor, SOL_SOCKET, SO_SNDTIMEO, &value, sizeof(value));
+            const short events = (reading ? POLLIN : 0) | (writing ? POLLOUT : 0);
+            pollfd socket{descriptor, events, 0};
+            const int result = poll(&socket, 1, milliseconds);
+            if (result < 0 && errno != EINTR)
+                return false;
 #endif
+            if (result > 0)
+                return true;
+        }
     }
 
-    bool connectWithTimeout(HttpSocket descriptor, const sockaddr *address, int addressLength, int timeoutMs) {
-        if (!setBlocking(descriptor, false))
-            return false;
-
-        const int result = ::connect(descriptor, address, addressLength);
-
-        if (result != 0) {
+    bool connectWithTimeout(HttpSocket descriptor, const sockaddr *address, int addressLength, int timeoutMs,
+                            const std::atomic<bool> *cancel) {
+        if (!setBlocking(descriptor, false)) return false;
+        if (::connect(descriptor, address, addressLength) != 0) {
 #ifdef _WIN32
-            if (WSAGetLastError() != WSAEWOULDBLOCK)
-                return false;
+            if (WSAGetLastError() != WSAEWOULDBLOCK) return false;
 #else
-            if (errno != EINPROGRESS)
-                return false;
+            if (errno != EINPROGRESS) return false;
 #endif
-
-            fd_set writeSet;
-            FD_ZERO(&writeSet);
-            FD_SET(descriptor, &writeSet);
-
-            fd_set errorSet;
-            FD_ZERO(&errorSet);
-            FD_SET(descriptor, &errorSet);
-
-            timeval timeout;
-            timeout.tv_sec = timeoutMs / 1000;
-            timeout.tv_usec = (timeoutMs % 1000) * 1000;
-
-            if (select((int) descriptor + 1, nullptr, &writeSet, &errorSet, &timeout) <= 0)
-                return false;
-
-            if (FD_ISSET(descriptor, &errorSet))
-                return false;
-
+            if (!waitSocket(descriptor, false, true,
+                            std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs), cancel)) return false;
             int socketError = 0;
 #ifdef _WIN32
             int length = sizeof(socketError);
-            getsockopt(descriptor, SOL_SOCKET, SO_ERROR, (char *) &socketError, &length);
+            if (getsockopt(descriptor, SOL_SOCKET, SO_ERROR, reinterpret_cast<char *>(&socketError), &length) != 0)
+                return false;
 #else
             socklen_t length = sizeof(socketError);
-            getsockopt(descriptor, SOL_SOCKET, SO_ERROR, &socketError, &length);
+            if (getsockopt(descriptor, SOL_SOCKET, SO_ERROR, &socketError, &length) != 0) return false;
 #endif
-            if (socketError != 0)
-                return false;
+            if (socketError != 0) return false;
         }
+        // Keep the socket nonblocking so every TLS/read/write phase shares the deadline and cancellation flag.
+        return true;
+    }
 
-        return setBlocking(descriptor, true);
+    bool socketWouldBlock() {
+#ifdef _WIN32
+        return WSAGetLastError() == WSAEWOULDBLOCK;
+#else
+        return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR;
+#endif
     }
 
     bool isResponseComplete(const std::string &raw, size_t &chunkPosition) {
@@ -376,40 +382,53 @@ bool HttpClient::request(const std::string &method, const std::string &url, cons
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
 
+    if (cancel && cancel->load()) {
+        outError = "HTTP request cancelled";
+        return false;
+    }
+
     addrinfo *resolved = nullptr;
     if (getaddrinfo(host.c_str(), port.c_str(), &hints, &resolved) != 0 || resolved == nullptr) {
         outError = "could not resolve " + host;
         return false;
     }
+    const std::unique_ptr<addrinfo, decltype(&freeaddrinfo)> resolvedAddresses(resolved, freeaddrinfo);
 
     HttpSocket descriptor = HTTP_SOCKET_INVALID;
 
+    // Alternate address families: an unreachable IPv6 route must not consume the whole IPv4 budget.
+    std::vector<addrinfo *> ipv4, ipv6, addresses;
     for (addrinfo *entry = resolved; entry != nullptr; entry = entry->ai_next) {
+        (entry->ai_family == AF_INET6 ? ipv6 : ipv4).push_back(entry);
+    }
+    const bool preferV6 = resolved->ai_family == AF_INET6;
+    const auto &first = preferV6 ? ipv6 : ipv4;
+    const auto &second = preferV6 ? ipv4 : ipv6;
+    for (size_t index = 0; index < std::max(first.size(), second.size()); ++index) {
+        if (index < first.size()) addresses.push_back(first[index]);
+        if (index < second.size()) addresses.push_back(second[index]);
+    }
+    for (addrinfo *entry: addresses) {
+        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+            deadline - std::chrono::steady_clock::now()).count();
+        if ((cancel && cancel->load()) || remaining <= 0)
+            break;
         descriptor = socket(entry->ai_family, entry->ai_socktype, entry->ai_protocol);
         if (descriptor == HTTP_SOCKET_INVALID)
             continue;
 
-        if (cancel && cancel->load()) {
-            HTTP_SOCKET_CLOSE(descriptor);
-            descriptor = HTTP_SOCKET_INVALID;
-            break;
-        }
-        int remaining = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count());
-        if (remaining > 0 && connectWithTimeout(descriptor, entry->ai_addr, (int) entry->ai_addrlen, cancel ? std::min(remaining, 5000) : remaining))
+        const int connectTimeout = static_cast<int>(std::min<int64_t>(remaining, 2000));
+        if (connectWithTimeout(descriptor, entry->ai_addr, static_cast<int>(entry->ai_addrlen), connectTimeout, cancel))
             break;
 
         HTTP_SOCKET_CLOSE(descriptor);
         descriptor = HTTP_SOCKET_INVALID;
     }
 
-    freeaddrinfo(resolved);
-
     if (descriptor == HTTP_SOCKET_INVALID) {
         outError = "could not connect to " + host + ":" + port;
         return false;
     }
-
-    setTimeouts(descriptor, cancel ? std::min(timeoutMs, 5000) : timeoutMs);
 
     const bool secure = url.rfind("https://", 0) == 0;
     SSL_CTX *context = nullptr;
@@ -451,8 +470,23 @@ bool HttpClient::request(const std::string &method, const std::string &url, cons
 
     bool success = false;
 
-    if (secure && SSL_connect(ssl) != 1) {
-        outError = "TLS handshake with " + host + " failed";
+    auto waitTls = [&](int error) {
+        if (error != SSL_ERROR_WANT_READ && error != SSL_ERROR_WANT_WRITE) return false;
+        return waitSocket(descriptor, error == SSL_ERROR_WANT_READ, error == SSL_ERROR_WANT_WRITE, deadline, cancel);
+    };
+    bool handshake = true;
+    if (secure) {
+        for (;;) {
+            if ((cancel && cancel->load()) || std::chrono::steady_clock::now() >= deadline) { handshake = false; break; }
+            const int result = SSL_connect(ssl);
+            if (result == 1) break;
+            if (!waitTls(SSL_get_error(ssl, result))) { handshake = false; break; }
+        }
+    }
+    if (!handshake) {
+        outError = "TLS handshake with " + host + " failed, timed out or was cancelled";
+        const long verification = SSL_get_verify_result(ssl);
+        if (verification != X509_V_OK) outError += ": " + std::string(X509_verify_cert_error_string(verification));
     } else {
         std::string requestText = method + " " + path + " HTTP/1.1\r\n";
         requestText += "Host: " + host + (port == (secure ? "443" : "80") ? "" : ":" + port) + "\r\n";
@@ -471,9 +505,15 @@ bool HttpClient::request(const std::string &method, const std::string &url, cons
         bool writeFailed = false;
 
         while (sent < requestText.size()) {
+            if ((cancel && cancel->load()) || std::chrono::steady_clock::now() >= deadline) {
+                writeFailed = true;
+                break;
+            }
             const int written = secure ? SSL_write(ssl, requestText.data() + sent, (int) (requestText.size() - sent))
                     : static_cast<int>(::send(descriptor, requestText.data() + sent, (int) (requestText.size() - sent), 0));
             if (written <= 0) {
+                if (secure ? waitTls(SSL_get_error(ssl, written)) : (socketWouldBlock() && waitSocket(descriptor, false, true, deadline, cancel)))
+                    continue;
                 writeFailed = true;
                 break;
             }
@@ -518,6 +558,8 @@ bool HttpClient::request(const std::string &method, const std::string &url, cons
                 }
 
                 const int error = secure ? SSL_get_error(ssl, read) : 0;
+                if (secure ? waitTls(error) : (read < 0 && socketWouldBlock() && waitSocket(descriptor, true, false, deadline, cancel)))
+                    continue;
                 if ((!secure && read == 0) || (secure && (error == SSL_ERROR_ZERO_RETURN || (error == SSL_ERROR_SYSCALL && !raw.empty()))))
                     break;
 
@@ -545,6 +587,6 @@ bool HttpClient::get(const std::string &url, const Headers &headers, HttpRespons
 }
 
 bool HttpClient::post(const std::string &url, const Headers &headers, const std::string &body,
-                      HttpResponse &outResponse, std::string &outError, int timeoutMs) {
-    return request("POST", url, headers, body, outResponse, outError, timeoutMs);
+                      HttpResponse &outResponse, std::string &outError, int timeoutMs, const std::atomic<bool> *cancel) {
+    return request("POST", url, headers, body, outResponse, outError, timeoutMs, 16 * 1024 * 1024, cancel);
 }
