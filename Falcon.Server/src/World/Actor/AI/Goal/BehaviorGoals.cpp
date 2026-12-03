@@ -37,6 +37,7 @@
 #include "World/Actor/AI/Goal/HarvestFarmBlockGoal.h"
 #include "World/Actor/AI/Goal/HideGoal.h"
 #include "World/Actor/AI/Goal/DelayedAttackGoal.h"
+#include "World/Actor/AI/Goal/DefendTrustedTargetGoal.h"
 #include "World/Actor/AI/Goal/ChargeAttackGoal.h"
 #include "World/Actor/AI/Goal/DrinkPotionGoal.h"
 #include "World/Actor/AI/Goal/HoldGroundGoal.h"
@@ -1286,6 +1287,11 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
 
     if (behavior == "run_around_like_crazy")
         return std::make_unique<RunAroundLikeCrazyGoal>(speed);
+
+    if (behavior == "defend_trusted_target")
+        return std::make_unique<DefendTrustedTargetGoal>(
+                numberOf(component, "within_radius", followRange(mob)), isFlagSet(component, "must_see"),
+                stringOf(component, "aggro_sound"), cloneOf(component.get("on_defend_start")));
 
     if (behavior == "follow_parent")
         return std::make_unique<FollowParentGoal>(speed);
