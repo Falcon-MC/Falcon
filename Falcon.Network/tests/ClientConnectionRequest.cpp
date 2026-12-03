@@ -45,6 +45,16 @@ int main() {
         }
         ClientData offlineData;
         offlineData.mGameVersion = "1.26.52";
+        ClientConnectionRequest::applyClientDefaults(offlineData, "127.0.0.1:19132", "fixture", "1.26.52");
+        const auto defaults = json::parse(ClientConnectionRequest::toJson(offlineData));
+        require(defaults && defaults->get("PlayFabId") == nullptr, "missing marketplace identity was fabricated");
+
+        ClientData accountData = offlineData;
+        accountData.mPlayFabId = "fixture-marketplace-id";
+        const auto account = json::parse(ClientConnectionRequest::toJson(accountData));
+        const auto *playFabId = account ? account->get("PlayFabId") : nullptr;
+        require(playFabId && playFabId->string() == accountData.mPlayFabId, "supplied marketplace identity was lost");
+
         std::string auth, client, error;
         require(ClientConnectionRequest::createOffline({}, offlineData, *clientKey, false, auth, client, error),
             "create offline login request");

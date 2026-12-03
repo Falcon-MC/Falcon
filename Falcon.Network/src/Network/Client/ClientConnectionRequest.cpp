@@ -112,9 +112,6 @@ void ClientConnectionRequest::applyClientDefaults(ClientData &data, const std::s
     if (data.mLanguageCode.empty())
         data.mLanguageCode = "en_GB";
 
-    if (data.mPlayFabId.empty())
-        data.mPlayFabId = AuthenticationUtils::randomHex(8);
-
     if (data.mSelfSignedId.empty())
         data.mSelfSignedId = AuthenticationUtils::generateUuid();
 
@@ -178,7 +175,8 @@ std::string ClientConnectionRequest::toJson(const ClientData &data) {
     result += ",\"SkinGeometryData\":" + quoted(data.mSkinGeometry);
     result += ",\"SkinGeometryDataEngineVersion\":" + quoted(data.mSkinGeometryVersion);
     result += ",\"SkinId\":" + quoted(data.mSkinId);
-    result += ",\"PlayFabId\":" + quoted(data.mPlayFabId);
+    if (!data.mPlayFabId.empty())
+        result += ",\"PlayFabId\":" + quoted(data.mPlayFabId);
     result += ",\"SkinImageHeight\":" + std::to_string(data.mSkinImageHeight);
     result += ",\"SkinImageWidth\":" + std::to_string(data.mSkinImageWidth);
     result += ",\"SkinResourcePatch\":" + quoted(data.mSkinResourcePatch);
