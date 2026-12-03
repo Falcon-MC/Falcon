@@ -1,3 +1,7 @@
+#include "World/Actor/Definition/EntityDefinitions.h"
+#include "World/Actor/Mob/Passive/CowActor.h"
+#include "World/Actor/Movement/ActorMovementSystem.h"
+#include "World/Actor/Movement/PreMoveTravelVelocitySystem.h"
 #include "World/Actor/Movement/ServerPlayerMovementComponent.h"
 #include "World/Actor/Movement/PlayerMovementSimulator.h"
 #include "World/Actor/Movement/PlayerMovementContext.h"
@@ -10,6 +14,7 @@
 #include "Network/Handler/MovementHandler.h"
 #include "Server/PropertiesSettings.h"
 #include "Server/ServerPaths.h"
+#include "Scripting/BehaviorPackManager.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/WaterBlock.h"
 #include "World/Level/Block/LavaBlock.h"
@@ -34,7 +39,8 @@ public:
         owner.handle(id, packet);
     }
 
-    static void step(ServerNetworkHandler &owner, ServerPlayer &player, int64_t tick, double milliseconds = 0) {
+    static void step(ServerNetworkHandler &owner, ServerPlayer &player, int64_t tick, double milliseconds = 0,
+                     bool runCatchup = true) {
         owner.mCurrentTick = tick;
         // movement only; chunk streaming has its own lifecycle tests
         player.setLastChunkPosition((int32_t) std::floor(player.getPosition().x) >> 4,
@@ -42,6 +48,12 @@ public:
         owner.mTickDurationSamples.clear();
         owner.mTickDurationSamples.push_back(milliseconds);
         owner._tickPlayer(player);
+        if (runCatchup)
+            catchup(owner);
+    }
+
+    static void catchup(ServerNetworkHandler &owner) {
+        owner._tickPlayerMovementCatchup();
     }
 };
 
@@ -394,7 +406,8 @@ namespace {
         owner.setProperties(PropertiesSettings(path.string()));
         NetworkIdentifier id;
         ServerPlayer immediate(id, 2002);
-        ServerPlayer delayed(id, 2003);
+        const NetworkIdentifier delayedId("strict-replay", 2003);
+        ServerPlayer &delayed = owner.getPlayers().try_emplace(delayedId, delayedId, 2003).first->second;
         Level &level = owner.getLevelFor(immediate);
         loadChunksAround(level, 2, 0);
         level.getBlockActors().loadChunk(2, 0, {}, owner.getCodecContext());
@@ -939,8 +952,8 @@ namespace {
         const auto path = ServerPaths::getRoot() / "flight-transitions.properties";
         std::ofstream(path) << "simulation=true\nserver-authoritative-movement-strict=true\n";
         owner.setProperties(PropertiesSettings(path.string()));
-        NetworkIdentifier id;
-        ServerPlayer player(id, 7300);
+        const NetworkIdentifier id("flight-replay", 7300);
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 7300).first->second;
         player.setLoginState(ServerPlayer::LoginState::Spawned);
         player.getAttributes() = ActorAttributes::createPlayerDefaults();
         player.setGameType((int32_t) GameType::Creative);
@@ -1143,7 +1156,10 @@ namespace {
                                             : y >= 250 ? liquid
                                                        : BlockState("minecraft:air"));
             ServerPlayer immediate(id, 4001 + scenario * 2);
-            ServerPlayer delayed(id, 4002 + scenario * 2);
+            const uint64_t delayedRuntimeId = 4002 + scenario * 2;
+            const NetworkIdentifier delayedId("travel-replay", delayedRuntimeId);
+            ServerPlayer &delayed =
+                    owner.getPlayers().try_emplace(delayedId, delayedId, delayedRuntimeId).first->second;
             for (ServerPlayer *player: {&immediate, &delayed}) {
                 player->setLoginState(ServerPlayer::LoginState::Spawned);
                 // like a fresh login: keep lava damage out of the replay comparison
@@ -1205,7 +1221,127 @@ namespace {
             require(immediate.isOnGround() == delayed.isOnGround() && immediate.getJumpDelay() == delayed.getJumpDelay()
                             && delayed.getMovementInputs().lastProcessedTick() == 24,
                     "Catch-up lost collision, jump cooldown or input timeline state");
+            owner.getPlayers().erase(delayedId);
         }
+    }
+
+    class PlayerPushMob final : public CowActor {
+    public:
+        explicit PlayerPushMob(int64_t id) : CowActor(id, "test:player_push") {
+            getAttributes() = ActorAttributes::createActorDefaults();
+        }
+
+        ActorSize getSize() const override {
+            return nominalSizeOr({0.5f, 1.3f});
+        }
+
+        PhysicsComponent getPhysics() const override {
+            PhysicsComponent physics;
+            physics.mHasGravity = false;
+            physics.mHasCollision = false;
+            return physics;
+        }
+
+        void tick(ServerNetworkHandler &owner) override {
+            ActorMovementSystem::tick(owner, *this);
+            ++mMoves;
+        }
+
+        void onPushedBy(ServerNetworkHandler &, int64_t pusher) override {
+            ++mPushes;
+            mPusher = pusher;
+            mMovesDuringPush = mMoves;
+            mMotionDuringPush = getMotion();
+        }
+
+        int mMoves = 0;
+        int mPushes = 0;
+        int64_t mPusher = 0;
+        int mMovesDuringPush = 0;
+        Vector3f mMotionDuringPush;
+    };
+
+    void checkPostMovePlayerPush(const std::filesystem::path &directory) {
+        const auto packRoot = directory / "player-push-pack";
+        std::filesystem::create_directories(packRoot / "entities");
+        std::ofstream(packRoot / "entities" / "player_push.json") << R"({
+            "minecraft:entity": {
+                "description": {"identifier": "test:player_push"},
+                "components": {"minecraft:pushable_by_entity": {}}
+            }
+        })";
+        BehaviorPack pack;
+        pack.mPath = packRoot.string();
+        EntityDefinitions::loadPacks({pack});
+
+        ServerNetworkHandler owner("Player push regression", "", 1);
+        NetworkIdentifier id;
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 1031).first->second;
+        Level &level = owner.getLevelFor(player);
+        loadChunksAround(level, 0, 0);
+        player.moveToLevel(level);
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.setGameType((int32_t) GameType::Creative);
+        player.setPosition(Vector3f(0.5f, 250.0f, 0.5f));
+
+        auto receiver = std::make_unique<PlayerPushMob>(1032);
+        auto &mob = *receiver;
+        receiver->moveToLevel(level);
+        owner.getActors().emplace(receiver->getUniqueId(), std::move(receiver));
+
+        for (int tick = 1; tick <= 2; ++tick) {
+            mob.setPosition(Vector3f(2.2f, 250.0f, 0.5f));
+            mob.setMotion(Vector3f(-0.5f, 0.0f, 0.0f));
+            MovementInputProbe::receive(owner, id, input(100 + tick, 1.5f));
+            MovementInputProbe::step(owner, player, tick);
+            require(player.getPosition().x == 1.5f && mob.mPushes == tick - 1,
+                    "Player input did not commit or pushed a mob before its movement");
+            const Vector3f playerMotion = player.getMotion();
+
+            owner.tickActors();
+            const float travel = -0.5f * PreMoveTravelVelocitySystem::AIR_FRICTION;
+            const float gap = mob.getPosition().x - player.getPosition().x;
+            const float impulse = std::sqrt(gap) * 0.05f;
+            require(mob.mPushes == tick && mob.mPusher == player.getUniqueId() && mob.mMovesDuringPush == tick,
+                    "A committed player input missed the late push pass or was counted twice");
+            require(std::fabs(mob.getPosition().x - (2.2f + travel)) < 0.00001f
+                            && std::fabs(mob.getMotion().x - (travel + impulse)) < 0.00001f
+                            && mob.getMotion() == mob.mMotionDuringPush,
+                    "Player push did not use the committed mob box or update only its next motion");
+            require(player.getMotion() == playerMotion, "The player received a reciprocal motion impulse");
+        }
+
+        const auto addReceiver = [&](uint64_t id, float x) -> PlayerPushMob & {
+            auto receiver = std::make_unique<PlayerPushMob>(id);
+            auto &mob = *receiver;
+            mob.moveToLevel(level);
+            mob.setPosition(Vector3f(x, 250.0f, 0.5f));
+            owner.getActors().emplace(mob.getUniqueId(), std::move(receiver));
+            return mob;
+        };
+        auto &second = addReceiver(1033, 3.75f);
+        auto &third = addReceiver(1034, 5.75f);
+        mob.setPosition(Vector3f(1.75f, 250.0f, 0.5f));
+        mob.setMotion(Vector3f(0.0f, 0.0f, 0.0f));
+        MovementInputProbe::receive(owner, id, input(103, 1.5f));
+        MovementInputProbe::receive(owner, id, input(104, 3.5f));
+        MovementInputProbe::receive(owner, id, input(105, 5.5f));
+
+        MovementInputProbe::step(owner, player, 7, 50.0, false);
+        require(player.getMovementInputs().lastProcessedTick() == 103 && mob.mPushes == 2,
+                "The world step consumed a catch-up input before ticking mobs");
+        owner.tickActors();
+        require(mob.mPushes == 3 && second.mPushes == 0 && third.mPushes == 0,
+                "The ordinary push used a catch-up input position");
+
+        MovementInputProbe::catchup(owner);
+        require(player.getMovementInputs().lastProcessedTick() == 105 && player.getPosition().x == 5.5f,
+                "Catch-up did not consume the two remaining credited inputs");
+        require(mob.mMoves == 3 && mob.mPushes == 3 && second.mPushes == 1 && third.mPushes == 1
+                        && second.mMovesDuringPush == 1 && third.mMovesDuringPush == 1,
+                "Catch-up skipped an intermediate contact or repeated ordinary mob movement");
+
+        EntityDefinitions::loadPacks({});
     }
 
     void checkServerPipeline() {
@@ -1716,6 +1852,7 @@ int main() {
         checkPredictionVelocityFeedback();
         checkCorrectionDiagnostics();
         checkServerPipeline();
+        checkPostMovePlayerPush(directory);
         checkSimulationSettings();
         checkTravelPhysics();
         checkTravelReplay();

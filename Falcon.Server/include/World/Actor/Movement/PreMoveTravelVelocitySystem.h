@@ -33,7 +33,7 @@ public:
                                        float gravity);
 
     static Vector3f apply(ServerNetworkHandler &owner, ServerActor &actor, const PhysicsComponent &physics,
-                          const LiquidContact &feet, bool eyesInWater, bool buoyant);
+                          const LiquidContact &feet, bool eyesInWater, bool buoyant, Vector3f motion);
 
 private:
     static void _applyGravity(Vector3f &motion, const PhysicsComponent &physics, const LiquidContact &feet);

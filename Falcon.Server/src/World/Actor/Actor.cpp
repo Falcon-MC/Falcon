@@ -2,6 +2,7 @@
 
 #include "World/Actor/Component/ActorComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
+#include "World/Actor/Movement/PlayerPushRequestComponent.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Item/EnchantmentData.h"
@@ -149,6 +150,14 @@ entt::const_handle Actor::getLevelEntity() const {
     return entt::const_handle(*mActorRegistry, mLevelEntity);
 }
 
+void Actor::_setVehicleId(int64_t vehicleId) {
+    if (mVehicleId != vehicleId) {
+        if (const auto entity = getLevelEntity())
+            entity.remove<PlayerPushRequestComponent>();
+        mVehicleId = vehicleId;
+    }
+}
+
 void Actor::moveToLevel(const Level &level) {
     entt::registry &destination = *level.mActorRegistry;
     if (mActorRegistry != &destination) {
@@ -169,6 +178,16 @@ void Actor::moveToLevel(const Level &level) {
                 destination.emplace<MobFlagComponent>(entity);
             if (hasTypeFlag(ActorTypeFlag::PaintingFlagComponent))
                 destination.emplace<PaintingFlagComponent>(entity);
+            if (hasTypeFlag(ActorTypeFlag::ExperienceOrbFlagComponent))
+                destination.emplace<ExperienceOrbFlagComponent>(entity);
+            if (hasTypeFlag(ActorTypeFlag::ProjectileActorFlagComponent))
+                destination.emplace<ProjectileActorFlagComponent>(entity);
+            if (hasTypeFlag(ActorTypeFlag::ThrownProjectileActorFlagComponent))
+                destination.emplace<ThrownProjectileActorFlagComponent>(entity);
+            if (hasTypeFlag(ActorTypeFlag::ArrowFlagComponent))
+                destination.emplace<ArrowFlagComponent>(entity);
+            if (hasTypeFlag(ActorTypeFlag::FireworksRocketFlagComponent))
+                destination.emplace<FireworksRocketFlagComponent>(entity);
             const auto &state = mActorRegistry == nullptr
                                         ? mDetachedStateVector
                                         : mActorRegistry->get<ActorComponents::StateVectorComponent>(mLevelEntity).mState;

@@ -20,7 +20,7 @@ namespace {
                                       "minecraft:scheduler", "minecraft:attack_cooldown", "minecraft:breathable",
                                       "minecraft:is_shaking", "minecraft:burns_in_daylight",
                                       "minecraft:can_stand_on_powder_snow", "minecraft:equippable",
-                                      "minecraft:pushable_by_entity"};
+                                      "minecraft:pushable_by_entity", "minecraft:push_through"};
     static_assert(BUILTIN_NAMES.size() == (size_t) ComponentId::Count);
 
     struct ComponentIds {
@@ -85,6 +85,9 @@ namespace {
                     slots != nullptr && slots->isArray() ? slots->mArray.size() : 0};
                 break;
             }
+            case ComponentId::PushThrough:
+                result.mFields = EntityDefinitions::PushThrough{number(data.get("value")).value_or(0.0f)};
+                break;
             case ComponentId::Strength:
                 result.mFields = EntityDefinitions::Strength{number(data.get("value")).value_or(0.0f),
                     number(data.get("max")).value_or(5.0f)};
