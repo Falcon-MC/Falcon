@@ -20,9 +20,7 @@ namespace {
 
 Vector3f PreMoveTravelVelocitySystem::apply(ServerNetworkHandler &owner, ServerActor &actor,
                                             const PhysicsComponent &physics, const LiquidContact &feet,
-                                            bool eyesInWater, bool buoyant) {
-    Vector3f motion = actor.getMotion();
-
+                                            bool eyesInWater, bool buoyant, Vector3f motion) {
     if (!physics.mGravityAfterMove)
         _applyGravity(motion, physics, feet);
 

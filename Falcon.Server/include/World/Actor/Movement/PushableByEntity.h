@@ -4,6 +4,7 @@
 #include "Core/Math/Vector3f.h"
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 class Actor;
@@ -49,6 +50,7 @@ struct PushableByEntityPresets {
     std::vector<PushableByEntityPreset> mPresets;
     // a ball preset reaching past the boxes: pushers this far away are still candidates
     float mReach = 0.0f;
+    bool mUsesOrdinaryFallback = false;
 
     void refresh(const json::Value *component);
 };
@@ -67,6 +69,9 @@ public:
     // the velocity the kick adds to self; pusherSpeed is the pusher's speed last tick
     static Vector3f kick(const PushableByEntityPreset &preset, float offsetX, float offsetZ, float pusherSpeed,
                          bool selfOnGround);
+
+    // horizontal impulse on the initiator; the candidate takes its opposite
+    static std::optional<Vector3f> defaultImpulse(float offsetX, float offsetZ, float pushThrough);
 
     // legacy_boat: the push self takes, along the offset to the pusher; scaled by push_scale_other it is the push
     // the pusher takes the other way

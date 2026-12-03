@@ -3,6 +3,7 @@
 #include "World/Actor/Movement/RideControlSystem.h"
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/Misc/CushionActor.h"
+#include "World/Level/World.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Server/ServerPaths.h"
 #include "Scripting/BehaviorPackManager.h"
@@ -73,6 +74,53 @@ public:
 };
 
 namespace {
+    void checkRideControlKinds() {
+        ServerNetworkHandler owner("Ride kind regression", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        NetworkIdentifier id;
+        ServerPlayer &rider = owner.getPlayers().try_emplace(id, id, 1001).first->second;
+        auto mountOwner = std::make_unique<TestMount>(1002);
+        TestMount &mount = *mountOwner;
+        owner.getActors().emplace(mount.getUniqueId(), std::move(mountOwner));
+        auto cushionOwner = std::make_unique<CushionActor>(1003, CushionActor::IDENTIFIER);
+        CushionActor &cushion = *cushionOwner;
+        owner.getActors().emplace(cushion.getUniqueId(), std::move(cushionOwner));
+
+        for (const bool attached: {false, true}) {
+            if (attached) {
+                mount.moveToLevel(level);
+                rider.moveToLevel(level);
+                cushion.moveToLevel(level);
+            }
+
+            mount._addPassenger(rider.getUniqueId());
+            rider._setVehicleId(mount.getUniqueId());
+            require(RideControlSystem::controllerOf(owner, mount) == &rider,
+                    "the player controller did not resolve");
+            PlayerAuthInputPacket packet;
+            packet.mMotionY = 0.5f;
+            RideControlSystem::receiveInput(owner, rider, packet);
+            require(mount.getRideControl().mInput.mReceived && mount.getRideControl().mInput.mForward == 0.5f,
+                    "the custom mount did not receive its controller's input");
+
+            mount._removePassenger(rider.getUniqueId());
+            mount._addPassenger(cushion.getUniqueId());
+            require(RideControlSystem::controllerOf(owner, mount) == nullptr,
+                    "a non-player passenger was treated as the controller");
+            mount.getRideControl().mInput.mReceived = false;
+            RideControlSystem::receiveInput(owner, rider, packet);
+            require(!mount.getRideControl().mInput.mReceived, "a non-controller steered the mount");
+            mount._removePassenger(cushion.getUniqueId());
+
+            cushion._addPassenger(rider.getUniqueId());
+            rider._setVehicleId(cushion.getUniqueId());
+            RideControlSystem::receiveInput(owner, rider, packet);
+            require(!RideControlSystem::tryBoost(owner, rider), "a non-mob vehicle accepted a boost");
+            cushion._removePassenger(rider.getUniqueId());
+            rider._setVehicleId(0);
+        }
+    }
+
     void checkRideControl() {
         ServerNetworkHandler owner("Ride regression", "", 1);
         NetworkIdentifier id;
@@ -245,6 +293,7 @@ int main() {
         std::filesystem::create_directories(directory);
         ServerPaths::setRoot(directory);
         checkRideControl();
+        checkRideControlKinds();
     } catch (const std::exception &error) {
         std::clog << "Ride control regression failed: " << error.what() << '\n';
         result = 1;

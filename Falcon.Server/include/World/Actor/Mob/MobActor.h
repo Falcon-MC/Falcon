@@ -250,6 +250,8 @@ public:
     // minecraft:pushable_by_entity presets, parsed once per component change
     const PushableByEntityPresets &getPushPresets() const;
 
+    float getPushThrough() const;
+
     std::vector<std::string> getFamilies() const;
 
     const std::vector<std::string> &getTypeFamilies() const;

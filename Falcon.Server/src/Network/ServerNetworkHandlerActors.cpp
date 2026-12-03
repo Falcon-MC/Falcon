@@ -16,8 +16,11 @@
 #include "World/Actor/DynamicPropertyStore.h"
 #include "World/Actor/ActorClassRegistry.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/Mob/Component/MobShooter.h"
+#include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Actor/Movement/BandwidthOptimization.h"
+#include "World/Actor/Movement/PlayerPushRequestComponent.h"
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Misc/PaintingActor.h"
@@ -54,7 +57,6 @@
 #include "World/Item/EnchantmentData.h"
 #include "World/Level/Block/Systems/BlockContactSystem.h"
 #include "World/Level/Block/Systems/LiquidBlocksFetch.h"
-#include "World/Actor/Misc/ExperienceOrbActor.h"
 #include "World/Actor/Projectile/ProjectileActor.h"
 #include "World/Actor/Projectile/ProjectileSystem.h"
 #include "World/Level/Block/LiquidView.h"
@@ -68,6 +70,9 @@
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/Handler/ItemActorHandler.h"
 #include "Scripting/Content/CustomContentRegistry.h"
+
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
 
 #include <algorithm>
 #include "Network/Handler/ChunkStreamHandler.h"
@@ -1873,9 +1878,18 @@ namespace {
     const size_t CROWDED_EXPLOSIONS = 16;
     const size_t APART_EXPLOSIONS = 32;
 
+    template <typename Tag, ActorTypeFlag flag>
+    bool hasActorKind(const Actor &actor) {
+        const entt::const_handle entity = actor.getLevelEntity();
+        return entity.registry() != nullptr ? entity.all_of<Tag>() : actor.hasTypeFlag(flag);
+    }
+
     ThrownProjectileActor *heldAfterHit(ServerActor &actor) {
-        ThrownProjectileActor *thrown = dynamic_cast<ThrownProjectileActor *>(&actor);
-        return thrown != nullptr && thrown->isHeldAfterHit() ? thrown : nullptr;
+        if (!hasActorKind<ThrownProjectileActorFlagComponent, ActorTypeFlag::ThrownProjectileActorFlagComponent>(actor))
+            return nullptr;
+
+        auto &thrown = static_cast<ThrownProjectileActor &>(actor);
+        return thrown.isHeldAfterHit() ? &thrown : nullptr;
     }
 }
 
@@ -2033,9 +2047,75 @@ void ServerNetworkHandler::_flushExplosions() {
     mPendingExplosions.clear();
 }
 
+bool ServerNetworkHandler::_queuePostMoveMobPush(ServerActor &actor) {
+    if (&actor != mMovingActor)
+        return false;
+
+    const entt::const_handle entity = std::as_const(actor).getLevelEntity();
+    if (!entity || !entity.all_of<MobFlagComponent>()
+        || !static_cast<const MobActor &>(actor).getPushPresets().mPresets.empty())
+        return false;
+
+    mPostMoveMobPushes.push_back({actor.getUniqueId(), entity.registry(), entity.entity()});
+    return true;
+}
+
+MobActor *ServerNetworkHandler::_resolvePostMoveMob(const ActorTickMembership &queued) {
+    auto *actor = getActor(queued.mUniqueId);
+    if (actor == nullptr)
+        return nullptr;
+
+    const auto entity = actor->getLevelEntity();
+    if (entity.registry() != queued.mRegistry || entity.entity() != queued.mEntity
+        || !entity.all_of<MobFlagComponent>())
+        return nullptr;
+
+    return static_cast<MobActor *>(actor);
+}
+
+void ServerNetworkHandler::_applyPostMoveMobPushes() {
+    if (mPostMoveMobPushes.empty())
+        return;
+
+    ProfilerScopedSection physics(mProfiler, ProfilerSection::ActorPhysics, true);
+    // earlier queries may have indexed actors before they crossed a chunk boundary
+    mActorIndexDirty = true;
+    for (const ActorTickMembership &queued: mPostMoveMobPushes) {
+        auto *mob = _resolvePostMoveMob(queued);
+        if (mob != nullptr && mob->isAlive() && !mob->isExpired())
+            ActorPushSystem::applyAfterMove(*this, *mob);
+    }
+    mPostMoveMobPushes.clear();
+}
+
+void ServerNetworkHandler::_applyPostMovePlayerPushes() {
+    if (mPostMovePlayerPushes.empty())
+        return;
+
+    ProfilerScopedSection physics(mProfiler, ProfilerSection::ActorPhysics, true);
+    mActorIndexDirty = true;
+    const auto getPendingPlayer = [this](const PlayerPushMembership &queued) -> ServerPlayer * {
+        auto *player = _getPlayer(queued.mNetworkId);
+        if (player == nullptr || player->getUniqueId() != queued.mActor.mUniqueId)
+            return nullptr;
+        const auto entity = player->getLevelEntity();
+        return entity.registry() == queued.mActor.mRegistry && entity.entity() == queued.mActor.mEntity && entity
+                       ? player : nullptr;
+    };
+    for (const auto &queued: mPostMovePlayerPushes) {
+        auto *player = getPendingPlayer(queued);
+        if (player != nullptr && ActorPushSystem::hasPlayerPushRequest(*this, *player))
+            ActorPushSystem::applyAfterPlayerMove(*this, *player);
+        if (auto *remaining = getPendingPlayer(queued))
+            remaining->getLevelEntity().remove<PlayerPushRequestComponent>();
+    }
+    mPostMovePlayerPushes.clear();
+}
+
 void ServerNetworkHandler::tickActors() {
     mActorIndexDirty = true;
     mTickingActors = true;
+    mPostMoveMobPushes.clear();
     // the moves of a crowd leave together at the end of the pass
     mNetworkHandler->cork();
     std::vector<int64_t> expired;
@@ -2051,8 +2131,9 @@ void ServerNetworkHandler::tickActors() {
             continue;
 
         ServerActor &actor = *actorEntry->second;
-        const MobActor *mob = dynamic_cast<const MobActor *>(&actor);
-        if (mob != nullptr && mProperties.getDifficulty() == Difficulty::Peaceful && mob->shouldRemoveInPeaceful()) {
+        if (mProperties.getDifficulty() == Difficulty::Peaceful
+            && hasActorKind<MobFlagComponent, ActorTypeFlag::MobFlagComponent>(actor)
+            && static_cast<const MobActor &>(actor).shouldRemoveInPeaceful()) {
             expired.push_back(actorId);
             continue;
         }
@@ -2079,7 +2160,8 @@ void ServerNetworkHandler::tickActors() {
             continue;
         }
 
-        if (dynamic_cast<ExperienceOrbActor *>(&actor) != nullptr || dynamic_cast<PaintingActor *>(&actor) != nullptr) {
+        if (hasActorKind<ExperienceOrbFlagComponent, ActorTypeFlag::ExperienceOrbFlagComponent>(actor)
+            || hasActorKind<PaintingFlagComponent, ActorTypeFlag::PaintingFlagComponent>(actor)) {
             actor.tick(*this);
             if (actor.isExpired())
                 expired.push_back(actorId);
@@ -2112,7 +2194,7 @@ void ServerNetworkHandler::tickActors() {
         if (actor.isProjectile() && !actor.isExpired())
             ServerAnimations::tick(*this, actor);
 
-        if (dynamic_cast<FireworksRocketActor *>(&actor) != nullptr) {
+        if (hasActorKind<FireworksRocketFlagComponent, ActorTypeFlag::FireworksRocketFlagComponent>(actor)) {
             ProjectileData &firework = actor.getProjectileData();
 
             ServerPlayer *rider = nullptr;
@@ -2172,7 +2254,10 @@ void ServerNetworkHandler::tickActors() {
 
         if (actor.isProjectile()) {
             Vector3f motion = actor.getMotion();
-            ProjectileActor *steered = dynamic_cast<ProjectileActor *>(&actor);
+            ProjectileActor *steered =
+                    hasActorKind<ProjectileActorFlagComponent, ActorTypeFlag::ProjectileActorFlagComponent>(actor)
+                            ? static_cast<ProjectileActor *>(&actor)
+                            : nullptr;
             const ProjectileActor *projectile = steered;
             const ProjectileComponent &settings = actor.getProjectileComponent();
             const Vector3f &at = actor.getPosition();
@@ -2182,7 +2267,7 @@ void ServerNetworkHandler::tickActors() {
             // liquid_inertia replaces inertia when the tick starts in water
             const bool inWater = LiquidView(level.getBlockState(atX, atY, atZ)).isWater()
                                  || LiquidView(level.getBlockStateAtLayer(atX, atY, atZ, 1)).isWater();
-            const bool arrowLike = dynamic_cast<const ArrowActor *>(&actor) != nullptr;
+            const bool arrowLike = hasActorKind<ArrowFlagComponent, ActorTypeFlag::ArrowFlagComponent>(actor);
 
             bool drifting = false;
             if (arrowLike && actor.getProjectileData().mReturning) {
@@ -2307,7 +2392,9 @@ void ServerNetworkHandler::tickActors() {
                         return;
 
                     const ActorSize size = ActorClassRegistry::getSize(candidate.getTypeId());
-                    const auto *painting = dynamic_cast<const PaintingActor *>(&candidate);
+                    const auto *painting = hasActorKind<PaintingFlagComponent, ActorTypeFlag::PaintingFlagComponent>(candidate)
+                                                   ? static_cast<const PaintingActor *>(&candidate)
+                                                   : nullptr;
                     const auto box = painting == nullptr
                                              ? projectileHitBox(candidate.getPosition(), size.mWidth, size.mHeight)
                                              : painting->getPaintingBounds().expand(PROJECTILE_HIT_GROW,
@@ -2489,13 +2576,18 @@ void ServerNetworkHandler::tickActors() {
             continue;
         }
 
+        mMovingActor = &actor;
         actor.tick(*this);
+        mMovingActor = nullptr;
         if (actor.isAlive() && !actor.isExpired())
             ServerAnimations::tick(*this, actor);
 
         if (actor.isExpired())
             expired.push_back(actorId);
     }
+
+    _applyPostMoveMobPushes();
+    _applyPostMovePlayerPushes();
 
     std::vector<int64_t> expiredClouds;
     // ids first: an effect can kill, and the death's script events can spawn another cloud

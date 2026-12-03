@@ -19,7 +19,7 @@ public:
     enum class ComponentId : uint32_t {
         TypeFamily, Inventory, Strength, Movement, JumpStrength, FollowRange, IsChested, CollisionBox,
         Transformation, InstantDespawn, SpellEffects, Timer, BreakBlocks, DamageOverTime, Scheduler, AttackCooldown,
-        Breathable, IsShaking, BurnsInDaylight, CanStandOnPowderSnow, Equippable, PushableByEntity, Count
+        Breathable, IsShaking, BurnsInDaylight, CanStandOnPowderSnow, Equippable, PushableByEntity, PushThrough, Count
     };
 
     struct NumericValue {
@@ -49,11 +49,15 @@ public:
         std::optional<float> mHeight;
     };
 
+    struct PushThrough {
+        float mValue = 0.0f;
+    };
+
     struct Component {
         uint32_t mId;
         const json::Value *mJson;
         std::variant<std::monostate, std::vector<std::string>, NumericValue, Inventory, Strength, CollisionBox,
-                     Equippable> mFields;
+                     Equippable, PushThrough> mFields;
     };
 
     using ComponentGroup = std::vector<Component>;
