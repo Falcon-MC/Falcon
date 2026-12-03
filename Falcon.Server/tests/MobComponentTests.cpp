@@ -3,6 +3,7 @@
 #include "Server/ServerPaths.h"
 #include "World/Actor/AI/Goal/BreedGoal.h"
 #include "World/Actor/AI/Goal/EatMobGoal.h"
+#include "World/Actor/AI/Goal/FindUnderwaterTreasureGoal.h"
 #include "World/Actor/AI/Goal/LayEggGoal.h"
 #include "World/Actor/AI/Goal/PlayDeadGoal.h"
 #include "World/Actor/AI/Goal/RandomSwimGoal.h"
@@ -13,12 +14,14 @@
 #include "World/Actor/Definition/KnockbackRules.h"
 #include "World/Actor/Mob/Hostile/AbstractSlimeActor.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Mob/Neutral/DolphinActor.h"
 #include "World/Actor/AI/Goal/SearchAndDigGoal.h"
 #include "World/Actor/Movement/Systems/BlockClimberSystem.h"
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/MobEffect.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/FrogSpawnBlock.h"
+#include "World/Level/Block/Actor/ChestBlockActor.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
@@ -170,6 +173,45 @@ namespace {
         companion.setPosition(Vector3f(8.5f, 100.0f, 2.5f));
         goal.tick(arena.mOwner, dolphin);
         require(!goal.canContinueToUse(arena.mOwner, dolphin), "a dolphin kept following an invalid companion");
+    }
+
+    void dolphinGuidesToNearbyTreasure(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 2; x <= 10; ++x)
+            arena.mLevel->setBlockState(x, 100, 2, BlockState("minecraft:water"));
+        const Vector3i treasure(10, 100, 2);
+        arena.mLevel->getBlockActors().getOrCreate<ChestBlockActor>(treasure)
+                .setLootTable("loot_tables/chests/shipwrecktreasure.json", 17);
+
+        const NetworkIdentifier id("dolphin-feeder", 9002);
+        ServerPlayer &player = arena.mOwner.getPlayers().try_emplace(id, id, 9002).first->second;
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.moveToLevel(*arena.mLevel);
+        player.setPosition(Vector3f(3.5f, 100.0f, 2.5f));
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.getInventoryManager().attach(&player, &arena.mOwner);
+        player.getInventory().setItemInHand(arena.mOwner.createItemStack("minecraft:salmon", 2));
+
+        DolphinActor *adult = dynamic_cast<DolphinActor *>(arena.mOwner.spawnActor(
+                *arena.mLevel, "minecraft:dolphin", Vector3f(2.5f, 100.0f, 2.5f), [](ServerActor &actor) {
+                    auto &dolphin = static_cast<DolphinActor &>(actor);
+                    dolphin.setSpawnEvent("");
+                    dolphin.addComponentGroup("dolphin_adult");
+                    dolphin.addComponentGroup("dolphin_swimming_navigation");
+                }));
+        require(adult != nullptr, "the adult dolphin did not spawn");
+        FindUnderwaterTreasureGoal goal(0.2f, 30, 50.0f);
+        require(!goal.canUse(arena.mOwner, *adult), "the dolphin searched before it received fish");
+        require(adult->onInteract(arena.mOwner, player) && player.getInventory().getItemInHand().mCount == 1,
+                "the dolphin did not accept raw salmon");
+        require(goal.canUse(arena.mOwner, *adult), "feeding did not start the treasure search");
+        goal.start(arena.mOwner, *adult);
+        goal.tick(arena.mOwner, *adult);
+        require(!adult->getNavigation().isDone(), "the dolphin did not start swimming toward the chest");
+        adult->setPosition(Vector3f(9.5f, 100.0f, 2.5f));
+        for (int index = 0; index < 10; ++index)
+            goal.tick(arena.mOwner, *adult);
+        require(!goal.canContinueToUse(arena.mOwner, *adult), "the dolphin kept guiding after reaching the chest");
     }
 
     void frogCroaksOnLand(const std::filesystem::path &directory) {
@@ -429,6 +471,7 @@ int main() {
         dolphinSurfacesForBreath(directory);
         dolphinFollowsSwimmers(directory);
         dolphinBreachesAtAnOpenSurface(directory);
+        dolphinGuidesToNearbyTreasure(directory);
         axolotlPlaysDeadAfterAllowedDamage(directory);
         frogCroaksOnLand(directory);
         frogSwallowsPrey(directory);
