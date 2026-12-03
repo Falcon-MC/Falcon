@@ -14,6 +14,7 @@
 #include "World/Actor/AI/Goal/RandomLookAroundAndSitGoal.h"
 #include "World/Actor/AI/Goal/RandomSwimGoal.h"
 #include "World/Actor/AI/Goal/ScaredGoal.h"
+#include "World/Actor/AI/Goal/SnackGoal.h"
 #include "World/Actor/AI/Goal/StalkAndPounceGoal.h"
 #include "World/Actor/AI/Goal/SneezeGoal.h"
 #include "World/Actor/AI/Goal/SwimUpForBreathGoal.h"
@@ -502,6 +503,33 @@ namespace {
         require(goal.canContinueToUse(arena.mOwner, turtle), "the turtle laid the egg before the delay");
         goal.tick(arena.mOwner, turtle);
         require(arena.mLevel->getBlockState(2, 100, 2).mName == "minecraft:turtle_egg", "the turtle did not lay an egg");
+    }
+
+    void pandaSitsAndEatsItsSnack(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &panda = arena.spawn("minecraft:panda", Vector3f(2.5f, 100.0f, 2.5f));
+        panda.setOnGround(true);
+        auto foods = json::parse(R"([{"name":"minecraft:bamboo"},{"name":"minecraft:cake"}])");
+        SnackGoal snack(BehaviorItems(foods.get()), panda.getMovementSpeed(), 10, 10, 1.0f);
+        ItemActor *bamboo = arena.mOwner.dropItem(*arena.mLevel, panda.getPosition(),
+                                                 arena.mOwner.createItemStack("minecraft:bamboo", 4), {}, 0);
+        require(bamboo != nullptr && snack.canUse(arena.mOwner, panda), "the panda ignored nearby bamboo");
+        snack.start(arena.mOwner, panda);
+        snack.tick(arena.mOwner, panda);
+        require(panda.getFlags().get(ActorFlag::Sitting) && panda.getFlags().get(ActorFlag::Eating)
+                        && bamboo->getItem().mCount == 3 && !bamboo->isRemoved(),
+                "the panda did not take one item from the pile and begin eating");
+        for (int tick = 2; tick <= 100; ++tick)
+            snack.tick(arena.mOwner, panda);
+        require(snack.canContinueToUse(arena.mOwner, panda), "the panda swallowed before the animation delay");
+        snack.tick(arena.mOwner, panda);
+        require(panda.getEquipment().getSlot(MobEquipment::MAINHAND).isAir()
+                        && !snack.canContinueToUse(arena.mOwner, panda),
+                "the panda did not finish its snack");
+        snack.stop(arena.mOwner, panda);
+        require(!panda.getFlags().get(ActorFlag::Eating) && !panda.getFlags().get(ActorFlag::Sitting)
+                        && !snack.canUse(arena.mOwner, panda),
+                "the panda retained an eating flag or skipped the snack cooldown");
     }
 
     void frogSwallowsPrey(const std::filesystem::path &directory) {
@@ -1067,6 +1095,7 @@ int main() {
         foxPouncesAfterStalking(directory);
         foxNapsWhenSafe(directory);
         frogCroaksOnLand(directory);
+        pandaSitsAndEatsItsSnack(directory);
         frogSwallowsPrey(directory);
         aquaticGoalsRunThroughTheRegistry(directory);
         turtleLaysOnSand(directory);
