@@ -34,9 +34,13 @@ namespace {
 }
 
 void ActorMovementSystem::tick(ServerNetworkHandler &owner, ServerActor &actor) {
+    _travel(owner, actor, true);
+}
+
+void ActorMovementSystem::_travel(ServerNetworkHandler &owner, ServerActor &actor, bool worldStep) {
     Level &level = owner.getLevelFor(actor);
     PhysicsComponent physics = actor.getPhysics();
-    if (physics.mPushable && owner._queuePostMoveMobPush(actor))
+    if (!worldStep || (physics.mPushable && owner._queuePostMoveMobPush(actor)))
         physics.mPushable = false;
     const Vector3f position = actor._movementState().mPosition;
 
@@ -98,7 +102,8 @@ void ActorMovementSystem::tick(ServerNetworkHandler &owner, ServerActor &actor) 
         Vector3f &current = actor._movementState().mMotion;
         current = Vector3f(current.x + restitution.x, current.y + restitution.y, current.z + restitution.z);
     }
-    const float landingFallDistance = PostMoveTravelVelocitySystem::_updateFallDistance(actor, physics, feet);
+    const float landingFallDistance =
+            PostMoveTravelVelocitySystem::_updateFallDistance(actor, physics, feet, worldStep);
 
     if (physics.mGravityAfterMove && !isStuck) {
         auto &state = actor._movementState();
@@ -118,7 +123,7 @@ void ActorMovementSystem::tick(ServerNetworkHandler &owner, ServerActor &actor) 
     if (physics.mDefinitionFriction && !isStuck && !feet.water && !feet.lava)
         _applyMovementFriction(level, actor, physics);
 
-    if (physics.mBuoyancy.mEnabled)
+    if (worldStep && physics.mBuoyancy.mEnabled)
         actor.setBuoyancyTimer(BuoyancySystem::advanceTimer(actor.getBuoyancyTimer(), physics.mBuoyancy,
                                                             actor._movementState().mMotion, _random()));
 
@@ -132,6 +137,9 @@ void ActorMovementSystem::tick(ServerNetworkHandler &owner, ServerActor &actor) 
             velocity.z *= speedFactor;
         }
     }
+
+    if (!worldStep)
+        return;
 
     if (physics.mBlockClimber)
         BlockClimberSystem::tick(owner, actor);

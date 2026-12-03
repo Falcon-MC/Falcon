@@ -299,7 +299,7 @@ void FallingBlock::_damageEntitiesAt(ServerNetworkHandler &owner, const Vector3i
         owner.hurt(player, damage, ActorDamageSource::environment(deathKey, player.getName()).withoutCooldown());
     }
 
-    for (auto &entry: owner.getActors()) {
+    for (auto &entry: owner.getActorMap()) {
         ServerActor *actor = entry.second.get();
         if (actor == nullptr || actor == this || !actor->isAlive() || actor->isProjectile()
             || !actor->sharesLevelWith(*this))

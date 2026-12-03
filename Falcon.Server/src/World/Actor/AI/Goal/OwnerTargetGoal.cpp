@@ -4,7 +4,7 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "Network/ServerNetworkHandler.h"
 
-OwnerTargetGoal::OwnerTargetGoal(Mode mode) : mMode(mode) {
+OwnerTargetGoal::OwnerTargetGoal(Mode mode) : Goal(Category::Target), mMode(mode) {
     setRequiredControlFlags((uint8_t) GoalControlFlag::Target);
 }
 

@@ -79,7 +79,7 @@ namespace {
                 return true;
             }
         }
-        for (auto &entry: owner.getActors()) {
+        for (auto &entry: owner.getActorMap()) {
             if (entry.second != nullptr && entry.second->getUniqueId() == uniqueId && entry.second->isAlive()) {
                 eyes = entry.second->getPosition();
                 return true;

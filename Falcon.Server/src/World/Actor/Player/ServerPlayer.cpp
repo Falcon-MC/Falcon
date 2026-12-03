@@ -1,5 +1,6 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/Player/FogStack.h"
+#include "World/Actor/Player/PlayerInventoryComponent.h"
 #include "Network/ConnectionRequest.h"
 #include "World/Actor/Movement/MovementConstants.h"
 
@@ -38,6 +39,9 @@
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "Server/Localization.h"
 #include "World/Item/ItemProperties.h"
+
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -218,6 +222,20 @@ EntityProperties ServerPlayer::getNetworkProperties() const {
     return schema == nullptr ? EntityProperties() : mPropertyValues.toNetwork(*schema);
 }
 
+void ServerPlayer::_transferLevelEntityState(entt::handle destination) const {
+    const auto source = getLevelEntity();
+    destination.emplace<PlayerInventoryComponent>(
+            source ? source.get<PlayerInventoryComponent>().mInventory : mDetachedInventory);
+}
+
+void ServerPlayer::_commitLevelEntityState() noexcept {
+    mDetachedInventory.reset();
+}
+
+void ServerPlayer::_detachLevelEntityState() noexcept {
+    mDetachedInventory = getLevelEntity().get<PlayerInventoryComponent>().mInventory;
+}
+
 ServerPlayer::ServerPlayer(const NetworkIdentifier &id, uint64_t runtimeId, PacketSender *sender)
         : Actor(runtimeId), mId(id), mLoginState(LoginState::Connecting), mSender(sender) {
     addTypeFlag(ActorTypeFlag::PlayerComponent);
@@ -351,7 +369,7 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
     }
 
     if (victim == nullptr) {
-        for (auto &entry: owner.getActors()) {
+        for (auto &entry: owner.getActorMap()) {
             ServerActor &target = *entry.second;
             if (target.getRuntimeId() != targetRuntimeId || !target.isAlive() || !target.sharesLevelWith(*this))
                 continue;
@@ -703,7 +721,7 @@ void ServerPlayer::tickSpinAttack(ServerNetworkHandler &owner) {
         return target.y + height >= position.y && target.y <= position.y + getBodyHeight();
     };
 
-    for (auto &entry: owner.getActors()) {
+    for (auto &entry: owner.getActorMap()) {
         ServerActor &target = *entry.second;
         if (!target.isAlive() || target.isDead() || target.isProjectile() || target.getNoDamageTicks() > 0
             || !target.sharesLevelWith(*this))
@@ -1289,5 +1307,5 @@ int32_t ServerPlayer::takeDeathExperience(ServerNetworkHandler &owner) {
 
 void ServerPlayer::clearSculkCatalystState() {
     mDeathExperienceTaken = false;
-    mHandledBySculkCatalyst = false;
+    _clearSculkCatalystDeathMarker();
 }

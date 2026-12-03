@@ -28,13 +28,21 @@ void PathNavigation::moveTo(const Vector3f &target, float speed) {
 }
 
 void PathNavigation::stop(MobActor &mob) {
+    _stop(mob.getMoveControl());
+}
+
+void PathNavigation::_stop(MoveControl &moveControl) {
     mHasTarget = false;
     mNeedsPath = false;
     mPath.clear();
-    mob.getMoveControl().stop();
+    moveControl.stop();
 }
 
 void PathNavigation::tick(ServerNetworkHandler &owner, MobActor &mob) {
+    _tick(owner, mob, mob.getMoveControl());
+}
+
+void PathNavigation::_tick(ServerNetworkHandler &owner, MobActor &mob, MoveControl &moveControl) {
     if (!mHasTarget)
         return;
 
@@ -45,9 +53,9 @@ void PathNavigation::tick(ServerNetworkHandler &owner, MobActor &mob) {
             return;
 
         mNeedsPath = false;
-        mob.getMoveControl().stop();
+        moveControl.stop();
         if (!direct && !PathFinder::get().findPath(level, mob, mTarget, mOptions, mPath)) {
-            stop(mob);
+            _stop(moveControl);
             return;
         }
 
@@ -57,7 +65,7 @@ void PathNavigation::tick(ServerNetworkHandler &owner, MobActor &mob) {
             const float here = std::sqrt(distanceSquared(mob.getPosition(), mTarget));
             const float there = std::sqrt(distanceSquared(mPath.last(), mTarget));
             if (there > here - PARTIAL_PATH_MIN_GAIN) {
-                stop(mob);
+                _stop(moveControl);
                 return;
             }
         }
@@ -66,23 +74,23 @@ void PathNavigation::tick(ServerNetworkHandler &owner, MobActor &mob) {
         mStuckTicks = 0;
     }
 
-    if (!mob.getMoveControl().hasWanted()) {
+    if (!moveControl.hasWanted()) {
         if (mPath.isDone()) {
-            stop(mob);
+            _stop(moveControl);
             return;
         }
 
-        mob.getMoveControl().setWantedPosition(mPath.current(), mSpeed);
+        moveControl.setWantedPosition(mPath.current(), mSpeed);
         mPath.advance();
     }
 
     const bool freeMoving = mOptions.isVolumetric()
                             || (mOptions.swimsThroughWater()
                                 && LiquidBlocksFetch::at(owner.getLevelFor(mob), mob.getPosition()).water);
-    _checkStuck(mob, freeMoving);
+    _checkStuck(mob, moveControl, freeMoving);
 }
 
-void PathNavigation::_checkStuck(MobActor &mob, bool freeMoving) {
+void PathNavigation::_checkStuck(const MobActor &mob, MoveControl &moveControl, bool freeMoving) {
     const Vector3f position = mob.getPosition();
     const float dx = position.x - mLastPosition.x;
     const float dy = freeMoving ? position.y - mLastPosition.y : 0.0f;
@@ -99,7 +107,7 @@ void PathNavigation::_checkStuck(MobActor &mob, bool freeMoving) {
 
     mStuckTicks = 0;
     if (++mRepaths > MAX_REPATHS) {
-        stop(mob);
+        _stop(moveControl);
         return;
     }
     mNeedsPath = true;

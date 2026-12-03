@@ -18,34 +18,11 @@ namespace {
     const int32_t MIN_EXPERIENCE = 1;
     const int32_t MAX_EXPERIENCE = 7;
 
-    const json::Value *mateEntry(const MobActor &mob, const std::string &mate) {
-        const json::Value *breedable = mob.getComponent("minecraft:breedable");
-        const json::Value *breedsWith = breedable == nullptr ? nullptr : breedable->get("breeds_with");
-        if (breedsWith == nullptr)
-            return nullptr;
-
-        if (breedsWith->isArray()) {
-            for (const std::unique_ptr<json::Value> &entry: breedsWith->mArray) {
-                const json::Value *type = entry->get("mate_type");
-                if (type != nullptr && type->string() == mate)
-                    return entry.get();
-            }
-            return nullptr;
-        }
-
-        const json::Value *type = breedsWith->get("mate_type");
-        if (type != nullptr)
-            return type->string() == mate ? breedsWith : nullptr;
-
-        return breedsWith->get(mate);
-    }
-
-    bool canMateWith(const MobActor &mob, const MobActor &other) {
-        const json::Value *breedable = mob.getComponent("minecraft:breedable");
-        if (breedable == nullptr || breedable->get("breeds_with") == nullptr)
+    bool canMateWith(const EntityDefinitions::Breedable *breedable, const MobActor &mob, const MobActor &other) {
+        if (breedable == nullptr || !breedable->mHasMateRules)
             return std::strcmp(mob.getIdentifier(), other.getIdentifier()) == 0;
 
-        return mateEntry(mob, other.getIdentifier()) != nullptr;
+        return breedable->findMate(other.getIdentifier()) != nullptr;
     }
 }
 
@@ -60,11 +37,12 @@ MobActor *BreedGoal::_partner(ServerNetworkHandler &owner) const {
 MobActor *BreedGoal::_findPartner(ServerNetworkHandler &owner, const MobActor &mob) const {
     MobActor *nearest = nullptr;
     float nearestDistance = SEARCH_RANGE_SQUARED;
+    const auto *breedable = mob.getBreedable();
 
     owner.forEachActorNear(mob.getPosition(), std::sqrt(SEARCH_RANGE_SQUARED), [&](ServerActor &actor) {
         MobActor *candidate = dynamic_cast<MobActor *>(&actor);
         if (candidate == nullptr || candidate == &mob || !candidate->isAlive() || !candidate->isInLove()
-            || !candidate->sharesLevelWith(mob) || !canMateWith(mob, *candidate))
+            || !candidate->sharesLevelWith(mob) || !canMateWith(breedable, mob, *candidate))
             return;
 
         const float distance = mob.distanceSquaredTo(*candidate);
@@ -80,9 +58,8 @@ bool BreedGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
     if (!mob.isInLove())
         return false;
 
-    const json::Value *breedable = mob.getComponent("minecraft:breedable");
-    const json::Value *allowSitting = breedable == nullptr ? nullptr : breedable->get("allow_sitting");
-    if (mob.isSitting() && (allowSitting == nullptr || !allowSitting->boolean(false)))
+    const auto *breedable = mob.getBreedable();
+    if (mob.isSitting() && (breedable == nullptr || !breedable->mAllowSitting))
         return false;
 
     const MobActor *partner = _findPartner(owner, mob);
@@ -127,10 +104,10 @@ void BreedGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
 
 void BreedGoal::_breed(ServerNetworkHandler &owner, MobActor &mob, MobActor &partner) {
     std::string babyType = mob.getIdentifier();
-    const json::Value *entry = mateEntry(mob, partner.getIdentifier());
-    const json::Value *baby = entry == nullptr ? nullptr : entry->get("baby_type");
-    if (baby != nullptr && baby->isString())
-        babyType = baby->mString;
+    const auto *breedable = mob.getBreedable();
+    const auto *mate = breedable == nullptr ? nullptr : breedable->findMate(partner.getIdentifier());
+    if (mate != nullptr && mate->mBabyType)
+        babyType = *mate->mBabyType;
 
     mob.finishBreeding(owner);
     partner.finishBreeding(owner);
@@ -145,11 +122,10 @@ void BreedGoal::_breed(ServerNetworkHandler &owner, MobActor &mob, MobActor &par
     }
 
     Level &level = owner.getLevelFor(mob);
-    const auto *breedable = mob.getComponent("minecraft:breedable");
-    const auto *pregnancy = breedable == nullptr ? nullptr : breedable->get("causes_pregnancy");
-    if (pregnancy != nullptr && pregnancy->boolean(false)) {
-        const auto *event = entry == nullptr ? nullptr : entry->get("breed_event");
-        EntityEvents::fireTrigger(owner, mob, event == nullptr ? entry : event, &partner);
+    // the callback can change pregnancy after the mate entry was selected
+    const auto *currentBreedable = mob.getBreedable();
+    if (currentBreedable != nullptr && currentBreedable->mCausesPregnancy) {
+        EntityEvents::fireTrigger(owner, mob, mate == nullptr ? nullptr : mate->mTrigger, &partner);
     } else {
         ServerActor *child = owner.spawnBabyActor(level, babyType, mob.getPosition(), BABY_SCALE);
         if (MobActor *childMob = dynamic_cast<MobActor *>(child)) {

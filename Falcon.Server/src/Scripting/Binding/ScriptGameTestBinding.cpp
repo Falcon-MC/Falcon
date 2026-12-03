@@ -74,7 +74,7 @@ namespace {
     template <typename Visit>
     void forEachEntity(ScriptApi &api, Level &level, Visit visit) {
         ServerNetworkHandler &host = api.host();
-        for (auto &entry: host.getActors()) {
+        for (auto &entry: host.getActorMap()) {
             ServerActor &actor = *entry.second;
             if (actor.isAlive() && actor.isIn(level))
                 visit(static_cast<Actor &>(actor), api.makeActor(actor));

@@ -2,6 +2,7 @@
 
 #include "Core/Math/MathConstants.h"
 #include "World/Actor/ActorClassRegistry.h"
+#include "World/Actor/Component/FishingHookStateComponent.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -19,6 +20,9 @@
 #include "Protocol/Types/EntityDataMap.h"
 #include "World/Actor/Movement/MovementConstants.h"
 #include "Core/Math/VectorMath.h"
+
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -131,25 +135,47 @@ namespace {
 }
 
 FishingHookActor::FishingHookActor(uint64_t runtimeId, const std::string &identifier)
-        : ServerActor(runtimeId, identifier) {}
+        : ServerActor(runtimeId, identifier), mDetachedFishingState(std::make_shared<FishingHookState>()),
+          mFishingState(mDetachedFishingState.get()) {}
+
+void FishingHookActor::_transferLevelEntityState(entt::handle destination) const {
+    ServerActor::_transferLevelEntityState(destination);
+    const auto source = getLevelEntity();
+    destination.emplace<FishingHookStateComponent>(
+            source ? source.get<FishingHookStateComponent>().mState : mDetachedFishingState);
+}
+
+void FishingHookActor::_commitLevelEntityState() noexcept {
+    ServerActor::_commitLevelEntityState();
+    mDetachedFishingState.reset();
+}
+
+void FishingHookActor::_detachLevelEntityState() noexcept {
+    ServerActor::_detachLevelEntityState();
+    mDetachedFishingState = getLevelEntity().get<FishingHookStateComponent>().mState;
+}
+
+bool FishingHookActor::isExpired() const {
+    return mFishingState->mExpired;
+}
 
 void FishingHookActor::fillSpawnMetadata(EntityDataMap &metadata) const {
     // the client draws the line from the actor in the owner data
     EntityDataEntry entry;
     entry.mId = ActorFlags::OWNER_DATA_ID;
     entry.mFormat = EntityDataFormat::Long;
-    entry.mLongValue = mAnglerUniqueId;
+    entry.mLongValue = mFishingState->mAnglerUniqueId;
     metadata.mEntries.push_back(entry);
 }
 
 bool FishingHookActor::isOwnedBy(const ServerPlayer &player) const {
-    return !mExpired && getOwnerUniqueId() == player.getUniqueId();
+    return !mFishingState->mExpired && getOwnerUniqueId() == player.getUniqueId();
 }
 
 void FishingHookActor::cast(ServerNetworkHandler &owner, ServerPlayer &angler) {
     (void) owner;
     setOwnerUniqueId(angler.getUniqueId());
-    mAnglerUniqueId = angler.getUniqueId();
+    mFishingState->mAnglerUniqueId = angler.getUniqueId();
 
     const Vector3f &rotation = angler.getRotation();
     const float pitch = rotation.x * MathConstants::DEGREES_TO_RADIANS_F;
@@ -174,36 +200,36 @@ void FishingHookActor::cast(ServerNetworkHandler &owner, ServerPlayer &angler) {
 }
 
 void FishingHookActor::tick(ServerNetworkHandler &owner) {
-    if (mExpired)
+    if (mFishingState->mExpired)
         return;
 
     ServerPlayer *angler = _findAngler(owner);
     if (angler == nullptr || !_anglerKeepsHook(*angler)) {
-        mExpired = true;
+        mFishingState->mExpired = true;
         return;
     }
 
     Level &level = owner.getLevelFor(*this);
-    if (mHookedUniqueId != 0) {
+    if (mFishingState->mHookedUniqueId != 0) {
         _tickHooked(owner);
         return;
     }
 
-    if (mInGround)
+    if (mFishingState->mInGround)
         return;
 
     const Vector3f &position = getPosition();
     if (level.getLiquidInfo((int32_t) std::floor(position.x), (int32_t) std::floor(position.y),
                             (int32_t) std::floor(position.z))
                 .lava) {
-        mExpired = true;
+        mFishingState->mExpired = true;
         return;
     }
 
     const float waterFraction = _waterFraction(level);
     _move(owner, level, waterFraction);
 
-    if (!mInGround && mHookedUniqueId == 0 && waterFraction > 0.0f)
+    if (!mFishingState->mInGround && mFishingState->mHookedUniqueId == 0 && waterFraction > 0.0f)
         _tickCatching(owner, level, *angler);
 
     owner.broadcastActorMove(*this);
@@ -226,7 +252,7 @@ bool FishingHookActor::_anglerKeepsHook(const ServerPlayer &angler) const {
 }
 
 void FishingHookActor::_tickHooked(ServerNetworkHandler &owner) {
-    Actor *hooked = RideSystem::resolve(owner, mHookedUniqueId);
+    Actor *hooked = RideSystem::resolve(owner, mFishingState->mHookedUniqueId);
     if (hooked == nullptr || !hooked->isAlive() || !hooked->sharesLevelWith(*this)) {
         _setHooked(owner, 0);
         return;
@@ -257,7 +283,7 @@ float FishingHookActor::_waterFraction(Level &level) const {
 }
 
 void FishingHookActor::_move(ServerNetworkHandler &owner, Level &level, float waterFraction) {
-    mBobTime += BOB_STEP;
+    mFishingState->mBobTime += BOB_STEP;
 
     const Vector3f previous = getPosition();
     const int32_t blockX = (int32_t) std::floor(previous.x);
@@ -271,7 +297,7 @@ void FishingHookActor::_move(ServerNetworkHandler &owner, Level &level, float wa
             surfaceDepth = SUBMERGED_DEPTH;
         } else {
             surfaceDepth = (float) blockY - previous.y + 1.0f;
-            bob = (std::sin(mBobTime) + 1.0f) * BOB_AMPLITUDE;
+            bob = (std::sin(mFishingState->mBobTime) + 1.0f) * BOB_AMPLITUDE;
         }
     }
 
@@ -286,7 +312,7 @@ void FishingHookActor::_move(ServerNetworkHandler &owner, Level &level, float wa
 
     const Vector3f next(previous.x + motion.x, previous.y + motion.y, previous.z + motion.z);
     if (level.isSolidAt((int32_t) std::floor(next.x), (int32_t) std::floor(next.y), (int32_t) std::floor(next.z))) {
-        mInGround = true;
+        mFishingState->mInGround = true;
         setMotion(Vector3f(0.0f, 0.0f, 0.0f));
         return;
     }
@@ -313,7 +339,7 @@ void FishingHookActor::_tryHookActor(ServerNetworkHandler &owner, const Vector3f
         }
     }
 
-    for (auto &entry: owner.getActors()) {
+    for (auto &entry: owner.getActorMap()) {
         MobActor *mob = dynamic_cast<MobActor *>(entry.second.get());
         if (mob == nullptr || !mob->isAlive() || !mob->sharesLevelWith(*this))
             continue;
@@ -329,7 +355,7 @@ void FishingHookActor::_tryHookActor(ServerNetworkHandler &owner, const Vector3f
 }
 
 void FishingHookActor::_setHooked(ServerNetworkHandler &owner, int64_t uniqueId) {
-    mHookedUniqueId = uniqueId;
+    mFishingState->mHookedUniqueId = uniqueId;
 
     EntityDataEntry entry;
     entry.mId = ActorFlags::TARGET_DATA_ID;
@@ -372,10 +398,10 @@ int32_t FishingHookActor::_catchRate(Level &level) const {
 }
 
 void FishingHookActor::_tickCatching(ServerNetworkHandler &owner, Level &level, const ServerPlayer &angler) {
-    if (mNibble > 0) {
-        mNibble--;
-        if (mNibble == 0)
-            mTimeUntilHooked = 0;
+    if (mFishingState->mNibble > 0) {
+        mFishingState->mNibble--;
+        if (mFishingState->mNibble == 0)
+            mFishingState->mTimeUntilHooked = 0;
 
         Vector3f motion = getMotion();
         motion.y += randomFloat() * randomFloat() * randomFloat() * NIBBLE_JOLT;
@@ -386,18 +412,18 @@ void FishingHookActor::_tickCatching(ServerNetworkHandler &owner, Level &level, 
     const int32_t rate = _catchRate(level);
     const Vector3f &position = getPosition();
 
-    if (mTimeUntilHooked > 0) {
-        mTimeUntilHooked -= rate;
-        if (mTimeUntilHooked <= 0) {
-            mNibble = randomInt(BITE_WINDOW_RANGE) + BITE_WINDOW_BASE;
+    if (mFishingState->mTimeUntilHooked > 0) {
+        mFishingState->mTimeUntilHooked -= rate;
+        if (mFishingState->mTimeUntilHooked <= 0) {
+            mFishingState->mNibble = randomInt(BITE_WINDOW_RANGE) + BITE_WINDOW_BASE;
             owner.broadcastActorEvent(*this, FISH_HOOK_HOOK);
             return;
         }
 
-        mFishAngle += randomGaussian() * FISH_ANGLE_DRIFT;
-        const float offsetX = std::sin(mFishAngle) * (float) mTimeUntilHooked * FISH_OFFSET_SCALE;
-        const float offsetZ = std::cos(mFishAngle) * (float) mTimeUntilHooked * FISH_OFFSET_SCALE;
-        const float angleDegrees = mFishAngle * RADIANS_TO_DEGREES;
+        mFishingState->mFishAngle += randomGaussian() * FISH_ANGLE_DRIFT;
+        const float offsetX = std::sin(mFishingState->mFishAngle) * (float) mFishingState->mTimeUntilHooked * FISH_OFFSET_SCALE;
+        const float offsetZ = std::cos(mFishingState->mFishAngle) * (float) mFishingState->mTimeUntilHooked * FISH_OFFSET_SCALE;
+        const float angleDegrees = mFishingState->mFishAngle * RADIANS_TO_DEGREES;
         _sendFishData(owner, offsetX, offsetZ, &angleDegrees);
 
         if (level.getLiquidInfo((int32_t) std::floor(position.x + offsetX), (int32_t) std::floor(position.y),
@@ -407,20 +433,20 @@ void FishingHookActor::_tickCatching(ServerNetworkHandler &owner, Level &level, 
         return;
     }
 
-    if (mTimeUntilLured <= 0) {
+    if (mFishingState->mTimeUntilLured <= 0) {
         _startLuring(owner, angler);
         return;
     }
 
-    mTimeUntilLured -= rate;
+    mFishingState->mTimeUntilLured -= rate;
 
     float teaseChance = TEASE_CHANCE_BASE;
-    if (mTimeUntilLured < 20)
-        teaseChance += (float) (20 - mTimeUntilLured) * 0.05f;
-    else if (mTimeUntilLured < 40)
-        teaseChance += (float) (40 - mTimeUntilLured) * 0.02f;
-    else if (mTimeUntilLured < 60)
-        teaseChance += (float) (60 - mTimeUntilLured) * 0.01f;
+    if (mFishingState->mTimeUntilLured < 20)
+        teaseChance += (float) (20 - mFishingState->mTimeUntilLured) * 0.05f;
+    else if (mFishingState->mTimeUntilLured < 40)
+        teaseChance += (float) (40 - mFishingState->mTimeUntilLured) * 0.02f;
+    else if (mFishingState->mTimeUntilLured < 60)
+        teaseChance += (float) (60 - mFishingState->mTimeUntilLured) * 0.01f;
 
     if (randomFloat() < teaseChance) {
         const float angle = randomFloat() * FISH_ANGLE_RANGE;
@@ -431,9 +457,9 @@ void FishingHookActor::_tickCatching(ServerNetworkHandler &owner, Level &level, 
         owner.broadcastActorEvent(*this, FISH_HOOK_TEASE);
     }
 
-    if (mTimeUntilLured <= 0) {
-        mFishAngle = randomFloat() * FISH_ANGLE_RANGE;
-        mTimeUntilHooked = randomInt(APPROACH_RANGE) + APPROACH_BASE;
+    if (mFishingState->mTimeUntilLured <= 0) {
+        mFishingState->mFishAngle = randomFloat() * FISH_ANGLE_RANGE;
+        mFishingState->mTimeUntilHooked = randomInt(APPROACH_RANGE) + APPROACH_BASE;
     }
 }
 
@@ -442,7 +468,7 @@ void FishingHookActor::_startLuring(ServerNetworkHandler &owner, const ServerPla
     int32_t seconds = randomInt(LURE_RANGE_SECONDS) + LURE_BASE_SECONDS - LURE_SECONDS_PER_LEVEL * lure;
 
     const Vector3f &position = getPosition();
-    for (auto &entry: owner.getActors()) {
+    for (auto &entry: owner.getActorMap()) {
         const ServerActor &candidate = *entry.second;
         if (!candidate.isAlive() || !candidate.sharesLevelWith(*this) || !isWaterAnimal(candidate.getTypeId()))
             continue;
@@ -455,16 +481,16 @@ void FishingHookActor::_startLuring(ServerNetworkHandler &owner, const ServerPla
         }
     }
 
-    mTimeUntilLured = std::max(1, seconds) * TICKS_PER_SECOND;
+    mFishingState->mTimeUntilLured = std::max(1, seconds) * TICKS_PER_SECOND;
 }
 
 int32_t FishingHookActor::retrieve(ServerNetworkHandler &owner, ServerPlayer &angler) {
-    if (mExpired)
+    if (mFishingState->mExpired)
         return 0;
 
     int32_t durability = 0;
-    if (mHookedUniqueId != 0) {
-        Actor *hooked = RideSystem::resolve(owner, mHookedUniqueId);
+    if (mFishingState->mHookedUniqueId != 0) {
+        Actor *hooked = RideSystem::resolve(owner, mFishingState->mHookedUniqueId);
         if (hooked != nullptr && hooked->isAlive() && hooked->sharesLevelWith(*this)
             && _allowReel(owner, angler, hooked)) {
             if (hooked->isRiding())
@@ -473,15 +499,15 @@ int32_t FishingHookActor::retrieve(ServerNetworkHandler &owner, ServerPlayer &an
                 _pullTowards(owner, *hooked, angler);
             durability = DURABILITY_ACTOR;
         }
-    } else if (mNibble > 0 && _allowReel(owner, angler, nullptr)) {
+    } else if (mFishingState->mNibble > 0 && _allowReel(owner, angler, nullptr)) {
         _catch(owner, angler);
         durability = DURABILITY_FISH;
     }
 
-    if (mInGround)
+    if (mFishingState->mInGround)
         durability = DURABILITY_IN_GROUND;
 
-    mExpired = true;
+    mFishingState->mExpired = true;
     return durability;
 }
 

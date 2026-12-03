@@ -10,6 +10,7 @@
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Mob/Passive/SheepActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/Actor/ContainerBlockActor.h"
@@ -18,6 +19,9 @@
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
 #include "World/Level/Storage/BlockStateUpgrades.h"
+
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
 
 #include <chrono>
 #include <filesystem>
@@ -312,6 +316,90 @@ namespace {
         require(!sheared(*loaded) && loaded->getColor() == BLUE, "regrown wool lost the saved dye");
     }
 
+    void requireBreedingState(const Tag &saved, int age, int cooldown, int love) {
+        require(saved.getInt("AgeTicks", -1) == age, "the save lost the age counter");
+        require(saved.getInt("BreedCooldown", -1) == cooldown, "the save lost the breeding cooldown");
+        require(saved.getInt("InLove", -1) == love, "the save lost the love counter");
+    }
+
+    Tag savedBreedingState(const MobActor &sheep) {
+        Tag saved = sheep.saveNbt();
+        saved.putInt("AgeTicks", 40);
+        saved.putInt("BreedCooldown", 12);
+        saved.putInt("InLove", 1);
+        return saved;
+    }
+
+    void breedingRegistry() {
+        Arena arena;
+        MobActor &adult = arena.spawn("spawn_adult");
+        Tag saved = savedBreedingState(adult);
+        SheepActor sheep(8501, SheepActor::IDENTIFIER);
+        sheep.loadNbt(saved);
+        require(!sheep.getLevelEntity(), "loading breeding data attached the sheep");
+        requireBreedingState(sheep.saveNbt(), 40, 12, 1);
+
+        sheep.moveToLevel(arena.mLevel);
+        const entt::handle first = sheep.getLevelEntity();
+        require(first.all_of<MobBreedingStateComponent>(), "attach did not publish breeding state");
+        const int64_t adultId = adult.getUniqueId();
+        arena.mOwner.removeActor(adultId);
+        require(arena.mOwner.getActor(adultId) == nullptr, "the older breeding component was not removed");
+        requireBreedingState(sheep.saveNbt(), 40, 12, 1);
+
+        sheep.getFlags().set(ActorFlag::InLove, true);
+        sheep.tick(arena.mOwner);
+        require(!sheep.isInLove() && !sheep.getFlags().get(ActorFlag::InLove), "love did not expire");
+        require(first.get<MobBreedingStateComponent>().mBreedCooldown == 11, "tick did not use the registry");
+        requireBreedingState(sheep.saveNbt(), 40, 11, 0);
+
+        {
+            Level other("sheep-transfer", 1);
+            other.setWorldId(arena.mLevel.getWorldId() + 1);
+            sheep.moveToLevel(other);
+            const entt::handle transferred = sheep.getLevelEntity();
+            require(!first && transferred.registry() == &other.getActorRegistry(),
+                    "a same-dimension world transfer retained the source entity");
+            require(transferred.all_of<MobBreedingStateComponent>(), "transfer lost the breeding component");
+            sheep.moveToLevel(other);
+            require(sheep.getLevelEntity() == transferred, "same-level move replaced the breeding component");
+            requireBreedingState(sheep.saveNbt(), 40, 11, 0);
+
+            saved.putInt("InLove", -1);
+            sheep.loadNbt(saved);
+            require(transferred.get<MobBreedingStateComponent>().mBreedCooldown == 12,
+                    "attached load did not update registry state");
+            requireBreedingState(sheep.saveNbt(), 40, 12, 0);
+        }
+
+        require(!sheep.getLevelEntity(), "destroying the level kept the sheep attached");
+        requireBreedingState(sheep.saveNbt(), 40, 12, 0);
+        sheep.moveToLevel(arena.mLevel);
+        requireBreedingState(sheep.saveNbt(), 40, 12, 0);
+        sheep.setDimension(DimensionType::Nether);
+        require(!sheep.getLevelEntity(), "changing dimension directly kept the sheep attached");
+        requireBreedingState(sheep.saveNbt(), 40, 12, 0);
+    }
+
+    void breedingTransferToUnloadedChunk() {
+        Arena arena;
+        Level &nether = arena.mOwner.getWorldOf(arena.mLevel).getLevel(DimensionType::Nether);
+        require(nether.openStorage((ServerPaths::getRoot() / "breeding-nether").string()),
+                "could not open the destination storage");
+
+        MobActor &sheep = arena.spawn("spawn_adult");
+        sheep.loadNbt(savedBreedingState(sheep));
+        const int64_t uniqueId = sheep.getUniqueId();
+        const entt::handle first = sheep.getLevelEntity();
+        arena.mOwner.changeActorLevel(sheep, nether, Vector3f(64.5f, 64.0f, 0.5f));
+        require(!first && sheep.getLevelEntity().registry() == &nether.getActorRegistry(),
+                "the pending cull did not bind the sheep to its destination");
+        const std::vector<Tag> stored = nether.loadEntities(4, 0);
+        require(stored.size() == 1 && stored.front().getLong("UniqueID", -1) == uniqueId,
+                "the destination did not save the transferred sheep");
+        requireBreedingState(stored.front(), 40, 12, 1);
+    }
+
     struct Dispenser {
         Arena &mArena;
         DispenserBlockActor *mActor = nullptr;
@@ -376,6 +464,8 @@ int main() {
         regrowing();
         breeding();
         persistence();
+        breedingRegistry();
+        breedingTransferToUnloadedChunk();
         dispensing();
         std::cout << "sheep checks passed\n";
     } catch (const std::exception &error) {

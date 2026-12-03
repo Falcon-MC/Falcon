@@ -1,6 +1,7 @@
 #include "World/Level/Level.h"
 
 #include "World/Actor/Component/ActorComponent.h"
+#include "World/Actor/Component/ActorRegistryLifetime.h"
 #include "World/Level/Biome/BiomeRegistry.h"
 #include "World/Level/LevelGen/Biome/BiomeIds.h"
 #include "World/Level/LevelGen/DimensionFactory.h"
@@ -153,9 +154,12 @@ bool Level::hasExperiment(const std::string &name) const {
 Level::Level(const std::string &name, int viewDistance, int64_t seed, DimensionType dimension)
         : mName(name), mViewDistance(viewDistance), mSeed(seed), mDimension(dimension),
           mGenerator(DimensionFactory::createGenerator(dimension, seed)), mLiquidPhysics(*this),
-          mActorRegistry(std::make_unique<entt::registry>()) {}
+          mActorRegistry(std::make_unique<entt::registry>()) {
+    mActorRegistry->ctx().emplace<std::shared_ptr<ActorRegistryLifetime>>(std::make_shared<ActorRegistryLifetime>());
+}
 
 Level::~Level() {
+    mActorRegistry->ctx().get<std::shared_ptr<ActorRegistryLifetime>>().reset();
     _detachActors();
     RedstoneSystem::forgetLevel(*this);
 }
@@ -164,6 +168,7 @@ void Level::_detachActors() {
     const auto actors = std::as_const(*mActorRegistry).view<const ActorComponent>();
     for (const entt::entity entity: actors) {
         Actor &actor = *actors.get<const ActorComponent>(entity).mActor;
+        actor._detachLevelEntityState();
         actor._resetLevelEntity();
         actor.mEventBus = nullptr;
     }

@@ -4,6 +4,7 @@
 #include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/AI/Goal/BehaviorItems.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Movement/ActorMovementSystem.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Actor/Movement/PreMoveTravelVelocitySystem.h"
 #include "World/Actor/RideSystem.h"
@@ -27,27 +28,21 @@
 #include <cmath>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace {
-    const char *const INPUT_GROUND_CONTROLLED = "minecraft:input_ground_controlled";
-    const char *const FREE_CAMERA_CONTROLLED = "minecraft:free_camera_controlled";
-    const char *const ITEM_CONTROLLABLE = "minecraft:item_controllable";
-    const char *const CONTROLLED_BY_PLAYER = "minecraft:behavior.controlled_by_player";
-    const char *const UNDERWATER_MOVEMENT = "minecraft:underwater_movement";
-    const char *const FLYING_SPEED = "minecraft:flying_speed";
+    using Id = EntityDefinitions::ComponentId;
+    constexpr EntityDefinitions::FreeCameraControl DEFAULT_CAMERA_CONTROL;
+
     const char *const IS_SADDLED = "minecraft:is_saddled";
     const char *const IS_TAMED = "minecraft:is_tamed";
     const char *const IS_CHESTED = "minecraft:is_chested";
-    const char *const CAN_POWER_JUMP = "minecraft:can_power_jump";
-    const char *const DASH_ACTION = "minecraft:dash_action";
     const char *const BOOSTABLE = "minecraft:boostable";
     const char *const ROTATION_AXIS_ALIGNED = "minecraft:rotation_axis_aligned";
     const char *const IS_COLLIDABLE = "minecraft:is_collidable";
     const char *const BODY_ROTATION_ALWAYS_FOLLOWS_HEAD = "minecraft:body_rotation_always_follows_head";
     const char *const VERTICAL_MOVEMENT_ACTION = "minecraft:vertical_movement_action";
-    const char *const DASH_DIRECTION_ENTITY = "entity";
-    const char *const DASH_DIRECTION_PASSENGER = "passenger";
 
     const float DEGREES_TO_RADIANS = 0.017453292519943295f;
     const int32_t TICKS_PER_SECOND = 20;
@@ -78,8 +73,6 @@ namespace {
     const float WATER_DASH_EPSILON_SQUARED = 0.0004f;
     const int32_t WATER_COLUMN_MARGIN = 2;
 
-    const float DEFAULT_STRAFE_MODIFIER = 0.4f;
-    const float DEFAULT_BACKWARDS_MODIFIER = 0.5f;
 
     const float MIN_JUMP_HEIGHT = 1.0f;
     const float MAX_JUMP_HEIGHT = 5.5f;
@@ -89,9 +82,6 @@ namespace {
     const int32_t JUMP_SIMULATION_TICKS = 60;
 
     const float DASH_MIN_CHARGE = 0.05f;
-    const float DASH_DEFAULT_COOLDOWN = 1.0f;
-    const float DASH_DEFAULT_HORIZONTAL = 1.0f;
-    const float DASH_DEFAULT_VERTICAL = 0.1f;
 
     const float DEFAULT_BOOST_MULTIPLIER = 1.35f;
     const float DEFAULT_BOOST_SECONDS = 3.0f;
@@ -99,10 +89,6 @@ namespace {
     float numberIn(const json::Value *component, const char *key, float fallback) {
         const json::Value *value = component == nullptr ? nullptr : component->get(key);
         return value == nullptr ? fallback : (float) value->number(fallback);
-    }
-
-    float componentValue(const MobActor &mob, const char *component, float fallback) {
-        return numberIn(mob.getComponent(component), "value", fallback);
     }
 
     float clamp01(float value) {
@@ -285,14 +271,14 @@ namespace {
 }
 
 RideControlType RideControlSystem::controlTypeOf(const MobActor &mob) {
-    if (mob.getComponent(ITEM_CONTROLLABLE) != nullptr)
+    if (mob._component(Id::ItemControllable) != nullptr)
         return RideControlType::Item;
 
-    if (mob.getComponent(INPUT_GROUND_CONTROLLED) != nullptr)
+    if (mob._component(Id::InputGroundControlled) != nullptr)
         return RideControlType::Ground;
 
-    if (mob.getComponent(FREE_CAMERA_CONTROLLED) != nullptr)
-        return mob.getComponent(UNDERWATER_MOVEMENT) != nullptr ? RideControlType::Water : RideControlType::Air;
+    if (mob._component(Id::FreeCameraControlled) != nullptr)
+        return mob._component(Id::UnderwaterMovement) != nullptr ? RideControlType::Water : RideControlType::Air;
 
     return RideControlType::None;
 }
@@ -358,10 +344,71 @@ bool RideControlSystem::tick(ServerNetworkHandler &owner, MobActor &mob) {
     if (type == RideControlType::Item && !_holdsControlItem(mob, *rider))
         return false;
 
-    // control requests consumed once; a missing one neither charges nor releases a jump
+    _applyInput(owner, mob, type);
+    return true;
+}
+
+MobActor *RideControlSystem::catchupMount(ServerNetworkHandler &owner, const ServerPlayer &player) {
+    if (!player.isSpawned() || !player.isAlive() || player.isDead() || player.isSpectator()
+        || player.isAwaitingDimensionAck())
+        return nullptr;
+
+    auto *mob = controlledMount(owner, player);
+    if (mob == nullptr || !mob->isAlive() || mob->isExpired() || mob->isRiding() || mob->isProjectile()
+        || mob->isDrawnByPlugin() || controllerOf(owner, *mob) != &player)
+        return nullptr;
+
+    // These actors have specialized movement outside the ordinary mob travel phases.
+    const std::string_view kind = mob->getIdentifier();
+    if (kind == "minecraft:ender_dragon" || kind == "minecraft:shulker" || kind == "minecraft:wither")
+        return nullptr;
+
+    const auto playerEntity = player.getLevelEntity();
+    const auto mountEntity = std::as_const(*mob).getLevelEntity();
+    if (!playerEntity || !mountEntity || playerEntity.registry() != mountEntity.registry()
+        || !player.sharesLevelWith(*mob) || playerEntity.registry() != &owner.getLevelFor(player).getActorRegistry())
+        return nullptr;
+
+    const auto type = controlTypeOf(*mob);
+    return type != RideControlType::None && (type != RideControlType::Item || _holdsControlItem(*mob, player))
+                   ? mob : nullptr;
+}
+
+bool RideControlSystem::tickMovementCatchup(ServerNetworkHandler &owner, MobActor &mob,
+                                            const ServerPlayer &expectedRider) {
+    if (catchupMount(owner, expectedRider) != &mob || !mob.getRideControl().mInput.mReceived)
+        return false;
+
+    const int64_t mountId = mob.getUniqueId();
+    const int64_t riderId = expectedRider.getUniqueId();
+    const auto mountEntity = mob.getLevelEntity();
+    const auto riderEntity = expectedRider.getLevelEntity();
+    const auto stillMounted = [&] {
+        return owner.getActor(mountId) == &mob && RideSystem::resolve(owner, riderId) == &expectedRider
+               && mob.getLevelEntity() == mountEntity && expectedRider.getLevelEntity() == riderEntity
+               && catchupMount(owner, expectedRider) == &mob;
+    };
+
+    // Use the ordinary input rules without advancing world-tick timers.
+    _applyInput(owner, mob, controlTypeOf(mob));
+    if (!stillMounted())
+        return false;
+
+    ActorMovementSystem::_travel(owner, mob, false);
+    if (!stillMounted())
+        return false;
+
+    RideSystem::syncPassengerPositions(owner, mob);
+    if (stillMounted() && mob.needsMovementSync() && owner.broadcastActorMove(mob) && stillMounted())
+        mob.markMovementSynced();
+    return true;
+}
+
+void RideControlSystem::_applyInput(ServerNetworkHandler &owner, MobActor &mob, RideControlType type) {
+    // A missing input neither charges nor releases a jump.
     RiderInput &input = mob.getRideControl().mInput;
     if (!input.mReceived)
-        return true;
+        return;
     input.mReceived = false;
 
     switch (type) {
@@ -382,15 +429,12 @@ bool RideControlSystem::tick(ServerNetworkHandler &owner, MobActor &mob) {
         case RideControlType::None:
             break;
     }
-    return true;
 }
 
 bool RideControlSystem::_holdsControlItem(const MobActor &mob, const ServerPlayer &player) {
-    const json::Value *controllable = mob.getComponent(ITEM_CONTROLLABLE);
-    if (controllable == nullptr)
-        return false;
-
-    return BehaviorItems(controllable->get("control_items")).contains(player.getInventory().getItemInHand());
+    const auto *settings = mob._fields<EntityDefinitions::ItemControllable>(
+            EntityDefinitions::ComponentId::ItemControllable);
+    return settings != nullptr && settings->mControlItems.contains(player.getInventory().getItemInHand());
 }
 
 void RideControlSystem::_tickCooldowns(ServerNetworkHandler &owner, MobActor &mob) {
@@ -420,7 +464,7 @@ bool RideControlSystem::_handleJumpOrDash(ServerNetworkHandler &owner, MobActor 
     const bool jumpHeld = state.mInput.mJumpHeld;
     Level &level = owner.getLevelFor(mob);
 
-    if (mob.getComponent(CAN_POWER_JUMP) != nullptr) {
+    if (mob._component(Id::CanPowerJump) != nullptr) {
         if (jumpHeld) {
             if (!mob.isOnGround())
                 return false;
@@ -449,7 +493,8 @@ bool RideControlSystem::_handleJumpOrDash(ServerNetworkHandler &owner, MobActor 
         return true;
     }
 
-    if (mob.getComponent(DASH_ACTION) == nullptr)
+    const auto *dash = mob._fields<EntityDefinitions::DashAction>(Id::DashAction);
+    if (dash == nullptr)
         return false;
 
     if (jumpHeld) {
@@ -479,8 +524,7 @@ bool RideControlSystem::_handleJumpOrDash(ServerNetworkHandler &owner, MobActor 
         if (!allowed)
             return true;
 
-        const json::Value *underwater = mob.getComponent(DASH_ACTION)->get("can_dash_underwater");
-        if ((underwater == nullptr || !underwater->boolean(false)) && touchesWater(level, mob))
+        if (!dash->mCanDashUnderwater && touchesWater(level, mob))
             return true;
     }
 
@@ -488,33 +532,30 @@ bool RideControlSystem::_handleJumpOrDash(ServerNetworkHandler &owner, MobActor 
 }
 
 bool RideControlSystem::_tryDash(ServerNetworkHandler &owner, MobActor &mob, RideControlType type, float charge) {
-    const json::Value *dash = mob.getComponent(DASH_ACTION);
+    const auto *dash = mob._fields<EntityDefinitions::DashAction>(Id::DashAction);
     RideControlState &state = mob.getRideControl();
     if (dash == nullptr || state.mDashCooldownEndTick != -1 || (type == RideControlType::Ground && !mob.isOnGround()))
         return false;
 
     Level &level = owner.getLevelFor(mob);
-    const json::Value *underwater = dash->get("can_dash_underwater");
-    if (touchesWater(level, mob) && (underwater == nullptr || !underwater->boolean(false)))
+    if (touchesWater(level, mob) && !dash->mCanDashUnderwater)
         return false;
 
     charge = clamp01(charge);
     if (charge < DASH_MIN_CHARGE)
         return false;
 
-    const json::Value *directionValue = dash->get("direction");
-    const std::string direction = directionValue == nullptr ? DASH_DIRECTION_ENTITY : directionValue->string();
-    const bool entityDirection = direction == DASH_DIRECTION_ENTITY;
+    using Direction = EntityDefinitions::DashAction::Direction;
+    const bool entityDirection = dash->mDirection == Direction::Entity;
     const float yaw = (entityDirection ? mob.getRotation().y : state.mInput.mYaw) * DEGREES_TO_RADIANS;
-    const float pitch = (direction == DASH_DIRECTION_PASSENGER ? state.mInput.mPitch : 0.0f) * DEGREES_TO_RADIANS;
+    const float pitch = (dash->mDirection == Direction::Passenger ? state.mInput.mPitch : 0.0f) * DEGREES_TO_RADIANS;
 
     // DashActionSystem scales the impulse linearly
-    const float horizontalMomentum = numberIn(dash, "horizontal_momentum", DASH_DEFAULT_HORIZONTAL);
-    const float verticalMomentum = numberIn(dash, "vertical_momentum", DASH_DEFAULT_VERTICAL);
-    const float horizontal = charge * horizontalMomentum * mob.getMovementSpeed() * mob.getMovementSpeedMultiplier();
+    const float horizontal = charge * dash->mHorizontalMomentum * mob.getMovementSpeed()
+                             * mob.getMovementSpeedMultiplier();
     const MobEffectInstance *jumpBoost = mob.getEffect(MobEffectId::JumpBoost);
     const float boost = jumpBoost == nullptr ? 0.0f : (float) jumpBoost->level() * 0.1f;
-    const float verticalImpulse = charge * verticalMomentum * (1.0f + boost) * jumpFactor(level, mob);
+    const float verticalImpulse = charge * dash->mVerticalMomentum * (1.0f + boost) * jumpFactor(level, mob);
     // passenger direction rotates both the forward and upward parts
     const float vertical = -std::sin(pitch) * horizontal + std::cos(pitch) * verticalImpulse;
     const float x = -std::sin(yaw) * (std::cos(pitch) * horizontal + std::sin(pitch) * verticalImpulse);
@@ -523,8 +564,7 @@ bool RideControlSystem::_tryDash(ServerNetworkHandler &owner, MobActor &mob, Rid
     const Vector3f motion = mob.getMotion();
     mob.setMotion(Vector3f(motion.x + x, motion.y + vertical, motion.z + z));
 
-    const float cooldown = std::max(0.0f, numberIn(dash, "cooldown_time", DASH_DEFAULT_COOLDOWN));
-    const int32_t ticks = (int32_t) std::ceil(cooldown * (float) TICKS_PER_SECOND);
+    const int32_t ticks = (int32_t) std::ceil(dash->mCooldownSeconds * (float) TICKS_PER_SECOND);
     if (ticks > 0) {
         state.mDashCooldownEndTick = owner.getCurrentTick() + ticks;
         setRideFlag(owner, mob, ActorFlag::HasDashCooldown, true);
@@ -702,13 +742,15 @@ void RideControlSystem::_tickAir(MobActor &mob) {
     const RiderInput &input = mob.getRideControl().mInput;
     _applyAirRotation(mob, input.mYaw);
 
-    const json::Value *camera = mob.getComponent(FREE_CAMERA_CONTROLLED);
+    const auto *camera = mob._fields<EntityDefinitions::FreeCameraControl>(Id::FreeCameraControlled);
+    const auto &control = camera == nullptr ? DEFAULT_CAMERA_CONTROL : *camera;
     float forward = input.mRawForward;
-    float strafe = input.mRawStrafe * numberIn(camera, "strafe_speed_modifier", DEFAULT_STRAFE_MODIFIER);
+    float strafe = input.mRawStrafe * control.mStrafeModifier;
     if (forward < 0.0f)
-        forward *= numberIn(camera, "backwards_movement_modifier", DEFAULT_BACKWARDS_MODIFIER);
+        forward *= control.mBackwardsModifier;
 
-    float speed = componentValue(mob, FLYING_SPEED, 0.0f) * AIR_SPEED_KNOB;
+    const auto *flying = mob._fields<EntityDefinitions::NumericValue>(Id::FlyingSpeed);
+    float speed = (flying == nullptr ? 0.0f : flying->mValue.value_or(0.0f)) * AIR_SPEED_KNOB;
     if (input.mSprinting)
         speed *= mob.getRideSprintMultiplier();
 
@@ -746,13 +788,15 @@ void RideControlSystem::_tickWater(ServerNetworkHandler &owner, MobActor &mob) {
     const bool inWaterColumn = touchesWater(level, mob)
                                || (hasSurface && position.y <= surfaceY + WATER_BREACH_EPSILON);
 
-    const json::Value *camera = mob.getComponent(FREE_CAMERA_CONTROLLED);
+    const auto *camera = mob._fields<EntityDefinitions::FreeCameraControl>(Id::FreeCameraControlled);
+    const auto &control = camera == nullptr ? DEFAULT_CAMERA_CONTROL : *camera;
     float forward = input.mRawForward;
-    const float strafe = input.mRawStrafe * numberIn(camera, "strafe_speed_modifier", DEFAULT_STRAFE_MODIFIER);
+    const float strafe = input.mRawStrafe * control.mStrafeModifier;
     if (forward < 0.0f)
-        forward *= numberIn(camera, "backwards_movement_modifier", DEFAULT_BACKWARDS_MODIFIER);
+        forward *= control.mBackwardsModifier;
 
-    float speed = componentValue(mob, UNDERWATER_MOVEMENT, 0.0f) * WATER_SPEED_KNOB;
+    const auto *underwater = mob._fields<EntityDefinitions::NumericValue>(Id::UnderwaterMovement);
+    float speed = (underwater == nullptr ? 0.0f : underwater->mValue.value_or(0.0f)) * WATER_SPEED_KNOB;
     if (input.mSprinting)
         speed *= mob.getRideSprintMultiplier();
 
@@ -829,8 +873,8 @@ void RideControlSystem::_tickItem(MobActor &mob) {
     if (!mob.isOnGround())
         return;
 
-    const json::Value *controlled = mob.getComponent(CONTROLLED_BY_PLAYER);
-    float speed = mob.getMovementSpeed() * numberIn(controlled, "mount_speed_multiplier", 1.0f);
+    const auto *controlled = mob._fields<EntityDefinitions::ControlledByPlayer>(Id::ControlledByPlayer);
+    float speed = mob.getMovementSpeed() * (controlled == nullptr ? 1.0f : controlled->mMountSpeedMultiplier);
     if (state.mBoostTicks > 0)
         speed *= state.mBoostMultiplier;
 
@@ -891,8 +935,8 @@ void RideControlSystem::syncFlags(ServerNetworkHandler &owner, MobActor &mob) {
     setRideFlag(owner, mob, ActorFlag::Tamed, mob.isTamed() || mob.getComponent(IS_TAMED) != nullptr);
     setRideFlag(owner, mob, ActorFlag::Saddled, mob.getComponent(IS_SADDLED) != nullptr);
     setRideFlag(owner, mob, ActorFlag::Chested, mob.getComponent(IS_CHESTED) != nullptr);
-    setRideFlag(owner, mob, ActorFlag::CanPowerJump, mob.getComponent(CAN_POWER_JUMP) != nullptr);
-    setRideFlag(owner, mob, ActorFlag::CanDash, mob.getComponent(DASH_ACTION) != nullptr);
+    setRideFlag(owner, mob, ActorFlag::CanPowerJump, mob._component(Id::CanPowerJump) != nullptr);
+    setRideFlag(owner, mob, ActorFlag::CanDash, mob._component(Id::DashAction) != nullptr);
     setRideFlag(owner, mob, ActorFlag::RotationAxisAligned, mob.getComponent(ROTATION_AXIS_ALIGNED) != nullptr);
     setRideFlag(owner, mob, ActorFlag::Collidable, mob.getComponent(IS_COLLIDABLE) != nullptr);
     setRideFlag(owner, mob, ActorFlag::WasdControlled, ground);
