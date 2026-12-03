@@ -5,6 +5,7 @@
 #include "World/Actor/AI/Goal/EatMobGoal.h"
 #include "World/Actor/AI/Goal/LayEggGoal.h"
 #include "World/Actor/AI/Goal/PlayDeadGoal.h"
+#include "World/Actor/AI/Goal/RandomSwimGoal.h"
 #include "World/Actor/AI/Goal/SwimUpForBreathGoal.h"
 #include "World/Actor/AI/Goal/SwimWithEntityGoal.h"
 #include "World/Actor/AI/Goal/TimerFlagGoal.h"
@@ -87,6 +88,33 @@ namespace {
         require(dolphin.getNavigation().getPath() != nullptr, "a dolphin found no path toward open air");
         dolphin.setAirSupply(dolphin.getMaxAirSupply());
         require(!goal.canContinueToUse(arena.mOwner, dolphin), "a dolphin with refilled air kept trying to surface");
+    }
+
+    void dolphinBreachesAtAnOpenSurface(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 1; x <= 3; ++x) {
+            for (int32_t z = 1; z <= 3; ++z) {
+                for (int32_t y = 100; y <= 102; ++y)
+                    arena.mLevel->setBlockState(x, y, z, BlockState("minecraft:water"));
+                arena.mLevel->setBlockState(x, 103, z, BlockState("minecraft:stone"));
+            }
+        }
+        MobActor &dolphin = arena.spawn("minecraft:dolphin", Vector3f(2.5f, 100.0f, 2.5f));
+        dolphin.startDefinition(arena.mOwner);
+        dolphin.getNavigation().setOptions(PathOptions::read(dolphin));
+        require(dolphin.getNavigation().getOptions().mCanBreach, "dolphin navigation does not allow breaching");
+        RandomSwimGoal goal(dolphin.getMovementSpeed(), 1, 0, 1, 40);
+        require(!goal.canUse(arena.mOwner, dolphin), "a dolphin tried to breach through a solid ceiling");
+        for (int32_t x = 1; x <= 3; ++x) {
+            for (int32_t z = 1; z <= 3; ++z)
+                arena.mLevel->setBlockState(x, 103, z, BlockState("minecraft:air"));
+        }
+        require(goal.canUse(arena.mOwner, dolphin), "a dolphin did not find the surface from deep water");
+        goal.start(arena.mOwner, dolphin);
+        dolphin.getNavigation().tick(arena.mOwner, dolphin);
+        require(dolphin.getNavigation().getPath() != nullptr, "the dolphin found no path to the breach point");
+        goal.stop(arena.mOwner, dolphin);
+        require(!goal.canUse(arena.mOwner, dolphin), "the dolphin ignored the breach cooldown");
     }
 
     void axolotlPlaysDeadAfterAllowedDamage(const std::filesystem::path &directory) {
@@ -400,6 +428,7 @@ int main() {
         EntityDefinitions::initialize();
         dolphinSurfacesForBreath(directory);
         dolphinFollowsSwimmers(directory);
+        dolphinBreachesAtAnOpenSurface(directory);
         axolotlPlaysDeadAfterAllowedDamage(directory);
         frogCroaksOnLand(directory);
         frogSwallowsPrey(directory);
