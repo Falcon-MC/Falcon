@@ -16,6 +16,7 @@
 #include "World/Actor/AI/Goal/ChargeHeldItemGoal.h"
 #include "World/Actor/AI/Goal/CircleAroundAnchorGoal.h"
 #include "World/Actor/AI/Goal/EatBlockGoal.h"
+#include "World/Actor/AI/Goal/EatCarriedItemGoal.h"
 #include "World/Actor/AI/Goal/EatMobGoal.h"
 #include "World/Actor/AI/Goal/EquipItemGoal.h"
 #include "World/Actor/AI/Goal/ExploreOutskirtsGoal.h"
@@ -1579,6 +1580,9 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
 
     if (behavior == "stay_while_sitting")
         return std::make_unique<SitGoal>();
+
+    if (behavior == "eat_carried_item")
+        return std::make_unique<EatCarriedItemGoal>(secondsToTicks(numberOf(component, "delay_before_eating", 0.0f)));
 
     if (behavior == "eat_block") {
         std::vector<std::pair<std::string, std::string>> pairs = eatPairs(component);
