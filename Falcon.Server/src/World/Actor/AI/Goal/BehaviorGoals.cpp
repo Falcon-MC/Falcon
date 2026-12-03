@@ -16,6 +16,7 @@
 #include "World/Actor/AI/Goal/ChargeHeldItemGoal.h"
 #include "World/Actor/AI/Goal/CircleAroundAnchorGoal.h"
 #include "World/Actor/AI/Goal/EatBlockGoal.h"
+#include "World/Actor/AI/Goal/EatMobGoal.h"
 #include "World/Actor/AI/Goal/EquipItemGoal.h"
 #include "World/Actor/AI/Goal/ExploreOutskirtsGoal.h"
 #include "World/Actor/AI/Goal/FertilizeFarmBlockGoal.h"
@@ -882,6 +883,14 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
     if (behavior == "melee_attack")
         return std::make_unique<MeleeAttackGoal>(speed, followRange(mob), meleeCoolDown(component),
                                                  attackReachSquared(mob));
+
+    if (behavior == "eat_mob") {
+        return std::make_unique<EatMobGoal>(
+                mob.getMovementSpeed() * numberOf(component, "run_speed", 2.0f), followRange(mob),
+                numberOf(component, "reach_mob_distance", 1.75f), numberOf(component, "pull_in_force", 0.75f),
+                std::max(1, secondsToTicks(numberOf(component, "eat_animation_time", 0.3f))),
+                stringOf(component, "eat_mob_sound"), stringOf(component, "loot_table"));
+    }
 
     if (behavior == "ocelotattack") {
         const float base = mob.getMovementSpeed();

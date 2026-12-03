@@ -1049,12 +1049,14 @@ namespace {
                 const MobActor *mob = mobOf(*target);
                 return applyBoolean(mob != nullptr && mob->getComponent("minecraft:is_baby") != nullptr, filter);
             }
-            case FilterTestType::IsVariant:
+            case FilterTestType::IsVariant: {
+                const MobActor *mob = mobOf(*target);
+                return hasValue(filter)
+                       && compareNumbers(mob == nullptr ? 0 : mob->getVariant(), wholeOf(filter), filter.mOperator);
+            }
             case FilterTestType::IsMarkVariant: {
                 const MobActor *mob = mobOf(*target);
-                const char *name = filter.mType == FilterTestType::IsVariant ? "minecraft:variant"
-                                                                             : "minecraft:mark_variant";
-                const json::Value *component = mob == nullptr ? nullptr : mob->getComponent(name);
+                const json::Value *component = mob == nullptr ? nullptr : mob->getComponent("minecraft:mark_variant");
                 const json::Value *current = component == nullptr ? nullptr : component->get("value");
                 return hasValue(filter)
                        && compareNumbers((int64_t) (current == nullptr ? 0 : current->integer(0)), wholeOf(filter),

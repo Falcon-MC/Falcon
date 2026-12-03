@@ -2105,7 +2105,7 @@ void MobActor::_dropEquipmentSlot(ServerNetworkHandler &owner, const std::string
         EntityEvents::fireTrigger(owner, *this, slot->get("on_unequip"));
 }
 
-std::vector<ItemStack> MobActor::rollLoot(ServerNetworkHandler &owner, const std::string &path) {
+std::vector<ItemStack> MobActor::rollLoot(ServerNetworkHandler &owner, const std::string &path, const Actor *killed) {
     std::vector<ItemStack> stacks;
     const std::string prefix = LOOT_TABLE_PREFIX;
     const std::string key = path.rfind(prefix, 0) == 0 ? path.substr(prefix.size()) : path;
@@ -2117,6 +2117,9 @@ std::vector<ItemStack> MobActor::rollLoot(ServerNetworkHandler &owner, const std
     context.mDifficulty = (int32_t) owner.getProperties().getDifficulty();
     context.mColorIndex = getColor();
     context.mMarkVariant = (int32_t) numberIn(getComponent("minecraft:mark_variant"), "value", 0.0f);
+    context.mEntity = this;
+    if (killed != nullptr)
+        context.mKilledIdentifier = killed->getIdentifier();
 
     for (const LootDrop &drop: table->roll(context)) {
         ItemStack stack = LootItems::toItemStack(owner, drop);

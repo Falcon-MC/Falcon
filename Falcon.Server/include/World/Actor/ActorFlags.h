@@ -71,6 +71,7 @@ enum class ActorFlag : int {
     InAscendingBlock = 99,
     OverDescendingBlock = 100,
     Croaking = 101,
+    EatingMob = 102,
     JumpGoalJump = 103,
     Emerging = 104,
     Sniffing = 105,

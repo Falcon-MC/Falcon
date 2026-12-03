@@ -2,12 +2,14 @@
 #include "Server/PropertiesSettings.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/AI/Goal/BreedGoal.h"
+#include "World/Actor/AI/Goal/EatMobGoal.h"
 #include "World/Actor/AI/Goal/LayEggGoal.h"
 #include "World/Actor/AI/Goal/PlayDeadGoal.h"
 #include "World/Actor/AI/Goal/SwimUpForBreathGoal.h"
 #include "World/Actor/AI/Goal/TimerFlagGoal.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/KnockbackRules.h"
+#include "World/Actor/Mob/Hostile/AbstractSlimeActor.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/AI/Goal/SearchAndDigGoal.h"
 #include "World/Actor/Movement/Systems/BlockClimberSystem.h"
@@ -152,6 +154,37 @@ namespace {
         require(goal.canContinueToUse(arena.mOwner, turtle), "the turtle laid the egg before the delay");
         goal.tick(arena.mOwner, turtle);
         require(arena.mLevel->getBlockState(2, 100, 2).mName == "minecraft:turtle_egg", "the turtle did not lay an egg");
+    }
+
+    void frogSwallowsPrey(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &frog = arena.spawn("minecraft:frog", Vector3f(2.5f, 100.0f, 2.5f));
+        auto &cube = static_cast<AbstractSlimeActor &>(
+                arena.spawn("minecraft:magma_cube", Vector3f(3.5f, 100.0f, 2.5f)));
+        cube.setSizeVariant(AbstractSlimeActor::SMALL_SIZE);
+        const int64_t prey = cube.getUniqueId();
+
+        const auto loot = frog.rollLoot(arena.mOwner, "loot_tables/entities/frog.json", &cube);
+        const char *froglights[] = {"minecraft:ochre_froglight", "minecraft:verdant_froglight",
+                                    "minecraft:pearlescent_froglight"};
+        const int32_t variant = frog.getVariant();
+        require(variant >= 0 && variant < 3 && loot.size() == 1
+                        && loot.front().mDefinition->getIdentifier() == froglights[variant],
+                "magma cube prey did not roll one frog-coloured froglight");
+
+        require(frog.setTarget(arena.mOwner, cube.getRuntimeId()), "the frog did not take its target");
+        EatMobGoal goal(0.3f, 16.0f, 1.75f, 0.75f, 2, "tongue", "loot_tables/entities/frog.json");
+        require(goal.canUse(arena.mOwner, frog), "the frog did not start hunting");
+        goal.start(arena.mOwner, frog);
+        goal.tick(arena.mOwner, frog);
+        require(frog.getFlags().get(ActorFlag::EatingMob) && cube.getMotion().x < 0.0f,
+                "the frog did not pull prey into its tongue animation");
+        goal.tick(arena.mOwner, frog);
+        goal.tick(arena.mOwner, frog);
+        require(arena.mOwner.getActors().contains(prey), "the frog swallowed before its animation finished");
+        goal.tick(arena.mOwner, frog);
+        require(!arena.mOwner.getActors().contains(prey) && !frog.getFlags().get(ActorFlag::EatingMob),
+                "the frog did not finish swallowing the prey");
     }
 
     void frogBreedingEnablesEggLaying(const std::filesystem::path &directory) {
@@ -344,6 +377,7 @@ int main() {
         dolphinSurfacesForBreath(directory);
         axolotlPlaysDeadAfterAllowedDamage(directory);
         frogCroaksOnLand(directory);
+        frogSwallowsPrey(directory);
         turtleLaysOnSand(directory);
         frogBreedingEnablesEggLaying(directory);
         frogLaysOverSourceWater(directory);

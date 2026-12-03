@@ -33,6 +33,7 @@ struct LootContext {
     // the fatal hit's entity and the one it came through, such as an arrow or a fireball
     std::string mKillerIdentifier;
     std::string mDamagingIdentifier;
+    std::string mKilledIdentifier;
 };
 
 struct LootDrop {

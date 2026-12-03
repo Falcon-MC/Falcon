@@ -378,7 +378,7 @@ public:
 
     void finishBreeding(ServerNetworkHandler &owner);
 
-    int32_t getVariant() const;
+    virtual int32_t getVariant() const;
 
     // air in ticks; a mob that never breathed yet holds its full supply
     int32_t getAirSupply() const;
@@ -629,7 +629,8 @@ public:
     // runs on_equip and on_unequip of the slots that were filled or emptied since before
     void onEquippableItemsChanged(ServerNetworkHandler &owner, const std::vector<ItemStack> &before, Actor *changer);
 
-    std::vector<ItemStack> rollLoot(ServerNetworkHandler &owner, const std::string &path);
+    std::vector<ItemStack> rollLoot(ServerNetworkHandler &owner, const std::string &path,
+                                    const Actor *killed = nullptr);
 
     void onKilledActor(ServerNetworkHandler &owner, Actor &victim);
 
