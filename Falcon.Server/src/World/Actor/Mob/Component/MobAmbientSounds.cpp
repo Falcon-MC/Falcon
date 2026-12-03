@@ -9,21 +9,21 @@
 #include <cmath>
 
 namespace {
-    const char *const HEARTBEAT_COMPONENT = "minecraft:heartbeat";
-    const char *const AMBIENT_COMPONENT = "minecraft:ambient_sound_interval";
-    const float TICKS_PER_SECOND = 20.0f;
-    // the component documentation's defaults
-    const float DEFAULT_AMBIENT_INTERVAL = 8.0f;
-    const float DEFAULT_AMBIENT_RANGE = 16.0f;
-    const char *const DEFAULT_AMBIENT_EVENT = "ambient";
-    const char *const DEFAULT_HEARTBEAT_INTERVAL = "1.00";
-    // the client never waits less than a second between two ambient sounds
-    const int32_t MIN_AMBIENT_TICKS = 20;
-    const double CONDITION_EPSILON = 1.1920929e-07;
+    using ComponentId = EntityDefinitions::ComponentId;
+    constexpr float TICKS_PER_SECOND = 20.0f;
+    constexpr double CONDITION_EPSILON = 1.1920929e-07;
 
-    float numberOf(const json::Value &component, const char *key, float fallback) {
-        const json::Value *value = component.get(key);
-        return value == nullptr ? fallback : (float) value->number(fallback);
+    int32_t heartbeatTicks(const EntityDefinitions::Heartbeat &heartbeat, const MobActor &mob) {
+        const double seconds = Molang::evaluate(heartbeat.mIntervalExpression, mob).mNumber;
+        return std::max(0, (int32_t) std::round((float) seconds * TICKS_PER_SECOND));
+    }
+
+    const std::string &ambientEvent(const EntityDefinitions::AmbientSoundInterval &ambient, const MobActor &mob) {
+        for (const auto &entry: ambient.mEvents) {
+            if (Molang::evaluate(entry.mCondition, mob).mNumber > CONDITION_EPSILON)
+                return entry.mName;
+        }
+        return ambient.mName;
     }
 
     EntityDataEntry floatEntry(int32_t id, float value) {
@@ -58,34 +58,13 @@ namespace {
 }
 
 int32_t MobAmbientSounds::heartbeatTicksOf(const MobActor &mob) {
-    const json::Value *component = mob.getComponent(HEARTBEAT_COMPONENT);
-    if (component == nullptr)
-        return 0;
-    const json::Value *interval = component->get("interval");
-    const std::string expression = interval == nullptr ? DEFAULT_HEARTBEAT_INTERVAL
-                                   : interval->isString() ? interval->string()
-                                                          : std::to_string(interval->number(1.0));
-    const int32_t ticks = (int32_t) std::round((float) Molang::evaluate(expression, mob).mNumber * TICKS_PER_SECOND);
-    return std::max(0, ticks);
+    const auto *heartbeat = mob._fields<EntityDefinitions::Heartbeat>(ComponentId::Heartbeat);
+    return heartbeat == nullptr ? 0 : heartbeatTicks(*heartbeat, mob);
 }
 
 std::string MobAmbientSounds::ambientEventOf(const MobActor &mob) {
-    const json::Value *component = mob.getComponent(AMBIENT_COMPONENT);
-    if (component == nullptr)
-        return std::string();
-    if (const json::Value *events = component->get("event_names")) {
-        if (events->isArray()) {
-            for (const std::unique_ptr<json::Value> &entry: events->mArray) {
-                const json::Value *condition = entry->get("condition");
-                const json::Value *name = entry->get("event_name");
-                if (condition != nullptr && name != nullptr
-                    && Molang::evaluate(condition->string(), mob).mNumber > CONDITION_EPSILON)
-                    return name->string();
-            }
-        }
-    }
-    const json::Value *name = component->get("event_name");
-    return name == nullptr ? std::string(DEFAULT_AMBIENT_EVENT) : name->string();
+    const auto *ambient = mob._fields<EntityDefinitions::AmbientSoundInterval>(ComponentId::AmbientSoundInterval);
+    return ambient == nullptr ? std::string() : ambientEvent(*ambient, mob);
 }
 
 void MobAmbientSounds::tick(ServerNetworkHandler &owner, MobActor &mob) {
@@ -96,25 +75,22 @@ void MobAmbientSounds::tick(ServerNetworkHandler &owner, MobActor &mob) {
         mAmbientEvent = ambientEventOf(mob);
     }
 
-    if (mob.getComponent(HEARTBEAT_COMPONENT) != nullptr) {
-        const int32_t ticks = heartbeatTicksOf(mob);
+    if (const auto *heartbeat = mob._fields<EntityDefinitions::Heartbeat>(ComponentId::Heartbeat)) {
+        const int32_t ticks = heartbeatTicks(*heartbeat, mob);
         if (ticks != mHeartbeatTicks) {
             mHeartbeatTicks = ticks;
             send(owner, mob, intEntry(HEARTBEAT_INTERVAL_DATA_ID, ticks));
         }
     }
 
-    const json::Value *ambient = mob.getComponent(AMBIENT_COMPONENT);
+    const auto *ambient = mob._fields<EntityDefinitions::AmbientSoundInterval>(ComponentId::AmbientSoundInterval);
     if (ambient == nullptr)
         return;
     // the event name is picked again once per interval
-    const int32_t interval = std::max(
-            MIN_AMBIENT_TICKS,
-            (int32_t) (numberOf(*ambient, "value", DEFAULT_AMBIENT_INTERVAL) * TICKS_PER_SECOND));
-    if (++mAmbientTicks <= interval)
+    if (++mAmbientTicks <= ambient->mIntervalTicks)
         return;
     mAmbientTicks = 0;
-    const std::string event = ambientEventOf(mob);
+    const std::string &event = ambientEvent(*ambient, mob);
     if (event == mAmbientEvent)
         return;
     mAmbientEvent = event;
@@ -122,15 +98,14 @@ void MobAmbientSounds::tick(ServerNetworkHandler &owner, MobActor &mob) {
 }
 
 void MobAmbientSounds::fillSpawnMetadata(const MobActor &mob, EntityDataMap &metadata) const {
-    if (mob.getComponent(HEARTBEAT_COMPONENT) != nullptr)
+    if (const auto *heartbeat = mob._fields<EntityDefinitions::Heartbeat>(ComponentId::Heartbeat))
         metadata.mEntries.push_back(
-                intEntry(HEARTBEAT_INTERVAL_DATA_ID, mStarted ? mHeartbeatTicks : heartbeatTicksOf(mob)));
+                intEntry(HEARTBEAT_INTERVAL_DATA_ID, mStarted ? mHeartbeatTicks : heartbeatTicks(*heartbeat, mob)));
 
-    const json::Value *ambient = mob.getComponent(AMBIENT_COMPONENT);
+    const auto *ambient = mob._fields<EntityDefinitions::AmbientSoundInterval>(ComponentId::AmbientSoundInterval);
     if (ambient == nullptr)
         return;
-    metadata.mEntries.push_back(
-            floatEntry(AMBIENT_INTERVAL_DATA_ID, numberOf(*ambient, "value", DEFAULT_AMBIENT_INTERVAL)));
-    metadata.mEntries.push_back(floatEntry(AMBIENT_RANGE_DATA_ID, numberOf(*ambient, "range", DEFAULT_AMBIENT_RANGE)));
-    metadata.mEntries.push_back(stringEntry(AMBIENT_EVENT_DATA_ID, mStarted ? mAmbientEvent : ambientEventOf(mob)));
+    metadata.mEntries.push_back(floatEntry(AMBIENT_INTERVAL_DATA_ID, ambient->mSeconds));
+    metadata.mEntries.push_back(floatEntry(AMBIENT_RANGE_DATA_ID, ambient->mRange));
+    metadata.mEntries.push_back(stringEntry(AMBIENT_EVENT_DATA_ID, mStarted ? mAmbientEvent : ambientEvent(*ambient, mob)));
 }

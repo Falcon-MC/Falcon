@@ -132,9 +132,13 @@ void Actor::_resetLevelEntity() {
     mLevelEntity = entt::null;
 }
 
+void Actor::_transferLevelEntityState(entt::handle) const {}
+
 void Actor::setDimension(DimensionType dimension) {
-    if (mDimension != dimension)
+    if (mDimension != dimension && mActorRegistry != nullptr) {
+        _detachLevelEntityState();
         _releaseLevelEntity();
+    }
     mDimension = dimension;
 }
 
@@ -194,6 +198,7 @@ void Actor::moveToLevel(const Level &level) {
             destination.emplace<ActorComponents::StateVectorComponent>(entity, state);
             collision = &destination.emplace<ActorCollisionStateComponent>(entity, *mCollisionState);
             dimensions = &destination.emplace<AABBDimensionsComponent>(entity, size);
+            _transferLevelEntityState(entt::handle(destination, entity));
         } catch (...) {
             destination.destroy(entity);
             throw;
@@ -205,6 +210,7 @@ void Actor::moveToLevel(const Level &level) {
         mDetachedStateVector.reset();
         mCollisionState = collision;
         mNominalDimensions = dimensions;
+        _commitLevelEntityState();
     }
 
     mDimension = level.getDimensionType();
