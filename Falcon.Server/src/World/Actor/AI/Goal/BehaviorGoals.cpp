@@ -98,6 +98,7 @@
 #include "World/Actor/AI/Goal/SitGoal.h"
 #include "World/Actor/AI/Goal/SleepGoal.h"
 #include "World/Actor/AI/Goal/StalkAndPounceGoal.h"
+#include "World/Actor/AI/Goal/SneezeGoal.h"
 #include "World/Actor/AI/Goal/SlimeGoals.h"
 #include "World/Actor/AI/Goal/SquidMovementGoal.h"
 #include "World/Actor/AI/Goal/StompAttackGoal.h"
@@ -1582,6 +1583,20 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         return std::make_unique<FollowOwnerGoal>(mob.getMovementSpeed() * numberOf(component, "speed", 1.0f),
                 numberOf(component, "start_distance", 10.0f), numberOf(component, "stop_distance", 2.0f),
                 FollowOwnerGoal::Destination::NoteBlock);
+
+    if (behavior == "sneeze") {
+        SneezeGoal::Settings settings;
+        settings.mProbability = numberOf(component, "probability", settings.mProbability);
+        settings.mDropChance = numberOf(component, "drop_item_chance", settings.mDropChance);
+        settings.mRadius = numberOf(component, "within_radius", settings.mRadius);
+        settings.mPrepareTicks = secondsToTicks(numberOf(component, "prepare_time", 1.0f));
+        settings.mCooldown = secondsToTicks(numberOf(component, "cooldown_time", 0.0f));
+        settings.mPrepareSound = stringOf(component, "prepare_sound");
+        settings.mSound = stringOf(component, "sound");
+        settings.mLootTable = stringOf(component, "loot_table");
+        settings.mAffected = targetEntries(component);
+        return std::make_unique<SneezeGoal>(std::move(settings));
+    }
 
     if (behavior == "stay_while_sitting")
         return std::make_unique<SitGoal>();

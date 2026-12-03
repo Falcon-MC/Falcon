@@ -14,6 +14,7 @@
 #include "World/Actor/AI/Goal/RandomSwimGoal.h"
 #include "World/Actor/AI/Goal/ScaredGoal.h"
 #include "World/Actor/AI/Goal/StalkAndPounceGoal.h"
+#include "World/Actor/AI/Goal/SneezeGoal.h"
 #include "World/Actor/AI/Goal/SwimUpForBreathGoal.h"
 #include "World/Actor/AI/Goal/SwimWithEntityGoal.h"
 #include "World/Actor/AI/Goal/TimerFlagGoal.h"
@@ -422,6 +423,36 @@ namespace {
                 "the fox remained asleep or ignored its nap cooldown");
     }
 
+    void pandaSneezeStartlesNearbyPandas(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &sneezing = arena.spawn("minecraft:panda", Vector3f(2.5f, 100.0f, 2.5f));
+        MobActor &nearby = arena.spawn("minecraft:panda", Vector3f(5.5f, 100.0f, 2.5f));
+        sneezing.setOnGround(true);
+        nearby.setOnGround(true);
+        SneezeGoal::Settings settings;
+        settings.mProbability = 1.0f;
+        settings.mLootTable = "loot_tables/entities/panda_sneeze.json";
+        settings.mPrepareTicks = 2;
+        settings.mCooldown = 20;
+        settings.mRadius = 10.0f;
+        NearestAttackableTargetGoal::Entry affected;
+        affected.mFilters = json::parse(R"({"test":"is_family","subject":"other","value":"panda"})");
+        settings.mAffected.push_back(std::move(affected));
+        SneezeGoal sneeze(std::move(settings));
+        require(sneeze.canUse(arena.mOwner, sneezing), "the panda could not prepare a sneeze");
+        sneeze.start(arena.mOwner, sneezing);
+        sneeze.tick(arena.mOwner, sneezing);
+        require(sneezing.getFlags().get(ActorFlag::Sneezing) && arena.mOwner.getItemEntities().empty(),
+                "the panda skipped the sneeze preparation");
+        sneeze.tick(arena.mOwner, sneezing);
+        nearby.getJumpControl().tick(arena.mOwner, nearby);
+        require(nearby.getMotion().y > 0.0f && arena.mOwner.getItemEntities().size() == 1,
+                "the sneeze neither startled the nearby panda nor dropped the guaranteed loot");
+        sneeze.stop(arena.mOwner, sneezing);
+        require(!sneezing.getFlags().get(ActorFlag::Sneezing) && !sneeze.canUse(arena.mOwner, sneezing),
+                "the panda retained its sneeze pose or ignored the cooldown");
+    }
+
     void frogCroaksOnLand(const std::filesystem::path &directory) {
         Arena arena(directory);
         MobActor &frog = arena.spawn("minecraft:frog", Vector3f(2.5f, 100.0f, 2.5f));
@@ -700,6 +731,7 @@ int main() {
         dolphinGuidesToNearbyTreasure(directory);
         axolotlPlaysDeadAfterAllowedDamage(directory);
         foxCarriesItemsAndEatsFood(directory);
+        pandaSneezeStartlesNearbyPandas(directory);
         camelResumesSittingAfterReload(directory);
         foxPouncesAfterStalking(directory);
         foxNapsWhenSafe(directory);
