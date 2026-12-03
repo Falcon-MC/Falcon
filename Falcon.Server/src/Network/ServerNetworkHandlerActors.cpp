@@ -332,6 +332,14 @@ Actor *ServerNetworkHandler::getEntity(int64_t uniqueId) {
     return nullptr;
 }
 
+ItemActor *ServerNetworkHandler::getItemEntity(int64_t uniqueId) {
+    for (const std::unique_ptr<ItemActor> &item: mItemEntities) {
+        if (item->getUniqueId() == uniqueId && !item->isRemoved())
+            return item.get();
+    }
+    return nullptr;
+}
+
 int64_t ServerNetworkHandler::allocateActorUniqueId() {
     return (int64_t) (((uint64_t) getLevel().getWorldStartCount() << 32) | ++mActorUniqueIdCounter);
 }

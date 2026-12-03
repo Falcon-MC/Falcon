@@ -555,10 +555,8 @@ namespace {
         // as the game does, any entity still loaded: a dying mob, a projectile or a dropped item too
         if (ServerActor *actor = api->host().getActor(uniqueId))
             return api->makeActor(*actor);
-        for (const std::unique_ptr<ItemActor> &item: api->host().getItemEntities()) {
-            if (item->getUniqueId() == uniqueId && !item->isRemoved())
-                return api->makeEntity(*item);
-        }
+        if (ItemActor *item = api->host().getItemEntity(uniqueId))
+            return api->makeEntity(*item);
         return JS_UNDEFINED;
     }
 
