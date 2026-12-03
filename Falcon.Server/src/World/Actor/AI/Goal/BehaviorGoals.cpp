@@ -101,6 +101,7 @@
 #include "World/Actor/AI/Goal/ShareItemsGoal.h"
 #include "World/Actor/AI/Goal/SitGoal.h"
 #include "World/Actor/AI/Goal/SleepGoal.h"
+#include "World/Actor/AI/Goal/SnackGoal.h"
 #include "World/Actor/AI/Goal/StalkAndPounceGoal.h"
 #include "World/Actor/AI/Goal/SneezeGoal.h"
 #include "World/Actor/AI/Goal/SlimeGoals.h"
@@ -1345,6 +1346,16 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
                 isFlagSet(component, "stop_if_holding_item"), cloneOf(component.get("on_pickup_item_start")),
                 cloneOf(component.get("on_pickup_item_end")),
                 isFlagSet(component, "pickup_same_items_as_in_hand"));
+
+    if (behavior == "snacking") {
+        BehaviorItems items(component.get("items"));
+        if (items.isEmpty())
+            return nullptr;
+        return std::make_unique<SnackGoal>(std::move(items), speed,
+                secondsToTicks(numberOf(component, "snacking_cooldown_min", 0.5f)),
+                secondsToTicks(numberOf(component, "snacking_cooldown", 7.5f)),
+                numberOf(component, "snacking_stop_chance", 0.0016666667f));
+    }
 
     if (behavior == "charge_held_item")
         return std::make_unique<ChargeHeldItemGoal>();
