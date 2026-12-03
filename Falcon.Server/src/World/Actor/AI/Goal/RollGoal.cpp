@@ -44,7 +44,7 @@ void RollGoal::tick(ServerNetworkHandler &, MobActor &mob) {
     Vector3f motion = mob.getMotion();
     if (mElapsedTicks == 0) {
         const float yaw = mob.getRotation().y;
-        const float impulse = mob.isBaby() ? 0.1f : 0.2f;
+        const float impulse = mob.getFlags().get(ActorFlag::Baby) ? 0.1f : 0.2f;
         motion.x -= MovementPhysics::mojangSinDegrees(yaw) * impulse;
         motion.z += MovementPhysics::mojangCosDegrees(yaw) * impulse;
         motion.y = BOUNCE;
