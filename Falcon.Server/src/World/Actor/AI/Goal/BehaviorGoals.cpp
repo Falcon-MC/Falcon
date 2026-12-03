@@ -20,6 +20,7 @@
 #include "World/Actor/AI/Goal/EquipItemGoal.h"
 #include "World/Actor/AI/Goal/ExploreOutskirtsGoal.h"
 #include "World/Actor/AI/Goal/FertilizeFarmBlockGoal.h"
+#include "World/Actor/AI/Goal/FindUnderwaterTreasureGoal.h"
 #include "World/Actor/AI/Goal/GiveItemsGoal.h"
 #include "World/Actor/AI/Goal/FindMountGoal.h"
 #include "World/Actor/AI/Goal/FleeSunGoal.h"
@@ -94,6 +95,7 @@
 #include "World/Actor/AI/Goal/ShareItemsGoal.h"
 #include "World/Actor/AI/Goal/SitGoal.h"
 #include "World/Actor/AI/Goal/SleepGoal.h"
+#include "World/Actor/AI/Goal/StalkAndPounceGoal.h"
 #include "World/Actor/AI/Goal/SlimeGoals.h"
 #include "World/Actor/AI/Goal/SquidMovementGoal.h"
 #include "World/Actor/AI/Goal/StompAttackGoal.h"
@@ -896,6 +898,21 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
                 stringOf(component, "eat_mob_sound"), stringOf(component, "loot_table"));
     }
 
+    if (behavior == "stalk_and_pounce_on_target") {
+        StalkAndPounceGoal::Settings settings;
+        settings.mSpeed = mob.getMovementSpeed() * numberOf(component, "stalk_speed", 1.2f);
+        settings.mStalkRange = numberOf(component, "max_stalk_dist", settings.mStalkRange);
+        settings.mPounceRange = numberOf(component, "pounce_max_dist", settings.mPounceRange);
+        settings.mStrikeRange = numberOf(component, "strike_dist", settings.mStrikeRange);
+        settings.mLeapHeight = numberOf(component, "leap_height", settings.mLeapHeight);
+        settings.mLeapForce = numberOf(component, "leap_distance", numberOf(component, "leap_dist", settings.mLeapForce));
+        settings.mInterestTicks = secondsToTicks(numberOf(component, "interest_time", 2.0f));
+        settings.mStuckTicks = secondsToTicks(numberOf(component, "stuck_time", 2.0f));
+        settings.mSetPersistent = isFlagSet(component, "set_persistent");
+        settings.mStuckBlocks = cloneOf(component.get("stuck_blocks"));
+        return std::make_unique<StalkAndPounceGoal>(std::move(settings));
+    }
+
     if (behavior == "ocelotattack") {
         const float base = mob.getMovementSpeed();
         OcelotAttackGoal::Settings settings;
@@ -1254,6 +1271,10 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         settings.mEntries = targetEntries(component);
         return std::make_unique<SwimWithEntityGoal>(std::move(settings));
     }
+
+    if (behavior == "find_underwater_treasure")
+        return std::make_unique<FindUnderwaterTreasureGoal>(speed,
+                (int32_t) numberOf(component, "search_range", 0.0f), numberOf(component, "stop_distance", 2.0f));
 
     if (behavior == "float_wander")
         return std::make_unique<RandomHoverGoal>(floatWanderSettings(mob, component, speed));
