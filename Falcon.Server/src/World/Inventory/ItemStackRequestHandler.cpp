@@ -83,7 +83,9 @@ namespace {
         bool mCraftingActive = false;
         bool mAutoCraft = false;
         bool mAutoCraftResultSeen = false;
+        bool mAutoCraftPrimarySelected = false;
         ItemCounts mAutoCraftIngredients;
+        std::vector<ItemStack> mAutoCraftAdditionalOutputs;
         bool mCraftRecipeSeen = false;
         bool mCreatedOutputActive = false;
         bool mCreatedOutputCreative = false;
@@ -1301,13 +1303,27 @@ namespace {
         switch (action.mType) {
             case ItemStackRequestActionType::CraftResultsDeprecated:
                 if (context.mAutoCraftResultSeen || context.mCraftingActive || !context.mAutoCraftIngredients.empty()
-                    || action.mTimesCrafted <= 0 || action.mTimesCrafted > 255)
+                    || action.mTimesCrafted != context.mCraftRepetitions)
                     return false;
-                // the recipe book includes the completed batch size in its predicted result
                 context.mAutoCraftResultSeen = true;
-                context.mCraftRepetitions = action.mTimesCrafted;
-                context.mCreatedOutput.mCount = context.mCraftedRecipeOutput.mCount * context.mCraftRepetitions;
                 return true;
+            case ItemStackRequestActionType::Create: {
+                if (action.mSlot == 0) {
+                    if (context.mAutoCraftPrimarySelected)
+                        return false;
+                    context.mAutoCraftPrimarySelected = true;
+                    return true;
+                }
+                if (action.mSlot < 1 || (size_t) action.mSlot > context.mAutoCraftAdditionalOutputs.size()
+                    || !context.mCreatedOutput.isAir())
+                    return false;
+                ItemStack &result = context.mAutoCraftAdditionalOutputs[(size_t) action.mSlot - 1];
+                if (result.isAir())
+                    return false;
+                context.mCreatedOutput = std::move(result);
+                result = ItemStack::air();
+                return true;
+            }
             case ItemStackRequestActionType::Consume:
                 return !context.mCraftingActive;
             case ItemStackRequestActionType::Take:
@@ -1316,6 +1332,7 @@ namespace {
                     || (!isInventorySlot(action.mDestination.mContainerName.mContainer)
                         && action.mDestination.mContainerName.mContainer != ContainerSlotType::Cursor))
                     return false;
+                context.mAutoCraftPrimarySelected = true;
                 if (!context.mCraftingActive)
                     context.mCraftingActive = validateAutoCraft(context);
                 return context.mCraftingActive;
@@ -1591,6 +1608,26 @@ namespace {
             context.mCreatedOutput = output;
             context.mCreatedOutput.mCount *= repetitions;
             context.mCreatedOutputActive = true;
+            const size_t sourceIndex = (*context.mRecipeSourceIndices)[(size_t) netId - 1];
+            if (sourceIndex < CraftingRecipeTable::getRecipeCount()) {
+                const CraftingRecipeData &recipe = CraftingRecipeTable::getRecipes()[sourceIndex];
+                const CraftingOutputData *results = CraftingRecipeTable::getOutputs() + recipe.mOutputOffset;
+                for (uint32_t index = 1; index < recipe.mOutputCount; ++index) {
+                    if (context.mCodecContext == nullptr || results[index].mCount <= 0
+                        || results[index].mCount > std::numeric_limits<int>::max() / repetitions)
+                        return false;
+                    const CraftingOutputData &result = results[index];
+                    ItemStack stack;
+                    stack.mDefinition = context.mCodecContext->getItemDefinitions().getDefinition(result.mItemId);
+                    if (stack.mDefinition == nullptr)
+                        return false;
+                    stack.mBlockDefinition = context.mCodecContext->getBlockDefinitions().getDefinition(result.mItemId);
+                    stack.mCount = result.mCount * repetitions;
+                    stack.mDamage = result.mDamage;
+                    stack.mTag = result.mTag;
+                    context.mAutoCraftAdditionalOutputs.push_back(std::move(stack));
+                }
+            }
             return true;
         }
 
@@ -1755,7 +1792,8 @@ namespace {
         if (context.mAutoCraft) {
             if (!handleAutoCraftAction(context, action))
                 return false;
-            if (action.mType == ItemStackRequestActionType::CraftResultsDeprecated)
+            if (action.mType == ItemStackRequestActionType::CraftResultsDeprecated
+                || action.mType == ItemStackRequestActionType::Create)
                 return true;
         }
 
@@ -2063,7 +2101,9 @@ ItemStackResponseEntry ItemStackRequestHandler::execute(
         return entry;
     }
 
-    if (context.mCreatedOutputActive && !context.mCreatedOutput.isAir()) {
+    if (context.mCreatedOutputActive && (!context.mCreatedOutput.isAir()
+        || std::any_of(context.mAutoCraftAdditionalOutputs.begin(), context.mAutoCraftAdditionalOutputs.end(),
+                       [](const ItemStack &item) { return !item.isAir(); }))) {
         entry.mResult = RESULT_ERROR;
         entry.mContainers.clear();
         return entry;

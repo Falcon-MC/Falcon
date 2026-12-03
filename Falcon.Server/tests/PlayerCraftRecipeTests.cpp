@@ -112,6 +112,7 @@ namespace {
         batch.mRequestId = -4;
         ItemStackRequestAction automatic = craft;
         automatic.mType = ItemStackRequestActionType::CraftRecipeAuto;
+        automatic.mNumberOfRequestedCrafts = 3;
         batch.mActions.push_back(automatic);
 
         ItemStackRequestAction prediction;
@@ -159,7 +160,62 @@ namespace {
                         && shortBatch.getItem(6).mCount == 1,
                 "the rejected recipe book batch changed the inventory");
 
+        PlayerInventory mismatched;
+        mismatched.setItem(5, makeItem(owner, ingredient, 1));
+        mismatched.setItem(6, makeItem(owner, ingredient, 2));
+        batch.mActions[3].mCount = 2;
+        batch.mActions[0].mNumberOfRequestedCrafts = 1;
+        require(executeBatch(mismatched, batch).mResult != ItemStackRequestHandler::RESULT_OK
+                        && mismatched.getItem(0).isAir() && mismatched.getItem(6).mCount == 2,
+                "the prediction overrode the recipe book batch size");
+
+        ItemStackRequest withRemainder;
+        withRemainder.mRequestId = -5;
+        automatic.mRecipeNetworkId = 0;
+        automatic.mNumberOfRequestedCrafts = 2;
+        const auto &sources = owner.getRecipeSourceIndices();
+        for (size_t index = 0; index < sources.size(); ++index) {
+            if (sources[index] < CraftingRecipeTable::getRecipeCount()
+                && std::string(CraftingRecipeTable::getRecipes()[sources[index]].mRecipeId) == "minecraft:honey_block") {
+                automatic.mRecipeNetworkId = (int32_t) index + 1;
+                break;
+            }
+        }
+        require(automatic.mRecipeNetworkId != 0, "the honey block recipe was not loaded");
+        prediction.mTimesCrafted = 2;
+        prediction.mResultItems = {makeItem(owner, "minecraft:honey_block", 1),
+                                   makeItem(owner, "minecraft:glass_bottle", 4)};
+        fromInventory.mSource = slotOf(ContainerSlotType::HotbarAndInventory, 5);
+        fromInventory.mCount = 8;
+        take.mCount = 2;
+        ItemStackRequestAction create;
+        create.mType = ItemStackRequestActionType::Create;
+        create.mSlot = 1;
+        ItemStackRequestAction takeRemainder = take;
+        takeRemainder.mCount = 8;
+        takeRemainder.mDestination = slotOf(ContainerSlotType::Inventory, 1);
+        withRemainder.mActions = {automatic, prediction, fromInventory, take, create, takeRemainder};
+
+        PlayerInventory honey;
+        honey.setItem(5, makeItem(owner, "minecraft:honey_bottle", 8));
+        PlayerInventory invalidRemainder = honey;
+        const auto executeHoney = [&](PlayerInventory &target) {
+            return ItemStackRequestHandler::execute(target, withRemainder, creative, owner.getRecipeOutputs(),
+                                                    sources, true, false, nullptr, nullptr, &owner.getCodecContext());
+        };
+        require(executeHoney(honey).mResult == ItemStackRequestHandler::RESULT_OK && honey.getItem(5).isAir()
+                        && honey.getItem(0).mCount == 2
+                        && honey.getItem(0).mDefinition->getIdentifier() == "minecraft:honey_block"
+                        && honey.getItem(1).mCount == 8
+                        && honey.getItem(1).mDefinition->getIdentifier() == "minecraft:glass_bottle",
+                "the honey block batch did not return the recipe's empty bottles");
+        withRemainder.mActions[4].mSlot = 2;
+        require(executeHoney(invalidRemainder).mResult != ItemStackRequestHandler::RESULT_OK
+                        && invalidRemainder.getItem(0).isAir() && invalidRemainder.getItem(5).mCount == 8,
+                "an invalid result index left a partial craft in the inventory");
+
         // the ingredients a craft was matched on cannot be swapped away before they are consumed
+        take.mCount = outputCount;
         PlayerInventory swapped;
         swapped.setCraftingItem(0, makeItem(owner, ingredient, 1));
         swapped.setItem(5, makeItem(owner, "minecraft:dirt", 1));
