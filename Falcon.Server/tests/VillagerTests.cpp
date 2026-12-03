@@ -2,6 +2,7 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Server/PropertiesSettings.h"
 #include "Server/ServerPaths.h"
+#include "World/Actor/AI/Goal/MoveToVillageGoal.h"
 #include "World/Actor/AI/Goal/SleepGoal.h"
 #include "World/Actor/AI/Goal/WorkGoal.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
@@ -385,6 +386,37 @@ namespace {
         require(!villager.getFlags().get(ActorFlag::WantsToWake), "waking up kept the request");
     }
 
+    void foxStrollsTowardAVillage(Arena &arena) {
+        const Bedroom room = bedroom(arena, Vector3i(0, 100, 0));
+        room.mVillage->save(*arena.mLevel, "VILLAGE_Overworld_");
+        arena.mLevel->getVillageManager().load(*arena.mLevel, 0);
+
+        const float outsideX = room.mVillage->getBounds().mMaxX + 6.5f;
+        MobActor &fox = arena.spawn("minecraft:fox", Vector3f(outsideX, 100.0f, 0.5f));
+        MoveToVillageGoal::Settings stroll;
+        stroll.mSearchRadius = 4;
+        stroll.mStrollChance = 1.0f;
+        stroll.mGoalRadius = 3.0f;
+        stroll.mCooldownTicks = 2;
+        MoveToVillageGoal tooFar(stroll);
+        require(!tooFar.canUse(arena.mOwner, fox), "a fox chose a village outside its search range");
+
+        stroll.mSearchRadius = 8;
+        stroll.mStrollChance = 0.0f;
+        MoveToVillageGoal disabled(stroll);
+        require(!disabled.canUse(arena.mOwner, fox), "a fox strolled with a zero start chance");
+
+        stroll.mStrollChance = 1.0f;
+        MoveToVillageGoal goal(stroll);
+        require(goal.canUse(arena.mOwner, fox), "the fox did not choose the nearby village");
+        goal.start(arena.mOwner, fox);
+        goal.stop(arena.mOwner, fox);
+        require(!goal.canUse(arena.mOwner, fox) && !goal.canUse(arena.mOwner, fox),
+                "the fox ignored its stroll cooldown");
+        fox.setPosition(Vector3f(0.5f, 100.0f, 0.5f));
+        require(!goal.canUse(arena.mOwner, fox), "the fox strolled toward the village it was already in");
+    }
+
     void villageSurvivesARestart(Arena &arena, const std::filesystem::path &directory) {
         Village village;
         const PoiBlueprint *bed = PoiBlueprints::find(BlockNames::BED);
@@ -477,6 +509,7 @@ int main() {
         sleepThroughTheNight(arena);
         wakeUpOnInteraction(arena);
         villageSurvivesARestart(arena, directory);
+        foxStrollsTowardAVillage(arena);
         std::cout << "villager checks passed\n";
     } catch (const std::exception &error) {
         std::cout << error.what() << '\n';
