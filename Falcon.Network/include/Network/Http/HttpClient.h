@@ -32,7 +32,8 @@ public:
                         const std::atomic<bool> *cancel = nullptr, const std::function<void(size_t)> &progress = {});
 
     static bool post(const std::string &url, const Headers &headers, const std::string &body,
-                     HttpResponse &outResponse, std::string &outError, int timeoutMs = DEFAULT_TIMEOUT_MS);
+                     HttpResponse &outResponse, std::string &outError, int timeoutMs = DEFAULT_TIMEOUT_MS,
+                     const std::atomic<bool> *cancel = nullptr);
 
     static std::string encodeForm(const Headers &fields);
 
