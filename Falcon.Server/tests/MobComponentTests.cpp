@@ -6,6 +6,7 @@
 #include "World/Actor/AI/Goal/LayEggGoal.h"
 #include "World/Actor/AI/Goal/PlayDeadGoal.h"
 #include "World/Actor/AI/Goal/SwimUpForBreathGoal.h"
+#include "World/Actor/AI/Goal/SwimWithEntityGoal.h"
 #include "World/Actor/AI/Goal/TimerFlagGoal.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/KnockbackRules.h"
@@ -118,6 +119,29 @@ namespace {
         goal.stop(arena.mOwner, axolotl);
         require(!axolotl.getFlags().get(ActorFlag::PlayingDead) && drowned.canTarget(axolotl),
                 "an axolotl stayed untargetable after play-dead");
+    }
+
+    void dolphinFollowsSwimmers(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 1; x <= 6; ++x)
+            arena.mLevel->setBlockState(x, 100, 2, BlockState("minecraft:water"));
+        MobActor &dolphin = arena.spawn("minecraft:dolphin", Vector3f(2.5f, 100.0f, 2.5f));
+        MobActor &companion = arena.spawn("minecraft:cod", Vector3f(8.5f, 100.0f, 2.5f));
+        SwimWithEntityGoal::Settings settings;
+        settings.mSuccessRate = 1.0f;
+        settings.mChanceToStop = 1.0f;
+        settings.mCheckInterval = 1;
+        settings.mStopDistance = 1.0f;
+        SwimWithEntityGoal goal(std::move(settings));
+        require(!goal.canUse(arena.mOwner, dolphin), "a dolphin selected a dry companion");
+        companion.setPosition(Vector3f(6.5f, 100.0f, 2.5f));
+        require(goal.canUse(arena.mOwner, dolphin), "a dolphin did not select a wet companion");
+        goal.start(arena.mOwner, dolphin);
+        goal.tick(arena.mOwner, dolphin);
+        require(!dolphin.getNavigation().isDone(), "a dolphin did not navigate toward its companion");
+        companion.setPosition(Vector3f(8.5f, 100.0f, 2.5f));
+        goal.tick(arena.mOwner, dolphin);
+        require(!goal.canContinueToUse(arena.mOwner, dolphin), "a dolphin kept following an invalid companion");
     }
 
     void frogCroaksOnLand(const std::filesystem::path &directory) {
@@ -375,6 +399,7 @@ int main() {
         ServerPaths::setRoot(directory);
         EntityDefinitions::initialize();
         dolphinSurfacesForBreath(directory);
+        dolphinFollowsSwimmers(directory);
         axolotlPlaysDeadAfterAllowedDamage(directory);
         frogCroaksOnLand(directory);
         frogSwallowsPrey(directory);
