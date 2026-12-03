@@ -89,6 +89,7 @@
 #include "World/Actor/AI/Goal/RiseToLiquidLevelGoal.h"
 #include "World/Actor/AI/Goal/RandomSwimGoal.h"
 #include "World/Actor/AI/Goal/SearchAndDigGoal.h"
+#include "World/Actor/AI/Goal/ScaredGoal.h"
 #include "World/Actor/AI/Goal/RangedAttackGoal.h"
 #include "World/Actor/AI/Goal/ReceiveLoveGoal.h"
 #include "World/Actor/AI/Goal/RunAroundLikeCrazyGoal.h"
@@ -1395,6 +1396,10 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         settings.mFilters = cloneOf(component.get("filters"));
         return std::make_unique<LookAtEntityGoal>(settings);
     }
+
+    if (behavior == "scared")
+        return std::make_unique<ScaredGoal>((int32_t) numberOf(component, "sound_delay", 0.0f),
+                                           (int32_t) numberOf(component, "sound_interval", 0.0f));
 
     if (behavior == "croak") {
         return std::make_unique<TimerFlagGoal>(

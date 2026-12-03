@@ -12,6 +12,7 @@
 #include "World/Actor/AI/Goal/PlayDeadGoal.h"
 #include "World/Actor/AI/Goal/RandomLookAroundAndSitGoal.h"
 #include "World/Actor/AI/Goal/RandomSwimGoal.h"
+#include "World/Actor/AI/Goal/ScaredGoal.h"
 #include "World/Actor/AI/Goal/StalkAndPounceGoal.h"
 #include "World/Actor/AI/Goal/SwimUpForBreathGoal.h"
 #include "World/Actor/AI/Goal/SwimWithEntityGoal.h"
@@ -631,6 +632,22 @@ namespace {
         require(!sniffer.getFlags().get(ActorFlag::Digging), "a sniffer kept digging after its timer ended");
     }
 
+    void worriedPandaReactsToThunder(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &panda = arena.spawn("minecraft:panda", Vector3f(2.5f, 100.0f, 2.5f));
+        ScaredGoal fear(0, 0);
+        arena.mLevel->setRainingState(true);
+        require(!fear.canUse(arena.mOwner, panda), "rain alone scared the panda");
+        arena.mLevel->setThunderingState(true);
+        require(fear.canUse(arena.mOwner, panda), "the panda ignored thunder");
+        fear.start(arena.mOwner, panda);
+        require(panda.getFlags().get(ActorFlag::Scared), "the panda did not show its fear pose");
+        arena.mLevel->setBlockState(2, 100, 2, BlockState("minecraft:water"));
+        require(!fear.canContinueToUse(arena.mOwner, panda), "the panda remained scared in water");
+        fear.stop(arena.mOwner, panda);
+        require(!panda.getFlags().get(ActorFlag::Scared), "the panda kept its fear pose after stopping");
+    }
+
     void mobKnockbackLift(const std::filesystem::path &directory) {
         Arena arena(directory);
         MobActor &zombie = arena.spawn("minecraft:zombie", Vector3f(0.5f, 100.0f, 0.5f));
@@ -695,6 +712,7 @@ int main() {
         effectImmunity(directory);
         blockClimber(directory);
         drownedKnockback(directory);
+        worriedPandaReactsToThunder(directory);
         mobKnockbackLift(directory);
         snifferContinuesAfterComponentChange(directory);
         std::cout << "mob component checks passed\n";
