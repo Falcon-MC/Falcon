@@ -2,17 +2,26 @@
 #include "Scripting/BehaviorPackManager.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/Actor.h"
+#include "World/Actor/Component/ActorAttributesComponent.h"
+#include "World/Actor/Component/ActorCombatComponent.h"
 #include "World/Actor/Component/ActorComponent.h"
+#include "World/Actor/Component/ActorLifetimeComponent.h"
+#include "World/Actor/Component/ActorEffectsComponent.h"
 #include "World/Actor/Component/GoalSelectorComponent.h"
 #include "World/Actor/Component/MobMovementControlComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
+#include "World/Actor/Component/ActorMetadataComponent.h"
+#include "World/Actor/Component/ActorPortalComponent.h"
+#include "World/Actor/Component/ActorTagsComponent.h"
 #include "World/Actor/Component/ActorOwnerComponent.h"
+#include "World/Actor/Component/ActorRideComponent.h"
 #include "World/Actor/Misc/ExperienceOrbActor.h"
 #include "World/Actor/Misc/PaintingActor.h"
 #include "World/Actor/Mob/Hostile/SlimeActor.h"
 #include "World/Actor/Mob/Passive/CowActor.h"
 #include "World/Actor/Movement/ActorMovementSystem.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
+#include "World/Actor/Movement/PlayerPushRequestComponent.h"
 #include "World/Actor/Movement/PostMoveTravelVelocitySystem.h"
 
 #include "World/Actor/Movement/PreMoveTravelVelocitySystem.h"
@@ -135,6 +144,270 @@ namespace {
         require(!nether.getActorRegistry().valid(netherEntity), "the actor's entity survived destruction");
     }
 
+    class MetadataActor final : public ServerActor {
+    public:
+        using ServerActor::ServerActor;
+
+        void configure(const Vector3f &rotation) {
+            mRotation = rotation;
+            mFlags.set(ActorFlag::Sprinting, true);
+        }
+    };
+
+    void metadataFollowsTheActor() {
+        Level first("metadata-first", 1);
+        std::weak_ptr<ActorMetadataComponent::State> lifetime;
+        {
+            MetadataActor actor(10, "test:metadata");
+            const Vector3f initial(10.0f, 20.0f, 30.0f);
+            actor.configure(initial);
+            const auto &rotation = actor.getRotation();
+            auto &flags = actor.getFlags();
+            require(rotation == initial && flags.get(ActorFlag::Sprinting), "protected fields bypassed the facade");
+
+            actor.moveToLevel(first);
+            const auto original = actor.getLevelEntity();
+            const auto &movement = original.get<ActorComponents::StateVectorComponent>().mState;
+            const auto &metadata = original.get<ActorMetadataComponent>().mState;
+            lifetime = metadata;
+            require(!movement.owner_before(metadata) && !metadata.owner_before(movement)
+                            && &metadata->mRotation == &rotation && &metadata->mFlags == &flags,
+                    "the registry did not share the facade's backing allocation");
+
+            *movement = {Vector3f(1.0f, 64.0f, 1.0f), Vector3f(0.0f, 0.0f, 0.0f)};
+            actor.markMovementSynced();
+            const Vector3f spun(45.0f, 60.0f, 75.0f);
+            metadata->mRotation = spun;
+            actor.setFireTicks(40);
+            require(actor.needsMovementSync(), "changing registry rotation did not mark movement for sync");
+            *movement = {movement->mPosition, Vector3f(0.25f, 0.0f, 0.0f)};
+            require(rotation == spun && flags.get(ActorFlag::OnFire) && flags.get(ActorFlag::Sprinting),
+                    "movement or actor updates did not preserve the registry metadata");
+            const Tag saved = actor.saveNbt();
+            const auto *angles = saved.get("Rotation");
+            require(angles != nullptr && angles->isList() && angles->getList().size() == 2
+                            && angles->getList()[0].asFloat() == spun.y && angles->getList()[1].asFloat() == spun.x,
+                    "the registry rotation changed the saved yaw and pitch format");
+
+            {
+                Level second("metadata-second", 1, 0, DimensionType::Nether);
+                actor.moveToLevel(second);
+                const auto moved = actor.getLevelEntity();
+                require(!original && moved.get<ActorMetadataComponent>().mState == lifetime.lock()
+                                && &actor.getRotation() == &rotation && &actor.getFlags() == &flags,
+                        "transfer replaced the metadata references");
+
+                actor.setDimension(DimensionType::Overworld);
+                require(!moved && &actor.getRotation() == &rotation && &actor.getFlags() == &flags,
+                        "direct detach replaced the metadata references");
+                actor.moveToLevel(second);
+                require(actor.getLevelEntity().get<ActorMetadataComponent>().mState == lifetime.lock(),
+                        "reattachment replaced the metadata backing");
+            }
+            require(!actor.getLevelEntity() && &actor.getRotation() == &rotation && rotation == spun
+                            && &actor.getFlags() == &flags && flags.get(ActorFlag::OnFire),
+                    "level teardown lost rotation or flag metadata");
+        }
+        require(lifetime.expired(), "the metadata survived actor destruction");
+    }
+
+    class AttributeEffectActor final : public ServerActor {
+    public:
+        using ServerActor::ServerActor;
+
+        void configure() {
+            mAttributes = ActorAttributes::createActorDefaults();
+        }
+
+        MobEffectManager &effectManager() {
+            return mEffects;
+        }
+    };
+
+    void attributesAndEffectsFollowTheActor() {
+        Level first("attributes-first", 1);
+        std::weak_ptr<ActorAttributes> attributesLifetime;
+        std::weak_ptr<MobEffectManager> effectsLifetime;
+        {
+            AttributeEffectActor actor(10, "test:attributes");
+            auto &attributes = actor.getAttributes();
+            auto &effects = actor.effectManager();
+            actor.configure();
+            Tag data = Tag::ofCompound();
+            data.putFloat("MaxHealth", 18.0f);
+            data.putFloat("Health", 16.0f);
+            actor.loadNbt(data);
+            require(actor.getHealth() == 16.0f && actor.getMaxHealth() == 18.0f && &effects == &actor.getEffects(),
+                    "detached NBT load did not use the facade's attributes and effects");
+
+            actor.moveToLevel(first);
+            const auto original = actor.getLevelEntity();
+            const auto &movement = original.get<ActorComponents::StateVectorComponent>().mState;
+            const auto &registeredAttributes = original.get<ActorAttributesComponent>().mAttributes;
+            const auto &registeredEffects = original.get<ActorEffectsComponent>().mEffects;
+            require(!movement.owner_before(registeredAttributes) && !registeredAttributes.owner_before(movement)
+                            && !movement.owner_before(registeredEffects) && !registeredEffects.owner_before(movement)
+                            && registeredAttributes.get() == &attributes && registeredEffects.get() == &effects,
+                    "the registry did not share the facade's attributes and effects backing");
+            attributesLifetime = registeredAttributes;
+            effectsLifetime = registeredEffects;
+
+            {
+                Level second("attributes-second", 1, 0, DimensionType::Nether);
+                effects.setEventCallback([&](const MobEffectInstance &entry, MobEffectEvent event) {
+                    require(event == MobEffectEvent::Add && entry.mId == MobEffectId::Invisibility
+                                    && actor.hasEffect(entry.mId) && actor.getFlags().get(ActorFlag::Invisible)
+                                    && effects.consumeAttributesDirty(),
+                            "the effect event ran before the effect, metadata and dirty state were applied");
+                    actor.moveToLevel(second);
+                });
+                require(actor.addEffect({MobEffectId::Invisibility, 20, 0}), "the actor rejected invisibility");
+                effects.setEventCallback({});
+                const auto moved = actor.getLevelEntity();
+                require(!original && moved && moved.registry() == &second.getActorRegistry()
+                                && moved.get<ActorAttributesComponent>().mAttributes == attributesLifetime.lock()
+                                && moved.get<ActorEffectsComponent>().mEffects == effectsLifetime.lock(),
+                        "transfer from an effect event replaced the attributes or effect manager");
+            }
+            require(!actor.getLevelEntity() && &actor.getAttributes() == &attributes && &actor.getEffects() == &effects
+                            && actor.getHealth() == 16.0f && actor.hasEffect(MobEffectId::Invisibility),
+                    "level teardown lost attributes or a running effect");
+            require(actor.removeEffect(MobEffectId::Invisibility) && !actor.getFlags().get(ActorFlag::Invisible),
+                    "the detached effect manager could not update its owner");
+            actor.moveToLevel(first);
+        }
+        require(attributesLifetime.expired() && effectsLifetime.expired(),
+                "attributes or effects survived actor destruction");
+    }
+
+    void portalStateFollowsTheActor() {
+        Level overworld("portal-state", 1);
+        std::weak_ptr<ActorPortalComponent::State> lifetime;
+        {
+            TestActor actor(10);
+            require(actor.getPortalCooldown() == 0 && actor.getPortalTicks() == 0 && actor.getLastPortalTick() == -1,
+                    "a new actor had portal progress");
+            actor.setPortalCooldown(34);
+            actor.setPortalTicks(17);
+            actor.setLastPortalTick(9);
+            actor.moveToLevel(overworld);
+            const auto first = actor.getLevelEntity();
+            const auto &state = first.get<ActorPortalComponent>().mState;
+            lifetime = state;
+            require(state->mCooldown == 34 && state->mContactTicks == 17 && state->mLastContactTick == 9,
+                    "attach lost the detached portal state");
+            state->mCooldown = 20;
+
+            {
+                Level nether("portal-state", 1, 0, DimensionType::Nether);
+                actor.moveToLevel(nether);
+                const auto second = actor.getLevelEntity();
+                require(!first && second.get<ActorPortalComponent>().mState == lifetime.lock()
+                                && actor.getPortalCooldown() == 20 && actor.getPortalTicks() == 17,
+                        "transfer replaced or reset portal state");
+                actor.setPortalTicks(0);
+                actor.setLastPortalTick(11);
+            }
+
+            require(!actor.getLevelEntity() && actor.getPortalTicks() == 0 && actor.getPortalCooldown() == 20
+                            && actor.getLastPortalTick() == 11,
+                    "detaching from a destroyed level lost portal progress");
+        }
+        require(lifetime.expired(), "portal state outlived its actor");
+    }
+
+    void tagsKeepTheirOrderAcrossTransferAndSave() {
+        Level overworld("actor-tags", 1);
+        Level nether("actor-tags", 1, 0, DimensionType::Nether);
+        TestActor actor(10);
+        const auto &tags = actor.getTags();
+        Tag legacy = Tag::ofCompound();
+        Tag list = Tag::ofList(Tag::Type::String);
+        list.addToList(Tag::ofString("first"));
+        list.addToList(Tag::ofString("second"));
+        list.addToList(Tag::ofString("first"));
+        list.addToList(Tag::ofString(""));
+        legacy.put("Tags", list);
+        actor.loadTags(legacy);
+        require(tags == std::vector<std::string>{"first", "second"},
+                "loading tags altered their order or kept duplicates");
+
+        actor.moveToLevel(overworld);
+        const auto source = actor.getLevelEntity();
+        require(source.get<ActorTagsComponent>().mTags.get() == &tags && actor.addTag("added"),
+                "the first registry lost the actor's tag list");
+        actor.moveToLevel(nether);
+        require(!source && actor.getLevelEntity().get<ActorTagsComponent>().mTags.get() == &tags
+                        && actor.removeTag("first") && actor.hasTag("added"),
+                "transfer replaced or lost the actor's tags");
+
+        Tag saved = Tag::ofCompound();
+        actor.saveTags(saved);
+        const Tag *stored = saved.get("Tags");
+        require(stored != nullptr && stored->isList() && stored->getList().size() == 2
+                        && stored->getList()[0].asString() == "second" && stored->getList()[1].asString() == "added",
+                "saving the transferred tags lost their previous NBT representation");
+        actor.setDimension(DimensionType::Overworld);
+        actor.loadTags(Tag::ofCompound());
+        require(!actor.getLevelEntity() && &actor.getTags() == &tags && tags.empty(),
+                "a detached tag reload left stale entries or replaced the facade reference");
+    }
+
+    void combatStateFollowsTheActor() {
+        Level first("combat-first", 1);
+        TestActor actor(10);
+        actor.getAttributes() = ActorAttributes::createActorDefaults();
+        actor.setNoDamageTicks(7);
+        actor.setAttackTime(12);
+        actor.setLastDamageAmount(4.0f);
+        actor.setFireTicks(40);
+        actor.grantSpawnInvulnerability();
+        actor.markInFreezingBlock(90);
+        actor.setHandledBySculkCatalyst();
+        actor.setKnockbackOverride(0.75f, 0.25f);
+
+        actor.moveToLevel(first);
+        const auto original = actor.getLevelEntity();
+        const auto &movement = original.get<ActorComponents::StateVectorComponent>().mState;
+        const auto &combat = original.get<ActorCombatComponent>().mState;
+        const std::weak_ptr<ActorCombatComponent::State> lifetime = combat;
+        require(!movement.owner_before(combat) && !combat.owner_before(movement)
+                        && combat->mNoDamageTicks == 7 && combat->mLastDamageAmount == 4.0f && combat->mFireTicks == 40
+                        && combat->mFreezingBlockTick == 90 && combat->mHandledBySculkCatalyst,
+                "attachment did not preserve the detached combat state in the actor backing");
+
+        actor.knockBack(1.0f, 0.0f);
+        const Vector3f pushed = actor.getMotion();
+        require(pushed.x == 0.75f && pushed.y == 0.25f, "the knockback override was lost at attachment");
+        {
+            Level second("combat-second", 1, 0, DimensionType::Nether);
+            actor.moveToLevel(second);
+            require(!original && actor.getLevelEntity().get<ActorCombatComponent>().mState == lifetime.lock(),
+                    "transfer replaced the combat backing");
+            actor.knockBack(0.0f, 1.0f);
+            require(actor.getMotion() == pushed, "transfer allowed a consumed knockback override to be used twice");
+            actor.tickCombat(2);
+            actor.tickSpawnInvulnerability();
+            require(actor.getNoDamageTicks() == 5 && actor.getAttackTime() == 10 && actor.getLastDamageAmount() == 4.0f
+                            && lifetime.lock()->mSpawnInvulnerabilityTicks == Actor::SPAWN_INVULNERABILITY_TICKS - 1
+                            && !lifetime.lock()->mKnockbackOverride && actor.isOnFire(),
+                    "combat and spawn immunity did not advance independently of fire");
+        }
+
+        require(!actor.getLevelEntity() && !lifetime.expired() && actor.touchedFreezingBlock(90)
+                        && actor.isHandledBySculkCatalyst(),
+                "level teardown lost the detached combat state");
+        actor.setDead(true);
+        require(actor.isDead() && actor.isAlive(), "setting the death marker changed health-based alive semantics");
+        actor.tickCombat(5);
+        require(actor.getNoDamageTicks() == 0 && actor.getAttackTime() == 5 && actor.getLastDamageAmount() == 0.0f,
+                "detached combat did not clear last damage when immunity ended");
+        actor.kill();
+        require(actor.isDead() && !actor.isAlive() && !actor.isOnFire() && actor.getFireTicks() == 0
+                        && actor.getAttackTime() == 0,
+                "killing a detached actor did not clear its health, fire and attack time");
+    }
+
     template <typename Kind>
     void kindTagFollowsTheActor(ActorTypeFlag kind) {
         Level first("registry-first", 1);
@@ -169,6 +442,72 @@ namespace {
         require(!second.getActorRegistry().all_of<Kind>(secondEntity), "the tag survived actor destruction");
     }
 
+    void rideStateFollowsTheActor() {
+        Level first("ride-first", 1);
+        ServerActor actor(10, "test:ride");
+        actor.getAttributes() = ActorAttributes::createActorDefaults();
+        actor.setUniqueId(60);
+        actor._setVehicleId(71);
+        actor._addPassenger(75);
+        actor._addPassenger(73);
+        const auto *const passengers = &actor.getPassengers();
+
+        actor.moveToLevel(first);
+        const auto source = actor.getLevelEntity();
+        const auto &movement = source.get<ActorComponents::StateVectorComponent>().mState;
+        const auto &ride = source.get<ActorRideComponent>().mState;
+        const std::weak_ptr<ActorRideComponent::State> lifetime = ride;
+        require(!movement.owner_before(ride) && !ride.owner_before(movement)
+                        && ride->mVehicleId == 71 && &ride->mPassengers == passengers
+                        && *passengers == std::vector<int64_t>{75, 73},
+                "attachment did not retain the detached ride state in the actor backing");
+        ride->mPassengers.push_back(72);
+        actor._removePassenger(73);
+
+        {
+            Level second("ride-second", 1, 0, DimensionType::Nether);
+            actor.moveToLevel(second);
+            const auto destination = actor.getLevelEntity();
+            require(!source && destination.get<ActorRideComponent>().mState == lifetime.lock()
+                            && actor.getUniqueId() == 60 && actor.getRuntimeId() == 10 && actor.getVehicleId() == 71,
+                    "transfer changed the ride backing or external actor identity");
+            require(&actor.getPassengers() == passengers && *passengers == std::vector<int64_t>{75, 72},
+                    "transfer changed the passenger order or invalidated the facade reference");
+
+            const Tag saved = actor.saveNbt();
+            const Tag *links = saved.get("LinksTag");
+            require(links != nullptr && links->isList() && links->getList().size() == 2
+                            && links->getList()[0].getInt("linkID", -1) == 0
+                            && links->getList()[1].getInt("linkID", -1) == 1,
+                    "the ride backing changed the saved seat indexes");
+            ServerActor restored(11, "test:ride");
+            restored.getAttributes() = ActorAttributes::createActorDefaults();
+            restored.loadNbt(saved);
+            require(restored.getPendingPassengers() == *passengers && !restored.hasPassengers() && !restored.isRiding(),
+                    "loading no longer staged the saved passenger links in order");
+        }
+
+        require(!actor.getLevelEntity() && !lifetime.expired() && actor.isRiding() && actor.hasPassengers()
+                        && &actor.getPassengers() == passengers && *passengers == std::vector<int64_t>{75, 72},
+                "level teardown lost the detached ride state");
+        actor._setVehicleId(0);
+        actor._clearPassengers();
+        actor.moveToLevel(first);
+        require(!actor.isRiding() && !actor.hasPassengers() && &actor.getPassengers() == passengers,
+                "reattachment lost detached changes to ride state");
+
+        ServerPlayer player(NetworkIdentifier("ride-push", 61), 61);
+        player.moveToLevel(first);
+        const auto playerEntity = player.getLevelEntity();
+        playerEntity.emplace<PlayerPushRequestComponent>(1, player.getPosition());
+        player._setVehicleId(0);
+        require(playerEntity.all_of<PlayerPushRequestComponent>(), "a no-op ride update invalidated the pending push");
+        player._setVehicleId(actor.getUniqueId());
+        require(!playerEntity.all_of<PlayerPushRequestComponent>()
+                        && playerEntity.get<ActorRideComponent>().mState->mVehicleId == actor.getUniqueId(),
+                "a changed ride link kept its pending player push");
+    }
+
     struct RejectDimensions {
         entt::handle mCandidate;
 
@@ -189,7 +528,16 @@ namespace {
         actor.setMotion(motion);
         const auto *const positionReference = &actor.getPosition();
         const auto *const motionReference = &actor.getMotion();
+        actor.getFlags().set(ActorFlag::Sprinting, true);
+        actor.setNoDamageTicks(5);
+        actor._setVehicleId(41);
+        actor._addPassenger(42);
+        const auto *const flagsReference = &actor.getFlags();
+        const auto *const attributesReference = &actor.getAttributes();
+        const auto *const effectsReference = &actor.getEffects();
         const auto source = actor.getLevelEntity();
+        const auto *const combat = source.get<ActorCombatComponent>().mState.get();
+        const auto *const ride = source.get<ActorRideComponent>().mState.get();
 
         RejectDimensions probe;
         const entt::scoped_connection listener{
@@ -207,6 +555,113 @@ namespace {
                         && actor.getMotion() == motion && &actor.getPosition() == positionReference
                         && &actor.getMotion() == motionReference,
                 "transfer failure changed or invalidated the movement state");
+        require(&actor.getFlags() == flagsReference && flagsReference->get(ActorFlag::Sprinting),
+                "transfer failure invalidated metadata");
+        require(source.get<ActorCombatComponent>().mState.get() == combat && actor.getNoDamageTicks() == 5,
+                "transfer failure invalidated combat state");
+        require(source.get<ActorRideComponent>().mState.get() == ride && actor.getVehicleId() == 41
+                        && &actor.getPassengers() == &ride->mPassengers && ride->mPassengers == std::vector<int64_t>{42},
+                "transfer failure invalidated ride state");
+        require(source.get<ActorAttributesComponent>().mAttributes.get() == attributesReference
+                        && source.get<ActorEffectsComponent>().mEffects.get() == effectsReference
+                        && &actor.getAttributes() == attributesReference && &actor.getEffects() == effectsReference,
+                "transfer failure invalidated attributes or effects");
+    }
+
+    void serverActorLifetimeFollowsTheActor() {
+        struct TickLog {
+            std::vector<std::pair<int32_t, int32_t>> mLiving;
+            std::vector<std::pair<int32_t, int32_t>> mDying;
+        };
+
+        class LifetimeProbe final : public ServerActor {
+        public:
+            LifetimeProbe(int64_t id, TickLog &log) : ServerActor(id, "test:lifetime"), mLog(log) {}
+
+            bool isDrawnByPlugin() const override {
+                return true;
+            }
+
+            int32_t getDeathDuration() const override {
+                return 2;
+            }
+
+            void tick(ServerNetworkHandler &) override {
+                mLog.mLiving.emplace_back(getLifetimeTicks(), getLimitedLifeTicks());
+            }
+
+            void tickDeath(ServerNetworkHandler &) override {
+                mLog.mDying.emplace_back(getLifetimeTicks(), getDeathTicks());
+            }
+
+        private:
+            TickLog &mLog;
+        };
+
+        TickLog log;
+        ServerNetworkHandler owner("actor lifetime", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        auto limited = std::make_unique<LifetimeProbe>(65, log);
+        require(limited->getLifetimeTicks() == 0 && limited->getDeathTicks() == 0
+                        && limited->getLimitedLifeTicks() == -1 && !limited->tickLimitedLife(),
+                "a detached server actor lost its lifetime defaults");
+        limited->addLifetimeTick();
+        limited->addDeathTick();
+        limited->setLimitedLife(2);
+        limited->moveToLevel(level);
+        const auto initial = limited->getLevelEntity();
+        const auto *const lifetime = initial.get<ActorLifetimeComponent>().mState.get();
+        require(lifetime->mLifetimeTicks == 1 && lifetime->mLimitedLifeTicks == 2 && lifetime->mDeathTicks == 1,
+                "the component missed the detached lifetime counters");
+
+        {
+            Level temporary("lifetime transfer", 1, 0, DimensionType::Nether);
+            {
+                RejectDimensions reject;
+                const entt::scoped_connection listener{
+                    temporary.getActorRegistry().on_construct<AABBDimensionsComponent>()
+                            .connect<&RejectDimensions::reject>(reject)};
+                bool failed = false;
+                try {
+                    limited->moveToLevel(temporary);
+                } catch (const std::runtime_error &) {
+                    failed = true;
+                }
+                require(failed && !reject.mCandidate && limited->getLevelEntity() == initial
+                                && initial.get<ActorLifetimeComponent>().mState.get() == lifetime,
+                        "a failed transfer discarded the source lifetime");
+            }
+            limited->moveToLevel(temporary);
+            require(limited->getLevelEntity().get<ActorLifetimeComponent>().mState.get() == lifetime,
+                    "transfer replaced the persistent lifetime state");
+        }
+        require(!limited->getLevelEntity() && limited->getLifetimeTicks() == 1
+                        && limited->getLimitedLifeTicks() == 2 && limited->getDeathTicks() == 1,
+                "level teardown discarded the lifetime counters");
+        limited->moveToLevel(level);
+        require(limited->getLevelEntity().get<ActorLifetimeComponent>().mState.get() == lifetime,
+                "reattachment replaced the lifetime state");
+
+        ServerActor restored(67, "test:lifetime");
+        restored.loadNbt(limited->saveNbt());
+        require(restored.getLifetimeTicks() == 0 && restored.getLimitedLifeTicks() == -1
+                        && restored.getDeathTicks() == 0,
+                "transient server actor lifetime persisted in NBT");
+
+        auto dying = std::make_unique<LifetimeProbe>(66, log);
+        dying->setDead(true);
+        dying->moveToLevel(level);
+        const int64_t limitedId = ActorLevelRegistryProbe::addActor(owner, std::move(limited)).getUniqueId();
+        const int64_t dyingId = ActorLevelRegistryProbe::addActor(owner, std::move(dying)).getUniqueId();
+
+        owner.tickActors();
+        require(owner.getActor(limitedId) != nullptr && owner.getActor(dyingId) != nullptr,
+                "lifetime cleanup ran a tick early");
+        owner.tickActors();
+        require(owner.getActor(limitedId) == nullptr && owner.getActor(dyingId) == nullptr
+                        && log.mLiving == std::vector<std::pair<int32_t, int32_t>>{{2, 1}}
+                        && log.mDying == std::vector<std::pair<int32_t, int32_t>>{{1, 1}, {2, 2}},
+                "limited life or death advanced at the wrong point in the cleanup tick");
     }
 
     void dimensionsFollowTheActor() {
@@ -1337,11 +1792,18 @@ int main() {
         std::filesystem::create_directories(directory);
         ServerPaths::setRoot(directory);
         membershipFollowsTheActor();
+        metadataFollowsTheActor();
+        portalStateFollowsTheActor();
+        tagsKeepTheirOrderAcrossTransferAndSave();
+        attributesAndEffectsFollowTheActor();
+        combatStateFollowsTheActor();
+        rideStateFollowsTheActor();
         kindTagFollowsTheActor<PlayerComponent>(ActorTypeFlag::PlayerComponent);
         kindTagFollowsTheActor<ItemActorFlagComponent>(ActorTypeFlag::ItemActorFlagComponent);
         kindTagFollowsTheActor<MobFlagComponent>(ActorTypeFlag::MobFlagComponent);
         kindTagFollowsTheActor<PaintingFlagComponent>(ActorTypeFlag::PaintingFlagComponent);
         failedTransferKeepsSource();
+        serverActorLifetimeFollowsTheActor();
         dimensionsFollowTheActor();
         paintingDimensionsFollowTheMotive();
         pushUsesLiveLevelState();
