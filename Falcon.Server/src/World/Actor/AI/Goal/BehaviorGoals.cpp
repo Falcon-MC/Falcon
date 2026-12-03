@@ -20,7 +20,7 @@
 #include "World/Actor/AI/Goal/EquipItemGoal.h"
 #include "World/Actor/AI/Goal/ExploreOutskirtsGoal.h"
 #include "World/Actor/AI/Goal/FertilizeFarmBlockGoal.h"
-#include "World/Actor/AI/Goal/GiveItemsToOwnerGoal.h"
+#include "World/Actor/AI/Goal/GiveItemsGoal.h"
 #include "World/Actor/AI/Goal/FindMountGoal.h"
 #include "World/Actor/AI/Goal/FleeSunGoal.h"
 #include "World/Actor/AI/Goal/FloatGoal.h"
@@ -1297,13 +1297,15 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
     if (behavior == "charge_held_item")
         return std::make_unique<ChargeHeldItemGoal>();
 
-    if (behavior == "go_and_give_items_to_owner") {
+    if (behavior == "go_and_give_items_to_owner" || behavior == "go_and_give_items_to_noteblock") {
+        const bool noteBlock = behavior == "go_and_give_items_to_noteblock";
         const json::Value *sound = component.get("throw_sound");
-        return std::make_unique<GiveItemsToOwnerGoal>(
+        return std::make_unique<GiveItemsGoal>(
                 mob.getMovementSpeed() * numberOf(component, "run_speed", 1.0f),
-                numberOf(component, "reach_mob_distance", 3.0f), numberOf(component, "throw_force", 0.2f),
+                numberOf(component, noteBlock ? "reach_block_distance" : "reach_mob_distance", 3.0f),
+                numberOf(component, "throw_force", 0.2f),
                 numberOf(component, "vertical_throw_mul", 1.5f), sound == nullptr ? "charge" : sound->string(),
-                cloneOf(component.get("on_item_throw")));
+                cloneOf(component.get("on_item_throw")), noteBlock);
     }
 
     if (behavior == "slime_float")
@@ -1514,7 +1516,14 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
 
     if (behavior == "follow_owner")
         return std::make_unique<FollowOwnerGoal>(speed, numberOf(component, "start_distance", FOLLOW_OWNER_START),
-                                                 numberOf(component, "stop_distance", FOLLOW_OWNER_STOP));
+                numberOf(component, "stop_distance", FOLLOW_OWNER_STOP),
+                isFlagSet(component, "ignore_vibration") ? FollowOwnerGoal::Destination::Owner
+                                                        : FollowOwnerGoal::Destination::OwnerUnlessNoteBlock);
+
+    if (behavior == "stay_near_noteblock")
+        return std::make_unique<FollowOwnerGoal>(mob.getMovementSpeed() * numberOf(component, "speed", 1.0f),
+                numberOf(component, "start_distance", 10.0f), numberOf(component, "stop_distance", 2.0f),
+                FollowOwnerGoal::Destination::NoteBlock);
 
     if (behavior == "stay_while_sitting")
         return std::make_unique<SitGoal>();
