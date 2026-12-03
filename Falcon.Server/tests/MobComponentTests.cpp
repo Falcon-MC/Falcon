@@ -7,6 +7,7 @@
 #include "World/Actor/AI/Goal/LayEggGoal.h"
 #include "World/Actor/AI/Goal/PickupItemsGoal.h"
 #include "World/Actor/AI/Goal/PlayDeadGoal.h"
+#include "World/Actor/AI/Goal/RandomLookAroundAndSitGoal.h"
 #include "World/Actor/AI/Goal/RandomSwimGoal.h"
 #include "World/Actor/AI/Goal/SwimUpForBreathGoal.h"
 #include "World/Actor/AI/Goal/SwimWithEntityGoal.h"
@@ -220,6 +221,35 @@ namespace {
         companion.setPosition(Vector3f(8.5f, 100.0f, 2.5f));
         goal.tick(arena.mOwner, dolphin);
         require(!goal.canContinueToUse(arena.mOwner, dolphin), "a dolphin kept following an invalid companion");
+    }
+
+    void camelResumesSittingAfterReload(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &camel = arena.spawn("minecraft:camel", Vector3f(2.5f, 100.0f, 2.5f));
+        camel.startDefinition(arena.mOwner);
+        camel.setOnGround(true);
+        RandomLookAroundAndSitGoal::Settings settings;
+        settings.mProbability = 1.0f;
+        settings.mCooldown = 20;
+        settings.mResumeSitting = true;
+        settings.mMinLookCount = settings.mMaxLookCount = 1;
+        settings.mMinLookTime = settings.mMaxLookTime = 2;
+        RandomLookAroundAndSitGoal sit(settings);
+        require(sit.canUse(arena.mOwner, camel), "the camel could not sit when idle on land");
+        sit.start(arena.mOwner, camel);
+        require(camel.getFlags().get(ActorFlag::Sitting), "the camel had no sitting pose");
+        const Tag saved = camel.saveNbt();
+        sit.tick(arena.mOwner, camel);
+        require(sit.canContinueToUse(arena.mOwner, camel), "the camel stood up on the first look tick");
+        sit.tick(arena.mOwner, camel);
+        require(!sit.canContinueToUse(arena.mOwner, camel), "the camel sat beyond the configured duration");
+        sit.stop(arena.mOwner, camel);
+        require(!camel.getFlags().get(ActorFlag::Sitting) && !sit.canUse(arena.mOwner, camel),
+                "the camel lost its cooldown or remained seated after stopping");
+
+        camel.loadNbt(saved);
+        require(camel.getFlags().get(ActorFlag::Sitting) && !camel.isSitting() && sit.canUse(arena.mOwner, camel),
+                "the camel did not resume its idle sitting pose after loading");
     }
 
     void frogCroaksOnLand(const std::filesystem::path &directory) {
@@ -481,6 +511,7 @@ int main() {
         dolphinFollowsSwimmers(directory);
         dolphinBreachesAtAnOpenSurface(directory);
         axolotlPlaysDeadAfterAllowedDamage(directory);
+        camelResumesSittingAfterReload(directory);
         frogCroaksOnLand(directory);
         frogSwallowsPrey(directory);
         turtleLaysOnSand(directory);
