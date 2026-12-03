@@ -43,6 +43,7 @@ enum class ActorFlag : int {
     HasGravity = 49,
     SpinAttack = 56,
     Swimming = 57,
+    Scared = 68,
     LayingEgg = 60,
     // set for minecraft:block_climber: scaffolding at the feet layer, then the layer below
     InScaffolding = 69,
