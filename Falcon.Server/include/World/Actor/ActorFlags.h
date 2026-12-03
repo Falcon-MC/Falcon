@@ -48,6 +48,7 @@ enum class ActorFlag : int {
     LayingEgg = 60,
     Scared = 68,
     Sneezing = 65,
+    Eating = 63,
     Rolling = 67,
     LyingDown = 64,
     // set for minecraft:block_climber: scaffolding at the feet layer, then the layer below
@@ -119,6 +120,7 @@ public:
     static const int32_t CONTAINER_STRENGTH_DATA_ID = 46;
     static const int32_t STRENGTH_DATA_ID = 75;
     static const int32_t MAX_STRENGTH_DATA_ID = 76;
+    static const int32_t EATING_COUNTER_DATA_ID = 91;
     static const int32_t PLAYER_FLAGS_DATA_ID = 26;
     static const int32_t BED_POSITION_DATA_ID = 28;
     static const int32_t BED_ENTER_POSITION_DATA_ID = 133;
