@@ -100,6 +100,7 @@
 #include "World/Actor/AI/Goal/SwellGoal.h"
 #include "World/Actor/AI/Goal/SwimIdleGoal.h"
 #include "World/Actor/AI/Goal/SwimUpForBreathGoal.h"
+#include "World/Actor/AI/Goal/SwimWithEntityGoal.h"
 #include "World/Actor/AI/Goal/SwoopAttackGoal.h"
 #include "World/Actor/AI/Goal/TakeBlockGoal.h"
 #include "World/Actor/AI/Goal/TemptGoal.h"
@@ -1218,6 +1219,22 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         return std::make_unique<FollowMobGoal>(speed, range,
                                                numberOf(component, "stop_distance", FOLLOW_MOB_DEFAULT_STOP_DISTANCE),
                                                cloneOf(component.get("filters")));
+    }
+
+    if (behavior == "swim_with_entity") {
+        SwimWithEntityGoal::Settings settings;
+        settings.mSuccessRate = numberOf(component, "success_rate", settings.mSuccessRate);
+        settings.mChanceToStop = numberOf(component, "chance_to_stop", settings.mChanceToStop);
+        settings.mCheckInterval = std::max(1, secondsToTicks(numberOf(component, "state_check_interval", 0.5f)));
+        settings.mCatchUpDistance = numberOf(component, "catch_up_threshold", settings.mCatchUpDistance);
+        settings.mMatchDirectionDistance =
+                numberOf(component, "match_direction_threshold", settings.mMatchDirectionDistance);
+        settings.mCatchUpMultiplier = numberOf(component, "catch_up_multiplier", settings.mCatchUpMultiplier);
+        settings.mSpeedMultiplier = numberOf(component, "speed_multiplier", settings.mSpeedMultiplier);
+        settings.mSearchRange = numberOf(component, "search_range", settings.mSearchRange);
+        settings.mStopDistance = numberOf(component, "stop_distance", settings.mStopDistance);
+        settings.mEntries = targetEntries(component);
+        return std::make_unique<SwimWithEntityGoal>(std::move(settings));
     }
 
     if (behavior == "float_wander")
