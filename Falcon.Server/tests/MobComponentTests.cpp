@@ -18,6 +18,7 @@
 #include "World/Actor/AI/Goal/SwimUpForBreathGoal.h"
 #include "World/Actor/AI/Goal/SwimWithEntityGoal.h"
 #include "World/Actor/AI/Goal/TimerFlagGoal.h"
+#include "World/Actor/Component/GoalSelectorComponent.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/EntityFilter.h"
 #include "World/Actor/Definition/KnockbackRules.h"
@@ -507,6 +508,73 @@ namespace {
                 "the frog did not finish swallowing the prey");
     }
 
+    void aquaticGoalsRunThroughTheRegistry(const std::filesystem::path &directory) {
+        const auto packRoot = directory / "managed-aquatic-goals";
+        std::filesystem::create_directories(packRoot / "entities");
+        std::ofstream(packRoot / "entities" / "frog.json") << R"({
+            "minecraft:entity": {
+                "description": {"identifier": "minecraft:frog"},
+                "components": {
+                    "minecraft:behavior.eat_mob": {
+                        "priority": 0, "reach_mob_distance": 1.75, "eat_animation_time": 0.1, "pull_in_force": 0.75
+                    }
+                }
+            }
+        })";
+        std::ofstream(packRoot / "entities" / "dolphin.json") << R"({
+            "minecraft:entity": {
+                "description": {"identifier": "minecraft:dolphin"},
+                "components": {
+                    "minecraft:navigation.swim": {"can_swim": true, "can_walk": false},
+                    "minecraft:behavior.swim_with_entity": {
+                        "priority": 0, "success_rate": 1.0, "search_range": 6.0, "stop_distance": 1.0,
+                        "state_check_interval": 0.05, "chance_to_stop": 1.0
+                    }
+                }
+            }
+        })";
+        BehaviorPack pack;
+        pack.mPath = packRoot.string();
+        EntityDefinitions::loadPacks({pack});
+        {
+            Arena arena(directory);
+            for (int32_t x = 1; x <= 4; ++x)
+                arena.mLevel->setBlockState(x, 99, 2, BlockState("minecraft:stone"));
+            for (int32_t x = 9; x <= 15; ++x) {
+                for (int32_t z = 1; z <= 3; ++z) {
+                    for (int32_t y = 99; y <= 102; ++y)
+                        arena.mLevel->setBlockState(x, y, z, BlockState("minecraft:water"));
+                }
+            }
+
+            auto &frog = arena.spawn("minecraft:frog", Vector3f(2.5f, 100.0f, 2.5f));
+            auto &cube = static_cast<AbstractSlimeActor &>(
+                    arena.spawn("minecraft:magma_cube", Vector3f(3.5f, 100.0f, 2.5f)));
+            cube.setSizeVariant(AbstractSlimeActor::SMALL_SIZE);
+            cube.removeBehaviors(arena.mOwner);
+            const int64_t prey = cube.getUniqueId();
+            require(frog.setTarget(arena.mOwner, cube.getRuntimeId()), "the managed frog rejected its prey");
+
+            auto &dolphin = arena.spawn("minecraft:dolphin", Vector3f(10.5f, 100.0f, 2.5f));
+            auto &companion = arena.spawn("minecraft:cod", Vector3f(14.5f, 100.0f, 2.5f));
+            companion.removeBehaviors(arena.mOwner);
+            arena.mOwner.tickActors();
+            require(frog.getLevelEntity().all_of<GoalSelectorComponent>()
+                            && frog.getFlags().get(ActorFlag::EatingMob) && cube.getMotion().x < 0.0f,
+                    "the frog's registered goal did not start its tongue attack");
+            require(dolphin.getLevelEntity().all_of<GoalSelectorComponent>() && !dolphin.getNavigation().isDone(),
+                    "the dolphin's registered goal did not navigate toward its companion");
+
+            for (int32_t tick = 0; tick < 4; ++tick) {
+                ServerTickProbe::advance(arena.mOwner);
+                arena.mOwner.tickActors();
+            }
+            require(arena.mOwner.getActor(prey) == nullptr && !frog.getFlags().get(ActorFlag::EatingMob),
+                    "the registered frog goal did not finish and release its prey");
+        }
+        EntityDefinitions::loadPacks({});
+    }
+
     void frogBreedingEnablesEggLaying(const std::filesystem::path &directory) {
         Arena arena(directory);
         const NetworkIdentifier id("frog breeder", 99);
@@ -966,6 +1034,7 @@ int main() {
         foxNapsWhenSafe(directory);
         frogCroaksOnLand(directory);
         frogSwallowsPrey(directory);
+        aquaticGoalsRunThroughTheRegistry(directory);
         turtleLaysOnSand(directory);
         frogBreedingEnablesEggLaying(directory);
         frogLaysOverSourceWater(directory);
