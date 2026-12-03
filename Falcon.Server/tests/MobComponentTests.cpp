@@ -2,6 +2,7 @@
 #include "Server/PropertiesSettings.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/AI/Goal/BreedGoal.h"
+#include "World/Actor/AI/Goal/EatCarriedItemGoal.h"
 #include "World/Actor/AI/Goal/EatMobGoal.h"
 #include "World/Actor/AI/Goal/GiveItemsGoal.h"
 #include "World/Actor/AI/Goal/LayEggGoal.h"
@@ -16,6 +17,7 @@
 #include "World/Actor/Definition/KnockbackRules.h"
 #include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Mob/Hostile/AbstractSlimeActor.h"
+#include "World/Actor/Mob/Component/MobShareables.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Mob/Passive/AllayActor.h"
 #include "World/Actor/AI/Goal/SearchAndDigGoal.h"
@@ -268,6 +270,27 @@ namespace {
         camel.loadNbt(saved);
         require(camel.getFlags().get(ActorFlag::Sitting) && !camel.isSitting() && sit.canUse(arena.mOwner, camel),
                 "the camel did not resume its idle sitting pose after loading");
+    }
+
+    void foxCarriesItemsAndEatsFood(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &fox = arena.spawn("minecraft:fox", Vector3f(2.5f, 100.0f, 2.5f));
+        fox.setOnGround(true);
+        const ItemStack cobblestone = arena.mOwner.createItemStack("minecraft:cobblestone", 1);
+        require(MobShareables::wants(arena.mOwner, fox, cobblestone)
+                        && MobShareables::take(arena.mOwner, fox, cobblestone),
+                "the fox ignored an unlisted item while its mouth was free");
+        EatCarriedItemGoal immediate(0);
+        require(!immediate.canUse(arena.mOwner, fox), "the fox treated cobblestone as food");
+
+        const ItemStack food = arena.mOwner.createItemStack("minecraft:glow_berries", 1);
+        require(MobShareables::wants(arena.mOwner, fox, food) && MobShareables::take(arena.mOwner, fox, food),
+                "the fox did not replace an unlisted item with preferred food");
+        EatCarriedItemGoal delayed(20);
+        require(!delayed.canUse(arena.mOwner, fox), "the fox ate before its delay elapsed");
+        require(immediate.canUse(arena.mOwner, fox), "the fox did not recognize the food it carried");
+        immediate.start(arena.mOwner, fox);
+        require(fox.getEquipment().getSlot(MobEquipment::MAINHAND).isAir(), "eating did not free the fox's mouth");
     }
 
     void frogCroaksOnLand(const std::filesystem::path &directory) {
@@ -530,6 +553,7 @@ int main() {
         dolphinBreachesAtAnOpenSurface(directory);
         axolotlPlaysDeadAfterAllowedDamage(directory);
         camelResumesSittingAfterReload(directory);
+        foxCarriesItemsAndEatsFood(directory);
         frogCroaksOnLand(directory);
         frogSwallowsPrey(directory);
         turtleLaysOnSand(directory);
