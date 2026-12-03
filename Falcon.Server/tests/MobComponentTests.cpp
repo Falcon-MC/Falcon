@@ -27,6 +27,7 @@
 #include "World/Actor/MobEffect.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/FrogSpawnBlock.h"
+#include "World/Level/Block/Actor/JukeboxBlockActor.h"
 #include "World/Level/Block/Actor/ChestBlockActor.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Chunk/LevelChunk.h"
@@ -139,6 +140,42 @@ namespace {
                         && player.getInventory().getItemInHand().mCount == 1
                         && allay.getEquipment().getSlot(MobEquipment::MAINHAND).isAir(),
                 "the allay did not return its reference item and release its owner");
+    }
+
+    void dancingAllaysDuplicateOnce(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        const NetworkIdentifier id("allay-dancer", 9003);
+        ServerPlayer &player = arena.mOwner.getPlayers().try_emplace(id, id, 9003).first->second;
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.moveToLevel(*arena.mLevel);
+        player.setPosition(Vector3f(3.5f, 100.0f, 2.5f));
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.getInventoryManager().attach(&player, &arena.mOwner);
+        player.getInventory().setItemInHand(arena.mOwner.createItemStack("minecraft:amethyst_shard", 3));
+
+        MobActor &allay = arena.spawn("minecraft:allay", Vector3f(2.5f, 100.0f, 2.5f));
+        const Vector3i position(4, 100, 2);
+        arena.mLevel->setBlockState(position.x, position.y, position.z, BlockState("minecraft:jukebox"));
+        auto &jukebox = arena.mLevel->getBlockActors().getOrCreate<JukeboxBlockActor>(position);
+        jukebox.setRecord(arena.mOwner.createItemStack("minecraft:music_disc_cat", 1), true);
+
+        const size_t initialActors = arena.mOwner.getActors().size();
+        require(allay.onInteract(arena.mOwner, player) && arena.mOwner.getActors().size() == initialActors + 1
+                        && player.getInventory().getItemInHand().mCount == 2,
+                "the allay did not duplicate and take one amethyst shard");
+        std::vector<AllayActor *> dancers;
+        for (auto &entry: arena.mOwner.getActors()) {
+            if (auto *dancer = dynamic_cast<AllayActor *>(entry.second.get()))
+                dancers.push_back(dancer);
+        }
+        for (AllayActor *dancer: dancers) {
+            const Tag saved = dancer->saveNbt();
+            require(saved.getInt("AllayDuplicationCooldown", 0) == 6000, "an allay failed to save its cooldown");
+            dancer->loadNbt(saved);
+            require(dancer->onInteract(arena.mOwner, player), "an allay ignored the cooldown interaction");
+        }
+        require(arena.mOwner.getActors().size() == initialActors + 1 && player.getInventory().getItemInHand().mCount == 2,
+                "an allay duplicated again during its saved cooldown");
     }
 
     void dolphinSurfacesForBreath(const std::filesystem::path &directory) {
@@ -594,6 +631,7 @@ int main() {
         ServerPaths::setRoot(directory);
         EntityDefinitions::initialize();
         allayCollectsAndReturnsMatchingItems(directory);
+        dancingAllaysDuplicateOnce(directory);
         dolphinSurfacesForBreath(directory);
         dolphinFollowsSwimmers(directory);
         dolphinBreachesAtAnOpenSurface(directory);
