@@ -1662,6 +1662,17 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         return std::make_unique<MoveToBlockGoal>(std::move(settings));
     }
 
+    if (behavior == "stroll_towards_village") {
+        MoveToVillageGoal::Settings settings;
+        settings.mSpeed = speed;
+        settings.mCooldownTicks = secondsToTicks(numberOf(component, "cooldown_time", 8.0f));
+        settings.mGoalRadius = numberOf(component, "goal_radius", 1.5f);
+        settings.mFollowRange = followRange(mob);
+        settings.mSearchRadius = (int32_t) numberOf(component, "search_range", 0.0f);
+        settings.mStrollChance = numberOf(component, "start_chance", 1.0f);
+        return std::make_unique<MoveToVillageGoal>(settings);
+    }
+
     if (behavior == "move_to_village") {
         // the game drops the cooldown's fraction of a second before converting to ticks; search_range only
         // seeds the closest-village search, which takes its first candidate regardless
