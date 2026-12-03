@@ -65,6 +65,7 @@
 #include "World/Actor/AI/Goal/MoveTowardsDwellingRestrictionGoal.h"
 #include "World/Actor/AI/Goal/MoveTowardsHomeRestrictionGoal.h"
 #include "World/Actor/AI/Goal/MoveTowardsTargetGoal.h"
+#include "World/Actor/AI/Goal/NapGoal.h"
 #include "World/Actor/AI/Goal/NearestAttackableTargetGoal.h"
 #include "World/Actor/AI/Goal/OcelotAttackGoal.h"
 #include "World/Actor/AI/Goal/OcelotSitOnBlockGoal.h"
@@ -1526,6 +1527,20 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
 
     if (behavior == "flee_sun")
         return std::make_unique<FleeSunGoal>(speed);
+
+    if (behavior == "find_cover")
+        return std::make_unique<FleeSunGoal>(speed, secondsToTicks(numberOf(component, "cooldown_time", 0.0f)));
+
+    if (behavior == "nap") {
+        NapGoal::Settings settings;
+        settings.mConditions = cloneOf(component.get("can_nap_filters"));
+        settings.mWakeExceptions = cloneOf(component.get("wake_mob_exceptions"));
+        settings.mMinCooldown = secondsToTicks(numberOf(component, "cooldown_min", 0.0f));
+        settings.mMaxCooldown = secondsToTicks(numberOf(component, "cooldown_max", 0.0f));
+        settings.mDetectDistance = numberOf(component, "mob_detect_dist", settings.mDetectDistance);
+        settings.mDetectHeight = numberOf(component, "mob_detect_height", settings.mDetectHeight);
+        return std::make_unique<NapGoal>(std::move(settings));
+    }
 
     if (behavior == "breed")
         return std::make_unique<BreedGoal>(speed);

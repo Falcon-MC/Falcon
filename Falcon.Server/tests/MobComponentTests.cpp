@@ -5,6 +5,7 @@
 #include "World/Actor/AI/Goal/EatMobGoal.h"
 #include "World/Actor/AI/Goal/GiveItemsGoal.h"
 #include "World/Actor/AI/Goal/LayEggGoal.h"
+#include "World/Actor/AI/Goal/NapGoal.h"
 #include "World/Actor/AI/Goal/PickupItemsGoal.h"
 #include "World/Actor/AI/Goal/PlayDeadGoal.h"
 #include "World/Actor/AI/Goal/RandomLookAroundAndSitGoal.h"
@@ -270,6 +271,27 @@ namespace {
                 "the camel did not resume its idle sitting pose after loading");
     }
 
+    void foxNapsWhenSafe(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &fox = arena.spawn("minecraft:fox", Vector3f(2.5f, 100.0f, 2.5f));
+        arena.spawn("minecraft:fox", Vector3f(3.5f, 100.0f, 2.5f));
+        fox.setOnGround(true);
+        NapGoal::Settings settings;
+        settings.mMinCooldown = settings.mMaxCooldown = 20;
+        settings.mConditions = json::parse(R"({"test":"on_ground","subject":"self","value":true})");
+        settings.mWakeExceptions = json::parse(R"({"test":"is_family","subject":"other","value":"fox"})");
+        NapGoal nap(settings);
+        require(nap.canUse(arena.mOwner, fox), "a nearby fox prevented an otherwise safe nap");
+        nap.start(arena.mOwner, fox);
+        require(fox.getFlags().get(ActorFlag::Sleeping), "the fox did not set its sleeping pose");
+        fox.setOnGround(false);
+        require(!nap.canContinueToUse(arena.mOwner, fox), "the fox did not wake when the nap conditions changed");
+        nap.stop(arena.mOwner, fox);
+        fox.setOnGround(true);
+        require(!fox.getFlags().get(ActorFlag::Sleeping) && !nap.canUse(arena.mOwner, fox),
+                "the fox remained asleep or ignored its nap cooldown");
+    }
+
     void frogCroaksOnLand(const std::filesystem::path &directory) {
         Arena arena(directory);
         MobActor &frog = arena.spawn("minecraft:frog", Vector3f(2.5f, 100.0f, 2.5f));
@@ -530,6 +552,7 @@ int main() {
         dolphinBreachesAtAnOpenSurface(directory);
         axolotlPlaysDeadAfterAllowedDamage(directory);
         camelResumesSittingAfterReload(directory);
+        foxNapsWhenSafe(directory);
         frogCroaksOnLand(directory);
         frogSwallowsPrey(directory);
         turtleLaysOnSand(directory);
