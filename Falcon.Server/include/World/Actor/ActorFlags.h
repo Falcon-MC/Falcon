@@ -41,6 +41,7 @@ enum class ActorFlag : int {
     CanDash = 46,
     HasCollision = 48,
     HasGravity = 49,
+    Dancing = 51,
     SpinAttack = 56,
     Swimming = 57,
     Bribed = 58,
