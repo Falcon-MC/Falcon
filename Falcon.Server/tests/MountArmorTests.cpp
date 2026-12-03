@@ -1,9 +1,11 @@
 #include "Network/ServerNetworkHandler.h"
+#include "Scripting/BehaviorPackManager.h"
 #include "Server/PropertiesSettings.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/ActorDamageSource.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Mob/Passive/CowActor.h"
 #include "World/Actor/Player/ArmorProtection.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Inventory/Container.h"
@@ -242,6 +244,88 @@ namespace {
         MobActor &wolf = arena.spawn("minecraft:wolf", "minecraft:spawn_wild_adult");
         require(wolf.getInventoryCapacity() == 0, "a mob without an inventory got slots");
     }
+
+    void compiledEquippableSlots(Arena &arena, const std::filesystem::path &directory) {
+        const auto packRoot = directory / "equippable-pack";
+        std::filesystem::create_directories(packRoot / "entities");
+        {
+            std::ofstream out(packRoot / "entities" / "equippable.json");
+            out << R"({
+                "minecraft:entity": {
+                    "description": {"identifier": "test:equippable"},
+                    "components": {
+                        "minecraft:inventory": {"container_type": "horse", "inventory_size": 80},
+                        "minecraft:equippable": {"slots": [
+                            {"slot": 1, "accepted_items": [{"item": "minecraft:wool:14"}], "on_equip": "test:switch"},
+                            {"slot": 17, "on_equip": "test:unexpected"},
+                            {"accepted_items": false},
+                            null
+                        ]}
+                    },
+                    "component_groups": {
+                        "replacement": {"minecraft:equippable": {"slots": [
+                            {"slot": 1, "on_unequip": {"event": "test:unequip", "target": "self"}},
+                            {"on_equip": {"event": "test:replacement", "target": "self"}}
+                        ]}},
+                        "large": {"minecraft:equippable": {"slots": [)";
+            for (int i = 0; i < 65; ++i)
+                out << (i == 0 ? "{}" : ",{}");
+            out << R"(]}},
+                        "malformed": {"minecraft:equippable": {"slots": {}}}
+                    },
+                    "events": {
+                        "test:switch": {"add": {"component_groups": ["replacement"]}},
+                        "test:replacement": {"add": {"component_groups": ["replacement_fired"]}},
+                        "test:unequip": {"add": {"component_groups": ["unequip_fired"]}},
+                        "test:unexpected": {"add": {"component_groups": ["unexpected"]}}
+                    }
+                }
+            })";
+        }
+        BehaviorPack pack;
+        pack.mPath = packRoot.string();
+        EntityDefinitions::loadPacks({pack});
+        {
+            CowActor mob(9100, "test:equippable");
+            mob.moveToLevel(*arena.mLevel);
+            Container &inventory = mob.getInventoryContainer();
+            const auto red = stack("minecraft:red_wool");
+            const auto blue = stack("minecraft:blue_wool");
+            require(mob.getEquippableSlotCount() == 4 && inventory.getEquipmentSlotCount() == 4,
+                    "malformed entries shifted the slot array");
+            require(inventory.canHoldInSlot(0, red) && !inventory.canHoldInSlot(0, blue),
+                    "the accepted item filter did not resolve a specific legacy variant");
+            require(inventory.canHoldInSlot(1, blue) && !inventory.canHoldInSlot(2, blue)
+                            && inventory.canHoldInSlot(3, blue),
+                    "the slot filters lost the distinction between absent and malformed accepted items");
+
+            auto before = mob.getEquippableItems();
+            inventory.setContainerItem(0, red);
+            inventory.setContainerItem(1, blue);
+            require(mob.getEquipment().getSlot(MobEquipment::BODY).mDefinition == red.mDefinition
+                            && mob.getEquipment().getInventoryItem(0).isAir() && holds(inventory, 1, "minecraft:blue_wool"),
+                    "the body slot or inventory slot used its declared number as an array index");
+            ServerPlayer &changer = arena.player(9101);
+            mob.onEquippableItemsChanged(arena.mOwner, before, &changer);
+            require(mob.hasComponentGroup("replacement_fired") && !mob.hasComponentGroup("unexpected"),
+                    "the second slot did not use the component group selected by the first slot's event");
+
+            before = mob.getEquippableItems();
+            inventory.setContainerItem(0, ItemStack::air());
+            mob.onEquippableItemsChanged(arena.mOwner, before, &changer);
+            require(mob.hasComponentGroup("unequip_fired"), "emptying the body slot skipped the replacement unequip event");
+
+            mob.addComponentGroup("large");
+            require(mob.getEquippableSlotCount() == 65 && inventory.getEquipmentSlotCount() == 64
+                            && mob.getEquippableItems().size() == 64,
+                    "the mount slot cap changed the full definition count");
+            mob.addComponentGroup("malformed");
+            require(mob.getComponent("minecraft:equippable") != nullptr && mob.getEquippableSlotCount() == 0
+                            && inventory.getEquipmentSlotCount() == 0 && mob.getEquippableItems().empty(),
+                    "a malformed slots object changed the JSON facade or exposed slots");
+        }
+        EntityDefinitions::loadPacks({});
+    }
 }
 
 int main() {
@@ -261,6 +345,7 @@ int main() {
         wolfArmorInteractions(arena);
         bodySaved(arena);
         mountWindow(arena);
+        compiledEquippableSlots(arena, directory);
         std::cout << "mount armor checks passed\n";
     } catch (const std::exception &error) {
         std::cout << error.what() << '\n';

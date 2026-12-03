@@ -6,11 +6,8 @@
 
 #include "World/Actor/ActorDamageSource.h"
 
-#include "World/Actor/AI/Control/JumpControl.h"
-#include "World/Actor/AI/Control/LookControl.h"
-#include "World/Actor/AI/Control/MoveControl.h"
 #include "World/Actor/AI/Goal/GoalSelector.h"
-#include "World/Actor/AI/Navigation/PathNavigation.h"
+#include "World/Actor/Component/MobMovementControlComponent.h"
 #include "World/Actor/ActorCategory.h"
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/ActorSize.h"
@@ -20,7 +17,10 @@
 #include "World/Actor/Mob/Component/MobBreathingComponent.h"
 #include "World/Actor/Mob/Component/MobDefinitionComponent.h"
 #include "World/Actor/Mob/Component/MobSensorStateComponent.h"
+#include "World/Actor/Mob/Component/MobBreedingStateComponent.h"
+#include "World/Actor/Mob/Component/MobTamingStateComponent.h"
 #include "World/Actor/Mob/Component/MobEquipmentChanged.h"
+#include "World/Actor/Mob/Component/MobEquipmentComponent.h"
 #include "World/Actor/Mob/Component/MobExplode.h"
 #include "World/Actor/ActorLeash.h"
 #include "World/Actor/Mob/Component/MobAnger.h"
@@ -53,7 +53,6 @@ class Level;
 class LootTable;
 class MobEntitySpawner;
 class ServerNetworkHandler;
-struct MobMovementControls;
 class ServerPlayer;
 
 class MobActor : public ServerActor {
@@ -214,11 +213,11 @@ public:
     void causeFallDamage(ServerNetworkHandler &owner, float distance) override;
 
     float absorbDamage(float amount, const ActorDamageSource &source) const override {
-        return mEquipment.absorbDamage(amount, source);
+        return getEquipment().absorbDamage(amount, source);
     }
 
     void hurtArmor(ServerNetworkHandler &owner, float amount, const ActorDamageSource &source) override {
-        mEquipment.hurtArmor(owner, *this, amount, source);
+        getEquipment().hurtArmor(owner, *this, amount, source);
     }
 
     bool ignoresMovementSlowdown(const std::string &blockName) const override;
@@ -370,7 +369,7 @@ public:
     }
 
     bool isInLove() const {
-        return mLoveTicks > 0;
+        return _breedingState().mLoveTicks > 0;
     }
 
     void finishBreeding(ServerNetworkHandler &owner);
@@ -408,21 +407,21 @@ public:
     void inheritOwner(ServerNetworkHandler &owner, const MobActor &firstParent, const MobActor &secondParent);
 
     bool isTamed() const {
-        return mOwnerId != NO_OWNER || !mLegacyOwnerName.empty() || mOwnerless;
+        return mTamingState->mOwnerId != NO_OWNER || !mTamingState->mLegacyOwnerName.empty() || mTamingState->mOwnerless;
     }
 
     int64_t getOwnerId() const {
-        return mOwnerId;
+        return mTamingState->mOwnerId;
     }
 
     bool isOwnedBy(const Actor &actor) const {
-        return mOwnerId != NO_OWNER && actor.getUniqueId() == mOwnerId;
+        return mTamingState->mOwnerId != NO_OWNER && actor.getUniqueId() == mTamingState->mOwnerId;
     }
 
-    static constexpr int64_t NO_OWNER = -1;
+    static constexpr int64_t NO_OWNER = MobTamingStateComponent::NO_OWNER;
 
     bool isSitting() const {
-        return mSitting;
+        return mTamingState->mSitting;
     }
 
     // a bell rang close by: it hides until its hide goal is done with it
@@ -535,11 +534,11 @@ public:
     void useSpawnEquipment(ServerNetworkHandler &owner, const std::string &table, float dropChance);
 
     MobEquipment &getEquipment() {
-        return mEquipment;
+        return *mEquipment;
     }
 
     const MobEquipment &getEquipment() const {
-        return mEquipment;
+        return *mEquipment;
     }
 
     ActorLeash &getLeash() {
@@ -622,6 +621,9 @@ public:
     // the minecraft:inventory slots, the equippable body slot read from the worn body armor
     Container &getInventoryContainer();
 
+    // All entries in the active definition, including slots outside the mount window's limit.
+    size_t getEquippableSlotCount() const;
+
     // the items of the equippable slots, by slot number, to compare after a window change
     std::vector<ItemStack> getEquippableItems() const;
 
@@ -682,7 +684,7 @@ public:
     }
 
     RideControlState &getRideControl() {
-        return mRideControl;
+        return mMovementControls->mRideControl;
     }
 
 protected:
@@ -755,6 +757,7 @@ private:
         MobActor &mMob;
     };
 
+    friend class MobEquipmentChanged;
     friend class RideControlSystem;
     friend class RideControlProbe;
 
@@ -812,6 +815,14 @@ private:
 
     void _markComponentsChanged();
     ActorSize _resolveDefinitionSize(const ActorSize &fallback) const;
+
+    MobBreedingStateComponent &_breedingState() {
+        return *mBreedingState;
+    }
+
+    const MobBreedingStateComponent &_breedingState() const {
+        return *mBreedingState;
+    }
 
     void _tickLifecycle(ServerNetworkHandler &owner);
 
@@ -915,7 +926,7 @@ private:
 
     // by place in the definition's list: the game keeps the equippable items at the head of the inventory in
     // that order, whatever "slot" says (the llama's only slot is numbered 1 and sits first)
-    const json::Value *_equippableSlot(int32_t index) const;
+    const EntityDefinitions::Equippable::Slot *_equippableSlot(int32_t index) const;
 
     // "slot" 1 is the body armor, the one worn and shown
     bool _isBodySlot(int32_t index) const;
@@ -950,15 +961,11 @@ private:
     GoalSelector *mGoalSelector = nullptr;
     bool mTargetAcquired = false;
     bool mTargetEscaped = false;
-    int32_t mLoveTicks = 0;
-    int32_t mBreedCooldown = 0;
+    MobBreedingStateComponent mDetachedBreedingState;
+    MobBreedingStateComponent *mBreedingState = &mDetachedBreedingState;
     int32_t mInteractCooldown = 0;
-    int32_t mAgeTicks = 0;
-    int64_t mOwnerId = NO_OWNER;
-    std::string mLegacyOwnerName;
-    bool mOwnerless = false;
-    int64_t mSyncedOwnerId = NO_OWNER;
-    bool mSitting = false;
+    MobTamingStateComponent mDetachedTamingState;
+    MobTamingStateComponent *mTamingState = &mDetachedTamingState;
     std::optional<int32_t> mColor;
     bool mHeardBell = false;
     bool mGoalsRegistered = false;
@@ -1019,19 +1026,19 @@ private:
     uint64_t mSyncedTargetRuntimeId = 0;
     std::shared_ptr<MobMovementControls> mDetachedMovementControls;
     MobMovementControls *const mMovementControls = mDetachedMovementControls.get();
-    MobEquipment mEquipment;
+    MobEquipmentComponent mDetachedEquipment;
+    MobEquipment *const mEquipment = mDetachedEquipment.mEquipment.get();
     MobEconomy mEconomy;
     bool _isMountInventory() const;
     int _equippableSlotCount() const;
-    int mLoadedInventoryStrength = -1;
+    MobEquipmentComponent &_equipmentState();
+    const MobEquipmentComponent &_equipmentState() const;
     InventoryView mInventoryView{*this};
     std::shared_ptr<MobEntitySpawner> mDetachedEntitySpawner;
     std::optional<MobSensorStateComponent> mDetachedSensors;
-    int32_t mTemper = 0;
     mutable float mRolledMovementSpeed = -1.0f;
     float mMovementModifier = 0.0f;
     mutable float mRolledJumpStrength = -1.0f;
-    RideControlState mRideControl;
     MobAnger mAnger;
     MobAngerLevel mAngerLevel;
     MobEffectAuraStateComponent mDetachedEffectAura;
@@ -1044,7 +1051,7 @@ private:
     ActorLeash mLeash;
     MobAreaAttack mAreaAttack;
     MobExplode mExplode;
-    MobEquipmentChanged mEquipmentChanged;
+    MobEquipmentChangedComponent mDetachedEquipmentChanged;
     int32_t mCelebrationTicks = 0;
     int32_t mCelebrationSoundTicks = 0;
     MobBreathingComponent mDetachedBreathing;

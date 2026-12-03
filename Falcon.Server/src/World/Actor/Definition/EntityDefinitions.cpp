@@ -7,6 +7,7 @@
 #include "World/Actor/DamageCause.h"
 #include "World/Actor/MobEffect.h"
 #include "World/Actor/Definition/EntityFilter.h"
+#include "World/Actor/Mob/MobEquipment.h"
 #include "World/Actor/Movement/PushableByEntity.h"
 #include "EntityDefinitionsJson.h"
 
@@ -44,7 +45,7 @@ namespace {
                                       "minecraft:input_ground_controlled", "minecraft:free_camera_controlled",
                                       "minecraft:underwater_movement", "minecraft:flying_speed",
                                       "minecraft:behavior.controlled_by_player", "minecraft:can_power_jump",
-                                      "minecraft:dash_action"};
+                                      "minecraft:dash_action", "minecraft:on_equipment_changed"};
     static_assert(BUILTIN_NAMES.size() == (size_t) ComponentId::Count);
 
     struct ComponentIds {
@@ -359,9 +360,18 @@ namespace {
                 break;
             }
             case ComponentId::Equippable: {
-                const auto *slots = data.get("slots");
-                result.mFields = EntityDefinitions::Equippable{
-                    slots != nullptr && slots->isArray() ? slots->mArray.size() : 0};
+                constexpr int32_t BODY_SLOT = 1;
+                auto &entries = result.mFields.emplace<EntityDefinitions::Equippable>().mSlots;
+                if (const auto *slots = data.get("slots"); slots != nullptr && slots->isArray()) {
+                    entries.reserve(slots->mArray.size());
+                    for (const auto &slot: slots->mArray) {
+                        const auto *number = slot->get("slot");
+                        const auto *accepted = slot->get("accepted_items");
+                        entries.push_back({number != nullptr && number->integer(-1) == BODY_SLOT,
+                            accepted == nullptr ? std::nullopt : std::optional<BehaviorItems>(std::in_place, accepted),
+                            slot->get("on_equip"), slot->get("on_unequip")});
+                    }
+                }
                 break;
             }
             case ComponentId::Ageable: {
@@ -416,6 +426,19 @@ namespace {
             case ComponentId::Rideable:
                 result.mFields = compileRideable(data);
                 break;
+            case ComponentId::OnEquipmentChanged: {
+                auto &events = result.mFields.emplace<EntityDefinitions::OnEquipmentChanged>();
+                if (const auto *slots = data.get("slots"); slots != nullptr && slots->isArray()) {
+                    events.reserve(slots->mArray.size());
+                    for (const auto &slot: slots->mArray) {
+                        const auto *name = slot->get("slot");
+                        const int index = name == nullptr ? -1 : MobEquipment::slotIndexOf(name->string());
+                        if (index >= 0 && index < MobEquipment::SLOT_COUNT)
+                            events.push_back({index, slot->get("on_equip"), slot->get("on_unequip")});
+                    }
+                }
+                break;
+            }
             case ComponentId::Strength:
                 result.mFields = EntityDefinitions::Strength{number(data.get("value")).value_or(0.0f),
                     number(data.get("max")).value_or(5.0f)};

@@ -1,5 +1,6 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/Player/FogStack.h"
+#include "World/Actor/Player/PlayerInventoryComponent.h"
 #include "Network/ConnectionRequest.h"
 #include "World/Actor/Movement/MovementConstants.h"
 
@@ -38,6 +39,9 @@
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "Server/Localization.h"
 #include "World/Item/ItemProperties.h"
+
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -216,6 +220,20 @@ const std::vector<ActorPropertyDescription> *ServerPlayer::getPropertySchema() {
 EntityProperties ServerPlayer::getNetworkProperties() const {
     const std::vector<ActorPropertyDescription> *schema = getPropertySchema();
     return schema == nullptr ? EntityProperties() : mPropertyValues.toNetwork(*schema);
+}
+
+void ServerPlayer::_transferLevelEntityState(entt::handle destination) const {
+    const auto source = getLevelEntity();
+    destination.emplace<PlayerInventoryComponent>(
+            source ? source.get<PlayerInventoryComponent>().mInventory : mDetachedInventory);
+}
+
+void ServerPlayer::_commitLevelEntityState() noexcept {
+    mDetachedInventory.reset();
+}
+
+void ServerPlayer::_detachLevelEntityState() noexcept {
+    mDetachedInventory = getLevelEntity().get<PlayerInventoryComponent>().mInventory;
 }
 
 ServerPlayer::ServerPlayer(const NetworkIdentifier &id, uint64_t runtimeId, PacketSender *sender)

@@ -32,7 +32,7 @@ public:
         Ageable, Breedable, IsBaby, LookedAt, Variant, MarkVariant, SkinId, SpawnEntity,
         Rideable, EffectAura, Teleport, Heartbeat, AmbientSoundInterval, BandwidthOptimization,
         ItemControllable, InputGroundControlled, FreeCameraControlled, UnderwaterMovement,
-        FlyingSpeed, ControlledByPlayer, CanPowerJump, DashAction, Count
+        FlyingSpeed, ControlledByPlayer, CanPowerJump, DashAction, OnEquipmentChanged, Count
     };
 
     struct NumericValue {
@@ -49,7 +49,14 @@ public:
     };
 
     struct Equippable {
-        size_t mSlots = 0;
+        struct Slot {
+            bool mBody;
+            std::optional<BehaviorItems> mAccepted;
+            const json::Value *mOnEquip;
+            const json::Value *mOnUnequip;
+        };
+
+        std::vector<Slot> mSlots;
     };
 
     struct Ageable {
@@ -77,6 +84,14 @@ public:
         bool mAllowSitting = false;
         bool mCausesPregnancy = false;
     };
+
+    struct EquipmentChangedSlot {
+        int32_t mSlot;
+        const json::Value *mOnEquip;
+        const json::Value *mOnUnequip;
+    };
+
+    using OnEquipmentChanged = std::vector<EquipmentChangedSlot>;
 
     struct Strength {
         float mValue = 0.0f;
@@ -320,7 +335,8 @@ public:
                      std::shared_ptr<const Breedable>, std::shared_ptr<const LookedAt>,
                      std::shared_ptr<const PushableByEntityPresets>, VariantValue, SpawnEntity,
                      std::shared_ptr<const Rideable>, EffectAura, Teleport, Heartbeat, AmbientSoundInterval,
-                     BandwidthSettings, ItemControllable, FreeCameraControl, ControlledByPlayer, DashAction> mFields;
+                     BandwidthSettings, ItemControllable, FreeCameraControl, ControlledByPlayer, DashAction,
+                     OnEquipmentChanged> mFields;
     };
 
     using ComponentGroup = std::vector<Component>;

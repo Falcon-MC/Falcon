@@ -4,6 +4,7 @@
 #include "World/Actor/AI/Control/LookControl.h"
 #include "World/Actor/AI/Control/MoveControl.h"
 #include "World/Actor/AI/Navigation/PathNavigation.h"
+#include "World/Actor/Movement/RideControlState.h"
 
 #include <memory>
 
@@ -12,6 +13,7 @@ struct MobMovementControls {
     MoveControl mMove;
     LookControl mLook;
     JumpControl mJump;
+    RideControlState mRideControl;
 };
 
 struct MobMovementControlComponent {

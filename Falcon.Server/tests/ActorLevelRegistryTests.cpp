@@ -6,6 +6,7 @@
 #include "World/Actor/Component/GoalSelectorComponent.h"
 #include "World/Actor/Component/MobMovementControlComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
+#include "World/Actor/Component/ActorOwnerComponent.h"
 #include "World/Actor/Misc/ExperienceOrbActor.h"
 #include "World/Actor/Misc/PaintingActor.h"
 #include "World/Actor/Mob/Hostile/SlimeActor.h"
@@ -892,14 +893,35 @@ namespace {
     }
 
     void movementControlsFollowTheActor() {
+        class TransferProbeSlime final : public SlimeActor {
+        public:
+            using SlimeActor::SlimeActor;
+
+            bool mRejectTransfer = false;
+
+        protected:
+            void _transferLevelEntityState(entt::handle destination) const override {
+                SlimeActor::_transferLevelEntityState(destination);
+                if (mRejectTransfer)
+                    throw std::runtime_error("probe rejected the controls transfer");
+            }
+        };
+
         Level first("control-first", 1);
         std::weak_ptr<MobMovementControls> controls;
         {
-            SlimeActor mob(63, SlimeActor::IDENTIFIER);
+            TransferProbeSlime mob(63, SlimeActor::IDENTIFIER);
             auto &navigation = mob.getNavigation();
             auto &move = mob.getMoveControl();
             auto &look = mob.getLookControl();
             auto &jump = mob.getJumpControl();
+            auto &ride = mob.getRideControl();
+            ride.mInput.mReceived = true;
+            ride.mInput.mForward = 0.5f;
+            ride.mDashChargeTicks = 3;
+            ride.mDashCooldownEndTick = 42;
+            ride.mBoostTicks = 8;
+            ride.mBoostMultiplier = 1.5f;
             const Vector3f target(16.0f, 64.0f, 8.0f);
             navigation.moveTo(target, 0.25f);
             move.setWantedPosition(target, 0.25f);
@@ -909,8 +931,11 @@ namespace {
             const auto verify = [&] {
                 require(&mob.getNavigation() == &navigation && &std::as_const(mob).getNavigation() == &navigation
                                 && &mob.getMoveControl() == &move && &mob.getLookControl() == &look
-                                && &mob.getJumpControl() == &jump,
+                                && &mob.getJumpControl() == &jump && &mob.getRideControl() == &ride,
                         "membership changed a mob control reference");
+                require(ride.mInput.mReceived && ride.mInput.mForward == 0.5f && ride.mDashChargeTicks == 3
+                                && ride.mDashCooldownEndTick == 42 && ride.mBoostTicks == 8,
+                        "membership changed a staged ride input or timer");
                 require(!navigation.isDone() && move.hasWanted() && move.getWantedPosition() == target
                                 && look.hasLookAt(),
                         "membership discarded a pending movement or look request");
@@ -921,12 +946,24 @@ namespace {
             const auto &registered = initial.get<MobMovementControlComponent>().mControls;
             controls = registered;
             require(registered != nullptr && &registered->mNavigation == &navigation && &registered->mMove == &move
-                            && &registered->mLook == &look && &registered->mJump == &jump,
+                            && &registered->mLook == &look && &registered->mJump == &jump
+                            && &registered->mRideControl == &ride,
                     "the mob facade did not use the movement control component");
             verify();
 
             {
                 Level second("control-second", 1, 0, DimensionType::Nether);
+                mob.mRejectTransfer = true;
+                bool rejected = false;
+                try {
+                    mob.moveToLevel(second);
+                } catch (const std::runtime_error &) {
+                    rejected = true;
+                }
+                require(rejected && mob.getLevelEntity() == initial, "a failed controls transfer lost source membership");
+                verify();
+
+                mob.mRejectTransfer = false;
                 mob.moveToLevel(second);
                 const auto moved = mob.getLevelEntity();
                 require(!initial && moved.get<MobMovementControlComponent>().mControls == controls.lock(),
@@ -940,6 +977,18 @@ namespace {
             require(mob.getLevelEntity().get<MobMovementControlComponent>().mControls == controls.lock(),
                     "reattachment did not restore the movement control component");
             verify();
+
+            SlimeActor restored(64, SlimeActor::IDENTIFIER);
+            restored.loadNbt(mob.saveNbt());
+            const auto &loaded = restored.getRideControl();
+            require(!loaded.mInput.mReceived && loaded.mDashChargeTicks == -1 && loaded.mDashCooldownEndTick == -1
+                            && loaded.mBoostTicks == 0 && loaded.mBoostMultiplier == 1.0f,
+                    "transient ride controls persisted in NBT");
+
+            RideControlSystem::reset(mob);
+            require(&mob.getRideControl() == &ride && !ride.mInput.mReceived && ride.mDashChargeTicks == -1
+                            && ride.mDashCooldownEndTick == 42 && ride.mBoostTicks == 8 && ride.mBoostMultiplier == 1.5f,
+                    "reset changed the control reference or failed to preserve the dash cooldown and boost");
         }
         require(controls.expired(), "the movement controls survived actor destruction");
     }
@@ -1213,6 +1262,40 @@ namespace {
                 "a direct mob tick deferred its goal, jump or body rotation");
     }
 
+    void ownerFollowsTheActor() {
+        Level overworld("owner-overworld", 1);
+        SlimeActor actor(41, "minecraft:slime");
+        actor.setOwnerUniqueId(501);
+        actor.moveToLevel(overworld);
+        const auto initial = actor.getLevelEntity();
+        require(initial.get<ActorOwnerComponent>().mUniqueId == 501,
+                "attaching a mob did not preserve the detached owner");
+        initial.get<ActorOwnerComponent>().mUniqueId = 702;
+        require(actor.getOwnerUniqueId() == 702, "registry owner did not reach the mob facade");
+        require(actor.saveNbt().getLong("OwnerNew", 0) == MobActor::NO_OWNER,
+                "the mob save must use the tame owner field");
+        {
+            Level nether("owner-nether", 1, 0, DimensionType::Nether);
+            actor.moveToLevel(nether);
+            require(!initial && actor.getLevelEntity().get<ActorOwnerComponent>().mUniqueId == 702,
+                    "the mob lost its owner during transfer");
+        }
+        require(!actor.getLevelEntity() && actor.getOwnerUniqueId() == 702,
+                "level teardown discarded the detached owner");
+
+        ServerActor ordinary(42, "test:actor");
+        ordinary.moveToLevel(overworld);
+        ordinary.getLevelEntity().get<ActorOwnerComponent>().mUniqueId = 702;
+        const Tag saved = ordinary.saveNbt();
+        require(saved.getLong("OwnerNew", -1) == 702, "registry owner did not reach the ordinary actor save");
+
+        ServerActor restored(43, "test:actor");
+        restored.loadNbt(saved);
+        restored.moveToLevel(overworld);
+        require(restored.getLevelEntity().get<ActorOwnerComponent>().mUniqueId == 702,
+                "loading a detached save discarded the owner");
+    }
+
     void registryFollowsTheLevel() {
         Level destination("registry-destination", 1);
         TestActor incoming(11);
@@ -1286,6 +1369,7 @@ int main() {
         managedMobWithoutGoalsStillRunsTargetSyncAndControls();
         mobAiRequestsRecheckOwnershipAndRegistry();
         directMobAiKeepsItsInlineOrder();
+        ownerFollowsTheActor();
         registryFollowsTheLevel();
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
