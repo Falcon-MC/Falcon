@@ -92,7 +92,7 @@ bool NodeEvaluator::isStandable(int32_t x, int32_t y, int32_t z) {
     if ((ground & Water) != 0 && mOptions->mAvoidWater && !mInWater)
         return false;
 
-    if (mInWater && (float) (y + 1) - mStartY > 1.0f)
+    if (mInWater && !mOptions->mIsAmphibious && (float) (y + 1) - mStartY > 1.0f)
         return false;
 
     if ((ground & (Collides | Water | Lava)) == 0)
