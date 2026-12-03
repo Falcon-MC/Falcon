@@ -1,14 +1,16 @@
 #pragma once
 
+#include "Core/Math/Vector3f.h"
 #include "World/Actor/AI/Goal/Goal.h"
 
 #include <cstdint>
-
-class ServerPlayer;
+#include <optional>
 
 class FollowOwnerGoal : public Goal {
 public:
-    FollowOwnerGoal(float speed, float startDistance, float stopDistance);
+    enum class Destination { Owner, OwnerUnlessNoteBlock, NoteBlock };
+
+    FollowOwnerGoal(float speed, float startDistance, float stopDistance, Destination destination = Destination::Owner);
 
     bool canUse(ServerNetworkHandler &owner, MobActor &mob) override;
 
@@ -21,8 +23,11 @@ public:
     void tick(ServerNetworkHandler &owner, MobActor &mob) override;
 
 private:
+    std::optional<Vector3f> _target(ServerNetworkHandler &owner, MobActor &mob) const;
+
     float mSpeed;
     float mStartDistance;
     float mStopDistance;
+    Destination mDestination;
     int32_t mTicksUntilRepath = 0;
 };
