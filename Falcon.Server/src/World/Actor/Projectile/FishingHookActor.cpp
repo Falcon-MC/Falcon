@@ -313,7 +313,7 @@ void FishingHookActor::_tryHookActor(ServerNetworkHandler &owner, const Vector3f
         }
     }
 
-    for (auto &entry: owner.getActors()) {
+    for (auto &entry: owner.getActorMap()) {
         MobActor *mob = dynamic_cast<MobActor *>(entry.second.get());
         if (mob == nullptr || !mob->isAlive() || !mob->sharesLevelWith(*this))
             continue;
@@ -442,7 +442,7 @@ void FishingHookActor::_startLuring(ServerNetworkHandler &owner, const ServerPla
     int32_t seconds = randomInt(LURE_RANGE_SECONDS) + LURE_BASE_SECONDS - LURE_SECONDS_PER_LEVEL * lure;
 
     const Vector3f &position = getPosition();
-    for (auto &entry: owner.getActors()) {
+    for (auto &entry: owner.getActorMap()) {
         const ServerActor &candidate = *entry.second;
         if (!candidate.isAlive() || !candidate.sharesLevelWith(*this) || !isWaterAnimal(candidate.getTypeId()))
             continue;

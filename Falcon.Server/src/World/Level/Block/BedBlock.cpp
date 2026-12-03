@@ -96,7 +96,7 @@ namespace {
                                                  (float) head.x + 9.0f, (float) head.y + 5.5f, (float) head.z + 9.0f)
                                            .addCoord((float) footOffset.x, 0.0f, (float) footOffset.z);
 
-        for (const auto &entry: owner.getActors()) {
+        for (const auto &entry: owner.getActorMap()) {
             const MobActor *actor = dynamic_cast<const MobActor *>(entry.second.get());
             if (actor == nullptr || !actor->isAlive() || !actor->preventsSleep() || !actor->isIn(level))
                 continue;

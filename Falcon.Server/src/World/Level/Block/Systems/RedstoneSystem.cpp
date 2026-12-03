@@ -815,7 +815,7 @@ namespace {
             }
         }
 
-        for (auto &entry: owner.getActors()) {
+        for (auto &entry: owner.getActorMap()) {
             ServerActor *actor = entry.second.get();
             if (actor == nullptr || actor->isDead() || !actor->isIn(level))
                 continue;
@@ -1298,7 +1298,7 @@ void RedstoneSystem::tick(ServerNetworkHandler &owner, Level &level) {
     // nearly no actor stands in a plate: the block is asked by address first, its answer kept per state
     static std::unordered_map<const BlockState *, bool> plates;
     bool actorInWire = false;
-    for (auto &entry: owner.getActors()) {
+    for (auto &entry: owner.getActorMap()) {
         ServerActor *actor = entry.second.get();
         if (actor == nullptr)
             continue;

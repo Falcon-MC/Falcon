@@ -37,7 +37,7 @@ namespace {
 }
 
 JumpToBlockGoal::JumpToBlockGoal(Settings settings) : mSettings(std::move(settings)) {
-    setRequiredControlFlags((uint8_t) GoalControlFlag::Move | (uint8_t) GoalControlFlag::Jump);
+    setRequiredControlFlags(mSettings.mControlFlags);
 }
 
 bool JumpToBlockGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {

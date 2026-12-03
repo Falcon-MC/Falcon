@@ -49,8 +49,8 @@ namespace {
 
 NearestAttackableTargetGoal::NearestAttackableTargetGoal(float range, std::vector<Entry> entries, int32_t scanInterval,
                                                          Sight sight)
-        : mRangeSquared(range * range), mScanInterval(scanInterval), mMaxRangeSquared(range * range),
-          mEntries(std::move(entries)), mSight(sight) {
+        : Goal(Category::Target), mRangeSquared(range * range), mScanInterval(scanInterval),
+          mMaxRangeSquared(range * range), mEntries(std::move(entries)), mSight(sight) {
     mUsesSight = mSight.mMustSee;
     for (const Entry &entry: mEntries)
         mUsesSight = mUsesSight || entry.mMustSee > 0;

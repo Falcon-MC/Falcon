@@ -351,7 +351,7 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
     }
 
     if (victim == nullptr) {
-        for (auto &entry: owner.getActors()) {
+        for (auto &entry: owner.getActorMap()) {
             ServerActor &target = *entry.second;
             if (target.getRuntimeId() != targetRuntimeId || !target.isAlive() || !target.sharesLevelWith(*this))
                 continue;
@@ -703,7 +703,7 @@ void ServerPlayer::tickSpinAttack(ServerNetworkHandler &owner) {
         return target.y + height >= position.y && target.y <= position.y + getBodyHeight();
     };
 
-    for (auto &entry: owner.getActors()) {
+    for (auto &entry: owner.getActorMap()) {
         ServerActor &target = *entry.second;
         if (!target.isAlive() || target.isDead() || target.isProjectile() || target.getNoDamageTicks() > 0
             || !target.sharesLevelWith(*this))

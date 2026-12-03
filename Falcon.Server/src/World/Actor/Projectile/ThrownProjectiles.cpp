@@ -250,7 +250,7 @@ bool SplashPotionActor::onHit(ServerNetworkHandler &owner, const Vector3f &hitPo
         owner.applyPotionEffects(nearby, getPotionId(), scale);
     }
 
-    for (auto &entry: owner.getActors()) {
+    for (auto &entry: owner.getActorMap()) {
         ServerActor &nearby = *entry.second;
         if (&nearby == this || !nearby.isAlive() || nearby.isProjectile() || !nearby.sharesLevelWith(*this))
             continue;
