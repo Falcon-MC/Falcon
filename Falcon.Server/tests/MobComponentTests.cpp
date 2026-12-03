@@ -535,9 +535,9 @@ namespace {
         })";
         BehaviorPack pack;
         pack.mPath = packRoot.string();
-        EntityDefinitions::loadPacks({pack});
         {
             Arena arena(directory);
+            EntityDefinitions::loadPacks({pack});
             for (int32_t x = 1; x <= 4; ++x)
                 arena.mLevel->setBlockState(x, 99, 2, BlockState("minecraft:stone"));
             for (int32_t x = 9; x <= 15; ++x) {
@@ -558,6 +558,8 @@ namespace {
             auto &dolphin = arena.spawn("minecraft:dolphin", Vector3f(10.5f, 100.0f, 2.5f));
             auto &companion = arena.spawn("minecraft:cod", Vector3f(14.5f, 100.0f, 2.5f));
             companion.removeBehaviors(arena.mOwner);
+            require(dolphin.getComponent("minecraft:navigation.swim") != nullptr,
+                    "the managed dolphin did not load the test pack");
             arena.mOwner.tickActors();
             require(frog.getLevelEntity().all_of<GoalSelectorComponent>()
                             && frog.getFlags().get(ActorFlag::EatingMob) && cube.getMotion().x < 0.0f,
