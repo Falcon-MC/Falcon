@@ -12,6 +12,7 @@
 #include "World/Actor/AI/Goal/PickupItemsGoal.h"
 #include "World/Actor/AI/Goal/PlayDeadGoal.h"
 #include "World/Actor/AI/Goal/RandomLookAroundAndSitGoal.h"
+#include "World/Actor/AI/Goal/RandomPoseGoal.h"
 #include "World/Actor/AI/Goal/RandomSwimGoal.h"
 #include "World/Actor/AI/Goal/ScaredGoal.h"
 #include "World/Actor/AI/Goal/StalkAndPounceGoal.h"
@@ -777,6 +778,28 @@ namespace {
                 "the frog did not lay frogspawn and schedule its hatch");
     }
 
+    void lazyPandaRestingPoses(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &panda = arena.spawn("minecraft:panda", Vector3f(2.5f, 100.0f, 2.5f));
+        panda.setOnGround(true);
+        RandomPoseGoal sitting(ActorFlag::Sitting, 1.0f, 1.0f, 20, 40);
+        require(sitting.canUse(arena.mOwner, panda), "the panda did not sit while resting");
+        sitting.start(arena.mOwner, panda);
+        require(panda.getFlags().get(ActorFlag::Sitting) && sitting.canContinueToUse(arena.mOwner, panda),
+                "the panda did not hold its sitting pose for the minimum duration");
+        sitting.stop(arena.mOwner, panda);
+        require(!panda.getFlags().get(ActorFlag::Sitting) && !sitting.canUse(arena.mOwner, panda),
+                "the panda ignored the sitting cooldown");
+
+        RandomPoseGoal lying(ActorFlag::LyingDown, 1.0f, 1.0f, 0, 0);
+        require(lying.canUse(arena.mOwner, panda), "the panda did not lie down while resting");
+        lying.start(arena.mOwner, panda);
+        require(panda.getFlags().get(ActorFlag::LyingDown) && !lying.canContinueToUse(arena.mOwner, panda),
+                "the panda did not enter the lying pose or follow its configured stop chance");
+        lying.stop(arena.mOwner, panda);
+        require(!panda.getFlags().get(ActorFlag::LyingDown), "the panda kept lying down after the goal stopped");
+    }
+
     void frogspawnHatches(const std::filesystem::path &directory) {
         Arena arena(directory);
         Level &level = *arena.mLevel;
@@ -1072,6 +1095,7 @@ int main() {
         turtleLaysOnSand(directory);
         frogBreedingEnablesEggLaying(directory);
         frogLaysOverSourceWater(directory);
+        lazyPandaRestingPoses(directory);
         frogspawnHatches(directory);
         effectImmunity(directory);
         blockClimber(directory);
