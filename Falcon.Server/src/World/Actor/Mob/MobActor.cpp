@@ -2112,24 +2112,24 @@ bool MobActor::_tryInteract(ServerNetworkHandler &owner, ServerPlayer &player) {
         const bool givesItem = flagIn(*interaction, "give_item");
         if (takesItem || givesItem) {
             ItemStack held = player.getInventory().getItemInHand();
-            ItemStack carried = mEquipment.getSlot(MobEquipment::MAINHAND);
+            ItemStack carried = mEquipment->getSlot(MobEquipment::MAINHAND);
             if (takesItem && carried.isAir() && !held.isAir()) {
                 held.mCount = 1;
-                mEquipment.setSlot(MobEquipment::MAINHAND, std::move(held));
-                mOwnerId = player.getUniqueId();
-                mLegacyOwnerName.clear();
+                mEquipment->setSlot(MobEquipment::MAINHAND, std::move(held));
+                mTamingState->mOwnerId = player.getUniqueId();
+                mTamingState->mLegacyOwnerName.clear();
                 setPersistent(true);
                 player.consumeOneHeldItem();
             } else if (givesItem && !carried.isAir() && held.isAir()) {
-                mEquipment.setSlot(MobEquipment::MAINHAND, ItemStack::air());
-                mOwnerId = NO_OWNER;
-                mLegacyOwnerName.clear();
+                mEquipment->setSlot(MobEquipment::MAINHAND, ItemStack::air());
+                mTamingState->mOwnerId = NO_OWNER;
+                mTamingState->mLegacyOwnerName.clear();
                 _givePlayerItem(owner, player, std::move(carried));
-                mEquipment.dropInventory(owner, owner.getLevelFor(*this), getPosition());
+                mEquipment->dropInventory(owner, owner.getLevelFor(*this), getPosition());
             } else {
                 continue;
             }
-            mEquipment.broadcast(owner, *this);
+            mEquipment->broadcast(owner, *this);
             _syncOwner(owner);
         }
 
@@ -3328,7 +3328,7 @@ void MobActor::loadNbt(const Tag &data) {
     const json::Value *idleSit = getComponent("minecraft:behavior.random_look_around_and_sit");
     if (idleSit != nullptr && flagIn(*idleSit, "continue_sitting_on_reload")
         && getComponent("minecraft:sittable") == nullptr)
-        mSitting = false;
+        mTamingState->mSitting = false;
 }
 
 void MobActor::onDamaged(ServerNetworkHandler &owner, Actor *attacker) {
