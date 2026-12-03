@@ -34,7 +34,7 @@ void EatMobGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
 
 void EatMobGoal::_tryAttack(ServerNetworkHandler &owner, MobActor &mob, Actor &target) {
     const float distanceSquared = mob.distanceSquaredTo(target);
-    if (distanceSquared > mAttackRangeSquared || !mob.canSee(owner, target))
+    if (distanceSquared >= mAttackRangeSquared || !mob.canSee(owner, target))
         return;
 
     mRemaining = mDuration;
@@ -45,7 +45,7 @@ void EatMobGoal::_tryAttack(ServerNetworkHandler &owner, MobActor &mob, Actor &t
     if (!mSound.empty())
         owner.playLevelSound(owner.getLevelFor(mob), mSound, mob.getPosition(), mob.getIdentifier());
 
-    if (distanceSquared > 0.0f) {
+    if (distanceSquared >= 0.0001f * 0.0001f) {
         const Vector3f &origin = mob.getPosition();
         const Vector3f &prey = target.getPosition();
         const float scale = mPull / std::sqrt(distanceSquared);
@@ -54,28 +54,26 @@ void EatMobGoal::_tryAttack(ServerNetworkHandler &owner, MobActor &mob, Actor &t
 }
 
 void EatMobGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
-    if (mRemaining == 0) {
+    if (mPrey == 0) {
         MeleeAttackGoal::tick(owner, mob);
         return;
     }
 
     Actor *target = mob.getTarget(owner);
-    if (target == nullptr || target->getUniqueId() != mPrey || !mob.canSee(owner, *target)) {
+    if (target == nullptr || target->getUniqueId() != mPrey) {
         _reset(owner, mob);
         return;
     }
     mob.getLookControl().setLookAt(target->getPosition());
-    if (--mRemaining > 0)
+    if (mRemaining-- > 0)
         return;
 
-    if (mob.distanceSquaredTo(*target) <= mAttackRangeSquared) {
-        Level &level = owner.getLevelFor(mob);
-        const bool drops = owner.getWorldFor(mob).getOverworld().getGameRules().getBool("domobloot");
-        const auto loot = drops ? mob.rollLoot(owner, mLootTable, target) : std::vector<ItemStack>{};
-        owner.removeActor(mPrey);
-        mob.clearTarget();
-        for (const ItemStack &item: loot)
-            owner.dropItem(level, mob.getPosition(), item, Vector3f(), 10);
-    }
+    Level &level = owner.getLevelFor(mob);
+    const bool drops = owner.getWorldFor(mob).getOverworld().getGameRules().getBool("domobloot");
+    const auto loot = drops ? mob.rollLoot(owner, mLootTable, target) : std::vector<ItemStack>{};
+    owner.removeActor(mPrey);
+    mob.clearTarget();
+    for (const ItemStack &item: loot)
+        owner.dropItem(level, mob.getPosition(), item, Vector3f(), 10);
     _reset(owner, mob);
 }

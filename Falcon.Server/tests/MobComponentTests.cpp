@@ -180,6 +180,7 @@ namespace {
         require(frog.getFlags().get(ActorFlag::EatingMob) && cube.getMotion().x < 0.0f,
                 "the frog did not pull prey into its tongue animation");
         goal.tick(arena.mOwner, frog);
+        goal.tick(arena.mOwner, frog);
         require(arena.mOwner.getActors().contains(prey), "the frog swallowed before its animation finished");
         goal.tick(arena.mOwner, frog);
         require(!arena.mOwner.getActors().contains(prey) && !frog.getFlags().get(ActorFlag::EatingMob),
