@@ -758,13 +758,14 @@ namespace {
     void pandaRollsForwardInTimedBounces(const std::filesystem::path &directory) {
         Arena arena(directory);
         MobActor &panda = arena.spawn("minecraft:panda", Vector3f(2.5f, 100.0f, 2.5f));
+        panda.getFlags().set(ActorFlag::Baby, false);
         panda.setOnGround(true);
         RollGoal roll(1.0f);
         require(roll.canUse(arena.mOwner, panda), "the panda could not roll on dry ground");
         roll.start(arena.mOwner, panda);
         roll.tick(arena.mOwner, panda);
         require(panda.getFlags().get(ActorFlag::Rolling) && closeTo(panda.getMotion().y, 0.27f)
-                        && closeTo(panda.getMotion().z, panda.isBaby() ? 0.1f : 0.2f),
+                        && closeTo(panda.getMotion().z, 0.2f),
                 "the panda did not start rolling in its facing direction");
         for (int32_t tick = 1; tick <= 7; ++tick)
             roll.tick(arena.mOwner, panda);
