@@ -70,7 +70,7 @@ bool BaseMoveToBlockGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
 }
 
 Vector3f BaseMoveToBlockGoal::targetPoint() const {
-    return Vector3f((float) mTarget.x, (float) mTarget.y + 1.0f, (float) mTarget.z);
+    return Vector3f((float) mTarget.x, (float) mTarget.y + mSettings.mTargetYOffset, (float) mTarget.z);
 }
 
 void BaseMoveToBlockGoal::moveToTarget(MobActor &mob) {
@@ -125,7 +125,7 @@ void BaseMoveToBlockGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
 }
 
 bool BaseMoveToBlockGoal::canReach(ServerNetworkHandler &owner, MobActor &mob, const Vector3i &position) const {
-    const Vector3f point((float) position.x, (float) position.y + 1.0f, (float) position.z);
+    const Vector3f point((float) position.x, (float) position.y + mSettings.mTargetYOffset, (float) position.z);
     Path path;
     if (!PathFinder::get().findPath(owner.getLevelFor(mob), mob, point, mob.getNavigation().getOptions(), path)
         || path.isEmpty())

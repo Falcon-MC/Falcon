@@ -81,6 +81,7 @@
 #include "World/Actor/AI/Goal/PlayGoal.h"
 #include "World/Actor/AI/Goal/PlaceBlockGoal.h"
 #include "World/Actor/AI/Goal/PlayerRideTamedGoal.h"
+#include "World/Actor/AI/Goal/RaidGardenGoal.h"
 #include "World/Actor/AI/Goal/RamAttackGoal.h"
 #include "World/Actor/AI/Goal/RandomHoverGoal.h"
 #include "World/Actor/AI/Goal/RandomLookAroundAndSitGoal.h"
@@ -1772,6 +1773,28 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
                                                TRADE_INTEREST_DEFAULT_SWITCH_SECONDS);
         settings.mCooldownTicks = secondsAsTicks(component, "cooldown", TRADE_INTEREST_DEFAULT_COOLDOWN_SECONDS);
         return std::make_unique<TradeInterestGoal>(settings);
+    }
+
+    if (behavior == "raid_garden") {
+        std::vector<std::string> blocks;
+        if (const auto *configured = component.get("blocks"); configured != nullptr && configured->isArray()) {
+            for (const auto &block: configured->mArray)
+                blocks.push_back(blockName(block->string()));
+        }
+        if (blocks.empty())
+            return nullptr;
+        BaseMoveToBlockGoal::Settings move;
+        move.mSpeed = speed;
+        move.mSearchRange = (int32_t) std::clamp(numberOf(component, "search_range", 0.0f), 0.0f, 32.0f);
+        move.mSearchHeight = (int32_t) std::clamp(numberOf(component, "search_height", 1.0f), 1.0f, 16.0f);
+        move.mGoalRadius = std::clamp(numberOf(component, "goal_radius", 0.5f), 0.25f, 4.0f);
+        move.mTargetYOffset = 0.0f;
+        RaidGardenGoal::Timing timing;
+        timing.mInitialDelay = secondsToTicks(numberOf(component, "initial_eat_delay", 0.0f));
+        timing.mEatDelay = secondsToTicks(numberOf(component, "eat_delay", 2.0f));
+        timing.mFullDelay = secondsToTicks(numberOf(component, "full_delay", 100.0f));
+        timing.mMaxToEat = (int32_t) numberOf(component, "max_to_eat", 6.0f);
+        return std::make_unique<RaidGardenGoal>(move, std::move(blocks), timing);
     }
 
     if (behavior == "ocelot_sit_on_block") {
