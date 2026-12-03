@@ -7,6 +7,7 @@
 #include "World/Village/VillageManager.h"
 #include "Network/ServerNetworkHandler.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <random>
@@ -81,6 +82,8 @@ bool MoveToVillageGoal::canContinueToUse(ServerNetworkHandler &owner, MobActor &
     const Vector3i targetBlock = blockOf(mTarget);
     if (!isInside(village->getBounds(), Vector3f((float) targetBlock.x, (float) targetBlock.y, (float) targetBlock.z)))
         return false;
+    if (mSettings.mStrollChance.has_value())
+        return mTicksAtTarget == 0;
 
     const Vector3f &position = mob.getPosition();
     const bool outside = !isInside(village->getBounds(), position);
@@ -134,6 +137,9 @@ void MoveToVillageGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
             mPathCheckPending = true;
         }
     }
+
+    if (mSettings.mStrollChance.has_value())
+        return;
 
     // a leg whose end is within the squared goal radius is extended before the mob stops
     const Path *path = mob.getNavigation().getPath();
@@ -194,7 +200,9 @@ void MoveToVillageGoal::_moveCloser(ServerNetworkHandler &owner, MobActor &mob) 
     const float dy = mTarget.y - position.y;
     const float dz = mTarget.z - position.z;
     const float length = std::sqrt(dx * dx + dy * dy + dz * dz);
-    const float scale = length < DIRECTION_EPSILON ? 0.0f : mSettings.mFollowRange * LEG_FRACTION / length;
+    float scale = length < DIRECTION_EPSILON ? 0.0f : mSettings.mFollowRange * LEG_FRACTION / length;
+    if (mSettings.mStrollChance.has_value())
+        scale = std::min(scale, 1.0f);
     const Vector3f end(position.x + dx * scale, position.y + dy * scale, position.z + dz * scale);
     const Vector3i block = blockOf(end);
     const float ground = (float) owner.getLevelFor(mob).getAboveTopSolidBlock(block.x, block.y, block.z);
