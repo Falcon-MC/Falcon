@@ -21,6 +21,7 @@ public:
         float mGoalRadius = 0.0f;
         // a stuck walk ends the goal and holds it off for these ticks; 0 only repaths
         int32_t mGiveUpTicks = 0;
+        float mTargetYOffset = 1.0f;
     };
 
     explicit BaseMoveToBlockGoal(Settings settings);
