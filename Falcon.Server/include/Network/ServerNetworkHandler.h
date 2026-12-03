@@ -138,6 +138,8 @@ public:
     // between ticks: packets of players still logging in, before their StartGame
     void pumpLoginEvents();
 
+    void pumpMovementCatchup();
+
     void setMotd(const std::string &serverName, const std::string &subName);
 
     std::string getMotd() const;
@@ -1314,7 +1316,9 @@ private:
 
     bool _applyPendingPlayerMove(ServerPlayer &player);
 
-    bool _consumePlayerMovementInput(ServerPlayer &player);
+    enum class PlayerMovementInputResult { Empty, Consumed, Committed };
+
+    PlayerMovementInputResult _consumePlayerMovementInput(ServerPlayer &player);
 
     void _tickPlayer(ServerPlayer &player);
 

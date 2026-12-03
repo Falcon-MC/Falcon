@@ -201,6 +201,10 @@ void Actor::moveToLevel(const Level &level) {
                 destination.emplace<ArrowFlagComponent>(entity);
             if (hasTypeFlag(ActorTypeFlag::FireworksRocketFlagComponent))
                 destination.emplace<FireworksRocketFlagComponent>(entity);
+            if (hasTypeFlag(ActorTypeFlag::MinecartFlagComponent))
+                destination.emplace<MinecartFlagComponent>(entity);
+            if (hasTypeFlag(ActorTypeFlag::BoatFlagComponent))
+                destination.emplace<BoatFlagComponent>(entity);
             using StateVector = ActorComponents::StateVectorComponent;
             const auto movement = mActorRegistry == nullptr
                                           ? std::shared_ptr<StateVector::State>(mDetachedActorState, &mActorState->mMovement)

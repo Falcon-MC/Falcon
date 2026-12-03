@@ -21,6 +21,12 @@ public:
 
     static bool tick(ServerNetworkHandler &owner, MobActor &mob);
 
+    // Check the current controller and mount before consuming an admitted player packet.
+    static MobActor *catchupMount(ServerNetworkHandler &owner, const ServerPlayer &player);
+
+    // Advance one already staged control input and place the passengers after travel.
+    static bool tickMovementCatchup(ServerNetworkHandler &owner, MobActor &mob, const ServerPlayer &expectedRider);
+
     static bool tryBoost(ServerNetworkHandler &owner, ServerPlayer &player);
 
     static void syncFlags(ServerNetworkHandler &owner, MobActor &mob);
@@ -29,6 +35,8 @@ public:
 
 private:
     friend class RideControlProbe;
+
+    static void _applyInput(ServerNetworkHandler &owner, MobActor &mob, RideControlType type);
 
     static bool _holdsControlItem(const MobActor &mob, const ServerPlayer &player);
 
