@@ -1370,12 +1370,10 @@ namespace {
             level.setBlockState(x, 250, 4, BlockState("minecraft:rail", rail));
         }
 
-        auto cartOwner = std::make_unique<MinecartActor>(1036, "minecraft:minecart");
-        auto &cart = *cartOwner;
-        cart.moveToLevel(level);
-        cart.setPosition(Vector3f(2.5f, 250.0f, 4.5f));
+        auto *spawned = owner.spawnActor(level, "minecraft:minecart", Vector3f(2.5f, 250.0f, 4.5f));
+        require(spawned != nullptr && spawned->isAlive(), "The minecart fixture did not spawn a living actor");
+        auto &cart = static_cast<MinecartActor &>(*spawned);
         cart.setMotion(Vector3f(0.25f, 0.0f, 0.0f));
-        owner.getActors().emplace(cart.getUniqueId(), std::move(cartOwner));
         cart._addPassenger(rider.getUniqueId());
         rider._setVehicleId(cart.getUniqueId());
         RideSystem::syncPassengerPositions(owner, cart);
