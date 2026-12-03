@@ -12,11 +12,13 @@
 #include "World/Actor/AI/Goal/NapGoal.h"
 #include "World/Actor/AI/Goal/PickupItemsGoal.h"
 #include "World/Actor/AI/Goal/PlayDeadGoal.h"
+#include "World/Actor/AI/Goal/RaidGardenGoal.h"
 #include "World/Actor/AI/Goal/RandomLookAroundAndSitGoal.h"
 #include "World/Actor/AI/Goal/RandomPoseGoal.h"
 #include "World/Actor/AI/Goal/RandomSwimGoal.h"
 #include "World/Actor/AI/Goal/ScaredGoal.h"
 #include "World/Actor/AI/Goal/SnackGoal.h"
+#include "World/Actor/AI/Goal/RollGoal.h"
 #include "World/Actor/AI/Goal/StalkAndPounceGoal.h"
 #include "World/Actor/AI/Goal/SneezeGoal.h"
 #include "World/Actor/AI/Goal/SwimUpForBreathGoal.h"
@@ -506,6 +508,43 @@ namespace {
                 "the panda retained its sneeze pose or ignored the cooldown");
     }
 
+    void foxRaidsRipeBerriesWhenGriefingIsAllowed(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 1; x <= 6; ++x) {
+            for (int32_t z = 1; z <= 3; ++z)
+                arena.mLevel->setBlockState(x, 99, z, BlockState("minecraft:stone"));
+        }
+        const char *bushType = "minecraft:sweet_berry_bush";
+        BlockState bush(bushType);
+        bush.mStates.putInt("growth", 3);
+        arena.mLevel->setBlockState(4, 100, 2, bush);
+        MobActor &fox = arena.spawn("minecraft:fox", Vector3f(2.5f, 100.0f, 2.5f));
+        fox.setOnGround(true);
+
+        BaseMoveToBlockGoal::Settings move;
+        move.mSpeed = fox.getMovementSpeed();
+        move.mSearchRange = 6;
+        move.mSearchHeight = 2;
+        move.mGoalRadius = 0.8f;
+        move.mTargetYOffset = 0.0f;
+        RaidGardenGoal::Timing timing;
+        timing.mInitialDelay = 2;
+        RaidGardenGoal raid(move, {bushType}, timing);
+        arena.mLevel->getGameRules().setFromString("mobgriefing", "false");
+        require(!raid.canUse(arena.mOwner, fox), "the fox ignored the mob griefing rule");
+        arena.mLevel->getGameRules().setFromString("mobgriefing", "true");
+        require(raid.canUse(arena.mOwner, fox), "the fox did not find the reachable ripe bush");
+        raid.start(arena.mOwner, fox);
+        fox.setPosition(Vector3f(4.5f, 100.0f, 2.5f));
+        raid.tick(arena.mOwner, fox);
+        require(arena.mLevel->getBlockState(4, 100, 2).mStates.getInt("growth") == 3,
+                "the fox raided the bush before the delay elapsed");
+        raid.tick(arena.mOwner, fox);
+        const BlockState remaining = arena.mLevel->getBlockState(4, 100, 2);
+        require(remaining.mName == bushType && remaining.mStates.getInt("growth") == 1,
+                "the fox did not collect the berries and leave a regrowing bush");
+    }
+
     void frogCroaksOnLand(const std::filesystem::path &directory) {
         Arena arena(directory);
         MobActor &frog = arena.spawn("minecraft:frog", Vector3f(2.5f, 100.0f, 2.5f));
@@ -817,6 +856,28 @@ namespace {
             breed.tick(arena.mOwner, reloaded);
         require(callbacks == 1 && reloaded.hasComponentGroup("selected_entry") && !reloaded.hasComponentGroup("wrong_entry"),
                 "the breeding hook did not reselect pregnancy while keeping the chosen mate event");
+    }
+
+    void pandaRollsForwardInTimedBounces(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &panda = arena.spawn("minecraft:panda", Vector3f(2.5f, 100.0f, 2.5f));
+        panda.getFlags().set(ActorFlag::Baby, false);
+        panda.setOnGround(true);
+        RollGoal roll(1.0f);
+        require(roll.canUse(arena.mOwner, panda), "the panda could not roll on dry ground");
+        roll.start(arena.mOwner, panda);
+        roll.tick(arena.mOwner, panda);
+        require(panda.getFlags().get(ActorFlag::Rolling) && closeTo(panda.getMotion().y, 0.27f)
+                        && closeTo(panda.getMotion().z, 0.2f),
+                "the panda did not start rolling in its facing direction");
+        for (int32_t tick = 1; tick <= 7; ++tick)
+            roll.tick(arena.mOwner, panda);
+        require(closeTo(panda.getMotion().z, 0.0f), "the roll did not pause for its second bounce");
+        for (int32_t tick = 8; tick <= 32; ++tick)
+            roll.tick(arena.mOwner, panda);
+        require(!roll.canContinueToUse(arena.mOwner, panda), "the panda rolled past the final tick");
+        roll.stop(arena.mOwner, panda);
+        require(!panda.getFlags().get(ActorFlag::Rolling), "the rolling flag remained set after the goal stopped");
     }
 
     void frogLaysOverSourceWater(const std::filesystem::path &directory) {
@@ -1153,6 +1214,7 @@ int main() {
         camelResumesSittingAfterReload(directory);
         foxPouncesAfterStalking(directory);
         foxNapsWhenSafe(directory);
+        foxRaidsRipeBerriesWhenGriefingIsAllowed(directory);
         foxDefendsItsTrustedFeeder(directory);
         frogCroaksOnLand(directory);
         pandaSitsAndEatsItsSnack(directory);
@@ -1160,6 +1222,7 @@ int main() {
         aquaticGoalsRunThroughTheRegistry(directory);
         turtleLaysOnSand(directory);
         frogBreedingEnablesEggLaying(directory);
+        pandaRollsForwardInTimedBounces(directory);
         frogLaysOverSourceWater(directory);
         lazyPandaRestingPoses(directory);
         frogspawnHatches(directory);
