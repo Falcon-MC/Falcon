@@ -96,10 +96,6 @@ public:
         return getBool("online-mode");
     }
 
-    bool getXboxBroadcast() const {
-        return getBool("xbox-broadcast");
-    }
-
     bool getNetworkEncryption() const {
         return getBool("network-encryption");
     }

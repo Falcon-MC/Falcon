@@ -1,7 +1,5 @@
 #include "Server/Server.h"
 
-#include "Server/Broadcaster/Broadcaster.h"
-#include "Server/ServerPaths.h"
 #include "Server/VersionChecker.h"
 #include "Core/Debug/BedrockLog.h"
 #include "Core/Debug/ContentLogEndPoint.h"
@@ -28,7 +26,6 @@
 #include <fstream>
 #include <iostream>
 #include <mutex>
-#include <string_view>
 #include <thread>
 
 #ifdef _WIN32
@@ -70,62 +67,6 @@ static bool waitForConsoleInput(int timeoutMilliseconds) {
 }
 
 namespace {
-    std::shared_ptr<Broadcaster> loadBroadcaster() {
-        const std::string path = ServerPaths::file("broadcaster.json");
-        BroadcasterConfig config;
-        bool created = false;
-        std::string error;
-        if (!BroadcasterConfig::load(path, config, created, error)) {
-            LOG_WARN(LogAreaID::Network, "Could not load Xbox broadcasting settings: %s", error.c_str());
-            return nullptr;
-        }
-        if (created) {
-            LOG_INFO(LogAreaID::Network, "Wrote %s. Set server.host and server.port, then restart Falcon", path.c_str());
-            return nullptr;
-        }
-        if (!config.validate(error)) {
-            LOG_WARN(LogAreaID::Network, "Invalid Xbox broadcasting settings: %s", error.c_str());
-            return nullptr;
-        }
-        return std::make_shared<Broadcaster>(path, std::move(config));
-    }
-
-    void queueConsoleCommand(ServerNetworkHandler &handler, const std::shared_ptr<Broadcaster> &broadcaster,
-                             const std::string &line) {
-        const std::string_view command = line.starts_with('/') ? std::string_view(line).substr(1) : line;
-        if (broadcaster == nullptr || (command != "broadcaster" && !command.starts_with("broadcaster "))) {
-            handler.queueConsoleCommand(line);
-            return;
-        }
-        handler.postToMainThread([broadcaster, line]() {
-            const std::string_view command = line.starts_with('/') ? std::string_view(line).substr(1) : line;
-            if (command == "broadcaster reload") {
-                std::string error;
-                if (broadcaster->reload(error))
-                    LOG_INFO(LogAreaID::Network, "Reloaded the Xbox broadcasting settings");
-                else
-                    LOG_WARN(LogAreaID::Network, "Could not reload Xbox broadcasting settings: %s", error.c_str());
-            } else if (command == "broadcaster stop") {
-                broadcaster->stop();
-            } else if (command == "broadcaster status" || command == "broadcaster friends") {
-                const bool friends = command == "broadcaster friends";
-                for (const AccountStatus &status: broadcaster->getStatus()) {
-                    if (friends && status.mFriendCount >= 0)
-                        LOG_INFO(LogAreaID::Network, "[%s] %d / %d friends", status.mName.c_str(), status.mFriendCount,
-                                 broadcaster->getMaxFriends());
-                    else if (friends)
-                        LOG_INFO(LogAreaID::Network, "[%s] friends not read yet", status.mName.c_str());
-                    else
-                        LOG_INFO(LogAreaID::Network, "[%s] %s: %s, %lld player(s) sent", status.mName.c_str(),
-                                 status.mGamertag.c_str(), status.mOnline ? "online" : status.mReason.c_str(),
-                                 status.mTransferred);
-                }
-            } else {
-                LOG_INFO(LogAreaID::Network, "Commands: broadcaster status, friends, reload, stop");
-            }
-        });
-    }
-
     class ConsoleTerminal final : public ILogEndPoint {
     public:
         bool enable() {
@@ -164,8 +105,7 @@ namespace {
             mOutputLog.flush();
         }
 
-        void run(ServerNetworkHandler &handler, const std::shared_ptr<ConsoleTerminal> &self,
-                 const std::shared_ptr<Broadcaster> &broadcaster) {
+        void run(ServerNetworkHandler &handler, const std::shared_ptr<ConsoleTerminal> &self) {
             {
                 std::lock_guard<std::mutex> lock(mMutex);
                 mEditing = true;
@@ -206,7 +146,7 @@ namespace {
                             history.push_back(mLine);
                         if (history.size() > 200)
                             history.erase(history.begin());
-                        queueConsoleCommand(handler, broadcaster, mLine);
+                        handler.queueConsoleCommand(mLine);
                     }
                     historyIndex = history.size();
                     mLine.clear();
@@ -489,24 +429,10 @@ void startServer(const ServerSettings &settings) {
     std::signal(SIGINT, requestShutdown);
     std::signal(SIGTERM, requestShutdown);
 
-    const std::shared_ptr<Broadcaster> broadcaster = properties.getXboxBroadcast() ? loadBroadcaster() : nullptr;
-    std::thread broadcastThread;
-    if (broadcaster != nullptr) {
-        broadcastThread = std::thread([broadcaster]() {
-            try {
-                std::string error;
-                if (!broadcaster->run(error))
-                    LOG_WARN(LogAreaID::Network, "Xbox broadcasting stopped: %s", error.c_str());
-            } catch (const std::exception &error) {
-                LOG_WARN(LogAreaID::Network, "Xbox broadcasting stopped: %s", error.what());
-            }
-        });
-    }
-
     const bool interactive = terminal->enable();
-    std::thread consoleThread([&networkHandler, terminal, interactive, broadcaster]() {
+    std::thread consoleThread([&networkHandler, terminal, interactive]() {
         if (interactive) {
-            terminal->run(networkHandler, terminal, broadcaster);
+            terminal->run(networkHandler, terminal);
             return;
         }
         std::string line;
@@ -518,7 +444,7 @@ void startServer(const ServerSettings &settings) {
                 break;
 
             if (!line.empty())
-                queueConsoleCommand(networkHandler, broadcaster, line);
+                networkHandler.queueConsoleCommand(line);
         }
     });
     if (!interactive)
@@ -577,11 +503,7 @@ void startServer(const ServerSettings &settings) {
     gRunning.store(false);
     if (consoleThread.joinable())
         consoleThread.join();
-    if (broadcaster != nullptr)
-        broadcaster->stop();
     host.shutdown();
-    if (broadcastThread.joinable())
-        broadcastThread.join();
     ServerTelemetry::getInstance().stop();
     BedrockLog::shutdown();
 
