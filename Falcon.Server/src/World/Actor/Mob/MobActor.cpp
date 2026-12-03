@@ -522,16 +522,6 @@ void MobActor::_setFlag(ServerNetworkHandler &owner, ActorFlag flag, bool value)
     owner.syncActorFlags(*this);
 }
 
-MobBreedingStateComponent &MobActor::_breedingState() {
-    const entt::handle entity = getLevelEntity();
-    return entity ? entity.get<MobBreedingStateComponent>() : mDetachedBreedingState;
-}
-
-const MobBreedingStateComponent &MobActor::_breedingState() const {
-    const entt::const_handle entity = getLevelEntity();
-    return entity ? entity.get<MobBreedingStateComponent>() : mDetachedBreedingState;
-}
-
 void MobActor::_tickLifecycle(ServerNetworkHandler &owner) {
     int32_t &breedCooldown = _breedingState().mBreedCooldown;
     if (breedCooldown > 0)
@@ -1057,6 +1047,7 @@ void MobActor::_transferLevelEntityState(entt::handle destination) const {
 
 void MobActor::_commitLevelEntityState() noexcept {
     ServerActor::_commitLevelEntityState();
+    mBreedingState = &getLevelEntity().get<MobBreedingStateComponent>();
     mTamingState = &getLevelEntity().get<MobTamingStateComponent>();
     mDetachedTamingState = {};
     mDetachedEquipment = {};
@@ -1078,7 +1069,8 @@ void MobActor::_detachLevelEntityState() noexcept {
     ServerActor::_detachLevelEntityState();
     mDetachedTamingState = std::move(*mTamingState);
     mTamingState = &mDetachedTamingState;
-    mDetachedBreedingState = _breedingState();
+    mDetachedBreedingState = *mBreedingState;
+    mBreedingState = &mDetachedBreedingState;
     mDetachedBreathing = *mBreathing;
     mBreathing = &mDetachedBreathing;
     const auto source = getLevelEntity();

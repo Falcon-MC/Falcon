@@ -342,6 +342,9 @@ namespace {
         sheep.moveToLevel(arena.mLevel);
         const entt::handle first = sheep.getLevelEntity();
         require(first.all_of<MobBreedingStateComponent>(), "attach did not publish breeding state");
+        const int64_t adultId = adult.getUniqueId();
+        arena.mOwner.removeActor(adultId);
+        require(arena.mOwner.getActor(adultId) == nullptr, "the older breeding component was not removed");
         requireBreedingState(sheep.saveNbt(), 40, 12, 1);
 
         sheep.getFlags().set(ActorFlag::InLove, true);

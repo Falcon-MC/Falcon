@@ -816,8 +816,13 @@ private:
     void _markComponentsChanged();
     ActorSize _resolveDefinitionSize(const ActorSize &fallback) const;
 
-    MobBreedingStateComponent &_breedingState();
-    const MobBreedingStateComponent &_breedingState() const;
+    MobBreedingStateComponent &_breedingState() {
+        return *mBreedingState;
+    }
+
+    const MobBreedingStateComponent &_breedingState() const {
+        return *mBreedingState;
+    }
 
     void _tickLifecycle(ServerNetworkHandler &owner);
 
@@ -957,6 +962,7 @@ private:
     bool mTargetAcquired = false;
     bool mTargetEscaped = false;
     MobBreedingStateComponent mDetachedBreedingState;
+    MobBreedingStateComponent *mBreedingState = &mDetachedBreedingState;
     int32_t mInteractCooldown = 0;
     MobTamingStateComponent mDetachedTamingState;
     MobTamingStateComponent *mTamingState = &mDetachedTamingState;
