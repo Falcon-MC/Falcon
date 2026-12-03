@@ -477,10 +477,16 @@ bool HttpClient::request(const std::string &method, const std::string &url, cons
     bool handshake = true;
     if (secure) {
         for (;;) {
-            if ((cancel && cancel->load()) || std::chrono::steady_clock::now() >= deadline) { handshake = false; break; }
+            if ((cancel && cancel->load()) || std::chrono::steady_clock::now() >= deadline) {
+                handshake = false;
+                break;
+            }
             const int result = SSL_connect(ssl);
             if (result == 1) break;
-            if (!waitTls(SSL_get_error(ssl, result))) { handshake = false; break; }
+            if (!waitTls(SSL_get_error(ssl, result))) {
+                handshake = false;
+                break;
+            }
         }
     }
     if (!handshake) {
