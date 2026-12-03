@@ -17,6 +17,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -507,6 +508,24 @@ namespace {
             return storage;
 
         loadBrewingMixes(storage, storage.mPotionMixes, root->get("potionMixes"));
+        // retail captures can omit the Education-only brewing recipes
+        const BrewingMixData medicineMixes[] = {
+                {"minecraft:potion", 4, "minecraft:element_20", 0, "minecraft:medicine", 0, true},
+                {"minecraft:potion", 4, "minecraft:element_27", 0, "minecraft:medicine", 1, true},
+                {"minecraft:potion", 4, "minecraft:element_47", 0, "minecraft:medicine", 2, true},
+                {"minecraft:potion", 4, "minecraft:element_83", 0, "minecraft:medicine", 3, true},
+        };
+        for (const BrewingMixData &medicine: medicineMixes) {
+            const auto existing = std::find_if(storage.mPotionMixes.begin(), storage.mPotionMixes.end(),
+                                               [&](const BrewingMixData &mix) {
+                                                   return std::string_view(mix.mInputId) == medicine.mInputId
+                                                          && mix.mInputMeta == medicine.mInputMeta
+                                                          && std::string_view(mix.mReagentId) == medicine.mReagentId
+                                                          && mix.mReagentMeta == medicine.mReagentMeta;
+                                               });
+            if (existing == storage.mPotionMixes.end())
+                storage.mPotionMixes.push_back(medicine);
+        }
         loadBrewingMixes(storage, storage.mContainerMixes, root->get("containerMixes"));
         loadMaterialReductions(storage, root->get("materialReducers"));
 

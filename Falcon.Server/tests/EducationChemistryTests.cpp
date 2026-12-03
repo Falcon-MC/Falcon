@@ -207,6 +207,20 @@ namespace {
         require(MedicineItem::curedEffect(2, effect) && effect == MobEffectId::Poison, "the antidote cures no poison");
         require(MedicineItem::curedEffect(3, effect) && effect == MobEffectId::Nausea, "the tonic cures no nausea");
         require(!MedicineItem::curedEffect(4, effect), "an unknown medicine cures something");
+
+        const char *reagents[] = {"minecraft:element_20", "minecraft:element_27", "minecraft:element_47",
+                                  "minecraft:element_83"};
+        for (int32_t variant = 0; variant < 4; ++variant) {
+            const char *reagent = reagents[variant];
+            const BrewingMixData *mix = CraftingRecipeTable::findBrewingMix("minecraft:potion", 4, reagent, 0, true);
+            require(mix != nullptr && std::string(mix->mOutputId) == "minecraft:medicine"
+                            && mix->mOutputMeta == variant,
+                    "an awkward potion cannot brew the corresponding medicine");
+            require(CraftingRecipeTable::findBrewingMix("minecraft:potion", 4, reagent, 0, false) == nullptr,
+                    "medicine brewed with Education features disabled");
+            require(CraftingRecipeTable::findBrewingMix("minecraft:potion", 0, reagent, 0, true) == nullptr,
+                    "medicine brewed from a water bottle");
+        }
     }
 
     void writeLevelDat(const std::filesystem::path &root) {
