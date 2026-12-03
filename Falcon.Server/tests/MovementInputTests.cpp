@@ -1428,12 +1428,10 @@ namespace {
                     for (int z = 2; z < 7; ++z)
                         level.setBlockState(x, y, z, BlockState("minecraft:air"));
 
-            auto boatOwner = std::make_unique<BoatActor>(1039, BoatActor::BOAT);
-            auto &boat = *boatOwner;
-            boat.moveToLevel(level);
-            boat.setPosition(Vector3f(2.5f, 250.0f, 4.5f));
+            auto *spawned = owner.spawnActor(level, BoatActor::BOAT, Vector3f(2.5f, 250.0f, 4.5f));
+            require(spawned != nullptr && spawned->isAlive(), "The boat fixture did not spawn a living actor");
+            auto &boat = static_cast<BoatActor &>(*spawned);
             boat.setMotion(Vector3f(0.25f, 0.0f, 0.0f));
-            owner.getActors().emplace(boat.getUniqueId(), std::move(boatOwner));
             for (auto *rider: {&controller, &passenger}) {
                 rider->moveToLevel(level);
                 rider->setLoginState(ServerPlayer::LoginState::Spawned);
