@@ -7,6 +7,7 @@
 #include "World/Actor/Component/ActorCombatComponent.h"
 #include "World/Actor/Component/ActorLifetimeComponent.h"
 #include "World/Actor/Component/ActorMetadataComponent.h"
+#include "World/Actor/Component/ActorPortalComponent.h"
 #include "World/Actor/Component/ActorRideComponent.h"
 #include "World/Actor/Component/StateVectorComponent.h"
 #include "World/Actor/MobEffect.h"
@@ -32,7 +33,6 @@ class EventBus;
 class ServerNetworkHandler;
 class Level;
 class PortalBlock;
-struct NetherPortalSearch;
 
 // the EntityHealCause values
 enum class HealCause { Heal, Regeneration, SelfHeal, TotemOfUndying };
@@ -158,29 +158,30 @@ public:
     }
 
     int32_t getPortalCooldown() const {
-        return mPortalCooldown;
+        return _portalState().mCooldown;
     }
 
     void setPortalCooldown(int32_t ticks) {
-        mPortalCooldown = ticks;
+        _portalState().mCooldown = ticks;
     }
 
     int64_t getLastPortalTick() const {
-        return mLastPortalTick;
+        return _portalState().mLastContactTick;
     }
 
     void setLastPortalTick(int64_t tick) {
-        mLastPortalTick = tick;
+        _portalState().mLastContactTick = tick;
     }
 
     int32_t getPortalTicks() const {
-        return mPortalTicks;
+        return _portalState().mContactTicks;
     }
 
     void setPortalTicks(int32_t ticks) {
-        mPortalTicks = ticks;
+        auto &portal = _portalState();
+        portal.mContactTicks = ticks;
         if (ticks == 0)
-            mNetherPortalSearch.reset();
+            portal.mSearch.reset();
     }
 
     const Vector3f &getRotation() const {
@@ -667,11 +668,6 @@ protected:
     DimensionType mDimension = DimensionType::Overworld;
     uint32_t mWorldId = 0;
     EventBus *mEventBus = nullptr;
-    int32_t mPortalCooldown = 0;
-    int32_t mPortalTicks = 0;
-    friend class PortalBlock;
-    std::shared_ptr<NetherPortalSearch> mNetherPortalSearch;
-    int64_t mLastPortalTick = -1;
     int64_t mSentVisibleEffects = 0;
     std::vector<std::string> mTags;
     // data 140, defined at 64 for every actor
@@ -686,6 +682,7 @@ protected:
 
 private:
     friend class Level;
+    friend class PortalBlock;
     friend class ActorMovementSystem;
     friend class PostMoveTravelVelocitySystem;
 
@@ -701,6 +698,14 @@ private:
         return mActorState->mCombat;
     }
 
+    ActorPortalComponent::State &_portalState() {
+        return mActorState->mPortal;
+    }
+
+    const ActorPortalComponent::State &_portalState() const {
+        return mActorState->mPortal;
+    }
+
     void _releaseLevelEntity();
     void _resetLevelEntity();
 
@@ -711,6 +716,7 @@ private:
         ActorMetadataComponent::State mMetadata;
         ActorCombatComponent::State mCombat;
         ActorLifetimeComponent::State mLifetime;
+        ActorPortalComponent::State mPortal;
         ActorRideComponent::State mRide;
         ActorAttributes mAttributes;
         MobEffectManager mEffects;
