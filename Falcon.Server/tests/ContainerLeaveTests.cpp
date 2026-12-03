@@ -1,12 +1,15 @@
 #include "Network/Handler/InventoryHandler.h"
 #include "Protocol/Packets/InventoryContentPacket.h"
+#include "Protocol/Packets/InventorySlotPacket.h"
 #include "Protocol/Packets/ItemStackRequestPacket.h"
 #include "Protocol/Packets/ItemStackResponsePacket.h"
 #include "World/Inventory/ItemStackRequestHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/ActorAttributes.h"
+#include "World/Actor/Player/PlayerInventoryComponent.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Inventory/ItemStackNbt.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/Actor/ChestBlockActor.h"
 #include "World/Level/Block/VanillaBlocks.h"
@@ -15,9 +18,13 @@
 #include "World/Level/World.h"
 #include "World/Level/WorldManager.h"
 
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
+
 #include <chrono>
 #include <filesystem>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -34,6 +41,136 @@ namespace {
     void require(bool condition, const std::string &message) {
         if (!condition)
             throw std::runtime_error(message);
+    }
+
+    class InventoryTransferProbe : public ServerPlayer {
+    public:
+        using ServerPlayer::ServerPlayer;
+
+        bool mRejectTransfer = false;
+        mutable entt::handle mCandidate;
+
+    protected:
+        void _transferLevelEntityState(entt::handle destination) const override {
+            ServerPlayer::_transferLevelEntityState(destination);
+            if (mRejectTransfer) {
+                mCandidate = destination;
+                throw std::runtime_error("inventory transfer refused");
+            }
+        }
+    };
+
+    void inventoryRegistry(ServerNetworkHandler &owner) {
+        Level first("inventory-source", 1);
+        std::weak_ptr<PlayerInventory> lifetime;
+        {
+            InventoryTransferProbe player(NetworkIdentifier("inventory-probe", 4010), 4010);
+            player.getAttributes() = ActorAttributes::createPlayerDefaults();
+            PlayerInventory &inventory = player.getInventory();
+            const ItemStack stone = owner.createItemStack("minecraft:stone", 4);
+            const ItemStack helmet = owner.createItemStack("minecraft:iron_helmet", 1);
+            const ItemStack body = owner.createItemStack("minecraft:wolf_armor", 1);
+            const ItemStack shield = owner.createItemStack("minecraft:shield", 1);
+            Tag legacy = Tag::ofCompound();
+            legacy.put("Inventory", Tag::ofList(Tag::Type::Compound, {
+                    ItemStackNbt::write(stone, 3),
+                    ItemStackNbt::write(helmet, PlayerInventory::CONTAINER_SIZE + PlayerInventory::ARMOR_HEAD),
+                    ItemStackNbt::write(body, PlayerInventory::SAVED_BODY_SLOT)
+            }));
+            legacy.put("OffInventory", ItemStackNbt::write(shield, 0));
+            legacy.putInt("SelectedInventorySlot", 3);
+            player.loadNbt(legacy, owner.getCodecContext());
+            require(!player.getLevelEntity() && &player.getInventory() == &inventory,
+                    "legacy load attached the player or replaced the inventory");
+            require(inventory.getSelectedSlot() == 3 && inventory.getItemInHand().mCount == 4
+                            && !inventory.getArmor(PlayerInventory::ARMOR_HEAD).isAir()
+                            && !inventory.getBodyArmor().isAir() && !inventory.getOffhand().isAir(),
+                    "legacy load lost a saved inventory slot");
+            inventory.setCraftingItem(0, stone);
+
+            player.moveToLevel(first);
+            const entt::handle source = player.getLevelEntity();
+            lifetime = source.get<PlayerInventoryComponent>().mInventory;
+            require(lifetime.use_count() == 1 && source.get<PlayerInventoryComponent>().mInventory.get() == &inventory,
+                    "the source registry did not own the original inventory");
+            {
+                Level second("inventory-destination", 1, 0, DimensionType::Nether);
+                player.mRejectTransfer = true;
+                bool rejected = false;
+                try {
+                    player.moveToLevel(second);
+                } catch (const std::runtime_error &) {
+                    rejected = true;
+                }
+                require(rejected && !player.mCandidate && player.getLevelEntity() == source
+                                && lifetime.use_count() == 1 && &player.getInventory() == &inventory
+                                && inventory.getCraftingItem(0).mCount == 4,
+                        "rollback changed the live inventory or leaked its candidate owner");
+
+                player.mRejectTransfer = false;
+                player.moveToLevel(second);
+                const entt::handle transferred = player.getLevelEntity();
+                require(!source && transferred.get<PlayerInventoryComponent>().mInventory.get() == &inventory
+                                && &player.getInventory() == &inventory && lifetime.use_count() == 1
+                                && inventory.getCraftingItem(0).mCount == 4,
+                        "transfer lost inventory ownership, identity or transient slots");
+
+                const Tag saved = player.saveNbt("inventory-destination");
+                const Tag *slots = saved.get("Inventory");
+                const Tag *offhand = saved.get("OffInventory");
+                require(slots != nullptr && slots->isList() && slots->getList().size() == 3
+                                && ItemStackNbt::readSlot(slots->getList()[0]) == 3
+                                && ItemStackNbt::readSlot(slots->getList()[1]) == PlayerInventory::CONTAINER_SIZE
+                                && ItemStackNbt::readSlot(slots->getList()[2]) == PlayerInventory::SAVED_BODY_SLOT
+                                && offhand != nullptr && ItemStackNbt::readSlot(*offhand) == 0
+                                && saved.getInt("SelectedInventorySlot", -1) == 3,
+                        "saving after transfer changed the legacy inventory layout");
+            }
+            require(!player.getLevelEntity() && &player.getInventory() == &inventory
+                            && lifetime.use_count() == 1 && inventory.getItemInHand().mCount == 4,
+                    "destroying the destination destroyed or replaced the inventory");
+            player.moveToLevel(first);
+            require(player.getLevelEntity().get<PlayerInventoryComponent>().mInventory.get() == &inventory,
+                    "reattachment replaced the inventory");
+        }
+        require(lifetime.expired(), "the inventory survived player destruction");
+    }
+
+    void liveInventoryTransfer(ServerNetworkHandler &owner) {
+        World &world = owner.getWorlds().getDefault();
+        Level &nether = world.getLevel(DimensionType::Nether);
+        const NetworkIdentifier id("inventory-transfer", 4011);
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 4011).first->second;
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.moveToLevel(world.getOverworld());
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        InventoryManager &manager = player.getInventoryManager();
+        manager.attach(&player, &owner);
+        PlayerInventory &inventory = player.getInventory();
+
+        owner.changePlayerLevel(player, nether, Vector3f(0.5f, 64.0f, 0.5f));
+        require(player.isIn(nether) && &player.getInventory() == &inventory && &player.getInventoryManager() == &manager,
+                "live transfer replaced the player inventory or its attached manager");
+
+        inventory.setItem(2, owner.createItemStack("minecraft:stone", 6));
+        bool synced = false;
+        owner.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &target, std::string &bytes) {
+            ReadOnlyBinaryStream header(bytes);
+            unsigned char sender = 0, recipient = 0;
+            if (target == id && Packet::peekId(header, sender, recipient) == MinecraftPacketIds::InventorySlot) {
+                ReadOnlyBinaryStream stream(bytes);
+                InventorySlotPacket packet;
+                packet.readHeader(stream);
+                packet.read(stream, owner.getCodecContext());
+                synced = packet.mContainerId == InventoryManager::CONTAINER_ID_INVENTORY
+                         && packet.mSlot == 2 && packet.mItem.mCount == 6;
+            }
+            return false;
+        });
+        manager.syncSlot(InventoryManager::InventoryId::Inventory, 2);
+        owner.getNetworkHandler().setOutboundFilter(nullptr);
+        require(synced, "the attached inventory manager did not sync the transferred inventory");
+        owner.getPlayers().erase(id);
     }
 
     // a player who leaves with a chest open no longer counts as looking into it
@@ -144,6 +281,9 @@ namespace {
         ServerTickProbe::leave(owner, id);
         require(owner.getPlayers().find(id) == owner.getPlayers().end(), "the player stayed after leaving");
         require(chest.getViewerCount() == 0, "the chest still counts the player who left");
+
+        inventoryRegistry(owner);
+        liveInventoryTransfer(owner);
     }
 }
 

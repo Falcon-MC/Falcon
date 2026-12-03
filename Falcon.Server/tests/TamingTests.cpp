@@ -8,11 +8,16 @@
 #include "World/Actor/AI/Goal/OwnerTargetGoal.h"
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
+#include "World/Actor/Mob/Component/MobTamingStateComponent.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Mob/Neutral/WolfActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
+
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
 
 #include <chrono>
 #include <filesystem>
@@ -351,6 +356,90 @@ namespace {
                 "the collar group put the red collar back on load");
     }
 
+    void legacyTamingRegistry() {
+        Arena arena;
+        ServerPlayer &player = arena.player(7451);
+        player.setName("LegacyOwner");
+
+        const MobActor &templateWolf = arena.spawn("minecraft:wolf", "minecraft:spawn_wild_adult");
+        Tag legacy = templateWolf.saveNbt();
+        legacy.putLong("UniqueID", 7452);
+        legacy.putLong("OwnerNew", MobActor::NO_OWNER);
+        legacy.putString("TamedBy", player.getName());
+        legacy.putByte("Sitting", 1);
+        legacy.putInt("Temper", 27);
+
+        WolfActor wolf(7452, WolfActor::IDENTIFIER);
+        wolf.getAttributes() = ActorAttributes::createActorDefaults();
+        wolf.loadNbt(legacy);
+        require(!wolf.getLevelEntity() && wolf.isTamed() && wolf.isSitting() && !wolf.isOwnedBy(player),
+                "detached legacy tame data resolved the owner too early or lost its flags");
+        require(wolf.saveNbt().getString("TamedBy", "") == player.getName(), "legacy save lost the pending owner name");
+        wolf.setOwnerUniqueId(1234);
+
+        entt::handle first;
+        const MobTamingStateComponent *state;
+        {
+            WolfActor neighbour(7453, WolfActor::IDENTIFIER);
+            neighbour.moveToLevel(arena.mLevel);
+            wolf.moveToLevel(arena.mLevel);
+            first = wolf.getLevelEntity();
+            state = &first.get<MobTamingStateComponent>();
+        }
+        require(&first.get<MobTamingStateComponent>() == state && wolf.isTamed(),
+                "removing another mob relocated the tame state");
+
+        {
+            Level other("taming-transfer", 1);
+            other.setWorldId(arena.mLevel.getWorldId() + 1);
+            wolf.moveToLevel(other);
+            require(!first && wolf.getLevelEntity().registry() == &other.getActorRegistry()
+                            && wolf.getOwnerUniqueId() == 1234,
+                    "cross-world transfer lost the generic owner or left the old binding alive");
+            const Tag pending = wolf.saveNbt();
+            require(pending.getString("TamedBy", "") == player.getName()
+                            && pending.getLong("OwnerNew", 0) == MobActor::NO_OWNER
+                            && pending.getByte("Sitting", 0) == 1 && pending.getInt("Temper", 0) == 27,
+                    "cross-world transfer lost legacy tame data or changed its OwnerNew precedence");
+        }
+        require(!wolf.getLevelEntity() && wolf.isSitting() && wolf.saveNbt().getString("TamedBy", "") == player.getName(),
+                "destination teardown lost detached tame data");
+
+        wolf.moveToLevel(arena.mLevel);
+        wolf.tick(arena.mOwner);
+        require(wolf.isOwnedBy(player) && wolf.getOwnerUniqueId() == 1234, "legacy owner resolution changed either owner");
+        const Tag resolved = wolf.saveNbt();
+        require(!resolved.contains("TamedBy") && resolved.getLong("OwnerNew", -1) == player.getUniqueId(),
+                "the resolved tame owner did not replace the legacy name in the save");
+
+        EntityDataMap metadata;
+        wolf.fillSpawnMetadata(metadata);
+        bool hasOwnerMetadata = false;
+        for (const EntityDataEntry &entry: metadata.mEntries) {
+            if (entry.mId == ActorFlags::OWNER_DATA_ID && entry.mFormat == EntityDataFormat::Long
+                && entry.mLongValue == player.getUniqueId())
+                hasOwnerMetadata = true;
+        }
+        require(hasOwnerMetadata, "spawn metadata did not use the tame owner");
+
+        Tag oldOwnerless = Tag::ofCompound();
+        oldOwnerless.putByte("IsTamed", 1);
+        WolfActor ownerless(7454, WolfActor::IDENTIFIER);
+        ownerless.loadNbt(oldOwnerless);
+        require(ownerless.isTamed() && ownerless.getOwnerId() == MobActor::NO_OWNER
+                        && ownerless.saveNbt().getByte("IsTamed", 0) == 1,
+                "a detached ownerless tame was lost");
+        ownerless.moveToLevel(arena.mLevel);
+        require(ownerless.isTamed() && ownerless.getFlags().get(ActorFlag::Tamed),
+                "attachment lost the legacy ownerless tame");
+
+        oldOwnerless.putLong("OwnerNew", player.getUniqueId());
+        oldOwnerless.putString("TamedBy", "StaleOwner");
+        ownerless.loadNbt(oldOwnerless);
+        require(ownerless.isOwnedBy(player) && !ownerless.saveNbt().contains("TamedBy"),
+                "an attached load let a legacy name override a numeric tame owner");
+    }
+
     void catTaming() {
         Arena arena;
         ServerPlayer &player = arena.player(7501);
@@ -408,6 +497,7 @@ int main() {
         horseFoalStaysWild();
         wolfDefendsOwner();
         wolfPersistence();
+        legacyTamingRegistry();
         catTaming();
         std::cout << "taming checks passed\n";
     } catch (const std::exception &error) {

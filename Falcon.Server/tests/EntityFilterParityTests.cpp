@@ -113,7 +113,17 @@ namespace {
                     const auto &fields = std::get<Definitions::Equippable>(entry.mFields);
                     const auto *slots = raw->get("slots");
                     const size_t count = slots == nullptr || !slots->isArray() ? 0 : slots->mArray.size();
-                    require(fields.mSlots == count, "compiled equippable slots differ");
+                    require(fields.mSlots.size() == count, "compiled equippable slots differ");
+                    for (size_t i = 0; i < count; ++i) {
+                        const auto &slot = fields.mSlots[i];
+                        const auto &rawSlot = *slots->mArray[i];
+                        const auto *number = rawSlot.get("slot");
+                        require(slot.mBody == (number != nullptr && number->integer(-1) == 1)
+                                        && slot.mAccepted.has_value() == (rawSlot.get("accepted_items") != nullptr)
+                                        && slot.mOnEquip == rawSlot.get("on_equip")
+                                        && slot.mOnUnequip == rawSlot.get("on_unequip"),
+                                "compiled equippable fields differ");
+                    }
                 } else if (entry.mId == (uint32_t) Id::Strength) {
                     const auto &fields = std::get<Definitions::Strength>(entry.mFields);
                     const auto *value = raw->get("value");

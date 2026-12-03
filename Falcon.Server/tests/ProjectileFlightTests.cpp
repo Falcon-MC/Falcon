@@ -1,5 +1,6 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Server/ServerPaths.h"
+#include "World/Actor/Component/ProjectileStateComponent.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Level/Block/VanillaBlocks.h"
@@ -8,12 +9,16 @@
 #include "World/Level/World.h"
 #include "World/Level/WorldManager.h"
 
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
+
 #include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace {
     // the expected values are the game's flight step worked out in float: move by the motion, then
@@ -29,6 +34,71 @@ namespace {
     void require(bool condition, const std::string &message) {
         if (!condition)
             throw std::runtime_error(message);
+    }
+
+    class TestProjectile final : public ServerActor {
+    public:
+        explicit TestProjectile(uint64_t runtimeId) : ServerActor(runtimeId, "test:projectile") {}
+
+        mutable int mConfigReads = 0;
+
+    protected:
+        ProjectileComponent _undefinedProjectileComponent() const override {
+            ++mConfigReads;
+            ProjectileComponent settings;
+            settings.mGravity = 0.125f;
+            return settings;
+        }
+    };
+
+    void stateFollowsTheProjectile() {
+        Level first("projectile-first", 1);
+        ServerActor ordinary(101, "test:ordinary");
+        ordinary.moveToLevel(first);
+        require(!ordinary.getLevelEntity().all_of<ProjectileStateComponent>(),
+                "an actor with no projectile accesses acquired projectile state");
+
+        TestProjectile projectile(102);
+        projectile.setProjectile(true);
+        projectile.moveToLevel(first);
+        const auto initial = projectile.getLevelEntity();
+        require(!initial.all_of<ProjectileStateComponent>(), "projectile attachment read unused state");
+        const auto &view = std::as_const(projectile);
+        const auto &data = view.getProjectileData();
+        require(data.mImpactDamage == -1 && projectile.mConfigReads == 0,
+                "the const data accessor loaded settings or lost data defaults");
+        require(&initial.get<ProjectileStateComponent>().mState->mData == &data,
+                "the first const access did not store projectile data in the level");
+        const auto &config = view.getProjectileComponent();
+        require(config.mGravity == 0.125f && projectile.mConfigReads == 1, "the lazy fallback was not loaded once");
+        projectile.getProjectileData().mImpactDamage = 8;
+        projectile.getProjectileComponent().mGravity = 0.25f;
+
+        const auto verify = [&] {
+            require(&view.getProjectileData() == &data && &view.getProjectileComponent() == &config,
+                    "a level membership change invalidated a projectile reference");
+            require(data.mImpactDamage == 8 && config.mGravity == 0.25f && projectile.mConfigReads == 1,
+                    "a level membership change discarded runtime projectile data or settings");
+        };
+        {
+            Level second("projectile-second", 1, 0, DimensionType::Nether);
+            projectile.moveToLevel(second);
+            const auto &moved = projectile.getLevelEntity().get<ProjectileStateComponent>();
+            require(!initial && &moved.mState->mData == &data && &moved.mState->mConfig == &config,
+                    "projectile state did not follow the actor between registries");
+            verify();
+        }
+        require(!projectile.getLevelEntity(), "level teardown left the projectile attached");
+        verify();
+
+        projectile.moveToLevel(first);
+        require(projectile.getLevelEntity().all_of<ProjectileStateComponent>(),
+                "reattachment did not restore the projectile component");
+        verify();
+
+        const TestProjectile detached(103);
+        require(detached.getProjectileComponent().mGravity == 0.125f && detached.mConfigReads == 1,
+                "first config access on a detached const projectile did not load the fallback");
     }
 
     ServerActor &launch(ServerNetworkHandler &owner, Level &level, const std::string &identifier,
@@ -118,6 +188,7 @@ namespace {
         for (int32_t chunkZ = 0; chunkZ <= 3; ++chunkZ)
             level.insertChunk(LevelChunk(0, chunkZ));
 
+        stateFollowsTheProjectile();
         arrowInAir(owner, level);
         snowballInAir(owner, level);
         arrowInWater(owner, level);

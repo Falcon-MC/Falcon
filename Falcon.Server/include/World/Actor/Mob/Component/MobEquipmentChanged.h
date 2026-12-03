@@ -2,17 +2,21 @@
 
 #include "World/Actor/Mob/MobEquipment.h"
 
+#include <array>
+#include <memory>
+#include <optional>
 #include <string>
 
 class MobActor;
 class ServerNetworkHandler;
 
-// minecraft:on_equipment_changed: fires on_equip and on_unequip when a listed slot changes, whatever changed it
+struct MobEquipmentChangedComponent {
+    using SlotItems = std::array<std::optional<std::string>, MobEquipment::SLOT_COUNT>;
+
+    std::shared_ptr<SlotItems> mItems;
+};
+
 class MobEquipmentChanged {
 public:
-    void tick(ServerNetworkHandler &owner, MobActor &mob);
-
-private:
-    std::string mItems[MobEquipment::SLOT_COUNT];
-    bool mKnown[MobEquipment::SLOT_COUNT] = {};
+    static void tick(ServerNetworkHandler &owner, MobActor &mob);
 };

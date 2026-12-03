@@ -143,6 +143,10 @@ void Actor::setDimension(DimensionType dimension) {
 }
 
 entt::handle Actor::getLevelEntity() {
+    return _getMutableLevelEntity();
+}
+
+entt::handle Actor::_getMutableLevelEntity() const {
     if (mActorRegistry == nullptr)
         return {};
     return entt::handle(*mActorRegistry, mLevelEntity);

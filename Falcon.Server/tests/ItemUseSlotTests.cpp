@@ -4,6 +4,7 @@
 #include "Protocol/Packets/SetActorDataPacket.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/ActorAttributes.h"
+#include "World/Actor/Component/FishingHookStateComponent.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/Projectile/FishingHookActor.h"
 #include "World/Item/VanillaItems.h"
@@ -12,6 +13,9 @@
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
 #include "World/Level/WorldManager.h"
+
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
 
 #include <chrono>
 #include <filesystem>
@@ -46,6 +50,23 @@ namespace {
         require(owner.getActors().size() == 1, "one rod input must leave one hook in flight");
         auto *hook = dynamic_cast<FishingHookActor *>(owner.getActors().begin()->second.get());
         require(hook != nullptr && hook->isOwnedBy(player), "the hook lost its angler");
+        const auto initial = hook->getLevelEntity();
+        const auto *state = initial.get<FishingHookStateComponent>().mState.get();
+        const float bobTime = state->mBobTime;
+        Level &level = owner.getLevelFor(*hook);
+        {
+            Level temporary("Fishing hook transfer", 1);
+            temporary.setWorldId(level.getWorldId());
+            hook->moveToLevel(temporary);
+            require(!initial && hook->getLevelEntity().get<FishingHookStateComponent>().mState.get() == state,
+                    "a level transfer restarted the fishing hook");
+        }
+        require(!hook->getLevelEntity(), "destroying the temporary level kept the hook attached");
+        hook->moveToLevel(level);
+        require(hook->getLevelEntity().get<FishingHookStateComponent>().mState.get() == state
+                        && state->mAnglerUniqueId == player.getUniqueId() && state->mBobTime == bobTime
+                        && !hook->shouldSave(),
+                "reattachment lost the angler or timing state, or made the hook persistent");
 
         ++input.mTick;
         input.mPlayerActions.emplace_back().mAction = PlayerActionType::StartUsingItem;

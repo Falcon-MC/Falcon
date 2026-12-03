@@ -148,12 +148,6 @@ namespace {
         mob.onEquippableItemsChanged(owner, before, nullptr);
     }
 
-    int equippableSlotCount(const MobActor &mob) {
-        const json::Value *equippable = mob.getComponent("minecraft:equippable");
-        const json::Value *slots = equippable == nullptr ? nullptr : equippable->get("slots");
-        return slots == nullptr || !slots->isArray() ? 0 : (int) slots->mArray.size();
-    }
-
     // a mount without its chest has none; the capacity already follows a llama's strength
     int chestSlotCount(const MobActor &mob, int capacity, int equippable) {
         return mob.getComponent("minecraft:is_chested") == nullptr ? 0 : std::max(0, capacity - equippable);
@@ -334,7 +328,7 @@ namespace {
             return Outcome::of(Result::Unsupported);
 
         const int capacity = mob->getInventoryCapacity();
-        const int equippable = equippableSlotCount(*mob);
+        const int equippable = (int) mob->getEquippableSlotCount();
         const int slots = std::min(capacity - equippable, chestSlotCount(*mob, capacity, equippable));
         // the game compares the slot behind the equippable ones with the count of chest slots: the last
         // chest slots are refused

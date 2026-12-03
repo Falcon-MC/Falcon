@@ -1374,6 +1374,11 @@ public:
     bool blockWithShield(ServerNetworkHandler &owner, const Vector3f &source, float damage, Actor *attacker,
                          bool disablesShield);
 
+protected:
+    void _transferLevelEntityState(entt::handle destination) const override;
+    void _commitLevelEntityState() noexcept override;
+    void _detachLevelEntityState() noexcept override;
+
 private:
     std::optional<float> mWindImpulseHeight;
     float _applyAttackerModifiers(float baseDamage, float damage) const;
@@ -1533,7 +1538,8 @@ private:
     bool mHasPendingServerMotion = false;
     Vector3f mPendingServerMotion;
     int64_t mPendingServerMotionTick = 0;
-    PlayerInventory mInventory;
+    std::shared_ptr<PlayerInventory> mDetachedInventory = std::make_shared<PlayerInventory>();
+    PlayerInventory &mInventory = *mDetachedInventory;
     uint64_t mLastHurtByRuntimeId = 0;
     int64_t mLastHurtByTick = 0;
     uint64_t mLastAttackedRuntimeId = 0;

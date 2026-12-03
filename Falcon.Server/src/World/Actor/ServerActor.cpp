@@ -20,6 +20,9 @@
 #include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Scripting/Content/CustomContentRegistry.h"
 
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
+
 #include <algorithm>
 #include <cmath>
 
@@ -72,6 +75,27 @@ namespace {
 
 ServerActor::ServerActor(uint64_t runtimeId, const std::string &identifier)
         : Actor(runtimeId), mIdentifier(identifier) {}
+
+void ServerActor::_transferLevelEntityState(entt::handle destination) const {
+    destination.emplace<ActorOwnerComponent>(*mActorOwner);
+    if (mProjectileState != nullptr) {
+        const auto source = getLevelEntity();
+        destination.emplace<ProjectileStateComponent>(
+                source ? source.get<ProjectileStateComponent>().mState : mDetachedProjectileState);
+    }
+}
+
+void ServerActor::_commitLevelEntityState() noexcept {
+    mActorOwner = &getLevelEntity().get<ActorOwnerComponent>();
+    mDetachedProjectileState.reset();
+}
+
+void ServerActor::_detachLevelEntityState() noexcept {
+    mDetachedActorOwner = *mActorOwner;
+    mActorOwner = &mDetachedActorOwner;
+    if (mProjectileState != nullptr)
+        mDetachedProjectileState = getLevelEntity().get<ProjectileStateComponent>().mState;
+}
 
 void ServerActor::tick(ServerNetworkHandler &owner) {
     owner.getProfiler().beginSection(ProfilerSection::ActorEnvironment);
@@ -282,18 +306,43 @@ void ServerActor::kill(ServerNetworkHandler &owner, ServerPlayer *source, int32_
     owner.getScriptEngine().onEntityDie(*this, fallback);
 }
 
-const ProjectileComponent &ServerActor::getProjectileComponent() const {
-    if (!mProjectileComponentRead) {
-        if (!ProjectileComponent::find(mIdentifier, mDefinition, mProjectileComponent))
-            mProjectileComponent = _undefinedProjectileComponent();
-        mProjectileComponentRead = true;
+ProjectileState &ServerActor::_projectileState() const {
+    if (mProjectileState == nullptr) {
+        auto state = std::make_shared<ProjectileState>();
+        const auto entity = _getMutableLevelEntity();
+        if (entity)
+            entity.emplace<ProjectileStateComponent>(state);
+        else
+            mDetachedProjectileState = state;
+        mProjectileState = state.get();
     }
-    return mProjectileComponent;
+    return *mProjectileState;
+}
+
+ProjectileComponent &ServerActor::_projectileConfig() const {
+    auto &state = _projectileState();
+    if (!state.mConfigRead) {
+        if (!ProjectileComponent::find(mIdentifier, mDefinition, state.mConfig))
+            state.mConfig = _undefinedProjectileComponent();
+        state.mConfigRead = true;
+    }
+    return state.mConfig;
+}
+
+ProjectileData &ServerActor::getProjectileData() {
+    return _projectileState().mData;
+}
+
+const ProjectileData &ServerActor::getProjectileData() const {
+    return _projectileState().mData;
+}
+
+const ProjectileComponent &ServerActor::getProjectileComponent() const {
+    return _projectileConfig();
 }
 
 ProjectileComponent &ServerActor::getProjectileComponent() {
-    static_cast<const ServerActor &>(*this).getProjectileComponent();
-    return mProjectileComponent;
+    return _projectileConfig();
 }
 
 const std::vector<ActorPropertyDescription> *ServerActor::getPropertySchema() const {
@@ -396,7 +445,7 @@ Tag ServerActor::saveNbt() const {
         data.putString("CustomName", mNameTag);
     data.putByte("Persistent", mPersistent ? 1 : 0);
     // the game's key for any actor's owner: a mob saved after this writes its tamer over it
-    data.putLong("OwnerNew", mOwnerUniqueId);
+    data.putLong("OwnerNew", getOwnerUniqueId());
     saveTags(data);
 
     if (hasPassengers()) {
@@ -465,7 +514,7 @@ void ServerActor::loadNbt(const Tag &data) {
 
     mNameTag = data.getString("CustomName", data.getString("NameTag", mNameTag));
     mPersistent = data.getByte("Persistent", 1) != 0;
-    mOwnerUniqueId = data.getLong("OwnerNew", mOwnerUniqueId);
+    setOwnerUniqueId(data.getLong("OwnerNew", getOwnerUniqueId()));
 
     loadTags(data);
 

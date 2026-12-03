@@ -10,6 +10,9 @@
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
 
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
+
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -122,6 +125,10 @@ namespace {
         for (int32_t tick = 0; tick < 20 && !held->isHeldAfterHit(); ++tick)
             arena.mOwner.tickActors();
         require(held->isHeldAfterHit(), "the ghast fireball did not stop to explode");
+        held->setDimension(DimensionType::Nether);
+        require(!held->getLevelEntity() && held->isHeldAfterHit(), "detach cleared the pending impact");
+        held->moveToLevel(level);
+        require(held->isHeldAfterHit(), "reattaching the projectile dropped its pending impact");
         arena.mOwner.tickActors();
         int32_t dirt = 0;
         for (int32_t y = 99; y <= 102; ++y) {
@@ -208,6 +215,19 @@ namespace {
                 definitionProjectile(arena, "minecraft:shulker_bullet", Vector3f(40.5f, 101.0f, -33.5f));
         bullet.setOwnerUniqueId(shulker.getUniqueId());
         bullet.launchAt(arena.mOwner, shulker, cow);
+        const auto *homing = bullet.getLevelEntity().get<ProjectileStateComponent>().mState->mHoming.get();
+        require(homing != nullptr && homing->mTargetId == cow.getUniqueId(), "the bullet had no initial target");
+        const int32_t steps = homing->mFlightSteps;
+        {
+            Level temporary("Homing transfer", 1);
+            temporary.setWorldId(level.getWorldId());
+            bullet.moveToLevel(temporary);
+        }
+        require(!bullet.getLevelEntity(), "destroying the temporary level kept the bullet attached");
+        bullet.moveToLevel(level);
+        require(bullet.getLevelEntity().get<ProjectileStateComponent>().mState->mHoming.get() == homing
+                        && homing->mTargetId == cow.getUniqueId() && homing->mFlightSteps == steps,
+                "reattaching the bullet restarted its flight leg");
         const int64_t id = bullet.getUniqueId();
         // most bullets land in 40 ticks; lined up with the cow on two axes, the next leg is random and can fly the
         // other way: 1 in 250 takes over 300 ticks, 2400 leave a miss under 1e-8
