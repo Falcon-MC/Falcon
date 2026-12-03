@@ -8,6 +8,7 @@
 #include "World/Actor/ActorClassRegistry.h"
 #include "World/Actor/ActorDamageSource.h"
 #include "World/Actor/ActorFlags.h"
+#include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Movement/ActorCollisionSystem.h"
@@ -23,6 +24,9 @@
 #include "World/Level/Block/LiquidView.h"
 #include "World/Level/Block/Systems/LiquidBlocksFetch.h"
 #include "World/Level/Level.h"
+
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
 
 #include <algorithm>
 #include <array>
@@ -144,6 +148,7 @@ namespace {
 }
 
 BoatActor::BoatActor(uint64_t runtimeId, const std::string &identifier) : ServerActor(runtimeId, identifier) {
+    addTypeFlag(ActorTypeFlag::BoatFlagComponent);
     if (identifier == CHEST_BOAT)
         mChest = std::make_unique<VehicleChest>(identifier);
 }
@@ -385,26 +390,48 @@ ServerPlayer *BoatActor::_controller(ServerNetworkHandler &owner) const {
 
 void BoatActor::followController(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3f &feetPosition,
                                  const PlayerAuthInputPacket &packet) {
-    BoatActor *boat = dynamic_cast<BoatActor *>(RideSystem::resolve(owner, player.getVehicleId()));
-    if (boat == nullptr || boat->mExpired || boat->getPassengers().empty()
-        || boat->getPassengers().front() != player.getUniqueId())
+    auto *vehicle = RideSystem::resolve(owner, player.getVehicleId());
+    if (vehicle == nullptr)
         return;
 
-    const float yaw = packet.mHasVehicleRotation ? packet.mVehicleRotationY : boat->getRotation().y;
+    const auto entity = vehicle->getLevelEntity();
+    const bool isBoat = entity ? entity.all_of<BoatFlagComponent>()
+                               : vehicle->hasTypeFlag(ActorTypeFlag::BoatFlagComponent);
+    if (!isBoat)
+        return;
+
+    auto &boat = static_cast<BoatActor &>(*vehicle);
+    if (boat.mExpired || boat.getPassengers().empty() || boat.getPassengers().front() != player.getUniqueId())
+        return;
+
+    const float yaw = packet.mHasVehicleRotation ? packet.mVehicleRotationY : boat.getRotation().y;
+    const BoatMovementInputComponent input{player.getUniqueId(), true, _readRider(packet), feetPosition, yaw,
+                                           packet.mTick};
+    if (auto *pending = entity ? entity.try_get<BoatMovementInputComponent>() : nullptr) {
+        if (pending->mRiderId == player.getUniqueId())
+            *pending = input;
+        return;
+    }
+    boat._applyControllerMovement(owner, player, input, true);
+}
+
+void BoatActor::_applyControllerMovement(ServerNetworkHandler &owner, ServerPlayer &player,
+                                         const BoatMovementInputComponent &input, bool pushActors) {
+    const auto &feetPosition = input.mFeetPosition;
+    const float yaw = input.mYaw;
     const bool finite = std::isfinite(yaw) && std::isfinite(feetPosition.x) && std::isfinite(feetPosition.y)
                         && std::isfinite(feetPosition.z);
 
-    // the server runs the same input through the boat systems, then keeps the rider's own result when close
-    const Vector3f before = boat->getPosition();
-    boat->_readRider(packet);
-    boat->_paddle();
-    boat->_step(owner, true);
+    const Vector3f before = getPosition();
+    mRider = input.mPaddles;
+    _paddle();
+    _step(owner, true, pushActors);
     if (!finite) {
-        boat->_correct(owner, player, packet.mTick);
+        _correct(owner, player, input.mClientTick);
         return;
     }
 
-    const Vector3f seat = rotated(boat->getSeatOffset(0, boat->getPassengers().size()), yaw);
+    const Vector3f seat = rotated(getSeatOffset(0, getPassengers().size()), yaw);
     const Vector3f predicted(feetPosition.x - seat.x, feetPosition.y - seat.y, feetPosition.z - seat.z);
     const float dx = predicted.x - before.x;
     const float dy = predicted.y - before.y;
@@ -412,19 +439,19 @@ void BoatActor::followController(ServerNetworkHandler &owner, ServerPlayer &play
     const float half = WIDTH * 0.5f - CONTROLLED_BOX_SHRINK;
     const AxisAlignedBB box(predicted.x - half, predicted.y + CONTROLLED_BOX_SHRINK, predicted.z - half,
                             predicted.x + half, predicted.y + HEIGHT - CONTROLLED_BOX_SHRINK, predicted.z + half);
-    const Vector3f &simulated = boat->getPosition();
+    const Vector3f &simulated = getPosition();
     const float sx = predicted.x - simulated.x;
     const float sy = predicted.y - simulated.y;
     const float sz = predicted.z - simulated.z;
     if (dx * dx + dz * dz > MAX_CONTROLLED_HORIZONTAL * MAX_CONTROLLED_HORIZONTAL || dy < -MAX_CONTROLLED_FALL
-        || dy > MAX_CONTROLLED_RISE || collides(owner.getLevelFor(*boat), box, boat)
+        || dy > MAX_CONTROLLED_RISE || collides(owner.getLevelFor(*this), box, this)
         || sx * sx + sy * sy + sz * sz > PREDICTION_TOLERANCE * PREDICTION_TOLERANCE) {
-        boat->_correct(owner, player, packet.mTick);
+        _correct(owner, player, input.mClientTick);
         return;
     }
 
-    boat->setPosition(predicted);
-    boat->setRotation(Vector3f(boat->getRotation().x, yaw, yaw));
+    setPosition(predicted);
+    setRotation(Vector3f(getRotation().x, yaw, yaw));
 }
 
 // the boat as the server ran it: the rider rewinds to it and replays its inputs from there
@@ -444,14 +471,15 @@ void BoatActor::_correct(ServerNetworkHandler &owner, ServerPlayer &player, int6
 
 // the passenger paddle input: keyboard, gamepad and the touch stick steer by the move vector; the touch paddle
 // buttons press each paddle on its own
-void BoatActor::_readRider(const PlayerAuthInputPacket &packet) {
+BoatPaddleInput BoatActor::_readRider(const PlayerAuthInputPacket &packet) {
+    BoatPaddleInput input;
     const bool left = packet.hasInputFlag((int32_t) PlayerAuthInputData::PaddleLeft);
     const bool right = packet.hasInputFlag((int32_t) PlayerAuthInputData::PaddleRight);
-    mRider.mAnalog = packet.mInputMode != PlayerInputMode::Touch || !(left || right);
-    mRider.mPressed = {left, right};
-    mRider.mAnalogForce = {0.0f, 0.0f};
-    if (!mRider.mAnalog)
-        return;
+    input.mAnalog = packet.mInputMode != PlayerInputMode::Touch || !(left || right);
+    input.mPressed = {left, right};
+    input.mAnalogForce = {0.0f, 0.0f};
+    if (!input.mAnalog)
+        return input;
 
     const float forward = std::clamp(packet.mMotionY, -1.0f, 1.0f);
     const float strafe = packet.mMotionX;
@@ -463,7 +491,8 @@ void BoatActor::_readRider(const PlayerAuthInputPacket &packet) {
     }
     const float leftShare = turn > 1.0f ? 0.0f : turn > 0.0f ? 1.0f - turn : 1.0f;
     const float rightShare = turn > 0.0f ? 1.0f : turn > -1.0f ? turn + 1.0f : 1.0f;
-    mRider.mAnalogForce = {magnitude * leftShare, magnitude * rightShare};
+    input.mAnalogForce = {magnitude * leftShare, magnitude * rightShare};
+    return input;
 }
 
 // the vehicle paddle input: the force each paddle pushes with this tick
@@ -653,29 +682,52 @@ float BoatActor::_friction(Level &level) {
 }
 
 void BoatActor::tickMovement(ServerNetworkHandler &owner) {
-    // a steering player's inputs move the boat as they arrive
-    if (ServerPlayer *controller = _controller(owner)) {
-        RideSystem::syncPassengerPositions(owner, *this);
-        if (needsMovementSync()) {
-            owner.broadcastActorMove(*this, false, controller);
-            markMovementSynced();
-        }
+    // A steering player's input already moved the boat in the world step.
+    if (const auto *controller = _controller(owner)) {
+        _syncRidersAndMovement(owner, controller);
         return;
     }
 
     for (Paddle &paddle: mPaddles)
         paddle.mForce = 0.0f;
     _step(owner, false);
+    _syncRidersAndMovement(owner, nullptr);
+}
+
+void BoatActor::tickMovementCatchup(ServerNetworkHandler &owner) {
+    const auto entity = getLevelEntity();
+    if (!entity || mExpired)
+        return;
+
+    BoatMovementInputComponent input{};
+    if (const auto *request = entity.try_get<BoatMovementInputComponent>())
+        input = *request;
+    entity.remove<BoatMovementInputComponent>();
+
+    const int64_t uniqueId = getUniqueId();
+    auto *controller = _controller(owner);
+    if (input.mReceived && controller != nullptr && controller->getUniqueId() == input.mRiderId
+        && controller->getVehicleId() == uniqueId && controller->sharesLevelWith(*this)) {
+        _applyControllerMovement(owner, *controller, input, false);
+    } else {
+        _step(owner, false, false);
+    }
+
+    if (owner.getActor(uniqueId) == this && getLevelEntity() == entity)
+        _syncRidersAndMovement(owner, _controller(owner));
+}
+
+void BoatActor::_syncRidersAndMovement(ServerNetworkHandler &owner, const ServerPlayer *controller) {
     RideSystem::syncPassengerPositions(owner, *this);
     if (needsMovementSync()) {
-        owner.broadcastActorMove(*this);
+        owner.broadcastActorMove(*this, false, controller);
         markMovementSynced();
     }
 }
 
-void BoatActor::_step(ServerNetworkHandler &owner, bool steered) {
+void BoatActor::_step(ServerNetworkHandler &owner, bool steered, bool pushActors) {
     Level &level = owner.getLevelFor(*this);
-    const Vector3f push = _push(owner);
+    const Vector3f push = pushActors ? _push(owner) : Vector3f(0.0f, 0.0f, 0.0f);
     Vector3f motion = getMotion();
     motion.x += push.x;
     motion.z += push.z;

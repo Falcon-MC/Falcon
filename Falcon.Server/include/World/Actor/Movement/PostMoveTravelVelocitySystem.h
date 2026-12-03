@@ -16,5 +16,6 @@ private:
 
     static void _commitPosition(ServerActor &actor, const AxisAlignedBB &box);
     static void _resetCollisionMotion(ServerActor &actor, Vector3f motion, const ActorMoveResult &result);
-    static float _updateFallDistance(ServerActor &actor, const PhysicsComponent &physics, const LiquidContact &feet);
+    static float _updateFallDistance(ServerActor &actor, const PhysicsComponent &physics, const LiquidContact &feet,
+                                     bool consumeLanding = true);
 };

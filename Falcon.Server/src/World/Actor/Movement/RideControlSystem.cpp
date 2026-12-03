@@ -4,6 +4,7 @@
 #include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/AI/Goal/BehaviorItems.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Movement/ActorMovementSystem.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Actor/Movement/PreMoveTravelVelocitySystem.h"
 #include "World/Actor/RideSystem.h"
@@ -27,6 +28,7 @@
 #include <cmath>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace {
@@ -342,10 +344,71 @@ bool RideControlSystem::tick(ServerNetworkHandler &owner, MobActor &mob) {
     if (type == RideControlType::Item && !_holdsControlItem(mob, *rider))
         return false;
 
-    // control requests consumed once; a missing one neither charges nor releases a jump
+    _applyInput(owner, mob, type);
+    return true;
+}
+
+MobActor *RideControlSystem::catchupMount(ServerNetworkHandler &owner, const ServerPlayer &player) {
+    if (!player.isSpawned() || !player.isAlive() || player.isDead() || player.isSpectator()
+        || player.isAwaitingDimensionAck())
+        return nullptr;
+
+    auto *mob = controlledMount(owner, player);
+    if (mob == nullptr || !mob->isAlive() || mob->isExpired() || mob->isRiding() || mob->isProjectile()
+        || mob->isDrawnByPlugin() || controllerOf(owner, *mob) != &player)
+        return nullptr;
+
+    // These actors have specialized movement outside the ordinary mob travel phases.
+    const std::string_view kind = mob->getIdentifier();
+    if (kind == "minecraft:ender_dragon" || kind == "minecraft:shulker" || kind == "minecraft:wither")
+        return nullptr;
+
+    const auto playerEntity = player.getLevelEntity();
+    const auto mountEntity = std::as_const(*mob).getLevelEntity();
+    if (!playerEntity || !mountEntity || playerEntity.registry() != mountEntity.registry()
+        || !player.sharesLevelWith(*mob) || playerEntity.registry() != &owner.getLevelFor(player).getActorRegistry())
+        return nullptr;
+
+    const auto type = controlTypeOf(*mob);
+    return type != RideControlType::None && (type != RideControlType::Item || _holdsControlItem(*mob, player))
+                   ? mob : nullptr;
+}
+
+bool RideControlSystem::tickMovementCatchup(ServerNetworkHandler &owner, MobActor &mob,
+                                            const ServerPlayer &expectedRider) {
+    if (catchupMount(owner, expectedRider) != &mob || !mob.getRideControl().mInput.mReceived)
+        return false;
+
+    const int64_t mountId = mob.getUniqueId();
+    const int64_t riderId = expectedRider.getUniqueId();
+    const auto mountEntity = mob.getLevelEntity();
+    const auto riderEntity = expectedRider.getLevelEntity();
+    const auto stillMounted = [&] {
+        return owner.getActor(mountId) == &mob && RideSystem::resolve(owner, riderId) == &expectedRider
+               && mob.getLevelEntity() == mountEntity && expectedRider.getLevelEntity() == riderEntity
+               && catchupMount(owner, expectedRider) == &mob;
+    };
+
+    // Use the ordinary input rules without advancing world-tick timers.
+    _applyInput(owner, mob, controlTypeOf(mob));
+    if (!stillMounted())
+        return false;
+
+    ActorMovementSystem::_travel(owner, mob, false);
+    if (!stillMounted())
+        return false;
+
+    RideSystem::syncPassengerPositions(owner, mob);
+    if (stillMounted() && mob.needsMovementSync() && owner.broadcastActorMove(mob) && stillMounted())
+        mob.markMovementSynced();
+    return true;
+}
+
+void RideControlSystem::_applyInput(ServerNetworkHandler &owner, MobActor &mob, RideControlType type) {
+    // A missing input neither charges nor releases a jump.
     RiderInput &input = mob.getRideControl().mInput;
     if (!input.mReceived)
-        return true;
+        return;
     input.mReceived = false;
 
     switch (type) {
@@ -366,7 +429,6 @@ bool RideControlSystem::tick(ServerNetworkHandler &owner, MobActor &mob) {
         case RideControlType::None:
             break;
     }
-    return true;
 }
 
 bool RideControlSystem::_holdsControlItem(const MobActor &mob, const ServerPlayer &player) {

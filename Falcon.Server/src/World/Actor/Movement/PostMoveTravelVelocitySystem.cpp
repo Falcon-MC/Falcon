@@ -31,7 +31,7 @@ void PostMoveTravelVelocitySystem::_resetCollisionMotion(ServerActor &actor, Vec
 }
 
 float PostMoveTravelVelocitySystem::_updateFallDistance(ServerActor &actor, const PhysicsComponent &physics,
-                                                        const LiquidContact &feet) {
+                                                        const LiquidContact &feet, bool consumeLanding) {
     if (!physics.mHasGravity || feet.water || feet.bubble) {
         actor.resetFallDistance();
         return 0.0f;
@@ -46,6 +46,9 @@ float PostMoveTravelVelocitySystem::_updateFallDistance(ServerActor &actor, cons
     }
 
     actor.updateFallDistance();
+    if (!consumeLanding)
+        return 0.0f;
+
     const float landingFallDistance = actor.getFallDistance();
     actor.resetFallDistance();
     return landingFallDistance;

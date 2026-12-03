@@ -270,6 +270,63 @@ namespace {
         near(two.getPosition().y, 72.0f, "top-center dismount did not use scaled height");
     }
 
+    void checkMountedCatchup() {
+        ServerNetworkHandler owner("Mounted catch-up regression", "", 1);
+        World &world = owner.getWorlds().getDefault();
+        Level &level = world.getOverworld();
+        NetworkIdentifier id;
+        ServerPlayer &rider = owner.getPlayers().try_emplace(id, id, 1001).first->second;
+        rider.getAttributes() = ActorAttributes::createPlayerDefaults();
+        rider.setLoginState(ServerPlayer::LoginState::Spawned);
+        rider.moveToLevel(level);
+        auto mountOwner = std::make_unique<TestMount>(1002);
+        TestMount &mount = *mountOwner;
+        mount.getAttributes() = ActorAttributes::createActorDefaults();
+        mount.moveToLevel(level);
+        mount._addPassenger(rider.getUniqueId());
+        rider._setVehicleId(mount.getUniqueId());
+        owner.getActors().emplace(mount.getUniqueId(), std::move(mountOwner));
+
+        const auto definition = json::parse(
+                R"({"minecraft:free_camera_controlled":{},"minecraft:flying_speed":{"value":0.016},)"
+                R"("minecraft:rideable":{"seats":{"position":[0.0,1.1,-0.2]}}})");
+        RideControlProbe::components(mount, *definition);
+        const Vector3f before(0.5f, 256.0f, 0.5f);
+        mount.setPosition(before);
+        mount.setFireTicks(40);
+        auto &control = mount.getRideControl();
+        control.mBoostTicks = 4;
+        control.mRearingTicks = 3;
+        control.mDashCooldownEndTick = owner.getCurrentTick();
+        const int32_t lifetime = mount.getLifetimeTicks();
+
+        require(RideControlSystem::catchupMount(owner, rider) == &mount, "preflight required an already queued input");
+        require(!RideControlSystem::tickMovementCatchup(owner, mount, rider) && mount.getPosition() == before,
+                "a mount without a staged input ran catch-up travel");
+
+        PlayerAuthInputPacket packet;
+        packet.mRawMoveVectorY = 1.0f;
+        RideControlSystem::receiveInput(owner, rider, packet);
+        require(RideControlSystem::tickMovementCatchup(owner, mount, rider), "mounted catch-up rejected eligible input");
+        const auto after = mount.getPosition();
+        require(!control.mInput.mReceived && after.z > before.z, "catch-up did not consume input and advance travel");
+        near(rider.getPosition().y, after.y + 1.1f, "catch-up did not move the rider to the committed seat");
+        near(rider.getPosition().z, after.z - 0.2f, "catch-up used the mount's old position for the seat");
+        require(control.mBoostTicks == 4 && control.mRearingTicks == 3
+                        && control.mDashCooldownEndTick == owner.getCurrentTick()
+                        && mount.getLifetimeTicks() == lifetime && mount.getFireTicks() == 40,
+                "catch-up advanced world-time timers");
+        require(!RideControlSystem::tickMovementCatchup(owner, mount, rider) && mount.getPosition() == after,
+                "catch-up reused an already consumed control input");
+
+        RideControlSystem::receiveInput(owner, rider, packet);
+        rider.moveToLevel(world.getLevel(DimensionType::Nether));
+        require(RideControlSystem::catchupMount(owner, rider) == nullptr
+                        && !RideControlSystem::tickMovementCatchup(owner, mount, rider)
+                        && control.mInput.mReceived && mount.getPosition() == after,
+                "catch-up accepted a staged input after the rider left the mount's level");
+    }
+
     void checkRideControl() {
         ServerNetworkHandler owner("Ride regression", "", 1);
         NetworkIdentifier id;
@@ -513,6 +570,7 @@ int main() {
         checkRideControlKinds();
         checkControlSelectionAndItems();
         checkRideableSeats();
+        checkMountedCatchup();
     } catch (const std::exception &error) {
         std::clog << "Ride control regression failed: " << error.what() << '\n';
         result = 1;

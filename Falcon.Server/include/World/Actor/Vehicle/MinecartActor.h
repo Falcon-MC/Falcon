@@ -64,6 +64,8 @@ public:
 
     void tickMovement(ServerNetworkHandler &owner) override;
 
+    void tickMovementCatchup(ServerNetworkHandler &owner);
+
     void fillSpawnMetadata(EntityDataMap &metadata) const override;
 
     Tag saveNbt() const override;
@@ -83,6 +85,8 @@ public:
     static std::optional<Vector3f> railPosition(Level &level, const Vector3f &position);
 
 private:
+    void _move(ServerNetworkHandler &owner, bool worldStep);
+
     void _moveAlongRail(ServerNetworkHandler &owner, Level &level, const Vector3i &rail, const BlockState &state);
 
     void _moveOffRail(Level &level);

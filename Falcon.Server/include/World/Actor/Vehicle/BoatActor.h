@@ -3,6 +3,7 @@
 #include "World/Actor/ActorLeash.h"
 #include "World/Actor/Movement/PushableByEntity.h"
 #include "World/Actor/ServerActor.h"
+#include "World/Actor/Movement/BoatMovementInputComponent.h"
 #include "World/Actor/Vehicle/VehicleChest.h"
 
 #include <array>
@@ -84,6 +85,8 @@ public:
 
     void tickMovement(ServerNetworkHandler &owner) override;
 
+    void tickMovementCatchup(ServerNetworkHandler &owner);
+
     void fillSpawnMetadata(EntityDataMap &metadata) const override;
 
     Tag saveNbt() const override;
@@ -119,9 +122,14 @@ private:
 
     float _friction(Level &level);
 
-    void _step(ServerNetworkHandler &owner, bool steered);
+    void _step(ServerNetworkHandler &owner, bool steered, bool pushActors = true);
 
-    void _readRider(const PlayerAuthInputPacket &packet);
+    static BoatPaddleInput _readRider(const PlayerAuthInputPacket &packet);
+
+    void _applyControllerMovement(ServerNetworkHandler &owner, ServerPlayer &player,
+                                  const BoatMovementInputComponent &input, bool pushActors);
+
+    void _syncRidersAndMovement(ServerNetworkHandler &owner, const ServerPlayer *controller);
 
     void _paddle();
 
@@ -136,12 +144,6 @@ private:
         float mForce = 0.0f;
     };
 
-    struct RiderInput {
-        bool mAnalog = true;
-        std::array<bool, 2> mPressed{};
-        std::array<float, 2> mAnalogForce{};
-    };
-
     int32_t mVariant = 0;
     std::unique_ptr<VehicleChest> mChest;
     ActorLeash mLeash;
@@ -154,7 +156,7 @@ private:
     bool mExpired = false;
     // left then right
     std::array<Paddle, 2> mPaddles;
-    RiderInput mRider;
+    BoatPaddleInput mRider;
     int64_t mPaddleTick = 0;
     float mAngularVelocity = 0.0f;
     bool mOutOfControl = true;
