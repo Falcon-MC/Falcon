@@ -508,6 +508,9 @@ public:
     // players too: getActor holds every actor but the players
     Actor *getEntity(int64_t uniqueId);
 
+    // a dropped item still loaded, or nullptr; item entities are kept apart from the other actors
+    ItemActor *getItemEntity(int64_t uniqueId);
+
     void removeActor(int64_t uniqueId);
 
     void broadcastActorSpawn(ServerActor &actor);

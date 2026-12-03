@@ -552,10 +552,12 @@ namespace {
             if (entry.second.isSpawned() && entry.second.getUniqueId() == uniqueId)
                 return api->makePlayer(entry.second);
         }
-        ServerActor *actor = api->host().getActor(uniqueId);
-        if (actor == nullptr || !actor->isAlive())
-            return JS_UNDEFINED;
-        return api->makeActor(*actor);
+        // as the game does, any entity still loaded: a dying mob, a projectile or a dropped item too
+        if (ServerActor *actor = api->host().getActor(uniqueId))
+            return api->makeActor(*actor);
+        if (ItemActor *item = api->host().getItemEntity(uniqueId))
+            return api->makeEntity(*item);
+        return JS_UNDEFINED;
     }
 
     ScriptBlockRef *blockOf(JSContext *ctx, JSValueConst thisVal) {
