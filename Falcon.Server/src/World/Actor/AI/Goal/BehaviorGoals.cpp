@@ -86,6 +86,7 @@
 #include "World/Actor/AI/Goal/RandomHoverGoal.h"
 #include "World/Actor/AI/Goal/RandomLookAroundAndSitGoal.h"
 #include "World/Actor/AI/Goal/RandomLookAroundGoal.h"
+#include "World/Actor/AI/Goal/RandomPoseGoal.h"
 #include "World/Actor/AI/Goal/RandomStrollGoal.h"
 #include "World/Actor/AI/Goal/RiseToLiquidLevelGoal.h"
 #include "World/Actor/AI/Goal/RandomSwimGoal.h"
@@ -1605,6 +1606,18 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         settings.mLootTable = stringOf(component, "loot_table");
         settings.mAffected = targetEntries(component);
         return std::make_unique<SneezeGoal>(std::move(settings));
+    }
+
+    if (behavior == "lay_down")
+        return std::make_unique<RandomPoseGoal>(ActorFlag::LyingDown,
+                1.0f / std::max(1.0f, numberOf(component, "interval", 120.0f)),
+                1.0f / std::max(1.0f, numberOf(component, "random_stop_interval", 120.0f)), 0, 0);
+
+    if (behavior == "random_sitting") {
+        const float cooldown = numberOf(component, "cooldown_time", numberOf(component, "cooldown", 100.0f));
+        return std::make_unique<RandomPoseGoal>(ActorFlag::Sitting, numberOf(component, "start_chance", 0.1f),
+                numberOf(component, "stop_chance", 0.3f), secondsToTicks(numberOf(component, "min_sit_time", 10.0f)),
+                secondsToTicks(cooldown));
     }
 
     if (behavior == "stay_while_sitting")
