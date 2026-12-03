@@ -20,6 +20,7 @@
 #include "World/Actor/AI/Goal/EquipItemGoal.h"
 #include "World/Actor/AI/Goal/ExploreOutskirtsGoal.h"
 #include "World/Actor/AI/Goal/FertilizeFarmBlockGoal.h"
+#include "World/Actor/AI/Goal/FindUnderwaterTreasureGoal.h"
 #include "World/Actor/AI/Goal/GiveItemsGoal.h"
 #include "World/Actor/AI/Goal/FindMountGoal.h"
 #include "World/Actor/AI/Goal/FleeSunGoal.h"
@@ -1253,6 +1254,10 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         settings.mEntries = targetEntries(component);
         return std::make_unique<SwimWithEntityGoal>(std::move(settings));
     }
+
+    if (behavior == "find_underwater_treasure")
+        return std::make_unique<FindUnderwaterTreasureGoal>(speed,
+                (int32_t) numberOf(component, "search_range", 0.0f), numberOf(component, "stop_distance", 2.0f));
 
     if (behavior == "float_wander")
         return std::make_unique<RandomHoverGoal>(floatWanderSettings(mob, component, speed));

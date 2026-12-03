@@ -8,6 +8,8 @@ public:
 
     using NeutralActor::NeutralActor;
 
+    bool onInteract(ServerNetworkHandler &owner, ServerPlayer &player) override;
+
     ActorSize getSize() const override {
         return nominalSizeOr({0.9f, 0.6f});
     }
