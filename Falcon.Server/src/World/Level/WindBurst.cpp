@@ -172,7 +172,7 @@ void WindBurst::burst(ServerNetworkHandler &owner, Level &level, const Vector3f 
             player.setWindImpulseHeight(feet.y);
     }
 
-    for (auto &entry: owner.getActors()) {
+    for (auto &entry: owner.getActorMap()) {
         ServerActor &actor = *entry.second;
         if (&actor == source || !actor.isAlive() || &owner.getLevelFor(actor) != &level)
             continue;

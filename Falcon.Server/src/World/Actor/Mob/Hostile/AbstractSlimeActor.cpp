@@ -57,6 +57,7 @@ namespace {
 
 void AbstractSlimeActor::setSizeVariant(int variant) {
     mSizeVariant = isValidSize(variant) ? variant : LARGE_SIZE;
+    setNominalSize(getSizeForVariant(mSizeVariant));
 }
 
 ActorSize AbstractSlimeActor::getSizeForVariant(int variant) {
@@ -65,7 +66,7 @@ ActorSize AbstractSlimeActor::getSizeForVariant(int variant) {
 }
 
 ActorSize AbstractSlimeActor::getSize() const {
-    return getSizeForVariant(mSizeVariant);
+    return nominalSizeOr(getSizeForVariant(mSizeVariant));
 }
 
 float AbstractSlimeActor::getDefaultMaxHealth() const {
@@ -78,7 +79,7 @@ float AbstractSlimeActor::getDefaultMaxHealth() const {
 
 void AbstractSlimeActor::finalizeSpawn() {
     static const int sizes[] = {SMALL_SIZE, MEDIUM_SIZE, LARGE_SIZE};
-    mSizeVariant = sizes[std::uniform_int_distribution<int>(0, 2)(slimeRandom())];
+    setSizeVariant(sizes[std::uniform_int_distribution<int>(0, 2)(slimeRandom())]);
 }
 
 void AbstractSlimeActor::kill(ServerNetworkHandler &owner, ServerPlayer *source, int32_t lootingLevel) {

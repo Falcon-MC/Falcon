@@ -10,7 +10,7 @@ public:
 
     // minecraft:collision_box of the game's ravager definition
     ActorSize getSize() const override {
-        return ActorSize{1.95f, 2.2f};
+        return nominalSizeOr({1.95f, 2.2f});
     }
 
     float getDefaultMaxHealth() const override {

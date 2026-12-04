@@ -2,7 +2,9 @@
 
 #include "World/Level/LevelGen/Noise/NoiseMath.h"
 
+#include <array>
 #include <cmath>
+#include <vector>
 
 namespace {
 
@@ -19,6 +21,13 @@ namespace {
     float fadePolynomial(float t) {
         return (t * 6.0f + -15.0f) * t + 10.0f;
     }
+
+    struct LatticeY {
+        int32_t mSection;
+        float mFade;
+        float mGradient;
+        bool mUseOrigin;
+    };
 
 }
 
@@ -49,7 +58,24 @@ void LatticeNoise::addLattice(float *output, const float *start, int32_t countX,
     // y lattice points in the origin's own unit keep the origin's fraction instead of their own
     const float originY = scale[1] * 0.0f + mOriginY;
     const int32_t originSection = NoiseMath::truncateToInt(originY);
-    const float originFraction = originY - static_cast<float>(NoiseMath::truncateToInt(originY));
+    const float originFraction = originY - static_cast<float>(originSection);
+
+    // these values depend only on y; the corner cache still walks points in their original order
+    std::array<LatticeY, 64> localPoints;
+    std::vector<LatticeY> extendedPoints;
+    if (countY > static_cast<int32_t>(localPoints.size()))
+        extendedPoints.resize(static_cast<size_t>(countY));
+    LatticeY *const points = extendedPoints.empty() ? localPoints.data() : extendedPoints.data();
+    for (int32_t iy = 0; iy < countY; iy++) {
+        const float fy = (static_cast<float>(iy) + start[1]) * scale[1] + mOriginY;
+        const float floorY = std::floor(fy);
+        const float localY = fy - floorY;
+        const int32_t section = NoiseMath::truncateToInt(floorY) & 0xFF;
+        const bool useOrigin = originSection == NoiseMath::truncateToInt(fy);
+        const float gradientY = useOrigin ? originFraction : localY - std::floor(localY / scale[1]) * scale[1];
+        const float fadeY = (localY * localY * localY) * fadePolynomial(localY);
+        points[iy] = {section, fadeY, gradientY, useOrigin};
+    }
 
     // set once per call like the game: a column can reuse the previous column's corners
     int32_t cachedSection = -1;
@@ -73,23 +99,12 @@ void LatticeNoise::addLattice(float *output, const float *start, int32_t countX,
             const float localZ1 = localZ + -1.0f;
 
             for (int32_t iy = 0; iy < countY; iy++) {
-                const float fy = (static_cast<float>(iy) + start[1]) * scale[1] + mOriginY;
-                const float floorY = std::floor(fy);
-                const int32_t sectionY = NoiseMath::truncateToInt(floorY) & 0xFF;
-                const float localY = fy - floorY;
+                const LatticeY &point = points[iy];
+                const int32_t sectionY = point.mSection;
 
-                bool compute = true;
-                float gradientY = originFraction;
-                if (originSection != NoiseMath::truncateToInt(fy)) {
-                    if (sectionY == cachedSection) {
-                        // the game reuses the corner values of the first point of a y section
-                        compute = false;
-                    } else {
-                        gradientY = localY - std::floor(localY / scale[1]) * scale[1];
-                    }
-                }
-
-                if (compute) {
+                // the game reuses the corner values of the first point of a y section
+                if (point.mUseOrigin || sectionY != cachedSection) {
+                    const float gradientY = point.mGradient;
                     const int32_t a = _permutation(sectionX) + sectionY;
                     const int32_t b = _permutation(sectionX + 1) + sectionY;
                     const int32_t aa = _permutation(a) + sectionZ;
@@ -112,7 +127,7 @@ void LatticeNoise::addLattice(float *output, const float *start, int32_t countX,
                     cachedSection = sectionY;
                 }
 
-                const float fadeY = (localY * localY * localY) * fadePolynomial(localY);
+                const float fadeY = point.mFade;
                 const float farZ = (corners[3] - corners[1]) * fadeY + corners[1];
                 const float nearZ = (corners[0] - corners[2]) * fadeY + corners[2];
                 const float value = (farZ - nearZ) * fadeZ + nearZ;

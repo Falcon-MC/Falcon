@@ -8,6 +8,7 @@ static_assert(LightStorage::SECTION_COUNT == LevelChunk::SUB_CHUNK_COUNT && Ligh
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <stdexcept>
 
 uint64_t LevelChunkInstance::next() {
@@ -85,6 +86,7 @@ void LevelChunk::_unpack() const {
         throw std::logic_error("Packed chunk holds malformed light");
 
     mSubChunks = std::move(subChunks);
+    mRandomTickDirtySections = (uint32_t{1} << SUB_CHUNK_COUNT) - 1;
     std::string().swap(mPackedData);
     mPacked = false;
 }
@@ -131,6 +133,11 @@ void LevelChunk::setSkyLight(int x, int32_t y, int z, int value) {
         return;
 
     mSkyLight.set(x, y, z, value);
+}
+
+void LevelChunk::fillSkyLight(uint8_t value) {
+    _ensureUnpacked();
+    mSkyLight.fill(value);
 }
 
 int LevelChunk::getBlockLight(int x, int32_t y, int z) const {
@@ -195,7 +202,16 @@ void LevelChunk::setBlock(int x, int32_t y, int z, const BlockState &state) {
         return;
 
     const int index = subChunkIndexFor(y);
-    mSubChunks[index].setBlock(x, y & 15, z, state);
+    mRandomTickDirtySections |= uint32_t{1} << index;
+    mNetworkSubChunkCount = -1;
+    if (mWriteLog.mWrites != nullptr) {
+        const BlockState &before = mSubChunks[index].getBlock(x, y & 15, z);
+        mSubChunks[index].setBlock(x, y & 15, z, state);
+        mWriteLog.mWrites->push_back({(uint32_t) (x | z << 4 | (y - MIN_Y) << 8), &before,
+                                      &mSubChunks[index].getBlock(x, y & 15, z)});
+    } else {
+        mSubChunks[index].setBlock(x, y & 15, z, state);
+    }
     if (!mSubChunkNetworkValid.empty())
         mSubChunkNetworkValid[(size_t) index] = 0;
     for (auto &translated: mTranslatedSubChunkCache)
@@ -217,12 +233,46 @@ void LevelChunk::setBlock(int x, int32_t y, int z, int layer, const BlockState &
     }
 
     const int index = subChunkIndexFor(y);
-    mSubChunks[index].setBlock(x, y & 15, z, layer, state);
+    mRandomTickDirtySections |= uint32_t{1} << index;
+    mNetworkSubChunkCount = -1;
+    if (mWriteLog.mWrites != nullptr) {
+        const BlockState &before = mSubChunks[index].getBlock(x, y & 15, z, layer);
+        mSubChunks[index].setBlock(x, y & 15, z, layer, state);
+        mWriteLog.mWrites->push_back({(uint32_t) (x | z << 4 | (y - MIN_Y) << 8 | 1 << 17), &before,
+                                      &mSubChunks[index].getBlock(x, y & 15, z, layer)});
+    } else {
+        mSubChunks[index].setBlock(x, y & 15, z, layer, state);
+    }
     if (!mSubChunkNetworkValid.empty())
         mSubChunkNetworkValid[(size_t) index] = 0;
     for (auto &translated: mTranslatedSubChunkCache)
         translated.second[(size_t) index].clear();
     mDirty = true;
+}
+
+LevelChunk::RandomTickSections LevelChunk::getRandomTickSections(bool (*mayTick)(const BlockState &)) const {
+    if (mRandomTickDirtySections == 0)
+        return mRandomTickSections;
+
+    _ensureUnpacked();
+    while (mRandomTickDirtySections != 0) {
+        const int index = std::countr_zero(mRandomTickDirtySections);
+        const uint32_t bit = uint32_t{1} << index;
+        const auto &section = mSubChunks[index];
+        mRandomTickSections.mNonEmpty &= ~bit;
+        mRandomTickSections.mEligible &= ~bit;
+        if (!section.isEmpty()) {
+            mRandomTickSections.mNonEmpty |= bit;
+            if (section.hasRandomTickStates(mayTick))
+                mRandomTickSections.mEligible |= bit;
+        }
+        mRandomTickDirtySections &= ~bit;
+    }
+    mRandomTickSections.mFirstEligibleYMask = mRandomTickSections.mEligible == 0
+                                                  ? 0
+                                                  : mSubChunks[std::countr_zero(mRandomTickSections.mEligible)]
+                                                            .getRandomTickYMask();
+    return mRandomTickSections;
 }
 
 void LevelChunk::forEachBlock(
@@ -240,19 +290,23 @@ void LevelChunk::setDimension(DimensionType dimension) {
     mDimension = dimension;
     mFirstNetworkSubChunk = Dimension::getLowestSubChunkIndex(dimension);
     mNetworkSubChunkLimit = Dimension::getSubChunkCount(dimension);
+    mNetworkSubChunkCount = -1;
     mNetworkAnchorValid = false;
 }
 
 int LevelChunk::getNetworkSubChunkCount() const {
+    if (mNetworkSubChunkCount >= 0)
+        return mNetworkSubChunkCount;
+
     _ensureUnpacked();
     const int last = mFirstNetworkSubChunk + mNetworkSubChunkLimit - 1;
 
     for (int i = last; i >= mFirstNetworkSubChunk; i--) {
         if (!mSubChunks[i].isEmpty())
-            return i - mFirstNetworkSubChunk + 1;
+            return mNetworkSubChunkCount = i - mFirstNetworkSubChunk + 1;
     }
 
-    return 0;
+    return mNetworkSubChunkCount = 0;
 }
 
 void LevelChunk::setBiome(uint32_t biomeId) {
@@ -261,15 +315,8 @@ void LevelChunk::setBiome(uint32_t biomeId) {
     mBiomeId = biomeId;
     mNetworkAnchorValid = false;
 
-    for (int32_t y = MIN_Y; y <= MAX_Y; y += 16) {
-        SubChunk &subChunk = mSubChunks[subChunkIndexFor(y)];
-        for (int x = 0; x < 16; x++) {
-            for (int z = 0; z < 16; z++) {
-                for (int localY = 0; localY < 16; localY++)
-                    subChunk.setBiome(x, localY, z, biomeId);
-            }
-        }
-    }
+    for (SubChunk &subChunk: mSubChunks)
+        subChunk.fillBiome(biomeId);
 }
 
 void LevelChunk::setBiomeAt(int x, int32_t y, int z, uint32_t biomeId) {
@@ -366,6 +413,44 @@ std::string LevelChunk::encodeNetwork(const BlockNetworkIdMap *blockIds) const {
     stream.put(encodeBiomes(sectionCount));
     stream.putByte(0);
 
+    return stream.getBuffer();
+}
+
+LevelChunkNetworkSnapshot LevelChunk::snapshotNetwork() const {
+    LevelChunkNetworkSnapshot snapshot;
+    const int sectionCount = getNetworkSubChunkCount();
+    snapshot.mSections.reserve((size_t) sectionCount);
+    for (int i = 0; i < sectionCount; i++) {
+        const SubChunk &section = mSubChunks[(size_t) (mFirstNetworkSubChunk + i)];
+        section.cacheStateHashes();
+        snapshot.mSections.push_back(section);
+    }
+    return snapshot;
+}
+
+size_t LevelChunk::snapshotNetworkBytes() const {
+    size_t bytes = 0;
+    const int sectionCount = getNetworkSubChunkCount();
+    for (int i = 0; i < sectionCount; i++)
+        bytes += mSubChunks[(size_t) (mFirstNetworkSubChunk + i)].copiedBytes();
+    return bytes;
+}
+
+size_t LevelChunkNetworkSnapshot::copiedBytes() const {
+    size_t bytes = 0;
+    for (const SubChunk &section: mSections)
+        bytes += section.copiedBytes();
+    return bytes;
+}
+
+// the layout of LevelChunk::encodeNetwork, without its per-section caches
+std::string LevelChunkNetworkSnapshot::encode(const BlockNetworkIdMap *blockIds) const {
+    BinaryStream stream;
+    for (const SubChunk &section: mSections)
+        section.writeNetwork(stream, blockIds);
+    for (const SubChunk &section: mSections)
+        section.writeBiomes(stream, false);
+    stream.putByte(0);
     return stream.getBuffer();
 }
 

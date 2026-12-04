@@ -1,18 +1,16 @@
 #include "Network/ServerNetworkHandler.h"
-#include "Core/Utility/BinaryStream.h"
-#include "Core/NBT/NbtIo.h"
 
 #include "World/Actor/ActorClassRegistry.h"
 #include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Level/Block/RespawnAnchorBlock.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "Core/Debug/BedrockLog.h"
 #include "World/Level/Level.h"
 #include "Network/Handler/ItemActorHandler.h"
 #include "World/Level/Block/Systems/PistonSystem.h"
 #include "Scripting/Content/CustomContentRegistry.h"
-#include "Falcon/Plugin/PluginManager.h"
 
 #include <algorithm>
 #include <chrono>
@@ -43,29 +41,15 @@ void ServerNetworkHandler::_savePlayerData(const ServerPlayer &player, bool chec
         return;
 
     Tag data = player.saveNbt(getWorldFor(player).getName());
-    if (PluginManager *plugins = PluginManager::findWithSubscribers(FALCON_EVENT_PLAYER_DATA_SAVE)) {
-        BinaryStream stream;
-        NbtIo::writeTag(stream, data, NbtVariant::LittleEndian);
-        std::string payload = stream.getBuffer();
-        PluginEvent event;
-        event.mType = FALCON_EVENT_PLAYER_DATA_SAVE;
-        event.mPlayer = const_cast<ServerPlayer *>(&player);
-        event.mCustomName = player.getName();
-        event.mPacketData = &payload;
-        plugins->dispatch(event);
-        try {
-            ReadOnlyBinaryStream updated(payload);
-            Tag replacement = NbtIo::readTag(updated, NbtVariant::LittleEndian);
-            if (replacement.isCompound())
-                data = std::move(replacement);
-        } catch (const std::exception &error) {
-            LOG_WARN(LogAreaID::Server, "Player save callback returned invalid data: %s", error.what());
-        }
+    EventSignal<PlayerDataSaveBeforeEvent> &dataSave = mEventBus.before().mPlayerDataSave;
+    if (dataSave.hasSubscribers()) {
+        PlayerDataSaveBeforeEvent event(player, data);
+        dataSave.emit(event);
     }
     if (!player.getXuid().empty())
         data.putString(PlayerDataProvider::TAG_OWNER_XUID, player.getXuid());
 
-    if (mPlayerData.saveData(player.getName(), data))
+    if (mPlayerData.savePlayerData(player.getName(), player.getXuid(), data))
         LOG_INFO(LogAreaID::Server, "Saved player data for %s", player.getName().c_str());
     else {
         LOG_WARN(LogAreaID::Server, "Could not save player data for %s", player.getName().c_str());
@@ -96,13 +80,12 @@ void ServerNetworkHandler::_loadPlayerData(ServerPlayer &player) {
     World &defaultWorld = mWorlds.getDefault();
     player.moveToLevel(defaultWorld.getOverworld());
     player.setPosition(defaultWorld.getOverworld().getSpawnPositionForPlayer());
-    mOps.bindXuid(player.getName(), player.getXuid());
-    player.setOp(mOps.isOp(player.getName(), player.getXuid()));
+    player.setOp(mOps.isOp(player.getXuid()));
 
     player.setUniqueId(allocateActorUniqueId());
 
     Tag data;
-    if (!mPlayerData.loadData(player.getName(), data)) {
+    if (!mPlayerData.loadPlayerData(player.getName(), player.getXuid(), data)) {
         player.resetFallDistance();
         return;
     }
@@ -119,11 +102,19 @@ void ServerNetworkHandler::_loadPlayerData(ServerPlayer &player) {
     }
 
     if (player.getHealth() <= 0.0f) {
+        Level *destination = nullptr;
+        std::optional<Vector3i> anchor;
+        const Vector3f spawn = _respawnPositionFor(player, destination, anchor);
+        if (anchor.has_value())
+            RespawnAnchorBlock::addCharge(*this, *destination, *anchor, -1);
+
         player.setDead(false);
+        player.resetHunger();
+        player.resetAirSupply();
         player.setHealth(player.getMaxHealth());
-        Level &overworld = getWorldFor(player).getOverworld();
-        player.moveToLevel(overworld);
-        player.setPosition(overworld.getSpawnPositionForPlayer());
+        player.moveToLevel(*destination);
+        player.setPosition(spawn);
+        player.setMotion(Vector3f());
         player.resetFallDistance();
     }
 }
@@ -204,14 +195,16 @@ void ServerNetworkHandler::loadBlockActorsForChunk(Level &level, int32_t chunkX,
     level.getBlockActors().loadChunk(chunkX, chunkZ, level.loadBlockEntities(chunkX, chunkZ), mCodecContext);
 }
 
-void ServerNetworkHandler::saveBlockActorsForChunk(Level &level, int32_t chunkX, int32_t chunkZ, bool cull) {
-    level.saveBlockEntities(chunkX, chunkZ, level.getBlockActors().saveChunk(chunkX, chunkZ));
+bool ServerNetworkHandler::saveBlockActorsForChunk(Level &level, int32_t chunkX, int32_t chunkZ, bool cull) {
+    if (!level.saveBlockEntities(chunkX, chunkZ, level.getBlockActors().saveChunk(chunkX, chunkZ)))
+        return false;
 
     if (cull)
         level.getBlockActors().unloadChunk(chunkX, chunkZ);
+    return true;
 }
 
-void ServerNetworkHandler::saveActorsForChunk(Level &level, int32_t chunkX, int32_t chunkZ, bool cull) {
+bool ServerNetworkHandler::saveActorsForChunk(Level &level, int32_t chunkX, int32_t chunkZ, bool cull) {
     std::vector<Tag> entities;
     std::vector<int64_t> culled;
 
@@ -227,9 +220,26 @@ void ServerNetworkHandler::saveActorsForChunk(Level &level, int32_t chunkX, int3
             culled.push_back(entry.first);
     }
 
-    ItemActorHandler::saveItemsInChunk(*this, level, chunkX, chunkZ, entities, cull);
-    level.saveEntities(chunkX, chunkZ, entities);
+    ItemActorHandler::saveItemsInChunk(*this, level, chunkX, chunkZ, entities);
+    if (!cull)
+        return level.saveEntities(chunkX, chunkZ, entities);
 
+    if (!level.beginStorageBatch())
+        return false;
+    try {
+        if (!level.saveEntities(chunkX, chunkZ, entities)
+            || !saveBlockActorsForChunk(level, chunkX, chunkZ, false)
+            || !level.commitStorageBatch()) {
+            level.discardStorageBatch();
+            return false;
+        }
+    } catch (...) {
+        level.discardStorageBatch();
+        throw;
+    }
+
+    ItemActorHandler::unloadItemsInChunk(*this, level, chunkX, chunkZ);
+    level.getBlockActors().unloadChunk(chunkX, chunkZ);
     for (const int64_t uniqueId: culled) {
         auto it = mActors.find(uniqueId);
         if (it == mActors.end())
@@ -243,10 +253,14 @@ void ServerNetworkHandler::saveActorsForChunk(Level &level, int32_t chunkX, int3
         broadcastActorRemove(*it->second);
         _unregisterActor(uniqueId);
     }
+    return true;
 }
 
-void ServerNetworkHandler::saveAllActors() {
+bool ServerNetworkHandler::saveAllActors() {
+    bool saved = true;
     for (Level *level: getLevels()) {
+        if (!level->isStorageOpen())
+            continue;
         PistonSystem::finishMoves(*this, *level);
         const std::unordered_set<int64_t> &columns = getWorldOf(*level).getActorLoadedChunks(level->getDimensionType());
 
@@ -260,28 +274,39 @@ void ServerNetworkHandler::saveAllActors() {
         }
 
         // two writes per loaded column, thousands with many players: a write slowdown sleeps a millisecond on each
-        level->beginStorageBatch();
-        for (const int64_t column: columns) {
-            const int32_t chunkX = (int32_t) (column >> 32);
-            const int32_t chunkZ = (int32_t) (column & 0xffffffff);
-
-            std::vector<Tag> entities;
-            const auto found = byChunk.find(column);
-            if (found != byChunk.end())
-                entities = std::move(found->second);
-
-            ItemActorHandler::saveItemsInChunk(*this, *level, chunkX, chunkZ, entities, false);
-            level->saveEntities(chunkX, chunkZ, entities);
-            saveBlockActorsForChunk(*level, chunkX, chunkZ, false);
+        if (!level->beginStorageBatch()) {
+            saved = false;
+            continue;
         }
-        level->commitStorageBatch();
+        try {
+            for (const int64_t column: columns) {
+                const int32_t chunkX = (int32_t) (column >> 32);
+                const int32_t chunkZ = (int32_t) (column & 0xffffffff);
 
-        saveStrayActors(*level, columns);
+                std::vector<Tag> entities;
+                const auto found = byChunk.find(column);
+                if (found != byChunk.end())
+                    entities = std::move(found->second);
+
+                ItemActorHandler::saveItemsInChunk(*this, *level, chunkX, chunkZ, entities);
+                level->saveEntities(chunkX, chunkZ, entities);
+                saveBlockActorsForChunk(*level, chunkX, chunkZ, false);
+            }
+            if (!level->commitStorageBatch())
+                saved = false;
+        } catch (...) {
+            level->discardStorageBatch();
+            throw;
+        }
+
+        if (!saveStrayActors(*level, columns))
+            saved = false;
     }
+    return saved;
 }
 
 // one walked out of the loaded columns keeps ticking: the column it left is written without it
-void ServerNetworkHandler::saveStrayActors(Level &level, const std::unordered_set<int64_t> &loadedColumns) {
+bool ServerNetworkHandler::saveStrayActors(Level &level, const std::unordered_set<int64_t> &loadedColumns) {
     std::unordered_map<int64_t, std::vector<Tag>> byChunk;
     for (auto &entry: mActors) {
         int64_t column = 0;
@@ -300,8 +325,12 @@ void ServerNetworkHandler::saveStrayActors(Level &level, const std::unordered_se
             byChunk[column].push_back(item->saveNbt());
     }
 
-    for (const auto &entry: byChunk)
-        level.appendEntities((int32_t) (entry.first >> 32), (int32_t) (entry.first & 0xffffffff), entry.second);
+    bool saved = true;
+    for (const auto &entry: byChunk) {
+        if (!level.appendEntities((int32_t) (entry.first >> 32), (int32_t) (entry.first & 0xffffffff), entry.second))
+            saved = false;
+    }
+    return saved;
 }
 
 bool ServerNetworkHandler::_isStorageWriteStalled() {
@@ -317,12 +346,11 @@ void ServerNetworkHandler::autoSave(bool wait) {
         return;
 
     // before anything is written: a plugin can store its own state in the same save
-    if (mPluginManager->hasSubscribers(FALCON_EVENT_WORLD_SAVE)) {
+    EventSignal<WorldSaveAfterEvent> &worldSave = mEventBus.after().mWorldSave;
+    if (worldSave.hasSubscribers()) {
         for (World *world: mWorlds.getWorlds()) {
-            PluginEvent event;
-            event.mType = FALCON_EVENT_WORLD_SAVE;
-            event.mWorldName = world->getName();
-            mPluginManager->dispatch(event);
+            WorldSaveAfterEvent event(*world);
+            worldSave.emit(event);
         }
     }
 
@@ -342,9 +370,11 @@ void ServerNetworkHandler::autoSave(bool wait) {
     saveWorldDynamicProperties(wait);
     saveScoreboard(wait);
     mScriptEngine.saveWorldClocks();
-    saveAllActors();
-    for (auto &entry: mPlayers)
-        entry.second.getInventoryManager().clearTouchedColumns();
+    const bool savedActors = saveAllActors();
+    if (savedActors) {
+        for (auto &entry: mPlayers)
+            entry.second.getInventoryManager().clearTouchedColumns();
+    }
 
     for (World *world: mWorlds.getWorlds())
         world->saveAll(wait);
@@ -353,9 +383,27 @@ void ServerNetworkHandler::autoSave(bool wait) {
             throw std::runtime_error("Could not save level: " + entry.first->getName());
     }
 
+    if (wait && !savedActors)
+        throw std::runtime_error("Could not save world entities");
+
     const long long elapsed =
             std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
     LOG_INFO(LogAreaID::Server, "Auto-saved the world in %lld ms", elapsed);
+}
+
+bool ServerNetworkHandler::_loadActiveColumnActors(Level &level, std::unordered_set<int64_t> &loaded, int64_t column) {
+    if (loaded.count(column) != 0)
+        return true;
+
+    const int32_t chunkX = (int32_t) (column >> 32);
+    const int32_t chunkZ = (int32_t) (column & 0xffffffff);
+    if (!level.isChunkResident(chunkX, chunkZ))
+        return false;
+
+    loadActorsForChunk(level, chunkX, chunkZ);
+    loadBlockActorsForChunk(level, chunkX, chunkZ);
+    loaded.insert(column);
+    return true;
 }
 
 bool ServerNetworkHandler::syncActorPersistence(Level &level, const std::vector<int64_t> &activeColumns) {
@@ -368,19 +416,8 @@ bool ServerNetworkHandler::syncActorPersistence(Level &level, const std::vector<
     bool deferred = false;
 
     for (const int64_t column: activeColumns) {
-        if (loadedChunks.count(column) != 0)
-            continue;
-
-        const int32_t chunkX = (int32_t) (column >> 32);
-        const int32_t chunkZ = (int32_t) (column & 0xffffffff);
-        if (!level.isChunkResident(chunkX, chunkZ)) {
+        if (!_loadActiveColumnActors(level, loadedChunks, column))
             deferred = true;
-            continue;
-        }
-
-        loadActorsForChunk(level, chunkX, chunkZ);
-        loadBlockActorsForChunk(level, chunkX, chunkZ);
-        loadedChunks.insert(column);
     }
 
     std::vector<int64_t> unloaded;
@@ -396,9 +433,8 @@ bool ServerNetworkHandler::syncActorPersistence(Level &level, const std::vector<
     for (const int64_t column: unloaded) {
         const int32_t chunkX = (int32_t) (column >> 32);
         const int32_t chunkZ = (int32_t) (column & 0xffffffff);
-        saveActorsForChunk(level, chunkX, chunkZ, true);
-        saveBlockActorsForChunk(level, chunkX, chunkZ, true);
-        loadedChunks.erase(column);
+        if (saveActorsForChunk(level, chunkX, chunkZ, true))
+            loadedChunks.erase(column);
     }
     if (!unloaded.empty())
         saveStrayActors(level, loadedChunks);

@@ -2,7 +2,10 @@
 
 #include "World/Level/Block/Block.h"
 
+#include <optional>
 #include <string>
+
+class LevelChunk;
 
 class PortalBlock final : public Block {
 public:
@@ -38,7 +41,9 @@ public:
 
     static void spawnPortal(Level &level, const Vector3i &position, ServerNetworkHandler *owner);
 
-    static bool findNearestPortal(Level &level, const Vector3i &origin, Vector3i &out);
+    static std::optional<Vector3i> findPortalInChunk(const LevelChunk &chunk, const Vector3i &origin,
+                                                     int32_t minY, int32_t maxY);
 
-    static bool findDestination(Level &destination, const Vector3i &source, Vector3i &out);
+private:
+    static Vector3i findLanding(Level &destination, const Vector3i &origin);
 };

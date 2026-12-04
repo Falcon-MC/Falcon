@@ -33,6 +33,8 @@ struct CraftingRecipeData {
     uint32_t mOutputCount;
     const char *mUuid;
     int32_t mPriority;
+    // a chemistry recipe: crafted only in worlds with the Education Edition toggle on
+    bool mChemistry;
 };
 
 struct FurnaceRecipeData {
@@ -63,6 +65,20 @@ struct BrewingMixData {
     int32_t mReagentMeta;
     const char *mOutputId;
     int32_t mOutputMeta;
+    // brewed only in a world with Education Edition features: the medicine
+    bool mEducation;
+};
+
+// what the material reducer breaks an item into, as the game's recipe data gives it with Education features on
+struct MaterialReductionData {
+    struct Output {
+        const char *mItemId;
+        int32_t mCount;
+    };
+
+    const char *mInputId;
+    int32_t mInputMeta;
+    std::vector<Output> mOutputs;
 };
 
 // what puts a recipe in a player's recipe book, as the game's recipe data gives it
@@ -96,10 +112,16 @@ public:
 
     static const FurnaceRecipeData *findCampfireRecipe(const std::string &inputId, int32_t inputMeta, bool soul);
 
+    // `education`: the world has Education Edition features, its medicine mixes brew too
     static const BrewingMixData *findBrewingMix(const std::string &inputId, int32_t inputMeta,
-                                                const std::string &reagentId, int32_t reagentMeta);
+                                                const std::string &reagentId, int32_t reagentMeta, bool education);
 
     static bool isBrewingReagent(const std::string &reagentId, int32_t reagentMeta);
+
+    static const std::vector<MaterialReductionData> &getMaterialReductions();
+
+    // null when the material reducer takes nothing of the kind
+    static const MaterialReductionData *findMaterialReduction(const std::string &inputId, int32_t inputMeta);
 
     static const std::vector<std::string> &getItemTags(const std::string &identifier);
 

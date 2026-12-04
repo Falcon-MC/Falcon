@@ -31,6 +31,13 @@ public:
     static constexpr int LOOM_SIZE = 3;
     static constexpr int LOOM_FIRST_SLOT = 9;
     static const int STONECUTTER_INPUT_NETWORK_SLOT = 3;
+    // the chemistry tables' slots in the ui container: the material reducer takes one input and fills nine
+    // outputs, the compound creator takes nine inputs
+    static const int MATERIAL_REDUCER_INPUT_SLOT = 8;
+    static constexpr int COMPOUND_CREATOR_SIZE = 9;
+    static const int COMPOUND_CREATOR_FIRST_SLOT = 18;
+    static constexpr int MATERIAL_REDUCER_OUTPUT_SIZE = 9;
+    static const int MATERIAL_REDUCER_OUTPUT_FIRST_SLOT = 41;
     static const int BEACON_PAYMENT_NETWORK_SLOT = 27;
     static const int SAVED_SIZE = CONTAINER_SIZE + ARMOR_SIZE;
     // the body armor is saved right behind the four worn pieces
@@ -148,6 +155,24 @@ public:
 
     static int smithingIndex(ContainerSlotType container);
 
+    const ItemStack &getCompoundCreatorItem(int index) const {
+        return mCompoundCreator[(size_t) index];
+    }
+    void setCompoundCreatorItem(int index, ItemStack item);
+
+    const ItemStack &getMaterialReducerInput() const {
+        return mMaterialReducerInput;
+    }
+    void setMaterialReducerInput(ItemStack item);
+
+    const ItemStack &getMaterialReducerOutput(int index) const {
+        return mMaterialReducerOutput[(size_t) index];
+    }
+    void setMaterialReducerOutput(int index, ItemStack item);
+
+    // every item in a chemistry table's slots, now out of them: the tables keep nothing once closed
+    std::vector<ItemStack> takeChemistryItems();
+
     const ItemStack &getSmithingItem(int index) const {
         return mSmithing[(size_t) index];
     }
@@ -215,6 +240,9 @@ private:
     std::vector<ItemStack> mSmithing;
     std::array<ItemStack, GRINDSTONE_SIZE> mGrindstone{ItemStack::air(), ItemStack::air()};
     std::array<ItemStack, LOOM_SIZE> mLoom{ItemStack::air(), ItemStack::air(), ItemStack::air()};
+    std::array<ItemStack, COMPOUND_CREATOR_SIZE> mCompoundCreator;
+    ItemStack mMaterialReducerInput;
+    std::array<ItemStack, MATERIAL_REDUCER_OUTPUT_SIZE> mMaterialReducerOutput;
     std::vector<ItemStack> mAnvil;
     std::vector<ItemStack> mCartography;
     std::vector<ItemStack> mTrade;

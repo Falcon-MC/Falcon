@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 class Village;
 
@@ -18,6 +19,8 @@ public:
         int64_t mCooldownTicks = 0;
         float mGoalRadius = 0.0f;
         float mFollowRange = 0.0f;
+        int32_t mSearchRadius = 64;
+        std::optional<float> mStrollChance;
     };
 
     explicit MoveToVillageGoal(const Settings &settings);

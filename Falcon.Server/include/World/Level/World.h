@@ -5,6 +5,7 @@
 #include "World/Level/Level.h"
 #include "World/Level/PositionTrackingDB.h"
 #include "World/Level/TickingAreaManager.h"
+#include "World/Level/Block/Systems/StructureBlockSystem.h"
 
 #include <unordered_map>
 #include <array>
@@ -62,6 +63,10 @@ public:
 
     std::vector<Level *> getLevels();
 
+    StructureBlockSystem &getStructureBlocks() {
+        return mStructureBlocks;
+    }
+
     TickingAreaManager &getTickingAreas() {
         return mTickingAreas;
     }
@@ -80,7 +85,6 @@ public:
 
     std::vector<int64_t> mActiveCenters;
     int mActiveTickDistance = -1;
-    bool mActorPersistencePending = true;
     // a ticking area came or went: the columns are built again even with every player where it was
     bool mActiveColumnsStale = true;
     bool mEnoughPlayersSleeping = false;
@@ -101,6 +105,7 @@ private:
     // kept whole: fields the server ignores are written back unchanged
     Tag mTheEndData = Tag::ofCompound();
     TickingAreaManager mTickingAreas;
+    StructureBlockSystem mStructureBlocks;
     PositionTrackingDB mPositionTracking;
     std::unordered_map<int32_t, std::unordered_set<int64_t>> mActorLoadedChunks;
 };

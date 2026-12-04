@@ -83,7 +83,7 @@ bool CreakingHeartBlock::bindsHomeActors() const {
 std::vector<MobActor *> CreakingHeartBlock::findBoundActors(ServerNetworkHandler &owner, Level &level,
                                                             const Vector3i &position) {
     std::vector<MobActor *> bound;
-    for (auto &entry: owner.getActors()) {
+    for (auto &entry: owner.getActorMap()) {
         MobActor *mob = dynamic_cast<MobActor *>(entry.second.get());
         if (mob == nullptr || !mob->hasHome() || mob->isExpired() || !mob->isAlive()
             || mob->getComponent(INSTANT_DESPAWN_COMPONENT) != nullptr || &owner.getLevelFor(*mob) != &level)

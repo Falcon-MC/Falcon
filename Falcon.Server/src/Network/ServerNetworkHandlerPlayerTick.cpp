@@ -1,32 +1,65 @@
 #include "Network/ServerNetworkHandler.h"
 
 #include "World/Actor/ActorFlags.h"
+#include "World/Actor/Component/ActorKindComponents.h"
+#include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Movement/ActorMovementTickNeededComponent.h"
+#include "World/Actor/Movement/BoatMovementInputComponent.h"
+#include "World/Actor/Movement/RideControlSystem.h"
+#include "World/Actor/Vehicle/BoatActor.h"
+#include "World/Actor/Vehicle/MinecartActor.h"
+#include "World/Actor/Movement/PlayerPushRequestComponent.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/Systems/BlockContactSystem.h"
 #include "World/Level/Block/Systems/FurnaceSystem.h"
+#include "World/Item/ChemistryStickItem.h"
 #include "World/Item/ElytraItem.h"
 #include "World/Level/Level.h"
 #include "World/Actor/FreezingSystem.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/Handler/MapHandler.h"
 #include "Network/Handler/MovementHandler.h"
-#include "Falcon/Plugin/PluginManager.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "Protocol/Packets/PlayerAuthInputPacket.h"
 
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
+
+#include <algorithm>
 #include <chrono>
+#include <vector>
 
 namespace {
     const int32_t BREAKING_FX_INTERVAL = 5;
 
+    ServerActor *catchupVehicle(ServerNetworkHandler &owner, const ServerPlayer &player) {
+        auto *vehicle = owner.getActor(player.getVehicleId());
+        if (vehicle == nullptr || !vehicle->isAlive() || vehicle->isExpired())
+            return nullptr;
+
+        const auto riderEntity = player.getLevelEntity();
+        const auto vehicleEntity = std::as_const(*vehicle).getLevelEntity();
+        if (!riderEntity || !vehicleEntity || riderEntity.registry() != vehicleEntity.registry())
+            return nullptr;
+
+        if (vehicleEntity.any_of<BoatFlagComponent, MinecartFlagComponent>()) {
+            const auto &passengers = vehicle->getPassengers();
+            return std::find(passengers.begin(), passengers.end(), player.getUniqueId()) != passengers.end()
+                           ? vehicle : nullptr;
+        }
+
+        return RideControlSystem::catchupMount(owner, player);
+    }
+
     class ProfiledPlayerScope {
     public:
         ProfiledPlayerScope(Profiler &profiler, const ServerPlayer &player)
-                : mProfiler(profiler), mPlayer(player), mChunksBefore(player.getSentChunkCount()),
-                  mStart(std::chrono::steady_clock::now()) {}
+                : mProfiler(profiler), mPlayer(player), mActive(profiler.isActive()),
+                  mChunksBefore(mActive ? player.getSentChunkCount() : 0),
+                  mStart(mActive ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{}) {}
 
         ~ProfiledPlayerScope() {
-            if (!mProfiler.isActive())
+            if (!mActive)
                 return;
 
             const double elapsed =
@@ -39,22 +72,19 @@ namespace {
     private:
         Profiler &mProfiler;
         const ServerPlayer &mPlayer;
+        bool mActive;
         size_t mChunksBefore;
         std::chrono::steady_clock::time_point mStart;
     };
 }
 
-void ServerNetworkHandler::_applyPendingPlayerMove(ServerPlayer &player) {
-    if (player.hasPendingMove() && player.getPendingMovePosition() != player.getPosition()) {
-        PluginEvent moveEvent;
-        moveEvent.mType = FALCON_EVENT_PLAYER_MOVE;
-        moveEvent.mCancellable = true;
-        moveEvent.mPlayer = &player;
-        moveEvent.mFrom = player.getPosition();
-        moveEvent.mTo = player.getPendingMovePosition();
-        PluginManager::getInstance().dispatch(moveEvent);
+bool ServerNetworkHandler::_applyPendingPlayerMove(ServerPlayer &player) {
+    EventSignal<PlayerMoveBeforeEvent> &move = mEventBus.before().mPlayerMove;
+    if (player.hasPendingMove() && player.getPendingMovePosition() != player.getPosition() && move.hasSubscribers()) {
+        PlayerMoveBeforeEvent moveEvent(player, player.getPosition(), player.getPendingMovePosition());
+        move.emit(moveEvent);
 
-        if (moveEvent.mCancelled)
+        if (moveEvent.isCancelled())
             player.teleport(*this, moveEvent.mFrom);
         else if (moveEvent.mToChanged)
             player.teleport(*this, moveEvent.mTo);
@@ -76,11 +106,156 @@ void ServerNetworkHandler::_applyPendingPlayerMove(ServerPlayer &player) {
                                                                            player.getPosition(), &player));
         }
         player.clearPendingMove();
+        return true;
     }
+    return false;
+}
+
+ServerNetworkHandler::PlayerMovementInputResult ServerNetworkHandler::_consumePlayerMovementInput(ServerPlayer &player) {
+    auto &inputs = player.getMovementInputs();
+    if (player.isDead() || player.isAwaitingDimensionAck())
+        inputs.clearPending();
+
+    const auto packet = inputs.takeNext();
+    bool committed = false;
+    if (packet != nullptr) {
+        const auto applyFlightRequests = [&](bool inclusive) {
+            bool flying;
+            while (inputs.takeFlightRequest(packet->mTick, inclusive, flying)) {
+                if (player.canToggleFlight())
+                    MovementHandler::requestFlight(*this, player.getNetworkIdentifier(), player, flying);
+            }
+        };
+        applyFlightRequests(false);
+
+        const auto entity = player.getLevelEntity();
+        const bool wasRiding = player.isRiding();
+        MovementHandler::handlePlayerAuthInput(*this, player.getNetworkIdentifier(), player, *packet);
+        committed = _applyPendingPlayerMove(player);
+        const Vector3f position = player.getPosition();
+        applyFlightRequests(true);
+
+        if (committed && entity && entity == player.getLevelEntity() && position == player.getPosition()
+            && !wasRiding && !player.isRiding() && !player.isSpectator()) {
+            entity.emplace_or_replace<PlayerPushRequestComponent>(mCurrentTick, position);
+            mPostMovePlayerPushes.push_back({player.getNetworkIdentifier(),
+                                            {player.getUniqueId(), entity.registry(), entity.entity()}});
+        }
+    }
+
+    for (const auto &dropped: inputs.takeDropped())
+        BlockActionHandler::resyncDroppedInput(*this, player, *dropped);
+    if (committed)
+        return PlayerMovementInputResult::Committed;
+    return packet != nullptr ? PlayerMovementInputResult::Consumed : PlayerMovementInputResult::Empty;
+}
+
+void ServerNetworkHandler::_tickPlayerMovementCatchup() {
+    if (mPlayerMovementCatchup.empty())
+        return;
+
+    const double previousTickMs = mTickDurationSamples.empty() ? 0.0 : mTickDurationSamples.back();
+    const size_t rounds = ServerPlayerMovementComponent::catchupSteps(previousTickMs);
+    struct RiderMovement {
+        NetworkIdentifier mNetworkId;
+        uint64_t mRiderId;
+        ActorTickMembership mVehicle;
+    };
+    std::vector<RiderMovement> mounts;
+    const auto resolveMount = [this](const ActorTickMembership &queued) -> ServerActor * {
+        auto *mount = getActor(queued.mUniqueId);
+        if (mount == nullptr)
+            return nullptr;
+        const auto entity = mount->getLevelEntity();
+        return entity && entity.registry() == queued.mRegistry && entity.entity() == queued.mEntity
+                       ? mount : nullptr;
+    };
+    mNetworkHandler->cork();
+    for (size_t round = 0; round < rounds && !mPlayerMovementCatchup.empty(); ++round) {
+        mounts.clear();
+        std::erase_if(mPlayerMovementCatchup, [&](const std::pair<NetworkIdentifier, uint64_t> &entry) {
+            auto *player = _getPlayer(entry.first);
+            if (player == nullptr || player->getRuntimeId() != entry.second
+                || player->getLoginState() < ServerPlayer::LoginState::StartGameSent
+                || player->isWatchingEndCredits())
+                return true;
+
+            ActorTickMembership vehicle{};
+            bool stagesBoatInput = false;
+            if (player->isRiding()) {
+                auto *mount = catchupVehicle(*this, *player);
+                if (mount == nullptr)
+                    return true;
+                const auto entity = mount->getLevelEntity();
+                vehicle = {mount->getUniqueId(), entity.registry(), entity.entity()};
+                stagesBoatInput = entity.all_of<BoatFlagComponent>()
+                                  && mount->getPassengers().front() == player->getUniqueId();
+                if (stagesBoatInput)
+                    entity.emplace_or_replace<BoatMovementInputComponent>(player->getUniqueId());
+            }
+
+            const auto result = _consumePlayerMovementInput(*player);
+            if (stagesBoatInput && result != PlayerMovementInputResult::Committed) {
+                if (auto *mount = resolveMount(vehicle))
+                    mount->getLevelEntity().remove<BoatMovementInputComponent>();
+            }
+            if (result == PlayerMovementInputResult::Empty)
+                return true;
+
+            mPlayerIndexDirty = true;
+            if (result == PlayerMovementInputResult::Committed && vehicle.mRegistry != nullptr) {
+                if (auto *mount = resolveMount(vehicle)) {
+                    mount->getLevelEntity().get_or_emplace<ActorMovementTickNeededComponent>();
+                    mounts.push_back({entry.first, entry.second, vehicle});
+                }
+            }
+
+            const auto &inputs = player->getMovementInputs();
+            return inputs.credits() == 0 || inputs.pendingCount() == 0;
+        });
+
+        for (const auto &move: mounts) {
+            auto *rider = _getPlayer(move.mNetworkId);
+            auto *mount = resolveMount(move.mVehicle);
+            if (rider == nullptr || rider->getRuntimeId() != move.mRiderId || mount == nullptr
+                || catchupVehicle(*this, *rider) != mount)
+                continue;
+
+            const auto entity = mount->getLevelEntity();
+            if (entity.remove<ActorMovementTickNeededComponent>() == 0)
+                continue;
+            if (entity.all_of<MinecartFlagComponent>())
+                static_cast<MinecartActor &>(*mount).tickMovementCatchup(*this);
+            else if (entity.all_of<BoatFlagComponent>())
+                static_cast<BoatActor &>(*mount).tickMovementCatchup(*this);
+            else
+                RideControlSystem::tickMovementCatchup(*this, static_cast<MobActor &>(*mount), *rider);
+        }
+        // Remove a request whose rider dismounted or transferred after admission.
+        for (const auto &move: mounts) {
+            if (auto *mount = resolveMount(move.mVehicle))
+                mount->getLevelEntity().remove<ActorMovementTickNeededComponent, BoatMovementInputComponent>();
+        }
+
+        // All admitted movement is committed before the round's push pass.
+        _applyPostMovePlayerPushes();
+    }
+    mNetworkHandler->uncork();
+}
+
+void ServerNetworkHandler::pumpMovementCatchup() {
+    if (!mIsListening || mSimulationPaused || mPlayerMovementCatchup.empty())
+        return;
+
+    _tickPlayerMovementCatchup();
+    mNetworkHandler->cork();
+    for (auto &entry: mPlayers)
+        broadcastPlayerMove(entry.second);
+    mNetworkHandler->uncork();
 }
 
 void ServerNetworkHandler::_tickPlayer(ServerPlayer &player) {
-    if (player.getLoginState() < ServerPlayer::LoginState::StartGameSent)
+    if (player.getLoginState() < ServerPlayer::LoginState::StartGameSent || player.isWatchingEndCredits())
         return;
 
     ProfiledPlayerScope playerScope(mProfiler, player);
@@ -91,35 +266,7 @@ void ServerNetworkHandler::_tickPlayer(ServerPlayer &player) {
     ServerPlayerMovementComponent &inputs = player.getMovementInputs();
     inputs.beginTick(mCurrentTick, mProperties.getPlayerTickThrottledMaxTickCredits(),
                      mProperties.getPlayerTickThrottledInputBatchSize());
-    const double previousTickMs = mTickDurationSamples.empty() ? 0.0 : mTickDurationSamples.back();
-    // vehicles still travel in tickActors; several rider inputs here would overwrite their controls
-    const size_t steps = player.isRiding() ? 1 : 1 + ServerPlayerMovementComponent::catchupSteps(previousTickMs);
-    const auto applyFlightRequest = [&](bool flying) {
-        // flight permission can change while a validated request waits for its movement input
-        if (!player.canToggleFlight())
-            return;
-        MovementHandler::requestFlight(*this, player.getNetworkIdentifier(), player, flying);
-    };
-    for (size_t step = 0; step < steps; ++step) {
-        if (player.isDead() || player.isAwaitingDimensionAck()) {
-            inputs.clearPending();
-            break;
-        }
-        const auto packet = inputs.takeNext();
-        if (packet == nullptr)
-            break;
-        bool flying;
-        while (inputs.takeFlightRequest(packet->mTick, false, flying))
-            applyFlightRequest(flying);
-        MovementHandler::handlePlayerAuthInput(*this, player.getNetworkIdentifier(), player, *packet);
-        // collision state, position and plugin cancellation settle before the next replay step
-        _applyPendingPlayerMove(player);
-        while (inputs.takeFlightRequest(packet->mTick, true, flying))
-            applyFlightRequest(flying);
-    }
-
-    for (const auto &dropped: inputs.takeDropped())
-        BlockActionHandler::resyncDroppedInput(*this, player, *dropped);
+    _consumePlayerMovementInput(player);
 
     player.tickCombat(1);
     player.tickItemCooldowns(mCurrentTick);
@@ -129,11 +276,18 @@ void ServerNetworkHandler::_tickPlayer(ServerPlayer &player) {
     ElytraItem::tickGliding(*this, player);
     FurnaceSystem::tick(*this, player);
 
-    _applyPendingPlayerMove(player);
+    if (_applyPendingPlayerMove(player)) {
+        if (const auto entity = player.getLevelEntity())
+            entity.remove<PlayerPushRequestComponent>();
+    }
+
+    if (inputs.credits() != 0 && inputs.pendingCount() != 0
+        && (!player.isRiding() || catchupVehicle(*this, player) != nullptr))
+        mPlayerMovementCatchup.emplace_back(player.getNetworkIdentifier(), player.getRuntimeId());
 
     _handleVoidDamage(player);
     _handleSuffocationDamage(player);
-    MovementHandler::tickFluidEffects(*this, player);
+    const bool inWater = MovementHandler::tickFluidEffects(*this, player);
     BlockContactSystem::tick(*this, player);
 
     const bool fireTickDamage = !player.isDead() && player.tickFire();
@@ -150,8 +304,10 @@ void ServerNetworkHandler::_tickPlayer(ServerPlayer &player) {
 
     _tickItemUse(player);
 
-    if (player.isSpawned())
+    if (player.isSpawned()) {
         MapHandler::tickPlayer(*this, player);
+        ChemistryStickItem::tickPlayer(*this, player, inWater);
+    }
 
     RecipeUnlockSystem::tick(*this, player);
 
@@ -183,7 +339,8 @@ void ServerNetworkHandler::_tickPlayer(ServerPlayer &player) {
     player.tickSpawnInvulnerability();
 
     const bool wasSprinting = player.getFlags().get(ActorFlag::Sprinting);
-    const bool naturalRegeneration = getWorldFor(player).getOverworld().getGameRules().getBool("naturalregeneration");
+    const bool naturalRegeneration = player.isSpawned() && player.isHungerEnabled()
+                                     && getWorldFor(player).getOverworld().getGameRules().getBool("naturalregeneration");
     const bool hungerChanged = player.isSpawned()
                                && player.tickHunger(1, (int) mProperties.getDifficulty(), naturalRegeneration);
     if (hungerChanged)

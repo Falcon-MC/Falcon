@@ -43,6 +43,7 @@
 #include "Protocol/Packets/ServerboundDataStorePacket.h"
 #include "Protocol/Packets/UpdateClientOptionsPacket.h"
 #include "Protocol/Packets/DimensionDataPacket.h"
+#include "Protocol/Packets/StartGamePacket.h"
 #include "Protocol/Packets/PlaySoundPacket.h"
 #include "Network/Handler/ChunkStreamHandler.h"
 #include "World/Level/LevelGen/DimensionFactory.h"
@@ -560,6 +561,17 @@ system.runTimeout(() => {
                         propertyError(() => cow.setProperty("minecraft:climate_variant", "hot")),
                         propertyError(() => cow.setProperty("minecraft:climate_variant", "warm")),
                         cow.getProperty("minecraft:climate_variant")].join("|");
+    r.playerProperties = [player.getProperty("test:form"), player.getProperty("test:level"),
+                          player.getProperty("test:blend"), player.getProperty("test:on"),
+                          propertyError(() => player.setProperty("test:form", "cube")),
+                          propertyError(() => player.setProperty("test:level", 7)),
+                          propertyError(() => player.setProperty("test:level", 99)),
+                          propertyError(() => player.setProperty("test:on", true)),
+                          player.getProperty("test:form"), player.getProperty("test:level"),
+                          player.resetProperty("test:level"), player.getProperty("test:none"),
+                          world.getPlayers({ propertyOptions: [{ propertyId: "test:form", value: "cube" }] }).length,
+                          world.getPlayers({ propertyOptions: [{ propertyId: "test:form", value: "human" }] }).length]
+                         .join("|");
     r.killed = cow.kill();
   } catch (e) {
     r.error = e.name + ":" + e.message + ":" + e.stack;
@@ -1559,6 +1571,25 @@ system.beforeEvents.startup.subscribe((event) => {
   }
 })JSON";
 
+    // only the description is read for the player: its components stay the vanilla ones
+    const char *const PLAYER_ENTITY = R"JSON({
+  "format_version": "1.26.30",
+  "minecraft:entity": {
+    "description": {
+      "identifier": "minecraft:player",
+      "is_spawnable": false,
+      "is_summonable": false,
+      "properties": {
+        "test:form": { "type": "enum", "values": ["human", "cube"], "default": "human", "client_sync": true },
+        "test:level": { "type": "int", "range": [0, 10], "default": 3, "client_sync": true },
+        "test:blend": { "type": "float", "range": [0.0, 1.0], "default": 0.25, "client_sync": true },
+        "test:on": { "type": "bool", "default": false, "client_sync": true }
+      }
+    },
+    "components": {}
+  }
+})JSON";
+
     const char *const HELMET_ITEM = R"JSON({
   "format_version": "1.21.90",
   "minecraft:item": {
@@ -1977,6 +2008,7 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
                 " {\"type\": \"slider\", \"name\": \"test:level\", \"default\": 4, \"min\": 0, \"max\": 8, \"step\": 1}]");
         writePack(packs, "entities", server2 + ", {\"module_name\": \"@minecraft/common\", \"version\": \"1.3.0\"}",
                   std::string(PRELUDE) + ENTITIES);
+        writeFile(packs / "entities" / "entities" / "player.json", PLAYER_ENTITY);
         writePack(packs, "betaentities",
                   "{\"module_name\": \"@minecraft/server\", \"version\": \"beta\"},"
                   " {\"module_name\": \"@minecraft/common\", \"version\": \"1.3.0\"}",
@@ -2547,6 +2579,15 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         }
         require(startGameAt < sent.size() && dimensionsAt == startGameAt + 1,
                 "DimensionDataPacket does not follow StartGame");
+        ReadOnlyBinaryStream startGameBody(sent[startGameAt].second);
+        StartGamePacket startGame;
+        startGame.readHeader(startGameBody);
+        startGame.read(startGameBody, owner.getCodecContext());
+        const Tag *playerSchema = startGame.mPlayerPropertyData.get("properties");
+        require(startGame.mPlayerPropertyData.getString("type") == "minecraft:player"
+                        && playerSchema != nullptr && playerSchema->getType() == Tag::Type::List
+                        && playerSchema->getList().size() == 4,
+                "StartGame did not carry the behavior pack's player property schema");
         ReadOnlyBinaryStream body(sent[dimensionsAt].second);
         DimensionDataPacket dimensionData;
         dimensionData.readHeader(body);
@@ -3211,8 +3252,19 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
                 owner.removeActor(copy->getUniqueId());
             }
         }
-        // the player is erased below: later checks keep its id, never the reference
+        {
+            // indices follow the sorted names: blend, form, level, on
+            const EntityProperties sent = player.getNetworkProperties();
+            require(sent.mFloatProperties.size() == 1 && sent.mFloatProperties[0].mIndex == 0
+                            && sent.mFloatProperties[0].mValue == 0.25f && sent.mIntProperties.size() == 3
+                            && sent.mIntProperties[0].mIndex == 1 && sent.mIntProperties[0].mValue == 1
+                            && sent.mIntProperties[1].mIndex == 2 && sent.mIntProperties[1].mValue == 3
+                            && sent.mIntProperties[2].mIndex == 3 && sent.mIntProperties[2].mValue == 1,
+                    "the player's properties are not sent as the game indexes them");
+        }
+        const uint64_t playerRuntimeId = player.getRuntimeId();
         const int64_t playerUniqueId = player.getUniqueId();
+        const Tag savedPlayer = player.saveNbt("script-api");
         engine.beforePlayerLeave(player);
         owner.getPlayers().erase(id);
         for (int64_t tick = 4; tick <= 8; ++tick)
@@ -3351,6 +3403,19 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
                "Entity of type \"minecraft:cow\".|InvalidArgumentError: Invalid type passed to argument [0]. Expected "
                "type: string property|InvalidArgumentError: Invalid type passed to argument [1]. Expected type: enum "
                "property|ok|warm");
+        expect(e, "playerProperties",
+               "human|3|0.25|false|ok|ok|ArgumentOutOfBoundsError: Unsupported or out of bounds value passed to "
+               "function argument [1]: number property, Value: 99, Argument bounds: [0, 10]|ok|cube|7|3||1|0");
+        {
+            // restore after removing the live fixture so its saved effects cannot fire events for that player
+            ServerPlayer restored(id, playerRuntimeId);
+            restored.getAttributes() = ActorAttributes::createPlayerDefaults();
+            restored.loadNbt(savedPlayer, owner.getCodecContext());
+            const ActorPropertyValues &values = restored.getPropertyValues();
+            require(values.getInt("test:form") == 1 && values.getInt("test:on") == 1
+                            && values.getInt("test:level") == 3 && values.getFloat("test:blend") == 0.25f,
+                    "the player's properties did not survive saving and loading");
+        }
         expect(e, "aabb", "true:true");
         expect(e, "sneaking", "true");
         expect(e, "hurt", "true");

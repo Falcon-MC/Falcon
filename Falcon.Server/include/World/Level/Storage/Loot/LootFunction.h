@@ -133,6 +133,61 @@ protected:
     void apply(LootDrop &drop, const LootContext &context) const override;
 };
 
+// trial chamber vaults: a book with one of the listed enchantments, at a level in its range
+class EnchantBookFromListFunction final : public LootFunction {
+public:
+    explicit EnchantBookFromListFunction(const json::Value &definition);
+
+protected:
+    void apply(LootDrop &drop, const LootContext &context) const override;
+
+private:
+    struct Entry {
+        int32_t mId;
+        int32_t mMin;
+        int32_t mMax;
+    };
+
+    std::vector<Entry> mEnchantments;
+};
+
+// the Bad Omen level an ominous bottle gives, kept in its data value
+class SetOminousBottleAmplifierFunction final : public LootFunction {
+public:
+    explicit SetOminousBottleAmplifierFunction(const json::Value &definition);
+
+protected:
+    void apply(LootDrop &drop, const LootContext &context) const override;
+
+private:
+    LootRange mAmplifier;
+};
+
+// the trim trial chamber mobs' armor comes with
+class SetArmorTrimFunction final : public LootFunction {
+public:
+    explicit SetArmorTrimFunction(const json::Value &definition);
+
+protected:
+    void apply(LootDrop &drop, const LootContext &context) const override;
+
+private:
+    std::string mMaterial;
+    std::string mPattern;
+};
+
+// a suspicious stew's effect: one of the listed ids, kept in its data value
+class SetStewEffectFunction final : public LootFunction {
+public:
+    explicit SetStewEffectFunction(const json::Value &definition);
+
+protected:
+    void apply(LootDrop &drop, const LootContext &context) const override;
+
+private:
+    std::vector<int32_t> mEffects;
+};
+
 class SpecificEnchantsFunction final : public LootFunction {
 public:
     explicit SpecificEnchantsFunction(const json::Value &definition);

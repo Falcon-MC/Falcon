@@ -18,6 +18,8 @@ enum class ActorFlag : int {
     Silent = 17,
     CanClimb = 19,
     CanWalk = 22,
+    // a pet lying on its owner's bed
+    Resting = 23,
     Sitting = 24,
     Angry = 25,
     Interested = 26,
@@ -39,8 +41,16 @@ enum class ActorFlag : int {
     CanDash = 46,
     HasCollision = 48,
     HasGravity = 49,
+    Dancing = 51,
     SpinAttack = 56,
     Swimming = 57,
+    Bribed = 58,
+    LayingEgg = 60,
+    Scared = 68,
+    Sneezing = 65,
+    Eating = 63,
+    Rolling = 67,
+    LyingDown = 64,
     // set for minecraft:block_climber: scaffolding at the feet layer, then the layer below
     InScaffolding = 69,
     OverScaffolding = 70,
@@ -53,17 +63,23 @@ enum class ActorFlag : int {
     WantsToWake = 77,
     // a trader holds up what it would give for the item a player holds
     TradeInterest = 78,
+    IsIllagerCaptain = 82,
+    Stunned = 83,
     Roaring = 84,
     DelayedAttacking = 85,
     FacingTargetToRangeAttack = 88,
+    Stalking = 91,
     // read by Player.isEmoting
     Emoting = 92,
     Celebrating = 93,
     Admiring = 94,
     CelebratingSpecial = 95,
+    PlayingDead = 98,
     // the same layers: scaffolding resting on something, or powder snow the actor stands on
     InAscendingBlock = 99,
     OverDescendingBlock = 100,
+    Croaking = 101,
+    EatingMob = 102,
     JumpGoalJump = 103,
     Emerging = 104,
     Sniffing = 105,
@@ -100,6 +116,11 @@ public:
     static const int32_t CARRIED_BLOCK_DATA_ID = 23;
     static const int32_t SCALE_DATA_ID = 38;
     static const int32_t MARK_VARIANT_DATA_ID = 43;
+    static const int32_t CONTAINER_SIZE_DATA_ID = 45;
+    static const int32_t CONTAINER_STRENGTH_DATA_ID = 46;
+    static const int32_t STRENGTH_DATA_ID = 75;
+    static const int32_t MAX_STRENGTH_DATA_ID = 76;
+    static const int32_t EATING_COUNTER_DATA_ID = 91;
     static const int32_t PLAYER_FLAGS_DATA_ID = 26;
     static const int32_t BED_POSITION_DATA_ID = 28;
     static const int32_t BED_ENTER_POSITION_DATA_ID = 133;

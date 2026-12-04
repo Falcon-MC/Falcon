@@ -7,12 +7,18 @@
 #include "Core/Debug/BedrockLog.h"
 #include "Core/Debug/ContentLogEndPoint.h"
 #include "Protocol/Packets/CommandRequestPacket.h"
+#include "Protocol/Packets/SetActorMotionPacket.h"
+#include "World/Level/Block/BlockLightProperties.h"
+#include "World/Level/Block/Systems/LiquidBlocksFetch.h"
+#include "World/Level/BlockTickingQueue.h"
 #include "World/Level/Chunk/SubChunk.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Chunk/LightStorage.h"
+#include "Core/Utility/BinaryStream.h"
 #include "Core/Utility/ReadOnlyBinaryStream.h"
 #include "World/Level/LevelGen/DimensionFactory.h"
 #include "World/Level/LevelGen/GeneratorChunkSource.h"
+#include "World/Level/LightSystem.h"
 
 #include <algorithm>
 #include <atomic>
@@ -24,6 +30,7 @@
 #include <random>
 #include <stdexcept>
 #include <thread>
+#include <vector>
 
 class LevelPersistenceProbe {
 public:
@@ -124,6 +131,10 @@ public:
 // runs the queued main thread tasks: the tests have no server loop
 class ServerTickProbe {
 public:
+    static void tickOverworld(ServerNetworkHandler &owner, World &world) {
+        owner._tickOverworld(world);
+    }
+
     static void runMainThreadTasks(ServerNetworkHandler &owner) {
         std::vector<std::function<void()>> tasks;
         {
@@ -298,6 +309,36 @@ namespace {
         std::vector<NetworkIdentifier> mClosed;
     };
 
+    // splits every batch it is sent back into packets, in the order the connection got them
+    class OrderPeer : public FakePeer {
+    public:
+        void sendPacket(const std::string &data, Reliability reliability, Compressibility compressibility) override {
+            FakePeer::sendPacket(data, reliability, compressibility);
+            std::lock_guard<std::mutex> lock(mPacketsMutex);
+            size_t cursor = 0;
+            while (cursor < data.size()) {
+                uint32_t length = 0;
+                for (unsigned shift = 0; cursor < data.size(); shift += 7) {
+                    const auto byte = (unsigned char) data[cursor++];
+                    length |= uint32_t(byte & 0x7f) << shift;
+                    if ((byte & 0x80) == 0)
+                        break;
+                }
+                mPackets.push_back(data.substr(cursor, length));
+                cursor += length;
+            }
+        }
+
+        std::vector<std::string> packets() {
+            std::lock_guard<std::mutex> lock(mPacketsMutex);
+            return mPackets;
+        }
+
+    private:
+        std::mutex mPacketsMutex;
+        std::vector<std::string> mPackets;
+    };
+
     class RecordingListener : public NetworkHandler::Listener {
     public:
         void onNewIncomingConnection(const NetworkIdentifier &) override {
@@ -342,6 +383,165 @@ int main() {
             LOG_ERROR(LogAreaID::Server, "FAIL: %s: %s", name, error.what());
         }
     };
+    check("random tick sections react to chunk edits", []() {
+        LevelChunk chunk(0, 0);
+        const BlockState leaves("minecraft:oak_leaves");
+        const BlockState stone("minecraft:stone");
+        const BlockState water("minecraft:water");
+        const auto mayTick = [](const BlockState &state) { return state.mName == "minecraft:oak_leaves"; };
+        const auto verify = [&](uint32_t nonEmpty, uint32_t eligible) {
+            const auto sections = chunk.getRandomTickSections(mayTick);
+            require(sections.mNonEmpty == nonEmpty && sections.mEligible == eligible,
+                    "wrong random tick sections");
+        };
+
+        verify(0, 0);
+        chunk.setBlock(0, LevelChunk::MIN_Y, 0, stone);
+        verify(1u, 0);
+        chunk.setBlock(0, LevelChunk::MIN_Y, 0, leaves);
+        verify(1u, 1u);
+        const LevelChunk &readOnly = chunk;
+        const SubChunk &section = readOnly.getSubChunk(0);
+        require(section.getPotentialRandomTickState(0, 0, 0) == &section.getBlock(0, 0, 0)
+                        && section.getPotentialRandomTickState(1, 0, 0) == nullptr,
+                "small palette did not filter the sampled entries");
+        chunk.setBlock(0, LevelChunk::MIN_Y + 8, 0, leaves);
+        verify(1u, 1u);
+        require(section.getPotentialRandomTickState(0, 8, 0) == &section.getBlock(0, 8, 0),
+                "reusing a palette entry did not enable random ticks at its new height");
+        require(chunk.getRandomTickSections(mayTick).mFirstEligibleYMask == (1u | 1u << 8),
+                "Chunk metadata did not track eligible heights in the first section");
+
+        chunk.setBlock(0, LevelChunk::MIN_Y + 16, 0, 1, water);
+        chunk.setBlock(0, LevelChunk::MIN_Y + 16, 0, 1, leaves);
+        verify(3u, 1u);
+        chunk.getSubChunk(2).setBlock(0, 0, 0, leaves);
+        verify(7u, 5u);
+        chunk.pack();
+        verify(7u, 5u);
+
+        for (int i = 0; i < 65; ++i)
+            chunk.setBlock(i & 15, LevelChunk::MIN_Y + 1, i >> 4, BlockState("test:block_" + std::to_string(i)));
+        verify(7u, 5u);
+        const SubChunk &large = readOnly.getSubChunk(0);
+        require(large.getPotentialRandomTickState(0, 0, 0) == &large.getBlock(0, 0, 0)
+                        && large.getPotentialRandomTickState(0, 1, 0) == &large.getBlock(0, 1, 0),
+                "large palette did not fall back to classifying sampled entries");
+    });
+    check("bulk skylight matches relighting each column", []() {
+        LevelChunk bulk(0, 0);
+        bulk.setBlock(1, 64, 3, BlockState("minecraft:stone"));
+        bulk.setBlock(4, LevelChunk::MIN_Y + 3, 2, BlockState("minecraft:oak_leaves"));
+        bulk.setBlock(5, LevelChunk::MAX_Y, 6, BlockState("minecraft:glass"));
+        LevelChunk byColumn = bulk;
+        byColumn.setSkyLight(0, LevelChunk::MIN_Y, 0, 0);
+        LightSystem::computeHeightmap(byColumn);
+        LightSystem::computeSkyLight(bulk);
+        require(bulk.hasSkyLight(), "Bulk skylight was not allocated");
+        for (int x = 0; x < 16; ++x) {
+            for (int z = 0; z < 16; ++z) {
+                LightSystem::relightColumn(byColumn, x, z);
+                for (int y = LevelChunk::MIN_Y; y <= LevelChunk::MAX_Y; ++y)
+                    require(bulk.getSkyLight(x, y, z) == byColumn.getSkyLight(x, y, z),
+                            "Bulk skylight differed from column relighting");
+            }
+        }
+    });
+    check("the top network section changes after edits", []() {
+        LevelChunk chunk(0, 0);
+        require(chunk.getNetworkSubChunkCount() == 0, "Empty chunk had a top section");
+        chunk.setBlock(0, LevelChunk::MAX_Y, 0, BlockState("minecraft:stone"));
+        require(chunk.getNetworkSubChunkCount() == LevelChunk::SUB_CHUNK_COUNT, "Top block did not extend the chunk");
+        chunk.setDimension(DimensionType::Nether);
+        require(chunk.getNetworkSubChunkCount() == 0, "Dimension did not update the network range");
+        const int first = chunk.getFirstNetworkSubChunk();
+        chunk.getSubChunk(first).setBlock(0, 0, 0, BlockState("minecraft:stone"));
+        require(chunk.getNetworkSubChunkCount() == 1, "Direct section edit did not extend the chunk");
+    });
+    check("column surface queries respect local height bounds", []() {
+        SubChunk section(0);
+        section.setBlock(1, 3, 0, BlockState("minecraft:dirt"));
+        section.setBlock(1, 10, 0, BlockState("minecraft:stone"));
+        section.setBlock(1, 14, 1, BlockState("minecraft:grass_block"));
+        require(section.getHighestBlockY(1, 0, 0, 15) == 10
+                        && section.getHighestBlockY(1, 0, 0, 9) == 3
+                        && section.getHighestBlockY(1, 0, 4, 9) == -1
+                        && section.getHighestBlockY(1, 1, 0, 15) == 14
+                        && section.getHighestBlockY(1, 2, 0, 15) == -1,
+                "Surface search returned a block outside the column or bounds");
+
+        SubChunk cleared(0);
+        cleared.setBlock(1, 3, 0, BlockState("minecraft:stone"));
+        cleared.setBlock(1, 3, 0, BlockState());
+        BinaryStream persistent;
+        cleared.writePersistent(persistent);
+        ReadOnlyBinaryStream input(persistent.getBuffer());
+        SubChunk restored(0);
+        require(restored.readPersistent(input), "Section with an unused palette entry did not reload");
+        require(restored.getHighestBlockY(1, 0, 0, 15) == -1, "Implicit air indices produced a surface");
+    });
+    check("heightmap walks nonempty sections without changing light blocking", []() {
+        LevelChunk chunk(0, 0);
+        const BlockState stone("minecraft:stone"), leaves("minecraft:oak_leaves"), glass("minecraft:glass");
+        chunk.setBlock(0, LevelChunk::MIN_Y, 0, stone);
+        chunk.setBlock(0, LevelChunk::MAX_Y, 0, glass);
+        chunk.setBlock(15, LevelChunk::MAX_Y, 15, leaves);
+        chunk.setBlock(2, 161, 4, stone);
+        chunk.setBlock(3, 160, 5, 1, stone);
+
+        LightSystem::computeHeightmap(chunk);
+        for (int x = 0; x < 16; ++x) {
+            for (int z = 0; z < 16; ++z) {
+                int expected = LevelChunk::MIN_Y;
+                for (int y = LevelChunk::MAX_Y; y >= LevelChunk::MIN_Y; --y) {
+                    const int32_t properties = BlockLightProperties::packed(chunk.getBlock(x, y, z));
+                    if (BlockLightProperties::lightFilter(properties) > 1
+                        || BlockLightProperties::diffusesSkyLight(properties)) {
+                        expected = y + 1;
+                        break;
+                    }
+                }
+                require(chunk.getHeight(x, z) == expected, "Bulk heightmap differs from a block-by-block scan");
+                LightSystem::updateHeightAt(chunk, x, z);
+                require(chunk.getHeight(x, z) == expected, "Single column height differs from a block-by-block scan");
+            }
+        }
+    });
+    check("liquid contact crosses empty sections and chunk edges", []() {
+        Level level("LiquidEdges", 4, 1, DimensionType::Overworld);
+        LevelChunk &west = level.insertChunk(LevelChunk(0, 0));
+        LevelChunk &east = level.insertChunk(LevelChunk(1, 0));
+        const BlockState water("minecraft:water");
+        west.setBlock(3, 128, 3, water);
+        east.setBlock(0, 128, 3, water);
+
+        require(!LiquidBlocksFetch::at(level, Vector3f(3.5f, 144.5f, 3.5f)).water,
+                "An empty section reported water");
+        require(LiquidBlocksFetch::at(level, Vector3f(3.5f, 127.8f, 3.5f)).water,
+                "The body probe missed water in the next section");
+        require(LiquidBlocksFetch::at(level, Vector3f(15.9f, 128.0f, 3.5f)).water,
+                "The body probe missed water in the neighbouring chunk");
+    });
+    check("active chunks track the sorted columns and their residency", []() {
+        Level level("Active", 4, 1, DimensionType::Overworld);
+        const int64_t west = BlockTickingQueue::column(-1, 2);
+        const int64_t east = BlockTickingQueue::column(1, 2);
+        const LevelChunk &resident = level.insertChunk(LevelChunk(1, 2));
+        level.setActiveColumns({east, west, east});
+        require(level.getActiveColumnOrder() == std::vector<int64_t>{west, east}
+                        && level.getActiveChunkOrder() == std::vector<const LevelChunk *>{nullptr, &resident},
+                "Sorted columns lost their resident chunk slots");
+
+        const LevelChunk &loaded = level.insertChunk(LevelChunk(-1, 2));
+        require(level.getActiveChunkOrder().front() == &loaded, "Arriving chunk did not fill its slot");
+        level.extractChunk(1, 2);
+        require(level.getActiveChunkOrder().back() == nullptr, "Extracted chunk stayed active");
+        level.setActiveColumns({west});
+        require(!level.isColumnActive(1, 2) && level.getActiveChunkOrder() == std::vector<const LevelChunk *>{&loaded},
+                "Shrinking the active view left stale columns");
+        level.dropChunk(-1, 2);
+        require(level.getActiveChunkOrder().front() == nullptr, "Dropped chunk stayed active");
+    });
     try {
         std::filesystem::create_directories(root);
         ServerHost host;
@@ -414,6 +614,29 @@ int main() {
             require(handler.getCommands().dispatch(origin, "testfor @e[name=\"Bob \\\"Junior\\\"\"]"),
                     "Escaped quote in entity name was lost");
             cow->setNameTag("Bob, Junior");
+        });
+        check("active column loads its stored actors when terrain becomes resident", [&]() {
+            const int32_t x = 48;
+            const int32_t z = 49;
+            const int64_t column = BlockTickingQueue::column(x, z);
+            World &world = handler.getWorldOf(level);
+            auto &loaded = world.getActorLoadedChunks(DimensionType::Overworld);
+            const Vector3f previous = player.getPosition();
+            player.setPosition(Vector3f((float) (x * 16) + 0.5f, 100.0f, (float) (z * 16) + 0.5f));
+
+            ServerTickProbe::tickOverworld(handler, world);
+            require(level.isColumnActive(x, z) && loaded.count(column) == 0,
+                    "Actor storage was loaded before its terrain was resident");
+
+            level.insertChunk(LevelChunk(x, z));
+            require(loaded.count(column) == 0, "Inserting terrain ran actor storage synchronously");
+            ServerTickProbe::tickOverworld(handler, world);
+            require(loaded.count(column) == 1 && level.getBlockActors().isChunkLoaded(x, z),
+                    "The unchanged view did not load storage for the arriving column");
+
+            player.setPosition(previous);
+            ServerTickProbe::tickOverworld(handler, world);
+            require(loaded.count(column) == 0, "The column stayed loaded after the view moved away");
         });
         check("a decoration that lands on a loaded chunk joins its loaded actors", [&]() {
             const int64_t column = ((int64_t) 41 << 32) | (uint32_t) 41;
@@ -585,7 +808,7 @@ int main() {
             state.mLastLoaderChunk = ChunkStreamHandler::packChunk(0, 0);
             const size_t budget = ChunkStreamHandler::getSendsPerTick(handler);
             for (int32_t x = 0; x < (int32_t) budget + 1; ++x) {
-                level.getChunk(x, 0);
+                level.getChunk(x, 0).setPopulated(true);
                 const int64_t hash = ChunkStreamHandler::packChunk(x, 0);
                 state.mInRadius.insert(hash);
                 player.getSentChunks().insert(hash);
@@ -608,7 +831,7 @@ int main() {
             player.setPosition(Vector3f(0, 140, 0));
             state.mLastLoaderChunk = ChunkStreamHandler::packChunk(0, 0);
             for (int32_t x = 0; x < 17; ++x) {
-                level.getChunk(x, 0);
+                level.getChunk(x, 0).setPopulated(true);
                 const int64_t hash = ChunkStreamHandler::packChunk(x, 0);
                 state.mInRadius.insert(hash);
                 player.getSentChunks().insert(hash);
@@ -802,18 +1025,6 @@ int main() {
             require(overtaken.getBlockState(96 * 16, 140, 90 * 16).mName == "minecraft:gold_block",
                     "Rejected load result dropped its parked changes");
             overtaken.closeStorage();
-        });
-        check("raw terrain ignores blocks decorations left in the cache", [&]() {
-            const std::unique_ptr<ChunkGenerator> generator = DimensionFactory::createGenerator(
-                    DimensionType::Overworld, 1, DimensionFactory::GeneratorType::Flat);
-            TerrainCache cache(*generator);
-            LevelChunk decorated = cache.neighbour(3, 3);
-            decorated.setBlock(0, 140, 0, BlockState("minecraft:gold_block"));
-            cache.put(std::move(decorated));
-            require(cache.terrain(3, 3).getBlock(0, 140, 0).mName != "minecraft:gold_block",
-                    "Raw terrain picked up a decorated neighbour");
-            require(cache.neighbour(3, 3).getBlock(0, 140, 0).mName == "minecraft:gold_block",
-                    "Decorated neighbour was not kept for the next decoration");
         });
         check("failed terrain generation releases its claim", [&]() {
             const ThrowOnceGenerator generator;
@@ -1133,6 +1344,39 @@ int main() {
             const std::vector<std::string> expected = {"open", "data:first", "refused"};
             require(listener.mEvents == expected, "Close was not reported once after the connection's data");
             require(network.getConnectionCount() == 0, "Closed connection still counted");
+        });
+        check("a connection keeps its packet order across cork, broadcasts and batched sends", [&]() {
+            FakeConnector *connector = new FakeConnector();
+            NetworkHandler network{std::unique_ptr<Connector>(connector)};
+            RecordingListener listener;
+            network.addListener(&listener);
+            network.startIoThread();
+            const NetworkIdentifier client("order", 1);
+            std::shared_ptr<OrderPeer> peer = std::make_shared<OrderPeer>();
+            connector->join(client, peer);
+            pumpUntil(network, [&]() { return !listener.mEvents.empty(); }, "Connection never opened");
+
+            SetActorMotionPacket motion;
+            motion.mRuntimeActorId = 7;
+            BinaryStream stream;
+            motion.writeWithHeader(stream, handler.getCodecContext());
+            const std::string encoded = stream.getBuffer();
+
+            network.send(client, std::string("spawn"));
+            network.cork();
+            network.send(client, std::string("move"));
+            network.sendToAll(std::string("chat"));
+            network.sendToMany({client}, motion, handler.getCodecContext());
+            network.send(client, motion, handler.getCodecContext());
+            network.uncork();
+            network.sendToAll(std::string("tick"));
+            network.send(client, std::string("disconnect"));
+            const std::vector<std::string> expected = {"spawn", "move", "chat", encoded, encoded, "tick",
+                                                       "disconnect"};
+            pumpUntil(network, [&]() { return peer->packets().size() >= expected.size(); },
+                      "Packets never reached the connection");
+            network.stopIoThread();
+            require(peer->packets() == expected, "Packets reached the connection out of order");
         });
         handler.getPlayers().clear();
         host.stop();

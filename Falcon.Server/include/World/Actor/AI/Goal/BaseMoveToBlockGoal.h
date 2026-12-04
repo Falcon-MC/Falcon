@@ -21,6 +21,7 @@ public:
         float mGoalRadius = 0.0f;
         // a stuck walk ends the goal and holds it off for these ticks; 0 only repaths
         int32_t mGiveUpTicks = 0;
+        float mTargetYOffset = 1.0f;
     };
 
     explicit BaseMoveToBlockGoal(Settings settings);
@@ -58,9 +59,10 @@ protected:
 
     void moveToTarget(MobActor &mob);
 
-private:
-    bool _canReach(ServerNetworkHandler &owner, MobActor &mob, const Vector3i &position) const;
+    // a path to the block above ends within the goal radius of it
+    bool canReach(ServerNetworkHandler &owner, MobActor &mob, const Vector3i &position) const;
 
+private:
     bool _tryCandidate(ServerNetworkHandler &owner, MobActor &mob, const Vector3i &origin, const Vector3i &position,
                        float &best);
 

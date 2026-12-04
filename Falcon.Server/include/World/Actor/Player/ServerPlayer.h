@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include "World/Actor/Actor.h"
+#include "World/Actor/ActorPropertyValues.h"
 #include "World/Actor/Movement/BlockCollisionEngine.h"
 #include "World/Actor/Movement/ServerPlayerMovementComponent.h"
 #include "World/Actor/Movement/PlayerMovementValidator.h"
@@ -375,6 +376,10 @@ public:
         return MovementPhysics::PLAYER_EYE_HEIGHT * getScale();
     }
 
+    Vector3f getEyePosition() const {
+        return Vector3f(getPosition().x, getPosition().y + getEyeHeight(), getPosition().z);
+    }
+
     float getBaseOffset() const {
         return (isSleeping() ? MovementPhysics::PLAYER_SLEEPING_BASE_OFFSET : MovementPhysics::PLAYER_BASE_OFFSET)
                * getScale();
@@ -740,6 +745,19 @@ public:
         return mDynamicProperties;
     }
 
+    ActorPropertyValues &getPropertyValues() {
+        return mPropertyValues;
+    }
+
+    const ActorPropertyValues &getPropertyValues() const {
+        return mPropertyValues;
+    }
+
+    // a behavior pack's player.json replaces the vanilla properties
+    static const std::vector<ActorPropertyDescription> *getPropertySchema();
+
+    EntityProperties getNetworkProperties() const;
+
     int64_t getLastItemUseTick() const {
         return mLastItemUseTick;
     }
@@ -875,6 +893,22 @@ public:
 
     ChunkStreamState &getChunkStreamState() {
         return mChunkStreamState;
+    }
+
+    bool isWatchingEndCredits() const {
+        return mWatchingEndCredits;
+    }
+
+    void setWatchingEndCredits(bool watching) {
+        mWatchingEndCredits = watching;
+    }
+
+    bool hasSeenEndCredits() const {
+        return mSeenEndCredits;
+    }
+
+    void markEndCreditsSeen() {
+        mSeenEndCredits = true;
     }
 
     bool isAwaitingDimensionAck() const {
@@ -1111,6 +1145,7 @@ public:
         awaitMovementChange();
         const uint64_t teleport = ++mTeleportCount;
         mAwaitingTeleport = true;
+        mSettlingAfterTeleport = true;
         mAcknowledgements.add([this, teleport]() {
             if (mTeleportCount == teleport)
                 mAwaitingTeleport = false;
@@ -1121,6 +1156,19 @@ public:
     // back; bounded by the grace in case the ack never comes
     bool isAwaitingTeleport() const {
         return mAwaitingTeleport && std::chrono::steady_clock::now() - mLastTeleport < POST_TELEPORT_GRACE;
+    }
+
+    // the client holds still after a teleport, gravity included, until it has built the chunk it landed in;
+    // replaying that wait as a fall corrects a client that can't move and kicks it as a disabler. Until it first
+    // moves, inputs at the teleport position aren't replayed; bounded so standing there can't last
+    static constexpr std::chrono::milliseconds TELEPORT_SETTLE_LIMIT{10000};
+
+    bool isSettlingAfterTeleport() const {
+        return mSettlingAfterTeleport && std::chrono::steady_clock::now() - mLastTeleport < TELEPORT_SETTLE_LIMIT;
+    }
+
+    void finishTeleportSettle() {
+        mSettlingAfterTeleport = false;
     }
 
     bool changedSkinWithin(int seconds) const {
@@ -1268,11 +1316,11 @@ public:
     }
 
     bool hasMovedSinceBroadcast() const {
-        return mPosition != mBroadcastPosition || mRotation != mBroadcastRotation;
+        return getPosition() != mBroadcastPosition || mRotation != mBroadcastRotation;
     }
 
     void markMoveBroadcast() {
-        mBroadcastPosition = mPosition;
+        mBroadcastPosition = getPosition();
         mBroadcastRotation = mRotation;
     }
 
@@ -1326,6 +1374,11 @@ public:
     bool blockWithShield(ServerNetworkHandler &owner, const Vector3f &source, float damage, Actor *attacker,
                          bool disablesShield);
 
+protected:
+    void _transferLevelEntityState(entt::handle destination) const override;
+    void _commitLevelEntityState() noexcept override;
+    void _detachLevelEntityState() noexcept override;
+
 private:
     std::optional<float> mWindImpulseHeight;
     float _applyAttackerModifiers(float baseDamage, float damage) const;
@@ -1361,6 +1414,7 @@ private:
     std::optional<std::string> mPluginNameTag;
     std::string mUuid;
     std::unordered_map<std::string, DynamicPropertyValue> mDynamicProperties;
+    ActorPropertyValues mPropertyValues;
     int64_t mLastItemUseTick = -1000;
     std::string mXuid;
     std::string mPlayFabId;
@@ -1378,6 +1432,8 @@ private:
     int32_t mSpinAttackTicks = 0;
     ChunkStreamState mChunkStreamState;
     bool mAwaitingDimensionAck = false;
+    bool mWatchingEndCredits = false;
+    bool mSeenEndCredits = false;
     bool mPendingDimensionHop = false;
     static constexpr int32_t DEEP_SLEEP_TICKS = 100;
 
@@ -1474,6 +1530,7 @@ private:
     int32_t mPendingMovementChanges = 0;
     static constexpr int32_t MAX_INPUTS_WHILE_PENDING = 20;
     bool mAwaitingTeleport = false;
+    bool mSettlingAfterTeleport = false;
     uint64_t mTeleportCount = 0;
     int32_t mInputsWhilePending = 0;
     bool mHasPendingKnockback = false;
@@ -1481,7 +1538,8 @@ private:
     bool mHasPendingServerMotion = false;
     Vector3f mPendingServerMotion;
     int64_t mPendingServerMotionTick = 0;
-    PlayerInventory mInventory;
+    std::shared_ptr<PlayerInventory> mDetachedInventory = std::make_shared<PlayerInventory>();
+    PlayerInventory &mInventory = *mDetachedInventory;
     uint64_t mLastHurtByRuntimeId = 0;
     int64_t mLastHurtByTick = 0;
     uint64_t mLastAttackedRuntimeId = 0;

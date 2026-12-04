@@ -7,10 +7,12 @@
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/DetectorRailBlock.h"
 #include "World/Level/Block/LightningRodBlock.h"
+#include "World/Level/Block/Circuit/CircuitSystem.h"
 #include "World/Level/Block/Systems/RedstoneSystem.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Inventory/Container.h"
 #include "World/Level/Block/VanillaBlocks.h"
+#include "World/Level/BlockTickingQueue.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
 
@@ -19,6 +21,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace {
     const Vector3i ORIGIN(8, 64, 8);
@@ -39,14 +42,30 @@ namespace {
         World &mWorld = mOwner.getWorlds().getDefault();
         Level &mLevel;
 
-        RedstoneFixture() : mLevel(mWorld.getLevel(DimensionType::Overworld)) {
-            mLevel.getChunk(0, 0);
-            for (int x = 0; x < 16; ++x) {
+        // `chunks` loaded chunks in a row along x from chunk 0, 0, all ticking
+        explicit RedstoneFixture(int chunks = 1) : mLevel(mWorld.getLevel(DimensionType::Overworld)) {
+            mLevel.setOwner(&mOwner);
+            std::vector<int64_t> columns;
+            for (int chunk = 0; chunk < chunks; ++chunk) {
+                columns.push_back(BlockTickingQueue::column(chunk, 0));
+                mLevel.getChunk(chunk, 0);
+            }
+            mLevel.setActiveColumns(columns);
+            for (int x = 0; x < 16 * chunks; ++x) {
                 for (int z = 0; z < 16; ++z) {
                     for (int y = 60; y <= 72; ++y)
                         mLevel.setBlockState(x, y, z, BlockState(BlockNames::AIR));
                     mLevel.setBlockState(x, 63, z, VanillaBlocks::STONE().toBlockState());
                 }
+            }
+        }
+
+        // the server's order: the circuit, the scheduled ticks, then the components hear their strength
+        void run(int ticks) {
+            for (int tick = 0; tick < ticks; ++tick) {
+                RedstoneSystem::tickCircuit(mOwner, mLevel);
+                mLevel.tickBlockUpdates();
+                RedstoneSystem::tick(mOwner, mLevel);
             }
         }
 
@@ -142,19 +161,18 @@ namespace {
         BlockState comparator = VanillaBlocks::UNPOWERED_COMPARATOR().toBlockState();
         comparator.mStates.putString("minecraft:cardinal_direction", "east");
         fixture.set(ORIGIN, comparator);
-        RedstoneSystem::onRedstonePlaced(fixture.mOwner, fixture.mLevel, ORIGIN, comparator);
+        fixture.run(6);
         require(RedstoneSystem::getComparatorOutput(fixture.mLevel, ORIGIN) == 15,
                 "a comparator did not read a full hopper through a solid block");
 
         fixture.set(solid, BlockState(BlockNames::AIR));
-        RedstoneSystem::onRedstonePlaced(fixture.mOwner, fixture.mLevel, ORIGIN, comparator);
+        fixture.run(6);
         require(RedstoneSystem::getComparatorOutput(fixture.mLevel, ORIGIN) == 0,
                 "a comparator read a hopper two blocks away through air");
     }
 
     void comparatorReload() {
         RedstoneFixture fixture;
-        fixture.mLevel.setOwner(&fixture.mOwner);
 
         fixture.set(Vector3i(ORIGIN.x + 1, ORIGIN.y, ORIGIN.z), VanillaBlocks::STONE().toBlockState());
         const Vector3i hopperPosition(ORIGIN.x + 2, ORIGIN.y, ORIGIN.z);
@@ -163,19 +181,16 @@ namespace {
         for (int slot = 0; slot < 5; ++slot)
             hopper.getContainer()->setContainerItem(slot, fixture.mOwner.createItemStack("minecraft:dirt", 64));
 
-        BlockState comparator = VanillaBlocks::POWERED_COMPARATOR().toBlockState();
+        BlockState comparator = VanillaBlocks::UNPOWERED_COMPARATOR().toBlockState();
         comparator.mStates.putString("minecraft:cardinal_direction", "east");
         fixture.set(ORIGIN, comparator);
 
-        // mimic a reload with no cached circuit output
+        // a reload rebuilds the circuit from the blocks
         LevelChunk saved = fixture.mLevel.extractChunk(0, 0);
         fixture.mLevel.insertChunk(std::move(saved));
+        fixture.run(6);
 
         require(fixture.signal(hopperPosition) == 15, "the reloaded hopper did not retain its full inventory");
-        require(fixture.mLevel.isUpdateScheduled(ORIGIN),
-                "a reloaded comparator with a different analog input was not scheduled");
-        RedstoneSystem::onRedstoneUpdate(fixture.mOwner, fixture.mLevel, ORIGIN, fixture.at(ORIGIN),
-                                         BlockUpdateType::Scheduled);
         const int output = RedstoneSystem::getComparatorOutput(fixture.mLevel, ORIGIN);
         require(output == 15, "a reloaded comparator restored output " + std::to_string(output));
         require(fixture.at(ORIGIN).mName == BlockNames::POWERED_COMPARATOR,
@@ -186,9 +201,13 @@ namespace {
         RedstoneFixture fixture;
         Level other("Other", 4, 0, DimensionType::Overworld);
 
-        RedstoneSystem::setComparatorOutput(fixture.mLevel, ORIGIN, 12);
-        require(RedstoneSystem::getComparatorOutput(other, ORIGIN) == 0,
-                "one world's comparator output leaked into another world");
+        BlockState comparator = VanillaBlocks::UNPOWERED_COMPARATOR().toBlockState();
+        fixture.set(ORIGIN, comparator);
+        fixture.run(4);
+        require(RedstoneSystem::circuitOf(fixture.mLevel).getComponent(ORIGIN) != nullptr,
+                "a placed comparator got no circuit component");
+        require(RedstoneSystem::circuitOf(other).getComponent(ORIGIN) == nullptr,
+                "one world's comparator leaked into another world");
     }
 
     void lightningRod() {
@@ -231,13 +250,172 @@ namespace {
         require(block != nullptr, "the hopper has no block class");
 
         const Vector3i source(ORIGIN.x + 1, ORIGIN.y, ORIGIN.z);
+        fixture.run(4);
         fixture.set(source, VanillaBlocks::REDSTONE_BLOCK().toBlockState());
-        block->onRedstonePower(fixture.mOwner, fixture.mLevel, ORIGIN, fixture.at(ORIGIN));
+        fixture.run(4);
         require(fixture.at(ORIGIN).mStates.getByte("toggle_bit", 0) == 1, "a powered hopper was not locked");
 
         fixture.set(source, BlockState(BlockNames::AIR));
-        block->onRedstonePower(fixture.mOwner, fixture.mLevel, ORIGIN, fixture.at(ORIGIN));
+        fixture.run(4);
         require(fixture.at(ORIGIN).mStates.getByte("toggle_bit", 0) == 0, "an unpowered hopper stayed locked");
+    }
+
+    // the game's hopper takes the first update a new block gets: placed beside power, it starts locked
+    void hopperPlacedPowered() {
+        RedstoneFixture fixture;
+
+        fixture.set(ORIGIN, VanillaBlocks::HOPPER().toBlockState());
+        fixture.run(4);
+        require(fixture.at(ORIGIN).mStates.getByte("toggle_bit", 0) == 0, "a hopper placed without power was locked");
+
+        const Vector3i placed(ORIGIN.x + 2, ORIGIN.y, ORIGIN.z);
+        fixture.set(Vector3i(ORIGIN.x + 3, ORIGIN.y, ORIGIN.z), VanillaBlocks::REDSTONE_BLOCK().toBlockState());
+        fixture.set(placed, VanillaBlocks::HOPPER().toBlockState());
+        fixture.run(4);
+        require(fixture.at(placed).mStates.getByte("toggle_bit", 0) == 1,
+                "a hopper placed beside a redstone block was not locked");
+    }
+
+    // a door, trapdoor or fence gate placed beside power stays as placed: the trapdoor's first circuit update is
+    // skipped, and doors and gates ignore theirs. The next rising edge opens it
+    void openablePlacedPowered() {
+        const auto open = [](RedstoneFixture &fixture, const Vector3i &position) {
+            return fixture.at(position).mStates.getByte("open_bit", 0) != 0;
+        };
+        const Vector3i power(ORIGIN.x + 1, ORIGIN.y, ORIGIN.z);
+        const auto edge = [&power](RedstoneFixture &fixture) {
+            fixture.set(power, BlockState(BlockNames::AIR));
+            fixture.run(6);
+            fixture.set(power, VanillaBlocks::REDSTONE_BLOCK().toBlockState());
+            fixture.run(6);
+        };
+
+        {
+            RedstoneFixture fixture;
+            const Vector3i upper(ORIGIN.x, ORIGIN.y + 1, ORIGIN.z);
+            BlockState door = VanillaBlocks::IRON_DOOR().toBlockState();
+            door.mStates.putByte("upper_block_bit", 0);
+            BlockState top = door;
+            top.mStates.putByte("upper_block_bit", 1);
+            fixture.set(power, VanillaBlocks::REDSTONE_BLOCK().toBlockState());
+            fixture.run(4);
+            fixture.set(ORIGIN, door);
+            fixture.set(upper, top);
+            fixture.run(6);
+            require(!open(fixture, ORIGIN) && !open(fixture, upper), "a door placed beside a redstone block opened");
+            edge(fixture);
+            require(open(fixture, ORIGIN) && open(fixture, upper),
+                    "a door placed beside a redstone block ignored the next rising edge");
+        }
+
+        const BlockState placed[] = {VanillaBlocks::IRON_TRAPDOOR().toBlockState(),
+                                     VanillaBlocks::FENCE_GATE().toBlockState()};
+        for (const BlockState &state: placed) {
+            RedstoneFixture fixture;
+            fixture.set(power, VanillaBlocks::REDSTONE_BLOCK().toBlockState());
+            fixture.run(4);
+            fixture.set(ORIGIN, state);
+            fixture.run(6);
+            require(!open(fixture, ORIGIN), state.mName + " placed beside a redstone block opened");
+            edge(fixture);
+            require(open(fixture, ORIGIN), state.mName + " placed beside a redstone block ignored the next rising edge");
+        }
+    }
+
+    // a chunk load rebuilds the circuit: a hopper takes that first update, a trapdoor skips it and keeps its
+    // saved state
+    void circuitReload() {
+        RedstoneFixture fixture;
+        const auto withByte = [](const Block &block, const char *key, int8_t value) {
+            BlockState state = block.toBlockState();
+            state.mStates.putByte(key, value);
+            return state;
+        };
+        const auto byte = [&fixture](const Vector3i &position, const char *key) {
+            return fixture.at(position).mStates.getByte(key, 0);
+        };
+        const Vector3i lockedHopper(2, 64, 2);
+        const Vector3i freeHopper(2, 64, 6);
+        const Vector3i shutTrapdoor(10, 64, 2);
+        const Vector3i openTrapdoor(10, 64, 6);
+        // saved in the wrong state for the power around them
+        fixture.set(lockedHopper, withByte(VanillaBlocks::HOPPER(), "toggle_bit", 0));
+        fixture.set(Vector3i(lockedHopper.x + 1, 64, lockedHopper.z), VanillaBlocks::REDSTONE_BLOCK().toBlockState());
+        fixture.set(freeHopper, withByte(VanillaBlocks::HOPPER(), "toggle_bit", 1));
+        fixture.set(shutTrapdoor, withByte(VanillaBlocks::IRON_TRAPDOOR(), "open_bit", 0));
+        fixture.set(Vector3i(shutTrapdoor.x + 1, 64, shutTrapdoor.z), VanillaBlocks::REDSTONE_BLOCK().toBlockState());
+        fixture.set(openTrapdoor, withByte(VanillaBlocks::IRON_TRAPDOOR(), "open_bit", 1));
+        const Vector3i firedDispenser(6, 64, 2);
+        const Vector3i newDispenser(6, 64, 6);
+        fixture.set(firedDispenser, withByte(VanillaBlocks::DISPENSER(), "triggered_bit", 1));
+        fixture.set(Vector3i(firedDispenser.x + 1, 64, firedDispenser.z),
+                    VanillaBlocks::REDSTONE_BLOCK().toBlockState());
+        fixture.set(newDispenser, withByte(VanillaBlocks::DISPENSER(), "triggered_bit", 0));
+        fixture.set(Vector3i(newDispenser.x + 1, 64, newDispenser.z), VanillaBlocks::REDSTONE_BLOCK().toBlockState());
+        LevelChunk saved = fixture.mLevel.extractChunk(0, 0);
+        fixture.mLevel.insertChunk(std::move(saved));
+        // tick by tick, so the dispensers are seen between the circuit's first update and the four-tick delay
+        bool refired = false;
+        bool fired = false;
+        for (int tick = 0; tick < 8; ++tick) {
+            fixture.run(1);
+            refired = refired || fixture.mLevel.isUpdateScheduled(firedDispenser);
+            fired = fired || (byte(newDispenser, "triggered_bit") == 1 && fixture.mLevel.isUpdateScheduled(newDispenser));
+        }
+        require(!refired && byte(firedDispenser, "triggered_bit") == 1,
+                "a dispenser held by steady power fired again after a chunk load");
+        require(fired, "a dispenser powered while saved untriggered did not fire after a chunk load");
+
+        require(byte(lockedHopper, "toggle_bit") == 1, "a powered hopper was not locked after a chunk load");
+        require(byte(freeHopper, "toggle_bit") == 0, "an unpowered hopper stayed locked after a chunk load");
+        require(byte(shutTrapdoor, "open_bit") == 0, "a shut trapdoor beside power opened after a chunk load");
+        require(byte(openTrapdoor, "open_bit") == 1, "an open unpowered trapdoor shut after a chunk load");
+    }
+
+
+    // a hopper on a chunk's edge powered from the next chunk: it keeps its state while that chunk is away, and
+    // locks once it loads
+    void circuitReloadAtBorder() {
+        RedstoneFixture fixture(2);
+        const Vector3i locked(15, 64, 4);
+        const Vector3i free(15, 64, 10);
+        BlockState hopper = VanillaBlocks::HOPPER().toBlockState();
+        hopper.mStates.putByte("toggle_bit", 1);
+        fixture.set(locked, hopper);
+        hopper.mStates.putByte("toggle_bit", 0);
+        fixture.set(free, hopper);
+        fixture.set(Vector3i(16, 64, 4), VanillaBlocks::REDSTONE_BLOCK().toBlockState());
+        fixture.set(Vector3i(16, 64, 10), VanillaBlocks::REDSTONE_BLOCK().toBlockState());
+
+        LevelChunk east = fixture.mLevel.extractChunk(1, 0);
+        LevelChunk home = fixture.mLevel.extractChunk(0, 0);
+        fixture.mLevel.insertChunk(std::move(home));
+        fixture.run(6);
+        require(fixture.at(locked).mStates.getByte("toggle_bit", 0) == 1,
+                "a hopper powered from an unloaded chunk was unlocked");
+
+        fixture.mLevel.insertChunk(std::move(east));
+        fixture.run(6);
+        require(fixture.at(locked).mStates.getByte("toggle_bit", 0) == 1
+                        && fixture.at(free).mStates.getByte("toggle_bit", 0) == 1,
+                "a hopper was not locked once the chunk powering it loaded");
+    }
+
+    // powered TNT ignites only while tntexplodes is on, as every other ignition
+    void tntGameRule() {
+        RedstoneFixture fixture;
+        fixture.mLevel.getGameRules().setFromString("tntexplodes", "false");
+        fixture.set(ORIGIN, VanillaBlocks::TNT().toBlockState());
+        fixture.set(Vector3i(ORIGIN.x + 1, ORIGIN.y, ORIGIN.z), VanillaBlocks::REDSTONE_BLOCK().toBlockState());
+        fixture.run(6);
+        require(fixture.at(ORIGIN).mName == "minecraft:tnt", "powered TNT ignited with tntexplodes off");
+
+        fixture.mLevel.getGameRules().setFromString("tntexplodes", "true");
+        fixture.set(Vector3i(ORIGIN.x + 1, ORIGIN.y, ORIGIN.z), BlockState(BlockNames::AIR));
+        fixture.run(6);
+        fixture.set(Vector3i(ORIGIN.x + 1, ORIGIN.y, ORIGIN.z), VanillaBlocks::REDSTONE_BLOCK().toBlockState());
+        fixture.run(6);
+        require(fixture.at(ORIGIN).mName != "minecraft:tnt", "powered TNT did not ignite with tntexplodes on");
     }
 
     void copperBulb() {
@@ -250,7 +428,7 @@ namespace {
         const Vector3i source(ORIGIN.x + 1, ORIGIN.y, ORIGIN.z);
         const auto pulse = [&](bool powered) {
             fixture.set(source, powered ? VanillaBlocks::REDSTONE_BLOCK().toBlockState() : BlockState(BlockNames::AIR));
-            block->onScheduledUpdate(fixture.mOwner, fixture.mLevel, ORIGIN, fixture.at(ORIGIN));
+            fixture.run(6);
         };
         const auto lit = [&]() { return fixture.at(ORIGIN).mStates.getByte("lit", 0) != 0; };
 
@@ -269,8 +447,6 @@ namespace {
 
     void detectorRail() {
         RedstoneFixture fixture;
-        // World::open hands the level its owner, the rail reads the minecarts through it
-        fixture.mLevel.setOwner(&fixture.mOwner);
 
         fixture.set(ORIGIN, VanillaBlocks::DETECTOR_RAIL().toBlockState());
         const auto powered = [&]() { return fixture.at(ORIGIN).mStates.getByte("rail_data_bit", 0) != 0; };
@@ -314,6 +490,11 @@ int main() {
         comparatorReload();
         comparatorStateIsLevelScoped();
         hopperLock();
+        hopperPlacedPowered();
+        openablePlacedPowered();
+        circuitReload();
+        circuitReloadAtBorder();
+        tntGameRule();
         lightningRod();
         copperBulb();
         detectorRail();

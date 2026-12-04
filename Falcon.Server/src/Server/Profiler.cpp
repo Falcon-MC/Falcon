@@ -1,6 +1,7 @@
 #include "Server/Profiler.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <ctime>
 #include <fstream>
@@ -9,6 +10,7 @@
 
 #ifdef _WIN32
 #include <direct.h>
+#include <windows.h>
 #else
 #include <sys/stat.h>
 #endif
@@ -36,12 +38,46 @@ namespace {
                                                                "Network decode",
                                                                "Network handle packet",
                                                                "Fire",
-                                                               "LevelChunk population"};
+                                                               "LevelChunk population",
+                                                               "Random ticks",
+                                                               "Precipitation",
+                                                               "Tick preparation",
+                                                               "Plugins and tick callbacks",
+                                                               "Network events",
+                                                               "Overworld maintenance",
+                                                               "Actor AI and updates",
+                                                               "Actor and player visibility",
+                                                               "Chunk unloads",
+                                                               "Other dimensions",
+                                                               "Natural spawning",
+                                                               "Pack functions and scripts",
+                                                               "Client maintenance",
+                                                               "Tick accounting"};
 
     const char *SECTION_COLORS[(int) ProfilerSection::Count] = {
             "#8b8b8b", "#4f9df7", "#7b61ff", "#00b8d4", "#ffb020", "#2dd4a7", "#f2622e", "#e0567c",
             "#9aa4b2", "#c084fc", "#e02f2f", "#5ed36a", "#37a86b", "#8fd94f", "#d98c00", "#7cc4ff",
-            "#a0a0ff", "#1f6feb", "#79b8ff", "#b392f0", "#f97583", "#ff7043", "#00c2a8"};
+            "#a0a0ff", "#1f6feb", "#79b8ff", "#b392f0", "#f97583", "#ff7043", "#00c2a8",
+            "#99ca68", "#5caee6", "#858fc3", "#b392f0", "#79b8ff", "#5ed36a", "#37a86b",
+            "#ffb020", "#d98c00", "#7b61ff", "#8fd94f", "#00b8d4", "#f97583", "#9aa4b2"};
+
+    double threadCpuMs() {
+#ifdef _WIN32
+        FILETIME created{}, exited{}, kernel{}, user{};
+        if (GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user)) {
+            const auto milliseconds = [](FILETIME value) {
+                const uint64_t ticks = (uint64_t{value.dwHighDateTime} << 32) | value.dwLowDateTime;
+                return static_cast<double>(ticks) / 10000.0;
+            };
+            return milliseconds(kernel) + milliseconds(user);
+        }
+#elif defined(CLOCK_THREAD_CPUTIME_ID)
+        timespec time{};
+        if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time) == 0)
+            return static_cast<double>(time.tv_sec) * 1000.0 + static_cast<double>(time.tv_nsec) / 1000000.0;
+#endif
+        return -1.0;
+    }
 
     bool createDirectory(const std::string &path) {
 #ifdef _WIN32
@@ -124,17 +160,20 @@ void Profiler::start(int64_t tick) {
     mStartTick = tick;
     mStartTime = std::chrono::steady_clock::now();
     mSamples.clear();
+    mSectionStack.clear();
     mPlayers.clear();
     mCurrent = ProfilerTickSample();
 }
 
-void Profiler::beginTick(int64_t tick) {
-    if (!mActive)
+void Profiler::beginTick(int64_t tick, std::chrono::steady_clock::time_point start) {
+    if (!mActive || mSamples.size() >= MAX_SAMPLES)
         return;
 
     mCurrent = ProfilerTickSample();
     mCurrent.mTick = tick;
-    mTickStart = std::chrono::steady_clock::now();
+    mTickStart = start;
+    mTickCpuStartMs = threadCpuMs();
+    mSectionStack.clear();
     mTickStarted = true;
 }
 
@@ -145,37 +184,53 @@ void Profiler::endTick(uint32_t playerCount, uint32_t loadedChunks, uint32_t pen
 
     mCurrent.mTotalMs =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - mTickStart).count();
+    const double cpuEndMs = threadCpuMs();
+    if (mTickCpuStartMs >= 0.0 && cpuEndMs >= mTickCpuStartMs)
+        mCurrent.mThreadCpuMs = cpuEndMs - mTickCpuStartMs;
+    mTickStarted = false;
     mCurrent.mPlayerCount = playerCount;
     mCurrent.mLoadedChunks = loadedChunks;
     mCurrent.mPendingChunkTasks = pendingChunkTasks;
     mCurrent.mFluidProcessed = fluidProcessed;
     mCurrent.mFluidScheduled = fluidScheduled;
 
+    if (mSamples.empty())
+        mFirstSampleStart = mTickStart;
+    mLastSampleStart = mTickStart;
     mSamples.push_back(mCurrent);
 }
 
 void Profiler::beginSection(ProfilerSection section) {
-    if (!mActive)
+    if (!mActive || !mTickStarted)
         return;
 
-    mSectionStart[(int) section] = std::chrono::steady_clock::now();
+    const auto now = std::chrono::steady_clock::now();
+    if (!mSectionStack.empty()) {
+        mCurrent.mSectionMs[(int) mSectionStack.back()] +=
+                std::chrono::duration<double, std::milli>(now - mSectionStart).count();
+    }
+    mSectionStack.push_back(section);
+    mSectionStart = now;
 }
 
 void Profiler::endSection(ProfilerSection section) {
-    if (!mActive)
+    if (!mActive || !mTickStarted || mSectionStack.empty() || mSectionStack.back() != section)
         return;
 
-    const int index = (int) section;
-    mCurrent.mSectionMs[index] +=
-            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - mSectionStart[index]).count();
+    const auto now = std::chrono::steady_clock::now();
+    mCurrent.mSectionMs[(int) section] += std::chrono::duration<double, std::milli>(now - mSectionStart).count();
+    mSectionStack.pop_back();
+    mSectionStart = now;
 }
 
 void Profiler::recordPlayer(const std::string &name, double milliseconds, uint32_t chunksSent) {
     if (!mActive)
         return;
 
-    ProfilerPlayerStats &stats = mPlayers[name];
-    stats.mName = name;
+    auto [entry, inserted] = mPlayers.try_emplace(name);
+    ProfilerPlayerStats &stats = entry->second;
+    if (inserted)
+        stats.mName = name;
     stats.mTotalMs += milliseconds;
     stats.mTicks++;
     stats.mChunksSent += chunksSent;
@@ -214,6 +269,10 @@ bool Profiler::stop(const std::string &directory, std::string &outPath, std::str
     const std::string report = _buildReport();
     file.write(report.data(), (std::streamsize) report.size());
     file.close();
+    if (!file) {
+        outError = "Could not finish writing " + path;
+        return false;
+    }
 
     outPath = path;
     return true;
@@ -241,9 +300,28 @@ std::string Profiler::_buildReport() const {
         }
     }
 
+    std::vector<const ProfilerTickSample *> slowest;
+    slowest.reserve(mSamples.size());
+    for (const ProfilerTickSample &sample: mSamples)
+        slowest.push_back(&sample);
+
+    std::sort(slowest.begin(), slowest.end(), [](const ProfilerTickSample *left, const ProfilerTickSample *right) {
+        return left->mTotalMs > right->mTotalMs;
+    });
+
+    const auto percentile = [&slowest](double fraction) {
+        const double rank = (1.0 - fraction) * (double) (slowest.size() - 1);
+        const size_t index = (size_t) rank;
+        const size_t next = std::min(index + 1, slowest.size() - 1);
+        return std::lerp(slowest[index]->mTotalMs, slowest[next]->mTotalMs, rank - (double) index);
+    };
+
     const double sampleCount = (double) mSamples.size();
     const double averageMs = totalMs / sampleCount;
-    const double averageTps = durationSeconds > 0.0 ? std::min(20.0, sampleCount / durationSeconds) : 20.0;
+    const double sampledSeconds = std::chrono::duration<double>(mLastSampleStart - mFirstSampleStart).count();
+    const double averageTps = sampledSeconds > 0.0 ? std::min(20.0, (sampleCount - 1.0) / sampledSeconds) : 0.0;
+    const auto slowTicks = std::count_if(slowest.begin(), slowest.end(),
+                                        [](const ProfilerTickSample *sample) { return sample->mTotalMs > 50.0; });
 
     std::vector<ProfilerPlayerStats> players;
     players.reserve(mPlayers.size());
@@ -299,9 +377,15 @@ std::string Profiler::_buildReport() const {
 
     out << "<div class=\"cards\">"
         << "<div class=\"card\"><div class=\"k\">Average TPS</div><div class=\"v " << tpsClass << "\">"
-        << formatNumber(averageTps) << "</div></div>"
+        << (sampledSeconds > 0.0 ? formatNumber(averageTps) : "N/A") << "</div></div>"
         << "<div class=\"card\"><div class=\"k\">Average MSPT</div><div class=\"v " << msptClass << "\">"
         << formatNumber(averageMs) << " ms</div></div>"
+        << "<div class=\"card\"><div class=\"k\">p95 MSPT</div><div class=\"v\">" << formatNumber(percentile(0.95))
+        << " ms</div></div>"
+        << "<div class=\"card\"><div class=\"k\">p99 MSPT</div><div class=\"v\">" << formatNumber(percentile(0.99))
+        << " ms</div></div>"
+        << "<div class=\"card\"><div class=\"k\">Ticks over 50 ms</div><div class=\"v\">" << slowTicks
+        << "</div></div>"
         << "<div class=\"card\"><div class=\"k\">Peak MSPT</div><div class=\"v\">" << formatNumber(peakMs)
         << " ms</div></div>"
         << "<div class=\"card\"><div class=\"k\">Lowest MSPT</div><div class=\"v\">" << formatNumber(minMs)
@@ -403,15 +487,6 @@ std::string Profiler::_buildReport() const {
         << "<th class=\"n\">Fluid done</th><th class=\"n\">Fluid queue</th>"
         << "</tr></thead><tbody>";
 
-    std::vector<const ProfilerTickSample *> slowest;
-    slowest.reserve(mSamples.size());
-    for (const ProfilerTickSample &sample: mSamples)
-        slowest.push_back(&sample);
-
-    std::sort(slowest.begin(), slowest.end(), [](const ProfilerTickSample *left, const ProfilerTickSample *right) {
-        return left->mTotalMs > right->mTotalMs;
-    });
-
     const size_t slowestCount = std::min<size_t>(15, slowest.size());
     for (size_t i = 0; i < slowestCount; ++i) {
         const ProfilerTickSample &sample = *slowest[i];
@@ -448,7 +523,22 @@ std::string Profiler::_buildReport() const {
 
     out << "</tbody></table></div>";
 
-    out << "</div></body></html>";
+    out << "<script id=\"falcon-tick-samples\" type=\"application/json\">{\"columns\":["
+        << "\"tick\",\"wall_ms\",\"thread_cpu_ms\",\"players\",\"chunks\",\"pending_chunks\"";
+    for (const char *name: SECTION_NAMES)
+        out << ",\"" << name << "\"";
+    out << "],\"ticks\":[" << std::fixed << std::setprecision(3);
+    for (size_t index = 0; index < mSamples.size(); ++index) {
+        const auto &sample = mSamples[index];
+        if (index != 0)
+            out << ',';
+        out << '[' << sample.mTick << ',' << sample.mTotalMs << ',' << sample.mThreadCpuMs << ','
+            << sample.mPlayerCount << ',' << sample.mLoadedChunks << ',' << sample.mPendingChunkTasks;
+        for (double duration: sample.mSectionMs)
+            out << ',' << duration;
+        out << ']';
+    }
+    out << "]}</script></div></body></html>";
 
     return out.str();
 }

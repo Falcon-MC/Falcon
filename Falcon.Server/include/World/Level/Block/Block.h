@@ -59,8 +59,6 @@ enum class BlockTraversal { None, Scaffolding, PowderSnow };
 
 enum class PathHazard { None, Damaging, Portal };
 
-enum class PistonMoveReaction { Normal, Break, PushOnly };
-
 class Block {
 public:
     virtual ~Block() = default;
@@ -325,6 +323,14 @@ public:
         return false;
     }
 
+    // a tamed cat or ocelot goes and sits on top of it
+    virtual bool seatsPet(Level &level, const Vector3i &position, const BlockState &state) const {
+        (void) level;
+        (void) position;
+        (void) state;
+        return false;
+    }
+
     // true in every class overriding onRandomTick: random ticks skip inert blocks
     virtual bool hasRandomTick() const {
         return false;
@@ -554,10 +560,6 @@ public:
     virtual int getLightEmission(const BlockState &state, int dataEmission) const {
         (void) state;
         return dataEmission;
-    }
-
-    virtual PistonMoveReaction getPistonMoveReaction() const {
-        return PistonMoveReaction::Normal;
     }
 
     // VibrationProperties flags: the BlockVibrationPropertiesComponent the game gives wool and carpets

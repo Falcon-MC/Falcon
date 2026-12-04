@@ -1,4 +1,6 @@
 #include "Core/Json/Json.h"
+#include "Protocol/Types/ItemDefinition.h"
+#include "Network/Handler/BlockActionHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Scripting/BehaviorPackManager.h"
 #include "Scripting/Content/CustomContentRegistry.h"
@@ -6,6 +8,7 @@
 #include "Server/ServerPaths.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/Actor/BlockEntityStorage.h"
+#include "World/Level/Block/Actor/DataDrivenBlockActor.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
@@ -149,6 +152,104 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         registry.reset();
     }
 
+    const char *const CRATE = R"({"dynamic_properties": true, "container": {"slot_count": 5, "title": "Crate"}})";
+
+    std::string blockFile(const std::string &identifier, const std::string &blockEntity,
+                          const std::string &extra = std::string()) {
+        return "{\"format_version\": \"1.26.20\", \"minecraft:block\": {\"description\": {\"identifier\": \""
+               + identifier + "\"}, \"components\": {\"minecraft:block_entity\": " + blockEntity + extra + "}}}";
+    }
+
+    // a container needs the experiment, a slot_count from 1 to 54 and no crafting table on the block
+    void checkContainerDefinitions(const std::filesystem::path &directory) {
+        const std::filesystem::path packs = directory / "containers";
+        writePack(packs, "containers", "");
+        const std::filesystem::path blocks = packs / "containers" / "blocks";
+        writeFile(blocks / "crate.json",
+                  blockFile("test:crate", CRATE));
+        writeFile(blocks / "empty.json", blockFile("test:empty", R"({"container": {"slot_count": 0}})"));
+        writeFile(blocks / "huge.json", blockFile("test:huge", R"({"container": {"slot_count": 55}})"));
+        writeFile(blocks / "bench.json", blockFile("test:bench", R"({"container": {"slot_count": 9}})",
+                                                   R"(, "minecraft:crafting_table": {"crafting_tags": ["x"]})"));
+        writeFile(blocks / "plain.json", blockFile("test:plain", "{}"));
+        ServerNetworkHandler probe("Script block containers", "", 1);
+        BehaviorPackManager manager;
+        manager.discover(packs.string());
+        CustomContentRegistry &registry = CustomContentRegistry::getInstance();
+        registry.reset();
+        registry.setUpcomingCreatorFeatures(false);
+        registry.load(manager, probe.getItemDefinitions(), probe.getBlockDefinitions());
+        require(registry.findBlock("test:crate") == nullptr, "a container block loaded without the experiment");
+        const CustomBlockDefinition *plain = registry.findBlock("test:plain");
+        require(plain != nullptr && plain->mBlockEntity && !plain->mDynamicProperties && plain->mContainerSlots == 0,
+                "a bare block_entity was not read");
+        registry.reset();
+        registry.setUpcomingCreatorFeatures(true);
+        registry.load(manager, probe.getItemDefinitions(), probe.getBlockDefinitions());
+        const CustomBlockDefinition *crate = registry.findBlock("test:crate");
+        require(crate != nullptr && crate->mBlockEntity && crate->mDynamicProperties && crate->mContainerSlots == 5
+                        && crate->mContainerTitle.has_value() && *crate->mContainerTitle == "Crate",
+                "the crate's container was not read");
+        require(registry.findBlock("test:empty") == nullptr && registry.findBlock("test:huge") == nullptr,
+                "a slot_count outside 1 to 54 was accepted");
+        require(registry.findBlock("test:bench") == nullptr, "a container loaded next to a crafting table");
+        registry.reset();
+    }
+
+    // placed, the crate gets its actor; saved and loaded, the slots and title stay; broken, its items drop
+    void checkContainerActor(ServerNetworkHandler &owner, Level &level) {
+        const Vector3i at(5, 100, 5);
+        level.setBlock(at, BlockState("test:crate"), false);
+        DataDrivenBlockActor *crate = level.getBlockActors().find<DataDrivenBlockActor>(at);
+        require(crate != nullptr && crate->getContainer() != nullptr
+                        && crate->getContainer()->getContainerSize() == 5,
+                "the placed crate has no five slot container");
+        ItemStack apple;
+        apple.mDefinition = std::make_shared<ItemDefinition>("minecraft:apple", 1, false, Tag());
+        apple.mCount = 3;
+        crate->getContainer()->setContainerItem(4, apple);
+
+        const Tag saved = crate->saveWithPosition();
+        require(saved.getString("id") == "DataDriven" && saved.getByte("slot_count") == 5
+                        && saved.getString("title") == "Crate",
+                "the crate did not save its slots and title");
+        const Tag spawn = crate->getSpawnCompound();
+        require(spawn.getByte("slot_count") == 5 && spawn.getString("title") == "Crate" && !spawn.contains("Items"),
+                "the client does not get the crate's slots and title alone");
+
+        DataDrivenBlockActor loaded;
+        loaded.loadNbt(saved, owner.getCodecContext());
+        require(loaded.getContainer() != nullptr && loaded.getContainer()->getContainerSize() == 5
+                        && loaded.getContainer()->getContainerItem(4).mCount == 3,
+                "the crate's item did not load");
+        CustomBlockDefinition smaller = *CustomContentRegistry::getInstance().findBlock("test:crate");
+        smaller.mContainerSlots = 3;
+        loaded.configure(smaller);
+        require(loaded.getContainer()->getContainerSize() == 3, "a smaller definition kept the old slots");
+
+        BlockActionHandler::destroyBlock(owner, level, at, BlockState("test:crate"), true, ItemStack::air());
+        require(level.getBlockActors().find(at) == nullptr, "the broken crate kept its block actor");
+
+        level.setBlock(at, BlockState("test:crate"), false);
+        crate = level.getBlockActors().find<DataDrivenBlockActor>(at);
+        require(crate != nullptr && crate->getContainer() != nullptr, "the crate was not recreated");
+        crate->getContainer()->setContainerItem(4, apple);
+        crate->enableEntityStorage();
+        Tag states = Tag::ofCompound();
+        states.putInt("test:variant", 1);
+        level.setBlock(at, BlockState("test:crate", states), false);
+        require(level.getBlockActors().find(at) == crate && crate->getContainer()->getContainerItem(4).mCount == 3,
+                "a state change discarded the same block's actor");
+
+        level.setBlock(at, BlockState("test:other_crate"), false);
+        auto *replacement = level.getBlockActors().find<DataDrivenBlockActor>(at);
+        require(replacement != nullptr && replacement->getContainer() != nullptr
+                        && replacement->getContainer()->getContainerItem(4).isAir()
+                        && replacement->getEntityStorage() == nullptr
+                        && replacement->getTitle() == "Other crate",
+                "the replacement block inherited the old crate's data");
+    }
+
     // the saved tag round-trips: buckets by module, the entity save with UniqueID and Definition
     void checkStorageRecord() {
         BlockEntityStorage storage;
@@ -176,10 +277,15 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
     void run(const std::filesystem::path &directory) {
         checkStorageRecord();
         checkStorageNeedsExperiment(directory);
+        checkContainerDefinitions(directory);
 
         const std::filesystem::path packs = directory / "packs";
         writePack(packs, "storage", SCRIPT);
         writeFile(packs / "storage" / "blocks" / "jar.json", JAR_BLOCK);
+        writeFile(packs / "storage" / "blocks" / "crate.json",
+                  blockFile("test:crate", CRATE));
+        writeFile(packs / "storage" / "blocks" / "other_crate.json",
+                  blockFile("test:other_crate", R"({"container": {"slot_count": 5, "title": "Other crate"}})"));
         CustomContentRegistry::getInstance().setUpcomingCreatorFeatures(true);
 
         ServerNetworkHandler owner("Script block storage", "", 1);
@@ -239,6 +345,8 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         // owner.tick returns at once while the server does not listen: the block actor step of a tick
         level.getBlockActors().tick(owner);
         require(level.getBlockActors().find(Vector3i(3, 100, 3)) == nullptr, "the replaced jar kept its block actor");
+
+        checkContainerActor(owner, level);
     }
 }
 

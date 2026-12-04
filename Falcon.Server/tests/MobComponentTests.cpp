@@ -1,15 +1,58 @@
 #include "Network/ServerNetworkHandler.h"
+#include "Scripting/BehaviorPackManager.h"
 #include "Server/PropertiesSettings.h"
 #include "Server/ServerPaths.h"
+#include "World/Actor/AI/Goal/BreedGoal.h"
+#include "World/Actor/AI/Goal/EatCarriedItemGoal.h"
+#include "World/Actor/AI/Goal/DefendTrustedTargetGoal.h"
+#include "World/Actor/AI/Goal/EatMobGoal.h"
+#include "World/Actor/AI/Goal/FindUnderwaterTreasureGoal.h"
+#include "World/Actor/AI/Goal/GiveItemsGoal.h"
+#include "World/Actor/AI/Goal/LayEggGoal.h"
+#include "World/Actor/AI/Goal/NapGoal.h"
+#include "World/Actor/AI/Goal/PickupItemsGoal.h"
+#include "World/Actor/AI/Goal/PlayDeadGoal.h"
+#include "World/Actor/AI/Goal/RaidGardenGoal.h"
+#include "World/Actor/AI/Goal/RandomLookAroundAndSitGoal.h"
+#include "World/Actor/AI/Goal/RandomPoseGoal.h"
+#include "World/Actor/AI/Goal/RandomSwimGoal.h"
+#include "World/Actor/AI/Goal/ScaredGoal.h"
+#include "World/Actor/AI/Goal/SnackGoal.h"
+#include "World/Actor/AI/Goal/RollGoal.h"
+#include "World/Actor/AI/Goal/StalkAndPounceGoal.h"
+#include "World/Actor/AI/Goal/SneezeGoal.h"
+#include "World/Actor/AI/Goal/SwimUpForBreathGoal.h"
+#include "World/Actor/AI/Goal/SwimWithEntityGoal.h"
+#include "World/Actor/AI/Goal/TimerFlagGoal.h"
+#include "World/Actor/Component/GoalSelectorComponent.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
+#include "World/Actor/Definition/EntityFilter.h"
 #include "World/Actor/Definition/KnockbackRules.h"
+#include "World/Actor/Misc/ItemActor.h"
+#include "World/Actor/Mob/Hostile/AbstractSlimeActor.h"
+#include "World/Actor/Mob/Component/MobShareables.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Mob/MobEntitySpawner.h"
+#include "World/Actor/Mob/Neutral/DolphinActor.h"
+#include "World/Actor/Mob/Passive/AllayActor.h"
+#include "World/Actor/Mob/Passive/FoxActor.h"
+#include "World/Actor/Mob/Passive/CowActor.h"
+#include "World/Actor/AI/Goal/SearchAndDigGoal.h"
 #include "World/Actor/Movement/Systems/BlockClimberSystem.h"
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/MobEffect.h"
+#include "World/Actor/Player/ServerPlayer.h"
+#include "World/Level/Block/FrogSpawnBlock.h"
+#include "World/Level/Block/Actor/JukeboxBlockActor.h"
+#include "World/Level/Block/Actor/ChestBlockActor.h"
+#include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
+#include "World/Level/Vibration/GameEvent.h"
+
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
 
 #include <chrono>
 #include <cmath>
@@ -18,6 +61,13 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+
+class ServerTickProbe {
+public:
+    static void advance(ServerNetworkHandler &owner) {
+        ++owner.mCurrentTick;
+    }
+};
 
 namespace {
     void require(bool condition, const char *message) {
@@ -39,8 +89,12 @@ namespace {
             mOwner.setProperties(PropertiesSettings(path.string()));
             mLevel = &mOwner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
             for (int32_t x = -1; x <= 1; x++) {
-                for (int32_t z = -1; z <= 1; z++)
+                for (int32_t z = -1; z <= 1; z++) {
+                    // the opened world has generated the chunk its random seed spawns in, and an existing chunk wins
+                    // the insert
+                    mLevel->dropChunk(x, z);
                     mLevel->insertChunk(LevelChunk(x, z)).setPopulated(true);
+                }
             }
         }
 
@@ -50,6 +104,901 @@ namespace {
             return *mob;
         }
     };
+
+    void allayCollectsAndReturnsMatchingItems(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        const NetworkIdentifier id("allay-owner", 9001);
+        ServerPlayer &player = arena.mOwner.getPlayers().try_emplace(id, id, 9001).first->second;
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.moveToLevel(*arena.mLevel);
+        player.setPosition(Vector3f(3.5f, 100.0f, 2.5f));
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.getInventoryManager().attach(&player, &arena.mOwner);
+        player.getInventory().setItemInHand(arena.mOwner.createItemStack("minecraft:apple", 2));
+
+        MobActor &allay = arena.spawn("minecraft:allay", Vector3f(2.5f, 100.0f, 2.5f));
+        allay.startDefinition(arena.mOwner);
+        require(allay.onInteract(arena.mOwner, player), "the allay did not accept the reference item");
+        require(allay.isOwnedBy(player) && player.getInventory().getItemInHand().mCount == 1,
+                "the allay did not remember its owner or took an incorrect count");
+
+        PickupItemsGoal pickup(0.6f, 32.0f, 2.2f, 0, false, nullptr, nullptr, true);
+        ItemActor *other = arena.mOwner.dropItem(*arena.mLevel, allay.getPosition(),
+                                                arena.mOwner.createItemStack("minecraft:carrot", 1), {}, 0);
+        require(other != nullptr && !pickup.canUse(arena.mOwner, allay), "the allay chose a different item type");
+        ItemActor *matches = arena.mOwner.dropItem(*arena.mLevel, allay.getPosition(),
+                                                  arena.mOwner.createItemStack("minecraft:apple", 4), {}, 0);
+        require(matches != nullptr && pickup.canUse(arena.mOwner, allay), "the allay ignored matching apples");
+        pickup.start(arena.mOwner, allay);
+        pickup.tick(arena.mOwner, allay);
+        require(allay.getEquipment().getInventoryItem(0).mCount == 4 && !other->isRemoved(),
+                "the allay did not preserve the collected count or picked up the wrong item");
+
+        const auto trigger = std::shared_ptr<json::Value>(json::parse(R"([{"event":"pickup_item_delay"}])"));
+        GiveItemsGoal delivery(0.8f, 3.0f, 0.2f, 1.5f, "item_thrown", trigger);
+        require(delivery.canUse(arena.mOwner, allay), "the allay did not find its owner with items to deliver");
+        delivery.start(arena.mOwner, allay);
+        delivery.tick(arena.mOwner, allay);
+        require(allay.getEquipment().getInventoryItem(0).isAir()
+                        && allay.getEquipment().getSlot(MobEquipment::MAINHAND).mCount == 1,
+                "the allay failed to deliver the collected items or lost its reference item");
+        require(allay.getComponent("minecraft:behavior.pickup_items") == nullptr,
+                "the allay did not start its pickup delay after throwing");
+
+        auto &listener = static_cast<AllayActor &>(allay);
+        const Tag withoutPreference = listener.saveNbt();
+        const Vector3i note(1, 100, 2);
+        arena.mLevel->setBlockState(note.x, note.y, note.z, BlockState("minecraft:noteblock"));
+        arena.mLevel->postGameEvent(GameEvents::NOTE_BLOCK_PLAY, Vector3f(1.5f, 100.5f, 2.5f));
+        require(listener.getFavoriteNoteBlock(arena.mOwner) == note, "the allay ignored a nearby note block");
+        allay.getEquipment().setInventoryItem(0, arena.mOwner.createItemStack("minecraft:apple", 3));
+        GiveItemsGoal noteDelivery(0.8f, 3.0f, 0.2f, 1.5f, "item_thrown", trigger, true);
+        require(noteDelivery.canUse(arena.mOwner, allay) && !delivery.canUse(arena.mOwner, allay),
+                "the allay did not switch delivery from the owner to the note block");
+        noteDelivery.start(arena.mOwner, allay);
+        noteDelivery.tick(arena.mOwner, allay);
+        require(allay.getEquipment().getInventoryItem(0).isAir(), "the allay did not deliver to the note block");
+
+        Tag preference = listener.saveNbt();
+        listener.loadNbt(withoutPreference);
+        require(!listener.getFavoriteNoteBlock(arena.mOwner).has_value(), "an old save retained the previous preference");
+        listener.loadNbt(preference);
+        require(listener.getFavoriteNoteBlock(arena.mOwner) == note, "the note block preference was lost on reload");
+        arena.mLevel->setBlockState(note.x, note.y, note.z, BlockState("minecraft:air"));
+        require(!listener.getFavoriteNoteBlock(arena.mOwner).has_value(), "a broken note block remained favored");
+
+        arena.mLevel->setBlockState(note.x, note.y, note.z, BlockState("minecraft:noteblock"));
+        preference.putLong("FalconFavoriteNoteBlockTicks", 2);
+        listener.loadNbt(preference);
+        listener.tick(arena.mOwner);
+        require(listener.getFavoriteNoteBlock(arena.mOwner) == note, "the reloaded preference expired too early");
+        listener.tick(arena.mOwner);
+        require(!listener.getFavoriteNoteBlock(arena.mOwner).has_value(), "the reloaded preference did not expire");
+
+        player.getInventory().setItemInHand(ItemStack::air());
+        require(allay.onInteract(arena.mOwner, player) && !allay.isOwnedBy(player)
+                        && player.getInventory().getItemInHand().mCount == 1
+                        && allay.getEquipment().getSlot(MobEquipment::MAINHAND).isAir(),
+                "the allay did not return its reference item and release its owner");
+    }
+
+    void dancingAllaysDuplicateOnce(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        const NetworkIdentifier id("allay-dancer", 9003);
+        ServerPlayer &player = arena.mOwner.getPlayers().try_emplace(id, id, 9003).first->second;
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.moveToLevel(*arena.mLevel);
+        player.setPosition(Vector3f(3.5f, 100.0f, 2.5f));
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.getInventoryManager().attach(&player, &arena.mOwner);
+        player.getInventory().setItemInHand(arena.mOwner.createItemStack("minecraft:amethyst_shard", 3));
+
+        MobActor &allay = arena.spawn("minecraft:allay", Vector3f(2.5f, 100.0f, 2.5f));
+        const Vector3i position(4, 100, 2);
+        arena.mLevel->setBlockState(position.x, position.y, position.z, BlockState("minecraft:jukebox"));
+        auto &jukebox = arena.mLevel->getBlockActors().getOrCreate<JukeboxBlockActor>(position);
+        jukebox.setRecord(arena.mOwner.createItemStack("minecraft:music_disc_cat", 1), true);
+
+        const size_t initialActors = arena.mOwner.getActors().size();
+        require(allay.onInteract(arena.mOwner, player) && arena.mOwner.getActors().size() == initialActors + 1
+                        && player.getInventory().getItemInHand().mCount == 2,
+                "the allay did not duplicate and take one amethyst shard");
+        std::vector<AllayActor *> dancers;
+        for (auto &entry: arena.mOwner.getActors()) {
+            if (auto *dancer = dynamic_cast<AllayActor *>(entry.second.get()))
+                dancers.push_back(dancer);
+        }
+        for (AllayActor *dancer: dancers) {
+            const Tag saved = dancer->saveNbt();
+            require(saved.getInt("AllayDuplicationCooldown", 0) == 6000, "an allay failed to save its cooldown");
+            dancer->loadNbt(saved);
+            require(dancer->onInteract(arena.mOwner, player), "an allay ignored the cooldown interaction");
+        }
+        require(arena.mOwner.getActors().size() == initialActors + 1 && player.getInventory().getItemInHand().mCount == 2,
+                "an allay duplicated again during its saved cooldown");
+    }
+
+    void dolphinSurfacesForBreath(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 0; x < 3; ++x) {
+            for (int32_t z = 0; z < 3; ++z) {
+                for (int32_t y = 100; y < 104; ++y)
+                    arena.mLevel->setBlockState(x, y, z, BlockState("minecraft:water"));
+            }
+        }
+        MobActor &dolphin = arena.spawn("minecraft:dolphin", Vector3f(1.5f, 100.0f, 1.5f));
+        SwimUpForBreathGoal goal(dolphin.getMovementSpeed() * 1.4f, 4, 16, LiquidMaterial::Water);
+        require(!goal.canUse(arena.mOwner, dolphin), "a dolphin with full supply tried to surface");
+        dolphin.setAirSupply(150);
+        require(!goal.canUse(arena.mOwner, dolphin), "the shallow-water breathing threshold should be exclusive");
+        dolphin.setAirSupply(149);
+        require(goal.canUse(arena.mOwner, dolphin), "a submerged dolphin with low air did not try to surface");
+        goal.start(arena.mOwner, dolphin);
+        dolphin.getNavigation().tick(arena.mOwner, dolphin);
+        require(dolphin.getNavigation().getPath() != nullptr, "a dolphin found no path toward open air");
+        dolphin.setAirSupply(dolphin.getMaxAirSupply());
+        require(!goal.canContinueToUse(arena.mOwner, dolphin), "a dolphin with refilled air kept trying to surface");
+    }
+
+    void dolphinBreachesAtAnOpenSurface(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 1; x <= 3; ++x) {
+            for (int32_t z = 1; z <= 3; ++z) {
+                for (int32_t y = 100; y <= 102; ++y)
+                    arena.mLevel->setBlockState(x, y, z, BlockState("minecraft:water"));
+                arena.mLevel->setBlockState(x, 103, z, BlockState("minecraft:stone"));
+            }
+        }
+        MobActor &dolphin = arena.spawn("minecraft:dolphin", Vector3f(2.5f, 100.0f, 2.5f));
+        dolphin.startDefinition(arena.mOwner);
+        dolphin.getNavigation().setOptions(PathOptions::read(dolphin));
+        require(dolphin.getNavigation().getOptions().mCanBreach, "dolphin navigation does not allow breaching");
+        RandomSwimGoal goal(dolphin.getMovementSpeed(), 1, 0, 1, 40);
+        require(!goal.canUse(arena.mOwner, dolphin), "a dolphin tried to breach through a solid ceiling");
+        for (int32_t x = 1; x <= 3; ++x) {
+            for (int32_t z = 1; z <= 3; ++z)
+                arena.mLevel->setBlockState(x, 103, z, BlockState("minecraft:air"));
+        }
+        require(goal.canUse(arena.mOwner, dolphin), "a dolphin did not find the surface from deep water");
+        goal.start(arena.mOwner, dolphin);
+        dolphin.getNavigation().tick(arena.mOwner, dolphin);
+        require(dolphin.getNavigation().getPath() != nullptr, "the dolphin found no path to the breach point");
+        goal.stop(arena.mOwner, dolphin);
+        require(!goal.canUse(arena.mOwner, dolphin), "the dolphin ignored the breach cooldown");
+    }
+
+    void axolotlPlaysDeadAfterAllowedDamage(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t y = 100; y < 103; ++y)
+            arena.mLevel->setBlockState(2, y, 2, BlockState("minecraft:water"));
+        MobActor &axolotl = arena.spawn("minecraft:axolotl", Vector3f(2.5f, 100.0f, 2.5f));
+        MobActor &drowned = arena.spawn("minecraft:drowned", Vector3f(3.5f, 100.0f, 2.5f));
+        PlayDeadGoal::Settings settings;
+        settings.mDamageCauses = {"entity_attack"};
+        settings.mFilters = std::shared_ptr<json::Value>(json::parse(R"({"test":"in_water","value":true})"));
+        settings.mDuration = 200;
+        settings.mForceBelowHealth = 8;
+        settings.mRegeneration = true;
+        PlayDeadGoal goal(std::move(settings));
+        axolotl.setHealth(7);
+        ActorDamageSource source;
+        source.mCause = "fall";
+        axolotl.setLastHurtSource(source);
+        axolotl.onDamaged(arena.mOwner, nullptr);
+        require(!goal.canUse(arena.mOwner, axolotl), "a fall triggered play-dead");
+        source.mCause = "entity_attack";
+        axolotl.setLastHurtSource(source);
+        axolotl.onDamaged(arena.mOwner, &drowned);
+        require(goal.canUse(arena.mOwner, axolotl), "valid damage at low health did not trigger play-dead");
+        goal.start(arena.mOwner, axolotl);
+        require(axolotl.getFlags().get(ActorFlag::PlayingDead) && axolotl.hasEffect(MobEffectId::Regeneration)
+                        && !drowned.canTarget(axolotl),
+                "playing dead omitted its flag, regeneration or targeting protection");
+        goal.stop(arena.mOwner, axolotl);
+        require(!axolotl.getFlags().get(ActorFlag::PlayingDead) && drowned.canTarget(axolotl),
+                "an axolotl stayed untargetable after play-dead");
+    }
+
+    void dolphinFollowsSwimmers(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 1; x <= 6; ++x)
+            arena.mLevel->setBlockState(x, 100, 2, BlockState("minecraft:water"));
+        MobActor &dolphin = arena.spawn("minecraft:dolphin", Vector3f(2.5f, 100.0f, 2.5f));
+        MobActor &companion = arena.spawn("minecraft:cod", Vector3f(8.5f, 100.0f, 2.5f));
+        SwimWithEntityGoal::Settings settings;
+        settings.mSuccessRate = 1.0f;
+        settings.mChanceToStop = 1.0f;
+        settings.mCheckInterval = 1;
+        settings.mStopDistance = 1.0f;
+        SwimWithEntityGoal goal(std::move(settings));
+        require(!goal.canUse(arena.mOwner, dolphin), "a dolphin selected a dry companion");
+        companion.setPosition(Vector3f(6.5f, 100.0f, 2.5f));
+        require(goal.canUse(arena.mOwner, dolphin), "a dolphin did not select a wet companion");
+        goal.start(arena.mOwner, dolphin);
+        goal.tick(arena.mOwner, dolphin);
+        require(!dolphin.getNavigation().isDone(), "a dolphin did not navigate toward its companion");
+        companion.setPosition(Vector3f(8.5f, 100.0f, 2.5f));
+        goal.tick(arena.mOwner, dolphin);
+        require(!goal.canContinueToUse(arena.mOwner, dolphin), "a dolphin kept following an invalid companion");
+    }
+
+    void dolphinGuidesToNearbyTreasure(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 2; x <= 10; ++x)
+            arena.mLevel->setBlockState(x, 100, 2, BlockState("minecraft:water"));
+        const Vector3i treasure(10, 100, 2);
+        arena.mLevel->getBlockActors().getOrCreate<ChestBlockActor>(treasure)
+                .setLootTable("loot_tables/chests/shipwrecktreasure.json", 17);
+
+        const NetworkIdentifier id("dolphin-feeder", 9002);
+        ServerPlayer &player = arena.mOwner.getPlayers().try_emplace(id, id, 9002).first->second;
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.moveToLevel(*arena.mLevel);
+        player.setPosition(Vector3f(3.5f, 100.0f, 2.5f));
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.getInventoryManager().attach(&player, &arena.mOwner);
+        player.getInventory().setItemInHand(arena.mOwner.createItemStack("minecraft:salmon", 2));
+
+        DolphinActor *adult = dynamic_cast<DolphinActor *>(arena.mOwner.spawnActor(
+                *arena.mLevel, "minecraft:dolphin", Vector3f(2.5f, 100.0f, 2.5f), [](ServerActor &actor) {
+                    auto &dolphin = static_cast<DolphinActor &>(actor);
+                    dolphin.setSpawnEvent("");
+                    dolphin.addComponentGroup("dolphin_adult");
+                    dolphin.addComponentGroup("dolphin_swimming_navigation");
+                }));
+        require(adult != nullptr, "the adult dolphin did not spawn");
+        FindUnderwaterTreasureGoal goal(0.2f, 30, 50.0f);
+        require(!goal.canUse(arena.mOwner, *adult), "the dolphin searched before it received fish");
+        require(adult->onInteract(arena.mOwner, player) && player.getInventory().getItemInHand().mCount == 1,
+                "the dolphin did not accept raw salmon");
+        require(goal.canUse(arena.mOwner, *adult), "feeding did not start the treasure search");
+        goal.start(arena.mOwner, *adult);
+        goal.tick(arena.mOwner, *adult);
+        require(!adult->getNavigation().isDone(), "the dolphin did not start swimming toward the chest");
+        adult->setPosition(Vector3f(9.5f, 100.0f, 2.5f));
+        for (int index = 0; index < 10; ++index)
+            goal.tick(arena.mOwner, *adult);
+        require(!goal.canContinueToUse(arena.mOwner, *adult), "the dolphin kept guiding after reaching the chest");
+    }
+
+    void foxCarriesItemsAndEatsFood(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &fox = arena.spawn("minecraft:fox", Vector3f(2.5f, 100.0f, 2.5f));
+        fox.setOnGround(true);
+        const ItemStack cobblestone = arena.mOwner.createItemStack("minecraft:cobblestone", 1);
+        require(MobShareables::wants(arena.mOwner, fox, cobblestone)
+                        && MobShareables::take(arena.mOwner, fox, cobblestone),
+                "the fox ignored an unlisted item while its mouth was free");
+        EatCarriedItemGoal immediate(0);
+        require(!immediate.canUse(arena.mOwner, fox), "the fox treated cobblestone as food");
+
+        const ItemStack food = arena.mOwner.createItemStack("minecraft:glow_berries", 1);
+        require(MobShareables::wants(arena.mOwner, fox, food) && MobShareables::take(arena.mOwner, fox, food),
+                "the fox did not replace an unlisted item with preferred food");
+        EatCarriedItemGoal delayed(20);
+        require(!delayed.canUse(arena.mOwner, fox), "the fox ate before its delay elapsed");
+        require(immediate.canUse(arena.mOwner, fox), "the fox did not recognize the food it carried");
+        immediate.start(arena.mOwner, fox);
+        require(fox.getEquipment().getSlot(MobEquipment::MAINHAND).isAir(), "eating did not free the fox's mouth");
+    }
+
+    void camelResumesSittingAfterReload(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &camel = arena.spawn("minecraft:camel", Vector3f(2.5f, 100.0f, 2.5f));
+        camel.startDefinition(arena.mOwner);
+        camel.setOnGround(true);
+        RandomLookAroundAndSitGoal::Settings settings;
+        settings.mProbability = 1.0f;
+        settings.mCooldown = 20;
+        settings.mResumeSitting = true;
+        settings.mMinLookCount = settings.mMaxLookCount = 1;
+        settings.mMinLookTime = settings.mMaxLookTime = 2;
+        RandomLookAroundAndSitGoal sit(settings);
+        require(sit.canUse(arena.mOwner, camel), "the camel could not sit when idle on land");
+        sit.start(arena.mOwner, camel);
+        require(camel.getFlags().get(ActorFlag::Sitting), "the camel had no sitting pose");
+        const Tag saved = camel.saveNbt();
+        sit.tick(arena.mOwner, camel);
+        require(sit.canContinueToUse(arena.mOwner, camel), "the camel stood up on the first look tick");
+        sit.tick(arena.mOwner, camel);
+        require(!sit.canContinueToUse(arena.mOwner, camel), "the camel sat beyond the configured duration");
+        sit.stop(arena.mOwner, camel);
+        require(!camel.getFlags().get(ActorFlag::Sitting) && !sit.canUse(arena.mOwner, camel),
+                "the camel lost its cooldown or remained seated after stopping");
+
+        camel.loadNbt(saved);
+        require(camel.getFlags().get(ActorFlag::Sitting) && !camel.isSitting() && sit.canUse(arena.mOwner, camel),
+                "the camel did not resume its idle sitting pose after loading");
+    }
+
+    void foxPouncesAfterStalking(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &fox = arena.spawn("minecraft:fox", Vector3f(2.5f, 100.0f, 2.5f));
+        MobActor &chicken = arena.spawn("minecraft:chicken", Vector3f(6.5f, 100.0f, 2.5f));
+        fox.setOnGround(true);
+        fox.setTarget(arena.mOwner, chicken.getRuntimeId());
+        StalkAndPounceGoal::Settings settings;
+        settings.mSpeed = 0.3f;
+        settings.mInterestTicks = 2;
+        StalkAndPounceGoal goal(settings);
+        require(goal.canUse(arena.mOwner, fox), "the fox ignored prey within stalking range");
+        goal.start(arena.mOwner, fox);
+        require(fox.getFlags().get(ActorFlag::Stalking), "the fox did not start stalking");
+        goal.tick(arena.mOwner, fox);
+        require(fox.getFlags().get(ActorFlag::Interested) && fox.isOnGround(), "the fox skipped its windup");
+        goal.tick(arena.mOwner, fox);
+        require(!fox.getFlags().get(ActorFlag::Interested) && !fox.isOnGround() && fox.getMotion().y > 0.0f,
+                "the fox did not leap after the configured delay");
+        fox.setPosition(Vector3f(5.5f, 100.0f, 2.5f));
+        fox.setOnGround(true);
+        const float health = chicken.getHealth();
+        goal.tick(arena.mOwner, fox);
+        require(chicken.getHealth() < health && !goal.canContinueToUse(arena.mOwner, fox),
+                "the fox did not deal damage and finish when it reached its prey");
+    }
+
+    void foxNapsWhenSafe(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &fox = arena.spawn("minecraft:fox", Vector3f(2.5f, 100.0f, 2.5f));
+        arena.spawn("minecraft:fox", Vector3f(3.5f, 100.0f, 2.5f));
+        fox.setOnGround(true);
+        NapGoal::Settings settings;
+        settings.mMinCooldown = settings.mMaxCooldown = 20;
+        settings.mConditions = json::parse(R"({"test":"on_ground","subject":"self","value":true})");
+        settings.mWakeExceptions = json::parse(R"({"test":"is_family","subject":"other","value":"fox"})");
+        NapGoal nap(settings);
+        require(nap.canUse(arena.mOwner, fox), "a nearby fox prevented an otherwise safe nap");
+        nap.start(arena.mOwner, fox);
+        require(fox.getFlags().get(ActorFlag::Sleeping), "the fox did not set its sleeping pose");
+        fox.setOnGround(false);
+        require(!nap.canContinueToUse(arena.mOwner, fox), "the fox did not wake when the nap conditions changed");
+        nap.stop(arena.mOwner, fox);
+        fox.setOnGround(true);
+        require(!fox.getFlags().get(ActorFlag::Sleeping) && !nap.canUse(arena.mOwner, fox),
+                "the fox remained asleep or ignored its nap cooldown");
+    }
+
+    void foxDefendsItsTrustedFeeder(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        const NetworkIdentifier id("fox-feeder", 9004);
+        ServerPlayer &player = arena.mOwner.getPlayers().try_emplace(id, id, 9004).first->second;
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.moveToLevel(*arena.mLevel);
+        player.setPosition(Vector3f(3.5f, 100.0f, 2.5f));
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.getInventoryManager().attach(&player, &arena.mOwner);
+        player.getInventory().setItemInHand(arena.mOwner.createItemStack("minecraft:sweet_berries", 1));
+
+        auto *parent = dynamic_cast<FoxActor *>(arena.mOwner.spawnActor(
+                *arena.mLevel, "minecraft:fox", Vector3f(2.5f, 100.0f, 2.5f), [](ServerActor &actor) {
+                    auto &fox = static_cast<FoxActor &>(actor);
+                    fox.setSpawnEvent("");
+                    fox.addComponentGroup("minecraft:fox_adult");
+                }));
+        require(parent != nullptr && parent->onInteract(arena.mOwner, player) && parent->isInLove(),
+                "the parent fox did not record the player who fed it");
+        auto &child = static_cast<FoxActor &>(arena.spawn("minecraft:fox", Vector3f(2.5f, 100.0f, 2.5f)));
+        child.inheritTrust(*parent, nullptr);
+        const Tag saved = child.saveNbt();
+        child.loadNbt(saved);
+        require(child.trusts(player) && saved.getInt("TrustedPlayersAmount", 0) == 1,
+                "the fox did not keep its parent's feeder after a save and reload");
+
+        MobActor &attacker = arena.spawn("minecraft:zombie", Vector3f(5.5f, 100.0f, 2.5f));
+        player.recordHurtBy(attacker.getRuntimeId(), 1);
+        DefendTrustedTargetGoal defense(25.0f, false, "mad", nullptr);
+        require(defense.canUse(arena.mOwner, child), "the fox ignored an attack on its trusted player");
+        defense.start(arena.mOwner, child);
+        require(child.getTarget(arena.mOwner) == &attacker, "the fox did not target the attacker's actor");
+    }
+
+    void pandaSneezeStartlesNearbyPandas(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &sneezing = arena.spawn("minecraft:panda", Vector3f(2.5f, 100.0f, 2.5f));
+        MobActor &nearby = arena.spawn("minecraft:panda", Vector3f(5.5f, 100.0f, 2.5f));
+        sneezing.setOnGround(true);
+        nearby.setOnGround(true);
+        SneezeGoal::Settings settings;
+        settings.mProbability = 1.0f;
+        settings.mLootTable = "loot_tables/entities/panda_sneeze.json";
+        settings.mPrepareTicks = 2;
+        settings.mCooldown = 20;
+        settings.mRadius = 10.0f;
+        NearestAttackableTargetGoal::Entry affected;
+        affected.mFilters = json::parse(R"({"test":"is_family","subject":"other","value":"panda"})");
+        settings.mAffected.push_back(std::move(affected));
+        SneezeGoal sneeze(std::move(settings));
+        require(sneeze.canUse(arena.mOwner, sneezing), "the panda could not prepare a sneeze");
+        sneeze.start(arena.mOwner, sneezing);
+        sneeze.tick(arena.mOwner, sneezing);
+        require(sneezing.getFlags().get(ActorFlag::Sneezing) && arena.mOwner.getItemEntities().empty(),
+                "the panda skipped the sneeze preparation");
+        sneeze.tick(arena.mOwner, sneezing);
+        nearby.getJumpControl().tick(arena.mOwner, nearby);
+        require(nearby.getMotion().y > 0.0f && arena.mOwner.getItemEntities().size() == 1,
+                "the sneeze neither startled the nearby panda nor dropped the guaranteed loot");
+        sneeze.stop(arena.mOwner, sneezing);
+        require(!sneezing.getFlags().get(ActorFlag::Sneezing) && !sneeze.canUse(arena.mOwner, sneezing),
+                "the panda retained its sneeze pose or ignored the cooldown");
+    }
+
+    void foxRaidsRipeBerriesWhenGriefingIsAllowed(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 1; x <= 6; ++x) {
+            for (int32_t z = 1; z <= 3; ++z)
+                arena.mLevel->setBlockState(x, 99, z, BlockState("minecraft:stone"));
+        }
+        const char *bushType = "minecraft:sweet_berry_bush";
+        BlockState bush(bushType);
+        bush.mStates.putInt("growth", 3);
+        arena.mLevel->setBlockState(4, 100, 2, bush);
+        MobActor &fox = arena.spawn("minecraft:fox", Vector3f(2.5f, 100.0f, 2.5f));
+        fox.setOnGround(true);
+
+        BaseMoveToBlockGoal::Settings move;
+        move.mSpeed = fox.getMovementSpeed();
+        move.mSearchRange = 6;
+        move.mSearchHeight = 2;
+        move.mGoalRadius = 0.8f;
+        move.mTargetYOffset = 0.0f;
+        RaidGardenGoal::Timing timing;
+        timing.mInitialDelay = 2;
+        RaidGardenGoal raid(move, {bushType}, timing);
+        arena.mLevel->getGameRules().setFromString("mobgriefing", "false");
+        require(!raid.canUse(arena.mOwner, fox), "the fox ignored the mob griefing rule");
+        arena.mLevel->getGameRules().setFromString("mobgriefing", "true");
+        require(raid.canUse(arena.mOwner, fox), "the fox did not find the reachable ripe bush");
+        raid.start(arena.mOwner, fox);
+        fox.setPosition(Vector3f(4.5f, 100.0f, 2.5f));
+        raid.tick(arena.mOwner, fox);
+        require(arena.mLevel->getBlockState(4, 100, 2).mStates.getInt("growth") == 3,
+                "the fox raided the bush before the delay elapsed");
+        raid.tick(arena.mOwner, fox);
+        const BlockState remaining = arena.mLevel->getBlockState(4, 100, 2);
+        require(remaining.mName == bushType && remaining.mStates.getInt("growth") == 1,
+                "the fox did not collect the berries and leave a regrowing bush");
+    }
+
+    void frogCroaksOnLand(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &frog = arena.spawn("minecraft:frog", Vector3f(2.5f, 100.0f, 2.5f));
+        const auto dry = std::shared_ptr<json::Value>(json::parse(R"({"test":"in_water","value":false})"));
+        TimerFlagGoal delay(ActorFlag::Croaking, 1, 1, 200, 200, {}, {}, 0, dry, true);
+        require(!delay.canUse(arena.mOwner, frog), "croaking skipped its initial interval");
+        TimerFlagGoal croak(ActorFlag::Croaking, 1, 1, 0, 0, {}, {}, 0, dry, true);
+        require(croak.canUse(arena.mOwner, frog), "a dry frog did not croak");
+        croak.start(arena.mOwner, frog);
+        require(frog.getFlags().get(ActorFlag::Croaking), "the croak flag was not sent");
+        for (int32_t y = 100; y < 103; ++y)
+            arena.mLevel->setBlockState(2, y, 2, BlockState("minecraft:water"));
+        require(!croak.canContinueToUse(arena.mOwner, frog), "a frog kept croaking underwater");
+        croak.stop(arena.mOwner, frog);
+        require(!frog.getFlags().get(ActorFlag::Croaking), "the croak flag stayed set");
+    }
+
+    void turtleLaysOnSand(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 0; x < 5; ++x) {
+            for (int32_t z = 0; z < 5; ++z)
+                arena.mLevel->setBlockState(x, 99, z, BlockState("minecraft:sand"));
+        }
+        MobActor &turtle = arena.spawn("minecraft:turtle", Vector3f(2.5f, 100.0f, 2.5f));
+        BaseMoveToBlockGoal::Settings move;
+        move.mSearchRange = 2;
+        move.mGoalRadius = 2.0f;
+        LayEggGoal goal(move, "minecraft:turtle_egg", {"minecraft:sand"}, 2, {}, {});
+        require(goal.canUse(arena.mOwner, turtle), "the turtle did not find a reachable sandy site");
+        goal.start(arena.mOwner, turtle);
+        goal.tick(arena.mOwner, turtle);
+        require(goal.canContinueToUse(arena.mOwner, turtle), "the turtle laid the egg before the delay");
+        goal.tick(arena.mOwner, turtle);
+        require(arena.mLevel->getBlockState(2, 100, 2).mName == "minecraft:turtle_egg", "the turtle did not lay an egg");
+    }
+
+    void pandaSitsAndEatsItsSnack(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &panda = arena.spawn("minecraft:panda", Vector3f(2.5f, 100.0f, 2.5f));
+        panda.setOnGround(true);
+        auto foods = json::parse(R"([{"name":"minecraft:bamboo"},{"name":"minecraft:cake"}])");
+        SnackGoal snack(BehaviorItems(foods.get()), panda.getMovementSpeed(), 10, 10, 1.0f);
+        ItemActor *bamboo = arena.mOwner.dropItem(*arena.mLevel, panda.getPosition(),
+                                                 arena.mOwner.createItemStack("minecraft:bamboo", 4), {}, 0);
+        require(bamboo != nullptr && snack.canUse(arena.mOwner, panda), "the panda ignored nearby bamboo");
+        snack.start(arena.mOwner, panda);
+        snack.tick(arena.mOwner, panda);
+        require(panda.getFlags().get(ActorFlag::Sitting) && panda.getFlags().get(ActorFlag::Eating)
+                        && bamboo->getItem().mCount == 3 && !bamboo->isRemoved(),
+                "the panda did not take one item from the pile and begin eating");
+        for (int tick = 2; tick <= 100; ++tick)
+            snack.tick(arena.mOwner, panda);
+        require(snack.canContinueToUse(arena.mOwner, panda), "the panda swallowed before the animation delay");
+        snack.tick(arena.mOwner, panda);
+        require(panda.getEquipment().getSlot(MobEquipment::MAINHAND).isAir()
+                        && !snack.canContinueToUse(arena.mOwner, panda),
+                "the panda did not finish its snack");
+        snack.stop(arena.mOwner, panda);
+        require(!panda.getFlags().get(ActorFlag::Eating) && !panda.getFlags().get(ActorFlag::Sitting)
+                        && !snack.canUse(arena.mOwner, panda),
+                "the panda retained an eating flag or skipped the snack cooldown");
+    }
+
+    void breedingMobsCanReachEggSitesFromUnderwater(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 0; x < 8; ++x) {
+            for (int32_t z = 0; z < 5; ++z) {
+                arena.mLevel->setBlockState(x, 96, z, BlockState("minecraft:stone"));
+                for (int32_t y = 97; y < 100; ++y) {
+                    const char *block = x < 4 ? "minecraft:water" : y == 99 ? "minecraft:sand" : "minecraft:stone";
+                    arena.mLevel->setBlockState(x, y, z, BlockState(block));
+                }
+            }
+        }
+
+        BaseMoveToBlockGoal::Settings move;
+        move.mSearchRange = 10;
+        move.mSearchHeight = 4;
+        move.mGoalRadius = 1.5f;
+        MobActor &turtle = arena.spawn("minecraft:turtle", Vector3f(1.5f, 97.0f, 2.5f));
+        turtle.startDefinition(arena.mOwner);
+        turtle.getNavigation().setOptions(PathOptions::read(turtle));
+        LayEggGoal turtleEggs(move, "minecraft:turtle_egg", {"minecraft:sand"}, 2, {}, {});
+        require(turtleEggs.canUse(arena.mOwner, turtle), "the underwater turtle did not find the sandy bank");
+        turtleEggs.start(arena.mOwner, turtle);
+        turtle.getNavigation().tick(arena.mOwner, turtle);
+        const Path *shorePath = turtle.getNavigation().getPath();
+        require(shorePath != nullptr && !shorePath->isEmpty() && shorePath->reachesTarget() && shorePath->last().y >= 100.0f,
+                "the turtle did not navigate toward the shore above the waterline");
+
+        MobActor &frog = arena.spawn("minecraft:frog", Vector3f(1.5f, 97.0f, 2.5f));
+        frog.startDefinition(arena.mOwner);
+        frog.getNavigation().setOptions(PathOptions::read(frog));
+        move.mSearchHeight = 3;
+        move.mGoalRadius = 1.7f;
+        LayEggGoal frogspawn(move, "minecraft:frog_spawn", {"minecraft:water"}, 2, {}, {});
+        require(frogspawn.canUse(arena.mOwner, frog), "the underwater frog did not find the water surface");
+        frogspawn.start(arena.mOwner, frog);
+        frog.getNavigation().tick(arena.mOwner, frog);
+        const Path *surfacePath = frog.getNavigation().getPath();
+        require(surfacePath != nullptr && !surfacePath->isEmpty() && surfacePath->last().y >= 99.0f,
+                "the frog did not navigate toward the surface");
+    }
+
+    void frogSwallowsPrey(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &frog = arena.spawn("minecraft:frog", Vector3f(2.5f, 100.0f, 2.5f));
+        auto &cube = static_cast<AbstractSlimeActor &>(
+                arena.spawn("minecraft:magma_cube", Vector3f(3.5f, 100.0f, 2.5f)));
+        cube.setSizeVariant(AbstractSlimeActor::SMALL_SIZE);
+        const int64_t prey = cube.getUniqueId();
+
+        const auto smallPrey = json::parse(R"({"test":"is_variant","value":1})");
+        require(EntityFilter::test(*smallPrey, arena.mOwner, cube),
+                "the frog's prey filter did not see the magma cube's live size");
+
+        const auto loot = frog.rollLoot(arena.mOwner, "loot_tables/entities/frog.json", &cube);
+        const char *froglights[] = {"minecraft:ochre_froglight", "minecraft:verdant_froglight",
+                                    "minecraft:pearlescent_froglight"};
+        const int32_t variant = frog.getVariant();
+        require(variant >= 0 && variant < 3 && loot.size() == 1
+                        && loot.front().mDefinition->getIdentifier() == froglights[variant],
+                "magma cube prey did not roll one frog-coloured froglight");
+
+        require(frog.setTarget(arena.mOwner, cube.getRuntimeId()), "the frog did not take its target");
+        EatMobGoal goal(0.3f, 16.0f, 1.75f, 0.75f, 2, "tongue", "loot_tables/entities/frog.json");
+        require(goal.canUse(arena.mOwner, frog), "the frog did not start hunting");
+        goal.start(arena.mOwner, frog);
+        goal.tick(arena.mOwner, frog);
+        require(frog.getFlags().get(ActorFlag::EatingMob) && cube.getMotion().x < 0.0f,
+                "the frog did not pull prey into its tongue animation");
+        goal.tick(arena.mOwner, frog);
+        goal.tick(arena.mOwner, frog);
+        require(arena.mOwner.getActors().contains(prey), "the frog swallowed before its animation finished");
+        goal.tick(arena.mOwner, frog);
+        require(!arena.mOwner.getActors().contains(prey) && !frog.getFlags().get(ActorFlag::EatingMob),
+                "the frog did not finish swallowing the prey");
+    }
+
+    void aquaticGoalsRunThroughTheRegistry(const std::filesystem::path &directory) {
+        const auto packRoot = directory / "managed-aquatic-goals";
+        std::filesystem::create_directories(packRoot / "entities");
+        std::ofstream(packRoot / "entities" / "frog.json") << R"({
+            "minecraft:entity": {
+                "description": {"identifier": "minecraft:frog"},
+                "components": {
+                    "minecraft:behavior.eat_mob": {
+                        "priority": 0, "reach_mob_distance": 1.75, "eat_animation_time": 0.1, "pull_in_force": 0.75
+                    }
+                }
+            }
+        })";
+        std::ofstream(packRoot / "entities" / "dolphin.json") << R"({
+            "minecraft:entity": {
+                "description": {"identifier": "minecraft:dolphin"},
+                "components": {
+                    "minecraft:navigation.swim": {"can_swim": true, "can_walk": false},
+                    "minecraft:behavior.swim_with_entity": {
+                        "priority": 0, "success_rate": 1.0, "search_range": 6.0, "stop_distance": 1.0,
+                        "state_check_interval": 0.05, "chance_to_stop": 1.0
+                    }
+                }
+            }
+        })";
+        BehaviorPack pack;
+        pack.mPath = packRoot.string();
+        {
+            Arena arena(directory);
+            EntityDefinitions::loadPacks({pack});
+            for (int32_t x = 1; x <= 4; ++x)
+                arena.mLevel->setBlockState(x, 99, 2, BlockState("minecraft:stone"));
+            for (int32_t x = 9; x <= 15; ++x) {
+                for (int32_t z = 1; z <= 3; ++z) {
+                    for (int32_t y = 99; y <= 102; ++y)
+                        arena.mLevel->setBlockState(x, y, z, BlockState("minecraft:water"));
+                }
+            }
+
+            auto &frog = arena.spawn("minecraft:frog", Vector3f(2.5f, 100.0f, 2.5f));
+            auto &cube = static_cast<AbstractSlimeActor &>(
+                    arena.spawn("minecraft:magma_cube", Vector3f(3.5f, 100.0f, 2.5f)));
+            cube.setSizeVariant(AbstractSlimeActor::SMALL_SIZE);
+            cube.removeBehaviors(arena.mOwner);
+            const int64_t prey = cube.getUniqueId();
+            require(frog.setTarget(arena.mOwner, cube.getRuntimeId()), "the managed frog rejected its prey");
+
+            auto &dolphin = arena.spawn("minecraft:dolphin", Vector3f(10.5f, 100.0f, 2.5f));
+            auto &companion = arena.spawn("minecraft:cod", Vector3f(14.5f, 100.0f, 2.5f));
+            companion.removeBehaviors(arena.mOwner);
+            require(dolphin.getComponent("minecraft:navigation.swim") != nullptr,
+                    "the managed dolphin did not load the test pack");
+            arena.mOwner.tickActors();
+            require(frog.getLevelEntity().all_of<GoalSelectorComponent>()
+                            && frog.getFlags().get(ActorFlag::EatingMob) && cube.getMotion().x < 0.0f,
+                    "the frog's registered goal did not start its tongue attack");
+            require(dolphin.getLevelEntity().all_of<GoalSelectorComponent>() && !dolphin.getNavigation().isDone(),
+                    "the dolphin's registered goal did not navigate toward its companion");
+
+            for (int32_t tick = 0; tick < 4; ++tick) {
+                ServerTickProbe::advance(arena.mOwner);
+                arena.mOwner.tickActors();
+            }
+            require(arena.mOwner.getActor(prey) == nullptr && !frog.getFlags().get(ActorFlag::EatingMob),
+                    "the registered frog goal did not finish and release its prey");
+        }
+        EntityDefinitions::loadPacks({});
+    }
+
+    void frogBreedingEnablesEggLaying(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        const NetworkIdentifier id("frog breeder", 99);
+        auto &player = arena.mOwner.getPlayers().try_emplace(id, id, 99).first->second;
+        player.moveToLevel(*arena.mLevel);
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.getInventoryManager().attach(&player, &arena.mOwner);
+        MobActor &first = arena.spawn("minecraft:frog", Vector3f(2.5f, 100.0f, 2.5f));
+        MobActor &second = arena.spawn("minecraft:frog", Vector3f(3.5f, 100.0f, 2.5f));
+        for (auto *frog: {&first, &second}) {
+            frog->startDefinition(arena.mOwner);
+            player.getInventory().setItem(0, arena.mOwner.createItemStack("minecraft:slime_ball", 1));
+            require(frog->onInteract(arena.mOwner, player) && frog->isInLove(), "a frog did not accept a slimeball");
+        }
+        BreedGoal breed(1.0f);
+        require(breed.canUse(arena.mOwner, first), "the frogs did not find each other");
+        breed.start(arena.mOwner, first);
+        for (int32_t tick = 0; tick < 60; ++tick)
+            breed.tick(arena.mOwner, first);
+        require(!first.isInLove() && !second.isInLove() && first.getComponent("minecraft:behavior.lay_egg") != nullptr,
+                "breeding did not activate egg laying");
+        for (const auto &entry: arena.mOwner.getActors())
+            require(entry.second->getTypeId() != "minecraft:tadpole", "breeding skipped frogspawn");
+    }
+
+    void breedablePackRules(const std::filesystem::path &directory) {
+        const auto packRoot = directory / "breeding-pack";
+        std::filesystem::create_directories(packRoot / "entities");
+        std::ofstream(packRoot / "entities" / "breeding.json") << R"({
+            "minecraft:entity": {
+                "description": {"identifier": "test:breeding"},
+                "components": {
+                    "minecraft:ageable": {"duration": 1200, "feed_items": "minecraft:carrot"},
+                    "minecraft:breedable": {"breed_items": "minecraft:wheat"},
+                    "minecraft:tameable": {"tame_items": "minecraft:carrot"}
+                },
+                "component_groups": {
+                    "baby": {"minecraft:is_baby": {}, "minecraft:ageable": {
+                        "duration": 0.5, "feed_items": [{"item": "minecraft:wheat"}], "grow_up": "test:grow_up"
+                    }},
+                    "gated": {"minecraft:breedable": {
+                        "breed_items": "minecraft:wheat", "require_tame": true, "require_full_health": true
+                    }},
+                    "closed": {"minecraft:breedable": {"breeds_with": {}}},
+                    "single": {"minecraft:breedable": {"breeds_with":
+                        {"mate_type": "minecraft:frog", "baby_type": "minecraft:tadpole", "minecraft:cow": {}}
+                    }},
+                    "keyed": {"minecraft:breedable": {"breeds_with": {"minecraft:frog": "test:selected_entry"}}},
+                    "array": {"minecraft:breedable": {"breeds_with": [
+                        {"mate_type": "minecraft:frog", "baby_type": "minecraft:pig", "breed_event": "test:selected_entry"},
+                        {"mate_type": "minecraft:frog", "baby_type": "minecraft:cow", "breed_event": "test:wrong_entry"}
+                    ]}},
+                    "pregnant": {"minecraft:breedable": {"causes_pregnancy": true, "breeds_with": {
+                        "mate_type": "minecraft:frog", "breed_event": "test:wrong_entry"
+                    }}}
+                },
+                "events": {
+                    "test:grow_up": {"remove": {"component_groups": ["baby"]}, "add": {"component_groups": ["grown"]}},
+                    "test:selected_entry": {"add": {"component_groups": ["selected_entry"]}},
+                    "test:wrong_entry": {"add": {"component_groups": ["wrong_entry"]}}
+                }
+            }
+        })";
+        Arena arena(directory);
+        BehaviorPack pack;
+        pack.mPath = packRoot.string();
+        EntityDefinitions::loadPacks({pack});
+        require(EntityDefinitions::find("test:breeding") != nullptr, "the breeding test pack did not load");
+
+        const NetworkIdentifier id("pack breeder", 99);
+        auto &player = arena.mOwner.getPlayers().try_emplace(id, id, 99).first->second;
+        player.moveToLevel(*arena.mLevel);
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.getInventoryManager().attach(&player, &arena.mOwner);
+        player.getInventory().setItem(0, arena.mOwner.createItemStack("minecraft:wheat", 3));
+
+        CowActor first(501, "test:breeding");
+        first.getAttributes() = ActorAttributes::createActorDefaults();
+        first.applyDefaults(arena.mOwner.getProperties().getDifficulty());
+        first.setPosition(Vector3f(2.5f, 100.0f, 2.5f));
+        first.addComponentGroup("baby");
+        require(first.onInteract(arena.mOwner, player) && first.saveNbt().getInt("AgeTicks", 0) == 1
+                        && player.getInventory().getItemInHand().mCount == 2 && !first.isInLove(),
+                "the active ageable group did not feed the baby without starting love");
+
+        CowActor reloaded(502, "test:breeding");
+        reloaded.getAttributes() = ActorAttributes::createActorDefaults();
+        reloaded.loadNbt(first.saveNbt());
+        reloaded.setUniqueId(502);
+        reloaded.moveToLevel(*arena.mLevel);
+        for (int tick = 0; tick < 8; ++tick)
+            reloaded.tick(arena.mOwner);
+        require(reloaded.hasComponentGroup("baby"), "restoring a fed baby shortened the compiled duration");
+        reloaded.tick(arena.mOwner);
+        require(!reloaded.hasComponentGroup("baby") && reloaded.hasComponentGroup("grown")
+                        && reloaded.saveNbt().getInt("AgeTicks", -1) == 0,
+                "the active growth event missed its tick or failed to reset the saved age");
+
+        reloaded.addComponentGroup("gated");
+        reloaded.onInteract(arena.mOwner, player);
+        require(!reloaded.isInLove(), "an untamed adult accepted gated breeding food");
+        require(reloaded.tameTo(arena.mOwner, player, "minecraft:tameable", false), "the fixture could not tame the adult");
+        reloaded.setHealth(reloaded.getMaxHealth() - 1.0f);
+        reloaded.onInteract(arena.mOwner, player);
+        require(!reloaded.isInLove(), "a hurt adult accepted gated breeding food");
+        reloaded.setHealth(reloaded.getMaxHealth());
+        require(reloaded.onInteract(arena.mOwner, player) && reloaded.isInLove(),
+                "the fully healed tame adult rejected its breeding food");
+        reloaded.removeComponentGroup("gated");
+        reloaded.setPosition(Vector3f(2.5f, 100.0f, 2.5f));
+        reloaded.setMotion(Vector3f(0.0f, 0.0f, 0.0f));
+
+        MobActor &frog = arena.spawn("minecraft:frog", Vector3f(3.0f, 100.0f, 2.5f));
+        frog.startDefinition(arena.mOwner);
+        player.getInventory().setItem(0, arena.mOwner.createItemStack("minecraft:slime_ball", 1));
+        require(frog.onInteract(arena.mOwner, player) && frog.isInLove(), "the mate did not enter love mode");
+        BreedGoal breed(1.0f);
+        require(!breed.canUse(arena.mOwner, reloaded) && !reloaded.getBreedable()->mHasMateRules,
+                "absent mate rules allowed another species");
+        reloaded.addComponentGroup("closed");
+        require(!breed.canUse(arena.mOwner, reloaded) && reloaded.getBreedable()->mHasMateRules,
+                "an explicit empty mate list was treated as absent");
+        reloaded.addComponentGroup("single");
+        require(breed.canUse(arena.mOwner, reloaded) && reloaded.getBreedable()->findMate("minecraft:cow") == nullptr,
+                "the single mate object was treated as a keyed list");
+        reloaded.addComponentGroup("keyed");
+        const auto *keyed = reloaded.getBreedable()->findMate("minecraft:frog");
+        require(breed.canUse(arena.mOwner, reloaded) && keyed != nullptr && keyed->mTrigger->isString(),
+                "the keyed mate object lost its direct event");
+
+        reloaded.addComponentGroup("array");
+        require(breed.canUse(arena.mOwner, reloaded), "the array rules did not select the mate");
+        int callbacks = 0;
+        arena.mOwner.getEventBus().before().mActorBreed.subscribe([&](ActorBreedBeforeEvent &event) {
+            ++callbacks;
+            require(!event.mParent.isInLove() && !event.mPartner.isInLove() && event.mBabyType == "minecraft:pig",
+                    "the breeding hook ran before clearing love or did not use the first matching mate");
+            reloaded.addComponentGroup("pregnant");
+        });
+        breed.start(arena.mOwner, reloaded);
+        for (int tick = 0; tick < 60; ++tick)
+            breed.tick(arena.mOwner, reloaded);
+        require(callbacks == 1 && reloaded.hasComponentGroup("selected_entry") && !reloaded.hasComponentGroup("wrong_entry"),
+                "the breeding hook did not reselect pregnancy while keeping the chosen mate event");
+    }
+
+    void pandaRollsForwardInTimedBounces(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &panda = arena.spawn("minecraft:panda", Vector3f(2.5f, 100.0f, 2.5f));
+        panda.getFlags().set(ActorFlag::Baby, false);
+        panda.setOnGround(true);
+        RollGoal roll(1.0f);
+        require(roll.canUse(arena.mOwner, panda), "the panda could not roll on dry ground");
+        roll.start(arena.mOwner, panda);
+        roll.tick(arena.mOwner, panda);
+        require(panda.getFlags().get(ActorFlag::Rolling) && closeTo(panda.getMotion().y, 0.27f)
+                        && closeTo(panda.getMotion().z, 0.2f),
+                "the panda did not start rolling in its facing direction");
+        for (int32_t tick = 1; tick <= 7; ++tick)
+            roll.tick(arena.mOwner, panda);
+        require(closeTo(panda.getMotion().z, 0.0f), "the roll did not pause for its second bounce");
+        for (int32_t tick = 8; tick <= 32; ++tick)
+            roll.tick(arena.mOwner, panda);
+        require(!roll.canContinueToUse(arena.mOwner, panda), "the panda rolled past the final tick");
+        roll.stop(arena.mOwner, panda);
+        require(!panda.getFlags().get(ActorFlag::Rolling), "the rolling flag remained set after the goal stopped");
+    }
+
+    void frogLaysOverSourceWater(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 0; x < 5; ++x) {
+            for (int32_t z = 0; z < 5; ++z) {
+                arena.mLevel->setBlockState(x, 98, z, BlockState("minecraft:stone"));
+                arena.mLevel->setBlockState(x, 99, z, BlockState("minecraft:water"));
+            }
+        }
+        MobActor &frog = arena.spawn("minecraft:frog", Vector3f(2.5f, 99.0f, 2.5f));
+        BaseMoveToBlockGoal::Settings move;
+        move.mSearchRange = 2;
+        move.mSearchHeight = 2;
+        move.mGoalRadius = 1.7f;
+        LayEggGoal goal(move, "minecraft:frog_spawn", {"minecraft:water"}, 1, {}, {});
+        require(goal.canUse(arena.mOwner, frog), "the frog did not find a source-water site");
+        goal.start(arena.mOwner, frog);
+        goal.tick(arena.mOwner, frog);
+        const Vector3i spawn(2, 100, 2);
+        require(arena.mLevel->getBlockState(spawn.x, spawn.y, spawn.z).mName == "minecraft:frog_spawn"
+                        && arena.mLevel->isUpdateScheduled(spawn),
+                "the frog did not lay frogspawn and schedule its hatch");
+    }
+
+    void lazyPandaRestingPoses(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &panda = arena.spawn("minecraft:panda", Vector3f(2.5f, 100.0f, 2.5f));
+        panda.setOnGround(true);
+        RandomPoseGoal sitting(ActorFlag::Sitting, 1.0f, 1.0f, 20, 40);
+        require(sitting.canUse(arena.mOwner, panda), "the panda did not sit while resting");
+        sitting.start(arena.mOwner, panda);
+        require(panda.getFlags().get(ActorFlag::Sitting) && sitting.canContinueToUse(arena.mOwner, panda),
+                "the panda did not hold its sitting pose for the minimum duration");
+        sitting.stop(arena.mOwner, panda);
+        require(!panda.getFlags().get(ActorFlag::Sitting) && !sitting.canUse(arena.mOwner, panda),
+                "the panda ignored the sitting cooldown");
+
+        RandomPoseGoal lying(ActorFlag::LyingDown, 1.0f, 1.0f, 0, 0);
+        require(lying.canUse(arena.mOwner, panda), "the panda did not lie down while resting");
+        lying.start(arena.mOwner, panda);
+        require(panda.getFlags().get(ActorFlag::LyingDown) && !lying.canContinueToUse(arena.mOwner, panda),
+                "the panda did not enter the lying pose or follow its configured stop chance");
+        lying.stop(arena.mOwner, panda);
+        require(!panda.getFlags().get(ActorFlag::LyingDown), "the panda kept lying down after the goal stopped");
+    }
+
+    void frogspawnHatches(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        Level &level = *arena.mLevel;
+        const Vector3i position(2, 101, 2);
+        level.setBlockState(2, 100, 2, BlockState("minecraft:water"));
+        level.setBlockState(2, 101, 2, BlockState("minecraft:frog_spawn"));
+        FrogSpawnBlock spawn(VanillaBlocks::FROG_SPAWN());
+        require(FrogSpawnBlock::canRestAt(level, position), "frogspawn rejected source water");
+        FrogSpawnBlock::scheduleHatch(level, position);
+        require(level.isUpdateScheduled(position), "frogspawn did not schedule its hatch");
+        spawn.onScheduledUpdate(arena.mOwner, level, position, level.getBlockState(2, 101, 2));
+        require(level.getBlockState(2, 101, 2).mName == "minecraft:air", "frogspawn remained after hatching");
+        int32_t tadpoles = 0;
+        for (const auto &entry: arena.mOwner.getActors()) {
+            if (entry.second->getTypeId() == "minecraft:tadpole")
+                ++tadpoles;
+        }
+        require(tadpoles >= 2 && tadpoles <= 6, "frogspawn hatched an invalid number of tadpoles");
+    }
 
     void effectImmunity(const std::filesystem::path &directory) {
         Arena arena(directory);
@@ -90,6 +1039,58 @@ namespace {
                 "scaffolding over air counted as descending");
     }
 
+    void snifferContinuesAfterComponentChange(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 0; x < 5; ++x) {
+            for (int32_t z = 0; z < 5; ++z)
+                arena.mLevel->setBlockState(x, 99, z, BlockState("minecraft:dirt"));
+        }
+        MobActor &sniffer = arena.spawn("minecraft:sniffer", Vector3f(2.5f, 100.0f, 2.5f));
+        const auto definition = std::unique_ptr<json::Value>(json::parse("{}"));
+        BaseMoveToBlockGoal::Settings move;
+        move.mSearchRange = 2;
+        move.mGoalRadius = 2.0f;
+        SearchAndDigGoal::DigSettings dig;
+        dig.mBlocks = {"minecraft:dirt"};
+        dig.mMinDigTicks = dig.mMaxDigTicks = 3;
+        dig.mDropTick = 2;
+        dig.mLootTable = "loot_tables/gameplay/entities/sniffer_seeds.json";
+        dig.mDigStarted = std::shared_ptr<json::Value>(json::parse(R"({"event":"on_digging_start","target":"self"})"));
+        dig.mFound = std::shared_ptr<json::Value>(json::parse(R"({"event":"on_item_found","target":"self"})"));
+        sniffer.addComponentGroup("pushable");
+        GoalSelector selector;
+        selector.addGoal(5, std::make_unique<SearchAndDigGoal>(move, dig, *definition));
+        selector.tick(arena.mOwner, sniffer);
+        require(sniffer.getFlags().get(ActorFlag::Digging)
+                        && sniffer.getComponent("minecraft:pushable_by_entity") == nullptr,
+                "a sniffer did not start digging");
+
+        GoalSelector rebuilt;
+        rebuilt.addGoal(5, std::make_unique<SearchAndDigGoal>(move, dig, *definition));
+        selector.rebuild(arena.mOwner, sniffer, std::move(rebuilt));
+        selector.tick(arena.mOwner, sniffer);
+        require(sniffer.getComponent("minecraft:behavior.timer_flag_3") != nullptr,
+                "rebuilding the goals reset the sniffer's dig progress");
+        selector.tick(arena.mOwner, sniffer);
+        require(!sniffer.getFlags().get(ActorFlag::Digging), "a sniffer kept digging after its timer ended");
+    }
+
+    void worriedPandaReactsToThunder(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &panda = arena.spawn("minecraft:panda", Vector3f(2.5f, 100.0f, 2.5f));
+        ScaredGoal fear(0, 0);
+        arena.mLevel->setRainingState(true);
+        require(!fear.canUse(arena.mOwner, panda), "rain alone scared the panda");
+        arena.mLevel->setThunderingState(true);
+        require(fear.canUse(arena.mOwner, panda), "the panda ignored thunder");
+        fear.start(arena.mOwner, panda);
+        require(panda.getFlags().get(ActorFlag::Scared), "the panda did not show its fear pose");
+        arena.mLevel->setBlockState(2, 100, 2, BlockState("minecraft:water"));
+        require(!fear.canContinueToUse(arena.mOwner, panda), "the panda remained scared in water");
+        fear.stop(arena.mOwner, panda);
+        require(!panda.getFlags().get(ActorFlag::Scared), "the panda kept its fear pose after stopping");
+    }
+
     void mobKnockbackLift(const std::filesystem::path &directory) {
         Arena arena(directory);
         MobActor &zombie = arena.spawn("minecraft:zombie", Vector3f(0.5f, 100.0f, 0.5f));
@@ -97,6 +1098,128 @@ namespace {
         zombie.knockBack(1.0f, 0.0f, 0.4f, 1.0f);
         require(closeTo(zombie.getMotion().y, 0.48f), "a mob was not lifted by 1.2 times the power");
         require(closeTo(zombie.getMotion().x, 0.4f), "the horizontal push changed");
+    }
+
+    void entitySpawnCountdownFollowsTheActor(const std::filesystem::path &directory) {
+        const auto packRoot = directory / "spawner-pack";
+        std::filesystem::create_directories(packRoot / "entities");
+        std::ofstream(packRoot / "entities" / "spawner.json") << R"({
+            "minecraft:entity": {
+                "description": {"identifier": "test:spawner"},
+                "component_groups": {
+                    "active": {"minecraft:spawn_entity": {"entities": [
+                        {"spawn_entity": "chicken", "spawn_event": "test:emerged",
+                         "min_wait_time": 0.15, "max_wait_time": 0.15, "single_use": true},
+                        {"spawn_item": "egg", "spawn_item_event": "test:blocked", "single_use": true,
+                         "min_wait_time": 0.1, "max_wait_time": 0.1,
+                         "filters": {"test": "is_family", "value": "missing_family"}},
+                        {"spawn_item": "egg", "spawn_item_event": "test:dropped", "single_use": true,
+                         "min_wait_time": 0.1, "max_wait_time": 0.1}
+                    ]}},
+                    "replacement": {"minecraft:spawn_entity": {"entities": {
+                        "min_wait_time": 0.15, "max_wait_time": 0.15
+                    }}}
+                },
+                "events": {
+                    "test:blocked": {"add": {"component_groups": ["blocked_mark"]}},
+                    "test:dropped": {"add": {"component_groups": ["dropped_mark"]}}
+                }
+            }
+        })";
+        {
+            Arena arena(directory);
+            BehaviorPack pack;
+            pack.mPath = packRoot.string();
+            EntityDefinitions::loadPacks({pack});
+            require(EntityDefinitions::find("test:spawner") != nullptr, "the spawner test pack did not load");
+            auto &owner = arena.mOwner;
+            Level &level = *arena.mLevel;
+            CowActor cow(501, "test:spawner");
+            cow.getAttributes() = ActorAttributes::createActorDefaults();
+            cow.setPosition(Vector3f(2.5f, 100.0f, 2.5f));
+            cow.moveToLevel(level);
+            cow.tick(owner);
+            require(!cow.getLevelEntity().all_of<MobEntitySpawnerComponent>(),
+                    "a mob without an active spawner allocated countdown state");
+            cow.setDimension(DimensionType::Nether);
+            cow.setDimension(DimensionType::Overworld);
+            cow.addComponentGroup("active");
+
+            const auto timers = [](const MobActor &mob) {
+                const Tag saved = mob.saveNbt();
+                const Tag *value = saved.get("SpawnEntityTimers");
+                return value == nullptr ? std::vector<int32_t>{} : value->asIntArray();
+            };
+            cow.tick(owner);
+            require(timers(cow) == std::vector<int32_t>{2, 1, 1}, "the detached countdown did not start");
+            cow.tick(owner);
+            require(timers(cow) == std::vector<int32_t>{2, 1, 1}, "the detached countdown advanced twice in one tick");
+            cow.moveToLevel(level);
+
+            {
+                CowActor restored(502, "test:spawner");
+                restored.getAttributes() = ActorAttributes::createActorDefaults();
+                restored.loadNbt(cow.saveNbt());
+                require(timers(restored) == std::vector<int32_t>{2, 1, 1},
+                        "a load did not preserve the timers before its first tick");
+                restored.moveToLevel(level);
+                restored.tick(owner);
+                require(timers(restored) == std::vector<int32_t>{1, 0, 0},
+                        "the first tick discarded the saved countdowns");
+            }
+
+            const auto state = cow.getLevelEntity().get<MobEntitySpawnerComponent>().mState;
+            {
+                Level temporary("entity-spawner-transfer", 1);
+                temporary.setWorldId(level.getWorldId());
+                cow.moveToLevel(temporary);
+                ServerTickProbe::advance(owner);
+                cow.tick(owner);
+                require(cow.getLevelEntity().get<MobEntitySpawnerComponent>().mState == state
+                                && timers(cow) == std::vector<int32_t>{1, 0, 0},
+                        "a level transfer restarted or relocated the live countdowns");
+            }
+            require(!cow.getLevelEntity(), "level teardown left the spawner attached");
+            cow.moveToLevel(level);
+            ServerTickProbe::advance(owner);
+            cow.tick(owner);
+            require(timers(cow) == std::vector<int32_t>{0, -1, -1}
+                            && cow.hasComponentGroup("dropped_mark") && !cow.hasComponentGroup("blocked_mark"),
+                    "the due item timers did not apply their filters and single-use rules");
+
+            Level destination("entity-spawner-callback", 1);
+            destination.setWorldId(level.getWorldId());
+            auto &spawnSignal = owner.getEventBus().before().mActorSpawn;
+            const uint32_t subscription = spawnSignal.subscribe([&](ActorSpawnBeforeEvent &) { cow.moveToLevel(destination); });
+            ServerTickProbe::advance(owner);
+            cow.tick(owner);
+            spawnSignal.unsubscribe(subscription);
+            require(cow.getLevelEntity().registry() == &destination.getActorRegistry()
+                            && cow.getLevelEntity().get<MobEntitySpawnerComponent>().mState == state
+                            && timers(cow) == std::vector<int32_t>{-1, -1, -1},
+                    "a spawn callback changed the destination countdown or single-use state");
+            int32_t children = 0;
+            for (const auto &entry: owner.getActors()) {
+                const auto *child = dynamic_cast<const MobActor *>(entry.second.get());
+                if (child == nullptr || child->getTypeId() != "minecraft:chicken")
+                    continue;
+
+                require(child->getSpawnEvent() == "test:emerged", "the compiled child event changed");
+                ++children;
+            }
+            require(children == 1, "the spawner did not create exactly one chicken");
+
+            cow.addComponentGroup("replacement");
+            cow.tick(owner);
+            require(timers(cow) == std::vector<int32_t>{2},
+                    "a singleton replacement did not restart timers in the same tick");
+            cow.removeComponentGroup("replacement");
+            cow.removeComponentGroup("active");
+            cow.tick(owner);
+            require(timers(cow).empty(), "removing the effective component kept active timers in the save");
+        }
+
+        EntityDefinitions::loadPacks({});
     }
 
     void drownedKnockback(const std::filesystem::path &directory) {
@@ -134,15 +1257,45 @@ int main() {
         std::filesystem::create_directories(directory);
         ServerPaths::setRoot(directory);
         EntityDefinitions::initialize();
+        allayCollectsAndReturnsMatchingItems(directory);
+        dancingAllaysDuplicateOnce(directory);
+        dolphinSurfacesForBreath(directory);
+        dolphinFollowsSwimmers(directory);
+        dolphinBreachesAtAnOpenSurface(directory);
+        dolphinGuidesToNearbyTreasure(directory);
+        axolotlPlaysDeadAfterAllowedDamage(directory);
+        foxCarriesItemsAndEatsFood(directory);
+        pandaSneezeStartlesNearbyPandas(directory);
+        camelResumesSittingAfterReload(directory);
+        foxPouncesAfterStalking(directory);
+        foxNapsWhenSafe(directory);
+        foxRaidsRipeBerriesWhenGriefingIsAllowed(directory);
+        foxDefendsItsTrustedFeeder(directory);
+        frogCroaksOnLand(directory);
+        pandaSitsAndEatsItsSnack(directory);
+        frogSwallowsPrey(directory);
+        aquaticGoalsRunThroughTheRegistry(directory);
+        turtleLaysOnSand(directory);
+        breedingMobsCanReachEggSitesFromUnderwater(directory);
+        frogBreedingEnablesEggLaying(directory);
+        pandaRollsForwardInTimedBounces(directory);
+        frogLaysOverSourceWater(directory);
+        lazyPandaRestingPoses(directory);
+        frogspawnHatches(directory);
         effectImmunity(directory);
         blockClimber(directory);
         drownedKnockback(directory);
+        worriedPandaReactsToThunder(directory);
         mobKnockbackLift(directory);
+        snifferContinuesAfterComponentChange(directory);
+        breedablePackRules(directory);
+        entitySpawnCountdownFollowsTheActor(directory);
         std::cout << "mob component checks passed\n";
     } catch (const std::exception &error) {
         std::cout << error.what() << '\n';
         result = 1;
     }
+    EntityDefinitions::loadPacks({});
     ServerPaths::setRoot(originalRoot);
     std::error_code ignored;
     std::filesystem::remove_all(directory, ignored);

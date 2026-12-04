@@ -17,6 +17,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -41,6 +42,7 @@ namespace {
         std::vector<StonecutterRecipeData> mStonecutterRecipes;
         std::vector<BrewingMixData> mPotionMixes;
         std::vector<BrewingMixData> mContainerMixes;
+        std::vector<MaterialReductionData> mMaterialReductions;
         std::deque<std::string> mStrings;
         std::unordered_map<std::string, RecipeUnlockRequirement> mUnlocking;
         bool mLoaded = false;
@@ -165,7 +167,7 @@ namespace {
     }
 
     void addRecipe(RecipeStorage &storage, const json::Value &source, int32_t width, int32_t height,
-                   const std::vector<IngredientChoice> &ingredients, size_t variant) {
+                   const std::vector<IngredientChoice> &ingredients, size_t variant, bool chemistry) {
         const json::Value *outputData = source.get("output");
         if (outputData == nullptr || outputData->mType != json::Value::Type::Array || outputData->mArray.empty())
             return;
@@ -202,16 +204,16 @@ namespace {
         storage.mRecipes.push_back({storage.store(recipeId), width, height, (uint32_t) ingredientOffset,
                                     (uint32_t) ingredients.size(), (uint32_t) outputOffset,
                                     (uint32_t) (storage.mOutputs.size() - outputOffset), storage.store(uuidValue),
-                                    priority});
+                                    priority, chemistry});
     }
 
     void addVariants(RecipeStorage &storage, const json::Value &source, int32_t width, int32_t height,
-                     const std::vector<std::vector<IngredientChoice>> &choices) {
+                     const std::vector<std::vector<IngredientChoice>> &choices, bool chemistry) {
         std::vector<IngredientChoice> selected(choices.size());
         size_t variant = 0;
         std::function<void(size_t)> visit = [&](size_t index) {
             if (index == choices.size()) {
-                addRecipe(storage, source, width, height, selected, variant++);
+                addRecipe(storage, source, width, height, selected, variant++, chemistry);
                 return;
             }
             for (const IngredientChoice &choice: choices[index]) {
@@ -222,7 +224,7 @@ namespace {
         visit(0);
     }
 
-    void loadShapedRecipe(RecipeStorage &storage, const json::Value &source, const TagMap &tags) {
+    void loadShapedRecipe(RecipeStorage &storage, const json::Value &source, const TagMap &tags, bool chemistry) {
         const json::Value *shapeData = source.get("shape");
         const json::Value *inputData = source.get("input");
         if (shapeData == nullptr || inputData == nullptr || shapeData->mType != json::Value::Type::Array
@@ -286,10 +288,11 @@ namespace {
 
         size_t variant = 0;
         for (const std::vector<IngredientChoice> &ingredients: variants)
-            addRecipe(storage, source, width, height, ingredients, variant++);
+            addRecipe(storage, source, width, height, ingredients, variant++, chemistry);
     }
 
-    void loadShapelessRecipe(RecipeStorage &storage, const json::Value &source, const TagMap &tags) {
+    void loadShapelessRecipe(RecipeStorage &storage, const json::Value &source, const TagMap &tags,
+                             bool chemistry) {
         const json::Value *inputData = source.get("input");
         if (inputData == nullptr || inputData->mType != json::Value::Type::Array)
             return;
@@ -301,7 +304,7 @@ namespace {
                 return;
             choices.push_back(std::move(parsed));
         }
-        addVariants(storage, source, 0, 0, choices);
+        addVariants(storage, source, 0, 0, choices, chemistry);
     }
 
     void loadFurnaceRecipe(RecipeStorage &storage, std::vector<FurnaceRecipeData> &target, const json::Value &source,
@@ -398,9 +401,35 @@ namespace {
             const json::Value *inputMeta = mix->get("inputMeta");
             const json::Value *reagentMeta = mix->get("reagentMeta");
             const json::Value *outputMeta = mix->get("outputMeta");
+            const json::Value *education = mix->get("education");
             target.push_back({storage.store(input->string()), inputMeta == nullptr ? -1 : inputMeta->integer(-1),
                               storage.store(reagent->string()), reagentMeta == nullptr ? -1 : reagentMeta->integer(-1),
-                              storage.store(output->string()), outputMeta == nullptr ? -1 : outputMeta->integer(-1)});
+                              storage.store(output->string()), outputMeta == nullptr ? -1 : outputMeta->integer(-1),
+                              education != nullptr && education->boolean(false)});
+        }
+    }
+
+    void loadMaterialReductions(RecipeStorage &storage, const json::Value *reducers) {
+        if (reducers == nullptr || reducers->mType != json::Value::Type::Array)
+            return;
+
+        for (const std::unique_ptr<json::Value> &reducer: reducers->mArray) {
+            const json::Value *input = reducer->get("inputId");
+            const json::Value *outputs = reducer->get("outputs");
+            if (input == nullptr || outputs == nullptr || outputs->mType != json::Value::Type::Array)
+                continue;
+
+            const json::Value *inputMeta = reducer->get("inputMeta");
+            MaterialReductionData reduction{storage.store(input->string()),
+                                            inputMeta == nullptr ? 0 : inputMeta->integer(0), {}};
+            for (const std::unique_ptr<json::Value> &output: outputs->mArray) {
+                const json::Value *item = output->get("itemId");
+                const json::Value *count = output->get("count");
+                if (item != nullptr && count != nullptr && count->integer(0) > 0)
+                    reduction.mOutputs.push_back({storage.store(item->string()), count->integer(0)});
+            }
+            if (!reduction.mOutputs.empty())
+                storage.mMaterialReductions.push_back(std::move(reduction));
         }
     }
 
@@ -479,7 +508,26 @@ namespace {
             return storage;
 
         loadBrewingMixes(storage, storage.mPotionMixes, root->get("potionMixes"));
+        // retail captures can omit the Education-only brewing recipes
+        const BrewingMixData medicineMixes[] = {
+                {"minecraft:potion", 4, "minecraft:element_20", 0, "minecraft:medicine", 0, true},
+                {"minecraft:potion", 4, "minecraft:element_27", 0, "minecraft:medicine", 1, true},
+                {"minecraft:potion", 4, "minecraft:element_47", 0, "minecraft:medicine", 2, true},
+                {"minecraft:potion", 4, "minecraft:element_83", 0, "minecraft:medicine", 3, true},
+        };
+        for (const BrewingMixData &medicine: medicineMixes) {
+            const auto existing = std::find_if(storage.mPotionMixes.begin(), storage.mPotionMixes.end(),
+                                               [&](const BrewingMixData &mix) {
+                                                   return std::string_view(mix.mInputId) == medicine.mInputId
+                                                          && mix.mInputMeta == medicine.mInputMeta
+                                                          && std::string_view(mix.mReagentId) == medicine.mReagentId
+                                                          && mix.mReagentMeta == medicine.mReagentMeta;
+                                               });
+            if (existing == storage.mPotionMixes.end())
+                storage.mPotionMixes.push_back(medicine);
+        }
         loadBrewingMixes(storage, storage.mContainerMixes, root->get("containerMixes"));
+        loadMaterialReductions(storage, root->get("materialReducers"));
 
         const TagMap tags = loadTags();
         for (const std::unique_ptr<json::Value> &recipe: recipes->mArray) {
@@ -537,13 +585,16 @@ namespace {
             if (blockName != "crafting_table")
                 continue;
 
+            // 4 and 5: the chemistry lists, sent and crafted only in a world with Education Edition features
             switch (type->integer(-1)) {
                 case 0:
-                    loadShapedRecipe(storage, *recipe, tags);
+                case 5:
+                    loadShapedRecipe(storage, *recipe, tags, type->integer(-1) == 5);
                     break;
                 case 1:
                 case 3:
-                    loadShapelessRecipe(storage, *recipe, tags);
+                case 4:
+                    loadShapelessRecipe(storage, *recipe, tags, type->integer(-1) == 4);
                     break;
                 default:
                     break;
@@ -601,17 +652,31 @@ const FurnaceRecipeData *CraftingRecipeTable::findCampfireRecipe(const std::stri
 }
 
 const BrewingMixData *CraftingRecipeTable::findBrewingMix(const std::string &inputId, int32_t inputMeta,
-                                                          const std::string &reagentId, int32_t reagentMeta) {
+                                                          const std::string &reagentId, int32_t reagentMeta,
+                                                          bool education) {
     const RecipeStorage &storage = getStorage();
     for (const BrewingMixData &mix: storage.mPotionMixes) {
-        if (inputId == mix.mInputId && metaMatches(mix.mInputMeta, inputMeta) && reagentId == mix.mReagentId
-            && metaMatches(mix.mReagentMeta, reagentMeta))
+        if ((!mix.mEducation || education) && inputId == mix.mInputId && metaMatches(mix.mInputMeta, inputMeta)
+            && reagentId == mix.mReagentId && metaMatches(mix.mReagentMeta, reagentMeta))
             return &mix;
     }
 
     for (const BrewingMixData &mix: storage.mContainerMixes) {
         if (inputId == mix.mInputId && reagentId == mix.mReagentId)
             return &mix;
+    }
+    return nullptr;
+}
+
+const std::vector<MaterialReductionData> &CraftingRecipeTable::getMaterialReductions() {
+    return getStorage().mMaterialReductions;
+}
+
+const MaterialReductionData *CraftingRecipeTable::findMaterialReduction(const std::string &inputId,
+                                                                        int32_t inputMeta) {
+    for (const MaterialReductionData &reduction: getStorage().mMaterialReductions) {
+        if (inputId == reduction.mInputId && reduction.mInputMeta == inputMeta)
+            return &reduction;
     }
     return nullptr;
 }

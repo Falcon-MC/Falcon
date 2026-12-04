@@ -2,6 +2,7 @@
 
 #include "World/Level/Vibration/GameEvent.h"
 #include "World/Actor/Mob/Hostile/WitherActor.h"
+#include "World/Actor/DamageCause.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Player/ArmorProtection.h"
 #include "World/Actor/RideSystem.h"
@@ -21,8 +22,6 @@
 #include "World/Level/Level.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "Network/Handler/ItemActorHandler.h"
-#include "Falcon/Plugin/PluginEvent.h"
-#include "Falcon/Plugin/PluginManager.h"
 #include "Protocol/Packets/ActorEventPacket.h"
 #include "Protocol/Packets/DeathInfoPacket.h"
 #include "Protocol/Packets/MovePlayerPacket.h"
@@ -45,7 +44,6 @@ namespace {
     const int THROW_PICKUP_DELAY = 40;
     const float ITEM_DROP_HEIGHT = 1.3f;
     const float EYE_HEIGHT_FACTOR = 0.9f;
-    const float PLAYER_COLLISION_HEIGHT = 1.8f;
     const float SUFFOCATION_DAMAGE = 1.0f;
 
     bool isDamageDisabledByGameRule(const GameRules &rules, const std::string &deathMessageKey) {
@@ -136,7 +134,13 @@ void ServerNetworkHandler::_handleSuffocationDamage(ServerPlayer &player) {
     if (gameType == (int32_t) GameType::Creative || gameType == (int32_t) GameType::Spectator)
         return;
 
-    if (!_isEyeInsideSolidBlock(getLevelFor(player), player.getPosition(), PLAYER_COLLISION_HEIGHT))
+    const ActorFlags &flags = player.getFlags();
+    const float height = flags.get(ActorFlag::Swimming) || flags.get(ActorFlag::Gliding)
+                                 || flags.get(ActorFlag::Crawling)
+                                 ? MovementPhysics::PLAYER_CRAWLING_HEIGHT
+                         : flags.get(ActorFlag::Sneaking) ? MovementPhysics::PLAYER_SNEAKING_HEIGHT
+                                                          : MovementPhysics::PLAYER_HEIGHT;
+    if (!_isEyeInsideSolidBlock(getLevelFor(player), player.getPosition(), height * player.getScale()))
         return;
 
     hurt(player, SUFFOCATION_DAMAGE, ActorDamageSource::environment("death.attack.inWall", player.getName()));
@@ -144,7 +148,8 @@ void ServerNetworkHandler::_handleSuffocationDamage(ServerPlayer &player) {
 
 DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, const ActorDamageSource &source) {
     const std::string &key = source.mDeathMessageKey;
-    if (!player.isSpawned() || player.isDead() || amount <= 0.0f)
+    // a hit for nothing still lands: the player flinches and is pushed, health untouched
+    if (!player.isSpawned() || player.isDead() || player.isWatchingEndCredits() || amount < 0.0f)
         return DamageResult::Ignored;
 
     const int32_t gameType = player.getGameType();
@@ -157,7 +162,14 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
     if (isDamageDisabledByGameRule(getWorldFor(player).getOverworld().getGameRules(), key))
         return DamageResult::Ignored;
 
-    if (mScriptEngine.beforeEntityHurt(player, amount, source) || amount <= 0.0f)
+    // a mob's own hit, not its projectile: the game scales it before the invulnerability window and armor
+    const MobActor *mobAttacker = dynamic_cast<const MobActor *>(source.mAttacker);
+    if (mobAttacker != nullptr && !source.mProjectile && mobAttacker->scalesDamageWithDifficulty()) {
+        // peaceful scales it to 0: the hit still lands, with its knockback and hurt animation
+        amount = DamageCause::scaleForDifficulty(amount, mProperties.getDifficulty());
+    }
+
+    if (mScriptEngine.beforeEntityHurt(player, amount, source) || amount < 0.0f)
         return DamageResult::Ignored;
 
     // inside the 10-tick invulnerability window only a stronger hit lands, dealing the difference
@@ -173,41 +185,26 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
             mob->setLastHurtMob(player.getRuntimeId());
     }
 
-    PluginEvent damageEvent;
-    damageEvent.mType = FALCON_EVENT_ENTITY_DAMAGE;
-    damageEvent.mCancellable = true;
-    damageEvent.mEntity = &player;
-    damageEvent.mAttacker = source.mAttacker;
-    damageEvent.mTarget = source.mDamager;
-    damageEvent.mAmount = amount;
-    damageEvent.mCause = key;
-    if (source.mBlock) {
-        damageEvent.mLevel = &getLevelFor(player);
-        damageEvent.mBlockPosition = *source.mBlock;
-        const auto &position = *source.mBlock;
-        if (const BlockState *block = damageEvent.mLevel->peekBlockPtr(position.x, position.y, position.z))
-            damageEvent.mBlockName = block->mName;
-    }
-    // a hit from an attacker pushes: plugins see the game's push and may change it
+    // a hit from an attacker pushes: listeners see the game's push and may change it
     float knockbackHorizontal = 0.4f;
     float knockbackVertical = 0.4f;
-    if (source.mAttacker != nullptr) {
-        damageEvent.mKnockbackHorizontal = &knockbackHorizontal;
-        damageEvent.mKnockbackVertical = &knockbackVertical;
+    EventSignal<ActorDamageBeforeEvent> &damage = mEventBus.before().mActorDamage;
+    if (damage.hasSubscribers()) {
+        ActorDamageBeforeEvent event(player, source, amount, knockbackHorizontal, knockbackVertical);
+        damage.emit(event);
+        if (source.mAttacker != nullptr && (knockbackHorizontal != 0.4f || knockbackVertical != 0.4f))
+            player.setKnockbackOverride(knockbackHorizontal, knockbackVertical);
+        if (event.isCancelled())
+            return DamageResult::Ignored;
+
+        amount = event.mDamage;
+        if (amount < 0.0f)
+            return DamageResult::Ignored;
+
+        // rechecked: a listener may have lowered the amount
+        if (cooling && player.getLastDamageAmount() >= amount)
+            return DamageResult::Ignored;
     }
-    PluginManager::getInstance().dispatch(damageEvent);
-    if (source.mAttacker != nullptr && (knockbackHorizontal != 0.4f || knockbackVertical != 0.4f))
-        player.setKnockbackOverride(knockbackHorizontal, knockbackVertical);
-    if (damageEvent.mCancelled)
-        return DamageResult::Ignored;
-
-    amount = (float) damageEvent.mAmount;
-    if (amount <= 0.0f)
-        return DamageResult::Ignored;
-
-    // rechecked: a plugin may have lowered the amount
-    if (cooling && player.getLastDamageAmount() >= amount)
-        return DamageResult::Ignored;
 
     if (source.mOrigin.has_value()) {
         Actor *knockedBack = source.mProjectile ? nullptr : source.mAttacker;
@@ -234,16 +231,11 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
         amount = ArmorProtection::apply(armor.data(), armor.size(), amount, key, source.mArmorEfficiency);
     }
 
-    if (key != "death.attack.outOfWorld" && key != "death.attack.suicide") {
-        if (const MobEffectInstance *resistance = player.getEffect(MobEffectId::Resistance))
-            amount *= 1.0f - std::min(1.0f, 0.2f * (float) resistance->level());
-    }
+    if (key != "death.attack.outOfWorld" && key != "death.attack.suicide")
+        amount = player.resistDamage(amount);
 
-    if (amount <= 0.0f)
-        return DamageResult::Ignored;
-
-    if (player.getHealth() - amount < 1.0f && key != "death.attack.outOfWorld" && key != "death.attack.suicide"
-        && TotemItem::consume(*this, player))
+    if (amount > 0.0f && player.getHealth() - amount < 1.0f && key != "death.attack.outOfWorld"
+        && key != "death.attack.suicide" && TotemItem::consume(*this, player))
         return DamageResult::Dealt;
 
     const float health = player.reduceHealth(amount);
@@ -264,6 +256,8 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
 
     _sendHealth(player);
     _broadcastEntityEvent(player, (uint8_t) EntityEventType::HurtAnimation);
+    // with the hurt event, from the one hurt
+    getLevelFor(player).postGameEvent(GameEvents::ENTITY_DAMAGE, player.getPosition(), &player);
     return DamageResult::Dealt;
 }
 
@@ -304,20 +298,14 @@ void ServerNetworkHandler::killPlayer(ServerPlayer &player, const std::string &d
                                                         : deathMessageParameters;
 
     std::string deathMessage = key;
-    PluginEvent deathEvent;
-    deathEvent.mType = FALCON_EVENT_PLAYER_DEATH;
-    deathEvent.mPlayer = &player;
-    deathEvent.mEntity = &player;
-    deathEvent.mMessage = &deathMessage;
-
-    PluginManager *plugins = PluginManager::findWithSubscribers(FALCON_EVENT_PLAYER_DEATH);
-    if (plugins == nullptr) {
+    EventSignal<PlayerDeathBeforeEvent> &death = mEventBus.before().mPlayerDeath;
+    if (!death.hasSubscribers()) {
         if (!ruleKeepsInventory) {
             _dropInventoryOnDeath(player);
             _dropExperienceOnDeath(player, player.isCreative() ? 0 : player.getExperience().getXpDropAmount());
         }
     } else {
-        _killPlayerWithPlugins(*plugins, player, deathEvent, ruleKeepsInventory);
+        _killPlayerWithListeners(death, player, deathMessage, ruleKeepsInventory);
     }
 
     player.clearSculkCatalystState();
@@ -349,9 +337,9 @@ void ServerNetworkHandler::killPlayer(ServerPlayer &player, const std::string &d
     LOG_INFO(LogAreaID::Server, "%s died", player.getName().c_str());
 }
 
-// the death of a player plugins listen to: they see what will drop and whether the player keeps it, and change it
-void ServerNetworkHandler::_killPlayerWithPlugins(PluginManager &plugins, ServerPlayer &player, PluginEvent &deathEvent,
-                                                  bool ruleKeepsInventory) {
+// the death of a player listeners hear: they see what will drop and whether the player keeps it, and change it
+void ServerNetworkHandler::_killPlayerWithListeners(EventSignal<PlayerDeathBeforeEvent> &death, ServerPlayer &player,
+                                                    std::string &deathMessage, bool ruleKeepsInventory) {
     PlayerInventory &inventory = player.getInventory();
 
     // the inventory as it was, given back when a plugin keeps it after the rule dropped it
@@ -373,15 +361,8 @@ void ServerNetworkHandler::_killPlayerWithPlugins(PluginManager &plugins, Server
     bool keepInventory = ruleKeepsInventory;
     bool keepExperience = ruleKeepsInventory;
     int32_t experience = player.isCreative() || player.isDeathExperienceTaken() ? 0 : player.getExperience().getXpDropAmount();
-    deathEvent.mDrops = &capture.mItems;
-    deathEvent.mExperience = &experience;
-    deathEvent.mKeepInventory = &keepInventory;
-    deathEvent.mKeepExperience = &keepExperience;
-    plugins.dispatch(deathEvent);
-    deathEvent.mDrops = nullptr;
-    deathEvent.mExperience = nullptr;
-    deathEvent.mKeepInventory = nullptr;
-    deathEvent.mKeepExperience = nullptr;
+    PlayerDeathBeforeEvent event(player, deathMessage, capture.mItems, experience, keepInventory, keepExperience);
+    death.emit(event);
 
     if (keepInventory && !ruleKeepsInventory) {
         for (int slot = 0; slot < PlayerInventory::CONTAINER_SIZE; ++slot)
@@ -497,6 +478,9 @@ void ServerNetworkHandler::_dropInventoryOnDeath(ServerPlayer &player) {
         inventory.setCartographyItem(slot, ItemStack::air());
     }
 
+    for (const ItemStack &item: inventory.takeChemistryItems())
+        dropOnDeath(item);
+
     for (int slot = 0; slot < PlayerInventory::TRADE_SIZE; ++slot) {
         dropOnDeath(inventory.getTradeItem(slot));
         inventory.setTradeItem(slot, ItemStack::air());
@@ -587,13 +571,17 @@ Vector3f ServerNetworkHandler::_respawnPositionFor(ServerPlayer &player, Level *
     }
 
     const Vector3i bed = player.getSpawnPoint();
-    if (!BedBlock::isValidAt(overworld, bed)) {
+    const Vector3i &previous = player.getSpawnStandPosition();
+    const Vector3f previousPosition((float) previous.x + 0.5f, (float) previous.y, (float) previous.z + 0.5f);
+    Vector3i stand;
+    if (!BedBlock::isValidAt(overworld, bed) || !BedBlock::findStandUpPosition(overworld, bed, previousPosition, stand)) {
         player.clearSpawnPoint();
         player.sendTranslation("§7%tile.bed.notValid", {});
         return overworld.getSpawnPositionForPlayer();
     }
 
-    return Vector3f((float) bed.x + 0.5f, (float) bed.y + BED_HEIGHT, (float) bed.z + 0.5f);
+    const bool onBed = BedBlock::matches(overworld.getBlockState(stand.x, stand.y, stand.z).mName);
+    return Vector3f((float) stand.x + 0.5f, (float) stand.y + (onBed ? BED_HEIGHT : 0.0f), (float) stand.z + 0.5f);
 }
 
 void ServerNetworkHandler::_respawnPlayer(ServerPlayer &player) {
@@ -604,14 +592,17 @@ void ServerNetworkHandler::_respawnPlayer(ServerPlayer &player) {
     std::optional<Vector3i> anchor;
     Vector3f spawn = _respawnPositionFor(player, destination, anchor);
 
-    PluginEvent respawnEvent;
-    respawnEvent.mType = FALCON_EVENT_PLAYER_RESPAWN;
-    respawnEvent.mPlayer = &player;
-    respawnEvent.mTo = spawn;
-    PluginManager::getInstance().dispatch(respawnEvent);
-    // a plugin position carries no dimension: it is an overworld one, and the anchor was not used
-    if (respawnEvent.mToChanged) {
-        spawn = respawnEvent.mTo;
+    bool spawnChanged = false;
+    EventSignal<PlayerRespawnBeforeEvent> &respawning = mEventBus.before().mPlayerRespawn;
+    if (respawning.hasSubscribers()) {
+        PlayerRespawnBeforeEvent event(player, spawn);
+        respawning.emit(event);
+        spawnChanged = event.mSpawnChanged;
+        if (spawnChanged)
+            spawn = event.mSpawn;
+    }
+    // a listener's position carries no dimension: it is an overworld one, and the anchor was not used
+    if (spawnChanged) {
         destination = &getWorldFor(player).getOverworld();
     } else if (anchor.has_value()) {
         RespawnAnchorBlock::addCharge(*this, *destination, *anchor, -1);
@@ -622,6 +613,7 @@ void ServerNetworkHandler::_respawnPlayer(ServerPlayer &player) {
 
     player.setDead(false);
     player.grantSpawnInvulnerability();
+    player.resetHunger();
     player.setHealth(player.getMaxHealth());
     player.teleport(spawn);
     player.markTeleported();
@@ -655,4 +647,8 @@ void ServerNetworkHandler::_respawnPlayer(ServerPlayer &player) {
     _sendChunks(player);
 
     LOG_INFO(LogAreaID::Server, "%s respawned at %.2f %.2f %.2f", player.getName().c_str(), spawn.x, spawn.y, spawn.z);
+
+    // world.afterEvents.playerSpawn fires on every respawn too, with initialSpawn false
+    PlayerSpawnAfterEvent spawnEvent(player, false);
+    mEventBus.after().mPlayerSpawn.emit(spawnEvent);
 }

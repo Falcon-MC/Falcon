@@ -1,5 +1,6 @@
 #include "World/Level/Chunk/ChunkWorker.h"
 
+#include "World/Level/Block/PortalBlock.h"
 #include "World/Level/LevelGen/GeneratorChunkSource.h"
 #include "World/Level/LevelGen/ChunkGenerator.h"
 #include "World/Level/Storage/LevelStorage.h"
@@ -14,8 +15,27 @@
 #include <pthread/qos.h>
 #endif
 #include <sched.h>
+#ifdef __linux__
+#include <cerrno>
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
+
+struct SavedPortalSearch {
+    Vector3i mOrigin;
+    int32_t mMinY;
+    int32_t mMaxY;
+    std::vector<std::pair<int32_t, int32_t>> mColumns;
+    std::promise<std::vector<Vector3i>> mResult;
+};
 
 namespace {
+#ifdef __linux__
+    const int WORKER_NICE_OFFSET = 10;
+    const int LOWEST_NICE = 19;
+#endif
+
     // lower quarter of the scheduling range: generation and storage never starve the tick thread
     void lowerCurrentThreadPriority() {
 #ifdef __APPLE__
@@ -23,6 +43,19 @@ namespace {
         // workers on the efficiency cores and halved generation
         if (pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0) == 0)
             return;
+#endif
+#ifdef __linux__
+        // normal threads have a 0..0 priority range there: the code below changes nothing; nice is per thread
+        // added to the inherited nice: an absolute value does nothing at that value and raises a server above it
+        const id_t thread = (id_t) syscall(SYS_gettid);
+        errno = 0;
+        const int inherited = getpriority(PRIO_PROCESS, thread);
+        if (errno == 0) {
+            if (inherited >= LOWEST_NICE)
+                return;
+            if (setpriority(PRIO_PROCESS, thread, std::min(inherited + WORKER_NICE_OFFSET, LOWEST_NICE)) == 0)
+                return;
+        }
 #endif
         sched_param parameters;
         int policy = 0;
@@ -42,7 +75,7 @@ namespace {
 
 ChunkWorker::ChunkWorker(const ChunkGenerator &generator, LevelStorage &storage)
         : mGenerator(generator), mStorage(storage), mRunning(false), mDiscardGeneration(false), mGeneratedCount(0),
-          mLoadedCount(0), mSavedCount(0), mPopulatedCount(0) {}
+          mLoadedCount(0), mSavedCount(0), mPopulatedCount(0), mLastGeneration(std::chrono::steady_clock::now()) {}
 
 ChunkWorker::~ChunkWorker() {
     stop();
@@ -60,23 +93,13 @@ void ChunkWorker::start(size_t threadCount) {
         mQueues.push_back(std::unique_ptr<TaskQueue<ChunkTask>>(new TaskQueue<ChunkTask>()));
 
     mSources.clear();
-    mSources.reserve(count);
     mTerrainCache.reset(new TerrainCache(mGenerator));
-    mTerrainCache->setStoredLoader([this](LevelChunk &chunk) {
-        if (!mStorage.isOpen() || !mStorage.loadChunk(chunk) || !chunk.isPopulated())
-            return false;
-        // spills parked in storage belong to it: the chunk applies them on load
-        for (const GeneratedBlockChange &change: mStorage.loadPendingBlockChanges(chunk.getX(), chunk.getZ())) {
-            if (change.mY >= LevelChunk::MIN_Y && change.mY <= LevelChunk::MAX_Y)
-                chunk.setBlock(change.mX & 15, change.mY, change.mZ & 15, change.mLayer, *change.mState);
-        }
-        if (!chunk.hasHeightmap())
-            LightSystem::computeHeightmap(chunk);
-        return true;
-    });
-    for (size_t i = 0; i < count; ++i)
-        mSources.push_back(std::unique_ptr<GeneratorChunkSource>(
-                new GeneratorChunkSource(mGenerator.getSeed(), mGenerator.getDimensionType(), *mTerrainCache)));
+    if (mGenerator.hasDecoration()) {
+        mSources.reserve(count);
+        for (size_t i = 0; i < count; ++i)
+            mSources.push_back(std::unique_ptr<GeneratorChunkSource>(
+                    new GeneratorChunkSource(mGenerator.getSeed(), mGenerator.getDimensionType(), *mTerrainCache)));
+    }
 
     mRunning.store(true);
     mDiscardGeneration.store(false);
@@ -145,7 +168,6 @@ bool ChunkWorker::requestLoad(int32_t chunkX, int32_t chunkZ, std::vector<Genera
     task.mZ = chunkZ;
     task.mChanges = std::move(parked);
     parked.clear();
-    mTerrainCache->expectDecoration(chunkX, chunkZ);
     mQueues[_queueIndexFor(chunkX, chunkZ)]->push(std::move(task));
     return true;
 }
@@ -212,7 +234,6 @@ bool ChunkWorker::requestPopulate(std::unique_ptr<LevelChunk> chunk) {
     task.mX = chunk->getX();
     task.mZ = chunk->getZ();
     task.mChunk = std::move(chunk);
-    mTerrainCache->expectDecoration(task.mX, task.mZ);
     mQueues[_queueIndexFor(task.mX, task.mZ)]->push(std::move(task));
     return true;
 }
@@ -234,26 +255,89 @@ ChunkWorker::requestPersistChanges(int32_t chunkX, int32_t chunkZ, std::vector<G
     return result;
 }
 
-std::future<void> ChunkWorker::requestEraseEntities(std::vector<int64_t> uniqueIds) {
+std::future<bool> ChunkWorker::requestEraseEntities(std::vector<int64_t> uniqueIds) {
     ChunkTask task;
     task.mKind = ChunkTask::Kind::EraseEntities;
     task.mEntityIds = std::move(uniqueIds);
-    task.mBarrier = std::make_shared<std::promise<void>>();
-    std::future<void> done = task.mBarrier->get_future();
+    task.mEntityEraseResult = std::make_shared<std::promise<bool>>();
+    std::future<bool> done = task.mEntityEraseResult->get_future();
     if (mQueues.empty() || !mRunning.load()) {
-        for (const int64_t uniqueId: task.mEntityIds)
-            mStorage.eraseEntity(uniqueId);
-        task.mBarrier->set_value();
+        task.mEntityEraseResult->set_value(mStorage.eraseEntities(task.mEntityIds));
         return done;
     }
     mQueues[0]->push(std::move(task));
     return done;
 }
 
+std::future<std::vector<Vector3i>> ChunkWorker::requestSavedPortals(
+        const Vector3i &origin, int32_t minY, int32_t maxY, std::vector<std::pair<int32_t, int32_t>> columns) {
+    static constexpr size_t MAX_SEARCHES = 2;
+    if (!mRunning.load() || mDiscardGeneration.load() || mOutstandingPortalSearches.load() >= MAX_SEARCHES)
+        return {};
+
+    ChunkTask task;
+    task.mKind = ChunkTask::Kind::SearchSavedPortals;
+    task.mPortalSearch = std::make_shared<SavedPortalSearch>(origin, minY, maxY, std::move(columns));
+    auto result = task.mPortalSearch->mResult.get_future();
+    mOutstandingPortalSearches.fetch_add(1);
+    mQueues[_queueIndexFor(origin.x >> 4, origin.z >> 4)]->push(std::move(task));
+    return result;
+}
+
 std::vector<ChunkLoadResult> ChunkWorker::drainCompleted() {
     auto results = mCompleted.drain();
     mOutstandingGeneration.fetch_sub(results.size());
+
+    const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+    if (mOutstandingGeneration.load() != 0 || !results.empty()) {
+        mLastGeneration = now;
+        mCachesReleased = false;
+    } else if (!mCachesReleased && mTerrainCache != nullptr && now - mLastGeneration >= CACHE_IDLE_RELEASE) {
+        mTerrainCache->clear();
+        mCachesReleased = true;
+    }
     return results;
+}
+
+uint64_t ChunkWorker::getTerrainGenerations() const {
+    return mTerrainCache == nullptr ? 0 : mTerrainCache->getTerrainGenerations();
+}
+
+uint64_t ChunkWorker::getDecorationCount() const {
+    return mTerrainCache == nullptr ? 0 : mTerrainCache->getDecorationCount();
+}
+
+void ChunkWorker::_shareNeeds(int32_t chunkX, int32_t chunkZ, size_t sourceIndex) {
+    if (mQueues.size() < 2 || sourceIndex >= mSources.size())
+        return;
+
+    // only to idle workers: busy ones build what their own chunks need, mostly the same
+    std::vector<size_t> idle;
+    for (size_t queue = 0; queue < mQueues.size(); queue++) {
+        if (queue != sourceIndex && mQueues[queue]->empty())
+            idle.push_back(queue);
+    }
+    if (idle.empty())
+        return;
+
+    const std::vector<GeneratorChunkSource::Need> needs = mSources[sourceIndex]->missing(chunkX, chunkZ);
+    // reversed onto the fronts: each queue takes its share in order, terrain first
+    size_t next = 0;
+    for (auto need = needs.rbegin(); need != needs.rend(); ++need) {
+        ChunkTask task;
+        task.mKind = ChunkTask::Kind::Prepare;
+        task.mX = need->mX;
+        task.mZ = need->mZ;
+        task.mPrepareDecoration = need->mDecoration;
+        mQueues[idle[next++ % idle.size()]]->pushFront(std::move(task));
+    }
+    // this worker builds the terrain in the same order, skipping what the others build; its own chunk's
+    // decorations then take the free ones first
+    for (const GeneratorChunkSource::Need &need: needs) {
+        if (need.mDecoration)
+            break;
+        mSources[sourceIndex]->prepare(need);
+    }
 }
 
 size_t ChunkWorker::getPendingTaskCount() const {
@@ -264,39 +348,18 @@ size_t ChunkWorker::getPendingTaskCount() const {
     return total;
 }
 
-bool ChunkWorker::_defer(ChunkTask &task) {
-    if (!mTerrainCache->awaitsEarlierNeighbour(task.mX, task.mZ))
-        return false;
-
-    const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
-    if (!task.mDeferred) {
-        task.mDeferred = true;
-        task.mDeferredSince = now;
-    }
-    return now - task.mDeferredSince < MAX_DECORATION_DEFERRAL;
-}
-
-bool ChunkWorker::_processLoad(ChunkTask &task, size_t sourceIndex) {
+void ChunkWorker::_processLoad(ChunkTask &task, size_t sourceIndex) {
     std::unique_ptr<LevelChunk> chunk(new LevelChunk(task.mX, task.mZ));
     chunk->setDimension(mGenerator.getDimensionType());
 
-    if (!task.mMissing && mStorage.isOpen() && mStorage.loadChunk(*chunk)) {
+    if (mStorage.isOpen() && mStorage.loadChunk(*chunk)) {
         mLoadedCount.fetch_add(1);
         _finishChunk(std::move(chunk), sourceIndex, false, false, std::move(task.mChanges));
-        return true;
-    }
-
-    task.mMissing = true;
-    if (_defer(task)) {
-        // the wait for the neighbour goes into terrain the decoration needs anyway
-        if (sourceIndex < mSources.size())
-            mSources[sourceIndex]->prewarmArea(task.mX, task.mZ);
-        return false;
+        return;
     }
 
     mGeneratedCount.fetch_add(1);
     _finishChunk(std::move(chunk), sourceIndex, false, true, std::move(task.mChanges));
-    return true;
 }
 
 void ChunkWorker::_finishChunk(std::unique_ptr<LevelChunk> chunk, size_t sourceIndex, bool replacesResident,
@@ -323,28 +386,30 @@ void ChunkWorker::_finishChunk(std::unique_ptr<LevelChunk> chunk, size_t sourceI
         }
     };
 
-    if (generated && sourceIndex >= mSources.size()) {
+    if (!mGenerator.hasDecoration()) {
+        if (generated)
+            mGenerator.generate(*chunk);
+        const bool wasUnpopulated = !chunk->isPopulated();
+        chunk->setPopulated(true);
+        applySpilled();
+        if (wasUnpopulated)
+            chunk->markDirty();
+    } else if (generated && sourceIndex >= mSources.size()) {
         *chunk = mTerrainCache->terrain(result.mX, result.mZ);
         applySpilled();
     } else if (!chunk->isPopulated() && sourceIndex < mSources.size()) {
-        std::vector<GeneratedBlockChange> &overflow = result.mOverflowChanges;
         std::vector<Tag> blockActors;
         std::vector<Tag> entities;
-        // spills predate this decoration: under its features, as the game wrote them into the chunk before
         if (generated) {
-            uint64_t base = 0;
-            const uint64_t own = mSources[sourceIndex]->populateGenerated(*chunk, spilled, overflow, blockActors,
-                                                                          entities, base);
-            chunk->setDecorationSequence(base, own);
+            _shareNeeds(result.mX, result.mZ, sourceIndex);
+            *chunk = mSources[sourceIndex]->generate(result.mX, result.mZ, blockActors, entities);
         } else {
-            applySpilled();
             if (!chunk->hasHeightmap())
                 LightSystem::computeHeightmap(*chunk);
-            const uint64_t own = mSources[sourceIndex]->populate(*chunk, overflow, blockActors, entities);
-            // decorated from its own copy, not the cache's: holds no other decoration
-            chunk->setDecorationSequence(own - 1, own);
+            mSources[sourceIndex]->populate(*chunk, blockActors, entities);
         }
-        chunk->setPopulated(true);
+        // spills of an older world, whose neighbours' decorations wrote into absent chunks
+        applySpilled();
         chunk->markDirty();
         mPopulatedCount.fetch_add(1);
 
@@ -423,20 +488,11 @@ void ChunkWorker::_processPersistChanges(ChunkTask &task) {
     task.mChangesResult.reset();
 }
 
-void ChunkWorker::_requeue(TaskQueue<ChunkTask> &queue, ChunkTask &task, size_t &deferredInRow) {
-    // every queued task deferred since the last one ran: wait for a decoration to end instead of spinning
-    if (++deferredInRow > queue.size())
-        mTerrainCache->waitForDecoration(DEFERRAL_POLL);
-    queue.push(std::move(task));
-    task = ChunkTask();
-}
-
 void ChunkWorker::_run(size_t queueIndex) {
     lowerCurrentThreadPriority();
 
     TaskQueue<ChunkTask> &queue = *mQueues[queueIndex];
     ChunkTask task;
-    size_t deferredInRow = 0;
 
     while (queue.waitPop(task)) {
         if (task.mKind == ChunkTask::Kind::Barrier) {
@@ -448,19 +504,53 @@ void ChunkWorker::_run(size_t queueIndex) {
             _processPersistChanges(task);
             continue;
         }
-        if (task.mKind == ChunkTask::Kind::EraseEntities) {
-            for (const int64_t uniqueId: task.mEntityIds)
-                mStorage.eraseEntity(uniqueId);
-            task.mEntityIds.clear();
-            task.mBarrier->set_value();
-            task.mBarrier.reset();
+        // no credit: dropped when generation is discarded
+        if (task.mKind == ChunkTask::Kind::Prepare) {
+            if (!mDiscardGeneration.load()
+                && !mSources[queueIndex]->prepare({task.mX, task.mZ, task.mPrepareDecoration})) {
+                // behind the rest of the queue; alone, after the next decoration ends instead of spinning
+                if (queue.empty())
+                    mTerrainCache->awaitDecoration(PREPARE_RETRY);
+                queue.push(std::move(task));
+                task = ChunkTask();
+            }
             continue;
         }
-        const bool decorates = task.mKind == ChunkTask::Kind::Load || task.mKind == ChunkTask::Kind::Populate;
+        if (task.mKind == ChunkTask::Kind::EraseEntities) {
+            bool saved = false;
+            try {
+                saved = mStorage.eraseEntities(task.mEntityIds);
+            } catch (...) {
+                saved = false;
+            }
+            task.mEntityEraseResult->set_value(saved);
+            continue;
+        }
+        if (task.mKind == ChunkTask::Kind::SearchSavedPortals) {
+            std::shared_ptr<SavedPortalSearch> search = std::move(task.mPortalSearch);
+            try {
+                std::vector<Vector3i> portals;
+                for (const auto &[x, z]: search->mColumns) {
+                    if (mDiscardGeneration.load())
+                        break;
+
+                    LevelChunk chunk(x, z);
+                    chunk.setDimension(mGenerator.getDimensionType());
+                    if (!mStorage.loadChunk(chunk))
+                        continue;
+
+                    if (auto portal = PortalBlock::findPortalInChunk(chunk, search->mOrigin, search->mMinY, search->mMaxY))
+                        portals.push_back(*portal);
+                }
+                search->mResult.set_value(std::move(portals));
+            } catch (...) {
+                search->mResult.set_exception(std::current_exception());
+            }
+            mOutstandingPortalSearches.fetch_sub(1);
+            continue;
+        }
         // saves never dropped: player changes would be lost
         if (task.mKind != ChunkTask::Kind::Save && mDiscardGeneration.load()) {
-            if (decorates)
-                mTerrainCache->finishDecoration(task.mX, task.mZ);
             // parked blocks of a dropped load exist nowhere else: back to the main thread for the final save;
             // the result returns the generation credit
             if (task.mKind == ChunkTask::Kind::Load && !task.mChanges.empty()) {
@@ -477,24 +567,12 @@ void ChunkWorker::_run(size_t queueIndex) {
             continue;
         }
 
-        // the game decorates two chunks side by side in TerrainCache::decorationClass order: a later class waits,
-        // behind the other tasks of its queue
-        if (task.mKind == ChunkTask::Kind::Populate && _defer(task)) {
-            _requeue(queue, task, deferredInRow);
-            continue;
-        }
-        if (task.mKind == ChunkTask::Kind::Load && !_processLoad(task, queueIndex)) {
-            _requeue(queue, task, deferredInRow);
-            continue;
-        }
-        deferredInRow = 0;
-
-        if (task.mKind == ChunkTask::Kind::Populate)
+        if (task.mKind == ChunkTask::Kind::Load)
+            _processLoad(task, queueIndex);
+        else if (task.mKind == ChunkTask::Kind::Populate)
             _finishChunk(std::move(task.mChunk), queueIndex, true, false, std::move(task.mChanges));
         else if (task.mKind == ChunkTask::Kind::Save)
             _processSave(task);
-        if (decorates)
-            mTerrainCache->finishDecoration(task.mX, task.mZ);
 
         task.mChunk.reset();
         task.mChanges.clear();

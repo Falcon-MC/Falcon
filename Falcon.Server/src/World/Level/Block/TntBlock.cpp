@@ -21,6 +21,7 @@ FALCON_REGISTER_BLOCK(TntBlock, 410);
 #include <random>
 
 namespace {
+    const char *const UNDERWATER_TNT = "minecraft:underwater_tnt";
     const float PRIME_HORIZONTAL_MOTION = 0.02f;
     const float PRIME_VERTICAL_MOTION = 0.2f;
     const char *ARROW = "minecraft:arrow";
@@ -42,18 +43,26 @@ namespace {
 }
 
 bool TntBlock::matches(const std::string &identifier) {
-    return identifier == "minecraft:tnt";
+    return identifier == "minecraft:tnt" || identifier == UNDERWATER_TNT;
 }
 
-void TntBlock::prime(ServerNetworkHandler &owner, Level &level, const Vector3i &position, int32_t fuse) {
+void TntBlock::primeByExplosion(ServerNetworkHandler &owner, Level &level, const Vector3i &position, int32_t fuse) {
+    const bool underwater = level.getBlockState(position.x, position.y, position.z).mName == UNDERWATER_TNT;
     const BlockState air("minecraft:air");
     level.setBlockState(position.x, position.y, position.z, air);
     BlockActionHandler::broadcastBlockUpdate(owner, level, position,
                                              level.getBlockState(position.x, position.y, position.z));
 
     const Vector3f spawnPosition((float) position.x + 0.5f, (float) position.y, (float) position.z + 0.5f);
-    owner.spawnPrimedTnt(level, spawnPosition, primeMotion(), fuse);
+    owner.spawnPrimedTnt(level, spawnPosition, primeMotion(), fuse, underwater);
     owner.playNamedSound(level, PlaySoundName::FUSE, spawnPosition, 1.0f, 1.0f);
+}
+
+void TntBlock::prime(ServerNetworkHandler &owner, Level &level, const Vector3i &position, int32_t fuse,
+                     Actor *igniter) {
+    primeByExplosion(owner, level, position, fuse);
+    level.postGameEvent(GameEvents::PRIME_FUSE,
+                        Vector3f((float) position.x + 0.5f, (float) position.y, (float) position.z + 0.5f), igniter);
 }
 
 // TntBlock::dispense: refused while tntexplodes is off (the game reads game rule
@@ -64,7 +73,8 @@ bool TntBlock::dispense(const DispenseSource &source) const {
 
     const Vector3f spawnPosition(std::floor(source.mPosition.x) + 0.5f, std::floor(source.mPosition.y) + 0.5f,
                                  std::floor(source.mPosition.z) + 0.5f);
-    if (source.mOwner.spawnPrimedTnt(source.mLevel, spawnPosition, primeMotion(), PrimedTntActor::DEFAULT_FUSE)
+    if (source.mOwner.spawnPrimedTnt(source.mLevel, spawnPosition, primeMotion(), PrimedTntActor::DEFAULT_FUSE,
+                                     getIdentifier() == UNDERWATER_TNT)
         == nullptr)
         return false;
 
@@ -88,19 +98,19 @@ bool TntBlock::onInteract(ServerNetworkHandler &owner, ServerPlayer &player, con
 
     if (identifier == "minecraft:flint_and_steel") {
         owner.damagePlayerHeldItem(player, 1);
-        prime(owner, level, position, PrimedTntActor::DEFAULT_FUSE);
+        prime(owner, level, position, PrimedTntActor::DEFAULT_FUSE, &player);
         return true;
     }
 
     if (identifier == "minecraft:fire_charge") {
         player.consumeOneHeldItem();
-        prime(owner, level, position, PrimedTntActor::DEFAULT_FUSE);
+        prime(owner, level, position, PrimedTntActor::DEFAULT_FUSE, &player);
         return true;
     }
 
     if (ItemEnchantments::getLevel(held, EnchantmentIds::FIRE_ASPECT) > 0) {
         owner.damagePlayerHeldItem(player, 1);
-        prime(owner, level, position, PrimedTntActor::DEFAULT_FUSE);
+        prime(owner, level, position, PrimedTntActor::DEFAULT_FUSE, &player);
         return true;
     }
 
@@ -117,6 +127,6 @@ bool TntBlock::onProjectileHit(ServerNetworkHandler &owner, Level &level, const 
     if (identifier != SMALL_FIREBALL && !burningArrow)
         return false;
 
-    prime(owner, level, position, PrimedTntActor::DEFAULT_FUSE);
+    prime(owner, level, position, PrimedTntActor::DEFAULT_FUSE, &projectile);
     return true;
 }

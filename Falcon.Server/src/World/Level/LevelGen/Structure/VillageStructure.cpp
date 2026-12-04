@@ -28,6 +28,7 @@
 #include "World/Level/LevelGen/Biome/BiomeChunkGenDataRegistry.h"
 #include "World/Level/LevelGen/ChunkGenerator.h"
 #include "World/Level/LevelGen/Feature/BlockManager.h"
+#include "World/Level/LevelGen/GeneratorChunkSource.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/DecorationSupport.h"
 #include "World/Level/LevelGen/Overworld/Feature/FeatureRandom.h"
 #include "World/Level/LevelGen/Overworld/Feature/OverworldRulePlacer.h"
@@ -599,8 +600,8 @@ void VillageStructure::addBeard(const ChunkGenerator &generator, int32_t chunkX,
                 continue;
 
             const JigsawBox &box = piece.mBox;
-            beard.addPiece(chunkX, chunkZ,
-                           {box.mMinX, box.mMinY, box.mMinZ, box.mMaxX, box.mMaxY, box.mMaxZ, piece.mGroundLevelDelta});
+            beard.addVillagePiece(chunkX, chunkZ, {box.mMinX, box.mMinY, box.mMinZ, box.mMaxX, box.mMaxY, box.mMaxZ},
+                                  box.mMinY + piece.mGroundLevelDelta);
         }
     }
 }
@@ -617,14 +618,27 @@ void VillageStructure::place(const ChunkGenerator &generator, Level &level, Leve
         if (!reaches)
             continue;
 
+        // each neighbour places its own share; shapes connect across chunk borders
+        std::map<Position, BlockState> around;
+        std::map<Position, BlockState> earlier;
+        const int32_t ownClass = TerrainCache::decorationClass(chunk.getX(), chunk.getZ());
+        for (int32_t dx = -1; dx <= 1; ++dx) {
+            for (int32_t dz = -1; dz <= 1; ++dz) {
+                if (dx == 0 && dz == 0)
+                    continue;
+                ChunkShare next = placeInChunk(generator, *pieces, chunk.getX() + dx, chunk.getZ() + dz, terrain);
+                around.insert(next.mBlocks.begin(), next.mBlocks.end());
+                if (TerrainCache::decorationClass(chunk.getX() + dx, chunk.getZ() + dz) < ownClass)
+                    earlier.insert(next.mBlocks.begin(), next.mBlocks.end());
+            }
+        }
+
         BlockManager features(level);
         features.setOverflowSink(chunk.getX(), chunk.getZ(), overflow);
-        // the parts in chunks post-processed earlier read their blocks, the others the terrain
-        const Neighbours neighbours = [&level, &chunk](int32_t x, int32_t y, int32_t z) -> const BlockState * {
-            if ((x >> 4) == chunk.getX() && (z >> 4) == chunk.getZ())
-                return nullptr;
-            LevelChunk *other = level.peekChunkPtr(x >> 4, z >> 4);
-            return other != nullptr && other->isPopulated() ? &other->getBlock(x & 15, y, z & 15) : nullptr;
+        // the game takes neighbours in any order: here the earlier classes hold their share, the others the terrain
+        const Neighbours neighbours = [&earlier](int32_t x, int32_t y, int32_t z) -> const BlockState * {
+            const auto found = earlier.find({x, y, z});
+            return found != earlier.end() ? &found->second : nullptr;
         };
         ChunkShare own = placeInChunk(generator, *pieces, chunk.getX(), chunk.getZ(), terrain, &features, &neighbours);
         // the template blocks a later feature piece replaced
@@ -634,34 +648,14 @@ void VillageStructure::place(const ChunkGenerator &generator, Level &level, Leve
             entry = now != nullptr && !(*now == entry->second) ? own.mBlocks.erase(entry) : std::next(entry);
         }
 
-        // shapes connect across chunk borders
-        std::map<Position, BlockState> around = own.mBlocks;
-        std::vector<std::pair<LevelChunk *, ChunkShare>> staged;
-        for (int32_t dx = -1; dx <= 1; ++dx) {
-            for (int32_t dz = -1; dz <= 1; ++dz) {
-                if (dx == 0 && dz == 0)
-                    continue;
-                // a decorated neighbour placed its own share: read as it is, never rewritten
-                LevelChunk *neighbourChunk = level.peekChunkPtr(chunk.getX() + dx, chunk.getZ() + dz);
-                if (neighbourChunk != nullptr && neighbourChunk->isPopulated())
-                    continue;
-
-                ChunkShare next = placeInChunk(generator, *pieces, chunk.getX() + dx, chunk.getZ() + dz, terrain);
-                around.insert(next.mBlocks.begin(), next.mBlocks.end());
-                if (neighbourChunk != nullptr)
-                    staged.emplace_back(neighbourChunk, std::move(next));
-            }
-        }
+        around.insert(own.mBlocks.begin(), own.mBlocks.end());
 
         const auto neighbour = [&](int32_t x, int32_t y, int32_t z) -> BlockState {
             const BlockState *placed = features.getCachedBlock(x, y, z);
             if (placed != nullptr)
                 return *placed;
             const auto found = around.find({x, y, z});
-            if (found != around.end())
-                return found->second;
-            const BlockState *decorated = neighbours(x, y, z);
-            return decorated != nullptr ? *decorated : terrain.getBlock(x, y, z);
+            return found != around.end() ? found->second : terrain.getBlock(x, y, z);
         };
         const auto shape = [&](const ChunkShare &share) {
             std::vector<std::pair<Position, BlockState>> blocks;
@@ -681,10 +675,6 @@ void VillageStructure::place(const ChunkGenerator &generator, Level &level, Leve
 
         // shaped before the manager is applied: it holds the final blocks of this chunk
         const std::vector<std::pair<Position, BlockState>> shapedOwn = shape(own);
-        // neighbour features then meet the village whatever the post process order
-        for (const auto &entry: staged)
-            write(*entry.first, shape(entry.second));
-
         features.applySubChunkUpdate();
         write(chunk, shapedOwn);
 

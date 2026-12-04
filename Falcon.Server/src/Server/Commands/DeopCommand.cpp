@@ -7,13 +7,32 @@ DeopCommand::DeopCommand(ServerNetworkHandler &handler)
 
 bool DeopCommand::execute(CommandOrigin &sender, const std::vector<std::string> &arguments) {
     if (arguments.empty()) {
-        sender.sendTranslation("commands.generic.usage", {getUsage()});
+        sendUsageError(sender);
         return false;
     }
 
-    mHandler.getOpList().removeOp(arguments[0]);
+    // a selector names the online players it picks: the list keeps their names, never "@a" itself
+    if (arguments[0].rfind('@', 0) == 0) {
+        const std::vector<ServerPlayer *> targets = mHandler.resolveTargets(sender, arguments[0]);
+        if (targets.empty()) {
+            sender.sendTranslation("commands.generic.noTargetMatch", {});
+            return false;
+        }
+        for (ServerPlayer *target: targets) {
+            const std::string name = target->getName();
+            if (!target->getXuid().empty())
+                mHandler.getOpList().removeOp(name, target->getXuid());
+            mHandler.setPlayerOp(*target, false);
+            sender.sendTranslation("commands.deop.success", {name});
+        }
+        return true;
+    }
 
     ServerPlayer *target = mHandler.getPlayerByExactName(arguments[0]);
+    if (target == nullptr)
+        mHandler.getOpList().removeOp(arguments[0]);
+    else if (!target->getXuid().empty())
+        mHandler.getOpList().removeOp(target->getName(), target->getXuid());
     if (target != nullptr)
         mHandler.setPlayerOp(*target, false);
 
@@ -29,7 +48,11 @@ std::vector<CommandOverloadData> DeopCommand::getOverloads() const {
     playerParameter.mEnumData.mIsSoft = true;
     playerParameter.mEnumData.mValues = mHandler.getOpList().getNames();
 
-    CommandOverloadData overload;
-    overload.mParameters.push_back(playerParameter);
-    return {overload};
+    // a selector for the players online, as op takes it; the soft enum suggests the names in the op list
+    CommandOverloadData target;
+    target.mParameters.push_back(makePlayerParameter("player"));
+
+    CommandOverloadData named;
+    named.mParameters.push_back(playerParameter);
+    return {target, named};
 }

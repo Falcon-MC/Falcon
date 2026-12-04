@@ -1,5 +1,6 @@
 #include "World/Actor/Projectile/ProjectileActor.h"
 
+#include "World/Actor/ActorDamageSource.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/Hostile/BlazeActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -11,7 +12,6 @@
 #include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Protocol/Packets/MovePlayerPacket.h"
 #include "Core/Math/VectorMath.h"
-#include "Falcon/Plugin/PluginEvents.h"
 
 #include <algorithm>
 #include <cmath>
@@ -34,6 +34,7 @@ namespace {
     const char *ENDER_PEARL_DEATH_MESSAGE = "death.fell.accident.generic";
     const char *ENDER_PEARL_PARTICLE = "minecraft:endermanpop_emitter";
     const float WIND_CHARGE_FACE_OFFSET = 0.25f;
+    const float WIND_CHARGE_HALF_BLOCK = 0.5f;
     const char *const BREEZE_WIND_CHARGE = "minecraft:breeze_wind_charge_projectile";
     const char *const BREEZE_WIND_CHARGE_PARTICLE = "minecraft:breeze_wind_explosion_emitter";
     const char *const BREEZE_WIND_CHARGE_SOUND = "breeze_wind_charge.burst";
@@ -52,11 +53,32 @@ namespace {
         const Vector3f position = target.getPosition();
         owner.knockBack(target, position.x - hitPosition.x, position.z - hitPosition.z, force);
     }
+
+    // the thrower is the attacker: the one a hit mob turns on
+    ActorDamageSource thrownBy(ServerNetworkHandler &owner, ServerActor &projectile, const Vector3f &hitPosition,
+                               const Actor &target) {
+        Actor *shooter = owner.getEntity(projectile.getOwnerUniqueId());
+        const Vector3f motion = projectile.getMotion();
+        const Vector3f origin(hitPosition.x - motion.x, hitPosition.y - motion.y, hitPosition.z - motion.z);
+
+        ActorDamageSource source = ActorDamageSource::environment("death.attack.arrow", target.getName());
+        source.mDeathMessageParameters.push_back(shooter == nullptr ? std::string() : shooter->getName());
+        source.mAttacker = shooter;
+        source.fromOrigin(origin).asProjectile().withDamager(&projectile);
+        return source;
+    }
+
+    // a harmless throwable still hurts the player for nothing and pushes, even into a raised shield
+    void strikePlayer(ServerNetworkHandler &owner, ServerActor &projectile, const Vector3f &hitPosition,
+                      ServerPlayer &player, float force) {
+        if (owner.hurt(player, 0.0f, thrownBy(owner, projectile, hitPosition, player)) != DamageResult::Ignored)
+            knockBackFrom(owner, player, hitPosition, force);
+    }
 }
 
 bool SnowballActor::onHit(ServerNetworkHandler &owner, const Vector3f &hitPosition, ServerPlayer *hitPlayer) {
     if (hitPlayer != nullptr)
-        knockBackFrom(owner, *hitPlayer, hitPosition, SNOWBALL_KNOCKBACK);
+        strikePlayer(owner, *this, hitPosition, *hitPlayer, SNOWBALL_KNOCKBACK);
 
     owner.spawnParticleEffect(owner.getLevelFor(*this), SNOWBALL_PARTICLE, hitPosition);
     return true;
@@ -64,7 +86,7 @@ bool SnowballActor::onHit(ServerNetworkHandler &owner, const Vector3f &hitPositi
 
 bool SnowballActor::onHitActor(ServerNetworkHandler &owner, const Vector3f &hitPosition, ServerActor &hitActor) {
     const float damage = dynamic_cast<const BlazeActor *>(&hitActor) != nullptr ? SNOWBALL_BLAZE_DAMAGE : 0.0f;
-    owner.damageActor(hitActor, damage, nullptr);
+    owner.damageActor(hitActor, damage, thrownBy(owner, *this, hitPosition, hitActor), 0);
     knockBackFrom(owner, hitActor, hitPosition, SNOWBALL_KNOCKBACK);
     owner.spawnParticleEffect(owner.getLevelFor(*this), SNOWBALL_PARTICLE, hitPosition);
     return true;
@@ -87,14 +109,15 @@ bool IceBallActor::onHitActor(ServerNetworkHandler &owner, const Vector3f &hitPo
 }
 
 bool EggActor::onHit(ServerNetworkHandler &owner, const Vector3f &hitPosition, ServerPlayer *hitPlayer) {
-    (void) hitPlayer;
+    if (hitPlayer != nullptr)
+        strikePlayer(owner, *this, hitPosition, *hitPlayer, EGG_KNOCKBACK);
 
     _hatchChicks(owner, hitPosition);
     return true;
 }
 
 bool EggActor::onHitActor(ServerNetworkHandler &owner, const Vector3f &hitPosition, ServerActor &hitActor) {
-    owner.damageActor(hitActor, 0.0f, nullptr);
+    owner.damageActor(hitActor, 0.0f, thrownBy(owner, *this, hitPosition, hitActor), 0);
     knockBackFrom(owner, hitActor, hitPosition, EGG_KNOCKBACK);
     return true;
 }
@@ -127,8 +150,13 @@ bool EnderPearlActor::onHit(ServerNetworkHandler &owner, const Vector3f &hitPosi
             continue;
 
         Vector3f destination = hitPosition;
-        if (!PluginEvents::teleport(shooter, destination, "ender_pearl"))
-            break;
+        EventSignal<ActorTeleportBeforeEvent> &teleport = owner.getEventBus().before().mActorTeleport;
+        if (teleport.hasSubscribers()) {
+            ActorTeleportBeforeEvent event(shooter, destination, TeleportCause::EnderPearl);
+            teleport.emit(event);
+            if (event.isCancelled())
+                break;
+        }
         shooter.teleport(owner, destination, MovePlayerTeleportationCause::Behavior);
         owner.hurt(shooter, ENDER_PEARL_DAMAGE,
                    ActorDamageSource::environment(ENDER_PEARL_DEATH_MESSAGE, shooter.getName())
@@ -148,7 +176,8 @@ bool WindChargeActor::onHit(ServerNetworkHandler &owner, const Vector3f &hitPosi
         return true;
     }
 
-    // a block hit bursts a quarter block out of the face it struck
+    // a block hit bursts a quarter block out of the face it struck; hitPosition is the block's middle: a burst
+    // left inside the block reaches no actor
     const Vector3f motion = getMotion();
     const float ax = std::fabs(motion.x);
     const float ay = std::fabs(motion.y);
@@ -160,8 +189,9 @@ bool WindChargeActor::onHit(ServerNetworkHandler &owner, const Vector3f &hitPosi
         out.y = motion.y > 0.0f ? -1.0f : 1.0f;
     else
         out.z = motion.z > 0.0f ? -1.0f : 1.0f;
-    _burst(owner, Vector3f(hitPosition.x + out.x * WIND_CHARGE_FACE_OFFSET, hitPosition.y + out.y * WIND_CHARGE_FACE_OFFSET,
-                           hitPosition.z + out.z * WIND_CHARGE_FACE_OFFSET));
+    const float offset = WIND_CHARGE_HALF_BLOCK + WIND_CHARGE_FACE_OFFSET;
+    _burst(owner,
+           Vector3f(hitPosition.x + out.x * offset, hitPosition.y + out.y * offset, hitPosition.z + out.z * offset));
     return true;
 }
 
@@ -220,7 +250,7 @@ bool SplashPotionActor::onHit(ServerNetworkHandler &owner, const Vector3f &hitPo
         owner.applyPotionEffects(nearby, getPotionId(), scale);
     }
 
-    for (auto &entry: owner.getActors()) {
+    for (auto &entry: owner.getActorMap()) {
         ServerActor &nearby = *entry.second;
         if (&nearby == this || !nearby.isAlive() || nearby.isProjectile() || !nearby.sharesLevelWith(*this))
             continue;

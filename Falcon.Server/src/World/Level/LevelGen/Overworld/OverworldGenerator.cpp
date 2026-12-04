@@ -1,9 +1,12 @@
 #include "World/Level/LevelGen/Overworld/OverworldGenerator.h"
 
+#include "World/Level/LevelGen/Biome/BiomeChunkGenDataRegistry.h"
+
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/LevelGen/Overworld/Biome/BiomeZoom.h"
 #include "World/Level/LevelGen/Overworld/Biome/OverworldBiomeParameters.h"
 #include "World/Level/LevelGen/Overworld/Feature/OverworldFeatureBuilder.h"
+#include "World/Level/LevelGen/Structure/AncientCityStructure.h"
 #include "World/Level/LevelGen/Structure/BuriedTreasureStructure.h"
 #include "World/Level/LevelGen/Structure/DesertPyramidStructure.h"
 #include "World/Level/LevelGen/Structure/IglooStructure.h"
@@ -31,8 +34,10 @@
 #include "Protocol/BlockStateHasher.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
+#include <optional>
 #include <random>
 #include <vector>
 
@@ -76,67 +81,40 @@ int32_t OverworldGenerator::pickBiome(int32_t x, int32_t y, int32_t z) const {
     const OverworldBiomeParameters::Target target = OverworldBiomeParameters::target(
             column.mTemperature, column.mVegetation, column.mContinentalness, column.mErosion,
             biomeDepth(y, column.mOffset), column.mRidges);
-    return mBiomeParameters->search(target, nullptr)->mBiome;
-}
-
-namespace {
-    // the game fills the column with its noise terrain only, before surface rules and carvers,
-    // into a volume 320 blocks tall from the
-    // bottom of the world: higher terrain is cut at that top
-    const int32_t PRELIMINARY_HEIGHT = 320;
-
-    int32_t topOfColumn(const LevelChunk &chunk, int32_t localX, int32_t localZ, int32_t airHash) {
-        int32_t y = OverworldGeneratorConstants::MIN_Y + PRELIMINARY_HEIGHT - 1;
-        while (y >= OverworldGeneratorConstants::MIN_Y && chunk.getBlock(localX, y, localZ).getHash() == airHash)
-            y--;
-
-        return y + 1;
-    }
+    return BiomeChunkGenDataRegistry::replaceBiome(DimensionType::Overworld, mSeed, x & ~3, z & ~3,
+                                                  mBiomeParameters->search(target, nullptr)->mBiome);
 }
 
 int32_t OverworldGenerator::getPreliminaryHeight(int32_t x, int32_t z) const {
-    int32_t heightMap[256] = {};
-    LevelChunk chunk(x >> 4, z >> 4);
-    OverworldAquifer aquifer = mTerrainFiller->createAquifer();
-    mTerrainFiller->fill(chunk, heightMap, aquifer);
-    return topOfColumn(chunk, x & 15, z & 15, mAirHash);
+    int32_t heightMap[256];
+    mTerrainFiller->fillPreliminaryHeights(x >> 4, z >> 4, heightMap);
+    return heightMap[((x & 15) << 4) | (z & 15)] + 1;
 }
 
 std::array<int32_t, 256> OverworldGenerator::getPreliminaryHeights(int32_t chunkX, int32_t chunkZ) const {
-    int32_t heightMap[256] = {};
-    LevelChunk chunk(chunkX, chunkZ);
-    OverworldAquifer aquifer = mTerrainFiller->createAquifer();
-    mTerrainFiller->fill(chunk, heightMap, aquifer);
+    int32_t heightMap[256];
+    mTerrainFiller->fillPreliminaryHeights(chunkX, chunkZ, heightMap);
 
     std::array<int32_t, 256> heights{};
     for (int32_t z = 0; z < 16; ++z) {
         for (int32_t x = 0; x < 16; ++x)
-            heights[(size_t) ((z << 4) | x)] = topOfColumn(chunk, x, z, mAirHash);
+            heights[(size_t) ((z << 4) | x)] = heightMap[(x << 4) | z] + 1;
     }
     return heights;
 }
 
 int32_t OverworldGenerator::getPreliminaryLowestHeight(int32_t chunkX, int32_t chunkZ) const {
-    int32_t heightMap[256] = {};
-    LevelChunk chunk(chunkX, chunkZ);
-    OverworldAquifer aquifer = mTerrainFiller->createAquifer();
-    mTerrainFiller->fill(chunk, heightMap, aquifer);
-
-    int32_t lowest = topOfColumn(chunk, 0, 0, mAirHash);
-    for (int32_t x = 0; x < 16; ++x) {
-        for (int32_t z = 0; z < 16; ++z)
-            lowest = std::min(lowest, topOfColumn(chunk, x, z, mAirHash));
-    }
-
-    return lowest;
+    int32_t heightMap[256];
+    mTerrainFiller->fillPreliminaryHeights(chunkX, chunkZ, heightMap);
+    return *std::min_element(std::begin(heightMap), std::end(heightMap)) + 1;
 }
 
 int32_t OverworldGenerator::getPreliminarySurfaceLevel(int32_t quartX, int32_t quartZ) const {
     return mClimate->preliminarySurfaceLevel(quartX, quartZ);
 }
 
-void OverworldGenerator::decorate(Level &level, LevelChunk &chunk, std::vector<GeneratedBlockChange> *overflow) const {
-    // structures go first: the game post processes them before any feature runs
+void OverworldGenerator::placeStructures(Level &level, LevelChunk &chunk,
+                                         std::vector<GeneratedBlockChange> *overflow) const {
     IglooStructure::place(*this, level, chunk);
     SwampHutStructure::place(*this, level, chunk);
     DesertPyramidStructure::place(*this, level, chunk);
@@ -151,10 +129,15 @@ void OverworldGenerator::decorate(Level &level, LevelChunk &chunk, std::vector<G
     // created right after the village in createGenerator
     StrongholdStructure::place(*this, level, chunk);
     MineshaftStructure::place(*this, level, chunk);
+    AncientCityStructure::place(*this, level, chunk);
     MansionStructure::place(*this, level, chunk);
     // after the mansion, as in createGenerator: a mansion over the sea keeps its foundation only below the monument
     MonumentStructure::place(*this, level, chunk);
     JigsawStructures::get().place(*this, level, chunk, overflow);
+    JigsawStructures::packStructures().place(*this, level, chunk, overflow);
+}
+
+void OverworldGenerator::decorate(Level &level, LevelChunk &chunk, std::vector<GeneratedBlockChange> *overflow) const {
     OverworldFeatureBuilder::apply(level, chunk, *mClimate, overflow);
 }
 
@@ -182,7 +165,9 @@ void OverworldGenerator::_generateTerrain(LevelChunk &chunk, int32_t *heightMap,
     TerrainBeard beard;
     VillageStructure::addBeard(*this, chunk.getX(), chunk.getZ(), beard);
     JigsawStructures::get().addBeard(*this, chunk.getX(), chunk.getZ(), beard);
+    JigsawStructures::packStructures().addBeard(*this, chunk.getX(), chunk.getZ(), beard);
     StrongholdStructure::addBeard(*this, chunk.getX(), chunk.getZ(), beard);
+    AncientCityStructure::addBeard(*this, chunk.getX(), chunk.getZ(), beard);
     mTerrainFiller->fill(chunk, heightMap, aquifer, &beard);
 
     // the first draws of the chunk's random lay 2 to 5 bedrock layers over whatever the noise placed
@@ -201,6 +186,7 @@ void OverworldGenerator::_generateBiomeMap(LevelChunk &chunk) const {
     const int32_t originZ = (chunk.getZ() << 4) - 8;
 
     std::vector<int32_t> samples((size_t) (BIOME_SAMPLE_COUNT_XZ * BIOME_SAMPLE_COUNT_XZ * BIOME_SAMPLE_COUNT_Y));
+    const bool hasReplacements = BiomeChunkGenDataRegistry::hasReplacements(DimensionType::Overworld);
     size_t index = 0;
     for (int32_t indexX = 0; indexX < BIOME_SAMPLE_COUNT_XZ; indexX++) {
         const int32_t x = originX + 8 * indexX;
@@ -208,13 +194,24 @@ void OverworldGenerator::_generateBiomeMap(LevelChunk &chunk) const {
             const int32_t z = originZ + 8 * indexZ;
             const OverworldClimate::Column column = mClimate->sampleColumn(x >> 2, z >> 2);
             const OverworldBiomeParameters::Node *last = nullptr;
+            int32_t original = -1;
+            int32_t replacement = -1;
             for (int32_t indexY = 0; indexY < BIOME_SAMPLE_COUNT_Y; indexY++) {
                 const int32_t y = originY + 8 * indexY;
                 const OverworldBiomeParameters::Target target = OverworldBiomeParameters::target(
                         column.mTemperature, column.mVegetation, column.mContinentalness, column.mErosion,
                         biomeDepth(y, column.mOffset), column.mRidges);
                 last = mBiomeParameters->search(target, last);
-                samples[index++] = last->mBiome;
+                if (hasReplacements) {
+                    if (original != last->mBiome) {
+                        original = last->mBiome;
+                        replacement = BiomeChunkGenDataRegistry::replaceBiome(DimensionType::Overworld, mSeed, x, z,
+                                                                             original);
+                    }
+                    samples[index++] = replacement;
+                } else {
+                    samples[index++] = last->mBiome;
+                }
             }
         }
     }
@@ -222,32 +219,47 @@ void OverworldGenerator::_generateBiomeMap(LevelChunk &chunk) const {
     // the zoom takes the level's 32-bit seed
     const BiomeZoom zoom((uint32_t) mSeed, originX, originY, originZ, BIOME_SAMPLE_COUNT_XZ, BIOME_SAMPLE_COUNT_Y,
                          BIOME_SAMPLE_COUNT_XZ);
-    // A section only reads the 3x3x3 samples around it: when they all hold one biome, so does every block of it.
-    for (int32_t section = 0; section < LevelChunk::SUB_CHUNK_COUNT; section++) {
-        const int32_t sectionY = LevelChunk::MIN_Y + section * 16;
-        const int32_t first = samples[(size_t) zoom.sampleIndex(1, 2 * section + 1, 1)];
-        bool uniform = true;
-        for (int32_t indexX = 1; indexX <= 3 && uniform; indexX++) {
-            for (int32_t indexZ = 1; indexZ <= 3 && uniform; indexZ++) {
-                for (int32_t indexY = 2 * section + 1; indexY <= 2 * section + 3; indexY++) {
-                    if (samples[(size_t) zoom.sampleIndex(indexX, indexY, indexZ)] != first) {
-                        uniform = false;
-                        break;
-                    }
+    const auto uniformSamples = [&](int32_t startX, int32_t startY, int32_t startZ, int32_t size)
+            -> std::optional<int32_t> {
+        const int32_t first = samples[(size_t) zoom.sampleIndex(startX, startY, startZ)];
+        for (int32_t x = startX; x < startX + size; ++x) {
+            for (int32_t z = startZ; z < startZ + size; ++z) {
+                for (int32_t y = startY; y < startY + size; ++y) {
+                    if (samples[(size_t) zoom.sampleIndex(x, y, z)] != first)
+                        return std::nullopt;
                 }
             }
         }
+        return first;
+    };
 
-        if (uniform) {
-            chunk.fillSubChunkBiome(section, (uint32_t) first);
+    for (int32_t section = 0; section < LevelChunk::SUB_CHUNK_COUNT; ++section) {
+        const int32_t sectionY = LevelChunk::MIN_Y + section * 16;
+        const int32_t sampleY = 2 * section + 1;
+        if (const auto biome = uniformSamples(1, sampleY, 1, 3)) {
+            chunk.fillSubChunkBiome(section, (uint32_t) *biome);
             continue;
         }
 
-        for (int32_t x = 0; x < 16; x++) {
-            for (int32_t z = 0; z < 16; z++) {
-                for (int32_t y = sectionY; y < sectionY + 16; y++) {
-                    const int32_t sample = zoom.nearestSample((chunk.getX() << 4) + x, y, (chunk.getZ() << 4) + z);
-                    chunk.setBiomeAt(x, y, z, (uint32_t) samples[(size_t) sample]);
+        // inside one eight-block cell, the eight possible samples stay the same
+        std::array<std::optional<int32_t>, 8> uniformCells;
+        for (int32_t x = 0; x < 2; ++x) {
+            for (int32_t z = 0; z < 2; ++z) {
+                for (int32_t y = 0; y < 2; ++y)
+                    uniformCells[(size_t) (x * 4 + z * 2 + y)] = uniformSamples(1 + x, sampleY + y, 1 + z, 2);
+            }
+        }
+
+        const int32_t chunkX = chunk.getX() << 4;
+        const int32_t chunkZ = chunk.getZ() << 4;
+        for (int32_t x = 0; x < 16; ++x) {
+            for (int32_t z = 0; z < 16; ++z) {
+                const int32_t cell = (x >> 3) * 4 + (z >> 3) * 2;
+                for (int32_t y = 0; y < 16; ++y) {
+                    const auto &biome = uniformCells[(size_t) (cell + (y >> 3))];
+                    const int32_t selected = biome ? *biome
+                            : samples[(size_t) zoom.nearestSample(chunkX + x, sectionY + y, chunkZ + z)];
+                    chunk.setBiomeAt(x, sectionY + y, z, (uint32_t) selected);
                 }
             }
         }

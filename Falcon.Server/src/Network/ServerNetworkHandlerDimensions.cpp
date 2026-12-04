@@ -8,10 +8,10 @@
 #include "Network/Handler/ChunkStreamHandler.h"
 #include "Network/Handler/ItemActorHandler.h"
 #include "Network/Handler/MapHandler.h"
-#include "Falcon/Plugin/PluginManager.h"
 #include "Protocol/BlockStateHasher.h"
 #include "Protocol/Packets/ChangeDimensionPacket.h"
 #include "Protocol/Packets/MovePlayerPacket.h"
+#include "Protocol/Packets/ShowCreditsPacket.h"
 #include "Protocol/Packets/UpdateBlockPacket.h"
 
 #include <algorithm>
@@ -110,13 +110,23 @@ void ServerNetworkHandler::_tickOverworld(World &world) {
         }
 
         world.getTickingAreas().appendColumns(DimensionType::Overworld, activeColumns);
-        level.setActiveColumns(activeColumns);
+        level.setActiveColumns(std::move(activeColumns));
     }
 
-    // chunks still on their way keep the actors pending: the columns themselves have not moved
-    if (viewMoved || world.mActorPersistencePending) {
+    // square simulation corners may never enter a player's view; retry when terrain actually arrives
+    const std::vector<int64_t> residentColumns = level.takeNewlyResidentActiveColumns();
+    if (viewMoved || !residentColumns.empty()) {
         mProfiler.beginSection(ProfilerSection::ActorPersistence);
-        world.mActorPersistencePending = syncActorPersistence(level, level.getActiveColumnOrder());
+        if (viewMoved) {
+            syncActorPersistence(level, level.getActiveColumnOrder());
+        } else {
+            auto &loaded = world.getActorLoadedChunks(DimensionType::Overworld);
+            const auto &active = level.getActiveColumns();
+            for (const int64_t column: residentColumns) {
+                if (active.count(column) != 0)
+                    _loadActiveColumnActors(level, loaded, column);
+            }
+        }
         mProfiler.endSection(ProfilerSection::ActorPersistence);
     }
 
@@ -175,6 +185,7 @@ void ServerNetworkHandler::_tickDimension(World &world, Level &level) {
         }
     }
 
+    const int tickDistance = mProperties.getTickDistance();
     std::vector<int64_t> activeColumns;
     for (auto &entry: mPlayers) {
         ServerPlayer &player = entry.second;
@@ -184,15 +195,15 @@ void ServerNetworkHandler::_tickDimension(World &world, Level &level) {
         const int32_t centerX = (int32_t) std::floor(player.getPosition().x) >> 4;
         const int32_t centerZ = (int32_t) std::floor(player.getPosition().z) >> 4;
 
-        for (int32_t dx = -1; dx <= 1; ++dx) {
-            for (int32_t dz = -1; dz <= 1; ++dz)
+        for (int32_t dx = -tickDistance; dx <= tickDistance; ++dx) {
+            for (int32_t dz = -tickDistance; dz <= tickDistance; ++dz)
                 activeColumns.push_back(((int64_t) (centerX + dx) << 32) | (uint32_t) (centerZ + dz));
         }
     }
 
     world.getTickingAreas().appendColumns(level.getDimensionType(), activeColumns);
-    level.setActiveColumns(activeColumns);
-    syncActorPersistence(level, activeColumns);
+    level.setActiveColumns(std::move(activeColumns));
+    syncActorPersistence(level, level.getActiveColumnOrder());
     level.tick();
     if (level.getDimensionType() == DimensionType::TheEnd)
         world.getDragonFight().tick(*this, level);
@@ -237,6 +248,44 @@ void ServerNetworkHandler::_processChunkUnloads(Level &level) {
         level.packIdleChunks();
 }
 
+void ServerNetworkHandler::leaveTheEnd(ServerPlayer &player) {
+    if (player.isWatchingEndCredits())
+        return;
+
+    if (!player.hasSeenEndCredits() && !player.isSimulated()) {
+        player.setWatchingEndCredits(true);
+        player.clearPendingMove();
+        player.getMovementInputs().clearPending();
+        ShowCreditsPacket credits;
+        credits.mRuntimeActorId = player.getRuntimeId();
+        sendPacketTo(player.getNetworkIdentifier(), credits);
+        return;
+    }
+
+    Level *destination = nullptr;
+    std::optional<Vector3i> anchor;
+    const Vector3f spawn = _respawnPositionFor(player, destination, anchor);
+    // the anchor supplies a return point without spending a respawn charge
+    if (destination->getDimensionType() != DimensionType::TheEnd) {
+        changePlayerLevel(player, *destination, spawn);
+    } else {
+        Level &overworld = getWorldFor(player).getOverworld();
+        changePlayerLevel(player, overworld, overworld.getSpawnPositionForPlayer());
+    }
+}
+
+void ServerNetworkHandler::handle(const NetworkIdentifier &id, const ShowCreditsPacket &packet) {
+    ServerPlayer *player = _getPlayer(id);
+    if (player == nullptr || !player->isSpawned() || !player->isWatchingEndCredits()
+        || player->getDimension() != DimensionType::TheEnd || packet.mRuntimeActorId != player->getRuntimeId()
+        || packet.mStatus != ShowCreditsPacket::Status::EndCredits)
+        return;
+
+    player->setWatchingEndCredits(false);
+    player->markEndCreditsSeen();
+    leaveTheEnd(*player);
+}
+
 void ServerNetworkHandler::changePlayerDimension(ServerPlayer &player, DimensionType dimension,
                                                  const Vector3f &position) {
     changePlayerLevel(player, getWorldFor(player).getLevel(dimension), position);
@@ -251,40 +300,24 @@ void ServerNetworkHandler::changePlayerLevel(ServerPlayer &player, Level &destin
     const bool otherWorld = player.getWorldId() != destinationLevel.getWorldId();
 
     Vector3f destination = position;
-    if (!sameDimension) {
-        PluginEvent dimensionEvent;
-        dimensionEvent.mType = FALCON_EVENT_PLAYER_CHANGE_DIMENSION;
-        dimensionEvent.mCancellable = true;
-        dimensionEvent.mPlayer = &player;
-        dimensionEvent.mLevel = &destinationLevel;
-        dimensionEvent.mDimension = (uint32_t) Dimension::toId(dimension);
-        dimensionEvent.mPreviousDimension = (uint32_t) Dimension::toId(player.getDimension());
-        dimensionEvent.mFrom = player.getPosition();
-        dimensionEvent.mTo = position;
-        mPluginManager->dispatch(dimensionEvent);
-        if (dimensionEvent.mCancelled)
+    EventSignal<PlayerLevelChangeBeforeEvent> &changeDimension = mEventBus.before().mPlayerChangeDimension;
+    if (!sameDimension && changeDimension.hasSubscribers()) {
+        PlayerLevelChangeBeforeEvent event(player, destinationLevel, position);
+        changeDimension.emit(event);
+        if (event.isCancelled())
             return;
 
-        if (dimensionEvent.mToChanged)
-            destination = dimensionEvent.mTo;
+        destination = event.mPosition;
     }
 
-    if (otherWorld) {
-        PluginEvent worldEvent;
-        worldEvent.mType = FALCON_EVENT_PLAYER_CHANGE_WORLD;
-        worldEvent.mCancellable = true;
-        worldEvent.mPlayer = &player;
-        worldEvent.mLevel = &destinationLevel;
-        worldEvent.mWorldName = getWorldOf(destinationLevel).getName();
-        worldEvent.mPreviousWorldName = getWorldFor(player).getName();
-        worldEvent.mFrom = player.getPosition();
-        worldEvent.mTo = destination;
-        mPluginManager->dispatch(worldEvent);
-        if (worldEvent.mCancelled)
+    EventSignal<PlayerLevelChangeBeforeEvent> &changeWorld = mEventBus.before().mPlayerChangeWorld;
+    if (otherWorld && changeWorld.hasSubscribers()) {
+        PlayerLevelChangeBeforeEvent event(player, destinationLevel, destination);
+        changeWorld.emit(event);
+        if (event.isCancelled())
             return;
 
-        if (worldEvent.mToChanged)
-            destination = worldEvent.mTo;
+        destination = event.mPosition;
     }
 
     Level &previous = getLevelFor(player);
@@ -292,6 +325,7 @@ void ServerNetworkHandler::changePlayerLevel(ServerPlayer &player, Level &destin
     const Vector3f fromLocation = player.getPosition();
     previous.unregisterAllChunkLoaders(player.getRuntimeId());
 
+    player.setWatchingEndCredits(false);
     player.moveToLevel(destinationLevel);
     // an awake player leaving the overworld can bring the remaining sleepers up to the threshold
     _updateSleepingPlayerList(previousWorld);

@@ -2,6 +2,7 @@
 
 #include "Core/Text/StringUtil.h"
 
+#include <algorithm>
 #include <fstream>
 
 OpList::OpList(const std::string &path) : mPath(path) {
@@ -30,25 +31,9 @@ void OpList::reload() {
     }
 }
 
-bool OpList::isOp(const std::string &name, const std::string &xuid) const {
-    const auto found = mNames.find(StringUtil::toLowerCase(name));
-    if (found == mNames.end())
-        return false;
-
-    // a freed gamertag can be taken by someone else: the recorded account keeps the rank, not the name
-    return found->second.empty() || xuid.empty() || found->second == xuid;
-}
-
-void OpList::bindXuid(const std::string &name, const std::string &xuid) {
-    if (xuid.empty())
-        return;
-
-    const auto found = mNames.find(StringUtil::toLowerCase(name));
-    if (found == mNames.end() || !found->second.empty())
-        return;
-
-    found->second = xuid;
-    _save();
+bool OpList::isOp(const std::string &xuid) const {
+    return !xuid.empty() && std::any_of(mNames.begin(), mNames.end(),
+                                      [&xuid](const auto &entry) { return entry.second == xuid; });
 }
 
 std::vector<std::string> OpList::getNames() const {
@@ -62,6 +47,9 @@ std::vector<std::string> OpList::getNames() const {
 }
 
 void OpList::addOp(const std::string &name, const std::string &xuid) {
+    if (xuid.empty())
+        return;
+
     const std::string lowered = StringUtil::toLowerCase(name);
     const auto found = mNames.find(lowered);
     if (found != mNames.end() && found->second == xuid)
@@ -71,8 +59,11 @@ void OpList::addOp(const std::string &name, const std::string &xuid) {
     _save();
 }
 
-void OpList::removeOp(const std::string &name) {
-    if (mNames.erase(StringUtil::toLowerCase(name)) > 0)
+void OpList::removeOp(const std::string &name, const std::string &xuid) {
+    const std::string lowered = StringUtil::toLowerCase(name);
+    if (std::erase_if(mNames, [&](const auto &entry) {
+            return xuid.empty() ? entry.first == lowered : entry.second == xuid;
+        }) != 0)
         _save();
 }
 
