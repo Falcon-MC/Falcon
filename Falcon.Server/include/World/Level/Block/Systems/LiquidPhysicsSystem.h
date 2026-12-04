@@ -148,9 +148,8 @@ public:
         return mTicks.isPending(position, block, delay);
     }
 
-    // any tick in either queue for the position
-    bool hasTickAt(const Vector3i &position) const {
-        return mTicks.hasTickAt(position) || mRandomTicks.hasTickAt(position);
+    bool hasTickAt(const Vector3i &position, const Block *block = nullptr) const {
+        return mTicks.hasTickAt(position, block) || mRandomTicks.hasTickAt(position, block);
     }
 
 private:

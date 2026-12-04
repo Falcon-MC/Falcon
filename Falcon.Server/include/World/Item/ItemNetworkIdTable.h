@@ -31,6 +31,6 @@ public:
     // sent in the client's item registry
     static const std::vector<ItemNetworkIdEntry> &getPalette(int32_t protocol);
 
-    // nullptr when the ids are its own; a missing item shows as its base block for a slab or stairs, else as nothing
+    // nullptr for the current palette; older palettes can have display aliases
     static std::shared_ptr<const ItemNetworkIdMap> getNetworkIds(int32_t protocol);
 };
