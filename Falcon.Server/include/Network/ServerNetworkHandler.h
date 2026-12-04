@@ -667,16 +667,16 @@ public:
     // stored actor tags brought to life, those already alive in `level` skipped
     void spawnStoredActors(Level &level, const std::vector<Tag> &entities);
 
-    void saveActorsForChunk(Level &level, int32_t chunkX, int32_t chunkZ, bool cull);
+    bool saveActorsForChunk(Level &level, int32_t chunkX, int32_t chunkZ, bool cull);
 
     void loadBlockActorsForChunk(Level &level, int32_t chunkX, int32_t chunkZ);
 
-    void saveBlockActorsForChunk(Level &level, int32_t chunkX, int32_t chunkZ, bool cull);
+    bool saveBlockActorsForChunk(Level &level, int32_t chunkX, int32_t chunkZ, bool cull);
 
-    void saveAllActors();
+    bool saveAllActors();
 
     // actors of `level` outside `loadedColumns`, added to their chunk's stored actors
-    void saveStrayActors(Level &level, const std::unordered_set<int64_t> &loadedColumns);
+    bool saveStrayActors(Level &level, const std::unordered_set<int64_t> &loadedColumns);
 
     void autoSave(bool wait = false);
 

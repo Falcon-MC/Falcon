@@ -23,7 +23,7 @@ void RakNetRemotePeer::sendPacket(const std::string &data, Reliability reliabili
         return;
 
     mRakPeer->Send(data.data(), (int) data.size(), RakNet::MEDIUM_PRIORITY, _toRakNetReliability(reliability), 0,
-                   mId.getGuid(), false);
+                   mId.getSystemAddress(), false);
 }
 
 NetworkPeer::DataStatus RakNetRemotePeer::receivePacket(std::string &outData) {
@@ -41,7 +41,7 @@ uint16_t RakNetRemotePeer::getMtuSize() const {
     if (mRakPeer == nullptr)
         return 0;
 
-    const int mtu = mRakPeer->GetMTUSize(mId.getGuid());
+    const int mtu = mRakPeer->GetMTUSize(mId.getSystemAddress());
     return mtu > 0 ? (uint16_t) mtu : 0;
 }
 
@@ -49,7 +49,7 @@ NetworkPeer::NetworkStatus RakNetRemotePeer::getNetworkStatus() const {
     NetworkStatus status;
 
     if (mRakPeer != nullptr) {
-        const int ping = mRakPeer->GetAveragePing(mId.getGuid());
+        const int ping = mRakPeer->GetAveragePing(mId.getSystemAddress());
         if (ping >= 0) {
             status.mCurrentPing = ping;
             status.mAveragePing = ping;

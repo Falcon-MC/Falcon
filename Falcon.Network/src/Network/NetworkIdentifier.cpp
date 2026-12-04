@@ -28,7 +28,7 @@ void NetworkIdentifier::setRemoteAddress(const std::string &address) {
 
 size_t NetworkIdentifier::getHash() const {
     if (mType == Type::RakNet)
-        return (size_t) mGuid.g;
+        return std::hash<unsigned long long>()(mGuid.g) ^ RakNet::SystemAddressHash()(mSystemAddress);
 
     if (mType == Type::NetherNet)
         return std::hash<std::string>()(mNetworkID) ^ (size_t) mConnectionID;
@@ -50,7 +50,7 @@ bool NetworkIdentifier::operator==(const NetworkIdentifier &right) const {
         return false;
 
     if (mType == Type::RakNet)
-        return mGuid == right.mGuid;
+        return mGuid == right.mGuid && mSystemAddress == right.mSystemAddress;
 
     if (mType == Type::NetherNet)
         return mConnectionID == right.mConnectionID && mNetworkID == right.mNetworkID;

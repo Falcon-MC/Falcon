@@ -1426,6 +1426,10 @@ Container *InventoryManager::getContainer() {
     if (enderChest != nullptr)
         return mPlayer == nullptr ? nullptr : enderChest->getContainerFor(mPlayer->getUniqueId());
 
+    if (auto *chest = dynamic_cast<ChestBlockActor *>(blockActor)) {
+        if (ChestBlockActor *pair = chest->getPair())
+            _touchColumn(pair->getPosition());
+    }
     return blockActor->getContainer();
 }
 

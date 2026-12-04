@@ -83,6 +83,7 @@
 
 struct PendingPlayerLogin {
     bool mHandshakeReady = false;
+    bool mSigned = false;
     bool mUsesAccountKey = false;
     std::string mClientData;
     std::string mName;
@@ -364,6 +365,7 @@ void LoginHandler::handleLogin(ServerNetworkHandler &owner, const NetworkIdentif
     }
 
     auto pending = std::make_shared<PendingPlayerLogin>();
+    pending->mSigned = verifier.isSigned();
     pending->mName = verifier.getDisplayName();
     pending->mUuid = verifier.getIdentity();
     if (verifier.isSigned()) {
@@ -419,6 +421,13 @@ void LoginHandler::admitLogin(ServerNetworkHandler &owner, const NetworkIdentifi
     auto pending = std::move(player.mPendingLogin);
     if (!pending)
         return;
+
+    if (pending->mSigned && !accountKeyProven) {
+        LOG_WARN(LogAreaID::Network, "Rejected a signed login without proof of the account key");
+        owner._disconnect(id, DisconnectReason::NotAuthenticated, "disconnectionScreen.notAuthenticated");
+        owner.erasePlayer(id);
+        return;
+    }
 
     player.setName(pending->mName);
     player.setUuid(pending->mUuid);

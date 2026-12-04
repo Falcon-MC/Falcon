@@ -107,6 +107,31 @@ namespace {
         return data;
     }
 
+    void checkEntitySaveBatch(const std::filesystem::path &directory) {
+        LevelStorage storage;
+        require(storage.open(directory.string(), "ActorSaveBatch"), "Could not open actor batch storage");
+        const Tag blockActor = unknownBlockActor("Chest", Vector3i(1, 100, 1));
+        Tag item = Tag::ofCompound();
+        item.putString("identifier", "minecraft:item");
+        item.putLong("UniqueID", 218);
+
+        require(storage.beginBatch(), "Could not begin the actor save batch");
+        require(storage.saveBlockEntities(0, 0, {blockActor}) && storage.saveEntities(0, 0, {item}),
+                "Could not stage an actor save");
+        storage.discardBatch();
+        require(storage.loadBlockEntities(0, 0).empty() && storage.loadEntities(0, 0).empty(),
+                "Abandoning a save published some of its data");
+
+        require(storage.beginBatch(), "Could not begin the actor save batch");
+        require(storage.saveBlockEntities(0, 0, {blockActor}) && storage.saveEntities(0, 0, {item})
+                    && storage.commitBatch(),
+                "Could not commit an actor save");
+        require(storage.loadBlockEntities(0, 0).size() == 1 && storage.loadEntities(0, 0).size() == 1,
+                "The actor save did not publish both records");
+        require(storage.eraseEntities({218}) && storage.loadEntities(0, 0).empty(),
+                "A saved item remained visible after its deletion was committed");
+    }
+
     const Tag *savedAt(const std::vector<Tag> &saved, const Vector3i &position) {
         for (const Tag &data: saved) {
             if (data.getInt("x") == position.x && data.getInt("y") == position.y && data.getInt("z") == position.z)
@@ -241,6 +266,7 @@ int main() {
         checkDimensions(directory, 67890);
         checkPreopenedStorage(directory);
         checkUnknownBlockActors(directory);
+        checkEntitySaveBatch(directory);
         checkBlockActorChunks();
         {
             LevelStorage legacy;

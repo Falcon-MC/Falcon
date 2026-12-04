@@ -73,8 +73,9 @@ public:
 
     // saveEntities() and saveBlockEntities() wait for commitBatch(): a write slowdown (level-0 files piling up)
     // sleeps once per database write
-    void beginBatch();
+    bool beginBatch();
     bool commitBatch();
+    void discardBatch();
 
     bool isOpen() const {
         return mDb != nullptr;
@@ -111,6 +112,7 @@ public:
     std::vector<Tag> loadEntities(int32_t chunkX, int32_t chunkZ);
 
     bool eraseEntity(int64_t uniqueId);
+    bool eraseEntities(const std::vector<int64_t> &uniqueIds);
 
     bool hasEntity(int64_t uniqueId) const;
 

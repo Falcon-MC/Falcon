@@ -77,7 +77,7 @@ void RakNetInstance::_onNewIncomingConnection(const RakNet::Packet *packet) {
         return;
 
     if (mCallbacks != nullptr && !mCallbacks->onValidateIncomingConnection(id)) {
-        mRakPeer->CloseConnection(id.getGuid(), true);
+        mRakPeer->CloseConnection(id.getSystemAddress(), true);
         return;
     }
 
@@ -92,7 +92,7 @@ bool RakNetInstance::closeConnection(const NetworkIdentifier &id) {
     if (mRemotePeers.erase(id) == 0)
         return false;
 
-    mRakPeer->CloseConnection(id.getGuid(), false);
+    mRakPeer->CloseConnection(id.getSystemAddress(), false);
     return true;
 }
 

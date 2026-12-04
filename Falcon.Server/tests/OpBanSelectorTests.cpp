@@ -63,30 +63,39 @@ namespace {
         const NetworkIdentifier id("selector", 1);
         ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 1).first->second;
         player.setName("Steve");
+        player.setXuid("1000");
         player.moveToLevel(owner.getWorlds().getDefault().getLevel(DimensionType::Overworld));
         player.setLoginState(ServerPlayer::LoginState::Spawned);
 
         OpCommand op(owner);
         require(run(op, {"@a"}) == "commands.op.success|Steve", "op @a did not report Steve");
         require(player.isOp(), "op @a did not op the online player");
-        require(owner.getOpList().isOp("Steve", std::string()), "op @a did not keep Steve in the op list");
-        require(!owner.getOpList().isOp("@a", std::string()), "op @a kept a player named \"@a\"");
+        require(owner.getOpList().isOp("1000"), "op @a did not keep Steve in the op list");
+        require(owner.getOpList().getNames() == std::vector<std::string>{"steve"}, "op @a kept a player named \"@a\"");
 
         DeopCommand deop(owner);
         require(run(deop, {"@a"}) == "commands.deop.success|Steve", "deop @a did not report Steve");
-        require(!player.isOp() && !owner.getOpList().isOp("Steve", std::string()), "deop @a left Steve an operator");
+        require(!player.isOp() && !owner.getOpList().isOp("1000"), "deop @a left Steve an operator");
 
         // a selector matching nobody changes nothing
         require(run(op, {"@e[type=cow]"}) == "commands.generic.noTargetMatch", "op of nobody did not say so");
-        require(!owner.getOpList().isOp("@e[type=cow]", std::string()), "op of nobody kept the selector");
+        require(owner.getOpList().getNames().empty(), "op of nobody kept the selector");
 
         BanCommand ban(owner);
         require(run(ban, {"@e[type=cow]"}) == "commands.generic.noTargetMatch", "ban of nobody did not say so");
         require(owner.getBanList().find("@e[type=cow]") == nullptr, "ban of nobody kept the selector as a name");
 
-        // a plain name still works for a player who isn't online
-        require(run(op, {"Alex"}) == "commands.op.success|Alex", "op of an offline name failed");
-        require(owner.getOpList().isOp("Alex", std::string()), "op of an offline name was not kept");
+        require(run(op, {"Alex"}) == "commands.generic.noTargetMatch", "op accepted an unverified offline name");
+        require(owner.getOpList().getNames().empty(), "an offline name received a persistent operator entry");
+
+        owner.getOpList().addOp("Steve", "1000");
+        player.setXuid("");
+        require(run(op, {"Steve"}) == "commands.op.success|Steve" && player.isOp(),
+                "the console did not grant transient operator permission");
+        require(run(deop, {"Steve"}) == "commands.deop.success|Steve" && !player.isOp(),
+                "the console did not revoke transient operator permission");
+        require(owner.getOpList().isOp("1000"), "modifying a transient grant changed the account's rank");
+        owner.getOpList().removeOp("Steve", "1000");
     }
 
     // the client is offered a selector for deop, not only the names in the op list

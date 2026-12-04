@@ -44,6 +44,7 @@ struct ChunkTask {
     std::vector<GeneratedBlockChange> mChanges;
     std::shared_ptr<std::promise<std::vector<GeneratedBlockChange>>> mChangesResult;
     std::vector<int64_t> mEntityIds;
+    std::shared_ptr<std::promise<bool>> mEntityEraseResult;
     bool mPrepareDecoration = false;
     std::shared_ptr<SavedPortalSearch> mPortalSearch;
 };
@@ -105,7 +106,7 @@ public:
                                                                          std::vector<GeneratedBlockChange> changes);
 
     // off the main thread; the future completes once every deletion ran
-    std::future<void> requestEraseEntities(std::vector<int64_t> uniqueIds);
+    std::future<bool> requestEraseEntities(std::vector<int64_t> uniqueIds);
 
     std::future<std::vector<Vector3i>> requestSavedPortals(const Vector3i &origin, int32_t minY, int32_t maxY,
                                                           std::vector<std::pair<int32_t, int32_t>> columns);

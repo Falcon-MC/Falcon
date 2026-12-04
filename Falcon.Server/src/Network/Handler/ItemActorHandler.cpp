@@ -814,26 +814,28 @@ ItemActor *ItemActorHandler::restoreItem(ServerNetworkHandler &owner, Level &lev
     return result;
 }
 
-void ItemActorHandler::saveItemsInChunk(ServerNetworkHandler &owner, Level &level, int32_t chunkX, int32_t chunkZ,
-                                        std::vector<Tag> &out, bool cull) {
-    std::vector<std::unique_ptr<ItemActor>> &actors = owner.getItemEntities();
-
-    for (auto it = actors.begin(); it != actors.end();) {
-        ItemActor &actor = **it;
-        const Vector3f &position = actor.getPosition();
-        if (actor.isRemoved() || !actor.isIn(level) || ((int32_t) std::floor(position.x) >> 4) != chunkX
-            || ((int32_t) std::floor(position.z) >> 4) != chunkZ) {
-            ++it;
-            continue;
-        }
-
-        out.push_back(actor.saveNbt());
-        if (!cull) {
-            ++it;
-            continue;
-        }
-
-        broadcastItemActorRemove(owner, actor);
-        it = actors.erase(it);
+namespace {
+    bool isItemInChunk(const ItemActor &item, const Level &level, int32_t chunkX, int32_t chunkZ) {
+        const Vector3f &position = item.getPosition();
+        return !item.isRemoved() && item.isIn(level) && ((int32_t) std::floor(position.x) >> 4) == chunkX
+               && ((int32_t) std::floor(position.z) >> 4) == chunkZ;
     }
+}
+
+void ItemActorHandler::saveItemsInChunk(ServerNetworkHandler &owner, Level &level, int32_t chunkX, int32_t chunkZ,
+                                        std::vector<Tag> &out) {
+    for (const std::unique_ptr<ItemActor> &actor: owner.getItemEntities()) {
+        if (isItemInChunk(*actor, level, chunkX, chunkZ))
+            out.push_back(actor->saveNbt());
+    }
+}
+
+void ItemActorHandler::unloadItemsInChunk(ServerNetworkHandler &owner, Level &level, int32_t chunkX, int32_t chunkZ) {
+    std::vector<std::unique_ptr<ItemActor>> &actors = owner.getItemEntities();
+    std::erase_if(actors, [&](const std::unique_ptr<ItemActor> &actor) {
+        if (!isItemInChunk(*actor, level, chunkX, chunkZ))
+            return false;
+        broadcastItemActorRemove(owner, *actor);
+        return true;
+    });
 }
