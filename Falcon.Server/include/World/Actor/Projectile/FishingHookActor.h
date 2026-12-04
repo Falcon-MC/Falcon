@@ -2,8 +2,11 @@
 
 #include "World/Actor/ServerActor.h"
 
+#include <memory>
+
 class Level;
 class ServerPlayer;
+struct FishingHookState;
 
 class FishingHookActor final : public ServerActor {
 public:
@@ -12,14 +15,12 @@ public:
     FishingHookActor(uint64_t runtimeId, const std::string &identifier);
 
     ActorSize getSize() const override {
-        return ActorSize{0.15f, 0.15f};
+        return nominalSizeOr({0.15f, 0.15f});
     }
 
     void tick(ServerNetworkHandler &owner) override;
 
-    bool isExpired() const override {
-        return mExpired;
-    }
+    bool isExpired() const override;
 
     bool shouldSave() const override {
         return false;
@@ -34,6 +35,11 @@ public:
     int32_t retrieve(ServerNetworkHandler &owner, ServerPlayer &angler);
 
     bool isOwnedBy(const ServerPlayer &player) const;
+
+protected:
+    void _transferLevelEntityState(entt::handle destination) const override;
+    void _commitLevelEntityState() noexcept override;
+    void _detachLevelEntityState() noexcept override;
 
 private:
     ServerPlayer *_findAngler(ServerNetworkHandler &owner) const;
@@ -65,13 +71,6 @@ private:
 
     void _sendFishData(ServerNetworkHandler &owner, float x, float z, const float *angle);
 
-    bool mExpired = false;
-    bool mInGround = false;
-    int64_t mHookedUniqueId = 0;
-    int64_t mAnglerUniqueId = 0;
-    int32_t mTimeUntilLured = 0;
-    int32_t mTimeUntilHooked = 0;
-    int32_t mNibble = 0;
-    float mFishAngle = 0.0f;
-    float mBobTime = 0.0f;
+    std::shared_ptr<FishingHookState> mDetachedFishingState;
+    FishingHookState *const mFishingState;
 };

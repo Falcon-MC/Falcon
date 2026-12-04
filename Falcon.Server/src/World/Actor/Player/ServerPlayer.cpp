@@ -1,10 +1,12 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/Player/FogStack.h"
+#include "World/Actor/Player/PlayerInventoryComponent.h"
 #include "Network/ConnectionRequest.h"
 #include "World/Actor/Movement/MovementConstants.h"
 
 #include "World/Actor/DynamicPropertyStore.h"
 #include "World/Actor/ActorClassRegistry.h"
+#include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Projectile/ProjectileActor.h"
 #include "World/Level/Block/Inventory/EnderChestInventoryStore.h"
@@ -31,12 +33,15 @@
 #include "Protocol/Packets/TextPacket.h"
 #include "Protocol/Packets/MobEffectPacket.h"
 #include "Protocol/Packets/MovePlayerPacket.h"
-#include "Protocol/Types/CameraPresets.h"
+#include "Server/CameraPresetRegistry.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "Scripting/Binding/ScriptRaycast.h"
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "Server/Localization.h"
 #include "World/Item/ItemProperties.h"
+
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -204,6 +209,33 @@ float ServerPlayer::getArmorKnockbackResistance() const {
     return resistance;
 }
 
+const std::vector<ActorPropertyDescription> *ServerPlayer::getPropertySchema() {
+    static const std::string IDENTIFIER = "minecraft:player";
+    const CustomActorDefinition *definition = CustomContentRegistry::getInstance().getActorDefinition(IDENTIFIER);
+    if (definition != nullptr)
+        return &definition->mProperties;
+    return EntityDefinitions::findProperties(IDENTIFIER);
+}
+
+EntityProperties ServerPlayer::getNetworkProperties() const {
+    const std::vector<ActorPropertyDescription> *schema = getPropertySchema();
+    return schema == nullptr ? EntityProperties() : mPropertyValues.toNetwork(*schema);
+}
+
+void ServerPlayer::_transferLevelEntityState(entt::handle destination) const {
+    const auto source = getLevelEntity();
+    destination.emplace<PlayerInventoryComponent>(
+            source ? source.get<PlayerInventoryComponent>().mInventory : mDetachedInventory);
+}
+
+void ServerPlayer::_commitLevelEntityState() noexcept {
+    mDetachedInventory.reset();
+}
+
+void ServerPlayer::_detachLevelEntityState() noexcept {
+    mDetachedInventory = getLevelEntity().get<PlayerInventoryComponent>().mInventory;
+}
+
 ServerPlayer::ServerPlayer(const NetworkIdentifier &id, uint64_t runtimeId, PacketSender *sender)
         : Actor(runtimeId), mId(id), mLoginState(LoginState::Connecting), mSender(sender) {
     addTypeFlag(ActorTypeFlag::PlayerComponent);
@@ -337,7 +369,7 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
     }
 
     if (victim == nullptr) {
-        for (auto &entry: owner.getActors()) {
+        for (auto &entry: owner.getActorMap()) {
             ServerActor &target = *entry.second;
             if (target.getRuntimeId() != targetRuntimeId || !target.isAlive() || !target.sharesLevelWith(*this))
                 continue;
@@ -689,7 +721,7 @@ void ServerPlayer::tickSpinAttack(ServerNetworkHandler &owner) {
         return target.y + height >= position.y && target.y <= position.y + getBodyHeight();
     };
 
-    for (auto &entry: owner.getActors()) {
+    for (auto &entry: owner.getActorMap()) {
         ServerActor &target = *entry.second;
         if (!target.isAlive() || target.isDead() || target.isProjectile() || target.getNoDamageTicks() > 0
             || !target.sharesLevelWith(*this))
@@ -835,8 +867,9 @@ void ServerPlayer::tickItemCooldowns(int64_t currentTick) {
 }
 
 Vector3i ServerPlayer::getSpawnStandPositionHere() const {
-    return Vector3i((int32_t) std::floor(mPosition.x), (int32_t) std::ceil(mPosition.y),
-                    (int32_t) std::floor(mPosition.z));
+    const Vector3f &position = getPosition();
+    return Vector3i((int32_t) std::floor(position.x), (int32_t) std::ceil(position.y),
+                    (int32_t) std::floor(position.z));
 }
 
 void ServerPlayer::consumeOneHeldItem() {
@@ -1021,8 +1054,10 @@ Tag ServerPlayer::saveNbt(const std::string &levelName) const {
     data.putLong(FalconDataVersion::TAG, FalconDataVersion::CURRENT);
     data.putString("identifier", "minecraft:player");
     data.putLong("UniqueID", getUniqueId());
-    data.put(TAG_POS, floatList(mPosition.x, mPosition.y, mPosition.z));
-    data.put(TAG_MOTION, floatList(mMotion.x, mMotion.y, mMotion.z));
+    const Vector3f &position = getPosition();
+    const Vector3f &motion = getMotion();
+    data.put(TAG_POS, floatList(position.x, position.y, position.z));
+    data.put(TAG_MOTION, floatList(motion.x, motion.y, motion.z));
     data.put(TAG_ROTATION, floatList(mRotation.x, mRotation.y, mRotation.z));
 
     data.putFloat(TAG_HEALTH, mAttributes.get("minecraft:health"));
@@ -1032,6 +1067,7 @@ Tag ServerPlayer::saveNbt(const std::string &levelName) const {
     data.putInt("DimensionId", Dimension::toId(mDimension));
     data.putInt(TAG_GAME_MODE, mGameType);
     data.putInt(TAG_TIME_SINCE_REST, mTimeSinceRest);
+    data.putBool("HasSeenCredits", mSeenEndCredits);
     data.putLong(TAG_FIRST_PLAYED, mFirstPlayed == 0 ? currentTimeMillis() : mFirstPlayed);
     data.putLong(TAG_LAST_PLAYED, currentTimeMillis());
     data.putString(TAG_LAST_KNOWN_XUID, mXuid);
@@ -1102,6 +1138,12 @@ Tag ServerPlayer::saveNbt(const std::string &levelName) const {
     }
     data.put(TAG_ACTIVE_EFFECTS, activeEffects);
 
+    if (const auto *schema = getPropertySchema()) {
+        Tag properties = mPropertyValues.toNbt(*schema);
+        if (!properties.getKeys().empty())
+            data.put("properties", std::move(properties));
+    }
+
     data.put("DynamicProperties", serializeDynamicProperties(mDynamicProperties));
     saveTags(data);
     mRecipeUnlocks.save(data);
@@ -1118,6 +1160,11 @@ void ServerPlayer::loadNbt(const Tag &data, const PacketCodecContext &context) {
     if (data.getType() != Tag::Type::Compound)
         return;
 
+    mPropertyValues = ActorPropertyValues();
+    const auto *properties = data.get("properties");
+    if (const auto *schema = getPropertySchema(); properties != nullptr && properties->isCompound() && schema != nullptr)
+        mPropertyValues.loadNbt(*properties, *schema);
+
     if (data.contains("UniqueID"))
         setUniqueId(data.getLong("UniqueID"));
 
@@ -1126,22 +1173,24 @@ void ServerPlayer::loadNbt(const Tag &data, const PacketCodecContext &context) {
     mWardenSpawnTracker.load(data);
     FogStack::load(mFogStack, data);
 
-    mPosition = Vector3f(listValue(data, TAG_POS, 0, mPosition.x), listValue(data, TAG_POS, 1, mPosition.y),
-                         listValue(data, TAG_POS, 2, mPosition.z));
+    const Vector3f position = getPosition();
+    setPosition(Vector3f(listValue(data, TAG_POS, 0, position.x), listValue(data, TAG_POS, 1, position.y),
+                         listValue(data, TAG_POS, 2, position.z)));
 
-    mMotion = Vector3f(listValue(data, TAG_MOTION, 0, 0.0f), listValue(data, TAG_MOTION, 1, 0.0f),
-                       listValue(data, TAG_MOTION, 2, 0.0f));
+    setMotion(Vector3f(listValue(data, TAG_MOTION, 0, 0.0f), listValue(data, TAG_MOTION, 1, 0.0f),
+                       listValue(data, TAG_MOTION, 2, 0.0f)));
 
     mRotation = Vector3f(listValue(data, TAG_ROTATION, 0, 0.0f), listValue(data, TAG_ROTATION, 1, 0.0f),
                          listValue(data, TAG_ROTATION, 2, 0.0f));
 
-    mDimension = Dimension::fromId(data.getInt("DimensionId", 0));
+    setDimension(Dimension::fromId(data.getInt("DimensionId", 0)));
 
     const float storedHealth = data.getFloat(TAG_HEALTH, 20.0f);
     mAttributes.set("minecraft:health", storedHealth);
     mAirSupply = std::clamp(data.getInt(TAG_AIR, MAX_AIR_SUPPLY), -20, MAX_AIR_SUPPLY);
     mGameType = data.getInt(TAG_GAME_MODE, mGameType);
     mTimeSinceRest = data.getInt(TAG_TIME_SINCE_REST, mTimeSinceRest);
+    mSeenEndCredits = data.getBool("HasSeenCredits");
     mFirstPlayed = data.getLong(TAG_FIRST_PLAYED, 0);
 
     mHasSpawnPoint = data.contains(TAG_SPAWN_BLOCK_X) || data.contains(TAG_SPAWN_X);
@@ -1240,7 +1289,7 @@ void ServerPlayer::readSyncedClientOptions(const std::string &clientData) {
 
 void ServerPlayer::recordCamera(const CameraInstructionPacket &packet) {
     mCameraState.mPresent = true;
-    const std::vector<CameraPreset> &presets = standardCameraPresets();
+    const std::vector<CameraPreset> &presets = CameraPresetRegistry::getPresets();
     const int32_t preset = packet.mSetInstruction.mPresetRuntimeId;
     if (packet.mHasSetInstruction && preset >= 0 && (size_t) preset < presets.size())
         mCameraState.mPreset = presets[(size_t) preset].mIdentifier;
@@ -1258,5 +1307,5 @@ int32_t ServerPlayer::takeDeathExperience(ServerNetworkHandler &owner) {
 
 void ServerPlayer::clearSculkCatalystState() {
     mDeathExperienceTaken = false;
-    mHandledBySculkCatalyst = false;
+    _clearSculkCatalystDeathMarker();
 }

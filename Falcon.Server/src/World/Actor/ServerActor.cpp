@@ -20,6 +20,9 @@
 #include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Scripting/Content/CustomContentRegistry.h"
 
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
+
 #include <algorithm>
 #include <cmath>
 
@@ -68,73 +71,31 @@ namespace {
         }
         return Tag::ofList(Tag::Type::Compound, std::move(list));
     }
-
-    Tag propertiesTag(const ServerActor &actor) {
-        Tag properties = Tag::ofCompound();
-        const std::vector<ActorPropertyDescription> *schema = actor.getPropertySchema();
-        if (schema == nullptr)
-            return properties;
-
-        for (const ActorPropertyDescription &descriptor: *schema) {
-            switch (descriptor.mType) {
-                case ActorPropertyDescription::Type::Int:
-                    properties.putInt(descriptor.mName, actor.getIntProperty(descriptor.mName, descriptor.mDefaultInt));
-                    break;
-                case ActorPropertyDescription::Type::Float:
-                    properties.putFloat(descriptor.mName,
-                                        actor.getFloatProperty(descriptor.mName, descriptor.mDefaultFloat));
-                    break;
-                case ActorPropertyDescription::Type::Bool:
-                    properties.putByte(
-                            descriptor.mName,
-                            actor.getIntProperty(descriptor.mName, descriptor.mDefaultBool ? 1 : 0) != 0 ? 1 : 0);
-                    break;
-                case ActorPropertyDescription::Type::Enum: {
-                    const int32_t index = actor.getIntProperty(descriptor.mName, descriptor.mDefaultInt);
-                    if (index >= 0 && index < (int32_t) descriptor.mEnumValues.size())
-                        properties.putString(descriptor.mName, descriptor.mEnumValues[(size_t) index]);
-                    break;
-                }
-            }
-        }
-        return properties;
-    }
-
-    void loadProperties(ServerActor &actor, const Tag &properties) {
-        const std::vector<ActorPropertyDescription> *schema = actor.getPropertySchema();
-        if (schema == nullptr)
-            return;
-
-        for (const ActorPropertyDescription &descriptor: *schema) {
-            const Tag *value = properties.get(descriptor.mName);
-            if (value == nullptr)
-                continue;
-
-            switch (descriptor.mType) {
-                case ActorPropertyDescription::Type::Int:
-                    actor.setIntProperty(descriptor.mName, properties.getInt(descriptor.mName, descriptor.mDefaultInt));
-                    break;
-                case ActorPropertyDescription::Type::Float:
-                    actor.setFloatProperty(descriptor.mName,
-                                           properties.getFloat(descriptor.mName, descriptor.mDefaultFloat));
-                    break;
-                case ActorPropertyDescription::Type::Bool:
-                    actor.setIntProperty(descriptor.mName, properties.getByte(descriptor.mName, 0) != 0 ? 1 : 0);
-                    break;
-                case ActorPropertyDescription::Type::Enum: {
-                    const int32_t index = descriptor.findEnumIndex(
-                            properties.getString(descriptor.mName, std::string()));
-                    if (index >= 0)
-                        actor.setIntProperty(descriptor.mName, index);
-                    break;
-                }
-            }
-        }
-    }
 }
 
 ServerActor::ServerActor(uint64_t runtimeId, const std::string &identifier)
         : Actor(runtimeId), mIdentifier(identifier) {}
+
+void ServerActor::_transferLevelEntityState(entt::handle destination) const {
+    destination.emplace<ActorOwnerComponent>(*mActorOwner);
+    if (mProjectileState != nullptr) {
+        const auto source = getLevelEntity();
+        destination.emplace<ProjectileStateComponent>(
+                source ? source.get<ProjectileStateComponent>().mState : mDetachedProjectileState);
+    }
+}
+
+void ServerActor::_commitLevelEntityState() noexcept {
+    mActorOwner = &getLevelEntity().get<ActorOwnerComponent>();
+    mDetachedProjectileState.reset();
+}
+
+void ServerActor::_detachLevelEntityState() noexcept {
+    mDetachedActorOwner = *mActorOwner;
+    mActorOwner = &mDetachedActorOwner;
+    if (mProjectileState != nullptr)
+        mDetachedProjectileState = getLevelEntity().get<ProjectileStateComponent>().mState;
+}
 
 void ServerActor::tick(ServerNetworkHandler &owner) {
     owner.getProfiler().beginSection(ProfilerSection::ActorEnvironment);
@@ -345,28 +306,43 @@ void ServerActor::kill(ServerNetworkHandler &owner, ServerPlayer *source, int32_
     owner.getScriptEngine().onEntityDie(*this, fallback);
 }
 
-int32_t ServerActor::getIntProperty(const std::string &name, int32_t fallback) const {
-    const auto it = mIntProperties.find(name);
-    return it == mIntProperties.end() ? fallback : it->second;
+ProjectileState &ServerActor::_projectileState() const {
+    if (mProjectileState == nullptr) {
+        auto state = std::make_shared<ProjectileState>();
+        const auto entity = _getMutableLevelEntity();
+        if (entity)
+            entity.emplace<ProjectileStateComponent>(state);
+        else
+            mDetachedProjectileState = state;
+        mProjectileState = state.get();
+    }
+    return *mProjectileState;
 }
 
-float ServerActor::getFloatProperty(const std::string &name, float fallback) const {
-    const auto it = mFloatProperties.find(name);
-    return it == mFloatProperties.end() ? fallback : it->second;
+ProjectileComponent &ServerActor::_projectileConfig() const {
+    auto &state = _projectileState();
+    if (!state.mConfigRead) {
+        if (!ProjectileComponent::find(mIdentifier, mDefinition, state.mConfig))
+            state.mConfig = _undefinedProjectileComponent();
+        state.mConfigRead = true;
+    }
+    return state.mConfig;
+}
+
+ProjectileData &ServerActor::getProjectileData() {
+    return _projectileState().mData;
+}
+
+const ProjectileData &ServerActor::getProjectileData() const {
+    return _projectileState().mData;
 }
 
 const ProjectileComponent &ServerActor::getProjectileComponent() const {
-    if (!mProjectileComponentRead) {
-        if (!ProjectileComponent::find(mIdentifier, mDefinition, mProjectileComponent))
-            mProjectileComponent = _undefinedProjectileComponent();
-        mProjectileComponentRead = true;
-    }
-    return mProjectileComponent;
+    return _projectileConfig();
 }
 
 ProjectileComponent &ServerActor::getProjectileComponent() {
-    static_cast<const ServerActor &>(*this).getProjectileComponent();
-    return mProjectileComponent;
+    return _projectileConfig();
 }
 
 const std::vector<ActorPropertyDescription> *ServerActor::getPropertySchema() const {
@@ -455,19 +431,21 @@ Tag ServerActor::saveNbt() const {
     data.putString("identifier", mIdentifier);
     data.putLong("UniqueID", getUniqueId());
     data.putLong(FalconDataVersion::TAG, FalconDataVersion::CURRENT);
-    data.put("Pos", floatList3(mPosition.x, mPosition.y, mPosition.z));
+    const Vector3f &position = getPosition();
+    data.put("Pos", floatList3(position.x, position.y, position.z));
     Tag rotation = Tag::ofList(Tag::Type::Float);
     rotation.addToList(Tag::ofFloat(mRotation.y));
     rotation.addToList(Tag::ofFloat(mRotation.x));
     data.put("Rotation", rotation);
-    data.put("Motion", floatList3(mMotion.x, mMotion.y, mMotion.z));
+    const Vector3f &motion = getMotion();
+    data.put("Motion", floatList3(motion.x, motion.y, motion.z));
 
     data.put("Attributes", attributesTag(getAttributes()));
     if (!mNameTag.empty())
         data.putString("CustomName", mNameTag);
     data.putByte("Persistent", mPersistent ? 1 : 0);
     // the game's key for any actor's owner: a mob saved after this writes its tamer over it
-    data.putLong("OwnerNew", mOwnerUniqueId);
+    data.putLong("OwnerNew", getOwnerUniqueId());
     saveTags(data);
 
     if (hasPassengers()) {
@@ -482,9 +460,11 @@ Tag ServerActor::saveNbt() const {
         data.put("LinksTag", Tag::ofList(Tag::Type::Compound, std::move(links)));
     }
 
-    const Tag properties = propertiesTag(*this);
-    if (!properties.getKeys().empty())
-        data.put("properties", properties);
+    if (const auto *schema = getPropertySchema()) {
+        Tag properties = mPropertyValues.toNbt(*schema);
+        if (!properties.getKeys().empty())
+            data.put("properties", std::move(properties));
+    }
 
     data.put("DynamicProperties", serializeDynamicProperties(mDynamicProperties));
 
@@ -498,8 +478,9 @@ void ServerActor::loadNbt(const Tag &data) {
     if (data.contains("UniqueID"))
         setUniqueId(data.getLong("UniqueID"));
 
-    mPosition = Vector3f(listValue(data, "Pos", 0, mPosition.x), listValue(data, "Pos", 1, mPosition.y),
-                         listValue(data, "Pos", 2, mPosition.z));
+    const Vector3f position = getPosition();
+    setPosition(Vector3f(listValue(data, "Pos", 0, position.x), listValue(data, "Pos", 1, position.y),
+                         listValue(data, "Pos", 2, position.z)));
 
     if (data.contains(FalconDataVersion::TAG) && !data.contains("Attributes")) {
         mRotation = Vector3f(listValue(data, "Rotation", 0, 0.0f), listValue(data, "Rotation", 1, 0.0f),
@@ -509,8 +490,8 @@ void ServerActor::loadNbt(const Tag &data) {
         mRotation = Vector3f(listValue(data, "Rotation", 1, 0.0f), yaw, yaw);
     }
 
-    mMotion = Vector3f(listValue(data, "Motion", 0, 0.0f), listValue(data, "Motion", 1, 0.0f),
-                       listValue(data, "Motion", 2, 0.0f));
+    setMotion(Vector3f(listValue(data, "Motion", 0, 0.0f), listValue(data, "Motion", 1, 0.0f),
+                       listValue(data, "Motion", 2, 0.0f)));
 
     const Tag *attributes = data.get("Attributes");
     if (attributes != nullptr && attributes->isList()) {
@@ -533,7 +514,7 @@ void ServerActor::loadNbt(const Tag &data) {
 
     mNameTag = data.getString("CustomName", data.getString("NameTag", mNameTag));
     mPersistent = data.getByte("Persistent", 1) != 0;
-    mOwnerUniqueId = data.getLong("OwnerNew", mOwnerUniqueId);
+    setOwnerUniqueId(data.getLong("OwnerNew", getOwnerUniqueId()));
 
     loadTags(data);
 
@@ -547,19 +528,19 @@ void ServerActor::loadNbt(const Tag &data) {
     }
 
     const Tag *properties = data.get("properties");
-    if (properties != nullptr && properties->isCompound())
-        loadProperties(*this, *properties);
+    if (const auto *schema = getPropertySchema(); properties != nullptr && properties->isCompound() && schema != nullptr)
+        mPropertyValues.loadNbt(*properties, *schema);
 
     const Tag *intProperties = data.get("IntProperties");
     if (intProperties != nullptr && intProperties->isCompound()) {
         for (const std::string &name: intProperties->getKeys())
-            mIntProperties[name] = intProperties->getInt(name, 0);
+            setIntProperty(name, intProperties->getInt(name, 0));
     }
 
     const Tag *floatProperties = data.get("FloatProperties");
     if (floatProperties != nullptr && floatProperties->isCompound()) {
         for (const std::string &name: floatProperties->getKeys())
-            mFloatProperties[name] = floatProperties->getFloat(name, 0.0f);
+            setFloatProperty(name, floatProperties->getFloat(name, 0.0f));
     }
 
     const Tag *dynamicProperties = data.get("DynamicProperties");

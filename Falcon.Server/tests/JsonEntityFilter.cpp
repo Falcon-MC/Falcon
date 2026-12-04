@@ -593,12 +593,15 @@ bool JsonEntityFilter::_testSingle(const json::Value &filter, ServerNetworkHandl
         return applyBoolean(mob != nullptr && mob->getComponent("minecraft:is_baby") != nullptr, value, op);
     }
 
-    if (test == "is_variant" || test == "is_mark_variant") {
+    if (test == "is_variant") {
         const MobActor *mob = dynamic_cast<const MobActor *>(target);
-        const json::Value *component = mob == nullptr
-                                               ? nullptr
-                                               : mob->getComponent(test == "is_variant" ? "minecraft:variant"
-                                                                                        : "minecraft:mark_variant");
+        return value != nullptr
+               && compareNumbers(mob == nullptr ? 0 : mob->getVariant(), (int64_t) value->number(0.0), op);
+    }
+
+    if (test == "is_mark_variant") {
+        const MobActor *mob = dynamic_cast<const MobActor *>(target);
+        const json::Value *component = mob == nullptr ? nullptr : mob->getComponent("minecraft:mark_variant");
         const json::Value *current = component == nullptr ? nullptr : component->get("value");
         return value != nullptr
                && compareNumbers((int64_t) (current == nullptr ? 0 : current->integer(0)), (int64_t) value->number(0.0),
@@ -968,7 +971,14 @@ bool JsonEntityFilter::_testSingle(const json::Value &filter, ServerNetworkHandl
         return applyBoolean(village != nullptr, value, op);
     }
 
-    if (test == "is_raider" || test == "has_trade_supply" || test == "trusts" || test == "is_leashed_to")
+    if (test == "is_raider") {
+        const MobActor *mob = dynamic_cast<const MobActor *>(target);
+        return applyBoolean(mob != nullptr && mob->getDweller().isActive()
+                                    && mob->getDweller().getRole() == DwellerRole::Hostile,
+                            value, op);
+    }
+
+    if (test == "has_trade_supply" || test == "trusts" || test == "is_leashed_to")
         return applyBoolean(false, value, op);
 
     return false;

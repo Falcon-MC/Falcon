@@ -1,9 +1,10 @@
 #pragma once
 
-#include "Core/Json/Json.h"
+#include "World/Actor/Definition/EntityDefinitions.h"
 #include "Core/NBT/Tag.h"
 
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 class MobActor;
@@ -17,13 +18,22 @@ public:
 
     void loadNbt(const Tag &data);
 
+    bool hasSavedTicks() const {
+        return !mSavedTicks.empty();
+    }
+
 private:
-    void _start(const json::Value *component);
+    void _start(const EntityDefinitions::Component *component);
 
-    static void _spawn(ServerNetworkHandler &owner, MobActor &mob, const json::Value &entry);
+    static void _spawn(ServerNetworkHandler &owner, MobActor &mob, const EntityDefinitions::SpawnEntity::Entry &entry);
 
-    const json::Value *mComponent = nullptr;
+    const EntityDefinitions::Component *mComponent = nullptr;
     std::vector<int32_t> mTicks;
     std::vector<int32_t> mSavedTicks;
     int64_t mLastTick = -1;
+};
+
+struct MobEntitySpawnerComponent {
+    // spawn callbacks can transfer the mob before the next timer is drawn
+    std::shared_ptr<MobEntitySpawner> mState;
 };

@@ -13,10 +13,12 @@
 #include "World/Level/Block/SnowLayerBlock.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
+#include "World/Level/Block/Actor/DataDrivenBlockActor.h"
 #include "World/Level/Block/BlockIdentifier.h"
 #include "World/Level/Block/BlockPickItem.h"
 #include "Core/Math/MathConstants.h"
 #include "World/Actor/ActorClassRegistry.h"
+#include "World/Containers/Managers/Models/BlockContainerManagerModel.h"
 #include "World/Actor/Definition/BlockSensor.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -63,6 +65,18 @@
 
 namespace {
     const float MOVEMENT_BLOCK_RANGE = 3.0f;
+
+    // the container of a pack block's minecraft:block_entity opens as a chest does
+    bool openDataDrivenContainer(ServerNetworkHandler &owner, ServerPlayer &player, Level &level,
+                                 const Vector3i &position, const BlockState &state) {
+        DataDrivenBlockActor *actor = DataDrivenBlockActor::attach(level, position, state);
+        if (actor == nullptr || actor->getContainer() == nullptr)
+            return false;
+        actor->unpackLoot(owner);
+        BlockContainerManagerModel model(ContainerType::Container);
+        model.open(owner, player, position);
+        return true;
+    }
 
     // the sound and particle packets plugins may filter; null for any other packet
     EventSignal<WorldEffectBeforeEvent> *worldEffectSignal(ServerNetworkHandler &owner, const Packet &packet) {
@@ -136,7 +150,8 @@ namespace {
         }
     }
 
-    double calculateBreakSeconds(ServerPlayer &player, const BlockData *blockData) {
+    // situational: this tick's airborne and in-water slowdowns; without them the fastest the break can take
+    double calculateBreakSeconds(ServerPlayer &player, const BlockData *blockData, bool situational = true) {
         if (blockData == nullptr) {
             return 0.05;
         }
@@ -210,6 +225,8 @@ namespace {
             speedMultiplier *= std::pow(0.3, (double) fatigue->level());
 
         seconds /= (double) speedMultiplier;
+        if (!situational)
+            return seconds;
 
         // the client's rate this tick: no grace after landing
         if (player.isRiding() || (!player.isOnGround() && !player.isFlying()))
@@ -236,8 +253,10 @@ namespace {
         return 1.0 / (seconds * 20.0);
     }
 
+    // the fastest the break can take: the state at the finish would hold a jump or a step into water on the last tick
+    // to a 5x time; those slowdowns already count through the progress, added each tick at that tick's rate
     int64_t expectedBreakTicks(ServerPlayer &player, const BlockData *blockData) {
-        const double seconds = calculateBreakSeconds(player, blockData);
+        const double seconds = calculateBreakSeconds(player, blockData, false);
         if (seconds < 0.0)
             return std::numeric_limits<int64_t>::max();
 
@@ -841,6 +860,8 @@ void BlockActionHandler::destroyBlock(ServerNetworkHandler &owner, Level &level,
 
     if (brokenBlock != nullptr)
         brokenBlock->onBroken(owner, level, position, brokenState);
+    else if (DataDrivenBlockActor *actor = level.getBlockActors().find<DataDrivenBlockActor>(position))
+        actor->dropContents(owner, level);
 
     level.onBlockBroken(position, brokenState);
     if (brokenBlock == nullptr)
@@ -1148,7 +1169,7 @@ bool BlockActionHandler::isBlockedByActor(ServerNetworkHandler &owner, Level &le
             return true;
     }
 
-    for (auto &entry: owner.getActors()) {
+    for (auto &entry: owner.getActorMap()) {
         ServerActor &actor = *entry.second;
 
         if (actor.isProjectile() || actor.isDead() || isPlacementIgnoredActor(actor.getIdentifier()))
@@ -1317,6 +1338,10 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
                                       transaction.mClickPosition))
         return true;
 
+    if (!onCooldown && useBlock && clickedBlock == nullptr
+        && openDataDrivenContainer(owner, player, level, transaction.mBlockPosition, clickedState))
+        return true;
+
     if (!itemFirst && itemType != nullptr
         && itemType->onUseOnBlock(owner, player, interactItem, transaction.mBlockPosition, transaction.mBlockFace,
                                   transaction.mClickPosition))
@@ -1348,7 +1373,10 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
     const bool cocoaBeans = heldItem.mDefinition != nullptr
                             && heldItem.mDefinition->getIdentifier() == "minecraft:cocoa_beans";
     // Planting is an item use. The client may omit a successful block-placement prediction.
-    if (transaction.mClientInteractPrediction != ItemUsePredictedResult::Success && seed == nullptr && !cocoaBeans)
+    const bool evaporatingWater = level.getDimensionType() == DimensionType::Nether
+                                  && BucketItem::getContent(heldItem) == BucketItem::Content::Water;
+    if (transaction.mClientInteractPrediction != ItemUsePredictedResult::Success && seed == nullptr && !cocoaBeans
+        && !evaporatingWater)
         return true;
 
     // a pack item with minecraft:block_placer places that block, on the blocks it lists when it lists any
@@ -1551,6 +1579,8 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
 
     if (placedBlock != nullptr)
         placedBlock->onPlaced(owner, player, target, placedState, placedWithItem, placementFace);
+    else
+        DataDrivenBlockActor::attach(level, target, placedState);
 
     BlockActor *blockActor = level.getBlockActors().find(target);
     if (blockActor != nullptr) {

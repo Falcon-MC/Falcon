@@ -217,6 +217,36 @@ void PlayerInventory::setLoomItem(int index, ItemStack item) {
     mLoom[(size_t) index] = std::move(item);
 }
 
+void PlayerInventory::setCompoundCreatorItem(int index, ItemStack item) {
+    assignNetId(item);
+    mCompoundCreator[(size_t) index] = std::move(item);
+}
+
+void PlayerInventory::setMaterialReducerInput(ItemStack item) {
+    assignNetId(item);
+    mMaterialReducerInput = std::move(item);
+}
+
+void PlayerInventory::setMaterialReducerOutput(int index, ItemStack item) {
+    assignNetId(item);
+    mMaterialReducerOutput[(size_t) index] = std::move(item);
+}
+
+std::vector<ItemStack> PlayerInventory::takeChemistryItems() {
+    std::vector<ItemStack> taken;
+    const auto take = [&taken](ItemStack &item) {
+        if (!item.isAir())
+            taken.push_back(std::move(item));
+        item = ItemStack::air();
+    };
+    for (ItemStack &item: mCompoundCreator)
+        take(item);
+    take(mMaterialReducerInput);
+    for (ItemStack &item: mMaterialReducerOutput)
+        take(item);
+    return taken;
+}
+
 int PlayerInventory::smithingIndex(ContainerSlotType container) {
     switch (container) {
         case ContainerSlotType::SmithingTableInput: return 0;
@@ -348,6 +378,20 @@ const ItemStack *PlayerInventory::resolveSlot(ContainerSlotType container, int s
             const int index = loomIndex(container);
             return slot == LOOM_FIRST_SLOT + index ? &mLoom[(size_t) index] : nullptr;
         }
+
+        case ContainerSlotType::CompoundCreatorInput:
+            return slot >= COMPOUND_CREATOR_FIRST_SLOT && slot < COMPOUND_CREATOR_FIRST_SLOT + COMPOUND_CREATOR_SIZE
+                           ? &mCompoundCreator[(size_t) (slot - COMPOUND_CREATOR_FIRST_SLOT)]
+                           : nullptr;
+
+        case ContainerSlotType::MaterialReducerInput:
+            return slot == MATERIAL_REDUCER_INPUT_SLOT ? &mMaterialReducerInput : nullptr;
+
+        case ContainerSlotType::MaterialReducerOutput:
+            return slot >= MATERIAL_REDUCER_OUTPUT_FIRST_SLOT
+                                   && slot < MATERIAL_REDUCER_OUTPUT_FIRST_SLOT + MATERIAL_REDUCER_OUTPUT_SIZE
+                           ? &mMaterialReducerOutput[(size_t) (slot - MATERIAL_REDUCER_OUTPUT_FIRST_SLOT)]
+                           : nullptr;
 
         case ContainerSlotType::SmithingTableInput:
         case ContainerSlotType::SmithingTableMaterial:
@@ -554,6 +598,15 @@ void PlayerInventory::clear() {
         item = ItemStack::air();
     }
 
+    for (ItemStack &item: mCompoundCreator) {
+        item = ItemStack::air();
+    }
+
+    for (ItemStack &item: mMaterialReducerOutput) {
+        item = ItemStack::air();
+    }
+
+    mMaterialReducerInput = ItemStack::air();
     mStonecutterInput = ItemStack::air();
     mBeaconPayment = ItemStack::air();
 }

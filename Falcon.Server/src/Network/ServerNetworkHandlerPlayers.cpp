@@ -49,6 +49,7 @@ void ServerNetworkHandler::_sendPlayerSpawn(ServerPlayer &viewer, ServerPlayer &
     add.mHand = inventory.getItemInHand();
     add.mGameType = target.getGameType();
     add.mMetadata = _buildPlayerData(target);
+    add.mProperties = target.getNetworkProperties();
     add.mAbilities = LoginHandler::buildAbilities(*this, target);
     add.mBuildPlatform = target.getBuildPlatform();
     mNetworkHandler->send(viewer.getNetworkIdentifier(), add, mCodecContext);

@@ -1,5 +1,7 @@
 #include "World/Level/Level.h"
 
+#include "World/Actor/Component/ActorComponent.h"
+#include "World/Actor/Component/ActorRegistryLifetime.h"
 #include "World/Level/Biome/BiomeRegistry.h"
 #include "World/Level/LevelGen/Biome/BiomeIds.h"
 #include "World/Level/LevelGen/DimensionFactory.h"
@@ -23,8 +25,12 @@
 #include "World/Level/Chunk/SubChunk.h"
 #include "World/Level/Block/LiquidView.h"
 
+#include <entt/entity/registry.hpp>
+
+#include <array>
 #include <atomic>
 #include <algorithm>
+#include <bit>
 #include <bitset>
 #include <cmath>
 #include <cstdlib>
@@ -36,22 +42,75 @@
 
 #if defined(__linux__) && defined(__GLIBC__)
 #include <malloc.h>
+#include <system_error>
+#include <thread>
 #elif defined(__APPLE__)
 #include <malloc/malloc.h>
 #endif
 
 namespace {
+#if defined(__linux__) && defined(__GLIBC__)
+    class HeapTrimWorker {
+    public:
+        ~HeapTrimWorker() {
+            mState.store(State::Stopping);
+            mState.notify_one();
+            mThread.join();
+        }
+
+        void request() {
+            State idle = State::Idle;
+            if (mState.compare_exchange_strong(idle, State::Requested))
+                mState.notify_one();
+        }
+
+    private:
+        enum class State { Idle, Requested, Stopping };
+
+        void run() {
+            for (;;) {
+                mState.wait(State::Idle);
+                if (mState.load() == State::Stopping)
+                    return;
+
+                // keep the request set until trimming ends: all levels share the same allocator
+                malloc_trim(0);
+                State requested = State::Requested;
+                if (!mState.compare_exchange_strong(requested, State::Idle))
+                    return;
+            }
+        }
+
+        std::atomic<State> mState{State::Idle};
+        std::thread mThread{[this] { run(); }};
+    };
+#endif
+
     // rises whenever a chunk leaves a level: a remembered chunk is good only for the epoch it was found in
     std::atomic<uint64_t> gChunkEpoch{1};
 
-    // the last chunk a thread looked up: an actor asks about the same one many times in a row
+    // a view source walks its bounds in rows of x when it does not shuffle
+    bool inViewOrder(int64_t left, int64_t right) {
+        const int32_t leftZ = (int32_t) (left & 0xffffffff);
+        const int32_t rightZ = (int32_t) (right & 0xffffffff);
+        if (leftZ != rightZ)
+            return leftZ < rightZ;
+        return (int32_t) (left >> 32) < (int32_t) (right >> 32);
+    }
+
+    // player ticks, redstone and visibility revisit the same chunks in separate passes
     struct ChunkMemo {
         const Level *mLevel = nullptr;
         int64_t mKey = 0;
         LevelChunk *mChunk = nullptr;
         uint64_t mEpoch = 0;
     };
-    thread_local ChunkMemo tChunkMemo;
+    ChunkMemo &chunkMemo(int64_t key) {
+        static constexpr size_t buckets = 2048;
+        thread_local std::array<ChunkMemo, buckets> entries;
+        const uint64_t mixed = (uint64_t) key * UINT64_C(0x9e3779b97f4a7c15);
+        return entries[mixed >> (64 - std::countr_zero(buckets))];
+    }
 
     // a level without a server (tools, tests) tells no one
     void emitChunkEvent(Level &level, EventSignal<ChunkAfterEvent> LevelAfterSignals::*which, int32_t chunkX,
@@ -94,13 +153,30 @@ bool Level::hasExperiment(const std::string &name) const {
 
 Level::Level(const std::string &name, int viewDistance, int64_t seed, DimensionType dimension)
         : mName(name), mViewDistance(viewDistance), mSeed(seed), mDimension(dimension),
-          mGenerator(DimensionFactory::createGenerator(dimension, seed)), mLiquidPhysics(*this) {}
+          mGenerator(DimensionFactory::createGenerator(dimension, seed)), mLiquidPhysics(*this),
+          mActorRegistry(std::make_unique<entt::registry>()) {
+    mActorRegistry->ctx().emplace<std::shared_ptr<ActorRegistryLifetime>>(std::make_shared<ActorRegistryLifetime>());
+}
 
 Level::~Level() {
+    mActorRegistry->ctx().get<std::shared_ptr<ActorRegistryLifetime>>().reset();
+    _detachActors();
     RedstoneSystem::forgetLevel(*this);
 }
 
+void Level::_detachActors() {
+    const auto actors = std::as_const(*mActorRegistry).view<const ActorComponent>();
+    for (const entt::entity entity: actors) {
+        Actor &actor = *actors.get<const ActorComponent>(entity).mActor;
+        actor._detachLevelEntityState();
+        actor._resetLevelEntity();
+        actor.mEventBus = nullptr;
+    }
+    mActorRegistry->clear();
+}
+
 void Level::decorate(LevelChunk &chunk, std::vector<GeneratedBlockChange> *overflow) {
+    mGenerator->placeStructures(*this, chunk, overflow);
     mGenerator->decorate(*this, chunk, overflow);
 }
 
@@ -137,6 +213,8 @@ Level &Level::operator=(Level &&other) noexcept {
     mPendingChunks = std::move(other.mPendingChunks);
     mActiveColumns = std::move(other.mActiveColumns);
     mActiveColumnOrder = std::move(other.mActiveColumnOrder);
+    mActiveChunkOrder = std::move(other.mActiveChunkOrder);
+    mNewlyResidentActiveColumns = std::move(other.mNewlyResidentActiveColumns);
     mCompletedChunks = std::move(other.mCompletedChunks);
     mDeferredSaves = std::move(other.mDeferredSaves);
     mIdleSaves = std::move(other.mIdleSaves);
@@ -165,6 +243,11 @@ Level &Level::operator=(Level &&other) noexcept {
     mPacketBroadcaster = std::move(other.mPacketBroadcaster);
     mBlockLightQueue = std::move(other.mBlockLightQueue);
     mBlockActors.moveStateFrom(std::move(other.mBlockActors));
+    _detachActors();
+    mActorRegistry.swap(other.mActorRegistry);
+    const auto actors = std::as_const(*mActorRegistry).view<const ActorComponent>();
+    for (const entt::entity entity: actors)
+        actors.get<const ActorComponent>(entity).mActor->moveToLevel(*this);
     return *this;
 }
 
@@ -205,6 +288,8 @@ bool Level::openStorage(const std::string &worldsDirectory) {
             mExperiments = readExperiments(levelDat);
             mBonusChestEnabled = levelDat.getByte("bonusChestEnabled", 0) != 0;
             mBonusChestSpawned = levelDat.getByte("bonusChestSpawned", 0) != 0;
+            mEducationFeaturesEnabled = levelDat.getByte("educationFeaturesEnabled", 0) != 0;
+            mEducationOffer = levelDat.getInt("eduOffer", 0);
 
             if (levelDat.contains("SpawnY") && levelDat.getInt("SpawnY") != UNSET_SPAWN_Y)
                 setSpawnPosition(
@@ -605,11 +690,10 @@ void Level::_generate(LevelChunk &chunk) {
 }
 
 LevelChunk &Level::getChunk(int32_t chunkX, int32_t chunkZ) {
-    const int64_t key = _packChunk(chunkX, chunkZ);
+    if (LevelChunk *resident = peekChunkPtr(chunkX, chunkZ))
+        return *resident;
 
-    auto it = mChunks.find(key);
-    if (it != mChunks.end())
-        return it->second;
+    const int64_t key = _packChunk(chunkX, chunkZ);
 
     // a synchronous read never overtakes an older pending-change write; streaming retries instead of
     // waiting on the tick thread
@@ -639,6 +723,7 @@ LevelChunk &Level::getChunk(int32_t chunkX, int32_t chunkZ) {
     mPendingChunks.erase(key);
 
     LevelChunk &inserted = mChunks.emplace(key, std::move(chunk)).first->second;
+    _trackActiveChunk(key, &inserted);
     _loadPendingTicks(inserted);
     _replayPendingChanges(key);
     _refreshChunkShapes(chunkX, chunkZ);
@@ -661,6 +746,7 @@ LevelChunk &Level::generateTerrainChunk(int32_t chunkX, int32_t chunkZ) {
     _generate(chunk);
 
     LevelChunk &inserted = mChunks.emplace(key, std::move(chunk)).first->second;
+    _trackActiveChunk(key, &inserted);
     if (inserted.isPopulated())
         emitChunkEvent(*this, &LevelAfterSignals::mChunkPopulate, chunkX, chunkZ, true);
     return inserted;
@@ -672,6 +758,7 @@ LevelChunk &Level::insertChunk(LevelChunk chunk) {
     auto result = mChunks.emplace(key, std::move(chunk));
     if (result.second) {
         LevelChunk &inserted = result.first->second;
+        _trackActiveChunk(key, &inserted);
         _loadPendingTicks(inserted);
         _refreshChunkShapes(inserted.getX(), inserted.getZ());
         if (mOwner != nullptr)
@@ -684,18 +771,19 @@ void Level::_refreshChunkShapes(int32_t chunkX, int32_t chunkZ) {
     // neighbours too: a connection held at an unloaded chunk border resolves on its arrival
     for (int32_t dx = -1; dx <= 1; ++dx) {
         for (int32_t dz = -1; dz <= 1; ++dz) {
-            LevelChunk *chunk = peekChunkPtr(chunkX + dx, chunkZ + dz);
+            const LevelChunk *chunk = peekChunkPtr(chunkX + dx, chunkZ + dz);
             if (chunk == nullptr)
                 continue;
             for (int index = 0; index < LevelChunk::SUB_CHUNK_COUNT; ++index) {
-                if (!chunk->getSubChunk(index).hasDynamicShapes())
+                const SubChunk &section = chunk->getSubChunk(index);
+                if (!section.hasDynamicShapes())
                     continue;
                 for (int x = 0; x < 16; ++x) {
                     for (int z = 0; z < 16; ++z) {
                         for (int y = 0; y < 16; ++y) {
                             const int worldY = (index + LevelChunk::LOWEST_SUB_CHUNK_Y) * 16 + y;
-                            const BlockState state = chunk->getBlock(x, worldY, z);
-                            const Block *block = VanillaBlocks::fromIdentifier(state.mName);
+                            const BlockState &state = section.getBlock(x, y, z);
+                            const Block *block = VanillaBlocks::fromState(state);
                             if (block == nullptr || !block->hasDynamicShape())
                                 continue;
                             const Vector3i position(chunk->getX() * 16 + x, worldY, chunk->getZ() * 16 + z);
@@ -744,6 +832,7 @@ LevelChunk Level::extractChunk(int32_t chunkX, int32_t chunkZ) {
     }
 
     LevelChunk chunk = std::move(it->second);
+    _trackActiveChunk(key, nullptr);
     mChunks.erase(it);
     RedstoneSystem::onChunkUnloaded(*this, chunkX, chunkZ);
     gChunkEpoch.fetch_add(1, std::memory_order_relaxed);
@@ -752,9 +841,19 @@ LevelChunk Level::extractChunk(int32_t chunkX, int32_t chunkZ) {
 }
 
 void Level::dropChunk(int32_t chunkX, int32_t chunkZ) {
-    mChunks.erase(_packChunk(chunkX, chunkZ));
-    RedstoneSystem::onChunkUnloaded(*this, chunkX, chunkZ);
-    gChunkEpoch.fetch_add(1, std::memory_order_relaxed);
+    const int64_t key = _packChunk(chunkX, chunkZ);
+    _trackActiveChunk(key, nullptr);
+    mChunks.erase(key);
+    if (mTerrainCache != nullptr && mOwner == nullptr) {
+        // decoration scratch chunks belong to one worker: invalidating the live world's memos
+        // on every scratch removal makes every worker compete for the same cache line
+        ChunkMemo &memo = chunkMemo(key);
+        if (memo.mLevel == this && memo.mKey == key)
+            memo.mLevel = nullptr;
+    } else {
+        RedstoneSystem::onChunkUnloaded(*this, chunkX, chunkZ);
+        gChunkEpoch.fetch_add(1, std::memory_order_relaxed);
+    }
     _dropPendingTicks(chunkX, chunkZ);
 }
 
@@ -824,9 +923,6 @@ void Level::_applyGeneratedChanges(const std::vector<GeneratedBlockChange> &chan
             ++mPendingBlockChangeCount;
             continue;
         }
-        // decorated later, from a copy already holding it: its own blocks won there
-        if (decorationHolds(chunk->getBaseSequence(), chunk->getDecorationSequence(), change.mSequence))
-            continue;
 
         const int32_t localX = change.mX & 15;
         const int32_t localZ = change.mZ & 15;
@@ -1032,7 +1128,7 @@ std::vector<int64_t> Level::consumeRepopulatedChunks() {
 bool Level::isChunkResident(int32_t chunkX, int32_t chunkZ) const {
     // the chunk asked about is most often the one just looked up
     const int64_t key = _packChunk(chunkX, chunkZ);
-    const ChunkMemo &memo = tChunkMemo;
+    const ChunkMemo &memo = chunkMemo(key);
     if (memo.mLevel == this && memo.mKey == key && memo.mEpoch == gChunkEpoch.load(std::memory_order_relaxed))
         return true;
     return mChunks.find(key) != mChunks.end();
@@ -1251,6 +1347,7 @@ size_t Level::processChunkUnloads() {
 
         const int32_t chunkX = chunk->second.getX();
         const int32_t chunkZ = chunk->second.getZ();
+        _trackActiveChunk(key, nullptr);
         mChunks.erase(chunk);
         gChunkEpoch.fetch_add(1, std::memory_order_relaxed);
         _dropPendingTicks(chunkX, chunkZ);
@@ -1274,7 +1371,12 @@ void Level::releaseFreedHeap() {
     // the allocator keeps freed memory: RSS would stay at its peak after players leave or generation
     // stops copying chunks
 #if defined(__linux__) && defined(__GLIBC__)
-    malloc_trim(0);
+    try {
+        static HeapTrimWorker worker;
+        worker.request();
+    } catch (const std::system_error &) {
+        // trimming is optional: never fall back to synchronous allocator work
+    }
 #elif defined(__APPLE__)
     malloc_zone_pressure_relief(nullptr, 0);
 #endif
@@ -1332,7 +1434,7 @@ Level::ChunkMemoGuard::~ChunkMemoGuard() {
 
 LevelChunk *Level::peekChunkPtr(int32_t chunkX, int32_t chunkZ) {
     const int64_t key = _packChunk(chunkX, chunkZ);
-    ChunkMemo &memo = tChunkMemo;
+    ChunkMemo &memo = chunkMemo(key);
     const uint64_t epoch = gChunkEpoch.load(std::memory_order_relaxed);
     if (memo.mLevel == this && memo.mKey == key && memo.mEpoch == epoch)
         return memo.mChunk;
@@ -1431,26 +1533,55 @@ bool Level::isColumnActive(int32_t chunkX, int32_t chunkZ) const {
     return mActiveColumns.find(_packChunk(chunkX, chunkZ)) != mActiveColumns.end();
 }
 
+void Level::_trackActiveChunk(int64_t column, const LevelChunk *chunk) {
+    if (mActiveColumnOrder.empty())
+        return;
+
+    const auto position = std::lower_bound(mActiveColumnOrder.begin(), mActiveColumnOrder.end(), column, inViewOrder);
+    if (position == mActiveColumnOrder.end() || *position != column)
+        return;
+
+    mActiveChunkOrder[(size_t) (position - mActiveColumnOrder.begin())] = chunk;
+    if (chunk != nullptr && mDimension == DimensionType::Overworld && mOwner != nullptr && mStorage.isOpen())
+        mNewlyResidentActiveColumns.push_back(column);
+}
+
+std::vector<int64_t> Level::takeNewlyResidentActiveColumns() {
+    std::vector<int64_t> columns;
+    columns.swap(mNewlyResidentActiveColumns);
+    std::sort(columns.begin(), columns.end(), inViewOrder);
+    return columns;
+}
+
 void Level::setActiveColumns(std::vector<int64_t> columns) {
-    std::unordered_set<int64_t> previous;
-    previous.swap(mActiveColumns);
-    mActiveColumnOrder.clear();
     for (int64_t column: columns) {
-        if (!mActiveColumns.insert(column).second)
-            continue;
-        mActiveColumnOrder.push_back(column);
-        // updates due while inactive were parked: resume them
-        if (previous.find(column) == previous.end())
+        // updates due while inactive resume in the original activation order
+        if (mActiveColumns.insert(column).second)
             mBlockUpdates.activateColumn((int32_t) (column >> 32), (int32_t) (column & 0xffffffff));
     }
-    // a view source walks its bounds in rows of x when it does not shuffle
-    std::sort(mActiveColumnOrder.begin(), mActiveColumnOrder.end(), [](int64_t left, int64_t right) {
-        const int32_t leftZ = (int32_t) (left & 0xffffffff);
-        const int32_t rightZ = (int32_t) (right & 0xffffffff);
-        if (leftZ != rightZ)
-            return leftZ < rightZ;
-        return (int32_t) (left >> 32) < (int32_t) (right >> 32);
-    });
+    std::sort(columns.begin(), columns.end(), inViewOrder);
+    columns.erase(std::unique(columns.begin(), columns.end()), columns.end());
+
+    std::vector<const LevelChunk *> chunks;
+    chunks.reserve(columns.size());
+    auto previous = mActiveColumnOrder.begin();
+    const auto previousEnd = mActiveColumnOrder.end();
+    for (int64_t column: columns) {
+        while (previous != previousEnd && inViewOrder(*previous, column))
+            mActiveColumns.erase(*previous++);
+        if (previous != previousEnd && *previous == column) {
+            chunks.push_back(mActiveChunkOrder[(size_t) (previous - mActiveColumnOrder.begin())]);
+            ++previous;
+            continue;
+        }
+
+        const auto resident = mChunks.find(column);
+        chunks.push_back(resident == mChunks.end() ? nullptr : &resident->second);
+    }
+    while (previous != previousEnd)
+        mActiveColumns.erase(*previous++);
+    mActiveColumnOrder = std::move(columns);
+    mActiveChunkOrder = std::move(chunks);
 }
 
 void Level::startWorkers(size_t threadCount) {
@@ -1517,6 +1648,13 @@ bool Level::requestChunkAsync(int32_t chunkX, int32_t chunkZ) {
     return false;
 }
 
+std::future<std::vector<Vector3i>> Level::requestSavedPortals(
+        const Vector3i &origin, std::vector<std::pair<int32_t, int32_t>> columns) {
+    if (mChunkWorker == nullptr)
+        return {};
+    return mChunkWorker->requestSavedPortals(origin, getMinY(), getMaxY(), std::move(columns));
+}
+
 void Level::_storeGeneratedContent(ChunkLoadResult &result) {
     if (mOwner == nullptr)
         return;
@@ -1562,6 +1700,7 @@ size_t Level::drainCompletedChunks() {
             const bool populated = result.mChunk->isPopulated() && (canReplace || result.mGenerated);
             if (canInsert) {
                 LevelChunk &inserted = mChunks.emplace(key, std::move(*result.mChunk)).first->second;
+                _trackActiveChunk(key, &inserted);
                 _loadPendingTicks(inserted);
                 emitChunkEvent(*this, &LevelAfterSignals::mChunkLoad, result.mX, result.mZ, result.mGenerated);
             } else {
@@ -1572,7 +1711,6 @@ size_t Level::drainCompletedChunks() {
 
             added++;
 
-            _queueGeneratedChanges(std::move(result.mOverflowChanges));
             _refreshChunkShapes(result.mX, result.mZ);
             _queueCompletedSaves(result.mX, result.mZ);
             _storeGeneratedContent(result);
@@ -1811,7 +1949,7 @@ void Level::setBlockState(int32_t x, int32_t y, int32_t z, const BlockState &sta
     chunk.setBlock(x & 15, y, z & 15, state);
     if (previous.mName != state.mName) {
         mBlockActors.onBlockReplaced(Vector3i(x, y, z));
-        removeForeignBlockActor(Vector3i(x, y, z), state);
+        removeForeignBlockActor(Vector3i(x, y, z), state, true);
     }
     if (mOwner != nullptr && CustomContentRegistry::getInstance().hasNeighborListeners())
         _recordNeighborChange(x, y, z, previous, state);
@@ -1826,10 +1964,10 @@ void Level::setBlockState(int32_t x, int32_t y, int32_t z, const BlockState &sta
 
     mLiquidPhysics.onBlockChanged(Vector3i(x, y, z), 0, previous);
     if (mOwner != nullptr)
-        RedstoneSystem::onBlockChanged(*this, Vector3i(x, y, z));
+        RedstoneSystem::onBlockChanged(*this, Vector3i(x, y, z), previous, state);
 }
 
-void Level::removeForeignBlockActor(const Vector3i &position, const BlockState &state) {
+void Level::removeForeignBlockActor(const Vector3i &position, const BlockState &state, bool identifierChanged) {
     BlockActor *actor = mBlockActors.find(position);
     if (actor == nullptr)
         return;
@@ -1837,8 +1975,8 @@ void Level::removeForeignBlockActor(const Vector3i &position, const BlockState &
     const char *carried = block == nullptr ? nullptr : block->getBlockActorId();
     if (carried != nullptr && std::strcmp(carried, actor->getBlockActorId()) == 0)
         return;
-    // pack blocks share the data-driven actor
-    if (dynamic_cast<DataDrivenBlockActor *>(actor) != nullptr
+    // pack blocks share the actor type, but changing identifiers starts a new actor
+    if (!identifierChanged && dynamic_cast<DataDrivenBlockActor *>(actor) != nullptr
         && CustomContentRegistry::getInstance().isCustomBlock(state.mName))
         return;
     mBlockActors.remove(position);

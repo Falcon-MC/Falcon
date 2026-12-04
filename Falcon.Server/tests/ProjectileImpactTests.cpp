@@ -10,6 +10,9 @@
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
 
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
+
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -28,15 +31,20 @@ namespace {
         ServerNetworkHandler mOwner{"Projectile impacts", "", 1};
         Level *mLevel = nullptr;
 
-        // the spawn chunk keeps its generated terrain, whose height changes with the seed: tests stay out of it
         explicit Arena(const std::filesystem::path &directory) {
             const std::filesystem::path path = directory / "normal.properties";
             std::ofstream(path) << "difficulty=normal\n";
             mOwner.setProperties(PropertiesSettings(path.string()));
             mLevel = &mOwner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
-            for (int32_t x = -3; x <= 3; x++) {
-                for (int32_t z = -3; z <= 3; z++)
+            // wide: a homing bullet's random legs can carry it 100 blocks off, and a chunk it reads out of memory
+            // would be generated with terrain
+            for (int32_t x = -8; x <= 8; x++) {
+                for (int32_t z = -8; z <= 8; z++) {
+                    // the opened world has generated the chunk its random seed spawns in, and an existing chunk
+                    // wins the insert
+                    mLevel->dropChunk(x, z);
                     mLevel->insertChunk(LevelChunk(x, z)).setPopulated(true);
+                }
             }
         }
 
@@ -117,6 +125,10 @@ namespace {
         for (int32_t tick = 0; tick < 20 && !held->isHeldAfterHit(); ++tick)
             arena.mOwner.tickActors();
         require(held->isHeldAfterHit(), "the ghast fireball did not stop to explode");
+        held->setDimension(DimensionType::Nether);
+        require(!held->getLevelEntity() && held->isHeldAfterHit(), "detach cleared the pending impact");
+        held->moveToLevel(level);
+        require(held->isHeldAfterHit(), "reattaching the projectile dropped its pending impact");
         arena.mOwner.tickActors();
         int32_t dirt = 0;
         for (int32_t y = 99; y <= 102; ++y) {
@@ -203,8 +215,23 @@ namespace {
                 definitionProjectile(arena, "minecraft:shulker_bullet", Vector3f(40.5f, 101.0f, -33.5f));
         bullet.setOwnerUniqueId(shulker.getUniqueId());
         bullet.launchAt(arena.mOwner, shulker, cow);
+        const auto *homing = bullet.getLevelEntity().get<ProjectileStateComponent>().mState->mHoming.get();
+        require(homing != nullptr && homing->mTargetId == cow.getUniqueId(), "the bullet had no initial target");
+        const int32_t steps = homing->mFlightSteps;
+        {
+            Level temporary("Homing transfer", 1);
+            temporary.setWorldId(level.getWorldId());
+            bullet.moveToLevel(temporary);
+        }
+        require(!bullet.getLevelEntity(), "destroying the temporary level kept the bullet attached");
+        bullet.moveToLevel(level);
+        require(bullet.getLevelEntity().get<ProjectileStateComponent>().mState->mHoming.get() == homing
+                        && homing->mTargetId == cow.getUniqueId() && homing->mFlightSteps == steps,
+                "reattaching the bullet restarted its flight leg");
         const int64_t id = bullet.getUniqueId();
-        for (int32_t tick = 0; tick < 300 && arena.alive(id); ++tick)
+        // most bullets land in 40 ticks; lined up with the cow on two axes, the next leg is random and can fly the
+        // other way: 1 in 250 takes over 300 ticks, 2400 leave a miss under 1e-8
+        for (int32_t tick = 0; tick < 2400 && arena.alive(id); ++tick)
             arena.mOwner.tickActors();
         require(!arena.alive(id), "the shulker bullet never reached the cow");
         require(cow.hasEffect(MobEffectId::Levitation),

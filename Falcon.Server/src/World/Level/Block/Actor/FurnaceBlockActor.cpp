@@ -4,6 +4,7 @@
 #include "World/Inventory/InventoryManager.h"
 #include "World/Level/Level.h"
 
+#include <algorithm>
 #include <cmath>
 #include <random>
 
@@ -37,7 +38,8 @@ Tag FurnaceBlockActor::saveNbt() const {
     data.putShort(TAG_BURN_TIME, (int16_t) mBurnTime);
     data.putShort(TAG_BURN_DURATION, (int16_t) mMaxBurnTime);
     data.putShort(TAG_COOK_TIME, (int16_t) mCookTime);
-    data.putShort(TAG_STORED_EXPERIENCE, (int16_t) mStoredExperience);
+    data.putShort(TAG_STORED_EXPERIENCE, (int16_t) std::min(mStoredExperience, 32767.0f));
+    data.putFloat("FalconStoredXp", mStoredExperience);
     return data;
 }
 
@@ -48,7 +50,7 @@ void FurnaceBlockActor::loadNbt(const Tag &data, const PacketCodecContext &conte
     mBurnTime = data.getShort(TAG_BURN_TIME);
     mMaxBurnTime = data.getShort(TAG_BURN_DURATION);
     mCookTime = data.getShort(TAG_COOK_TIME);
-    mStoredExperience = (float) data.getShort(TAG_STORED_EXPERIENCE);
+    mStoredExperience = data.getFloat("FalconStoredXp", (float) data.getShort(TAG_STORED_EXPERIENCE));
     mInventory.loadNbt(data, context);
 }
 

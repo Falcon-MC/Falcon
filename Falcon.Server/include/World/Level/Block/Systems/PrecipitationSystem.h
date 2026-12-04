@@ -3,6 +3,7 @@
 #include "Core/Math/Vector3i.h"
 
 class Level;
+class LevelChunk;
 class ServerNetworkHandler;
 
 class PrecipitationSystem {
@@ -18,7 +19,7 @@ public:
     static bool canHoldSnow(Level &level, const Vector3i &below);
 
 private:
-    static void tickColumn(Level &level, int32_t x, int32_t z);
+    static void tickColumn(Level &level, const LevelChunk &chunk, int32_t x, int32_t z);
 
     static bool shouldFreeze(Level &level, const Vector3i &position);
 

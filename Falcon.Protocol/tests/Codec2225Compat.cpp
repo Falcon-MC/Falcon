@@ -86,7 +86,7 @@ int main() {
 
     StructureBlockUpdatePacket structure;
     structure.mBlockPosition = Vector3i(4, 5, 6);
-    structure.mPowered = true;
+    structure.mTrigger = true;
     structure.mWaterlogged = true;
     structure.mKeepStructureVoid = true;
     check("StructureBlockUpdate", structure, context,

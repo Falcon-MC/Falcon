@@ -20,6 +20,7 @@
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/AnvilBlock.h"
 #include "World/Level/Block/CartographyTableBlock.h"
+#include "World/Level/Block/ChemistryTableBlock.h"
 #include "World/Level/Block/StonecutterBlock.h"
 #include "World/Level/Block/SmithingTableBlock.h"
 #include "World/Level/Block/GrindstoneBlock.h"
@@ -572,6 +573,14 @@ void InventoryHandler::handleItemStackRequest(ServerNetworkHandler &owner, const
             continue;
         }
 
+        // the chemistry screens of a world with Education Edition features; the lab table opens as a container
+        ContainerType chemistryTable = level.isEducationFeaturesEnabled() ? manager.getOpenChemistryTable()
+                                                                           : ContainerType::None;
+        if (level.isEducationFeaturesEnabled() && manager.isContainerOpen()
+            && manager.getCurrentWindowType() == ContainerType::LabTable)
+            chemistryTable = ContainerType::LabTable;
+        LabTableCombine labTableCombine;
+
         ItemStack craftedRecipeItem = ItemStack::air();
         TradeCraft trade;
         MerchantOffers *tradeOffers = trader == nullptr ? nullptr : trader->getEconomy().getOffers(owner, *trader);
@@ -589,7 +598,11 @@ void InventoryHandler::handleItemStackRequest(ServerNetworkHandler &owner, const
                 grindstoneOpen && !leftGrindstone && gameType != (int32_t) GameType::Spectator, &grindstoneXpCost,
                 beacon == nullptr ? -1 : beacon->getLevels(), &beaconChoice,
                 loomOpen && !leftLoom && gameType != (int32_t) GameType::Spectator,
-                cartographyOpen ? nullptr : &cartographyMaps, &cartographyExpansion, &player, &owner.getEventBus());
+                cartographyOpen ? nullptr : &cartographyMaps, &cartographyExpansion, &player, &owner.getEventBus(),
+                chemistryTable, &labTableCombine);
+
+        if (entry.mResult == ItemStackRequestHandler::RESULT_OK && labTableCombine.mCombined)
+            ChemistryTableBlock::react(owner, level, manager.getContainerPosition(), labTableCombine.mReaction);
 
         if (entry.mResult == ItemStackRequestHandler::RESULT_OK)
             CartographyRecipes::applyExpansion(cartographyExpansion, cartographyMaps);
@@ -1060,6 +1073,9 @@ void InventoryHandler::resetInventory(ServerNetworkHandler &owner, ServerPlayer 
             returned.push_back(inventory.getCraftingTableItem(slot));
         inventory.setCraftingTableItem(slot, ItemStack::air());
     }
+
+    for (ItemStack &item: inventory.takeChemistryItems())
+        returned.push_back(std::move(item));
 
     // the anvil keeps nothing: leaving with it open returns the input and material
     for (int slot = 0; slot < PlayerInventory::ANVIL_SIZE; ++slot) {

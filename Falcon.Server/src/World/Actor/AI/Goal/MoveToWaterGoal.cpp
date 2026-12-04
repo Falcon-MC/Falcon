@@ -19,20 +19,13 @@ namespace {
         return data != nullptr && data->mSolid;
     }
 
-    bool holdsWater(const BlockState &state) {
-        const LiquidView liquid(state);
-        return liquid.isWater() || liquid.isBubbleColumn();
-    }
-
     // a section without water or bubble column in its palettes is skipped without asking each block
     bool sectionMayHoldWater(Level &level, int32_t x, int32_t y, int32_t z) {
         if (y < LevelChunk::MIN_Y || y > LevelChunk::MAX_Y)
             return false;
 
         const LevelChunk *chunk = level.peekChunkPtr(x >> 4, z >> 4);
-        return chunk != nullptr
-               && chunk->getSubChunk(LevelChunk::subChunkIndexFor(y))
-                          .paletteMatches(SubChunk::PaletteQuery::Water, holdsWater);
+        return chunk != nullptr && chunk->getSubChunk(LevelChunk::subChunkIndexFor(y)).mayHoldWater();
     }
 
     // as LiquidPhysicsSystem reads it: layer 0, or layer 1's water when layer 0 can be waterlogged;

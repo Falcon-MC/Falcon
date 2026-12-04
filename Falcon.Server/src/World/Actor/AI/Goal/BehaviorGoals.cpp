@@ -10,14 +10,19 @@
 #include "World/Actor/AI/Goal/BreedGoal.h"
 #include "World/Actor/AI/Goal/DefendVillageTargetGoal.h"
 #include "World/Actor/AI/Goal/DragonGoals.h"
+#include "World/Actor/AI/Goal/DropItemForGoal.h"
 #include "World/Actor/AI/Goal/CelebrateGoal.h"
 #include "World/Actor/AI/Goal/CelebrateSurviveGoal.h"
 #include "World/Actor/AI/Goal/ChargeHeldItemGoal.h"
 #include "World/Actor/AI/Goal/CircleAroundAnchorGoal.h"
 #include "World/Actor/AI/Goal/EatBlockGoal.h"
+#include "World/Actor/AI/Goal/EatCarriedItemGoal.h"
+#include "World/Actor/AI/Goal/EatMobGoal.h"
 #include "World/Actor/AI/Goal/EquipItemGoal.h"
 #include "World/Actor/AI/Goal/ExploreOutskirtsGoal.h"
 #include "World/Actor/AI/Goal/FertilizeFarmBlockGoal.h"
+#include "World/Actor/AI/Goal/FindUnderwaterTreasureGoal.h"
+#include "World/Actor/AI/Goal/GiveItemsGoal.h"
 #include "World/Actor/AI/Goal/FindMountGoal.h"
 #include "World/Actor/AI/Goal/FleeSunGoal.h"
 #include "World/Actor/AI/Goal/FloatGoal.h"
@@ -32,6 +37,7 @@
 #include "World/Actor/AI/Goal/HarvestFarmBlockGoal.h"
 #include "World/Actor/AI/Goal/HideGoal.h"
 #include "World/Actor/AI/Goal/DelayedAttackGoal.h"
+#include "World/Actor/AI/Goal/DefendTrustedTargetGoal.h"
 #include "World/Actor/AI/Goal/ChargeAttackGoal.h"
 #include "World/Actor/AI/Goal/DrinkPotionGoal.h"
 #include "World/Actor/AI/Goal/HoldGroundGoal.h"
@@ -42,6 +48,7 @@
 #include "World/Actor/AI/Goal/HurtByTargetGoal.h"
 #include "World/Actor/AI/Goal/InspectBookshelfGoal.h"
 #include "World/Actor/AI/Goal/JumpToBlockGoal.h"
+#include "World/Actor/AI/Goal/LayEggGoal.h"
 #include "World/Actor/AI/Goal/LeapAtTargetGoal.h"
 #include "World/Actor/AI/Goal/LookAtEntityGoal.h"
 #include "World/Actor/AI/Goal/LookAtPlayerGoal.h"
@@ -61,28 +68,42 @@
 #include "World/Actor/AI/Goal/MoveTowardsDwellingRestrictionGoal.h"
 #include "World/Actor/AI/Goal/MoveTowardsHomeRestrictionGoal.h"
 #include "World/Actor/AI/Goal/MoveTowardsTargetGoal.h"
+#include "World/Actor/AI/Goal/NapGoal.h"
 #include "World/Actor/AI/Goal/NearestAttackableTargetGoal.h"
+#include "World/Actor/AI/Goal/OcelotAttackGoal.h"
+#include "World/Actor/AI/Goal/OcelotSitOnBlockGoal.h"
 #include "World/Actor/AI/Goal/OfferFlowerGoal.h"
 #include "World/Actor/AI/Goal/OpenDoorGoal.h"
 #include "World/Actor/AI/Goal/OwnerTargetGoal.h"
 #include "World/Actor/AI/Goal/PanicGoal.h"
+#include "World/Actor/AI/Goal/PetSleepWithOwnerGoal.h"
 #include "World/Actor/AI/Goal/PickupItemsGoal.h"
+#include "World/Actor/AI/Goal/PlayDeadGoal.h"
 #include "World/Actor/AI/Goal/PlayGoal.h"
 #include "World/Actor/AI/Goal/PlaceBlockGoal.h"
 #include "World/Actor/AI/Goal/PlayerRideTamedGoal.h"
+#include "World/Actor/AI/Goal/RaidGardenGoal.h"
 #include "World/Actor/AI/Goal/RamAttackGoal.h"
 #include "World/Actor/AI/Goal/RandomHoverGoal.h"
+#include "World/Actor/AI/Goal/RandomLookAroundAndSitGoal.h"
 #include "World/Actor/AI/Goal/RandomLookAroundGoal.h"
+#include "World/Actor/AI/Goal/RandomPoseGoal.h"
 #include "World/Actor/AI/Goal/RandomStrollGoal.h"
 #include "World/Actor/AI/Goal/RiseToLiquidLevelGoal.h"
 #include "World/Actor/AI/Goal/RandomSwimGoal.h"
+#include "World/Actor/AI/Goal/SearchAndDigGoal.h"
+#include "World/Actor/AI/Goal/ScaredGoal.h"
 #include "World/Actor/AI/Goal/RangedAttackGoal.h"
+#include "World/Actor/AI/Goal/RollGoal.h"
 #include "World/Actor/AI/Goal/ReceiveLoveGoal.h"
 #include "World/Actor/AI/Goal/RunAroundLikeCrazyGoal.h"
 #include "World/Actor/AI/Goal/SilverfishGoals.h"
 #include "World/Actor/AI/Goal/ShareItemsGoal.h"
 #include "World/Actor/AI/Goal/SitGoal.h"
 #include "World/Actor/AI/Goal/SleepGoal.h"
+#include "World/Actor/AI/Goal/SnackGoal.h"
+#include "World/Actor/AI/Goal/StalkAndPounceGoal.h"
+#include "World/Actor/AI/Goal/SneezeGoal.h"
 #include "World/Actor/AI/Goal/SlimeGoals.h"
 #include "World/Actor/AI/Goal/SquidMovementGoal.h"
 #include "World/Actor/AI/Goal/StompAttackGoal.h"
@@ -91,6 +112,8 @@
 #include "World/Actor/AI/Goal/SummonEntityGoal.h"
 #include "World/Actor/AI/Goal/SwellGoal.h"
 #include "World/Actor/AI/Goal/SwimIdleGoal.h"
+#include "World/Actor/AI/Goal/SwimUpForBreathGoal.h"
+#include "World/Actor/AI/Goal/SwimWithEntityGoal.h"
 #include "World/Actor/AI/Goal/SwoopAttackGoal.h"
 #include "World/Actor/AI/Goal/TakeBlockGoal.h"
 #include "World/Actor/AI/Goal/TemptGoal.h"
@@ -159,7 +182,16 @@ namespace {
     const float FOLLOW_OWNER_STOP = 2.0f;
 
     const float WORK_DEFAULT_SPEED = 0.5f;
+    const float OCELOT_WALK_SPEED = 0.8f;
+    const float OCELOT_SNEAK_SPEED = 0.6f;
+    const float OCELOT_SPRINT_SPEED = 1.33f;
+    // the definition gives no search fields: eight blocks around, one layer up and down
+    const int32_t OCELOT_SIT_SEARCH_RANGE = 8;
+    const int32_t OCELOT_SIT_SEARCH_HEIGHT = 1;
+    const float OCELOT_SIT_GOAL_RADIUS = 1.0f;
     const float SLEEP_DEFAULT_Y_OFFSET = 1.0f;
+    const float PET_SLEEP_DEFAULT_SEARCH_HEIGHT = 1.0f;
+    const float PET_SLEEP_DEFAULT_GOAL_RADIUS = 0.5f;
 
     const char *const OPEN_DOOR_ANNOTATION = "minecraft:annotation.open_door";
     const char *const BREAK_DOOR_ANNOTATION = "minecraft:annotation.break_door";
@@ -797,7 +829,7 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         return warden;
 
     if (behavior == "float")
-        return std::make_unique<FloatGoal>();
+        return std::make_unique<FloatGoal>(controlFlagsOf(component));
 
     if (behavior == "player_ride_tamed")
         return std::make_unique<PlayerRideTamedGoal>();
@@ -865,6 +897,43 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
     if (behavior == "melee_attack")
         return std::make_unique<MeleeAttackGoal>(speed, followRange(mob), meleeCoolDown(component),
                                                  attackReachSquared(mob));
+
+    if (behavior == "eat_mob") {
+        return std::make_unique<EatMobGoal>(
+                mob.getMovementSpeed() * numberOf(component, "run_speed", 2.0f), followRange(mob),
+                numberOf(component, "reach_mob_distance", 1.75f), numberOf(component, "pull_in_force", 0.75f),
+                std::max(1, secondsToTicks(numberOf(component, "eat_animation_time", 0.3f))),
+                stringOf(component, "eat_mob_sound"), stringOf(component, "loot_table"));
+    }
+
+    if (behavior == "stalk_and_pounce_on_target") {
+        StalkAndPounceGoal::Settings settings;
+        settings.mSpeed = mob.getMovementSpeed() * numberOf(component, "stalk_speed", 1.2f);
+        settings.mStalkRange = numberOf(component, "max_stalk_dist", settings.mStalkRange);
+        settings.mPounceRange = numberOf(component, "pounce_max_dist", settings.mPounceRange);
+        settings.mStrikeRange = numberOf(component, "strike_dist", settings.mStrikeRange);
+        settings.mLeapHeight = numberOf(component, "leap_height", settings.mLeapHeight);
+        settings.mLeapForce = numberOf(component, "leap_distance", numberOf(component, "leap_dist", settings.mLeapForce));
+        settings.mInterestTicks = secondsToTicks(numberOf(component, "interest_time", 2.0f));
+        settings.mStuckTicks = secondsToTicks(numberOf(component, "stuck_time", 2.0f));
+        settings.mSetPersistent = isFlagSet(component, "set_persistent");
+        settings.mStuckBlocks = cloneOf(component.get("stuck_blocks"));
+        return std::make_unique<StalkAndPounceGoal>(std::move(settings));
+    }
+
+    if (behavior == "ocelotattack") {
+        const float base = mob.getMovementSpeed();
+        OcelotAttackGoal::Settings settings;
+        settings.mCoolDownTicks = meleeCoolDown(component);
+        settings.mMaxDistance = numberOf(component, "max_distance", settings.mMaxDistance);
+        settings.mMaxSneakRange = numberOf(component, "max_sneak_range", settings.mMaxSneakRange);
+        settings.mMaxSprintRange = numberOf(component, "max_sprint_range", settings.mMaxSprintRange);
+        settings.mReachMultiplier = numberOf(component, "reach_multiplier", settings.mReachMultiplier);
+        settings.mWalkSpeed = base * numberOf(component, "walk_speed_multiplier", OCELOT_WALK_SPEED);
+        settings.mSneakSpeed = base * numberOf(component, "sneak_speed_multiplier", OCELOT_SNEAK_SPEED);
+        settings.mSprintSpeed = base * numberOf(component, "sprint_speed_multiplier", OCELOT_SPRINT_SPEED);
+        return std::make_unique<OcelotAttackGoal>(settings);
+    }
 
     if (behavior == "delayed_attack") {
         // seconds truncated to ticks; the hit lands that share of the swing in, truncated
@@ -970,6 +1039,7 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         settings.mPreferredBlocks = blockNames(component.get("preferred_blocks"));
         settings.mPreferredBlocksChance = numberOf(component, "preferred_blocks_chance", 1.0f);
         settings.mForbiddenBlocks = blockNames(component.get("forbidden_blocks"));
+        settings.mControlFlags = controlFlagsOf(component);
         return std::make_unique<JumpToBlockGoal>(std::move(settings));
     }
 
@@ -1059,6 +1129,7 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         } else {
             settings.mJumpAngles = {40.0f, 55.0f, 60.0f, 75.0f, 80.0f};
         }
+        settings.mControlFlags = controlFlagsOf(component);
         return std::make_unique<JumpAroundTargetGoal>(std::move(settings));
     }
 
@@ -1116,7 +1187,7 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
                 potions.push_back(std::move(potion));
             }
         }
-        return std::make_unique<DrinkPotionGoal>(std::move(potions));
+        return std::make_unique<DrinkPotionGoal>(std::move(potions), numberOf(component, "speed_modifier", 0.0f));
     }
 
     if (behavior == "hold_ground") {
@@ -1163,6 +1234,21 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
     if (behavior == "random_look_around")
         return std::make_unique<RandomLookAroundGoal>();
 
+    if (behavior == "random_look_around_and_sit") {
+        RandomLookAroundAndSitGoal::Settings settings;
+        settings.mProbability = numberOf(component, "probability", settings.mProbability);
+        settings.mMinAngle = numberOf(component, "min_angle_of_view_horizontal", settings.mMinAngle);
+        settings.mMaxAngle = numberOf(component, "max_angle_of_view_horizontal", settings.mMaxAngle);
+        settings.mMinLookCount = (int32_t) numberOf(component, "min_look_count", (float) settings.mMinLookCount);
+        settings.mMaxLookCount = (int32_t) numberOf(component, "max_look_count", (float) settings.mMaxLookCount);
+        settings.mMinLookTime = (int32_t) numberOf(component, "min_look_time", (float) settings.mMinLookTime);
+        settings.mMaxLookTime = (int32_t) numberOf(component, "max_look_time", (float) settings.mMaxLookTime);
+        settings.mCooldown = secondsToTicks(numberOf(component, "random_look_around_cooldown", 0.0f));
+        settings.mContinueIfLeashed = isFlagSet(component, "continue_if_leashed");
+        settings.mResumeSitting = isFlagSet(component, "continue_sitting_on_reload");
+        return std::make_unique<RandomLookAroundAndSitGoal>(settings);
+    }
+
     if (behavior == "tempt" || behavior == "float_tempt") {
         const float range = numberOf(component, "within_radius", 0.0f);
         return std::make_unique<TemptGoal>(speed, range > 0.0f ? range : TEMPT_DEFAULT_RANGE,
@@ -1180,11 +1266,36 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
                                                cloneOf(component.get("filters")));
     }
 
+    if (behavior == "swim_with_entity") {
+        SwimWithEntityGoal::Settings settings;
+        settings.mSuccessRate = numberOf(component, "success_rate", settings.mSuccessRate);
+        settings.mChanceToStop = numberOf(component, "chance_to_stop", settings.mChanceToStop);
+        settings.mCheckInterval = std::max(1, secondsToTicks(numberOf(component, "state_check_interval", 0.5f)));
+        settings.mCatchUpDistance = numberOf(component, "catch_up_threshold", settings.mCatchUpDistance);
+        settings.mMatchDirectionDistance =
+                numberOf(component, "match_direction_threshold", settings.mMatchDirectionDistance);
+        settings.mCatchUpMultiplier = numberOf(component, "catch_up_multiplier", settings.mCatchUpMultiplier);
+        settings.mSpeedMultiplier = numberOf(component, "speed_multiplier", settings.mSpeedMultiplier);
+        settings.mSearchRange = numberOf(component, "search_range", settings.mSearchRange);
+        settings.mStopDistance = numberOf(component, "stop_distance", settings.mStopDistance);
+        settings.mEntries = targetEntries(component);
+        return std::make_unique<SwimWithEntityGoal>(std::move(settings));
+    }
+
+    if (behavior == "find_underwater_treasure")
+        return std::make_unique<FindUnderwaterTreasureGoal>(speed,
+                (int32_t) numberOf(component, "search_range", 0.0f), numberOf(component, "stop_distance", 2.0f));
+
     if (behavior == "float_wander")
         return std::make_unique<RandomHoverGoal>(floatWanderSettings(mob, component, speed));
 
     if (behavior == "run_around_like_crazy")
         return std::make_unique<RunAroundLikeCrazyGoal>(speed);
+
+    if (behavior == "defend_trusted_target")
+        return std::make_unique<DefendTrustedTargetGoal>(
+                numberOf(component, "within_radius", followRange(mob)), isFlagSet(component, "must_see"),
+                stringOf(component, "aggro_sound"), cloneOf(component.get("on_defend_start")));
 
     if (behavior == "follow_parent")
         return std::make_unique<FollowParentGoal>(speed);
@@ -1233,10 +1344,32 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
                 numberOf(component, "goal_radius", PICKUP_DEFAULT_GOAL_RADIUS),
                 secondsToTicks(numberOf(component, "cooldown_after_being_attacked", 0.0f)),
                 isFlagSet(component, "stop_if_holding_item"), cloneOf(component.get("on_pickup_item_start")),
-                cloneOf(component.get("on_pickup_item_end")));
+                cloneOf(component.get("on_pickup_item_end")),
+                isFlagSet(component, "pickup_same_items_as_in_hand"));
+
+    if (behavior == "snacking") {
+        BehaviorItems items(component.get("items"));
+        if (items.isEmpty())
+            return nullptr;
+        return std::make_unique<SnackGoal>(std::move(items), speed,
+                secondsToTicks(numberOf(component, "snacking_cooldown_min", 0.5f)),
+                secondsToTicks(numberOf(component, "snacking_cooldown", 7.5f)),
+                numberOf(component, "snacking_stop_chance", 0.0016666667f));
+    }
 
     if (behavior == "charge_held_item")
         return std::make_unique<ChargeHeldItemGoal>();
+
+    if (behavior == "go_and_give_items_to_owner" || behavior == "go_and_give_items_to_noteblock") {
+        const bool noteBlock = behavior == "go_and_give_items_to_noteblock";
+        const json::Value *sound = component.get("throw_sound");
+        return std::make_unique<GiveItemsGoal>(
+                mob.getMovementSpeed() * numberOf(component, "run_speed", 1.0f),
+                numberOf(component, noteBlock ? "reach_block_distance" : "reach_mob_distance", 3.0f),
+                numberOf(component, "throw_force", 0.2f),
+                numberOf(component, "vertical_throw_mul", 1.5f), sound == nullptr ? "charge" : sound->string(),
+                cloneOf(component.get("on_item_throw")), noteBlock);
+    }
 
     if (behavior == "slime_float")
         return std::make_unique<SlimeFloatGoal>();
@@ -1287,6 +1420,65 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         return std::make_unique<LookAtEntityGoal>(settings);
     }
 
+    if (behavior == "scared")
+        return std::make_unique<ScaredGoal>((int32_t) numberOf(component, "sound_delay", 0.0f),
+                                           (int32_t) numberOf(component, "sound_interval", 0.0f));
+
+    if (behavior == "croak") {
+        return std::make_unique<TimerFlagGoal>(
+                ActorFlag::Croaking, rangeTicks(component, "duration", "min", 4.5f),
+                rangeTicks(component, "duration", "max", 4.5f), rangeTicks(component, "interval", "min", 10.0f),
+                rangeTicks(component, "interval", "max", 20.0f), nullptr, nullptr, controlFlagsOf(component),
+                cloneOf(component.get("filters")), true);
+    }
+
+    if (behavior == "roll")
+        return std::make_unique<RollGoal>(numberOf(component, "probability", 0.02f));
+
+    if (behavior == "play_dead") {
+        PlayDeadGoal::Settings settings;
+        if (const auto *sources = component.get("damage_sources"); sources != nullptr && sources->isArray()) {
+            for (const auto &source: sources->mArray)
+                settings.mDamageCauses.push_back(source->string());
+        }
+        settings.mFilters = cloneOf(component.get("filters"));
+        settings.mDuration = secondsToTicks(std::clamp(numberOf(component, "duration", 0.0f), 0.0f, 60.0f));
+        settings.mForceBelowHealth = (int32_t) std::clamp(numberOf(component, "force_below_health", 0.0f), 0.0f,
+                                                           10000.0f);
+        settings.mMinDamage = (int32_t) std::clamp(
+                rangeValue(component, "random_damage_range", "min", 0.0f), 0.0f, 10000.0f);
+        settings.mMaxDamage = (int32_t) std::clamp(
+                rangeValue(component, "random_damage_range", "max", 0.0f), (float) settings.mMinDamage, 10000.0f);
+        settings.mChance = std::clamp(numberOf(component, "random_start_chance", 0.0f), 0.0f, 1.0f);
+        settings.mRegeneration = isFlagSet(component, "apply_regeneration");
+        return std::make_unique<PlayDeadGoal>(std::move(settings));
+    }
+
+    if (behavior == "lay_egg") {
+        BaseMoveToBlockGoal::Settings move;
+        move.mSpeed = speed;
+        move.mSearchRange = (int32_t) std::clamp(numberOf(component, "search_range", 0.0f), 0.0f, 32.0f);
+        move.mSearchHeight = (int32_t) std::clamp(numberOf(component, "search_height", 1.0f), 1.0f, 16.0f);
+        move.mGoalRadius = std::clamp(numberOf(component, "goal_radius", 0.5f), 0.25f, 4.0f);
+        std::vector<std::string> supports;
+        const auto *blocks = component.get("target_blocks");
+        if (blocks != nullptr && blocks->isArray()) {
+            for (const auto &block: blocks->mArray)
+                supports.push_back(blockName(block->string()));
+        } else {
+            supports.emplace_back("minecraft:sand");
+        }
+        const int32_t ticks = secondsToTicks(std::clamp(numberOf(component, "lay_seconds", 10.0f), 0.0f, 60.0f));
+        const auto *egg = component.get("egg_type");
+        const auto *sound = component.get("lay_egg_sound");
+        const auto *animation = component.get("use_default_animation");
+        return std::make_unique<LayEggGoal>(move, egg == nullptr ? "minecraft:turtle_egg" : blockName(egg->string()),
+                                            std::move(supports), ticks,
+                                            sound == nullptr ? "lay_egg" : sound->string(),
+                                            cloneOf(component.get("on_lay")),
+                                            animation == nullptr || animation->boolean(true));
+    }
+
     if (behavior == "stomp_turtle_egg")
         return std::make_unique<StompTurtleEggGoal>(speed, (int32_t) numberOf(component, "search_range", 0.0f),
                                                     (int32_t) numberOf(component, "search_height", 0.0f),
@@ -1298,11 +1490,28 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
                                                 (int32_t) numberOf(component, "y_dist", SWIM_DEFAULT_Y),
                                                 (int32_t) numberOf(component, "interval", 0.0f));
 
+    if (behavior == "random_breach")
+        return std::make_unique<RandomSwimGoal>(speed, (int32_t) numberOf(component, "xz_dist", 10.0f),
+                                                (int32_t) numberOf(component, "y_dist", 7.0f),
+                                                (int32_t) numberOf(component, "interval", 120.0f),
+                                                secondsToTicks(numberOf(component, "cooldown_time", 0.0f)));
+
     if (behavior == "swim_wander") {
         const float chance = numberOf(component, "interval", SWIM_WANDER_DEFAULT_CHANCE);
         return std::make_unique<RandomSwimGoal>(
                 speed, (int32_t) numberOf(component, "look_ahead", SWIM_WANDER_DEFAULT_LOOK_AHEAD),
                 SWIM_WANDER_VERTICAL_RANGE, chance > 0.0f ? (int32_t) std::lround(1.0f / chance) : 1);
+    }
+
+    if (behavior == "swim_up_for_breath") {
+        const auto *materialSetting = component.get("material_type");
+        const std::string material = materialSetting == nullptr ? "water" : materialSetting->string();
+        const auto liquid = material == "water" ? LiquidMaterial::Water
+                          : material == "lava" ? LiquidMaterial::Lava : LiquidMaterial::None;
+        return std::make_unique<SwimUpForBreathGoal>(
+                mob.getMovementSpeed() * std::clamp(numberOf(component, "speed_mod", 1.4f), 0.0f, 16.0f),
+                (int32_t) std::clamp(numberOf(component, "search_radius", 4.0f), 0.0f, 16.0f),
+                (int32_t) std::clamp(numberOf(component, "search_height", 16.0f), 1.0f, 64.0f), liquid);
     }
 
     if (behavior == "swim_idle")
@@ -1366,21 +1575,72 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
     if (behavior == "leap_at_target") {
         const json::Value *onGround = component.get("must_be_on_ground");
         return std::make_unique<LeapAtTargetGoal>(numberOf(component, "yd", 0.0f),
-                                                  onGround == nullptr || onGround->boolean(true));
+                                                  onGround == nullptr || onGround->boolean(true),
+                                                  controlFlagsOf(component));
     }
 
     if (behavior == "flee_sun")
         return std::make_unique<FleeSunGoal>(speed);
+
+    if (behavior == "find_cover")
+        return std::make_unique<FleeSunGoal>(speed, secondsToTicks(numberOf(component, "cooldown_time", 0.0f)));
+
+    if (behavior == "nap") {
+        NapGoal::Settings settings;
+        settings.mConditions = cloneOf(component.get("can_nap_filters"));
+        settings.mWakeExceptions = cloneOf(component.get("wake_mob_exceptions"));
+        settings.mMinCooldown = secondsToTicks(numberOf(component, "cooldown_min", 0.0f));
+        settings.mMaxCooldown = secondsToTicks(numberOf(component, "cooldown_max", 0.0f));
+        settings.mDetectDistance = numberOf(component, "mob_detect_dist", settings.mDetectDistance);
+        settings.mDetectHeight = numberOf(component, "mob_detect_height", settings.mDetectHeight);
+        return std::make_unique<NapGoal>(std::move(settings));
+    }
 
     if (behavior == "breed")
         return std::make_unique<BreedGoal>(speed);
 
     if (behavior == "follow_owner")
         return std::make_unique<FollowOwnerGoal>(speed, numberOf(component, "start_distance", FOLLOW_OWNER_START),
-                                                 numberOf(component, "stop_distance", FOLLOW_OWNER_STOP));
+                numberOf(component, "stop_distance", FOLLOW_OWNER_STOP),
+                isFlagSet(component, "ignore_vibration") ? FollowOwnerGoal::Destination::Owner
+                                                        : FollowOwnerGoal::Destination::OwnerUnlessNoteBlock);
+
+    if (behavior == "stay_near_noteblock")
+        return std::make_unique<FollowOwnerGoal>(mob.getMovementSpeed() * numberOf(component, "speed", 1.0f),
+                numberOf(component, "start_distance", 10.0f), numberOf(component, "stop_distance", 2.0f),
+                FollowOwnerGoal::Destination::NoteBlock);
+
+    if (behavior == "sneeze") {
+        SneezeGoal::Settings settings;
+        settings.mProbability = numberOf(component, "probability", settings.mProbability);
+        settings.mDropChance = numberOf(component, "drop_item_chance", settings.mDropChance);
+        settings.mRadius = numberOf(component, "within_radius", settings.mRadius);
+        settings.mPrepareTicks = secondsToTicks(numberOf(component, "prepare_time", 1.0f));
+        settings.mCooldown = secondsToTicks(numberOf(component, "cooldown_time", 0.0f));
+        settings.mPrepareSound = stringOf(component, "prepare_sound");
+        settings.mSound = stringOf(component, "sound");
+        settings.mLootTable = stringOf(component, "loot_table");
+        settings.mAffected = targetEntries(component);
+        return std::make_unique<SneezeGoal>(std::move(settings));
+    }
+
+    if (behavior == "lay_down")
+        return std::make_unique<RandomPoseGoal>(ActorFlag::LyingDown,
+                1.0f / std::max(1.0f, numberOf(component, "interval", 120.0f)),
+                1.0f / std::max(1.0f, numberOf(component, "random_stop_interval", 120.0f)), 0, 0);
+
+    if (behavior == "random_sitting") {
+        const float cooldown = numberOf(component, "cooldown_time", numberOf(component, "cooldown", 100.0f));
+        return std::make_unique<RandomPoseGoal>(ActorFlag::Sitting, numberOf(component, "start_chance", 0.1f),
+                numberOf(component, "stop_chance", 0.3f), secondsToTicks(numberOf(component, "min_sit_time", 10.0f)),
+                secondsToTicks(cooldown));
+    }
 
     if (behavior == "stay_while_sitting")
         return std::make_unique<SitGoal>();
+
+    if (behavior == "eat_carried_item")
+        return std::make_unique<EatCarriedItemGoal>(secondsToTicks(numberOf(component, "delay_before_eating", 0.0f)));
 
     if (behavior == "eat_block") {
         std::vector<std::pair<std::string, std::string>> pairs = eatPairs(component);
@@ -1400,6 +1660,17 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         if (settings.mTargetBlocks.empty())
             return nullptr;
         return std::make_unique<MoveToBlockGoal>(std::move(settings));
+    }
+
+    if (behavior == "stroll_towards_village") {
+        MoveToVillageGoal::Settings settings;
+        settings.mSpeed = speed;
+        settings.mCooldownTicks = secondsToTicks(numberOf(component, "cooldown_time", 8.0f));
+        settings.mGoalRadius = numberOf(component, "goal_radius", 1.5f);
+        settings.mFollowRange = followRange(mob);
+        settings.mSearchRadius = (int32_t) numberOf(component, "search_range", 0.0f);
+        settings.mStrollChance = numberOf(component, "start_chance", 1.0f);
+        return std::make_unique<MoveToVillageGoal>(settings);
     }
 
     if (behavior == "move_to_village") {
@@ -1549,6 +1820,37 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         return std::make_unique<TradeInterestGoal>(settings);
     }
 
+    if (behavior == "raid_garden") {
+        std::vector<std::string> blocks;
+        if (const auto *configured = component.get("blocks"); configured != nullptr && configured->isArray()) {
+            for (const auto &block: configured->mArray)
+                blocks.push_back(blockName(block->string()));
+        }
+        if (blocks.empty())
+            return nullptr;
+        BaseMoveToBlockGoal::Settings move;
+        move.mSpeed = speed;
+        move.mSearchRange = (int32_t) std::clamp(numberOf(component, "search_range", 0.0f), 0.0f, 32.0f);
+        move.mSearchHeight = (int32_t) std::clamp(numberOf(component, "search_height", 1.0f), 1.0f, 16.0f);
+        move.mGoalRadius = std::clamp(numberOf(component, "goal_radius", 0.5f), 0.25f, 4.0f);
+        move.mTargetYOffset = 0.0f;
+        RaidGardenGoal::Timing timing;
+        timing.mInitialDelay = secondsToTicks(numberOf(component, "initial_eat_delay", 0.0f));
+        timing.mEatDelay = secondsToTicks(numberOf(component, "eat_delay", 2.0f));
+        timing.mFullDelay = secondsToTicks(numberOf(component, "full_delay", 100.0f));
+        timing.mMaxToEat = (int32_t) numberOf(component, "max_to_eat", 6.0f);
+        return std::make_unique<RaidGardenGoal>(move, std::move(blocks), timing);
+    }
+
+    if (behavior == "ocelot_sit_on_block") {
+        BaseMoveToBlockGoal::Settings settings;
+        settings.mSpeed = speed;
+        settings.mSearchRange = OCELOT_SIT_SEARCH_RANGE;
+        settings.mSearchHeight = OCELOT_SIT_SEARCH_HEIGHT;
+        settings.mGoalRadius = OCELOT_SIT_GOAL_RADIUS;
+        return std::make_unique<OcelotSitOnBlockGoal>(settings);
+    }
+
     if (behavior == "inspect_bookshelf") {
         BaseMoveToBlockGoal::Settings settings;
         settings.mSpeed = speed;
@@ -1598,6 +1900,42 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         return std::make_unique<ShareItemsGoal>(std::move(settings));
     }
 
+    if (behavior == "random_search_and_dig") {
+        const auto *blocks = component.get("target_blocks");
+        if (blocks == nullptr || !blocks->isArray())
+            return nullptr;
+
+        BaseMoveToBlockGoal::Settings move;
+        move.mSpeed = speed;
+        move.mSearchRange = (int32_t) std::clamp(numberOf(component, "search_range_xz", 0.0f), 0.0f, 64.0f);
+        move.mSearchHeight = (int32_t) std::clamp(numberOf(component, "search_range_y", 0.0f), 0.0f, 32.0f);
+        move.mSearchCount = (int32_t) std::clamp(numberOf(component, "find_valid_position_retries", 1.0f), 1.0f, 32.0f);
+        move.mGoalRadius = std::clamp(numberOf(component, "goal_radius", 2.0f), 0.25f, 4.0f);
+
+        SearchAndDigGoal::DigSettings dig;
+        for (const auto &block: blocks->mArray) {
+            const std::string name = block->string();
+            if (!name.empty())
+                dig.mBlocks.push_back(name);
+        }
+        if (dig.mBlocks.empty())
+            return nullptr;
+        dig.mLootTable = stringOf(component, "item_table");
+        dig.mMinDigTicks = std::max(1, secondsToTicks(
+                std::clamp(rangeValue(component, "digging_duration_range", "min", 0.0f), 0.0f, 60.0f)));
+        dig.mMaxDigTicks = std::max(dig.mMinDigTicks, secondsToTicks(
+                std::clamp(rangeValue(component, "digging_duration_range", "max", 0.0f), 0.0f, 60.0f)));
+        dig.mDropTick = secondsToTicks(std::clamp(numberOf(component, "spawn_item_after_seconds", 0.0f), 0.0f, 60.0f));
+        dig.mDropOffset = std::clamp(numberOf(component, "spawn_item_pos_offset", 0.0f), 0.0f, 8.0f);
+        dig.mSearchStarted = cloneOf(component.get("on_searching_start"));
+        dig.mSearchFailed = cloneOf(component.get("on_fail_during_searching"));
+        dig.mDigStarted = cloneOf(component.get("on_digging_start"));
+        dig.mDigFailed = cloneOf(component.get("on_fail_during_digging"));
+        dig.mFound = cloneOf(component.get("on_item_found"));
+        dig.mSucceeded = cloneOf(component.get("on_success"));
+        return std::make_unique<SearchAndDigGoal>(move, std::move(dig), component);
+    }
+
     if (behavior == "harvest_farm_block") {
         BaseMoveToBlockGoal::Settings settings;
         settings.mSpeed = mob.getMovementSpeed() * numberOf(component, "speed_multiplier", HARVEST_DEFAULT_SPEED);
@@ -1636,6 +1974,39 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         return std::make_unique<SleepGoal>(settings);
     }
 
+    if (behavior == "pet_sleep_with_owner") {
+        PetSleepWithOwnerGoal::Settings settings;
+        settings.mSpeed = speed;
+        settings.mSearchHeight = (int32_t) numberOf(component, "search_height", PET_SLEEP_DEFAULT_SEARCH_HEIGHT);
+        settings.mGoalRadius = numberOf(component, "goal_radius", PET_SLEEP_DEFAULT_GOAL_RADIUS);
+        return std::make_unique<PetSleepWithOwnerGoal>(settings);
+    }
+
+    if (behavior == "drop_item_for") {
+        BaseMoveToBlockGoal::Settings settings;
+        settings.mSpeed = speed;
+        settings.mSearchRange = (int32_t) numberOf(component, "search_range", 0.0f);
+        settings.mSearchHeight = (int32_t) numberOf(component, "search_height", 0.0f);
+        settings.mGoalRadius = numberOf(component, "goal_radius", MOVE_TO_BLOCK_DEFAULT_RADIUS);
+        DropItemForGoal::Offer offer;
+        offer.mCooldownTicks = (int32_t) std::lround(numberOf(component, "cooldown", 0.0f) * TICKS_PER_SECOND);
+        offer.mDropChance = numberOf(component, "drop_item_chance", offer.mDropChance);
+        offer.mOfferingDistance = numberOf(component, "offering_distance", offer.mOfferingDistance);
+        offer.mMinimumTeleportDistance = numberOf(component, "minimum_teleport_distance",
+                                                  offer.mMinimumTeleportDistance);
+        offer.mPickupDelayTicks = (int32_t) std::lround(numberOf(component, "seconds_before_pickup", 0.0f)
+                                                        * TICKS_PER_SECOND);
+        offer.mTimeOfDayMin = rangeValue(component, "time_of_day_range", "min", offer.mTimeOfDayMin);
+        offer.mTimeOfDayMax = rangeValue(component, "time_of_day_range", "max", offer.mTimeOfDayMax);
+        offer.mTargetRange = vectorOf(component, "target_range");
+        offer.mTeleportOffset = vectorOf(component, "teleport_offset");
+        offer.mEntries = targetEntries(component);
+        const json::Value *loot = component.get("loot_table");
+        offer.mLootTable = loot == nullptr ? std::string() : loot->string();
+        offer.mOnDropAttempt = triggerOf(component, "on_drop_attempt");
+        return std::make_unique<DropItemForGoal>(settings, std::move(offer));
+    }
+
     if (behavior == "move_towards_home_restriction")
         return std::make_unique<MoveTowardsHomeRestrictionGoal>(speed, homeRadius(mob));
 
@@ -1651,8 +2022,8 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
                 rangeTicks(component, "duration_range", "max", TIMER_FLAG_DEFAULT_DURATION),
                 rangeTicks(component, "cooldown_range", "min", TIMER_FLAG_DEFAULT_COOLDOWN),
                 rangeTicks(component, "cooldown_range", "max", TIMER_FLAG_DEFAULT_COOLDOWN),
-                triggerOf(component, "on_start"), triggerOf(component, "on_end"),
-                onEndWhenInterrupted == nullptr || onEndWhenInterrupted->boolean(true), controlFlagsOf(component));
+                triggerOf(component, "on_start"), triggerOf(component, "on_end"), controlFlagsOf(component), nullptr,
+                false, onEndWhenInterrupted == nullptr || onEndWhenInterrupted->boolean(true));
     }
 
     return nullptr;

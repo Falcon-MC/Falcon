@@ -12,9 +12,13 @@ public:
 
     ~FileLogEndPoint() override;
 
-    bool isOpen() const { return mStream.is_open(); }
+    bool isOpen() const {
+        return mStream.is_open();
+    }
 
-    const std::string &getFilePath() const { return mFilePath; }
+    const std::string &getFilePath() const {
+        return mFilePath;
+    }
 
     void log(const LogDetails &details) override;
 

@@ -13,7 +13,7 @@ public:
     void tick(ServerNetworkHandler &owner) override;
 
     ActorSize getSize() const override {
-        return ActorSize{1.99f, 1.99f};
+        return nominalSizeOr({1.99f, 1.99f});
     }
 
     float getDefaultMaxHealth() const override {

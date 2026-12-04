@@ -40,7 +40,7 @@ namespace {
             for (int slot = 1; slot <= 3; ++slot)
                 set(slot, "minecraft:potion", 1);
             const BrewingMixData *mix = CraftingRecipeTable::findBrewingMix("minecraft:potion", 0,
-                                                                            "minecraft:nether_wart", 0);
+                                                                            "minecraft:nether_wart", 0, false);
             require(mix != nullptr && mix->mOutputMeta == 4, "water and nether wart recipe is missing");
         }
 

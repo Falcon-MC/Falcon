@@ -24,7 +24,7 @@ public:
     }
 
     ActorSize getSize() const override {
-        return ActorSize{0.98f, 0.98f};
+        return nominalSizeOr({0.98f, 0.98f});
     }
 
     void tick(ServerNetworkHandler &owner) override;

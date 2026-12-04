@@ -10,9 +10,13 @@ public:
 
     ClientboundDataDrivenUICloseScreenPacket();
 
-    MinecraftPacketIds getId() const override { return ID; }
+    MinecraftPacketIds getId() const override {
+        return ID;
+    }
 
-    const char *getName() const override { return "ClientboundDataDrivenUICloseScreenPacket"; }
+    const char *getName() const override {
+        return "ClientboundDataDrivenUICloseScreenPacket";
+    }
 
     void write(BinaryStream &stream, const PacketCodecContext &context) const override;
 

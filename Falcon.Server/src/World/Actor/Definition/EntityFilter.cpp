@@ -7,6 +7,7 @@
 #include "World/Actor/DamageCause.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Mob/Passive/FoxActor.h"
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/Block.h"
@@ -81,7 +82,6 @@ namespace {
     }
 
     const char *const PLAYER_FAMILY = "player";
-    const char *const TYPE_FAMILY_COMPONENT = "minecraft:type_family";
 
     Vector3i blockPosition(const Actor &actor) {
         const Vector3f position = actor.getPosition();
@@ -300,11 +300,10 @@ namespace {
         return false;
     }
 
-    int32_t componentValue(const Actor &actor, const char *component) {
+    int32_t variantValue(const Actor &actor, EntityDefinitions::ComponentId kind, int32_t fallback) {
         const MobActor *mob = mobOf(actor);
-        const json::Value *data = mob == nullptr ? nullptr : mob->getComponent(component);
-        const json::Value *value = data == nullptr ? nullptr : data->get("value");
-        return value == nullptr ? -1 : value->integer(-1);
+        const auto *value = mob == nullptr ? nullptr : mob->getDefinitionVariant(kind);
+        return value == nullptr ? fallback : value->mFilterValue.value_or(fallback);
     }
 }
 
@@ -368,6 +367,7 @@ struct EntityFilter::Test {
         IsPersistent,
         IsTamed,
         IsOwner,
+        Trusts,
         WasLastHurtBy,
         IsAvoidingMobs,
         IsNavigating,
@@ -394,6 +394,7 @@ struct EntityFilter::Test {
         RedstoneStrengthAtPosition,
         InCaravan,
         IsInVillage,
+        IsRaider,
         Unsupported,
         IsBlock,
         IsWaterlogged
@@ -534,9 +535,9 @@ namespace {
             {"redstone_strength_at_position", FilterTestType::RedstoneStrengthAtPosition},
             {"in_caravan", FilterTestType::InCaravan},
             {"is_in_village", FilterTestType::IsInVillage},
-            {"is_raider", FilterTestType::Unsupported},
+            {"is_raider", FilterTestType::IsRaider},
             {"has_trade_supply", FilterTestType::Unsupported},
-            {"trusts", FilterTestType::Unsupported},
+            {"trusts", FilterTestType::Trusts},
             {"is_leashed_to", FilterTestType::Unsupported},
             {"is_block", FilterTestType::IsBlock},
             {"is_waterlogged", FilterTestType::IsWaterlogged}};
@@ -720,15 +721,23 @@ namespace {
         return filters;
     }
 
-    void compileTree(const json::Value &value) {
+    std::vector<const json::Value *> &packFilters() {
+        static std::vector<const json::Value *> filters;
+        return filters;
+    }
+
+    void compileTree(const json::Value &value, std::vector<const json::Value *> *pack) {
         if (!value.isArray() && !value.isObject())
             return;
-        if (looksLikeFilter(value))
+        if (looksLikeFilter(value)) {
             compiledFilters().emplace(&value, compileNode(value));
+            if (pack != nullptr)
+                pack->push_back(&value);
+        }
         for (const std::unique_ptr<json::Value> &entry: value.mArray)
-            compileTree(*entry);
+            compileTree(*entry, pack);
         for (const auto &entry: value.mObject)
-            compileTree(*entry.second);
+            compileTree(*entry.second, pack);
     }
 
     bool compareNumbers(int64_t left, int64_t right, FilterOperator op) {
@@ -1041,17 +1050,15 @@ namespace {
                 const MobActor *mob = mobOf(*target);
                 return applyBoolean(mob != nullptr && mob->getComponent("minecraft:is_baby") != nullptr, filter);
             }
-            case FilterTestType::IsVariant:
-            case FilterTestType::IsMarkVariant: {
+            case FilterTestType::IsVariant: {
                 const MobActor *mob = mobOf(*target);
-                const char *name = filter.mType == FilterTestType::IsVariant ? "minecraft:variant"
-                                                                             : "minecraft:mark_variant";
-                const json::Value *component = mob == nullptr ? nullptr : mob->getComponent(name);
-                const json::Value *current = component == nullptr ? nullptr : component->get("value");
                 return hasValue(filter)
-                       && compareNumbers((int64_t) (current == nullptr ? 0 : current->integer(0)), wholeOf(filter),
-                                         filter.mOperator);
+                       && compareNumbers(mob == nullptr ? 0 : mob->getVariant(), wholeOf(filter), filter.mOperator);
             }
+            case FilterTestType::IsMarkVariant:
+                return hasValue(filter)
+                       && compareNumbers(variantValue(*target, EntityDefinitions::ComponentId::MarkVariant, 0),
+                                         wholeOf(filter), filter.mOperator);
             case FilterTestType::BoolProperty:
             case FilterTestType::EnumProperty:
             case FilterTestType::IntProperty:
@@ -1157,6 +1164,10 @@ namespace {
                 const MobActor *selfMob = mobOf(self);
                 return applyBoolean(selfMob != nullptr && selfMob->isOwnedBy(*target), filter);
             }
+            case FilterTestType::Trusts: {
+                const auto *fox = dynamic_cast<const FoxActor *>(&self);
+                return applyBoolean(fox != nullptr && fox->trusts(*target), filter);
+            }
             case FilterTestType::WasLastHurtBy: {
                 const MobActor *selfMob = mobOf(self);
                 return applyBoolean(selfMob != nullptr && selfMob->getLastHurtBy() != 0
@@ -1195,7 +1206,7 @@ namespace {
             }
             case FilterTestType::IsSkinId:
                 return hasValue(filter)
-                       && compareNumbers(componentValue(*target, "minecraft:skin_id"), wholeOf(filter),
+                       && compareNumbers(variantValue(*target, EntityDefinitions::ComponentId::SkinId, -1), wholeOf(filter),
                                          filter.mOperator);
             case FilterTestType::HasRangedWeapon: {
                 const std::vector<const ItemStack *> hand = equipmentOf(*target, "hand");
@@ -1246,6 +1257,13 @@ namespace {
                                                                  .getClosestVillage(blockPosition(*target), 0);
                 return applyBoolean(village != nullptr, filter);
             }
+            case FilterTestType::IsRaider: {
+                // the game asks the mob's dweller component for its role: only raid groups give the hostile one
+                const MobActor *mob = mobOf(*target);
+                return applyBoolean(mob != nullptr && mob->getDweller().isActive()
+                                            && mob->getDweller().getRole() == DwellerRole::Hostile,
+                                    filter);
+            }
             case FilterTestType::Unsupported:
                 return applyBoolean(false, filter);
             default:
@@ -1283,22 +1301,20 @@ bool EntityFilter::hasFamily(const Actor &actor, const std::string &family) {
     if (actor.isPlayer())
         return family == PLAYER_FAMILY;
 
-    const json::Value *typeFamily = nullptr;
     if (const MobActor *mob = mobOf(actor)) {
-        typeFamily = mob->getComponent(TYPE_FAMILY_COMPONENT);
-    } else if (const ServerActor *serverActor = serverActorOf(actor)) {
-        const json::Value *definition = EntityDefinitions::find(serverActor->getIdentifier());
-        const json::Value *components = definition == nullptr ? nullptr : definition->get("components");
-        typeFamily = components == nullptr ? nullptr : components->get(TYPE_FAMILY_COMPONENT);
+        const auto &families = mob->getTypeFamilies();
+        return std::find(families.begin(), families.end(), family) != families.end();
     }
-
-    const json::Value *families = typeFamily == nullptr ? nullptr : typeFamily->get("family");
-    if (families == nullptr)
-        return false;
-
-    for (const std::unique_ptr<json::Value> &entry: families->mArray) {
-        if (textOf(*entry) == family)
-            return true;
+    if (const ServerActor *serverActor = serverActorOf(actor)) {
+        const auto *definition = EntityDefinitions::findCompiled(EntityDefinitions::find(serverActor->getIdentifier()));
+        if (definition == nullptr)
+            return false;
+        for (const auto &component: definition->mBase) {
+            if (component.mId == (uint32_t) EntityDefinitions::ComponentId::TypeFamily) {
+                const auto &families = std::get<std::vector<std::string>>(component.mFields);
+                return std::find(families.begin(), families.end(), family) != families.end();
+            }
+        }
     }
     return false;
 }
@@ -1319,8 +1335,20 @@ std::shared_ptr<const EntityFilter::Group> EntityFilter::compile(const json::Val
 
 void EntityFilter::compileDefinitions(const json::Value *root) {
     compiledFilters().clear();
+    packFilters().clear();
     if (root != nullptr)
-        compileTree(*root);
+        compileTree(*root, nullptr);
+}
+
+void EntityFilter::clearPackDefinitions() {
+    auto &filters = compiledFilters();
+    for (const auto *filter: packFilters())
+        filters.erase(filter);
+    packFilters().clear();
+}
+
+void EntityFilter::compilePackDefinition(const json::Value &definition) {
+    compileTree(definition, &packFilters());
 }
 
 bool EntityFilter::test(const Group &filter, ServerNetworkHandler &owner, const ServerActor &self,

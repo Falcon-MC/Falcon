@@ -34,7 +34,8 @@ SkinAnimationData SkinCodec::readAnimation(ReadOnlyBinaryStream &stream) {
     return animation;
 }
 
-void SkinCodec::writeSkin(BinaryStream &stream, const SerializedSkin &skin, const std::string *playFabId) {
+void SkinCodec::writeSkin(BinaryStream &stream, const SerializedSkin &skin, const std::string *playFabId,
+                          bool clientAuthored) {
     stream.putString(skin.mSkinId);
     if (playFabId != nullptr)
         stream.putString(*playFabId);
@@ -79,7 +80,8 @@ void SkinCodec::writeSkin(BinaryStream &stream, const SerializedSkin &skin, cons
     stream.putBool(skin.mPrimaryUser);
     stream.putBool(skin.mOverridingPlayerAppearance);
 
-    stream.putString(skin.mTrusted ? "true" : "false");
+    const char *trusted = skin.mTrusted ? "true" : "false";
+    stream.putString(clientAuthored ? "" : trusted);
     stream.putString(skin.mProfileHash);
 }
 

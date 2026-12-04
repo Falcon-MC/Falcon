@@ -23,6 +23,13 @@
 #include <string>
 #endif
 
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#if TARGET_OS_OSX
+#include <Security/Security.h>
+#endif
+#endif
+
 #include <mutex>
 #include <vector>
 
@@ -73,6 +80,25 @@ namespace {
         }
 #endif
 
+#if defined(__APPLE__) && TARGET_OS_OSX
+        // A static OpenSSL has no default bundle on macOS; the Keychain's system roots are the trust anchors.
+        CFArrayRef anchors = nullptr;
+        if (SecTrustCopyAnchorCertificates(&anchors) == errSecSuccess && anchors != nullptr) {
+            for (CFIndex index = 0; index < CFArrayGetCount(anchors); ++index) {
+                auto entry = (SecCertificateRef) CFArrayGetValueAtIndex(anchors, index);
+                CFDataRef data = SecCertificateCopyData(entry);
+                if (data == nullptr)
+                    continue;
+                const unsigned char *encoded = CFDataGetBytePtr(data);
+                X509 *certificate = d2i_X509(nullptr, &encoded, CFDataGetLength(data));
+                if (certificate != nullptr)
+                    certificates.push_back(certificate);
+                CFRelease(data);
+            }
+            CFRelease(anchors);
+        }
+#endif
+
 #ifdef __ANDROID__
         readDirectory(ANDROID_APEX_CERTIFICATES, certificates);
         if (certificates.empty())
@@ -98,6 +124,20 @@ namespace TlsRoots {
 
     void load(ssl_ctx_st *context) {
         SSL_CTX_set_default_verify_paths(context);
+
+#if defined(__linux__) && !defined(__ANDROID__)
+        // A static OpenSSL looks under its own prefix; the distribution bundle is elsewhere.
+        static const char *const bundles[] = {
+            "/etc/ssl/certs/ca-certificates.crt", // Debian, Ubuntu, Arch
+            "/etc/pki/tls/certs/ca-bundle.crt",   // Fedora, RHEL
+            "/etc/ssl/ca-bundle.pem",             // openSUSE
+            "/etc/ssl/cert.pem",                  // Alpine
+        };
+        for (const char *bundle: bundles) {
+            if (SSL_CTX_load_verify_locations(context, bundle, nullptr) == 1)
+                break;
+        }
+#endif
 
         X509_STORE *store = SSL_CTX_get_cert_store(context);
         for (X509 *certificate: systemCertificates())

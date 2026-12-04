@@ -45,7 +45,3 @@ double Noise::getOriginY() const {
 double Noise::getOriginZ() const {
     return mOriginZ;
 }
-
-int32_t Noise::lookup(int32_t hash) const {
-    return static_cast<int32_t>(mPermutations[static_cast<size_t>(hash & 0xFF)]) & 0xFF;
-}

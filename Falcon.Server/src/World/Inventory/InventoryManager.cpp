@@ -1098,6 +1098,27 @@ void InventoryManager::syncLoomInputs() {
     }
 }
 
+bool InventoryManager::onClientOpenChemistryTable(ContainerType type, const Vector3i &position) {
+    return _openWorkbench(type, position);
+}
+
+bool InventoryManager::isChemistryTableOpen() const {
+    return getOpenChemistryTable() != ContainerType::None;
+}
+
+ContainerType InventoryManager::getOpenChemistryTable() const {
+    if (mAnvilWindowId == CONTAINER_ID_NONE)
+        return ContainerType::None;
+    switch (mAnvilWindowType) {
+        case ContainerType::CompoundCreator:
+        case ContainerType::ElementConstructor:
+        case ContainerType::MaterialReducer:
+            return mAnvilWindowType;
+        default:
+            return ContainerType::None;
+    }
+}
+
 bool InventoryManager::onClientOpenSmithing(const Vector3i &position) {
     return _openWorkbench(ContainerType::SmithingTable, position);
 }
@@ -1223,6 +1244,12 @@ void InventoryManager::_closeAnvil() {
             inventory.setGrindstoneItem(index, ItemStack::air());
             _returnToInventory(std::move(item));
         }
+        return;
+    }
+    if (mAnvilWindowType == ContainerType::CompoundCreator || mAnvilWindowType == ContainerType::ElementConstructor
+        || mAnvilWindowType == ContainerType::MaterialReducer) {
+        for (ItemStack &item: inventory.takeChemistryItems())
+            _returnToInventory(std::move(item));
         return;
     }
     if (mAnvilWindowType == ContainerType::Loom) {

@@ -8,7 +8,9 @@ public:
     static constexpr float DEFAULT_GRAVITY = 0.05f;
 
     ProjectileActor(uint64_t runtimeId, const std::string &identifier, const ActorSize &size)
-            : SizedActor(runtimeId, identifier, size, true) {}
+            : SizedActor(runtimeId, identifier, size, true) {
+        addTypeFlag(ActorTypeFlag::ProjectileActorFlagComponent);
+    }
 
     virtual float getGravity() const {
         return DEFAULT_GRAVITY;
@@ -54,7 +56,10 @@ protected:
 
 class ThrownProjectileActor : public ProjectileActor {
 public:
-    using ProjectileActor::ProjectileActor;
+    ThrownProjectileActor(uint64_t runtimeId, const std::string &identifier, const ActorSize &size)
+            : ProjectileActor(runtimeId, identifier, size) {
+        addTypeFlag(ActorTypeFlag::ThrownProjectileActorFlagComponent);
+    }
 
     float getGravity() const override {
         return 0.03f;
@@ -80,7 +85,8 @@ public:
 
     // a hit that fires a definition event leaves the projectile in place a tick, for the event to run
     bool isHeldAfterHit() const {
-        return mHeldAfterHit;
+        const auto *state = _findProjectileState();
+        return state != nullptr && state->mHeldAfterHit;
     }
 
     // the tick after a held hit; the projectile is removed after it
@@ -90,13 +96,10 @@ public:
 
 protected:
     void holdAfterHit(const Vector3f &hitPosition) {
-        mHeldAfterHit = true;
+        _projectileState().mHeldAfterHit = true;
         setPosition(hitPosition);
         setMotion(Vector3f(0.0f, 0.0f, 0.0f));
     }
-
-private:
-    bool mHeldAfterHit = false;
 };
 
 // minecraft:projectile on_hit, read from the entity's definition: impact_damage, catch_fire, mob_effect,
@@ -130,16 +133,10 @@ protected:
 
 private:
     // null when the target is gone or dead
-    Actor *_homingTarget(ServerNetworkHandler &owner) const;
+    static Actor *_homingTarget(ServerNetworkHandler &owner, const HomingProjectileState &homing);
 
     // the next leg of the flight: one block along an open axis toward the target, never along `axis`
-    void _chooseDirection(ServerNetworkHandler &owner, int32_t axis);
-
-    int64_t mHomingTarget = -1;
-    Vector3f mTargetDelta;
-    int32_t mFlightSteps = 0;
-    // the axis of the current leg: 0 x, 1 y, 2 z, -1 none
-    int32_t mAxis = -1;
+    void _chooseDirection(ServerNetworkHandler &owner, HomingProjectileState &homing, int32_t axis);
 };
 
 class SnowballActor final : public ThrownProjectileActor {
@@ -212,15 +209,13 @@ public:
     using ThrownProjectileActor::ThrownProjectileActor;
 
     int32_t getPotionId() const {
-        return mPotionId;
+        const auto *state = _findProjectileState();
+        return state == nullptr ? 0 : state->mThrownPotionId;
     }
 
     void setPotionId(int32_t potionId) {
-        mPotionId = potionId;
+        _projectileState().mThrownPotionId = potionId;
     }
-
-private:
-    int32_t mPotionId = 0;
 };
 
 class SplashPotionActor final : public PotionActor {
@@ -291,7 +286,10 @@ private:
 
 class ArrowActor : public ProjectileActor {
 public:
-    using ProjectileActor::ProjectileActor;
+    ArrowActor(uint64_t runtimeId, const std::string &identifier, const ActorSize &size)
+            : ProjectileActor(runtimeId, identifier, size) {
+        addTypeFlag(ActorTypeFlag::ArrowFlagComponent);
+    }
 
     float getInertia() const override {
         return 0.99f;
@@ -305,7 +303,10 @@ public:
 
 class FireworksRocketActor : public ProjectileActor {
 public:
-    using ProjectileActor::ProjectileActor;
+    FireworksRocketActor(uint64_t runtimeId, const std::string &identifier, const ActorSize &size)
+            : ProjectileActor(runtimeId, identifier, size) {
+        addTypeFlag(ActorTypeFlag::FireworksRocketFlagComponent);
+    }
 
     // not a projectile to the game: the default snow shape
     bool collidesAtSnowLayerLook() const override {

@@ -1,4 +1,6 @@
+#include "CircuitTicks.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Scripting/BehaviorPackManager.h"
 #include "Server/PropertiesSettings.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/AI/Navigation/NodeEvaluator.h"
@@ -6,6 +8,7 @@
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Movement/BandwidthOptimization.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Mob/Passive/CowActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Inventory/PlayerInventory.h"
 #include "World/Level/Block/BlockPaletteRegistry.h"
@@ -47,6 +50,9 @@ namespace {
             mLevel = &mOwner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
             for (int32_t x = -2; x <= 2; x++) {
                 for (int32_t z = -2; z <= 2; z++) {
+                    // the opened world has generated the chunk its random seed spawns in, and an existing chunk wins
+                    // the insert
+                    mLevel->dropChunk(x, z);
                     LevelChunk &chunk = mLevel->insertChunk(LevelChunk(x, z));
                     chunk.setPopulated(true);
                     chunk.setBiome(BiomeIds::PLAINS);
@@ -126,7 +132,7 @@ namespace {
 
         MobActor &villager = arena.adult(Vector3f(-4.5f, 65.0f, -4.5f));
         arena.mLevel->setBlockState(piston.x + 1, piston.y, piston.z, BlockState("minecraft:redstone_block"));
-        PistonSystem::onRedstoneUpdate(arena.mOwner, *arena.mLevel, piston, state);
+        settleCircuit(arena.mOwner, *arena.mLevel);
         require(villager.getPosition().y == 66.0f, "the extending piston did not push the villager up");
     }
 
@@ -157,6 +163,76 @@ namespace {
         values.mMaxOptimizedDistance = 0.0f;
         values.mMaxDroppedTicks = 0;
         require(BandwidthOptimization::allowedGap(values, 30.0f) == 0, "a zeroed entry still dropped ticks");
+    }
+
+    void compiledBandwidthSettings(Arena &arena, const std::filesystem::path &directory) {
+        const auto packRoot = directory / "bandwidth-pack";
+        std::filesystem::create_directories(packRoot / "entities");
+        std::ofstream(packRoot / "entities" / "bandwidth.json") << R"({
+            "minecraft:entity": {
+                "description": {"identifier": "test:bandwidth"},
+                "components": {"minecraft:conditional_bandwidth_optimization": {
+                    "default_values": {"max_optimized_distance": 55.5, "max_dropped_ticks": 6.9,
+                                       "use_motion_prediction_hints": true},
+                    "conditional_values": [
+                        {"conditional_values": {"any_of": []}, "max_dropped_ticks": 99},
+                        {"conditional_values": {"test": "on_ground", "value": true}, "max_dropped_ticks": 3.9},
+                        {"conditional_values": {"test": "on_ground", "value": true}, "max_optimized_distance": 1}
+                    ]
+                }},
+                "component_groups": {
+                    "custom": {"minecraft:conditional_bandwidth_optimization": {
+                        "default_values": {"max_dropped_ticks": 12},
+                        "conditional_values": [{"max_optimized_distance": "invalid",
+                                                "use_motion_prediction_hints": 1}]
+                    }},
+                    "malformed": {"minecraft:conditional_bandwidth_optimization": {
+                        "default_values": {"max_optimized_distance": 21},
+                        "conditional_values": {}
+                    }}
+                }
+            }
+        })";
+        std::ofstream(packRoot / "entities" / "group-only.json") << R"({
+            "minecraft:entity": {
+                "description": {"identifier": "test:bandwidth_group_only"},
+                "component_groups": {"custom": {"minecraft:conditional_bandwidth_optimization": {}}}
+            }
+        })";
+        BehaviorPack pack;
+        pack.mPath = packRoot.string();
+        EntityDefinitions::loadPacks({pack});
+        {
+            CowActor mob(9100, "test:bandwidth");
+            ServerActor nonMob(9101, "test:bandwidth");
+            BandwidthOptimization::Values values;
+            const auto matches = [&](const ServerActor &actor, float distance, int64_t droppedTicks, bool hints) {
+                return BandwidthOptimization::valuesOf(arena.mOwner, actor, values)
+                       && values.mMaxOptimizedDistance == distance && values.mMaxDroppedTicks == droppedTicks
+                       && values.mUseMotionPredictionHints == hints;
+            };
+            for (ServerActor *actor: {static_cast<ServerActor *>(&mob), &nonMob}) {
+                actor->setOnGround(false);
+                require(matches(*actor, 55.5f, 6, true), "missing matches did not use the base section");
+                actor->setOnGround(true);
+                require(matches(*actor, 80.0f, 3, false),
+                        "the first dynamic match did not replace every value with rule defaults");
+            }
+
+            mob.addComponentGroup("custom");
+            require(matches(mob, 80.0f, 10, false) && matches(nonMob, 80.0f, 3, false),
+                    "an unfiltered rule did not match or affected a non-mob's base definition");
+            mob.addComponentGroup("malformed");
+            require(matches(mob, 21.0f, 10, false), "a malformed rule list did not use the group defaults");
+            mob.removeComponentGroup("malformed");
+            mob.removeComponentGroup("custom");
+            require(matches(mob, 80.0f, 3, false), "removing active groups did not restore the base setting");
+
+            ServerActor groupOnly(9102, "test:bandwidth_group_only");
+            require(!BandwidthOptimization::valuesOf(arena.mOwner, groupOnly, values) && values.mMaxDroppedTicks == 3,
+                    "a non-mob read a group component or changed values without a base component");
+        }
+        EntityDefinitions::loadPacks({});
     }
 
     // minecraft:persistent keeps a mob even when it came from the natural spawner
@@ -192,6 +268,7 @@ int main() {
         eggHatchesABaby(arena);
         persistentComponentKeepsTheMob(arena);
         bandwidthGapGrowsWithDistance();
+        compiledBandwidthSettings(arena, directory);
         std::cout << "villager component checks passed\n";
     } catch (const std::exception &error) {
         std::cout << error.what() << '\n';

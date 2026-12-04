@@ -1,16 +1,29 @@
+#include "World/Actor/Definition/EntityDefinitions.h"
+#include "World/Actor/Mob/Passive/CowActor.h"
+#include "World/Actor/Movement/ActorMovementSystem.h"
+#include "World/Actor/Movement/ActorMovementTickNeededComponent.h"
+#include "World/Actor/Movement/BoatMovementInputComponent.h"
+#include "World/Actor/Movement/PreMoveTravelVelocitySystem.h"
 #include "World/Actor/Movement/ServerPlayerMovementComponent.h"
 #include "World/Actor/Movement/PlayerMovementSimulator.h"
 #include "World/Actor/Movement/PlayerMovementContext.h"
 #include "World/Actor/Movement/Systems/MovementInputSystem.h"
 #include "World/Actor/Movement/Systems/SwimControlSystem.h"
+#include "World/Actor/Movement/Systems/WaterTravelSystem.h"
+#include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Movement/Systems/PlayerPredictionSystem.h"
 #include "World/Actor/Movement/Systems/ClientAcceptanceSystem.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Actor/RideSystem.h"
+#include "World/Actor/Vehicle/BoatActor.h"
+#include "World/Actor/Vehicle/MinecartActor.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Network/Handler/MovementHandler.h"
 #include "Server/PropertiesSettings.h"
 #include "Server/ServerPaths.h"
+#include "Scripting/BehaviorPackManager.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
+#include "World/Level/Block/BaseRailBlock.h"
 #include "World/Level/Block/WaterBlock.h"
 #include "World/Level/Block/LavaBlock.h"
 #include "World/Level/Block/Systems/LiquidBlocksFetch.h"
@@ -19,6 +32,9 @@
 #include "Protocol/Packets/PlayerAuthInputPacket.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "Core/Debug/BedrockLog.h"
+
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
 
 #include <chrono>
 #include <filesystem>
@@ -34,14 +50,22 @@ public:
         owner.handle(id, packet);
     }
 
-    static void step(ServerNetworkHandler &owner, ServerPlayer &player, int64_t tick, double milliseconds = 0) {
+    static void step(ServerNetworkHandler &owner, ServerPlayer &player, int64_t tick, double milliseconds = 0,
+                     bool runCatchup = true) {
         owner.mCurrentTick = tick;
         // movement only; chunk streaming has its own lifecycle tests
         player.setLastChunkPosition((int32_t) std::floor(player.getPosition().x) >> 4,
                                     (int32_t) std::floor(player.getPosition().z) >> 4);
         owner.mTickDurationSamples.clear();
         owner.mTickDurationSamples.push_back(milliseconds);
+        owner.mPlayerMovementCatchup.clear();
         owner._tickPlayer(player);
+        if (runCatchup)
+            catchup(owner);
+    }
+
+    static void catchup(ServerNetworkHandler &owner) {
+        owner._tickPlayerMovementCatchup();
     }
 };
 
@@ -394,7 +418,8 @@ namespace {
         owner.setProperties(PropertiesSettings(path.string()));
         NetworkIdentifier id;
         ServerPlayer immediate(id, 2002);
-        ServerPlayer delayed(id, 2003);
+        const NetworkIdentifier delayedId("strict-replay", 2003);
+        ServerPlayer &delayed = owner.getPlayers().try_emplace(delayedId, delayedId, 2003).first->second;
         Level &level = owner.getLevelFor(immediate);
         loadChunksAround(level, 2, 0);
         level.getBlockActors().loadChunk(2, 0, {}, owner.getCodecContext());
@@ -690,6 +715,41 @@ namespace {
                 "Stopping creative flight did not restore airborne gravity");
     }
 
+    void checkDolphinSwimBoost() {
+        EntityDefinitions::initialize();
+        ServerNetworkHandler owner("Dolphin swim boost", "", 1);
+        const NetworkIdentifier id;
+        ServerPlayer player(id, 7399);
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        Level &level = owner.getLevelFor(player);
+        loadChunksAround(level, 0, 0);
+        player.moveToLevel(level);
+        level.setBlockState(5, 250, 2, WaterBlock::source());
+        require(owner.spawnActor(level, "minecraft:dolphin", Vector3f(5.5f, 250.0f, 2.5f)) != nullptr,
+                "the dolphin could not be spawned for the water travel test");
+
+        const PlayerAuthInputPacket packet;
+        auto &registry = owner.getPlayerMovementRegistry();
+        Vector3f feet(2.5f, 250.0f, 2.5f);
+        registry.prepare(player.getRuntimeId(), packet, feet, player.getMovementValidator(), false);
+        PlayerMovementContext context{owner, id, player, level, registry, player.getRuntimeId()};
+        context.state.start = feet;
+        context.waterTravel.active = true;
+        context.abilities.swimming = true;
+        WaterTravelSystem::tick(context);
+        const float baseline = context.travel.acceleration;
+        require(baseline > 0.0f, "the swimmer had no acceleration before the boost");
+
+        context.abilities.sprinting = true;
+        WaterTravelSystem::tick(context);
+        require(std::fabs(context.travel.acceleration - baseline * 2.0f) < 0.000002f,
+                "a nearby dolphin did not double sprint-swimming acceleration");
+        context.state.start.x += 20.0f;
+        WaterTravelSystem::tick(context);
+        require(std::fabs(context.travel.acceleration - baseline) < 0.000002f,
+                "a distant dolphin affected sprint-swimming acceleration");
+    }
+
     void checkAnalogInputSlowdown() {
         ServerNetworkHandler owner("Analog input regression", "", 1);
         enableMovementSimulation(owner);
@@ -939,8 +999,8 @@ namespace {
         const auto path = ServerPaths::getRoot() / "flight-transitions.properties";
         std::ofstream(path) << "simulation=true\nserver-authoritative-movement-strict=true\n";
         owner.setProperties(PropertiesSettings(path.string()));
-        NetworkIdentifier id;
-        ServerPlayer player(id, 7300);
+        const NetworkIdentifier id("flight-replay", 7300);
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 7300).first->second;
         player.setLoginState(ServerPlayer::LoginState::Spawned);
         player.getAttributes() = ActorAttributes::createPlayerDefaults();
         player.setGameType((int32_t) GameType::Creative);
@@ -1143,7 +1203,10 @@ namespace {
                                             : y >= 250 ? liquid
                                                        : BlockState("minecraft:air"));
             ServerPlayer immediate(id, 4001 + scenario * 2);
-            ServerPlayer delayed(id, 4002 + scenario * 2);
+            const uint64_t delayedRuntimeId = 4002 + scenario * 2;
+            const NetworkIdentifier delayedId("travel-replay", delayedRuntimeId);
+            ServerPlayer &delayed =
+                    owner.getPlayers().try_emplace(delayedId, delayedId, delayedRuntimeId).first->second;
             for (ServerPlayer *player: {&immediate, &delayed}) {
                 player->setLoginState(ServerPlayer::LoginState::Spawned);
                 // like a fresh login: keep lava damage out of the replay comparison
@@ -1205,6 +1268,248 @@ namespace {
             require(immediate.isOnGround() == delayed.isOnGround() && immediate.getJumpDelay() == delayed.getJumpDelay()
                             && delayed.getMovementInputs().lastProcessedTick() == 24,
                     "Catch-up lost collision, jump cooldown or input timeline state");
+            owner.getPlayers().erase(delayedId);
+        }
+    }
+
+    class PlayerPushMob final : public CowActor {
+    public:
+        explicit PlayerPushMob(int64_t id) : CowActor(id, "test:player_push") {
+            getAttributes() = ActorAttributes::createActorDefaults();
+        }
+
+        ActorSize getSize() const override {
+            return nominalSizeOr({0.5f, 1.3f});
+        }
+
+        PhysicsComponent getPhysics() const override {
+            PhysicsComponent physics;
+            physics.mHasGravity = false;
+            physics.mHasCollision = false;
+            return physics;
+        }
+
+        void tick(ServerNetworkHandler &owner) override {
+            ActorMovementSystem::tick(owner, *this);
+            ++mMoves;
+        }
+
+        void onPushedBy(ServerNetworkHandler &, int64_t pusher) override {
+            ++mPushes;
+            mPusher = pusher;
+            mMovesDuringPush = mMoves;
+            mMotionDuringPush = getMotion();
+        }
+
+        int mMoves = 0;
+        int mPushes = 0;
+        int64_t mPusher = 0;
+        int mMovesDuringPush = 0;
+        Vector3f mMotionDuringPush;
+    };
+
+    void checkPostMovePlayerPush(const std::filesystem::path &directory) {
+        const auto packRoot = directory / "player-push-pack";
+        std::filesystem::create_directories(packRoot / "entities");
+        std::ofstream(packRoot / "entities" / "player_push.json") << R"({
+            "minecraft:entity": {
+                "description": {"identifier": "test:player_push"},
+                "components": {"minecraft:pushable_by_entity": {}}
+            }
+        })";
+        BehaviorPack pack;
+        pack.mPath = packRoot.string();
+        EntityDefinitions::loadPacks({pack});
+
+        ServerNetworkHandler owner("Player push regression", "", 1);
+        NetworkIdentifier id;
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 1031).first->second;
+        Level &level = owner.getLevelFor(player);
+        loadChunksAround(level, 0, 0);
+        player.moveToLevel(level);
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.setGameType((int32_t) GameType::Creative);
+        player.setPosition(Vector3f(0.5f, 250.0f, 0.5f));
+
+        auto receiver = std::make_unique<PlayerPushMob>(1032);
+        auto &mob = *receiver;
+        receiver->moveToLevel(level);
+        owner.getActors().emplace(receiver->getUniqueId(), std::move(receiver));
+
+        for (int tick = 1; tick <= 2; ++tick) {
+            mob.setPosition(Vector3f(2.2f, 250.0f, 0.5f));
+            mob.setMotion(Vector3f(-0.5f, 0.0f, 0.0f));
+            MovementInputProbe::receive(owner, id, input(100 + tick, 1.5f));
+            MovementInputProbe::step(owner, player, tick);
+            require(player.getPosition().x == 1.5f && mob.mPushes == tick - 1,
+                    "Player input did not commit or pushed a mob before its movement");
+            const Vector3f playerMotion = player.getMotion();
+
+            owner.tickActors();
+            const float travel = -0.5f * PreMoveTravelVelocitySystem::AIR_FRICTION;
+            const float gap = mob.getPosition().x - player.getPosition().x;
+            const float impulse = std::sqrt(gap) * 0.05f;
+            require(mob.mPushes == tick && mob.mPusher == player.getUniqueId() && mob.mMovesDuringPush == tick,
+                    "A committed player input missed the late push pass or was counted twice");
+            require(std::fabs(mob.getPosition().x - (2.2f + travel)) < 0.00001f
+                            && std::fabs(mob.getMotion().x - (travel + impulse)) < 0.00001f
+                            && mob.getMotion() == mob.mMotionDuringPush,
+                    "Player push did not use the committed mob box or update only its next motion");
+            require(player.getMotion() == playerMotion, "The player received a reciprocal motion impulse");
+        }
+
+        const auto addReceiver = [&](uint64_t id, float x) -> PlayerPushMob & {
+            auto receiver = std::make_unique<PlayerPushMob>(id);
+            auto &mob = *receiver;
+            mob.moveToLevel(level);
+            mob.setPosition(Vector3f(x, 250.0f, 0.5f));
+            owner.getActors().emplace(mob.getUniqueId(), std::move(receiver));
+            return mob;
+        };
+        auto &second = addReceiver(1033, 3.75f);
+        auto &third = addReceiver(1034, 5.75f);
+        mob.setPosition(Vector3f(1.75f, 250.0f, 0.5f));
+        mob.setMotion(Vector3f(0.0f, 0.0f, 0.0f));
+        MovementInputProbe::receive(owner, id, input(103, 1.5f));
+        MovementInputProbe::receive(owner, id, input(104, 3.5f));
+        MovementInputProbe::receive(owner, id, input(105, 5.5f));
+
+        MovementInputProbe::step(owner, player, 7, 50.0, false);
+        require(player.getMovementInputs().lastProcessedTick() == 103 && mob.mPushes == 2,
+                "The world step consumed a catch-up input before ticking mobs");
+        owner.tickActors();
+        require(mob.mPushes == 3 && second.mPushes == 0 && third.mPushes == 0,
+                "The ordinary push used a catch-up input position");
+
+        MovementInputProbe::catchup(owner);
+        require(player.getMovementInputs().lastProcessedTick() == 105 && player.getPosition().x == 5.5f,
+                "Catch-up did not consume the two remaining credited inputs");
+        require(mob.mMoves == 3 && mob.mPushes == 3 && second.mPushes == 1 && third.mPushes == 1
+                        && second.mMovesDuringPush == 1 && third.mMovesDuringPush == 1,
+                "Catch-up skipped an intermediate contact or repeated ordinary mob movement");
+
+        EntityDefinitions::loadPacks({});
+    }
+
+    void checkMinecartCatchup() {
+        ServerNetworkHandler owner("Minecart movement regression", "", 1);
+        NetworkIdentifier id;
+        ServerPlayer &rider = owner.getPlayers().try_emplace(id, id, 1035).first->second;
+        Level &level = owner.getLevelFor(rider);
+        loadChunksAround(level, 0, 0);
+        rider.moveToLevel(level);
+        rider.setLoginState(ServerPlayer::LoginState::Spawned);
+        rider.setGameType((int32_t) GameType::Creative);
+        Tag rail = Tag::ofCompound();
+        rail.putInt("rail_direction", BaseRailBlock::STRAIGHT_EAST_WEST);
+        for (int x = 1; x < 12; ++x) {
+            level.setBlockState(x, 249, 4, BlockState("minecraft:stone"));
+            level.setBlockState(x, 250, 4, BlockState("minecraft:rail", rail));
+        }
+
+        auto *spawned = owner.spawnActor(level, "minecraft:minecart", Vector3f(2.5f, 250.0f, 4.5f));
+        require(spawned != nullptr && spawned->isAlive(), "The minecart fixture did not spawn a living actor");
+        auto &cart = static_cast<MinecartActor &>(*spawned);
+        cart.setMotion(Vector3f(0.25f, 0.0f, 0.0f));
+        cart._addPassenger(rider.getUniqueId());
+        rider._setVehicleId(cart.getUniqueId());
+        RideSystem::syncPassengerPositions(owner, cart);
+
+        MovementInputProbe::step(owner, rider, 1, 0.0, false);
+        for (int64_t tick = 201; tick <= 203; ++tick) {
+            auto packet = input(tick, 3.0f + (float) (tick - 201));
+            packet.mPosition.z = 4.5f;
+            MovementInputProbe::receive(owner, id, packet);
+        }
+        MovementInputProbe::step(owner, rider, 6, 0.0, false);
+        require(rider.getMovementInputs().lastProcessedTick() == 201 && cart.getPosition().x == 2.5f,
+                "The world step consumed an extra rider input or advanced the cart early");
+
+        owner.tickActors();
+        const float ordinaryX = cart.getPosition().x;
+        const int32_t lifetime = cart.getLifetimeTicks();
+        require(ordinaryX > 2.5f && lifetime == 1, "The ordinary minecart tick did not move");
+
+        std::vector<float> positionsDuringInput;
+        auto &move = owner.getEventBus().before().mPlayerMove;
+        const auto observer = move.subscribe([&](PlayerMoveBeforeEvent &) {
+            positionsDuringInput.push_back(cart.getPosition().x);
+        });
+        MovementInputProbe::catchup(owner);
+        require(rider.getMovementInputs().lastProcessedTick() == 202 && rider.getMovementInputs().pendingCount() == 1,
+                "The world step's catch-up exhausted more inputs than its movement budget");
+        MovementInputProbe::catchup(owner);
+        move.unsubscribe(observer);
+        require(owner.getCurrentTick() == 6 && rider.getMovementInputs().lastProcessedTick() == 203
+                        && positionsDuringInput.size() == 2
+                        && positionsDuringInput.front() == ordinaryX
+                        && positionsDuringInput.back() > ordinaryX
+                        && cart.getPosition().x > positionsDuringInput.back(),
+                "The cart did not advance once per input before the next catch-up round");
+        require(cart.getLifetimeTicks() == lifetime && rider.getPosition().x == cart.getPosition().x
+                        && !cart.getLevelEntity().all_of<ActorMovementTickNeededComponent>(),
+                "The catch-up rounds repeated a world tick, left the passenger behind or kept the movement marker");
+    }
+
+    void checkBoatCatchup() {
+        for (const bool steering: {true, false}) {
+            ServerNetworkHandler owner("Boat movement regression", "", 1);
+            const NetworkIdentifier controllerId("boat-controller", 1037);
+            const NetworkIdentifier passengerId("boat-passenger", 1038);
+            auto &controller = owner.getPlayers().try_emplace(controllerId, controllerId, 1037).first->second;
+            auto &passenger = owner.getPlayers().try_emplace(passengerId, passengerId, 1038).first->second;
+            Level &level = owner.getLevelFor(controller);
+            loadChunksAround(level, 0, 0);
+            for (int x = 1; x < 12; ++x)
+                for (int y = 247; y < 254; ++y)
+                    for (int z = 2; z < 7; ++z)
+                        level.setBlockState(x, y, z, BlockState("minecraft:air"));
+
+            auto *spawned = owner.spawnActor(level, BoatActor::BOAT, Vector3f(2.5f, 250.0f, 4.5f));
+            require(spawned != nullptr && spawned->isAlive(), "The boat fixture did not spawn a living actor");
+            auto &boat = static_cast<BoatActor &>(*spawned);
+            boat.setMotion(Vector3f(0.25f, 0.0f, 0.0f));
+            for (auto *rider: {&controller, &passenger}) {
+                rider->moveToLevel(level);
+                rider->setLoginState(ServerPlayer::LoginState::Spawned);
+                rider->setGameType((int32_t) GameType::Creative);
+                boat._addPassenger(rider->getUniqueId());
+                rider->_setVehicleId(boat.getUniqueId());
+            }
+            RideSystem::syncPassengerPositions(owner, boat);
+
+            ServerPlayer &rider = steering ? controller : passenger;
+            const auto &id = rider.getNetworkIdentifier();
+            MovementInputProbe::step(owner, rider, 1, 0.0, false);
+            for (int64_t tick = 301; tick <= 303; ++tick) {
+                auto packet = input(tick, 7.0f + (float) (tick - 301));
+                packet.mPosition.z = 4.5f;
+                packet.mMotionY = 1.0f;
+                MovementInputProbe::receive(owner, id, packet);
+            }
+            MovementInputProbe::step(owner, rider, 6, 50.0, false);
+            require(rider.getMovementInputs().lastProcessedTick() == 301,
+                    "The world step consumed an extra boat rider input");
+            owner.tickActors();
+            const float ordinaryX = boat.getPosition().x;
+
+            std::vector<float> positionsDuringInput;
+            auto &move = owner.getEventBus().before().mPlayerMove;
+            const auto observer = move.subscribe([&](PlayerMoveBeforeEvent &) {
+                positionsDuringInput.push_back(boat.getPosition().x);
+            });
+            MovementInputProbe::catchup(owner);
+            move.unsubscribe(observer);
+            require(rider.getMovementInputs().lastProcessedTick() == 303 && positionsDuringInput.size() == 2
+                            && positionsDuringInput.front() == ordinaryX
+                            && positionsDuringInput.back() > ordinaryX
+                            && boat.getPosition().x > positionsDuringInput.back(),
+                    "Boat motion was applied before input commit, skipped, or applied twice per round");
+            require(boat.getLifetimeTicks() == 1
+                            && std::fabs(rider.getPosition().x - boat.getPosition().x) < BoatActor::WIDTH
+                            && !boat.getLevelEntity().any_of<ActorMovementTickNeededComponent,
+                                                            BoatMovementInputComponent>(),
+                    "Boat catch-up repeated a world tick, left a passenger behind or kept a request");
         }
     }
 
@@ -1716,6 +2021,9 @@ int main() {
         checkPredictionVelocityFeedback();
         checkCorrectionDiagnostics();
         checkServerPipeline();
+        checkPostMovePlayerPush(directory);
+        checkMinecartCatchup();
+        checkBoatCatchup();
         checkSimulationSettings();
         checkTravelPhysics();
         checkTravelReplay();
@@ -1723,6 +2031,7 @@ int main() {
         checkEdgeJumpAfterMovementChange();
         checkShallowWaterWalking();
         checkCreativeFlightTrajectory();
+        checkDolphinSwimBoost();
         checkAnalogInputSlowdown();
         checkConfinedSwimmingPose();
         checkClientAcceptance();

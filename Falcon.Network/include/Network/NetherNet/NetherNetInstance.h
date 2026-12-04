@@ -39,7 +39,9 @@ public:
 
     std::shared_ptr<NetworkPeer> getPeerForUser(const NetworkIdentifier &id) override;
 
-    TransportLayer getNetworkType() const override { return TransportLayer::NetherNet; }
+    TransportLayer getNetworkType() const override {
+        return TransportLayer::NetherNet;
+    }
 
     bool isIPv4Supported() const override;
 
@@ -101,24 +103,36 @@ public:
         return mExtraSignaling.getBoundPort();
     }
 
+    void setOnlineOnly(bool enabled) {
+        mOnlineOnly = enabled;
+    }
+
     void setServerDataProvider(const std::function<nethernet::ServerData()> &provider) {
         mServerDataProvider = provider;
     }
 
-    const ConnectionDefinition &getConnectionDefinition() const { return mConnectionDefinition; }
+    const ConnectionDefinition &getConnectionDefinition() const {
+        return mConnectionDefinition;
+    }
 
-    uint64_t getNetworkId() const { return mNetworkId; }
+    uint64_t getNetworkId() const {
+        return mNetworkId;
+    }
 
-    unsigned short getBoundPort() const { return mSignaling.getBoundPort(); }
+    unsigned short getBoundPort() const {
+        return mSignaling.getBoundPort();
+    }
 
     void attachSignaling(const std::shared_ptr<nethernet::Signaling> &signaling);
 
 private:
     bool _negotiate(const std::string &networkID, const std::string &offer, std::string &answer, int &errorCode,
-                    const std::string &signalKey = std::string(), bool anonymousAllowed = false);
+                    const std::string &signalKey = std::string(), bool anonymousAllowed = false,
+                    size_t lanAnswerBudget = 0, bool localLanAnswer = false);
 
     bool _negotiateOffer(const std::string &networkID, const std::string &offer, std::string &answer, int &errorCode,
-                         const std::string &signalKey, int &clientCheck, bool anonymousAllowed);
+                         const std::string &signalKey, int &clientCheck, bool anonymousAllowed, size_t lanAnswerBudget,
+                         bool localLanAnswer);
 
     void _onSignal(const nethernet::Signal &signal);
 
@@ -172,5 +186,6 @@ private:
 
     unsigned long long mNextConnectionID;
     bool mIsServer;
-    bool mIsHosting;
+    std::atomic<bool> mIsHosting;
+    bool mOnlineOnly = false;
 };

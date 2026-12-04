@@ -8,10 +8,12 @@ PlayerSkinPacket::PlayerSkinPacket() = default;
 void PlayerSkinPacket::write(BinaryStream &stream, const PacketCodecContext &context) const {
     stream.putUuid(mUuid);
     const std::string noPlayFabId;
-    SkinCodec::writeSkin(stream, mSkin, context.getCapabilities().mPlayerListPlayFabId ? nullptr : &noPlayFabId);
+    SkinCodec::writeSkin(stream, mSkin, context.getCapabilities().mPlayerListPlayFabId ? nullptr : &noPlayFabId,
+                         mClientAuthored);
     stream.putString(mNewSkinName);
     stream.putString(mOldSkinName);
-    stream.putBool(mTrustedSkin);
+    if (!mClientAuthored)
+        stream.putBool(mTrustedSkin);
 }
 
 void PlayerSkinPacket::read(ReadOnlyBinaryStream &stream, const PacketCodecContext &context) {
@@ -21,9 +23,7 @@ void PlayerSkinPacket::read(ReadOnlyBinaryStream &stream, const PacketCodecConte
     mNewSkinName = stream.getString();
     mOldSkinName = stream.getString();
 
-    if (!stream.feof()) {
-        mTrustedSkin = stream.getBool();
-    }
+    mTrustedSkin = !stream.feof() && stream.getBool();
 }
 
 void PlayerSkinPacket::handle(const NetworkIdentifier &id, NetworkPacketHandler &handler) const {

@@ -259,7 +259,7 @@ bool XboxLiveAuthentication::_requestDeviceToken(std::string &outError) {
     headers.emplace_back("Signature", signature);
 
     HttpResponse response;
-    if (!HttpClient::post(DEVICE_AUTHENTICATE_URL, headers, body, response, outError))
+    if (!HttpClient::post(DEVICE_AUTHENTICATE_URL, headers, body, response, outError, HttpClient::DEFAULT_TIMEOUT_MS, mLive.getCancelFlag()))
         return false;
 
     updateServerTime(response);
@@ -303,7 +303,7 @@ bool XboxLiveAuthentication::_authorize(const LiveToken &liveToken, const std::s
     headers.emplace_back("Signature", signature);
 
     HttpResponse response;
-    if (!HttpClient::post(SISU_AUTHORIZE_URL, headers, body, response, outError))
+    if (!HttpClient::post(SISU_AUTHORIZE_URL, headers, body, response, outError, HttpClient::DEFAULT_TIMEOUT_MS, mLive.getCancelFlag()))
         return false;
 
     updateServerTime(response);

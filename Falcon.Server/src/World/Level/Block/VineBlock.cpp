@@ -1,6 +1,7 @@
 #include "World/Level/Block/VineBlock.h"
 
 #include "World/Level/Block/BlockClassRegistry.h"
+#include "World/Level/Block/PlacementHelpers.h"
 #include "World/Level/Block/PlantGrowthHelpers.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Block/Systems/BlockChangeSystem.h"
@@ -72,6 +73,48 @@ namespace {
 
 bool VineBlock::matches(const std::string &identifier) {
     return identifier == "minecraft:vine";
+}
+
+bool VineBlock::canPlaceAt(Level &level, const Vector3i &position, int blockFace) const {
+    if (blockFace < FACE_DOWN || blockFace == FACE_UP || blockFace > FACE_EAST)
+        return false;
+
+    const Vector3i support = side(position, opposite(blockFace));
+    const BlockState *block = level.peekBlockPtr(support.x, support.y, support.z);
+    return block != nullptr && PlacementHelpers::hasSolidFace(*block, blockFace);
+}
+
+BlockState VineBlock::applyPlacementOrientation(const BlockState &state, const BlockPlacementContext &context) const {
+    const int32_t bits = context.mFace >= FACE_NORTH && context.mFace <= FACE_EAST
+                                 ? vineBit(opposite(context.mFace))
+                                 : 0;
+    return DecorationSupport::withState(state, VINE_BITS, bits);
+}
+
+void VineBlock::onNeighbourChanged(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                   const BlockState &state) const {
+    (void) owner;
+    const Vector3i top = above(position);
+    const BlockState *upper = isInRange(level, top) ? level.peekBlockPtr(top.x, top.y, top.z) : nullptr;
+    const bool ceiling = upper != nullptr && PlacementHelpers::hasSolidFace(*upper, FACE_DOWN);
+    const int32_t inherited = upper != nullptr && matches(upper->mName) ? upper->mStates.getInt(VINE_BITS, 0) : 0;
+    const int32_t bits = state.mStates.getInt(VINE_BITS, 0);
+    int32_t kept = bits;
+    for (int32_t face: HORIZONTAL_FACES) {
+        const int32_t bit = vineBit(face);
+        if ((bits & bit) == 0 || (inherited & bit) != 0)
+            continue;
+
+        const Vector3i support = side(position, face);
+        const BlockState *wall = level.peekBlockPtr(support.x, support.y, support.z);
+        if (wall != nullptr && !PlacementHelpers::hasSolidFace(*wall, opposite(face)))
+            kept &= ~bit;
+    }
+
+    if (kept == 0 && !ceiling)
+        level.setBlock(position, VanillaBlocks::AIR().toBlockState(), true);
+    else if (kept != bits)
+        level.setBlock(position, DecorationSupport::withState(state, VINE_BITS, kept), true);
 }
 
 void VineBlock::onRandomTick(ServerNetworkHandler &owner, Level &level, const Vector3i &position,

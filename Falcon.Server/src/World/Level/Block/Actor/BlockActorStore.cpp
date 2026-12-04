@@ -320,6 +320,7 @@ void BlockActorStore::keepGenerated(const Tag &data) {
 }
 
 FALCON_REGISTER_BLOCK_ACTOR(ChestBlockActor);
+FALCON_REGISTER_BLOCK_ACTOR(ChemistryTableBlockActor);
 FALCON_REGISTER_BLOCK_ACTOR(VaultBlockActor);
 FALCON_REGISTER_BLOCK_ACTOR(FurnaceBlockActor);
 

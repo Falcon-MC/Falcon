@@ -18,7 +18,7 @@ namespace {
 
 DefendVillageTargetGoal::DefendVillageTargetGoal(float attackChance, float range,
                                                  std::vector<CompiledEntityFilter> filters)
-        : mAttackChance(attackChance), mRangeSquared(range * range), mFilters(std::move(filters)) {
+        : Goal(Category::Target), mAttackChance(attackChance), mRangeSquared(range * range), mFilters(std::move(filters)) {
     setRequiredControlFlags((uint8_t) GoalControlFlag::Target);
 }
 

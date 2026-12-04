@@ -11,9 +11,13 @@ public:
 
     ClientboundPlayAudioContentPacket();
 
-    MinecraftPacketIds getId() const override { return ID; }
+    MinecraftPacketIds getId() const override {
+        return ID;
+    }
 
-    const char *getName() const override { return "ClientboundPlayAudioContentPacket"; }
+    const char *getName() const override {
+        return "ClientboundPlayAudioContentPacket";
+    }
 
     void write(BinaryStream &stream, const PacketCodecContext &context) const override;
 

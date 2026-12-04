@@ -527,7 +527,7 @@ bool Explosion::_findAffectedBlocks() {
     if (mInWater.has_value()) {
         if (*mInWater)
             return true;
-    } else if (mSourceActor != nullptr && breaksNothingAt(mLevel, mSource)) {
+    } else if (mSourceActor != nullptr && !mSourceActor->explodesUnderwater() && breaksNothingAt(mLevel, mSource)) {
         return true;
     }
 
@@ -1915,7 +1915,7 @@ void ExplosionBatch::_syncTargets(Level &level) {
         cell.second.clear();
     mTargetCount = 0;
 
-    for (auto &entry: mOwner.getActors()) {
+    for (auto &entry: mOwner.getActorMap()) {
         ServerActor *actor = entry.second.get();
         if (actor != nullptr && actor->isIn(level) && actor->isAlive())
             _addTarget(*actor);

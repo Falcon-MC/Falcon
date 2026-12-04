@@ -16,9 +16,13 @@ public:
 
     SetHudPacket();
 
-    MinecraftPacketIds getId() const override { return ID; }
+    MinecraftPacketIds getId() const override {
+        return ID;
+    }
 
-    const char *getName() const override { return "SetHudPacket"; }
+    const char *getName() const override {
+        return "SetHudPacket";
+    }
 
     void write(BinaryStream &stream, const PacketCodecContext &context) const override;
 

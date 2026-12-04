@@ -39,9 +39,13 @@ public:
 
     RequestAbilityPacket();
 
-    MinecraftPacketIds getId() const override { return ID; }
+    MinecraftPacketIds getId() const override {
+        return ID;
+    }
 
-    const char *getName() const override { return "RequestAbilityPacket"; }
+    const char *getName() const override {
+        return "RequestAbilityPacket";
+    }
 
     void write(BinaryStream &stream, const PacketCodecContext &context) const override;
 

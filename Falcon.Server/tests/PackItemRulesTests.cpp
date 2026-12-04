@@ -42,7 +42,7 @@ namespace {
     }
 
     // moves the whole stack of inventory slot 0 into the off hand
-    int32_t moveToOffhand(ServerNetworkHandler &owner, PlayerInventory &inventory) {
+    int32_t moveToOffhand(ServerNetworkHandler &owner, PlayerInventory &inventory, int32_t protocol) {
         ItemStackRequest request;
         request.mRequestId = -1;
 
@@ -57,7 +57,8 @@ namespace {
         return ItemStackRequestHandler::execute(inventory, request, creative, owner.getRecipeOutputs(),
                                                 owner.getRecipeSourceIndices(), false, false, nullptr, nullptr,
                                                 &owner.getCodecContext(), nullptr, 0, false, nullptr, false, nullptr,
-                                                nullptr, nullptr, nullptr, nullptr, nullptr)
+                                                nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                                                nullptr, protocol)
                 .mResult;
     }
 
@@ -80,6 +81,8 @@ namespace {
         owner.getScriptEngine().startup();
         EntityDefinitions::initialize();
         Level &level = owner.getWorlds().getDefault().getOverworld();
+        // the opened world has generated the chunk its random seed spawns in, and an existing chunk wins the insert
+        level.dropChunk(0, 0);
         level.insertChunk(LevelChunk(0, 0));
 
         CustomContentRegistry &registry = CustomContentRegistry::getInstance();
@@ -112,19 +115,24 @@ namespace {
         player.setPosition(Vector3f(0.5f, 100.0f, 0.5f));
         player.getInventoryManager().attach(&player, &owner);
 
-        // the off hand only takes a pack item that allows it
+        // clients before 26.70 require the pack item to allow offhand use
         {
             PlayerInventory refused;
             refused.setItem(0, owner.createItemStack("test:plain", 1));
-            require(moveToOffhand(owner, refused) != ItemStackRequestHandler::RESULT_OK && refused.getOffhand().isAir(),
+            require(moveToOffhand(owner, refused, 2225) != ItemStackRequestHandler::RESULT_OK && refused.getOffhand().isAir(),
                     "a pack item without allow_off_hand went into the off hand");
 
             PlayerInventory allowed;
             allowed.setItem(0, owner.createItemStack("test:club", 1));
-            require(moveToOffhand(owner, allowed) == ItemStackRequestHandler::RESULT_OK
+            require(moveToOffhand(owner, allowed, 2225) == ItemStackRequestHandler::RESULT_OK
                             && !allowed.getOffhand().isAir()
                             && allowed.getOffhand().mDefinition->getIdentifier() == "test:club",
                     "a pack item with allow_off_hand was kept out of the off hand");
+
+            require(moveToOffhand(owner, refused, 2259) == ItemStackRequestHandler::RESULT_OK
+                            && !refused.getOffhand().isAir()
+                            && refused.getOffhand().mDefinition->getIdentifier() == "test:plain",
+                    "26.70 kept a plain pack item out of the off hand");
         }
 
         // each request of a packet stands alone: one that fails or holds nothing does not stop the next

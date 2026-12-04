@@ -44,12 +44,16 @@ public:
 
     void close();
 
-    bool isPublished() const { return mPublished.load(); }
+    bool isPublished() const {
+        return mPublished.load();
+    }
 
     /**
      * How many attempts in a row to restore the session after it was lost have failed. Reset once one succeeds.
      */
-    int getFailedRecoveries() const { return mFailedRecoveries.load(); }
+    int getFailedRecoveries() const {
+        return mFailedRecoveries.load();
+    }
 
 private:
     bool _authorize(std::string &outError);

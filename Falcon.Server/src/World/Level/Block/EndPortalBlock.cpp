@@ -1,6 +1,8 @@
 #include "World/Level/Block/EndPortalBlock.h"
 
+#include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/BlockClassRegistry.h"
+#include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/BlockState.h"
 #include "World/Level/Block/PortalBlock.h"
 #include "World/Level/Block/PortalHelpers.h"
@@ -26,9 +28,11 @@ bool EndPortalBlock::canSurvive(Level &level, const Vector3i &position, const Bl
             Vector3i(position.x - 1, position.y, position.z), Vector3i(position.x + 1, position.y, position.z),
             Vector3i(position.x, position.y, position.z - 1), Vector3i(position.x, position.y, position.z + 1)};
 
+    const char *frame = level.getDimensionType() == DimensionType::TheEnd ? BlockNames::BEDROCK
+                                                                       : END_PORTAL_FRAME_IDENTIFIER;
     for (const Vector3i &side: sides) {
         const std::string identifier = identifierAt(level, side.x, side.y, side.z);
-        if (identifier != END_PORTAL_IDENTIFIER && identifier != END_PORTAL_FRAME_IDENTIFIER)
+        if (identifier != END_PORTAL_IDENTIFIER && identifier != frame)
             return false;
     }
 
@@ -69,9 +73,13 @@ void EndPortalBlock::onActorInside(ServerNetworkHandler &owner, Actor &actor, co
         return;
     }
 
-    Level &overworld = world.getOverworld();
-
     actor.setPortalCooldown(PortalBlock::PORTAL_COOLDOWN_TICKS);
+    if (ServerPlayer *player = dynamic_cast<ServerPlayer *>(&actor)) {
+        owner.leaveTheEnd(*player);
+        return;
+    }
+
+    Level &overworld = world.getOverworld();
     owner.changeActorLevel(actor, overworld, overworld.getSpawnPositionForPlayer());
 }
 

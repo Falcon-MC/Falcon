@@ -26,6 +26,8 @@ public:
 
     virtual void populateBeeNest(int32_t x, int32_t y, int32_t z, int32_t beeCount);
 
+    virtual void storeGeneratedBlockActor(Tag data);
+
     void setExtraBlockAt(int32_t x, int32_t y, int32_t z, const BlockState &state);
 
     bool isCached(int32_t x, int32_t y, int32_t z) const;
@@ -54,7 +56,6 @@ protected:
     Level *mLevel;
     // keyed by hashXYZ, layer in the lowest bit; states interned (SubChunk::intern): recording copies no state,
     // placing finds the palette entry by address
-    std::unordered_map<int64_t, const BlockState *> mCaches;
     std::unordered_map<int64_t, const BlockState *> mPlaces;
     std::vector<GeneratedBlockChange> *mOverflowSink = nullptr;
     const BlockManager *mPending = nullptr;

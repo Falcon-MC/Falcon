@@ -8,9 +8,13 @@ public:
 
     RemoveActorPacket();
 
-    MinecraftPacketIds getId() const override { return ID; }
+    MinecraftPacketIds getId() const override {
+        return ID;
+    }
 
-    const char *getName() const override { return "RemoveActorPacket"; }
+    const char *getName() const override {
+        return "RemoveActorPacket";
+    }
 
     void write(BinaryStream &stream, const PacketCodecContext &context) const override;
 

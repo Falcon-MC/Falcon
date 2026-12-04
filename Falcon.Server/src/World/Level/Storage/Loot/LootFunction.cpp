@@ -29,6 +29,61 @@ namespace {
     const float SECOND_DYE_CHANCE = 0.3f;
     const float THIRD_DYE_CHANCE = 0.2f;
 
+    // enchantment levels are stored as shorts; a table asking for more gets this
+    const double MAX_ENCHANT_LEVEL = 255.0;
+    // the ominous bottle's levels, I to V
+    const double MAX_OMINOUS_AMPLIFIER = 4.0;
+    // the ids SuspiciousStewItem has an effect for
+    const double MAX_STEW_EFFECT_ID = 12.0;
+
+    // a loot-table value that is a finite number; anything else (a string, NaN, infinity) is not one
+    bool finiteNumber(const json::Value *value, double &out) {
+        if (value == nullptr || !value->isNumber() || !std::isfinite(value->mNumber))
+            return false;
+        out = value->mNumber;
+        return true;
+    }
+
+    // a number, [min, max] or {"min", "max"} as LootRange reads it, kept as doubles so nothing is converted before
+    // it is checked; false when a bound is there but isn't a finite number
+    bool finiteRange(const json::Value *value, double fallback, double &low, double &high) {
+        low = fallback;
+        high = fallback;
+        if (value == nullptr)
+            return true;
+        if (value->isNumber()) {
+            if (!finiteNumber(value, low))
+                return false;
+            high = low;
+            return true;
+        }
+        const json::Value *minimum = nullptr;
+        const json::Value *maximum = nullptr;
+        if (value->isArray() && !value->mArray.empty()) {
+            minimum = value->mArray.front().get();
+            maximum = value->mArray.back().get();
+        } else if (value->isObject()) {
+            minimum = value->get("min");
+            maximum = value->get("max");
+        } else {
+            return false;
+        }
+        if (minimum != nullptr && !finiteNumber(minimum, low))
+            return false;
+        high = low;
+        if (maximum != nullptr && !finiteNumber(maximum, high))
+            return false;
+        return true;
+    }
+
+    // a reversed range is put in order, then both ends are clamped to [floor, ceiling]
+    void orderAndClamp(double &low, double &high, double floor, double ceiling) {
+        if (high < low)
+            std::swap(low, high);
+        low = std::clamp(low, floor, ceiling);
+        high = std::clamp(high, floor, ceiling);
+    }
+
     void addDyeColor(std::mt19937 &random, float *sum) {
         const uint32_t color = DYE_COLORS[GameRandom::nextInt(random, DYE_COLOR_COUNT)];
         sum[0] += (float) ((color >> 16) & 0xFF) / 255.0f;
@@ -93,6 +148,14 @@ std::unique_ptr<LootFunction> LootFunction::create(const json::Value &definition
         return std::make_unique<ExplorationMapFunction>(definition);
     if (name == "specific_enchants")
         return std::make_unique<SpecificEnchantsFunction>(definition);
+    if (name == "enchant_book_for_trading")
+        return std::make_unique<EnchantBookFromListFunction>(definition);
+    if (name == "set_ominous_bottle_amplifier")
+        return std::make_unique<SetOminousBottleAmplifierFunction>(definition);
+    if (name == "set_armor_trim")
+        return std::make_unique<SetArmorTrimFunction>(definition);
+    if (name == "set_stew_effect")
+        return std::make_unique<SetStewEffectFunction>(definition);
     if (name == "set_potion")
         return std::make_unique<SetPotionFunction>(definition);
     if (name == "random_dye")
@@ -210,6 +273,95 @@ SetDataFromColorIndexFunction::SetDataFromColorIndexFunction(const json::Value &
 
 void SetDataFromColorIndexFunction::apply(LootDrop &drop, const LootContext &context) const {
     drop.mData = context.mColorIndex;
+}
+
+EnchantBookFromListFunction::EnchantBookFromListFunction(const json::Value &definition)
+        : LootFunction(definition) {
+    const json::Value *enchantments = definition.get("enchantments");
+    if (enchantments == nullptr || !enchantments->isArray())
+        return;
+
+    for (const std::unique_ptr<json::Value> &enchantment: enchantments->mArray) {
+        const json::Value *name = enchantment->get("name");
+        const EnchantmentData *data = name == nullptr ? nullptr : EnchantmentTable::findByName(name->string());
+        if (data == nullptr)
+            continue;
+        // a bound that isn't a finite number drops the entry; the rest are put in order and kept to 1-255
+        double low = 1.0;
+        double high = 1.0;
+        const json::Value *min = enchantment->get("min");
+        const json::Value *max = enchantment->get("max");
+        if (min != nullptr && !finiteNumber(min, low))
+            continue;
+        high = low;
+        if (max != nullptr && !finiteNumber(max, high))
+            continue;
+        orderAndClamp(low, high, 1.0, MAX_ENCHANT_LEVEL);
+        mEnchantments.push_back(Entry{data->mId, (int32_t) low, (int32_t) high});
+    }
+}
+
+void EnchantBookFromListFunction::apply(LootDrop &drop, const LootContext &context) const {
+    if (mEnchantments.empty())
+        return;
+    const Entry &chosen =
+            mEnchantments[(size_t) GameRandom::nextInt(context.mRandom, (int32_t) mEnchantments.size())];
+    const int32_t level = chosen.mMin + GameRandom::nextInt(context.mRandom, chosen.mMax - chosen.mMin + 1);
+    // a book with enchantments drops as an enchanted book (LootItems::toItemStack)
+    drop.mEnchantments.push_back(EnchantmentInstance{chosen.mId, level});
+}
+
+SetOminousBottleAmplifierFunction::SetOminousBottleAmplifierFunction(const json::Value &definition)
+        : LootFunction(definition) {
+    // an amplifier that isn't a finite number gives level I; the rest is put in order and kept to I-V
+    double low = 0.0;
+    double high = 0.0;
+    if (!finiteRange(definition.get("amplifier"), 0.0, low, high)) {
+        low = 0.0;
+        high = 0.0;
+    }
+    orderAndClamp(low, high, 0.0, MAX_OMINOUS_AMPLIFIER);
+    mAmplifier.mMin = (float) low;
+    mAmplifier.mMax = (float) high;
+}
+
+void SetOminousBottleAmplifierFunction::apply(LootDrop &drop, const LootContext &context) const {
+    drop.mData = std::max(0, std::min(4, mAmplifier.rollInt(context.mRandom)));
+}
+
+SetArmorTrimFunction::SetArmorTrimFunction(const json::Value &definition)
+        : LootFunction(definition),
+          mMaterial(definition.get("material") == nullptr ? std::string() : definition.get("material")->string()),
+          mPattern(definition.get("pattern") == nullptr ? std::string() : definition.get("pattern")->string()) {}
+
+void SetArmorTrimFunction::apply(LootDrop &drop, const LootContext &context) const {
+    (void) context;
+    if (mMaterial.empty() || mPattern.empty())
+        return;
+    // as the smithing table writes it
+    Tag trim = Tag::ofCompound();
+    trim.putString("Pattern", mPattern);
+    trim.putString("Material", mMaterial);
+    drop.mExtraData.put("Trim", std::move(trim));
+}
+
+SetStewEffectFunction::SetStewEffectFunction(const json::Value &definition) : LootFunction(definition) {
+    const json::Value *effects = definition.get("effects");
+    if (effects == nullptr || !effects->isArray())
+        return;
+    for (const std::unique_ptr<json::Value> &effect: effects->mArray) {
+        // only a whole number the stew has an effect for; anything else is left out
+        double id = 0.0;
+        if (!finiteNumber(effect->get("id"), id) || id != std::floor(id) || id < 0.0 || id > MAX_STEW_EFFECT_ID)
+            continue;
+        mEffects.push_back((int32_t) id);
+    }
+}
+
+void SetStewEffectFunction::apply(LootDrop &drop, const LootContext &context) const {
+    if (mEffects.empty())
+        return;
+    drop.mData = mEffects[(size_t) GameRandom::nextInt(context.mRandom, (int32_t) mEffects.size())];
 }
 
 SpecificEnchantsFunction::SpecificEnchantsFunction(const json::Value &definition) : LootFunction(definition) {

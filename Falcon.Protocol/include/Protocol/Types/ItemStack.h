@@ -12,7 +12,9 @@ class ItemStack {
 public:
     static ItemStack air();
 
-    bool isAir() const { return mDefinition == nullptr; }
+    bool isAir() const {
+        return mDefinition == nullptr;
+    }
 
     std::shared_ptr<ItemDefinition> mDefinition;
     std::shared_ptr<BlockDefinition> mBlockDefinition;

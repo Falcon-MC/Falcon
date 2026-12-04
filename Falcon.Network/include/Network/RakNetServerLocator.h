@@ -15,7 +15,9 @@ public:
 
     void stopAnnouncingServer();
 
-    const std::string &getCurrentAnnouncement() const { return mCurrentAnnouncement; }
+    const std::string &getCurrentAnnouncement() const {
+        return mCurrentAnnouncement;
+    }
 
 private:
     RakNet::RakPeerInterface *mRakPeer;

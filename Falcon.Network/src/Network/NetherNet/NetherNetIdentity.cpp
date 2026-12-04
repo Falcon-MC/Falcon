@@ -8,8 +8,21 @@
 #include <openssl/ecdsa.h>
 #include <openssl/evp.h>
 #include <openssl/obj_mac.h>
+#include <openssl/pem.h>
+#include <openssl/rand.h>
 #include <openssl/x509.h>
 
+#include <fcntl.h>
+#ifdef _WIN32
+#include <windows.h>
+#include <io.h>
+#include <sys/stat.h>
+#else
+#include <unistd.h>
+#endif
+
+#include <cerrno>
+#include <cstdio>
 #include <ctime>
 #include <memory>
 #include <utility>
@@ -252,6 +265,146 @@ namespace nethernet {
         EVP_PKEY_CTX_free(context);
         mDomain = domain;
         return issueToken();
+    }
+
+    namespace {
+        // a new file for the private key, readable by the server's user only; null with errno EEXIST when one is
+        // already there: it is never truncated
+        FILE *createKeyFile(const std::string &keyPath) {
+#ifdef _WIN32
+            const int descriptor =
+                    _open(keyPath.c_str(), _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY, _S_IREAD | _S_IWRITE);
+            FILE *file = descriptor < 0 ? nullptr : _fdopen(descriptor, "wb");
+            if (file == nullptr && descriptor >= 0)
+                _close(descriptor);
+#else
+            const int descriptor = open(keyPath.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
+            FILE *file = descriptor < 0 ? nullptr : fdopen(descriptor, "wb");
+            if (file == nullptr && descriptor >= 0)
+                close(descriptor);
+#endif
+            return file;
+        }
+
+        // the whole key on disk before it is published: a crash leaves no partial file at the key path
+        bool writeKeyFile(FILE *file, EVP_PKEY *key) {
+            bool written = PEM_write_PrivateKey(file, key, nullptr, nullptr, 0, nullptr, nullptr) == 1;
+            written = std::fflush(file) == 0 && written;
+#ifdef _WIN32
+            written = _commit(_fileno(file)) == 0 && written;
+#else
+            written = fsync(fileno(file)) == 0 && written;
+#endif
+            return std::fclose(file) == 0 && written;
+        }
+
+        // moves the written key to keyPath unless a key is already there; errno EEXIST then
+        bool publishKeyFile(const std::string &temporaryPath, const std::string &keyPath) {
+#ifdef _WIN32
+            if (MoveFileExA(temporaryPath.c_str(), keyPath.c_str(), MOVEFILE_WRITE_THROUGH))
+                return true;
+            const DWORD error = GetLastError();
+            errno = error == ERROR_ALREADY_EXISTS || error == ERROR_FILE_EXISTS ? EEXIST : EIO;
+            return false;
+#else
+            // a hard link never replaces the target, unlike rename
+            if (link(temporaryPath.c_str(), keyPath.c_str()) != 0)
+                return false;
+            std::remove(temporaryPath.c_str());
+            return true;
+#endif
+        }
+
+        std::string temporaryKeyPath(const std::string &keyPath) {
+            unsigned char random[8];
+            if (RAND_bytes(random, sizeof(random)) != 1)
+                return std::string();
+            static const char *const DIGITS = "0123456789abcdef";
+            std::string path = keyPath + ".tmp-";
+            for (unsigned char byte: random) {
+                path += DIGITS[byte >> 4];
+                path += DIGITS[byte & 15];
+            }
+            return path;
+        }
+    }
+
+    bool Identity::loadOrGenerate(const std::string &domain, const std::string &keyPath, bool &saved) {
+        saved = false;
+        bool generated = false;
+        // twice at most: a second startup can save its key between this one's read and its write
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            if (FILE *file = std::fopen(keyPath.c_str(), "rb")) {
+                EVP_PKEY *key = PEM_read_PrivateKey(file, nullptr, nullptr, nullptr);
+                std::fclose(file);
+                if (key == nullptr || EVP_PKEY_id(key) != EVP_PKEY_EC || EVP_PKEY_bits(key) != 384) {
+                    if (key != nullptr)
+                        EVP_PKEY_free(key);
+                    return false;
+                }
+
+                if (mPrivateKey != nullptr)
+                    EVP_PKEY_free(mPrivateKey);
+                mPrivateKey = key;
+                mDomain = domain;
+                saved = true;
+                return issueToken();
+            }
+
+            // only a missing key is replaced: a read that failed any other way may hide a saved one
+            if (errno != ENOENT)
+                return false;
+
+            if (!generated) {
+                if (!generate(domain))
+                    return false;
+                generated = true;
+            }
+
+            const std::string temporaryPath = temporaryKeyPath(keyPath);
+            FILE *file = temporaryPath.empty() ? nullptr : createKeyFile(temporaryPath);
+            // kept for this run only
+            if (file == nullptr)
+                return true;
+            if (!writeKeyFile(file, mPrivateKey)) {
+                std::remove(temporaryPath.c_str());
+                return true;
+            }
+
+            saved = publishKeyFile(temporaryPath, keyPath);
+            if (saved)
+                return true;
+            const int error = errno;
+            std::remove(temporaryPath.c_str());
+            // another startup published its key first: that one is loaded
+            if (error != EEXIST)
+                return true;
+        }
+
+        // published and removed again between the attempts: run with the generated key, unsaved
+        return true;
+    }
+
+    uint64_t Identity::fingerprint() const {
+        if (mPrivateKey == nullptr)
+            return 0;
+
+        unsigned char *der = nullptr;
+        const int length = i2d_PUBKEY(mPrivateKey, &der);
+        if (length <= 0)
+            return 0;
+
+        unsigned char digest[EVP_MAX_MD_SIZE];
+        unsigned int digestLength = 0;
+        const bool hashed = EVP_Digest(der, (size_t) length, digest, &digestLength, EVP_sha256(), nullptr) == 1;
+        OPENSSL_free(der);
+        if (!hashed || digestLength < 8)
+            return 0;
+
+        uint64_t value = 0;
+        for (int i = 0; i < 8; i++)
+            value |= ((uint64_t) digest[i]) << (i * 8);
+        return value;
     }
 
     bool Identity::issueToken() {

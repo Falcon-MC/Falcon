@@ -47,7 +47,8 @@ namespace {
     }
 }
 
-bool BlockClip::clip(Level &level, const Vector3f &from, const Vector3f &to, const Actor *actor, BlockClipHit &hit) {
+bool BlockClip::clip(Level &level, const Vector3f &from, const Vector3f &to, const Actor *actor, BlockClipHit &hit,
+                     bool water) {
     const float origin[3] = {from.x, from.y, from.z};
     const float delta[3] = {to.x - from.x, to.y - from.y, to.z - from.z};
 
@@ -73,9 +74,15 @@ bool BlockClip::clip(Level &level, const Vector3f &from, const Vector3f &to, con
             if (state == nullptr)
                 return false;
 
-            if (BlockShape::hasCollision(*state, actor)) {
+            const bool wet = water && level.getLiquidInfo(cell[0], cell[1], cell[2]).water;
+            if (wet || BlockShape::hasCollision(*state, actor)) {
                 boxes.clear();
-                BlockShape::appendShapesAt(*state, cell[0], cell[1], cell[2], actor, neighbours, boxes);
+                if (wet)
+                    boxes.push_back(AxisAlignedBB((float) cell[0], (float) cell[1], (float) cell[2],
+                                                  (float) cell[0] + 1.0f, (float) cell[1] + 1.0f,
+                                                  (float) cell[2] + 1.0f));
+                else
+                    BlockShape::appendShapesAt(*state, cell[0], cell[1], cell[2], actor, neighbours, boxes);
                 float best = -1.0f;
                 int bestAxis = -1;
                 const AxisAlignedBB *bestBox = nullptr;

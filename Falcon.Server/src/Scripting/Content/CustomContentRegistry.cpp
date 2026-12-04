@@ -12,6 +12,7 @@
 #include "Protocol/Types/ItemDefinitionRegistry.h"
 #include "Scripting/BehaviorPackManager.h"
 #include "World/Actor/Definition/Molang.h"
+#include "World/Level/Block/Actor/DataDrivenBlockActor.h"
 #include "World/Level/Block/NoteBlock.h"
 
 #include <algorithm>
@@ -127,36 +128,6 @@ namespace {
         box.mEnabled = true;
         readVec3(value->get("origin"), box.mOrigin);
         readVec3(value->get("size"), box.mSize);
-    }
-
-    std::string stringify(const json::Value &value) {
-        switch (value.mType) {
-            case json::Value::Type::Boolean:
-                return value.mBoolean ? "true" : "false";
-            case json::Value::Type::Number: {
-                std::ostringstream number;
-                number.precision(17);
-                number << value.mNumber;
-                return number.str();
-            }
-            case json::Value::Type::String:
-                return "\"" + json::escape(value.mString) + "\"";
-            case json::Value::Type::Array: {
-                std::string text = "[";
-                for (size_t index = 0; index < value.mArray.size(); ++index)
-                    text += (index == 0 ? "" : ",") + stringify(*value.mArray[index]);
-                return text + "]";
-            }
-            case json::Value::Type::Object: {
-                std::string text = "{";
-                for (size_t index = 0; index < value.mKeys.size(); ++index)
-                    text += (index == 0 ? "\"" : ",\"") + json::escape(value.mKeys[index])
-                            + "\":" + stringify(*value.get(value.mKeys[index]));
-                return text + "}";
-            }
-            default:
-                return "null";
-        }
     }
 
     // the components the client draws and collides with; the block's own, then each permutation's over them
@@ -303,7 +274,7 @@ namespace {
         for (const std::string &key: components.mKeys) {
             if (key.find(':') == std::string::npos || key.compare(0, 10, "minecraft:") == 0)
                 continue;
-            uses.push_back({key, stringify(*components.get(key))});
+            uses.push_back({key, json::stringify(*components.get(key))});
         }
         return uses;
     }
@@ -1492,7 +1463,7 @@ void CustomContentRegistry::_loadPackBlocks(const std::string &packPath, ItemDef
                 const json::Value *permutationComponents = entry->get("components");
                 if (permutationComponents != nullptr && permutationComponents->isObject()) {
                     permutation.mCustomComponents = readCustomComponents(*permutationComponents);
-                    permutation.mComponents = stringify(*permutationComponents);
+                    permutation.mComponents = json::stringify(*permutationComponents);
                 }
                 definition.mPermutations.push_back(std::move(permutation));
             }
@@ -1569,7 +1540,8 @@ void CustomContentRegistry::_loadPackBlocks(const std::string &packPath, ItemDef
                 // container and entity_storage need the experiment, the document fails without it
                 const json::Value *storage = blockEntity->get("entity_storage");
                 const bool storesEntities = storage != nullptr && storage->boolean(false);
-                if (!mUpcomingCreatorFeatures && blockEntity->get("container") != nullptr) {
+                const json::Value *container = blockEntity->get("container");
+                if (!mUpcomingCreatorFeatures && container != nullptr) {
                     LOG_ERROR(LogAreaID::Script, "To use 'container' in 'minecraft:block_entity', experimental "
                                                  "creator features are required");
                     continue;
@@ -1579,6 +1551,29 @@ void CustomContentRegistry::_loadPackBlocks(const std::string &packPath, ItemDef
                                                  "creator features are required");
                     continue;
                 }
+                if (container != nullptr) {
+                    // the crafting table opens its own screen: the game refuses both on one block
+                    if (components->get("minecraft:crafting_table") != nullptr) {
+                        LOG_ERROR(LogAreaID::Script, "Block cannot have both a \"container\" in "
+                                                     "\"minecraft:block_entity\" and a \"minecraft:crafting_table\" "
+                                                     "component.");
+                        continue;
+                    }
+                    const json::Value *slots = container->isObject() ? container->get("slot_count") : nullptr;
+                    const int32_t count = slots != nullptr && slots->isNumber() ? slots->integer(0) : 0;
+                    if (count < DataDrivenBlockActor::MIN_SLOTS || count > DataDrivenBlockActor::MAX_SLOTS) {
+                        LOG_WARN(LogAreaID::Script, "Skipping custom block %s: container slot_count must be 1 to 54",
+                                 definition.mIdentifier.c_str());
+                        continue;
+                    }
+                    definition.mContainerSlots = count;
+                    const json::Value *title = container->get("title");
+                    if (title != nullptr && title->isString())
+                        definition.mContainerTitle = title->string();
+                }
+                const json::Value *dynamic = blockEntity->get("dynamic_properties");
+                definition.mBlockEntity = true;
+                definition.mDynamicProperties = dynamic != nullptr && dynamic->boolean(false);
                 definition.mEntityStorage = storesEntities;
             }
 
