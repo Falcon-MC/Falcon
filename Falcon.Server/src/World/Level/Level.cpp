@@ -410,26 +410,24 @@ void Level::saveAll(bool wait) {
     }
 }
 
-void Level::saveEntities(int32_t chunkX, int32_t chunkZ, const std::vector<Tag> &entities) {
-    if (!mStorage.isOpen())
-        return;
-
-    mStorage.saveEntities(chunkX, chunkZ, entities);
+bool Level::saveEntities(int32_t chunkX, int32_t chunkZ, const std::vector<Tag> &entities) {
+    return mStorage.saveEntities(chunkX, chunkZ, entities);
 }
 
-void Level::beginStorageBatch() {
-    mStorage.beginBatch();
+bool Level::beginStorageBatch() {
+    return mStorage.beginBatch();
 }
 
 bool Level::commitStorageBatch() {
     return mStorage.commitBatch();
 }
 
-void Level::appendEntities(int32_t chunkX, int32_t chunkZ, const std::vector<Tag> &entities) {
-    if (!mStorage.isOpen())
-        return;
+void Level::discardStorageBatch() {
+    mStorage.discardBatch();
+}
 
-    mStorage.appendEntities(chunkX, chunkZ, entities);
+bool Level::appendEntities(int32_t chunkX, int32_t chunkZ, const std::vector<Tag> &entities) {
+    return mStorage.appendEntities(chunkX, chunkZ, entities);
 }
 
 std::vector<Tag> Level::loadEntities(int32_t chunkX, int32_t chunkZ) {
@@ -453,16 +451,12 @@ bool Level::hasStoredEntity(int64_t uniqueId) const {
 }
 
 void Level::eraseEntity(int64_t uniqueId) {
-    if (!mStorage.isOpen())
+    if (!mStorage.isOpen() || !mErasingEntities.insert(uniqueId).second)
         return;
-
-    if (mChunkWorker == nullptr || !mChunkWorker->isRunning()) {
-        mStorage.eraseEntity(uniqueId);
-        return;
-    }
 
     mQueuedEntityErasures.push_back(uniqueId);
-    mErasingEntities.insert(uniqueId);
+    if (mChunkWorker == nullptr || !mChunkWorker->isRunning())
+        _flushEntityErasures(false);
 }
 
 void Level::_flushEntityErasures(bool wait) {
@@ -470,28 +464,30 @@ void Level::_flushEntityErasures(bool wait) {
         if (!wait && mEntityEraseWrite.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
             return;
 
-        mEntityEraseWrite.get();
-        for (const int64_t uniqueId: mErasingEntityBatch)
-            mErasingEntities.erase(uniqueId);
+        if (mEntityEraseWrite.get()) {
+            for (const int64_t uniqueId: mErasingEntityBatch)
+                mErasingEntities.erase(uniqueId);
+        } else {
+            mQueuedEntityErasures.insert(mQueuedEntityErasures.end(), mErasingEntityBatch.begin(),
+                                        mErasingEntityBatch.end());
+        }
         mErasingEntityBatch.clear();
     }
 
     if (mQueuedEntityErasures.empty())
         return;
 
-    if (mChunkWorker == nullptr || !mChunkWorker->isRunning()) {
-        for (const int64_t uniqueId: mQueuedEntityErasures) {
-            mStorage.eraseEntity(uniqueId);
-            mErasingEntities.erase(uniqueId);
+    if (wait || mChunkWorker == nullptr || !mChunkWorker->isRunning()) {
+        if (mStorage.eraseEntities(mQueuedEntityErasures)) {
+            for (const int64_t uniqueId: mQueuedEntityErasures)
+                mErasingEntities.erase(uniqueId);
+            mQueuedEntityErasures.clear();
         }
-        mQueuedEntityErasures.clear();
         return;
     }
 
     mErasingEntityBatch.swap(mQueuedEntityErasures);
     mEntityEraseWrite = mChunkWorker->requestEraseEntities(mErasingEntityBatch);
-    if (wait)
-        _flushEntityErasures(true);
 }
 
 void Level::saveTickingArea(const std::string &id, const Tag &area) {
@@ -523,11 +519,8 @@ bool Level::loadSavedData(const std::string &key, Tag &data, bool wrapped) {
     return mStorage.loadSavedData(key, data, wrapped);
 }
 
-void Level::saveBlockEntities(int32_t chunkX, int32_t chunkZ, const std::vector<Tag> &blockEntities) {
-    if (!mStorage.isOpen())
-        return;
-
-    mStorage.saveBlockEntities(chunkX, chunkZ, blockEntities);
+bool Level::saveBlockEntities(int32_t chunkX, int32_t chunkZ, const std::vector<Tag> &blockEntities) {
+    return mStorage.saveBlockEntities(chunkX, chunkZ, blockEntities);
 }
 
 std::vector<Tag> Level::loadBlockEntities(int32_t chunkX, int32_t chunkZ) {

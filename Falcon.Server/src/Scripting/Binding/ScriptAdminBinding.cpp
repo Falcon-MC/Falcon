@@ -565,7 +565,8 @@ namespace {
         ServerPlayer *player = argc < 1 ? nullptr : api.resolvePlayer(argv[0]);
         if (player == nullptr)
             return JS_UNDEFINED;
-        api.host().getOpList().removeOp(player->getName());
+        if (!player->getXuid().empty())
+            api.host().getOpList().removeOp(player->getName(), player->getXuid());
         api.host().setPlayerOp(*player, false);
         return JS_UNDEFINED;
     }
@@ -651,7 +652,7 @@ namespace {
             ServerPlayer &player = entry.second;
             if (!player.isSpawned())
                 continue;
-            const bool op = host.getOpList().isOp(player.getName(), player.getXuid());
+            const bool op = host.getOpList().isOp(player.getXuid());
             if (op != player.isOp())
                 host.setPlayerOp(player, op);
         }

@@ -888,7 +888,10 @@ void ServerNetworkHandler::stopServerListening() {
 
     finish([this]() { saveWorldDynamicProperties(true); });
     finish([this]() { saveScoreboard(true); });
-    finish([this]() { saveAllActors(); });
+    finish([this]() {
+        if (!saveAllActors())
+            throw std::runtime_error("Could not save world entities");
+    });
 
     for (World *world: mWorlds.getWorlds()) {
         LOG_INFO(LogAreaID::Server, "Saving level %s", world->getName().c_str());
@@ -2499,8 +2502,8 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const RequestPerm
         return;
     if (op)
         mOps.addOp(target->getName(), target->getXuid());
-    else
-        mOps.removeOp(target->getName());
+    else if (!target->getXuid().empty())
+        mOps.removeOp(target->getName(), target->getXuid());
     setPlayerOp(*target, op);
 }
 
