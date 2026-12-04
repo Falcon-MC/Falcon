@@ -18,6 +18,7 @@
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/IceCrevasseFeature.h"
 #include "World/Level/LevelGen/Overworld/Feature/OverworldRulePlacer.h"
 #include "World/Level/LevelGen/Overworld/OverworldGenerator.h"
+#include "World/Level/LightSystem.h"
 #include "World/Level/WorldManager.h"
 
 #include <iostream>
@@ -86,15 +87,25 @@ namespace {
         require(BlockNetworkIdTable::getNetworkIds(2259) == nullptr, "the preview's brittle ice was remapped");
     }
 
+    void brittleIceFiltersSkylight() {
+        LevelChunk chunk(0, 0);
+        const BlockState cover = VanillaBlocks::BRITTLE_ICE().toBlockState();
+        Tag cracked = cover.mStates;
+        cracked.putInt("age", 3);
+        chunk.setBlock(8, 24, 8, cover);
+        chunk.setBlock(9, 24, 8, BlockState(cover.mName, cracked));
+        LightSystem::computeSkyLight(chunk);
+        require(chunk.getSkyLight(8, 25, 8) == LightSystem::MAX_LIGHT, "the sky above the ice is dark");
+        require(chunk.getSkyLight(8, 23, 8) == 13, "fresh brittle ice has the wrong skylight attenuation");
+        require(chunk.getSkyLight(9, 23, 8) == 13, "fully cracked ice has the wrong skylight attenuation");
+    }
+
     void footContactCracksBrittleIce() {
         ServerNetworkHandler owner("Ice caves test", "", 1);
         Level &level = owner.getWorlds().getDefault().getOverworld();
         level.setOwner(&owner);
         level.dropChunk(0, 0);
-        level.insertChunk(LevelChunk(0, 0));
-        level.insertChunk(LevelChunk(1, 0));
-        level.insertChunk(LevelChunk(0, 1));
-        level.insertChunk(LevelChunk(1, 1));
+        LevelChunk &chunk = level.insertChunk(LevelChunk(0, 0));
 
         const Vector3i cover(8, 24, 8);
         const Vector3f onIce(8.5f, 25.0f, 8.5f);
@@ -127,6 +138,9 @@ namespace {
         player.setOnGround(true);
         BlockContactSystem::tick(owner, player);
         require(age() == 1, "the player's first footstep did not crack the ice");
+        require(ticks.savePendingTicks(chunk), "the first crack did not save its cooldown");
+        ticks.dropPendingTicks(0, 0);
+        ticks.loadPendingTicks(chunk);
 
         level.getGameRules().setFromString("mobgriefing", "true");
         BlockContactSystem::tick(owner, pig);
@@ -176,6 +190,7 @@ int main() {
         selectsBiomeAndSchedulesCrevasses();
         carvesConnectedFloorAndKeepsBedrock();
         brittleIceKeepsItsPreviewHash();
+        brittleIceFiltersSkylight();
         footContactCracksBrittleIce();
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

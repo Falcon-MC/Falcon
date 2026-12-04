@@ -99,6 +99,8 @@ private:
 
     static bool _isBefore(int64_t left, int64_t right);
 
+    static bool _requiresNeighbours(const Block *block);
+
     Queue &_queueAt(int32_t x, int32_t z);
 
     void _track(const Entry &entry);
@@ -164,10 +166,12 @@ bool BlockTickingQueue::tickColumn(int64_t levelTick, int64_t key, Handler &&han
 
         const Vector3i position(entry.x, entry.y, entry.z);
         if (!surrounded) {
-            // neighbours missing: the tick waits for the next one if its own chunk is there
-            if (isLoaded(entry.x >> 4, entry.z >> 4))
+            if (!isLoaded(entry.x >> 4, entry.z >> 4))
+                continue;
+            if (_requiresNeighbours(entry.block)) {
                 add(position, entry.block, 0, entry.priority);
-            continue;
+                continue;
+            }
         }
 
         ++mLastProcessed;
