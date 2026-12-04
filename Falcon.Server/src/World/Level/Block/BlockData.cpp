@@ -11,7 +11,8 @@ namespace {
 
     const BlockData ENTRIES[] = {
             {BlockTypeIds::BRITTLE_ICE, BlockNames::BRITTLE_ICE, "Brittle Ice", 0.5f, 0.5f, BlockToolType::Pickaxe,
-             BlockToolTier::None, true, true, 0, true, true, 0, 0, BlockDropKind::Nothing, "", 0, 0},
+             BlockToolTier::None, true, true, 0, true, true, 0, 0, BlockDropKind::Nothing, "", 0, 0,
+             BlockPrecipitationInteraction::ObstructRain, BlockNames::ICE},
             {BlockTypeIds::DISC_PRESS, "minecraft:disc_press", "Disc Press", 0.0f, 3.5f, BlockToolType::Pickaxe, BlockToolTier::Wooden, true, false, 0, false, true, 0, 0, BlockDropKind::Self, "", 1, 1},
             {BlockTypeIds::ICE_CRYSTAL, "minecraft:ice_crystal", "Ice Crystal", 1.5f, 0.5f, BlockToolType::Pickaxe, BlockToolTier::Wooden, true, false, 0, true, false, 0, 0, BlockDropKind::Self, "", 1, 1},
             {BlockTypeIds::ICICLE, "minecraft:icicle", "Icicle", 0.5f, 0.5f, BlockToolType::Pickaxe, BlockToolTier::Wooden, true, false, 0, true, false, 0, 0, BlockDropKind::Self, "", 1, 1},

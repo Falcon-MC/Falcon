@@ -1,13 +1,20 @@
 #include "Core/Debug/BedrockLog.h"
 #include "Core/Debug/ContentLogEndPoint.h"
+#include "Network/Handler/BlockActionHandler.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/ItemCodec.h"
+#include "Protocol/Packets/BlockPickRequestPacket.h"
+#include "Protocol/Types/ItemUseTransaction.h"
 #include "World/Actor/ActorAttributes.h"
 #include "World/Actor/Mob/Hostile/StrayActor.h"
 #include "World/Actor/Mob/Passive/PigActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Item/ItemEnchantments.h"
+#include "World/Item/ItemNetworkIdTable.h"
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/BlockNetworkIdTable.h"
 #include "World/Level/Block/BlockPaletteRegistry.h"
+#include "World/Level/Block/Components/CreativeContentTable.h"
 #include "World/Level/Block/Systems/BlockContactSystem.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Chunk/LevelChunk.h"
@@ -25,6 +32,7 @@
 #include <memory>
 #include <random>
 #include <stdexcept>
+#include <string_view>
 
 namespace {
     void require(bool condition, const char *message) {
@@ -78,6 +86,7 @@ namespace {
 
     void brittleIceKeepsItsPreviewHash() {
         const BlockState cover = VanillaBlocks::BRITTLE_ICE().toBlockState();
+        require(VanillaBlocks::BRITTLE_ICE().getFrictionFactor() == 0.98f, "brittle ice has the wrong friction");
         require(cover.mStates.getInt("age", -1) == 0, "fresh brittle ice has the wrong age");
         require(static_cast<uint32_t>(cover.getHash()) == 0xe3924081u, "the preview does not know this state");
         const int32_t ice = VanillaBlocks::ICE().toBlockState().getHash();
@@ -98,6 +107,95 @@ namespace {
         require(chunk.getSkyLight(8, 25, 8) == LightSystem::MAX_LIGHT, "the sky above the ice is dark");
         require(chunk.getSkyLight(8, 23, 8) == 13, "fresh brittle ice has the wrong skylight attenuation");
         require(chunk.getSkyLight(9, 23, 8) == 13, "fully cracked ice has the wrong skylight attenuation");
+    }
+
+    void brittleIceItemSurvivesPickupAndPlacement() {
+        const auto *item = ItemNetworkIdTable::find(BlockNames::BRITTLE_ICE);
+        const auto *ice = ItemNetworkIdTable::find(BlockNames::ICE);
+        require(item != nullptr && item->mNetworkId == -1249 && item->mVersion == 2 && !item->mComponentBased,
+                "brittle ice is missing its 26.70 item registry entry");
+        require(ice != nullptr, "regular ice is missing from the item registry");
+        for (const int32_t protocol: {2169, 2225}) {
+            const auto older = ItemNetworkIdTable::getNetworkIds(protocol);
+            require(older != nullptr, "the older client has no item translation");
+            const int32_t oldIce = older->toClient(ice->mNetworkId);
+            require(oldIce != 0 && older->toClient(item->mNetworkId) == oldIce
+                            && older->toCurrent(oldIce) == ice->mNetworkId,
+                    "the brittle ice alias changed how an older client reads regular ice");
+        }
+
+        const auto *entries = CreativeContentTable::getEntries();
+        const size_t count = CreativeContentTable::getEntryCount();
+        size_t index = 0;
+        while (index < count && std::string_view(entries[index].mIdentifier) != BlockNames::BRITTLE_ICE)
+            ++index;
+        require(index < count && CreativeContentTable::isKnownBy(index, 2259)
+                        && !CreativeContentTable::isKnownBy(index, 2225),
+                "the brittle ice creative entry is missing or visible on the wrong protocol");
+
+        ServerNetworkHandler owner("Brittle ice items", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        level.setOwner(&owner);
+        level.dropChunk(0, 0);
+        level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+        const Vector3i source(11, 100, 12);
+        const Vector3i support(12, 99, 12);
+        const BlockState cover = VanillaBlocks::BRITTLE_ICE().toBlockState();
+        Tag cracked = cover.mStates;
+        cracked.putInt("age", 3);
+        const BlockState brittleIce(cover.mName, cracked);
+        level.setBlock(source, brittleIce, false);
+        level.setBlock(support, VanillaBlocks::STONE().toBlockState(), false);
+
+        const NetworkIdentifier id("ice-placer", 7);
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 4008).first->second;
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.moveToLevel(level);
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.setPosition(Vector3f(12.5f, 100.0f, 10.4f));
+        player.setGameType((int32_t) GameType::Creative);
+        player.setOp(true);
+        player.getInventoryManager().attach(&player, &owner);
+        player.getInventory().setSelectedSlot(0);
+
+        BlockPickRequestPacket pick;
+        pick.mBlockPosition = source;
+        pick.mAddUserData = false;
+        pick.mHotbarSlot = 0;
+        pick.handle(id, owner);
+        const ItemStack picked = player.getInventory().getItemInHand();
+        require(!picked.isAir() && picked.mDefinition->getIdentifier() == BlockNames::BRITTLE_ICE,
+                "creative pick-block did not return brittle ice");
+
+        ItemStack pickaxe = owner.createItemStack("minecraft:diamond_pickaxe", 1);
+        require(BlockActionHandler::blockDrops(owner, &level, source, brittleIce, pickaxe).empty(),
+                "brittle ice dropped without Silk Touch");
+        ItemEnchantments::write(pickaxe, {{EnchantmentIds::SILK_TOUCH, 1}});
+        const auto drops = BlockActionHandler::blockDrops(owner, &level, source, brittleIce, pickaxe);
+        require(drops.size() == 1 && !drops.front().isAir()
+                        && drops.front().mDefinition->getIdentifier() == BlockNames::BRITTLE_ICE,
+                "Silk Touch did not drop brittle ice");
+
+        const PacketCodecContext &context = owner.getCodecContext();
+        BinaryStream bytes;
+        ItemCodec::writeItemInstance(bytes, context, drops.front());
+        ReadOnlyBinaryStream input(bytes.getBuffer());
+        const ItemStack decoded = ItemCodec::readItemInstance(input, context);
+        require(!decoded.isAir() && decoded.mBlockDefinition != nullptr
+                        && decoded.mDefinition->getRuntimeId() == -1249,
+                "brittle ice did not survive item serialization");
+        player.getInventory().setItem(0, decoded);
+
+        ItemUseTransaction use;
+        use.mBlockFace = 1;
+        use.mHotbarSlot = 0;
+        use.mItemInHand = decoded;
+        use.mBlockPosition = support;
+        use.mPlayerPosition = player.getPosition();
+        use.mClickPosition = Vector3f(0.5f, 1.0f, 0.5f);
+        use.mClientInteractPrediction = ItemUsePredictedResult::Success;
+        require(BlockActionHandler::placeBlock(owner, player, use), "the brittle ice item could not be placed");
+        require(level.getBlockState(12, 100, 12) == cover, "the placed block did not reset its crack age");
     }
 
     void footContactCracksBrittleIce() {
@@ -191,6 +289,7 @@ int main() {
         carvesConnectedFloorAndKeepsBedrock();
         brittleIceKeepsItsPreviewHash();
         brittleIceFiltersSkylight();
+        brittleIceItemSurvivesPickupAndPlacement();
         footContactCracksBrittleIce();
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
