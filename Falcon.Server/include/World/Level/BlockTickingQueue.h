@@ -35,8 +35,8 @@ public:
     // the check neighborChanged makes before adding: same block, same due tick
     bool isPending(const Vector3i &position, const Block *block, int32_t delay) const;
 
-    // any tick for the position, whatever its block: a scan of the chunk's heap
-    bool hasTickAt(const Vector3i &position) const;
+    // a scan of the chunk's heap; an omitted block matches any queued tick at the position
+    bool hasTickAt(const Vector3i &position, const Block *block = nullptr) const;
 
     // one chunk's turn in a level tick, columns taken in z then x order; `handler(position, block)` per tick
     // due, at most 100; false when none ran

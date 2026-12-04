@@ -6,6 +6,8 @@
 #include "Core/Debug/BedrockLog.h"
 #include "Core/NBT/NbtIo.h"
 #include "Core/Utility/ReadOnlyBinaryStream.h"
+#include "Protocol/BlockStateHasher.h"
+#include "World/Level/Block/BlockNames.h"
 
 #include <algorithm>
 #include <future>
@@ -247,6 +249,20 @@ void BlockPaletteRegistry::initialize() {
     if (!hasBlocks) {
         LOG_WARN(LogAreaID::Server, "Embedded block palette is missing blocks list");
         return;
+    }
+
+    // the embedded palette predates the crevasse cover
+    const std::string brittleIce = BlockNames::BRITTLE_ICE;
+    if (!palette.mDefaultStates.contains(brittleIce)) {
+        std::vector<Tag> &states = palette.mPermutations[brittleIce];
+        for (int32_t age = 0; age <= 3; ++age) {
+            Tag state = Tag::ofCompound();
+            state.putInt("age", age);
+            states.push_back(std::move(state));
+        }
+        palette.mBlockNames.push_back(brittleIce);
+        palette.mDefaultStates.emplace(brittleIce, states.front());
+        palette.mDefaultNetworkId.emplace(brittleIce, BlockStateHasher::hash(brittleIce, states.front()));
     }
 
     *this = std::move(palette);

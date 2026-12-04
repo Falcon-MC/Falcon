@@ -133,12 +133,13 @@ bool BlockTickingQueue::isPending(const Vector3i &position, const Block *block, 
     return mPending.find(key) != mPending.end();
 }
 
-bool BlockTickingQueue::hasTickAt(const Vector3i &position) const {
+bool BlockTickingQueue::hasTickAt(const Vector3i &position, const Block *block) const {
     auto found = mQueues.find(column(position.x >> 4, position.z >> 4));
     if (found == mQueues.end())
         return false;
     for (const Entry &entry: found->second.heap) {
-        if (entry.x == position.x && entry.y == position.y && entry.z == position.z)
+        if (entry.x == position.x && entry.y == position.y && entry.z == position.z
+            && (block == nullptr || entry.block == block))
             return true;
     }
     return false;
