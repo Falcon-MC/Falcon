@@ -12,8 +12,8 @@ void PlayerSkinPacket::write(BinaryStream &stream, const PacketCodecContext &con
                          mClientAuthored);
     stream.putString(mNewSkinName);
     stream.putString(mOldSkinName);
-    if (!mClientAuthored)
-        stream.putBool(mTrustedSkin);
+    // nothing follows the names: the client rejects a server update with a trailing trust bool ("read
+    // incomplete"); the trust state travels in the skin itself
 }
 
 void PlayerSkinPacket::read(ReadOnlyBinaryStream &stream, const PacketCodecContext &context) {
@@ -23,6 +23,7 @@ void PlayerSkinPacket::read(ReadOnlyBinaryStream &stream, const PacketCodecConte
     mNewSkinName = stream.getString();
     mOldSkinName = stream.getString();
 
+    // older clients may still end with a trust bool; read it when present
     mTrustedSkin = !stream.feof() && stream.getBool();
 }
 
