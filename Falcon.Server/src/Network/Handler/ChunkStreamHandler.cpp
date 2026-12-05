@@ -1,4 +1,5 @@
 #include "Network/Handler/ChunkStreamHandler.h"
+#include "Network/Handler/BlockActionHandler.h"
 
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
@@ -256,6 +257,7 @@ namespace {
             level.unregisterChunkLoader(player.getRuntimeId(), ChunkStreamHandler::unpackChunkX(*it),
                                         ChunkStreamHandler::unpackChunkZ(*it));
             it = sent.erase(it);
+            BlockActionHandler::invalidateViewerBatch();
         }
     }
 
@@ -439,7 +441,8 @@ namespace {
             const int64_t hash = popQueue(state, state.mReadyToSend);
 
             if (state.mInRadius.find(hash) == state.mInRadius.end()) {
-                sent.erase(hash);
+                if (sent.erase(hash) != 0)
+                    BlockActionHandler::invalidateViewerBatch();
                 level.unregisterChunkLoader(player.getRuntimeId(), ChunkStreamHandler::unpackChunkX(hash),
                                             ChunkStreamHandler::unpackChunkZ(hash));
                 continue;
@@ -459,6 +462,7 @@ namespace {
             sendChunk(owner, player, level, chunkX, chunkZ, hash);
             level.registerChunkLoader(player.getRuntimeId(), chunkX, chunkZ);
             sent.insert(hash);
+            BlockActionHandler::invalidateViewerBatch();
             if (sent.size() >= ChunkStreamHandler::SPAWN_CHUNK_COUNT)
                 state.mDestinationPriorityUntil = 0;
             EventSignal<PlayerChunkSentAfterEvent> &chunkSent = owner.getEventBus().after().mPlayerChunkSent;
@@ -781,6 +785,7 @@ void ChunkStreamHandler::invalidateChunk(ServerPlayer &player, int64_t hash) {
 
     if (player.getSentChunks().erase(hash) == 0)
         return;
+    BlockActionHandler::invalidateViewerBatch();
 
     pushQueue(state, state.mReadyToSend, hash);
 }

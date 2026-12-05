@@ -148,11 +148,24 @@ namespace {
         return free;
     }
 
-    // rebuilt once a tick for the visibility pass; buckets cleared, not freed
-    thread_local std::unordered_map<int64_t, std::vector<ItemActor *>> itemsByColumn;
-    thread_local std::vector<std::pair<uint64_t, ItemActor *>> itemsById;
+    struct IndexedItem {
+        const ItemActor *mActor;
+        int64_t mColumn;
+        bool mChunkPopulated;
+    };
 
-    void spawnItemActorTo(ServerNetworkHandler &owner, ServerPlayer &player, const ItemActor &actor) {
+    // rebuilt once a tick for the visibility pass; column buckets keep their storage
+    thread_local std::unordered_map<int64_t, std::vector<ItemActor *>> itemsByColumn;
+    thread_local std::unordered_map<uint64_t, IndexedItem> itemsById;
+    thread_local std::vector<IndexedItem> changedItems;
+
+    bool canSeeIndexedItem(ServerPlayer &player, const IndexedItem &item) {
+        return item.mChunkPopulated && player.isSpawned() && player.sharesLevelWith(*item.mActor)
+               && player.getSentChunks().contains(item.mColumn)
+               && ChunkStreamHandler::isInActorRange(player.getPosition(), item.mActor->getPosition());
+    }
+
+    AddItemActorPacket itemSpawnPacket(const ItemActor &actor) {
         AddItemActorPacket add;
         add.mUniqueActorId = actor.getUniqueId();
         add.mRuntimeActorId = actor.getRuntimeId();
@@ -194,7 +207,11 @@ add.mMetadata.mEntries.push_back(flags3);
 
         add.mMetadata.mEntries.push_back(nameplateDistance);
 
-        owner.getNetworkHandler().send(player.getNetworkIdentifier(), add, owner.getCodecContext());
+        return add;
+    }
+
+    void spawnItemActorTo(ServerNetworkHandler &owner, ServerPlayer &player, const ItemActor &actor) {
+        owner.getNetworkHandler().send(player.getNetworkIdentifier(), itemSpawnPacket(actor), owner.getCodecContext());
     }
 
     // sent once, to a client holding the item's chunk, as other actors: moves and removals follow that set
@@ -214,8 +231,49 @@ add.mMetadata.mEntries.push_back(flags3);
     }
 
     void broadcastItemActorSpawn(ServerNetworkHandler &owner, const ItemActor &actor) {
-        for (auto &entry: owner.getPlayers())
-            showItemActorTo(owner, entry.second, actor);
+        NetworkHandler &network = owner.getNetworkHandler();
+        if (network.hasSendHook() || network.hasOutboundFilter()) {
+            for (auto &entry: owner.getPlayers())
+                showItemActorTo(owner, entry.second, actor);
+            return;
+        }
+
+        const Vector3f &position = actor.getPosition();
+        const int32_t x = (int32_t) std::floor(position.x) >> 4;
+        const int32_t z = (int32_t) std::floor(position.z) >> 4;
+        if (!owner.getLevelFor(actor).isChunkPopulated(x, z))
+            return;
+        const IndexedItem item{&actor, ChunkStreamHandler::packChunk(x, z), true};
+        thread_local std::vector<std::reference_wrapper<const NetworkIdentifier>> viewers;
+        viewers.clear();
+        viewers.reserve(owner.getPlayers().size());
+        for (auto &entry: owner.getPlayers()) {
+            ServerPlayer &player = entry.second;
+            if (canSeeIndexedItem(player, item) && player.getVisibleActors().insert(actor.getRuntimeId()).second)
+                viewers.emplace_back(entry.first);
+        }
+        if (!viewers.empty())
+            network.sendToMany(viewers, itemSpawnPacket(actor), owner.getCodecContext());
+    }
+
+    void sendToItemViewers(ServerNetworkHandler &owner, const ItemActor &actor, const Packet &packet) {
+        NetworkHandler &network = owner.getNetworkHandler();
+        if (network.hasSendHook() || network.hasOutboundFilter()) {
+            for (auto &entry: owner.getPlayers()) {
+                if (entry.second.getVisibleActors().count(actor.getRuntimeId()) != 0)
+                    network.send(entry.second.getNetworkIdentifier(), packet, owner.getCodecContext());
+            }
+            return;
+        }
+
+        thread_local std::vector<std::reference_wrapper<const NetworkIdentifier>> viewers;
+        viewers.clear();
+        viewers.reserve(owner.getPlayers().size());
+        for (auto &entry: owner.getPlayers()) {
+            if (entry.second.getVisibleActors().count(actor.getRuntimeId()) != 0)
+                viewers.emplace_back(entry.first);
+        }
+        network.sendToMany(viewers, packet, owner.getCodecContext());
     }
 
     void broadcastItemActorMove(ServerNetworkHandler &owner, const ItemActor &actor, bool teleported = false) {
@@ -226,18 +284,29 @@ add.mMetadata.mEntries.push_back(flags3);
         move.mOnGround = actor.isOnGround();
         move.mTeleported = teleported;
         move.mForceMove = false;
-
-        for (auto &entry: owner.getPlayers()) {
-            if (entry.second.getVisibleActors().count(actor.getRuntimeId()) != 0)
-                owner.getNetworkHandler().send(entry.second.getNetworkIdentifier(), move, owner.getCodecContext());
-        }
+        sendToItemViewers(owner, actor, move);
     }
 
     void broadcastItemActorRemove(ServerNetworkHandler &owner, const ItemActor &actor) {
+        NetworkHandler &network = owner.getNetworkHandler();
+        if (network.hasSendHook() || network.hasOutboundFilter()) {
+            for (auto &entry: owner.getPlayers()) {
+                if (entry.second.getVisibleActors().erase(actor.getRuntimeId()) != 0)
+                    removeItemActorFrom(owner, entry.second, actor);
+            }
+            return;
+        }
+
+        thread_local std::vector<std::reference_wrapper<const NetworkIdentifier>> viewers;
+        viewers.clear();
+        viewers.reserve(owner.getPlayers().size());
         for (auto &entry: owner.getPlayers()) {
             if (entry.second.getVisibleActors().erase(actor.getRuntimeId()) != 0)
-                removeItemActorFrom(owner, entry.second, actor);
+                viewers.emplace_back(entry.first);
         }
+        RemoveActorPacket remove;
+        remove.mUniqueActorId = actor.getUniqueId();
+        network.sendToMany(viewers, remove, owner.getCodecContext());
     }
 
     bool hasSupportBelow(ServerNetworkHandler &owner, const ItemActor &actor) {
@@ -284,6 +353,10 @@ add.mMetadata.mEntries.push_back(flags3);
     }
 
     void moveItemActor(ServerNetworkHandler &owner, ItemActor &actor) {
+        // the game moves an item at rest on the ground on one tick in four
+        if (actor.isOnGround() && (actor.getAge() & RESTING_MOVE_MASK) != 0)
+            return;
+
         Level &level = owner.getLevelFor(actor);
         const Vector3f position = actor.getPosition();
         // an item waits at the edge of the loaded chunks: neither its rest nor its fall makes the terrain beyond
@@ -293,10 +366,6 @@ add.mMetadata.mEntries.push_back(flags3);
             return;
 
         if (actor.isOnGround()) {
-            // the game moves an item at rest on the ground on one tick in four
-            if ((actor.getAge() & RESTING_MOVE_MASK) != 0)
-                return;
-
             if (hasSupportBelow(owner, actor)) {
                 liftOutOfLayer(owner, actor);
                 return;
@@ -403,80 +472,93 @@ add.mMetadata.mEntries.push_back(flags3);
         broadcastItemActorMove(owner, actor);
     }
 
-    void tryPickupItemActor(ServerNetworkHandler &owner, ItemActor &actor) {
-        if (actor.isRemoved() || !actor.canPickup())
-            return;
+    bool canReachItem(const ServerPlayer &player, const ItemActor &actor, const Vector3f &position) {
+        if (!player.isSpawned() || player.isDead() || player.isSpectator() || !player.sharesLevelWith(actor))
+            return false;
 
-        const Vector3f itemPosition = actor.getPosition();
+        const Vector3f playerPosition = player.getPosition();
+        const float deltaX = playerPosition.x - position.x;
+        const float deltaY = playerPosition.y + 1.0f - position.y;
+        const float deltaZ = playerPosition.z - position.z;
+        return deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ <= ITEM_PICKUP_RANGE_SQUARED;
+    }
 
-        for (auto &entry: owner.getPlayers()) {
-            ServerPlayer &player = entry.second;
+    bool tryCollectItem(ServerNetworkHandler &owner, ItemActor &actor, ServerPlayer &player) {
+        PlayerInventory &inventory = player.getInventory();
+        EventSignal<PlayerPickupItemBeforeEvent> &pickup = owner.getEventBus().before().mPlayerPickupItem;
+        const bool checkPickupHooks = pickup.hasSubscribers()
+                                      || owner.getScriptEngine().hasSubscribers("before.entityItemPickup");
+        const ItemStack &stack = actor.getItem();
+        const int pickupCount = checkPickupHooks ? std::min(freeSpaceFor(inventory, stack), stack.mCount) : stack.mCount;
+        if (pickupCount <= 0)
+            return false;
 
-            if (!player.isSpawned() || player.isDead())
-                continue;
-
-            if (player.isSpectator())
-                continue;
-
-            if (!player.sharesLevelWith(actor))
-                continue;
-
-            const Vector3f playerPosition = player.getPosition();
-            const float deltaX = playerPosition.x - itemPosition.x;
-            const float deltaY = playerPosition.y + 1.0f - itemPosition.y;
-            const float deltaZ = playerPosition.z - itemPosition.z;
-
-            if (deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ > ITEM_PICKUP_RANGE_SQUARED)
-                continue;
-
-            PlayerInventory &inventory = player.getInventory();
-            const int pickupCount = std::min(freeSpaceFor(inventory, actor.getItem()), actor.getItem().mCount);
-            if (pickupCount <= 0)
-                continue;
-
-            ItemStack pickedItem = actor.getItem();
-            pickedItem.mCount = pickupCount;
-
+        ItemStack pickedItem = stack;
+        pickedItem.mCount = pickupCount;
+        if (checkPickupHooks) {
             bool cancelled = false;
-            EventSignal<PlayerPickupItemBeforeEvent> &pickup = owner.getEventBus().before().mPlayerPickupItem;
             if (pickup.hasSubscribers()) {
                 PlayerPickupItemBeforeEvent pickupEvent(player, actor, pickedItem);
                 pickup.emit(pickupEvent);
                 cancelled = pickupEvent.isCancelled();
             }
             if (actor.isRemoved())
-                return;
+                return true;
             if (cancelled)
-                continue;
-            if (owner.getScriptEngine().beforeEntityItemPickup(player, actor, pickedItem)) {
-                if (actor.isRemoved())
-                    return;
-                continue;
-            }
+                return false;
+            if (owner.getScriptEngine().beforeEntityItemPickup(player, actor, pickedItem))
+                return actor.isRemoved();
+        }
 
-            std::vector<int> touchedSlots;
-            const int remaining = inventory.addItemPartial(pickedItem, touchedSlots);
-            const int collectedCount = pickupCount - remaining;
-            if (collectedCount <= 0)
-                continue;
-            pickedItem.mCount = collectedCount;
-            actor.getItem().mCount -= collectedCount;
+        std::vector<int> touchedSlots;
+        const int remaining = inventory.addItemPartial(pickedItem, touchedSlots);
+        const int collectedCount = pickupCount - remaining;
+        if (collectedCount <= 0)
+            return false;
+        pickedItem.mCount = collectedCount;
+        actor.getItem().mCount -= collectedCount;
 
-            if (pickedItem.mDefinition != nullptr) {
-                EntityItemPickupAfterEvent pickupEvent(player, pickedItem.mDefinition->getIdentifier(),
-                                                       collectedCount);
-                owner.getEventBus().after().mEntityItemPickup.emit(pickupEvent);
-                owner.getScriptEngine().onEntityItemPickup(player, pickedItem);
-            }
+        if (pickedItem.mDefinition != nullptr) {
+            EntityItemPickupAfterEvent pickupEvent(player, pickedItem.mDefinition->getIdentifier(), collectedCount);
+            owner.getEventBus().after().mEntityItemPickup.emit(pickupEvent);
+            owner.getScriptEngine().onEntityItemPickup(player, pickedItem);
+        }
 
-            for (int slot: touchedSlots)
-                player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, slot);
+        for (int slot: touchedSlots)
+            player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, slot);
 
-            if (actor.getItem().mCount <= 0)
-                ItemActorHandler::collect(owner, actor, player);
-            else
-                ItemActorHandler::refresh(owner, actor);
+        if (actor.getItem().mCount <= 0)
+            ItemActorHandler::collect(owner, actor, player);
+        else
+            ItemActorHandler::refresh(owner, actor);
+        return true;
+    }
+
+    void tryPickupItemActor(ServerNetworkHandler &owner, ItemActor &actor, bool usePlayerIndex) {
+        if (actor.isRemoved() || !actor.canPickup())
             return;
+
+        const Vector3f position = actor.getPosition();
+        if (usePlayerIndex) {
+            ServerPlayer *candidate = nullptr;
+            bool contested = false;
+            owner.forEachPlayerNear(position, std::sqrt(ITEM_PICKUP_RANGE_SQUARED), [&](ServerPlayer &player) {
+                if (!contested && canReachItem(player, actor, position)) {
+                    contested = candidate != nullptr;
+                    candidate = &player;
+                }
+            });
+            // A contested pickup uses the original player order.
+            if (!contested) {
+                if (candidate != nullptr)
+                    tryCollectItem(owner, actor, *candidate);
+                return;
+            }
+        }
+
+        for (auto &entry: owner.getPlayers()) {
+            if (canReachItem(entry.second, actor, position) && tryCollectItem(owner, actor, entry.second))
+                return;
         }
     }
 }
@@ -623,11 +705,7 @@ void ItemActorHandler::collect(ServerNetworkHandler &owner, ItemActor &item, con
     take.mItemRuntimeActorId = item.getRuntimeId();
     take.mRuntimeActorId = collector.getRuntimeId();
 
-    for (auto &viewer: owner.getPlayers()) {
-        if (viewer.second.getVisibleActors().count(item.getRuntimeId()) != 0)
-            owner.getNetworkHandler().send(viewer.second.getNetworkIdentifier(), take, owner.getCodecContext());
-    }
-
+    sendToItemViewers(owner, item, take);
     item.setRemoved(true);
 }
 
@@ -680,6 +758,8 @@ void ItemActorHandler::indexForViewers(ServerNetworkHandler &owner) {
     }
 
     itemsById.clear();
+    changedItems.clear();
+    itemsById.reserve(owner.getItemEntities().size());
     for (const std::unique_ptr<ItemActor> &actor: owner.getItemEntities()) {
         if (actor->isRemoved())
             continue;
@@ -687,39 +767,123 @@ void ItemActorHandler::indexForViewers(ServerNetworkHandler &owner) {
         const Vector3f &position = actor->getPosition();
         const int32_t chunkX = (int32_t) std::floor(position.x) >> 4;
         const int32_t chunkZ = (int32_t) std::floor(position.z) >> 4;
-        itemsByColumn[ChunkStreamHandler::packChunk(chunkX, chunkZ)].push_back(actor.get());
-        itemsById.emplace_back(actor->getRuntimeId(), actor.get());
+        const int64_t column = ChunkStreamHandler::packChunk(chunkX, chunkZ);
+        itemsByColumn[column].push_back(actor.get());
+        const bool populated = owner.getLevelFor(*actor).isChunkPopulated(chunkX, chunkZ);
+        const IndexedItem indexed{actor.get(), column, populated};
+        itemsById.emplace(actor->getRuntimeId(), indexed);
+        const uint32_t world = actor->getWorldId();
+        const DimensionType dimension = actor->getDimension();
+        if (!actor->mVisibilityIndexed || actor->mLastVisibilityColumn != column || actor->mLastVisibilityWorld != world
+            || actor->mLastVisibilityDimension != dimension || actor->mLastVisibilityPopulated != populated) {
+            changedItems.push_back(indexed);
+            actor->mVisibilityIndexed = true;
+            actor->mLastVisibilityColumn = column;
+            actor->mLastVisibilityWorld = world;
+            actor->mLastVisibilityDimension = dimension;
+            actor->mLastVisibilityPopulated = populated;
+        }
+    }
+}
+
+bool ItemActorHandler::viewerNeedsRefresh(ServerNetworkHandler &owner, ServerPlayer &player) {
+    const NetworkHandler &network = owner.getNetworkHandler();
+    if (!player.isSpawned() || network.hasSendHook() || network.hasOutboundFilter()) {
+        player.mItemView.mValid = false;
+        return true;
     }
 
-    // ids grow along the list: sorted only if something broke that order
-    if (!std::is_sorted(itemsById.begin(), itemsById.end()))
-        std::sort(itemsById.begin(), itemsById.end());
+    ServerPlayer::ItemView view;
+    view.mWorld = player.getWorldId();
+    view.mDimension = player.getDimension();
+    const Vector3f &position = player.getPosition();
+    view.mChunkX = (int32_t) std::floor(position.x) >> 4;
+    view.mChunkZ = (int32_t) std::floor(position.z) >> 4;
+    view.mValid = true;
+    const int32_t radius = ServerPlayer::ItemView::RADIUS;
+    const int32_t width = ServerPlayer::ItemView::WIDTH;
+    for (const int64_t column: player.getSentChunks()) {
+        const int64_t x = (int64_t) ChunkStreamHandler::unpackChunkX(column) - view.mChunkX + radius;
+        const int64_t z = (int64_t) ChunkStreamHandler::unpackChunkZ(column) - view.mChunkZ + radius;
+        if (x >= 0 && x < width && z >= 0 && z < width)
+            view.mSentColumns.set((size_t) (x * width + z));
+    }
+    if (view == player.mItemView)
+        return false;
+    player.mItemView = view;
+    return true;
+}
+
+void ItemActorHandler::updateChangedItemsForViewer(ServerNetworkHandler &owner, ServerPlayer &player) {
+    auto &visible = player.getVisibleActors();
+    for (const IndexedItem &item: changedItems) {
+        const uint64_t id = item.mActor->getRuntimeId();
+        if (canSeeIndexedItem(player, item)) {
+            if (visible.insert(id).second)
+                spawnItemActorTo(owner, player, *item.mActor);
+        } else if (visible.erase(id) != 0) {
+            removeItemActorFrom(owner, player, *item.mActor);
+        }
+    }
 }
 
 void ItemActorHandler::hideIfOutOfView(ServerNetworkHandler &owner, ServerPlayer &player, uint64_t runtimeId) {
-    const auto found = std::lower_bound(itemsById.begin(), itemsById.end(), runtimeId,
-                                        [](const std::pair<uint64_t, ItemActor *> &entry, uint64_t id) {
-                                            return entry.first < id;
-                                        });
-    if (found == itemsById.end() || found->first != runtimeId || owner.canPlayerSeeActor(player, *found->second))
+    const auto found = itemsById.find(runtimeId);
+    if (found == itemsById.end())
+        return;
+
+    const IndexedItem &item = found->second;
+    const NetworkHandler &network = owner.getNetworkHandler();
+    const bool visible = network.hasSendHook() || network.hasOutboundFilter()
+                         ? owner.canPlayerSeeActor(player, *item.mActor)
+                         : canSeeIndexedItem(player, item);
+    if (visible)
         return;
 
     player.getVisibleActors().erase(runtimeId);
-    removeItemActorFrom(owner, player, *found->second);
+    removeItemActorFrom(owner, player, *item.mActor);
 }
 
 void ItemActorHandler::showColumnTo(ServerNetworkHandler &owner, ServerPlayer &player, int32_t chunkX,
                                     int32_t chunkZ) {
-    const auto bucket = itemsByColumn.find(ChunkStreamHandler::packChunk(chunkX, chunkZ));
+    const int64_t column = ChunkStreamHandler::packChunk(chunkX, chunkZ);
+    const auto bucket = itemsByColumn.find(column);
     if (bucket == itemsByColumn.end())
         return;
 
-    for (const ItemActor *actor: bucket->second)
-        showItemActorTo(owner, player, *actor);
+    const NetworkHandler &network = owner.getNetworkHandler();
+    if (network.hasSendHook() || network.hasOutboundFilter()) {
+        for (const ItemActor *actor: bucket->second)
+            showItemActorTo(owner, player, *actor);
+        return;
+    }
+
+    // Items in this column share the same range and chunk tests for the viewer's level.
+    const Vector3f chunkOrigin((float) chunkX * 16.0f, 0.0f, (float) chunkZ * 16.0f);
+    if (!player.isSpawned() || !player.getSentChunks().contains(column)
+        || !ChunkStreamHandler::isInActorRange(player.getPosition(), chunkOrigin)
+        || !owner.getLevelFor(player).isChunkPopulated(chunkX, chunkZ))
+        return;
+
+    for (const ItemActor *actor: bucket->second) {
+        if (player.sharesLevelWith(*actor) && player.getVisibleActors().insert(actor->getRuntimeId()).second)
+            spawnItemActorTo(owner, player, *actor);
+    }
 }
 
 void ItemActorHandler::tickItemActors(ServerNetworkHandler &owner) {
     std::vector<std::unique_ptr<ItemActor>> &actors = owner.getItemEntities();
+
+    const auto &before = owner.getEventBus().before();
+    const auto &after = owner.getEventBus().after();
+    const ScriptEngine &script = owner.getScriptEngine();
+    const NetworkHandler &network = owner.getNetworkHandler();
+    // Callbacks can move a player while items are being processed.
+    const bool usePlayerIndex = !before.mPlayerPickupItem.hasSubscribers() && !after.mEntityItemPickup.hasSubscribers()
+                                && !before.mItemDespawn.hasSubscribers() && !before.mWorldSound.hasSubscribers()
+                                && !network.hasSendHook() && !network.hasOutboundFilter()
+                                && !script.hasSubscribers("before.entityItemPickup")
+                                && !script.hasSubscribers("after.entityItemPickup");
 
     std::vector<ItemActor *> gone;
     // by index: a pickup handler can drop an item (the vector grows) or move one out of it
@@ -740,7 +904,7 @@ void ItemActorHandler::tickItemActors(ServerNetworkHandler &owner) {
                 actor.setRemoved(true);
         }
 
-        tryPickupItemActor(owner, actor);
+        tryPickupItemActor(owner, actor, usePlayerIndex);
 
         // erased by a handler: the next one took its place
         if (index >= actors.size() || actors[index].get() != &actor)

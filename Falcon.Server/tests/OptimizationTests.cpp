@@ -1363,20 +1363,27 @@ int main() {
             const std::string encoded = stream.getBuffer();
 
             network.send(client, std::string("spawn"));
+            pumpUntil(network, [&]() { return peer->packets().size() == 1; }, "Initial packet never reached client");
             network.cork();
             network.send(client, std::string("move"));
             network.sendToAll(std::string("chat"));
             network.sendToMany({client}, motion, handler.getCodecContext());
+            const std::reference_wrapper<const NetworkIdentifier> viewers[] = {std::cref(client)};
+            const NetworkHandler::BroadcastPacket packets[] = {{motion}};
+            require(network.sendCorkedToMany(viewers, packets, handler.getCodecContext()), "Corked send was rejected");
             network.send(client, motion, handler.getCodecContext());
+            require(network.getPendingOutboundBytes(client) == 4 + 3 * encoded.size(),
+                    "Unqueued corked bytes were missing from backpressure");
             network.uncork();
             network.sendToAll(std::string("tick"));
             network.send(client, std::string("disconnect"));
-            const std::vector<std::string> expected = {"spawn", "move", "chat", encoded, encoded, "tick",
+            const std::vector<std::string> expected = {"spawn", "move", "chat", encoded, encoded, encoded, "tick",
                                                        "disconnect"};
             pumpUntil(network, [&]() { return peer->packets().size() >= expected.size(); },
                       "Packets never reached the connection");
             network.stopIoThread();
             require(peer->packets() == expected, "Packets reached the connection out of order");
+            require(network.getPendingOutboundBytes(client) == 0, "Drained bytes still counted as pending");
         });
         handler.getPlayers().clear();
         host.stop();

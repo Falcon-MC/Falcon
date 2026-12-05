@@ -25,6 +25,8 @@ namespace {
     constexpr size_t SHARD_QUEUE_PACKETS = 4096;
     constexpr size_t READS_PER_CONNECTION = 64;
     constexpr size_t EVENTS_PER_PASS = 2048;
+    constexpr size_t EVENTS_PER_TIME_CHECK = 32;
+    constexpr std::chrono::milliseconds MAX_INBOUND_DISPATCH_TIME(9);
 
     bool hasRoom(const NetworkHandler::InboundUsage &usage, size_t packets, size_t bytes) {
         // one shard produces here; leave room for a full frame before reading the transport
@@ -35,6 +37,8 @@ namespace {
     // compressible bytes per shard pass before reading again; zlib does a few tens of MB/s: a chunk burst
     // spreads over short passes, not one long pass filling the receive queues and stalling every connection
     const size_t MAX_OUTBOUND_BYTES_PER_PASS = 1024 * 1024;
+    const size_t MAX_CORKED_PACKET_BYTES = 64 * 1024;
+    const size_t MAX_CORKED_PACKETS = 64;
     const std::chrono::milliseconds MAX_OUTBOUND_TIME_PER_PASS(8);
 
     size_t ioShardCount() {
@@ -194,7 +198,14 @@ NetworkHandler::Shard &NetworkHandler::_shardFor(const NetworkIdentifier &id) {
 
 void NetworkHandler::_pushOutbound(OutboundCommand command) {
     if (mCorked.load(std::memory_order_relaxed) && std::this_thread::get_id() == mCorkThread) {
-        mCorkedCommands[NetworkIdentifier::Hasher()(command.mId) % mShards.size()].push_back(std::move(command));
+        const auto session = mOutboundSessions.find(command.mId);
+        const size_t shard = session == mOutboundSessions.end()
+                             ? NetworkIdentifier::Hasher()(command.mId) % mShards.size()
+                             : session->second.mShard;
+        // A direct send or a control command must follow this recipient's open batch.
+        if (session != mOutboundSessions.end())
+            session->second.mCorkedPackets = nullptr;
+        mCorkedCommands[shard].push_back(std::move(command));
         return;
     }
     _shardFor(command.mId).mOutbound.push(std::move(command));
@@ -203,6 +214,7 @@ void NetworkHandler::_pushOutbound(OutboundCommand command) {
 void NetworkHandler::cork() {
     if (mCorked.load(std::memory_order_relaxed))
         return;
+    ++mCorkGeneration;
     mCorkedCommands.resize(mShards.size());
     mCorkThread = std::this_thread::get_id();
     mCorked.store(true, std::memory_order_relaxed);
@@ -215,26 +227,62 @@ void NetworkHandler::uncork() {
     for (size_t index = 0; index < mShards.size(); ++index) {
         if (mCorkedCommands[index].empty())
             continue;
+        for (const OutboundCommand &command: mCorkedCommands[index]) {
+            if (command.mPackets != nullptr)
+                command.mPendingBytes->fetch_add(command.mPackets->mBytes, std::memory_order_relaxed);
+        }
         mShards[index]->mOutbound.pushAll(std::move(mCorkedCommands[index]));
         mCorkedCommands[index].clear();
+    }
+    if (mCorkedPayloads != nullptr) {
+        for (auto &entry: mOutboundSessions)
+            entry.second.mUnqueuedBytes = 0;
+        mCorkedPayloads.reset();
     }
 }
 
 size_t NetworkHandler::getPendingOutboundBytes(const NetworkIdentifier &id) const {
-    auto it = mPendingBytes.find(id);
-    return it == mPendingBytes.end() ? 0 : it->second->load(std::memory_order_relaxed);
+    const auto it = mOutboundSessions.find(id);
+    if (it == mOutboundSessions.end())
+        return 0;
+    return it->second.mUnqueuedBytes + it->second.mPendingBytes->load(std::memory_order_relaxed);
 }
 
 void NetworkHandler::_trackPending(OutboundCommand &command) {
-    auto it = mPendingBytes.find(command.mId);
-    if (it == mPendingBytes.end())
+    auto it = mOutboundSessions.find(command.mId);
+    if (it == mOutboundSessions.end())
         return;
 
-    command.mPendingBytes = it->second;
-    it->second->fetch_add(_pendingSize(command), std::memory_order_relaxed);
+    command.mPendingBytes = it->second.mPendingBytes;
+    command.mPendingBytes->fetch_add(_pendingSize(command), std::memory_order_relaxed);
+}
+
+void NetworkHandler::_appendCorkedPacket(const NetworkIdentifier &id, OutboundSession &session,
+                                         const std::string &data,
+                                         NetworkPeer::Reliability reliability, Compressibility compressibility) {
+    CorkedPackets *batch = session.mCorkGeneration == mCorkGeneration ? session.mCorkedPackets : nullptr;
+    if (batch == nullptr || batch->mPackets.size() == MAX_CORKED_PACKETS
+        || batch->mBytes + data.size() > MAX_CORKED_PACKET_BYTES) {
+        OutboundCommand command;
+        command.mId = id;
+        command.mPendingBytes = session.mPendingBytes;
+        command.mPackets = std::make_unique<CorkedPackets>();
+        batch = command.mPackets.get();
+        batch->mPayloads = mCorkedPayloads;
+        batch->mPackets.reserve(8);
+        mCorkedCommands[session.mShard].push_back(std::move(command));
+        session.mCorkGeneration = mCorkGeneration;
+        session.mCorkedPackets = batch;
+    }
+
+    batch->mPackets.push_back({&data, reliability, compressibility});
+    batch->mBytes += data.size();
+    session.mUnqueuedBytes += data.size();
 }
 
 size_t NetworkHandler::_pendingSize(const OutboundCommand &command) {
+    if (command.mPackets != nullptr)
+        return command.mPackets->mBytes;
     if (command.mEncoded != nullptr)
         return command.mEncoded->size();
     return command.mShared != nullptr ? command.mShared->getPacketSize() : command.mData.size();
@@ -346,37 +394,51 @@ void NetworkHandler::send(const NetworkIdentifier &id, const Packet &packet, con
     _queueData(id, data, _toPeerReliability(packet), _toPeerCompressibility(packet));
 }
 
-void NetworkHandler::sendToMany(const std::vector<NetworkIdentifier> &ids, const Packet &packet,
-                                const PacketCodecContext &context) {
+template <typename Recipients>
+void NetworkHandler::_sendToMany(const Recipients &ids, const Packet &packet, const PacketCodecContext &context) {
     // same-protocol sessions share a codec context: most recipients reuse one encoding
     std::vector<std::pair<const PacketCodecContext *, std::shared_ptr<const std::string>>> encoded;
-    if (mSendHook && !ids.empty() && !mSendHook(ids, packet.getId()))
-        return;
     // corked, the commands go straight where they wait
     const bool corked = mCorked.load(std::memory_order_relaxed) && std::this_thread::get_id() == mCorkThread;
     std::vector<std::vector<OutboundCommand>> uncorked(corked ? 0 : mShards.size());
     std::vector<std::vector<OutboundCommand>> &commands = corked ? mCorkedCommands : uncorked;
+    const MinecraftPacketIds packetId = packet.getId();
+    const NetworkPeer::Reliability reliability = _toPeerReliability(packet);
+    const Compressibility compressibility = _toPeerCompressibility(packet);
 
     for (const NetworkIdentifier &id: ids) {
         if (isLocalSession(id))
             continue;
-        const PacketCodecContext *own = mContextResolver ? mContextResolver(id) : nullptr;
+        const auto target = mOutboundSessions.find(id);
+        const PacketCodecContext *own = target != mOutboundSessions.end() ? target->second.mCodecContext : nullptr;
+        if (own == nullptr && mContextResolver)
+            own = mContextResolver(id);
         const PacketCodecContext &session = own != nullptr ? *own : context;
-        if (!session.getCodec().supports(packet.getId()))
+
+        auto encoding = std::find_if(encoded.begin(), encoded.end(),
+                                     [&](const auto &entry) { return entry.first == &session; });
+        if (encoding == encoded.end()) {
+            std::shared_ptr<const std::string> payload;
+            if (session.getCodec().supports(packetId)) {
+                BinaryStream stream;
+                packet.writeWithHeader(stream, session);
+                payload = std::make_shared<const std::string>(stream.getBuffer());
+                if (corked) {
+                    if (mCorkedPayloads == nullptr)
+                        mCorkedPayloads = std::make_shared<CorkedPackets::Payloads>();
+                    mCorkedPayloads->push_back(payload);
+                }
+            }
+            encoded.emplace_back(&session, std::move(payload));
+            encoding = std::prev(encoded.end());
+        }
+        const std::shared_ptr<const std::string> &data = encoding->second;
+        if (data == nullptr)
             continue;
 
-        std::shared_ptr<const std::string> data;
-        for (const auto &entry: encoded) {
-            if (entry.first == &session) {
-                data = entry.second;
-                break;
-            }
-        }
-        if (data == nullptr) {
-            BinaryStream stream;
-            packet.writeWithHeader(stream, session);
-            data = std::make_shared<const std::string>(stream.getBuffer());
-            encoded.emplace_back(&session, data);
+        if (corked && !mOutboundFilter && target != mOutboundSessions.end()) {
+            _appendCorkedPacket(id, target->second, *data, reliability, compressibility);
+            continue;
         }
 
         OutboundCommand command;
@@ -387,13 +449,16 @@ void NetworkHandler::sendToMany(const std::vector<NetworkIdentifier> &ids, const
             if (!mOutboundFilter(id, command.mData))
                 continue;
         } else {
-            command.mEncoded = std::move(data);
+            command.mEncoded = data;
         }
 
-        command.mReliability = _toPeerReliability(packet);
-        command.mCompressibility = _toPeerCompressibility(packet);
+        command.mReliability = reliability;
+        command.mCompressibility = compressibility;
         _trackPending(command);
-        commands[NetworkIdentifier::Hasher()(id) % mShards.size()].push_back(std::move(command));
+        if (corked)
+            _pushOutbound(std::move(command));
+        else
+            commands[NetworkIdentifier::Hasher()(id) % mShards.size()].push_back(std::move(command));
     }
 
     if (corked)
@@ -401,6 +466,79 @@ void NetworkHandler::sendToMany(const std::vector<NetworkIdentifier> &ids, const
 
     for (size_t index = 0; index < mShards.size(); ++index)
         mShards[index]->mOutbound.pushAll(std::move(commands[index]));
+}
+
+void NetworkHandler::sendToMany(const std::vector<NetworkIdentifier> &ids, const Packet &packet,
+                                const PacketCodecContext &context) {
+    if (mSendHook && !ids.empty() && !mSendHook(ids, packet.getId()))
+        return;
+    _sendToMany(ids, packet, context);
+}
+
+void NetworkHandler::sendToMany(std::span<const std::reference_wrapper<const NetworkIdentifier>> ids,
+                                const Packet &packet, const PacketCodecContext &context) {
+    // a hook or filter can change the game state while handling a packet
+    if (mSendHook || mOutboundFilter) {
+        std::vector<NetworkIdentifier> owned(ids.begin(), ids.end());
+        sendToMany(owned, packet, context);
+        return;
+    }
+
+    _sendToMany(ids, packet, context);
+}
+
+bool NetworkHandler::sendCorkedToMany(std::span<const std::reference_wrapper<const NetworkIdentifier>> ids,
+                                     std::span<const BroadcastPacket> packets, const PacketCodecContext &context) {
+    const bool corked = mCorked.load(std::memory_order_relaxed) && std::this_thread::get_id() == mCorkThread;
+    if (!corked || mSendHook || mOutboundFilter)
+        return false;
+
+    std::vector<std::pair<const PacketCodecContext *, std::vector<CorkedPackets::Packet>>> encoded;
+    for (const NetworkIdentifier &id: ids) {
+        if (isLocalSession(id))
+            continue;
+        const auto target = mOutboundSessions.find(id);
+        if (target == mOutboundSessions.end()) {
+            for (const BroadcastPacket &packet: packets) {
+                if (packet.mExcept == nullptr || id != *packet.mExcept)
+                    send(id, packet.mPacket, context);
+            }
+            continue;
+        }
+
+        const PacketCodecContext *own = target->second.mCodecContext;
+        if (own == nullptr && mContextResolver)
+            own = mContextResolver(id);
+        const PacketCodecContext &session = own != nullptr ? *own : context;
+        auto encoding = std::find_if(encoded.begin(), encoded.end(),
+                                     [&](const auto &entry) { return entry.first == &session; });
+        if (encoding == encoded.end()) {
+            auto &frames = encoded.emplace_back(&session, std::vector<CorkedPackets::Packet>{}).second;
+            frames.reserve(packets.size());
+            for (const BroadcastPacket &packet: packets) {
+                const std::string *payload = nullptr;
+                if (session.getCodec().supports(packet.mPacket.getId())) {
+                    BinaryStream stream;
+                    packet.mPacket.writeWithHeader(stream, session);
+                    if (mCorkedPayloads == nullptr)
+                        mCorkedPayloads = std::make_shared<CorkedPackets::Payloads>();
+                    payload = mCorkedPayloads->emplace_back(
+                            std::make_shared<const std::string>(stream.getBuffer())).get();
+                }
+                frames.push_back({payload, _toPeerReliability(packet.mPacket),
+                                  _toPeerCompressibility(packet.mPacket)});
+            }
+            encoding = std::prev(encoded.end());
+        }
+
+        for (size_t index = 0; index < packets.size(); ++index) {
+            const CorkedPackets::Packet &frame = encoding->second[index];
+            const NetworkIdentifier *except = packets[index].mExcept;
+            if (frame.mData != nullptr && (except == nullptr || id != *except))
+                _appendCorkedPacket(id, target->second, *frame.mData, frame.mReliability, frame.mCompressibility);
+        }
+    }
+    return true;
 }
 
 void NetworkHandler::setOutboundFilter(OutboundFilter filter) {
@@ -426,6 +564,14 @@ bool NetworkHandler::_allowRaw(const std::vector<NetworkIdentifier> &ids, const 
 
 void NetworkHandler::setContextResolver(ContextResolver resolver) {
     mContextResolver = std::move(resolver);
+    for (auto &entry: mOutboundSessions)
+        entry.second.mCodecContext = nullptr;
+}
+
+void NetworkHandler::setSessionCodecContext(const NetworkIdentifier &id, const PacketCodecContext *context) {
+    const auto target = mOutboundSessions.find(id);
+    if (target != mOutboundSessions.end())
+        target->second.mCodecContext = context;
 }
 
 void NetworkHandler::send(const NetworkIdentifier &id, const std::string &data, NetworkPeer::Reliability reliability,
@@ -473,12 +619,14 @@ void NetworkHandler::sendToAll(const std::string &data, NetworkPeer::Reliability
                                Compressibility compressibility) {
     if (mSendHook) {
         std::vector<NetworkIdentifier> ids;
-        for (const auto &entry: mPendingBytes)
+        for (const auto &entry: mOutboundSessions)
             ids.push_back(entry.first);
         if (!_allowRaw(ids, data))
             return;
     }
     const bool corked = mCorked.load(std::memory_order_relaxed) && std::this_thread::get_id() == mCorkThread;
+    if (corked)
+        ++mCorkGeneration;
     for (size_t index = 0; index < mShards.size(); ++index) {
         OutboundCommand command;
         command.mKind = OutboundCommand::Kind::Data;
@@ -506,7 +654,10 @@ void NetworkHandler::_applyOutbound(Shard &shard, OutboundCommand &command) {
         if (it == shard.mConnections.end())
             return;
 
-        if (command.mShared != nullptr)
+        if (command.mPackets != nullptr) {
+            for (const CorkedPackets::Packet &packet: command.mPackets->mPackets)
+                it->second->getBatchedPeer()->sendPacket(*packet.mData, packet.mReliability, packet.mCompressibility);
+        } else if (command.mShared != nullptr)
             it->second->getBatchedPeer()->sendShared(*command.mShared, command.mReliability);
         else if (command.mEncoded != nullptr)
             it->second->getBatchedPeer()->sendPacket(*command.mEncoded, command.mReliability,
@@ -696,8 +847,9 @@ void NetworkHandler::_reportFailure(Connection &connection) {
 
 void NetworkHandler::runEvents() {
     const bool profiling = mProfiler != nullptr;
+    const bool ioRunning = mIoRunning.load();
 
-    if (!mIoRunning.load()) {
+    if (!ioRunning) {
         ProfilerScopedSection pumpSection(*mProfiler, ProfilerSection::NetworkPumpIo, profiling);
         _pumpIo();
     }
@@ -711,9 +863,18 @@ void NetworkHandler::runEvents() {
         events.insert(events.end(), std::make_move_iterator(drained.begin()), std::make_move_iterator(drained.end()));
     }
 
+    const bool timeBound = ioRunning && mCorked.load(std::memory_order_relaxed)
+                           && std::this_thread::get_id() == mCorkThread;
+    const auto deadline = std::chrono::steady_clock::now() + MAX_INBOUND_DISPATCH_TIME;
     size_t processed = 0;
+    bool hasBudget = true;
     for (InboundEvent &event: events) {
-        if (processed < EVENTS_PER_PASS) {
+        if (hasBudget && (processed == EVENTS_PER_PASS
+                          || (timeBound && processed != 0 && processed % EVENTS_PER_TIME_CHECK == 0
+                              && std::chrono::steady_clock::now() >= deadline)))
+            hasBudget = false;
+
+        if (hasBudget) {
             _dispatch(event);
             ++processed;
         } else {
@@ -747,7 +908,9 @@ void NetworkHandler::_dispatch(InboundEvent &event) {
     switch (event.mKind) {
         case InboundEvent::Kind::Opened: {
             ProfilerScopedSection section(*mProfiler, ProfilerSection::NetworkConnection, profiling);
-            mPendingBytes[event.mId] = std::make_shared<std::atomic<size_t>>(0);
+            OutboundSession session;
+            session.mShard = NetworkIdentifier::Hasher()(event.mId) % mShards.size();
+            mOutboundSessions.insert_or_assign(event.mId, std::move(session));
             for (Listener *listener: mListeners)
                 listener->onNewIncomingConnection(event.mId, event.mMtuSize);
             break;
@@ -757,7 +920,7 @@ void NetworkHandler::_dispatch(InboundEvent &event) {
             ProfilerScopedSection section(*mProfiler, ProfilerSection::NetworkConnection, profiling);
             for (Listener *listener: mListeners)
                 listener->onConnectionClosed(event.mId, event.mReason, event.mData);
-            mPendingBytes.erase(event.mId);
+            mOutboundSessions.erase(event.mId);
             break;
         }
 

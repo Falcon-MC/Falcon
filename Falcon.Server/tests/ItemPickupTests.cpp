@@ -58,11 +58,38 @@ namespace {
         require(inventory.getItem(0).mCount == 64 && inventory.getItem(1).mCount == 3,
                 "partial pickup duplicated or lost items");
     }
+
+    void contestedPickupKeepsPlayerOrderAcrossChunks() {
+        ServerNetworkHandler owner("Contested item pickup", "", 2);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+        level.insertChunk(LevelChunk(1, 0)).setPopulated(true);
+
+        const auto addPlayer = [&](const NetworkIdentifier &id, float x) {
+            ServerPlayer &player = owner.getPlayers().try_emplace(id, id, owner.allocateRuntimeId()).first->second;
+            player.getAttributes() = ActorAttributes::createPlayerDefaults();
+            player.moveToLevel(level);
+            player.setLoginState(ServerPlayer::LoginState::Spawned);
+            player.setPosition(Vector3f(x, 100.0f, 0.5f));
+        };
+        addPlayer(NetworkIdentifier("west", 1), 15.5f);
+        addPlayer(NetworkIdentifier("east", 2), 16.5f);
+        ServerPlayer &first = owner.getPlayers().begin()->second;
+
+        const ItemActor *dropped = owner.dropItem(level, Vector3f(16.0f, 101.0f, 0.5f),
+                                                   owner.createItemStack("minecraft:diamond", 1), Vector3f(), 0);
+        require(dropped != nullptr, "could not create the contested item");
+        ItemActorHandler::tickItemActors(owner);
+
+        require(owner.getItemEntities().empty(), "neither player picked up the contested item");
+        require(first.getInventory().getItem(0).mCount == 1, "pickup changed the existing player priority");
+    }
 }
 
 int main() {
     try {
         partiallyFullInventoryPicksUpAvailableItems();
+        contestedPickupKeepsPlayerOrderAcrossChunks();
         std::cout << "item pickup regressions passed\n";
         return 0;
     } catch (const std::exception &error) {
