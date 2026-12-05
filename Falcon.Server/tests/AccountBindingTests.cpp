@@ -144,6 +144,23 @@ namespace {
         require(provider.loadPlayerData("Renamed", "5005", loaded) && loaded.getInt("Marker") == 2,
                 "the second account lost its save");
     }
+
+    void compressedSavesAreIndependent(const std::filesystem::path &directory) {
+        PlayerDataProvider provider((directory / "compression").string());
+        Tag data = Tag::ofCompound();
+        Tag loaded;
+        const std::string first(32000, 'a');
+        const std::string second(900, 'b');
+
+        data.putString("Payload", first);
+        require(provider.saveData("First", data), "the larger player save failed");
+        data.putString("Payload", second);
+        require(provider.saveData("Second", data), "the smaller player save failed");
+        require(provider.loadData("First", loaded) && loaded.getString("Payload", "") == first,
+                "the later save changed the first gzip stream");
+        require(provider.loadData("Second", loaded) && loaded.getString("Payload", "") == second,
+                "the second gzip stream depends on the first");
+    }
 }
 
 int main() {
@@ -154,6 +171,7 @@ int main() {
         operatorsFollowTheAccount(directory);
         bansFollowTheAccount(directory);
         playerNamesNeverLeaveTheDirectory(directory);
+        compressedSavesAreIndependent(directory);
         // a signed login is encrypted even with network-encryption off; an unsigned one follows the setting
         require(LoginHandler::requiresEncryption(false, true) && LoginHandler::requiresEncryption(true, false)
                         && LoginHandler::requiresEncryption(true, true) && !LoginHandler::requiresEncryption(false, false),
