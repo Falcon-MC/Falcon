@@ -766,7 +766,7 @@ int main() {
                 for (int32_t x = 100; x < 124; ++x) {
                     const int64_t hash = ChunkStreamHandler::packChunk(x, 100);
                     state.mInRadius.insert(hash);
-                    player.getSentChunks().insert(hash);
+                    player.rememberSentChunk(hash);
                     level.registerChunkLoader(player.getRuntimeId(), x, 100);
                     ChunkStreamHandler::invalidateChunk(player, hash);
                 }
@@ -787,7 +787,7 @@ int main() {
             player.setPosition(Vector3f(0, 140, 0));
             const int64_t kept = ChunkStreamHandler::packChunk(2, 0);
             state.mInRadius.insert(kept);
-            player.getSentChunks().insert(kept);
+            player.rememberSentChunk(kept);
             level.registerChunkLoader(player.getRuntimeId(), 2, 0);
             player.setPosition(Vector3f(8, 140, 8));
             ChunkStreamHandler::handleTeleport(handler, player);
@@ -811,7 +811,7 @@ int main() {
                 level.getChunk(x, 0).setPopulated(true);
                 const int64_t hash = ChunkStreamHandler::packChunk(x, 0);
                 state.mInRadius.insert(hash);
-                player.getSentChunks().insert(hash);
+                player.rememberSentChunk(hash);
                 ChunkStreamHandler::invalidateChunk(player, hash);
             }
             const size_t before = player.getSentChunkCount();
@@ -834,7 +834,7 @@ int main() {
                 level.getChunk(x, 0).setPopulated(true);
                 const int64_t hash = ChunkStreamHandler::packChunk(x, 0);
                 state.mInRadius.insert(hash);
-                player.getSentChunks().insert(hash);
+                player.rememberSentChunk(hash);
                 ChunkStreamHandler::invalidateChunk(player, hash);
             }
             const size_t before = player.getSentChunkCount();

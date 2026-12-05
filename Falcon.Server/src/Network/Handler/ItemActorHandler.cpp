@@ -800,6 +800,11 @@ bool ItemActorHandler::viewerNeedsRefresh(ServerNetworkHandler &owner, ServerPla
     view.mChunkX = (int32_t) std::floor(position.x) >> 4;
     view.mChunkZ = (int32_t) std::floor(position.z) >> 4;
     view.mValid = true;
+    const ServerPlayer::ItemView &old = player.mItemView;
+    if (!player.mItemViewChunksDirty && old.mValid && view.mWorld == old.mWorld && view.mDimension == old.mDimension
+        && view.mChunkX == old.mChunkX && view.mChunkZ == old.mChunkZ)
+        return false;
+
     const int32_t radius = ServerPlayer::ItemView::RADIUS;
     const int32_t width = ServerPlayer::ItemView::WIDTH;
     for (const int64_t column: player.getSentChunks()) {
@@ -808,7 +813,8 @@ bool ItemActorHandler::viewerNeedsRefresh(ServerNetworkHandler &owner, ServerPla
         if (x >= 0 && x < width && z >= 0 && z < width)
             view.mSentColumns.set((size_t) (x * width + z));
     }
-    if (view == player.mItemView)
+    player.mItemViewChunksDirty = false;
+    if (view == old)
         return false;
     player.mItemView = view;
     return true;

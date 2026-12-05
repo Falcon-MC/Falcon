@@ -1292,8 +1292,25 @@ public:
         mSawNonZeroClientTick = true;
     }
 
-    std::unordered_set<int64_t> &getSentChunks() {
+    const std::unordered_set<int64_t> &getSentChunks() const {
         return mSentChunks;
+    }
+
+    void rememberSentChunk(int64_t column) {
+        if (mSentChunks.insert(column).second)
+            mItemViewChunksDirty = true;
+    }
+
+    bool forgetSentChunk(int64_t column) {
+        if (mSentChunks.erase(column) == 0)
+            return false;
+        mItemViewChunksDirty = true;
+        return true;
+    }
+
+    std::unordered_set<int64_t>::const_iterator forgetSentChunk(std::unordered_set<int64_t>::const_iterator column) {
+        mItemViewChunksDirty = true;
+        return mSentChunks.erase(column);
     }
 
     std::unordered_set<uint64_t> &getVisibleActors() {
@@ -1496,6 +1513,7 @@ private:
         bool operator==(const ItemView &) const = default;
     };
     ItemView mItemView;
+    bool mItemViewChunksDirty = true;
     std::unordered_set<uint64_t> mVisiblePlayers;
     std::unordered_set<std::string> mHiddenPlayers;
     Vector3f mBroadcastPosition;

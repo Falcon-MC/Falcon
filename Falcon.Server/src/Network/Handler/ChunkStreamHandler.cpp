@@ -245,7 +245,7 @@ namespace {
     }
 
     void removeOutOfRadiusChunks(ChunkStreamState &state, ServerNetworkHandler &owner, ServerPlayer &player) {
-        std::unordered_set<int64_t> &sent = player.getSentChunks();
+        const auto &sent = player.getSentChunks();
         Level &level = owner.getLevelFor(player);
 
         for (auto it = sent.begin(); it != sent.end();) {
@@ -256,7 +256,7 @@ namespace {
 
             level.unregisterChunkLoader(player.getRuntimeId(), ChunkStreamHandler::unpackChunkX(*it),
                                         ChunkStreamHandler::unpackChunkZ(*it));
-            it = sent.erase(it);
+            it = player.forgetSentChunk(it);
             BlockActionHandler::invalidateViewerBatch();
         }
     }
@@ -432,7 +432,7 @@ namespace {
             owner.getNetworkHandler().send(id, publisher, owner.getCodecContext());
         }
 
-        std::unordered_set<int64_t> &sent = player.getSentChunks();
+        const auto &sent = player.getSentChunks();
         unsigned added = 0;
 
         // Encoding a chunk and loading its block entities runs on the main thread, so a burst
@@ -441,7 +441,7 @@ namespace {
             const int64_t hash = popQueue(state, state.mReadyToSend);
 
             if (state.mInRadius.find(hash) == state.mInRadius.end()) {
-                if (sent.erase(hash) != 0)
+                if (player.forgetSentChunk(hash))
                     BlockActionHandler::invalidateViewerBatch();
                 level.unregisterChunkLoader(player.getRuntimeId(), ChunkStreamHandler::unpackChunkX(hash),
                                             ChunkStreamHandler::unpackChunkZ(hash));
@@ -461,7 +461,7 @@ namespace {
 
             sendChunk(owner, player, level, chunkX, chunkZ, hash);
             level.registerChunkLoader(player.getRuntimeId(), chunkX, chunkZ);
-            sent.insert(hash);
+            player.rememberSentChunk(hash);
             BlockActionHandler::invalidateViewerBatch();
             if (sent.size() >= ChunkStreamHandler::SPAWN_CHUNK_COUNT)
                 state.mDestinationPriorityUntil = 0;
@@ -783,7 +783,7 @@ void ChunkStreamHandler::invalidateChunk(ServerPlayer &player, int64_t hash) {
     if (state.mInRadius.find(hash) == state.mInRadius.end())
         return;
 
-    if (player.getSentChunks().erase(hash) == 0)
+    if (!player.forgetSentChunk(hash))
         return;
     BlockActionHandler::invalidateViewerBatch();
 

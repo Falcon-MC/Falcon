@@ -150,8 +150,8 @@ namespace {
         motion.mRuntimeActorId = knownActor.getRuntimeId();
         checkBroadcast([&]() { owner.sendToActorViewers(knownActor, motion, false); }, 1);
 
-        players[1]->getSentChunks().insert(0);
-        players[2]->getSentChunks().insert(0);
+        players[1]->rememberSentChunk(0);
+        players[2]->rememberSentChunk(0);
         UpdateBlockPacket update;
         checkBroadcast([&]() {
             BlockActionHandler::broadcastToViewers(owner, level, mover.getPosition(), update);
@@ -352,7 +352,7 @@ namespace {
         viewer.setPosition(inChunk(0, 0));
         const int64_t first = ChunkStreamHandler::packChunk(0, 0);
         const int64_t second = ChunkStreamHandler::packChunk(-1, 0);
-        viewer.getSentChunks().insert(first);
+        viewer.rememberSentChunk(first);
 
         ItemActor *item = owner.dropItem(level, inChunk(0, 0), owner.createItemStack("minecraft:diamond", 1),
                                          Vector3f(), 0);
@@ -369,8 +369,8 @@ namespace {
         item->setPosition(inChunk(-1, 0));
         owner.updateActorVisibility();
         require(!visible(), "moving into an unsent chunk did not hide the item");
-        viewer.getSentChunks().erase(first);
-        viewer.getSentChunks().insert(second);
+        viewer.forgetSentChunk(first);
+        viewer.rememberSentChunk(second);
         owner.updateActorVisibility();
         require(visible(), "a newly sent chunk did not reveal its item");
         LevelChunk &destination = level.getChunk(-1, 0);
@@ -386,10 +386,10 @@ namespace {
 
         require(!ItemActorHandler::viewerNeedsRefresh(owner, viewer), "unchanged item view requested a full refresh");
         const int64_t distant = ChunkStreamHandler::packChunk(10, 10);
-        viewer.getSentChunks().insert(distant);
+        viewer.rememberSentChunk(distant);
         require(!ItemActorHandler::viewerNeedsRefresh(owner, viewer), "an unrelated chunk invalidated the item view");
-        viewer.getSentChunks().erase(distant);
-        viewer.getSentChunks().insert(ChunkStreamHandler::packChunk(4, 0));
+        viewer.forgetSentChunk(distant);
+        viewer.rememberSentChunk(ChunkStreamHandler::packChunk(4, 0));
         require(ItemActorHandler::viewerNeedsRefresh(owner, viewer), "equal-sized chunk changes left a stale item view");
         require(!ItemActorHandler::viewerNeedsRefresh(owner, viewer), "the refreshed view was not reused");
     }
