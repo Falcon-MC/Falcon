@@ -500,9 +500,11 @@ namespace {
         if (identifier.find(':') == std::string::npos)
             identifier = "minecraft:" + identifier;
 
-        if (identifier == "minecraft:nether")
+        // a turned-off Nether or End reads as unknown
+        World &world = api->host().getWorlds().getDefault();
+        if (identifier == "minecraft:nether" && world.hasLevel(DimensionType::Nether))
             return api->makeDimension(api->host().getDimension(DimensionType::Nether));
-        if (identifier == "minecraft:the_end")
+        if (identifier == "minecraft:the_end" && world.hasLevel(DimensionType::TheEnd))
             return api->makeDimension(api->host().getDimension(DimensionType::TheEnd));
         if (identifier == "minecraft:overworld")
             return api->makeDimension(api->host().getDimension(DimensionType::Overworld));

@@ -17,6 +17,7 @@ World &ServerNetworkHandler::_openWorld(const std::string &name, int64_t seed, b
         BlockActionHandler::broadcastToViewers(*this, level, position, packet);
     };
 
+    world.setVanillaDimensionsEnabled(mProperties.getEnableNether(), mProperties.getEnableEnd());
     if (!world.open(WorldManager::getWorldsDirectory(), _getChunkWorkerThreadCount(), broadcaster, this)) {
         const uint32_t id = world.getId();
         mWorlds.remove(id);

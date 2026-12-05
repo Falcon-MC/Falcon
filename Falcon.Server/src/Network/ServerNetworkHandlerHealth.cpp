@@ -547,6 +547,10 @@ Vector3f ServerNetworkHandler::_respawnPositionFor(ServerPlayer &player, Level *
     if (!player.hasSpawnPoint() || player.getSpawnWorld() != world.getName())
         return overworld.getSpawnPositionForPlayer();
 
+    // a spawn point in a turned-off Nether or End is kept for later but not used
+    if (!world.hasLevel(player.getSpawnDimension()))
+        return overworld.getSpawnPositionForPlayer();
+
     // a /spawnpoint spawn has no block to check
     if (!player.hasSpawnBlock()) {
         destination = &world.getLevel(player.getSpawnDimension());
