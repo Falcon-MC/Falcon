@@ -493,6 +493,7 @@ PlayerMovementRegistry &ServerNetworkHandler::getPlayerMovementRegistry() {
 void ServerNetworkHandler::erasePlayer(const NetworkIdentifier &id) {
     const auto player = mPlayers.find(id);
     if (player != mPlayers.end()) {
+        BlockActionHandler::invalidateViewerBatch();
         mPlayerMovementRegistry->remove(player->second.getRuntimeId());
         // out of the index now: a walk in progress would visit a freed player
         mPlayersByRuntimeId.erase(player->second.getRuntimeId());
@@ -500,6 +501,8 @@ void ServerNetworkHandler::erasePlayer(const NetworkIdentifier &id) {
             std::vector<ServerPlayer *> &players = bucket.second;
             players.erase(std::remove(players.begin(), players.end(), &player->second), players.end());
         }
+        if (mNetworkHandler != nullptr)
+            mNetworkHandler->setSessionCodecContext(id, nullptr);
         mPlayers.erase(player);
     }
 }
@@ -1050,9 +1053,12 @@ void ServerNetworkHandler::tick(bool paused) {
     mProfiler.endSection(ProfilerSection::Plugins);
 
     mProfiler.beginSection(ProfilerSection::NetworkEvents);
-    mNetworkHandler->cork();
-    mNetworkHandler->runEvents();
-    mNetworkHandler->uncork();
+    {
+        const BlockActionHandler::ViewerBatch viewerBatch(*this);
+        mNetworkHandler->cork();
+        mNetworkHandler->runEvents();
+        mNetworkHandler->uncork();
+    }
     mProfiler.endSection(ProfilerSection::NetworkEvents);
 
     mProfiler.beginSection(ProfilerSection::OverworldMaintenance);
@@ -1092,13 +1098,16 @@ void ServerNetworkHandler::tick(bool paused) {
 
     mProfiler.beginSection(ProfilerSection::Players);
     mPlayerMovementCatchup.clear();
-    mNetworkHandler->cork();
-    for (auto &entry: mPlayers) {
-        if (entry.second.isSimulated())
-            _tickSimulatedPlayer(entry.second);
-        _tickPlayer(entry.second);
+    {
+        const BlockActionHandler::ViewerBatch viewerBatch(*this);
+        mNetworkHandler->cork();
+        for (auto &entry: mPlayers) {
+            if (entry.second.isSimulated())
+                _tickSimulatedPlayer(entry.second);
+            _tickPlayer(entry.second);
+        }
+        mNetworkHandler->uncork();
     }
-    mNetworkHandler->uncork();
     mProfiler.endSection(ProfilerSection::Players);
 
     mProfiler.beginSection(ProfilerSection::BlockActors);
@@ -1107,7 +1116,10 @@ void ServerNetworkHandler::tick(bool paused) {
     mProfiler.endSection(ProfilerSection::BlockActors);
 
     mProfiler.beginSection(ProfilerSection::ItemActors);
+    mPlayerIndexDirty = true;
+    mNetworkHandler->cork();
     ItemActorHandler::tickItemActors(*this);
+    mNetworkHandler->uncork();
     mProfiler.endSection(ProfilerSection::ItemActors);
 
     mProfiler.beginSection(ProfilerSection::ActorTick);
@@ -1121,8 +1133,8 @@ void ServerNetworkHandler::tick(bool paused) {
             broadcastPlayerMove(entry.second);
     };
     mProfiler.beginSection(ProfilerSection::Visibility);
-    updateActorVisibility();
     mNetworkHandler->cork();
+    updateActorVisibility();
     updatePlayerVisibility();
     if (!catchup)
         broadcastPlayerMoves();

@@ -4,6 +4,7 @@
 #include "Network/Handler/ChunkStreamHandler.h"
 #include "Network/Handler/ChatHandler.h"
 #include "Network/Handler/BlockActionHandler.h"
+#include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/MovePlayerPacket.h"
 #include "Protocol/Packets/SetActorMotionPacket.h"
@@ -11,6 +12,7 @@
 #include "Server/ServerPaths.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/ActorAttributes.h"
+#include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
@@ -25,6 +27,13 @@
 #include <stdexcept>
 #include <utility>
 #include <vector>
+
+class ServerTickProbe {
+public:
+    static bool refreshedVisibility(const ServerNetworkHandler &owner, const ServerPlayer &player) {
+        return owner.mPlayerVisibility.at(player.getRuntimeId()).mRefresh;
+    }
+};
 
 namespace {
     void require(bool condition, const char *message) {
@@ -147,6 +156,20 @@ namespace {
         checkBroadcast([&]() {
             BlockActionHandler::broadcastToViewers(owner, level, mover.getPosition(), update);
         }, 2);
+
+        const BlockActionHandler::ViewerBatch viewerBatch(owner);
+        NetworkHandler &network = owner.getNetworkHandler();
+        const size_t before = network.getPendingOutboundCount();
+        BlockActionHandler::broadcastToViewers(owner, level, mover.getPosition(), update);
+        require(network.getPendingOutboundCount() == before + 2, "cached broadcast lost a chunk viewer");
+        players[1]->getChunkStreamState().mInRadius.insert(0);
+        ChunkStreamHandler::invalidateChunk(*players[1], 0);
+        BlockActionHandler::broadcastToViewers(owner, level, mover.getPosition(), update);
+        require(network.getPendingOutboundCount() == before + 3, "invalidated chunk received a cached update");
+        const NetworkIdentifier removedViewer = players[2]->getNetworkIdentifier();
+        owner.erasePlayer(removedViewer);
+        BlockActionHandler::broadcastToViewers(owner, level, mover.getPosition(), update);
+        require(network.getPendingOutboundCount() == before + 3, "disconnected player stayed in the viewer batch");
     }
 
     void selfDeliveryAfterTeleport() {
@@ -275,6 +298,102 @@ namespace {
         owner.getNetworkHandler().setOutboundFilter(nullptr);
     }
 
+    void visibilityOnDeparture() {
+        ServerNetworkHandler owner("Visibility on departure", "", 1);
+        Level &level = owner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
+        level.setOwner(&owner);
+        level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+        const auto addPlayer = [&](uint64_t runtimeId) -> ServerPlayer & {
+            const NetworkIdentifier id("visibility", runtimeId);
+            ServerPlayer &player = owner.getPlayers().try_emplace(id, id, runtimeId).first->second;
+            player.getAttributes() = ActorAttributes::createPlayerDefaults();
+            player.moveToLevel(level);
+            player.setLoginState(ServerPlayer::LoginState::Spawned);
+            player.setPosition(Vector3f(1.5f, 64.0f, 1.5f));
+            player.setUuid(std::to_string(runtimeId));
+            return player;
+        };
+        ServerPlayer &viewer = addPlayer(100);
+        ServerPlayer &survivor = addPlayer(101);
+        ServerPlayer &first = addPlayer(102);
+        ServerPlayer &second = addPlayer(103);
+        owner.getNetworkHandler().setOutboundFilter([](const NetworkIdentifier &, std::string &) { return false; });
+        owner.updatePlayerVisibility();
+        auto &visible = viewer.getVisiblePlayers();
+        require(visible.size() == 3, "viewer must begin with three visible players");
+
+        const auto disconnect = [&](ServerPlayer &player) {
+            const NetworkIdentifier id = player.getNetworkIdentifier();
+            owner.despawnPlayerForViewers(player);
+            owner.erasePlayer(id);
+            owner.updatePlayerVisibility();
+        };
+        disconnect(first);
+        require(visible.size() == 2 && visible.count(102) == 0, "first departing player remained visible");
+        require(!ServerTickProbe::refreshedVisibility(owner, viewer), "departure forced a full viewer refresh");
+
+        visible.erase(survivor.getRuntimeId());
+        disconnect(second);
+        require(visible.size() == 1 && visible.count(survivor.getRuntimeId()) == 1,
+                "departure hid an unrelated visibility change");
+        owner.getNetworkHandler().setOutboundFilter(nullptr);
+    }
+
+    void itemVisibilityTransitions() {
+        ServerNetworkHandler owner("Item visibility", "", 1);
+        Level &level = owner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
+        level.setOwner(&owner);
+        level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+        level.insertChunk(LevelChunk(-1, 0)).setPopulated(true);
+        const NetworkIdentifier viewerId("item-viewer", 100);
+        ServerPlayer &viewer = owner.getPlayers().try_emplace(viewerId, viewerId, 100).first->second;
+        viewer.moveToLevel(level);
+        viewer.setLoginState(ServerPlayer::LoginState::Spawned);
+        viewer.setPosition(inChunk(0, 0));
+        const int64_t first = ChunkStreamHandler::packChunk(0, 0);
+        const int64_t second = ChunkStreamHandler::packChunk(-1, 0);
+        viewer.getSentChunks().insert(first);
+
+        ItemActor *item = owner.dropItem(level, inChunk(0, 0), owner.createItemStack("minecraft:diamond", 1),
+                                         Vector3f(), 0);
+        require(item != nullptr, "item could not be dropped");
+        ServerActor *stand = owner.spawnActor(level, "minecraft:armor_stand", inChunk(0, 0));
+        require(stand != nullptr, "armor stand could not be spawned");
+        const auto visible = [&]() { return viewer.getVisibleActors().contains(item->getRuntimeId()); };
+        owner.updateActorVisibility();
+        require(viewer.getVisibleActors().contains(stand->getRuntimeId()), "armor stand was not shown");
+        stand->setPosition(inChunk(-1, 0));
+        owner.updateActorVisibility();
+        require(visible(), "item disappeared from an unchanged view");
+        require(!viewer.getVisibleActors().contains(stand->getRuntimeId()), "armor stand in an unsent chunk stayed visible");
+        item->setPosition(inChunk(-1, 0));
+        owner.updateActorVisibility();
+        require(!visible(), "moving into an unsent chunk did not hide the item");
+        viewer.getSentChunks().erase(first);
+        viewer.getSentChunks().insert(second);
+        owner.updateActorVisibility();
+        require(visible(), "a newly sent chunk did not reveal its item");
+        LevelChunk &destination = level.getChunk(-1, 0);
+        destination.setPopulated(false);
+        owner.updateActorVisibility();
+        require(!visible(), "losing a populated chunk did not hide the item");
+        destination.setPopulated(true);
+        owner.updateActorVisibility();
+        require(visible(), "populating the chunk again did not reveal the item");
+        viewer.setPosition(inChunk(4, 0));
+        owner.updateActorVisibility();
+        require(!visible(), "leaving the actor range did not hide the item");
+
+        require(!ItemActorHandler::viewerNeedsRefresh(owner, viewer), "unchanged item view requested a full refresh");
+        const int64_t distant = ChunkStreamHandler::packChunk(10, 10);
+        viewer.getSentChunks().insert(distant);
+        require(!ItemActorHandler::viewerNeedsRefresh(owner, viewer), "an unrelated chunk invalidated the item view");
+        viewer.getSentChunks().erase(distant);
+        viewer.getSentChunks().insert(ChunkStreamHandler::packChunk(4, 0));
+        require(ItemActorHandler::viewerNeedsRefresh(owner, viewer), "equal-sized chunk changes left a stale item view");
+        require(!ItemActorHandler::viewerNeedsRefresh(owner, viewer), "the refreshed view was not reused");
+    }
+
     void gameOffsets() {
         const std::set<std::pair<int32_t, int32_t>> expected(std::begin(GAME_OFFSETS), std::end(GAME_OFFSETS));
         require(expected.size() == 57, "the game table holds 57 distinct chunks");
@@ -336,6 +455,8 @@ int main() {
 
     check("movement batching preserves remote recipients and per-viewer hooks", movementRecipients);
     check("visibility follows chunk, login, dimension and hide transitions", visibilityTransitions);
+    check("a departure preserves cached visibility and pending refreshes", visibilityOnDeparture);
+    check("item visibility follows item movement and changes to a stationary viewer's chunks", itemVisibilityTransitions);
     check("a player keeps its own packets after a same-tick teleport", selfDeliveryAfterTeleport);
     ServerPaths::setRoot(originalRoot);
     std::error_code ignored;
