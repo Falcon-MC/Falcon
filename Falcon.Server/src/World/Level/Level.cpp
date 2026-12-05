@@ -1676,11 +1676,19 @@ size_t Level::drainCompletedChunks() {
     for (ChunkLoadResult &result: results)
         mCompletedChunks.push_back(std::move(result));
 
-    size_t added = 0;
+    if (mCompletedChunks.empty())
+        return 0;
 
-    // capped per tick; a populated result only replaces a still-unpopulated resident chunk: never
-    // overwrites edits made since the copy
-    while (!mCompletedChunks.empty() && added < MAX_CHUNK_INSERTS_PER_TICK) {
+    size_t added = 0;
+    const auto extraInsertDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2);
+    const size_t burstLimit = MAX_CHUNK_INSERTS_PER_TICK * 2;
+
+    // Keep the normal allowance and integrate one more batch when the results are cheap to install.
+    // A populated result only replaces a still-unpopulated resident chunk, preserving later edits.
+    while (!mCompletedChunks.empty() && added < burstLimit) {
+        if (added >= MAX_CHUNK_INSERTS_PER_TICK && std::chrono::steady_clock::now() >= extraInsertDeadline)
+            break;
+
         ChunkLoadResult &result = mCompletedChunks.front();
         const int64_t key = _packChunk(result.mX, result.mZ);
         mPendingChunks.erase(key);
