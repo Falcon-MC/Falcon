@@ -241,6 +241,38 @@ namespace {
                 "an empty chunk encodes differently from its copy");
     }
 
+    void bulkLayersMatchIndividualWrites() {
+        LevelChunk bulk(3, -7);
+        LevelChunk reference(3, -7);
+        const BlockState dirt("minecraft:dirt");
+        const BlockState grass("minecraft:grass_block");
+        const int32_t dirtY = LevelChunk::MIN_Y + 15;
+        const int32_t grassY = dirtY + 1;
+
+        for (LevelChunk *chunk: {&bulk, &reference}) {
+            chunk->setBlock(8, dirtY - 1, 4, grass);
+            encodedOnMain(*chunk, nullptr);
+        }
+
+        bulk.fillBlockLayer(dirtY, dirt);
+        std::vector<ChunkWrite> writes;
+        bulk.setWriteLog(&writes);
+        bulk.fillBlockLayer(grassY, grass);
+        bulk.setWriteLog(nullptr);
+        for (int x = 0; x < 16; ++x) {
+            for (int z = 0; z < 16; ++z) {
+                reference.setBlock(x, dirtY, z, dirt);
+                reference.setBlock(x, grassY, z, grass);
+            }
+        }
+
+        require(writes.size() == 256 && writes.front().mAfter->mName == grass.mName,
+                "the bulk write lost the per-block write log");
+        require(bulk.getNetworkSubChunkCount() == reference.getNetworkSubChunkCount(), "the layer changed section count");
+        require(encodedOnMain(bulk, nullptr) == encodedOnMain(reference, nullptr),
+                "the layer diverged from individual block writes");
+    }
+
     void sectionsMatch() {
         const std::shared_ptr<BlockNetworkIdMap> map = translation();
         uint32_t seed = 1;
@@ -347,6 +379,7 @@ int main() {
     };
 
     check("empty chunk copy encodes like the chunk", emptyChunk);
+    check("bulk layers match individual block writes", bulkLayersMatchIndividualWrites);
     check("copy size is known before the copy", copySizeKnownBeforeCopy);
     check("the batch cap counts block actors before keeping them", retainedBytesCountBlockActors);
     check("chunk copy encodes like the chunk, every palette width", sectionsMatch);

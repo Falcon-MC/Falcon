@@ -33,6 +33,8 @@ public:
 
     void setBlock(int x, int y, int z, const BlockState &state);
 
+    void fillBlockLayer(int y, const BlockState &state);
+
     void setBlock(int x, int y, int z, int layer, const BlockState &state);
 
     bool isEmpty() const;
