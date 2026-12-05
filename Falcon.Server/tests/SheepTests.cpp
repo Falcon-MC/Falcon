@@ -87,7 +87,7 @@ namespace {
             // sounds only reach the viewers of the chunk
             for (int x = -1; x <= 1; ++x) {
                 for (int z = -1; z <= 1; ++z)
-                    player.getSentChunks().insert(((int64_t) x << 32) | (uint32_t) z);
+                    player.rememberSentChunk(((int64_t) x << 32) | (uint32_t) z);
             }
             player.getInventoryManager().attach(&player, &mOwner);
             return player;

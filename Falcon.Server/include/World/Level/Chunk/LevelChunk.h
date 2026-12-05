@@ -112,6 +112,8 @@ public:
 
     void setBlock(int x, int32_t y, int z, int layer, const BlockState &state);
 
+    void fillBlockLayer(int32_t y, const BlockState &state);
+
     void forEachBlock(const std::function<void(int32_t, int32_t, int32_t, const BlockState &)> &callback) const;
 
     void setBiome(uint32_t biomeId);
@@ -299,6 +301,8 @@ public:
     }
 
 private:
+    void _invalidatePrimaryBlockWrite(int index);
+
     void _ensureUnpacked() const {
         mAccessed = true;
         if (mPacked)

@@ -225,13 +225,13 @@ void ServerNetworkHandler::broadcastPlayerMove(ServerPlayer &player) {
 
 void ServerNetworkHandler::sendToActorViewers(const Actor &actor, const Packet &packet, bool includeSelf) {
     const bool individualHooks = mNetworkHandler->hasSendHook();
-    static std::vector<NetworkIdentifier> recipients;
+    thread_local std::vector<std::reference_wrapper<const NetworkIdentifier>> recipients;
     recipients.clear();
     const auto deliver = [&](const ServerPlayer &viewer) {
         if (individualHooks)
             mNetworkHandler->send(viewer.getNetworkIdentifier(), packet, mCodecContext);
         else
-            recipients.push_back(viewer.getNetworkIdentifier());
+            recipients.emplace_back(viewer.getNetworkIdentifier());
     };
     const auto consider = [&](ServerPlayer &viewer) {
         if (&viewer == &actor || !viewer.isSpawned() || !viewer.sharesLevelWith(actor))
@@ -258,27 +258,32 @@ void ServerNetworkHandler::sendToActorViewers(const Actor &actor, const Packet &
 }
 
 void ServerNetworkHandler::sendToPlayerViewers(const ServerPlayer &player, const Packet &packet, bool includeSelf) {
-    static std::vector<NetworkIdentifier> viewers;
+    thread_local std::vector<std::reference_wrapper<const NetworkIdentifier>> viewers;
     viewers.clear();
     if (includeSelf && player.isSpawned())
-        viewers.push_back(player.getNetworkIdentifier());
+        viewers.emplace_back(player.getNetworkIdentifier());
 
     const Vector3f position = player.getPosition();
     forEachPlayerAroundChunk((int32_t) std::floor(position.x) >> 4, (int32_t) std::floor(position.z) >> 4,
                              VIEWER_CHUNKS, [&](ServerPlayer &viewer) {
         if (&viewer != &player && viewer.isSpawned() && viewer.getVisiblePlayers().count(player.getRuntimeId()) != 0)
-            viewers.push_back(viewer.getNetworkIdentifier());
+            viewers.emplace_back(viewer.getNetworkIdentifier());
     });
     mNetworkHandler->sendToMany(viewers, packet, mCodecContext);
 }
 
 void ServerNetworkHandler::despawnPlayerForViewers(ServerPlayer &player) {
+    const uint64_t runtimeId = player.getRuntimeId();
     for (auto &entry: mPlayers) {
         ServerPlayer &viewer = entry.second;
-        if (&viewer == &player)
+        if (&viewer == &player || viewer.getVisiblePlayers().erase(runtimeId) == 0)
             continue;
 
-        if (viewer.getVisiblePlayers().erase(player.getRuntimeId()) != 0 && viewer.isSpawned())
+        // a known departure only deletes this target; preserve any earlier untracked change
+        const auto cached = mPlayerVisibility.find(viewer.getRuntimeId());
+        if (cached != mPlayerVisibility.end() && cached->second.mVisibleCount == viewer.getVisiblePlayers().size() + 1)
+            --cached->second.mVisibleCount;
+        if (viewer.isSpawned())
             _sendPlayerRemove(viewer, player);
     }
 }

@@ -68,7 +68,7 @@ namespace {
             // the player sees these chunks, so what they are sent can be read
             for (int32_t x = 1; x <= 3; x++) {
                 for (int32_t z = -1; z <= 1; z++)
-                    player.getSentChunks().insert(((int64_t) x << 32) | (uint32_t) z);
+                    player.rememberSentChunk(((int64_t) x << 32) | (uint32_t) z);
             }
             mPlayer = &player;
         }

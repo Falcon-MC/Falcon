@@ -304,6 +304,16 @@ namespace {
                 "a move after walking away changed the inventory or refreshed the chest");
         player.setPosition(previousPosition);
 
+        size_t disconnects = 0;
+        owner.getNetworkHandler().setSendHook([&](const std::vector<NetworkIdentifier> &, MinecraftPacketIds packet) {
+            if (packet == MinecraftPacketIds::Disconnect)
+                ++disconnects;
+            return true;
+        });
+        owner._disconnect(id, DisconnectReason::Timeout, "Timed out");
+        owner._disconnect(id, DisconnectReason::Kicked, "Repeated close");
+        require(disconnects == 1, "a pending disconnect sent another packet");
+        owner.getNetworkHandler().setSendHook(nullptr);
         ServerTickProbe::leave(owner, id);
         require(owner.getPlayers().find(id) == owner.getPlayers().end(), "the player stayed after leaving");
         require(chest.getViewerCount() == 0, "the chest still counts the player who left");

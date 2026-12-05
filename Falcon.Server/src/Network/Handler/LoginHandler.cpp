@@ -274,6 +274,8 @@ void LoginHandler::handleRequestNetworkSettings(ServerNetworkHandler &owner, con
     auto inserted = owner.getPlayers().try_emplace(id, id, owner.allocateRuntimeId(), &owner);
     ServerPlayer &player = inserted.first->second;
     player.setCodec(std::move(codec));
+    const PacketCodecContext &context = owner.getCodecContext(id);
+    owner.getNetworkHandler().setSessionCodecContext(id, &context);
 
     NetworkSettingsPacket settings;
     settings.mCompressionThreshold = owner.getProperties().getCompressionThreshold();
@@ -282,7 +284,7 @@ void LoginHandler::handleRequestNetworkSettings(ServerNetworkHandler &owner, con
     settings.mClientThrottleThreshold = 0;
     settings.mClientThrottleScalar = 0.0f;
 
-    owner.getNetworkHandler().send(id, settings, owner.getCodecContext(id));
+    owner.getNetworkHandler().send(id, settings, context);
 
     owner.getNetworkHandler().flush(id);
     const CompressedNetworkPeer::CompressionAlgorithm algorithm =

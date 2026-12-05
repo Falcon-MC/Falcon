@@ -766,7 +766,7 @@ int main() {
                 for (int32_t x = 100; x < 124; ++x) {
                     const int64_t hash = ChunkStreamHandler::packChunk(x, 100);
                     state.mInRadius.insert(hash);
-                    player.getSentChunks().insert(hash);
+                    player.rememberSentChunk(hash);
                     level.registerChunkLoader(player.getRuntimeId(), x, 100);
                     ChunkStreamHandler::invalidateChunk(player, hash);
                 }
@@ -787,7 +787,7 @@ int main() {
             player.setPosition(Vector3f(0, 140, 0));
             const int64_t kept = ChunkStreamHandler::packChunk(2, 0);
             state.mInRadius.insert(kept);
-            player.getSentChunks().insert(kept);
+            player.rememberSentChunk(kept);
             level.registerChunkLoader(player.getRuntimeId(), 2, 0);
             player.setPosition(Vector3f(8, 140, 8));
             ChunkStreamHandler::handleTeleport(handler, player);
@@ -811,7 +811,7 @@ int main() {
                 level.getChunk(x, 0).setPopulated(true);
                 const int64_t hash = ChunkStreamHandler::packChunk(x, 0);
                 state.mInRadius.insert(hash);
-                player.getSentChunks().insert(hash);
+                player.rememberSentChunk(hash);
                 ChunkStreamHandler::invalidateChunk(player, hash);
             }
             const size_t before = player.getSentChunkCount();
@@ -834,7 +834,7 @@ int main() {
                 level.getChunk(x, 0).setPopulated(true);
                 const int64_t hash = ChunkStreamHandler::packChunk(x, 0);
                 state.mInRadius.insert(hash);
-                player.getSentChunks().insert(hash);
+                player.rememberSentChunk(hash);
                 ChunkStreamHandler::invalidateChunk(player, hash);
             }
             const size_t before = player.getSentChunkCount();
@@ -1304,6 +1304,79 @@ int main() {
                     "Queued bytes were never released");
             network.stopIoThread();
         });
+        check("between-tick dispatch keeps later packets behind a deferred connection", [&]() {
+            RecordingListener listener;
+            auto connector = std::make_unique<FakeConnector>();
+            FakeConnector &connections = *connector;
+            NetworkHandler network{std::move(connector)};
+            network.addListener(&listener);
+            const NetworkIdentifier first("deferred", 1);
+            const NetworkIdentifier second("current", 2);
+            auto firstPeer = std::make_shared<FakePeer>();
+            auto secondPeer = std::make_shared<FakePeer>();
+            network.startIoThread();
+            connections.join(first, firstPeer);
+            connections.join(second, secondPeer);
+            pumpUntil(network, [&]() { return listener.mEvents.size() == 2; }, "Connections never opened");
+            listener.mEvents.clear();
+
+            const auto waitForPackets = [&](size_t packets) {
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+                while (network.getPendingInboundCount() < packets) {
+                    require(std::chrono::steady_clock::now() < deadline, "The peer's packets did not reach dispatch");
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+            };
+            const auto admitAll = [](const NetworkIdentifier &) { return true; };
+            firstPeer->deliver("first");
+            waitForPackets(1);
+            network.runEventsFor([&](const NetworkIdentifier &id) { return id == second; });
+            firstPeer->deliver("later");
+            secondPeer->deliver("independent");
+            waitForPackets(2);
+            network.runEventsFor(admitAll);
+            require(listener.mEvents == std::vector<std::string>{"data:independent"},
+                    "A later packet overtook the deferred packet");
+            firstPeer->deliver("next tick");
+            waitForPackets(1);
+            network.runEvents();
+            const std::vector<std::string> ordered{"data:independent", "data:first", "data:later", "data:next tick"};
+            require(listener.mEvents == ordered,
+                    "The tick changed the order of queued packets");
+
+            firstPeer->deliver("after drain");
+            waitForPackets(1);
+            network.runEventsFor(admitAll);
+            require(listener.mEvents.back() == "data:after drain", "A drained connection stayed deferred");
+            network.stopIoThread();
+        });
+        check("a saturated receive shard gives every peer a turn", [&]() {
+            RecordingListener listener;
+            auto connector = std::make_unique<FakeConnector>();
+            FakeConnector &connections = *connector;
+            NetworkHandler network{std::move(connector)};
+            network.addListener(&listener);
+
+            const size_t peers = 70;
+            const size_t shardMultiple = 840; // divisible by every supported shard count, from one to eight
+            const std::string name = "shard-pressure";
+            const size_t salt = NetworkIdentifier(name, 0).getHash();
+            for (size_t index = 0; index < peers; ++index) {
+                auto peer = std::make_shared<FakePeer>();
+                connections.join(NetworkIdentifier(name, salt ^ (index * shardMultiple)), peer);
+                const std::string payload = std::to_string(index);
+                for (size_t packet = 0; packet < 256; ++packet)
+                    peer->deliver(payload);
+            }
+            network.runEvents();
+            require(listener.mEvents.size() == peers, "The test connections did not open together");
+            listener.mEvents.clear();
+
+            for (int pass = 0; pass < 3; ++pass)
+                network.runEvents();
+            const std::unordered_set<std::string> seen(listener.mEvents.begin(), listener.mEvents.end());
+            require(seen.size() == peers, "A busy receive shard kept serving the same peers");
+        });
         check("a reply is read in the state enabled right after the packet it answers", [&]() {
             FakeConnector *connector = new FakeConnector();
             NetworkHandler network{std::unique_ptr<Connector>(connector)};
@@ -1363,20 +1436,101 @@ int main() {
             const std::string encoded = stream.getBuffer();
 
             network.send(client, std::string("spawn"));
+            pumpUntil(network, [&]() { return peer->packets().size() == 1; }, "Initial packet never reached client");
             network.cork();
             network.send(client, std::string("move"));
             network.sendToAll(std::string("chat"));
             network.sendToMany({client}, motion, handler.getCodecContext());
+            const std::reference_wrapper<const NetworkIdentifier> viewers[] = {std::cref(client)};
+            const NetworkHandler::BroadcastPacket packets[] = {{motion}};
+            require(network.sendCorkedToMany(viewers, packets, handler.getCodecContext()), "Corked send was rejected");
             network.send(client, motion, handler.getCodecContext());
+            require(network.getPendingOutboundBytes(client) == 4 + 3 * encoded.size(),
+                    "Unqueued corked bytes were missing from backpressure");
             network.uncork();
             network.sendToAll(std::string("tick"));
             network.send(client, std::string("disconnect"));
-            const std::vector<std::string> expected = {"spawn", "move", "chat", encoded, encoded, "tick",
+            const std::vector<std::string> expected = {"spawn", "move", "chat", encoded, encoded, encoded, "tick",
                                                        "disconnect"};
             pumpUntil(network, [&]() { return peer->packets().size() >= expected.size(); },
                       "Packets never reached the connection");
             network.stopIoThread();
             require(peer->packets() == expected, "Packets reached the connection out of order");
+            require(network.getPendingOutboundBytes(client) == 0, "Drained bytes still counted as pending");
+        });
+        check("crowded broadcasts share encoding and bound queued commands", [&]() {
+            class CountedMotion : public SetActorMotionPacket {
+            public:
+                void write(BinaryStream &stream, const PacketCodecContext &context) const override {
+                    ++mWrites;
+                    SetActorMotionPacket::write(stream, context);
+                }
+
+                mutable size_t mWrites = 0;
+            };
+
+            auto connector = std::make_unique<FakeConnector>();
+            const NetworkIdentifier first("audience", 1);
+            const NetworkIdentifier second("other-audience", 1);
+            auto firstPeer = std::make_shared<OrderPeer>();
+            auto secondPeer = std::make_shared<OrderPeer>();
+            connector->join(first, firstPeer);
+            connector->join(second, secondPeer);
+            NetworkHandler network(std::move(connector));
+            network.runEvents();
+            require(network.getConnectionCount() == 2, "Broadcast peers did not connect");
+
+            CountedMotion common;
+            CountedMotion onlySecond;
+            common.mRuntimeActorId = 7;
+            onlySecond.mRuntimeActorId = 8;
+            const PacketCodecContext &context = handler.getCodecContext();
+            BinaryStream commonStream;
+            BinaryStream secondStream;
+            common.writeWithHeader(commonStream, context);
+            onlySecond.writeWithHeader(secondStream, context);
+            const std::string commonBytes = commonStream.getBuffer();
+            const std::string secondBytes = secondStream.getBuffer();
+            common.mWrites = 0;
+            onlySecond.mWrites = 0;
+
+            const std::vector<NetworkIdentifier> audience = {first, second};
+            const std::reference_wrapper<const NetworkIdentifier> viewers[] = {std::cref(first), std::cref(second)};
+            const NetworkHandler::BroadcastPacket packets[] = {{common}, {onlySecond, &first}};
+            constexpr size_t broadcasts = 129;
+            std::vector<std::string> expectedFirst(1 + broadcasts, commonBytes);
+            std::vector<std::string> expectedSecond = {commonBytes};
+            network.cork();
+            network.sendToMany(audience, common, context);
+            for (size_t index = 0; index < broadcasts; ++index) {
+                require(network.sendCorkedToMany(viewers, packets, context), "Grouped send was rejected");
+                expectedSecond.push_back(commonBytes);
+                expectedSecond.push_back(secondBytes);
+            }
+            require(common.mWrites == broadcasts + 1 && onlySecond.mWrites == broadcasts,
+                    "Broadcasts encoded the same packet again for another viewer");
+            network.uncork();
+
+            require(network.getPendingOutboundCount() == 8, "Broadcasts were not grouped into bounded batches");
+            const size_t commonPending = expectedFirst.size() * commonBytes.size();
+            require(network.getPendingOutboundBytes(first) == commonPending
+                            && network.getPendingOutboundBytes(second) == commonPending + broadcasts * secondBytes.size(),
+                    "Pending bytes did not match each viewer's queued packets");
+            network.runEvents();
+            require(firstPeer->packets() == expectedFirst && secondPeer->packets() == expectedSecond,
+                    "Broadcast batches changed packet order or the excluded audience");
+            require(network.getPendingOutboundBytes(first) == 0 && network.getPendingOutboundBytes(second) == 0,
+                    "Broadcast batches left drained bytes pending");
+
+            network.closeConnection(second);
+            network.runEvents();
+            network.cork();
+            network.sendToMany(audience, common, context);
+            network.uncork();
+            network.runEvents();
+            expectedFirst.push_back(commonBytes);
+            require(firstPeer->packets() == expectedFirst && secondPeer->packets() == expectedSecond,
+                    "Closing one peer changed delivery to another peer with the same connection number");
         });
         handler.getPlayers().clear();
         host.stop();

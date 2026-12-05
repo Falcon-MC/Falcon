@@ -202,8 +202,6 @@ void LevelChunk::setBlock(int x, int32_t y, int z, const BlockState &state) {
         return;
 
     const int index = subChunkIndexFor(y);
-    mRandomTickDirtySections |= uint32_t{1} << index;
-    mNetworkSubChunkCount = -1;
     if (mWriteLog.mWrites != nullptr) {
         const BlockState &before = mSubChunks[index].getBlock(x, y & 15, z);
         mSubChunks[index].setBlock(x, y & 15, z, state);
@@ -212,6 +210,31 @@ void LevelChunk::setBlock(int x, int32_t y, int z, const BlockState &state) {
     } else {
         mSubChunks[index].setBlock(x, y & 15, z, state);
     }
+    _invalidatePrimaryBlockWrite(index);
+}
+
+void LevelChunk::fillBlockLayer(int32_t y, const BlockState &state) {
+    if (y < MIN_Y || y > MAX_Y)
+        return;
+
+    if (mWriteLog.mWrites != nullptr) {
+        for (int x = 0; x < 16; ++x) {
+            for (int z = 0; z < 16; ++z)
+                setBlock(x, y, z, state);
+        }
+        return;
+    }
+
+    _ensureUnpacked();
+    ++mNetworkRevision;
+    const int index = subChunkIndexFor(y);
+    mSubChunks[index].fillBlockLayer(y & 15, state);
+    _invalidatePrimaryBlockWrite(index);
+}
+
+void LevelChunk::_invalidatePrimaryBlockWrite(int index) {
+    mRandomTickDirtySections |= uint32_t{1} << index;
+    mNetworkSubChunkCount = -1;
     if (!mSubChunkNetworkValid.empty())
         mSubChunkNetworkValid[(size_t) index] = 0;
     for (auto &translated: mTranslatedSubChunkCache)

@@ -1439,7 +1439,7 @@ namespace {
         require(ghost != nullptr, "the custom entity did not spawn");
         auto *actor = dynamic_cast<PluginActor *>(reinterpret_cast<Actor *>(ghost));
         require(actor != nullptr, "the custom entity is not a plugin actor");
-        fixture.player->getSentChunks().insert(ChunkStreamHandler::packChunk(0, 0));
+        fixture.player->rememberSentChunk(ChunkStreamHandler::packChunk(0, 0));
         LevelChunk *chunk = fixture.level->peekChunkPtr(0, 0);
         require(chunk != nullptr, "the fixture's chunk is gone");
         chunk->setPopulated(true);

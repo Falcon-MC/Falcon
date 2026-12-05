@@ -27,6 +27,26 @@ namespace {
     const int GZIP_MEMORY_LEVEL = 8;
     const size_t DECOMPRESS_CHUNK_SIZE = 32768;
 
+    struct PlayerDataDeflater {
+        z_stream mStream{};
+        bool mInitialized = false;
+
+        ~PlayerDataDeflater() {
+            if (mInitialized)
+                deflateEnd(&mStream);
+        }
+
+        bool reset() {
+            if (mInitialized)
+                return deflateReset(&mStream) == Z_OK;
+
+            mStream = {};
+            mInitialized = deflateInit2(&mStream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, GZIP_WINDOW_BITS, GZIP_MEMORY_LEVEL,
+                                        Z_DEFAULT_STRATEGY) == Z_OK;
+            return mInitialized;
+        }
+    };
+
     bool validXuid(const std::string &xuid) {
         return !xuid.empty() && xuid.size() <= 20 && xuid.find_first_not_of("0123456789") == std::string::npos;
     }
@@ -75,14 +95,12 @@ std::string PlayerDataProvider::_getPlayerDataPath(const std::string &name) cons
 }
 
 bool PlayerDataProvider::_gzipCompress(const std::string &input, std::string &output) {
-    z_stream stream;
-    std::memset(&stream, 0, sizeof(stream));
-
-    if (deflateInit2(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, GZIP_WINDOW_BITS, GZIP_MEMORY_LEVEL,
-                     Z_DEFAULT_STRATEGY)
-        != Z_OK)
+    // Player files have independent gzip streams. Keep the work buffers across saves on this thread.
+    static thread_local PlayerDataDeflater deflater;
+    if (!deflater.reset())
         return false;
 
+    z_stream &stream = deflater.mStream;
     output.resize(deflateBound(&stream, (uLong) input.size()) + 32);
 
     stream.next_in = (Bytef *) input.data();
@@ -92,7 +110,6 @@ bool PlayerDataProvider::_gzipCompress(const std::string &input, std::string &ou
 
     const int result = deflate(&stream, Z_FINISH);
     const size_t written = output.size() - stream.avail_out;
-    deflateEnd(&stream);
 
     if (result != Z_STREAM_END)
         return false;
