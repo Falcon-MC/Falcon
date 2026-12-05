@@ -4,6 +4,7 @@
 #include "Network/Handler/ChunkStreamHandler.h"
 #include "Network/Handler/ChatHandler.h"
 #include "Network/Handler/BlockActionHandler.h"
+#include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/MovePlayerPacket.h"
 #include "Protocol/Packets/SetActorMotionPacket.h"
@@ -334,6 +335,15 @@ namespace {
         viewer.setPosition(inChunk(4, 0));
         owner.updateActorVisibility();
         require(!visible(), "leaving the actor range did not hide the item");
+
+        require(!ItemActorHandler::viewerNeedsRefresh(owner, viewer), "unchanged item view requested a full refresh");
+        const int64_t distant = ChunkStreamHandler::packChunk(10, 10);
+        viewer.getSentChunks().insert(distant);
+        require(!ItemActorHandler::viewerNeedsRefresh(owner, viewer), "an unrelated chunk invalidated the item view");
+        viewer.getSentChunks().erase(distant);
+        viewer.getSentChunks().insert(ChunkStreamHandler::packChunk(4, 0));
+        require(ItemActorHandler::viewerNeedsRefresh(owner, viewer), "equal-sized chunk changes left a stale item view");
+        require(!ItemActorHandler::viewerNeedsRefresh(owner, viewer), "the refreshed view was not reused");
     }
 
     void gameOffsets() {

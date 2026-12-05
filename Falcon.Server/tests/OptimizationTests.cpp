@@ -1385,6 +1385,70 @@ int main() {
             require(peer->packets() == expected, "Packets reached the connection out of order");
             require(network.getPendingOutboundBytes(client) == 0, "Drained bytes still counted as pending");
         });
+        check("crowded broadcasts share encoding and bound queued commands", [&]() {
+            class CountedMotion : public SetActorMotionPacket {
+            public:
+                void write(BinaryStream &stream, const PacketCodecContext &context) const override {
+                    ++mWrites;
+                    SetActorMotionPacket::write(stream, context);
+                }
+
+                mutable size_t mWrites = 0;
+            };
+
+            auto connector = std::make_unique<FakeConnector>();
+            const NetworkIdentifier first("audience", 1);
+            const NetworkIdentifier second("audience", 2);
+            auto firstPeer = std::make_shared<OrderPeer>();
+            auto secondPeer = std::make_shared<OrderPeer>();
+            connector->join(first, firstPeer);
+            connector->join(second, secondPeer);
+            NetworkHandler network(std::move(connector));
+            network.runEvents();
+            require(network.getConnectionCount() == 2, "Broadcast peers did not connect");
+
+            CountedMotion common;
+            CountedMotion onlySecond;
+            common.mRuntimeActorId = 7;
+            onlySecond.mRuntimeActorId = 8;
+            const PacketCodecContext &context = handler.getCodecContext();
+            BinaryStream commonStream;
+            BinaryStream secondStream;
+            common.writeWithHeader(commonStream, context);
+            onlySecond.writeWithHeader(secondStream, context);
+            const std::string commonBytes = commonStream.getBuffer();
+            const std::string secondBytes = secondStream.getBuffer();
+            common.mWrites = 0;
+            onlySecond.mWrites = 0;
+
+            const std::vector<NetworkIdentifier> audience = {first, second};
+            const std::reference_wrapper<const NetworkIdentifier> viewers[] = {std::cref(first), std::cref(second)};
+            const NetworkHandler::BroadcastPacket packets[] = {{common}, {onlySecond, &first}};
+            constexpr size_t broadcasts = 129;
+            std::vector<std::string> expectedFirst(1 + broadcasts, commonBytes);
+            std::vector<std::string> expectedSecond = {commonBytes};
+            network.cork();
+            network.sendToMany(audience, common, context);
+            for (size_t index = 0; index < broadcasts; ++index) {
+                require(network.sendCorkedToMany(viewers, packets, context), "Grouped send was rejected");
+                expectedSecond.push_back(commonBytes);
+                expectedSecond.push_back(secondBytes);
+            }
+            require(common.mWrites == broadcasts + 1 && onlySecond.mWrites == broadcasts,
+                    "Broadcasts encoded the same packet again for another viewer");
+            network.uncork();
+
+            require(network.getPendingOutboundCount() == 8, "Broadcasts were not grouped into bounded batches");
+            const size_t commonPending = expectedFirst.size() * commonBytes.size();
+            require(network.getPendingOutboundBytes(first) == commonPending
+                            && network.getPendingOutboundBytes(second) == commonPending + broadcasts * secondBytes.size(),
+                    "Pending bytes did not match each viewer's queued packets");
+            network.runEvents();
+            require(firstPeer->packets() == expectedFirst && secondPeer->packets() == expectedSecond,
+                    "Broadcast batches changed packet order or the excluded audience");
+            require(network.getPendingOutboundBytes(first) == 0 && network.getPendingOutboundBytes(second) == 0,
+                    "Broadcast batches left drained bytes pending");
+        });
         handler.getPlayers().clear();
         host.stop();
         ServerPaths::setRoot(previousRoot);

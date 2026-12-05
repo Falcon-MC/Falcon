@@ -41,6 +41,19 @@ namespace {
                                             owner.createItemStack("minecraft:diamond", 4), Vector3f(), 0);
         require(dropped != nullptr, "could not create the dropped stack");
 
+        auto &pickup = owner.getEventBus().before().mPlayerPickupItem;
+        int offeredCount = 0;
+        const uint32_t subscription = pickup.subscribe([&](PlayerPickupItemBeforeEvent &event) {
+            offeredCount = event.mItem.mCount;
+            event.cancel();
+        });
+        ItemActorHandler::tickItemActors(owner);
+        pickup.unsubscribe(subscription);
+        require(offeredCount == 1, "the pickup hook was not offered the available inventory space");
+        require(inventory.getItem(0).mCount == 63 && owner.getItemEntities().size() == 1
+                        && dropped->getItem().mCount == 4,
+                "cancelling the pickup changed the inventory or the dropped stack");
+
         ItemActorHandler::tickItemActors(owner);
 
         require(inventory.getItem(0).mCount == 64, "the available inventory slot was not filled");
