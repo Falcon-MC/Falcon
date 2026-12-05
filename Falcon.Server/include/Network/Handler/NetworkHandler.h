@@ -357,6 +357,7 @@ private:
     void _reportFailure(Connection &connection);
 
     void _dispatch(InboundEvent &event);
+    void _defer(InboundEvent &&event);
 
     Profiler *mProfiler = nullptr;
     std::vector<std::unique_ptr<Connector>> mConnectors;
@@ -380,8 +381,8 @@ private:
 
     TaskQueue<InboundEvent> mInbound;
     // held back by runEventsFor; a connection with one held keeps all its later events behind it
-    std::vector<InboundEvent> mDeferred;
-    std::unordered_set<NetworkIdentifier, NetworkIdentifier::Hasher> mDeferredIds;
+    std::deque<InboundEvent> mDeferred;
+    std::unordered_map<NetworkIdentifier, size_t, NetworkIdentifier::Hasher> mDeferredIds;
     struct OutboundSession {
         std::shared_ptr<std::atomic<size_t>> mPendingBytes = std::make_shared<std::atomic<size_t>>(0);
         size_t mShard = 0;

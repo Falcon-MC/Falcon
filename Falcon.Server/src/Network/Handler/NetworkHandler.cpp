@@ -857,31 +857,39 @@ void NetworkHandler::runEvents() {
     std::vector<InboundEvent> events;
     {
         ProfilerScopedSection drainSection(*mProfiler, ProfilerSection::NetworkDrain, profiling);
-        events.swap(mDeferred);
-        mDeferredIds.clear();
-        std::vector<InboundEvent> drained = mInbound.drain();
-        events.insert(events.end(), std::make_move_iterator(drained.begin()), std::make_move_iterator(drained.end()));
+        events = mInbound.drain();
     }
 
     const bool timeBound = ioRunning && mCorked.load(std::memory_order_relaxed)
                            && std::this_thread::get_id() == mCorkThread;
     const auto deadline = std::chrono::steady_clock::now() + MAX_INBOUND_DISPATCH_TIME;
     size_t processed = 0;
-    bool hasBudget = true;
-    for (InboundEvent &event: events) {
-        if (hasBudget && (processed == EVENTS_PER_PASS
-                          || (timeBound && processed != 0 && processed % EVENTS_PER_TIME_CHECK == 0
-                              && std::chrono::steady_clock::now() >= deadline)))
-            hasBudget = false;
+    const auto hasBudget = [&] {
+        return processed < EVENTS_PER_PASS
+               && (!timeBound || processed == 0 || processed % EVENTS_PER_TIME_CHECK != 0
+                   || std::chrono::steady_clock::now() < deadline);
+    };
 
-        if (hasBudget) {
-            _dispatch(event);
+    // Work left by an earlier pass keeps its place and per-connection count until dispatched.
+    while (!mDeferred.empty() && hasBudget()) {
+        InboundEvent event = std::move(mDeferred.front());
+        mDeferred.pop_front();
+        const auto count = mDeferredIds.find(event.mId);
+        if (--count->second == 0)
+            mDeferredIds.erase(count);
+        _dispatch(event);
+        ++processed;
+    }
+    size_t index = 0;
+    // The earlier loop may have stopped on the deadline. Keep the remaining order even if the clock advances.
+    if (mDeferred.empty()) {
+        for (; index < events.size() && hasBudget(); ++index) {
+            _dispatch(events[index]);
             ++processed;
-        } else {
-            mDeferredIds.insert(event.mId);
-            mDeferred.push_back(std::move(event));
         }
     }
+    for (; index < events.size(); ++index)
+        _defer(std::move(events[index]));
 }
 
 void NetworkHandler::runEventsFor(const std::function<bool(const NetworkIdentifier &)> &admit) {
@@ -892,14 +900,18 @@ void NetworkHandler::runEventsFor(const std::function<bool(const NetworkIdentifi
     size_t processed = 0;
     for (InboundEvent &event: events) {
         if (processed == EVENTS_PER_PASS || mDeferredIds.count(event.mId) != 0 || !admit(event.mId)) {
-            mDeferredIds.insert(event.mId);
-            mDeferred.push_back(std::move(event));
+            _defer(std::move(event));
             continue;
         }
 
         _dispatch(event);
         ++processed;
     }
+}
+
+void NetworkHandler::_defer(InboundEvent &&event) {
+    ++mDeferredIds[event.mId];
+    mDeferred.push_back(std::move(event));
 }
 
 void NetworkHandler::_dispatch(InboundEvent &event) {

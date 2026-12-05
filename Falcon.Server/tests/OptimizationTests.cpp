@@ -1304,6 +1304,52 @@ int main() {
                     "Queued bytes were never released");
             network.stopIoThread();
         });
+        check("between-tick dispatch keeps later packets behind a deferred connection", [&]() {
+            RecordingListener listener;
+            auto connector = std::make_unique<FakeConnector>();
+            FakeConnector &connections = *connector;
+            NetworkHandler network{std::move(connector)};
+            network.addListener(&listener);
+            const NetworkIdentifier first("deferred", 1);
+            const NetworkIdentifier second("current", 2);
+            auto firstPeer = std::make_shared<FakePeer>();
+            auto secondPeer = std::make_shared<FakePeer>();
+            network.startIoThread();
+            connections.join(first, firstPeer);
+            connections.join(second, secondPeer);
+            pumpUntil(network, [&]() { return listener.mEvents.size() == 2; }, "Connections never opened");
+            listener.mEvents.clear();
+
+            const auto waitForPackets = [&](size_t packets) {
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+                while (network.getPendingInboundCount() < packets) {
+                    require(std::chrono::steady_clock::now() < deadline, "The peer's packets did not reach dispatch");
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+            };
+            const auto admitAll = [](const NetworkIdentifier &) { return true; };
+            firstPeer->deliver("first");
+            waitForPackets(1);
+            network.runEventsFor([&](const NetworkIdentifier &id) { return id == second; });
+            firstPeer->deliver("later");
+            secondPeer->deliver("independent");
+            waitForPackets(2);
+            network.runEventsFor(admitAll);
+            require(listener.mEvents == std::vector<std::string>{"data:independent"},
+                    "A later packet overtook the deferred packet");
+            firstPeer->deliver("next tick");
+            waitForPackets(1);
+            network.runEvents();
+            const std::vector<std::string> ordered{"data:independent", "data:first", "data:later", "data:next tick"};
+            require(listener.mEvents == ordered,
+                    "The tick changed the order of queued packets");
+
+            firstPeer->deliver("after drain");
+            waitForPackets(1);
+            network.runEventsFor(admitAll);
+            require(listener.mEvents.back() == "data:after drain", "A drained connection stayed deferred");
+            network.stopIoThread();
+        });
         check("a reply is read in the state enabled right after the packet it answers", [&]() {
             FakeConnector *connector = new FakeConnector();
             NetworkHandler network{std::unique_ptr<Connector>(connector)};
