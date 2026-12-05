@@ -152,6 +152,16 @@ public:
         return getBool("enable-natural-spawning");
     }
 
+    // false: nether portals still light, but standing in one in the Overworld takes nobody to the Nether
+    bool getEnableNether() const {
+        return getBool("enable-nether");
+    }
+
+    // false: end portals still open, but stepping in one outside the End takes nobody to the End
+    bool getEnableEnd() const {
+        return getBool("enable-end");
+    }
+
     bool getEnableLanVisibility() const {
         return getBool("enable-lan-visibility");
     }
