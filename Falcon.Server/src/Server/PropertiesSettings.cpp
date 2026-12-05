@@ -72,6 +72,8 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
             {"enable-redstone", "true", PropertyKind::Bool, 0, 0, nullptr},
             {"enable-mob-ai", "true", PropertyKind::Bool, 0, 0, nullptr},
             {"enable-natural-spawning", "true", PropertyKind::Bool, 0, 0, nullptr},
+            {"enable-nether", "true", PropertyKind::Bool, 0, 0, nullptr},
+            {"enable-end", "true", PropertyKind::Bool, 0, 0, nullptr},
             {"enable-lan-visibility", "true", PropertyKind::Bool, 0, 0, nullptr},
             {"view-distance", "32", PropertyKind::Int, 4, 96, nullptr},
             {"tick-distance", "4", PropertyKind::Int, 4, 12, nullptr},
