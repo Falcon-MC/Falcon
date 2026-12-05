@@ -26,13 +26,13 @@ int main() {
     check(SkinCodec::readSkin(serverReader).mTrusted, "server update lost the skin trust state");
     check(serverReader.getString() == "new" && serverReader.getString() == "old",
           "server update lost its skin names");
-    check(serverReader.getBool() && serverReader.feof(), "server update lost the trailing trust flag");
+    check(serverReader.feof(), "server update must end after the skin names");
 
     packet.mClientAuthored = true;
     BinaryStream clientUpdate;
     packet.write(clientUpdate, context);
-    check(clientUpdate.getBuffer().size() + 5 == serverUpdate.getBuffer().size(),
-          "client update must omit the trailing bool and write an empty trust string");
+    check(clientUpdate.getBuffer().size() + 4 == serverUpdate.getBuffer().size(),
+          "client update must write an empty trust string");
     ReadOnlyBinaryStream clientReader(clientUpdate.getBuffer());
     packet.read(clientReader, context);
     check(!packet.mSkin.mTrusted && !packet.mTrustedSkin && clientReader.feof(),
