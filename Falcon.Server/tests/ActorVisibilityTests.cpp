@@ -28,6 +28,13 @@
 #include <utility>
 #include <vector>
 
+class ServerTickProbe {
+public:
+    static bool refreshedVisibility(const ServerNetworkHandler &owner, const ServerPlayer &player) {
+        return owner.mPlayerVisibility.at(player.getRuntimeId()).mRefresh;
+    }
+};
+
 namespace {
     void require(bool condition, const char *message) {
         if (!condition)
@@ -291,6 +298,47 @@ namespace {
         owner.getNetworkHandler().setOutboundFilter(nullptr);
     }
 
+    void visibilityOnDeparture() {
+        ServerNetworkHandler owner("Visibility on departure", "", 1);
+        Level &level = owner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
+        level.setOwner(&owner);
+        level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+        const auto addPlayer = [&](uint64_t runtimeId) -> ServerPlayer & {
+            const NetworkIdentifier id("visibility", runtimeId);
+            ServerPlayer &player = owner.getPlayers().try_emplace(id, id, runtimeId).first->second;
+            player.getAttributes() = ActorAttributes::createPlayerDefaults();
+            player.moveToLevel(level);
+            player.setLoginState(ServerPlayer::LoginState::Spawned);
+            player.setPosition(Vector3f(1.5f, 64.0f, 1.5f));
+            player.setUuid(std::to_string(runtimeId));
+            return player;
+        };
+        ServerPlayer &viewer = addPlayer(100);
+        ServerPlayer &survivor = addPlayer(101);
+        ServerPlayer &first = addPlayer(102);
+        ServerPlayer &second = addPlayer(103);
+        owner.getNetworkHandler().setOutboundFilter([](const NetworkIdentifier &, std::string &) { return false; });
+        owner.updatePlayerVisibility();
+        auto &visible = viewer.getVisiblePlayers();
+        require(visible.size() == 3, "viewer must begin with three visible players");
+
+        const auto disconnect = [&](ServerPlayer &player) {
+            const NetworkIdentifier id = player.getNetworkIdentifier();
+            owner.despawnPlayerForViewers(player);
+            owner.erasePlayer(id);
+            owner.updatePlayerVisibility();
+        };
+        disconnect(first);
+        require(visible.size() == 2 && visible.count(102) == 0, "first departing player remained visible");
+        require(!ServerTickProbe::refreshedVisibility(owner, viewer), "departure forced a full viewer refresh");
+
+        visible.erase(survivor.getRuntimeId());
+        disconnect(second);
+        require(visible.size() == 1 && visible.count(survivor.getRuntimeId()) == 1,
+                "departure hid an unrelated visibility change");
+        owner.getNetworkHandler().setOutboundFilter(nullptr);
+    }
+
     void itemVisibilityTransitions() {
         ServerNetworkHandler owner("Item visibility", "", 1);
         Level &level = owner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
@@ -407,6 +455,7 @@ int main() {
 
     check("movement batching preserves remote recipients and per-viewer hooks", movementRecipients);
     check("visibility follows chunk, login, dimension and hide transitions", visibilityTransitions);
+    check("a departure preserves cached visibility and pending refreshes", visibilityOnDeparture);
     check("item visibility follows item movement and changes to a stationary viewer's chunks", itemVisibilityTransitions);
     check("a player keeps its own packets after a same-tick teleport", selfDeliveryAfterTeleport);
     ServerPaths::setRoot(originalRoot);

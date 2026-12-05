@@ -273,12 +273,17 @@ void ServerNetworkHandler::sendToPlayerViewers(const ServerPlayer &player, const
 }
 
 void ServerNetworkHandler::despawnPlayerForViewers(ServerPlayer &player) {
+    const uint64_t runtimeId = player.getRuntimeId();
     for (auto &entry: mPlayers) {
         ServerPlayer &viewer = entry.second;
-        if (&viewer == &player)
+        if (&viewer == &player || viewer.getVisiblePlayers().erase(runtimeId) == 0)
             continue;
 
-        if (viewer.getVisiblePlayers().erase(player.getRuntimeId()) != 0 && viewer.isSpawned())
+        // a known departure only deletes this target; preserve any earlier untracked change
+        const auto cached = mPlayerVisibility.find(viewer.getRuntimeId());
+        if (cached != mPlayerVisibility.end() && cached->second.mVisibleCount == viewer.getVisiblePlayers().size() + 1)
+            --cached->second.mVisibleCount;
+        if (viewer.isSpawned())
             _sendPlayerRemove(viewer, player);
     }
 }
