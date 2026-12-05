@@ -394,6 +394,25 @@ void NetworkHandler::send(const NetworkIdentifier &id, const Packet &packet, con
     _queueData(id, data, _toPeerReliability(packet), _toPeerCompressibility(packet));
 }
 
+NetworkHandler::OutboundSession *NetworkHandler::_findBroadcastSession(const NetworkIdentifier &id, bool corked) {
+    if (!corked || id.getType() != NetworkIdentifier::Type::NetherNet) {
+        const auto session = mOutboundSessions.find(id);
+        return session == mOutboundSessions.end() ? nullptr : &session->second;
+    }
+
+    // The connection number picks a slot. Peers can reuse the same number, so check the full identity.
+    BroadcastSession &cached = mBroadcastSessions[id.getConnectionID() % mBroadcastSessions.size()];
+    if (cached.mId != nullptr && *cached.mId == id)
+        return cached.mSession;
+
+    const auto session = mOutboundSessions.find(id);
+    if (session == mOutboundSessions.end())
+        return nullptr;
+
+    cached = {&session->first, &session->second};
+    return cached.mSession;
+}
+
 template <typename Recipients>
 void NetworkHandler::_sendToMany(const Recipients &ids, const Packet &packet, const PacketCodecContext &context) {
     // same-protocol sessions share a codec context: most recipients reuse one encoding
@@ -409,8 +428,8 @@ void NetworkHandler::_sendToMany(const Recipients &ids, const Packet &packet, co
     for (const NetworkIdentifier &id: ids) {
         if (isLocalSession(id))
             continue;
-        const auto target = mOutboundSessions.find(id);
-        const PacketCodecContext *own = target != mOutboundSessions.end() ? target->second.mCodecContext : nullptr;
+        OutboundSession *target = _findBroadcastSession(id, corked);
+        const PacketCodecContext *own = target != nullptr ? target->mCodecContext : nullptr;
         if (own == nullptr && mContextResolver)
             own = mContextResolver(id);
         const PacketCodecContext &session = own != nullptr ? *own : context;
@@ -436,8 +455,8 @@ void NetworkHandler::_sendToMany(const Recipients &ids, const Packet &packet, co
         if (data == nullptr)
             continue;
 
-        if (corked && !mOutboundFilter && target != mOutboundSessions.end()) {
-            _appendCorkedPacket(id, target->second, *data, reliability, compressibility);
+        if (corked && !mOutboundFilter && target != nullptr) {
+            _appendCorkedPacket(id, *target, *data, reliability, compressibility);
             continue;
         }
 
@@ -497,8 +516,8 @@ bool NetworkHandler::sendCorkedToMany(std::span<const std::reference_wrapper<con
     for (const NetworkIdentifier &id: ids) {
         if (isLocalSession(id))
             continue;
-        const auto target = mOutboundSessions.find(id);
-        if (target == mOutboundSessions.end()) {
+        OutboundSession *target = _findBroadcastSession(id, corked);
+        if (target == nullptr) {
             for (const BroadcastPacket &packet: packets) {
                 if (packet.mExcept == nullptr || id != *packet.mExcept)
                     send(id, packet.mPacket, context);
@@ -506,7 +525,7 @@ bool NetworkHandler::sendCorkedToMany(std::span<const std::reference_wrapper<con
             continue;
         }
 
-        const PacketCodecContext *own = target->second.mCodecContext;
+        const PacketCodecContext *own = target->mCodecContext;
         if (own == nullptr && mContextResolver)
             own = mContextResolver(id);
         const PacketCodecContext &session = own != nullptr ? *own : context;
@@ -535,7 +554,7 @@ bool NetworkHandler::sendCorkedToMany(std::span<const std::reference_wrapper<con
             const CorkedPackets::Packet &frame = encoding->second[index];
             const NetworkIdentifier *except = packets[index].mExcept;
             if (frame.mData != nullptr && (except == nullptr || id != *except))
-                _appendCorkedPacket(id, target->second, *frame.mData, frame.mReliability, frame.mCompressibility);
+                _appendCorkedPacket(id, *target, *frame.mData, frame.mReliability, frame.mCompressibility);
         }
     }
     return true;
@@ -932,6 +951,11 @@ void NetworkHandler::_dispatch(InboundEvent &event) {
             ProfilerScopedSection section(*mProfiler, ProfilerSection::NetworkConnection, profiling);
             for (Listener *listener: mListeners)
                 listener->onConnectionClosed(event.mId, event.mReason, event.mData);
+            if (event.mId.getType() == NetworkIdentifier::Type::NetherNet) {
+                BroadcastSession &cached = mBroadcastSessions[event.mId.getConnectionID() % mBroadcastSessions.size()];
+                if (cached.mId != nullptr && *cached.mId == event.mId)
+                    cached = {};
+            }
             mOutboundSessions.erase(event.mId);
             break;
         }

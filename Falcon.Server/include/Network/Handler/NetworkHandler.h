@@ -9,6 +9,7 @@
 #include "Protocol/MinecraftPacketIds.h"
 #include "Server/Profiler.h"
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -358,6 +359,7 @@ private:
 
     void _dispatch(InboundEvent &event);
     void _defer(InboundEvent &&event);
+    OutboundSession *_findBroadcastSession(const NetworkIdentifier &id, bool corked);
 
     Profiler *mProfiler = nullptr;
     std::vector<std::unique_ptr<Connector>> mConnectors;
@@ -394,6 +396,11 @@ private:
 
     // main thread view: from the Opened event to the Closed one
     std::unordered_map<NetworkIdentifier, OutboundSession, NetworkIdentifier::Hasher> mOutboundSessions;
+    struct BroadcastSession {
+        const NetworkIdentifier *mId = nullptr;
+        OutboundSession *mSession = nullptr;
+    };
+    std::array<BroadcastSession, 4096> mBroadcastSessions{};
 
     std::atomic<bool> mIoRunning;
     std::atomic<size_t> mConnectionCount;

@@ -1444,7 +1444,7 @@ int main() {
 
             auto connector = std::make_unique<FakeConnector>();
             const NetworkIdentifier first("audience", 1);
-            const NetworkIdentifier second("audience", 2);
+            const NetworkIdentifier second("other-audience", 1);
             auto firstPeer = std::make_shared<OrderPeer>();
             auto secondPeer = std::make_shared<OrderPeer>();
             connector->join(first, firstPeer);
@@ -1494,6 +1494,16 @@ int main() {
                     "Broadcast batches changed packet order or the excluded audience");
             require(network.getPendingOutboundBytes(first) == 0 && network.getPendingOutboundBytes(second) == 0,
                     "Broadcast batches left drained bytes pending");
+
+            network.closeConnection(second);
+            network.runEvents();
+            network.cork();
+            network.sendToMany(audience, common, context);
+            network.uncork();
+            network.runEvents();
+            expectedFirst.push_back(commonBytes);
+            require(firstPeer->packets() == expectedFirst && secondPeer->packets() == expectedSecond,
+                    "Closing one peer changed delivery to another peer with the same connection number");
         });
         handler.getPlayers().clear();
         host.stop();
