@@ -104,6 +104,7 @@ void NetworkHandler::disconnect() {
 
     for (std::unique_ptr<Shard> &shard: mShards) {
         shard->mConnections.clear();
+        shard->mNextRead.reset();
         shard->mBacklog.clear();
     }
     mLive.clear();
@@ -761,8 +762,16 @@ void NetworkHandler::_pumpControl() {
 void NetworkHandler::_pumpShard(Shard &shard, bool bounded) {
     std::string data;
 
-    // read first: a transport holds off its own threads while a receive queue is full
-    for (auto &entry: shard.mConnections) {
+    auto next = shard.mNextRead ? shard.mConnections.find(*shard.mNextRead) : shard.mConnections.begin();
+    if (next == shard.mConnections.end())
+        next = shard.mConnections.begin();
+    const NetworkIdentifier *waiting = nullptr;
+
+    // When the shard fills, give the first waiting peer the next turn. Each peer still reads in wire order.
+    for (size_t remaining = shard.mConnections.size(); remaining != 0; --remaining) {
+        auto &entry = *next++;
+        if (next == shard.mConnections.end())
+            next = shard.mConnections.begin();
         if (entry.second->isFailureReported())
             continue;
         NetworkPeer *peer = entry.second->getBatchedPeer();
@@ -772,8 +781,12 @@ void NetworkHandler::_pumpShard(Shard &shard, bool bounded) {
         // a transport can throw for one connection (data channel closing mid-send): drop it, not the server
         try {
             for (size_t count = 0; count < READS_PER_CONNECTION
-                                   && hasRoom(*usage, SESSION_QUEUE_PACKETS, SESSION_QUEUE_BYTES)
-                                   && hasRoom(shard.mInboundUsage, SHARD_QUEUE_PACKETS, SHARD_QUEUE_BYTES); ++count) {
+                                   && hasRoom(*usage, SESSION_QUEUE_PACKETS, SESSION_QUEUE_BYTES); ++count) {
+                if (!hasRoom(shard.mInboundUsage, SHARD_QUEUE_PACKETS, SHARD_QUEUE_BYTES)) {
+                    if (waiting == nullptr)
+                        waiting = count == 0 ? &entry.first : &next->first;
+                    break;
+                }
                 if (peer->receivePacket(data) != NetworkPeer::DataStatus::HasData)
                     break;
                 if (data.size() > MAX_INBOUND_PACKET_BYTES) {
@@ -800,6 +813,10 @@ void NetworkHandler::_pumpShard(Shard &shard, bool bounded) {
         if (failed || entry.second->getBatchedPeer()->hasFailed() || entry.second->getEncryptedPeer()->hasFailed())
             _reportFailure(*entry.second);
     }
+    if (waiting == nullptr)
+        shard.mNextRead.reset();
+    else if (!shard.mNextRead || *shard.mNextRead != *waiting)
+        shard.mNextRead = *waiting;
 
     const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
     if (now >= shard.mPingRefresh) {

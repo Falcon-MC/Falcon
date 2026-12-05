@@ -1350,6 +1350,33 @@ int main() {
             require(listener.mEvents.back() == "data:after drain", "A drained connection stayed deferred");
             network.stopIoThread();
         });
+        check("a saturated receive shard gives every peer a turn", [&]() {
+            RecordingListener listener;
+            auto connector = std::make_unique<FakeConnector>();
+            FakeConnector &connections = *connector;
+            NetworkHandler network{std::move(connector)};
+            network.addListener(&listener);
+
+            const size_t peers = 70;
+            const size_t shardMultiple = 840; // divisible by every supported shard count, from one to eight
+            const std::string name = "shard-pressure";
+            const size_t salt = NetworkIdentifier(name, 0).getHash();
+            for (size_t index = 0; index < peers; ++index) {
+                auto peer = std::make_shared<FakePeer>();
+                connections.join(NetworkIdentifier(name, salt ^ (index * shardMultiple)), peer);
+                const std::string payload = std::to_string(index);
+                for (size_t packet = 0; packet < 256; ++packet)
+                    peer->deliver(payload);
+            }
+            network.runEvents();
+            require(listener.mEvents.size() == peers, "The test connections did not open together");
+            listener.mEvents.clear();
+
+            for (int pass = 0; pass < 3; ++pass)
+                network.runEvents();
+            const std::unordered_set<std::string> seen(listener.mEvents.begin(), listener.mEvents.end());
+            require(seen.size() == peers, "A busy receive shard kept serving the same peers");
+        });
         check("a reply is read in the state enabled right after the packet it answers", [&]() {
             FakeConnector *connector = new FakeConnector();
             NetworkHandler network{std::unique_ptr<Connector>(connector)};
