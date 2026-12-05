@@ -84,11 +84,31 @@ namespace {
                 "an uncompressed algorithm got a compressed form");
         require(shared.getPacket() == std::string(4096, 'x'), "the packet bytes changed");
     }
+
+    void frameSizesAndSuccessiveBatches() {
+        auto wire = std::make_shared<LoopPeer>(false);
+        BatchedNetworkPeer batched(wire);
+        const std::string shortFrame(127, 's');
+        const std::string longFrame(128, 'l');
+        const auto send = [&](const std::string &frame) {
+            batched.sendPacket(frame, NetworkPeer::Reliability::ReliableOrdered, Compressibility::Compressible);
+        };
+
+        send(shortFrame);
+        send(longFrame);
+        batched.flush();
+        send("next batch");
+        batched.flush();
+        require(wire->mSent.size() == 2 && wire->mSent.front().size() == 258, "the frame lengths changed");
+        require(receiveAll(batched) == std::vector<std::string>{shortFrame, longFrame, "next batch"},
+                "the receiver lost a frame or repeated a frame from the previous batch");
+    }
 }
 
 int main() {
     try {
         compressesOnce();
+        frameSizesAndSuccessiveBatches();
         roundTrip(false, CompressedNetworkPeer::CompressionAlgorithm::ZLib, 1);
         roundTrip(true, CompressedNetworkPeer::CompressionAlgorithm::ZLib, 1);
         roundTrip(false, CompressedNetworkPeer::CompressionAlgorithm::Snappy, 1);
