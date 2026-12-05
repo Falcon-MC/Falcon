@@ -5,6 +5,10 @@
 #include "Core/Utility/BinaryStream.h"
 #include "Core/Utility/ReadOnlyBinaryStream.h"
 
+namespace {
+    constexpr size_t MAX_RETAINED_BATCH_FRAMES = 64;
+}
+
 BatchedNetworkPeer::BatchedNetworkPeer(std::shared_ptr<NetworkPeer> peer)
         : mPeer(std::move(peer)), mBatchReliability(Reliability::ReliableOrdered),
           mBatchCompressibility(Compressibility::Compressible) {}
@@ -87,12 +91,15 @@ NetworkPeer::DataStatus BatchedNetworkPeer::receivePacket(std::string &outData) 
     if (mFailed) return DataStatus::NoData;
     if (mIncomingIndex == mIncomingPackets.size()) {
         mIncomingBatch.clear();
-        mIncomingPackets.clear();
+        if (mIncomingPackets.capacity() > MAX_RETAINED_BATCH_FRAMES)
+            decltype(mIncomingPackets)().swap(mIncomingPackets);
+        else
+            mIncomingPackets.clear();
         mIncomingIndex = 0;
         std::string batch;
         if (mPeer->receivePacket(batch) == DataStatus::NoData) return DataStatus::NoData;
         if (!_unbatch(std::move(batch))) {
-            mIncomingPackets.clear();
+            decltype(mIncomingPackets)().swap(mIncomingPackets);
             mFailed = true;
             return DataStatus::NoData;
         }

@@ -102,6 +102,17 @@ namespace {
         require(wire->mSent.size() == 2 && wire->mSent.front().size() == 258, "the frame lengths changed");
         require(receiveAll(batched) == std::vector<std::string>{shortFrame, longFrame, "next batch"},
                 "the receiver lost a frame or repeated a frame from the previous batch");
+
+        std::vector<std::string> frames;
+        for (int frame = 0; frame < 80; ++frame) {
+            frames.push_back(std::to_string(frame));
+            send(frames.back());
+        }
+        batched.flush();
+        frames.push_back("after a larger batch");
+        send(frames.back());
+        batched.flush();
+        require(receiveAll(batched) == frames, "frame order changed after a larger batch");
     }
 }
 
