@@ -22,6 +22,7 @@
 #include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Level/Block/BlockNames.h"
+#include "World/Level/Chunk/ChunkWorkerLimits.h"
 #include "World/Level/Chunk/SubChunk.h"
 #include "World/Level/Block/LiquidView.h"
 
@@ -1591,7 +1592,7 @@ bool Level::isChunkRequested(int32_t chunkX, int32_t chunkZ) const {
 bool Level::canRequestChunk() const {
     return mChunkWorker != nullptr && mChunkWorker->isRunning() && _generationBacklog() < MAX_GENERATION_BACKLOG
            && mCompletedChunks.size() < MAX_COMPLETED_BACKLOG
-           && mChunkWorker->getOutstandingGenerationCount() < ChunkWorker::MAX_OUTSTANDING_GENERATION;
+           && mChunkWorker->getOutstandingGenerationCount() < ChunkWorkerLimits::outstandingGeneration(*mGenerator);
 }
 
 bool Level::requestChunkAsync(int32_t chunkX, int32_t chunkZ) {
@@ -1607,7 +1608,7 @@ bool Level::requestChunkAsync(int32_t chunkX, int32_t chunkZ) {
 
     _finishPendingChangeWrite(false);
     if (_generationBacklog() >= MAX_GENERATION_BACKLOG || mCompletedChunks.size() >= MAX_COMPLETED_BACKLOG
-        || mChunkWorker->getOutstandingGenerationCount() >= ChunkWorker::MAX_OUTSTANDING_GENERATION
+        || mChunkWorker->getOutstandingGenerationCount() >= ChunkWorkerLimits::outstandingGeneration(*mGenerator)
         || (mPendingChangeWrite.valid() && mPersistingChangeKeys.count(key) != 0))
         return false;
 
@@ -1681,7 +1682,7 @@ size_t Level::drainCompletedChunks() {
 
     size_t added = 0;
     const auto extraInsertDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2);
-    const size_t burstLimit = MAX_CHUNK_INSERTS_PER_TICK * 2;
+    const size_t burstLimit = ChunkWorkerLimits::outstandingGeneration(*mGenerator);
 
     // Keep the normal allowance and integrate one more batch when the results are cheap to install.
     // A populated result only replaces a still-unpopulated resident chunk, preserving later edits.
