@@ -36,6 +36,7 @@
 #include "World/Actor/Movement/MovementConstants.h"
 #include "Protocol/Types/StartGameTypes.h"
 
+#include <bitset>
 #include <chrono>
 #include <memory>
 #include <optional>
@@ -1291,8 +1292,25 @@ public:
         mSawNonZeroClientTick = true;
     }
 
-    std::unordered_set<int64_t> &getSentChunks() {
+    const std::unordered_set<int64_t> &getSentChunks() const {
         return mSentChunks;
+    }
+
+    void rememberSentChunk(int64_t column) {
+        if (mSentChunks.insert(column).second)
+            mItemViewChunksDirty = true;
+    }
+
+    bool forgetSentChunk(int64_t column) {
+        if (mSentChunks.erase(column) == 0)
+            return false;
+        mItemViewChunksDirty = true;
+        return true;
+    }
+
+    std::unordered_set<int64_t>::const_iterator forgetSentChunk(std::unordered_set<int64_t>::const_iterator column) {
+        mItemViewChunksDirty = true;
+        return mSentChunks.erase(column);
     }
 
     std::unordered_set<uint64_t> &getVisibleActors() {
@@ -1360,6 +1378,7 @@ public:
 
     void resetChunkStreaming() {
         mSentChunks.clear();
+        mItemView.mValid = false;
         mSentChunkCount = 0;
         mSpawnChunksReady = false;
         mHasChunkPosition = false;
@@ -1479,6 +1498,22 @@ private:
     bool mSawNonZeroClientTick = false;
     std::unordered_set<int64_t> mSentChunks;
     std::unordered_set<uint64_t> mVisibleActors;
+    friend class ItemActorHandler;
+    struct ItemView {
+        static constexpr int32_t RADIUS = 4;
+        static constexpr int32_t WIDTH = 2 * RADIUS + 1;
+
+        uint32_t mWorld = 0;
+        DimensionType mDimension = DimensionType::Overworld;
+        int32_t mChunkX = 0;
+        int32_t mChunkZ = 0;
+        std::bitset<WIDTH * WIDTH> mSentColumns;
+        bool mValid = false;
+
+        bool operator==(const ItemView &) const = default;
+    };
+    ItemView mItemView;
+    bool mItemViewChunksDirty = true;
     std::unordered_set<uint64_t> mVisiblePlayers;
     std::unordered_set<std::string> mHiddenPlayers;
     Vector3f mBroadcastPosition;

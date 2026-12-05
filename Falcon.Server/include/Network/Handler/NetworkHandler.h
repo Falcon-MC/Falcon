@@ -9,6 +9,7 @@
 #include "Protocol/MinecraftPacketIds.h"
 #include "Server/Profiler.h"
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -16,6 +17,8 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <span>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -116,6 +119,20 @@ public:
         std::shared_ptr<InboundUsage> mConnectionUsage;
     };
 
+    struct CorkedPackets {
+        struct Packet {
+            const std::string *mData;
+            NetworkPeer::Reliability mReliability;
+            Compressibility mCompressibility;
+        };
+
+        using Payloads = std::vector<std::shared_ptr<const std::string>>;
+        // each encoded payload is owned once for the whole cork, even when sent to many sessions
+        std::shared_ptr<const Payloads> mPayloads;
+        std::vector<Packet> mPackets;
+        size_t mBytes = 0;
+    };
+
     struct OutboundCommand {
         enum class Kind : int {
             Data = 0,
@@ -142,6 +159,7 @@ public:
         // sent in place of mData: one encoding and one compression for every recipient
         std::shared_ptr<const SharedPacket> mShared;
         std::shared_ptr<const std::string> mEncoded;
+        std::unique_ptr<CorkedPackets> mPackets;
         // released once the shard has taken the data
         std::shared_ptr<std::atomic<size_t>> mPendingBytes;
     };
@@ -188,6 +206,16 @@ public:
 
     // encodes once per codec context, queues every copy under one lock
     void sendToMany(const std::vector<NetworkIdentifier> &ids, const Packet &packet, const PacketCodecContext &context);
+    void sendToMany(std::span<const std::reference_wrapper<const NetworkIdentifier>> ids, const Packet &packet,
+                    const PacketCodecContext &context);
+
+    struct BroadcastPacket {
+        const Packet &mPacket;
+        const NetworkIdentifier *mExcept = nullptr;
+    };
+
+    bool sendCorkedToMany(std::span<const std::reference_wrapper<const NetworkIdentifier>> ids,
+                         std::span<const BroadcastPacket> packets, const PacketCodecContext &context);
 
     void send(const NetworkIdentifier &id, const std::string &data,
               NetworkPeer::Reliability reliability = NetworkPeer::Reliability::ReliableOrdered,
@@ -241,6 +269,10 @@ public:
 
     void setOutboundFilter(OutboundFilter filter);
 
+    bool hasOutboundFilter() const {
+        return (bool) mOutboundFilter;
+    }
+
     void setSendHook(SendHook hook);
 
     bool hasSendHook() const {
@@ -249,6 +281,8 @@ public:
 
     // callers keep passing the server's context whatever version the client speaks
     void setContextResolver(ContextResolver resolver);
+
+    void setSessionCodecContext(const NetworkIdentifier &id, const PacketCodecContext *context);
 
     void addListener(Listener *listener);
 
@@ -279,6 +313,7 @@ private:
         TaskQueue<OutboundCommand> mOutbound;
         std::deque<OutboundCommand> mBacklog;
         std::unordered_map<NetworkIdentifier, std::unique_ptr<Connection>, NetworkIdentifier::Hasher> mConnections;
+        std::optional<NetworkIdentifier> mNextRead;
         std::thread mThread;
         // written by the shard's io thread, read by the game thread
         mutable std::mutex mPingMutex;
@@ -300,6 +335,15 @@ private:
 
     void _trackPending(OutboundCommand &command);
 
+    template <typename Recipients>
+    void _sendToMany(const Recipients &ids, const Packet &packet, const PacketCodecContext &context);
+
+    struct OutboundSession;
+
+    void _appendCorkedPacket(const NetworkIdentifier &id, OutboundSession &session,
+                             const std::string &data,
+                             NetworkPeer::Reliability reliability, Compressibility compressibility);
+
     static size_t _pendingSize(const OutboundCommand &command);
 
     void _ioLoop(size_t shardIndex);
@@ -316,12 +360,16 @@ private:
     void _reportFailure(Connection &connection);
 
     void _dispatch(InboundEvent &event);
+    void _defer(InboundEvent &&event);
+    OutboundSession *_findBroadcastSession(const NetworkIdentifier &id, bool corked);
 
     Profiler *mProfiler = nullptr;
     std::vector<std::unique_ptr<Connector>> mConnectors;
     std::vector<std::unique_ptr<Shard>> mShards;
     std::atomic<bool> mCorked{false};
     std::thread::id mCorkThread;
+    uint64_t mCorkGeneration = 0;
+    std::shared_ptr<CorkedPackets::Payloads> mCorkedPayloads;
     std::vector<std::vector<OutboundCommand>> mCorkedCommands;
     // only the control pump touches it
     std::unordered_set<NetworkIdentifier, NetworkIdentifier::Hasher> mLive;
@@ -337,11 +385,24 @@ private:
 
     TaskQueue<InboundEvent> mInbound;
     // held back by runEventsFor; a connection with one held keeps all its later events behind it
-    std::vector<InboundEvent> mDeferred;
-    std::unordered_set<NetworkIdentifier, NetworkIdentifier::Hasher> mDeferredIds;
+    std::deque<InboundEvent> mDeferred;
+    std::unordered_map<NetworkIdentifier, size_t, NetworkIdentifier::Hasher> mDeferredIds;
+    struct OutboundSession {
+        std::shared_ptr<std::atomic<size_t>> mPendingBytes = std::make_shared<std::atomic<size_t>>(0);
+        size_t mShard = 0;
+        const PacketCodecContext *mCodecContext = nullptr;
+        uint64_t mCorkGeneration = 0;
+        CorkedPackets *mCorkedPackets = nullptr;
+        size_t mUnqueuedBytes = 0;
+    };
+
     // main thread view: from the Opened event to the Closed one
-    std::unordered_map<NetworkIdentifier, std::shared_ptr<std::atomic<size_t>>, NetworkIdentifier::Hasher>
-            mPendingBytes;
+    std::unordered_map<NetworkIdentifier, OutboundSession, NetworkIdentifier::Hasher> mOutboundSessions;
+    struct BroadcastSession {
+        const NetworkIdentifier *mId = nullptr;
+        OutboundSession *mSession = nullptr;
+    };
+    std::array<BroadcastSession, 4096> mBroadcastSessions{};
 
     std::atomic<bool> mIoRunning;
     std::atomic<size_t> mConnectionCount;

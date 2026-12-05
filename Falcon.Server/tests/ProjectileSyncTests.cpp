@@ -47,7 +47,7 @@ namespace {
         ServerPlayer &watcher = join(owner, level, "watcher", 7100, Vector3f(0.5f, 70.0f, 0.5f));
         for (int32_t x = -2; x <= 2; ++x) {
             for (int32_t z = -2; z <= 2; ++z)
-                watcher.getSentChunks().insert(ChunkStreamHandler::packChunk(x, z));
+                watcher.rememberSentChunk(ChunkStreamHandler::packChunk(x, z));
         }
         const NetworkIdentifier watcherId = watcher.getNetworkIdentifier();
         // in the level, nowhere near the snowball

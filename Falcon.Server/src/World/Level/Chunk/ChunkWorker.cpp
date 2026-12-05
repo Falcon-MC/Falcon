@@ -1,4 +1,5 @@
 #include "World/Level/Chunk/ChunkWorker.h"
+#include "World/Level/Chunk/ChunkWorkerLimits.h"
 
 #include "World/Level/Block/PortalBlock.h"
 #include "World/Level/LevelGen/GeneratorChunkSource.h"
@@ -150,8 +151,9 @@ bool ChunkWorker::_reserveGeneration() {
     if (!mRunning.load() || mDiscardGeneration.load())
         return false;
 
+    const size_t limit = ChunkWorkerLimits::outstandingGeneration(mGenerator);
     size_t count = mOutstandingGeneration.load();
-    while (count < MAX_OUTSTANDING_GENERATION) {
+    while (count < limit) {
         if (mOutstandingGeneration.compare_exchange_weak(count, count + 1))
             return true;
     }
