@@ -796,6 +796,7 @@ bool ServerNetworkHandler::startServerListening(const ConnectionDefinition &defi
     _queueSpawnWarmup();
     mNetworkHandler->startIoThread();
     _loadScripts();
+    mPluginManager->dispatchServerState(FALCON_EVENT_SERVER_STARTED);
     return true;
 }
 
@@ -862,6 +863,7 @@ void ServerNetworkHandler::stopServerListening() {
         }
     };
     finish([this]() { mScriptEngine.shutdown(); });
+    finish([this]() { mPluginManager->dispatchServerState(FALCON_EVENT_SERVER_STOPPING); });
     finish([this]() { mPluginManager->disableAll(); });
 
     if (!mPlayers.empty()) {
@@ -1535,6 +1537,7 @@ void ServerNetworkHandler::onConnectionClosed(const NetworkIdentifier &id, Disco
             PlayerLeaveAfterEvent leaveEvent(player->getName(), player);
             mEventBus.after().mPlayerLeave.emit(leaveEvent);
         }
+        mPluginManager->getPermissions().forgetPlayer(player->getName());
     }
 
     if (player != nullptr) {
@@ -1926,8 +1929,20 @@ ServerPlayer *ServerNetworkHandler::_getPlayer(const NetworkIdentifier &id) {
 void ServerNetworkHandler::_disconnect(const NetworkIdentifier &id, DisconnectReason reason,
                                        const std::string &message) {
     ServerPlayer *player = _getPlayer(id);
+    std::string text = message;
+    // plain kicks only: a disconnect for a bad packet or an exploit is not up to a listener
+    EventSignal<PlayerKickBeforeEvent> &kick = mEventBus.before().mPlayerKick;
+    const bool kicked = reason == DisconnectReason::Kicked || reason == DisconnectReason::KickedForIdle;
+    if (kicked && player != nullptr && player->isSpawned() && !player->isSimulated() && !mLeaveReasons.contains(id)
+        && kick.hasSubscribers()) {
+        PlayerKickBeforeEvent event(*player, text, reason == DisconnectReason::KickedForIdle);
+        kick.emit(event);
+        if (event.isCancelled())
+            return;
+        text = std::move(event.mReason);
+    }
     // Keep the first reason and queue one close while waiting for the transport to report it.
-    if (player != nullptr && !mLeaveReasons.try_emplace(id, message).second)
+    if (player != nullptr && !mLeaveReasons.try_emplace(id, text).second)
         return;
     if (player != nullptr && player->isSimulated()) {
         removeSimulatedPlayer(id);
@@ -1940,7 +1955,7 @@ void ServerNetworkHandler::_disconnect(const NetworkIdentifier &id, DisconnectRe
     DisconnectPacket disconnect;
     disconnect.mReason = (int32_t) reason;
     disconnect.mMessageSkipped = false;
-    disconnect.mKickMessage = message;
+    disconnect.mKickMessage = text;
 
     mNetworkHandler->send(id, disconnect, mCodecContext);
     mNetworkHandler->flush(id);
@@ -2930,13 +2945,15 @@ ItemActor *ServerNetworkHandler::dropItem(Level &level, const Vector3f &position
         return nullptr;
     }
     EventSignal<ItemSpawnBeforeEvent> &itemSpawn = mEventBus.before().mItemSpawn;
-    if (itemSpawn.hasSubscribers()) {
-        ItemSpawnBeforeEvent event(level, position, item);
-        itemSpawn.emit(event);
-        if (event.isCancelled())
-            return nullptr;
-    }
-    return ItemActorHandler::dropItem(*this, level, position, item, motion, pickupDelay);
+    if (!itemSpawn.hasSubscribers())
+        return ItemActorHandler::dropItem(*this, level, position, item, motion, pickupDelay);
+
+    ItemStack spawned = item;
+    ItemSpawnBeforeEvent event(level, position, spawned);
+    itemSpawn.emit(event);
+    if (event.isCancelled() || spawned.isAir() || spawned.mCount <= 0)
+        return nullptr;
+    return ItemActorHandler::dropItem(*this, level, position, spawned, motion, pickupDelay);
 }
 
 void ServerNetworkHandler::_sendChunks(ServerPlayer &player) {
@@ -3003,6 +3020,13 @@ void ServerNetworkHandler::broadcastWorldTime(World &world) {
 bool ServerNetworkHandler::changeGameRule(World &world, const std::string &name, const std::string &value) {
     Level &overworld = world.getOverworld();
     GameRules &rules = overworld.getGameRules();
+    EventSignal<GameRuleChangeBeforeEvent> &gameRuleChange = mEventBus.before().mGameRuleChange;
+    if (gameRuleChange.hasSubscribers() && rules.find(name) != nullptr) {
+        GameRuleChangeBeforeEvent event(overworld, world.getName(), name, value);
+        gameRuleChange.emit(event);
+        if (event.isCancelled())
+            return false;
+    }
     if (!rules.setFromString(name, value))
         return false;
 
@@ -3063,12 +3087,8 @@ void ServerNetworkHandler::changeDifficulty(Difficulty difficulty) {
     const Difficulty previous = mProperties.getDifficulty();
     EventSignal<DifficultyChangeAfterEvent> &difficultyChange = mEventBus.after().mDifficultyChange;
     if (difficultyChange.hasSubscribers()) {
-        for (World *world: mWorlds.getWorlds()) {
-            for (Level *level: world->getLevels()) {
-                DifficultyChangeAfterEvent event(*level, previous, difficulty);
-                difficultyChange.emit(event);
-            }
-        }
+        DifficultyChangeAfterEvent event(getLevel(), previous, difficulty);
+        difficultyChange.emit(event);
     }
     setDifficulty(NAMES[(size_t) difficulty]);
 

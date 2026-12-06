@@ -383,13 +383,14 @@ void NetworkHandler::send(const NetworkIdentifier &id, const Packet &packet, con
     BinaryStream stream;
     packet.writeWithHeader(stream, session);
 
-    if (!mOutboundFilter) {
+    const std::shared_ptr<const OutboundFilter> filter = _outboundFilter();
+    if (filter == nullptr) {
         _queueData(id, stream.getBuffer(), _toPeerReliability(packet), _toPeerCompressibility(packet));
         return;
     }
 
     std::string data = stream.getBuffer();
-    if (!mOutboundFilter(id, data))
+    if (!(*filter)(id, data))
         return;
 
     _queueData(id, data, _toPeerReliability(packet), _toPeerCompressibility(packet));
@@ -425,6 +426,7 @@ void NetworkHandler::_sendToMany(const Recipients &ids, const Packet &packet, co
     const MinecraftPacketIds packetId = packet.getId();
     const NetworkPeer::Reliability reliability = _toPeerReliability(packet);
     const Compressibility compressibility = _toPeerCompressibility(packet);
+    const std::shared_ptr<const OutboundFilter> filter = _outboundFilter();
 
     for (const NetworkIdentifier &id: ids) {
         if (isLocalSession(id))
@@ -456,7 +458,7 @@ void NetworkHandler::_sendToMany(const Recipients &ids, const Packet &packet, co
         if (data == nullptr)
             continue;
 
-        if (corked && !mOutboundFilter && target != nullptr) {
+        if (corked && filter == nullptr && target != nullptr) {
             _appendCorkedPacket(id, *target, *data, reliability, compressibility);
             continue;
         }
@@ -464,9 +466,9 @@ void NetworkHandler::_sendToMany(const Recipients &ids, const Packet &packet, co
         OutboundCommand command;
         command.mKind = OutboundCommand::Kind::Data;
         command.mId = id;
-        if (mOutboundFilter) {
+        if (filter != nullptr) {
             command.mData = *data;
-            if (!mOutboundFilter(id, command.mData))
+            if (!(*filter)(id, command.mData))
                 continue;
         } else {
             command.mEncoded = data;
@@ -498,7 +500,7 @@ void NetworkHandler::sendToMany(const std::vector<NetworkIdentifier> &ids, const
 void NetworkHandler::sendToMany(std::span<const std::reference_wrapper<const NetworkIdentifier>> ids,
                                 const Packet &packet, const PacketCodecContext &context) {
     // a hook or filter can change the game state while handling a packet
-    if (mSendHook || mOutboundFilter) {
+    if (mSendHook || hasOutboundFilter()) {
         std::vector<NetworkIdentifier> owned(ids.begin(), ids.end());
         sendToMany(owned, packet, context);
         return;
@@ -510,7 +512,7 @@ void NetworkHandler::sendToMany(std::span<const std::reference_wrapper<const Net
 bool NetworkHandler::sendCorkedToMany(std::span<const std::reference_wrapper<const NetworkIdentifier>> ids,
                                      std::span<const BroadcastPacket> packets, const PacketCodecContext &context) {
     const bool corked = mCorked.load(std::memory_order_relaxed) && std::this_thread::get_id() == mCorkThread;
-    if (!corked || mSendHook || mOutboundFilter)
+    if (!corked || mSendHook || hasOutboundFilter())
         return false;
 
     std::vector<std::pair<const PacketCodecContext *, std::vector<CorkedPackets::Packet>>> encoded;
@@ -562,7 +564,16 @@ bool NetworkHandler::sendCorkedToMany(std::span<const std::reference_wrapper<con
 }
 
 void NetworkHandler::setOutboundFilter(OutboundFilter filter) {
-    mOutboundFilter = std::move(filter);
+    std::lock_guard<std::mutex> lock(mOutboundFilterMutex);
+    mOutboundFilter = filter ? std::make_shared<const OutboundFilter>(std::move(filter)) : nullptr;
+    mHasOutboundFilter.store(mOutboundFilter != nullptr, std::memory_order_release);
+}
+
+std::shared_ptr<const NetworkHandler::OutboundFilter> NetworkHandler::_outboundFilter() const {
+    if (!hasOutboundFilter())
+        return nullptr;
+    std::lock_guard<std::mutex> lock(mOutboundFilterMutex);
+    return mOutboundFilter;
 }
 
 void NetworkHandler::setSendHook(SendHook hook) {
@@ -619,9 +630,9 @@ void NetworkHandler::sendShared(const NetworkIdentifier &id, const std::shared_p
         return;
 
     // a filter may rewrite the bytes: that copy can't be shared
-    if (mOutboundFilter) {
+    if (const std::shared_ptr<const OutboundFilter> filter = _outboundFilter()) {
         std::string data = packet->getPacket();
-        if (mOutboundFilter(id, data))
+        if ((*filter)(id, data))
             _queueData(id, data, reliability, Compressibility::Compressible);
         return;
     }

@@ -7,8 +7,10 @@
 #include "Falcon/Plugin/DotnetHost.h"
 #include "Falcon/Plugin/InternalPluginLoader.h"
 #include "Falcon/Plugin/JvmHost.h"
+#include "Falcon/Plugin/PluginApiHelpers.h"
 #include "Falcon/Plugin/PluginBusEvents.h"
 #include "Falcon/Plugin/PluginCommand.h"
+#include "Falcon/Plugin/PluginContentRegistry.h"
 #include "Falcon/Plugin/PluginPackets.h"
 #include "Falcon/Plugin/PluginServerApi.h"
 #include "Falcon/Plugin/WasmHost.h"
@@ -18,9 +20,19 @@
 #include <functional>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 namespace {
     PluginManager *gInstance = nullptr;
+
+    // the last id the api defines; raise it with every new event type
+    constexpr FalconEventType LAST_EVENT_TYPE = FALCON_EVENT_PLAYER_EXHAUST;
+
+    // CUSTOM goes through subscribeCustom; 109, 114 and 115 were never assigned
+    bool isSubscribable(FalconEventType type) {
+        return type >= FALCON_EVENT_PLAYER_JOIN && type <= LAST_EVENT_TYPE && type != FALCON_EVENT_CUSTOM
+               && type != 109 && type != 114 && type != 115;
+    }
 
     std::string toLower(std::string value) {
         for (char &character: value) {
@@ -33,8 +45,9 @@ namespace {
 
 PluginManager::PluginManager(ServerNetworkHandler &owner) : mOwner(owner) {
     gInstance = this;
+    PluginApiGuard::markMainThread();
     _hookEventBus();
-    mPermissions = std::make_unique<PluginPermissions>(mOwner.getEventBus());
+    mPermissions = std::make_unique<PluginPermissions>();
 }
 
 PluginManager::~PluginManager() {
@@ -51,6 +64,7 @@ PluginManager::~PluginManager() {
     mSubscriptions.clear();
     _unhookBusEvents();
     mPlugins.clear();
+    mRetired.clear();
     if (gInstance == this)
         gInstance = nullptr;
 }
@@ -139,16 +153,18 @@ void PluginManager::loadAll(const std::string &directory) {
         const bool internal = plugin->mDescription.mRuntime == "internal";
         if (!dependenciesLoaded)
             continue;
-        if (plugin->mDescription.mRuntime == "java") {
-            if (!JvmHost::load(*plugin))
-                continue;
-        } else if (plugin->mDescription.mRuntime == "dotnet") {
-            if (!DotnetHost::load(*plugin))
-                continue;
-        } else if (plugin->mDescription.mRuntime == "wasm") {
-            if (!WasmHost::load(*plugin))
-                continue;
-        } else if (!(internal ? InternalPluginLoader::load(*plugin, mOwner) : _loadNative(*plugin))) {
+        bool accepted;
+        if (plugin->mDescription.mRuntime == "java")
+            accepted = JvmHost::load(*plugin);
+        else if (plugin->mDescription.mRuntime == "dotnet")
+            accepted = DotnetHost::load(*plugin);
+        else if (plugin->mDescription.mRuntime == "wasm")
+            accepted = WasmHost::load(*plugin);
+        else
+            accepted = internal ? InternalPluginLoader::load(*plugin, mOwner) : _loadNative(*plugin);
+        // its code may have registered listeners, tasks or commands before refusing
+        if (!accepted) {
+            _retire(std::move(plugin));
             continue;
         }
 
@@ -163,15 +179,29 @@ void PluginManager::loadAll(const std::string &directory) {
             mOwner.getResourcePacks().loadFolder(resourcePack.string(), plugin->mDescription.mName);
     }
 
-    for (std::unique_ptr<LoadedPlugin> &plugin: mPlugins) {
-        if (plugin->mCallbacks.onLoad == nullptr)
+    for (auto it = mPlugins.begin(); it != mPlugins.end();) {
+        LoadedPlugin &plugin = **it;
+        if (plugin.mCallbacks.onLoad == nullptr) {
+            ++it;
             continue;
-
-        try {
-            plugin->mCallbacks.onLoad(plugin->mCallbacks.userData);
-        } catch (...) {
-            LOG_ERROR(LogAreaID::Server, "[%s] onLoad threw an exception", plugin->mDescription.mName.c_str());
         }
+
+        bool failed = false;
+        try {
+            const PluginApiGuard::CallScope scope(&plugin);
+            plugin.mCallbacks.onLoad(plugin.mCallbacks.userData);
+        } catch (...) {
+            LOG_ERROR(LogAreaID::Server, "[%s] onLoad threw an exception: the plugin is not loaded",
+                      plugin.mDescription.mName.c_str());
+            failed = true;
+        }
+        if (!failed) {
+            ++it;
+            continue;
+        }
+        std::unique_ptr<LoadedPlugin> owned = std::move(*it);
+        it = mPlugins.erase(it);
+        _retire(std::move(owned));
     }
 
     InternalPluginLoader::refresh();
@@ -198,6 +228,7 @@ bool PluginManager::_loadNative(LoadedPlugin &plugin) {
 
     int accepted = 0;
     try {
+        const PluginApiGuard::CallScope scope(&plugin);
         accepted = entry(&PluginServerApi::get(), toHandle(plugin), &plugin.mCallbacks);
     } catch (...) {
         accepted = 0;
@@ -324,21 +355,37 @@ void PluginManager::enableAll() {
         plugin->mEnabled = true;
         bool enabled = false;
         try {
+            const PluginApiGuard::CallScope scope(plugin.get());
             const FalconPluginCallbacks &callbacks = plugin->mCallbacks;
             enabled = callbacks.onEnable == nullptr || callbacks.onEnable(callbacks.userData) != 0;
         } catch (...) {
             enabled = false;
         }
 
+        // onDisable still runs: it releases what onEnable set up before it failed
         if (!enabled) {
             LOG_ERROR(LogAreaID::Server, "Could not enable plugin %s", name.c_str());
-            plugin->mEnabled = false;
             _disable(*plugin);
             continue;
         }
 
         LOG_INFO(LogAreaID::Server, "Enabled plugin %s %s", name.c_str(), plugin->mDescription.mVersion.c_str());
+        _dispatchPluginState(FALCON_EVENT_PLUGIN_ENABLE, *plugin);
     }
+}
+
+void PluginManager::dispatchServerState(FalconEventType type) {
+    PluginEvent event;
+    event.mType = type;
+    dispatch(event);
+}
+
+void PluginManager::_dispatchPluginState(FalconEventType type, LoadedPlugin &plugin) {
+    PluginEvent event;
+    event.mType = type;
+    event.mCause = plugin.mDescription.mName;
+    event.mCustomData = plugin.mDescription.mVersion;
+    dispatch(event);
 }
 
 void PluginManager::disableAll() {
@@ -349,10 +396,30 @@ void PluginManager::disableAll() {
 }
 
 void PluginManager::_disable(LoadedPlugin &plugin) {
+    if (plugin.mStopped)
+        return;
     const bool wasEnabled = plugin.mEnabled;
+
+    // before onDisable: it may release what the close callbacks and the completions use
+    _closeWindows(plugin);
+    mScheduler.stopPlugin(plugin, wasEnabled);
     plugin.mEnabled = false;
 
-    // Close windows before onDisable can release the callback's state.
+    if (wasEnabled && plugin.mCallbacks.onDisable != nullptr) {
+        try {
+            const PluginApiGuard::CallScope scope(&plugin);
+            plugin.mCallbacks.onDisable(plugin.mCallbacks.userData);
+        } catch (...) {
+            LOG_ERROR(LogAreaID::Server, "[%s] onDisable threw an exception", plugin.mDescription.mName.c_str());
+        }
+    }
+    _release(plugin);
+    // the other plugins hear about it once this one's listeners are gone
+    if (wasEnabled)
+        _dispatchPluginState(FALCON_EVENT_PLUGIN_DISABLE, plugin);
+}
+
+void PluginManager::_closeWindows(LoadedPlugin &plugin) {
     const std::vector<uint64_t> windows(plugin.mWindowPlayers.begin(), plugin.mWindowPlayers.end());
     for (uint64_t id: windows) {
         if (!plugin.mWindowPlayers.contains(id))
@@ -364,36 +431,39 @@ void PluginManager::_disable(LoadedPlugin &plugin) {
         }
     }
     plugin.mWindowPlayers.clear();
+}
 
-    if (wasEnabled && plugin.mCallbacks.onDisable != nullptr) {
-        try {
-            plugin.mCallbacks.onDisable(plugin.mCallbacks.userData);
-        } catch (...) {
-            LOG_ERROR(LogAreaID::Server, "[%s] onDisable threw an exception", plugin.mDescription.mName.c_str());
-        }
-    }
-    mScheduler.cancelAll(plugin);
+void PluginManager::_release(LoadedPlugin &plugin) {
+    // tasks onDisable scheduled, or everything of a load that failed
+    mScheduler.stopPlugin(plugin, false);
+    _closeWindows(plugin);
 
     for (const std::string &command: plugin.mCommands)
         mOwner.getCommands().unregisterCommand(command);
     plugin.mCommands.clear();
-    mSubscriptions.erase(std::remove_if(mSubscriptions.begin(), mSubscriptions.end(),
-                                        [&](const Subscription &entry) { return entry.mPlugin == &plugin; }),
-                         mSubscriptions.end());
+    _removeSubscriptions([&plugin](const Subscription &entry) { return entry.mPlugin == &plugin; });
     _updateSubscribedTypes();
     mPermissions->clearPlugin(plugin);
     mServices.removePlugin(plugin);
     mOwner.getResourcePacks().replacePluginPacks(plugin.mDescription.mName, {}, false);
+    PluginContentRegistry::getInstance().removePlugin(plugin);
+    PluginServerApi::releasePlugin(plugin);
 
     if (plugin.mDescription.mRuntime == "internal")
         InternalPluginLoader::unload(plugin);
+    plugin.mStopped = true;
+}
+
+void PluginManager::_retire(std::unique_ptr<LoadedPlugin> plugin) {
+    _release(*plugin);
+    mRetired.push_back(std::move(plugin));
 }
 
 void PluginManager::_updateSubscribedTypes() {
     std::bitset<MAX_EVENT_TYPES> types;
-    for (const Subscription &subscription: mSubscriptions) {
-        if (subscription.mType < MAX_EVENT_TYPES)
-            types.set(subscription.mType);
+    for (const auto &[type, list]: mSubscriptions) {
+        if (type < MAX_EVENT_TYPES && !list->empty())
+            types.set(type);
     }
     mSubscribedTypes = types;
     _updateBusHooks();
@@ -406,26 +476,45 @@ void PluginManager::_updateSubscribedTypes() {
         return;
     }
 
-    mOwner.getNetworkHandler().setOutboundFilter(
-            [this](const NetworkIdentifier &id, std::string &data) { return PluginPackets::onSend(*this, id, data); });
+    // a send from another thread goes out untouched: plugin handlers run on the main thread only
+    mOwner.getNetworkHandler().setOutboundFilter([this](const NetworkIdentifier &id, std::string &data) {
+        return !PluginApiGuard::onMainThread() || PluginPackets::onSend(*this, id, data);
+    });
 }
 
 void PluginManager::tick() {
+    PluginApiGuard::markMainThread();
+    PluginApiHelpers::releaseHeld();
     mScheduler.tick();
 }
 
 uint64_t PluginManager::subscribe(LoadedPlugin &plugin, FalconEventType type, FalconEventPriority priority,
                                   bool ignoreCancelled, FalconEventHandler handler, void *userData) {
-    if (handler == nullptr || priority > FALCON_PRIORITY_MONITOR)
+    if (handler == nullptr)
         return 0;
+    if (!isSubscribable(type)) {
+        LOG_ERROR(LogAreaID::Server, "[%s] Could not subscribe: %u is not an event type",
+                  plugin.mDescription.mName.c_str(), type);
+        return 0;
+    }
+    if (priority > FALCON_PRIORITY_MONITOR) {
+        LOG_ERROR(LogAreaID::Server, "[%s] Could not subscribe: %u is not a priority",
+                  plugin.mDescription.mName.c_str(), priority);
+        return 0;
+    }
 
     return _insertSubscription(Subscription{0, &plugin, type, priority, ignoreCancelled, handler, userData, ""});
 }
 
 uint64_t PluginManager::subscribeCustom(LoadedPlugin &plugin, const std::string &name, FalconEventPriority priority,
                                         bool ignoreCancelled, FalconEventHandler handler, void *userData) {
-    if (handler == nullptr || priority > FALCON_PRIORITY_MONITOR || name.empty())
+    if (handler == nullptr || name.empty())
         return 0;
+    if (priority > FALCON_PRIORITY_MONITOR) {
+        LOG_ERROR(LogAreaID::Server, "[%s] Could not subscribe: %u is not a priority",
+                  plugin.mDescription.mName.c_str(), priority);
+        return 0;
+    }
 
     return _insertSubscription(
             Subscription{0, &plugin, FALCON_EVENT_CUSTOM, priority, ignoreCancelled, handler, userData, name});
@@ -433,19 +522,60 @@ uint64_t PluginManager::subscribeCustom(LoadedPlugin &plugin, const std::string 
 
 uint64_t PluginManager::_insertSubscription(Subscription subscription) {
     subscription.mId = mNextSubscriptionId++;
-    const auto position = std::upper_bound(
-            mSubscriptions.begin(), mSubscriptions.end(), subscription,
-            [](const Subscription &left, const Subscription &right) { return left.mPriority < right.mPriority; });
-    mSubscriptions.insert(position, subscription);
+    const FalconEventType type = subscription.mType;
+    auto list = std::make_shared<SubscriptionList>();
+    if (const auto found = mSubscriptions.find(type); found != mSubscriptions.end())
+        *list = *found->second;
+    auto entry = std::make_shared<Subscription>(std::move(subscription));
+    const auto position = std::upper_bound(list->begin(), list->end(), entry,
+                                           [](const std::shared_ptr<Subscription> &left,
+                                              const std::shared_ptr<Subscription> &right) {
+                                               return left->mPriority < right->mPriority;
+                                           });
+    list->insert(position, entry);
+    mSubscriptions[type] = std::move(list);
     _updateSubscribedTypes();
-    return subscription.mId;
+    return entry->mId;
 }
 
-void PluginManager::unsubscribe(uint64_t id) {
-    mSubscriptions.erase(std::remove_if(mSubscriptions.begin(), mSubscriptions.end(),
-                                        [id](const Subscription &entry) { return entry.mId == id; }),
-                         mSubscriptions.end());
-    _updateSubscribedTypes();
+void PluginManager::_removeSubscriptions(const std::function<bool(const Subscription &)> &matches) {
+    for (auto it = mSubscriptions.begin(); it != mSubscriptions.end();) {
+        const SubscriptionList &current = *it->second;
+        if (std::none_of(current.begin(), current.end(),
+                         [&matches](const std::shared_ptr<Subscription> &entry) { return matches(*entry); })) {
+            ++it;
+            continue;
+        }
+
+        auto kept = std::make_shared<SubscriptionList>();
+        for (const std::shared_ptr<Subscription> &entry: current) {
+            if (matches(*entry))
+                entry->mActive = false;
+            else
+                kept->push_back(entry);
+        }
+        if (kept->empty()) {
+            it = mSubscriptions.erase(it);
+        } else {
+            it->second = std::move(kept);
+            ++it;
+        }
+    }
+}
+
+bool PluginManager::unsubscribe(uint64_t id, const LoadedPlugin *caller) {
+    for (const auto &[type, list]: mSubscriptions) {
+        const auto found = std::find_if(list->begin(), list->end(),
+                                        [id](const std::shared_ptr<Subscription> &entry) { return entry->mId == id; });
+        if (found == list->end())
+            continue;
+        if (caller != nullptr && (*found)->mPlugin != caller)
+            return false;
+        _removeSubscriptions([id](const Subscription &entry) { return entry.mId == id; });
+        _updateSubscribedTypes();
+        return true;
+    }
+    return true;
 }
 
 bool PluginManager::registerCommand(LoadedPlugin &plugin, const FalconCommandDescriptor &descriptor) {
@@ -470,30 +600,44 @@ bool PluginManager::registerCommand(LoadedPlugin &plugin, const FalconCommandDes
 void PluginManager::dispatch(PluginEvent &event) {
     static constexpr int MAX_DISPATCH_DEPTH = 8;
     thread_local int depth = 0;
+    static uint64_t dropped = 0;
 
-    if (!hasSubscribers(event.mType) || depth >= MAX_DISPATCH_DEPTH)
+    if (!hasSubscribers(event.mType))
+        return;
+    if (depth >= MAX_DISPATCH_DEPTH) {
+        // 1, 2, 4...: a handler that keeps raising events would flood the log
+        ++dropped;
+        if ((dropped & (dropped - 1)) == 0)
+            LOG_WARN(LogAreaID::Server,
+                     "An event of type %u was not given to plugins: events raised by event handlers %d deep are "
+                     "dropped (%llu so far)",
+                     (unsigned) event.mType, MAX_DISPATCH_DEPTH, (unsigned long long) dropped);
+        return;
+    }
+    const auto found = mSubscriptions.find(event.mType);
+    if (found == mSubscriptions.end())
         return;
 
+    const std::shared_ptr<const SubscriptionList> snapshot = found->second;
     depth++;
-    const std::vector<Subscription> snapshot = mSubscriptions;
-
-    for (const Subscription &subscription: snapshot) {
-        if (subscription.mType != event.mType || !subscription.mPlugin->mEnabled)
+    for (const std::shared_ptr<Subscription> &subscription: *snapshot) {
+        if (!subscription->mActive || !subscription->mPlugin->mEnabled)
             continue;
 
-        if (event.mType == FALCON_EVENT_CUSTOM && subscription.mName != event.mCustomName)
+        if (event.mType == FALCON_EVENT_CUSTOM && subscription->mName != event.mCustomName)
             continue;
 
-        event.mMonitor = subscription.mPriority == FALCON_PRIORITY_MONITOR;
+        event.mMonitor = subscription->mPriority == FALCON_PRIORITY_MONITOR;
 
-        if (subscription.mIgnoreCancelled && event.mCancelled)
+        if (subscription->mIgnoreCancelled && event.mCancelled)
             continue;
 
         try {
-            subscription.mHandler(reinterpret_cast<FalconEvent *>(&event), subscription.mUserData);
+            const PluginApiGuard::CallScope scope(subscription->mPlugin);
+            subscription->mHandler(reinterpret_cast<FalconEvent *>(&event), subscription->mUserData);
         } catch (...) {
             LOG_ERROR(LogAreaID::Server, "[%s] An event handler threw an exception",
-                      subscription.mPlugin->mDescription.mName.c_str());
+                      subscription->mPlugin->mDescription.mName.c_str());
         }
     }
 
@@ -505,6 +649,7 @@ void PluginManager::_hookEventBus() {
     EventBus &bus = mOwner.getEventBus();
 
     // before the join and leave messages go out, so a plugin can replace them
+    // last on each signal: plugin listeners, MONITOR included, see what the scripts of the same signal decided
     mJoinHook = bus.before().mPlayerJoinMessage.subscribe([this](PlayerJoinMessageBeforeEvent &source) {
         PluginEvent event;
         event.mType = FALCON_EVENT_PLAYER_JOIN;
@@ -513,7 +658,7 @@ void PluginManager::_hookEventBus() {
         event.mMessageDefault = source.mDefault;
         dispatch(event);
         source.mDefault = event.mMessageDefault;
-    });
+    }, true);
 
     mQuitHook = bus.before().mPlayerLeaveMessage.subscribe([this](PlayerLeaveMessageBeforeEvent &source) {
         PluginEvent event;
@@ -522,9 +667,11 @@ void PluginManager::_hookEventBus() {
         event.mMessage = &source.mMessage;
         event.mMessageDefault = source.mDefault;
         event.mCause = source.mReason;
+        const ServerPlayer *previous = std::exchange(mLeavingPlayer, &source.mPlayer);
         dispatch(event);
+        mLeavingPlayer = previous;
         source.mDefault = event.mMessageDefault;
-    });
+    }, true);
 
     mChatHook = bus.before().mChatSend.subscribe([this](PlayerChatBeforeEvent &source) {
         // the plugin chat event is the public chat only
@@ -539,7 +686,7 @@ void PluginManager::_hookEventBus() {
         event.mMessage = &source.mMessage;
         dispatch(event);
         source.setCancelled(event.mCancelled);
-    });
+    }, true);
 }
 
 void PluginManager::_updateBusHooks() {
@@ -552,6 +699,7 @@ void PluginManager::_updateBusHooks() {
     PluginBusEvents::hookServer(*this, bus);
     PluginBusEvents::hookPlayer(*this, bus);
     PluginBusEvents::hookTeleport(*this, bus);
+    PluginBusEvents::hookOutcome(*this, bus);
 }
 
 void PluginManager::_unhookBusEvents() {

@@ -1,12 +1,12 @@
 #pragma once
 
+#include "Falcon/Plugin/PluginApiGuard.h"
 #include "Falcon/Plugin/PluginEvent.h"
 #include "Falcon/Plugin/PluginManager.h"
 #include "Protocol/Types/ItemStack.h"
 
 #include <falcon/falcon_api.h>
 
-#include <array>
 #include <string>
 
 class Actor;
@@ -16,14 +16,14 @@ class ServerNetworkHandler;
 class ServerPlayer;
 
 namespace PluginApiHelpers {
-    inline const char *hold(std::string value) {
-        thread_local std::array<std::string, 32> buffers;
-        thread_local size_t next = 0;
-        std::string &slot = buffers[next];
-        next = (next + 1) % buffers.size();
-        slot = std::move(value);
-        return slot.c_str();
-    }
+    // a string returned to a plugin: it stays valid until the next server tick, however many calls follow
+    const char *hold(std::string value);
+
+    // a name from a closed set (block, item and entity types): valid until the server stops
+    const char *intern(const std::string &value);
+
+    // the start of a plugin tick: the strings of the last one are gone
+    void releaseHeld();
 
     inline ServerNetworkHandler &owner() {
         return PluginManager::getInstance().getOwner();
@@ -73,12 +73,12 @@ namespace PluginApiHelpers {
         return reinterpret_cast<CommandOrigin *>(handle);
     }
 
-    // a copy owned by the plugin, without the network id of the slot it came from
+    // a copy owned by the plugin until itemDestroy, without the network id of the slot it came from
     inline FalconItem *copyOf(const ItemStack &stack) {
         ItemStack *copy = new ItemStack(stack);
         copy->mUsingNetId = false;
         copy->mNetId = 0;
-        return toHandle(copy);
+        return PluginApiGuard::adopt(copy);
     }
 
     inline ItemStack valueOf(FalconItem *handle) {

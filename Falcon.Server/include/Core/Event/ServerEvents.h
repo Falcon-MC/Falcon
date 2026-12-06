@@ -100,13 +100,13 @@ struct PlayerEntityPickBeforeEvent : public CancellableEvent {
             : mPlayer(player), mEntity(entity), mPicked(picked) {}
 };
 
-// an item about to be dropped into the world; cancelling drops nothing
+// an item about to be dropped into the world; cancelling drops nothing, the handler may change the stack
 struct ItemSpawnBeforeEvent : public CancellableEvent {
     Level &mLevel;
     Vector3f mPosition;
-    const ItemStack &mItem;
+    ItemStack &mItem;
 
-    ItemSpawnBeforeEvent(Level &level, const Vector3f &position, const ItemStack &item)
+    ItemSpawnBeforeEvent(Level &level, const Vector3f &position, ItemStack &item)
             : mLevel(level), mPosition(position), mItem(item) {}
 };
 
@@ -134,7 +134,8 @@ struct UpdateNotifyAfterEvent : public Event {
     explicit UpdateNotifyAfterEvent(const std::string &release) : mRelease(release) {}
 };
 
-// once for every level, before the new difficulty is stored
+// once per change, before the new difficulty is stored: the difficulty is server-wide, mLevel is the default
+// world's overworld
 struct DifficultyChangeAfterEvent : public Event {
     Level &mLevel;
     Difficulty mPreviousDifficulty;
@@ -171,6 +172,18 @@ struct PlayerBedLeaveAfterEvent : public Event {
             : mPlayer(player), mBedPosition(bedPosition) {}
 };
 
+// a game rule of a world about to change; mValue is the new value as text
+struct GameRuleChangeBeforeEvent : public CancellableEvent {
+    Level &mLevel;
+    const std::string &mWorldName;
+    const std::string &mRule;
+    const std::string &mValue;
+
+    GameRuleChangeBeforeEvent(Level &level, const std::string &worldName, const std::string &rule,
+                              const std::string &value)
+            : mLevel(level), mWorldName(worldName), mRule(rule), mValue(value) {}
+};
+
 struct ServerBeforeSignals {
     EventSignal<ConnectionOpenBeforeEvent> mConnectionOpen;
     EventSignal<DataPacketReceiveBeforeEvent> mDataPacketReceive;
@@ -183,6 +196,7 @@ struct ServerBeforeSignals {
     EventSignal<PlayerEntityPickBeforeEvent> mPlayerEntityPick;
     EventSignal<ItemSpawnBeforeEvent> mItemSpawn;
     EventSignal<PlayerGameModeChangeBeforeEvent> mPlayerGameModeChange;
+    EventSignal<GameRuleChangeBeforeEvent> mGameRuleChange;
 
     void clearServerBeforeSignals() {
         mConnectionOpen.clear();
@@ -196,6 +210,7 @@ struct ServerBeforeSignals {
         mPlayerEntityPick.clear();
         mItemSpawn.clear();
         mPlayerGameModeChange.clear();
+        mGameRuleChange.clear();
     }
 };
 

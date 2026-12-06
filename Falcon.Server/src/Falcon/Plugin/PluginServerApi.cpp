@@ -223,7 +223,8 @@ namespace {
     }
 
     void unsubscribe(uint64_t subscription) {
-        PluginManager::getInstance().unsubscribe(subscription);
+        if (!PluginManager::getInstance().unsubscribe(subscription, PluginApiGuard::current()))
+            PluginApiGuard::refuse("unsubscribe", PluginApiGuard::Refusal::NotOwner);
     }
 
     int registerCommand(FalconPlugin *source, const FalconCommandDescriptor *descriptor) {
@@ -260,7 +261,8 @@ namespace {
     }
 
     void cancelTask(uint64_t task) {
-        PluginManager::getInstance().getScheduler().cancel(task);
+        if (!PluginManager::getInstance().getScheduler().cancel(task, PluginApiGuard::current()))
+            PluginApiGuard::refuse("cancelTask", PluginApiGuard::Refusal::NotOwner);
     }
 
     FalconServerApi build() {
@@ -287,40 +289,41 @@ namespace {
         PluginServerApi::fillWorldQueries(api);
         PluginServerApi::fillActors(api);
         PluginServerApi::fillAdmin(api);
+        PluginServerApi::fillPresentation(api);
         return api;
     }
 }
 
 void PluginServerApi::fillCore(FalconServerApi &api) {
-    api.serverVersion = &serverVersion;
-    api.log = &logMessage;
-    api.pluginName = &pluginName;
-    api.pluginDataFolder = &pluginDataFolder;
-    api.onlinePlayerCount = &onlinePlayerCount;
-    api.onlinePlayer = &onlinePlayer;
-    api.findPlayer = &findPlayer;
-    api.playerName = &playerName;
-    api.playerIsOperator = &playerIsOperator;
-    api.playerSendMessage = &playerSendMessage;
-    api.playerKick = &playerKick;
-    api.playerSendForm = &playerSendForm;
-    api.playerCloseForms = &playerCloseForms;
-    api.playerSetNameTag = &playerSetNameTag;
-    api.playerPing = &playerPing;
-    api.playerTransfer = &playerTransfer;
-    api.playerAddBossBar = &playerAddBossBar;
-    api.playerUpdateBossBar = &playerUpdateBossBar;
-    api.playerRemoveBossBar = &playerRemoveBossBar;
-    api.broadcastMessage = &broadcastMessage;
-    api.subscribe = &subscribe;
-    api.unsubscribe = &unsubscribe;
-    api.registerCommand = &registerCommand;
-    api.senderName = &senderName;
-    api.senderPlayer = &senderPlayer;
-    api.senderSendMessage = &senderSendMessage;
-    api.scheduleTask = &scheduleTask;
-    api.runAsync = &runAsync;
-    api.cancelTask = &cancelTask;
+    api.serverVersion = FALCON_API_ANY_THREAD(serverVersion);
+    api.log = FALCON_API_ANY_THREAD(logMessage);
+    api.pluginName = FALCON_API_ANY_THREAD(pluginName);
+    api.pluginDataFolder = FALCON_API_ANY_THREAD(pluginDataFolder);
+    api.onlinePlayerCount = FALCON_API_GUARD(onlinePlayerCount);
+    api.onlinePlayer = FALCON_API_GUARD(onlinePlayer);
+    api.findPlayer = FALCON_API_GUARD(findPlayer);
+    api.playerName = FALCON_API_GUARD(playerName);
+    api.playerIsOperator = FALCON_API_GUARD(playerIsOperator);
+    api.playerSendMessage = FALCON_API_GUARD(playerSendMessage);
+    api.playerKick = FALCON_API_GUARD(playerKick);
+    api.playerSendForm = FALCON_API_GUARD(playerSendForm);
+    api.playerCloseForms = FALCON_API_GUARD(playerCloseForms);
+    api.playerSetNameTag = FALCON_API_GUARD(playerSetNameTag);
+    api.playerPing = FALCON_API_GUARD_OR(playerPing, -1);
+    api.playerTransfer = FALCON_API_GUARD(playerTransfer);
+    api.playerAddBossBar = FALCON_API_GUARD(playerAddBossBar);
+    api.playerUpdateBossBar = FALCON_API_GUARD(playerUpdateBossBar);
+    api.playerRemoveBossBar = FALCON_API_GUARD(playerRemoveBossBar);
+    api.broadcastMessage = FALCON_API_GUARD(broadcastMessage);
+    api.subscribe = FALCON_API_GUARD(subscribe);
+    api.unsubscribe = FALCON_API_GUARD(unsubscribe);
+    api.registerCommand = FALCON_API_GUARD(registerCommand);
+    api.senderName = FALCON_API_GUARD(senderName);
+    api.senderPlayer = FALCON_API_GUARD(senderPlayer);
+    api.senderSendMessage = FALCON_API_GUARD(senderSendMessage);
+    api.scheduleTask = FALCON_API_ANY_THREAD(scheduleTask);
+    api.runAsync = FALCON_API_ANY_THREAD(runAsync);
+    api.cancelTask = FALCON_API_ANY_THREAD(cancelTask);
 }
 
 const FalconServerApi &PluginServerApi::get() {

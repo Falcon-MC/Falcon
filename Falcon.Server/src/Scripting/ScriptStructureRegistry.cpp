@@ -147,6 +147,13 @@ std::vector<std::string> ScriptStructureRegistry::packIds() const {
     return ids;
 }
 
+std::vector<std::string> ScriptStructureRegistry::memoryIds() const {
+    std::vector<std::string> ids;
+    for (const auto &entry: mMemory)
+        ids.push_back(entry.first);
+    return ids;
+}
+
 std::vector<std::string> ScriptStructureRegistry::worldIds() const {
     std::vector<std::string> ids;
     for (const auto &entry: mWorld)

@@ -240,16 +240,16 @@ namespace {
 }
 
 void PluginServerApi::fillData(FalconServerApi &api) {
-    api.entityData = &entityData;
-    api.entitySetData = &entitySetData;
-    api.entityDataCount = &entityDataCount;
-    api.entityDataKey = &entityDataKey;
-    api.itemData = &itemData;
-    api.itemSetData = &itemSetData;
-    api.itemDataCount = &itemDataCount;
-    api.itemDataKey = &itemDataKey;
-    api.itemNbt = &itemNbt;
-    api.itemSetNbt = &itemSetNbt;
-    api.entityNbt = &entityNbt;
-    api.entitySetNbt = &entitySetNbt;
+    api.entityData = FALCON_API_GUARD(entityData);
+    api.entitySetData = FALCON_API_GUARD(entitySetData);
+    api.entityDataCount = FALCON_API_GUARD(entityDataCount);
+    api.entityDataKey = FALCON_API_GUARD(entityDataKey);
+    api.itemData = FALCON_API_GUARD(itemData);
+    api.itemSetData = FALCON_API_GUARD(itemSetData);
+    api.itemDataCount = FALCON_API_GUARD(itemDataCount);
+    api.itemDataKey = FALCON_API_GUARD(itemDataKey);
+    api.itemNbt = FALCON_API_GUARD(itemNbt);
+    api.itemSetNbt = FALCON_API_GUARD(itemSetNbt);
+    api.entityNbt = FALCON_API_GUARD(entityNbt);
+    api.entitySetNbt = FALCON_API_GUARD(entitySetNbt);
 }

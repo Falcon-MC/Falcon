@@ -61,6 +61,7 @@ void PluginActor::tick(ServerNetworkHandler &owner) {
         return;
 
     try {
+        const PluginApiGuard::CallScope scope(entry->mPlugin);
         entry->mOnTick(PluginApiHelpers::toHandle(static_cast<Actor *>(this)), entry->mUserData);
     } catch (...) {
         LOG_ERROR(LogAreaID::Server, "[%s] onTick of %s threw an exception", entry->mPlugin->mDescription.mName.c_str(),
@@ -76,6 +77,7 @@ bool PluginActor::onInteract(ServerNetworkHandler &owner, ServerPlayer &player) 
         return false;
 
     try {
+        const PluginApiGuard::CallScope scope(entry->mPlugin);
         return entry->mOnInteract(PluginApiHelpers::toHandle(static_cast<Actor *>(this)),
                                   PluginApiHelpers::toHandle(&player), entry->mUserData)
                != 0;

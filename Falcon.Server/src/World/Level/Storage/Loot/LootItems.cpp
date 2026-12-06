@@ -1,5 +1,11 @@
 #include "World/Level/Storage/Loot/LootItems.h"
 
+#include "Network/Handler/BlockActionHandler.h"
+#include "World/Item/EnchantmentData.h"
+#include "World/Item/ItemEnchantments.h"
+#include "World/Level/Block/BlockData.h"
+#include "World/Level/Storage/Loot/LootTable.h"
+
 #include "World/Inventory/Container.h"
 #include "World/Item/ItemData.h"
 #include "World/Level/Storage/Loot/LegacyItemMapper.h"
@@ -128,4 +134,29 @@ void LootItems::fillContainer(ServerNetworkHandler &owner, Container &container,
         if (!stack.isAir())
             container.setContainerItem(placed.mSlot, std::move(stack));
     }
+}
+
+std::vector<ItemStack> LootItems::roll(ServerNetworkHandler &owner, const LootTable &table, const ItemStack &tool) {
+    std::mt19937 random(std::random_device{}());
+    LootContext context(random);
+    context.mLootingLevel = ItemEnchantments::getLevel(tool, EnchantmentIds::LOOTING);
+    std::vector<ItemStack> items;
+    for (const LootDrop &drop: table.roll(context)) {
+        ItemStack stack = toItemStack(owner, drop);
+        if (!stack.isAir() && stack.mCount > 0)
+            items.push_back(std::move(stack));
+    }
+    return items;
+}
+
+bool LootItems::blockLoot(ServerNetworkHandler &owner, Level *level, const Vector3i &position, const BlockState &state,
+                          const ItemStack &tool, std::vector<ItemStack> &items) {
+    const BlockData *data = BlockDataTable::find(state.mName.c_str());
+    if (data != nullptr && !BlockActionHandler::canHarvest(*data, tool))
+        return false;
+    for (ItemStack &stack: BlockActionHandler::blockDrops(owner, level, position, state, tool)) {
+        if (!stack.isAir() && stack.mCount > 0)
+            items.push_back(std::move(stack));
+    }
+    return true;
 }

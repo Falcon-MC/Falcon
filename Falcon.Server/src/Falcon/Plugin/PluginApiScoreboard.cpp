@@ -174,20 +174,20 @@ namespace {
 }
 
 void PluginServerApi::fillScoreboard(FalconServerApi &api) {
-    api.scoreboardAddObjective = &scoreboardAddObjective;
-    api.scoreboardRemoveObjective = &scoreboardRemoveObjective;
-    api.scoreboardObjectiveCount = &scoreboardObjectiveCount;
-    api.scoreboardObjectiveName = &scoreboardObjectiveName;
-    api.scoreboardObjectiveDisplayName = &scoreboardObjectiveDisplayName;
-    api.scoreboardEntityScore = &scoreboardEntityScore;
-    api.scoreboardSetEntityScore = &scoreboardSetEntityScore;
-    api.scoreboardResetEntityScore = &scoreboardResetEntityScore;
-    api.scoreboardFakePlayerScore = &scoreboardFakePlayerScore;
-    api.scoreboardSetFakePlayerScore = &scoreboardSetFakePlayerScore;
-    api.scoreboardResetFakePlayerScore = &scoreboardResetFakePlayerScore;
-    api.scoreboardScoreCount = &scoreboardScoreCount;
-    api.scoreboardScoreAt = &scoreboardScoreAt;
-    api.scoreboardScoreEntity = &scoreboardScoreEntity;
-    api.scoreboardSetDisplay = &scoreboardSetDisplay;
-    api.scoreboardDisplayObjective = &scoreboardDisplayObjective;
+    api.scoreboardAddObjective = FALCON_API_GUARD(scoreboardAddObjective);
+    api.scoreboardRemoveObjective = FALCON_API_GUARD(scoreboardRemoveObjective);
+    api.scoreboardObjectiveCount = FALCON_API_GUARD(scoreboardObjectiveCount);
+    api.scoreboardObjectiveName = FALCON_API_GUARD(scoreboardObjectiveName);
+    api.scoreboardObjectiveDisplayName = FALCON_API_GUARD(scoreboardObjectiveDisplayName);
+    api.scoreboardEntityScore = FALCON_API_GUARD(scoreboardEntityScore);
+    api.scoreboardSetEntityScore = FALCON_API_GUARD(scoreboardSetEntityScore);
+    api.scoreboardResetEntityScore = FALCON_API_GUARD(scoreboardResetEntityScore);
+    api.scoreboardFakePlayerScore = FALCON_API_GUARD(scoreboardFakePlayerScore);
+    api.scoreboardSetFakePlayerScore = FALCON_API_GUARD(scoreboardSetFakePlayerScore);
+    api.scoreboardResetFakePlayerScore = FALCON_API_GUARD(scoreboardResetFakePlayerScore);
+    api.scoreboardScoreCount = FALCON_API_GUARD(scoreboardScoreCount);
+    api.scoreboardScoreAt = FALCON_API_GUARD(scoreboardScoreAt);
+    api.scoreboardScoreEntity = FALCON_API_GUARD(scoreboardScoreEntity);
+    api.scoreboardSetDisplay = FALCON_API_GUARD(scoreboardSetDisplay);
+    api.scoreboardDisplayObjective = FALCON_API_GUARD(scoreboardDisplayObjective);
 }

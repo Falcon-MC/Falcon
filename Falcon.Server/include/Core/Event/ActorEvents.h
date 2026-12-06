@@ -43,6 +43,8 @@ struct ActorDeathBeforeEvent : public Event {
     ServerPlayer *mKiller;
     std::vector<ItemStack> *mDrops;
     int32_t *mExperience;
+    // whoever dealt the fatal damage, a mob or a player; null for the environment
+    Actor *mAttacker = nullptr;
 
     ActorDeathBeforeEvent(ServerActor &actor, ServerPlayer *killer, std::vector<ItemStack> *drops, int32_t *experience)
             : mActor(actor), mKiller(killer), mDrops(drops), mExperience(experience) {}
@@ -142,6 +144,14 @@ struct PlayerExperienceChangeBeforeEvent : public CancellableEvent {
     PlayerExperienceChangeBeforeEvent(ServerPlayer &player, int32_t xp) : mPlayer(player), mXp(xp) {}
 };
 
+// exhaustion about to be added to a player; the handler may change the amount
+struct PlayerExhaustBeforeEvent : public CancellableEvent {
+    ServerPlayer &mPlayer;
+    float mAmount;
+
+    PlayerExhaustBeforeEvent(ServerPlayer &player, float amount) : mPlayer(player), mAmount(amount) {}
+};
+
 // a player's food level about to change
 struct PlayerFoodChangeBeforeEvent : public CancellableEvent {
     ServerPlayer &mPlayer;
@@ -177,6 +187,13 @@ struct ActorTransformAfterEvent : public Event {
     ActorTransformAfterEvent(MobActor &actor, ServerActor &result) : mActor(actor), mResult(result) {}
 };
 
+// an entity about to leave the world: removed, despawned or unloaded with its chunk
+struct ActorRemoveBeforeEvent : public Event {
+    ServerActor &mActor;
+
+    explicit ActorRemoveBeforeEvent(ServerActor &actor) : mActor(actor) {}
+};
+
 struct ActorBeforeSignals {
     EventSignal<ActorDamageBeforeEvent> mActorDamage;
     EventSignal<ActorDeathBeforeEvent> mActorDeath;
@@ -193,6 +210,8 @@ struct ActorBeforeSignals {
     EventSignal<PlayerFoodChangeBeforeEvent> mPlayerFoodChange;
     EventSignal<ActorHealBeforeEvent> mActorHeal;
     EventSignal<ActorEffectAddBeforeEvent> mActorEffectAdd;
+    EventSignal<ActorRemoveBeforeEvent> mActorRemove;
+    EventSignal<PlayerExhaustBeforeEvent> mPlayerExhaust;
 
     void clearActorBeforeSignals() {
         mActorDamage.clear();
@@ -210,6 +229,8 @@ struct ActorBeforeSignals {
         mPlayerFoodChange.clear();
         mActorHeal.clear();
         mActorEffectAdd.clear();
+        mActorRemove.clear();
+        mPlayerExhaust.clear();
     }
 };
 

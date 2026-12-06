@@ -1,4 +1,5 @@
 #include "Scripting/Binding/ScriptApi.h"
+#include "Scripting/Binding/ScriptBlockActions.h"
 
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Misc/ItemActor.h"
@@ -10,16 +11,13 @@
 #include "World/Item/StringToItemParser.h"
 #include "World/Level/Level.h"
 #include "World/Level/WorldManager.h"
-#include "Network/Handler/BlockActionHandler.h"
 #include "Scripting/Binding/ScriptBootstraps.h"
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "Network/ServerNetworkHandler.h"
-#include "Protocol/BlockStateHasher.h"
 #include "Protocol/Packets/GraphicsOverrideParameterPacket.h"
 #include "Scripting/Binding/ScriptAdminBinding.h"
 #include "Scripting/Binding/ScriptNetBinding.h"
 #include "Scripting/Net/ScriptNetService.h"
-#include "Protocol/Packets/UpdateBlockPacket.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1267,24 +1265,7 @@ bool ScriptApi::setBlockType(Level &level, int32_t x, int32_t y, int32_t z, cons
 }
 
 bool ScriptApi::setBlock(Level &level, int32_t x, int32_t y, int32_t z, const BlockState &state) {
-    const BlockState previous = level.getBlockState(x, y, z);
-    level.setBlockState(x, y, z, state);
-
-    const BlockState placed = level.getBlockState(x, y, z);
-    UpdateBlockPacket update;
-    update.mBlockPosition = Vector3i(x, y, z);
-    update.mRuntimeId = (uint32_t) BlockStateHasher::hash(placed.mName, placed.mStates);
-    update.mFlags = UpdateBlockPacket::Flag::All;
-    update.mDataLayer = 0;
-    BlockActionHandler::broadcastToViewers(mHost, level, Vector3f((float) x + 0.5f, (float) y + 0.5f, (float) z + 0.5f),
-                                           update);
-
-    ScriptEngine &engine = mHost.getScriptEngine();
-    if (previous.mName != placed.mName)
-        engine.onCustomBlockPlaced(level, Vector3i(x, y, z), placed, previous);
-    else if (!(previous.mStates == placed.mStates))
-        engine.onCustomBlockStateChange(level, Vector3i(x, y, z), placed, previous);
-    return true;
+    return ScriptBlockActions::setBlock(mHost, level, x, y, z, state);
 }
 
 void ScriptApi::addSubscriber(const std::string &key, JSValue callback) {

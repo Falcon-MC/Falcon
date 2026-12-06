@@ -12,11 +12,14 @@
 #include "World/Level/GameRules.h"
 #include "World/Level/Level.h"
 #include "World/Level/LevelGen/Biome/BiomeChunkGenDataRegistry.h"
+#include "World/Level/Storage/Loot/LootItems.h"
+#include "World/Level/Storage/Loot/LootTableRegistry.h"
 #include "World/Level/Structure/McStructure.h"
 #include "World/Level/TickingAreaManager.h"
 #include "World/Level/World.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cmath>
 #include <cstring>
 #include <memory>
@@ -26,7 +29,6 @@
 using namespace PluginApiHelpers;
 
 namespace {
-    constexpr int32_t CHUNK_SIZE = 16;
     constexpr uint32_t MAX_DIFFICULTY = FALCON_DIFFICULTY_HARD;
 
     Vector3f toVector3f(const FalconVec3 &value) {
@@ -137,7 +139,7 @@ namespace {
         return 1;
     }
 
-    // every live entity and spawned player of the level
+    // every live entity, spawned player and item on the ground of the level, as levelEntity lists them
     template<typename Visitor>
     void forEachEntity(const Level &target, Visitor &&visit) {
         for (auto &entry: owner().getActorMap()) {
@@ -147,6 +149,10 @@ namespace {
         for (auto &entry: owner().getPlayers()) {
             if (entry.second.isSpawned() && entry.second.isIn(target))
                 visit(static_cast<Actor &>(entry.second));
+        }
+        for (const auto &item: owner().getItemEntities()) {
+            if (!item->isRemoved() && item->isIn(target))
+                visit(static_cast<Actor &>(*item));
         }
     }
 
@@ -261,8 +267,9 @@ namespace {
         World &world = owner().getWorldOf(target);
         TickingAreaManager &areas = world.getTickingAreas();
         TickingArea area = TickingArea::box(Vector3i(from.x, from.y, from.z), Vector3i(to.x, to.y, to.z));
-        const int64_t chunks = (int64_t) ((area.mMaxX - area.mMinX + 1) / CHUNK_SIZE)
-                               * ((area.mMaxZ - area.mMinZ + 1) / CHUNK_SIZE);
+        // the chunks the box touches, a partly covered one included
+        const int64_t chunks = ((int64_t) (area.mMaxX >> 4) - (area.mMinX >> 4) + 1)
+                               * ((int64_t) (area.mMaxZ >> 4) - (area.mMinZ >> 4) + 1);
         if (chunks > TickingAreaManager::MAX_CHUNKS || areas.getAreas().size() >= TickingAreaManager::MAX_AREAS
             || areas.hasName(name))
             return 0;
@@ -308,21 +315,144 @@ namespace {
     }
 }
 
+namespace {
+    // StructureManager.createFromWorld: the identifier free, the region inside the world and small enough
+    int structureSave(const char *identifier, FalconLevel *handle, FalconBlockPos from, FalconBlockPos to,
+                      int includeEntities, int saveToWorld) {
+        if (identifier == nullptr || handle == nullptr || !ScriptStructureRegistry::isValidIdentifier(identifier))
+            return 0;
+        Level &target = *level(handle);
+        for (const FalconBlockPos &corner: {from, to}) {
+            if (corner.y < target.getMinY() || corner.y > target.getMaxY()
+                || !target.isChunkResident(corner.x >> 4, corner.z >> 4))
+                return 0;
+        }
+        const int32_t height = target.getMaxY() - target.getMinY() + 1;
+        if (std::llabs((int64_t) to.x - from.x) >= McStructure::MAX_HORIZONTAL_SIZE
+            || std::llabs((int64_t) to.y - from.y) >= height
+            || std::llabs((int64_t) to.z - from.z) >= McStructure::MAX_HORIZONTAL_SIZE)
+            return 0;
+        for (int32_t x = std::min(from.x, to.x) >> 4; x <= std::max(from.x, to.x) >> 4; ++x) {
+            for (int32_t z = std::min(from.z, to.z) >> 4; z <= std::max(from.z, to.z) >> 4; ++z) {
+                if (!target.isChunkResident(x, z))
+                    return 0;
+            }
+        }
+
+        ScriptStructureRegistry &registry = owner().getScriptEngine().structures();
+        const std::string id = ScriptStructureRegistry::normalize(identifier);
+        if (registry.exists(id))
+            return 0;
+        auto structure = std::make_shared<McStructure>(McStructure::capture(
+                owner(), target, Vector3i(from.x, from.y, from.z), Vector3i(to.x, to.y, to.z), true,
+                includeEntities != 0));
+        return registry.add(id, structure, saveToWorld != 0) ? 1 : 0;
+    }
+
+    int structureDelete(const char *identifier) {
+        if (identifier == nullptr || !ScriptStructureRegistry::isValidIdentifier(identifier))
+            return 0;
+        return owner().getScriptEngine().structures().remove(ScriptStructureRegistry::normalize(identifier)) ? 1 : 0;
+    }
+
+    // taken by structureCount, read by structureId: the world ones come from the database
+    std::vector<std::string> &structureList() {
+        static std::vector<std::string> list;
+        return list;
+    }
+
+    uint32_t structureCount() {
+        const ScriptStructureRegistry &registry = owner().getScriptEngine().structures();
+        std::vector<std::string> ids = registry.memoryIds();
+        for (const std::vector<std::string> &more: {registry.worldIds(), registry.packIds()}) {
+            for (const std::string &id: more) {
+                if (std::find(ids.begin(), ids.end(), id) == ids.end())
+                    ids.push_back(id);
+            }
+        }
+        structureList() = std::move(ids);
+        return (uint32_t) structureList().size();
+    }
+
+    const char *structureId(uint32_t index) {
+        const std::vector<std::string> &list = structureList();
+        return index < list.size() ? hold(list[index]) : nullptr;
+    }
+
+    uint32_t handOut(std::vector<ItemStack> &items, FalconItem **out, uint32_t capacity) {
+        for (uint32_t index = 0; out != nullptr && index < capacity && index < items.size(); ++index)
+            out[index] = copyOf(items[index]);
+        return (uint32_t) items.size();
+    }
+
+    ItemStack toolOf(FalconItem *tool) {
+        return tool == nullptr ? ItemStack::air() : valueOf(tool);
+    }
+
+    uint32_t lootFromTable(const char *table, FalconItem *tool, FalconItem **items, uint32_t capacity) {
+        if (table == nullptr)
+            return 0;
+        std::string path(table);
+        if (path.size() < 5 || path.compare(path.size() - 5, 5, ".json") != 0)
+            path += ".json";
+        const LootTable *found = LootTableRegistry::getInstance().get(path);
+        if (found == nullptr)
+            return 0;
+        std::vector<ItemStack> rolled = LootItems::roll(owner(), *found, toolOf(tool));
+        return handOut(rolled, items, capacity);
+    }
+
+    uint32_t lootFromBlock(FalconLevel *handle, FalconBlockPos position, FalconItem *tool, FalconItem **items,
+                           uint32_t capacity) {
+        if (handle == nullptr)
+            return 0;
+        Level &target = *level(handle);
+        if (position.y < target.getMinY() || position.y > target.getMaxY()
+            || !target.isChunkResident(position.x >> 4, position.z >> 4))
+            return 0;
+        const Vector3i at(position.x, position.y, position.z);
+        std::vector<ItemStack> dropped;
+        if (!LootItems::blockLoot(owner(), &target, at, target.getBlockState(at.x, at.y, at.z), toolOf(tool), dropped))
+            return 0;
+        return handOut(dropped, items, capacity);
+    }
+
+    uint32_t lootFromEntityType(const char *type, FalconItem *tool, FalconItem **items, uint32_t capacity) {
+        if (type == nullptr || *type == '\0')
+            return 0;
+        std::string identifier(type);
+        if (identifier.find(':') == std::string::npos)
+            identifier = "minecraft:" + identifier;
+        const LootTable *found = LootTableRegistry::getInstance().getForEntity(identifier);
+        if (found == nullptr)
+            return 0;
+        std::vector<ItemStack> rolled = LootItems::roll(owner(), *found, toolOf(tool));
+        return handOut(rolled, items, capacity);
+    }
+}
+
 void PluginServerApi::fillWorldQueries(FalconServerApi &api) {
-    api.levelGameRuleCount = &levelGameRuleCount;
-    api.levelGameRuleName = &levelGameRuleName;
-    api.levelGameRule = &levelGameRule;
-    api.levelSetGameRule = &levelSetGameRule;
-    api.serverDifficulty = &serverDifficulty;
-    api.serverSetDifficulty = &serverSetDifficulty;
-    api.levelBiome = &levelBiome;
-    api.levelRaycastBlock = &levelRaycastBlock;
-    api.levelRaycastEntity = &levelRaycastEntity;
-    api.levelEntitiesInBox = &levelEntitiesInBox;
-    api.levelCollisionBoxes = &levelCollisionBoxes;
-    api.levelPlaceStructure = &levelPlaceStructure;
-    api.levelAddTickingArea = &levelAddTickingArea;
-    api.levelRemoveTickingArea = &levelRemoveTickingArea;
-    api.levelTickingAreaCount = &levelTickingAreaCount;
-    api.levelTickingAreaName = &levelTickingAreaName;
+    api.structureSave = FALCON_API_GUARD(structureSave);
+    api.structureDelete = FALCON_API_GUARD(structureDelete);
+    api.structureCount = FALCON_API_GUARD(structureCount);
+    api.structureId = FALCON_API_GUARD(structureId);
+    api.lootFromTable = FALCON_API_GUARD(lootFromTable);
+    api.lootFromBlock = FALCON_API_GUARD(lootFromBlock);
+    api.lootFromEntityType = FALCON_API_GUARD(lootFromEntityType);
+    api.levelGameRuleCount = FALCON_API_GUARD(levelGameRuleCount);
+    api.levelGameRuleName = FALCON_API_GUARD(levelGameRuleName);
+    api.levelGameRule = FALCON_API_GUARD(levelGameRule);
+    api.levelSetGameRule = FALCON_API_GUARD(levelSetGameRule);
+    api.serverDifficulty = FALCON_API_GUARD(serverDifficulty);
+    api.serverSetDifficulty = FALCON_API_GUARD(serverSetDifficulty);
+    api.levelBiome = FALCON_API_GUARD(levelBiome);
+    api.levelRaycastBlock = FALCON_API_GUARD(levelRaycastBlock);
+    api.levelRaycastEntity = FALCON_API_GUARD(levelRaycastEntity);
+    api.levelEntitiesInBox = FALCON_API_GUARD(levelEntitiesInBox);
+    api.levelCollisionBoxes = FALCON_API_GUARD(levelCollisionBoxes);
+    api.levelPlaceStructure = FALCON_API_GUARD(levelPlaceStructure);
+    api.levelAddTickingArea = FALCON_API_GUARD(levelAddTickingArea);
+    api.levelRemoveTickingArea = FALCON_API_GUARD(levelRemoveTickingArea);
+    api.levelTickingAreaCount = FALCON_API_GUARD(levelTickingAreaCount);
+    api.levelTickingAreaName = FALCON_API_GUARD(levelTickingAreaName);
 }

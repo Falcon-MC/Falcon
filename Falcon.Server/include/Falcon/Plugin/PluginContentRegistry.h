@@ -46,6 +46,9 @@ public:
 
     void addEntity(const std::string &identifier, const EntityEntry &entry);
 
+    // its types stay registered, as clients already know them, but call into it no more
+    void removePlugin(const LoadedPlugin &plugin);
+
     const ItemEntry *findItem(const std::string &identifier) const;
 
     const BlockEntry *findBlock(const std::string &identifier) const;

@@ -156,7 +156,7 @@ namespace {
         if (world == nullptr)
             return 0;
         if (width > (uint32_t) ImageMap::TILE_SIZE || height > (uint32_t) ImageMap::TILE_SIZE
-            || x > (uint32_t) ImageMap::TILE_SIZE || y > (uint32_t) ImageMap::TILE_SIZE) {
+            || x > (uint32_t) ImageMap::TILE_SIZE - width || y > (uint32_t) ImageMap::TILE_SIZE - height) {
             fail("the area must lie inside the 128 x 128 map");
             return 0;
         }
@@ -210,13 +210,13 @@ namespace {
 }
 
 void PluginServerApi::fillMaps(FalconServerApi &api) {
-    api.mapCreateImage = &mapCreateImage;
-    api.mapCreateImageGrid = &mapCreateImageGrid;
-    api.mapCreateImageGridFromPng = &mapCreateImageGridFromPng;
-    api.mapPlaceImageGrid = &mapPlaceImageGrid;
-    api.mapUpdateImage = &mapUpdateImage;
-    api.mapIsImage = &mapIsImage;
-    api.playerGiveMap = &playerGiveMap;
-    api.mapLastError = &mapLastError;
-    api.mapDeleteImage = &mapDeleteImage;
+    api.mapCreateImage = FALCON_API_GUARD_OR(mapCreateImage, (int64_t) -1);
+    api.mapCreateImageGrid = FALCON_API_GUARD(mapCreateImageGrid);
+    api.mapCreateImageGridFromPng = FALCON_API_GUARD(mapCreateImageGridFromPng);
+    api.mapPlaceImageGrid = FALCON_API_GUARD(mapPlaceImageGrid);
+    api.mapUpdateImage = FALCON_API_GUARD(mapUpdateImage);
+    api.mapIsImage = FALCON_API_GUARD(mapIsImage);
+    api.playerGiveMap = FALCON_API_GUARD(playerGiveMap);
+    api.mapLastError = FALCON_API_ANY_THREAD(mapLastError);
+    api.mapDeleteImage = FALCON_API_GUARD(mapDeleteImage);
 }

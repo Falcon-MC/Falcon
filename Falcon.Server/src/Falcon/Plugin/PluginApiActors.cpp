@@ -4,6 +4,7 @@
 #include "Network/Handler/LoginHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/CameraInstructionPacket.h"
+#include "Protocol/Packets/CameraShakePacket.h"
 #include "Protocol/Packets/PlayerSkinPacket.h"
 #include "Server/CameraPresetRegistry.h"
 #include "World/Actor/Mob/MobActor.h"
@@ -270,6 +271,99 @@ namespace {
         sendCamera(*player(target), packet);
     }
 
+    // Camera.setCamera with facingLocation or facingEntity: the entity's position as the camera sees it now
+    int playerSetCameraFacing(FalconPlayer *target, const char *preset, const FalconVec3 *location,
+                              const FalconVec3 *facingLocation, FalconEntity *facingEntity, float easeTime,
+                              FalconCameraEase ease) {
+        if (target == nullptr || preset == nullptr || ease > LAST_EASE || !std::isfinite(easeTime)
+            || !finiteVec3(location) || !finiteVec3(facingLocation)
+            || (facingLocation == nullptr) == (facingEntity == nullptr))
+            return 0;
+        const int presetId = CameraPresetRegistry::runtimeId(preset);
+        if (presetId < 0)
+            return 0;
+
+        CameraSetInstruction set;
+        set.mPresetRuntimeId = presetId;
+        if (easeTime > 0.0f) {
+            set.mEase.mHasValue = true;
+            set.mEase.mTime = easeTime;
+            set.mEase.mEaseType = (CameraEase) ease;
+        }
+        if (location != nullptr) {
+            set.mHasPos = true;
+            set.mPos = Vector3f((float) location->x, (float) location->y, (float) location->z);
+        }
+        set.mHasFacing = true;
+        set.mFacing = facingEntity != nullptr ? entity(facingEntity)->getPosition()
+                                              : Vector3f((float) facingLocation->x, (float) facingLocation->y,
+                                                         (float) facingLocation->z);
+
+        CameraInstructionPacket packet;
+        packet.mHasSetInstruction = true;
+        packet.mSetInstruction = set;
+        sendCamera(*player(target), packet);
+        return 1;
+    }
+
+    // Camera.setFov: 30 to 110 degrees; none gives the player's own back
+    int playerSetCameraFov(FalconPlayer *target, float fov, float easeTime, FalconCameraEase ease) {
+        if (target == nullptr || ease > LAST_EASE || !std::isfinite(easeTime) || easeTime < 0.0f
+            || !(fov == 0.0f || (fov >= 30.0f && fov <= 110.0f)))
+            return 0;
+        CameraInstructionPacket packet;
+        packet.mHasFovInstruction = true;
+        CameraFovInstruction &instruction = packet.mFovInstruction;
+        instruction.mClear = fov == 0.0f;
+        instruction.mFov = fov;
+        instruction.mEaseTime = easeTime;
+        instruction.mEaseType = (CameraEase) ease;
+        sendCamera(*player(target), packet);
+        return 1;
+    }
+
+    // Camera.addShake: a positive duration, an intensity in (0, 4]
+    int playerShakeCamera(FalconPlayer *target, float intensity, float seconds, FalconCameraShake type) {
+        if (target == nullptr || type > FALCON_CAMERA_SHAKE_ROTATIONAL || !(seconds > 0.0f) || !(intensity > 0.0f)
+            || intensity > 4.0f || !std::isfinite(seconds))
+            return 0;
+        CameraShakePacket packet;
+        packet.mIntensity = intensity;
+        packet.mDuration = seconds;
+        packet.mShakeType = type == FALCON_CAMERA_SHAKE_ROTATIONAL ? CameraShakePacket::ShakeType::Rotational
+                                                                   : CameraShakePacket::ShakeType::Positional;
+        packet.mShakeAction = CameraShakePacket::ShakeAction::Add;
+        owner().sendPacketTo(player(target)->getNetworkIdentifier(), packet);
+        return 1;
+    }
+
+    int playerStopCameraShake(FalconPlayer *target) {
+        if (target == nullptr)
+            return 0;
+        CameraShakePacket packet;
+        packet.mIntensity = 0.0f;
+        packet.mDuration = 0.0f;
+        packet.mShakeType = CameraShakePacket::ShakeType::Positional;
+        packet.mShakeAction = CameraShakePacket::ShakeAction::Stop;
+        owner().sendPacketTo(player(target)->getNetworkIdentifier(), packet);
+        return 1;
+    }
+
+    int playerAttachCamera(FalconPlayer *target, FalconEntity *attached) {
+        if (target == nullptr)
+            return 0;
+        CameraInstructionPacket packet;
+        if (attached == nullptr) {
+            packet.mHasDetachFromActor = true;
+            packet.mDetachFromActor = true;
+        } else {
+            packet.mHasAttachInstruction = true;
+            packet.mAttachInstruction.mUniqueActorId = entity(attached)->getUniqueId();
+        }
+        sendCamera(*player(target), packet);
+        return 1;
+    }
+
     int32_t playerItemCooldown(FalconPlayer *target, FalconItem *stack) {
         if (stack == nullptr)
             return 0;
@@ -285,32 +379,37 @@ namespace {
 }
 
 void PluginServerApi::fillActors(FalconServerApi &api) {
-    api.entityEquipment = &entityEquipment;
-    api.entitySetEquipment = &entitySetEquipment;
-    api.entityVehicle = &entityVehicle;
-    api.entityPassengerCount = &entityPassengerCount;
-    api.entityPassenger = &entityPassenger;
-    api.entityMount = &entityMount;
-    api.entityDismount = &entityDismount;
-    api.entityEjectPassengers = &entityEjectPassengers;
-    api.entityTagCount = &entityTagCount;
-    api.entityTag = &entityTag;
-    api.entityHasTag = &entityHasTag;
-    api.entityAddTag = &entityAddTag;
-    api.entityRemoveTag = &entityRemoveTag;
-    api.entityAttackTarget = &entityAttackTarget;
-    api.entitySetAttackTarget = &entitySetAttackTarget;
-    api.playerSpawnPoint = &playerSpawnPoint;
-    api.playerSetSpawnPoint = &playerSetSpawnPoint;
-    api.playerClearSpawnPoint = &playerClearSpawnPoint;
-    api.playerLanguage = &playerLanguage;
-    api.playerDeviceOs = &playerDeviceOs;
-    api.playerSkinId = &playerSkinId;
-    api.playerSkinImage = &playerSkinImage;
-    api.playerSetSkin = &playerSetSkin;
-    api.playerSetCamera = &playerSetCamera;
-    api.playerFadeCamera = &playerFadeCamera;
-    api.playerClearCamera = &playerClearCamera;
-    api.playerItemCooldown = &playerItemCooldown;
-    api.playerStartItemCooldown = &playerStartItemCooldown;
+    api.entityEquipment = FALCON_API_GUARD(entityEquipment);
+    api.entitySetEquipment = FALCON_API_GUARD(entitySetEquipment);
+    api.entityVehicle = FALCON_API_GUARD(entityVehicle);
+    api.entityPassengerCount = FALCON_API_GUARD(entityPassengerCount);
+    api.entityPassenger = FALCON_API_GUARD(entityPassenger);
+    api.entityMount = FALCON_API_GUARD(entityMount);
+    api.entityDismount = FALCON_API_GUARD(entityDismount);
+    api.entityEjectPassengers = FALCON_API_GUARD(entityEjectPassengers);
+    api.entityTagCount = FALCON_API_GUARD(entityTagCount);
+    api.entityTag = FALCON_API_GUARD(entityTag);
+    api.entityHasTag = FALCON_API_GUARD(entityHasTag);
+    api.entityAddTag = FALCON_API_GUARD(entityAddTag);
+    api.entityRemoveTag = FALCON_API_GUARD(entityRemoveTag);
+    api.entityAttackTarget = FALCON_API_GUARD(entityAttackTarget);
+    api.entitySetAttackTarget = FALCON_API_GUARD(entitySetAttackTarget);
+    api.playerSpawnPoint = FALCON_API_GUARD(playerSpawnPoint);
+    api.playerSetSpawnPoint = FALCON_API_GUARD(playerSetSpawnPoint);
+    api.playerClearSpawnPoint = FALCON_API_GUARD(playerClearSpawnPoint);
+    api.playerLanguage = FALCON_API_GUARD(playerLanguage);
+    api.playerDeviceOs = FALCON_API_GUARD(playerDeviceOs);
+    api.playerSkinId = FALCON_API_GUARD(playerSkinId);
+    api.playerSkinImage = FALCON_API_GUARD(playerSkinImage);
+    api.playerSetSkin = FALCON_API_GUARD(playerSetSkin);
+    api.playerSetCamera = FALCON_API_GUARD(playerSetCamera);
+    api.playerSetCameraFacing = FALCON_API_GUARD(playerSetCameraFacing);
+    api.playerSetCameraFov = FALCON_API_GUARD(playerSetCameraFov);
+    api.playerShakeCamera = FALCON_API_GUARD(playerShakeCamera);
+    api.playerStopCameraShake = FALCON_API_GUARD(playerStopCameraShake);
+    api.playerAttachCamera = FALCON_API_GUARD(playerAttachCamera);
+    api.playerFadeCamera = FALCON_API_GUARD(playerFadeCamera);
+    api.playerClearCamera = FALCON_API_GUARD(playerClearCamera);
+    api.playerItemCooldown = FALCON_API_GUARD(playerItemCooldown);
+    api.playerStartItemCooldown = FALCON_API_GUARD(playerStartItemCooldown);
 }

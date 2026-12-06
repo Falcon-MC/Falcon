@@ -254,6 +254,13 @@ bool ServerNetworkHandler::saveActorsForChunk(Level &level, int32_t chunkX, int3
         it = mActors.find(uniqueId);
         if (it == mActors.end())
             continue;
+        if (mEventBus.before().mActorRemove.hasSubscribers()) {
+            ActorRemoveBeforeEvent event(*it->second);
+            mEventBus.before().mActorRemove.emit(event);
+            it = mActors.find(uniqueId);
+            if (it == mActors.end())
+                continue;
+        }
 
         broadcastActorRemove(*it->second);
         _unregisterActor(uniqueId);

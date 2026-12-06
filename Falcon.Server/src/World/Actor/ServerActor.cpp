@@ -1,5 +1,6 @@
 #include "World/Actor/ServerActor.h"
 
+#include "World/Actor/ActorDamageSource.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/Molang.h"
 #include "World/Actor/DynamicPropertyStore.h"
@@ -281,6 +282,8 @@ void ServerActor::kill(ServerNetworkHandler &owner, ServerPlayer *source, int32_
     if (death.hasSubscribers()) {
         ActorDeathBeforeEvent event(*this, source, mDeathDropsHeld ? &mDeathDrops : nullptr,
                                     mDeathDropsHeld ? &mDeathExperience : nullptr);
+        if (mFatalSource != nullptr)
+            event.mAttacker = mFatalSource->mAttacker;
         death.emit(event);
     }
 

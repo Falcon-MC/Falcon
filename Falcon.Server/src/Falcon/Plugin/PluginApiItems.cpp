@@ -1,13 +1,18 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Inventory/InventoryManager.h"
 #include "World/Inventory/PlayerInventory.h"
+#include "World/Item/DyeableItems.h"
+#include "World/Item/EnchantmentData.h"
 #include "World/Item/ItemEnchantments.h"
+#include "World/Item/ItemProperties.h"
+#include "Scripting/Binding/ScriptBlockActions.h"
 #include "Network/Handler/InventoryHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Falcon/Plugin/PluginApiHelpers.h"
 #include "Falcon/Plugin/PluginServerApi.h"
 #include "Protocol/Types/ItemStack.h"
 
+#include <algorithm>
 #include <string>
 #include <utility>
 #include <vector>
@@ -78,11 +83,11 @@ namespace {
         if (identifier == nullptr)
             return nullptr;
 
-        const int32_t amount = count > 0x7fffffffu ? 0x7fffffff : (int32_t) count;
+        const auto amount = (int32_t) std::min<uint32_t>(count, 0xFFFF);
         ItemStack stack = owner().createItemStack(identifier, amount);
         if (stack.isAir())
             return nullptr;
-        return toHandle(new ItemStack(std::move(stack)));
+        return PluginApiGuard::adopt(new ItemStack(std::move(stack)));
     }
 
     FalconItem *itemCopy(FalconItem *handle) {
@@ -91,8 +96,10 @@ namespace {
         return copyOf(*item(handle));
     }
 
+    // only what the plugin owns: an item an event or a callback lends belongs to the server
     void itemDestroy(FalconItem *handle) {
-        delete item(handle);
+        if (handle != nullptr && !PluginApiGuard::release(handle))
+            PluginApiGuard::refuse("itemDestroy", PluginApiGuard::Refusal::NotOwner);
     }
 
     int itemIsEmpty(FalconItem *handle) {
@@ -105,7 +112,7 @@ namespace {
     const char *itemIdentifier(FalconItem *handle) {
         if (handle == nullptr || item(handle)->isAir())
             return "minecraft:air";
-        return hold(item(handle)->mDefinition->getIdentifier());
+        return intern(item(handle)->mDefinition->getIdentifier());
     }
 
     uint32_t itemCount(FalconItem *handle) {
@@ -117,7 +124,8 @@ namespace {
     void itemSetCount(FalconItem *handle, uint32_t count) {
         if (handle == nullptr || item(handle)->isAir())
             return;
-        item(handle)->mCount = count > 0x7fffffffu ? 0x7fffffff : (int) count;
+        // the wire carries 16 bits of count
+        item(handle)->mCount = (int) std::min<uint32_t>(count, 0xFFFF);
     }
 
     int32_t itemDamage(FalconItem *handle) {
@@ -306,33 +314,161 @@ namespace {
     }
 }
 
+namespace {
+    bool editable(FalconItem *handle) {
+        return handle != nullptr && !item(handle)->isAir();
+    }
+
+    // an item tag left empty goes, as a fresh stack has none
+    void tidyTag(ItemStack &stack) {
+        if (stack.mTag.isCompound() && stack.mTag.getKeys().empty())
+            stack.mTag = Tag();
+    }
+
+    int itemFlag(FalconItem *handle, FalconItemFlag flag) {
+        if (handle == nullptr)
+            return 0;
+        if (flag == FALCON_ITEM_UNBREAKABLE)
+            return ItemProperties::isUnbreakable(*item(handle)) ? 1 : 0;
+        if (flag == FALCON_ITEM_KEEP_ON_DEATH)
+            return ItemProperties::keepsOnDeath(*item(handle)) ? 1 : 0;
+        return 0;
+    }
+
+    int itemSetFlag(FalconItem *handle, FalconItemFlag flag, int value) {
+        if (!editable(handle) || flag > FALCON_ITEM_KEEP_ON_DEATH)
+            return 0;
+        ItemStack &stack = *item(handle);
+        if (flag == FALCON_ITEM_UNBREAKABLE)
+            ItemProperties::setUnbreakable(stack.mTag, value != 0);
+        else
+            ItemProperties::setKeepOnDeath(stack.mTag, value != 0);
+        tidyTag(stack);
+        return 1;
+    }
+
+    FalconItemLock itemLockMode(FalconItem *handle) {
+        return handle == nullptr ? FALCON_ITEM_LOCK_NONE : (FalconItemLock) ItemProperties::getLockMode(*item(handle));
+    }
+
+    int itemSetLockMode(FalconItem *handle, FalconItemLock mode) {
+        if (!editable(handle) || mode > FALCON_ITEM_LOCK_INVENTORY)
+            return 0;
+        ItemStack &stack = *item(handle);
+        ItemProperties::setLockMode(stack.mTag, (ItemLockMode) mode);
+        tidyTag(stack);
+        return 1;
+    }
+
+    std::vector<std::string> *blockListOf(FalconItem *handle, FalconItemBlockList list) {
+        if (handle == nullptr || list > FALCON_ITEM_CAN_DESTROY)
+            return nullptr;
+        return list == FALCON_ITEM_CAN_PLACE_ON ? &item(handle)->mCanPlace : &item(handle)->mCanBreak;
+    }
+
+    uint32_t itemBlockListCount(FalconItem *handle, FalconItemBlockList list) {
+        const std::vector<std::string> *blocks = blockListOf(handle, list);
+        return blocks == nullptr ? 0 : (uint32_t) blocks->size();
+    }
+
+    const char *itemBlockListAt(FalconItem *handle, FalconItemBlockList list, uint32_t index) {
+        const std::vector<std::string> *blocks = blockListOf(handle, list);
+        return blocks == nullptr || index >= blocks->size() ? nullptr : hold((*blocks)[index]);
+    }
+
+    // as ItemStack.setCanPlaceOn and setCanDestroy: every name a block type, the namespace optional
+    int itemSetBlockList(FalconItem *handle, FalconItemBlockList list, const char *const *blocks, uint32_t count) {
+        std::vector<std::string> *target = editable(handle) ? blockListOf(handle, list) : nullptr;
+        if (target == nullptr || (blocks == nullptr && count > 0))
+            return 0;
+        std::vector<std::string> names;
+        for (uint32_t index = 0; index < count; ++index) {
+            if (blocks[index] == nullptr)
+                return 0;
+            std::string name(blocks[index]);
+            if (name.find(':') == std::string::npos)
+                name = "minecraft:" + name;
+            if (!ScriptBlockActions::isBlockType(name))
+                return 0;
+            names.push_back(std::move(name));
+        }
+        *target = std::move(names);
+        return 1;
+    }
+
+    int64_t itemDyeColor(FalconItem *handle) {
+        if (handle == nullptr || !item(handle)->mTag.isCompound())
+            return -1;
+        const Tag *color = item(handle)->mTag.get(DyeableItems::TAG_CUSTOM_COLOR);
+        return color == nullptr ? -1 : (int64_t) ((uint32_t) color->asInt() & 0xFFFFFFu);
+    }
+
+    // the tag keeps the colour as opaque ARGB, as the dyeable component writes it
+    int itemSetDyeColor(FalconItem *handle, int64_t color) {
+        if (!editable(handle) || color < -1 || color > 0xFFFFFF)
+            return 0;
+        ItemStack &stack = *item(handle);
+        if (stack.mDefinition == nullptr || !DyeableItems::takesColor(stack.mDefinition->getIdentifier()))
+            return 0;
+        if (color < 0) {
+            if (stack.mTag.isCompound())
+                stack.mTag.remove(DyeableItems::TAG_CUSTOM_COLOR);
+            tidyTag(stack);
+            return 1;
+        }
+        if (!stack.mTag.isCompound())
+            stack.mTag = Tag::ofCompound();
+        stack.mTag.putInt(DyeableItems::TAG_CUSTOM_COLOR, (int32_t) (0xFF000000u | (uint32_t) color));
+        return 1;
+    }
+
+    // ItemEnchantableComponent.canAddEnchantment: tried on a copy
+    int itemCanEnchant(FalconItem *handle, uint32_t enchantment, int32_t level) {
+        const EnchantmentData *data = EnchantmentTable::findById((int32_t) enchantment);
+        if (!editable(handle) || data == nullptr)
+            return 0;
+        ItemStack copy = *item(handle);
+        return ItemEnchantments::apply(copy, *data, level, nullptr) == EnchantmentApplyResult::Success ? 1 : 0;
+    }
+}
+
 void PluginServerApi::fillItems(FalconServerApi &api) {
-    api.itemCreate = &itemCreate;
-    api.itemNetworkId = &itemNetworkId;
-    api.itemCopy = &itemCopy;
-    api.itemDestroy = &itemDestroy;
-    api.itemIsEmpty = &itemIsEmpty;
-    api.itemIdentifier = &itemIdentifier;
-    api.itemCount = &itemCount;
-    api.itemSetCount = &itemSetCount;
-    api.itemDamage = &itemDamage;
-    api.itemSetDamage = &itemSetDamage;
-    api.itemCustomName = &itemCustomName;
-    api.itemSetCustomName = &itemSetCustomName;
-    api.itemLoreCount = &itemLoreCount;
-    api.itemLore = &itemLore;
-    api.itemSetLore = &itemSetLore;
-    api.itemEnchantmentLevel = &itemEnchantmentLevel;
-    api.itemSetEnchantmentLevel = &itemSetEnchantmentLevel;
-    api.playerInventorySize = &playerInventorySize;
-    api.playerInventoryItem = &playerInventoryItem;
-    api.playerSetInventoryItem = &playerSetInventoryItem;
-    api.playerGiveItem = &playerGiveItem;
-    api.playerSelectedSlot = &playerSelectedSlot;
-    api.playerSetSelectedSlot = &playerSetSelectedSlot;
-    api.playerArmorItem = &playerArmorItem;
-    api.playerSetArmorItem = &playerSetArmorItem;
-    api.playerOffhandItem = &playerOffhandItem;
-    api.playerSetOffhandItem = &playerSetOffhandItem;
-    api.playerClearInventory = &playerClearInventory;
+    api.itemFlag = FALCON_API_GUARD(itemFlag);
+    api.itemSetFlag = FALCON_API_GUARD(itemSetFlag);
+    api.itemLockMode = FALCON_API_GUARD(itemLockMode);
+    api.itemSetLockMode = FALCON_API_GUARD(itemSetLockMode);
+    api.itemBlockListCount = FALCON_API_GUARD(itemBlockListCount);
+    api.itemBlockListAt = FALCON_API_GUARD(itemBlockListAt);
+    api.itemSetBlockList = FALCON_API_GUARD(itemSetBlockList);
+    api.itemDyeColor = FALCON_API_GUARD(itemDyeColor);
+    api.itemSetDyeColor = FALCON_API_GUARD(itemSetDyeColor);
+    api.itemCanEnchant = FALCON_API_GUARD(itemCanEnchant);
+    api.itemCreate = FALCON_API_GUARD(itemCreate);
+    api.itemNetworkId = FALCON_API_GUARD(itemNetworkId);
+    api.itemCopy = FALCON_API_GUARD(itemCopy);
+    api.itemDestroy = FALCON_API_ANY_THREAD(itemDestroy);
+    api.itemIsEmpty = FALCON_API_GUARD_OR(itemIsEmpty, 1);
+    api.itemIdentifier = FALCON_API_GUARD(itemIdentifier);
+    api.itemCount = FALCON_API_GUARD(itemCount);
+    api.itemSetCount = FALCON_API_GUARD(itemSetCount);
+    api.itemDamage = FALCON_API_GUARD(itemDamage);
+    api.itemSetDamage = FALCON_API_GUARD(itemSetDamage);
+    api.itemCustomName = FALCON_API_GUARD(itemCustomName);
+    api.itemSetCustomName = FALCON_API_GUARD(itemSetCustomName);
+    api.itemLoreCount = FALCON_API_GUARD(itemLoreCount);
+    api.itemLore = FALCON_API_GUARD(itemLore);
+    api.itemSetLore = FALCON_API_GUARD(itemSetLore);
+    api.itemEnchantmentLevel = FALCON_API_GUARD(itemEnchantmentLevel);
+    api.itemSetEnchantmentLevel = FALCON_API_GUARD(itemSetEnchantmentLevel);
+    api.playerInventorySize = FALCON_API_GUARD(playerInventorySize);
+    api.playerInventoryItem = FALCON_API_GUARD(playerInventoryItem);
+    api.playerSetInventoryItem = FALCON_API_GUARD(playerSetInventoryItem);
+    api.playerGiveItem = FALCON_API_GUARD(playerGiveItem);
+    api.playerSelectedSlot = FALCON_API_GUARD(playerSelectedSlot);
+    api.playerSetSelectedSlot = FALCON_API_GUARD(playerSetSelectedSlot);
+    api.playerArmorItem = FALCON_API_GUARD(playerArmorItem);
+    api.playerSetArmorItem = FALCON_API_GUARD(playerSetArmorItem);
+    api.playerOffhandItem = FALCON_API_GUARD(playerOffhandItem);
+    api.playerSetOffhandItem = FALCON_API_GUARD(playerSetOffhandItem);
+    api.playerClearInventory = FALCON_API_GUARD(playerClearInventory);
 }

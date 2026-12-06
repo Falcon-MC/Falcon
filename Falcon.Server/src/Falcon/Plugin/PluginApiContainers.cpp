@@ -1,8 +1,10 @@
 #include "Falcon/Plugin/PluginServerApi.h"
 
+#include "Core/Debug/BedrockLog.h"
 #include "Falcon/Plugin/PluginApiHelpers.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/Types/ContainerType.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Inventory/Container.h"
 #include "World/Inventory/InventoryManager.h"
@@ -89,26 +91,32 @@ namespace {
         return 1;
     }
 
-    SimpleContainerInventory &enderChestOf(FalconPlayer *target) {
-        return EnderChestInventoryStore::getInstance().get(player(target)->getUniqueId());
+    // null for a player leaving: it was saved already, and a new chest would never be freed
+    SimpleContainerInventory *enderChestOf(FalconPlayer *target) {
+        const ServerPlayer *value = player(target);
+        EnderChestInventoryStore &store = EnderChestInventoryStore::getInstance();
+        if (PluginManager::getInstance().getLeavingPlayer() == value)
+            return store.find(value->getUniqueId());
+        return &store.get(value->getUniqueId());
     }
 
     uint32_t playerEnderChestSize(FalconPlayer *target) {
-        return (uint32_t) enderChestOf(target).getContainerSize();
+        const SimpleContainerInventory *chest = enderChestOf(target);
+        return chest == nullptr ? 0 : (uint32_t) chest->getContainerSize();
     }
 
     FalconItem *playerEnderChestItem(FalconPlayer *target, uint32_t slot) {
-        const SimpleContainerInventory &chest = enderChestOf(target);
-        if (slot >= (uint32_t) chest.getContainerSize())
+        const SimpleContainerInventory *chest = enderChestOf(target);
+        if (chest == nullptr || slot >= (uint32_t) chest->getContainerSize())
             return nullptr;
-        return copyOf(chest.getContainerItem((int) slot));
+        return copyOf(chest->getContainerItem((int) slot));
     }
 
     int playerSetEnderChestItem(FalconPlayer *target, uint32_t slot, FalconItem *stack) {
-        SimpleContainerInventory &chest = enderChestOf(target);
-        if (slot >= (uint32_t) chest.getContainerSize())
+        SimpleContainerInventory *chest = enderChestOf(target);
+        if (chest == nullptr || slot >= (uint32_t) chest->getContainerSize())
             return 0;
-        chest.setContainerItem((int) slot, valueOf(stack));
+        chest->setContainerItem((int) slot, valueOf(stack));
         return 1;
     }
 }
@@ -117,6 +125,10 @@ namespace {
     uint32_t playerOpenWindow(FalconPlugin *source, FalconPlayer *target, const FalconWindowDescriptor *descriptor) {
         if (source == nullptr || target == nullptr || !plugin(source)->mEnabled || descriptor == nullptr || descriptor->size == 0
             || descriptor->size > 255)
+            return 0;
+        // the descriptor carries the id the protocol uses, not the server's enum
+        const ContainerType type = containerTypeFromId((int32_t) descriptor->containerType);
+        if (type == ContainerType::None || type == ContainerType::Inventory)
             return 0;
         InventoryManager &inventories = player(target)->getInventoryManager();
         LoadedPlugin &owner = *plugin(source);
@@ -128,11 +140,18 @@ namespace {
         void *userData = descriptor->userData;
         const int opened = inventories.openPluginWindow(
                 std::make_shared<SimpleContainerInventory>((int) descriptor->size),
-                (ContainerType) descriptor->containerType, toVector3i(descriptor->position), descriptor->actorUniqueId,
+                type, toVector3i(descriptor->position), descriptor->actorUniqueId,
                 [&owner, playerId, target, onClose, userData](int windowId) {
                     owner.mWindowPlayers.erase(playerId);
-                    if (onClose != nullptr)
+                    if (onClose == nullptr)
+                        return;
+                    const PluginApiGuard::CallScope scope(&owner);
+                    try {
                         onClose(target, (uint32_t) windowId, userData);
+                    } catch (...) {
+                        LOG_ERROR(LogAreaID::Server, "[%s] A window close handler threw an exception",
+                                  owner.mDescription.mName.c_str());
+                    }
                 });
         if (opened == InventoryManager::CONTAINER_ID_NONE) {
             owner.mWindowPlayers.erase(playerId);
@@ -166,16 +185,16 @@ namespace {
 }
 
 void PluginServerApi::fillContainers(FalconServerApi &api) {
-    api.playerOpenWindow = &playerOpenWindow;
-    api.playerWindowItem = &playerWindowItem;
-    api.playerSetWindowItem = &playerSetWindowItem;
-    api.playerCloseWindow = &playerCloseWindow;
-    api.levelContainerSize = &levelContainerSize;
-    api.levelContainerItem = &levelContainerItem;
-    api.levelSetContainerItem = &levelSetContainerItem;
-    api.levelSignText = &levelSignText;
-    api.levelSetSignText = &levelSetSignText;
-    api.playerEnderChestSize = &playerEnderChestSize;
-    api.playerEnderChestItem = &playerEnderChestItem;
-    api.playerSetEnderChestItem = &playerSetEnderChestItem;
+    api.playerOpenWindow = FALCON_API_GUARD(playerOpenWindow);
+    api.playerWindowItem = FALCON_API_GUARD(playerWindowItem);
+    api.playerSetWindowItem = FALCON_API_GUARD(playerSetWindowItem);
+    api.playerCloseWindow = FALCON_API_GUARD(playerCloseWindow);
+    api.levelContainerSize = FALCON_API_GUARD(levelContainerSize);
+    api.levelContainerItem = FALCON_API_GUARD(levelContainerItem);
+    api.levelSetContainerItem = FALCON_API_GUARD(levelSetContainerItem);
+    api.levelSignText = FALCON_API_GUARD(levelSignText);
+    api.levelSetSignText = FALCON_API_GUARD(levelSetSignText);
+    api.playerEnderChestSize = FALCON_API_GUARD(playerEnderChestSize);
+    api.playerEnderChestItem = FALCON_API_GUARD(playerEnderChestItem);
+    api.playerSetEnderChestItem = FALCON_API_GUARD(playerSetEnderChestItem);
 }

@@ -56,6 +56,9 @@ public:
 
     std::vector<std::string> worldIds() const;
 
+    // the ones kept until shutdown, never written to the world
+    std::vector<std::string> memoryIds() const;
+
     // the packs' template pools, jigsaw structures and processors
     const PackJigsaw &jigsaw() const {
         return mJigsaw;

@@ -1,6 +1,7 @@
 #include "Core/NBT/Tag.h"
 #include "Falcon/Plugin/PluginServerApi.h"
 #include "World/Level/Block/BlockState.h"
+#include "World/Level/Level.h"
 #include "World/Level/Map/ImageMap.h"
 #include "World/Level/Map/MapItemSavedData.h"
 #include "World/Level/Map/MapDataManager.h"
@@ -373,16 +374,22 @@ namespace {
         require(!storage.loadMapData(42, saved), "a removed map stays gone after a restart");
     }
 
-    // the count check runs before the level is touched, so any non null handle reaches it
+    // the count check runs before the level is touched: a level that is not part of any world reaches it
     void shortIdBuffer() {
         FalconServerApi api{};
         PluginServerApi::fillMaps(api);
-        int placeholder = 0;
-        FalconLevel *handle = reinterpret_cast<FalconLevel *>(&placeholder);
+        Level level("World", 4);
+        FalconLevel *handle = reinterpret_cast<FalconLevel *>(&level);
         const int64_t ids[1] = {7};
         require(api.mapPlaceImageGrid(handle, FalconBlockPos{0, 70, 0}, 3, ids, 1, 2, 2, 0) == 0,
                 "a 2 x 2 grid with one id is refused");
         require(std::string(api.mapLastError()).find("needs 4 ids") != std::string::npos, "and says why");
+
+        // a handle to no level at all never reaches the map code
+        int placeholder = 0;
+        require(api.mapPlaceImageGrid(reinterpret_cast<FalconLevel *>(&placeholder), FalconBlockPos{0, 70, 0}, 3,
+                                      ids, 4, 2, 2, 0) == 0,
+                "a handle to no level was used");
     }
 }
 

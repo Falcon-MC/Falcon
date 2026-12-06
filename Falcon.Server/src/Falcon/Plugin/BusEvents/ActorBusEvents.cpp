@@ -13,6 +13,10 @@
 #include "World/Level/Block/BlockState.h"
 #include "World/Level/Level.h"
 
+#include <algorithm>
+#include <climits>
+#include <iterator>
+#include <limits>
 #include <string>
 
 void PluginBusEvents::hookActor(PluginManager &plugins, EventBus &bus) {
@@ -45,7 +49,8 @@ void PluginBusEvents::hookActor(PluginManager &plugins, EventBus &bus) {
                 }
                 plugins.dispatch(event);
                 source.setCancelled(event.mCancelled);
-                source.mDamage = (float) event.mAmount;
+                // eventSetAmount refuses NaN and infinities; a negative hit would heal
+                source.mDamage = (float) std::clamp(event.mAmount, 0.0, (double) std::numeric_limits<float>::max());
             });
 
     plugins.hookBus(plugins.hasSubscribers(FALCON_EVENT_ENTITY_DEATH), before.mActorDeath,
@@ -53,7 +58,7 @@ void PluginBusEvents::hookActor(PluginManager &plugins, EventBus &bus) {
                         PluginEvent event;
                         event.mType = FALCON_EVENT_ENTITY_DEATH;
                         event.mEntity = &source.mActor;
-                        event.mAttacker = source.mKiller;
+                        event.mAttacker = source.mAttacker != nullptr ? source.mAttacker : source.mKiller;
                         event.mDrops = source.mDrops;
                         event.mExperience = source.mExperience;
                         plugins.dispatch(event);
@@ -192,7 +197,7 @@ void PluginBusEvents::hookActor(PluginManager &plugins, EventBus &bus) {
                         plugins.dispatch(event);
                         source.setCancelled(event.mCancelled);
                         if (!source.isCancelled())
-                            source.mXp = (int32_t) event.mAmount;
+                            source.mXp = (int32_t) std::clamp(event.mAmount, (double) INT32_MIN, (double) INT32_MAX);
                     });
 
     plugins.hookBus(plugins.hasSubscribers(FALCON_EVENT_PLAYER_FOOD_CHANGE), before.mPlayerFoodChange,
@@ -210,6 +215,21 @@ void PluginBusEvents::hookActor(PluginManager &plugins, EventBus &bus) {
                             source.mFood = (float) event.mAmount;
                     });
 
+    plugins.hookBus(plugins.hasSubscribers(FALCON_EVENT_PLAYER_EXHAUST), before.mPlayerExhaust,
+                    [&plugins](PlayerExhaustBeforeEvent &source) {
+                        PluginEvent event;
+                        event.mType = FALCON_EVENT_PLAYER_EXHAUST;
+                        event.mCancellable = true;
+                        event.mCancelled = source.isCancelled();
+                        event.mPlayer = &source.mPlayer;
+                        event.mEntity = &source.mPlayer;
+                        event.mAmount = source.mAmount;
+                        plugins.dispatch(event);
+                        source.setCancelled(event.mCancelled);
+                        source.mAmount =
+                                (float) std::clamp(event.mAmount, 0.0, (double) std::numeric_limits<float>::max());
+                    });
+
     plugins.hookBus(plugins.hasSubscribers(FALCON_EVENT_ENTITY_HEAL), before.mActorHeal,
                     [&plugins](ActorHealBeforeEvent &source) {
                         static const char *const CAUSES[] = {"heal", "regeneration", "self_heal", "totem"};
@@ -220,10 +240,12 @@ void PluginBusEvents::hookActor(PluginManager &plugins, EventBus &bus) {
                         event.mEntity = &source.mActor;
                         event.mPlayer = dynamic_cast<ServerPlayer *>(&source.mActor);
                         event.mAmount = (double) source.mHeal;
-                        event.mCause = CAUSES[(size_t) source.mCause];
+                        const auto cause = (size_t) source.mCause;
+                        event.mCause = cause < std::size(CAUSES) ? CAUSES[cause] : "heal";
                         plugins.dispatch(event);
                         source.setCancelled(event.mCancelled);
-                        source.mHeal = (float) event.mAmount;
+                        source.mHeal =
+                                (float) std::clamp(event.mAmount, 0.0, (double) std::numeric_limits<float>::max());
                     });
 
     plugins.hookBus(plugins.hasSubscribers(FALCON_EVENT_ENTITY_EFFECT_ADD), before.mActorEffectAdd,
@@ -243,6 +265,16 @@ void PluginBusEvents::hookActor(PluginManager &plugins, EventBus &bus) {
                         event.mEffect.ambient = instance.mAmbient ? 1 : 0;
                         plugins.dispatch(event);
                         source.setCancelled(event.mCancelled);
+                    });
+
+    plugins.hookBus(plugins.hasSubscribers(FALCON_EVENT_ENTITY_REMOVE), before.mActorRemove,
+                    [&plugins](ActorRemoveBeforeEvent &source) {
+                        PluginEvent event;
+                        event.mType = FALCON_EVENT_ENTITY_REMOVE;
+                        event.mEntity = &source.mActor;
+                        event.mLevel = &plugins.getOwner().getLevelFor(source.mActor);
+                        event.mPosition = source.mActor.getPosition();
+                        plugins.dispatch(event);
                     });
 
     plugins.hookBus(plugins.hasSubscribers(FALCON_EVENT_ENTITY_TRANSFORM), after.mActorTransform,
