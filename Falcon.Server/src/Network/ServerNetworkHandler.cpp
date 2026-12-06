@@ -1535,6 +1535,7 @@ void ServerNetworkHandler::onConnectionClosed(const NetworkIdentifier &id, Disco
             PlayerLeaveAfterEvent leaveEvent(player->getName(), player);
             mEventBus.after().mPlayerLeave.emit(leaveEvent);
         }
+        mPluginManager->getPermissions().forgetPlayer(player->getName());
     }
 
     if (player != nullptr) {

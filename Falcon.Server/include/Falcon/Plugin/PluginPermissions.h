@@ -13,17 +13,18 @@
 #include <unordered_map>
 #include <vector>
 
-class EventBus;
 class ServerPlayer;
 class Command;
 
 class PluginPermissions {
 public:
-    explicit PluginPermissions(EventBus &bus);
+    PluginPermissions();
 
     ~PluginPermissions();
 
-    bool registerPermission(const std::string &node, FalconPermissionDefault defaultValue);
+    // the first registration of a node wins; the plugin that made it drops it when it stops
+    bool registerPermission(const std::string &node, FalconPermissionDefault defaultValue,
+                            const LoadedPlugin *owner = nullptr);
 
     std::optional<bool> permissionOverride(const ServerPlayer &player, const std::string &node) const;
 
@@ -34,6 +35,9 @@ public:
     void unsetPermission(LoadedPlugin &plugin, const ServerPlayer &player, const std::string &node);
 
     void clearPlugin(LoadedPlugin &plugin);
+
+    // attachments are kept by name: they go with the session, spawned or not, before another player takes it
+    void forgetPlayer(const std::string &name);
 
     bool reloadGroups();
     bool updateGroups(const std::vector<std::string> &arguments);
@@ -59,11 +63,10 @@ private:
 
     std::optional<bool> _groupPermission(const ServerPlayer &player, const std::string &node) const;
 
-    EventBus &mBus;
     std::filesystem::path mGroupsPath;
     Groups mGroups;
     bool mGroupsLoaded = false;
-    uint32_t mLeaveHook = 0;
     std::unordered_map<std::string, FalconPermissionDefault> mDefaults;
+    std::unordered_map<std::string, const LoadedPlugin *> mDefaultOwners;
     std::unordered_map<std::string, Attachments> mPlayers;
 };

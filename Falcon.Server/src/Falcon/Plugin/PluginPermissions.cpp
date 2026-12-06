@@ -9,24 +9,27 @@
 #include <algorithm>
 #include <fstream>
 #include <sstream>
-#include "Core/Event/EventBus.h"
 
-PluginPermissions::PluginPermissions(EventBus &bus)
-        : mBus(bus), mGroupsPath(ServerPaths::file("permission-groups.json")) {
+PluginPermissions::PluginPermissions() : mGroupsPath(ServerPaths::file("permission-groups.json")) {
     if (!reloadGroups())
         LOG_WARN(LogAreaID::Server, "Invalid permission groups in %s", mGroupsPath.string().c_str());
-    mLeaveHook = mBus.after().mPlayerLeave.subscribe(
-            [this](PlayerLeaveAfterEvent &source) { mPlayers.erase(source.mPlayerName); });
 }
 
-PluginPermissions::~PluginPermissions() {
-    mBus.after().mPlayerLeave.unsubscribe(mLeaveHook);
-}
+PluginPermissions::~PluginPermissions() = default;
 
-bool PluginPermissions::registerPermission(const std::string &node, FalconPermissionDefault defaultValue) {
+bool PluginPermissions::registerPermission(const std::string &node, FalconPermissionDefault defaultValue,
+                                           const LoadedPlugin *owner) {
     if (node.empty() || defaultValue > FALCON_PERMISSION_DEFAULT_OPERATOR)
         return false;
-    return mDefaults.emplace(node, defaultValue).second;
+    if (!mDefaults.emplace(node, defaultValue).second)
+        return false;
+    if (owner != nullptr)
+        mDefaultOwners[node] = owner;
+    return true;
+}
+
+void PluginPermissions::forgetPlayer(const std::string &name) {
+    mPlayers.erase(name);
 }
 
 std::optional<bool> PluginPermissions::permissionOverride(const ServerPlayer &player, const std::string &node) const {
@@ -83,6 +86,15 @@ void PluginPermissions::unsetPermission(LoadedPlugin &plugin, const ServerPlayer
 }
 
 void PluginPermissions::clearPlugin(LoadedPlugin &plugin) {
+    for (auto it = mDefaultOwners.begin(); it != mDefaultOwners.end();) {
+        if (it->second != &plugin) {
+            ++it;
+            continue;
+        }
+        mDefaults.erase(it->first);
+        it = mDefaultOwners.erase(it);
+    }
+
     for (auto player = mPlayers.begin(); player != mPlayers.end();) {
         for (auto node = player->second.begin(); node != player->second.end();) {
             node->second.erase(&plugin);

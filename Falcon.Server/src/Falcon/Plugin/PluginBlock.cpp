@@ -35,6 +35,7 @@ bool PluginBlock::interactAt(ServerPlayer &player, const Vector3i &position, uin
         return false;
 
     try {
+        const PluginApiGuard::CallScope scope(entry->mPlugin);
         return entry->mOnInteract(PluginApiHelpers::toHandle(&player), toBlockPos(position), face, entry->mUserData)
                != 0;
     } catch (...) {
@@ -63,6 +64,7 @@ void PluginBlock::brokenBy(ServerPlayer &player, const Vector3i &position, const
         return;
 
     try {
+        const PluginApiGuard::CallScope scope(entry->mPlugin);
         entry->mOnBreak(PluginApiHelpers::toHandle(&player), toBlockPos(position), entry->mUserData);
     } catch (...) {
         LOG_ERROR(LogAreaID::Server, "[%s] onBreak of %s threw an exception",

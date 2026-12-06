@@ -35,6 +35,8 @@ bool PluginItem::onUse(ServerNetworkHandler &owner, ServerPlayer &player, const 
 
     ItemStack used = item;
     try {
+        const PluginApiGuard::CallScope scope(entry->mPlugin);
+        const PluginApiGuard::LentItem lent(used);
         return entry->mOnUse(PluginApiHelpers::toHandle(&player), PluginApiHelpers::toHandle(&used), entry->mUserData)
                != 0;
     } catch (...) {
@@ -56,6 +58,8 @@ bool PluginItem::onUseOnBlock(ServerNetworkHandler &owner, ServerPlayer &player,
     ItemStack used = item;
     const FalconBlockPos position{blockPosition.x, blockPosition.y, blockPosition.z};
     try {
+        const PluginApiGuard::CallScope scope(entry->mPlugin);
+        const PluginApiGuard::LentItem lent(used);
         return entry->mOnUseOnBlock(PluginApiHelpers::toHandle(&player), PluginApiHelpers::toHandle(&used), position,
                                     (uint32_t) face, entry->mUserData)
                != 0;

@@ -97,10 +97,12 @@ namespace {
         }
 
         CustomContentRegistry &content = CustomContentRegistry::getInstance();
+        // blocks and entities close before onEnable, items once every onEnable has run
         if (frozen) {
             LOG_ERROR(LogAreaID::Server,
-                      "[%s] Cannot register custom %s %s: custom content registration has closed", name, kind,
-                      value);
+                      "[%s] Cannot register custom %s %s: custom content registration has closed; register blocks "
+                      "and entities in the entry function or onLoad, items no later than onEnable",
+                      name, kind, value);
             return false;
         }
 
@@ -258,12 +260,12 @@ namespace {
 }
 
 void PluginServerApi::fillContent(FalconServerApi &api) {
-    api.registerCustomItem = &registerCustomItem;
-    api.registerCustomItemWithComponents = &registerCustomItemWithComponents;
-    api.registerCustomBlock = &registerCustomBlock;
-    api.registerCustomEntity = &registerCustomEntity;
-    api.resourcePacksReplace = &resourcePacksReplace;
-    api.eventResourcePackCount = &eventResourcePackCount;
-    api.eventResourcePackAt = &eventResourcePackAt;
-    api.eventReplaceResourcePackOffer = &eventReplaceResourcePackOffer;
+    api.registerCustomItem = FALCON_API_GUARD(registerCustomItem);
+    api.registerCustomItemWithComponents = FALCON_API_GUARD(registerCustomItemWithComponents);
+    api.registerCustomBlock = FALCON_API_GUARD(registerCustomBlock);
+    api.registerCustomEntity = FALCON_API_GUARD(registerCustomEntity);
+    api.resourcePacksReplace = FALCON_API_GUARD(resourcePacksReplace);
+    api.eventResourcePackCount = FALCON_API_GUARD(eventResourcePackCount);
+    api.eventResourcePackAt = FALCON_API_GUARD(eventResourcePackAt);
+    api.eventReplaceResourcePackOffer = FALCON_API_GUARD(eventReplaceResourcePackOffer);
 }
