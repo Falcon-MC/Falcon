@@ -1,7 +1,11 @@
 #include "Network/Handler/BlockActionHandler.h"
+#include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/Packets/MoveActorAbsolutePacket.h"
+#include "Protocol/Packets/UpdateBlockPacket.h"
 #include "Server/PropertiesSettings.h"
 #include "Server/ServerPaths.h"
+#include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Level.h"
 
@@ -84,6 +88,79 @@ namespace {
         require(!finish(5, 1.0, true, false), "A break finished before its fastest time was accepted");
     }
 
+    void checkThrowAfterBreak(const std::filesystem::path &directory) {
+        ServerNetworkHandler owner("Throw after mining", "", 1);
+        owner.setProperties(settings(directory, "spawn-protection=0\n"));
+        NetworkIdentifier id("thrower", 1);
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, owner.allocateRuntimeId()).first->second;
+        Level &level = owner.getLevelFor(player);
+        const Vector3i block(4, 245, 4);
+        level.getChunk(0, 0).setPopulated(true);
+        player.moveToLevel(level);
+        level.setBlockState(block.x, block.y - 3, block.z, BlockState("minecraft:stone"));
+        level.setBlockState(block.x, block.y, block.z, BlockState("minecraft:dirt"));
+        player.setPosition(Vector3f(4.5f, 246.0f, 4.5f));
+        player.setRotation(Vector3f(90.0f, 0.0f, 0.0f));
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.rememberSentChunk(0);
+
+        bool sentAir = false;
+        bool sentFall = false;
+        bool sentSpawn = false;
+        const uint32_t airHash = (uint32_t) BlockState("minecraft:air").getHash();
+        owner.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &, std::string &bytes) {
+            ReadOnlyBinaryStream stream(bytes);
+            unsigned char sender = 0, recipient = 0;
+            switch (Packet::peekId(stream, sender, recipient)) {
+                case UpdateBlockPacket::ID: {
+                    ReadOnlyBinaryStream payload(bytes);
+                    UpdateBlockPacket update;
+                    update.readHeader(payload);
+                    update.read(payload, owner.getCodecContext());
+                    if (update.mBlockPosition == block && update.mRuntimeId == airHash)
+                        sentAir = true;
+                    break;
+                }
+                case MinecraftPacketIds::AddItemActor:
+                    sentSpawn = sentAir;
+                    break;
+                case MoveActorAbsolutePacket::ID: {
+                    ReadOnlyBinaryStream payload(bytes);
+                    MoveActorAbsolutePacket move;
+                    move.readHeader(payload);
+                    move.read(payload, owner.getCodecContext());
+                    if (sentSpawn && !move.mOnGround && move.mPosition.y < (float) block.y)
+                        sentFall = true;
+                    break;
+                }
+                default:
+                    break;
+            }
+            return false;
+        });
+
+        const auto suppressDrop = owner.getEventBus().before().mPlayerDestroyBlock.subscribe(
+                [](PlayerDestroyBlockBeforeEvent &event) { event.mDrops.clear(); });
+        player.startBreakingBlock(block, 1, 1.0 / 15.0, owner.getCurrentTick() - 15);
+        player.addBreakProgress(1.0);
+        BlockActionHandler::completeBreakingBlock(owner, player, block);
+        owner.getEventBus().before().mPlayerDestroyBlock.unsubscribe(suppressDrop);
+        require(level.getBlockState(block.x, block.y, block.z).mName == "minecraft:air",
+                "The server retained the block after the player broke it");
+
+        owner._throwItem(player, owner.createItemStack("minecraft:diamond", 1));
+        require(owner.getItemEntities().size() == 1, "The throw did not spawn exactly one item");
+        for (int tick = 0; tick < 20; ++tick)
+            ItemActorHandler::tickItemActors(owner);
+        owner.getNetworkHandler().setOutboundFilter(nullptr);
+
+        const ItemActor &item = *owner.getItemEntities().front();
+        require(item.isOnGround() && item.getPosition().y == 243.0f,
+                "The thrown item did not land under the broken block");
+        require(sentAir && sentSpawn && sentFall,
+                "The client did not receive the air update followed by the item spawn and fall");
+    }
+
     void checkMining(const std::filesystem::path &directory) {
         ServerNetworkHandler owner("Block regression", "", 1);
         NetworkIdentifier id;
@@ -154,6 +231,7 @@ int main() {
         ServerPaths::setRoot(directory);
         checkSettings(directory);
         checkMining(directory);
+        checkThrowAfterBreak(directory);
     } catch (const std::exception &error) {
         std::clog << "Block breaking regression failed: " << error.what() << '\n';
         result = 1;
