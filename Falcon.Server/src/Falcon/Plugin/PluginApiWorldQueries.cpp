@@ -140,7 +140,7 @@ namespace {
     // every live entity and spawned player of the level
     template<typename Visitor>
     void forEachEntity(const Level &target, Visitor &&visit) {
-        for (auto &entry: owner().getActors()) {
+        for (auto &entry: owner().getActorMap()) {
             if (entry.second->isAlive() && entry.second->isIn(target))
                 visit(static_cast<Actor &>(*entry.second));
         }

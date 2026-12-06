@@ -33,26 +33,44 @@ public:
 
     void setBlock(int x, int y, int z, const BlockState &state);
 
+    void fillBlockLayer(int y, const BlockState &state);
+
     void setBlock(int x, int y, int z, int layer, const BlockState &state);
 
     bool isEmpty() const;
 
-    // what isEmpty() and paletteMatches() read, asked for ahead of a walk over many sections
-    void prefetchQueries() const {
-        __builtin_prefetch(&mEmptyCache);
-    }
-
     bool isLayerEmpty(int layer) const;
+
+    int getHighestBlockY(int x, int z, int minY, int maxY) const;
 
     bool hasLightEmitter() const;
 
     bool hasDynamicShapes() const;
 
     // cached palette questions; each always comes with the same test
-    enum class PaletteQuery : uint8_t { RandomTick = 0, Water = 1, DynamicLiquid = 2, Shaped = 3, Comparator = 4 };
+    enum class PaletteQuery : uint8_t { Water, DynamicLiquid, Shaped, Circuit, NetherPortal };
 
     // cached until a palette changes; a palette may keep unused states: true only means worth scanning
     bool paletteMatches(PaletteQuery query, bool (*matches)(const BlockState &)) const;
+
+    bool mayHoldWater() const;
+
+    bool hasRandomTickStates(bool (*mayTick)(const BlockState &)) const;
+
+    uint16_t getRandomTickYMask() const {
+        return mRandomTickYMask;
+    }
+
+    // After hasRandomTickStates, rejects known inert entries before dereferencing the palette.
+    const BlockState *getPotentialRandomTickState(int x, int y, int z) const {
+        if ((mRandomTickYMask & (1u << y)) == 0)
+            return nullptr;
+
+        const uint16_t index = mBlocks.empty() ? 0 : mBlocks[_index(x, y, z)];
+        if (((mRandomTickPaletteMask >> (index & 63)) & 1) == 0)
+            return nullptr;
+        return mPalette[index];
+    }
 
     uint32_t getBiome(int x, int y, int z) const;
 
@@ -69,6 +87,12 @@ public:
     bool readBiomes(ReadOnlyBinaryStream &stream, const SubChunk *previous);
 
     void writeNetwork(BinaryStream &stream, const BlockNetworkIdMap *blockIds = nullptr) const;
+
+    // a copy written by another thread then only reads hashes already stored in its states
+    void cacheStateHashes() const;
+
+    // the memory a copy of this section holds: the object, its palettes and index words
+    size_t copiedBytes() const;
 
     void writePersistent(BinaryStream &stream) const;
 
@@ -102,9 +126,11 @@ private:
     uint16_t _biomePaletteIndexFor(uint32_t biomeId);
 
     int8_t mY;
+    mutable uint16_t mRandomTickYMask = 0;
     // interned states: an entry costs a pointer
     std::vector<const BlockState *> mPalette;
     PaletteIndices mBlocks;
+    mutable uint64_t mRandomTickPaletteMask = 0;
     std::vector<const BlockState *> mPalette2;
     PaletteIndices mBlocks2;
     std::vector<uint32_t> mBiomePalette;
@@ -116,10 +142,12 @@ private:
         mPaletteQueries[3] = -1;
         mPaletteQueries[4] = -1;
         mEmptyCache = -1;
+        mRandomTickPaletteValid = false;
     }
 
     // per PaletteQuery: -1 until asked, then whether a palette state matched
     mutable int8_t mPaletteQueries[5] = {-1, -1, -1, -1, -1};
     // -1 until isEmpty() runs, then its answer; it only changes with a palette or the second layer's blocks
     mutable int8_t mEmptyCache = -1;
+    mutable bool mRandomTickPaletteValid = false;
 };

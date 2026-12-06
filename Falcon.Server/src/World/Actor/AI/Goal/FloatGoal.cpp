@@ -18,14 +18,15 @@ namespace {
     }
 }
 
-FloatGoal::FloatGoal() {
-    setRequiredControlFlags((uint8_t) GoalControlFlag::Jump);
-}
+FloatGoal::FloatGoal() : FloatGoal(0) {}
 
+FloatGoal::FloatGoal(uint8_t controlFlags) {
+    setRequiredControlFlags(controlFlags == 0 ? (uint8_t) GoalControlFlag::Move : controlFlags);
+}
 bool FloatGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
-    (void) owner;
-    (void) mob;
-    return true;
+    const LiquidContact contact =
+            LiquidBlocksFetch::at(owner.getLevelFor(mob), mob.getPosition(), false, mob.getSize().mHeight);
+    return contact.water || contact.lava;
 }
 
 void FloatGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {

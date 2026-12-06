@@ -1,5 +1,9 @@
 #include "World/Level/Storage/Loot/LootCondition.h"
 
+#include "World/Actor/ServerActor.h"
+#include "World/Actor/Mob/MobActor.h"
+#include "World/Level/LevelGen/Biome/BiomeChunkGenDataRegistry.h"
+
 #include <algorithm>
 #include <random>
 
@@ -12,6 +16,39 @@ namespace {
         const size_t separator = name.find(':');
         return separator == std::string::npos ? name : name.substr(separator + 1);
     }
+
+    // an entity named without a namespace is a vanilla one
+    std::string qualified(const std::string &name) {
+        return name.empty() || name.find(':') != std::string::npos ? name : "minecraft:" + name;
+    }
+
+    class EntityKilledCondition final : public LootCondition {
+    public:
+        explicit EntityKilledCondition(const json::Value &definition)
+                : mType(qualified(definition.get("entity_type") == nullptr
+                                           ? std::string() : definition.get("entity_type")->string())) {}
+
+        bool test(const LootContext &context) const override {
+            return !mType.empty() && qualified(context.mKilledIdentifier) == mType;
+        }
+
+    private:
+        std::string mType;
+    };
+
+    class HasVariantCondition final : public LootCondition {
+    public:
+        explicit HasVariantCondition(const json::Value &definition)
+                : mValue(definition.get("value") == nullptr ? 0 : definition.get("value")->integer(0)) {}
+
+        bool test(const LootContext &context) const override {
+            const auto *mob = dynamic_cast<const MobActor *>(context.mEntity);
+            return mob != nullptr && mob->getVariant() == mValue;
+        }
+
+    private:
+        int32_t mValue;
+    };
 }
 
 std::unique_ptr<LootCondition> LootCondition::create(const json::Value &definition) {
@@ -34,10 +71,24 @@ std::unique_ptr<LootCondition> LootCondition::create(const json::Value &definiti
         return std::make_unique<KilledByPlayerCondition>(true);
     if (name == "killed_by_entity")
         return std::make_unique<KilledByEntityCondition>(definition);
+    if (name == "entity_killed")
+        return std::make_unique<EntityKilledCondition>(definition);
+    if (name == "damaged_by_entity")
+        return std::make_unique<DamagedByEntityCondition>(definition);
     if (name == "has_mark_variant")
         return std::make_unique<HasMarkVariantCondition>(definition);
+    if (name == "has_variant")
+        return std::make_unique<HasVariantCondition>(definition);
     if (name == "entity_properties")
         return std::make_unique<EntityOnFireCondition>(definition);
+    if (name == "is_baby")
+        return std::make_unique<IsBabyCondition>();
+    if (name == "passenger_of_entity")
+        return std::make_unique<PassengerOfEntityCondition>(definition);
+    if (name == "bool_property")
+        return std::make_unique<BoolPropertyCondition>(definition);
+    if (name == "biome_has_tag")
+        return std::make_unique<BiomeHasTagCondition>(definition);
 
     return nullptr;
 }
@@ -118,11 +169,62 @@ bool KilledByEntityCondition::test(const LootContext &context) const {
     return context.mKillerIdentifier == mEntityType;
 }
 
+DamagedByEntityCondition::DamagedByEntityCondition(const json::Value &definition)
+        : mEntityType(definition.get("entity_type") == nullptr ? std::string()
+                                                               : definition.get("entity_type")->string()) {}
+
+bool DamagedByEntityCondition::test(const LootContext &context) const {
+    return context.mDamagingIdentifier == mEntityType;
+}
+
 HasMarkVariantCondition::HasMarkVariantCondition(const json::Value &definition)
         : mValue(definition.get("value") == nullptr ? 0 : definition.get("value")->integer(0)) {}
 
 bool HasMarkVariantCondition::test(const LootContext &context) const {
     return context.mMarkVariant == mValue;
+}
+
+bool IsBabyCondition::test(const LootContext &context) const {
+    return context.mIsBaby;
+}
+
+PassengerOfEntityCondition::PassengerOfEntityCondition(const json::Value &definition) {
+    const json::Value *type = definition.get("entity_type");
+    if (type != nullptr)
+        mEntityType = qualified(type->string());
+}
+
+bool PassengerOfEntityCondition::test(const LootContext &context) const {
+    return !context.mVehicleType.empty() && (mEntityType.empty() || context.mVehicleType == mEntityType);
+}
+
+BoolPropertyCondition::BoolPropertyCondition(const json::Value &definition) {
+    const json::Value *domain = definition.get("domain");
+    if (domain != nullptr)
+        mProperty = domain->string();
+    const json::Value *value = definition.get("value");
+    if (value != nullptr)
+        mValue = value->boolean(true);
+}
+
+bool BoolPropertyCondition::test(const LootContext &context) const {
+    // bool properties are kept as 0 / 1; a mob without the property doesn't pass
+    if (context.mEntity == nullptr || mProperty.empty() || !context.mEntity->hasIntProperty(mProperty))
+        return false;
+    return (context.mEntity->getIntProperty(mProperty) != 0) == mValue;
+}
+
+BiomeHasTagCondition::BiomeHasTagCondition(const json::Value &definition) {
+    const json::Value *tag = definition.get("tag");
+    if (tag != nullptr)
+        mTag = tag->string();
+    const json::Value *op = definition.get("operator");
+    mNegate = op != nullptr && (op->string() == "!=" || op->string() == "not");
+}
+
+bool BiomeHasTagCondition::test(const LootContext &context) const {
+    const bool has = context.mBiome >= 0 && !mTag.empty() && BiomeChunkGenDataRegistry::hasTag(context.mBiome, mTag);
+    return has != mNegate;
 }
 
 EntityOnFireCondition::EntityOnFireCondition(const json::Value &definition) : mOnFire(true) {

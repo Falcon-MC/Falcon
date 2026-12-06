@@ -38,10 +38,15 @@ public:
     }
 
     ActorSize getSize() const override {
-        return ActorSize{WIDTH, HEIGHT};
+        return nominalSizeOr({WIDTH, HEIGHT});
     }
 
     Vector3f getSeatOffset(size_t index, size_t passengerCount) const override;
+
+    // each minecart actor shares its identifier with the item placing it
+    std::string getPickItem() const override {
+        return getIdentifier();
+    }
 
     Container *getEntityContainer() override;
 
@@ -58,6 +63,8 @@ public:
     void tick(ServerNetworkHandler &owner) override;
 
     void tickMovement(ServerNetworkHandler &owner) override;
+
+    void tickMovementCatchup(ServerNetworkHandler &owner);
 
     void fillSpawnMetadata(EntityDataMap &metadata) const override;
 
@@ -78,6 +85,8 @@ public:
     static std::optional<Vector3f> railPosition(Level &level, const Vector3f &position);
 
 private:
+    void _move(ServerNetworkHandler &owner, bool worldStep);
+
     void _moveAlongRail(ServerNetworkHandler &owner, Level &level, const Vector3i &rail, const BlockState &state);
 
     void _moveOffRail(Level &level);

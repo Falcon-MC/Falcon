@@ -35,7 +35,7 @@ public:
     WitherActor(uint64_t runtimeId, const std::string &identifier);
 
     ActorSize getSize() const override {
-        return ActorSize{1.0f, 3.0f};
+        return nominalSizeOr({1.0f, 3.0f});
     }
 
     float getDefaultMaxHealth() const override {

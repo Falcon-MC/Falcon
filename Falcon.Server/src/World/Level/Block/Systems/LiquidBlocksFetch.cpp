@@ -18,6 +18,22 @@ LiquidContact LiquidBlocksFetch::at(Level &level, const Vector3f &feet, bool hor
     const float height = (horizontalPose ? PLAYER_HALF_WIDTH * 2.0f : bodyHeight) * scale;
     // own eye offset for modern crouching, not the body height
     const float eyeHeight = (horizontalPose ? 0.4f : bodyHeight < 1.8f ? 1.62001f - 0.35f : 1.62001f) * scale;
+
+    // one empty section covers all the sensing boxes, including the independent eye and feet probes
+    const int32_t baseY = (int32_t) std::floor(feet.y);
+    const int32_t topY = (int32_t) std::floor(feet.y + std::max(height, eyeHeight));
+    if (scale > 0.0f && height >= 0.0f && baseY >= LevelChunk::MIN_Y && topY <= LevelChunk::MAX_Y
+        && LevelChunk::subChunkIndexFor(baseY) == LevelChunk::subChunkIndexFor(topY)) {
+        const int32_t chunkX = (int32_t) std::floor(feet.x - halfWidth) >> 4;
+        const int32_t chunkZ = (int32_t) std::floor(feet.z - halfWidth) >> 4;
+        if (chunkX == ((int32_t) std::floor(feet.x + halfWidth) >> 4)
+            && chunkZ == ((int32_t) std::floor(feet.z + halfWidth) >> 4)) {
+            const LevelChunk *chunk = level.peekChunkPtr(chunkX, chunkZ);
+            if (chunk == nullptr || chunk->getSubChunk(LevelChunk::subChunkIndexFor(baseY)).isEmpty())
+                return contact;
+        }
+    }
+
     // the game shrinks the liquid sensing box, except for ItemActorFlagComponent: water
     // (0.001, 0.401, 0.001), lava (0.1, 0.4, 0.1); inverted axes collapse to the center
     const auto scan = [&](bool lava) {

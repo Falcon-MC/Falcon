@@ -22,6 +22,8 @@
 #include "World/Village/PoiManager.h"
 #include "World/Village/VillageManager.h"
 
+#include <entt/entity/fwd.hpp>
+
 #include <chrono>
 #include <cstdint>
 #include <deque>
@@ -43,6 +45,7 @@ class TerrainCache;
 // one dimension; main thread only: loading and generation go to a ChunkWorker, back via drainCompletedChunks()
 class Level {
     friend class LevelPersistenceProbe;
+    friend class Actor;
 
 public:
     // ticks in a day
@@ -59,6 +62,14 @@ public:
     ~Level();
 
     Level &operator=(Level &&other) noexcept;
+
+    entt::registry &getActorRegistry() {
+        return *mActorRegistry;
+    }
+
+    const entt::registry &getActorRegistry() const {
+        return *mActorRegistry;
+    }
 
     const std::string &getName() const {
         return mName;
@@ -254,14 +265,15 @@ public:
         return mStorage.isOpen();
     }
 
-    void saveEntities(int32_t chunkX, int32_t chunkZ, const std::vector<Tag> &entities);
+    bool saveEntities(int32_t chunkX, int32_t chunkZ, const std::vector<Tag> &entities);
 
     // the entity and block entity writes in between go to the database as one write (LevelStorage::beginBatch())
-    void beginStorageBatch();
+    bool beginStorageBatch();
 
     bool commitStorageBatch();
+    void discardStorageBatch();
 
-    void appendEntities(int32_t chunkX, int32_t chunkZ, const std::vector<Tag> &entities);
+    bool appendEntities(int32_t chunkX, int32_t chunkZ, const std::vector<Tag> &entities);
 
     std::vector<Tag> loadEntities(int32_t chunkX, int32_t chunkZ);
 
@@ -293,7 +305,7 @@ public:
         return mStorage.hasSavedData(key);
     }
 
-    void saveBlockEntities(int32_t chunkX, int32_t chunkZ, const std::vector<Tag> &blockEntities);
+    bool saveBlockEntities(int32_t chunkX, int32_t chunkZ, const std::vector<Tag> &blockEntities);
 
     std::vector<Tag> loadBlockEntities(int32_t chunkX, int32_t chunkZ);
 
@@ -316,6 +328,16 @@ public:
     float getMoonBrightness() const;
 
     float getRegionalDifficulty(int32_t difficulty) const;
+
+    // the world's Education Edition toggle, kept in level.dat as the game keeps it
+    bool isEducationFeaturesEnabled() const {
+        return mEducationFeaturesEnabled;
+    }
+
+    // level.dat's eduOffer: which Education Edition offer made the world, 0 for none
+    int32_t getEducationOffer() const {
+        return mEducationOffer;
+    }
 
     bool isBonusChestPending() const {
         return mBonusChestEnabled && !mBonusChestSpawned;
@@ -431,6 +453,9 @@ public:
 
     bool requestChunkAsync(int32_t chunkX, int32_t chunkZ);
 
+    std::future<std::vector<Vector3i>> requestSavedPortals(const Vector3i &origin,
+                                                          std::vector<std::pair<int32_t, int32_t>> columns);
+
     size_t drainCompletedChunks();
 
     void startWorkers(size_t threadCount);
@@ -489,7 +514,7 @@ public:
     void setBlockState(int32_t x, int32_t y, int32_t z, const BlockState &state);
 
     // an actor stays only under a block carrying its type
-    void removeForeignBlockActor(const Vector3i &position, const BlockState &state);
+    void removeForeignBlockActor(const Vector3i &position, const BlockState &state, bool identifierChanged = false);
 
     BlockState getBlockStateAtLayer(int32_t x, int32_t y, int32_t z, int layer);
 
@@ -546,11 +571,18 @@ public:
 
     void setActiveColumns(std::vector<int64_t> columns);
 
+    std::vector<int64_t> takeNewlyResidentActiveColumns();
+
     bool isColumnActive(int32_t chunkX, int32_t chunkZ) const;
 
     // the same columns in rows of x, as a view source walks them
     const std::vector<int64_t> &getActiveColumnOrder() const {
         return mActiveColumnOrder;
+    }
+
+    // missing chunks keep their slot in the column order
+    const std::vector<const LevelChunk *> &getActiveChunkOrder() const {
+        return mActiveChunkOrder;
     }
 
     const std::unordered_set<int64_t> &getActiveColumns() const {
@@ -649,6 +681,8 @@ private:
 
     static int64_t _packChunk(int32_t x, int32_t z);
 
+    void _trackActiveChunk(int64_t column, const LevelChunk *chunk);
+
     void _generate(LevelChunk &chunk);
 
     Vector3i _findLandSpawn();
@@ -662,8 +696,6 @@ private:
     void _replayPendingChanges(int64_t key);
 
     void _restoreSpilledChanges(int64_t key, std::vector<GeneratedBlockChange> changes);
-
-    void _dispatchChunkEvent(uint32_t type, int32_t chunkX, int32_t chunkZ, bool generated);
 
     void _flushPendingBlockChanges(bool includeInFlight);
 
@@ -692,6 +724,8 @@ private:
     bool mHasDefaultSpawnPosition = false;
     bool mBonusChestEnabled = false;
     bool mBonusChestSpawned = false;
+    bool mEducationFeaturesEnabled = false;
+    int32_t mEducationOffer = 0;
     uint32_t mWorldStartCount = DEFAULT_WORLD_START_COUNT;
     bool mHasSpawnPosition = false;
     BlockUpdateScheduler mBlockUpdates;
@@ -747,6 +781,8 @@ private:
     std::unordered_set<int64_t> mActiveColumns;
     // sorted by z, then x: block ticks run chunk by chunk in this order
     std::vector<int64_t> mActiveColumnOrder;
+    std::vector<const LevelChunk *> mActiveChunkOrder;
+    std::vector<int64_t> mNewlyResidentActiveColumns;
     std::deque<ChunkLoadResult> mCompletedChunks;
     // Copying a chunk duplicates its whole palette, so queued saves are copied within a small time budget.
     static constexpr std::chrono::milliseconds DEFERRED_SAVE_BUDGET{3};
@@ -760,7 +796,7 @@ private:
     std::vector<int64_t> mQueuedEntityErasures;
     std::vector<int64_t> mErasingEntityBatch;
     std::unordered_set<int64_t> mErasingEntities;
-    std::future<void> mEntityEraseWrite;
+    std::future<bool> mEntityEraseWrite;
 
     void _flushEntityErasures(bool wait);
     std::unordered_set<int64_t> mRepopulatedChunks;
@@ -805,4 +841,7 @@ private:
     std::vector<Tag> mGeneratedEntities;
     PacketBroadcaster mPacketBroadcaster;
     std::unordered_set<int64_t> mBlockLightQueue;
+
+    void _detachActors();
+    std::unique_ptr<entt::registry> mActorRegistry;
 };

@@ -1,7 +1,5 @@
 #include "Scripting/Binding/ScriptApi.h"
 
-#include "Falcon/Plugin/PluginManager.h"
-#include "Falcon/Plugin/PluginPackets.h"
 #include <functional>
 
 #include "World/Actor/ServerActor.h"
@@ -442,15 +440,19 @@ namespace {
         packet.mVolume = (float) options.mVolume;
         packet.mPitch = (float) options.mPitch;
         packet.mLoopCount = options.mLoopCount;
-        if (PluginManager::findWithSubscribers(FALCON_EVENT_WORLD_SOUND) != nullptr) {
+        EventSignal<WorldEffectBeforeEvent> &worldSound = api->host().getEventBus().before().mWorldSound;
+        if (worldSound.hasSubscribers()) {
             std::map<Level *, std::vector<NetworkIdentifier>> levels;
             for (auto &entry: api->host().getPlayers()) {
                 if (entry.second.isSpawned())
                     levels[&api->host().getLevelFor(entry.second)].push_back(entry.first);
             }
-            for (auto &[level, viewers]: levels)
-                PluginPackets::broadcastWorldEffect(api->host(), *level, packet.mPosition, packet,
-                                                    FALCON_EVENT_WORLD_SOUND, std::move(viewers));
+            for (auto &[level, viewers]: levels) {
+                WorldEffectBeforeEvent event(*level, packet.mPosition, packet, viewers);
+                worldSound.emit(event);
+                if (!event.isCancelled())
+                    api->host().getNetworkHandler().sendToMany(viewers, packet, api->host().getCodecContext());
+            }
             return JS_UNDEFINED;
         }
         for (auto &entry: api->host().getPlayers()) {
@@ -498,9 +500,11 @@ namespace {
         if (identifier.find(':') == std::string::npos)
             identifier = "minecraft:" + identifier;
 
-        if (identifier == "minecraft:nether")
+        // a turned-off Nether or End reads as unknown
+        World &world = api->host().getWorlds().getDefault();
+        if (identifier == "minecraft:nether" && world.hasLevel(DimensionType::Nether))
             return api->makeDimension(api->host().getDimension(DimensionType::Nether));
-        if (identifier == "minecraft:the_end")
+        if (identifier == "minecraft:the_end" && world.hasLevel(DimensionType::TheEnd))
             return api->makeDimension(api->host().getDimension(DimensionType::TheEnd));
         if (identifier == "minecraft:overworld")
             return api->makeDimension(api->host().getDimension(DimensionType::Overworld));
@@ -550,10 +554,12 @@ namespace {
             if (entry.second.isSpawned() && entry.second.getUniqueId() == uniqueId)
                 return api->makePlayer(entry.second);
         }
-        ServerActor *actor = api->host().getActor(uniqueId);
-        if (actor == nullptr || !actor->isAlive())
-            return JS_UNDEFINED;
-        return api->makeActor(*actor);
+        // as the game does, any entity still loaded: a dying mob, a projectile or a dropped item too
+        if (ServerActor *actor = api->host().getActor(uniqueId))
+            return api->makeActor(*actor);
+        if (ItemActor *item = api->host().getItemEntity(uniqueId))
+            return api->makeEntity(*item);
+        return JS_UNDEFINED;
     }
 
     ScriptBlockRef *blockOf(JSContext *ctx, JSValueConst thisVal) {
@@ -1133,7 +1139,7 @@ JSValue ScriptApi::queryEntities(JSValueConst options, const Level *level, bool 
     };
 
     if (!playersOnly) {
-        for (auto &entry: mHost.getActors()) {
+        for (auto &entry: mHost.getActorMap()) {
             ServerActor &actor = *entry.second;
             if (actor.isAlive() && (level == nullptr || actor.isIn(*level)))
                 consider(makeActor(actor), actor.getPosition());

@@ -67,6 +67,10 @@ namespace {
         bool mParticleOnOther = false;
         // the minecraft:explode of the groups the definition_event adds
         const json::Value *mExplode = nullptr;
+        // freeze_on_hit: the water this far from the impact turns to ice, in a cube or a sphere
+        float mFreezeSize = 0.0f;
+        bool mFreezeSphere = false;
+        bool mFreezeSnap = false;
     };
 
     const json::Value *explodeOf(const json::Value &definition, const json::Value *onHit) {
@@ -135,6 +139,14 @@ namespace {
             result.mParticleOnOther = flag(particle, "on_other_hit", false);
         }
 
+        if (const json::Value *freeze = onHit->get("freeze_on_hit")) {
+            const json::Value *size = freeze->get("size");
+            const json::Value *shape = freeze->get("shape");
+            result.mFreezeSize = size == nullptr ? 0.0f : (float) size->number(0.0);
+            result.mFreezeSphere = shape != nullptr && shape->string() == "sphere";
+            result.mFreezeSnap = flag(freeze, "snap_to_block", false);
+        }
+
         result.mExplode = explodeOf(*definition, onHit);
         return result;
     }
@@ -189,6 +201,33 @@ namespace {
             owner.syncActorFlags(*actor);
         else if (auto *player = dynamic_cast<ServerPlayer *>(&target))
             owner._sendEntityData(*player);
+    }
+
+    void freezeWater(Level &level, const Vector3f &hitPosition, const OnHit &onHit) {
+        static const BlockState ICE("minecraft:ice");
+        const Vector3f center = onHit.mFreezeSnap ? Vector3f(std::floor(hitPosition.x) + 0.5f,
+                                                             std::floor(hitPosition.y) + 0.5f,
+                                                             std::floor(hitPosition.z) + 0.5f)
+                                                  : hitPosition;
+        const int32_t reach = (int32_t) std::ceil(onHit.mFreezeSize);
+        for (int32_t x = (int32_t) std::floor(center.x) - reach; x <= (int32_t) std::floor(center.x) + reach; ++x) {
+            for (int32_t y = (int32_t) std::floor(center.y) - reach; y <= (int32_t) std::floor(center.y) + reach; ++y) {
+                for (int32_t z = (int32_t) std::floor(center.z) - reach; z <= (int32_t) std::floor(center.z) + reach;
+                     ++z) {
+                    const float dx = (float) x + 0.5f - center.x;
+                    const float dy = (float) y + 0.5f - center.y;
+                    const float dz = (float) z + 0.5f - center.z;
+                    const float size = onHit.mFreezeSize;
+                    const bool inside = onHit.mFreezeSphere ? dx * dx + dy * dy + dz * dz <= size * size
+                                                            : std::fabs(dx) <= size && std::fabs(dy) <= size
+                                                                      && std::fabs(dz) <= size;
+                    // water and flowing water only: a waterlogged block keeps its water
+                    const std::string &name = level.getBlockState(x, y, z).mName;
+                    if (inside && (name == "minecraft:water" || name == "minecraft:flowing_water"))
+                        level.setBlock(Vector3i(x, y, z), ICE, true);
+                }
+            }
+        }
     }
 
     void showParticle(ServerNetworkHandler &owner, Level &level, const Vector3f &position, int32_t particle) {
@@ -252,6 +291,9 @@ void DefinitionProjectileActor::_hitAnywhere(ServerNetworkHandler &owner, const 
                               (int32_t) std::floor(position.z - motion.z));
         FireSystem::ignite(owner, level, before);
     }
+
+    if (onHit.mFreezeSize > 0.0f)
+        freezeWater(level, hitPosition, onHit);
 
     if (onHit.mParticle != 0 && (struckActor ? onHit.mParticleOnActor : onHit.mParticleOnOther))
         showParticle(owner, level, hitPosition, onHit.mParticle);
@@ -339,24 +381,25 @@ namespace {
     }
 }
 
-Actor *DefinitionProjectileActor::_homingTarget(ServerNetworkHandler &owner) const {
-    if (mHomingTarget == -1)
+Actor *DefinitionProjectileActor::_homingTarget(ServerNetworkHandler &owner, const HomingProjectileState &homing) {
+    if (homing.mTargetId == -1)
         return nullptr;
     for (auto &entry: owner.getPlayers()) {
-        if (entry.second.getUniqueId() == mHomingTarget)
+        if (entry.second.getUniqueId() == homing.mTargetId)
             return entry.second.isSpawned() && entry.second.isAlive() ? &entry.second : nullptr;
     }
-    ServerActor *actor = owner.getActor(mHomingTarget);
+    ServerActor *actor = owner.getActor(homing.mTargetId);
     return actor != nullptr && actor->isAlive() ? actor : nullptr;
 }
 
 // the game's move: the leg's goal is the block of the target's middle, unless the target is gone or a
 // creative or spectator player, then the block under the projectile
-void DefinitionProjectileActor::_chooseDirection(ServerNetworkHandler &owner, int32_t axis) {
+void DefinitionProjectileActor::_chooseDirection(ServerNetworkHandler &owner, HomingProjectileState &homing,
+                                                 int32_t axis) {
     Level &level = owner.getLevelFor(*this);
     const Vector3f position = getPosition();
 
-    Actor *target = _homingTarget(owner);
+    Actor *target = _homingTarget(owner, homing);
     const auto *player = dynamic_cast<ServerPlayer *>(target);
     if (player != nullptr && (player->isCreative() || player->isSpectator()))
         target = nullptr;
@@ -425,15 +468,15 @@ void DefinitionProjectileActor::_chooseDirection(ServerNetworkHandler &owner, in
         toZ = position.z + (float) step[2];
     }
 
-    mAxis = axisOf(direction);
+    homing.mAxis = axisOf(direction);
     const float dx = toX - position.x;
     const float dy = toY - position.y;
     const float dz = toZ - position.z;
     const float length = std::sqrt(dx * dx + dy * dy + dz * dz);
-    mTargetDelta = length == 0.0f ? Vector3f()
-                                  : Vector3f(dx / length * HOMING_SPEED, dy / length * HOMING_SPEED,
-                                             dz / length * HOMING_SPEED);
-    mFlightSteps = 10 + 10 * randomBelow(5);
+    homing.mTargetDelta = length == 0.0f ? Vector3f()
+                                        : Vector3f(dx / length * HOMING_SPEED, dy / length * HOMING_SPEED,
+                                                   dz / length * HOMING_SPEED);
+    homing.mFlightSteps = 10 + 10 * randomBelow(5);
 }
 
 // a homing shot starts with the shooter's motion alone
@@ -441,22 +484,26 @@ void DefinitionProjectileActor::launchAt(ServerNetworkHandler &owner, const Acto
     if (!getProjectileComponent().mHoming)
         return;
     setMotion(shooter.getMotion());
-    mHomingTarget = target.getUniqueId();
-    _chooseDirection(owner, -1);
+    auto &homing = _projectileState().mHoming;
+    if (homing == nullptr)
+        homing = std::make_unique<HomingProjectileState>();
+    homing->mTargetId = target.getUniqueId();
+    _chooseDirection(owner, *homing, -1);
 }
 
-// toward the leg's goal while the target lives, else falling
+// the game's homing move, aimed or not: toward the leg's goal while the target lives, else falling
 bool DefinitionProjectileActor::steer(ServerNetworkHandler &owner, Vector3f &motion) {
-    if (!getProjectileComponent().mHoming || mHomingTarget == -1)
+    if (!getProjectileComponent().mHoming)
         return false;
 
-    if (_homingTarget(owner) != nullptr) {
-        mTargetDelta = Vector3f(clampUnit(mTargetDelta.x * HOMING_ACCELERATION),
-                                clampUnit(mTargetDelta.y * HOMING_ACCELERATION),
-                                clampUnit(mTargetDelta.z * HOMING_ACCELERATION));
-        motion.x += (mTargetDelta.x - motion.x) * HOMING_TURN;
-        motion.y += (mTargetDelta.y - motion.y) * HOMING_TURN;
-        motion.z += (mTargetDelta.z - motion.z) * HOMING_TURN;
+    auto *homing = _projectileState().mHoming.get();
+    if (homing != nullptr && _homingTarget(owner, *homing) != nullptr) {
+        auto &delta = homing->mTargetDelta;
+        delta = Vector3f(clampUnit(delta.x * HOMING_ACCELERATION), clampUnit(delta.y * HOMING_ACCELERATION),
+                         clampUnit(delta.z * HOMING_ACCELERATION));
+        motion.x += (delta.x - motion.x) * HOMING_TURN;
+        motion.y += (delta.y - motion.y) * HOMING_TURN;
+        motion.z += (delta.z - motion.z) * HOMING_TURN;
     } else {
         motion.y -= HOMING_FALL;
     }
@@ -465,15 +512,19 @@ bool DefinitionProjectileActor::steer(ServerNetworkHandler &owner, Vector3f &mot
 
 // a leg ends when its steps run out, the way along its axis is blocked, or the target is reached on it
 void DefinitionProjectileActor::afterMove(ServerNetworkHandler &owner) {
-    if (!getProjectileComponent().mHoming || mHomingTarget == -1)
+    if (!getProjectileComponent().mHoming)
         return;
-    Actor *target = _homingTarget(owner);
+    auto *state = _projectileState().mHoming.get();
+    if (state == nullptr)
+        return;
+    auto &homing = *state;
+    Actor *target = _homingTarget(owner, homing);
     if (target == nullptr)
         return;
 
-    if (mFlightSteps > 0 && --mFlightSteps == 0)
-        _chooseDirection(owner, mAxis);
-    if (mAxis == -1)
+    if (homing.mFlightSteps > 0 && --homing.mFlightSteps == 0)
+        _chooseDirection(owner, homing, homing.mAxis);
+    if (homing.mAxis == -1)
         return;
 
     const Vector3f position = getPosition();
@@ -481,28 +532,30 @@ void DefinitionProjectileActor::afterMove(ServerNetworkHandler &owner) {
     const int32_t y = (int32_t) std::floor(position.y);
     const int32_t z = (int32_t) std::floor(position.z);
     // the game looks the way of the direction numbered as the axis
-    const int32_t *step = DIRECTION_STEPS[mAxis];
+    const int32_t *step = DIRECTION_STEPS[homing.mAxis];
     Level &level = owner.getLevelFor(*this);
     const BlockState ahead = level.getBlockState(x + step[0], y + step[1], z + step[2]);
     const BlockData *data = BlockDataTable::find(ahead.mName.c_str());
     if (ahead.mName != "minecraft:air" && data != nullptr && data->mSolid) {
-        _chooseDirection(owner, mAxis);
+        _chooseDirection(owner, homing, homing.mAxis);
         return;
     }
 
     const Vector3f at = target->getPosition();
-    const bool reached = mAxis == 0   ? x == (int32_t) std::floor(at.x)
-                         : mAxis == 1 ? y == (int32_t) std::floor(at.y)
-                                      : z == (int32_t) std::floor(at.z);
+    const bool reached = homing.mAxis == 0   ? x == (int32_t) std::floor(at.x)
+                         : homing.mAxis == 1 ? y == (int32_t) std::floor(at.y)
+                                             : z == (int32_t) std::floor(at.z);
     if (reached)
-        _chooseDirection(owner, mAxis);
+        _chooseDirection(owner, homing, homing.mAxis);
 }
 
 // a reflected homing projectile forgets its target
 void DefinitionProjectileActor::reflect(Actor &attacker, const Vector3f &direction) {
     ProjectileActor::reflect(attacker, direction);
-    mHomingTarget = -1;
-    mAxis = -1;
+    if (auto *state = _findProjectileState(); state != nullptr && state->mHoming != nullptr) {
+        state->mHoming->mTargetId = -1;
+        state->mHoming->mAxis = -1;
+    }
 }
 
 // the game's order: destroy_on_hurt first, then reflect_on_hurt once reflect_immunity seconds have flown

@@ -37,7 +37,8 @@ bool EnderEyeItem::matches(const std::string &identifier) {
 
 bool EnderEyeItem::findTarget(const ChunkGenerator &generator, const Vector3f &position, Vector3i &out) {
     const StructureFeature *strongholds = StructureFeature::get("stronghold");
-    if (strongholds == nullptr || generator.getDimensionType() != DimensionType::Overworld)
+    if (strongholds == nullptr || generator.getDimensionType() != DimensionType::Overworld
+        || !generator.hasDecoration())
         return false;
 
     StructureChunkPos start;

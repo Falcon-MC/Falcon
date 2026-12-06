@@ -2,19 +2,36 @@
 
 #include <cstdint>
 
+namespace json {
+    struct Value;
+}
+
 class MobActor;
 class ServerNetworkHandler;
 
-enum class GoalControlFlag : uint8_t { Move = 1 << 0, Look = 1 << 1, Jump = 1 << 2, Target = 1 << 3 };
+// Spell: the game's spell goals share one more flag; a mob casts one spell at a time
+enum class GoalControlFlag : uint8_t { Move = 1 << 0, Look = 1 << 1, Jump = 1 << 2, Target = 1 << 3, Spell = 1 << 4 };
 
 class Goal {
 public:
+    enum class Category { Behavior, Target };
+
+    explicit Goal(Category category = Category::Behavior) : mCategory(category) {}
+
     virtual ~Goal() = default;
 
     virtual bool canUse(ServerNetworkHandler &owner, MobActor &mob) = 0;
 
     virtual bool canContinueToUse(ServerNetworkHandler &owner, MobActor &mob) {
         return canUse(owner, mob);
+    }
+
+    virtual bool canBeInterrupted() const {
+        return true;
+    }
+
+    Category category() const {
+        return mCategory;
     }
 
     virtual void start(ServerNetworkHandler &owner, MobActor &mob) {
@@ -38,6 +55,10 @@ public:
         return false;
     }
 
+    virtual const json::Value *getRebuildKey() const {
+        return nullptr;
+    }
+
     uint8_t getRequiredControlFlags() const {
         return mRequiredControlFlags;
     }
@@ -48,5 +69,6 @@ protected:
     }
 
 private:
+    Category mCategory;
     uint8_t mRequiredControlFlags = 0;
 };

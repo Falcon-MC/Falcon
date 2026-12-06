@@ -9,7 +9,7 @@ public:
     using HostileActor::HostileActor;
 
     ActorSize getSize() const override {
-        return ActorSize{0.6f, 1.9f};
+        return nominalSizeOr({0.6f, 1.9f});
     }
 
     float getDefaultMaxHealth() const override {
@@ -18,5 +18,9 @@ public:
 
     int getExperienceDrop() const override {
         return 10;
+    }
+
+    bool scalesDamageWithDifficulty() const override {
+        return false;
     }
 };

@@ -17,7 +17,7 @@ public:
         return true;
     }
 
-    bool canConsume(ServerNetworkHandler &owner, ServerPlayer &player) const override;
+    bool canConsume(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item) const override;
 
     void onConsumed(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item) const override;
 

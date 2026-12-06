@@ -14,6 +14,7 @@ namespace {
     const int32_t ATTEMPTS = 10;
     const int32_t HORIZONTAL_RANGE = 10;
     const int32_t VERTICAL_RANGE = 3;
+    constexpr int32_t COVER_RETRY_TICKS = 10;
 
     std::mt19937 &fleeRandom() {
         static std::mt19937 generator(std::random_device{}());
@@ -30,14 +31,17 @@ namespace {
     }
 }
 
-FleeSunGoal::FleeSunGoal(float speed) : mSpeed(speed) {
+FleeSunGoal::FleeSunGoal(float speed, std::optional<int32_t> coverCooldown)
+        : mSpeed(speed), mCoverCooldown(coverCooldown) {
     setRequiredControlFlags((uint8_t) GoalControlFlag::Move);
 }
 
 bool FleeSunGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
     Level &level = owner.getLevelFor(mob);
     const int64_t time = ((level.getTime() % DAY_LENGTH) + DAY_LENGTH) % DAY_LENGTH;
-    if (time >= DAYTIME_END || level.isRaining())
+    const bool waiting = mCoverCooldown.has_value() && owner.getCurrentTick() < mNextSearch;
+    const bool noSun = !mCoverCooldown.has_value() && (time >= DAYTIME_END || level.isRaining());
+    if (waiting || noSun)
         return false;
 
     const Vector3f position = mob.getPosition();
@@ -47,6 +51,8 @@ bool FleeSunGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
     if (!isExposed(level, x, y, z))
         return false;
 
+    if (mCoverCooldown.has_value())
+        mNextSearch = owner.getCurrentTick() + COVER_RETRY_TICKS;
     std::uniform_int_distribution<int32_t> horizontal(-HORIZONTAL_RANGE, HORIZONTAL_RANGE);
     std::uniform_int_distribution<int32_t> vertical(-VERTICAL_RANGE, VERTICAL_RANGE);
     for (int32_t attempt = 0; attempt < ATTEMPTS; ++attempt) {
@@ -74,4 +80,11 @@ bool FleeSunGoal::canContinueToUse(ServerNetworkHandler &owner, MobActor &mob) {
 void FleeSunGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
     (void) owner;
     mob.getNavigation().moveTo(mShelter, mSpeed);
+}
+
+void FleeSunGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
+    if (mCoverCooldown.has_value()) {
+        mob.getNavigation().stop(mob);
+        mNextSearch = owner.getCurrentTick() + *mCoverCooldown;
+    }
 }

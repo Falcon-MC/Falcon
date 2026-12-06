@@ -65,19 +65,24 @@
 #include <chrono>
 #include <deque>
 
+class ChunkEncodeAhead;
 class ItemUseTransaction;
 class CommandOrigin;
+class CommandOutputMessage;
 class Block;
 class CraftingEventPacket;
 class CommandBlockUpdatePacket;
+class StructureBlockUpdatePacket;
+class StructureTemplateDataRequestPacket;
 class Item;
 class NetherNetInstance;
 class PluginManager;
-struct PluginEvent;
 class PlayerMovementRegistry;
 struct KnockbackPreset;
+struct ActorRegistryLifetime;
 
 struct QueuedActorCommand {
+    uint64_t mExecutor = 0;
     Level *mLevel = nullptr;
     Vector3f mPosition;
     Vector3f mRotation;
@@ -133,6 +138,8 @@ public:
     // between ticks: packets of players still logging in, before their StartGame
     void pumpLoginEvents();
 
+    void pumpMovementCatchup();
+
     void setMotd(const std::string &serverName, const std::string &subName);
 
     std::string getMotd() const;
@@ -143,6 +150,14 @@ public:
 
     const PropertiesSettings &getProperties() const {
         return mProperties;
+    }
+
+    bool isRedstoneEnabled() const {
+        return mRedstoneEnabled;
+    }
+
+    bool isMobAiEnabled() const {
+        return mMobAiEnabled;
     }
 
     int getActivePlayerCount() const {
@@ -156,11 +171,6 @@ public:
     // a player is still waiting for its spawn chunks: the others' streaming makes way
     bool isJoinBurst() const {
         return mJoinBurst;
-    }
-
-    // a player is still waiting for its spawn chunks: the others' generation requests wait for theirs
-    bool hasPlayersAwaitingTerrain() const {
-        return mAwaitingTerrain;
     }
 
     uint64_t getChunkStreamTick() const {
@@ -204,6 +214,11 @@ public:
 
     std::shared_ptr<const SharedPacket> &getSharedLoginPacket(SharedLoginPacket kind, int protocol) {
         return mSharedLoginPackets[std::make_pair((int) kind, protocol)];
+    }
+
+    // null with chunk-encode-threads at 0
+    const ChunkEncodeAhead *getChunkEncodeAhead() const {
+        return mChunkEncodeAhead.get();
     }
 
     ChunkPacketCache &getChunkPacketCache() {
@@ -264,6 +279,8 @@ public:
 
     void changeActorLevel(Actor &actor, Level &destination, const Vector3f &position);
 
+    void leaveTheEnd(ServerPlayer &player);
+
     /**
      * Saves an actor into its column and drops it once nothing loads that column for actors, as the game keeps an
      * actor sent into an unloaded chunk until the chunk loads. True when the actor was detached.
@@ -281,10 +298,15 @@ public:
     void erasePlayer(const NetworkIdentifier &id);
 
     std::unordered_map<int64_t, std::unique_ptr<ServerActor>> &getActors() {
+        mActorMapExposed = true;
         return mActors;
     }
 
-    // index rebuilt at most once per tick: positions can lag one tick; callers check exact distances
+    const std::unordered_map<int64_t, std::unique_ptr<ServerActor>> &getActorMap() const {
+        return mActors;
+    }
+
+    // bucket membership can lag between rebuilds; callers check exact distances
     template <typename Visitor>
     void forEachActorNear(const Vector3f &position, float radius, Visitor &&visit) {
         // a walk nested in a visitor (a collision query) keeps the index: a refresh clears the outer walk's buckets
@@ -339,6 +361,8 @@ public:
     // to the players who have this one on screen: what a player wears or holds means nothing to the others
     void sendToPlayerViewers(const ServerPlayer &player, const Packet &packet, bool includeSelf);
 
+    void sendToActorViewers(const Actor &actor, const Packet &packet, bool includeSelf);
+
     // the few actors others stand on, from the index of the tick
     template <typename Visitor>
     void forEachCollidableActor(Visitor &&visit) {
@@ -379,7 +403,8 @@ public:
                             bool fromTnt);
 
     ServerActor *spawnActor(Level &level, const std::string &identifier, const Vector3f &position,
-                            const std::function<void(ServerActor &)> &configure = nullptr);
+                            const std::function<void(ServerActor &)> &configure = nullptr,
+                            const std::string &spawnEvent = {});
 
     ServerActor *spawnBabyActor(Level &level, const std::string &identifier, const Vector3f &position, float scale);
 
@@ -390,15 +415,20 @@ public:
 
     FallingBlock *spawnFallingBlock(Level &level, const BlockState &state, const Vector3f &position);
 
-    PrimedTntActor *spawnPrimedTnt(Level &level, const Vector3f &position, const Vector3f &motion, int32_t fuse);
+    // allowUnderwater: from underwater TNT, its blast breaks blocks in water too
+    PrimedTntActor *spawnPrimedTnt(Level &level, const Vector3f &position, const Vector3f &motion, int32_t fuse,
+                                   bool allowUnderwater = false);
 
     void spawnExperienceOrbs(Level &level, const Vector3f &position, int amount);
 
     // bows fire from eye level; thrown items leave the hand slightly lower
     static constexpr float THROWN_PROJECTILE_DROP = -0.3f;
 
-    ServerActor *spawnProjectile(ServerPlayer &player, const std::string &identifier, float speed,
-                                 float verticalOffset = 0.0f, const ItemStack *weapon = nullptr);
+    // the definition's power times launchPower, along the look turned by angle_offset and yawOffset degrees,
+    // spread by uncertainty
+    ServerActor *spawnProjectile(ServerPlayer &player, const std::string &identifier, float launchPower = 1.0f,
+                                 float verticalOffset = 0.0f, const ItemStack *weapon = nullptr,
+                                 float yawOffset = 0.0f);
 
     // no shooter: the definition's power and uncertainty_base aim it along direction
     ServerActor *spawnDispensedProjectile(Level &level, const std::string &identifier, const Vector3f &position,
@@ -406,6 +436,9 @@ public:
                                           const std::function<void(ServerActor &)> &configure = nullptr);
 
     bool allowProjectileLaunch(ServerActor &projectile, Actor *shooter);
+
+    // a projectile's rotation along its flight; set it before the spawn packet goes out
+    static void faceMotion(ServerActor &actor, const Vector3f &motion);
 
     bool onThrownProjectileHit(ServerActor &projectile, const Vector3f &hitPosition, ServerPlayer *hitPlayer);
 
@@ -418,7 +451,7 @@ public:
     void returnProjectileToOwner(ServerPlayer &player, ServerActor &projectile);
 
 
-    void plantProjectile(ServerActor &projectile, Level &level, const Vector3f &from, const Vector3i &block);
+    void plantProjectile(ServerActor &projectile, const Vector3i &block);
 
 
     bool tickPlantedProjectile(ServerActor &projectile, Level &level);
@@ -475,6 +508,9 @@ public:
     // players too: getActor holds every actor but the players
     Actor *getEntity(int64_t uniqueId);
 
+    // a dropped item still loaded, or nullptr; item entities are kept apart from the other actors
+    ItemActor *getItemEntity(int64_t uniqueId);
+
     void removeActor(int64_t uniqueId);
 
     void broadcastActorSpawn(ServerActor &actor);
@@ -511,7 +547,9 @@ public:
 
     void syncActorProperties(ServerActor &actor);
 
-    void queueActorCommand(ServerActor &actor, const std::string &command);
+    void syncPlayerProperties(ServerPlayer &player);
+
+    void queueActorCommand(ServerActor &actor, const std::string &command, bool useActorAsExecutor = false);
 
     void runQueuedActorCommands();
 
@@ -629,22 +667,27 @@ public:
     // stored actor tags brought to life, those already alive in `level` skipped
     void spawnStoredActors(Level &level, const std::vector<Tag> &entities);
 
-    void saveActorsForChunk(Level &level, int32_t chunkX, int32_t chunkZ, bool cull);
+    bool saveActorsForChunk(Level &level, int32_t chunkX, int32_t chunkZ, bool cull);
 
     void loadBlockActorsForChunk(Level &level, int32_t chunkX, int32_t chunkZ);
 
-    void saveBlockActorsForChunk(Level &level, int32_t chunkX, int32_t chunkZ, bool cull);
+    bool saveBlockActorsForChunk(Level &level, int32_t chunkX, int32_t chunkZ, bool cull);
 
-    void saveAllActors();
+    bool saveAllActors();
 
     // actors of `level` outside `loadedColumns`, added to their chunk's stored actors
-    void saveStrayActors(Level &level, const std::unordered_set<int64_t> &loadedColumns);
+    bool saveStrayActors(Level &level, const std::unordered_set<int64_t> &loadedColumns);
 
     void autoSave(bool wait = false);
 
     bool syncActorPersistence(Level &level, const std::vector<int64_t> &activeColumns);
 
     void emitItemUse(ServerPlayer &player);
+
+    // starts holding the selected item: the client keeps its own use only while the flag stays on
+    void startItemUse(ServerPlayer &player, const ItemStack &item, int32_t durationTicks);
+
+    void stopItemUse(ServerPlayer &player);
 
     // ticks left before the held item's use completes, 0 once it could
     int32_t getItemUseTicksLeft(const ServerPlayer &player) const;
@@ -782,6 +825,10 @@ public:
 
     void sendCommandOutput(ServerPlayer &player, const CommandOriginData &origin, const std::string &message,
                            bool success = true);
+
+    // one command's whole output; successCount 1 when it succeeded
+    void sendCommandOutput(ServerPlayer &player, const CommandOriginData &origin,
+                           std::vector<CommandOutputMessage> messages, bool success);
 
     void sendCommandOutput(ServerPlayer &player, const CommandOriginData &origin, const std::string &key,
                            const std::vector<std::string> &parameters);
@@ -975,13 +1022,15 @@ public:
 
     void _sendPlayerRemove(ServerPlayer &viewer, const ServerPlayer &target);
 
+    void _invalidatePlayerVisibility(const ServerPlayer &viewer);
+
     void _broadcastEntityEvent(const Actor &entity, uint8_t eventId);
 
     void _broadcastEntityEvent(const Actor &entity, uint8_t eventId, int32_t eventData);
 
     void _sendChunks(ServerPlayer &player);
 
-    void _loadDeferredChunks();
+    void _admitPlayerChunks();
 
     void _handleFallDamage(ServerPlayer &player, const Block *supportBlock = nullptr);
 
@@ -1028,6 +1077,10 @@ public:
 
     BiomeRegistry &getBiomes() {
         return mBiomes;
+    }
+
+    const std::vector<BehaviorPack> &getBehaviorPacks() const {
+        return mBehaviorPacks.getPacks();
     }
 
     std::vector<CreativeItemGroup> &getCreativeGroups() {
@@ -1091,7 +1144,10 @@ public:
     void closeDataDrivenScreen(ServerPlayer &player, int32_t formId);
 
 private:
+    friend class ActorMovementSystem;
+    friend class MobActor;
     friend class MovementInputProbe;
+    friend class ActorLevelRegistryProbe;
     friend class ServerTickProbe;
 
     bool onValidateIncomingConnection(const NetworkIdentifier &id) override;
@@ -1157,15 +1213,22 @@ private:
 
     void handle(const NetworkIdentifier &id, const InteractPacket &packet) override;
 
+    void handle(const NetworkIdentifier &id, const NpcRequestPacket &packet) override;
+
     void handle(const NetworkIdentifier &id, const PlayerActionPacket &packet) override;
 
     void handle(const NetworkIdentifier &id, const RespawnPacket &packet) override;
+    void handle(const NetworkIdentifier &id, const ShowCreditsPacket &packet) override;
 
     void handle(const NetworkIdentifier &id, const SetPlayerGameTypePacket &packet) override;
 
     void handle(const NetworkIdentifier &id, const BlockActorDataPacket &packet) override;
 
     void handle(const NetworkIdentifier &id, const CommandBlockUpdatePacket &packet) override;
+
+    void handle(const NetworkIdentifier &id, const StructureBlockUpdatePacket &packet) override;
+
+    void handle(const NetworkIdentifier &id, const StructureTemplateDataRequestPacket &packet) override;
 
     void handle(const NetworkIdentifier &id, const BlockPickRequestPacket &packet) override;
 
@@ -1235,8 +1298,8 @@ private:
     bool _isEyeInsideSolidBlock(Level &level, const Vector3f &position, float height);
 
     void _dropInventoryOnDeath(ServerPlayer &player);
-    void _killPlayerWithPlugins(PluginManager &plugins, ServerPlayer &player, PluginEvent &deathEvent,
-                                bool ruleKeepsInventory);
+    void _killPlayerWithListeners(EventSignal<PlayerDeathBeforeEvent> &death, ServerPlayer &player,
+                                  std::string &deathMessage, bool ruleKeepsInventory);
     void _dropExperienceOnDeath(ServerPlayer &player, int32_t experience);
 
     void _respawnPlayer(ServerPlayer &player);
@@ -1254,9 +1317,15 @@ private:
 
     void _tickWeather(World &world);
 
-    void _applyPendingPlayerMove(ServerPlayer &player);
+    bool _applyPendingPlayerMove(ServerPlayer &player);
+
+    enum class PlayerMovementInputResult { Empty, Consumed, Committed };
+
+    PlayerMovementInputResult _consumePlayerMovementInput(ServerPlayer &player);
 
     void _tickPlayer(ServerPlayer &player);
+
+    void _tickPlayerMovementCatchup();
 
     void _registerCommands();
 
@@ -1282,22 +1351,19 @@ private:
     std::unordered_map<int, std::unique_ptr<PacketCodecContext>> mProtocolContexts;
 
     PropertiesSettings mProperties;
+    bool mRedstoneEnabled = true;
+    bool mMobAiEnabled = true;
     static const int DEFAULT_VIEW_DISTANCE = 4;
     // the game grants no radius below it and puts no cap above view-distance
     static const int MIN_VIEW_DISTANCE = 5;
 
-public:
-    unsigned getChunksPerTick() const {
-        return CHUNKS_PER_TICK;
-    }
-
-private:
-    static const unsigned CHUNKS_PER_TICK = 32;
     static const int64_t HEAP_RELEASE_INTERVAL_TICKS = 600;
-    static const unsigned CHUNK_REQUESTS_PER_TICK = 64;
+    static constexpr unsigned CHUNK_REQUEST_BATCH = 32;
     static const size_t SPAWN_CHUNK_THRESHOLD = 56;
 
     void _tickOverworld(World &world);
+
+    bool _loadActiveColumnActors(Level &level, std::unordered_set<int64_t> &loaded, int64_t column);
 
     void _tickDimension(World &world, Level &level);
 
@@ -1366,6 +1432,21 @@ private:
     std::vector<ServerActor *> mCollidableActors;
     std::unordered_map<int64_t, std::vector<ServerPlayer *>> mPlayerIndex;
     std::unordered_map<uint64_t, ServerPlayer *> mPlayersByRuntimeId;
+    struct PlayerVisibilityState {
+        ServerPlayer *mPlayer = nullptr;
+        uint32_t mWorld = 0;
+        DimensionType mDimension = DimensionType::Overworld;
+        int32_t mChunkX = 0;
+        int32_t mChunkZ = 0;
+        bool mSpawned = false;
+        bool mPopulated = false;
+        bool mRefresh = false;
+        bool mDirty = false;
+        bool mSeen = false;
+        std::string mUuid;
+        size_t mVisibleCount = 0;
+    };
+    std::unordered_map<uint64_t, PlayerVisibilityState> mPlayerVisibility;
     bool mPlayerIndexDirty = true;
     int32_t mPlayerIndexWalks = 0;
     uint64_t mActorSetSerial = 0;
@@ -1389,7 +1470,40 @@ private:
     int32_t mPackHoldTicks = 0;
     bool mJoinedTracked = false;
     std::vector<ActorChange> mActorChanges;
+    struct ActorTickMembership {
+        int64_t mUniqueId;
+        const entt::registry *mRegistry;
+        entt::entity mEntity;
+    };
+    bool _queuePostMoveMobPush(ServerActor &actor);
+    void _applyPostMoveMobPushes();
+    void _applyPostMovePlayerPushes();
+    bool _queuePostMoveMobAi(MobActor &mob);
+    void _applyPostMoveMobAi(std::vector<int64_t> &expired);
+    MobActor *_resolvePostMoveMob(const ActorTickMembership &queued);
+
     bool mTickingActors = false;
+    const ServerActor *mMovingActor = nullptr;
+    std::vector<ActorTickMembership> mPostMoveMobPushes;
+    struct PlayerPushMembership {
+        NetworkIdentifier mNetworkId;
+        ActorTickMembership mActor;
+    };
+    std::vector<PlayerPushMembership> mPostMovePlayerPushes;
+    std::vector<std::pair<NetworkIdentifier, uint64_t>> mPlayerMovementCatchup;
+    struct MobAiLevel {
+        entt::registry *mRegistry;
+        std::weak_ptr<ActorRegistryLifetime> mLifetime;
+    };
+    struct MobAiEntry {
+        int64_t mUniqueId;
+        entt::entity mEntity;
+        size_t mLevel;
+    };
+    std::vector<MobAiLevel> mPostMoveMobAiLevels;
+    std::vector<MobAiEntry> mPostMoveMobAi;
+    uint64_t mPostMoveMobAiRun = 0;
+    bool mActorMapExposed = false;
     std::unordered_map<uint64_t, int64_t> mActorUniqueIdsByRuntimeId;
     std::unordered_set<int64_t> mVehiclesWithPendingPassengers;
     uint32_t mActorUniqueIdCounter = 0;
@@ -1467,7 +1581,12 @@ private:
     int64_t mPlayerIdleTimeoutTicks = 0;
     uint64_t mChunkStreamTick = 0;
     bool mJoinBurst = false;
-    bool mAwaitingTerrain = false;
+    struct ChunkAdmission {
+        uint64_t mNextPlayer = 0;
+        unsigned mRemaining = 0;
+        std::vector<ServerPlayer *> mPlayers;
+    };
+    std::unordered_map<Level *, ChunkAdmission> mChunkAdmissions;
     static const int64_t JOIN_BURST_TICKS = 200;
     static const uint64_t CHUNK_PACKET_EXPIRY_INTERVAL = 20;
     std::chrono::steady_clock::time_point mStartTime = std::chrono::steady_clock::now();
@@ -1484,6 +1603,9 @@ private:
 
     std::map<std::pair<int, int>, std::shared_ptr<const SharedPacket>> mSharedLoginPackets;
     ChunkPacketCache mChunkPacketCache;
+    // null with chunk-encode-threads at 0; made on the first tick
+    std::unique_ptr<ChunkEncodeAhead> mChunkEncodeAhead;
+    bool mChunkEncodeAheadMade = false;
     std::vector<int64_t> mSpawnWarmup;
     // the chunks a PlayerSpawn status waits for, plus the neighbours their decoration needs
     static const int32_t SPAWN_WARMUP_RADIUS = 6;

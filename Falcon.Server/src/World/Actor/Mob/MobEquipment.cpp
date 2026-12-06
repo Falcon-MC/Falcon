@@ -12,6 +12,7 @@
 #include "World/Item/Item.h"
 #include "World/Level/Storage/Loot/LootItems.h"
 #include "World/Level/Storage/Loot/LootTableRegistry.h"
+#include "World/Actor/Mob/Passive/AllayActor.h"
 #include "World/Item/VanillaItems.h"
 #include "World/Level/Level.h"
 #include "Network/Handler/ItemActorHandler.h"
@@ -243,6 +244,8 @@ void MobEquipment::broadcast(ServerNetworkHandler &owner, const Actor &actor) co
 }
 
 float MobEquipment::_dropChance(const MobActor &mob, int slot) {
+    if (slot == MAINHAND && dynamic_cast<const AllayActor *>(&mob) != nullptr)
+        return 1.0f;
     const json::Value *equipment = mob.getComponent(EQUIPMENT_COMPONENT);
     const json::Value *chances = equipment == nullptr ? nullptr : equipment->get("slot_drop_chance");
     if (chances == nullptr || !chances->isArray())
@@ -378,7 +381,7 @@ void MobEquipment::hurtArmor(ServerNetworkHandler &owner, const MobActor &mob, f
         const BodyArmorData *body = BodyArmor::find(item);
         const char *breakSound = body != nullptr && body->mBreakSound != nullptr ? body->mBreakSound
                                                                                  : LevelSoundEvent::BREAK;
-        if (!ItemDurability::apply(nullptr, item, wear))
+        if (!ItemDurability::apply(nullptr, item, wear, true, &owner.getEventBus()))
             continue;
 
         changed = true;

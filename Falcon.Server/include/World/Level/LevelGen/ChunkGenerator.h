@@ -19,6 +19,15 @@ public:
 
     virtual void generate(LevelChunk &chunk) const = 0;
 
+    virtual bool hasDecoration() const {
+        return true;
+    }
+
+    // the structure pieces in the chunk, before any feature reaches it: the game post processes the structures
+    // of a chunk once its 3x3 has terrain, and decorates a chunk only once its whole 3x3 holds them
+    virtual void placeStructures(Level &, LevelChunk &, std::vector<GeneratedBlockChange> *) const {}
+
+    // the features, on terrain already holding the structures of the chunk and its neighbours
     virtual void decorate(Level &level, LevelChunk &chunk, std::vector<GeneratedBlockChange> *overflow) const = 0;
 
     virtual int64_t getSeed() const = 0;

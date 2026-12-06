@@ -52,8 +52,12 @@ namespace {
             mOwner.setProperties(PropertiesSettings(path.string()));
             mLevel = &mOwner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
             for (int32_t x = -4; x <= 4; x++) {
-                for (int32_t z = -4; z <= 4; z++)
+                for (int32_t z = -4; z <= 4; z++) {
+                    // the opened world has generated the chunk its random seed spawns in, and an existing chunk wins
+                    // the insert
+                    mLevel->dropChunk(x, z);
                     mLevel->insertChunk(LevelChunk(x, z)).setPopulated(true);
+                }
             }
         }
 
@@ -530,6 +534,9 @@ namespace {
         }
         const int64_t mobId = mobs.front()->getUniqueId();
         if (unloadMob) {
+            // the mob spawns in the spawner's chunk, and unloading a chunk unloads its block actors too: walk it into
+            // the next chunk so only the mob goes to storage
+            mobs.front()->setPosition(Vector3f(48.5f, mobs.front()->getPosition().y, mobs.front()->getPosition().z));
             const Vector3f mobPosition = mobs.front()->getPosition();
             const int32_t chunkX = (int32_t) std::floor(mobPosition.x) >> 4;
             const int32_t chunkZ = (int32_t) std::floor(mobPosition.z) >> 4;

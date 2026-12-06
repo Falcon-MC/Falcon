@@ -7,6 +7,8 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -67,11 +69,19 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
             {"allow-list", "false", PropertyKind::Bool, 0, 0, nullptr},
             {"server-port", "19132", PropertyKind::Int, 1, 65535, nullptr},
             {"server-portv6", "19133", PropertyKind::Int, 1, 65535, nullptr},
+            {"enable-redstone", "true", PropertyKind::Bool, 0, 0, nullptr},
+            {"enable-mob-ai", "true", PropertyKind::Bool, 0, 0, nullptr},
+            {"enable-natural-spawning", "true", PropertyKind::Bool, 0, 0, nullptr},
+            {"enable-nether", "true", PropertyKind::Bool, 0, 0, nullptr},
+            {"enable-end", "true", PropertyKind::Bool, 0, 0, nullptr},
             {"enable-lan-visibility", "true", PropertyKind::Bool, 0, 0, nullptr},
             {"view-distance", "32", PropertyKind::Int, 4, 96, nullptr},
             {"tick-distance", "4", PropertyKind::Int, 4, 12, nullptr},
             {"player-idle-timeout", "30", PropertyKind::Int, 0, UNBOUNDED, nullptr},
             {"max-threads", "8", PropertyKind::Int, 0, 256, nullptr},
+            // Falcon only: threads encoding the tick's chunk packets beside the main thread before the players' tick;
+            // 0 encodes each at its send
+            {"chunk-encode-threads", "0", PropertyKind::Int, 0, 64, nullptr},
             {"autosave-interval", "6000", PropertyKind::Int, 0, UNBOUNDED, nullptr},
             {"level-name", "Bedrock level", PropertyKind::String, 0, 0, nullptr},
             {"level-seed", "", PropertyKind::String, 0, 0, nullptr},
@@ -150,12 +160,17 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
 }
 
 const PropertyDefinition *PropertiesSettings::findDefinition(const std::string &key) {
-    for (const PropertyDefinition &definition: getDefinitions()) {
-        if (key == definition.mKey)
-            return &definition;
-    }
+    static const auto byKey = [] {
+        const auto &definitions = getDefinitions();
+        std::unordered_map<std::string_view, const PropertyDefinition *> index;
+        index.reserve(definitions.size());
+        for (const PropertyDefinition &definition: definitions)
+            index.emplace(definition.mKey, &definition);
+        return index;
+    }();
 
-    return nullptr;
+    const auto found = byKey.find(key);
+    return found == byKey.end() ? nullptr : found->second;
 }
 
 std::string PropertiesSettings::getDefaultContents() {

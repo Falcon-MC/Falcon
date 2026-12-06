@@ -45,7 +45,7 @@ namespace {
                 return false;
         }
 
-        for (auto &entry: owner.getActors()) {
+        for (auto &entry: owner.getActorMap()) {
             ServerActor &actor = *entry.second;
 
             if (actor.isDead() || &owner.getLevelFor(actor) != &level)

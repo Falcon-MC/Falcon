@@ -13,7 +13,7 @@ public:
     }
 
     ActorSize getSize() const override {
-        return ActorSize{0.6f, 2.9f};
+        return nominalSizeOr({0.6f, 2.9f});
     }
 
     float getDefaultMaxHealth() const override {
@@ -27,4 +27,6 @@ public:
     int getExperienceDrop() const override {
         return 5;
     }
+
+    void onDamaged(ServerNetworkHandler &owner, Actor *attacker) override;
 };

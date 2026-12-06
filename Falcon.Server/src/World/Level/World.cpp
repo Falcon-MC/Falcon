@@ -41,8 +41,10 @@ bool World::open(const std::string &worldsDirectory, size_t workerThreads, const
     mTheEnd->shareGameRulesWith(*mOverworld);
 
     if (mOverworld->isStorageOpen()) {
-        mNether->attachStorage(*mOverworld);
-        mTheEnd->attachStorage(*mOverworld);
+        if (mNetherEnabled)
+            mNether->attachStorage(*mOverworld);
+        if (mTheEndEnabled)
+            mTheEnd->attachStorage(*mOverworld);
     }
 
     mWorkerThreads = workerThreads;
@@ -84,7 +86,11 @@ void World::_saveDragonFight() {
 void World::close() {
     _saveDragonFight();
 
-    std::vector<Level *> closing = {mNether.get(), mTheEnd.get()};
+    std::vector<Level *> closing;
+    if (mNetherEnabled)
+        closing.push_back(mNether.get());
+    if (mTheEndEnabled)
+        closing.push_back(mTheEnd.get());
     for (auto &entry: mCustomLevels)
         closing.push_back(entry.second.get());
     closing.push_back(mOverworld.get());
@@ -117,6 +123,10 @@ Level &World::getLevel(DimensionType dimension) {
 }
 
 bool World::hasLevel(DimensionType dimension) const {
+    if (dimension == DimensionType::Nether)
+        return mNetherEnabled;
+    if (dimension == DimensionType::TheEnd)
+        return mTheEndEnabled;
     return !Dimension::isCustom(dimension) || mCustomLevels.count(Dimension::toId(dimension)) != 0;
 }
 
@@ -139,7 +149,11 @@ Level &World::addCustomLevel(DimensionType dimension) {
 }
 
 std::vector<Level *> World::getLevels() {
-    std::vector<Level *> levels = {mOverworld.get(), mNether.get(), mTheEnd.get()};
+    std::vector<Level *> levels = {mOverworld.get()};
+    if (mNetherEnabled)
+        levels.push_back(mNether.get());
+    if (mTheEndEnabled)
+        levels.push_back(mTheEnd.get());
     for (auto &entry: mCustomLevels)
         levels.push_back(entry.second.get());
     return levels;

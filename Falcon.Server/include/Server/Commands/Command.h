@@ -37,12 +37,20 @@ public:
         return (size_t) -1;
     }
 
+    // its arguments after a "run" token are a command of their own, dispatched again
+    virtual bool chainsCommands() const {
+        return false;
+    }
+
     static CommandParamData makePlayerParameter(const std::string &name);
 
     static CommandParamData makeTypedParameter(const std::string &name, CommandParamType type, bool optional = false);
 
     static CommandParamData makeEnumParameter(const std::string &name, const std::string &enumName,
                                               const std::vector<std::string> &values, bool optional = false);
+
+    // a line the overloads do not accept: the game's syntax error at the token where they stop, else the usage
+    void sendUsageError(CommandOrigin &sender) const;
 
     static std::string joinArguments(const std::vector<std::string> &arguments, size_t first);
 
@@ -56,8 +64,9 @@ public:
 
     static bool parseBlockCoordinate(const std::string &value, int32_t origin, int32_t &out);
 
-    static bool parseBlockPosition(const std::vector<std::string> &arguments, size_t first, const Vector3i &origin,
-                                   Vector3i &out);
+    // as parsePosition, floored to a block; ~ counts from the block holding origin
+    static bool parseBlockPosition(const std::vector<std::string> &arguments, size_t first, const Vector3f &origin,
+                                   const Vector3f &rotation, Vector3i &out);
 
     const std::string &getName() const {
         return mName;

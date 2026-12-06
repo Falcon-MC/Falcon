@@ -1,3 +1,4 @@
+#include "CircuitTicks.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Server/PropertiesSettings.h"
 #include "Server/ServerPaths.h"
@@ -48,6 +49,9 @@ namespace {
             mLevel = &mOwner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
             for (int32_t x = 1; x <= 4; x++) {
                 for (int32_t z = -1; z <= 1; z++) {
+                    // the opened world has generated the chunk its random seed spawns in, and an existing chunk wins
+                    // the insert
+                    mLevel->dropChunk(x, z);
                     mLevel->insertChunk(LevelChunk(x, z)).setPopulated(true);
                     mLevel->getBlockActors().loadChunk(x, z, {}, mOwner.getCodecContext());
                 }
@@ -70,8 +74,8 @@ namespace {
         }
 
         void update(const Vector3i &position) {
-            const BlockState state = mLevel->getBlockState(position.x, position.y, position.z);
-            VanillaBlocks::fromIdentifier(state.mName)->onRedstonePower(mOwner, *mLevel, position, state);
+            (void) position;
+            settleCircuit(mOwner, *mLevel);
         }
 
         MobActor &mob(const char *identifier, const Vector3f &position) {

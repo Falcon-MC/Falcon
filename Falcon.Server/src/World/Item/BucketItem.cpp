@@ -22,13 +22,24 @@
 #include "Protocol/Types/ItemUseTransaction.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "World/Level/Block/BlockNames.h"
-#include "Falcon/Plugin/PluginEvents.h"
 
 #include <string>
 #include <vector>
 
 namespace {
     const int BLOCK_FACE_OFFSETS[6][3] = {{0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {-1, 0, 0}, {1, 0, 0}};
+
+    // false when a plugin cancels it
+    bool allowBucket(ServerNetworkHandler &owner, ServerPlayer &player, Level &level, const Vector3i &position,
+                     bool fill, const ItemStack &bucket) {
+        EventSignal<PlayerBucketUseBeforeEvent> &bucketUse = owner.getEventBus().before().mPlayerBucketUse;
+        if (!bucketUse.hasSubscribers())
+            return true;
+
+        PlayerBucketUseBeforeEvent event(player, level, position, fill, bucket);
+        bucketUse.emit(event);
+        return !event.isCancelled();
+    }
 }
 
 BucketItem::Content BucketItem::getContent(const ItemStack &item) {
@@ -186,7 +197,7 @@ bool BucketItem::use(ServerNetworkHandler &owner, ServerPlayer &player, const It
 
     if (content == Content::Empty) {
         if (clickedState.mName == "minecraft:powder_snow") {
-            if (!PluginEvents::bucket(player, level, clickedPosition, content == Content::Empty, heldItem)) {
+            if (!allowBucket(owner, player, level, clickedPosition, content == Content::Empty, heldItem)) {
                 sendBlockState(owner, level, clickedPosition);
                 return false;
             }
@@ -202,7 +213,7 @@ bool BucketItem::use(ServerNetworkHandler &owner, ServerPlayer &player, const It
                                                                      clickedPosition.z, 1);
         const LiquidBlock overlayLiquid(clickedOverlay);
         if (!clickedLiquid.isLiquid() && overlayLiquid.isWater() && overlayLiquid.isSource()) {
-            if (!PluginEvents::bucket(player, level, clickedPosition, content == Content::Empty, heldItem)) {
+            if (!allowBucket(owner, player, level, clickedPosition, content == Content::Empty, heldItem)) {
                 sendBlockState(owner, level, clickedPosition);
                 return false;
             }
@@ -224,7 +235,7 @@ bool BucketItem::use(ServerNetworkHandler &owner, ServerPlayer &player, const It
         if (filledIdentifier == nullptr)
             return false;
 
-        if (!PluginEvents::bucket(player, level, clickedPosition, content == Content::Empty, heldItem)) {
+        if (!allowBucket(owner, player, level, clickedPosition, content == Content::Empty, heldItem)) {
             sendBlockState(owner, level, clickedPosition);
             return false;
         }
@@ -238,6 +249,12 @@ bool BucketItem::use(ServerNetworkHandler &owner, ServerPlayer &player, const It
         applyResult(owner, player, heldItem, filledIdentifier);
         return true;
     }
+
+    const bool evaporates = content == Content::Water && level.getDimensionType() == DimensionType::Nether;
+    const auto evaporate = [&](const Vector3i &position) {
+        sendSound(owner, level, position, "fizz");
+        return applyResult(owner, player, heldItem, "minecraft:bucket");
+    };
 
     if (content == Content::Water) {
         const int face = transaction.mBlockFace;
@@ -253,11 +270,15 @@ bool BucketItem::use(ServerNetworkHandler &owner, ServerPlayer &player, const It
                 return false;
             }
 
-            if (!PluginEvents::bucket(player, level, waterlogged, content == Content::Empty, heldItem)) {
+            if (!allowBucket(owner, player, level, waterlogged, content == Content::Empty, heldItem)) {
                 sendBlockState(owner, level, waterlogged);
                 return false;
             }
             sendArmSwing(owner, player, clickedPosition);
+            if (evaporates) {
+                sendBlockUpdate(owner, level, waterlogged, overlay, 1);
+                return evaporate(waterlogged);
+            }
             const BlockState water = makeLiquidState(content);
             level.setBlockStateAtLayer(waterlogged.x, waterlogged.y, waterlogged.z, 1, water);
             level.scheduleFluidTick(waterlogged, level.getLiquidPhysics().getTickDelay(LiquidMaterial::Water));
@@ -290,11 +311,15 @@ bool BucketItem::use(ServerNetworkHandler &owner, ServerPlayer &player, const It
         return false;
     }
 
-    if (!PluginEvents::bucket(player, level, target, content == Content::Empty, heldItem)) {
+    if (!allowBucket(owner, player, level, target, content == Content::Empty, heldItem)) {
         sendBlockState(owner, level, target);
         return false;
     }
     sendArmSwing(owner, player, clickedPosition);
+    if (evaporates) {
+        sendBlockUpdate(owner, level, target, targetState);
+        return evaporate(target);
+    }
 
     if (targetLiquid.isLiquid()) {
         const std::string result = content == Content::Water ? targetLiquid.isSource()        ? "minecraft:obsidian"

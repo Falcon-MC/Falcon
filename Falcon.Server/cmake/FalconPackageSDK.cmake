@@ -66,7 +66,11 @@ string(CONCAT sdkContent
         "set(FALCON_INTERNAL_INCLUDE_DIRECTORIES \"${packagedDirectories}\")\n"
         "set(FALCON_INTERNAL_COMPILE_DEFINITIONS [==[${FALCON_INTERNAL_COMPILE_DEFINITIONS}]==])\n"
         "set(FALCON_INTERNAL_CXX_COMPILER_ID [==[${FALCON_INTERNAL_CXX_COMPILER_ID}]==])\n"
-        "set(FALCON_INTERNAL_CXX_COMPILER_VERSION [==[${FALCON_INTERNAL_CXX_COMPILER_VERSION}]==])\n")
+        "set(FALCON_INTERNAL_CXX_COMPILER_VERSION [==[${FALCON_INTERNAL_CXX_COMPILER_VERSION}]==])\n"
+        "# the server headers need C++20: an internal plugin built against them does too\n"
+        "if(DEFINED target AND TARGET \"\${target}\")\n"
+        "    target_compile_features(\"\${target}\" PRIVATE cxx_std_20)\n"
+        "endif()\n")
 file(WRITE "${FALCON_SDK_OUTPUT}/FalconInternalSDK.cmake" "${sdkContent}")
 
 string(CONCAT readme

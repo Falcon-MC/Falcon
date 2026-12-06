@@ -1,10 +1,20 @@
 #include "World/Actor/Actor.h"
 
+#include "World/Actor/Component/ActorAttributesComponent.h"
+#include "World/Actor/Component/ActorComponent.h"
+#include "World/Actor/Component/ActorEffectsComponent.h"
+#include "World/Actor/Component/ActorKindComponents.h"
+#include "World/Actor/Component/ActorTagsComponent.h"
+#include "World/Actor/Movement/PlayerPushRequestComponent.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Actor/ServerActor.h"
 #include "World/Item/EnchantmentData.h"
 #include "World/Item/ItemEnchantments.h"
 #include "World/Level/Level.h"
-#include "Falcon/Plugin/PluginManager.h"
+#include "Network/ServerNetworkHandler.h"
+
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -63,44 +73,181 @@ namespace {
 const float Actor::EXHAUSTION_PER_UNIT = 4.0f;
 const float Actor::FALL_DAMAGE_THRESHOLD = 3.0f;
 
-Actor::Actor(uint64_t runtimeId) : mRuntimeId(runtimeId), mUniqueId((int64_t) runtimeId), mEffects(*this) {}
+Actor::Actor(uint64_t runtimeId)
+        : mRuntimeId(runtimeId), mUniqueId((int64_t) runtimeId),
+          mDetachedActorState(std::make_shared<StateBacking>(*this)),
+          mLevelEntity(entt::null) {}
+
+Actor::~Actor() {
+    _releaseLevelEntity();
+}
 
 void Actor::setOnFire(bool onFire) {
     if (onFire)
-        setFireTicks(std::max(mFireTicks, 160));
+        setFireTicks(std::max(_combatState().mFireTicks, 160));
     else
         extinguish();
 }
 
 void Actor::setFireTicks(int fireTicks) {
-    mFireTicks = std::max(0, std::min(fireTicks, 32767));
-    mFlags.set(ActorFlag::OnFire, mFireTicks > 0);
+    _combatState().mFireTicks = std::max(0, std::min(fireTicks, 32767));
+    mFlags.set(ActorFlag::OnFire, _combatState().mFireTicks > 0);
 }
 
 void Actor::extinguish() {
-    mFireTicks = 0;
+    _combatState().mFireTicks = 0;
     mFlags.set(ActorFlag::OnFire, false);
 }
 
 bool Actor::tickFire() {
-    if (mFireTicks <= 0) {
+    auto &fireTicks = _combatState().mFireTicks;
+    if (fireTicks <= 0) {
         mFlags.set(ActorFlag::OnFire, false);
         return false;
     }
 
-    --mFireTicks;
-    if (mFireTicks <= 0) {
+    --fireTicks;
+    if (fireTicks <= 0) {
         mFlags.set(ActorFlag::OnFire, false);
         return false;
     }
 
     mFlags.set(ActorFlag::OnFire, true);
-    return mFireTicks % 20 == 0;
+    return fireTicks % 20 == 0;
+}
+
+void Actor::_releaseLevelEntity() {
+    if (mActorRegistry == nullptr)
+        return;
+
+    entt::registry &registry = *mActorRegistry;
+    const entt::entity entity = mLevelEntity;
+    _resetLevelEntity();
+    registry.destroy(entity);
+}
+
+void Actor::_resetLevelEntity() {
+    const auto &movement = mActorRegistry->get<ActorComponents::StateVectorComponent>(mLevelEntity).mState;
+    mDetachedActorState = std::shared_ptr<StateBacking>(movement, mActorState);
+    mDetachedCollisionState = *mCollisionState;
+    mCollisionState = &mDetachedCollisionState;
+    mDetachedSize = mNominalDimensions->mSize;
+    mNominalDimensions = nullptr;
+    mActorRegistry = nullptr;
+    mLevelEntity = entt::null;
+}
+
+void Actor::_transferLevelEntityState(entt::handle) const {}
+
+void Actor::setDimension(DimensionType dimension) {
+    if (mDimension != dimension && mActorRegistry != nullptr) {
+        _detachLevelEntityState();
+        _releaseLevelEntity();
+    }
+    mDimension = dimension;
+}
+
+entt::handle Actor::getLevelEntity() {
+    return _getMutableLevelEntity();
+}
+
+entt::handle Actor::_getMutableLevelEntity() const {
+    if (mActorRegistry == nullptr)
+        return {};
+    return entt::handle(*mActorRegistry, mLevelEntity);
+}
+
+entt::const_handle Actor::getLevelEntity() const {
+    if (mActorRegistry == nullptr)
+        return {};
+    return entt::const_handle(*mActorRegistry, mLevelEntity);
+}
+
+void Actor::_setVehicleId(int64_t vehicleId) {
+    if (getVehicleId() != vehicleId) {
+        if (const auto entity = getLevelEntity())
+            entity.remove<PlayerPushRequestComponent>();
+        mActorState->mRide.mVehicleId = vehicleId;
+    }
 }
 
 void Actor::moveToLevel(const Level &level) {
+    entt::registry &destination = *level.mActorRegistry;
+    if (mActorRegistry != &destination) {
+        const auto *serverActor = dynamic_cast<const ServerActor *>(this);
+        const ActorSize size = serverActor != nullptr
+                                       ? serverActor->getSize()
+                                       : nominalSizeOr({ServerActor::DEFAULT_WIDTH, ServerActor::DEFAULT_HEIGHT});
+        const entt::entity entity = destination.create();
+        ActorCollisionStateComponent *collision;
+        AABBDimensionsComponent *dimensions;
+        try {
+            destination.emplace<ActorComponent>(entity, this);
+            if (hasTypeFlag(ActorTypeFlag::PlayerComponent))
+                destination.emplace<PlayerComponent>(entity);
+            if (hasTypeFlag(ActorTypeFlag::ItemActorFlagComponent))
+                destination.emplace<ItemActorFlagComponent>(entity);
+            if (hasTypeFlag(ActorTypeFlag::MobFlagComponent))
+                destination.emplace<MobFlagComponent>(entity);
+            if (hasTypeFlag(ActorTypeFlag::PaintingFlagComponent))
+                destination.emplace<PaintingFlagComponent>(entity);
+            if (hasTypeFlag(ActorTypeFlag::ExperienceOrbFlagComponent))
+                destination.emplace<ExperienceOrbFlagComponent>(entity);
+            if (hasTypeFlag(ActorTypeFlag::ProjectileActorFlagComponent))
+                destination.emplace<ProjectileActorFlagComponent>(entity);
+            if (hasTypeFlag(ActorTypeFlag::ThrownProjectileActorFlagComponent))
+                destination.emplace<ThrownProjectileActorFlagComponent>(entity);
+            if (hasTypeFlag(ActorTypeFlag::ArrowFlagComponent))
+                destination.emplace<ArrowFlagComponent>(entity);
+            if (hasTypeFlag(ActorTypeFlag::FireworksRocketFlagComponent))
+                destination.emplace<FireworksRocketFlagComponent>(entity);
+            if (hasTypeFlag(ActorTypeFlag::MinecartFlagComponent))
+                destination.emplace<MinecartFlagComponent>(entity);
+            if (hasTypeFlag(ActorTypeFlag::BoatFlagComponent))
+                destination.emplace<BoatFlagComponent>(entity);
+            using StateVector = ActorComponents::StateVectorComponent;
+            const auto movement = mActorRegistry == nullptr
+                                          ? std::shared_ptr<StateVector::State>(mDetachedActorState, &mActorState->mMovement)
+                                          : mActorRegistry->get<StateVector>(mLevelEntity).mState;
+            // facade components alias one backing to keep references valid
+            destination.emplace<StateVector>(entity, movement);
+            destination.emplace<ActorMetadataComponent>(
+                    entity, std::shared_ptr<ActorMetadataComponent::State>(movement, &mActorState->mMetadata));
+            destination.emplace<ActorCombatComponent>(
+                    entity, std::shared_ptr<ActorCombatComponent::State>(movement, &mActorState->mCombat));
+            if (serverActor != nullptr)
+                destination.emplace<ActorLifetimeComponent>(
+                        entity, std::shared_ptr<ActorLifetimeComponent::State>(movement, &mActorState->mLifetime));
+            destination.emplace<ActorPortalComponent>(
+                    entity, std::shared_ptr<ActorPortalComponent::State>(movement, &mActorState->mPortal));
+            destination.emplace<ActorRideComponent>(
+                    entity, std::shared_ptr<ActorRideComponent::State>(movement, &mActorState->mRide));
+            destination.emplace<ActorTagsComponent>(
+                    entity, std::shared_ptr<std::vector<std::string>>(movement, &mActorState->mTags));
+            destination.emplace<ActorAttributesComponent>(
+                    entity, std::shared_ptr<ActorAttributes>(movement, &mAttributes));
+            destination.emplace<ActorEffectsComponent>(entity, std::shared_ptr<MobEffectManager>(movement, &mEffects));
+            collision = &destination.emplace<ActorCollisionStateComponent>(entity, *mCollisionState);
+            dimensions = &destination.emplace<AABBDimensionsComponent>(entity, size);
+            _transferLevelEntityState(entt::handle(destination, entity));
+        } catch (...) {
+            destination.destroy(entity);
+            throw;
+        }
+
+        _releaseLevelEntity();
+        mActorRegistry = &destination;
+        mLevelEntity = entity;
+        mDetachedActorState.reset();
+        mCollisionState = collision;
+        mNominalDimensions = dimensions;
+        _commitLevelEntityState();
+    }
+
     mDimension = level.getDimensionType();
     mWorldId = level.getWorldId();
+    ServerNetworkHandler *owner = level.getOwner();
+    mEventBus = owner != nullptr ? &owner->getEventBus() : nullptr;
 }
 
 bool Actor::isIn(const Level &level) const {
@@ -108,9 +255,9 @@ bool Actor::isIn(const Level &level) const {
 }
 
 void Actor::teleport(const Vector3f &position) {
-    mPosition = position;
-    mMotion = Vector3f(0.0f, 0.0f, 0.0f);
-    mOnGround = true;
+    setPosition(position);
+    setMotion(Vector3f(0.0f, 0.0f, 0.0f));
+    setOnGround(true);
     resetFallDistance();
 }
 
@@ -120,18 +267,12 @@ void Actor::setXpAndProgress(int level, float progress) {
 }
 
 void Actor::addXp(int amount) {
-    PluginManager *plugins = isPlayer() ? PluginManager::findWithSubscribers(FALCON_EVENT_PLAYER_EXPERIENCE_CHANGE)
-                                        : nullptr;
-    if (plugins != nullptr) {
-        PluginEvent event;
-        event.mType = FALCON_EVENT_PLAYER_EXPERIENCE_CHANGE;
-        event.mCancellable = true;
-        event.mPlayer = dynamic_cast<ServerPlayer *>(this);
-        event.mAmount = (double) amount;
-        plugins->dispatch(event);
-        if (event.mCancelled)
+    if (isPlayer() && mEventBus != nullptr && mEventBus->before().mPlayerExperienceChange.hasSubscribers()) {
+        PlayerExperienceChangeBeforeEvent event(static_cast<ServerPlayer &>(*this), amount);
+        mEventBus->before().mPlayerExperienceChange.emit(event);
+        if (event.isCancelled())
             return;
-        amount = (int) event.mAmount;
+        amount = event.mXp;
     }
 
     mExperience.addXp(amount);
@@ -166,7 +307,7 @@ bool Actor::catchFireFrom(const Actor &attacker, Difficulty difficulty) {
         return false;
 
     const int fireTicks = 2 * (int) difficulty * 20;
-    if (fireTicks <= mFireTicks)
+    if (fireTicks <= _combatState().mFireTicks)
         return false;
 
     setFireTicks(fireTicks);
@@ -188,19 +329,21 @@ void Actor::tickCombat(int tickDiff) {
         return;
 
     clearKnockbackOverride();
-    mNoDamageTicks = std::max(0, mNoDamageTicks - tickDiff);
-    mAttackTime = std::max(0, mAttackTime - tickDiff);
-    if (mNoDamageTicks == 0)
-        mLastDamageAmount = 0.0f;
+    auto &combat = _combatState();
+    combat.mNoDamageTicks = std::max(0, combat.mNoDamageTicks - tickDiff);
+    combat.mAttackTime = std::max(0, combat.mAttackTime - tickDiff);
+    if (combat.mNoDamageTicks == 0)
+        combat.mLastDamageAmount = 0.0f;
 }
 
 void Actor::knockBack(float x, float z, float force, float verticalLimit) {
-    if (mKnockbackOverride) {
-        if (mKnockbackOverrideUsed)
+    auto &combat = _combatState();
+    if (combat.mKnockbackOverride) {
+        if (combat.mKnockbackOverrideUsed)
             return;
-        mKnockbackOverrideUsed = true;
-        force = mKnockbackHorizontal;
-        verticalLimit = mKnockbackVertical;
+        combat.mKnockbackOverrideUsed = true;
+        force = combat.mKnockbackHorizontal;
+        verticalLimit = combat.mKnockbackVertical;
     }
     const float length = std::sqrt(x * x + z * z);
     if (length <= 0.0f || force <= 0.0f)
@@ -255,18 +398,7 @@ float Actor::getMaxFood() const {
 }
 
 void Actor::setFood(float food) {
-    const float old = mAttributes.get(ATTRIBUTE_HUNGER);
     mAttributes.setClamped(ATTRIBUTE_HUNGER, food);
-
-    const float updated = mAttributes.get(ATTRIBUTE_HUNGER);
-    const float bounds[3] = {17.0f, 6.0f, 0.0f};
-
-    for (float bound: bounds) {
-        if ((old > bound) != (updated > bound)) {
-            mFoodTickTimer = 0;
-            break;
-        }
-    }
 }
 
 void Actor::addFood(float amount) {
@@ -302,35 +434,37 @@ void Actor::setExhaustion(float exhaustion) {
 }
 
 bool Actor::hasTag(const std::string &tag) const {
-    return std::find(mTags.begin(), mTags.end(), tag) != mTags.end();
+    const auto &tags = getTags();
+    return std::find(tags.begin(), tags.end(), tag) != tags.end();
 }
 
 bool Actor::addTag(const std::string &tag) {
     if (tag.empty() || hasTag(tag))
         return false;
 
-    mTags.push_back(tag);
+    mActorState->mTags.push_back(tag);
     return true;
 }
 
 bool Actor::removeTag(const std::string &tag) {
-    const auto found = std::find(mTags.begin(), mTags.end(), tag);
-    if (found == mTags.end())
+    auto &tags = mActorState->mTags;
+    const auto found = std::find(tags.begin(), tags.end(), tag);
+    if (found == tags.end())
         return false;
 
-    mTags.erase(found);
+    tags.erase(found);
     return true;
 }
 
 void Actor::saveTags(Tag &data) const {
     Tag tags = Tag::ofList(Tag::Type::String);
-    for (const std::string &tag: mTags)
+    for (const std::string &tag: getTags())
         tags.addToList(Tag::ofString(tag));
     data.put("Tags", tags);
 }
 
 void Actor::loadTags(const Tag &data) {
-    mTags.clear();
+    mActorState->mTags.clear();
 
     const Tag *tags = data.get("Tags");
     if (tags == nullptr || tags->getType() != Tag::Type::List)
@@ -433,18 +567,12 @@ void Actor::exhaust(float amount) {
 }
 
 void Actor::_changeFood(float food) {
-    PluginManager *plugins = isPlayer() ? PluginManager::findWithSubscribers(FALCON_EVENT_PLAYER_FOOD_CHANGE) : nullptr;
-    if (plugins != nullptr) {
-        PluginEvent event;
-        event.mType = FALCON_EVENT_PLAYER_FOOD_CHANGE;
-        event.mCancellable = true;
-        event.mPlayer = dynamic_cast<ServerPlayer *>(this);
-        event.mAmount = (double) food;
-        event.mPreviousAmount = (double) getFood();
-        plugins->dispatch(event);
-        if (event.mCancelled)
+    if (isPlayer() && mEventBus != nullptr && mEventBus->before().mPlayerFoodChange.hasSubscribers()) {
+        PlayerFoodChangeBeforeEvent event(static_cast<ServerPlayer &>(*this), food, getFood());
+        mEventBus->before().mPlayerFoodChange.emit(event);
+        if (event.isCancelled())
             return;
-        food = (float) event.mAmount;
+        food = event.mFood;
     }
 
     setFood(food);
@@ -459,12 +587,16 @@ void Actor::consumeFood(int nutrition, float saturation) {
     addSaturation(saturation);
 }
 
-void Actor::resetHungerAndExperience() {
+void Actor::resetHunger() {
     mAttributes.setClamped(ATTRIBUTE_HUNGER, getMaxFood());
     mAttributes.setClamped(ATTRIBUTE_SATURATION, mAttributes.getMaximum(ATTRIBUTE_SATURATION));
     mAttributes.setClamped(ATTRIBUTE_EXHAUSTION, 0.0f);
     mFoodTickTimer = 0;
+    mPendingStarveDamage = false;
+}
 
+void Actor::resetHungerAndExperience() {
+    resetHunger();
     mExperience.reset();
     syncExperience();
 }
@@ -483,33 +615,31 @@ bool Actor::tickHunger(int tickDiff, int difficulty, bool naturalRegeneration) {
     float food = previousFood;
     const float maxHealth = getMaxHealth();
 
-    mFoodTickTimer += tickDiff;
-    if (mFoodTickTimer >= FOOD_TICK_PERIOD)
-        mFoodTickTimer = 0;
-
-    if (difficulty == DIFFICULTY_PEACEFUL && mFoodTickTimer % 10 == 0) {
+    mHungerTicks += tickDiff;
+    if (difficulty == DIFFICULTY_PEACEFUL && mHungerTicks % 10 == 0) {
         if (food < getMaxFood()) {
             addFood(1.0f);
             food = getFood();
         }
 
-        if (mFoodTickTimer % 20 == 0 && naturalRegeneration && getHealth() < maxHealth)
+        if (mHungerTicks % 20 == 0 && naturalRegeneration && getHealth() < maxHealth)
             heal(1.0f, HealCause::SelfHeal);
     }
 
-    if (mFoodTickTimer == 0) {
-        if (food >= 18.0f && naturalRegeneration) {
-            if (getHealth() < maxHealth) {
-                heal(1.0f, HealCause::SelfHeal);
-                exhaust(6.0f);
-            }
-        } else if (food <= 0.0f) {
-            const float health = getHealth();
-            const bool starve = (difficulty == DIFFICULTY_EASY && health > 10.0f)
-                                || (difficulty == DIFFICULTY_NORMAL && health > 1.0f) || difficulty == DIFFICULTY_HARD;
-
-            if (starve)
-                mPendingStarveDamage = true;
+    // the game compares whole hearts: 19.5 of 20 no longer heals
+    const float health = std::ceil(getHealth());
+    const bool regenerating = food >= 18.0f && naturalRegeneration && health > 0.0f && health < std::ceil(maxHealth);
+    // the timer only runs while healing or starving: 80 ticks from the moment either starts
+    if (!regenerating && food > 0.0f) {
+        mFoodTickTimer = 0;
+    } else if ((mFoodTickTimer += tickDiff) >= FOOD_TICK_PERIOD) {
+        mFoodTickTimer = 0;
+        if (regenerating) {
+            heal(1.0f, HealCause::SelfHeal);
+            exhaust(6.0f);
+        } else if ((difficulty == DIFFICULTY_EASY && health > 10.0f) || (difficulty == DIFFICULTY_NORMAL && health > 1.0f)
+                   || difficulty == DIFFICULTY_HARD) {
+            mPendingStarveDamage = true;
         }
     }
 
@@ -521,7 +651,7 @@ bool Actor::tickHunger(int tickDiff, int difficulty, bool naturalRegeneration) {
 }
 
 void Actor::kill() {
-    mIsDead = true;
+    _combatState().mIsDead = true;
     mEffects.clear();
     // a respawn starts thawed
     mEffects.resetFreezing();
@@ -531,17 +661,15 @@ void Actor::kill() {
     _healthChanged(previous);
     setMotion(Vector3f(0.0f, 0.0f, 0.0f));
     resetFallDistance();
-    mNoDamageTicks = 0;
-    mAttackTime = 0;
-    mLastDamageAmount = 0.0f;
+    auto &combat = _combatState();
+    combat.mNoDamageTicks = 0;
+    combat.mAttackTime = 0;
+    combat.mLastDamageAmount = 0.0f;
 }
 
 float Actor::reduceHealth(float amount) {
     if (amount <= 0.0f || !isAlive())
         return getHealth();
-
-    if (const MobEffectInstance *resistance = getEffect(MobEffectId::Resistance))
-        amount *= std::max(0.0f, 1.0f - 0.2f * (float) resistance->level());
 
     const float absorption = mAttributes.get("minecraft:absorption");
     if (absorption > 0.0f) {
@@ -556,23 +684,22 @@ float Actor::reduceHealth(float amount) {
     return getHealth();
 }
 
+float Actor::resistDamage(float amount) const {
+    if (const MobEffectInstance *resistance = getEffect(MobEffectId::Resistance))
+        amount *= std::max(0.0f, 1.0f - 0.2f * (float) resistance->level());
+    return amount;
+}
+
 float Actor::heal(float amount, HealCause cause) {
     if (amount <= 0.0f || !isAlive())
         return getHealth();
     if (sHealFilter && (!sHealFilter(*this, amount, cause) || amount <= 0.0f))
         return getHealth();
-    if (PluginManager *plugins = PluginManager::findWithSubscribers(FALCON_EVENT_ENTITY_HEAL)) {
-        static const char *const CAUSES[] = {"heal", "regeneration", "self_heal", "totem"};
-        PluginEvent event;
-        event.mType = FALCON_EVENT_ENTITY_HEAL;
-        event.mCancellable = true;
-        event.mEntity = this;
-        event.mPlayer = dynamic_cast<ServerPlayer *>(this);
-        event.mAmount = (double) amount;
-        event.mCause = CAUSES[(size_t) cause];
-        plugins->dispatch(event);
-        amount = (float) event.mAmount;
-        if (event.mCancelled || !(amount > 0.0f))
+    if (mEventBus != nullptr && mEventBus->before().mActorHeal.hasSubscribers()) {
+        ActorHealBeforeEvent event(*this, amount, cause);
+        mEventBus->before().mActorHeal.emit(event);
+        amount = event.mHeal;
+        if (event.isCancelled() || !(amount > 0.0f))
             return getHealth();
     }
     const float previous = getHealth();

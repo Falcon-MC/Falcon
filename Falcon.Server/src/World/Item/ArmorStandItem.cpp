@@ -42,7 +42,7 @@ namespace {
                 return false;
         }
 
-        for (auto &entry: owner.getActors()) {
+        for (auto &entry: owner.getActorMap()) {
             ServerActor &actor = *entry.second;
             if (!actor.isDead() && !actor.isExpired() && &owner.getLevelFor(actor) == &level
                 && area.intersectsWith(actorBox(actor.getPosition(), actor.getSize())))

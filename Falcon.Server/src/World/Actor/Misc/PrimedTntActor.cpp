@@ -19,6 +19,7 @@ const double PrimedTntActor::EXPLOSION_SIZE = 4.0;
 
 namespace {
     const char *TAG_FUSE = "Fuse";
+    const char *TAG_ALLOW_UNDERWATER = "AllowUnderwater";
     const float FAR_MOVE = 3.0f;
 }
 
@@ -176,10 +177,13 @@ void PrimedTntActor::_explode(ServerNetworkHandler &owner) {
 Tag PrimedTntActor::saveNbt() const {
     Tag data = ServerActor::saveNbt();
     data.putByte(TAG_FUSE, (int8_t) mFuse);
+    if (mAllowUnderwater)
+        data.putByte(TAG_ALLOW_UNDERWATER, 1);
     return data;
 }
 
 void PrimedTntActor::loadNbt(const Tag &data) {
     ServerActor::loadNbt(data);
     mFuse = data.getByte(TAG_FUSE, (int8_t) DEFAULT_FUSE);
+    mAllowUnderwater = data.getByte(TAG_ALLOW_UNDERWATER, 0) != 0;
 }

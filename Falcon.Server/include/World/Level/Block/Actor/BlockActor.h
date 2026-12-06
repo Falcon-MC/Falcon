@@ -79,6 +79,10 @@ public:
     // rolled by the game on first access; seed 0: unseeded roll
     void setLootTable(const std::string &table, int32_t seed);
 
+    const std::string &getLootTable() const {
+        return mLootTable;
+    }
+
     void loadLootTable(const Tag &data);
 
     void unpackLoot(ServerNetworkHandler &owner);

@@ -22,6 +22,7 @@
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "World/Level/Block/Systems/RedstoneSystem.h"
 #include "World/Level/Storage/Loot/LootTableRegistry.h"
+#include "World/Actor/Misc/NpcSceneRegistry.h"
 #include "World/Actor/Trade/TradeTableRegistry.h"
 #include "Protocol/Packets/SyncWorldClocksPacket.h"
 #include "Server/ServerPaths.h"
@@ -32,6 +33,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 using namespace ScriptValues;
@@ -122,6 +124,87 @@ namespace {
         }
         JS_FreeValue(ctx, stack);
         JS_FreeValue(ctx, exception);
+    }
+
+    // a rejected promise nobody handled, logged like the game's "Unhandled promise rejection" once the
+    // microtasks ran (a handler attached in the meantime takes it back off the list)
+    struct PendingRejection {
+        JSContext *mContext;
+        JSValue mPromise;
+        JSValue mReason;
+    };
+
+    std::unordered_map<const void *, std::vector<PendingRejection>> &pendingRejections() {
+        static std::unordered_map<const void *, std::vector<PendingRejection>> pending;
+        return pending;
+    }
+
+    void trackRejection(JSContext *ctx, JSValueConst promise, JSValueConst reason, bool handled, void *opaque) {
+        std::vector<PendingRejection> &list = pendingRejections()[opaque];
+        if (handled) {
+            for (auto it = list.begin(); it != list.end(); ++it) {
+                if (JS_VALUE_GET_PTR(it->mPromise) == JS_VALUE_GET_PTR(promise)) {
+                    JS_FreeValue(it->mContext, it->mPromise);
+                    JS_FreeValue(it->mContext, it->mReason);
+                    list.erase(it);
+                    return;
+                }
+            }
+            return;
+        }
+        list.push_back(PendingRejection{ctx, JS_DupValue(ctx, promise), JS_DupValue(ctx, reason)});
+    }
+
+    // a reason that cannot be turned into a string (a Symbol, a throwing toString) gets the fallback, and the
+    // exception the conversion raised is consumed so it never surfaces as an unrelated script error later
+    std::string rejectionText(JSContext *ctx, JSValueConst value, const char *fallback) {
+        const char *chars = JS_ToCString(ctx, value);
+        if (chars == nullptr) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            return fallback;
+        }
+        std::string result(chars);
+        JS_FreeCString(ctx, chars);
+        return result;
+    }
+
+    // log: false only frees them (engine teardown)
+    void flushRejections(const void *engine, bool log) {
+        auto found = pendingRejections().find(engine);
+        if (found == pendingRejections().end())
+            return;
+        std::vector<PendingRejection> list = std::move(found->second);
+        pendingRejections().erase(found);
+        for (PendingRejection &entry: list) {
+            if (log) {
+                const ScriptApi *api = ScriptApi::fromContext(entry.mContext);
+                const std::string pack = api == nullptr ? std::string("script") : api->packName();
+                LOG_ERROR(LogAreaID::Script, "[%s] Unhandled promise rejection: %s", pack.c_str(),
+                          rejectionText(entry.mContext, entry.mReason, "(reason cannot be shown)").c_str());
+                if (JS_IsObject(entry.mReason)) {
+                    // a throwing stack getter must not leave its exception behind either
+                    JSValue stack = JS_GetPropertyStr(entry.mContext, entry.mReason, "stack");
+                    if (JS_IsException(stack)) {
+                        JS_FreeValue(entry.mContext, JS_GetException(entry.mContext));
+                    } else if (JS_IsString(stack)) {
+                        const std::string trace = rejectionText(entry.mContext, stack, "");
+                        if (!trace.empty())
+                            LOG_ERROR(LogAreaID::Script, "%s", trace.c_str());
+                    }
+                    JS_FreeValue(entry.mContext, stack);
+                }
+            }
+            JS_FreeValue(entry.mContext, entry.mPromise);
+            JS_FreeValue(entry.mContext, entry.mReason);
+        }
+    }
+
+    // called only between ticks: a native call such as Entity.addEffect dispatches events and pumps jobs while the
+    // caller's JavaScript is still on the stack, and that caller may still attach a handler once it resumes.
+    // A job left queued (one threw and stopped the pump) may attach one too.
+    void reportRejections(const void *engine, JSRuntime *runtime) {
+        if (!JS_IsJobPending(runtime))
+            flushRejections(engine, true);
     }
 
     // collapses "." and ".." and keeps a leading slash
@@ -251,6 +334,7 @@ ScriptEngine::ScriptEngine() : mRuntime(nullptr), mWatchdogMs(DEFAULT_WATCHDOG_M
     JS_SetMaxStackSize(mRuntime, SCRIPT_MAX_STACK_BYTES);
 
     JS_SetInterruptHandler(mRuntime, _scriptInterruptHandler, this);
+    JS_SetHostPromiseRejectionTracker(mRuntime, trackRejection, this);
     JS_SetModuleLoaderFunc(mRuntime, scriptModuleNormalize, scriptModuleLoader, nullptr);
 
     JS_NewClassID(mRuntime, &mNativeClassId);
@@ -267,6 +351,8 @@ ScriptEngine::~ScriptEngine() {
     MobEffectManager::setAddListener(nullptr);
     Actor::setHealHooks(nullptr, nullptr);
     Actor::setHealthListener(nullptr);
+    // the held promises go before their contexts
+    flushRejections(this, false);
 
     for (std::unique_ptr<ScriptApi> &api: mApis) {
         JSContext *context = api->context();
@@ -483,10 +569,11 @@ size_t ScriptEngine::loadPacks(const std::vector<BehaviorPack> &packs) {
     for (auto pack = packs.rbegin(); pack != packs.rend(); ++pack)
         mSounds.addPack(pack->mPath);
     for (const BehaviorPack &pack: packs) {
-        // structures, loot and trade tables come from every pack, scripted or not
+        // structures, loot and trade tables and dialogue scenes come from every pack, scripted or not
         mStructures.addPack(pack.mPath);
         LootTableRegistry::getInstance().addPack(pack.mPath);
         TradeTableRegistry::getInstance().addPack(pack.mPath);
+        NpcSceneRegistry::getInstance().addPack(pack.mPath);
         if (pack.hasScript() && _loadPack(pack))
             loaded++;
     }
@@ -604,6 +691,7 @@ void ScriptEngine::shutdown() {
         api->shutdown();
         _pumpJobs();
     }
+    reportRejections(this, mRuntime);
 }
 
 void ScriptEngine::_pumpJobs() {
@@ -1983,6 +2071,7 @@ void ScriptEngine::tick(int64_t currentTick) {
     _arm();
     mGameTests.tick();
     _pumpJobs();
+    reportRejections(this, mRuntime);
 }
 
 namespace {

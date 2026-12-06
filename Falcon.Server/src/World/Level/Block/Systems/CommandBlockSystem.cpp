@@ -188,7 +188,7 @@ namespace {
         if (actor.mLastExecution != currentTick) {
             setConditionMet(level, actor, state);
 
-            if (actor.mConditionMet && (actor.isAuto() || actor.isPowered())) {
+            if (actor.mConditionMet && (actor.isAuto() || (owner.isRedstoneEnabled() && actor.isPowered()))) {
                 if (!actor.mCommand.empty() && rules.getBool("commandblocksenabled")) {
                     CommandBlockOrigin origin(actor.mCustomName.empty() ? std::string("@") : actor.mCustomName, level,
                                               position);
@@ -401,6 +401,11 @@ void CommandBlockSystem::tickCommandBlocks(ServerNetworkHandler &owner, Level &l
         commandBlocks.erase(key);
         for (auto &entry: syncedRevisions)
             entry.second.erase(key);
+    }
+
+    if (commandBlocks.empty()) {
+        syncedRevisions.clear();
+        return;
     }
 
     for (auto it = syncedRevisions.begin(); it != syncedRevisions.end();) {

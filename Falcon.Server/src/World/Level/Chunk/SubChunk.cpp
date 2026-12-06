@@ -8,7 +8,10 @@
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "Core/NBT/NbtIo.h"
 #include "World/Level/Block/BlockNames.h"
+#include "World/Level/Block/LiquidView.h"
 
+#include <algorithm>
+#include <bit>
 #include <deque>
 #include <mutex>
 #include <unordered_map>
@@ -21,19 +24,27 @@ namespace {
     void putIndexWords(BinaryStream &stream, const PaletteIndices &indices, int bitsPerBlock) {
         const int blocksPerWord = 32 / bitsPerBlock;
         const int wordCount = (SubChunk::BLOCK_COUNT + blocksPerWord - 1) / blocksPerWord;
+        const auto &words = indices.words();
+        const bool sameLayout = indices.bitsPerIndex() == (uint32_t) bitsPerBlock
+                                && words.size() == (size_t) wordCount;
+        if constexpr (std::endian::native == std::endian::little) {
+            if (sameLayout) {
+                stream.put(words.data(), words.size() * sizeof(uint32_t));
+                return;
+            }
+        }
+
         std::string bytes((size_t) wordCount * 4, '\0');
-        if (indices.words().empty()) {
+        if (words.empty()) {
             stream.put(bytes);
             return;
         }
 
-        const bool sameLayout = indices.bitsPerIndex() == (uint32_t) bitsPerBlock
-                                && indices.words().size() == (size_t) wordCount;
         int blockIndex = 0;
         for (int word = 0; word < wordCount; word++) {
             uint32_t packed = 0;
             if (sameLayout) {
-                packed = indices.words()[(size_t) word];
+                packed = words[(size_t) word];
             } else {
                 for (int slot = 0; slot < blocksPerWord && blockIndex < SubChunk::BLOCK_COUNT; slot++) {
                     packed |= ((uint32_t) indices[(size_t) blockIndex]) << (slot * bitsPerBlock);
@@ -339,7 +350,26 @@ void SubChunk::setBlock(int x, int y, int z, const BlockState &state) {
         mBlocks.assign(BLOCK_COUNT, 0);
     }
 
-    mBlocks.set(_index(x, y, z), _paletteIndexFor(state));
+    const uint16_t index = _paletteIndexFor(state);
+    mBlocks.set(_index(x, y, z), index);
+    if (mRandomTickPaletteValid && ((mRandomTickPaletteMask >> (index & 63)) & 1) != 0)
+        mRandomTickYMask |= (uint16_t) (1u << y);
+}
+
+void SubChunk::fillBlockLayer(int y, const BlockState &state) {
+    if (mBlocks.empty()) {
+        if (mPalette[0] == &state || *mPalette[0] == state)
+            return;
+
+        mBlocks.assign(BLOCK_COUNT, 0);
+    }
+
+    const uint16_t index = _paletteIndexFor(state);
+    for (int position = y; position < BLOCK_COUNT; position += 16)
+        mBlocks.set(position, index);
+
+    if (mRandomTickPaletteValid && ((mRandomTickPaletteMask >> (index & 63)) & 1) != 0)
+        mRandomTickYMask |= (uint16_t) (1u << y);
 }
 
 void SubChunk::_ensureLayer1() {
@@ -371,7 +401,7 @@ bool SubChunk::isEmpty() const {
 
 bool SubChunk::hasDynamicShapes() const {
     for (const BlockState *state: mPalette) {
-        const Block *block = VanillaBlocks::fromIdentifier(state->mName);
+        const Block *block = VanillaBlocks::fromState(*state);
         if (block != nullptr && block->hasDynamicShape())
             return true;
     }
@@ -395,6 +425,47 @@ bool SubChunk::paletteMatches(PaletteQuery query, bool (*matches)(const BlockSta
     return cached == 1;
 }
 
+bool SubChunk::mayHoldWater() const {
+    return paletteMatches(PaletteQuery::Water, [](const BlockState &state) {
+        const LiquidView liquid(state);
+        return liquid.isWater() || liquid.isBubbleColumn();
+    });
+}
+
+bool SubChunk::hasRandomTickStates(bool (*mayTick)(const BlockState &)) const {
+    if (!mRandomTickPaletteValid) {
+        mRandomTickPaletteMask = 0;
+        if (mPalette.size() > 64) {
+            // A large palette still gets the section-level skip. Individual picks use the normal test.
+            if (std::any_of(mPalette.begin(), mPalette.end(), [mayTick](const BlockState *state) {
+                    return mayTick(*state);
+                }))
+                mRandomTickPaletteMask = UINT64_MAX;
+        } else {
+            for (size_t i = 0; i < mPalette.size(); ++i) {
+                if (mayTick(*mPalette[i]))
+                    mRandomTickPaletteMask |= uint64_t{1} << i;
+            }
+        }
+
+        mRandomTickYMask = 0;
+        if (mRandomTickPaletteMask == UINT64_MAX || (mBlocks.empty() && (mRandomTickPaletteMask & 1) != 0)) {
+            mRandomTickYMask = UINT16_MAX;
+        } else if (mRandomTickPaletteMask != 0 && !mBlocks.empty()) {
+            // never touch the index storage for picks in air or inert layers
+            for (int base = 0; base < BLOCK_COUNT && mRandomTickYMask != UINT16_MAX; base += 16) {
+                for (uint32_t ys = (uint16_t) ~mRandomTickYMask; ys != 0; ys &= ys - 1) {
+                    const int y = std::countr_zero(ys);
+                    if (((mRandomTickPaletteMask >> mBlocks[base + y]) & 1) != 0)
+                        mRandomTickYMask |= (uint16_t) (1u << y);
+                }
+            }
+        }
+        mRandomTickPaletteValid = true;
+    }
+    return mRandomTickPaletteMask != 0;
+}
+
 bool SubChunk::hasLightEmitter() const {
     for (const BlockState *state: mPalette) {
         if (BlockLightProperties::lightLevel(BlockLightProperties::packed(*state)) > 0)
@@ -402,6 +473,32 @@ bool SubChunk::hasLightEmitter() const {
     }
 
     return false;
+}
+
+int SubChunk::getHighestBlockY(int x, int z, int minY, int maxY) const {
+    if (mBlocks.words().empty())
+        return mPalette.front()->mName == BlockNames::AIR ? -1 : maxY;
+
+    const int base = _index(x, 0, z);
+    const uint32_t width = mBlocks.bitsPerIndex();
+    if (width <= 2 && mPalette.front()->mName == BlockNames::AIR
+        && std::none_of(mPalette.begin() + 1, mPalette.end(),
+                        [](const BlockState *state) { return state->mName == BlockNames::AIR; })) {
+        // a sixteen-block column at this width fits in one storage word
+        const uint32_t bit = (uint32_t) base * width;
+        const uint32_t mask = UINT32_MAX >> (32 - (maxY + 1) * width);
+        const uint32_t column = (mBlocks.words()[bit >> 5] >> (bit & 31)) & mask;
+        if (column == 0)
+            return -1;
+        const int top = (int) ((std::bit_width(column) - 1) / width);
+        return top >= minY ? top : -1;
+    }
+
+    for (int y = maxY; y >= minY; --y) {
+        if (mPalette[mBlocks[base + y]]->mName != BlockNames::AIR)
+            return y;
+    }
+    return -1;
 }
 
 bool SubChunk::isLayerEmpty(int layer) const {
@@ -454,6 +551,19 @@ void SubChunk::writeNetwork(BinaryStream &stream, const BlockNetworkIdMap *block
         _writeEmptyStorage(stream, false, blockIds);
     else
         _writeStorage(stream, false, mPalette2, mBlocks2, blockIds);
+}
+
+void SubChunk::cacheStateHashes() const {
+    for (const BlockState *state: mPalette)
+        state->getHash();
+    for (const BlockState *state: mPalette2)
+        state->getHash();
+}
+
+size_t SubChunk::copiedBytes() const {
+    return sizeof(SubChunk) + (mPalette.size() + mPalette2.size()) * sizeof(const BlockState *)
+           + mBiomePalette.size() * sizeof(uint32_t)
+           + (mBlocks.words().size() + mBlocks2.words().size() + mBiomes.words().size()) * sizeof(uint32_t);
 }
 
 void SubChunk::_writeEmptyStorage(BinaryStream &stream, bool persistent, const BlockNetworkIdMap *blockIds) const {

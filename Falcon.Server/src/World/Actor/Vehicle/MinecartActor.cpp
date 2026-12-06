@@ -246,6 +246,7 @@ static const ActorClassRegistry::Registration gActorRegistrationCommandBlockMine
 
 MinecartActor::MinecartActor(uint64_t runtimeId, const std::string &identifier)
         : ServerActor(runtimeId, identifier), mKind(kindOf(identifier)) {
+    addTypeFlag(ActorTypeFlag::MinecartFlagComponent);
     if (mKind == Kind::Chest || mKind == Kind::Hopper)
         mChest = std::make_unique<VehicleChest>(identifier);
 }
@@ -406,28 +407,38 @@ void MinecartActor::tick(ServerNetworkHandler &owner) {
 }
 
 void MinecartActor::tickMovement(ServerNetworkHandler &owner) {
+    _move(owner, true);
+}
+
+void MinecartActor::tickMovementCatchup(ServerNetworkHandler &owner) {
+    _move(owner, false);
+}
+
+void MinecartActor::_move(ServerNetworkHandler &owner, bool worldStep) {
     Level &level = owner.getLevelFor(*this);
     Vector3f motion = getMotion();
     motion.y -= GRAVITY;
-    const Vector3f push = _push(owner);
-    motion.x += push.x;
-    motion.z += push.z;
+    if (worldStep) {
+        const Vector3f push = _push(owner);
+        motion.x += push.x;
+        motion.z += push.z;
+    }
     setMotion(motion);
 
     const Vector3i rail = railUnder(level, getPosition());
     const BlockState *state = level.peekBlockPtr(rail.x, rail.y, rail.z);
+    bool activate = false;
     if (isRail(state)) {
         const BlockState railState = *state;
         _moveAlongRail(owner, level, rail, railState);
         resetFallDistance();
-        if (railState.mName == ACTIVATOR_RAIL)
-            _activate(owner, railState.mStates.getByte(PoweredRailBlock::STATE_POWERED, 0) != 0);
-        else
-            _activate(owner, false);
+        activate = worldStep && owner.isRedstoneEnabled() && railState.mName == ACTIVATOR_RAIL
+                   && railState.mStates.getByte(PoweredRailBlock::STATE_POWERED, 0) != 0;
     } else {
         _moveOffRail(level);
-        _activate(owner, false);
     }
+    if (worldStep)
+        _activate(owner, activate);
 
     _faceMotion();
     RideSystem::syncPassengerPositions(owner, *this);
@@ -485,7 +496,7 @@ void MinecartActor::_moveAlongRail(ServerNetworkHandler &owner, Level &level, co
     bool powered = false;
     bool brake = false;
     if (state.mName == GOLDEN_RAIL) {
-        powered = state.mStates.getByte(PoweredRailBlock::STATE_POWERED, 0) != 0;
+        powered = owner.isRedstoneEnabled() && state.mStates.getByte(PoweredRailBlock::STATE_POWERED, 0) != 0;
         brake = !powered;
     }
 

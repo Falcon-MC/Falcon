@@ -1,3 +1,4 @@
+#include "CircuitTicks.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Server/PropertiesSettings.h"
 #include "Server/ServerPaths.h"
@@ -43,8 +44,12 @@ namespace {
             mOwner.setProperties(PropertiesSettings(path.string()));
             mLevel = &mOwner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
             for (int32_t x = -4; x <= 4; x++) {
-                for (int32_t z = -4; z <= 4; z++)
+                for (int32_t z = -4; z <= 4; z++) {
+                    // the opened world has generated the chunk its random seed spawns in, and an existing chunk wins
+                    // the insert
+                    mLevel->dropChunk(x, z);
                     mLevel->insertChunk(LevelChunk(x, z)).setPopulated(true);
+                }
             }
         }
 
@@ -282,8 +287,7 @@ namespace {
 
         const Block *power = VanillaBlocks::fromIdentifier("minecraft:redstone_block");
         arena.mLevel->setBlockState(piston.x - 1, piston.y, piston.z, power->toBlockState());
-        PistonSystem::onRedstoneUpdate(arena.mOwner, *arena.mLevel, piston,
-                                       arena.mLevel->getBlockState(piston.x, piston.y, piston.z));
+        settleCircuit(arena.mOwner, *arena.mLevel);
         for (int32_t tick = 0; tick < 10; ++tick) {
             PistonSystem::tick(arena.mOwner, *arena.mLevel);
             arena.tick();

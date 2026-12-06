@@ -1,5 +1,7 @@
 #include "World/Level/LevelGen/Feature/BlockManager.h"
 
+#include "World/Actor/Mob/Neutral/BeeActor.h"
+#include "World/Level/Block/Actor/BeehiveBlockActor.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Level.h"
 #include "World/Level/Chunk/LevelChunk.h"
@@ -30,30 +32,23 @@ const BlockState &BlockManager::getExtraBlockAt(int32_t x, int32_t y, int32_t z)
 const BlockState &BlockManager::_getBlockAt(int32_t x, int32_t y, int32_t z, int32_t layer) {
     const int64_t key = hashXYZ(x, y, z) | layer;
 
-    const std::unordered_map<int64_t, const BlockState *>::const_iterator cached = mCaches.find(key);
-    if (cached != mCaches.end())
+    const std::unordered_map<int64_t, const BlockState *>::const_iterator cached = mPlaces.find(key);
+    if (cached != mPlaces.end())
         return *cached->second;
 
-    if (mPending != nullptr) {
-        const BlockState *pending = mPending->getCachedBlock(x, y, z, layer);
-        if (pending != nullptr)
-            return *pending;
+    for (const BlockManager *pending = mPending; pending != nullptr; pending = pending->mPending) {
+        const auto found = pending->mPlaces.find(key);
+        if (found != pending->mPlaces.end())
+            return *found->second;
     }
 
-    if (y < LevelChunk::MIN_Y || y > LevelChunk::MAX_Y)
-        return airState();
-
-    LevelChunk *chunk = mLevel->peekChunkPtr(x >> 4, z >> 4);
-    if (chunk == nullptr)
-        return airState();
-
-    return chunk->getBlock(x & 15, y, z & 15, layer);
+    const BlockState *state = mLevel->peekBlockPtr(x, y, z, layer);
+    return state == nullptr ? airState() : *state;
 }
 
 const BlockState *BlockManager::getCachedBlock(int32_t x, int32_t y, int32_t z, int32_t layer) const {
-    const std::unordered_map<int64_t, const BlockState *>::const_iterator cached = mCaches.find(hashXYZ(x, y, z)
-                                                                                                | layer);
-    if (cached == mCaches.end())
+    const auto cached = mPlaces.find(hashXYZ(x, y, z) | layer);
+    if (cached == mPlaces.end())
         return nullptr;
 
     return cached->second;
@@ -66,7 +61,20 @@ void BlockManager::setBlockStateAt(int32_t x, int32_t y, int32_t z, const BlockS
     const int64_t key = hashXYZ(x, y, z);
     const BlockState *interned = SubChunk::intern(state);
     mPlaces[key] = interned;
-    mCaches[key] = interned;
+}
+
+void BlockManager::populateBeeNest(int32_t x, int32_t y, int32_t z, int32_t beeCount) {
+    constexpr int32_t GENERATED_STAY_TICKS = 600;
+    BeehiveBlockActor &hive = getLevel().getBlockActors().getOrCreate<BeehiveBlockActor>(Vector3i(x, y, z));
+    for (int32_t bee = 0; bee < beeCount; bee++) {
+        Tag saveData = Tag::ofCompound();
+        saveData.putString("identifier", BeeActor::IDENTIFIER);
+        hive.addOccupant(BeeActor::IDENTIFIER, std::move(saveData), GENERATED_STAY_TICKS);
+    }
+}
+
+void BlockManager::storeGeneratedBlockActor(Tag data) {
+    mLevel->getBlockActors().keepGenerated(data);
 }
 
 void BlockManager::setExtraBlockAt(int32_t x, int32_t y, int32_t z, const BlockState &state) {
@@ -76,18 +84,15 @@ void BlockManager::setExtraBlockAt(int32_t x, int32_t y, int32_t z, const BlockS
     const int64_t key = hashXYZ(x, y, z) | 1;
     const BlockState *interned = SubChunk::intern(state);
     mPlaces[key] = interned;
-    mCaches[key] = interned;
 }
 
 bool BlockManager::isCached(int32_t x, int32_t y, int32_t z) const {
-    return mCaches.find(hashXYZ(x, y, z)) != mCaches.end();
+    return mPlaces.find(hashXYZ(x, y, z)) != mPlaces.end();
 }
 
 void BlockManager::merge(const BlockManager &other) {
-    for (const std::pair<const int64_t, const BlockState *> &entry: other.mPlaces) {
+    for (const auto &entry: other.mPlaces)
         mPlaces[entry.first] = entry.second;
-        mCaches[entry.first] = entry.second;
-    }
 }
 
 void BlockManager::setOverflowSink(int32_t centerChunkX, int32_t centerChunkZ,
@@ -124,7 +129,6 @@ void BlockManager::applySubChunkUpdate() {
     }
 
     mPlaces.clear();
-    mCaches.clear();
 }
 
 int32_t BlockManager::getHeightAt(int32_t x, int32_t z) {

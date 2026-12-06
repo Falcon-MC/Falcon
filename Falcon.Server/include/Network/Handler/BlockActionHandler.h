@@ -22,6 +22,17 @@ class PlayerAuthInputPacket;
 
 class BlockActionHandler {
 public:
+    class ViewerBatch {
+    public:
+        explicit ViewerBatch(ServerNetworkHandler &owner);
+        ~ViewerBatch();
+
+        ViewerBatch(const ViewerBatch &) = delete;
+        ViewerBatch &operator=(const ViewerBatch &) = delete;
+    };
+
+    static void invalidateViewerBatch();
+
     // why a server-authoritative break was refused, for diagnostics plugins
     struct BreakRejection {
         const char *mReason = "";

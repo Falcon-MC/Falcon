@@ -29,10 +29,7 @@ public:
     }
 
     // the box hits aim at, in place of the type's; 0 or less keeps the type's
-    void setSize(float width, float height) {
-        mWidth = width;
-        mHeight = height;
-    }
+    void setSize(float width, float height);
 
     Tag saveNbt() const override;
 

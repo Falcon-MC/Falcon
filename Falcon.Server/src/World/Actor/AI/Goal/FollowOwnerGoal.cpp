@@ -1,6 +1,8 @@
 #include "World/Actor/AI/Goal/FollowOwnerGoal.h"
 
+#include "Core/Math/VectorMath.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Mob/Passive/AllayActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "Network/ServerNetworkHandler.h"
 
@@ -8,8 +10,8 @@ namespace {
     const int32_t REPATH_INTERVAL = 10;
 }
 
-FollowOwnerGoal::FollowOwnerGoal(float speed, float startDistance, float stopDistance)
-        : mSpeed(speed), mStartDistance(startDistance), mStopDistance(stopDistance) {
+FollowOwnerGoal::FollowOwnerGoal(float speed, float startDistance, float stopDistance, Destination destination)
+        : mSpeed(speed), mStartDistance(startDistance), mStopDistance(stopDistance), mDestination(destination) {
     setRequiredControlFlags((uint8_t) GoalControlFlag::Move | (uint8_t) GoalControlFlag::Look);
 }
 
@@ -17,16 +19,32 @@ bool FollowOwnerGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
     if (mob.isSitting())
         return false;
 
-    const ServerPlayer *player = mob.getOwner(owner);
-    return player != nullptr && mob.distanceSquaredTo(*player) > mStartDistance * mStartDistance;
+    const auto target = _target(owner, mob);
+    return target.has_value() && VectorMath::distanceSquared(mob.getPosition(), *target) > mStartDistance * mStartDistance;
 }
 
 bool FollowOwnerGoal::canContinueToUse(ServerNetworkHandler &owner, MobActor &mob) {
     if (mob.isSitting())
         return false;
 
+    const auto target = _target(owner, mob);
+    return target.has_value() && VectorMath::distanceSquared(mob.getPosition(), *target) > mStopDistance * mStopDistance;
+}
+
+std::optional<Vector3f> FollowOwnerGoal::_target(ServerNetworkHandler &owner, MobActor &mob) const {
+    if (mDestination != Destination::Owner) {
+        auto *allay = dynamic_cast<AllayActor *>(&mob);
+        const auto note = allay == nullptr ? std::nullopt : allay->getFavoriteNoteBlock(owner);
+        if (mDestination == Destination::NoteBlock) {
+            if (!note.has_value())
+                return std::nullopt;
+            return Vector3f((float) note->x + 0.5f, (float) note->y + 1.0f, (float) note->z + 0.5f);
+        }
+        if (note.has_value())
+            return std::nullopt;
+    }
     const ServerPlayer *player = mob.getOwner(owner);
-    return player != nullptr && mob.distanceSquaredTo(*player) > mStopDistance * mStopDistance;
+    return player == nullptr ? std::nullopt : std::optional<Vector3f>(player->getPosition());
 }
 
 void FollowOwnerGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
@@ -42,14 +60,14 @@ void FollowOwnerGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
 }
 
 void FollowOwnerGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
-    const ServerPlayer *player = mob.getOwner(owner);
-    if (player == nullptr)
+    const auto target = _target(owner, mob);
+    if (!target.has_value())
         return;
 
-    mob.getLookControl().setLookAt(player->getPosition());
+    mob.getLookControl().setLookAt(*target);
     if (--mTicksUntilRepath > 0)
         return;
 
     mTicksUntilRepath = REPATH_INTERVAL;
-    mob.getNavigation().moveTo(player->getPosition(), mSpeed);
+    mob.getNavigation().moveTo(*target, mSpeed);
 }

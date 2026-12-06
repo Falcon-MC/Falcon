@@ -1,7 +1,8 @@
-#include "Falcon/Plugin/PluginPackets.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "Protocol/Packets/PlayerAuthInputPacket.h"
 
+#include "World/Item/FarmSeedItem.h"
+#include "World/Level/Block/CropBlock.h"
 #include "World/Item/ItemProperties.h"
 #include "World/Level/Block/BlockData.h"
 #include "World/Level/Block/BlockSupport.h"
@@ -12,10 +13,12 @@
 #include "World/Level/Block/SnowLayerBlock.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
+#include "World/Level/Block/Actor/DataDrivenBlockActor.h"
 #include "World/Level/Block/BlockIdentifier.h"
 #include "World/Level/Block/BlockPickItem.h"
 #include "Core/Math/MathConstants.h"
 #include "World/Actor/ActorClassRegistry.h"
+#include "World/Containers/Managers/Models/BlockContainerManagerModel.h"
 #include "World/Actor/Definition/BlockSensor.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -30,12 +33,12 @@
 #include "World/Item/StringToItemParser.h"
 #include "World/Inventory/InventoryManager.h"
 #include "World/Level/Level.h"
+#include "World/Level/Vibration/GameEvent.h"
 #include "Network/Handler/InventoryHandler.h"
 #include "Network/Handler/ItemActorHandler.h"
 #include "Network/Handler/NetworkHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Falcon/Plugin/PluginBlock.h"
-#include "Falcon/Plugin/PluginManager.h"
 #include "Protocol/BlockStateHasher.h"
 #include "Protocol/Packets/ActorEventPacket.h"
 #include "Protocol/Packets/LevelEventPacket.h"
@@ -63,12 +66,84 @@
 namespace {
     const float MOVEMENT_BLOCK_RANGE = 3.0f;
 
+    // the container of a pack block's minecraft:block_entity opens as a chest does
+    bool openDataDrivenContainer(ServerNetworkHandler &owner, ServerPlayer &player, Level &level,
+                                 const Vector3i &position, const BlockState &state) {
+        DataDrivenBlockActor *actor = DataDrivenBlockActor::attach(level, position, state);
+        if (actor == nullptr || actor->getContainer() == nullptr)
+            return false;
+        actor->unpackLoot(owner);
+        BlockContainerManagerModel model(ContainerType::Container);
+        model.open(owner, player, position);
+        return true;
+    }
+
+    // the sound and particle packets plugins may filter; null for any other packet
+    EventSignal<WorldEffectBeforeEvent> *worldEffectSignal(ServerNetworkHandler &owner, const Packet &packet) {
+        BeforeEvents &before = owner.getEventBus().before();
+        switch (packet.getId()) {
+            case MinecraftPacketIds::PlaySound:
+            case MinecraftPacketIds::LevelSoundEvent:
+                return &before.mWorldSound;
+            case MinecraftPacketIds::SpawnParticleEffect:
+            case MinecraftPacketIds::LevelEventGeneric:
+                return &before.mWorldParticle;
+            case MinecraftPacketIds::LevelEvent: {
+                const int32_t id = static_cast<const LevelEventPacket &>(packet).mEventId;
+                if ((1000 <= id && id <= 1066) || (3512 <= id && id <= 3515))
+                    return &before.mWorldSound;
+                if ((id & 0x4000) != 0 || (2000 <= id && id <= 2040) || id == 3510 || id == 3511
+                    || (3603 <= id && id <= 3614) || id == LevelEventPacket::ParticleSmashAttackGroundDust)
+                    return &before.mWorldParticle;
+                return nullptr;
+            }
+            default:
+                return nullptr;
+        }
+    }
+
     bool isNearPlayer(const ServerPlayer &player, const Vector3f &position) {
         const Vector3f &feet = player.getPosition();
         const float dx = position.x - feet.x;
         const float dy = position.y - feet.y;
         const float dz = position.z - feet.z;
         return dx * dx + dy * dy + dz * dz <= MOVEMENT_BLOCK_RANGE * MOVEMENT_BLOCK_RANGE;
+    }
+
+    int64_t blockViewerColumn(const Vector3f &position) {
+        const int32_t chunkX = (int32_t) std::floor(position.x) >> 4;
+        const int32_t chunkZ = (int32_t) std::floor(position.z) >> 4;
+        return (int64_t) (((uint64_t) chunkX << 32) | (uint32_t) chunkZ);
+    }
+
+    bool watchesBlockColumn(ServerPlayer &player, const Level &level, int64_t column) {
+        return player.getWorldId() == level.getWorldId() && player.getDimension() == level.getDimensionType()
+               && player.getSentChunks().count(column) != 0;
+    }
+
+    struct ColumnViewers {
+        std::vector<std::reference_wrapper<const NetworkIdentifier>> mIds;
+        std::vector<ServerPlayer *> mPlayers;
+    };
+
+    thread_local ServerNetworkHandler *viewerBatchOwner = nullptr;
+    thread_local std::unordered_map<const Level *, std::unordered_map<int64_t, ColumnViewers>> viewerBatchColumns;
+
+    const ColumnViewers *findBlockViewers(ServerNetworkHandler &owner, Level &level, int64_t column) {
+        if (viewerBatchOwner != &owner)
+            return nullptr;
+
+        auto [it, inserted] = viewerBatchColumns[&level].try_emplace(column);
+        ColumnViewers &viewers = it->second;
+        if (inserted) {
+            for (auto &entry: owner.getPlayers()) {
+                if (!watchesBlockColumn(entry.second, level, column))
+                    continue;
+                viewers.mIds.emplace_back(entry.first);
+                viewers.mPlayers.push_back(&entry.second);
+            }
+        }
+        return &viewers;
     }
 
     const double BREAK_SPEED_CHANGE_EPSILON = 0.0001;
@@ -111,7 +186,8 @@ namespace {
         }
     }
 
-    double calculateBreakSeconds(ServerPlayer &player, const BlockData *blockData) {
+    // situational: this tick's airborne and in-water slowdowns; without them the fastest the break can take
+    double calculateBreakSeconds(ServerPlayer &player, const BlockData *blockData, bool situational = true) {
         if (blockData == nullptr) {
             return 0.05;
         }
@@ -185,6 +261,8 @@ namespace {
             speedMultiplier *= std::pow(0.3, (double) fatigue->level());
 
         seconds /= (double) speedMultiplier;
+        if (!situational)
+            return seconds;
 
         // the client's rate this tick: no grace after landing
         if (player.isRiding() || (!player.isOnGround() && !player.isFlying()))
@@ -211,8 +289,10 @@ namespace {
         return 1.0 / (seconds * 20.0);
     }
 
+    // the fastest the break can take: the state at the finish would hold a jump or a step into water on the last tick
+    // to a 5x time; those slowdowns already count through the progress, added each tick at that tick's rate
     int64_t expectedBreakTicks(ServerPlayer &player, const BlockData *blockData) {
-        const double seconds = calculateBreakSeconds(player, blockData);
+        const double seconds = calculateBreakSeconds(player, blockData, false);
         if (seconds < 0.0)
             return std::numeric_limits<int64_t>::max();
 
@@ -408,35 +488,72 @@ namespace {
     }
 }
 
+BlockActionHandler::ViewerBatch::ViewerBatch(ServerNetworkHandler &owner) {
+    invalidateViewerBatch();
+    viewerBatchOwner = &owner;
+}
+
+BlockActionHandler::ViewerBatch::~ViewerBatch() {
+    invalidateViewerBatch();
+    viewerBatchOwner = nullptr;
+}
+
+void BlockActionHandler::invalidateViewerBatch() {
+    viewerBatchColumns.clear();
+}
+
 void BlockActionHandler::broadcastToViewers(ServerNetworkHandler &owner, Level &level, const Vector3f &position,
                                             const Packet &packet, const ServerPlayer *except) {
-    const int32_t chunkX = (int32_t) std::floor(position.x) >> 4;
-    const int32_t chunkZ = (int32_t) std::floor(position.z) >> 4;
-    const int64_t key = ((int64_t) chunkX << 32) | (uint32_t) chunkZ;
+    const int64_t key = blockViewerColumn(position);
 
-    const auto type = PluginPackets::worldEffectType(packet);
-    if (type != 0 && PluginManager::findWithSubscribers(type) != nullptr) {
+    EventSignal<WorldEffectBeforeEvent> *worldEffect = worldEffectSignal(owner, packet);
+    if (worldEffect != nullptr && worldEffect->hasSubscribers()) {
         std::vector<NetworkIdentifier> viewers;
         for (auto &entry: owner.getPlayers()) {
-            if (&entry.second != except && &owner.getLevelFor(entry.second) == &level
-                && entry.second.getSentChunks().count(key) != 0)
+            if (&entry.second != except && watchesBlockColumn(entry.second, level, key))
                 viewers.push_back(entry.first);
         }
-        PluginPackets::broadcastWorldEffect(owner, level, position, packet, type, std::move(viewers));
+        WorldEffectBeforeEvent event(level, position, packet, viewers);
+        worldEffect->emit(event);
+        if (!event.isCancelled())
+            owner.getNetworkHandler().sendToMany(viewers, packet, owner.getCodecContext());
         return;
     }
 
+    NetworkHandler &network = owner.getNetworkHandler();
+    const bool individualHooks = network.hasSendHook();
+    if (except == nullptr && !individualHooks && !network.hasOutboundFilter()) {
+        if (const ColumnViewers *viewers = findBlockViewers(owner, level, key)) {
+            if (packet.getId() == MinecraftPacketIds::UpdateBlock) {
+                for (ServerPlayer *viewer: viewers->mPlayers) {
+                    if (isNearPlayer(*viewer, position))
+                        viewer->awaitMovementChange();
+                }
+            }
+            network.sendToMany(viewers->mIds, packet, owner.getCodecContext());
+            return;
+        }
+    }
+
+    std::vector<std::reference_wrapper<const NetworkIdentifier>> viewers;
+    if (!individualHooks)
+        viewers.reserve(owner.getPlayers().size());
     for (auto &entry: owner.getPlayers()) {
         if (&entry.second == except)
             continue;
 
-        if (&owner.getLevelFor(entry.second) != &level || entry.second.getSentChunks().count(key) == 0)
+        if (!watchesBlockColumn(entry.second, level, key))
             continue;
 
-        owner.getNetworkHandler().send(entry.first, packet, owner.getCodecContext());
+        if (individualHooks)
+            owner.getNetworkHandler().send(entry.first, packet, owner.getCodecContext());
+        else
+            viewers.emplace_back(entry.first);
         if (packet.getId() == MinecraftPacketIds::UpdateBlock && isNearPlayer(entry.second, position))
             entry.second.awaitMovementChange();
     }
+    if (!individualHooks)
+        owner.getNetworkHandler().sendToMany(viewers, packet, owner.getCodecContext());
 }
 
 void BlockActionHandler::broadcastBlockUpdate(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
@@ -554,25 +671,19 @@ void BlockActionHandler::breakBlock(ServerNetworkHandler &owner, ServerPlayer &p
     const bool silkTouch = ItemEnchantments::getLevel(heldItem, EnchantmentIds::SILK_TOUCH) > 0;
 
     // plugins listening see the drops and the experience, worked out once, and may change them
-    PluginManager *plugins = PluginManager::findWithSubscribers(FALCON_EVENT_BLOCK_BREAK);
+    EventSignal<PlayerDestroyBlockBeforeEvent> &destroy = owner.getEventBus().before().mPlayerDestroyBlock;
+    const bool listening = destroy.hasSubscribers();
     std::vector<ItemStack> drops;
     int32_t experience = 0;
-    if (plugins != nullptr) {
+    if (listening) {
         if (!creative && harvested && level.getGameRules().getBool("dotiledrops"))
             drops = blockDrops(owner, &level, position, brokenState, heldItem);
         if (!creative && !silkTouch && harvested)
             experience = ExperienceValues::getOreDropExperience(brokenState.mName);
 
-        PluginEvent pluginEvent;
-        pluginEvent.mType = FALCON_EVENT_BLOCK_BREAK;
-        pluginEvent.mCancellable = true;
-        pluginEvent.mPlayer = &player;
-        pluginEvent.mBlockPosition = position;
-        pluginEvent.mBlockName = brokenState.mName;
-        pluginEvent.mDrops = &drops;
-        pluginEvent.mExperience = &experience;
-        plugins->dispatch(pluginEvent);
-        if (pluginEvent.mCancelled) {
+        PlayerDestroyBlockBeforeEvent destroyEvent(player, position, brokenState, drops, experience);
+        destroy.emit(destroyEvent);
+        if (destroyEvent.isCancelled()) {
             sendCurrentBlockState(owner, player, position);
             return;
         }
@@ -580,8 +691,12 @@ void BlockActionHandler::breakBlock(ServerNetworkHandler &owner, ServerPlayer &p
 
     if (const Block *broken = VanillaBlocks::fromState(brokenState))
         broken->onPlayerWillDestroy(owner, player, level, position, brokenState);
-    destroyBlock(owner, level, position, brokenState, plugins == nullptr && !creative && harvested, heldItem, &player);
-    if (plugins != nullptr) {
+    // the game posts it as the player is about to destroy the block, with the block still there
+    level.postGameEvent(GameEvents::BLOCK_DESTROY,
+                        Vector3f((float) position.x + 0.5f, (float) position.y + 0.5f, (float) position.z + 0.5f),
+                        &player, &brokenState);
+    destroyBlock(owner, level, position, brokenState, !listening && !creative && harvested, heldItem, &player);
+    if (listening) {
         const Vector3f dropPosition((float) position.x + 0.5f, (float) position.y + 0.5f, (float) position.z + 0.5f);
         for (const ItemStack &drop: drops)
             owner.dropItem(level, dropPosition, drop, ItemActorHandler::randomDropMotion(),
@@ -599,7 +714,7 @@ void BlockActionHandler::breakBlock(ServerNetworkHandler &owner, ServerPlayer &p
     brokenEvent.mItemAfterBreak = player.getInventory().getItemInHand();
     owner.getEventBus().after().mPlayerBreakBlock.emit(brokenEvent);
 
-    if (plugins == nullptr && !creative && !silkTouch && harvested)
+    if (!listening && !creative && !silkTouch && harvested)
         experience = ExperienceValues::getOreDropExperience(brokenState.mName);
     if (experience > 0) {
         const Vector3f orbPosition((float) position.x + 0.5f, (float) position.y + 0.5f, (float) position.z + 0.5f);
@@ -689,7 +804,9 @@ std::vector<ItemStack> BlockActionHandler::blockDrops(ServerNetworkHandler &owne
 
         ItemStack drop;
         drop.mDefinition = owner.getItemDefinitions().getDefinition(parsed->second);
-        drop.mBlockDefinition = owner.getBlockDefinitions().getDefinition(parsed->second);
+        // Several crops share a name with the harvest item, which carries no block runtime ID.
+        if (parsed->second != brokenState.mName || dynamic_cast<const CropBlock *>(brokenBlock) == nullptr)
+            drop.mBlockDefinition = owner.getBlockDefinitions().getDefinition(parsed->second);
         drop.mCount = count;
 
         if (brokenBlock != nullptr && level != nullptr)
@@ -802,6 +919,8 @@ void BlockActionHandler::destroyBlock(ServerNetworkHandler &owner, Level &level,
 
     if (brokenBlock != nullptr)
         brokenBlock->onBroken(owner, level, position, brokenState);
+    else if (DataDrivenBlockActor *actor = level.getBlockActors().find<DataDrivenBlockActor>(position))
+        actor->dropContents(owner, level);
 
     level.onBlockBroken(position, brokenState);
     if (brokenBlock == nullptr)
@@ -1027,15 +1146,44 @@ void BlockActionHandler::sendBreakingFx(ServerNetworkHandler &owner, ServerPlaye
     punch.mPosition = center;
     punch.mData = blockHash;
     punch.mBlockFace = player.getBreakingFace();
-    broadcastToViewers(owner, level, center, punch);
-
-    owner.playBlockSound(level, LevelSoundEvent::HIT, center, blockHash);
 
     ActorEventPacket swing;
     swing.mRuntimeActorId = player.getRuntimeId();
     swing.mEventId = (uint8_t) EntityEventType::ArmSwing;
     swing.mEventData = 0;
     swing.mHasFirePosition = false;
+
+    NetworkHandler &network = owner.getNetworkHandler();
+    const BeforeEvents &before = owner.getEventBus().before();
+    if (!network.hasSendHook() && !network.hasOutboundFilter()
+        && !before.mWorldParticle.hasSubscribers() && !before.mWorldSound.hasSubscribers()) {
+        LevelSoundEventPacket hit;
+        hit.mSound = LevelSoundEvent::HIT;
+        hit.mPosition = center;
+        hit.mExtraData = blockHash;
+        hit.mExtraDataIsBlock = true;
+
+        const int64_t column = blockViewerColumn(center);
+        const NetworkHandler::BroadcastPacket effects[] = {{punch}, {hit}, {swing, &player.getNetworkIdentifier()}};
+        if (const ColumnViewers *cached = findBlockViewers(owner, level, column)) {
+            if (network.sendCorkedToMany(cached->mIds, effects, owner.getCodecContext()))
+                return;
+        }
+
+        thread_local std::vector<std::reference_wrapper<const NetworkIdentifier>> viewers;
+        viewers.clear();
+        viewers.reserve(owner.getPlayers().size());
+        for (auto &entry: owner.getPlayers()) {
+            if (watchesBlockColumn(entry.second, level, column))
+                viewers.emplace_back(entry.first);
+        }
+
+        if (network.sendCorkedToMany(viewers, effects, owner.getCodecContext()))
+            return;
+    }
+
+    broadcastToViewers(owner, level, center, punch);
+    owner.playBlockSound(level, LevelSoundEvent::HIT, center, blockHash);
     broadcastToViewers(owner, level, center, swing, &player);
 }
 
@@ -1109,7 +1257,7 @@ bool BlockActionHandler::isBlockedByActor(ServerNetworkHandler &owner, Level &le
             return true;
     }
 
-    for (auto &entry: owner.getActors()) {
+    for (auto &entry: owner.getActorMap()) {
         ServerActor &actor = *entry.second;
 
         if (actor.isProjectile() || actor.isDead() || isPlacementIgnoredActor(actor.getIdentifier()))
@@ -1237,15 +1385,13 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
     if (scripts.beforePlayerInteractWithBlock(player, transaction.mBlockPosition, face))
         return false;
 
-    PluginEvent interactPluginEvent;
-    interactPluginEvent.mType = FALCON_EVENT_PLAYER_INTERACT_BLOCK;
-    interactPluginEvent.mCancellable = true;
-    interactPluginEvent.mPlayer = &player;
-    interactPluginEvent.mBlockPosition = transaction.mBlockPosition;
-    interactPluginEvent.mBlockFace = (uint32_t) face;
-    PluginManager::getInstance().dispatch(interactPluginEvent);
-    if (interactPluginEvent.mCancelled)
-        return false;
+    EventSignal<PlayerInteractBlockBeforeEvent> &interact = owner.getEventBus().before().mPlayerInteractBlock;
+    if (interact.hasSubscribers()) {
+        PlayerInteractBlockBeforeEvent interactEvent(player, transaction.mBlockPosition, face);
+        interact.emit(interactEvent);
+        if (interactEvent.isCancelled())
+            return false;
+    }
 
     scripts.onPlayerInteractWithBlock(player, clickedState.mName, transaction.mBlockPosition, face,
                                       transaction.mClickPosition);
@@ -1280,6 +1426,10 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
                                       transaction.mClickPosition))
         return true;
 
+    if (!onCooldown && useBlock && clickedBlock == nullptr
+        && openDataDrivenContainer(owner, player, level, transaction.mBlockPosition, clickedState))
+        return true;
+
     if (!itemFirst && itemType != nullptr
         && itemType->onUseOnBlock(owner, player, interactItem, transaction.mBlockPosition, transaction.mBlockFace,
                                   transaction.mClickPosition))
@@ -1306,11 +1456,16 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
         }
     }
 
-    if (transaction.mClientInteractPrediction != ItemUsePredictedResult::Success) {
-        return true;
-    }
-
     const ItemStack &heldItem = inventory.getItemInHand();
+    const Tag *seed = FarmSeedItem::getSeedComponent(heldItem);
+    const bool cocoaBeans = heldItem.mDefinition != nullptr
+                            && heldItem.mDefinition->getIdentifier() == "minecraft:cocoa_beans";
+    // Planting is an item use. The client may omit a successful block-placement prediction.
+    const bool evaporatingWater = level.getDimensionType() == DimensionType::Nether
+                                  && BucketItem::getContent(heldItem) == BucketItem::Content::Water;
+    if (transaction.mClientInteractPrediction != ItemUsePredictedResult::Success && seed == nullptr && !cocoaBeans
+        && !evaporatingWater)
+        return true;
 
     // a pack item with minecraft:block_placer places that block, on the blocks it lists when it lists any
     std::shared_ptr<BlockDefinition> placerDefinition;
@@ -1322,6 +1477,22 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
                 || std::find(placer->mPlacerUseOn.begin(), placer->mPlacerUseOn.end(), clickedState.mName)
                            != placer->mPlacerUseOn.end()))
             placerDefinition = owner.getBlockDefinitions().getDefinition(placer->mPlacerBlock);
+    }
+
+    if (seed != nullptr) {
+        if (onCooldown || PlacementOrientation::faceFromName(seed->getString("plant_at_face")) != face
+            || !(FarmSeedItem::plantsOn(*seed, clickedState.mName)
+                 || (seed->getBool("plant_at_any_solid_surface") && BlockSupport::isSolid(clickedState))))
+            return false;
+        placerDefinition = owner.getBlockDefinitions().getDefinition(seed->getString("crop_result"));
+        if (!placerDefinition)
+            return false;
+    } else if (dynamic_cast<const CropBlock *>(heldBlock) != nullptr && heldItem.mDefinition != nullptr
+               && BlockPickItem::identifierFor(heldBlock->getIdentifier()) != heldItem.mDefinition->getIdentifier()) {
+        // Wheat and beetroot share their identifiers with crops, but only their seeds can plant them.
+        return false;
+    } else if (!onCooldown && cocoaBeans) {
+        placerDefinition = owner.getBlockDefinitions().getDefinition("minecraft:cocoa");
     }
 
     const bool bucket = BucketItem::isBucket(heldItem);
@@ -1356,8 +1527,7 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
     if (!isBlockChangeAllowed(level, target, player) || PistonSystem::isMovingInto(level, target))
         return false;
 
-    const BlockDefinition &definition = heldItem.mBlockDefinition != nullptr ? *heldItem.mBlockDefinition
-                                                                             : *placerDefinition;
+    const BlockDefinition &definition = placerDefinition != nullptr ? *placerDefinition : *heldItem.mBlockDefinition;
 
     BlockState mergedState(definition.getIdentifier(), definition.getState());
     PlacementMergeResult mergeResult = PlacementMergeResult::None;
@@ -1411,15 +1581,13 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
     if (scripts.beforePlayerPlaceBlock(player, level, target, face, transaction.mClickPosition, placedState))
         return false;
 
-    PluginEvent placePluginEvent;
-    placePluginEvent.mType = FALCON_EVENT_BLOCK_PLACE;
-    placePluginEvent.mCancellable = true;
-    placePluginEvent.mPlayer = &player;
-    placePluginEvent.mBlockPosition = target;
-    placePluginEvent.mBlockName = placedState.mName;
-    PluginManager::getInstance().dispatch(placePluginEvent);
-    if (placePluginEvent.mCancelled)
-        return false;
+    EventSignal<PlayerPlaceBlockBeforeEvent> &place = owner.getEventBus().before().mPlayerPlaceBlock;
+    if (place.hasSubscribers()) {
+        PlayerPlaceBlockBeforeEvent placeEvent(player, target, placedState);
+        place.emit(placeEvent);
+        if (placeEvent.isCancelled())
+            return false;
+    }
 
     std::vector<BlockPlacementEntry> placementBlocks;
 
@@ -1494,9 +1662,13 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
     }
 
     owner.playBlockSound(level, LevelSoundEvent::PLACE, targetCenter, (int32_t) blockHash);
+    // after the place sound, with the placed block: wool and carpets dampen it
+    level.postGameEvent(GameEvents::BLOCK_PLACE, targetCenter, &player, &placedState);
 
     if (placedBlock != nullptr)
         placedBlock->onPlaced(owner, player, target, placedState, placedWithItem, placementFace);
+    else
+        DataDrivenBlockActor::attach(level, target, placedState);
 
     BlockActor *blockActor = level.getBlockActors().find(target);
     if (blockActor != nullptr) {

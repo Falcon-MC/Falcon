@@ -27,6 +27,10 @@ public:
         return mSizeVariant;
     }
 
+    int32_t getVariant() const override {
+        return mSizeVariant;
+    }
+
     void setSizeVariant(int variant);
 
     static ActorSize getSizeForVariant(int variant);

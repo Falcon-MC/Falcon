@@ -197,11 +197,7 @@ Actor *ServerNetworkHandler::findScoreboardActor(const ScoreboardIdentity &ident
         return nullptr;
     if (ServerActor *actor = getActor(identity.mActorId))
         return actor->isDead() ? nullptr : actor;
-    for (const std::unique_ptr<ItemActor> &item: mItemEntities) {
-        if (item->getUniqueId() == identity.mActorId && !item->isRemoved())
-            return item.get();
-    }
-    return nullptr;
+    return getItemEntity(identity.mActorId);
 }
 
 const ScoreboardIdentity *ServerNetworkHandler::findScoreboardIdentity(const Actor &actor) const {

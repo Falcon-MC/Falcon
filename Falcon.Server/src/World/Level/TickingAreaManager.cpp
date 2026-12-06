@@ -237,7 +237,6 @@ void TickingAreaManager::_attach(World &world, const TickingArea &area) {
             level.requestChunkAsync(chunkX, chunkZ);
     }
 
-    world.mActorPersistencePending = true;
     world.mActiveColumnsStale = true;
 }
 
@@ -248,6 +247,5 @@ void TickingAreaManager::_detach(World &world, const TickingArea &area) {
     for (const int64_t column: area.getColumns())
         level.unregisterChunkLoader(loader, (int32_t) (column >> 32), (int32_t) (column & 0xffffffff));
 
-    world.mActorPersistencePending = true;
     world.mActiveColumnsStale = true;
 }

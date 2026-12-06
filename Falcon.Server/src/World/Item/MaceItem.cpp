@@ -151,7 +151,7 @@ void MaceItem::applyWindBurst(ServerNetworkHandler &owner, ServerPlayer &attacke
     attacker.setMotion(motion);
     owner.sendActorMotion(attacker);
 
-    for (auto &entry: owner.getActors()) {
+    for (auto &entry: owner.getActorMap()) {
         ServerActor &target = *entry.second;
         if (!target.isAlive() || target.isProjectile() || !target.sharesLevelWith(attacker))
             continue;

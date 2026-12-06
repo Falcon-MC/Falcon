@@ -3,7 +3,11 @@
 #include "BuildInfo.h"
 #include "World/Actor/AI/Goal/FollowCaravanGoal.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
+#include "World/Actor/Definition/ServerAnimations.h"
 #include "World/Actor/Spawn/SpawnRules.h"
+#include "Server/CameraPresetRegistry.h"
+#include "World/Level/LevelGen/Structure/JigsawStructures.h"
+#include "World/Level/LevelGen/Overworld/Feature/OverworldRulePlacer.h"
 #include "World/Level/Block/BlockPaletteRegistry.h"
 #include "World/Level/Block/Inventory/EnderChestInventoryStore.h"
 #include "Core/Debug/BedrockLog.h"
@@ -291,6 +295,13 @@ namespace {
     // none may see the previous one's players or packs
     void resetProcessState() {
         EnderChestInventoryStore::getInstance().clear();
+        Localization::getInstance().loadPackTexts({});
+        CameraPresetRegistry::load({});
+        JigsawStructures::packStructures().loadPacks({});
+        OverworldRulePlacer::loadPacks({});
+        BiomeChunkGenDataRegistry::resetPacks();
+        EntityDefinitions::loadPacks({});
+        ServerAnimations::loadPacks({});
         CustomContentRegistry::getInstance().reset();
         StringToItemParser::getInstance().reset();
         FollowCaravanGoal::clearCaravans();
@@ -438,6 +449,10 @@ void ServerHost::tick(bool paused) {
 }
 
 void ServerHost::waitForNextTick(std::chrono::steady_clock::time_point nextTick) {
+    // Spend a bounded movement-only frame when the previous world step left eligible inputs.
+    if (mHandler != nullptr && !mShutDown && std::chrono::steady_clock::now() < nextTick)
+        mHandler->pumpMovementCatchup();
+
     const std::chrono::nanoseconds pollInterval(2000000);
 
     for (;;) {

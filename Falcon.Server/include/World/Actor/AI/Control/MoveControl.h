@@ -5,6 +5,7 @@
 class JumpControl;
 class MobActor;
 class ServerNetworkHandler;
+struct PathOptions;
 
 class MoveControl {
 public:
@@ -31,11 +32,17 @@ public:
     void tick(ServerNetworkHandler &owner, MobActor &mob, JumpControl &jumpControl);
 
 private:
+    friend class ServerNetworkHandler;
+
+    void _tick(ServerNetworkHandler &owner, MobActor &mob, JumpControl &jumpControl, const PathOptions &navigation);
+
     void _tryJump(ServerNetworkHandler &owner, MobActor &mob, JumpControl &jumpControl, float dx, float dz) const;
 
     void _tickFlying(MobActor &mob);
 
     void _tickSwimming(MobActor &mob);
+
+    static float _lavaSpeedRatio(const MobActor &mob);
 
     void _steerTowards(MobActor &mob, float cruise);
 

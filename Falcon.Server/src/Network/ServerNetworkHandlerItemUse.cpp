@@ -2,10 +2,13 @@
 
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Movement/RideControlSystem.h"
+#include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "Core/Event/GameEvents.h"
 #include "World/Inventory/InventoryManager.h"
 #include "World/Item/Item.h"
+#include "World/Item/EnchantedGoldenAppleItem.h"
+#include "World/Item/GoldenAppleItem.h"
 #include "World/Item/ItemData.h"
 #include "World/Item/ItemNetworkIdTable.h"
 #include "World/Item/ItemProperties.h"
@@ -14,14 +17,15 @@
 #include "World/Item/VanillaItems.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/Handler/InventoryHandler.h"
-#include "Falcon/Plugin/PluginManager.h"
 #include "Protocol/Packets/ActorEventPacket.h"
 #include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Scripting/Content/CustomContentRegistry.h"
-#include "Falcon/Plugin/PluginEvents.h"
+#include "World/Level/Level.h"
+#include "World/Level/Vibration/GameEvent.h"
 
 #include <algorithm>
 #include <cmath>
+#include <random>
 #include <string>
 
 namespace {
@@ -159,8 +163,23 @@ bool ServerNetworkHandler::applyFood(ServerPlayer &player, const ItemStack &item
     for (const FoodEffect &effect: food->getEffects())
         addEffect(player, (MobEffectId) effect.mEffectId, effect.mAmplifier, effect.mDurationTicks);
 
-    // cured effects (poison for the honey bottle) come only from the vanilla components
     const Tag *vanilla = vanillaFood(item);
+    const Tag *effects = vanilla == nullptr ? nullptr : vanilla->get("effects");
+    const Item *type = itemTypeOf(item);
+    // golden apples apply their effects in onConsumed
+    if (effects != nullptr && effects->isList() && dynamic_cast<const GoldenAppleItem *>(type) == nullptr
+        && dynamic_cast<const EnchantedGoldenAppleItem *>(type) == nullptr) {
+        static std::mt19937 random(std::random_device{}());
+        std::uniform_real_distribution<float> chance(0.0f, 1.0f);
+        for (const Tag &effect: effects->getList()) {
+            const int32_t id = effect.getInt("id");
+            const int32_t seconds = effect.getInt("duration");
+            if (isKnownMobEffect(id) && seconds > 0 && chance(random) < effect.getFloat("chance", 1.0f))
+                addEffect(player, (MobEffectId) id, effect.getInt("amplifier"), seconds * 20);
+        }
+    }
+
+    // cured effects (poison for the honey bottle) come only from the vanilla components
     const Tag *removed = vanilla == nullptr ? nullptr : vanilla->get("remove_effects");
     if (removed != nullptr && removed->isList()) {
         for (const Tag &effect: removed->getList())
@@ -205,6 +224,8 @@ void ServerNetworkHandler::_tickItemUse(ServerPlayer &player) {
         const int32_t eventData = (int32_t) (((item.mDefinition->getRuntimeId() & 0xffff) << 16)
                                              | (item.mDamage & 0xffff));
         _broadcastEntityEvent(player, (uint8_t) EntityEventType::EatingItem, eventData);
+        // the game posts eat with every eating event, whatever is consumed: potions too
+        getLevelFor(player).postGameEvent(GameEvents::EAT, player.getEyePosition(), &player);
         return;
     }
 
@@ -252,6 +273,23 @@ void ServerNetworkHandler::emitItemUse(ServerPlayer &player) {
     mScriptEngine.onItemUse(player);
 }
 
+void ServerNetworkHandler::startItemUse(ServerPlayer &player, const ItemStack &item, int32_t durationTicks) {
+    player.getFlags().set(ActorFlag::UsingItem, true);
+    player.setItemUseStartTick(mCurrentTick);
+    player.setItemUseSource(player.getInventory().getSelectedSlot(), item);
+    _sendEntityData(player);
+    mScriptEngine.onItemStartUse(player, item, durationTicks);
+}
+
+void ServerNetworkHandler::stopItemUse(ServerPlayer &player) {
+    if (!player.getFlags().get(ActorFlag::UsingItem))
+        return;
+
+    player.getFlags().set(ActorFlag::UsingItem, false);
+    _sendEntityData(player);
+    mScriptEngine.onItemStopUse(player, player.getItemUseItem(), getItemUseTicksLeft(player), false);
+}
+
 bool ServerNetworkHandler::_equipHeldArmor(ServerPlayer &player, const Item &itemType) {
     const ArmorSlot slot = itemType.getArmorSlot();
     if (slot == ArmorSlot::None)
@@ -295,7 +333,11 @@ bool ServerNetworkHandler::_equipHeldArmor(ServerPlayer &player, const Item &ite
     InventoryHandler::sendHeldItem(*this, player);
 
     playLevelSound(getLevelFor(player), LevelSoundEvent::ARMOR_EQUIP_GENERIC, player.getPosition(), "minecraft:player");
-    PluginEvents::armorChanged(player, before);
+    EventSignal<PlayerArmorChangeAfterEvent> &armorChange = mEventBus.after().mPlayerArmorChange;
+    if (armorChange.hasSubscribers()) {
+        PlayerArmorChangeAfterEvent armorEvent(player, before);
+        armorChange.emit(armorEvent);
+    }
     return true;
 }
 
@@ -307,15 +349,11 @@ void ServerNetworkHandler::_useHeldItem(ServerPlayer &player) {
     }
 
     const ItemStack &heldItem = player.getInventory().getItemInHand();
-    if (PluginManager *plugins = PluginManager::findWithSubscribers(FALCON_EVENT_PLAYER_ITEM_USE)) {
-        ItemStack used = heldItem;
-        PluginEvent useEvent;
-        useEvent.mType = FALCON_EVENT_PLAYER_ITEM_USE;
-        useEvent.mCancellable = true;
-        useEvent.mPlayer = &player;
-        useEvent.mItem = &used;
-        plugins->dispatch(useEvent);
-        if (useEvent.mCancelled) {
+    EventSignal<PlayerItemUseBeforeEvent> &use = mEventBus.before().mPlayerItemUse;
+    if (use.hasSubscribers()) {
+        PlayerItemUseBeforeEvent useEvent(player, heldItem);
+        use.emit(useEvent);
+        if (useEvent.isCancelled()) {
             player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory,
                                                   player.getInventory().getSelectedSlot());
             return;
@@ -340,11 +378,7 @@ void ServerNetworkHandler::_useHeldItem(ServerPlayer &player) {
         if (packUse == PackShooter::Use::Done)
             return;
         if (packUse == PackShooter::Use::Drawing) {
-            player.getFlags().set(ActorFlag::UsingItem, true);
-            player.setItemUseStartTick(mCurrentTick);
-            player.setItemUseSource(player.getInventory().getSelectedSlot(), heldItem);
-            _sendEntityData(player);
-            mScriptEngine.onItemStartUse(player, heldItem, drawDuration);
+            startItemUse(player, heldItem, drawDuration);
             return;
         }
 
@@ -360,13 +394,8 @@ void ServerNetworkHandler::_useHeldItem(ServerPlayer &player) {
 
         if (itemType != nullptr && !player.getFlags().get(ActorFlag::UsingItem)
             && itemType->onStartUsing(*this, player, heldItem)) {
-            player.getFlags().set(ActorFlag::UsingItem, true);
-            player.setItemUseStartTick(mCurrentTick);
-            player.setItemUseSource(player.getInventory().getSelectedSlot(), heldItem);
-            _sendEntityData(player);
-            const int32_t duration = itemType->getUseDuration();
-            mScriptEngine.onItemStartUse(player, heldItem,
-                                         duration > 0 ? duration : (int32_t) useDurationTicksFor(heldItem));
+            const int32_t duration = itemType->getUseDuration(heldItem);
+            startItemUse(player, heldItem, duration > 0 ? duration : (int32_t) useDurationTicksFor(heldItem));
             return;
         }
     }
@@ -375,7 +404,7 @@ void ServerNetworkHandler::_useHeldItem(ServerPlayer &player) {
         return;
 
     const Item *consumedType = itemTypeOf(heldItem);
-    if (consumedType != nullptr && !consumedType->canConsume(*this, player))
+    if (consumedType != nullptr && !consumedType->canConsume(*this, player, heldItem))
         return;
 
     if (player.isAwaitingConsumableRelease())
@@ -438,7 +467,7 @@ void ServerNetworkHandler::_consumeHeldItem(ServerPlayer &player) {
     if (!consumable)
         return;
 
-    if (itemType != nullptr && !itemType->canConsume(*this, player)) {
+    if (itemType != nullptr && !itemType->canConsume(*this, player, heldItem)) {
         player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, slot);
         return;
     }
@@ -456,15 +485,11 @@ void ServerNetworkHandler::_consumeHeldItem(ServerPlayer &player) {
         return;
     }
 
-    if (PluginManager *plugins = PluginManager::findWithSubscribers(FALCON_EVENT_PLAYER_ITEM_CONSUME)) {
-        ItemStack consumed = usedItem;
-        PluginEvent consumeEvent;
-        consumeEvent.mType = FALCON_EVENT_PLAYER_ITEM_CONSUME;
-        consumeEvent.mCancellable = true;
-        consumeEvent.mPlayer = &player;
-        consumeEvent.mItem = &consumed;
-        plugins->dispatch(consumeEvent);
-        if (consumeEvent.mCancelled) {
+    EventSignal<PlayerItemConsumeBeforeEvent> &consume = mEventBus.before().mPlayerItemConsume;
+    if (consume.hasSubscribers()) {
+        PlayerItemConsumeBeforeEvent consumeEvent(player, usedItem);
+        consume.emit(consumeEvent);
+        if (consumeEvent.isCancelled()) {
             player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, slot);
             _sendAttributes(player);
             return;
@@ -490,20 +515,26 @@ void ServerNetworkHandler::_consumeHeldItem(ServerPlayer &player) {
     if (ate)
         playLevelSound(getLevelFor(player), LevelSoundEvent::BURP, player.getPosition());
 
+    const std::string convertsTo = usingConvertsTo(usedItem);
+    ItemStack container = convertsTo.empty() ? ItemStack::air() : createItemStack(convertsTo, 1);
     ItemStack remaining = inventory.getItemInHand();
     remaining.mCount -= 1;
     if (remaining.mCount <= 0) {
-        const std::string convertsTo = usingConvertsTo(usedItem);
-        remaining = ItemStack::air();
-        if (!convertsTo.empty()) {
-            remaining.mDefinition = mItemDefinitions.getDefinition(convertsTo);
-            remaining.mBlockDefinition = mBlockDefinitions.getDefinition(convertsTo);
-            remaining.mCount = remaining.mDefinition == nullptr ? 0 : 1;
-        }
+        remaining = std::move(container);
+        container = ItemStack::air();
     }
 
     inventory.setItemInHand(std::move(remaining));
-    player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, slot);
+    InventoryManager &manager = player.getInventoryManager();
+    manager.syncSlot(InventoryManager::InventoryId::Inventory, slot);
+    if (!container.isAir()) {
+        std::vector<int> touchedSlots;
+        const int overflow = inventory.addItemPartial(container, touchedSlots);
+        for (const int touched: touchedSlots)
+            manager.syncSlot(InventoryManager::InventoryId::Inventory, touched);
+        if (overflow > 0)
+            dropItem(getLevelFor(player), player.getPosition(), container, Vector3f(), ItemActor::DEFAULT_PICKUP_DELAY);
+    }
 
     player.startItemCooldown(usedItem, mCurrentTick);
     player.setAwaitingConsumableRelease();

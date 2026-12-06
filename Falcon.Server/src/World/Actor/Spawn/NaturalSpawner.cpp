@@ -10,8 +10,10 @@
 #include "World/Level/LevelGen/Biome/BiomeChunkGenDataRegistry.h"
 #include "World/Level/Level.h"
 #include "World/Level/Chunk/LevelChunk.h"
+#include "World/Level/Chunk/SubChunk.h"
 #include "World/Level/LightSystem.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Scripting/Content/CustomContentRegistry.h"
 #include "Protocol/Types/StartGameTypes.h"
 
 #include <cstring>
@@ -110,17 +112,17 @@ namespace {
         return negate ? !result : result;
     }
 
-    std::string permute(const SpawnCondition &condition, const std::string &identifier, int32_t roll) {
+    std::string permute(const SpawnCondition &condition, const std::string &identifier, int64_t roll) {
         for (const SpawnPermutation &permutation: condition.mPermutations) {
-            roll -= permutation.mWeight;
+            roll -= std::max(0, permutation.mWeight);
             if (roll < 0)
                 return permutation.mIdentifier.empty() ? identifier : permutation.mIdentifier;
         }
         return identifier;
     }
 
-    int32_t permutationWeight(const SpawnCondition &condition) {
-        int32_t total = 0;
+    int64_t permutationWeight(const SpawnCondition &condition) {
+        int64_t total = 0;
         for (const SpawnPermutation &permutation: condition.mPermutations)
             total += std::max(0, permutation.mWeight);
         return total;
@@ -144,7 +146,7 @@ int32_t NaturalSpawner::countPopulationActors(ServerNetworkHandler &owner, Level
     int32_t count = 0;
     const char *lastIdentifier = nullptr;
     bool lastPopulated = false;
-    for (auto &entry: owner.getActors()) {
+    for (auto &entry: owner.getActorMap()) {
         const ServerActor &actor = *entry.second;
         if (!actor.isAlive() || !actor.isIn(level))
             continue;
@@ -192,29 +194,65 @@ void NaturalSpawner::tick(ServerNetworkHandler &owner, Level &level) {
 
 void NaturalSpawner::_tickChunk(ServerNetworkHandler &owner, Level &level, int32_t chunkX, int32_t chunkZ,
                                 int32_t difficulty, int32_t &mobCount, const std::vector<Vector3f> &players) {
-    if (!level.isChunkResident(chunkX, chunkZ))
+    const LevelChunk *chunk = level.peekChunkPtr(chunkX, chunkZ);
+    if (chunk == nullptr)
         return;
 
     const int32_t x = chunkX * 16 + _nextInt(16);
     const int32_t z = chunkZ * 16 + _nextInt(16);
+    const int32_t localX = x & 15;
+    const int32_t localZ = z & 15;
+    const int32_t minY = level.getMinY();
+    const BlockState *previous = nullptr;
+    bool previousSolid = false;
+    const auto solid = [&](const BlockState &state) {
+        if (previous != &state) {
+            previous = &state;
+            previousSolid = isSolid(state);
+        }
+        return previousSolid;
+    };
 
     // column walked down from the top: the first floor is surface, every one below underground; each spawns one
     // herd after recounting the mobs around the chunk
     bool surface = true;
     int32_t y = level.getMaxY();
-    while (y > level.getMinY()) {
-        while (y > level.getMinY() && isSolid(level.getBlockState(x, y, z)))
+    while (y > minY) {
+        while (y > minY && solid(chunk->getBlock(localX, y, localZ)))
             --y;
-        while (y > level.getMinY() && !isSolid(level.getBlockState(x, y - 1, z)))
-            --y;
-        if (y <= level.getMinY())
+        // Empty sections contain no floor. In a nonempty section, search the same column in order.
+        while (y > minY) {
+            const int index = LevelChunk::subChunkIndexFor(y - 1);
+            const SubChunk &section = chunk->getSubChunk(index);
+            const int32_t bottom = std::max(minY, LevelChunk::MIN_Y + index * 16);
+            if (section.isLayerEmpty(0)) {
+                y = bottom;
+                continue;
+            }
+            while (y > bottom && !solid(section.getBlock(localX, (y - 1) & 15, localZ)))
+                --y;
+            if (y > bottom)
+                break;
+        }
+        if (y <= minY)
             return;
 
+        int32_t siteY = y;
+        if (surface && LiquidView(chunk->getBlock(localX, y, localZ)).isWater()) {
+            int32_t top = y;
+            while (top + 1 < level.getMaxY() && LiquidView(chunk->getBlock(localX, top + 1, localZ)).isWater())
+                ++top;
+            siteY += _nextInt(top - y + 1);
+        }
+
         SpawnSite site;
-        if (_makeSite(level, Vector3i(x, y, z), players, surface, site)) {
+        if (_makeSite(level, Vector3i(x, siteY, z), players, surface, site)) {
             Counts counts;
             _count(owner, level, chunkX, chunkZ, counts);
             _spawnCluster(owner, level, site, difficulty, mobCount, counts);
+            // Spawn callbacks may have changed the column. Reacquire it before resuming the scan.
+            if (y - 1 > minY)
+                chunk = &level.getChunk(chunkX, chunkZ);
         }
 
         surface = false;
@@ -230,7 +268,7 @@ void NaturalSpawner::_census(ServerNetworkHandler &owner, Level &level) {
     mCensusSerial = owner.getActorSetSerial();
     mCensusTick = owner.getCurrentTick();
     mCensus.clear();
-    for (auto &entry: owner.getActors()) {
+    for (auto &entry: owner.getActorMap()) {
         const ServerActor &actor = *entry.second;
         if (!actor.isAlive() || !actor.isIn(level))
             continue;
@@ -242,8 +280,8 @@ void NaturalSpawner::_census(ServerNetworkHandler &owner, Level &level) {
     }
 
     for (auto iterator = mSurfaceMobs.begin(); iterator != mSurfaceMobs.end();) {
-        const auto found = owner.getActors().find(*iterator);
-        if (found == owner.getActors().end() || !found->second->isAlive())
+        const auto found = owner.getActorMap().find(*iterator);
+        if (found == owner.getActorMap().end() || !found->second->isAlive())
             iterator = mSurfaceMobs.erase(iterator);
         else
             ++iterator;
@@ -269,12 +307,18 @@ void NaturalSpawner::_collectCandidates(Level &level, const SpawnSite &site, int
                                         std::vector<Candidate> &candidates, int32_t &totalWeight) {
     const auto consider = [&](const SpawnRule &rule) {
         const MobActor *prototype = ActorClassRegistry::getMobPrototype(rule.mIdentifier);
-        if (prototype == nullptr
-            || !prototype->canSpawnNaturally(level, site.mPosition, site.mBiome, site.mLight, mRandom))
-            return;
+        if (prototype != nullptr) {
+            if (!prototype->canSpawnNaturally(level, site.mPosition, site.mBiome, site.mLight, mRandom))
+                return;
+        } else {
+            const auto *definition = CustomContentRegistry::getInstance().getActorDefinition(rule.mIdentifier);
+            if (definition == nullptr || definition->mIsProjectile)
+                return;
+        }
 
         for (const SpawnCondition &condition: rule.mConditions) {
-            if (!_matches(level, site, condition, difficulty))
+            if (!_matches(level, site, condition, difficulty)
+                || condition.mWeight > std::numeric_limits<int32_t>::max() - totalWeight)
                 continue;
 
             candidates.push_back(Candidate{&rule, &condition});
@@ -338,7 +382,8 @@ void NaturalSpawner::_spawnCluster(ServerNetworkHandler &owner, Level &level, co
     // squaring the roll biases herds toward their minimum size
     const SpawnHerd &herd = condition.mHerds[(size_t) _nextInt((int32_t) condition.mHerds.size())];
     const float factor = _nextFloat();
-    int32_t size = herd.mMinSize + (int32_t) std::round((float) (herd.mMaxSize - herd.mMinSize) * (factor * factor));
+    const double rolled = herd.mMinSize + (double) std::round((float) (herd.mMaxSize - herd.mMinSize) * (factor * factor));
+    int32_t size = (int32_t) std::min(rolled, (double) MAX_SPAWNED_MOBS);
     if (size <= 0 || !_canSpawnAt(level, site, condition))
         return;
 
@@ -357,22 +402,29 @@ void NaturalSpawner::_spawnCluster(ServerNetworkHandler &owner, Level &level, co
     const int32_t pool = poolIndex(rule.mPopulation);
     const Vector3f position((float) site.mPosition.x + HERD_OFFSET, (float) site.mPosition.y,
                             (float) site.mPosition.z + HERD_OFFSET);
+    const int64_t weight = permutationWeight(condition);
     for (; size > 0; --size) {
         if (pool < 0 || POOL_CAPS[row][pool] <= 0 || counts.mPools[row][pool] >= POOL_CAPS[row][pool])
             continue;
 
-        const std::string identifier = permute(condition, rule.mIdentifier, _nextInt(permutationWeight(condition)));
+        const int64_t permutationRoll = weight <= std::numeric_limits<int32_t>::max()
+                                                ? _nextInt((int32_t) weight)
+                                                : std::uniform_int_distribution<int64_t>(0, weight - 1)(mRandom);
+        const std::string identifier = permute(condition, rule.mIdentifier, permutationRoll);
         Vector3f placed = position;
         const MobActor *prototype = ActorClassRegistry::getMobPrototype(identifier);
-        if (prototype != nullptr && !prototype->placeNaturalSpawn(owner, level, placed, mRandom))
-            continue;
+        if (prototype != nullptr) {
+            if (!prototype->placeNaturalSpawn(owner, level, placed, mRandom))
+                continue;
+        } else {
+            const auto *definition = CustomContentRegistry::getInstance().getActorDefinition(identifier);
+            if (definition == nullptr || definition->mIsProjectile)
+                continue;
+        }
 
-        ServerActor *spawned = owner.spawnActor(level, identifier, placed, [&condition](ServerActor &actor) {
+        ServerActor *spawned = owner.spawnActor(level, identifier, placed, [](ServerActor &actor) {
             actor.setPersistent(false);
-            MobActor *mob = dynamic_cast<MobActor *>(&actor);
-            if (mob != nullptr && !condition.mSpawnEvent.empty())
-                mob->setSpawnEvent(condition.mSpawnEvent);
-        });
+        }, condition.mSpawnEvent);
         if (spawned == nullptr)
             continue;
 
@@ -394,7 +446,7 @@ void NaturalSpawner::_despawn(ServerNetworkHandler &owner, Level &level, const s
     // actors come in runs of one type: the rule of the last identifier asked is kept
     const char *lastIdentifier = nullptr;
     const DespawnRule *rule = nullptr;
-    for (auto &entry: owner.getActors()) {
+    for (auto &entry: owner.getActorMap()) {
         ServerActor &actor = *entry.second;
         const char *identifier = actor.getIdentifier();
         if (lastIdentifier == nullptr || (identifier != lastIdentifier && std::strcmp(identifier, lastIdentifier) != 0))

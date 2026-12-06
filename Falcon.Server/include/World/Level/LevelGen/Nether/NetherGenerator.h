@@ -28,6 +28,8 @@ public:
 
     void generate(LevelChunk &chunk) const override;
 
+    void placeStructures(Level &level, LevelChunk &chunk, std::vector<GeneratedBlockChange> *overflow) const override;
+
     void decorate(Level &level, LevelChunk &chunk, std::vector<GeneratedBlockChange> *overflow) const override;
 
     void decorateBeforePortal(Level &level, LevelChunk &chunk, std::vector<GeneratedBlockChange> *overflow) const;
@@ -49,7 +51,7 @@ public:
     static int64_t chunkHash(int32_t chunkX, int32_t chunkZ);
 
 private:
-    void _generateBiomeMap(LevelChunk &chunk) const;
+    void _generateBiomeMap(LevelChunk &chunk, int32_t *originalBiomes) const;
 
     void _generateTerrain(LevelChunk &chunk) const;
 

@@ -10,6 +10,9 @@
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
 
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
+
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -28,15 +31,20 @@ namespace {
         ServerNetworkHandler mOwner{"Projectile impacts", "", 1};
         Level *mLevel = nullptr;
 
-        // the spawn chunk keeps its generated terrain, whose height changes with the seed: tests stay out of it
         explicit Arena(const std::filesystem::path &directory) {
             const std::filesystem::path path = directory / "normal.properties";
             std::ofstream(path) << "difficulty=normal\n";
             mOwner.setProperties(PropertiesSettings(path.string()));
             mLevel = &mOwner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
-            for (int32_t x = -3; x <= 3; x++) {
-                for (int32_t z = -3; z <= 3; z++)
+            // wide: a homing bullet's random legs can carry it 100 blocks off, and a chunk it reads out of memory
+            // would be generated with terrain
+            for (int32_t x = -8; x <= 8; x++) {
+                for (int32_t z = -8; z <= 8; z++) {
+                    // the opened world has generated the chunk its random seed spawns in, and an existing chunk
+                    // wins the insert
+                    mLevel->dropChunk(x, z);
                     mLevel->insertChunk(LevelChunk(x, z)).setPopulated(true);
+                }
             }
         }
 
@@ -117,6 +125,10 @@ namespace {
         for (int32_t tick = 0; tick < 20 && !held->isHeldAfterHit(); ++tick)
             arena.mOwner.tickActors();
         require(held->isHeldAfterHit(), "the ghast fireball did not stop to explode");
+        held->setDimension(DimensionType::Nether);
+        require(!held->getLevelEntity() && held->isHeldAfterHit(), "detach cleared the pending impact");
+        held->moveToLevel(level);
+        require(held->isHeldAfterHit(), "reattaching the projectile dropped its pending impact");
         arena.mOwner.tickActors();
         int32_t dirt = 0;
         for (int32_t y = 99; y <= 102; ++y) {
@@ -203,8 +215,23 @@ namespace {
                 definitionProjectile(arena, "minecraft:shulker_bullet", Vector3f(40.5f, 101.0f, -33.5f));
         bullet.setOwnerUniqueId(shulker.getUniqueId());
         bullet.launchAt(arena.mOwner, shulker, cow);
+        const auto *homing = bullet.getLevelEntity().get<ProjectileStateComponent>().mState->mHoming.get();
+        require(homing != nullptr && homing->mTargetId == cow.getUniqueId(), "the bullet had no initial target");
+        const int32_t steps = homing->mFlightSteps;
+        {
+            Level temporary("Homing transfer", 1);
+            temporary.setWorldId(level.getWorldId());
+            bullet.moveToLevel(temporary);
+        }
+        require(!bullet.getLevelEntity(), "destroying the temporary level kept the bullet attached");
+        bullet.moveToLevel(level);
+        require(bullet.getLevelEntity().get<ProjectileStateComponent>().mState->mHoming.get() == homing
+                        && homing->mTargetId == cow.getUniqueId() && homing->mFlightSteps == steps,
+                "reattaching the bullet restarted its flight leg");
         const int64_t id = bullet.getUniqueId();
-        for (int32_t tick = 0; tick < 300 && arena.alive(id); ++tick)
+        // most bullets land in 40 ticks; lined up with the cow on two axes, the next leg is random and can fly the
+        // other way: 1 in 250 takes over 300 ticks, 2400 leave a miss under 1e-8
+        for (int32_t tick = 0; tick < 2400 && arena.alive(id); ++tick)
             arena.mOwner.tickActors();
         require(!arena.alive(id), "the shulker bullet never reached the cow");
         require(cow.hasEffect(MobEffectId::Levitation),
@@ -225,6 +252,51 @@ namespace {
         require(bullet.getMotion().y < -0.15f, "a bullet without a target does not fall, motion y "
                                                        + std::to_string(bullet.getMotion().y));
         require(bullet.getPosition().y < startY, "a bullet without a target did not drop");
+    }
+
+    // a homing bullet no one aimed falls 0.04 a tick, without the definition's inertia and gravity
+    void shulkerUnaimed(Arena &arena) {
+        DefinitionProjectileActor &bullet = definitionProjectile(arena, "minecraft:shulker_bullet",
+                                                                 Vector3f(-20.5f, 110.0f, -10.5f));
+        for (int32_t tick = 0; tick < 2; ++tick) {
+            bullet.setMotion(Vector3f(0.0f, 0.0f, 0.0f));
+            arena.mOwner.tickActors();
+        }
+        bullet.setMotion(Vector3f(0.0f, 0.0f, 0.5f));
+        arena.mOwner.tickActors();
+        const Vector3f motion = bullet.getMotion();
+        require(distance(motion, Vector3f(0.0f, -0.04f, 0.5f)) < 1.0e-6f,
+                "an unaimed shulker bullet did not fall like a homing one, motion " + std::to_string(motion.x) + " "
+                        + std::to_string(motion.y) + " " + std::to_string(motion.z));
+        arena.mOwner.removeActor(bullet.getUniqueId());
+    }
+
+    // a breeze sends a snowball back from where it met it, its new motion slowed and pulled down that same tick
+    void breezeReflects(Arena &arena) {
+        ServerActor &breeze = arena.spawn("minecraft:breeze", Vector3f(-30.5f, 100.0f, 30.5f));
+        const Vector3f standing = breeze.getPosition();
+        ServerActor &snowball = launch(arena, "minecraft:snowball", Vector3f(-30.5f, 100.9f, 26.5f));
+        const float gravity = snowball.getProjectileComponent().mGravity;
+        const float inertia = snowball.getProjectileComponent().mInertia;
+        const int64_t id = snowball.getUniqueId();
+        Vector3f before = snowball.getMotion();
+        for (int32_t tick = 0; tick < 20 && arena.alive(id) && snowball.getMotion().z > 0.0f; ++tick) {
+            before = snowball.getMotion();
+            breeze.setMotion(Vector3f(0.0f, 0.0f, 0.0f));
+            breeze.setPosition(standing);
+            arena.mOwner.tickActors();
+        }
+        require(arena.alive(id) && snowball.getMotion().z < 0.0f, "the breeze did not send the snowball back");
+        require(snowball.getPosition().z < standing.z, "the reflected snowball went on through the breeze");
+        const Vector3f after = snowball.getMotion();
+        const float kept = std::sqrt(after.x * after.x + after.z * after.z);
+        const float expected = std::sqrt(before.x * before.x + before.z * before.z) * 0.5f * inertia;
+        require(std::fabs(kept - expected) < 1.0e-4f,
+                "the reflected motion was not slowed by inertia: " + std::to_string(kept) + " for "
+                        + std::to_string(expected));
+        require(std::fabs(after.y - (before.y * 0.5f * inertia - gravity)) < 1.0e-4f,
+                "the reflected motion did not fall that tick: " + std::to_string(after.y));
+        arena.mOwner.removeActor(id);
     }
 
     // a punch breaks a shulker bullet
@@ -287,9 +359,11 @@ int main() {
         evocationFangs(arena);
         shulkerHoming(arena);
         shulkerTargetLost(arena);
+        shulkerUnaimed(arena);
         shulkerPunched(arena);
         fireballReflected(arena);
         windChargeImmunity(arena);
+        breezeReflects(arena);
     } catch (const std::exception &error) {
         std::cout << "Projectile impact regression failed: " << error.what() << '\n';
         result = 1;

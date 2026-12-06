@@ -1,7 +1,6 @@
 #pragma once
 
 #include "World/Level/Block/PlantBlock.h"
-#include "World/Level/LevelGen/Feature/Tree/TreeWoodType.h"
 
 class SaplingBlock : public PlantBlock {
 public:
@@ -16,11 +15,11 @@ public:
         return true;
     }
 
-    bool tryGrow(ServerNetworkHandler &owner, Level &level, const Vector3i &position, const BlockState &state,
-                 ServerPlayer *player) const;
+    // `instantly`: the tree grows at once, as Education Edition's super fertilizer makes it
+    bool fertilize(Level &level, const Vector3i &position, const BlockState &state, ServerPlayer *player,
+                   bool instantly = false) const;
 
 private:
-    bool growTree(ServerNetworkHandler &owner, Level &level, const Vector3i &position, ServerPlayer *player) const;
-
-    TreeWoodType getWoodType() const;
+    void advanceGrowth(Level &level, const Vector3i &position, const BlockState &state, ServerPlayer *player,
+                       bool forceTree) const;
 };

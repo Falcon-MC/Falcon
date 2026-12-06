@@ -140,6 +140,28 @@ public:
         return getString("signaling-acme-challenge");
     }
 
+    bool getEnableRedstone() const {
+        return getBool("enable-redstone");
+    }
+
+    bool getEnableMobAi() const {
+        return getBool("enable-mob-ai");
+    }
+
+    bool getEnableNaturalSpawning() const {
+        return getBool("enable-natural-spawning");
+    }
+
+    // false: nether portals still light, but standing in one in the Overworld takes nobody to the Nether
+    bool getEnableNether() const {
+        return getBool("enable-nether");
+    }
+
+    // false: end portals still open, but stepping in one outside the End takes nobody to the End
+    bool getEnableEnd() const {
+        return getBool("enable-end");
+    }
+
     bool getEnableLanVisibility() const {
         return getBool("enable-lan-visibility");
     }
@@ -158,6 +180,10 @@ public:
 
     int getMaxThreads() const {
         return getInt("max-threads");
+    }
+
+    int getChunkEncodeThreads() const {
+        return getInt("chunk-encode-threads");
     }
 
     int getAutoSaveInterval() const {

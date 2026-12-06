@@ -81,6 +81,16 @@ private:
     std::string mEntityType;
 };
 
+class DamagedByEntityCondition final : public LootCondition {
+public:
+    explicit DamagedByEntityCondition(const json::Value &definition);
+
+    bool test(const LootContext &context) const override;
+
+private:
+    std::string mEntityType;
+};
+
 class HasMarkVariantCondition final : public LootCondition {
 public:
     explicit HasMarkVariantCondition(const json::Value &definition);
@@ -89,6 +99,47 @@ public:
 
 private:
     int32_t mValue;
+};
+
+// the chicken jockey's Lava Chicken disc (vanilla zombie / husk_rider). Unknown conditions are skipped, so
+// without these two every zombie a player killed dropped the disc
+class IsBabyCondition final : public LootCondition {
+public:
+    bool test(const LootContext &context) const override;
+};
+
+class PassengerOfEntityCondition final : public LootCondition {
+public:
+    explicit PassengerOfEntityCondition(const json::Value &definition);
+
+    bool test(const LootContext &context) const override;
+
+private:
+    std::string mEntityType;
+};
+
+// the copper golem's poppy: a bool entity property (minecraft:has_flower)
+class BoolPropertyCondition final : public LootCondition {
+public:
+    explicit BoolPropertyCondition(const json::Value &definition);
+
+    bool test(const LootContext &context) const override;
+
+private:
+    std::string mProperty;
+    bool mValue = true;
+};
+
+// the abandoned camp's maps: no map of the biome the chest is in. An unknown biome has no tags
+class BiomeHasTagCondition final : public LootCondition {
+public:
+    explicit BiomeHasTagCondition(const json::Value &definition);
+
+    bool test(const LootContext &context) const override;
+
+private:
+    std::string mTag;
+    bool mNegate = false;
 };
 
 class EntityOnFireCondition final : public LootCondition {

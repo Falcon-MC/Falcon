@@ -5,8 +5,6 @@
 #include "World/Level/LevelGen/Overworld/OverworldGenerator.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "World/Level/Block/Systems/PistonSystem.h"
-#include "Falcon/Plugin/PluginEvent.h"
-#include "Falcon/Plugin/PluginManager.h"
 
 #include <algorithm>
 #include <vector>
@@ -19,6 +17,7 @@ World &ServerNetworkHandler::_openWorld(const std::string &name, int64_t seed, b
         BlockActionHandler::broadcastToViewers(*this, level, position, packet);
     };
 
+    world.setVanillaDimensionsEnabled(mProperties.getEnableNether(), mProperties.getEnableEnd());
     if (!world.open(WorldManager::getWorldsDirectory(), _getChunkWorkerThreadCount(), broadcaster, this)) {
         const uint32_t id = world.getId();
         mWorlds.remove(id);
@@ -36,21 +35,17 @@ World &ServerNetworkHandler::_openWorld(const std::string &name, int64_t seed, b
 
 void ServerNetworkHandler::_dispatchWorldOpen(World &world, bool created) {
     if (created) {
-        if (PluginManager *plugins = PluginManager::findWithSubscribers(FALCON_EVENT_WORLD_INIT)) {
-            PluginEvent event;
-            event.mType = FALCON_EVENT_WORLD_INIT;
-            event.mWorldName = world.getName();
-            event.mLevel = &world.getOverworld();
-            plugins->dispatch(event);
+        EventSignal<WorldOpenAfterEvent> &init = mEventBus.after().mWorldInit;
+        if (init.hasSubscribers()) {
+            WorldOpenAfterEvent event(world);
+            init.emit(event);
         }
     }
 
-    if (PluginManager *plugins = PluginManager::findWithSubscribers(FALCON_EVENT_WORLD_LOAD)) {
-        PluginEvent loadEvent;
-        loadEvent.mType = FALCON_EVENT_WORLD_LOAD;
-        loadEvent.mWorldName = world.getName();
-        loadEvent.mLevel = &world.getOverworld();
-        plugins->dispatch(loadEvent);
+    EventSignal<WorldOpenAfterEvent> &load = mEventBus.after().mWorldLoad;
+    if (load.hasSubscribers()) {
+        WorldOpenAfterEvent event(world);
+        load.emit(event);
     }
 }
 
@@ -91,14 +86,11 @@ bool ServerNetworkHandler::unloadWorld(const std::string &name, std::string &err
         }
     }
 
-    if (PluginManager *plugins = PluginManager::findWithSubscribers(FALCON_EVENT_WORLD_UNLOAD)) {
-        PluginEvent unloadEvent;
-        unloadEvent.mType = FALCON_EVENT_WORLD_UNLOAD;
-        unloadEvent.mCancellable = true;
-        unloadEvent.mWorldName = name;
-        unloadEvent.mLevel = &world->getOverworld();
-        plugins->dispatch(unloadEvent);
-        if (unloadEvent.mCancelled) {
+    EventSignal<WorldUnloadBeforeEvent> &unload = mEventBus.before().mWorldUnload;
+    if (unload.hasSubscribers()) {
+        WorldUnloadBeforeEvent event(*world, name);
+        unload.emit(event);
+        if (event.isCancelled()) {
             error = "falcon.commands.world.unload.cancelled";
             return false;
         }
@@ -124,14 +116,19 @@ void ServerNetworkHandler::_unloadWorldNow(uint32_t id, const std::string &name)
     for (Level *level: world->getLevels()) {
         PistonSystem::finishMoves(*this, *level);
         std::unordered_set<int64_t> &loadedChunks = world->getActorLoadedChunks(level->getDimensionType());
-        for (const int64_t column: loadedChunks) {
-            const int32_t chunkX = (int32_t) (column >> 32);
-            const int32_t chunkZ = (int32_t) (column & 0xffffffff);
-            saveActorsForChunk(*level, chunkX, chunkZ, true);
-            saveBlockActorsForChunk(*level, chunkX, chunkZ, true);
+        for (auto column = loadedChunks.begin(); column != loadedChunks.end();) {
+            const int32_t chunkX = (int32_t) (*column >> 32);
+            const int32_t chunkZ = (int32_t) (*column & 0xffffffff);
+            if (!saveActorsForChunk(*level, chunkX, chunkZ, true)) {
+                LOG_WARN(LogAreaID::Server, "Kept world %s loaded after a chunk save failed", name.c_str());
+                return;
+            }
+            column = loadedChunks.erase(column);
         }
-        loadedChunks.clear();
-        saveStrayActors(*level, loadedChunks);
+        if (!saveStrayActors(*level, loadedChunks)) {
+            LOG_WARN(LogAreaID::Server, "Kept world %s loaded after an entity save failed", name.c_str());
+            return;
+        }
     }
 
     std::vector<int64_t> stranded;

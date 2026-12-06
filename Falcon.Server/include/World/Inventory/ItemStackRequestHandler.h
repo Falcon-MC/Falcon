@@ -2,10 +2,12 @@
 
 #include "World/Inventory/PlayerInventory.h"
 #include "World/Inventory/CartographyRecipes.h"
+#include "World/Inventory/ChemistryRecipes.h"
 #include "World/Inventory/CraftingManager.h"
 #include "Protocol/PacketCodecContext.h"
 #include "Protocol/Packets/CreativeContentPacket.h"
 #include "Protocol/Packets/ItemStackResponsePacket.h"
+#include "Protocol/Types/ContainerType.h"
 #include "Protocol/Types/ItemStackRequest.h"
 
 #include <cstdint>
@@ -19,6 +21,12 @@ class CraftingDataPacket;
 struct TradeCraft {
     int32_t mOfferIndex = -1;
     int32_t mCrafts = 0;
+};
+
+// what the open lab table's combine made of the items it held
+struct LabTableCombine {
+    bool mCombined = false;
+    ChemistryRecipes::Reaction mReaction;
 };
 
 // what a paid beacon screen chose
@@ -38,6 +46,7 @@ public:
 
 // one request applied atomically; the response lists the slots the client must resync;
 // beaconLevels: the open beacon's pyramid, -1 while no beacon screen is open
+class EventBus;
 class ServerPlayer;
 
 class ItemStackRequestHandler {
@@ -60,5 +69,7 @@ public:
             int32_t clientProtocol = 0, bool grindstoneOpen = false, int32_t *outGrindstoneXpCost = nullptr,
             int32_t beaconLevels = -1, BeaconChoice *outBeacon = nullptr, bool loomOpen = false,
             const CartographyRecipes::Maps *craftingMaps = nullptr,
-            CartographyExpansion *outCartographyExpansion = nullptr, ServerPlayer *eventPlayer = nullptr);
+            CartographyExpansion *outCartographyExpansion = nullptr, ServerPlayer *eventPlayer = nullptr,
+            EventBus *eventBus = nullptr, ContainerType chemistryTable = ContainerType::None,
+            LabTableCombine *outLabTableCombine = nullptr);
 };

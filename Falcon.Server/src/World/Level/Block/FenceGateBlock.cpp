@@ -41,13 +41,5 @@ bool FenceGateBlock::onInteract(ServerNetworkHandler &owner, ServerPlayer &playe
     Tag states = state.mStates;
     states.putString("minecraft:cardinal_direction", cardinalName(swing));
 
-    return OpenableBlock::toggle(owner, level, position, BlockState(state.mName, states));
-}
-
-void FenceGateBlock::onPlaced(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,
-                              const BlockState &state, const ItemStack &usedItem, int blockFace) const {
-    (void) usedItem;
-    (void) blockFace;
-
-    OpenableBlock::openOnPlace(owner, owner.getLevelFor(player), position, state);
+    return OpenableBlock::toggle(owner, level, position, BlockState(state.mName, states), &player);
 }

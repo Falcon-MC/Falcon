@@ -3,6 +3,7 @@
 #include "Core/Threading/CpuCount.h"
 
 #include "World/Actor/ActorClassRegistry.h"
+#include "World/Actor/DamageCause.h"
 #include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -12,11 +13,11 @@
 #include "World/Level/Block/LiquidView.h"
 #include "World/Level/Block/TntBlock.h"
 #include "World/Level/Level.h"
+#include "World/Level/Vibration/GameEvent.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Chunk/SubChunk.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/ServerNetworkHandler.h"
-#include "Falcon/Plugin/PluginManager.h"
 #include "World/Level/Particle/BlockExplodeParticle.h"
 #include "World/Level/Particle/ExplodeParticle.h"
 #include "Protocol/Packets/LevelSoundEventPacket.h"
@@ -454,23 +455,16 @@ bool Explosion::explodeA() {
 }
 
 bool Explosion::_allowByPlugins() {
-    PluginManager &plugins = mOwner.getPluginManager();
-    if (!plugins.hasSubscribers(FALCON_EVENT_EXPLOSION))
+    EventSignal<ExplosionBeforeEvent> &explosion = mOwner.getEventBus().before().mExplosion;
+    if (!explosion.hasSubscribers())
         return _allowByScripts();
 
-    PluginEvent explosionEvent;
-    explosionEvent.mType = FALCON_EVENT_EXPLOSION;
-    explosionEvent.mCancellable = true;
-    explosionEvent.mEntity = const_cast<ServerActor *>(mSourceActor);
-    explosionEvent.mLevel = &mLevel;
-    explosionEvent.mPosition = mSource;
-    explosionEvent.mAmount = mSize;
-    explosionEvent.mBlocks = &mAffectedBlocks;
-    plugins.dispatch(explosionEvent);
-    if (explosionEvent.mCancelled)
+    ExplosionBeforeEvent event(mLevel, mSourceActor, mSource, mSize, mAffectedBlocks);
+    explosion.emit(event);
+    if (event.isCancelled())
         return false;
 
-    mSize = std::max(explosionEvent.mAmount, 0.0);
+    mSize = event.mSize;
     return _allowByScripts();
 }
 
@@ -533,7 +527,7 @@ bool Explosion::_findAffectedBlocks() {
     if (mInWater.has_value()) {
         if (*mInWater)
             return true;
-    } else if (mSourceActor != nullptr && breaksNothingAt(mLevel, mSource)) {
+    } else if (mSourceActor != nullptr && !mSourceActor->explodesUnderwater() && breaksNothingAt(mLevel, mSource)) {
         return true;
     }
 
@@ -866,25 +860,14 @@ bool Explosion::explodeB() {
     _destroyBlocks();
     _ignite();
     _playEffects();
+    Actor *source = mSourceActor == nullptr ? nullptr : mOwner.getEntity(mSourceActor->getUniqueId());
+    mLevel.postGameEvent(GameEvents::EXPLODE, mSource, source);
     mOwner.getScriptEngine().onExplosion(mLevel, mSourceActor, mDestroyed);
     return true;
 }
 
 float Explosion::_calculateEntityDamage(double doubleRadius, double impact) {
     return (float) ((impact * impact + impact) / 2.0 * 7.0 * doubleRadius + 1.0);
-}
-
-float Explosion::_scaleDamageForDifficulty(float damage) const {
-    switch (mOwner.getProperties().getDifficulty()) {
-        case Difficulty::Peaceful:
-            return 0.0f;
-        case Difficulty::Easy:
-            return std::min(damage / 2.0f + 1.0f, damage);
-        case Difficulty::Hard:
-            return damage * 1.5f;
-        default:
-            return damage;
-    }
 }
 
 void Explosion::_damageEntities() {
@@ -904,7 +887,8 @@ void Explosion::_damageEntities() {
                 Vector3f(position.x - mSource.x, position.y - mSource.y, position.z - mSource.z));
         const float density = _density(boundingBoxOf(position, "minecraft:player"));
         const double impact = (1.0 - distance) * density;
-        const float damage = _scaleDamageForDifficulty(_calculateEntityDamage(explosionSize, impact));
+        const float damage = DamageCause::scaleForDifficulty(_calculateEntityDamage(explosionSize, impact),
+                                                              mOwner.getProperties().getDifficulty());
 
         mOwner.hurt(player, damage, ActorDamageSource::environment(DEATH_KEY, player.getName()).fromOrigin(mSource));
 
@@ -1076,7 +1060,7 @@ void Explosion::_destroyBlocks() {
             mSmokePositions.push_back(position);
 
         if ((kind->second & TNT) != 0) {
-            TntBlock::prime(mOwner, mLevel, position, nextInt(10, 30));
+            TntBlock::primeByExplosion(mOwner, mLevel, position, nextInt(10, 30));
             continue;
         }
 
@@ -1931,7 +1915,7 @@ void ExplosionBatch::_syncTargets(Level &level) {
         cell.second.clear();
     mTargetCount = 0;
 
-    for (auto &entry: mOwner.getActors()) {
+    for (auto &entry: mOwner.getActorMap()) {
         ServerActor *actor = entry.second.get();
         if (actor != nullptr && actor->isIn(level) && actor->isAlive())
             _addTarget(*actor);

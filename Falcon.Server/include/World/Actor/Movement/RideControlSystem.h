@@ -1,6 +1,6 @@
 #pragma once
 
-#include <cstdint>
+#include "World/Actor/Movement/RideControlState.h"
 
 class MobActor;
 class PlayerAuthInputPacket;
@@ -8,33 +8,6 @@ class ServerNetworkHandler;
 class ServerPlayer;
 
 enum class RideControlType { None, Ground, Air, Water, Item };
-
-struct RiderInput {
-    float mStrafe = 0.0f;
-    float mForward = 0.0f;
-    float mRawStrafe = 0.0f;
-    float mRawForward = 0.0f;
-    float mYaw = 0.0f;
-    float mPitch = 0.0f;
-    bool mJumpHeld = false;
-    bool mSprinting = false;
-    bool mReceived = false;
-};
-
-struct RideControlState {
-    RiderInput mInput;
-    int32_t mJumpChargeTicks = -1;
-    int32_t mDashChargeTicks = -1;
-    bool mWaterDashStartedInWater = false;
-    int64_t mDashCooldownEndTick = -1;
-    int64_t mJumpTick = -1;
-    int32_t mRearingTicks = 0;
-    int32_t mBoostTicks = 0;
-    float mBoostMultiplier = 1.0f;
-    bool mWasOnSlipperyGround = false;
-    int32_t mSlipperyGraceTicks = 0;
-    float mSlipperyEntrySpeed = 0.0f;
-};
 
 class RideControlSystem {
 public:
@@ -48,6 +21,12 @@ public:
 
     static bool tick(ServerNetworkHandler &owner, MobActor &mob);
 
+    // Check the current controller and mount before consuming an admitted player packet.
+    static MobActor *catchupMount(ServerNetworkHandler &owner, const ServerPlayer &player);
+
+    // Advance one already staged control input and place the passengers after travel.
+    static bool tickMovementCatchup(ServerNetworkHandler &owner, MobActor &mob, const ServerPlayer &expectedRider);
+
     static bool tryBoost(ServerNetworkHandler &owner, ServerPlayer &player);
 
     static void syncFlags(ServerNetworkHandler &owner, MobActor &mob);
@@ -56,6 +35,8 @@ public:
 
 private:
     friend class RideControlProbe;
+
+    static void _applyInput(ServerNetworkHandler &owner, MobActor &mob, RideControlType type);
 
     static bool _holdsControlItem(const MobActor &mob, const ServerPlayer &player);
 

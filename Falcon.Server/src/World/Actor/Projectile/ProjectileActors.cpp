@@ -20,3 +20,4 @@ FALCON_REGISTER_PROJECTILE(WindChargeActor, WindCharge, "minecraft:wind_charge_p
 FALCON_REGISTER_PROJECTILE(WindChargeActor, BreezeWindCharge, "minecraft:breeze_wind_charge_projectile", 0.3125f,
                            0.3125f);
 FALCON_REGISTER_PROJECTILE(DefinitionProjectileActor, LlamaSpit, "minecraft:llama_spit", 0.9f, 1.87f);
+FALCON_REGISTER_PROJECTILE(DefinitionProjectileActor, IceBomb, "minecraft:ice_bomb", 0.25f, 0.25f);
