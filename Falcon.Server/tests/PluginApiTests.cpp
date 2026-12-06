@@ -1,5 +1,6 @@
 #include "Falcon/Plugin/LoadedPlugin.h"
 #include "Falcon/Plugin/PluginActor.h"
+#include "Falcon/Plugin/PluginApiGuard.h"
 #include "Falcon/Plugin/PluginCommand.h"
 #include "Falcon/Plugin/PluginEvent.h"
 #include "Falcon/Plugin/PluginManager.h"
@@ -38,6 +39,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 class ServerTickProbe {
@@ -1041,6 +1043,8 @@ namespace {
         require(api.playerOpenWindow(handle, fixture.playerHandle(), &chest) == 0, "a second window opened over the first");
         const FalconWindowDescriptor empty{0, FalconBlockPos{2, 102, 2}, -1, 0, &windowClosed, &closes};
         require(api.playerOpenWindow(handle, fixture.playerHandle(), &empty) == 0, "a window without slots opened");
+        require(fixture.player->getInventoryManager().getCurrentWindowType() == ContainerType::Container,
+                "container type 0 did not open a chest");
 
         FalconItem *diamonds = api.itemCreate("minecraft:diamond", 5);
         require(api.playerSetWindowItem(fixture.playerHandle(), window, 3, diamonds) == 1, "the slot was not set");
@@ -1373,7 +1377,7 @@ namespace {
         require(!sender.canExecuteCommand(*weather), "an unassigned player received a group command");
         fixture.player->setXuid("12345");
         fixture.player->setName("Renamed");
-        PluginPermissions reloaded(fixture.owner.getEventBus());
+        PluginPermissions reloaded;
         require(reloaded.commandPermission(*fixture.player, *weather) == true, "the XUID assignment was not saved");
         require(api.playerHasPermission(fixture.playerHandle(), "test.read"), "inherited plugin node was ignored");
         LoadedPlugin plugin;
@@ -1710,6 +1714,99 @@ namespace {
                 "an intensity of 5 was sent");
     }
 
+    // null, freed and borrowed handles are refused instead of read
+    void handleSafety(const FalconServerApi &api, Fixture &fixture) {
+        require(api.playerName(nullptr) == nullptr && api.entityHealth(nullptr) == 0.0f
+                        && api.levelGetBlock(nullptr, FalconBlockPos{0, 0, 0}) == nullptr,
+                "a null handle was read");
+        require(api.playerPing(nullptr) == -1 && api.itemIsEmpty(nullptr) == 1, "a refusal returned a real value");
+
+        FalconEntity *zombie = api.levelSpawnEntity(fixture.levelHandle(), "minecraft:zombie", FalconVec3{8.5, 100.0, 8.5});
+        require(zombie != nullptr && api.entityIsAlive(zombie) == 1, "the zombie did not spawn");
+        fixture.owner.removeActor(reinterpret_cast<Actor *>(zombie)->getUniqueId());
+        require(api.entityIsAlive(zombie) == 0 && api.entityHealth(zombie) == 0.0f, "a removed entity was read");
+        api.entitySetHealth(zombie, 5.0f);
+
+        FalconEvent *gone = nullptr;
+        {
+            PluginEvent kept;
+            kept.mType = FALCON_EVENT_SERVER_TICK;
+            gone = reinterpret_cast<FalconEvent *>(&kept);
+            require(api.eventType(gone) == FALCON_EVENT_SERVER_TICK, "a live event was refused");
+        }
+        require(api.eventType(gone) == 0, "an event was read after its dispatch");
+
+        std::vector<ItemStack> drops{fixture.owner.createItemStack("minecraft:stone", 3)};
+        PluginEvent breaking;
+        breaking.mDrops = &drops;
+        FalconItem *lent = api.eventDropAt(reinterpret_cast<FalconEvent *>(&breaking), 0);
+        api.itemDestroy(lent);
+        require(drops.size() == 1 && api.itemCount(lent) == 3, "a borrowed drop was freed");
+        FalconItem *owned = api.itemCreate("minecraft:stone", 2);
+        api.itemDestroy(owned);
+        require(api.itemCount(owned) == 0, "a destroyed item was read");
+
+        // more than the old ring of 32 strings
+        const char *first = api.levelName(fixture.levelHandle());
+        const std::string expected = first;
+        for (int index = 0; index < 100; ++index)
+            api.playerName(fixture.playerHandle());
+        require(expected == first, "a returned string did not last until the next tick");
+
+        LoadedPlugin worker;
+        worker.mDescription.mName = "Worker";
+        const char *name = nullptr;
+        const char *offThread = "unset";
+        std::thread([&] {
+            name = api.pluginName(PluginManager::toHandle(worker));
+            offThread = api.playerName(fixture.playerHandle());
+        }).join();
+        require(name != nullptr && std::string(name) == "Worker", "a thread-safe call was refused off the main thread");
+        require(offThread == nullptr, "a player was read off the main thread");
+    }
+
+    void taskCompletion(void *userData) {
+        ++*static_cast<int *>(userData);
+    }
+
+    void slowWork(void *) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+
+    void ownedByOnePlugin(FalconEvent *, void *) {}
+
+    // a plugin's async completion runs before it stops, never after; its ids are its own
+    void schedulerLifecycle(const FalconServerApi &api, Fixture &fixture) {
+        PluginManager &manager = fixture.owner.getPluginManager();
+        PluginScheduler &scheduler = manager.getScheduler();
+        LoadedPlugin first;
+        first.mDescription.mName = "First";
+        first.mEnabled = true;
+        LoadedPlugin second;
+        second.mDescription.mName = "Second";
+        second.mEnabled = true;
+
+        int completions = 0;
+        require(scheduler.runAsync(first, &slowWork, &taskCompletion, &completions) != 0, "the job was refused");
+        require(scheduler.runAsync(first, &slowWork, &taskCompletion, &completions) != 0, "the second job was refused");
+        scheduler.stopPlugin(first, true);
+        require(completions == 2, "a completion owed to a stopping plugin did not run before it stopped");
+        scheduler.tick();
+        require(completions == 2, "a completion ran again after its plugin stopped");
+        require(scheduler.runAsync(first, &slowWork, &taskCompletion, &completions) == 0
+                        && scheduler.schedule(first, &taskCompletion, &completions, 1, 0) == 0,
+                "a stopping plugin was given new work");
+
+        const uint64_t task = scheduler.schedule(second, &taskCompletion, &completions, 5, 0);
+        require(!scheduler.cancel(task, &first), "a plugin cancelled another plugin's task");
+        require(scheduler.cancel(task, &second), "a plugin could not cancel its own task");
+
+        const uint64_t listener = api.subscribe(PluginManager::toHandle(second), FALCON_EVENT_SERVER_TICK,
+                                                FALCON_PRIORITY_NORMAL, 0, &ownedByOnePlugin, nullptr);
+        require(!manager.unsubscribe(listener, &first), "a plugin removed another plugin's listener");
+        require(manager.unsubscribe(listener, &second), "a plugin could not remove its own listener");
+    }
+
     void run() {
         Fixture fixture;
         const FalconServerApi &api = PluginServerApi::get();
@@ -1741,6 +1838,8 @@ namespace {
         pluginDrawnEntities(api, fixture);
         wasmParityAndTraps(api, fixture);
         scriptParity(api, fixture);
+        handleSafety(api, fixture);
+        schedulerLifecycle(api, fixture);
     }
 }
 

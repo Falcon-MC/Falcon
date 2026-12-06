@@ -20,6 +20,7 @@
 #include <vector>
 
 class ServerNetworkHandler;
+class ServerPlayer;
 
 class PluginManager {
 public:
@@ -51,7 +52,8 @@ public:
     uint64_t subscribeCustom(LoadedPlugin &plugin, const std::string &name, FalconEventPriority priority,
                              bool ignoreCancelled, FalconEventHandler handler, void *userData);
 
-    void unsubscribe(uint64_t id);
+    // false when the listener belongs to another plugin than the caller; an unknown id is a no-op
+    bool unsubscribe(uint64_t id, const LoadedPlugin *caller = nullptr);
 
     bool registerCommand(LoadedPlugin &plugin, const FalconCommandDescriptor &descriptor);
 
@@ -75,6 +77,11 @@ public:
 
     const std::vector<std::unique_ptr<LoadedPlugin>> &getPlugins() const {
         return mPlugins;
+    }
+
+    // the player PLAYER_QUIT is dispatched for: already saved, with its ender chest dropped
+    const ServerPlayer *getLeavingPlayer() const {
+        return mLeavingPlayer;
     }
 
     bool hasSubscribers(FalconEventType type) const {
@@ -107,11 +114,25 @@ private:
         FalconEventHandler mHandler;
         void *mUserData;
         std::string mName;
+        // cleared on unsubscribe: a dispatch already under way skips it
+        bool mActive = true;
     };
+
+    using SubscriptionList = std::vector<std::shared_ptr<Subscription>>;
 
     uint64_t _insertSubscription(Subscription subscription);
 
+    // copy on write: a dispatch keeps the list it started with while handlers subscribe and unsubscribe
+    void _removeSubscriptions(const std::function<bool(const Subscription &)> &matches);
+
     bool _loadNative(LoadedPlugin &plugin);
+
+    // everything the plugin registered, for a disable and for a load that failed
+    void _release(LoadedPlugin &plugin);
+
+    // a load that failed after the plugin's code ran: released, and kept with its library until the manager
+    // goes, since anything it left behind may still point into it
+    void _retire(std::unique_ptr<LoadedPlugin> plugin);
 
     void _sortByDependencies();
 
@@ -123,6 +144,8 @@ private:
 
     void _disable(LoadedPlugin &plugin);
 
+    void _closeWindows(LoadedPlugin &plugin);
+
     void _updateSubscribedTypes();
 
     ServerNetworkHandler &mOwner;
@@ -131,11 +154,13 @@ private:
     PluginServices mServices;
     std::bitset<MAX_EVENT_TYPES> mSubscribedTypes;
     std::vector<std::unique_ptr<LoadedPlugin>> mPlugins;
-    std::vector<Subscription> mSubscriptions;
+    std::vector<std::unique_ptr<LoadedPlugin>> mRetired;
+    std::unordered_map<FalconEventType, std::shared_ptr<const SubscriptionList>> mSubscriptions;
     uint64_t mNextSubscriptionId = 1;
     uint32_t mJoinHook = 0;
     uint32_t mQuitHook = 0;
     uint32_t mChatHook = 0;
+    const ServerPlayer *mLeavingPlayer = nullptr;
     // each hooked signal, with what unhooks it
     std::unordered_map<const void *, std::function<void()>> mBusHooks;
 };

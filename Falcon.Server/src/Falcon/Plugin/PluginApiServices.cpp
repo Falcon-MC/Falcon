@@ -109,14 +109,14 @@ namespace {
 }
 
 void PluginServerApi::fillServices(FalconServerApi &api) {
-    api.registerService = &registerService;
-    api.unregisterService = &unregisterService;
-    api.hasService = &hasService;
-    api.serviceProvider = &serviceProvider;
-    api.callService = &callService;
-    api.subscribeCustomEvent = &subscribeCustomEvent;
-    api.fireCustomEvent = &fireCustomEvent;
-    api.eventName = &eventName;
-    api.eventData = &eventData;
-    api.eventSetData = &eventSetData;
+    api.registerService = FALCON_API_GUARD(registerService);
+    api.unregisterService = FALCON_API_GUARD(unregisterService);
+    api.hasService = FALCON_API_GUARD(hasService);
+    api.serviceProvider = FALCON_API_GUARD(serviceProvider);
+    api.callService = FALCON_API_GUARD(callService);
+    api.subscribeCustomEvent = FALCON_API_GUARD(subscribeCustomEvent);
+    api.fireCustomEvent = FALCON_API_GUARD(fireCustomEvent);
+    api.eventName = FALCON_API_GUARD(eventName);
+    api.eventData = FALCON_API_GUARD(eventData);
+    api.eventSetData = FALCON_API_GUARD(eventSetData);
 }

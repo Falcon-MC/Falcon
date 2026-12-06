@@ -218,7 +218,17 @@ namespace {
         }
     }
 
-    int registerRecipe(FalconPlugin *, const FalconRecipeDescriptor *descriptor) {
+    // the plugin that added a recipe, null for one of a behavior pack or a script
+    LoadedPlugin *recipeOwner(const std::string &identifier) {
+        for (const std::unique_ptr<LoadedPlugin> &loaded: PluginManager::getInstance().getPlugins()) {
+            const std::vector<std::string> &recipes = loaded->mRecipes;
+            if (std::find(recipes.begin(), recipes.end(), identifier) != recipes.end())
+                return loaded.get();
+        }
+        return nullptr;
+    }
+
+    int registerRecipe(FalconPlugin *source, const FalconRecipeDescriptor *descriptor) {
         if (descriptor == nullptr || !hasText(descriptor->identifier) || !knownItem(descriptor->result)
             || descriptor->resultCount == 0 || descriptor->resultCount > 64 || descriptor->ingredientCount == 0
             || descriptor->ingredients == nullptr)
@@ -268,6 +278,7 @@ namespace {
         recipe.mResultItem = descriptor->result;
         recipe.mResultCount = (int32_t) descriptor->resultCount;
         registry.getRecipesMutable().push_back(std::move(recipe));
+        plugin(source)->mRecipes.push_back(identifier);
         refreshRecipes();
         return 1;
     }
@@ -278,13 +289,23 @@ namespace {
 
         CustomContentRegistry &registry = CustomContentRegistry::getInstance();
         std::vector<CustomRecipe> &recipes = registry.getRecipesMutable();
+        LoadedPlugin *caller = PluginApiGuard::current();
         const auto found = std::find_if(recipes.begin(), recipes.end(), [identifier](const CustomRecipe &recipe) {
             return recipe.mIdentifier == identifier;
         });
         if (found != recipes.end()) {
+            LoadedPlugin *added = recipeOwner(identifier);
+            if (added != nullptr && caller != nullptr && added != caller) {
+                PluginApiGuard::refuse("removeRecipe", PluginApiGuard::Refusal::NotOwner);
+                return 0;
+            }
             recipes.erase(found);
+            if (added != nullptr)
+                std::erase(added->mRecipes, std::string(identifier));
         } else if (!isVanillaRecipe(identifier) || !registry.getDisabledRecipes().insert(identifier).second) {
             return 0;
+        } else if (caller != nullptr) {
+            caller->mDisabledRecipes.emplace_back(identifier);
         }
 
         refreshRecipes();
@@ -292,13 +313,35 @@ namespace {
     }
 }
 
+void PluginServerApi::releasePlugin(LoadedPlugin &plugin) {
+    CustomContentRegistry &registry = CustomContentRegistry::getInstance();
+    const bool recipesChanged = !plugin.mRecipes.empty() || !plugin.mDisabledRecipes.empty();
+    std::erase_if(registry.getRecipesMutable(), [&plugin](const CustomRecipe &recipe) {
+        return std::find(plugin.mRecipes.begin(), plugin.mRecipes.end(), recipe.mIdentifier) != plugin.mRecipes.end();
+    });
+    for (const std::string &identifier: plugin.mDisabledRecipes)
+        registry.getDisabledRecipes().erase(identifier);
+    plugin.mRecipes.clear();
+    plugin.mDisabledRecipes.clear();
+    if (recipesChanged)
+        refreshRecipes();
+
+    // the players it spawned for itself: nothing else would remove them
+    for (const uint64_t runtimeId: plugin.mSimulatedPlayers) {
+        ServerPlayer *simulated = owner().getPlayerByRuntimeId(runtimeId);
+        if (simulated != nullptr && simulated->isSimulated())
+            owner().removeSimulatedPlayer(simulated->getNetworkIdentifier());
+    }
+    plugin.mSimulatedPlayers.clear();
+}
+
 void PluginServerApi::fillCommands(FalconServerApi &api) {
-    api.commandAddOverload = &commandAddOverload;
-    api.commandSetAliases = &commandSetAliases;
-    api.serverExecuteCommand = &serverExecuteCommand;
-    api.playerExecuteCommand = &playerExecuteCommand;
-    api.playerChat = &playerChat;
-    api.playerSendCommands = &playerSendCommands;
-    api.registerRecipe = &registerRecipe;
-    api.removeRecipe = &removeRecipe;
+    api.commandAddOverload = FALCON_API_GUARD(commandAddOverload);
+    api.commandSetAliases = FALCON_API_GUARD(commandSetAliases);
+    api.serverExecuteCommand = FALCON_API_GUARD(serverExecuteCommand);
+    api.playerExecuteCommand = FALCON_API_GUARD(playerExecuteCommand);
+    api.playerChat = FALCON_API_GUARD(playerChat);
+    api.playerSendCommands = FALCON_API_GUARD(playerSendCommands);
+    api.registerRecipe = FALCON_API_GUARD(registerRecipe);
+    api.removeRecipe = FALCON_API_GUARD(removeRecipe);
 }

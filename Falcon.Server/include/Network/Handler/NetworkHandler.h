@@ -267,10 +267,11 @@ public:
         mProfiler = profiler;
     }
 
+    // safe from any thread: a send under way keeps the filter it started with
     void setOutboundFilter(OutboundFilter filter);
 
     bool hasOutboundFilter() const {
-        return (bool) mOutboundFilter;
+        return mHasOutboundFilter.load(std::memory_order_acquire);
     }
 
     void setSendHook(SendHook hook);
@@ -376,7 +377,12 @@ private:
     // dropped by a shard on server request; the control pump closes them in their connector
     TaskQueue<NetworkIdentifier> mServerClosed;
     std::vector<Listener *> mListeners;
-    OutboundFilter mOutboundFilter;
+    std::shared_ptr<const OutboundFilter> _outboundFilter() const;
+
+    // set from the main thread while other threads send
+    std::shared_ptr<const OutboundFilter> mOutboundFilter;
+    std::atomic<bool> mHasOutboundFilter{false};
+    mutable std::mutex mOutboundFilterMutex;
     SendHook mSendHook;
     ContextResolver mContextResolver;
     mutable std::mutex mLocalSessionsMutex;

@@ -2,6 +2,7 @@
 
 #include "Core/Debug/BedrockLog.h"
 #include "Falcon/Plugin/LoadedPlugin.h"
+#include "Falcon/Plugin/PluginApiGuard.h"
 
 bool PluginServices::registerService(LoadedPlugin &plugin, const std::string &name, FalconServiceHandler handler,
                                      void *userData) {
@@ -48,6 +49,7 @@ std::optional<std::string> PluginServices::call(const std::string &name, const s
 
     depth++;
     try {
+        const PluginApiGuard::CallScope scope(service.mPlugin);
         const char *result = service.mHandler(request.c_str(), service.mUserData);
         if (result != nullptr)
             response = result;

@@ -1,5 +1,6 @@
 #include "Falcon/Plugin/PluginServerApi.h"
 
+#include "Core/Text/StringUtil.h"
 #include "Falcon/Plugin/LoadedPlugin.h"
 #include "Falcon/Plugin/PluginApiHelpers.h"
 #include "Network/ServerNetworkHandler.h"
@@ -166,8 +167,10 @@ namespace {
     const LoadedPlugin *pluginNamed(const char *name) {
         if (name == nullptr)
             return nullptr;
+        // plugin names are unique whatever their case
+        const std::string wanted = StringUtil::toLowerCase(name);
         for (const std::unique_ptr<LoadedPlugin> &loaded: PluginManager::getInstance().getPlugins()) {
-            if (loaded->mDescription.mName == name)
+            if (StringUtil::toLowerCase(loaded->mDescription.mName) == wanted)
                 return loaded.get();
         }
         return nullptr;
@@ -194,31 +197,31 @@ namespace {
 }
 
 void PluginServerApi::fillAdmin(FalconServerApi &api) {
-    api.serverBan = &serverBan;
-    api.serverPardon = &serverPardon;
-    api.serverIsBanned = &serverIsBanned;
-    api.serverBanCount = &serverBanCount;
-    api.serverBannedName = &serverBannedName;
-    api.serverBanIp = &serverBanIp;
-    api.serverPardonIp = &serverPardonIp;
-    api.serverIsIpBanned = &serverIsIpBanned;
-    api.serverIpBanCount = &serverIpBanCount;
-    api.serverBannedIp = &serverBannedIp;
-    api.serverAllowListAdd = &serverAllowListAdd;
-    api.serverAllowListRemove = &serverAllowListRemove;
-    api.serverAllowListCount = &serverAllowListCount;
-    api.serverAllowListName = &serverAllowListName;
-    api.serverAllowListEnabled = &serverAllowListEnabled;
-    api.serverSetAllowListEnabled = &serverSetAllowListEnabled;
-    api.serverMotd = &serverMotd;
-    api.serverSetMotd = &serverSetMotd;
-    api.serverMaxPlayers = &serverMaxPlayers;
-    api.serverSetMaxPlayers = &serverSetMaxPlayers;
-    api.serverTps = &serverTps;
-    api.serverMillisecondsPerTick = &serverMillisecondsPerTick;
-    api.serverShutdown = &serverShutdown;
-    api.serverPluginCount = &serverPluginCount;
-    api.serverPluginName = &serverPluginName;
-    api.serverPluginVersion = &serverPluginVersion;
-    api.serverPluginEnabled = &serverPluginEnabled;
+    api.serverBan = FALCON_API_GUARD(serverBan);
+    api.serverPardon = FALCON_API_GUARD(serverPardon);
+    api.serverIsBanned = FALCON_API_GUARD(serverIsBanned);
+    api.serverBanCount = FALCON_API_GUARD(serverBanCount);
+    api.serverBannedName = FALCON_API_GUARD(serverBannedName);
+    api.serverBanIp = FALCON_API_GUARD(serverBanIp);
+    api.serverPardonIp = FALCON_API_GUARD(serverPardonIp);
+    api.serverIsIpBanned = FALCON_API_GUARD(serverIsIpBanned);
+    api.serverIpBanCount = FALCON_API_GUARD(serverIpBanCount);
+    api.serverBannedIp = FALCON_API_GUARD(serverBannedIp);
+    api.serverAllowListAdd = FALCON_API_GUARD(serverAllowListAdd);
+    api.serverAllowListRemove = FALCON_API_GUARD(serverAllowListRemove);
+    api.serverAllowListCount = FALCON_API_GUARD(serverAllowListCount);
+    api.serverAllowListName = FALCON_API_GUARD(serverAllowListName);
+    api.serverAllowListEnabled = FALCON_API_GUARD(serverAllowListEnabled);
+    api.serverSetAllowListEnabled = FALCON_API_GUARD(serverSetAllowListEnabled);
+    api.serverMotd = FALCON_API_GUARD(serverMotd);
+    api.serverSetMotd = FALCON_API_GUARD(serverSetMotd);
+    api.serverMaxPlayers = FALCON_API_GUARD(serverMaxPlayers);
+    api.serverSetMaxPlayers = FALCON_API_GUARD(serverSetMaxPlayers);
+    api.serverTps = FALCON_API_GUARD(serverTps);
+    api.serverMillisecondsPerTick = FALCON_API_GUARD(serverMillisecondsPerTick);
+    api.serverShutdown = FALCON_API_GUARD(serverShutdown);
+    api.serverPluginCount = FALCON_API_GUARD(serverPluginCount);
+    api.serverPluginName = FALCON_API_GUARD(serverPluginName);
+    api.serverPluginVersion = FALCON_API_GUARD(serverPluginVersion);
+    api.serverPluginEnabled = FALCON_API_GUARD(serverPluginEnabled);
 }

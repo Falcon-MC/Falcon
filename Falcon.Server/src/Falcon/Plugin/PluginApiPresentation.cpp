@@ -233,24 +233,24 @@ namespace {
 }
 
 void PluginServerApi::fillPresentation(FalconServerApi &api) {
-    api.playerSendTitleTimed = &playerSendTitleTimed;
-    api.playerSendText = &playerSendText;
-    api.playerSendToast = &playerSendToast;
-    api.playerSetHudVisible = &playerSetHudVisible;
-    api.playerIsHudElementHidden = &playerIsHudElementHidden;
-    api.playerPushFog = &playerPushFog;
-    api.playerPopFog = &playerPopFog;
-    api.playerRemoveFog = &playerRemoveFog;
-    api.playerSetInputPermission = &playerSetInputPermission;
-    api.playerInputPermission = &playerInputPermission;
-    api.playerPlayMusic = &playerPlayMusic;
-    api.playerStopMusic = &playerStopMusic;
-    api.playerInputMode = &playerInputMode;
-    api.playerButtonPressed = &playerButtonPressed;
-    api.playerMovementVector = &playerMovementVector;
-    api.playerExperience = &playerExperience;
-    api.playerAddExperience = &playerAddExperience;
-    api.playerAddLevels = &playerAddLevels;
-    api.playerChatStyle = &playerChatStyle;
-    api.playerSetChatStyle = &playerSetChatStyle;
+    api.playerSendTitleTimed = FALCON_API_GUARD(playerSendTitleTimed);
+    api.playerSendText = FALCON_API_GUARD(playerSendText);
+    api.playerSendToast = FALCON_API_GUARD(playerSendToast);
+    api.playerSetHudVisible = FALCON_API_GUARD(playerSetHudVisible);
+    api.playerIsHudElementHidden = FALCON_API_GUARD(playerIsHudElementHidden);
+    api.playerPushFog = FALCON_API_GUARD(playerPushFog);
+    api.playerPopFog = FALCON_API_GUARD(playerPopFog);
+    api.playerRemoveFog = FALCON_API_GUARD(playerRemoveFog);
+    api.playerSetInputPermission = FALCON_API_GUARD(playerSetInputPermission);
+    api.playerInputPermission = FALCON_API_GUARD(playerInputPermission);
+    api.playerPlayMusic = FALCON_API_GUARD(playerPlayMusic);
+    api.playerStopMusic = FALCON_API_GUARD(playerStopMusic);
+    api.playerInputMode = FALCON_API_GUARD(playerInputMode);
+    api.playerButtonPressed = FALCON_API_GUARD(playerButtonPressed);
+    api.playerMovementVector = FALCON_API_GUARD(playerMovementVector);
+    api.playerExperience = FALCON_API_GUARD(playerExperience);
+    api.playerAddExperience = FALCON_API_GUARD(playerAddExperience);
+    api.playerAddLevels = FALCON_API_GUARD(playerAddLevels);
+    api.playerChatStyle = FALCON_API_GUARD(playerChatStyle);
+    api.playerSetChatStyle = FALCON_API_GUARD(playerSetChatStyle);
 }

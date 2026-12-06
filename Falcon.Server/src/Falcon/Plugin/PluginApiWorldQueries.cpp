@@ -29,7 +29,6 @@
 using namespace PluginApiHelpers;
 
 namespace {
-    constexpr int32_t CHUNK_SIZE = 16;
     constexpr uint32_t MAX_DIFFICULTY = FALCON_DIFFICULTY_HARD;
 
     Vector3f toVector3f(const FalconVec3 &value) {
@@ -140,7 +139,7 @@ namespace {
         return 1;
     }
 
-    // every live entity and spawned player of the level
+    // every live entity, spawned player and item on the ground of the level, as levelEntity lists them
     template<typename Visitor>
     void forEachEntity(const Level &target, Visitor &&visit) {
         for (auto &entry: owner().getActorMap()) {
@@ -150,6 +149,10 @@ namespace {
         for (auto &entry: owner().getPlayers()) {
             if (entry.second.isSpawned() && entry.second.isIn(target))
                 visit(static_cast<Actor &>(entry.second));
+        }
+        for (const auto &item: owner().getItemEntities()) {
+            if (!item->isRemoved() && item->isIn(target))
+                visit(static_cast<Actor &>(*item));
         }
     }
 
@@ -264,8 +267,9 @@ namespace {
         World &world = owner().getWorldOf(target);
         TickingAreaManager &areas = world.getTickingAreas();
         TickingArea area = TickingArea::box(Vector3i(from.x, from.y, from.z), Vector3i(to.x, to.y, to.z));
-        const int64_t chunks = (int64_t) ((area.mMaxX - area.mMinX + 1) / CHUNK_SIZE)
-                               * ((area.mMaxZ - area.mMinZ + 1) / CHUNK_SIZE);
+        // the chunks the box touches, a partly covered one included
+        const int64_t chunks = ((int64_t) (area.mMaxX >> 4) - (area.mMinX >> 4) + 1)
+                               * ((int64_t) (area.mMaxZ >> 4) - (area.mMinZ >> 4) + 1);
         if (chunks > TickingAreaManager::MAX_CHUNKS || areas.getAreas().size() >= TickingAreaManager::MAX_AREAS
             || areas.hasName(name))
             return 0;
@@ -428,27 +432,27 @@ namespace {
 }
 
 void PluginServerApi::fillWorldQueries(FalconServerApi &api) {
-    api.structureSave = &structureSave;
-    api.structureDelete = &structureDelete;
-    api.structureCount = &structureCount;
-    api.structureId = &structureId;
-    api.lootFromTable = &lootFromTable;
-    api.lootFromBlock = &lootFromBlock;
-    api.lootFromEntityType = &lootFromEntityType;
-    api.levelGameRuleCount = &levelGameRuleCount;
-    api.levelGameRuleName = &levelGameRuleName;
-    api.levelGameRule = &levelGameRule;
-    api.levelSetGameRule = &levelSetGameRule;
-    api.serverDifficulty = &serverDifficulty;
-    api.serverSetDifficulty = &serverSetDifficulty;
-    api.levelBiome = &levelBiome;
-    api.levelRaycastBlock = &levelRaycastBlock;
-    api.levelRaycastEntity = &levelRaycastEntity;
-    api.levelEntitiesInBox = &levelEntitiesInBox;
-    api.levelCollisionBoxes = &levelCollisionBoxes;
-    api.levelPlaceStructure = &levelPlaceStructure;
-    api.levelAddTickingArea = &levelAddTickingArea;
-    api.levelRemoveTickingArea = &levelRemoveTickingArea;
-    api.levelTickingAreaCount = &levelTickingAreaCount;
-    api.levelTickingAreaName = &levelTickingAreaName;
+    api.structureSave = FALCON_API_GUARD(structureSave);
+    api.structureDelete = FALCON_API_GUARD(structureDelete);
+    api.structureCount = FALCON_API_GUARD(structureCount);
+    api.structureId = FALCON_API_GUARD(structureId);
+    api.lootFromTable = FALCON_API_GUARD(lootFromTable);
+    api.lootFromBlock = FALCON_API_GUARD(lootFromBlock);
+    api.lootFromEntityType = FALCON_API_GUARD(lootFromEntityType);
+    api.levelGameRuleCount = FALCON_API_GUARD(levelGameRuleCount);
+    api.levelGameRuleName = FALCON_API_GUARD(levelGameRuleName);
+    api.levelGameRule = FALCON_API_GUARD(levelGameRule);
+    api.levelSetGameRule = FALCON_API_GUARD(levelSetGameRule);
+    api.serverDifficulty = FALCON_API_GUARD(serverDifficulty);
+    api.serverSetDifficulty = FALCON_API_GUARD(serverSetDifficulty);
+    api.levelBiome = FALCON_API_GUARD(levelBiome);
+    api.levelRaycastBlock = FALCON_API_GUARD(levelRaycastBlock);
+    api.levelRaycastEntity = FALCON_API_GUARD(levelRaycastEntity);
+    api.levelEntitiesInBox = FALCON_API_GUARD(levelEntitiesInBox);
+    api.levelCollisionBoxes = FALCON_API_GUARD(levelCollisionBoxes);
+    api.levelPlaceStructure = FALCON_API_GUARD(levelPlaceStructure);
+    api.levelAddTickingArea = FALCON_API_GUARD(levelAddTickingArea);
+    api.levelRemoveTickingArea = FALCON_API_GUARD(levelRemoveTickingArea);
+    api.levelTickingAreaCount = FALCON_API_GUARD(levelTickingAreaCount);
+    api.levelTickingAreaName = FALCON_API_GUARD(levelTickingAreaName);
 }

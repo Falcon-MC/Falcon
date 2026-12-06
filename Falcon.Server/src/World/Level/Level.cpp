@@ -17,6 +17,7 @@
 #include "World/Level/Block/BlockSupport.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "Core/Debug/BedrockLog.h"
+#include "Core/Threading/LiveSet.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
@@ -152,14 +153,28 @@ bool Level::hasExperiment(const std::string &name) const {
     return std::find(mExperiments.begin(), mExperiments.end(), name) != mExperiments.end();
 }
 
+namespace {
+    // never freed: a level owned by a static can outlive any static set
+    LiveSet<Level> &liveLevels() {
+        static auto *levels = new LiveSet<Level>();
+        return *levels;
+    }
+}
+
+bool Level::exists(const Level *level) {
+    return liveLevels().contains(level);
+}
+
 Level::Level(const std::string &name, int viewDistance, int64_t seed, DimensionType dimension)
         : mName(name), mViewDistance(viewDistance), mSeed(seed), mDimension(dimension),
           mGenerator(DimensionFactory::createGenerator(dimension, seed)), mLiquidPhysics(*this),
           mActorRegistry(std::make_unique<entt::registry>()) {
     mActorRegistry->ctx().emplace<std::shared_ptr<ActorRegistryLifetime>>(std::make_shared<ActorRegistryLifetime>());
+    liveLevels().add(this);
 }
 
 Level::~Level() {
+    liveLevels().remove(this);
     mActorRegistry->ctx().get<std::shared_ptr<ActorRegistryLifetime>>().reset();
     _detachActors();
     RedstoneSystem::forgetLevel(*this);

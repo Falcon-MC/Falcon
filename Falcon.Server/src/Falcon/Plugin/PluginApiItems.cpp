@@ -86,7 +86,7 @@ namespace {
         ItemStack stack = owner().createItemStack(identifier, amount);
         if (stack.isAir())
             return nullptr;
-        return toHandle(new ItemStack(std::move(stack)));
+        return PluginApiGuard::adopt(new ItemStack(std::move(stack)));
     }
 
     FalconItem *itemCopy(FalconItem *handle) {
@@ -95,8 +95,10 @@ namespace {
         return copyOf(*item(handle));
     }
 
+    // only what the plugin owns: an item an event or a callback lends belongs to the server
     void itemDestroy(FalconItem *handle) {
-        delete item(handle);
+        if (handle != nullptr && !PluginApiGuard::release(handle))
+            PluginApiGuard::refuse("itemDestroy", PluginApiGuard::Refusal::NotOwner);
     }
 
     int itemIsEmpty(FalconItem *handle) {
@@ -109,7 +111,7 @@ namespace {
     const char *itemIdentifier(FalconItem *handle) {
         if (handle == nullptr || item(handle)->isAir())
             return "minecraft:air";
-        return hold(item(handle)->mDefinition->getIdentifier());
+        return intern(item(handle)->mDefinition->getIdentifier());
     }
 
     uint32_t itemCount(FalconItem *handle) {
@@ -429,42 +431,42 @@ namespace {
 }
 
 void PluginServerApi::fillItems(FalconServerApi &api) {
-    api.itemFlag = &itemFlag;
-    api.itemSetFlag = &itemSetFlag;
-    api.itemLockMode = &itemLockMode;
-    api.itemSetLockMode = &itemSetLockMode;
-    api.itemBlockListCount = &itemBlockListCount;
-    api.itemBlockListAt = &itemBlockListAt;
-    api.itemSetBlockList = &itemSetBlockList;
-    api.itemDyeColor = &itemDyeColor;
-    api.itemSetDyeColor = &itemSetDyeColor;
-    api.itemCanEnchant = &itemCanEnchant;
-    api.itemCreate = &itemCreate;
-    api.itemNetworkId = &itemNetworkId;
-    api.itemCopy = &itemCopy;
-    api.itemDestroy = &itemDestroy;
-    api.itemIsEmpty = &itemIsEmpty;
-    api.itemIdentifier = &itemIdentifier;
-    api.itemCount = &itemCount;
-    api.itemSetCount = &itemSetCount;
-    api.itemDamage = &itemDamage;
-    api.itemSetDamage = &itemSetDamage;
-    api.itemCustomName = &itemCustomName;
-    api.itemSetCustomName = &itemSetCustomName;
-    api.itemLoreCount = &itemLoreCount;
-    api.itemLore = &itemLore;
-    api.itemSetLore = &itemSetLore;
-    api.itemEnchantmentLevel = &itemEnchantmentLevel;
-    api.itemSetEnchantmentLevel = &itemSetEnchantmentLevel;
-    api.playerInventorySize = &playerInventorySize;
-    api.playerInventoryItem = &playerInventoryItem;
-    api.playerSetInventoryItem = &playerSetInventoryItem;
-    api.playerGiveItem = &playerGiveItem;
-    api.playerSelectedSlot = &playerSelectedSlot;
-    api.playerSetSelectedSlot = &playerSetSelectedSlot;
-    api.playerArmorItem = &playerArmorItem;
-    api.playerSetArmorItem = &playerSetArmorItem;
-    api.playerOffhandItem = &playerOffhandItem;
-    api.playerSetOffhandItem = &playerSetOffhandItem;
-    api.playerClearInventory = &playerClearInventory;
+    api.itemFlag = FALCON_API_GUARD(itemFlag);
+    api.itemSetFlag = FALCON_API_GUARD(itemSetFlag);
+    api.itemLockMode = FALCON_API_GUARD(itemLockMode);
+    api.itemSetLockMode = FALCON_API_GUARD(itemSetLockMode);
+    api.itemBlockListCount = FALCON_API_GUARD(itemBlockListCount);
+    api.itemBlockListAt = FALCON_API_GUARD(itemBlockListAt);
+    api.itemSetBlockList = FALCON_API_GUARD(itemSetBlockList);
+    api.itemDyeColor = FALCON_API_GUARD(itemDyeColor);
+    api.itemSetDyeColor = FALCON_API_GUARD(itemSetDyeColor);
+    api.itemCanEnchant = FALCON_API_GUARD(itemCanEnchant);
+    api.itemCreate = FALCON_API_GUARD(itemCreate);
+    api.itemNetworkId = FALCON_API_GUARD(itemNetworkId);
+    api.itemCopy = FALCON_API_GUARD(itemCopy);
+    api.itemDestroy = FALCON_API_ANY_THREAD(itemDestroy);
+    api.itemIsEmpty = FALCON_API_GUARD_OR(itemIsEmpty, 1);
+    api.itemIdentifier = FALCON_API_GUARD(itemIdentifier);
+    api.itemCount = FALCON_API_GUARD(itemCount);
+    api.itemSetCount = FALCON_API_GUARD(itemSetCount);
+    api.itemDamage = FALCON_API_GUARD(itemDamage);
+    api.itemSetDamage = FALCON_API_GUARD(itemSetDamage);
+    api.itemCustomName = FALCON_API_GUARD(itemCustomName);
+    api.itemSetCustomName = FALCON_API_GUARD(itemSetCustomName);
+    api.itemLoreCount = FALCON_API_GUARD(itemLoreCount);
+    api.itemLore = FALCON_API_GUARD(itemLore);
+    api.itemSetLore = FALCON_API_GUARD(itemSetLore);
+    api.itemEnchantmentLevel = FALCON_API_GUARD(itemEnchantmentLevel);
+    api.itemSetEnchantmentLevel = FALCON_API_GUARD(itemSetEnchantmentLevel);
+    api.playerInventorySize = FALCON_API_GUARD(playerInventorySize);
+    api.playerInventoryItem = FALCON_API_GUARD(playerInventoryItem);
+    api.playerSetInventoryItem = FALCON_API_GUARD(playerSetInventoryItem);
+    api.playerGiveItem = FALCON_API_GUARD(playerGiveItem);
+    api.playerSelectedSlot = FALCON_API_GUARD(playerSelectedSlot);
+    api.playerSetSelectedSlot = FALCON_API_GUARD(playerSetSelectedSlot);
+    api.playerArmorItem = FALCON_API_GUARD(playerArmorItem);
+    api.playerSetArmorItem = FALCON_API_GUARD(playerSetArmorItem);
+    api.playerOffhandItem = FALCON_API_GUARD(playerOffhandItem);
+    api.playerSetOffhandItem = FALCON_API_GUARD(playerSetOffhandItem);
+    api.playerClearInventory = FALCON_API_GUARD(playerClearInventory);
 }

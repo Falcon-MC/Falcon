@@ -23,6 +23,7 @@
 #include "World/Item/ItemData.h"
 
 #include <algorithm>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -147,9 +148,9 @@ namespace {
     const char *levelGetBlock(FalconLevel *handle, FalconBlockPos position) {
         Level *value = level(handle);
         if (!isInside(*value, position))
-            return hold("minecraft:air");
+            return BlockNames::AIR;
 
-        return hold(value->getBlockState(position.x, position.y, position.z).mName);
+        return intern(value->getBlockState(position.x, position.y, position.z).mName);
     }
 
     std::string blockPropertiesToJson(const BlockState &state) {
@@ -213,7 +214,7 @@ namespace {
         const BlockState state = value->getBlockStateAtLayer(at.x, at.y, at.z, (int) layer);
         if (statesJson != nullptr)
             *statesJson = hold(blockPropertiesToJson(state));
-        return hold(state.mName);
+        return intern(state.mName);
     }
 
     int levelSetBlockLayer(FalconLevel *handle, FalconBlockPos position, uint32_t layer,
@@ -395,7 +396,10 @@ namespace {
         if (handle == nullptr || dropped == nullptr)
             return nullptr;
 
-        const ItemStack copy = *item(dropped);
+        // without the network id of the slot it was copied from
+        const ItemStack copy = valueOf(dropped);
+        if (copy.isAir())
+            return nullptr;
         const Vector3f initialMotion = motion == nullptr ? ItemActorHandler::randomDropMotion() : toVector3f(*motion);
         return toHandle(static_cast<Actor *>(owner().dropItem(*level(handle), toVector3f(position), copy,
                                                               initialMotion, pickupDelay)));
@@ -607,42 +611,42 @@ namespace {
 }
 
 void PluginServerApi::fillWorld(FalconServerApi &api) {
-    api.levelFillBlocks = &levelFillBlocks;
-    api.levelCloneBlocks = &levelCloneBlocks;
-    api.levelGetBlocks = &levelGetBlocks;
-    api.levelLightLevel = &levelLightLevel;
-    api.serverLevel = &serverLevel;
-    api.levelDimension = &levelDimension;
-    api.levelName = &levelName;
-    api.levelGetBlock = &levelGetBlock;
-    api.levelGetBlockStates = &levelGetBlockStates;
-    api.levelSetBlock = &levelSetBlock;
-    api.levelGetBlockLayer = &levelGetBlockLayer;
-    api.levelSetBlockLayer = &levelSetBlockLayer;
-    api.serverBlockNetworkId = &serverBlockNetworkId;
-    api.serverItemInfo = &serverItemInfo;
-    api.serverBlockInfo = &serverBlockInfo;
-    api.levelBreakBlock = &levelBreakBlock;
-    api.levelIsChunkLoaded = &levelIsChunkLoaded;
-    api.levelLoadChunk = &levelLoadChunk;
-    api.levelHighestBlockY = &levelHighestBlockY;
-    api.levelTime = &levelTime;
-    api.levelSetTime = &levelSetTime;
-    api.levelIsRaining = &levelIsRaining;
-    api.levelSetRaining = &levelSetRaining;
-    api.levelIsThundering = &levelIsThundering;
-    api.levelSetThundering = &levelSetThundering;
-    api.levelSpawnPosition = &levelSpawnPosition;
-    api.levelSetSpawnPosition = &levelSetSpawnPosition;
-    api.levelSpawnEntity = &levelSpawnEntity;
-    api.levelDropItem = &levelDropItem;
-    api.levelSpawnItem = &levelSpawnItem;
-    api.levelStrikeLightning = &levelStrikeLightning;
-    api.levelCreateExplosion = &levelCreateExplosion;
-    api.serverWorldCount = &serverWorldCount;
-    api.serverWorldName = &serverWorldName;
-    api.serverDefaultWorldName = &serverDefaultWorldName;
-    api.worldLevel = &worldLevel;
-    api.serverLoadWorld = &serverLoadWorld;
-    api.serverUnloadWorld = &serverUnloadWorld;
+    api.levelFillBlocks = FALCON_API_GUARD(levelFillBlocks);
+    api.levelCloneBlocks = FALCON_API_GUARD(levelCloneBlocks);
+    api.levelGetBlocks = FALCON_API_GUARD(levelGetBlocks);
+    api.levelLightLevel = FALCON_API_GUARD(levelLightLevel);
+    api.serverLevel = FALCON_API_GUARD(serverLevel);
+    api.levelDimension = FALCON_API_GUARD(levelDimension);
+    api.levelName = FALCON_API_GUARD(levelName);
+    api.levelGetBlock = FALCON_API_GUARD(levelGetBlock);
+    api.levelGetBlockStates = FALCON_API_GUARD(levelGetBlockStates);
+    api.levelSetBlock = FALCON_API_GUARD(levelSetBlock);
+    api.levelGetBlockLayer = FALCON_API_GUARD(levelGetBlockLayer);
+    api.levelSetBlockLayer = FALCON_API_GUARD(levelSetBlockLayer);
+    api.serverBlockNetworkId = FALCON_API_GUARD(serverBlockNetworkId);
+    api.serverItemInfo = FALCON_API_GUARD(serverItemInfo);
+    api.serverBlockInfo = FALCON_API_GUARD(serverBlockInfo);
+    api.levelBreakBlock = FALCON_API_GUARD(levelBreakBlock);
+    api.levelIsChunkLoaded = FALCON_API_GUARD(levelIsChunkLoaded);
+    api.levelLoadChunk = FALCON_API_GUARD(levelLoadChunk);
+    api.levelHighestBlockY = FALCON_API_GUARD_OR(levelHighestBlockY, std::numeric_limits<int32_t>::min());
+    api.levelTime = FALCON_API_GUARD(levelTime);
+    api.levelSetTime = FALCON_API_GUARD(levelSetTime);
+    api.levelIsRaining = FALCON_API_GUARD(levelIsRaining);
+    api.levelSetRaining = FALCON_API_GUARD(levelSetRaining);
+    api.levelIsThundering = FALCON_API_GUARD(levelIsThundering);
+    api.levelSetThundering = FALCON_API_GUARD(levelSetThundering);
+    api.levelSpawnPosition = FALCON_API_GUARD(levelSpawnPosition);
+    api.levelSetSpawnPosition = FALCON_API_GUARD(levelSetSpawnPosition);
+    api.levelSpawnEntity = FALCON_API_GUARD(levelSpawnEntity);
+    api.levelDropItem = FALCON_API_GUARD(levelDropItem);
+    api.levelSpawnItem = FALCON_API_GUARD(levelSpawnItem);
+    api.levelStrikeLightning = FALCON_API_GUARD(levelStrikeLightning);
+    api.levelCreateExplosion = FALCON_API_GUARD(levelCreateExplosion);
+    api.serverWorldCount = FALCON_API_GUARD(serverWorldCount);
+    api.serverWorldName = FALCON_API_GUARD(serverWorldName);
+    api.serverDefaultWorldName = FALCON_API_GUARD(serverDefaultWorldName);
+    api.worldLevel = FALCON_API_GUARD(worldLevel);
+    api.serverLoadWorld = FALCON_API_GUARD(serverLoadWorld);
+    api.serverUnloadWorld = FALCON_API_GUARD(serverUnloadWorld);
 }
