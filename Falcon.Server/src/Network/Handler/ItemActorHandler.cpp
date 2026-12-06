@@ -3,6 +3,7 @@
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Level/Block/BlockCollisionShapes.h"
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/BlockShape.h"
 #include "World/Level/Block/ContainerBlock.h"
@@ -28,6 +29,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -309,26 +311,35 @@ add.mMetadata.mEntries.push_back(flags3);
         network.sendToMany(viewers, remove, owner.getCodecContext());
     }
 
-    bool hasSupportBelow(ServerNetworkHandler &owner, const ItemActor &actor) {
-        const Vector3f &position = actor.getPosition();
+    std::optional<float> itemFloor(Level &level, const ItemActor &actor, int32_t x, int32_t y, int32_t z) {
+        const BlockState *state = level.peekBlockPtr(x, y, z);
+        if (state == nullptr || state->mName == BlockNames::AIR)
+            return std::nullopt;
 
-        return owner.getLevelFor(actor).isSolidAt((int32_t) std::floor(position.x),
-                                                  (int32_t) std::floor(position.y - ITEM_GROUND_PROBE_DEPTH),
-                                                  (int32_t) std::floor(position.z));
+        const Block *block = VanillaBlocks::fromIdentifier(state->mName);
+        if (block == nullptr || !block->shapesCollisionPerActor()) {
+            if (const auto *boxes = BlockCollisionShapes::find(*state)) {
+                if (boxes->empty())
+                    return std::nullopt;
+                return (float) y + std::ranges::max(*boxes, {}, &AxisAlignedBB::mMaxY).mMaxY;
+            }
+        }
+
+        const AxisAlignedBB shape = BlockShape::getRelativeShape(*state, &actor);
+        return shape.isEmpty() ? std::nullopt : std::optional((float) y + shape.mMaxY);
     }
 
-    // top an item rests on in a solid cell: a snow layer's look, the cell top for other blocks
-    float itemFloor(Level &level, const ItemActor &actor, int32_t x, int32_t y, int32_t z) {
-        const BlockState *state = level.peekBlockPtr(x, y, z);
-        const Block *block = state == nullptr ? nullptr : VanillaBlocks::fromIdentifier(state->mName);
-        if (block == nullptr || !block->shapesCollisionPerActor())
-            return (float) (y + 1);
-
-        return (float) y + BlockShape::getRelativeShape(*state, &actor).mMaxY;
+    bool hasSupportBelow(Level &level, const ItemActor &actor) {
+        const Vector3f &position = actor.getPosition();
+        const float probeY = position.y - ITEM_GROUND_PROBE_DEPTH;
+        const auto top = itemFloor(level, actor, (int32_t) std::floor(position.x), (int32_t) std::floor(probeY),
+                                   (int32_t) std::floor(position.z));
+        return top && *top >= probeY;
     }
 
     bool blocksItem(Level &level, const ItemActor &actor, int32_t x, int32_t y, int32_t z, float feetY) {
-        return level.isSolidAt(x, y, z) && feetY < itemFloor(level, actor, x, y, z);
+        const auto top = itemFloor(level, actor, x, y, z);
+        return top && feetY < *top;
     }
 
     // a snow layer grown under a resting item lifts it to its new look
@@ -343,11 +354,11 @@ add.mMetadata.mEntries.push_back(flags3);
         if (block == nullptr || !block->shapesCollisionPerActor())
             return;
 
-        const float top = itemFloor(level, actor, x, y, z);
-        if (position.y >= top)
+        const auto top = itemFloor(level, actor, x, y, z);
+        if (!top || position.y >= *top)
             return;
 
-        position.y = top;
+        position.y = *top;
         actor.setPosition(position);
         broadcastItemActorMove(owner, actor);
     }
@@ -359,14 +370,14 @@ add.mMetadata.mEntries.push_back(flags3);
 
         Level &level = owner.getLevelFor(actor);
         const Vector3f position = actor.getPosition();
-        // an item waits at the edge of the loaded chunks: neither its rest nor its fall makes the terrain beyond
+        // keep the item in loaded terrain without suspending a fall at a chunk edge
         const int32_t fromChunkX = (int32_t) std::floor(position.x) >> 4;
         const int32_t fromChunkZ = (int32_t) std::floor(position.z) >> 4;
         if (!level.isChunkResident(fromChunkX, fromChunkZ))
             return;
 
         if (actor.isOnGround()) {
-            if (hasSupportBelow(owner, actor)) {
+            if (hasSupportBelow(level, actor)) {
                 liftOutOfLayer(owner, actor);
                 return;
             }
@@ -377,10 +388,15 @@ add.mMetadata.mEntries.push_back(flags3);
         Vector3f motion = actor.getMotion();
         const int32_t toChunkX = (int32_t) std::floor(position.x + motion.x) >> 4;
         const int32_t toChunkZ = (int32_t) std::floor(position.z + motion.z) >> 4;
-        if ((toChunkX != fromChunkX || toChunkZ != fromChunkZ)
-            && (!level.isChunkResident(toChunkX, fromChunkZ) || !level.isChunkResident(fromChunkX, toChunkZ)
-                || !level.isChunkResident(toChunkX, toChunkZ)))
-            return;
+        if (toChunkX != fromChunkX && !level.isChunkResident(toChunkX, fromChunkZ))
+            motion.x = 0.0f;
+        if (toChunkZ != fromChunkZ && !level.isChunkResident(fromChunkX, toChunkZ))
+            motion.z = 0.0f;
+        if (motion.x != 0.0f && motion.z != 0.0f && toChunkX != fromChunkX && toChunkZ != fromChunkZ
+            && !level.isChunkResident(toChunkX, toChunkZ)) {
+            motion.x = 0.0f;
+            motion.z = 0.0f;
+        }
 
         motion.y -= ITEM_GRAVITY;
 
@@ -432,30 +448,26 @@ add.mMetadata.mEntries.push_back(flags3);
         const int32_t blockZ = (int32_t) std::floor(next.z);
         const int32_t blockY = (int32_t) std::floor(next.y);
 
-        bool solid = level.isSolidAt(blockX, blockY, blockZ);
-        float landing = solid ? itemFloor(level, actor, blockX, blockY, blockZ) : 0.0f;
+        auto landing = itemFloor(level, actor, blockX, blockY, blockZ);
         int32_t landingY = blockY;
         // a fall can cross a low floor such as a snow layer's look in one tick: land on the first one crossed
         if (motion.y < 0.0f) {
             for (int32_t y = (int32_t) std::floor(position.y); y > blockY; --y) {
-                if (!level.isSolidAt(blockX, y, blockZ))
-                    continue;
-                const float floor = itemFloor(level, actor, blockX, y, blockZ);
-                if (position.y >= floor && next.y < floor) {
-                    solid = true;
+                const auto floor = itemFloor(level, actor, blockX, y, blockZ);
+                if (floor && position.y >= *floor && next.y < *floor) {
                     landing = floor;
                     landingY = y;
                     break;
                 }
             }
         }
-        if (motion.y < 0.0f && solid && next.y < landing) {
+        if (motion.y < 0.0f && landing && next.y < *landing) {
             if (hits(blockX, landingY, blockZ))
                 return;
-            next.y = landing;
+            next.y = *landing;
             motion = Vector3f(0.0f, 0.0f, 0.0f);
             actor.setOnGround(true);
-        } else if (motion.y > 0.0f && solid) {
+        } else if (motion.y > 0.0f && landing && next.y < *landing) {
             if (hits(blockX, blockY, blockZ))
                 return;
             next.y = position.y;

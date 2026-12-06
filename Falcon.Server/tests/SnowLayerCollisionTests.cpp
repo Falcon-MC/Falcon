@@ -84,6 +84,31 @@ namespace {
         return std::fabs(value - expected) < 1.0e-4f;
     }
 
+    void checkItemTerrain() {
+        ServerNetworkHandler owner("Item terrain", "", 1);
+        Level &level = owner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
+        level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+        BlockState slab("minecraft:smooth_stone_slab");
+        slab.mStates.putString("minecraft:vertical_half", "bottom");
+        level.setBlockState(2, 60, 2, BlockState("minecraft:stone"));
+        level.setBlockState(2, 61, 2, slab);
+        level.setBlockState(15, 60, 2, BlockState("minecraft:stone"));
+        ItemActor *overSlab =
+                owner.dropItem(level, Vector3f(2.5f, 64.0f, 2.5f), owner.createItemStack("minecraft:diamond", 1),
+                               Vector3f(0.0f, 0.0f, 0.0f), 0);
+        ItemActor *atEdge =
+                owner.dropItem(level, Vector3f(15.9f, 64.0f, 2.5f), owner.createItemStack("minecraft:emerald", 1),
+                               Vector3f(0.2f, 0.2f, 0.0f), 0);
+        require(overSlab != nullptr && atEdge != nullptr, "could not drop the items");
+        for (int tick = 0; tick < 40; ++tick)
+            ItemActorHandler::tickItemActors(owner);
+        require(overSlab->isOnGround() && closeTo(overSlab->getPosition().y, 61.5f),
+                "an item did not land on the height of a bottom slab");
+        require(atEdge->isOnGround() && closeTo(atEdge->getPosition().y, 61.0f) && atEdge->getPosition().x < 16,
+                "an item thrown across an unloaded edge did not fall in the loaded chunk");
+        require(!level.isChunkResident(1, 0), "the edge drop loaded its neighbour");
+    }
+
     ItemActor *settle(ServerNetworkHandler &owner, Level &level, const Vector3f &position) {
         ItemActor *item = owner.dropItem(level, position, owner.createItemStack("minecraft:diamond", 1),
                                          Vector3f(0.0f, 0.0f, 0.0f), 0);
@@ -217,6 +242,7 @@ int main() {
         EntityDefinitions::initialize();
         checkShapes();
         checkItemLanding();
+        checkItemTerrain();
         checkPowderSnow();
     } catch (const std::exception &exception) {
         std::cout << "Snow layer collision check failed: " << exception.what() << '\n';
