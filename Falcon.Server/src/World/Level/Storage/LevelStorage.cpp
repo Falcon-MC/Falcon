@@ -319,12 +319,13 @@ void LevelStorage::close() {
     mFilterPolicy.reset();
 }
 
-void LevelStorage::beginBatch() {
+bool LevelStorage::beginBatch() {
     if (mDb == nullptr || mBatch != nullptr)
-        return;
+        return false;
 
     mBatch = std::make_shared<leveldb::WriteBatch>();
     mBatchThread.store(std::this_thread::get_id(), std::memory_order_relaxed);
+    return true;
 }
 
 bool LevelStorage::commitBatch() {
@@ -341,6 +342,14 @@ bool LevelStorage::commitBatch() {
     if (!status.ok())
         LOG_WARN(LogAreaID::Server, "Could not save the entities of the loaded chunks: %s", status.ToString().c_str());
     return _recordWrite(status.ok());
+}
+
+void LevelStorage::discardBatch() {
+    if (!_isBatching())
+        return;
+
+    mBatchThread.store(std::thread::id(), std::memory_order_relaxed);
+    mBatch.reset();
 }
 
 leveldb::ReadOptions LevelStorage::_readOptions() const {
@@ -829,6 +838,15 @@ bool LevelStorage::eraseEntity(int64_t uniqueId) {
     const leveldb::Status status =
             dbDelete(*mDb, leveldb::WriteOptions(), ACTOR_PREFIX + _makeActorStorageId(uniqueId));
     return _recordWrite(status.ok() || status.IsNotFound());
+}
+
+bool LevelStorage::eraseEntities(const std::vector<int64_t> &uniqueIds) {
+    if (mDb == nullptr)
+        return false;
+    leveldb::WriteBatch batch;
+    for (const int64_t uniqueId: uniqueIds)
+        batch.Delete(ACTOR_PREFIX + _makeActorStorageId(uniqueId));
+    return _recordWrite(dbWrite(*mDb, leveldb::WriteOptions(), &batch).ok());
 }
 
 bool LevelStorage::hasEntity(int64_t uniqueId) const {

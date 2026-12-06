@@ -149,7 +149,7 @@ namespace {
             if (player.isSpawned() && !player.isDead() && player.isIn(level) && inside(player.getPosition()))
                 found.push_back(&player);
         }
-        for (auto &entry: owner.getActors()) {
+        for (auto &entry: owner.getActorMap()) {
             ServerActor *actor = entry.second.get();
             if (actor != nullptr && !actor->isDead() && actor->isIn(level) && inside(actor->getPosition()))
                 found.push_back(actor);
@@ -236,7 +236,7 @@ void DetectorSystem::tick(ServerNetworkHandler &owner, Level &level, bool actorI
         if (player.isSpawned() && !player.isDead() && player.isIn(level))
             visit(player);
     }
-    for (auto &entry: owner.getActors()) {
+    for (auto &entry: owner.getActorMap()) {
         if (!actorInWire)
             break;
         ServerActor *actor = entry.second.get();

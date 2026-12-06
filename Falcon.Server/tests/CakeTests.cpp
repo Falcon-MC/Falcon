@@ -51,6 +51,9 @@ namespace {
             mLevel->setOwner(&mOwner);
             for (int32_t x = 1; x <= 3; x++) {
                 for (int32_t z = -1; z <= 1; z++) {
+                    // the opened world has generated the chunk its random seed spawns in, and an existing chunk wins
+                    // the insert
+                    mLevel->dropChunk(x, z);
                     mLevel->insertChunk(LevelChunk(x, z)).setPopulated(true);
                     mLevel->getBlockActors().loadChunk(x, z, {}, mOwner.getCodecContext());
                 }
@@ -65,7 +68,7 @@ namespace {
             // the player sees these chunks, so what they are sent can be read
             for (int32_t x = 1; x <= 3; x++) {
                 for (int32_t z = -1; z <= 1; z++)
-                    player.getSentChunks().insert(((int64_t) x << 32) | (uint32_t) z);
+                    player.rememberSentChunk(((int64_t) x << 32) | (uint32_t) z);
             }
             mPlayer = &player;
         }

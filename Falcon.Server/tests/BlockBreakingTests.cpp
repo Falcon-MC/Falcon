@@ -53,6 +53,37 @@ namespace {
         require(both.getServerAuthoritativeBlockBreakingRangeScalar() == 1.75f, "Alias precedence differs");
     }
 
+    // dirt by hand: 0.75 s, 15 ticks on the ground; airborne or swimming, the client's rate is a fifth of that. A
+    // break the client finishes on the tick it jumps or enters water earned its progress before that tick, so the
+    // finish is held to the fastest time, while the progress check still refuses a break that hasn't earned enough
+    void checkFinishState(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &block) {
+        const auto level = [&]() -> Level & { return owner.getLevelFor(player); };
+        const double groundRate = 1.0 / 15.0;
+        const double slowRate = 1.0 / 75.0;
+        // ticks since the start, progress earned, and the state on the finishing tick
+        const auto finish = [&](int64_t elapsed, double progress, bool onGround, bool swimming) {
+            level().setBlockState(block.x, block.y, block.z, BlockState("minecraft:dirt"));
+            player.setOnGround(onGround);
+            player.getFlags().set(ActorFlag::Swimming, swimming);
+            player.startBreakingBlock(block, 0, onGround && !swimming ? groundRate : slowRate,
+                                      owner.getCurrentTick() - elapsed);
+            player.addBreakProgress(progress);
+            BlockActionHandler::completeBreakingBlock(owner, player, block);
+            const bool broken = level().getBlockState(block.x, block.y, block.z).mName == "minecraft:air";
+            player.stopBreakingBlock();
+            player.setOnGround(true);
+            player.getFlags().set(ActorFlag::Swimming, false);
+            return broken;
+        };
+
+        require(finish(15, 1.0, true, false), "A full break on the ground was refused");
+        require(finish(15, 1.0, false, false), "A break finished on the tick of a jump was refused");
+        require(finish(15, 1.0, true, true), "A break finished on the tick of entering water was refused");
+        require(!finish(15, 0.5, false, false), "An airborne finish without enough progress was accepted");
+        require(!finish(15, 0.5, true, true), "A finish in water without enough progress was accepted");
+        require(!finish(5, 1.0, true, false), "A break finished before its fastest time was accepted");
+    }
+
     void checkMining(const std::filesystem::path &directory) {
         ServerNetworkHandler owner("Block regression", "", 1);
         NetworkIdentifier id;
@@ -107,6 +138,8 @@ namespace {
             require(level().getBlockState(block.x, block.y, block.z).mName == "minecraft:stone",
                     "Unstarted mining was accepted");
         }
+
+        checkFinishState(owner, player, block);
     }
 }
 

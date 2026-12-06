@@ -33,5 +33,5 @@ public:
     static float calculateCelestialAngle(int64_t time);
 
 private:
-    static void _computeSkyColumn(LevelChunk &chunk, int x, int z);
+    static void _computeSkyColumn(LevelChunk &chunk, int x, int z, bool writeOpenSky);
 };

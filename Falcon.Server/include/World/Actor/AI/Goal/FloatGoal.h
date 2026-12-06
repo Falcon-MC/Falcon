@@ -5,6 +5,7 @@
 class FloatGoal : public Goal {
 public:
     FloatGoal();
+    explicit FloatGoal(uint8_t controlFlags);
 
     bool canUse(ServerNetworkHandler &owner, MobActor &mob) override;
 

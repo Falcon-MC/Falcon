@@ -29,7 +29,7 @@
 #include "Protocol/Packets/CameraInstructionPacket.h"
 #include "Protocol/Packets/CameraShakePacket.h"
 #include "Protocol/Packets/ClientboundControlSchemeSetPacket.h"
-#include "Protocol/Types/CameraPresets.h"
+#include "Server/CameraPresetRegistry.h"
 #include "Core/Math/VectorMath.h"
 #include "World/Level/Block/BlockNames.h"
 
@@ -69,6 +69,34 @@ namespace {
         if (target.mServerActor != nullptr)
             return &target.mServerActor->getDynamicProperties();
         return nullptr;
+    }
+
+    struct EntityPropertyStore {
+        const std::vector<ActorPropertyDescription> *mSchema = nullptr;
+        ActorPropertyValues *mValues = nullptr;
+
+        const ActorPropertyDescription *find(const std::string &name) const {
+            return mSchema == nullptr ? nullptr : ActorPropertySchema::find(*mSchema, name);
+        }
+    };
+
+    EntityPropertyStore propertiesOf(const EntityTarget &target) {
+        EntityPropertyStore store;
+        if (target.mPlayer != nullptr) {
+            store.mSchema = ServerPlayer::getPropertySchema();
+            store.mValues = &target.mPlayer->getPropertyValues();
+        } else if (target.mServerActor != nullptr) {
+            store.mSchema = target.mServerActor->getPropertySchema();
+            store.mValues = &target.mServerActor->getPropertyValues();
+        }
+        return store;
+    }
+
+    void syncProperties(const EntityTarget &target) {
+        if (target.mPlayer != nullptr)
+            target.mApi->host().syncPlayerProperties(*target.mPlayer);
+        else if (target.mServerActor != nullptr)
+            target.mApi->host().syncActorProperties(*target.mServerActor);
     }
 
     std::vector<std::string> familiesOf(const EntityTarget &target) {
@@ -144,7 +172,7 @@ namespace {
         return matches;
     }
 
-    JSValue propertyValue(JSContext *ctx, ServerActor &actor, const ActorPropertyDescription &descriptor);
+    JSValue propertyValue(JSContext *ctx, const ActorPropertyValues &values, const ActorPropertyDescription &descriptor);
 
     bool propertiesMatch(JSContext *ctx, const EntityTarget &target, JSValueConst options) {
         JSValue list = JS_GetPropertyStr(ctx, options, "propertyOptions");
@@ -162,12 +190,11 @@ namespace {
                 const std::string id = toString(ctx, idValue);
                 const bool exclude = JS_ToBool(ctx, excludeValue) == 1;
 
-                const ActorPropertyDescription *descriptor = target.mServerActor == nullptr
-                                                                     ? nullptr
-                                                                     : target.mServerActor->findPropertyDescription(id);
+                const EntityPropertyStore store = propertiesOf(target);
+                const ActorPropertyDescription *descriptor = store.mValues == nullptr ? nullptr : store.find(id);
                 bool found = descriptor != nullptr;
                 if (found && !JS_IsUndefined(wanted)) {
-                    JSValue actual = propertyValue(ctx, *target.mServerActor, *descriptor);
+                    JSValue actual = propertyValue(ctx, *store.mValues, *descriptor);
                     found = compareProperty(ctx, wanted, actual);
                     JS_FreeValue(ctx, actual);
                 }
@@ -732,7 +759,7 @@ namespace {
             }
             hits.emplace_back(at, value);
         };
-        for (auto &entry: host.getActors()) {
+        for (auto &entry: host.getActorMap()) {
             ServerActor &actor = *entry.second;
             if (&actor != target.mActor && actor.isAlive() && actor.isIn(level))
                 consider(actor, target.mApi->makeActor(actor));
@@ -1326,51 +1353,45 @@ namespace {
 
     JSValue entityGetProperty(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
         const EntityTarget target = entityOf(ctx, thisVal);
-        if (argc < 1 || target.mServerActor == nullptr)
+        const EntityPropertyStore store = propertiesOf(target);
+        if (argc < 1 || store.mValues == nullptr)
             return JS_UNDEFINED;
 
-        const std::string name = toString(ctx, argv[0]);
-        const ActorPropertyDescription *descriptor = target.mServerActor->findPropertyDescription(name);
+        const ActorPropertyDescription *descriptor = store.find(toString(ctx, argv[0]));
         if (descriptor == nullptr)
             return JS_UNDEFINED;
 
-        return propertyValue(ctx, *target.mServerActor, *descriptor);
+        return propertyValue(ctx, *store.mValues, *descriptor);
     }
 
-    JSValue propertyValue(JSContext *ctx, ServerActor &actor, const ActorPropertyDescription &descriptor) {
+    JSValue propertyValue(JSContext *ctx, const ActorPropertyValues &values, const ActorPropertyDescription &descriptor) {
         const std::string &name = descriptor.mName;
         if (descriptor.mType == ActorPropertyDescription::Type::Float)
-            return JS_NewFloat64(ctx, actor.getFloatProperty(name, descriptor.mDefaultFloat));
+            return JS_NewFloat64(ctx, values.getFloat(name, descriptor.mDefaultFloat));
         if (descriptor.mType == ActorPropertyDescription::Type::Bool)
-            return JS_NewBool(ctx, actor.getIntProperty(name, descriptor.mDefaultInt) != 0);
+            return JS_NewBool(ctx, values.getInt(name, descriptor.mDefaultInt) != 0);
         if (descriptor.mType == ActorPropertyDescription::Type::Enum) {
-            const int32_t index = actor.getIntProperty(name, descriptor.mDefaultInt);
+            const int32_t index = values.getInt(name, descriptor.mDefaultInt);
             if (index >= 0 && index < (int32_t) descriptor.mEnumValues.size())
                 return string(ctx, descriptor.mEnumValues[index]);
             return JS_UNDEFINED;
         }
-        return JS_NewInt32(ctx, actor.getIntProperty(name, descriptor.mDefaultInt));
+        return JS_NewInt32(ctx, values.getInt(name, descriptor.mDefaultInt));
     }
 
     JSValue entityResetProperty(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
         const EntityTarget target = entityOf(ctx, thisVal);
-        if (argc < 1 || target.mServerActor == nullptr)
+        const EntityPropertyStore store = propertiesOf(target);
+        if (argc < 1 || store.mValues == nullptr)
             return JS_UNDEFINED;
 
-        const ActorPropertyDescription *descriptor = target.mServerActor->findPropertyDescription(
-                toString(ctx, argv[0]));
+        const ActorPropertyDescription *descriptor = store.find(toString(ctx, argv[0]));
         if (descriptor == nullptr)
             return JS_UNDEFINED;
 
-        ServerActor &actor = *target.mServerActor;
-        if (descriptor->mType == ActorPropertyDescription::Type::Float)
-            actor.setFloatProperty(descriptor->mName, descriptor->mDefaultFloat);
-        else if (descriptor->mType == ActorPropertyDescription::Type::Bool)
-            actor.setIntProperty(descriptor->mName, descriptor->mDefaultBool ? 1 : 0);
-        else
-            actor.setIntProperty(descriptor->mName, descriptor->mDefaultInt);
-        target.mApi->host().syncActorProperties(actor);
-        return propertyValue(ctx, actor, *descriptor);
+        store.mValues->reset(*descriptor);
+        syncProperties(target);
+        return propertyValue(ctx, *store.mValues, *descriptor);
     }
 
     JSValue invalidPropertyType(ScriptApi *api, const char *expected, int argument) {
@@ -1392,18 +1413,19 @@ namespace {
         const EntityTarget target = entityOf(ctx, thisVal);
         if (argc < 2 || !JS_IsString(argv[0]) || !(JS_IsNumber(argv[1]) || JS_IsBool(argv[1]) || JS_IsString(argv[1])))
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
-        if (target.mServerActor == nullptr)
+        const EntityPropertyStore store = propertiesOf(target);
+        if (store.mValues == nullptr)
             return JS_UNDEFINED;
 
         ScriptApi *api = target.mApi;
         const std::string name = toString(ctx, argv[0]);
-        const ActorPropertyDescription *descriptor = target.mServerActor->findPropertyDescription(name);
+        const ActorPropertyDescription *descriptor = store.find(name);
         if (descriptor == nullptr)
             return api->throwError("InvalidArgumentError", "Invalid value passed to argument [0]. Property \"" + name
                                                                    + "\" does not exist on Entity of type \""
                                                                    + target.mRef->mTypeId + "\".");
 
-        ServerActor &actor = *target.mServerActor;
+        ActorPropertyValues &values = *store.mValues;
         const JSValueConst value = argv[1];
         if (descriptor->mType == ActorPropertyDescription::Type::Int
             || descriptor->mType == ActorPropertyDescription::Type::Float) {
@@ -1416,26 +1438,26 @@ namespace {
                 const int32_t whole = (int32_t) read;
                 if (whole < descriptor->mMinInt || whole > descriptor->mMaxInt)
                     return propertyOutOfBounds(api, whole, descriptor->mMinInt, descriptor->mMaxInt);
-                actor.setIntProperty(name, whole);
+                values.setInt(name, whole);
             } else {
                 if (read < descriptor->mMinFloat || descriptor->mMaxFloat < read)
                     return propertyOutOfBounds(api, read, descriptor->mMinFloat, descriptor->mMaxFloat);
-                actor.setFloatProperty(name, read);
+                values.setFloat(name, read);
             }
         } else if (descriptor->mType == ActorPropertyDescription::Type::Bool) {
             if (!JS_IsBool(value))
                 return invalidPropertyType(api, "string property", 0);
-            actor.setIntProperty(name, JS_ToBool(ctx, value) == 1 ? 1 : 0);
+            values.setInt(name, JS_ToBool(ctx, value) == 1 ? 1 : 0);
         } else {
             if (!JS_IsString(value))
                 return invalidPropertyType(api, "string property", 0);
             const int32_t index = descriptor->findEnumIndex(toString(ctx, value));
             if (index < 0)
                 return invalidPropertyType(api, "enum property", 1);
-            actor.setIntProperty(name, index);
+            values.setInt(name, index);
         }
 
-        target.mApi->host().syncActorProperties(actor);
+        syncProperties(target);
         return JS_UNDEFINED;
     }
 
@@ -1954,11 +1976,25 @@ namespace {
         const ServerPlayer::CameraState &camera = target.mPlayer->getCameraState();
         if (!camera.mPresent)
             return target.mApi->throwError("EngineError", "An internal engine error occurred.");
-        const std::vector<int32_t> allowed = allowedControlSchemes(camera.mPreset);
+        const std::vector<CameraPreset> &presets = CameraPresetRegistry::getPresets();
+        std::string basePreset = camera.mPreset;
+        int32_t defaultScheme = -1;
+        for (int id = CameraPresetRegistry::runtimeId(basePreset); id >= 0;
+             id = CameraPresetRegistry::runtimeId(basePreset)) {
+            const CameraPreset &preset = presets[(size_t) id];
+            if (defaultScheme < 0 && preset.mHasControlScheme)
+                defaultScheme = (int32_t) preset.mControlScheme;
+            if (preset.mParentPreset.empty())
+                break;
+            basePreset = preset.mParentPreset;
+        }
+
+        const std::vector<int32_t> allowed = allowedControlSchemes(basePreset);
         if (scheme < 0) {
             if (allowed.empty())
                 return target.mApi->throwError("EngineError", "An internal engine error occurred.");
-            scheme = allowed.front();
+            scheme = std::find(allowed.begin(), allowed.end(), defaultScheme) == allowed.end() ? allowed.front()
+                                                                                              : defaultScheme;
         } else if (std::find(allowed.begin(), allowed.end(), scheme) == allowed.end()) {
             return target.mApi->throwError("InvalidArgumentError", std::string("Invalid value passed. Control Scheme '")
                                                                            + CONTROL_SCHEMES[scheme]
@@ -2606,7 +2642,7 @@ namespace {
         ScriptApi *api = ScriptApi::fromContext(ctx);
         if (argc < 1 || !JS_IsString(argv[0]))
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
-        const int preset = cameraPresetRuntimeId(toString(ctx, argv[0]));
+        const int preset = CameraPresetRegistry::runtimeId(toString(ctx, argv[0]));
         if (preset < 0)
             return api->throwError("Error", "Invalid camera preset.");
         if (player == nullptr)
@@ -2707,7 +2743,7 @@ namespace {
         if (!ok)
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
 
-        const int preset = cameraPresetRuntimeId(name);
+        const int preset = CameraPresetRegistry::runtimeId(name);
         if (preset < 0)
             return api->throwError("Error", "Invalid camera preset!");
         packet.mSetInstruction.mPresetRuntimeId = preset;
@@ -2731,7 +2767,7 @@ namespace {
         ScriptApi *api = ScriptApi::fromContext(ctx);
         if (argc < 1 || !JS_IsString(argv[0]))
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
-        const int preset = cameraPresetRuntimeId(toString(ctx, argv[0]));
+        const int preset = CameraPresetRegistry::runtimeId(toString(ctx, argv[0]));
         if (preset < 0)
             return api->throwError("Error", "Invalid camera preset!");
 
@@ -3300,7 +3336,7 @@ JSValue ScriptRayQueries::entitiesFromRay(JSContext *ctx, Level &level, const Ve
         }
         hits.emplace_back(at, value);
     };
-    for (auto &entry: host.getActors()) {
+    for (auto &entry: host.getActorMap()) {
         ServerActor &actor = *entry.second;
         if (&actor != except && actor.isAlive() && actor.isIn(level))
             consider(actor, api->makeActor(actor));

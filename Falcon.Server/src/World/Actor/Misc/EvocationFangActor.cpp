@@ -68,7 +68,7 @@ void EvocationFangActor::_bite(ServerNetworkHandler &owner) {
         owner.hurt(player, BITE_DAMAGE, sourceFor(player));
     }
 
-    for (auto &entry: owner.getActors()) {
+    for (auto &entry: owner.getActorMap()) {
         auto *mob = dynamic_cast<MobActor *>(entry.second.get());
         if (mob == nullptr || !mob->isAlive() || mob->isInvulnerable() || !mob->sharesLevelWith(*this)
             || mob->getUniqueId() == summonerId || (summonerId != -1 && mob->getOwnerUniqueId() == summonerId))

@@ -23,6 +23,14 @@ endif()
 
 include(FetchContent)
 
+FetchContent_Declare(
+    entt
+    GIT_REPOSITORY https://github.com/skypjack/entt.git
+    GIT_TAG v3.16.0
+    GIT_SHALLOW TRUE
+)
+FetchContent_MakeAvailable(entt)
+
 set(LEVELDB_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(LEVELDB_BUILD_BENCHMARKS OFF CACHE BOOL "" FORCE)
 set(LEVELDB_INSTALL OFF CACHE BOOL "" FORCE)
@@ -80,23 +88,9 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(libdatachannel)
 
-FetchContent_Declare(
-    falcon_protocol
-    GIT_REPOSITORY https://github.com/Falcon-MC/Protocol.git
-    GIT_TAG main
-    GIT_SHALLOW TRUE
-    GIT_PROGRESS TRUE
-)
-FetchContent_MakeAvailable(falcon_protocol)
-
-FetchContent_Declare(
-    falcon_network
-    GIT_REPOSITORY https://github.com/Falcon-MC/Network.git
-    GIT_TAG main
-    GIT_SHALLOW TRUE
-    GIT_PROGRESS TRUE
-)
-FetchContent_MakeAvailable(falcon_network)
+add_subdirectory(Falcon.Shared)
+add_subdirectory(Falcon.Protocol)
+add_subdirectory(Falcon.Network)
 
 FetchContent_Declare(
     falcon_block_state_updater

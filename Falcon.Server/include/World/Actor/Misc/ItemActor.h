@@ -73,6 +73,13 @@ public:
     void loadNbt(const Tag &data, const PacketCodecContext &context);
 
 private:
+    friend class ItemActorHandler;
+
+    int64_t mLastVisibilityColumn = 0;
+    uint32_t mLastVisibilityWorld = 0;
+    DimensionType mLastVisibilityDimension = DimensionType::Overworld;
+    bool mVisibilityIndexed = false;
+    bool mLastVisibilityPopulated = false;
     ItemStack mItem;
     int mPickupDelay = DEFAULT_PICKUP_DELAY;
     int mAge = 0;

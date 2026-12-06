@@ -8,6 +8,7 @@
 
 class Block;
 class Level;
+class RideControlSystem;
 class ServerActor;
 class ServerNetworkHandler;
 
@@ -16,9 +17,12 @@ public:
     static void tick(ServerNetworkHandler &owner, ServerActor &actor);
 
 private:
-    // the gravity of this tick: less than a full pull after a bounce
-    static float _applyRestitution(Level &level, ServerActor &actor, const PhysicsComponent &physics,
-                                   const Vector3f &velocity, const ActorMoveResult &result);
+    friend class RideControlSystem;
+
+    static void _travel(ServerNetworkHandler &owner, ServerActor &actor, bool worldStep);
+
+    static Vector3f _computeRestitution(Level &level, const Vector3f &position, const Vector3f &velocity,
+                                       const ActorMoveResult &result, float bounciness);
 
     static void _applyMovementFriction(Level &level, ServerActor &actor, const PhysicsComponent &physics);
 

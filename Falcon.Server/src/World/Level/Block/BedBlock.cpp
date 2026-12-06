@@ -20,7 +20,6 @@
 #include "World/Level/Level.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/ServerNetworkHandler.h"
-#include "Falcon/Plugin/PluginManager.h"
 #include "World/Level/Block/BlockNames.h"
 
 namespace {
@@ -97,7 +96,7 @@ namespace {
                                                  (float) head.x + 9.0f, (float) head.y + 5.5f, (float) head.z + 9.0f)
                                            .addCoord((float) footOffset.x, 0.0f, (float) footOffset.z);
 
-        for (const auto &entry: owner.getActors()) {
+        for (const auto &entry: owner.getActorMap()) {
             const MobActor *actor = dynamic_cast<const MobActor *>(entry.second.get());
             if (actor == nullptr || !actor->isAlive() || !actor->preventsSleep() || !actor->isIn(level))
                 continue;
@@ -233,14 +232,11 @@ bool BedBlock::use(ServerNetworkHandler &owner, ServerPlayer &player, const Vect
         return true;
     }
 
-    if (PluginManager *plugins = PluginManager::findWithSubscribers(FALCON_EVENT_PLAYER_BED_ENTER)) {
-        PluginEvent bedEvent;
-        bedEvent.mType = FALCON_EVENT_PLAYER_BED_ENTER;
-        bedEvent.mCancellable = true;
-        bedEvent.mPlayer = &player;
-        bedEvent.mBlockPosition = head;
-        plugins->dispatch(bedEvent);
-        if (bedEvent.mCancelled)
+    EventSignal<PlayerBedEnterBeforeEvent> &bedEnter = owner.getEventBus().before().mPlayerBedEnter;
+    if (bedEnter.hasSubscribers()) {
+        PlayerBedEnterBeforeEvent event(player, head);
+        bedEnter.emit(event);
+        if (event.isCancelled())
             return true;
     }
 

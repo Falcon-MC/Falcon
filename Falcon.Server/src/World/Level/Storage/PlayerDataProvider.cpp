@@ -26,6 +26,30 @@ namespace {
     const int GZIP_WINDOW_BITS = 15 + 16;
     const int GZIP_MEMORY_LEVEL = 8;
     const size_t DECOMPRESS_CHUNK_SIZE = 32768;
+
+    struct PlayerDataDeflater {
+        z_stream mStream{};
+        bool mInitialized = false;
+
+        ~PlayerDataDeflater() {
+            if (mInitialized)
+                deflateEnd(&mStream);
+        }
+
+        bool reset() {
+            if (mInitialized)
+                return deflateReset(&mStream) == Z_OK;
+
+            mStream = {};
+            mInitialized = deflateInit2(&mStream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, GZIP_WINDOW_BITS, GZIP_MEMORY_LEVEL,
+                                        Z_DEFAULT_STRATEGY) == Z_OK;
+            return mInitialized;
+        }
+    };
+
+    bool validXuid(const std::string &xuid) {
+        return !xuid.empty() && xuid.size() <= 20 && xuid.find_first_not_of("0123456789") == std::string::npos;
+    }
 }
 
 PlayerDataProvider::PlayerDataProvider(const std::string &directory) : mDirectory(directory) {
@@ -71,14 +95,12 @@ std::string PlayerDataProvider::_getPlayerDataPath(const std::string &name) cons
 }
 
 bool PlayerDataProvider::_gzipCompress(const std::string &input, std::string &output) {
-    z_stream stream;
-    std::memset(&stream, 0, sizeof(stream));
-
-    if (deflateInit2(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, GZIP_WINDOW_BITS, GZIP_MEMORY_LEVEL,
-                     Z_DEFAULT_STRATEGY)
-        != Z_OK)
+    // Player files have independent gzip streams. Keep the work buffers across saves on this thread.
+    static thread_local PlayerDataDeflater deflater;
+    if (!deflater.reset())
         return false;
 
+    z_stream &stream = deflater.mStream;
     output.resize(deflateBound(&stream, (uLong) input.size()) + 32);
 
     stream.next_in = (Bytef *) input.data();
@@ -88,7 +110,6 @@ bool PlayerDataProvider::_gzipCompress(const std::string &input, std::string &ou
 
     const int result = deflate(&stream, Z_FINISH);
     const size_t written = output.size() - stream.avail_out;
-    deflateEnd(&stream);
 
     if (result != Z_STREAM_END)
         return false;
@@ -148,7 +169,11 @@ bool PlayerDataProvider::loadData(const std::string &name, Tag &outData) const {
     if (!isSafeName(name))
         return false;
 
-    std::ifstream file(_getPlayerDataPath(name), std::ios::binary);
+    return _loadDataAt(_getPlayerDataPath(name), outData);
+}
+
+bool PlayerDataProvider::_loadDataAt(const std::string &path, Tag &outData) {
+    std::ifstream file(path, std::ios::binary);
     if (!file.is_open())
         return false;
 
@@ -170,48 +195,108 @@ bool PlayerDataProvider::loadData(const std::string &name, Tag &outData) const {
     return true;
 }
 
-std::string PlayerDataProvider::_getArchivePath(const std::string &name, const std::string &xuid) const {
-    return mDirectory + "/" + StringUtil::toLowerCase(name) + "." + xuid + ".dat";
+std::string PlayerDataProvider::_getAccountDataPath(const std::string &xuid) const {
+    return mDirectory + "/accounts/" + xuid + ".dat";
+}
+
+bool PlayerDataProvider::_indexLegacyAccounts() const {
+    if (mIndexedLegacyAccounts)
+        return true;
+
+    std::error_code error;
+    std::filesystem::directory_iterator entries(mDirectory, error);
+    const std::filesystem::directory_iterator end;
+    std::unordered_map<std::string, std::vector<std::string>> accounts;
+    for (; !error && entries != end; entries.increment(error)) {
+        const auto &path = entries->path();
+        if (path.extension() != ".dat" || !entries->is_regular_file(error))
+            continue;
+
+        Tag data;
+        if (_loadDataAt(path.string(), data)) {
+            const std::string xuid = data.getString(TAG_OWNER_XUID, std::string());
+            if (validXuid(xuid))
+                accounts[xuid].push_back(path.string());
+        }
+    }
+    if (error)
+        return false;
+    mLegacyAccounts = std::move(accounts);
+    mIndexedLegacyAccounts = true;
+    return true;
 }
 
 bool PlayerDataProvider::claimData(const std::string &name, const std::string &xuid) const {
-    // an unsigned login names itself: it must not take over a save an account owns
-    if (xuid.empty()) {
-        Tag data;
-        return !loadData(name, data) || data.getString(TAG_OWNER_XUID, std::string()).empty();
-    }
-    if (!isSafeName(name) || !isSafeName(xuid))
-        return true;
-
-    const std::string live = _getPlayerDataPath(name);
-    const std::string mine = _getArchivePath(name, xuid);
-
-    Tag data;
-    if (loadData(name, data)) {
-        const std::string owner = data.getString(TAG_OWNER_XUID, std::string());
-        if (owner.empty() || owner == xuid)
-            return true;
-        if (!isSafeName(owner))
-            return false;
-
-        // rename does not replace on windows: an older archive of that account goes first, the live
-        // save being the newer of the two
-        const std::string theirs = _getArchivePath(name, owner);
-        std::remove(theirs.c_str());
-        if (std::rename(live.c_str(), theirs.c_str()) != 0)
-            return false;
-    }
-
-    struct stat info;
-    if (stat(mine.c_str(), &info) != 0)
-        return true;
-    return std::rename(mine.c_str(), live.c_str()) == 0;
-}
-
-bool PlayerDataProvider::saveData(const std::string &name, const Tag &data) const {
     if (!isSafeName(name))
         return false;
 
+    if (xuid.empty()) {
+        Tag data;
+        std::error_code error;
+        if (!std::filesystem::exists(_getPlayerDataPath(name), error))
+            return !error;
+        return !error && loadData(name, data) && data.getString(TAG_OWNER_XUID, std::string()).empty();
+    }
+
+    if (!validXuid(xuid))
+        return false;
+
+    const std::string account = _getAccountDataPath(xuid);
+    std::error_code error;
+    std::filesystem::create_directories(std::filesystem::path(account).parent_path(), error);
+    if (error)
+        return false;
+    if (std::filesystem::exists(account, error)) {
+        Tag data;
+        return !error && loadPlayerData(name, xuid, data);
+    }
+    if (error || !_indexLegacyAccounts())
+        return false;
+
+    auto legacy = mLegacyAccounts.find(xuid);
+    if (legacy == mLegacyAccounts.end())
+        return true;
+
+    const std::string current = _getPlayerDataPath(name);
+    const auto matching = std::find(legacy->second.begin(), legacy->second.end(), current);
+    if (matching == legacy->second.end() && legacy->second.size() != 1)
+        return false;
+
+    const std::string &source = matching != legacy->second.end() ? *matching : legacy->second.front();
+    Tag data;
+    if (!_loadDataAt(source, data) || data.getString(TAG_OWNER_XUID, std::string()) != xuid)
+        return false;
+    std::filesystem::rename(source, account, error);
+    if (error)
+        return false;
+
+    mLegacyAccounts.erase(legacy);
+    return true;
+}
+
+bool PlayerDataProvider::loadPlayerData(const std::string &name, const std::string &xuid, Tag &outData) const {
+    if (!isSafeName(name))
+        return false;
+    if (xuid.empty())
+        return loadData(name, outData) && outData.getString(TAG_OWNER_XUID, std::string()).empty();
+    return validXuid(xuid) && _loadDataAt(_getAccountDataPath(xuid), outData)
+           && outData.getString(TAG_OWNER_XUID, std::string()) == xuid;
+}
+
+bool PlayerDataProvider::savePlayerData(const std::string &name, const std::string &xuid, const Tag &data) const {
+    if (!isSafeName(name))
+        return false;
+    if (xuid.empty())
+        return claimData(name, xuid) && saveData(name, data);
+    return validXuid(xuid) && data.getString(TAG_OWNER_XUID, std::string()) == xuid
+           && _saveDataAt(_getAccountDataPath(xuid), data);
+}
+
+bool PlayerDataProvider::saveData(const std::string &name, const Tag &data) const {
+    return isSafeName(name) && _saveDataAt(_getPlayerDataPath(name), data);
+}
+
+bool PlayerDataProvider::_saveDataAt(const std::string &path, const Tag &data) {
     BinaryStream stream;
 
     try {
@@ -225,7 +310,6 @@ bool PlayerDataProvider::saveData(const std::string &name, const Tag &data) cons
         return false;
 
     // written beside the save, then renamed over it: a crash mid-write leaves the previous save whole
-    const std::string path = _getPlayerDataPath(name);
     const std::string pending = path + ".tmp";
     {
         std::ofstream file(pending, std::ios::binary | std::ios::trunc);

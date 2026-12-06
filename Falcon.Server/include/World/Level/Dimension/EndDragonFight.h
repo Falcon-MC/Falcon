@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/Math/Vector3f.h"
 #include "Core/Math/Vector3i.h"
 #include "Core/NBT/Tag.h"
 
@@ -83,6 +84,8 @@ public:
     void tryRespawn(ServerNetworkHandler &owner, Level &level);
 
     void onCrystalDestroyed(ServerNetworkHandler &owner, Level &level, EndCrystalActor &crystal, Actor *attacker);
+
+    void recordDragonDeath(const EnderDragon &dragon);
 
     /** The end of the dragon's death: exit portal, next gateway and, the first time, the egg. */
     void onDragonKilled(ServerNetworkHandler &owner, Level &level, const EnderDragon &dragon);
@@ -177,6 +180,8 @@ private:
 
     void _spawnNewGateway(Level &level);
 
+    void _completeDragonKill(ServerNetworkHandler &owner, Level &level);
+
     void _updateCrystalCount(ServerNetworkHandler &owner, Level &level);
 
     void _resetSpikeCrystals(ServerNetworkHandler &owner, Level &level);
@@ -194,8 +199,6 @@ private:
     std::vector<EndCrystalActor *> _findCrystals(ServerNetworkHandler &owner, Level &level, float minX, float minY,
                                                  float minZ, float maxX, float maxY, float maxZ);
 
-    std::vector<int32_t> &_gatewayOrder();
-
     int64_t mSeed;
     bool mDragonKilled = false;
     bool mPreviouslyKilled = false;
@@ -204,6 +207,9 @@ private:
     int64_t mDragonUniqueId = -1;
     std::optional<Vector3i> mExitPortalLocation;
     std::vector<int32_t> mGateways;
+    int32_t mDragonDeathTicks = -1;
+    bool mRecoveringDragonDeath = false;
+    Vector3f mDragonDeathPosition;
     // the front request is the one whose ends are loading
     std::deque<GatewayRequest> mGatewayRequests;
     bool mGatewayEndsRequested = false;

@@ -35,6 +35,18 @@ On the first start, a setup wizard writes `server.properties`.
 
 Every setting is described on the [website](https://falcon-mc.com).
 
+## Simulation settings
+
+Set any of these properties to `false` in `server.properties` and restart Falcon. They all default to `true`.
+
+| Property | What disabling it does |
+| --- | --- |
+| `enable-redstone` | Stops circuit propagation and power queries. Redstone blocks remain placeable, and manual switches still work locally. |
+| `enable-mob-ai` | Stops mob sensors, AI goals, and pathfinding updates. Physics, lifecycle updates, and ridden controls still run. Some mobs have separate scripted or boss behaviour. |
+| `enable-natural-spawning` | Skips ambient mob spawning in every world. Spawn eggs, commands, and spawner blocks still work. |
+| `enable-nether` | The Nether of every world is never loaded, generated, ticked or saved, and nothing can go there: nether portals still light but lead nowhere, and `/execute in nether` and scripts can't reach it. A player saved in the Nether comes back at the world spawn, and its data stays on disk for when it is turned back on. |
+| `enable-end` | The End of every world is never loaded, generated, ticked or saved, and nothing can go there: end portals still open but lead nowhere, and `/execute in the_end` and scripts can't reach it. A player saved in the End comes back at the world spawn, and its data stays on disk for when it is turned back on. |
+
 ## Supported versions
 
 Falcon speaks Minecraft **1.26.60** (protocol 2225). 1.26.52, 1.26.45 and 1.26.40 can join with
@@ -51,29 +63,6 @@ Falcon speaks Minecraft **1.26.60** (protocol 2225). 1.26.52, 1.26.45 and 1.26.4
 The API lives in [PluginAPI](https://github.com/Falcon-MC/PluginAPI), with a complete
 [example](https://github.com/Falcon-MC/PluginAPI/tree/main/examples/wasm/HelloWasm).
 
-## Permission groups
-
-Use the server console to manage permission groups. For example, these commands let a moderator
-use `kick` and give them the permissions of the default group:
-
-```text
-permissiongroup create player
-permissiongroup default player
-permissiongroup create moderator
-permissiongroup inherit moderator player
-permissiongroup set moderator falcon.command.kick true
-permissiongroup assign 123456789 moderator
-```
-
-Replace `123456789` with the player's Xbox XUID. Unassigned players use the default group. An explicit
-denial in any assigned or inherited group wins. Commands use their canonical names, and commands reserved
-for the console retain their existing restrictions. Plugin permission nodes use the same groups and retain
-their existing overrides and defaults where the groups have no decision.
-
-Changes are saved to `permission-groups.json` next to `server.properties`. Use `permissiongroup reload`
-after editing it by hand. Other actions are `list`, `delete <group>`, `default -`,
-`unassign <xuid> <group>`, `uninherit <group> <parent>` and `unset <group> <node>`.
-
 ## Privacy
 
 To tell the game's client from unofficial ones, the server asks `api.falcon-mc.com` about each NetherNet
@@ -89,7 +78,9 @@ cmake -B build -G Ninja
 cmake --build build
 ```
 
-Protocol, transport, NBT and game data live in their own repositories under
+The base library, the protocol and the transport are built from [Falcon.Shared](Falcon.Shared),
+[Falcon.Protocol](Falcon.Protocol) and [Falcon.Network](Falcon.Network). Game data lives in its own repositories
+under
 [Falcon-MC](https://github.com/Falcon-MC).
 
 ## Contributing

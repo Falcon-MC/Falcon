@@ -1,7 +1,12 @@
 #include <chrono>
 #include "Network/ServerNetworkHandler.h"
-#include "Network/Crypto/Base64.h"
-#include "Core/Json/Json.h"
+#include "Server/CameraPresetRegistry.h"
+#include "World/Level/LevelGen/Structure/JigsawStructures.h"
+#include "World/Level/LevelGen/Overworld/Feature/OverworldRulePlacer.h"
+#include "World/Level/LevelGen/Biome/BiomeChunkGenDataRegistry.h"
+#include "World/Actor/Definition/EntityDefinitions.h"
+#include "World/Actor/Definition/ServerAnimations.h"
+#include "Server/Localization.h"
 #include "Core/Threading/CpuCount.h"
 #include "World/Level/Block/SignEditing.h"
 #include "World/Level/Block/Actor/FlowerPotBlockActor.h"
@@ -9,6 +14,7 @@
 
 #include "Core/Text/StringUtil.h"
 
+#include "World/Actor/Spawn/SpawnRules.h"
 #include "World/Actor/Movement/PlayerMovementRegistry.h"
 
 #include "Scripting/Content/CustomContentRegistry.h"
@@ -25,6 +31,7 @@
 #include "World/Level/Block/Systems/BlockContactSystem.h"
 #include "World/Level/Block/Systems/PistonSystem.h"
 #include "Network/Handler/ChunkStreamHandler.h"
+#include "Network/ChunkEncodeAhead.h"
 #include "World/Item/ElytraItem.h"
 #include "World/Item/TotemItem.h"
 #include "Server/Commands/PlayerCommandOrigin.h"
@@ -40,6 +47,7 @@
 #include "Network/Handler/BookHandler.h"
 #include "Network/Handler/CrafterHandler.h"
 #include "Network/Handler/LecternHandler.h"
+#include "Network/Handler/NpcHandler.h"
 #include "Network/Handler/LodestoneHandler.h"
 #include "Network/Handler/ChatHandler.h"
 #include "Network/Handler/InventoryHandler.h"
@@ -50,7 +58,6 @@
 #include "Network/Handler/MovementHandler.h"
 #include "Network/Handler/SubChunkRequestHandler.h"
 #include "Falcon/Plugin/PluginManager.h"
-#include "Falcon/Plugin/PluginPackets.h"
 #include "Server/ServerPaths.h"
 #include "Protocol/Packets/SubChunkRequestPacket.h"
 #include "Core/Utility/ReadOnlyBinaryStream.h"
@@ -136,6 +143,7 @@
 #include "Protocol/Packets/CraftingDataPacket.h"
 #include "Protocol/Packets/CraftingEventPacket.h"
 #include "Protocol/Packets/InteractPacket.h"
+#include "Protocol/Packets/NpcRequestPacket.h"
 #include "Protocol/Packets/InventoryContentPacket.h"
 #include "Protocol/Packets/InventorySlotPacket.h"
 #include "Protocol/Packets/InventoryTransactionPacket.h"
@@ -150,6 +158,9 @@
 #include "World/Level/Block/Systems/RandomTickSystem.h"
 #include "World/Level/Block/Systems/RedstoneSystem.h"
 #include "Protocol/Packets/CommandBlockUpdatePacket.h"
+#include "Protocol/Packets/StructureBlockUpdatePacket.h"
+#include "Protocol/Packets/StructureTemplateDataRequestPacket.h"
+#include "World/Level/Block/Systems/StructureBlockSystem.h"
 #include "World/Level/Block/BedBlock.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Item/CraftingRecipeTable.h"
@@ -408,61 +419,6 @@ namespace {
         return skin.mSkinData.mData.size() == expectedSize;
     }
 
-    std::string skinEventData(const SerializedSkin &skin) {
-        std::string geometryName;
-        if (auto patch = json::parse(skin.mSkinResourcePatch)) {
-            const json::Value *geometry = patch->get("geometry");
-            const json::Value *entry = geometry == nullptr ? nullptr : geometry->get("default");
-            if (entry != nullptr)
-                geometryName = entry->string();
-        }
-        return "[\"" + Base64::encode(skin.mSkinId) + "\",\"" + Base64::encode(skin.mSkinData.mData)
-               + "\",\"" + Base64::encode(skin.mCapeData.mData) + "\",\"" + Base64::encode(geometryName)
-               + "\",\"" + Base64::encode(skin.mGeometryData) + "\"]";
-    }
-
-    bool applySkinEvent(const std::string &payload, SerializedSkin &skin) {
-        const auto data = json::parse(payload);
-        if (data == nullptr || !data->isArray() || data->mArray.size() != 5)
-            return false;
-        for (const auto &value: data->mArray) {
-            if (!value->isString())
-                return false;
-        }
-        const auto &fields = data->mArray;
-        std::string id;
-        std::string image;
-        std::string cape;
-        std::string geometryName;
-        std::string geometry;
-        if (fields[0]->mString.size() > 44'000 || fields[1]->mString.size() > 90'000
-            || fields[2]->mString.size() > 11'000 || fields[3]->mString.size() > 44'000
-            || fields[4]->mString.size() > 350'000 || !Base64::decode(fields[0]->mString, id) || id.empty()
-            || id.size() > INT16_MAX || !Base64::decode(fields[1]->mString, image)
-            || (!fields[2]->mString.empty() && !Base64::decode(fields[2]->mString, cape))
-            || (!fields[3]->mString.empty() && !Base64::decode(fields[3]->mString, geometryName))
-            || (!fields[4]->mString.empty() && !Base64::decode(fields[4]->mString, geometry)))
-            return false;
-        int32_t width = 64;
-        int32_t height = 64;
-        if (image.size() == 64 * 32 * 4)
-            height = 32;
-        else if (image.size() == 128 * 128 * 4)
-            width = height = 128;
-        else if (image.size() != 64 * 64 * 4)
-            return false;
-        if (!cape.empty() && cape.size() != 64 * 32 * 4)
-            return false;
-        skin.mSkinId = id;
-        skin.mFullSkinId = id;
-        skin.mSkinData = SkinImageData{width, height, std::move(image)};
-        const bool hasCape = !cape.empty();
-        skin.mCapeData = SkinImageData{hasCape ? 64 : 0, hasCape ? 32 : 0, std::move(cape)};
-        skin.mSkinResourcePatch = "{\"geometry\":{\"default\":\"" + json::escape(geometryName) + "\"}}";
-        skin.mGeometryData = std::move(geometry);
-        return true;
-    }
-
     void normalizeSkin(SerializedSkin &skin) {
         if (skin.mGeometryData.empty())
             skin.mGeometryData = "{}";
@@ -537,6 +493,7 @@ PlayerMovementRegistry &ServerNetworkHandler::getPlayerMovementRegistry() {
 void ServerNetworkHandler::erasePlayer(const NetworkIdentifier &id) {
     const auto player = mPlayers.find(id);
     if (player != mPlayers.end()) {
+        BlockActionHandler::invalidateViewerBatch();
         mPlayerMovementRegistry->remove(player->second.getRuntimeId());
         // out of the index now: a walk in progress would visit a freed player
         mPlayersByRuntimeId.erase(player->second.getRuntimeId());
@@ -544,6 +501,8 @@ void ServerNetworkHandler::erasePlayer(const NetworkIdentifier &id) {
             std::vector<ServerPlayer *> &players = bucket.second;
             players.erase(std::remove(players.begin(), players.end(), &player->second), players.end());
         }
+        if (mNetworkHandler != nullptr)
+            mNetworkHandler->setSessionCodecContext(id, nullptr);
         mPlayers.erase(player);
     }
 }
@@ -655,6 +614,8 @@ void ServerNetworkHandler::setProtocolVersion(int protocolVersion, const std::st
 
 void ServerNetworkHandler::setProperties(const PropertiesSettings &properties) {
     mProperties = properties;
+    mRedstoneEnabled = properties.getEnableRedstone();
+    mMobAiEnabled = properties.getEnableMobAi();
     _updateDiscoveryProperties();
     mPlayerIdleTimeoutTicks = (int64_t) mProperties.getPlayerIdleTimeout() * TICKS_PER_MINUTE;
 
@@ -735,6 +696,14 @@ void ServerNetworkHandler::setProperties(const PropertiesSettings &properties) {
     for (World *world: mWorlds.getWorlds())
         mWorlds.remove(world->getId());
     mStartingWorlds.clear();
+    mBehaviorPacks.discover(ServerPaths::file("behavior_packs"));
+    _validatePackDependencies();
+    JigsawStructures::packStructures().loadPacks(mBehaviorPacks.getPacks());
+    BiomeChunkGenDataRegistry::loadPacks(mBehaviorPacks.getPacks());
+    mBiomes = BiomeRegistry();
+    OverworldRulePlacer::loadPacks(mBehaviorPacks.getPacks());
+    EntityDefinitions::loadPacks(mBehaviorPacks.getPacks());
+    ServerAnimations::loadPacks(mBehaviorPacks.getPacks());
     _openWorld(properties.getLevelName(), levelSeed, true);
     loadScoreboard();
 
@@ -803,6 +772,13 @@ bool ServerNetworkHandler::startServerListening(const ConnectionDefinition &defi
         return false;
     }
 
+    mBehaviorPacks.discover(ServerPaths::file("behavior_packs"));
+    _validatePackDependencies();
+    Localization::getInstance().loadPackTexts(mBehaviorPacks.getPacks());
+    CameraPresetRegistry::load(mBehaviorPacks.getPacks());
+    for (const BehaviorPack &pack: mBehaviorPacks.getPacks())
+        SpawnRules::addPack(pack.mPath);
+
     mMaxPlayers = definition.mMaxNumPlayers;
     {
         std::lock_guard<std::mutex> lock(mAnnouncementMutex);
@@ -841,12 +817,12 @@ void ServerNetworkHandler::_loadScripts() {
 
     mScriptEngine.bindHost(*this);
 
-    mBehaviorPacks.discover(ServerPaths::file("behavior_packs"));
-    _validatePackDependencies();
-
     CustomContentRegistry::getInstance().setUpcomingCreatorFeatures(
             getLevel().hasExperiment("upcoming_creator_features"));
     CustomContentRegistry::getInstance().load(mBehaviorPacks, mItemDefinitions, mBlockDefinitions);
+    mCreativeItems.clear();
+    mCreativeSourceIndices.clear();
+    mCreativeGroups.clear();
 
     loadWorldDynamicProperties();
 
@@ -915,7 +891,10 @@ void ServerNetworkHandler::stopServerListening() {
 
     finish([this]() { saveWorldDynamicProperties(true); });
     finish([this]() { saveScoreboard(true); });
-    finish([this]() { saveAllActors(); });
+    finish([this]() {
+        if (!saveAllActors())
+            throw std::runtime_error("Could not save world entities");
+    });
 
     for (World *world: mWorlds.getWorlds()) {
         LOG_INFO(LogAreaID::Server, "Saving level %s", world->getName().c_str());
@@ -944,6 +923,10 @@ void ServerNetworkHandler::tick(bool paused) {
     if (!mIsListening)
         return;
 
+    if (!paused) {
+        mProfiler.beginTick(mCurrentTick + 1, tickStarted);
+        mProfiler.beginSection(ProfilerSection::TickPreparation);
+    }
     _retryLoginsAwaitingKeys();
     ++mChunkStreamTick;
     if (mChunkStreamTick % CHUNK_PACKET_EXPIRY_INTERVAL == 0)
@@ -984,6 +967,7 @@ void ServerNetworkHandler::tick(bool paused) {
                     ChunkStreamHandler::invalidateChunk(player, hash);
             }
         }
+        _admitPlayerChunks();
         for (auto &entry: mPlayers) {
             ServerPlayer &player = entry.second;
             if (player.getLoginState() >= ServerPlayer::LoginState::StartGameSent && player.hasChunkPosition()) {
@@ -992,7 +976,6 @@ void ServerNetworkHandler::tick(bool paused) {
             }
             player.getAcknowledgements().flush(*this, entry.first);
         }
-        _loadDeferredChunks();
         return;
     }
 
@@ -1021,7 +1004,7 @@ void ServerNetworkHandler::tick(bool paused) {
     // chunk generation and saving copy whole chunks: freed memory piles up even without unloads
     if (mCurrentTick % HEAP_RELEASE_INTERVAL_TICKS == 0)
         Level::releaseFreedHeap();
-    mProfiler.beginTick(mCurrentTick);
+    mProfiler.endSection(ProfilerSection::TickPreparation);
 
     mProfiler.beginSection(ProfilerSection::Weather);
     // the dimension ticks its weather before it darkens the sky
@@ -1059,15 +1042,26 @@ void ServerNetworkHandler::tick(bool paused) {
     }
     mProfiler.endSection(ProfilerSection::ConsoleCommands);
 
+    mProfiler.beginSection(ProfilerSection::Plugins);
     mPluginManager->tick();
-    if (mPluginManager->hasSubscribers(FALCON_EVENT_SERVER_TICK)) {
-        PluginEvent tickEvent;
-        tickEvent.mType = FALCON_EVENT_SERVER_TICK;
-        tickEvent.mTick = (uint64_t) mCurrentTick;
-        mPluginManager->dispatch(tickEvent);
+    EventSignal<ServerTickAfterEvent> &serverTick = mEventBus.after().mServerTick;
+    if (serverTick.hasSubscribers()) {
+        ServerTickAfterEvent tickEvent((uint64_t) mCurrentTick);
+        serverTick.emit(tickEvent);
     }
 
-    mNetworkHandler->runEvents();
+    mProfiler.endSection(ProfilerSection::Plugins);
+
+    mProfiler.beginSection(ProfilerSection::NetworkEvents);
+    {
+        const BlockActionHandler::ViewerBatch viewerBatch(*this);
+        mNetworkHandler->cork();
+        mNetworkHandler->runEvents();
+        mNetworkHandler->uncork();
+    }
+    mProfiler.endSection(ProfilerSection::NetworkEvents);
+
+    mProfiler.beginSection(ProfilerSection::OverworldMaintenance);
     _removeSimulatedPlayers();
     _reserveSimulatedSpawns();
     mPlayerIndexDirty = true;
@@ -1075,18 +1069,46 @@ void ServerNetworkHandler::tick(bool paused) {
     for (World *world: mWorlds.getWorlds())
         _tickOverworld(*world);
     _tickSpawnWarmup();
+    mProfiler.endSection(ProfilerSection::OverworldMaintenance);
+
+    if (!mChunkEncodeAheadMade) {
+        mChunkEncodeAheadMade = true;
+        if (mProperties.getChunkEncodeThreads() > 0) {
+            try {
+                mChunkEncodeAhead =
+                        std::make_unique<ChunkEncodeAhead>((unsigned) mProperties.getChunkEncodeThreads());
+            } catch (const std::exception &error) {
+                LOG_WARN(LogAreaID::Server, "chunk-encode-threads: the threads could not start (%s); chunks are "
+                                            "encoded at their sends",
+                         error.what());
+            }
+        }
+    }
+    mProfiler.beginSection(ProfilerSection::ChunkStreaming);
+    _admitPlayerChunks();
+    mProfiler.endSection(ProfilerSection::ChunkStreaming);
+
+    // after the world tick: the chunks it finished are among this tick's sends, which stay in the players' tick
+    if (mChunkEncodeAhead != nullptr) {
+        mProfiler.beginSection(ProfilerSection::ChunkStreaming);
+        mChunkEncodeAhead->start(*this);
+        mChunkEncodeAhead->finish(*this);
+        mProfiler.endSection(ProfilerSection::ChunkStreaming);
+    }
 
     mProfiler.beginSection(ProfilerSection::Players);
-    for (auto &entry: mPlayers) {
-        if (entry.second.isSimulated())
-            _tickSimulatedPlayer(entry.second);
-        _tickPlayer(entry.second);
+    mPlayerMovementCatchup.clear();
+    {
+        const BlockActionHandler::ViewerBatch viewerBatch(*this);
+        mNetworkHandler->cork();
+        for (auto &entry: mPlayers) {
+            if (entry.second.isSimulated())
+                _tickSimulatedPlayer(entry.second);
+            _tickPlayer(entry.second);
+        }
+        mNetworkHandler->uncork();
     }
     mProfiler.endSection(ProfilerSection::Players);
-
-    mProfiler.beginSection(ProfilerSection::ChunkStreaming);
-    _loadDeferredChunks();
-    mProfiler.endSection(ProfilerSection::ChunkStreaming);
 
     mProfiler.beginSection(ProfilerSection::BlockActors);
     for (Level *level: getLevels())
@@ -1094,66 +1116,101 @@ void ServerNetworkHandler::tick(bool paused) {
     mProfiler.endSection(ProfilerSection::BlockActors);
 
     mProfiler.beginSection(ProfilerSection::ItemActors);
+    mPlayerIndexDirty = true;
+    mNetworkHandler->cork();
     ItemActorHandler::tickItemActors(*this);
+    mNetworkHandler->uncork();
     mProfiler.endSection(ProfilerSection::ItemActors);
 
+    mProfiler.beginSection(ProfilerSection::ActorTick);
     tickActors();
     runQueuedActorCommands();
+    mProfiler.endSection(ProfilerSection::ActorTick);
+
+    const bool catchup = !mPlayerMovementCatchup.empty();
+    const auto broadcastPlayerMoves = [this] {
+        for (auto &entry: mPlayers)
+            broadcastPlayerMove(entry.second);
+    };
+    mProfiler.beginSection(ProfilerSection::Visibility);
+    mNetworkHandler->cork();
     updateActorVisibility();
     updatePlayerVisibility();
-
-    for (auto &entry: mPlayers)
-        broadcastPlayerMove(entry.second);
+    if (!catchup)
+        broadcastPlayerMoves();
+    mNetworkHandler->uncork();
+    mProfiler.endSection(ProfilerSection::Visibility);
 
     for (World *world: mWorlds.getWorlds()) {
+        mProfiler.beginSection(ProfilerSection::ChunkUnloads);
         _processChunkUnloads(world->getOverworld());
+        mProfiler.endSection(ProfilerSection::ChunkUnloads);
+        mProfiler.beginSection(ProfilerSection::OtherDimensions);
         _tickDimension(*world, world->getLevel(DimensionType::Nether));
         _tickDimension(*world, world->getLevel(DimensionType::TheEnd));
         for (Level *level: world->getLevels()) {
             if (Dimension::isCustom(level->getDimensionType()))
                 _tickDimension(*world, *level);
         }
+        mProfiler.endSection(ProfilerSection::OtherDimensions);
     }
 
     const std::vector<Level *> levels = getLevels();
 
     mProfiler.beginSection(ProfilerSection::Redstone);
     for (Level *level: levels) {
+        RedstoneSystem::tickCircuit(*this, *level);
         level->tickBlockUpdates();
         RedstoneSystem::tick(*this, *level);
         PistonSystem::tick(*this, *level);
         CommandBlockSystem::tickCommandBlocks(*this, *level);
+        getWorldOf(*level).getStructureBlocks().tick(*this, *level);
     }
     mProfiler.endSection(ProfilerSection::Redstone);
 
-    mProfiler.beginSection(ProfilerSection::Fire);
     for (Level *level: levels) {
+        mProfiler.beginSection(ProfilerSection::Fire);
         FireSystem::tick(*this, *level);
+        mProfiler.endSection(ProfilerSection::Fire);
+        mProfiler.beginSection(ProfilerSection::RandomTicks);
         RandomTickSystem::tick(*this, *level);
+        mProfiler.endSection(ProfilerSection::RandomTicks);
+        mProfiler.beginSection(ProfilerSection::Precipitation);
         PrecipitationSystem::tick(*this, *level);
+        mProfiler.endSection(ProfilerSection::Precipitation);
     }
-    mProfiler.endSection(ProfilerSection::Fire);
 
-    for (Level *level: levels)
-        mNaturalSpawner.tick(*this, *level);
+    if (mProperties.getEnableNaturalSpawning()) {
+        mProfiler.beginSection(ProfilerSection::NaturalSpawning);
+        for (Level *level: levels)
+            mNaturalSpawner.tick(*this, *level);
+        mProfiler.endSection(ProfilerSection::NaturalSpawning);
+    }
 
     mProfiler.beginSection(ProfilerSection::Announcement);
     _updateServerAnnouncement();
     mProfiler.endSection(ProfilerSection::Announcement);
 
+    mProfiler.beginSection(ProfilerSection::Scripts);
     if (!mFunctions.getTickFunctions().empty()) {
         // pack content: game director level, never the console's
         ServerCommandOrigin server(this, CommandPermission::GameDirectors);
         mFunctions.tick(server, mCommands, getCommandChainLimit());
     }
 
+    mNetworkHandler->cork();
     mScriptEngine.tick(mCurrentTick);
+    mNetworkHandler->uncork();
+    mProfiler.endSection(ProfilerSection::Scripts);
 
+    mProfiler.beginSection(ProfilerSection::ClientMaintenance);
     std::vector<std::pair<NetworkIdentifier, std::string>> timedOut;
     std::vector<NetworkIdentifier> idle;
     std::vector<std::pair<NetworkIdentifier, int>> unanswered;
     const bool unofficialClientsAllowed = mProperties.getAllowUnofficialClients();
     for (auto &entry: mPlayers) {
+        if (mLeaveReasons.contains(entry.first))
+            continue;
         // no client to probe, time out or idle
         if (entry.second.isSimulated()) {
             entry.second.getAcknowledgements().acknowledgeAll();
@@ -1207,6 +1264,21 @@ void ServerNetworkHandler::tick(bool paused) {
         }
     }
 
+    mProfiler.endSection(ProfilerSection::ClientMaintenance);
+
+    if (catchup) {
+        mProfiler.beginSection(ProfilerSection::Players);
+        _tickPlayerMovementCatchup();
+        mProfiler.endSection(ProfilerSection::Players);
+
+        mProfiler.beginSection(ProfilerSection::Visibility);
+        mNetworkHandler->cork();
+        broadcastPlayerMoves();
+        mNetworkHandler->uncork();
+        mProfiler.endSection(ProfilerSection::Visibility);
+    }
+
+    mProfiler.beginSection(ProfilerSection::TickAccounting);
     uint32_t loadedChunks = 0;
     uint32_t pendingChunkTasks = 0;
     uint32_t fluidsProcessed = 0;
@@ -1220,6 +1292,7 @@ void ServerNetworkHandler::tick(bool paused) {
         fluidsScheduled += (uint32_t) overworld.getScheduledFluidCount();
     }
     ServerTelemetry::getInstance().setPlayers((int) mPlayers.size());
+    mProfiler.endSection(ProfilerSection::TickAccounting);
     mProfiler.endTick((uint32_t) mPlayers.size(), loadedChunks, pendingChunkTasks, fluidsProcessed, fluidsScheduled);
 
     const double elapsedMs =
@@ -1234,26 +1307,80 @@ void ServerNetworkHandler::tick(bool paused) {
 void ServerNetworkHandler::_updateJoinBurst() {
     // bounded in time: a client stalling before its spawn must not slow the others for good
     mJoinBurst = false;
-    mAwaitingTerrain = false;
     for (const auto &entry: mPlayers) {
         const ServerPlayer &player = entry.second;
-        if (player.getLoginState() >= ServerPlayer::LoginState::StartGameSent && player.hasChunkPosition()
-            && !player.hasSpawnChunksReady())
-            mAwaitingTerrain = true;
         if (player.getLoginState() >= ServerPlayer::LoginState::LoggedIn && !player.hasSpawnChunksReady()
             && mCurrentTick - player.getLoggedInTick() < JOIN_BURST_TICKS)
             mJoinBurst = true;
     }
 }
 
-void ServerNetworkHandler::_loadDeferredChunks() {
-    if (!mAwaitingTerrain)
-        return;
-
+void ServerNetworkHandler::_admitPlayerChunks() {
     for (auto &entry: mPlayers) {
         ServerPlayer &player = entry.second;
-        if (player.getLoginState() >= ServerPlayer::LoginState::StartGameSent && player.hasChunkPosition())
-            ChunkStreamHandler::loadDeferred(*this, player);
+        if (player.getLoginState() < ServerPlayer::LoginState::StartGameSent || !player.hasChunkPosition())
+            continue;
+        const ChunkStreamState &stream = player.getChunkStreamState();
+        if (stream.mSendQueue.empty() && stream.mWaitingForLoad.empty())
+            continue;
+
+        ChunkStreamHandler::admitQueuedChunks(*this, player, 0);
+        if (!stream.mSendQueue.empty())
+            mChunkAdmissions[&getLevelFor(player)].mPlayers.push_back(&player);
+    }
+
+    for (auto it = mChunkAdmissions.begin(); it != mChunkAdmissions.end();) {
+        auto &[level, turn] = *it;
+        auto &players = turn.mPlayers;
+        if (players.empty()) {
+            it = mChunkAdmissions.erase(it);
+            continue;
+        }
+        ++it;
+
+        std::sort(players.begin(), players.end(), [](const ServerPlayer *a, const ServerPlayer *b) {
+            return a->getRuntimeId() < b->getRuntimeId();
+        });
+        auto start = std::lower_bound(players.begin(), players.end(), turn.mNextPlayer,
+                                      [](const ServerPlayer *player, uint64_t id) {
+                                          return player->getRuntimeId() < id;
+                                      });
+        if (start == players.end())
+            start = players.begin();
+
+        // Keep nearby requests together for terrain and decoration reuse. A full worker queue
+        // pauses the turn; it cannot reset that player's allowance or skip the next player.
+        size_t index = (size_t) (start - players.begin());
+        // only reserve one slot every other tick so a long turn cannot delay a player's first chunk
+        if ((mChunkStreamTick & 1) == 0 && level->canRequestChunk()) {
+            for (size_t offset = 0; offset < players.size(); ++offset) {
+                ServerPlayer &player = *players[(index + offset) % players.size()];
+                const ChunkStreamState &stream = player.getChunkStreamState();
+                if (player.hasSpawnChunksReady() && stream.mDestinationPriorityUntil <= mChunkStreamTick)
+                    continue;
+                if (!player.getSentChunks().empty() || !stream.mWaitingForLoad.empty() || !stream.mReadyToSend.empty())
+                    continue;
+                if (ChunkStreamHandler::admitQueuedChunks(*this, player, 1) != 0)
+                    break;
+            }
+        }
+
+        const unsigned batch = players.size() == 1 ? CHUNK_REQUEST_BATCH : 48;
+        unsigned remaining = (*start)->getRuntimeId() == turn.mNextPlayer && turn.mRemaining != 0
+                                     ? std::min(batch, turn.mRemaining)
+                                     : batch;
+        for (size_t visited = 0; visited < players.size() && level->canRequestChunk(); ++visited) {
+            ServerPlayer &player = *players[index];
+            remaining -= ChunkStreamHandler::admitQueuedChunks(*this, player, remaining);
+            if (remaining != 0 && !level->canRequestChunk() && !player.getChunkStreamState().mSendQueue.empty())
+                break;
+
+            index = (index + 1) % players.size();
+            remaining = batch;
+        }
+        turn.mNextPlayer = players[index]->getRuntimeId();
+        turn.mRemaining = remaining;
+        players.clear();
     }
 }
 
@@ -1338,17 +1465,11 @@ bool ServerNetworkHandler::isServerFull(const NetworkIdentifier &joining) const 
 void ServerNetworkHandler::onNewIncomingConnection(const NetworkIdentifier &id, uint16_t mtuSize) {
     LOG_INFO(LogAreaID::Network, "Player connected: %s", id.toString().c_str());
 
-    if (PluginManager *plugins = PluginManager::findWithSubscribers(FALCON_EVENT_CONNECTION_OPEN)) {
-        const bool rakNet = id.getType() == NetworkIdentifier::Type::RakNet;
-        PluginEvent open;
-        open.mType = FALCON_EVENT_CONNECTION_OPEN;
-        open.mCancellable = true;
-        open.mAddress = id.getAddress();
-        open.mTransport = rakNet ? "raknet" : "nethernet";
-        open.mClientGuid = rakNet ? id.getGuid().g : 0;
-        open.mMtuSize = mtuSize;
-        plugins->dispatch(open);
-        if (open.mCancelled) {
+    EventSignal<ConnectionOpenBeforeEvent> &connectionOpen = mEventBus.before().mConnectionOpen;
+    if (connectionOpen.hasSubscribers()) {
+        ConnectionOpenBeforeEvent open(id, mtuSize);
+        connectionOpen.emit(open);
+        if (open.isCancelled()) {
             LOG_INFO(LogAreaID::Network, "Connection from %s was refused by a plugin", id.getAddress().c_str());
             mNetworkHandler->closeConnection(id);
         }
@@ -1361,7 +1482,8 @@ void ServerNetworkHandler::onConnectionClosed(const NetworkIdentifier &id, Disco
     mClientProbes.forget(id);
     std::string leaveReason = message.empty() ? std::string("Client disconnect") : message;
     if (const auto kicked = mLeaveReasons.find(id); kicked != mLeaveReasons.end()) {
-        leaveReason = kicked->second;
+        if (!kicked->second.empty())
+            leaveReason = kicked->second;
         mLeaveReasons.erase(kicked);
     }
     for (size_t index = 0; index < mPendingRemovals.size();) {
@@ -1515,15 +1637,20 @@ void ServerNetworkHandler::setMaxPlayers(int maxPlayers) {
 }
 
 void ServerNetworkHandler::onDataReceived(const NetworkIdentifier &id, const std::string &data) {
+    if (mLeaveReasons.contains(id))
+        return;
     if (!_allowPacket(id, RateLimitedPacket::Inbound))
         return;
 
     try {
         std::string received;
         const std::string *source = &data;
-        if (mPluginManager->hasSubscribers(FALCON_EVENT_DATA_PACKET_RECEIVE)) {
+        EventSignal<DataPacketReceiveBeforeEvent> &packetReceive = mEventBus.before().mDataPacketReceive;
+        if (packetReceive.hasSubscribers()) {
             received = data;
-            if (!PluginPackets::onReceive(*mPluginManager, id, received))
+            DataPacketReceiveBeforeEvent receiveEvent(id, received);
+            packetReceive.emit(receiveEvent);
+            if (receiveEvent.isCancelled())
                 return;
             source = &received;
         }
@@ -1556,6 +1683,7 @@ void ServerNetworkHandler::onDataReceived(const NetworkIdentifier &id, const std
                 case MinecraftPacketIds::RequestChunkRadius:
                 case MinecraftPacketIds::SubChunkRequest:
                 case MinecraftPacketIds::NetworkStackLatency:
+                case MinecraftPacketIds::ShowCredits:
                 case MinecraftPacketIds::PacketViolationWarning:
                     break;
                 default:
@@ -1663,9 +1791,12 @@ const std::unordered_set<MinecraftPacketIds> &ServerNetworkHandler::_serverbound
             MinecraftPacketIds::Interact,
             MinecraftPacketIds::PlayerAction,
             MinecraftPacketIds::Respawn,
+            MinecraftPacketIds::ShowCredits,
             MinecraftPacketIds::SetPlayerGameType,
             MinecraftPacketIds::BlockActorData,
             MinecraftPacketIds::CommandBlockUpdate,
+            MinecraftPacketIds::StructureBlockUpdate,
+            MinecraftPacketIds::StructureTemplateDataRequest,
             MinecraftPacketIds::BlockPickRequest,
             MinecraftPacketIds::ActorPickRequest,
             MinecraftPacketIds::Emote,
@@ -1714,6 +1845,13 @@ ServerNetworkHandler::LoginGate ServerNetworkHandler::_checkLoginState(const Net
     const ServerPlayer *player = _getPlayer(id);
     if (packetId == MinecraftPacketIds::RequestNetworkSettings)
         return player == nullptr ? LoginGate::Accept : LoginGate::Reject;
+
+    const bool watchingCredits = player != nullptr && player->isWatchingEndCredits();
+    if (packetId == MinecraftPacketIds::ShowCredits)
+        return watchingCredits ? LoginGate::Accept : LoginGate::Ignore;
+    if (watchingCredits && packetId != MinecraftPacketIds::NetworkStackLatency
+        && packetId != MinecraftPacketIds::RequestChunkRadius && packetId != MinecraftPacketIds::SubChunkRequest)
+        return LoginGate::Ignore;
 
     bool expected;
     switch (packetId) {
@@ -1787,17 +1925,16 @@ ServerPlayer *ServerNetworkHandler::_getPlayer(const NetworkIdentifier &id) {
 
 void ServerNetworkHandler::_disconnect(const NetworkIdentifier &id, DisconnectReason reason,
                                        const std::string &message) {
-    ServerPlayer *simulated = _getPlayer(id);
-    // what the leave event gives as the reason, once the connection closes
-    if (!message.empty() && simulated != nullptr)
-        mLeaveReasons[id] = message;
-    if (simulated != nullptr && simulated->isSimulated()) {
+    ServerPlayer *player = _getPlayer(id);
+    // Keep the first reason and queue one close while waiting for the transport to report it.
+    if (player != nullptr && !mLeaveReasons.try_emplace(id, message).second)
+        return;
+    if (player != nullptr && player->isSimulated()) {
         removeSimulatedPlayer(id);
         return;
     }
     // a player who never made it into the world: the reason is what an operator would ask about
-    const ServerPlayer *leaving = _getPlayer(id);
-    if (leaving == nullptr || !leaving->isSpawned())
+    if (player == nullptr || !player->isSpawned())
         ServerTelemetry::getInstance().countFailure(ServerTelemetry::FailureStage::Login, (int) reason);
 
     DisconnectPacket disconnect;
@@ -1924,6 +2061,7 @@ void ServerNetworkHandler::_sendEntityData(ServerPlayer &player) {
     entityData.mRuntimeActorId = (int64_t) player.getRuntimeId();
     entityData.mTick = 0;
     entityData.mMetadata = _buildPlayerData(player);
+    entityData.mProperties = player.getNetworkProperties();
 
     std::vector<NetworkIdentifier> recipients;
     for (const auto &entry: mPlayers) {
@@ -1931,6 +2069,15 @@ void ServerNetworkHandler::_sendEntityData(ServerPlayer &player) {
             recipients.push_back(entry.first);
     }
     mNetworkHandler->sendToMany(recipients, entityData, mCodecContext);
+}
+
+// the game sends a player's property change to that player too: its own renderer reads them
+void ServerNetworkHandler::syncPlayerProperties(ServerPlayer &player) {
+    SetActorDataPacket entityData;
+    entityData.mRuntimeActorId = (int64_t) player.getRuntimeId();
+    entityData.mProperties = player.getNetworkProperties();
+    entityData.mTick = (int64_t) mCurrentTick;
+    sendToPlayerViewers(player, entityData, true);
 }
 
 void ServerNetworkHandler::updatePlayerNameTag(ServerPlayer &player, std::string nameTag) {
@@ -2084,15 +2231,15 @@ void ServerNetworkHandler::queueConsoleCommand(const std::string &commandLine) {
 }
 
 void ServerNetworkHandler::executeConsoleCommand(std::string commandLine) {
-    PluginEvent event;
-    event.mType = FALCON_EVENT_SERVER_COMMAND;
-    event.mCancellable = true;
-    event.mMessage = &commandLine;
-    mPluginManager->dispatch(event);
-    if (!event.mCancelled) {
-        ServerCommandOrigin sender(this);
-        mCommands.dispatch(sender, commandLine);
+    EventSignal<ServerCommandBeforeEvent> &serverCommand = mEventBus.before().mServerCommand;
+    if (serverCommand.hasSubscribers()) {
+        ServerCommandBeforeEvent event(commandLine);
+        serverCommand.emit(event);
+        if (event.isCancelled())
+            return;
     }
+    ServerCommandOrigin sender(this);
+    mCommands.dispatch(sender, commandLine);
 }
 
 void ServerNetworkHandler::postToMainThread(std::function<void()> task) {
@@ -2158,10 +2305,7 @@ void ServerNetworkHandler::_broadcastEntityEvent(const Actor &entity, uint8_t ev
     event.mEventData = eventData;
     event.mHasFirePosition = false;
 
-    for (auto &entry: mPlayers) {
-        if (entry.second.isSpawned())
-            mNetworkHandler->send(entry.second.getNetworkIdentifier(), event, mCodecContext);
-    }
+    sendToActorViewers(entity, event, true);
 }
 
 void ServerNetworkHandler::handle(const NetworkIdentifier &id, const PlayerActionPacket &packet) {
@@ -2262,14 +2406,11 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const EmotePacket
         return;
 
     std::string emoteId = packet.mEmoteId;
-    if (PluginManager *plugins = PluginManager::findWithSubscribers(FALCON_EVENT_PLAYER_EMOTE)) {
-        PluginEvent emoteEvent;
-        emoteEvent.mType = FALCON_EVENT_PLAYER_EMOTE;
-        emoteEvent.mCancellable = true;
-        emoteEvent.mPlayer = player;
-        emoteEvent.mMessage = &emoteId;
-        plugins->dispatch(emoteEvent);
-        if (emoteEvent.mCancelled || emoteId.empty() || emoteId.size() > 256)
+    EventSignal<PlayerEmoteBeforeEvent> &playerEmote = mEventBus.before().mPlayerEmote;
+    if (playerEmote.hasSubscribers()) {
+        PlayerEmoteBeforeEvent emoteEvent(*player, emoteId);
+        playerEmote.emit(emoteEvent);
+        if (emoteEvent.isCancelled() || emoteId.empty() || emoteId.size() > 256)
             return;
     }
 
@@ -2377,8 +2518,8 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const RequestPerm
         return;
     if (op)
         mOps.addOp(target->getName(), target->getXuid());
-    else
-        mOps.removeOp(target->getName());
+    else if (!target->getXuid().empty())
+        mOps.removeOp(target->getName(), target->getXuid());
     setPlayerOp(*target, op);
 }
 
@@ -2489,19 +2630,11 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const PlayerSkinP
         && currentSkin.mSkinData.mData == skin.mSkinData.mData)
         return;
 
-    if (PluginManager *plugins = PluginManager::findWithSubscribers(FALCON_EVENT_PLAYER_CHANGE_SKIN)) {
-        const std::string oldData = skinEventData(currentSkin);
-        const std::string proposed = skinEventData(skin);
-        PluginEvent event;
-        event.mType = FALCON_EVENT_PLAYER_CHANGE_SKIN;
-        event.mCancellable = true;
-        event.mPlayer = player;
-        event.mCustomData = "[" + oldData + "," + proposed + "]";
-        const std::string original = event.mCustomData;
-        plugins->dispatch(event);
-        if (event.mCancelled)
-            return;
-        if (event.mCustomData != original && !applySkinEvent(event.mCustomData, skin))
+    EventSignal<PlayerSkinChangeBeforeEvent> &skinChange = mEventBus.before().mPlayerSkinChange;
+    if (skinChange.hasSubscribers()) {
+        PlayerSkinChangeBeforeEvent event(*player, currentSkin, skin);
+        skinChange.emit(event);
+        if (event.isCancelled())
             return;
     }
     player->setSkin(skin);
@@ -2641,7 +2774,8 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const BlockActorD
     Tag incoming = sanitizedSignData(packet.mData, packet.mBlockPosition,
                                      statePtr->mName.find("hanging") != std::string::npos);
     bool cancelled = false;
-    if (PluginManager *plugins = PluginManager::findWithSubscribers(FALCON_EVENT_SIGN_CHANGE)) {
+    EventSignal<SignChangeBeforeEvent> &signChange = mEventBus.before().mSignChange;
+    if (signChange.hasSubscribers()) {
         const char *const sides[] = {"FrontText", "BackText"};
         for (const char *side: sides) {
             Tag *sideData = incoming.get(side);
@@ -2649,16 +2783,9 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const BlockActorD
                 continue;
 
             std::string text = sideData->getString("Text");
-            PluginEvent signEvent;
-            signEvent.mType = FALCON_EVENT_SIGN_CHANGE;
-            signEvent.mCancellable = true;
-            signEvent.mPlayer = player;
-            signEvent.mLevel = &level;
-            signEvent.mBlockPosition = packet.mBlockPosition;
-            signEvent.mState = side == sides[0];
-            signEvent.mMessage = &text;
-            plugins->dispatch(signEvent);
-            if (signEvent.mCancelled) {
+            SignChangeBeforeEvent signEvent(*player, level, packet.mBlockPosition, side == sides[0], text);
+            signChange.emit(signEvent);
+            if (signEvent.isCancelled()) {
                 cancelled = true;
                 break;
             }
@@ -2686,6 +2813,16 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const CommandBloc
         return;
 
     CommandBlockSystem::onCommandBlockUpdate(*this, *player, packet);
+}
+
+void ServerNetworkHandler::handle(const NetworkIdentifier &id, const StructureBlockUpdatePacket &packet) {
+    if (ServerPlayer *player = _getPlayer(id); player != nullptr)
+        getWorldOf(getLevelFor(*player)).getStructureBlocks().update(*this, *player, packet);
+}
+
+void ServerNetworkHandler::handle(const NetworkIdentifier &id, const StructureTemplateDataRequestPacket &packet) {
+    if (ServerPlayer *player = _getPlayer(id); player != nullptr)
+        getWorldOf(getLevelFor(*player)).getStructureBlocks().request(*this, *player, packet);
 }
 
 void ServerNetworkHandler::handle(const NetworkIdentifier &id, const BlockPickRequestPacket &packet) {
@@ -2733,16 +2870,11 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const BlockPickRe
             BlockPickItem::attachBlockData(picked, *blockActor);
     }
 
-    if (PluginManager *plugins = PluginManager::findWithSubscribers(FALCON_EVENT_PLAYER_BLOCK_PICK)) {
-        PluginEvent event;
-        event.mType = FALCON_EVENT_PLAYER_BLOCK_PICK;
-        event.mCancellable = true;
-        event.mPlayer = player;
-        event.mLevel = &level;
-        event.mBlockPosition = packet.mBlockPosition;
-        event.mResult = &picked;
-        plugins->dispatch(event);
-        if (event.mCancelled)
+    EventSignal<PlayerBlockPickBeforeEvent> &blockPick = mEventBus.before().mPlayerBlockPick;
+    if (blockPick.hasSubscribers()) {
+        PlayerBlockPickBeforeEvent event(*player, level, packet.mBlockPosition, picked);
+        blockPick.emit(event);
+        if (event.isCancelled())
             return;
     }
     putPickedItem(*player, std::move(picked), packet.mHotbarSlot);
@@ -2753,33 +2885,41 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const ActorPickRe
     if (player == nullptr || !player->isSpawned() || player->isDead())
         return;
 
+    Actor *target = nullptr;
+    ItemStack picked;
     for (const std::unique_ptr<ItemActor> &actor: mItemEntities) {
-        if (actor->isRemoved() || actor->getRuntimeId() != packet.mRuntimeActorId || !actor->sharesLevelWith(*player))
+        if (actor->isRemoved() || actor->getRuntimeId() != packet.mRuntimeActorId)
             continue;
-
-        const Vector3f position = player->getPosition();
-        const Vector3f entityPosition = actor->getPosition();
-        const float dx = position.x - entityPosition.x;
-        const float dy = position.y - entityPosition.y;
-        const float dz = position.z - entityPosition.z;
-        if (dx * dx + dy * dy + dz * dz > 10000.0f)
-            return;
-
-        ItemStack picked = actor->getItem();
-        if (PluginManager *plugins = PluginManager::findWithSubscribers(FALCON_EVENT_PLAYER_ENTITY_PICK)) {
-            PluginEvent event;
-            event.mType = FALCON_EVENT_PLAYER_ENTITY_PICK;
-            event.mCancellable = true;
-            event.mPlayer = player;
-            event.mEntity = actor.get();
-            event.mResult = &picked;
-            plugins->dispatch(event);
-            if (event.mCancelled)
-                return;
-        }
-        putPickedItem(*player, std::move(picked), packet.mHotbarSlot);
-        return;
+        target = actor.get();
+        picked = actor->getItem();
+        break;
     }
+    if (target == nullptr) {
+        ServerActor *actor = getActorByRuntimeId(packet.mRuntimeActorId);
+        if (actor == nullptr || actor->isDead())
+            return;
+        target = actor;
+        picked = createItemStack(actor->getPickItem(), 1);
+    }
+    if (picked.isAir() || !target->sharesLevelWith(*player))
+        return;
+
+    const Vector3f position = player->getPosition();
+    const Vector3f entityPosition = target->getPosition();
+    const float dx = position.x - entityPosition.x;
+    const float dy = position.y - entityPosition.y;
+    const float dz = position.z - entityPosition.z;
+    if (dx * dx + dy * dy + dz * dz > 10000.0f)
+        return;
+
+    EventSignal<PlayerEntityPickBeforeEvent> &entityPick = mEventBus.before().mPlayerEntityPick;
+    if (entityPick.hasSubscribers()) {
+        PlayerEntityPickBeforeEvent event(*player, *target, picked);
+        entityPick.emit(event);
+        if (event.isCancelled())
+            return;
+    }
+    putPickedItem(*player, std::move(picked), packet.mHotbarSlot);
 }
 
 ItemActor *ServerNetworkHandler::dropItem(Level &level, const Vector3f &position, const ItemStack &item,
@@ -2789,16 +2929,11 @@ ItemActor *ServerNetworkHandler::dropItem(Level &level, const Vector3f &position
             mDropCapture->mItems.push_back(item);
         return nullptr;
     }
-    if (PluginManager *plugins = PluginManager::findWithSubscribers(FALCON_EVENT_ITEM_SPAWN)) {
-        ItemStack spawned = item;
-        PluginEvent event;
-        event.mType = FALCON_EVENT_ITEM_SPAWN;
-        event.mCancellable = true;
-        event.mLevel = &level;
-        event.mItem = &spawned;
-        event.mPosition = position;
-        plugins->dispatch(event);
-        if (event.mCancelled)
+    EventSignal<ItemSpawnBeforeEvent> &itemSpawn = mEventBus.before().mItemSpawn;
+    if (itemSpawn.hasSubscribers()) {
+        ItemSpawnBeforeEvent event(level, position, item);
+        itemSpawn.emit(event);
+        if (event.isCancelled())
             return nullptr;
     }
     return ItemActorHandler::dropItem(*this, level, position, item, motion, pickupDelay);
@@ -2926,15 +3061,12 @@ void ServerNetworkHandler::setCommandsEnabled(bool enabled) {
 void ServerNetworkHandler::changeDifficulty(Difficulty difficulty) {
     static const char *const NAMES[] = {"peaceful", "easy", "normal", "hard"};
     const Difficulty previous = mProperties.getDifficulty();
-    if (PluginManager *plugins = PluginManager::findWithSubscribers(FALCON_EVENT_WORLD_DIFFICULTY_CHANGE)) {
+    EventSignal<DifficultyChangeAfterEvent> &difficultyChange = mEventBus.after().mDifficultyChange;
+    if (difficultyChange.hasSubscribers()) {
         for (World *world: mWorlds.getWorlds()) {
             for (Level *level: world->getLevels()) {
-                PluginEvent event;
-                event.mType = FALCON_EVENT_WORLD_DIFFICULTY_CHANGE;
-                event.mLevel = level;
-                event.mPreviousAmount = (int) previous;
-                event.mAmount = (int) difficulty;
-                plugins->dispatch(event);
+                DifficultyChangeAfterEvent event(*level, previous, difficulty);
+                difficultyChange.emit(event);
             }
         }
     }
@@ -2952,12 +3084,10 @@ void ServerNetworkHandler::changeWorldSpawn(Level &level, const Vector3i &spawn)
     const Vector3i previous = level.getSpawnPosition();
     level.setSpawnPosition(spawn);
     level.saveLevelDat();
-    if (PluginManager *plugins = PluginManager::findWithSubscribers(FALCON_EVENT_SPAWN_CHANGE)) {
-        PluginEvent event;
-        event.mType = FALCON_EVENT_SPAWN_CHANGE;
-        event.mLevel = &level;
-        event.mFrom = Vector3f((float) previous.x, (float) previous.y, (float) previous.z);
-        plugins->dispatch(event);
+    EventSignal<WorldSpawnChangeAfterEvent> &spawnChange = mEventBus.after().mWorldSpawnChange;
+    if (spawnChange.hasSubscribers()) {
+        WorldSpawnChangeAfterEvent event(level, previous);
+        spawnChange.emit(event);
     }
 
     SetSpawnPositionPacket packet;
@@ -3074,13 +3204,11 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const RequestChun
     const int oldDistance = player->getChunkStreamState().mRadius;
     player->getChunkStreamState().mRadius = granted;
     if (oldDistance != granted) {
-        if (PluginManager *plugins = PluginManager::findWithSubscribers(FALCON_EVENT_PLAYER_VIEW_DISTANCE_CHANGE)) {
-            PluginEvent event;
-            event.mType = FALCON_EVENT_PLAYER_VIEW_DISTANCE_CHANGE;
-            event.mPlayer = player;
-            event.mPreviousAmount = oldDistance == 0 ? -1 : oldDistance;
-            event.mAmount = granted;
-            plugins->dispatch(event);
+        EventSignal<PlayerViewDistanceChangeAfterEvent> &viewDistanceChange =
+                mEventBus.after().mPlayerViewDistanceChange;
+        if (viewDistanceChange.hasSubscribers()) {
+            PlayerViewDistanceChangeAfterEvent event(*player, oldDistance, granted);
+            viewDistanceChange.emit(event);
         }
     }
     ChunkStreamHandler::handleViewDistanceChange(*this, *player);
@@ -3162,7 +3290,7 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const InteractPac
     if (player == nullptr || !player->isSpawned())
         return;
 
-    if (packet.mAction == InteractPacket::Action::LeaveVehicle) {
+    if (packet.mAction == InteractPacket::Action::StopRiding) {
         if (player->isRiding())
             RideSystem::dismount(*this, *player, true);
         return;
@@ -3185,6 +3313,14 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const InteractPac
         return;
 
     InventoryHandler::handleOpenInventory(*this, *player);
+}
+
+void ServerNetworkHandler::handle(const NetworkIdentifier &id, const NpcRequestPacket &packet) {
+    ServerPlayer *player = _getPlayer(id);
+    if (player == nullptr || !player->isSpawned())
+        return;
+
+    NpcHandler::handleRequest(*this, *player, packet);
 }
 
 void ServerNetworkHandler::handle(const NetworkIdentifier &id, const ItemStackRequestPacket &packet) {
@@ -3265,17 +3401,17 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const CommandRequ
              StringUtil::printable(packet.mCommand, 512).c_str());
 
     std::string commandLine = packet.mCommand;
-    PluginEvent commandEvent;
-    commandEvent.mType = FALCON_EVENT_PLAYER_COMMAND;
-    commandEvent.mCancellable = true;
-    commandEvent.mPlayer = player;
-    commandEvent.mMessage = &commandLine;
-    mPluginManager->dispatch(commandEvent);
-    if (commandEvent.mCancelled)
-        return;
+    EventSignal<PlayerCommandBeforeEvent> &playerCommand = mEventBus.before().mPlayerCommand;
+    if (playerCommand.hasSubscribers()) {
+        PlayerCommandBeforeEvent commandEvent(*player, commandLine);
+        playerCommand.emit(commandEvent);
+        if (commandEvent.isCancelled())
+            return;
+    }
 
     PlayerCommandOrigin sender(*this, *player, packet.mOrigin);
-    mCommands.dispatch(sender, commandLine);
+    sender.collectOutput();
+    sender.sendCollectedOutput(mCommands.dispatch(sender, commandLine));
 }
 
 void ServerNetworkHandler::onReceiveIPSupport(RakPeerHelper::IPSupport support) {

@@ -79,6 +79,23 @@ namespace {
                 "coal's normal duration changed");
     }
 
+    void storedExperience() {
+        Fixture fixture;
+        fixture.load("minecraft:raw_iron");
+        fixture.tick(200);
+        require(fixture.outputCount() == 1, "The iron finished smelting");
+
+        FurnaceBlockActor restored;
+        Tag saved = fixture.mFurnace->saveNbt();
+        restored.loadNbt(saved, fixture.mOwner.getCodecContext());
+        require(restored.mStoredExperience == 0.7f, "The smelting XP fraction survives a reload");
+
+        saved.remove("FalconStoredXp");
+        saved.putShort("StoredXpInt", 3);
+        restored.loadNbt(saved, fixture.mOwner.getCodecContext());
+        require(restored.mStoredExperience == 3.0f, "An older furnace retains its stored XP");
+    }
+
     void plantFuels() {
         Fixture fixture;
         struct Fuel { const char *mIdentifier; int mTicks; };
@@ -114,9 +131,10 @@ int main(int argc, char **argv) {
         ServerPaths::setRoot(directory);
         require(argc == 2, "expected fuels or plants");
         const std::string scenario = argv[1];
-        if (scenario == "fuels")
+        if (scenario == "fuels") {
             fuels();
-        else if (scenario == "plants")
+            storedExperience();
+        } else if (scenario == "plants")
             plantFuels();
         else
             throw std::runtime_error("unknown test case");

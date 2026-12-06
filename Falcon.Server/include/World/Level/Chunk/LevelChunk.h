@@ -27,6 +27,39 @@ struct LevelChunkInstance {
     uint64_t mId;
 };
 
+// one block a decoration changed; states interned (SubChunk::intern): compared by address
+struct ChunkWrite {
+    // x | z << 4 | (y - LevelChunk::MIN_Y) << 8 | layer << 17
+    uint32_t mIndex = 0;
+    const BlockState *mBefore = nullptr;
+    const BlockState *mAfter = nullptr;
+};
+
+// never copied: a copy of a logged chunk is not logged
+struct ChunkWriteLog {
+    ChunkWriteLog() = default;
+
+    ChunkWriteLog(const ChunkWriteLog &) {}
+
+    ChunkWriteLog &operator=(const ChunkWriteLog &) {
+        mWrites = nullptr;
+        return *this;
+    }
+
+    std::vector<ChunkWrite> *mWrites = nullptr;
+};
+
+// the sections LevelChunk::encodeNetwork reads, copied on the main thread: any thread can encode it while the
+// chunk changes
+struct LevelChunkNetworkSnapshot {
+    std::vector<SubChunk> mSections;
+
+    // the same bytes as LevelChunk::encodeNetwork at the time of the copy
+    std::string encode(const BlockNetworkIdMap *blockIds) const;
+
+    size_t copiedBytes() const;
+};
+
 // main thread once resident; workers only see copies; network encodings cached per sub-chunk
 class LevelChunk {
 public:
@@ -66,18 +99,9 @@ public:
         mPopulated = populated;
     }
 
-    // in memory only, this session's TerrainCache order: see decorationHolds
-    uint64_t getDecorationSequence() const {
-        return mDecorationSequence;
-    }
-
-    uint64_t getBaseSequence() const {
-        return mBaseSequence;
-    }
-
-    void setDecorationSequence(uint64_t base, uint64_t own) {
-        mBaseSequence = base;
-        mDecorationSequence = own;
+    // every setBlock from now on is appended to `writes`; nullptr stops
+    void setWriteLog(std::vector<ChunkWrite> *writes) {
+        mWriteLog.mWrites = writes;
     }
 
     const BlockState &getBlock(int x, int32_t y, int z) const;
@@ -87,6 +111,8 @@ public:
     void setBlock(int x, int32_t y, int z, const BlockState &state);
 
     void setBlock(int x, int32_t y, int z, int layer, const BlockState &state);
+
+    void fillBlockLayer(int32_t y, const BlockState &state);
 
     void forEachBlock(const std::function<void(int32_t, int32_t, int32_t, const BlockState &)> &callback) const;
 
@@ -107,6 +133,12 @@ public:
     uint32_t getColumnBiome(int x, int z) const;
 
     std::string encodeNetwork(const BlockNetworkIdMap *blockIds = nullptr) const;
+
+    // main thread only: unpacks a packed chunk
+    LevelChunkNetworkSnapshot snapshotNetwork() const;
+
+    // the copiedBytes of the snapshot snapshotNetwork would make, without making it; main thread only
+    size_t snapshotNetworkBytes() const;
 
     const std::string &encodeNetworkAnchor() const;
 
@@ -139,6 +171,8 @@ public:
     // writes through it skip the network revision: only for chunks not resident yet, like a storage load
     SubChunk &getSubChunk(int index) {
         _ensureUnpacked();
+        mRandomTickDirtySections |= uint32_t{1} << index;
+        mNetworkSubChunkCount = -1;
         return mSubChunks[index];
     }
 
@@ -146,6 +180,18 @@ public:
         _ensureUnpacked();
         return mSubChunks[index];
     }
+
+    struct RandomTickSections {
+        uint32_t mNonEmpty = 0;
+        uint32_t mEligible = 0;
+        uint16_t mFirstEligibleYMask = 0;
+    };
+
+    void prefetchRandomTickSections() const {
+        __builtin_prefetch(&mRandomTickSections);
+    }
+
+    RandomTickSections getRandomTickSections(bool (*mayTick)(const BlockState &)) const;
 
     static int subChunkIndexFor(int32_t y) {
         return (y - MIN_Y) >> 4;
@@ -162,6 +208,8 @@ public:
     int getSkyLight(int x, int32_t y, int z) const;
 
     void setSkyLight(int x, int32_t y, int z, int value);
+
+    void fillSkyLight(uint8_t value);
 
     int getBlockLight(int x, int32_t y, int z) const;
 
@@ -253,6 +301,8 @@ public:
     }
 
 private:
+    void _invalidatePrimaryBlockWrite(int index);
+
     void _ensureUnpacked() const {
         mAccessed = true;
         if (mPacked)
@@ -267,6 +317,7 @@ private:
     DimensionType mDimension = DimensionType::Overworld;
     int mFirstNetworkSubChunk = 0;
     int mNetworkSubChunkLimit = SUB_CHUNK_COUNT;
+    mutable int mNetworkSubChunkCount = -1;
     bool mDirty;
     bool mPopulated = false;
     std::string mPendingTicks;
@@ -274,10 +325,11 @@ private:
     std::string mNamedTicks;
     ChunkStructureBounds mStructureBounds;
     bool mNeedsLiquidMigration = false;
-    uint64_t mBaseSequence = 0;
-    uint64_t mDecorationSequence = 0;
+    ChunkWriteLog mWriteLog;
     // mutable: const reads unpack a packed chunk first
     mutable std::vector<SubChunk> mSubChunks;
+    mutable RandomTickSections mRandomTickSections;
+    mutable uint32_t mRandomTickDirtySections = (uint32_t{1} << SUB_CHUNK_COUNT) - 1;
     std::vector<int16_t> mHeightmap;
     mutable LightStorage mSkyLight;
     mutable LightStorage mBlockLight;

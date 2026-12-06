@@ -8,6 +8,7 @@
 #include <utility>
 
 class MobActor;
+class MoveControl;
 class ServerNetworkHandler;
 
 class PathNavigation {
@@ -35,7 +36,13 @@ public:
     void tick(ServerNetworkHandler &owner, MobActor &mob);
 
 private:
-    void _checkStuck(MobActor &mob, bool freeMoving);
+    friend class ServerNetworkHandler;
+
+    void _stop(MoveControl &moveControl);
+
+    void _tick(ServerNetworkHandler &owner, MobActor &mob, MoveControl &moveControl);
+
+    void _checkStuck(const MobActor &mob, MoveControl &moveControl, bool freeMoving);
 
     Path mPath;
     PathOptions mOptions;

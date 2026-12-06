@@ -76,8 +76,12 @@ namespace {
         owner.setProperties(PropertiesSettings(path.string()));
         Level &level = owner.getWorlds().getDefault().getLevel(DimensionType::Nether);
         for (int32_t x = -2; x <= 2; ++x) {
-            for (int32_t z = -2; z <= 2; ++z)
+            for (int32_t z = -2; z <= 2; ++z) {
+                // the opened world has generated the chunk its random seed spawns in, and an existing chunk wins the
+                // insert
+                level.dropChunk(x, z);
                 level.insertChunk(LevelChunk(x, z)).setPopulated(true);
+            }
         }
 
         // a dark brick hall over the whole chunk, a fortress piece over its west half
@@ -119,8 +123,12 @@ namespace {
         owner.setProperties(PropertiesSettings(path.string()));
         Level &level = owner.getWorlds().getDefault().getLevel(DimensionType::Nether);
         for (int32_t x = -1; x <= 1; ++x) {
-            for (int32_t z = -1; z <= 1; ++z)
+            for (int32_t z = -1; z <= 1; ++z) {
+                // the opened world has generated the chunk its random seed spawns in, and an existing chunk wins the
+                // insert
+                level.dropChunk(x, z);
                 level.insertChunk(LevelChunk(x, z)).setPopulated(true);
+            }
         }
 
         for (int32_t x = 0; x <= 15; ++x) {

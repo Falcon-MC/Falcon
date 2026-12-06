@@ -1,6 +1,5 @@
 #include "Server/Commands/SpreadPlayersCommand.h"
 
-#include "Falcon/Plugin/PluginEvents.h"
 #include "Network/ServerNetworkHandler.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/ServerActor.h"
@@ -106,7 +105,7 @@ float SpreadPlayersCommand::landingY(Level &level, int32_t x, int32_t z, int32_t
 
 bool SpreadPlayersCommand::execute(CommandOrigin &sender, const std::vector<std::string> &arguments) {
     if (arguments.size() != 5 && arguments.size() != 6) {
-        sender.sendTranslation("commands.generic.usage", {getUsage()});
+        sendUsageError(sender);
         return false;
     }
 
@@ -120,7 +119,7 @@ bool SpreadPlayersCommand::execute(CommandOrigin &sender, const std::vector<std:
     if (!parseCoordinate(arguments[0], (float) origin.x, centreX)
         || !parseCoordinate(arguments[1], (float) origin.z, centreZ) || !parseNumber(arguments[2], spreadDistance)
         || !parseNumber(arguments[3], maxRange)) {
-        sender.sendTranslation("commands.generic.usage", {getUsage()});
+        sendUsageError(sender);
         return false;
     }
     if (spreadDistance < 0.0f) {
@@ -152,7 +151,7 @@ bool SpreadPlayersCommand::execute(CommandOrigin &sender, const std::vector<std:
     if (arguments.size() == 6) {
         float maxHeight = 0.0f;
         if (!parseCoordinate(arguments[5], (float) origin.y, maxHeight)) {
-            sender.sendTranslation("commands.generic.usage", {getUsage()});
+            sendUsageError(sender);
             return false;
         }
         top = (int32_t) std::floor(maxHeight);
@@ -253,10 +252,16 @@ bool SpreadPlayersCommand::execute(CommandOrigin &sender, const std::vector<std:
                         std::clamp((float) z + 0.5f, -WORLD_LIMIT, WORLD_LIMIT));
     };
     size_t next = 0;
+    EventSignal<ActorTeleportBeforeEvent> &teleport = mHandler.getEventBus().before().mActorTeleport;
     for (ServerPlayer *player: players) {
         Vector3f destination = landing(points[next++]);
-        if (PluginEvents::teleport(*player, destination, "command"))
-            player->teleport(mHandler, destination);
+        if (teleport.hasSubscribers()) {
+            ActorTeleportBeforeEvent event(*player, destination, TeleportCause::Command);
+            teleport.emit(event);
+            if (event.isCancelled())
+                continue;
+        }
+        player->teleport(mHandler, destination);
     }
     for (ServerActor *actor: actors) {
         actor->teleport(landing(points[next++]));

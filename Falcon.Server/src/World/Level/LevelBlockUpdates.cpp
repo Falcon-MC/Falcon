@@ -1,15 +1,13 @@
 #include "World/Level/BlockUpdates.h"
 #include "World/Level/Level.h"
 
-#include "Falcon/Plugin/PluginEvent.h"
-#include "Falcon/Plugin/PluginManager.h"
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "Scripting/ScriptEngine.h"
+#include "World/Level/Block/Actor/DataDrivenBlockActor.h"
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/Block.h"
 #include "World/Level/Block/Systems/DetectorSystem.h"
 #include "World/Level/Block/VanillaBlocks.h"
-#include "World/Level/Block/Systems/CommandBlockSystem.h"
 #include "World/Level/Block/Systems/FallingBlockSystem.h"
 #include "World/Level/Block/Systems/FireSystem.h"
 #include "World/Level/Block/Systems/PistonSystem.h"
@@ -46,6 +44,8 @@ void Level::setBlock(const Vector3i &position, const BlockState &state, bool upd
     if (mOwner != nullptr)
         BlockActionHandler::broadcastBlockUpdate(*mOwner, *this, position, placed);
 
+    if (placesCustom && previous.mName != placed.mName)
+        DataDrivenBlockActor::attach(*this, position, placed);
     if (placesCustom && mOwner != nullptr && previous.mName != placed.mName)
         mOwner->getScriptEngine().onCustomBlockPlaced(*this, position, placed, previous);
     else if (placesCustom && mOwner != nullptr && !(previous.mStates == placed.mStates))
@@ -100,10 +100,9 @@ void Level::updateAt(const Vector3i &position, BlockUpdateType type, const Vecto
     if (mOwner == nullptr || !isChunkReady(*this, position))
         return;
 
-    PluginManager *plugins = type == BlockUpdateType::Normal && changed != nullptr
-                                     ? PluginManager::findWithSubscribers(FALCON_EVENT_BLOCK_UPDATE)
-                                     : nullptr;
-    if (plugins == nullptr && type != BlockUpdateType::Scheduled) {
+    EventSignal<BlockUpdateBeforeEvent> &blockUpdate = mOwner->getEventBus().before().mBlockUpdate;
+    const bool notify = type == BlockUpdateType::Normal && changed != nullptr && blockUpdate.hasSubscribers();
+    if (!notify && type != BlockUpdateType::Scheduled) {
         const BlockState *inPlace = peekBlockPtr(position.x, position.y, position.z);
         if (inPlace != nullptr && BlockUpdates::ignores(*inPlace))
             return;
@@ -116,15 +115,11 @@ void Level::updateAt(const Vector3i &position, BlockUpdateType type, const Vecto
     }
 
     ++mUpdateDepth;
-    if (plugins != nullptr) {
-        PluginEvent event;
-        event.mType = FALCON_EVENT_BLOCK_UPDATE;
-        event.mCancellable = true;
-        event.mLevel = this;
-        event.mBlockPosition = position;
-        plugins->dispatch(event);
+    if (notify) {
+        BlockUpdateBeforeEvent event(*this, position);
+        blockUpdate.emit(event);
         const BlockState *inPlace = peekBlockPtr(position.x, position.y, position.z);
-        if (event.mCancelled || (inPlace != nullptr && BlockUpdates::ignores(*inPlace))) {
+        if (event.isCancelled() || (inPlace != nullptr && BlockUpdates::ignores(*inPlace))) {
             --mUpdateDepth;
             return;
         }
@@ -162,10 +157,8 @@ void Level::updateAt(const Vector3i &position, BlockUpdateType type, const Vecto
                                                                                          : OTHER)
                          .first;
 
-    if (system->second == PISTON) {
-        if (type == BlockUpdateType::Normal || type == BlockUpdateType::Redstone)
-            PistonSystem::onRedstoneUpdate(owner, *this, position, state);
-    } else if (system->second == FIRE) {
+    // pistons, command blocks and pack consumers hear the circuit, not their neighbours
+    if (system->second == FIRE) {
         if (type == BlockUpdateType::Normal)
             FireSystem::onNormalUpdate(owner, *this, position, state);
     } else if (system->second == FALLING) {
@@ -173,19 +166,8 @@ void Level::updateAt(const Vector3i &position, BlockUpdateType type, const Vecto
             FallingBlockSystem::onNormalUpdate(owner, *this, position, state, changed);
         else if (type == BlockUpdateType::Scheduled)
             FallingBlockSystem::onScheduledUpdate(owner, *this, position, state);
-    } else if (system->second == COMMAND) {
-        if (type == BlockUpdateType::Normal || type == BlockUpdateType::Redstone)
-            CommandBlockSystem::setPowered(owner, *this, position,
-                                           RedstoneSystem::isGettingPower(owner, *this, position));
-    } else {
+    } else if (system->second == OTHER) {
         RedstoneSystem::onRedstoneUpdate(owner, *this, position, state, type);
-        const CustomBlockDefinition *custom = shapedBlock == nullptr && type != BlockUpdateType::Scheduled
-                                                      ? CustomContentRegistry::getInstance().findBlock(identifier)
-                                                      : nullptr;
-        if (custom != nullptr && custom->mRedstoneConsumer)
-            owner.getScriptEngine().onCustomBlockRedstone(
-                    *this, identifier, position,
-                    RedstoneSystem::isBlockIndirectlyGettingPowered(owner, *this, position));
     }
 
     if (type == BlockUpdateType::Normal || type == BlockUpdateType::Scheduled) {
@@ -295,20 +277,24 @@ void Level::onBlockPlaced(const Vector3i &position, const BlockState &state) {
     if (placed != nullptr)
         placed->onPlacedInLevel(owner, *this, position, state);
 
-    if (FallingBlockSystem::matches(state.mName)) {
-        updateAround(position);
-        RedstoneSystem::updateAroundRedstone(owner, *this, position);
+    updateAround(position);
+    if (FallingBlockSystem::matches(state.mName))
         FallingBlockSystem::onBlockPlaced(owner, *this, position, state);
-        return;
-    }
-
-    RedstoneSystem::onRedstonePlaced(owner, *this, position, state);
 }
 
 void Level::onBlockBroken(const Vector3i &position, const BlockState &previous) {
     if (mOwner == nullptr)
         return;
 
+    (void) previous;
     cancelUpdate(position);
-    RedstoneSystem::onRedstoneBroken(*mOwner, *this, position, previous);
+    // six neighbours no update does anything to, the usual case under an explosion: none is run
+    for (int face = 0; face < RedstoneFace::COUNT; ++face) {
+        const Vector3i side = RedstoneFace::relative(position, face);
+        const BlockState *neighbour = peekBlockPtr(side.x, side.y, side.z);
+        if (neighbour == nullptr || !BlockUpdates::ignores(*neighbour)) {
+            updateAround(position);
+            return;
+        }
+    }
 }

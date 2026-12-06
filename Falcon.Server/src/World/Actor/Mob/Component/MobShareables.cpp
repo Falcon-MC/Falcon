@@ -54,15 +54,22 @@ namespace {
 
 const json::Value *MobShareables::findEntry(const MobActor &mob, const ItemStack &item) {
     const json::Value *shareables = mob.getComponent(SHAREABLES_COMPONENT);
-    const json::Value *items = shareables == nullptr ? nullptr : shareables->get("items");
-    if (items == nullptr || !items->isArray() || item.isAir())
+    if (shareables == nullptr || item.isAir())
         return nullptr;
 
-    for (const std::unique_ptr<json::Value> &entry: items->mArray) {
-        if (matchesName(entryItemName(*entry), item))
-            return entry.get();
+    const json::Value *items = shareables->get("items");
+    if (items != nullptr && items->isArray()) {
+        for (const std::unique_ptr<json::Value> &entry: items->mArray) {
+            if (matchesName(entryItemName(*entry), item))
+                return entry.get();
+        }
     }
-    return nullptr;
+    return flagIn(*shareables, "all_items") ? shareables : nullptr;
+}
+
+bool MobShareables::isAdmired(const MobActor &mob, const ItemStack &item) {
+    const json::Value *entry = findEntry(mob, item);
+    return entry != nullptr && flagIn(*entry, "admire");
 }
 
 bool MobShareables::isBarterCurrency(const MobActor &mob, const ItemStack &item) {
@@ -79,7 +86,7 @@ bool MobShareables::wants(ServerNetworkHandler &owner, const MobActor &mob, cons
     if (limit >= 0 && _heldCount(mob, item) >= limit)
         return false;
 
-    const int32_t maxAmount = integerIn(*entry, "max_amount", -1);
+    const int32_t maxAmount = integerIn(*entry, "max_amount", integerIn(*entry, "all_items_max_amount", -1));
     if (maxAmount >= 0 && _heldCount(mob, item) >= maxAmount)
         return false;
 

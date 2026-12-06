@@ -9,6 +9,7 @@
 #include "World/Level/Block/VoxelShapeRegistry.h"
 #include "Server/Commands/Command.h"
 #include "Core/Debug/BedrockLog.h"
+#include "Core/Json/Json.h"
 #include "Core/NBT/NbtIo.h"
 #include "Core/Utility/BinaryStream.h"
 #include "Core/Utility/ReadOnlyBinaryStream.h"
@@ -23,6 +24,7 @@
 #include "World/Inventory/GridRecipes.h"
 #include "World/Inventory/CartographyRecipes.h"
 #include "World/Item/ItemNetworkIdTable.h"
+#include "World/Item/VanillaItems.h"
 #include "World/Level/Level.h"
 #include "Network/ConnectionRequest.h"
 #include "Network/Crypto/EncryptionHandshake.h"
@@ -33,7 +35,6 @@
 #include "Network/LoginChainVerifier.h"
 #include "World/Level/Storage/PlayerDataProvider.h"
 #include "Network/Handler/NetworkHandler.h"
-#include "Network/Crypto/Base64.h"
 #include "Core/Text/StringUtil.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/AvailableCommandsPacket.h"
@@ -42,7 +43,7 @@
 #include "Protocol/Packets/DimensionDataPacket.h"
 #include "Protocol/Packets/CreativeContentPacket.h"
 #include "Protocol/Packets/CameraPresetsPacket.h"
-#include "Protocol/Types/CameraPresets.h"
+#include "Server/CameraPresetRegistry.h"
 #include "Protocol/Packets/ItemRegistryPacket.h"
 #include "Protocol/Packets/JigsawStructureDataPacket.h"
 #include "Protocol/Packets/LoginPacket.h"
@@ -64,7 +65,6 @@
 #include "Protocol/Packets/UpdateAbilitiesPacket.h"
 #include "Protocol/Packets/UpdateAttributesPacket.h"
 #include "World/Level/BonusChest.h"
-#include "Falcon/Plugin/PluginEvent.h"
 #include "Falcon/Plugin/PluginManager.h"
 #include "Server/Localization.h"
 #include "Server/PropertiesSettings.h"
@@ -73,6 +73,8 @@
 
 #include <algorithm>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iterator>
 #include <unordered_map>
@@ -81,6 +83,7 @@
 
 struct PendingPlayerLogin {
     bool mHandshakeReady = false;
+    bool mSigned = false;
     bool mUsesAccountKey = false;
     std::string mClientData;
     std::string mName;
@@ -178,11 +181,7 @@ namespace {
         owner.getNetworkHandler().sendShared(player.getNetworkIdentifier(), cached);
     }
 
-    void sendPropertySchema(ServerNetworkHandler &owner, const ServerPlayer &player, const std::string &identifier,
-                            const std::vector<ActorPropertyDescription> &schema) {
-        if (schema.empty())
-            return;
-
+    Tag propertySchemaTag(const std::string &identifier, const std::vector<ActorPropertyDescription> &schema) {
         Tag properties = Tag::ofList(Tag::Type::Compound);
         for (const ActorPropertyDescription &property: schema) {
             Tag entry = Tag::ofCompound();
@@ -218,9 +217,16 @@ namespace {
         Tag data = Tag::ofCompound();
         data.putString("type", identifier);
         data.put("properties", properties);
+        return data;
+    }
+
+    void sendPropertySchema(ServerNetworkHandler &owner, const ServerPlayer &player, const std::string &identifier,
+                            const std::vector<ActorPropertyDescription> &schema) {
+        if (schema.empty())
+            return;
 
         SyncActorPropertyPacket packet;
-        packet.mData = data;
+        packet.mData = propertySchemaTag(identifier, schema);
         owner.getNetworkHandler().send(player.getNetworkIdentifier(), packet, owner.getCodecContext());
     }
 }
@@ -234,8 +240,11 @@ void LoginHandler::registerVanillaDefinitions(ServerNetworkHandler &owner) {
     for (size_t index = 0; index < ItemNetworkIdTable::getCount(); ++index) {
         const ItemNetworkIdEntry &entry = ItemNetworkIdTable::getEntries()[index];
 
-        owner.getItemDefinitions().registerDefinition(std::make_shared<ItemDefinition>(
-                entry.mIdentifier, entry.mNetworkId, entry.mComponentBased, entry.mComponents));
+        auto definition = std::make_shared<ItemDefinition>(entry.mIdentifier, entry.mNetworkId, entry.mComponentBased,
+                                                           entry.mComponents);
+        const Item *type = VanillaItems::fromIdentifier(entry.mIdentifier);
+        definition->setDurabilityInTag(type != nullptr && type->keepsDurabilityInTag());
+        owner.getItemDefinitions().registerDefinition(std::move(definition));
     }
 
     LOG_TRACE(LogAreaID::Server, "Registered %zu block(s) and %zu item definition(s)", VanillaBlocks::getAll().size(),
@@ -265,6 +274,8 @@ void LoginHandler::handleRequestNetworkSettings(ServerNetworkHandler &owner, con
     auto inserted = owner.getPlayers().try_emplace(id, id, owner.allocateRuntimeId(), &owner);
     ServerPlayer &player = inserted.first->second;
     player.setCodec(std::move(codec));
+    const PacketCodecContext &context = owner.getCodecContext(id);
+    owner.getNetworkHandler().setSessionCodecContext(id, &context);
 
     NetworkSettingsPacket settings;
     settings.mCompressionThreshold = owner.getProperties().getCompressionThreshold();
@@ -273,7 +284,7 @@ void LoginHandler::handleRequestNetworkSettings(ServerNetworkHandler &owner, con
     settings.mClientThrottleThreshold = 0;
     settings.mClientThrottleScalar = 0.0f;
 
-    owner.getNetworkHandler().send(id, settings, owner.getCodecContext(id));
+    owner.getNetworkHandler().send(id, settings, context);
 
     owner.getNetworkHandler().flush(id);
     const CompressedNetworkPeer::CompressionAlgorithm algorithm =
@@ -325,30 +336,16 @@ void LoginHandler::handleLogin(ServerNetworkHandler &owner, const NetworkIdentif
     }
 
     bool requireAuthentication = owner.getProperties().getOnlineMode();
-    if (PluginManager *plugins = PluginManager::findWithSubscribers(FALCON_EVENT_PLAYER_LOGIN_ATTEMPT)) {
-        std::string reason = "disconnectionScreen.noReason";
-        std::string clientData = request.getClientData();
-        PluginEvent event;
-        event.mType = FALCON_EVENT_PLAYER_LOGIN_ATTEMPT;
-        event.mCancellable = true;
-        event.mMessage = &reason;
-        event.mState = requireAuthentication;
-        event.mPreviousAmount = clientPort(id);
-        event.mAmount = requireAuthentication ? 1.0 : 0.0;
-        event.mPacketData = &clientData;
-        const SerializedSkin &skin = request.getSkin();
-        event.mCustomData = "[\"" + Base64::encode(request.getDisplayName()) + "\",\""
-                            + Base64::encode(request.getIdentity()) + "\",\"" + Base64::encode(request.getXuid())
-                            + "\",\"" + Base64::encode(request.getLanguageCode()) + "\",\""
-                            + Base64::encode(id.getAddress()) + "\",\"" + Base64::encode(skin.mSkinId) + "\",\""
-                            + Base64::encode(skin.mSkinData.mData) + "\"]";
-        plugins->dispatch(event);
-        if (event.mCancelled) {
-            owner._disconnect(id, DisconnectReason::NotAllowed, reason);
+    EventSignal<PlayerLoginAttemptBeforeEvent> &loginAttempt = owner.getEventBus().before().mPlayerLoginAttempt;
+    if (loginAttempt.hasSubscribers()) {
+        PlayerLoginAttemptBeforeEvent event(id, request, clientPort(id), requireAuthentication);
+        loginAttempt.emit(event);
+        if (event.isCancelled()) {
+            owner._disconnect(id, DisconnectReason::NotAllowed, event.mKickReason);
             owner.erasePlayer(id);
             return;
         }
-        requireAuthentication = requireAuthentication || event.mAmount != 0.0;
+        requireAuthentication = event.mRequireAuthentication;
     }
 
     LoginChainVerifier verifier;
@@ -370,6 +367,7 @@ void LoginHandler::handleLogin(ServerNetworkHandler &owner, const NetworkIdentif
     }
 
     auto pending = std::make_shared<PendingPlayerLogin>();
+    pending->mSigned = verifier.isSigned();
     pending->mName = verifier.getDisplayName();
     pending->mUuid = verifier.getIdentity();
     if (verifier.isSigned()) {
@@ -410,7 +408,7 @@ void LoginHandler::handleLogin(ServerNetworkHandler &owner, const NetworkIdentif
     player.readSyncedClientOptions(request.getClientData());
 
     player.setPlayFabId(request.getPlayFabId());
-    if (PluginManager::findWithSubscribers(FALCON_EVENT_PLAYER_PRE_LOGIN))
+    if (owner.getEventBus().before().mPlayerPreLogin.hasSubscribers())
         pending->mClientData = request.getClientData();
     player.mPendingLogin = std::move(pending);
     if (requiresEncryption(owner.getProperties().getNetworkEncryption(), verifier.isSigned())) {
@@ -425,6 +423,13 @@ void LoginHandler::admitLogin(ServerNetworkHandler &owner, const NetworkIdentifi
     auto pending = std::move(player.mPendingLogin);
     if (!pending)
         return;
+
+    if (pending->mSigned && !accountKeyProven) {
+        LOG_WARN(LogAreaID::Network, "Rejected a signed login without proof of the account key");
+        owner._disconnect(id, DisconnectReason::NotAuthenticated, "disconnectionScreen.notAuthenticated");
+        owner.erasePlayer(id);
+        return;
+    }
 
     player.setName(pending->mName);
     player.setUuid(pending->mUuid);
@@ -460,19 +465,13 @@ void LoginHandler::admitLogin(ServerNetworkHandler &owner, const NetworkIdentifi
         return;
     }
 
-    if (PluginManager *plugins = PluginManager::findWithSubscribers(FALCON_EVENT_PLAYER_PRE_LOGIN)) {
-        std::string kickMessage = "disconnectionScreen.noReason";
-        PluginEvent preLogin;
-        preLogin.mType = FALCON_EVENT_PLAYER_PRE_LOGIN;
-        preLogin.mCancellable = true;
-        preLogin.mPlayer = &player;
-        preLogin.mMessage = &kickMessage;
-        preLogin.mAmount = clientPort(id);
-        preLogin.mClientData = &pending->mClientData;
-        plugins->dispatch(preLogin);
-        if (preLogin.mCancelled) {
+    EventSignal<PlayerPreLoginBeforeEvent> &preLogin = owner.getEventBus().before().mPlayerPreLogin;
+    if (preLogin.hasSubscribers()) {
+        PlayerPreLoginBeforeEvent event(player, clientPort(id), pending->mClientData);
+        preLogin.emit(event);
+        if (event.isCancelled()) {
             LOG_INFO(LogAreaID::Server, "Player %s was refused by a plugin", player.getName().c_str());
-            owner._disconnect(id, DisconnectReason::NotAllowed, kickMessage);
+            owner._disconnect(id, DisconnectReason::NotAllowed, event.mKickReason);
             owner.erasePlayer(id);
             return;
         }
@@ -481,7 +480,8 @@ void LoginHandler::admitLogin(ServerNetworkHandler &owner, const NetworkIdentifi
     // Only a verified account can take over its session. Close and save it before the new session reads the save.
     bool alreadyOnline = false;
     std::vector<NetworkIdentifier> takeovers;
-    PluginManager *duplicates = PluginManager::findWithSubscribers(FALCON_EVENT_PLAYER_DUPLICATE_LOGIN);
+    EventSignal<PlayerDuplicateLoginBeforeEvent> &duplicateLogin = owner.getEventBus().before().mPlayerDuplicateLogin;
+    const bool duplicates = duplicateLogin.hasSubscribers();
     std::string duplicateMessage = "disconnectionScreen.loggedinOtherLocation";
     const std::string loweredName = StringUtil::toLowerCase(player.getName());
     for (auto &entry: owner.getPlayers()) {
@@ -494,19 +494,12 @@ void LoginHandler::admitLogin(ServerNetworkHandler &owner, const NetworkIdentifi
             continue;
 
         bool replaceExisting = sameAccount && accountKeyProven;
-        if (duplicates != nullptr) {
-            PluginEvent event;
-            event.mType = FALCON_EVENT_PLAYER_DUPLICATE_LOGIN;
-            event.mCancellable = true;
-            event.mPlayer = &player;
-            event.mTarget = const_cast<ServerPlayer *>(&other);
-            event.mMessage = &duplicateMessage;
-            event.mState = sameAccount;
-            event.mAmount = clientPort(id);
-            duplicates->dispatch(event);
-            replaceExisting = replaceExisting && !event.mCancelled;
+        if (duplicates) {
+            PlayerDuplicateLoginBeforeEvent event(player, entry.second, sameAccount, clientPort(id), duplicateMessage);
+            duplicateLogin.emit(event);
+            replaceExisting = replaceExisting && !event.isCancelled();
         }
-        if (replaceExisting && duplicates != nullptr) {
+        if (replaceExisting && duplicates) {
             takeovers.push_back(entry.first);
         } else {
             alreadyOnline = true;
@@ -609,13 +602,10 @@ void LoginHandler::_finishLogin(ServerNetworkHandler &owner, const NetworkIdenti
     owner.getNetworkHandler().send(id, status, owner.getCodecContext());
 
     auto proposedOffer = owner.getResourcePacks().getOffer(owner.getProperties().getTexturePackRequired());
-    if (PluginManager *plugins = PluginManager::findWithSubscribers(FALCON_EVENT_PLAYER_RESOURCE_PACK_OFFER)) {
-        PluginEvent event;
-        event.mType = FALCON_EVENT_PLAYER_RESOURCE_PACK_OFFER;
-        event.mPlayer = &player;
-        event.mState = proposedOffer->mRequired;
-        event.mResourcePackOffer = &proposedOffer;
-        plugins->dispatch(event);
+    EventSignal<PlayerResourcePackOfferBeforeEvent> &packOffer = owner.getEventBus().before().mPlayerResourcePackOffer;
+    if (packOffer.hasSubscribers()) {
+        PlayerResourcePackOfferBeforeEvent event(player, proposedOffer);
+        packOffer.emit(event);
     }
     player.setResourcePackOffer(std::move(proposedOffer));
     const auto &offer = *player.getResourcePackOffer();
@@ -750,12 +740,10 @@ void LoginHandler::sendStartGame(ServerNetworkHandler &owner, ServerPlayer &play
     player.setHungerEnabled(player.isSurvival()
                             || player.isAdventure());
 
-    if (PluginManager *plugins = PluginManager::findWithSubscribers(FALCON_EVENT_PLAYER_CREATION)) {
-        PluginEvent event;
-        event.mType = FALCON_EVENT_PLAYER_CREATION;
-        event.mPlayer = &player;
-        event.mAmount = clientPort(id);
-        plugins->dispatch(event);
+    EventSignal<PlayerCreationAfterEvent> &creation = owner.getEventBus().after().mPlayerCreation;
+    if (creation.hasSubscribers()) {
+        PlayerCreationAfterEvent event(player, clientPort(id));
+        creation.emit(event);
     }
 
     Level &world = owner.getWorldFor(player).getOverworld();
@@ -797,6 +785,8 @@ void LoginHandler::sendStartGame(ServerNetworkHandler &owner, ServerPlayer &play
     startGame.mBlockNetworkIdsHashed = owner.getProperties().getBlockNetworkIdsAreHashes();
     startGame.mInventoriesServerAuthoritative = true;
     startGame.mExperiments = enabledExperiments(owner);
+    startGame.mEduFeaturesEnabled = owner.getLevel().isEducationFeaturesEnabled();
+    startGame.mEduEditionOffers = (uint32_t) owner.getLevel().getEducationOffer();
     startGame.mExperimentsPreviouslyToggled = true;
     startGame.mRewindHistorySize = 40;
 
@@ -805,6 +795,10 @@ void LoginHandler::sendStartGame(ServerNetworkHandler &owner, ServerPlayer &play
     startGame.mBlockProperties.insert(startGame.mBlockProperties.end(), customBlocks.begin(), customBlocks.end());
 
     startGame.mGamerules = world.getGameRules().toNetwork();
+    // the game lists the player's property schema here too, besides its SyncActorProperty
+    const std::vector<ActorPropertyDescription> *playerProperties = ServerPlayer::getPropertySchema();
+    if (playerProperties != nullptr && !playerProperties->empty())
+        startGame.mPlayerPropertyData = propertySchemaTag(player.getIdentifier(), *playerProperties);
 
     sendSharedLoginPacket(
             owner, player, ServerNetworkHandler::SharedLoginPacket::JigsawStructures,
@@ -965,7 +959,7 @@ void LoginHandler::sendCameraPresets(ServerNetworkHandler &owner, ServerPlayer &
     sendSharedLoginPacket(owner, player, ServerNetworkHandler::SharedLoginPacket::CameraPresets,
                           [](const PacketCodecContext &context) {
                               CameraPresetsPacket presets;
-                              presets.mPresets = standardCameraPresets();
+                              presets.mPresets = CameraPresetRegistry::getPresets();
                               return encodePacket(presets, context);
                           });
 }
@@ -1072,9 +1066,13 @@ void LoginHandler::buildCraftingData(ServerNetworkHandler &owner) {
     std::vector<uint32_t> &recipeSourceIndices = owner.getRecipeSourceIndicesMutable();
 
     const std::unordered_set<std::string> &disabled = CustomContentRegistry::getInstance().getDisabledRecipes();
+    // the game registers the chemistry recipes only in a world with Education Edition features
+    const bool chemistry = owner.getLevel().isEducationFeaturesEnabled();
     for (size_t index = 0; index < CraftingRecipeTable::getRecipeCount(); ++index) {
         const CraftingRecipeData &source = recipes[index];
         if (!disabled.empty() && disabled.count(source.mRecipeId) != 0)
+            continue;
+        if (source.mChemistry && !chemistry)
             continue;
 
         CraftingRecipeEntry entry;
@@ -1136,7 +1134,9 @@ void LoginHandler::buildCraftingData(ServerNetworkHandler &owner) {
 
         addUnlocking(owner, entry, CraftingRecipeTable::baseRecipeId(source.mRecipeId),
                      CraftingRecipeTable::getUnlockRequirement(source.mRecipeId));
-        if (source.mWidth > 0)
+        if (source.mChemistry)
+            (source.mWidth > 0 ? cached.mShapedChemistryRecipes : cached.mShapelessChemistryRecipes).push_back(entry);
+        else if (source.mWidth > 0)
             cached.mShapedRecipes.push_back(entry);
         else
             cached.mShapelessRecipes.push_back(entry);
@@ -1326,6 +1326,22 @@ void LoginHandler::buildCraftingData(ServerNetworkHandler &owner) {
         }
     }
 
+    // with the chemistry recipes: the client's material reducer shows what each input breaks into
+    for (const MaterialReductionData &reduction: CraftingRecipeTable::getMaterialReductions()) {
+        const ItemNetworkIdEntry *input = chemistry ? ItemNetworkIdTable::find(reduction.mInputId) : nullptr;
+        if (input == nullptr)
+            continue;
+        MaterialReducerEntry entry;
+        entry.mInputId = input->mNetworkId;
+        entry.mInputMeta = reduction.mInputMeta;
+        for (const MaterialReductionData::Output &output: reduction.mOutputs) {
+            const ItemNetworkIdEntry *item = ItemNetworkIdTable::find(output.mItemId);
+            if (item != nullptr)
+                entry.mOutputs.push_back({item->mNetworkId, output.mCount});
+        }
+        cached.mMaterialReducers.push_back(std::move(entry));
+    }
+
     cached.mCleanRecipes = true;
 }
 
@@ -1380,6 +1396,64 @@ namespace {
         }
 
         return false;
+    }
+}
+
+namespace {
+    struct CatalogItem {
+        std::string mIdentifier;
+        std::string mCategory;
+        std::string mGroup;
+        std::string mIcon;
+    };
+
+    std::vector<CatalogItem> loadCreativeCatalog(const std::vector<BehaviorPack> &packs) {
+        std::vector<CatalogItem> items;
+        std::unordered_set<std::string> seen;
+        for (const BehaviorPack &pack: packs) {
+            const auto path = std::filesystem::path(pack.mPath) / "item_catalog" / "crafting_item_catalog.json";
+            std::ifstream file(path, std::ios::binary);
+            if (!file)
+                continue;
+            const std::string contents((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+            const auto document = json::parse(contents);
+            const json::Value *catalog = document != nullptr ? document->get("minecraft:crafting_items_catalog") : nullptr;
+            const json::Value *categories = catalog != nullptr ? catalog->get("categories") : nullptr;
+            if (categories == nullptr || !categories->isArray()) {
+                LOG_WARN(LogAreaID::Server, "Invalid item catalog in %s", path.string().c_str());
+                continue;
+            }
+            for (const auto &category: categories->mArray) {
+                const json::Value *name = category->get("category_name");
+                const json::Value *groups = category->get("groups");
+                if (name == nullptr || !name->isString() || groups == nullptr || !groups->isArray())
+                    continue;
+                const std::string &categoryName = name->mString;
+                if (categoryName != "construction" && categoryName != "nature" && categoryName != "equipment"
+                    && categoryName != "items")
+                    continue;
+                for (const auto &group: groups->mArray) {
+                    const json::Value *groupId = group->get("group_identifier");
+                    const json::Value *groupName = groupId != nullptr ? groupId->get("name") : nullptr;
+                    const json::Value *icon = groupId != nullptr ? groupId->get("icon") : nullptr;
+                    const json::Value *entries = group->get("items");
+                    if (entries == nullptr || !entries->isArray())
+                        continue;
+                    for (const auto &item: entries->mArray) {
+                        if (!item->isString() || item->mString.empty() || !seen.insert(item->mString).second)
+                            continue;
+                        items.push_back({item->mString, categoryName, groupName != nullptr ? groupName->string() : "",
+                                         icon != nullptr ? icon->string() : ""});
+                    }
+                }
+            }
+        }
+        return items;
+    }
+
+    std::string creativeGroupKey(uint8_t category, const std::string &group) {
+        const std::string name = group.starts_with("minecraft:itemGroup.") ? group.substr(10) : group;
+        return std::to_string(category) + "\x1f" + name;
     }
 }
 
@@ -1460,10 +1534,15 @@ void LoginHandler::buildCreativeContent(ServerNetworkHandler &owner) {
         return 4;
     };
 
+    const std::vector<CatalogItem> catalog = loadCreativeCatalog(owner.getBehaviorPacks());
+    std::unordered_set<std::string> catalogItems;
+    for (const CatalogItem &item: catalog)
+        catalogItems.insert(item.mIdentifier);
+
     auto resolveGroupIndex = [&](const std::string &category, const std::string &group,
                                  const std::shared_ptr<ItemDefinition> &icon,
                                  const std::shared_ptr<BlockDefinition> &iconBlock) -> int32_t {
-        const std::string key = category + "\x1f" + group;
+        const std::string key = creativeGroupKey(categoryId(category), group);
         auto it = customGroupIndices.find(key);
         if (it != customGroupIndices.end())
             return it->second;
@@ -1485,6 +1564,8 @@ void LoginHandler::buildCreativeContent(ServerNetworkHandler &owner) {
     };
 
     for (const CustomItemDefinition &item: content.getItems()) {
+        if (catalogItems.contains(item.mIdentifier))
+            continue;
         std::shared_ptr<ItemDefinition> definition = owner.getItemDefinitions().getDefinition(item.mIdentifier);
         if (definition == nullptr)
             continue;
@@ -1499,6 +1580,8 @@ void LoginHandler::buildCreativeContent(ServerNetworkHandler &owner) {
     }
 
     for (const CustomBlockDefinition &block: content.getBlocks()) {
+        if (catalogItems.contains(block.mIdentifier))
+            continue;
         std::shared_ptr<ItemDefinition> definition = owner.getItemDefinitions().getDefinition(block.mIdentifier);
         if (definition == nullptr)
             continue;
@@ -1512,6 +1595,34 @@ void LoginHandler::buildCreativeContent(ServerNetworkHandler &owner) {
         entry.mItem.mBlockDefinition = blockDefinition;
         entry.mItem.mCount = 1;
         owner.getCreativeItemsMutable().push_back(entry);
+        owner.getCreativeSourceIndicesMutable().push_back(-1);
+    }
+
+    if (!catalog.empty()) {
+        customGroupIndices.clear();
+        for (size_t index = 0; index < owner.getCreativeGroups().size(); ++index) {
+            const CreativeItemGroup &group = owner.getCreativeGroups()[index];
+            customGroupIndices.try_emplace(creativeGroupKey(group.mCategory, group.mName), (int32_t) index);
+        }
+    }
+
+    for (const CatalogItem &item: catalog) {
+        if (content.findItem(item.mIdentifier) == nullptr && content.findBlock(item.mIdentifier) == nullptr)
+            continue;
+        const auto definition = owner.getItemDefinitions().getDefinition(item.mIdentifier);
+        if (definition == nullptr)
+            continue;
+
+        const std::string &iconName = item.mIcon.empty() ? item.mIdentifier : item.mIcon;
+        CreativeItemData entry;
+        entry.mNetId = netId++;
+        entry.mGroupIndex = resolveGroupIndex(item.mCategory, item.mGroup,
+                                             owner.getItemDefinitions().getDefinition(iconName),
+                                             owner.getBlockDefinitions().getDefinition(iconName));
+        entry.mItem.mDefinition = definition;
+        entry.mItem.mBlockDefinition = owner.getBlockDefinitions().getDefinition(item.mIdentifier);
+        entry.mItem.mCount = 1;
+        owner.getCreativeItemsMutable().push_back(std::move(entry));
         owner.getCreativeSourceIndicesMutable().push_back(-1);
     }
 }

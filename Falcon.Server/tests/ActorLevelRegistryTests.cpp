@@ -1,0 +1,1844 @@
+#include "Network/ServerNetworkHandler.h"
+#include "Scripting/BehaviorPackManager.h"
+#include "Server/ServerPaths.h"
+#include "World/Actor/Actor.h"
+#include "World/Actor/Component/ActorAttributesComponent.h"
+#include "World/Actor/Component/ActorCombatComponent.h"
+#include "World/Actor/Component/ActorComponent.h"
+#include "World/Actor/Component/ActorLifetimeComponent.h"
+#include "World/Actor/Component/ActorEffectsComponent.h"
+#include "World/Actor/Component/GoalSelectorComponent.h"
+#include "World/Actor/Component/MobMovementControlComponent.h"
+#include "World/Actor/Component/ActorKindComponents.h"
+#include "World/Actor/Component/ActorMetadataComponent.h"
+#include "World/Actor/Component/ActorPortalComponent.h"
+#include "World/Actor/Component/ActorTagsComponent.h"
+#include "World/Actor/Component/ActorOwnerComponent.h"
+#include "World/Actor/Component/ActorRideComponent.h"
+#include "World/Actor/Misc/ExperienceOrbActor.h"
+#include "World/Actor/Misc/PaintingActor.h"
+#include "World/Actor/Mob/Hostile/SlimeActor.h"
+#include "World/Actor/Mob/Passive/CowActor.h"
+#include "World/Actor/Movement/ActorMovementSystem.h"
+#include "World/Actor/Movement/ActorPushSystem.h"
+#include "World/Actor/Movement/PlayerPushRequestComponent.h"
+#include "World/Actor/Movement/PostMoveTravelVelocitySystem.h"
+
+#include "World/Actor/Movement/PreMoveTravelVelocitySystem.h"
+#include "World/Actor/Movement/PushableByEntity.h"
+#include "World/Actor/Movement/RestitutionSystem.h"
+#include "World/Actor/Projectile/ProjectileActor.h"
+#include "World/Actor/SizedActor.h"
+#include "World/Level/Block/Systems/LiquidBlocksFetch.h"
+#include "World/Level/Level.h"
+#include "World/Level/World.h"
+
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
+
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+#include <utility>
+
+class ActorLevelRegistryProbe {
+public:
+    static ServerActor &addActor(ServerNetworkHandler &owner, std::unique_ptr<ServerActor> actor) {
+        return *owner._registerActor(std::move(actor));
+    }
+};
+
+namespace {
+    class TestActor final : public Actor {
+    public:
+        using Actor::Actor;
+
+        explicit TestActor(ActorTypeFlag kind) : Actor(13) {
+            addTypeFlag(kind);
+        }
+
+        const char *getIdentifier() const override {
+            return "test:actor";
+        }
+    };
+
+    void require(bool condition, const char *message) {
+        if (!condition)
+            throw std::runtime_error(message);
+    }
+
+    void membershipFollowsTheActor() {
+        Level overworld("registry-test", 1);
+        Level nether("registry-test", 1, 0, DimensionType::Nether);
+        overworld.setWorldId(1);
+        nether.setWorldId(2);
+        entt::entity netherEntity = entt::null;
+        {
+            auto neighbour = std::make_unique<TestActor>(9);
+            neighbour->moveToLevel(overworld);
+            TestActor actor(10);
+            actor.setUniqueId(20);
+            const Vector3f position(3.0f, 64.0f, -8.0f);
+            const Vector3f motion(0.25f, 0.1f, 0.75f);
+            actor.setPosition(position);
+            const Vector3f *const positionReference = &actor.getPosition();
+            const Vector3f *const motionReference = &actor.getMotion();
+            require(!actor.getLevelEntity(), "a detached actor has a registry entity");
+
+            actor.moveToLevel(overworld);
+            const entt::handle first = actor.getLevelEntity();
+            require(first && first.registry() == &overworld.getActorRegistry()
+                            && first.get<ActorComponent>().mActor == &actor,
+                    "the actor did not join the overworld registry");
+            actor.moveToLevel(overworld);
+            require(actor.getLevelEntity() == first, "reentering the same level replaced the entity");
+            auto &state = *first.get<ActorComponents::StateVectorComponent>().mState;
+            require(state.mPosition == position && &state.mPosition == positionReference
+                            && &state.mMotion == motionReference,
+                    "the facade did not resolve its position through the registry");
+            state.mMotion = motion;
+            require(actor.getMotion() == motion, "the facade did not resolve its motion through the registry");
+            actor.setOnGround(true);
+            actor.setHighestPosition(68.0f);
+            actor.updateFallDistance();
+            const Vector3f stuckMultiplier(0.25f, 0.5f, 0.75f);
+            actor.makeStuckInBlock(stuckMultiplier);
+            first.get<ActorCollisionStateComponent>().mHorizontalCollision = true;
+            require(actor.hasHorizontalCollision() && first.get<ActorCollisionStateComponent>().mFallDistance == 4.0f,
+                    "the facade did not use the registry's collision state");
+
+            neighbour.reset();
+            require(&state.mPosition == &actor.getPosition() && actor.getPosition() == position,
+                    "removing another actor relocated this actor's position");
+
+            actor.moveToLevel(nether);
+            const entt::const_handle transferred = std::as_const(actor).getLevelEntity();
+            require(!first && transferred && transferred.registry() == &nether.getActorRegistry()
+                            && transferred.get<ActorComponent>().mActor == &actor,
+                    "the actor was not transferred between registries");
+            require(actor.getRuntimeId() == 10 && actor.getUniqueId() == 20
+                            && actor.getWorldId() == 2 && actor.getDimension() == DimensionType::Nether,
+                    "the transfer changed an external id or selected the wrong dimension");
+            require(actor.getPosition() == position && actor.getMotion() == motion
+                            && &actor.getPosition() == positionReference && &actor.getMotion() == motionReference,
+                    "a level transfer changed the position or motion references");
+            require(actor.isOnGround() && actor.hasHorizontalCollision() && actor.getFallDistance() == 4.0f,
+                    "the transfer lost the collision state");
+            actor.setDimension(DimensionType::Overworld);
+            Vector3f taken;
+            require(&actor.getPosition() == positionReference && &actor.getMotion() == motionReference,
+                    "detachment changed the position or motion references");
+            require(!transferred && actor.takeStuckMultiplier(taken) && taken == stuckMultiplier
+                            && !actor.takeStuckMultiplier(taken),
+                    "the detached actor did not retain and consume its pending stuck multiplier");
+            actor.moveToLevel(nether);
+            require(actor.isOnGround() && actor.getFallDistance() == 4.0f && !actor.takeStuckMultiplier(taken),
+                    "reattachment did not carry the remaining collision state");
+            netherEntity = actor.getLevelEntity().entity();
+        }
+        require(!nether.getActorRegistry().valid(netherEntity), "the actor's entity survived destruction");
+    }
+
+    class MetadataActor final : public ServerActor {
+    public:
+        using ServerActor::ServerActor;
+
+        void configure(const Vector3f &rotation) {
+            mRotation = rotation;
+            mFlags.set(ActorFlag::Sprinting, true);
+        }
+    };
+
+    void metadataFollowsTheActor() {
+        Level first("metadata-first", 1);
+        std::weak_ptr<ActorMetadataComponent::State> lifetime;
+        {
+            MetadataActor actor(10, "test:metadata");
+            const Vector3f initial(10.0f, 20.0f, 30.0f);
+            actor.configure(initial);
+            const auto &rotation = actor.getRotation();
+            auto &flags = actor.getFlags();
+            require(rotation == initial && flags.get(ActorFlag::Sprinting), "protected fields bypassed the facade");
+
+            actor.moveToLevel(first);
+            const auto original = actor.getLevelEntity();
+            const auto &movement = original.get<ActorComponents::StateVectorComponent>().mState;
+            const auto &metadata = original.get<ActorMetadataComponent>().mState;
+            lifetime = metadata;
+            require(!movement.owner_before(metadata) && !metadata.owner_before(movement)
+                            && &metadata->mRotation == &rotation && &metadata->mFlags == &flags,
+                    "the registry did not share the facade's backing allocation");
+
+            *movement = {Vector3f(1.0f, 64.0f, 1.0f), Vector3f(0.0f, 0.0f, 0.0f)};
+            actor.markMovementSynced();
+            const Vector3f spun(45.0f, 60.0f, 75.0f);
+            metadata->mRotation = spun;
+            actor.setFireTicks(40);
+            require(actor.needsMovementSync(), "changing registry rotation did not mark movement for sync");
+            *movement = {movement->mPosition, Vector3f(0.25f, 0.0f, 0.0f)};
+            require(rotation == spun && flags.get(ActorFlag::OnFire) && flags.get(ActorFlag::Sprinting),
+                    "movement or actor updates did not preserve the registry metadata");
+            const Tag saved = actor.saveNbt();
+            const auto *angles = saved.get("Rotation");
+            require(angles != nullptr && angles->isList() && angles->getList().size() == 2
+                            && angles->getList()[0].asFloat() == spun.y && angles->getList()[1].asFloat() == spun.x,
+                    "the registry rotation changed the saved yaw and pitch format");
+
+            {
+                Level second("metadata-second", 1, 0, DimensionType::Nether);
+                actor.moveToLevel(second);
+                const auto moved = actor.getLevelEntity();
+                require(!original && moved.get<ActorMetadataComponent>().mState == lifetime.lock()
+                                && &actor.getRotation() == &rotation && &actor.getFlags() == &flags,
+                        "transfer replaced the metadata references");
+
+                actor.setDimension(DimensionType::Overworld);
+                require(!moved && &actor.getRotation() == &rotation && &actor.getFlags() == &flags,
+                        "direct detach replaced the metadata references");
+                actor.moveToLevel(second);
+                require(actor.getLevelEntity().get<ActorMetadataComponent>().mState == lifetime.lock(),
+                        "reattachment replaced the metadata backing");
+            }
+            require(!actor.getLevelEntity() && &actor.getRotation() == &rotation && rotation == spun
+                            && &actor.getFlags() == &flags && flags.get(ActorFlag::OnFire),
+                    "level teardown lost rotation or flag metadata");
+        }
+        require(lifetime.expired(), "the metadata survived actor destruction");
+    }
+
+    class AttributeEffectActor final : public ServerActor {
+    public:
+        using ServerActor::ServerActor;
+
+        void configure() {
+            mAttributes = ActorAttributes::createActorDefaults();
+        }
+
+        MobEffectManager &effectManager() {
+            return mEffects;
+        }
+    };
+
+    void attributesAndEffectsFollowTheActor() {
+        Level first("attributes-first", 1);
+        std::weak_ptr<ActorAttributes> attributesLifetime;
+        std::weak_ptr<MobEffectManager> effectsLifetime;
+        {
+            AttributeEffectActor actor(10, "test:attributes");
+            auto &attributes = actor.getAttributes();
+            auto &effects = actor.effectManager();
+            actor.configure();
+            Tag data = Tag::ofCompound();
+            data.putFloat("MaxHealth", 18.0f);
+            data.putFloat("Health", 16.0f);
+            actor.loadNbt(data);
+            require(actor.getHealth() == 16.0f && actor.getMaxHealth() == 18.0f && &effects == &actor.getEffects(),
+                    "detached NBT load did not use the facade's attributes and effects");
+
+            actor.moveToLevel(first);
+            const auto original = actor.getLevelEntity();
+            const auto &movement = original.get<ActorComponents::StateVectorComponent>().mState;
+            const auto &registeredAttributes = original.get<ActorAttributesComponent>().mAttributes;
+            const auto &registeredEffects = original.get<ActorEffectsComponent>().mEffects;
+            require(!movement.owner_before(registeredAttributes) && !registeredAttributes.owner_before(movement)
+                            && !movement.owner_before(registeredEffects) && !registeredEffects.owner_before(movement)
+                            && registeredAttributes.get() == &attributes && registeredEffects.get() == &effects,
+                    "the registry did not share the facade's attributes and effects backing");
+            attributesLifetime = registeredAttributes;
+            effectsLifetime = registeredEffects;
+
+            {
+                Level second("attributes-second", 1, 0, DimensionType::Nether);
+                effects.setEventCallback([&](const MobEffectInstance &entry, MobEffectEvent event) {
+                    require(event == MobEffectEvent::Add && entry.mId == MobEffectId::Invisibility
+                                    && actor.hasEffect(entry.mId) && actor.getFlags().get(ActorFlag::Invisible)
+                                    && effects.consumeAttributesDirty(),
+                            "the effect event ran before the effect, metadata and dirty state were applied");
+                    actor.moveToLevel(second);
+                });
+                require(actor.addEffect({MobEffectId::Invisibility, 20, 0}), "the actor rejected invisibility");
+                effects.setEventCallback({});
+                const auto moved = actor.getLevelEntity();
+                require(!original && moved && moved.registry() == &second.getActorRegistry()
+                                && moved.get<ActorAttributesComponent>().mAttributes == attributesLifetime.lock()
+                                && moved.get<ActorEffectsComponent>().mEffects == effectsLifetime.lock(),
+                        "transfer from an effect event replaced the attributes or effect manager");
+            }
+            require(!actor.getLevelEntity() && &actor.getAttributes() == &attributes && &actor.getEffects() == &effects
+                            && actor.getHealth() == 16.0f && actor.hasEffect(MobEffectId::Invisibility),
+                    "level teardown lost attributes or a running effect");
+            require(actor.removeEffect(MobEffectId::Invisibility) && !actor.getFlags().get(ActorFlag::Invisible),
+                    "the detached effect manager could not update its owner");
+            actor.moveToLevel(first);
+        }
+        require(attributesLifetime.expired() && effectsLifetime.expired(),
+                "attributes or effects survived actor destruction");
+    }
+
+    void portalStateFollowsTheActor() {
+        Level overworld("portal-state", 1);
+        std::weak_ptr<ActorPortalComponent::State> lifetime;
+        {
+            TestActor actor(10);
+            require(actor.getPortalCooldown() == 0 && actor.getPortalTicks() == 0 && actor.getLastPortalTick() == -1,
+                    "a new actor had portal progress");
+            actor.setPortalCooldown(34);
+            actor.setPortalTicks(17);
+            actor.setLastPortalTick(9);
+            actor.moveToLevel(overworld);
+            const auto first = actor.getLevelEntity();
+            const auto &state = first.get<ActorPortalComponent>().mState;
+            lifetime = state;
+            require(state->mCooldown == 34 && state->mContactTicks == 17 && state->mLastContactTick == 9,
+                    "attach lost the detached portal state");
+            state->mCooldown = 20;
+
+            {
+                Level nether("portal-state", 1, 0, DimensionType::Nether);
+                actor.moveToLevel(nether);
+                const auto second = actor.getLevelEntity();
+                require(!first && second.get<ActorPortalComponent>().mState == lifetime.lock()
+                                && actor.getPortalCooldown() == 20 && actor.getPortalTicks() == 17,
+                        "transfer replaced or reset portal state");
+                actor.setPortalTicks(0);
+                actor.setLastPortalTick(11);
+            }
+
+            require(!actor.getLevelEntity() && actor.getPortalTicks() == 0 && actor.getPortalCooldown() == 20
+                            && actor.getLastPortalTick() == 11,
+                    "detaching from a destroyed level lost portal progress");
+        }
+        require(lifetime.expired(), "portal state outlived its actor");
+    }
+
+    void tagsKeepTheirOrderAcrossTransferAndSave() {
+        Level overworld("actor-tags", 1);
+        Level nether("actor-tags", 1, 0, DimensionType::Nether);
+        TestActor actor(10);
+        const auto &tags = actor.getTags();
+        Tag legacy = Tag::ofCompound();
+        Tag list = Tag::ofList(Tag::Type::String);
+        list.addToList(Tag::ofString("first"));
+        list.addToList(Tag::ofString("second"));
+        list.addToList(Tag::ofString("first"));
+        list.addToList(Tag::ofString(""));
+        legacy.put("Tags", list);
+        actor.loadTags(legacy);
+        require(tags == std::vector<std::string>{"first", "second"},
+                "loading tags altered their order or kept duplicates");
+
+        actor.moveToLevel(overworld);
+        const auto source = actor.getLevelEntity();
+        require(source.get<ActorTagsComponent>().mTags.get() == &tags && actor.addTag("added"),
+                "the first registry lost the actor's tag list");
+        actor.moveToLevel(nether);
+        require(!source && actor.getLevelEntity().get<ActorTagsComponent>().mTags.get() == &tags
+                        && actor.removeTag("first") && actor.hasTag("added"),
+                "transfer replaced or lost the actor's tags");
+
+        Tag saved = Tag::ofCompound();
+        actor.saveTags(saved);
+        const Tag *stored = saved.get("Tags");
+        require(stored != nullptr && stored->isList() && stored->getList().size() == 2
+                        && stored->getList()[0].asString() == "second" && stored->getList()[1].asString() == "added",
+                "saving the transferred tags lost their previous NBT representation");
+        actor.setDimension(DimensionType::Overworld);
+        actor.loadTags(Tag::ofCompound());
+        require(!actor.getLevelEntity() && &actor.getTags() == &tags && tags.empty(),
+                "a detached tag reload left stale entries or replaced the facade reference");
+    }
+
+    void combatStateFollowsTheActor() {
+        Level first("combat-first", 1);
+        TestActor actor(10);
+        actor.getAttributes() = ActorAttributes::createActorDefaults();
+        actor.setNoDamageTicks(7);
+        actor.setAttackTime(12);
+        actor.setLastDamageAmount(4.0f);
+        actor.setFireTicks(40);
+        actor.grantSpawnInvulnerability();
+        actor.markInFreezingBlock(90);
+        actor.setHandledBySculkCatalyst();
+        actor.setKnockbackOverride(0.75f, 0.25f);
+
+        actor.moveToLevel(first);
+        const auto original = actor.getLevelEntity();
+        const auto &movement = original.get<ActorComponents::StateVectorComponent>().mState;
+        const auto &combat = original.get<ActorCombatComponent>().mState;
+        const std::weak_ptr<ActorCombatComponent::State> lifetime = combat;
+        require(!movement.owner_before(combat) && !combat.owner_before(movement)
+                        && combat->mNoDamageTicks == 7 && combat->mLastDamageAmount == 4.0f && combat->mFireTicks == 40
+                        && combat->mFreezingBlockTick == 90 && combat->mHandledBySculkCatalyst,
+                "attachment did not preserve the detached combat state in the actor backing");
+
+        actor.knockBack(1.0f, 0.0f);
+        const Vector3f pushed = actor.getMotion();
+        require(pushed.x == 0.75f && pushed.y == 0.25f, "the knockback override was lost at attachment");
+        {
+            Level second("combat-second", 1, 0, DimensionType::Nether);
+            actor.moveToLevel(second);
+            require(!original && actor.getLevelEntity().get<ActorCombatComponent>().mState == lifetime.lock(),
+                    "transfer replaced the combat backing");
+            actor.knockBack(0.0f, 1.0f);
+            require(actor.getMotion() == pushed, "transfer allowed a consumed knockback override to be used twice");
+            actor.tickCombat(2);
+            actor.tickSpawnInvulnerability();
+            require(actor.getNoDamageTicks() == 5 && actor.getAttackTime() == 10 && actor.getLastDamageAmount() == 4.0f
+                            && lifetime.lock()->mSpawnInvulnerabilityTicks == Actor::SPAWN_INVULNERABILITY_TICKS - 1
+                            && !lifetime.lock()->mKnockbackOverride && actor.isOnFire(),
+                    "combat and spawn immunity did not advance independently of fire");
+        }
+
+        require(!actor.getLevelEntity() && !lifetime.expired() && actor.touchedFreezingBlock(90)
+                        && actor.isHandledBySculkCatalyst(),
+                "level teardown lost the detached combat state");
+        actor.setDead(true);
+        require(actor.isDead() && actor.isAlive(), "setting the death marker changed health-based alive semantics");
+        actor.tickCombat(5);
+        require(actor.getNoDamageTicks() == 0 && actor.getAttackTime() == 5 && actor.getLastDamageAmount() == 0.0f,
+                "detached combat did not clear last damage when immunity ended");
+        actor.kill();
+        require(actor.isDead() && !actor.isAlive() && !actor.isOnFire() && actor.getFireTicks() == 0
+                        && actor.getAttackTime() == 0,
+                "killing a detached actor did not clear its health, fire and attack time");
+    }
+
+    template <typename Kind>
+    void kindTagFollowsTheActor(ActorTypeFlag kind) {
+        Level first("registry-first", 1);
+        Level second("registry-second", 1);
+        TestActor untagged(14);
+        untagged.moveToLevel(first);
+        entt::entity secondEntity = entt::null;
+        {
+            TestActor tagged(kind);
+            require(tagged.hasTypeFlag(kind) && !tagged.getLevelEntity(), "a detached actor lost its kind");
+
+            tagged.moveToLevel(first);
+            const entt::handle original = tagged.getLevelEntity();
+            require(original.all_of<Kind>(), "the kind tag was missing after attachment");
+            require(!untagged.getLevelEntity().all_of<Kind>(), "an unrelated actor acquired the kind tag");
+
+            tagged.moveToLevel(second);
+            require(!first.getActorRegistry().all_of<Kind>(original.entity()), "the source kept the transferred tag");
+
+            const entt::handle transferred = tagged.getLevelEntity();
+            require(transferred.registry() == &second.getActorRegistry() && transferred.all_of<Kind>(),
+                    "the destination did not receive the kind tag");
+            tagged.setDimension(DimensionType::Nether);
+            require(!tagged.getLevelEntity() && tagged.hasTypeFlag(kind), "detaching lost the actor's kind");
+            require(!second.getActorRegistry().all_of<Kind>(transferred.entity()), "the tag survived detachment");
+
+            tagged.moveToLevel(second);
+            const entt::handle reattached = tagged.getLevelEntity();
+            require(reattached.all_of<Kind>(), "reattachment did not restore the kind tag");
+            secondEntity = reattached.entity();
+        }
+        require(!second.getActorRegistry().all_of<Kind>(secondEntity), "the tag survived actor destruction");
+    }
+
+    void rideStateFollowsTheActor() {
+        Level first("ride-first", 1);
+        ServerActor actor(10, "test:ride");
+        actor.getAttributes() = ActorAttributes::createActorDefaults();
+        actor.setUniqueId(60);
+        actor._setVehicleId(71);
+        actor._addPassenger(75);
+        actor._addPassenger(73);
+        const auto *const passengers = &actor.getPassengers();
+
+        actor.moveToLevel(first);
+        const auto source = actor.getLevelEntity();
+        const auto &movement = source.get<ActorComponents::StateVectorComponent>().mState;
+        const auto &ride = source.get<ActorRideComponent>().mState;
+        const std::weak_ptr<ActorRideComponent::State> lifetime = ride;
+        require(!movement.owner_before(ride) && !ride.owner_before(movement)
+                        && ride->mVehicleId == 71 && &ride->mPassengers == passengers
+                        && *passengers == std::vector<int64_t>{75, 73},
+                "attachment did not retain the detached ride state in the actor backing");
+        ride->mPassengers.push_back(72);
+        actor._removePassenger(73);
+
+        {
+            Level second("ride-second", 1, 0, DimensionType::Nether);
+            actor.moveToLevel(second);
+            const auto destination = actor.getLevelEntity();
+            require(!source && destination.get<ActorRideComponent>().mState == lifetime.lock()
+                            && actor.getUniqueId() == 60 && actor.getRuntimeId() == 10 && actor.getVehicleId() == 71,
+                    "transfer changed the ride backing or external actor identity");
+            require(&actor.getPassengers() == passengers && *passengers == std::vector<int64_t>{75, 72},
+                    "transfer changed the passenger order or invalidated the facade reference");
+
+            const Tag saved = actor.saveNbt();
+            const Tag *links = saved.get("LinksTag");
+            require(links != nullptr && links->isList() && links->getList().size() == 2
+                            && links->getList()[0].getInt("linkID", -1) == 0
+                            && links->getList()[1].getInt("linkID", -1) == 1,
+                    "the ride backing changed the saved seat indexes");
+            ServerActor restored(11, "test:ride");
+            restored.getAttributes() = ActorAttributes::createActorDefaults();
+            restored.loadNbt(saved);
+            require(restored.getPendingPassengers() == *passengers && !restored.hasPassengers() && !restored.isRiding(),
+                    "loading no longer staged the saved passenger links in order");
+        }
+
+        require(!actor.getLevelEntity() && !lifetime.expired() && actor.isRiding() && actor.hasPassengers()
+                        && &actor.getPassengers() == passengers && *passengers == std::vector<int64_t>{75, 72},
+                "level teardown lost the detached ride state");
+        actor._setVehicleId(0);
+        actor._clearPassengers();
+        actor.moveToLevel(first);
+        require(!actor.isRiding() && !actor.hasPassengers() && &actor.getPassengers() == passengers,
+                "reattachment lost detached changes to ride state");
+
+        ServerPlayer player(NetworkIdentifier("ride-push", 61), 61);
+        player.moveToLevel(first);
+        const auto playerEntity = player.getLevelEntity();
+        playerEntity.emplace<PlayerPushRequestComponent>(1, player.getPosition());
+        player._setVehicleId(0);
+        require(playerEntity.all_of<PlayerPushRequestComponent>(), "a no-op ride update invalidated the pending push");
+        player._setVehicleId(actor.getUniqueId());
+        require(!playerEntity.all_of<PlayerPushRequestComponent>()
+                        && playerEntity.get<ActorRideComponent>().mState->mVehicleId == actor.getUniqueId(),
+                "a changed ride link kept its pending player push");
+    }
+
+    struct RejectDimensions {
+        entt::handle mCandidate;
+
+        void reject(entt::registry &registry, entt::entity entity) {
+            mCandidate = entt::handle(registry, entity);
+            throw std::runtime_error("transfer failed");
+        }
+    };
+
+    void failedTransferKeepsSource() {
+        Level first("transfer-source", 1);
+        Level second("transfer-destination", 1, 0, DimensionType::Nether);
+        TestActor actor(10);
+        actor.moveToLevel(first);
+        const Vector3f position(2.0f, 64.0f, 3.0f);
+        const Vector3f motion(0.25f, -0.5f, 0.75f);
+        actor.setPosition(position);
+        actor.setMotion(motion);
+        const auto *const positionReference = &actor.getPosition();
+        const auto *const motionReference = &actor.getMotion();
+        actor.getFlags().set(ActorFlag::Sprinting, true);
+        actor.setNoDamageTicks(5);
+        actor._setVehicleId(41);
+        actor._addPassenger(42);
+        const auto *const flagsReference = &actor.getFlags();
+        const auto *const attributesReference = &actor.getAttributes();
+        const auto *const effectsReference = &actor.getEffects();
+        const auto source = actor.getLevelEntity();
+        const auto *const combat = source.get<ActorCombatComponent>().mState.get();
+        const auto *const ride = source.get<ActorRideComponent>().mState.get();
+
+        RejectDimensions probe;
+        const entt::scoped_connection listener{
+            second.getActorRegistry().on_construct<AABBDimensionsComponent>().connect<&RejectDimensions::reject>(probe)};
+        bool failed = false;
+        try {
+            actor.moveToLevel(second);
+        } catch (const std::runtime_error &) {
+            failed = true;
+        }
+        require(failed && source && actor.getLevelEntity() == source, "transfer failure lost the source entity");
+        require(probe.mCandidate.registry() == &second.getActorRegistry() && !probe.mCandidate,
+                "transfer failure leaked the candidate entity");
+        require(actor.getDimension() == DimensionType::Overworld && actor.getPosition() == position
+                        && actor.getMotion() == motion && &actor.getPosition() == positionReference
+                        && &actor.getMotion() == motionReference,
+                "transfer failure changed or invalidated the movement state");
+        require(&actor.getFlags() == flagsReference && flagsReference->get(ActorFlag::Sprinting),
+                "transfer failure invalidated metadata");
+        require(source.get<ActorCombatComponent>().mState.get() == combat && actor.getNoDamageTicks() == 5,
+                "transfer failure invalidated combat state");
+        require(source.get<ActorRideComponent>().mState.get() == ride && actor.getVehicleId() == 41
+                        && &actor.getPassengers() == &ride->mPassengers && ride->mPassengers == std::vector<int64_t>{42},
+                "transfer failure invalidated ride state");
+        require(source.get<ActorAttributesComponent>().mAttributes.get() == attributesReference
+                        && source.get<ActorEffectsComponent>().mEffects.get() == effectsReference
+                        && &actor.getAttributes() == attributesReference && &actor.getEffects() == effectsReference,
+                "transfer failure invalidated attributes or effects");
+    }
+
+    void serverActorLifetimeFollowsTheActor() {
+        struct TickLog {
+            std::vector<std::pair<int32_t, int32_t>> mLiving;
+            std::vector<std::pair<int32_t, int32_t>> mDying;
+        };
+
+        class LifetimeProbe final : public ServerActor {
+        public:
+            LifetimeProbe(int64_t id, TickLog &log) : ServerActor(id, "test:lifetime"), mLog(log) {}
+
+            bool isDrawnByPlugin() const override {
+                return true;
+            }
+
+            int32_t getDeathDuration() const override {
+                return 2;
+            }
+
+            void tick(ServerNetworkHandler &) override {
+                mLog.mLiving.emplace_back(getLifetimeTicks(), getLimitedLifeTicks());
+            }
+
+            void tickDeath(ServerNetworkHandler &) override {
+                mLog.mDying.emplace_back(getLifetimeTicks(), getDeathTicks());
+            }
+
+        private:
+            TickLog &mLog;
+        };
+
+        TickLog log;
+        ServerNetworkHandler owner("actor lifetime", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        auto limited = std::make_unique<LifetimeProbe>(65, log);
+        require(limited->getLifetimeTicks() == 0 && limited->getDeathTicks() == 0
+                        && limited->getLimitedLifeTicks() == -1 && !limited->tickLimitedLife(),
+                "a detached server actor lost its lifetime defaults");
+        limited->addLifetimeTick();
+        limited->addDeathTick();
+        limited->setLimitedLife(2);
+        limited->moveToLevel(level);
+        const auto initial = limited->getLevelEntity();
+        const auto *const lifetime = initial.get<ActorLifetimeComponent>().mState.get();
+        require(lifetime->mLifetimeTicks == 1 && lifetime->mLimitedLifeTicks == 2 && lifetime->mDeathTicks == 1,
+                "the component missed the detached lifetime counters");
+
+        {
+            Level temporary("lifetime transfer", 1, 0, DimensionType::Nether);
+            {
+                RejectDimensions reject;
+                const entt::scoped_connection listener{
+                    temporary.getActorRegistry().on_construct<AABBDimensionsComponent>()
+                            .connect<&RejectDimensions::reject>(reject)};
+                bool failed = false;
+                try {
+                    limited->moveToLevel(temporary);
+                } catch (const std::runtime_error &) {
+                    failed = true;
+                }
+                require(failed && !reject.mCandidate && limited->getLevelEntity() == initial
+                                && initial.get<ActorLifetimeComponent>().mState.get() == lifetime,
+                        "a failed transfer discarded the source lifetime");
+            }
+            limited->moveToLevel(temporary);
+            require(limited->getLevelEntity().get<ActorLifetimeComponent>().mState.get() == lifetime,
+                    "transfer replaced the persistent lifetime state");
+        }
+        require(!limited->getLevelEntity() && limited->getLifetimeTicks() == 1
+                        && limited->getLimitedLifeTicks() == 2 && limited->getDeathTicks() == 1,
+                "level teardown discarded the lifetime counters");
+        limited->moveToLevel(level);
+        require(limited->getLevelEntity().get<ActorLifetimeComponent>().mState.get() == lifetime,
+                "reattachment replaced the lifetime state");
+
+        ServerActor restored(67, "test:lifetime");
+        restored.loadNbt(limited->saveNbt());
+        require(restored.getLifetimeTicks() == 0 && restored.getLimitedLifeTicks() == -1
+                        && restored.getDeathTicks() == 0,
+                "transient server actor lifetime persisted in NBT");
+
+        auto dying = std::make_unique<LifetimeProbe>(66, log);
+        dying->setDead(true);
+        dying->moveToLevel(level);
+        const int64_t limitedId = ActorLevelRegistryProbe::addActor(owner, std::move(limited)).getUniqueId();
+        const int64_t dyingId = ActorLevelRegistryProbe::addActor(owner, std::move(dying)).getUniqueId();
+
+        owner.tickActors();
+        require(owner.getActor(limitedId) != nullptr && owner.getActor(dyingId) != nullptr,
+                "lifetime cleanup ran a tick early");
+        owner.tickActors();
+        require(owner.getActor(limitedId) == nullptr && owner.getActor(dyingId) == nullptr
+                        && log.mLiving == std::vector<std::pair<int32_t, int32_t>>{{2, 1}}
+                        && log.mDying == std::vector<std::pair<int32_t, int32_t>>{{1, 1}, {2, 2}},
+                "limited life or death advanced at the wrong point in the cleanup tick");
+    }
+
+    void dimensionsFollowTheActor() {
+        Level first("dimensions-first", 1);
+        Level second("dimensions-second", 1, 0, DimensionType::Nether);
+        SlimeActor slime(15, SlimeActor::IDENTIFIER);
+        slime.setSizeVariant(SlimeActor::SMALL_SIZE);
+        const ActorSize small = SlimeActor::getSizeForVariant(SlimeActor::SMALL_SIZE);
+        const ActorSize large = SlimeActor::getSizeForVariant(SlimeActor::LARGE_SIZE);
+        require(slime.getSize().mWidth == small.mWidth, "the detached slime lost its size variant");
+
+        slime.moveToLevel(first);
+        const entt::handle original = slime.getLevelEntity();
+        require(original.get<AABBDimensionsComponent>().mSize.mWidth == small.mWidth,
+                "attachment did not seed the dimensions");
+        slime.setSizeVariant(SlimeActor::LARGE_SIZE);
+        require(original.get<AABBDimensionsComponent>().mSize.mHeight == large.mHeight,
+                "changing a slime variant did not update the component");
+        slime.setPosition(Vector3f(0.0f, 0.0f, 0.0f));
+        slime.setCollisionScale(0.5f);
+        const AxisAlignedBB box = ActorPushSystem::boundingBoxOf(slime);
+        require(box.mMaxX - box.mMinX == large.mWidth * 0.5f && slime.getSize().mWidth == large.mWidth,
+                "collision scale changed the nominal dimensions");
+
+        slime.moveToLevel(second);
+        require(!first.getActorRegistry().all_of<AABBDimensionsComponent>(original.entity())
+                        && slime.getLevelEntity().get<AABBDimensionsComponent>().mSize.mWidth == large.mWidth,
+                "the dimensions did not transfer to the destination");
+        slime.setDimension(DimensionType::Overworld);
+        require(!slime.getLevelEntity() && slime.getSize().mWidth == large.mWidth,
+                "detachment lost the nominal dimensions");
+
+        SizedActor projectile(16, "test:sized", {0.25f, 0.5f}, true);
+        projectile.moveToLevel(first);
+        projectile.getLevelEntity().get<AABBDimensionsComponent>().mSize = {0.5f, 0.75f};
+        projectile.moveToLevel(second);
+        require(projectile.getSize().mHeight == 0.75f, "the facade ignored the transferred component value");
+    }
+
+    void paintingDimensionsFollowTheMotive() {
+        Level level("painting-dimensions", 1);
+        PaintingActor painting(17, PaintingActor::IDENTIFIER);
+        painting.setPosition(Vector3f(0.0f, 0.0f, 0.0f));
+        painting.moveToLevel(level);
+        Tag data = Tag::ofCompound();
+        data.putString("Motif", "Fighters");
+        data.putByte("Direction", 1);
+        painting.loadNbt(data);
+        const ActorSize size = painting.getLevelEntity().get<AABBDimensionsComponent>().mSize;
+        require(size.mWidth == 4.0f && size.mHeight == 2.0f, "loading a motive did not update its nominal size");
+        const AxisAlignedBB box = painting.getPaintingBounds();
+        require(box.mMaxX - box.mMinX == 0.0625f && box.mMaxZ - box.mMinZ == 3.9375f,
+                "nominal dimensions replaced the oriented painting bounds");
+        const Tag saved = painting.saveNbt();
+        require(saved.getString("Motif") == "Fighters" && saved.getByte("Direction") == 1,
+                "the painting lost its save format");
+    }
+
+    class PushReceiver final : public ServerActor {
+    public:
+        PushReceiver() : ServerActor(30, "test:push_receiver") {}
+
+        void onPushedBy(ServerNetworkHandler &owner, int64_t pusher) override {
+            mPushers.push_back(pusher);
+            if (mPushers.size() == 1 && mEraseOnFirst != 0)
+                owner.removeActor(mEraseOnFirst);
+        }
+
+        std::vector<int64_t> mPushers;
+        int64_t mEraseOnFirst = 0;
+    };
+
+    void pushUsesLiveLevelState() {
+        ServerNetworkHandler owner("push-registry", "", 1);
+        Level &level = owner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
+        Level foreign("push-foreign", 1);
+        foreign.setWorldId(level.getWorldId());
+        PushReceiver receiver;
+        receiver.setPosition(Vector3f(0.0f, 64.0f, 0.0f));
+
+        const auto addPusher = [&](int64_t id, const Vector3f &position) -> ServerActor & {
+            auto actor = std::make_unique<ServerActor>(id, "test:pusher");
+            actor->getAttributes() = ActorAttributes::createActorDefaults();
+            actor->setPosition(position);
+            return *owner.getActors().emplace(id, std::move(actor)).first->second;
+        };
+        ServerActor &left = addPusher(31, Vector3f(-0.2f, 64.0f, 0.0f));
+        ServerActor &right = addPusher(32, Vector3f(0.1f, 64.0f, 0.0f));
+        const Vector3f noMotion(0.0f, 0.0f, 0.0f);
+        const Vector3f detached = ActorPushSystem::computePush(owner, receiver, noMotion);
+        const auto order = receiver.mPushers;
+        require(order.size() == 2 && detached.x < 0.0f, "the detached push fixture did not produce both contacts");
+
+        receiver.moveToLevel(level);
+        left.moveToLevel(level);
+        right.moveToLevel(level);
+        receiver.mPushers.clear();
+        const auto attached = ActorPushSystem::computePush(owner, receiver, noMotion);
+        require(attached == detached && receiver.mPushers == order, "attached push changed force or callback order");
+
+        right.moveToLevel(foreign);
+        receiver.mPushers.clear();
+        const auto foreignPush = ActorPushSystem::computePush(owner, receiver, noMotion);
+        require(foreignPush.x > 0.0f && receiver.mPushers == std::vector<int64_t>{left.getUniqueId()},
+                "push included a candidate from another registry with the same logical level ids");
+        right.moveToLevel(level);
+
+        auto &state = *right.getLevelEntity().get<ActorComponents::StateVectorComponent>().mState;
+        state.mPosition.x = 2.0f;
+        receiver.mPushers.clear();
+        const auto moved = ActorPushSystem::computePush(owner, receiver, noMotion);
+        require(moved == foreignPush && receiver.mPushers == std::vector<int64_t>{left.getUniqueId()},
+                "push used the indexed position instead of the current level state");
+
+        state.mPosition.x = 0.1f;
+        receiver.mPushers.clear();
+        receiver.mEraseOnFirst = order.back();
+        const auto removed = ActorPushSystem::computePush(owner, receiver, noMotion);
+        require(removed == detached && receiver.mPushers == order && !owner.getActors().contains(order.back()),
+                "removal in the first callback changed the queued contacts");
+    }
+
+    class GravityActor final : public ServerActor {
+    public:
+        GravityActor() : ServerActor(40, "test:gravity") {}
+
+        PhysicsComponent getPhysics() const override {
+            PhysicsComponent physics;
+            physics.mGravity = 0.125f;
+            physics.mGravityAfterMove = mGravityAfterMove;
+            physics.mHasCollision = false;
+            physics.mPushable = mDestination != nullptr;
+            return physics;
+        }
+
+        void onPushedBy(ServerNetworkHandler &, int64_t) override {
+            mMotionDuringPush = getMotion();
+            moveToLevel(*mDestination);
+        }
+
+        bool mGravityAfterMove = false;
+        Level *mDestination = nullptr;
+        Vector3f mMotionDuringPush;
+    };
+
+    void velocityStaysInMovementOrder() {
+        ServerNetworkHandler owner("gravity-registry", "", 1);
+        Level &level = owner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
+        GravityActor actor;
+        const Vector3f start(0.0f, 64.0f, 0.0f);
+        const Vector3f upward(0.0f, 0.5f, 0.0f);
+        const float afterGravity = (upward.y - actor.getPhysics().mGravity) * PreMoveTravelVelocitySystem::AIR_FRICTION;
+        actor.setPosition(start);
+        actor.setMotion(upward);
+        ActorMovementSystem::tick(owner, actor);
+        require(actor.getPosition().y == start.y + afterGravity && actor.getMotion().y == afterGravity,
+                "detached actors must apply pre-move gravity and drag before displacement");
+
+        actor.moveToLevel(level);
+        auto &state = *actor.getLevelEntity().get<ActorComponents::StateVectorComponent>().mState;
+        state = {start, upward};
+        ActorMovementSystem::tick(owner, actor);
+        require(state.mPosition.y == start.y + afterGravity && state.mMotion.y == afterGravity,
+                "attached actors must use and commit the same pre-move state");
+
+        actor.mGravityAfterMove = true;
+        state = {start, upward};
+        ActorMovementSystem::tick(owner, actor);
+        require(state.mPosition.y == start.y + upward.y && state.mMotion.y == afterGravity,
+                "post-move gravity must affect velocity only after displacement");
+
+        state = {start, upward};
+        actor.makeStuckInBlock(Vector3f(1.0f, 0.5f, 1.0f));
+        ActorMovementSystem::tick(owner, actor);
+        require(state.mPosition.y == start.y + 0.25f && state.mMotion == Vector3f(0.0f, 0.0f, 0.0f),
+                "the stuck multiplier must affect the move before motion is reset");
+    }
+
+    void pushTransferCommitsToDestination() {
+        ServerNetworkHandler owner("gravity-transfer", "", 1);
+        Level &source = owner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
+        Level destination("gravity-destination", 1);
+        destination.setWorldId(source.getWorldId());
+        GravityActor actor;
+        actor.moveToLevel(source);
+        actor.mDestination = &destination;
+        actor.setPosition(Vector3f(0.0f, 64.0f, 0.0f));
+        const Vector3f upward(0.0f, 0.5f, 0.0f);
+        actor.setMotion(upward);
+        const auto old = actor.getLevelEntity();
+
+        auto pusher = std::make_unique<ServerActor>(41, "test:gravity_pusher");
+        pusher->getAttributes() = ActorAttributes::createActorDefaults();
+        pusher->moveToLevel(source);
+        pusher->setPosition(Vector3f(0.1f, 64.0f, 0.0f));
+        owner.getActors().emplace(41, std::move(pusher));
+
+        ActorMovementSystem::tick(owner, actor);
+        const auto moved = actor.getLevelEntity();
+        require(!old && moved.registry() == &destination.getActorRegistry() && actor.mMotionDuringPush == upward,
+                "the callback must see the committed input motion before it transfers the actor");
+        const auto &state = *moved.get<ActorComponents::StateVectorComponent>().mState;
+        const float afterGravity = (upward.y - actor.getPhysics().mGravity) * PreMoveTravelVelocitySystem::AIR_FRICTION;
+        require(state.mPosition.y == 64.0f + afterGravity && state.mMotion.y == afterGravity,
+                "the pending move must commit to the destination after the callback");
+    }
+
+    void defaultPushUsesAnInclusiveHorizontalThreshold() {
+        const float minimum = 0.1f;
+        require(!PushableByEntity::defaultImpulse(std::nextafter(minimum, 0.0f), 0.05f, 0.0f),
+                "ordinary push accepted a pair below the minimum horizontal separation");
+        const auto boundary = PushableByEntity::defaultImpulse(minimum, 0.05f, 0.0f);
+        require(boundary && std::fabs(boundary->x - 0.015811388f) < 0.000001f
+                         && std::fabs(boundary->z - 0.007905694f) < 0.000001f && boundary->y == 0.0f,
+                "ordinary push did not accept the minimum separation or changed the vector's direction");
+
+        const auto distant = PushableByEntity::defaultImpulse(4.0f, -1.0f, 0.5f);
+        require(distant && distant->x == 0.025f && distant->z == -0.00625f && distant->y == 0.0f,
+                "ordinary push did not apply distance falloff and push-through");
+    }
+
+    class MovingPushMob final : public CowActor {
+    public:
+        struct Contact {
+            int64_t mReceiver;
+            int64_t mPusher;
+            Vector3f mPosition;
+            Vector3f mMotion;
+            Vector3f mPusherMotion;
+        };
+
+        struct Observations {
+            int mFinished = 0;
+            std::vector<Contact> mContacts;
+            int mFinishedBeforeFirstContact = -1;
+            Vector3f mPositionDuringPush;
+            Vector3f mMotionDuringPush;
+        };
+
+        MovingPushMob(int64_t id, Observations &observations)
+                : CowActor(id, "test:moving_push"), mObservations(observations) {
+            getAttributes() = ActorAttributes::createActorDefaults();
+        }
+
+        ActorSize getSize() const override {
+            return nominalSizeOr({0.5f, 1.3f});
+        }
+
+        PhysicsComponent getPhysics() const override {
+            PhysicsComponent physics;
+            physics.mHasGravity = false;
+            physics.mHasCollision = mCollides;
+            physics.mPushable = mReceivesPushes;
+            return physics;
+        }
+
+        void tick(ServerNetworkHandler &owner) override {
+            owner.getWidestActorHalfWidth();
+            ActorMovementSystem::tick(owner, *this);
+            ++mObservations.mFinished;
+        }
+
+        void onPushedBy(ServerNetworkHandler &owner, int64_t pusher) override {
+            const Actor *other = owner.getEntity(pusher);
+            mObservations.mContacts.push_back({getUniqueId(), pusher, getPosition(), getMotion(),
+                other == nullptr ? Vector3f(0.0f, 0.0f, 0.0f) : other->getMotion()});
+            if (mObservations.mContacts.size() == 1) {
+                mObservations.mFinishedBeforeFirstContact = mObservations.mFinished;
+                mObservations.mPositionDuringPush = getPosition();
+                mObservations.mMotionDuringPush = getMotion();
+            }
+            if (mDestination != nullptr)
+                moveToLevel(*mDestination);
+            if (mRemoveSelf)
+                owner.removeActor(getUniqueId());
+        }
+
+        Observations &mObservations;
+        Level *mDestination = nullptr;
+        bool mCollides = false;
+        bool mReceivesPushes = true;
+        bool mRemoveSelf = false;
+    };
+
+    MovingPushMob &addMovingPushMob(ServerNetworkHandler &owner, Level &level, int64_t id, float x,
+                                   MovingPushMob::Observations &observations) {
+        auto mob = std::make_unique<MovingPushMob>(id, observations);
+        mob->setPosition(Vector3f(x, 64.0f, 0.5f));
+        mob->moveToLevel(level);
+        return static_cast<MovingPushMob &>(*owner.getActors().emplace(id, std::move(mob)).first->second);
+    }
+
+    void mobPushUsesFinalPositionsAndVelocities() {
+        MovingPushMob::Observations observations;
+        ServerNetworkHandler owner("post-move-push", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        auto &receiver = addMovingPushMob(owner, level, 71, 15.5f, observations);
+        auto &pusher = addMovingPushMob(owner, level, 72, 35.1f, observations);
+        pusher.mReceivesPushes = false;
+        receiver.setMotion(Vector3f(0.25f, 0.0f, 0.0f));
+        pusher.setMotion(Vector3f(-20.0f, 0.0f, 0.0f));
+
+        owner.tickActors();
+        const float travel = 0.25f * PreMoveTravelVelocitySystem::AIR_FRICTION;
+        require(observations.mFinishedBeforeFirstContact == 2 && observations.mContacts.size() == 2,
+                "normal push missed a pusher that crossed chunks or fired before the move pass finished");
+        const auto &contact = observations.mContacts.back();
+        require(contact.mReceiver == 71 && receiver.getPosition() == contact.mPosition
+                        && std::fabs(receiver.getPosition().x - (15.5f + travel)) < 0.00001f,
+                "the post-move push changed displacement on the movement tick");
+        const float gap = pusher.getPosition().x - receiver.getPosition().x;
+        const float impulse = std::sqrt(gap) * 0.05f;
+        const auto motion = receiver.getMotion();
+        require(contact.mMotion == motion && std::fabs(motion.x - (travel - impulse)) < 0.00001f
+                        && motion.z == 0.0f,
+                "normal push did not add its horizontal impulse to the finalized velocity");
+    }
+
+    void mobPushSeesTheClippedBox() {
+        MovingPushMob::Observations observations;
+        ServerNetworkHandler owner("post-move-push-wall", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+        level.setBlockState(1, 64, 0, BlockState("minecraft:stone"));
+        level.setBlockState(1, 65, 0, BlockState("minecraft:stone"));
+        auto &receiver = addMovingPushMob(owner, level, 78, 0.5f, observations);
+        receiver.mCollides = true;
+        receiver.setMotion(Vector3f(2.0f, 0.0f, 0.0f));
+        addMovingPushMob(owner, level, 79, 2.5f, observations).mReceivesPushes = false;
+
+        owner.tickActors();
+        require(receiver.hasHorizontalCollision() && receiver.getPosition().x < 1.0f
+                        && receiver.getMotion().x == 0.0f && observations.mContacts.empty(),
+                "a wall-clipped move still pushed against the projected box beyond the wall");
+    }
+
+    void mobPushRechecksMembershipAfterCallbacks() {
+        for (const bool remove: {false, true}) {
+            MovingPushMob::Observations observations;
+            ServerNetworkHandler owner("post-move-push-mutation", "", 1);
+            World &world = owner.getWorlds().getDefault();
+            Level &level = world.getOverworld();
+            auto &receiver = addMovingPushMob(owner, level, 73, 1.0f, observations);
+            addMovingPushMob(owner, level, 74, 0.7f, observations).mReceivesPushes = false;
+            addMovingPushMob(owner, level, 75, 1.2f, observations).mReceivesPushes = false;
+            if (remove)
+                receiver.mRemoveSelf = true;
+            else
+                receiver.mDestination = &world.getLevel(DimensionType::Nether);
+
+            owner.tickActors();
+            require(observations.mContacts.size() == 2 && observations.mFinishedBeforeFirstContact == 3,
+                    "an invalidated initiator still got a second source-level callback");
+            if (remove) {
+                require(owner.getActor(73) == nullptr, "a push callback failed to remove its receiver");
+            } else {
+                require(receiver.getDimension() == DimensionType::Nether
+                                && receiver.getMotion() == observations.mContacts.back().mMotion
+                                && receiver.getMotion() != Vector3f(0.0f, 0.0f, 0.0f),
+                        "the transfer changed an impulse the receiver already had");
+            }
+        }
+    }
+
+    void mobPushSkipsReciprocalWhenTheReceiverLeaves() {
+        for (const bool remove: {false, true}) {
+            MovingPushMob::Observations observations;
+            ServerNetworkHandler owner("post-move-push-reciprocal-mutation", "", 1);
+            World &world = owner.getWorlds().getDefault();
+            Level &level = world.getOverworld();
+            auto &initiator = addMovingPushMob(owner, level, 80, 0.5f, observations);
+            auto &receiver = addMovingPushMob(owner, level, 81, 0.75f, observations);
+            receiver.mReceivesPushes = false;
+            if (remove)
+                receiver.mRemoveSelf = true;
+            else
+                receiver.mDestination = &world.getLevel(DimensionType::Nether);
+
+            owner.tickActors();
+            require(observations.mContacts.size() == 1 && observations.mContacts.front().mReceiver == 81
+                            && std::fabs(observations.mContacts.front().mMotion.x - 0.025f) < 0.000001f
+                            && initiator.getMotion() == Vector3f(0.0f, 0.0f, 0.0f),
+                    "the reciprocal side ran after the receiving mob left");
+        }
+    }
+
+    void loadMovingPushPack(const std::filesystem::path &directory) {
+        const auto packRoot = directory / "push-through-pack";
+        std::filesystem::create_directories(packRoot / "entities");
+        std::ofstream(packRoot / "entities" / "moving_push.json") << R"({
+            "minecraft:entity": {
+                "description": {"identifier": "test:moving_push"},
+                "components": {"minecraft:pushable_by_entity": {}},
+                "component_groups": {"resistant": {"minecraft:push_through": {"value": 0.5}}}
+            }
+        })";
+        BehaviorPack pack;
+        pack.mPath = packRoot.string();
+        EntityDefinitions::loadPacks({pack});
+    }
+
+    void mobPushPairsRunInBothDirections() {
+        MovingPushMob::Observations observations;
+        ServerNetworkHandler owner("post-move-push-directions", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        auto &left = addMovingPushMob(owner, level, 82, 0.5f, observations);
+        auto &right = addMovingPushMob(owner, level, 83, 0.75f, observations);
+        right.setPosition(Vector3f(0.75f, 64.0f, 0.625f));
+        left.setMotion(Vector3f(0.0f, 0.25f, 0.0f));
+        right.addComponentGroup("resistant");
+        const int64_t first = owner.getActors().begin()->first;
+        const int64_t second = 82 + 83 - first;
+
+        owner.tickActors();
+        const auto &contacts = observations.mContacts;
+        require(contacts.size() == 4 && contacts[0].mReceiver == second && contacts[0].mPusher == first
+                        && contacts[1].mReceiver == first && contacts[1].mPusher == second
+                        && contacts[2].mReceiver == first && contacts[3].mReceiver == second,
+                "each initiator must push the candidate before its own reciprocal callback");
+        const float expectedFirst = second == 83 ? 0.0125f : -0.025f;
+        require(contacts[0].mPusherMotion.x == 0.0f
+                        && std::fabs(contacts[0].mMotion.x - expectedFirst) < 0.000001f
+                        && std::fabs(contacts[1].mMotion.x + expectedFirst) < 0.000001f
+                        && contacts[1].mPusherMotion == contacts[0].mMotion,
+                "the pair did not write each motion at its callback with the candidate's push-through");
+        require(std::fabs(left.getMotion().x + 0.0375f) < 0.000001f
+                        && std::fabs(right.getMotion().x - 0.0375f) < 0.000001f
+                        && std::fabs(left.getMotion().z + 0.01875f) < 0.000001f
+                        && std::fabs(right.getMotion().z - 0.01875f) < 0.000001f
+                        && left.getMotion().y == 0.25f * PreMoveTravelVelocitySystem::AIR_FRICTION
+                        && right.getMotion().y == 0.0f,
+                "the reverse pair did not add its own candidate-scaled horizontal impulse");
+    }
+
+    void mobPushRejectsTouchingBoxesAndRiders() {
+        MovingPushMob::Observations observations;
+        ServerNetworkHandler owner("post-move-push-exclusions", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        auto &left = addMovingPushMob(owner, level, 84, 0.5f, observations);
+        auto &right = addMovingPushMob(owner, level, 85, 1.0f, observations);
+
+        owner.tickActors();
+        require(observations.mContacts.empty(), "touching faces were counted as overlapping");
+
+        right.setPosition(Vector3f(0.75f, 64.0f, 0.5f));
+        right._setVehicleId(left.getUniqueId());
+        left._addPassenger(right.getUniqueId());
+        owner.tickActors();
+        require(observations.mContacts.empty(), "a riding mob participated in the ordinary push pair");
+    }
+
+    void mountedMobSkipsDeferredPush() {
+        MovingPushMob::Observations observations;
+        ServerNetworkHandler owner("post-move-push-mounted", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        auto &mob = addMovingPushMob(owner, level, 86, 0.5f, observations);
+
+        auto actor = std::make_unique<GravityActor>();
+        actor->getAttributes() = ActorAttributes::createActorDefaults();
+        actor->setPosition(Vector3f(0.75f, 64.0f, 0.5f));
+        actor->moveToLevel(level);
+        const int64_t actorId = actor->getUniqueId();
+        owner.getActors().emplace(actorId, std::move(actor));
+        mob._setVehicleId(actorId);
+
+        owner.tickActors();
+        require(observations.mFinished == 1 && observations.mContacts.empty() && mob.getMotion().x == 0.0f,
+                "a passenger got a deferred contact impulse from a non-mob actor");
+
+        mob._setVehicleId(0);
+        owner.tickActors();
+        require(observations.mContacts.size() == 1 && observations.mContacts.front().mPusher == actorId
+                        && mob.getMotion().x < 0.0f,
+                "a free-standing mob missed the existing non-mob contact");
+    }
+
+    void standaloneMobPushStaysBeforeMove() {
+        MovingPushMob::Observations observations;
+        ServerNetworkHandler owner("standalone-mob-push", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        addMovingPushMob(owner, level, 76, 1.15f, observations).mReceivesPushes = false;
+        const Vector3f start(1.0f, 64.0f, 0.5f);
+        const Vector3f noMotion(0.0f, 0.0f, 0.0f);
+        for (const bool attached: {false, true}) {
+            observations = {};
+            MovingPushMob standalone(77, observations);
+            standalone.setPosition(start);
+            if (attached)
+                standalone.moveToLevel(level);
+            standalone.setMotion(noMotion);
+            standalone.tick(owner);
+            require(observations.mContacts.size() == 1 && observations.mFinishedBeforeFirstContact == 0
+                            && observations.mPositionDuringPush == start && observations.mMotionDuringPush == noMotion
+                            && standalone.getPosition() != start,
+                    "a standalone mob skipped its pre-move push");
+        }
+    }
+
+    void collisionCommitsClippedState() {
+        Level level("collision-registry", 1);
+        GravityActor actor;
+        actor.moveToLevel(level);
+        actor.setCollisionScale(0.5f);
+        actor.setHighestPosition(67.0f);
+
+        const float raised = actor.getSize().mHeight * (1.0f - actor.getCollisionScale()) * 0.5f;
+        const AxisAlignedBB box(-0.15f, 64.0f + raised, -0.15f, 0.15f, 65.0f, 0.15f);
+        ActorMoveResult result;
+        result.mCollidedX = true;
+        result.mCollidedY = true;
+        result.mOnGround = true;
+        float fallDistance = 0.0f;
+        PostMoveTravelVelocitySystem::apply(actor, actor.getPhysics(), box, Vector3f(1.0f, -2.0f, 3.0f), result,
+                                            LiquidContact{}, fallDistance);
+        const auto &state = *actor.getLevelEntity().get<ActorComponents::StateVectorComponent>().mState;
+        require(state.mPosition.x == 0.0f && std::fabs(state.mPosition.y - 64.0f) < 0.00001f
+                        && state.mPosition.z == 0.0f && state.mMotion == Vector3f(0.0f, 0.0f, 3.0f),
+                "post-move must restore scaled feet and clip the collided motion axes");
+        require(actor.isOnGround() && std::fabs(fallDistance - 3.0f) < 0.00001f && actor.getFallDistance() == 0.0f,
+                "landing must observe the committed position before resetting fall distance");
+    }
+
+    class RestitutionActor final : public ServerActor {
+    public:
+        RestitutionActor() : ServerActor(84, "test:restitution") {}
+
+        PhysicsComponent getPhysics() const override {
+            PhysicsComponent physics;
+            physics.mPushable = false;
+            physics.mStepHeight = 0.0f;
+            physics.mGravityAfterMove = true;
+            physics.mDefinitionFriction = true;
+            physics.mBounciness = 0.5f;
+            physics.mFrictionModifier = 0.0f;
+            physics.mAirDragModifier = 0.0f;
+            physics.mUniformAirDrag = true;
+            return physics;
+        }
+
+        void causeFallDamage(ServerNetworkHandler &, float distance) override {
+            mLandingDistance = distance;
+            mLandingMotion = getMotion();
+        }
+
+        float mLandingDistance = 0.0f;
+        Vector3f mLandingMotion;
+    };
+
+    void restitutionUsesCommittedPositionAndRequestedMotion() {
+        ServerNetworkHandler owner("restitution-order", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+        const BlockState stone("minecraft:stone");
+        level.setBlockState(0, 63, 0, stone);
+        level.setBlockState(1, 63, 0, BlockState("minecraft:slime"));
+        level.setBlockState(2, 64, 0, stone);
+        level.setBlockState(2, 65, 0, stone);
+
+        RestitutionActor actor;
+        actor.moveToLevel(level);
+        actor.setPosition(Vector3f(0.5f, 64.25f, 0.5f));
+        actor.setHighestPosition(67.0f);
+        actor.setMotion(Vector3f(1.5f, -0.5f, 0.125f));
+        actor.getFlags().set(ActorFlag::Sneaking, true);
+        ActorMovementSystem::tick(owner, actor);
+
+        const Vector3f position = actor.getPosition();
+        require(std::fabs(position.x - 1.7f) < 0.00001f && position.y == 64.0f && position.z == 0.625f
+                        && actor.isOnGround() && actor.hasHorizontalCollision(),
+                "the corner collision did not commit the clipped feet position");
+        // the committed feet are over slime, while the move started above stone
+        const float corrected = RestitutionSystem::correctedGravity(PhysicsComponent::DEFAULT_GRAVITY, -0.5f, -0.25f);
+        const Vector3f motion = actor.getMotion();
+        require(motion.x == -0.75f && std::fabs(motion.y - (0.5f + corrected)) < 0.00001f && motion.z == 0.125f,
+                "wall and floor restitution must use the requested motion and the final block below");
+        require(actor.mLandingDistance == 3.0f && actor.getFallDistance() == 0.0f && actor.mLandingMotion == motion,
+                "landing did not retain the fall distance and observe the final motion");
+    }
+
+    void physicsKindsFollowConstructorsAndTransfer() {
+        Level first("physics-kinds-first", 1);
+        Level second("physics-kinds-second", 1, 0, DimensionType::Nether);
+        const ActorSize size{0.25f, 0.25f};
+        ExperienceOrbActor orb(50, "minecraft:xp_orb");
+        FireworksRocketActor firework(51, "minecraft:fireworks_rocket", size);
+        ThrownTridentActor trident(52, "minecraft:thrown_trident", size);
+        ThrownProjectileActor thrown(53, "test:thrown", size);
+        SizedActor dataProjectile(54, "test:data_projectile", size, true);
+        require(orb.hasTypeFlag(ActorTypeFlag::ExperienceOrbFlagComponent)
+                        && firework.hasTypeFlag(ActorTypeFlag::FireworksRocketFlagComponent)
+                        && trident.hasTypeFlag(ActorTypeFlag::ArrowFlagComponent)
+                        && thrown.hasTypeFlag(ActorTypeFlag::ThrownProjectileActorFlagComponent),
+                "detached actor constructors did not set their physics kinds");
+
+        for (Actor *actor: std::initializer_list<Actor *>{&orb, &firework, &trident, &thrown, &dataProjectile})
+            actor->moveToLevel(first);
+        require(orb.getLevelEntity().all_of<ExperienceOrbFlagComponent>()
+                        && firework.getLevelEntity().all_of<ProjectileActorFlagComponent, FireworksRocketFlagComponent>()
+                        && trident.getLevelEntity().all_of<ProjectileActorFlagComponent, ArrowFlagComponent>()
+                        && thrown.getLevelEntity().all_of<ProjectileActorFlagComponent, ThrownProjectileActorFlagComponent>(),
+                "attachment lost an exact or inherited physics kind");
+        require(dataProjectile.isProjectile() && !dataProjectile.getLevelEntity().all_of<ProjectileActorFlagComponent>(),
+                "the projectile state flag must not imply a native projectile class");
+
+        const auto old = trident.getLevelEntity();
+        trident.moveToLevel(second);
+        require(!first.getActorRegistry().any_of<ProjectileActorFlagComponent, ArrowFlagComponent>(old.entity())
+                        && trident.getLevelEntity().all_of<ProjectileActorFlagComponent, ArrowFlagComponent>(),
+                "native projectile kinds did not transfer with the actor");
+    }
+
+    void attachedAndDetachedFireworksUseTheSamePhysics() {
+        ServerNetworkHandler owner("firework-kinds", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        const Vector3f start(0.0f, 64.0f, 0.0f);
+        const Vector3f motion(0.25f, 0.125f, -0.5f);
+        const auto addRocket = [&](int64_t id) -> ServerActor & {
+            auto rocket = std::make_unique<FireworksRocketActor>(id, "minecraft:fireworks_rocket", ActorSize{0.25f, 0.25f});
+            rocket->getAttributes() = ActorAttributes::createActorDefaults();
+            rocket->setPosition(start);
+            rocket->setMotion(motion);
+            rocket->getProjectileData().mFireworkLifetime = 100;
+            return *owner.getActors().emplace(id, std::move(rocket)).first->second;
+        };
+        ServerActor &attached = addRocket(55);
+        attached.moveToLevel(level);
+        ServerActor &detached = addRocket(56);
+
+        owner.tickActors();
+        require(attached.getProjectileData().mFireworkAge == 1 && detached.getProjectileData().mFireworkAge == 1,
+                "a rocket skipped the firework movement branch");
+        require(attached.getMotion() == detached.getMotion() && attached.getPosition() == detached.getPosition(),
+                "registry and detached rockets diverged");
+    }
+
+    class SnapshotActor final : public ServerActor {
+    public:
+        SnapshotActor(int64_t id, std::vector<int64_t> &ticks) : ServerActor(id, "test:snapshot"), mTicks(ticks) {}
+
+        bool isDrawnByPlugin() const override {
+            return true;
+        }
+
+        void tick(ServerNetworkHandler &owner) override {
+            mTicks.push_back(getUniqueId());
+            if (mRemove == 0)
+                return;
+
+            owner.removeActor(mRemove);
+            const int64_t spawned = 59;
+            auto next = std::make_unique<SnapshotActor>(spawned, mTicks);
+            next->moveToLevel(owner.getLevelFor(*this));
+            owner.getActors().emplace(spawned, std::move(next));
+            mRemove = 0;
+        }
+
+        int64_t mRemove = 0;
+
+    private:
+        std::vector<int64_t> &mTicks;
+    };
+
+    void physicsTickKeepsItsIdSnapshot() {
+        std::vector<int64_t> ticks;
+        ServerNetworkHandler owner("physics-snapshot", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        auto &actors = owner.getActors();
+        for (const int64_t id: {57, 58}) {
+            auto actor = std::make_unique<SnapshotActor>(id, ticks);
+            actor->getAttributes() = ActorAttributes::createActorDefaults();
+            actor->moveToLevel(level);
+            actors.emplace(id, std::move(actor));
+        }
+        const int64_t first = actors.begin()->first;
+        static_cast<SnapshotActor &>(*actors.begin()->second).mRemove = 57 + 58 - first;
+
+        owner.tickActors();
+        require(ticks == std::vector<int64_t>{first} && actors.contains(59),
+                "the physics snapshot included a removed or newly added actor");
+        ticks.clear();
+        owner.tickActors();
+        require(ticks.size() == 2 && (ticks[0] == 59 || ticks[1] == 59),
+                "the next physics snapshot omitted the added actor");
+    }
+
+    void movementControlsFollowTheActor() {
+        class TransferProbeSlime final : public SlimeActor {
+        public:
+            using SlimeActor::SlimeActor;
+
+            bool mRejectTransfer = false;
+
+        protected:
+            void _transferLevelEntityState(entt::handle destination) const override {
+                SlimeActor::_transferLevelEntityState(destination);
+                if (mRejectTransfer)
+                    throw std::runtime_error("probe rejected the controls transfer");
+            }
+        };
+
+        Level first("control-first", 1);
+        std::weak_ptr<MobMovementControls> controls;
+        {
+            TransferProbeSlime mob(63, SlimeActor::IDENTIFIER);
+            auto &navigation = mob.getNavigation();
+            auto &move = mob.getMoveControl();
+            auto &look = mob.getLookControl();
+            auto &jump = mob.getJumpControl();
+            auto &ride = mob.getRideControl();
+            ride.mInput.mReceived = true;
+            ride.mInput.mForward = 0.5f;
+            ride.mDashChargeTicks = 3;
+            ride.mDashCooldownEndTick = 42;
+            ride.mBoostTicks = 8;
+            ride.mBoostMultiplier = 1.5f;
+            const Vector3f target(16.0f, 64.0f, 8.0f);
+            navigation.moveTo(target, 0.25f);
+            move.setWantedPosition(target, 0.25f);
+            look.setLookAt(target);
+            jump.jump(1.0f);
+
+            const auto verify = [&] {
+                require(&mob.getNavigation() == &navigation && &std::as_const(mob).getNavigation() == &navigation
+                                && &mob.getMoveControl() == &move && &mob.getLookControl() == &look
+                                && &mob.getJumpControl() == &jump && &mob.getRideControl() == &ride,
+                        "membership changed a mob control reference");
+                require(ride.mInput.mReceived && ride.mInput.mForward == 0.5f && ride.mDashChargeTicks == 3
+                                && ride.mDashCooldownEndTick == 42 && ride.mBoostTicks == 8,
+                        "membership changed a staged ride input or timer");
+                require(!navigation.isDone() && move.hasWanted() && move.getWantedPosition() == target
+                                && look.hasLookAt(),
+                        "membership discarded a pending movement or look request");
+            };
+
+            mob.moveToLevel(first);
+            const auto initial = mob.getLevelEntity();
+            const auto &registered = initial.get<MobMovementControlComponent>().mControls;
+            controls = registered;
+            require(registered != nullptr && &registered->mNavigation == &navigation && &registered->mMove == &move
+                            && &registered->mLook == &look && &registered->mJump == &jump
+                            && &registered->mRideControl == &ride,
+                    "the mob facade did not use the movement control component");
+            verify();
+
+            {
+                Level second("control-second", 1, 0, DimensionType::Nether);
+                mob.mRejectTransfer = true;
+                bool rejected = false;
+                try {
+                    mob.moveToLevel(second);
+                } catch (const std::runtime_error &) {
+                    rejected = true;
+                }
+                require(rejected && mob.getLevelEntity() == initial, "a failed controls transfer lost source membership");
+                verify();
+
+                mob.mRejectTransfer = false;
+                mob.moveToLevel(second);
+                const auto moved = mob.getLevelEntity();
+                require(!initial && moved.get<MobMovementControlComponent>().mControls == controls.lock(),
+                        "the transfer lost the movement control component");
+                verify();
+            }
+            require(!mob.getLevelEntity(), "level teardown left the mob attached");
+            verify();
+
+            mob.moveToLevel(first);
+            require(mob.getLevelEntity().get<MobMovementControlComponent>().mControls == controls.lock(),
+                    "reattachment did not restore the movement control component");
+            verify();
+
+            SlimeActor restored(64, SlimeActor::IDENTIFIER);
+            restored.loadNbt(mob.saveNbt());
+            const auto &loaded = restored.getRideControl();
+            require(!loaded.mInput.mReceived && loaded.mDashChargeTicks == -1 && loaded.mDashCooldownEndTick == -1
+                            && loaded.mBoostTicks == 0 && loaded.mBoostMultiplier == 1.0f,
+                    "transient ride controls persisted in NBT");
+
+            RideControlSystem::reset(mob);
+            require(&mob.getRideControl() == &ride && !ride.mInput.mReceived && ride.mDashChargeTicks == -1
+                            && ride.mDashCooldownEndTick == 42 && ride.mBoostTicks == 8 && ride.mBoostMultiplier == 1.5f,
+                    "reset changed the control reference or failed to preserve the dash cooldown and boost");
+        }
+        require(controls.expired(), "the movement controls survived actor destruction");
+    }
+
+    enum class MobPhase { Movement, Push, Goals };
+
+    class OrderedGoal final : public Goal {
+    public:
+        using Action = std::function<void(ServerNetworkHandler &, MobActor &)>;
+
+        OrderedGoal(std::vector<MobPhase> &phases, int64_t peer, const Action &action)
+                : mPhases(phases), mPeer(peer), mAction(action) {}
+
+        bool canUse(ServerNetworkHandler &, MobActor &) override {
+            return true;
+        }
+
+        void tick(ServerNetworkHandler &owner, MobActor &mob) override {
+            mPhases.push_back(MobPhase::Goals);
+            if (auto *peer = static_cast<MobActor *>(owner.getActor(mPeer)))
+                require(!peer->getMoveControl().isMoving(),
+                        "another mob ran a control before all goals finished");
+            const auto position = mob.getPosition();
+            mob.getMoveControl().setWantedPosition(Vector3f(position.x + 0.1f, position.y, position.z), 1.0f);
+            mob.getJumpControl().jump(0.3f);
+            if (mAction)
+                mAction(owner, mob);
+        }
+
+    private:
+        std::vector<MobPhase> &mPhases;
+        int64_t mPeer;
+        const Action &mAction;
+    };
+
+    class AiOrderMob final : public CowActor {
+    public:
+        AiOrderMob(int64_t id, std::vector<MobPhase> &phases, int64_t peer)
+                : CowActor(id, "test:ai_order"), mPhases(phases), mPeer(peer) {
+            getAttributes() = ActorAttributes::createActorDefaults();
+        }
+
+        PhysicsComponent getPhysics() const override {
+            PhysicsComponent physics;
+            physics.mHasGravity = false;
+            physics.mHasCollision = false;
+            return physics;
+        }
+
+        bool hasGravity() const override {
+            if (mOnGravityCheck)
+                mOnGravityCheck();
+            return false;
+        }
+
+        void tickMovement(ServerNetworkHandler &owner) override {
+            ServerActor::tickMovement(owner);
+            mPhases.push_back(MobPhase::Movement);
+        }
+
+        void onPushedBy(ServerNetworkHandler &, int64_t) override {
+            mPhases.push_back(MobPhase::Push);
+            if (mDestination != nullptr)
+                moveToLevel(*mDestination);
+        }
+
+        Level *mDestination = nullptr;
+        OrderedGoal::Action mOnGoal;
+        std::function<void()> mOnGravityCheck;
+
+    protected:
+        void registerGoals(GoalSelector &selector) override {
+            selector.addGoal(0, std::make_unique<OrderedGoal>(mPhases, mPeer, mOnGoal));
+        }
+
+    private:
+        std::vector<MobPhase> &mPhases;
+        int64_t mPeer;
+    };
+
+    void managedMobAiRunsAfterMovementAndPush() {
+        for (const bool transfer: {false, true}) {
+            std::vector<MobPhase> phases;
+            ServerNetworkHandler owner("mob-ai-order", "", 1);
+            World &world = owner.getWorlds().getDefault();
+            Level &level = world.getOverworld();
+            const auto add = [&](int64_t id, int64_t peer, float x) -> AiOrderMob & {
+                auto mob = std::make_unique<AiOrderMob>(id, phases, peer);
+                mob->setPosition(Vector3f(x, 100.0f, 0.5f));
+                mob->moveToLevel(level);
+                return static_cast<AiOrderMob &>(*owner.getActors().emplace(id, std::move(mob)).first->second);
+            };
+            AiOrderMob &first = add(81, 82, 2.0f);
+            AiOrderMob &second = add(82, 81, 2.3f);
+            if (transfer)
+                first.mDestination = &world.getLevel(DimensionType::Nether);
+
+            owner.tickActors();
+            if (transfer) {
+                require(first.getDimension() == DimensionType::Nether && !first.getMoveControl().isMoving(),
+                        "a mob transferred in the push phase still ran an AI control");
+                require(std::count(phases.begin(), phases.end(), MobPhase::Goals) == 1,
+                        "the AI queue ran a goal for an invalidated level membership");
+                continue;
+            }
+
+            require(phases == std::vector{MobPhase::Movement, MobPhase::Movement, MobPhase::Push, MobPhase::Push,
+                                          MobPhase::Goals, MobPhase::Goals},
+                    "managed mob goals ran before the finalized movement and push phase");
+            require(first.getPosition().x == 2.0f && second.getPosition().x == 2.3f
+                            && first.getMotion().y > 0.0f && second.getMotion().y > 0.0f,
+                    "controls changed the previous phase's displacement or skipped the jump request");
+            require(first.getRotation().y == 0.0f && !first.getMoveControl().hasWanted(),
+                    "body control ran before move control cleared its reached destination");
+            require(first.getFlags().get(ActorFlag::Moving) && second.getFlags().get(ActorFlag::Moving),
+                    "managed movement did not publish the MoveControl state");
+        }
+    }
+
+    void managedMoveControlSurvivesItsOwnTransfer() {
+        std::vector<MobPhase> phases;
+        ServerNetworkHandler owner("control-transfer", "", 1);
+        World &world = owner.getWorlds().getDefault();
+        auto actor = std::make_unique<AiOrderMob>(84, phases, 0);
+        actor->setPosition(Vector3f(2.0f, 100.0f, 0.5f));
+        actor->moveToLevel(world.getOverworld());
+        auto &mob = static_cast<AiOrderMob &>(ActorLevelRegistryProbe::addActor(owner, std::move(actor)));
+        const auto initial = mob.getLevelEntity();
+        const auto *const controls = initial.get<MobMovementControlComponent>().mControls.get();
+        Level &destination = world.getLevel(DimensionType::Nether);
+        bool inControlPhase = false;
+        mob.mOnGoal = [&](ServerNetworkHandler &, MobActor &) { inControlPhase = true; };
+        mob.mOnGravityCheck = [&] {
+            if (inControlPhase) {
+                inControlPhase = false;
+                mob.moveToLevel(destination);
+            }
+        };
+
+        owner.tickActors();
+
+        require(!initial && mob.getLevelEntity().registry() == &destination.getActorRegistry()
+                        && mob.getLevelEntity().get<MobMovementControlComponent>().mControls.get() == controls,
+                "move control lost its state during a synchronous level transfer");
+        require(mob.getMoveControl().isMoving() && mob.getMotion().x > 0.0f,
+                "transfer interrupted the in-progress move control");
+        require(mob.getMotion().y == 0.0f && !mob.getFlags().get(ActorFlag::Moving),
+                "a transferred mob still ran jump control or moving-flag sync in its old request");
+    }
+
+    void managedMobWithoutGoalsStillRunsTargetSyncAndControls() {
+        class MobWithoutGoals final : public CowActor {
+        public:
+            using CowActor::CowActor;
+
+            bool syncsTargetData() const override {
+                ++mTargetChecks;
+                return true;
+            }
+
+            mutable int32_t mTargetChecks = 0;
+        };
+
+        ServerNetworkHandler owner("mob-ai-without-goals", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        auto actor = std::make_unique<MobWithoutGoals>(83, "test:without_goals");
+        actor->getAttributes() = ActorAttributes::createActorDefaults();
+        actor->setPosition(Vector3f(2.0f, 100.0f, 0.5f));
+        actor->moveToLevel(level);
+        auto &mob = static_cast<MobWithoutGoals &>(ActorLevelRegistryProbe::addActor(owner, std::move(actor)));
+        ServerActor *target = owner.spawnActor(level, "minecraft:pig", Vector3f(8.0f, 100.0f, 0.5f));
+        require(target != nullptr && mob.setTarget(owner, target->getRuntimeId()), "the target fixture did not start");
+        mob.getJumpControl().jump(0.3f);
+
+        owner.tickActors();
+
+        require(!mob.getLevelEntity().all_of<GoalSelectorComponent>(), "the fixture created a goal selector");
+        require(mob.mTargetChecks == 1 && mob.getMotion().y > 0.0f,
+                "a queued mob without goals skipped target sync or jump control");
+    }
+
+    void mobAiRequestsRecheckOwnershipAndRegistry() {
+        enum class Mutation { Remove, Extract, Transfer, MoveLevel, DestroyLevel };
+        for (const Mutation mutation: {Mutation::Remove, Mutation::Extract, Mutation::Transfer,
+                                       Mutation::MoveLevel, Mutation::DestroyLevel}) {
+            std::vector<MobPhase> phases;
+            std::vector<int64_t> goals;
+            ServerNetworkHandler owner("mob-ai-registry-lifecycle", "", 1);
+            World &world = owner.getWorlds().getDefault();
+            Level &normal = world.getOverworld();
+            auto temporary = std::make_unique<Level>("mob-ai-temporary", 1);
+            Level moved("mob-ai-moved", 1);
+            for (int64_t id = 100; id < 103; ++id) {
+                auto mob = std::make_unique<AiOrderMob>(id, phases, 0);
+                mob->setUniqueId(id + 1000);
+                mob->setPosition(Vector3f(static_cast<float>(id - 100) * 2.0f + 0.5f, 100.0f, 0.5f));
+                mob->moveToLevel(normal);
+                ActorLevelRegistryProbe::addActor(owner, std::move(mob));
+            }
+            const auto &actors = owner.getActorMap();
+            std::vector<int64_t> expected;
+            for (const auto &entry: actors) {
+                expected.push_back(entry.first);
+                static_cast<AiOrderMob &>(*entry.second).mOnGoal = [&](ServerNetworkHandler &, MobActor &mob) {
+                    goals.push_back(mob.getUniqueId());
+                };
+            }
+
+            const int64_t driverId = expected.front();
+            const int64_t victimId = expected[1];
+            auto &driver = static_cast<AiOrderMob &>(*actors.at(driverId));
+            auto &victim = static_cast<AiOrderMob &>(*actors.at(victimId));
+            if (mutation == Mutation::MoveLevel || mutation == Mutation::DestroyLevel)
+                victim.moveToLevel(*temporary);
+            const auto before = victim.getLevelEntity();
+            decltype(owner.getActors().extract(victimId)) extracted;
+            auto *exposedActors = mutation == Mutation::Extract ? &owner.getActors() : nullptr;
+            driver.mOnGoal = [&](ServerNetworkHandler &handler, MobActor &mob) {
+                goals.push_back(mob.getUniqueId());
+                switch (mutation) {
+                    case Mutation::Remove:
+                        handler.removeActor(victimId);
+                        break;
+                    case Mutation::Extract:
+                        extracted = exposedActors->extract(victimId);
+                        break;
+                    case Mutation::Transfer:
+                        victim.moveToLevel(world.getLevel(DimensionType::Nether));
+                        break;
+                    case Mutation::MoveLevel:
+                        moved = std::move(*temporary);
+                        temporary.reset();
+                        break;
+                    case Mutation::DestroyLevel:
+                        temporary.reset();
+                        break;
+                }
+            };
+
+            owner.tickActors();
+            if (mutation != Mutation::MoveLevel)
+                expected.erase(expected.begin() + 1);
+            require(goals == expected, "AI requests changed the actor order or survived an invalidated membership");
+            if (mutation == Mutation::MoveLevel) {
+                require(victim.getLevelEntity() == before && before.registry() == &moved.getActorRegistry()
+                                && victim.getMotion().y > 0.0f,
+                        "moving a level cancelled the requests of its transferred registry");
+            } else if (mutation == Mutation::Remove) {
+                require(owner.getActor(victimId) == nullptr, "the goal callback did not remove the actor");
+            } else {
+                require(victim.getMotion().y == 0.0f, "an invalidated AI request still ran jump control");
+                if (mutation == Mutation::Extract)
+                    require(!extracted.empty() && victim.getLevelEntity() == before,
+                            "the ownership fixture did not retain the extracted actor's level membership");
+                if (mutation == Mutation::DestroyLevel)
+                    require(!victim.getLevelEntity(), "tearing down a level left an AI request attached");
+            }
+        }
+    }
+
+    void directMobAiKeepsItsInlineOrder() {
+        std::vector<MobPhase> phases;
+        ServerNetworkHandler owner("direct-mob-ai", "", 1);
+        AiOrderMob mob(83, phases, 0);
+        mob.setPosition(Vector3f(2.0f, 100.0f, 0.5f));
+        mob.moveToLevel(owner.getWorlds().getDefault().getOverworld());
+
+        mob.tick(owner);
+        require(phases == std::vector{MobPhase::Goals, MobPhase::Movement} && mob.getPosition().y > 100.0f
+                        && mob.getRotation().y != 0.0f,
+                "a direct mob tick deferred its goal, jump or body rotation");
+    }
+
+    void ownerFollowsTheActor() {
+        Level overworld("owner-overworld", 1);
+        SlimeActor actor(41, "minecraft:slime");
+        actor.setOwnerUniqueId(501);
+        actor.moveToLevel(overworld);
+        const auto initial = actor.getLevelEntity();
+        require(initial.get<ActorOwnerComponent>().mUniqueId == 501,
+                "attaching a mob did not preserve the detached owner");
+        initial.get<ActorOwnerComponent>().mUniqueId = 702;
+        require(actor.getOwnerUniqueId() == 702, "registry owner did not reach the mob facade");
+        require(actor.saveNbt().getLong("OwnerNew", 0) == MobActor::NO_OWNER,
+                "the mob save must use the tame owner field");
+        {
+            Level nether("owner-nether", 1, 0, DimensionType::Nether);
+            actor.moveToLevel(nether);
+            require(!initial && actor.getLevelEntity().get<ActorOwnerComponent>().mUniqueId == 702,
+                    "the mob lost its owner during transfer");
+        }
+        require(!actor.getLevelEntity() && actor.getOwnerUniqueId() == 702,
+                "level teardown discarded the detached owner");
+
+        ServerActor ordinary(42, "test:actor");
+        ordinary.moveToLevel(overworld);
+        ordinary.getLevelEntity().get<ActorOwnerComponent>().mUniqueId = 702;
+        const Tag saved = ordinary.saveNbt();
+        require(saved.getLong("OwnerNew", -1) == 702, "registry owner did not reach the ordinary actor save");
+
+        ServerActor restored(43, "test:actor");
+        restored.loadNbt(saved);
+        restored.moveToLevel(overworld);
+        require(restored.getLevelEntity().get<ActorOwnerComponent>().mUniqueId == 702,
+                "loading a detached save discarded the owner");
+    }
+
+    void registryFollowsTheLevel() {
+        Level destination("registry-destination", 1);
+        TestActor incoming(11);
+        TestActor replaced(12);
+        replaced.moveToLevel(destination);
+        {
+            Level source("registry-source", 1, 0, DimensionType::Nether);
+            incoming.moveToLevel(source);
+            const entt::handle handle = incoming.getLevelEntity();
+            destination = std::move(source);
+            require(!replaced.getLevelEntity(), "replacing a level left an actor linked to its old contents");
+            require(incoming.getLevelEntity() == handle && handle.registry() == &destination.getActorRegistry(),
+                    "moving a level did not preserve its actors' registry");
+        }
+        require(static_cast<bool>(incoming.getLevelEntity()), "destroying the moved-from level detached its old actor");
+
+        incoming.setDimension(DimensionType::Overworld);
+        require(!incoming.getLevelEntity(), "a direct dimension change kept the previous registry entity");
+        const auto *const positionReference = &incoming.getPosition();
+        {
+            Level temporary("registry-temporary", 1);
+            incoming.moveToLevel(temporary);
+            incoming.setPosition(Vector3f(1.0f, 71.0f, 13.0f));
+        }
+        require(!incoming.getLevelEntity(), "destroying a level left an actor with a stale registry");
+        require(incoming.getPosition() == Vector3f(1.0f, 71.0f, 13.0f)
+                        && &incoming.getPosition() == positionReference,
+                "destroying the level lost or invalidated the actor's position");
+    }
+}
+
+int main() {
+    const auto originalRoot = ServerPaths::getRoot();
+    const auto directory = std::filesystem::temp_directory_path()
+                           / ("falcon-actor-registry-"
+                              + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    int result = 0;
+    try {
+        std::filesystem::create_directories(directory);
+        ServerPaths::setRoot(directory);
+        membershipFollowsTheActor();
+        metadataFollowsTheActor();
+        portalStateFollowsTheActor();
+        tagsKeepTheirOrderAcrossTransferAndSave();
+        attributesAndEffectsFollowTheActor();
+        combatStateFollowsTheActor();
+        rideStateFollowsTheActor();
+        kindTagFollowsTheActor<PlayerComponent>(ActorTypeFlag::PlayerComponent);
+        kindTagFollowsTheActor<ItemActorFlagComponent>(ActorTypeFlag::ItemActorFlagComponent);
+        kindTagFollowsTheActor<MobFlagComponent>(ActorTypeFlag::MobFlagComponent);
+        kindTagFollowsTheActor<PaintingFlagComponent>(ActorTypeFlag::PaintingFlagComponent);
+        failedTransferKeepsSource();
+        serverActorLifetimeFollowsTheActor();
+        dimensionsFollowTheActor();
+        paintingDimensionsFollowTheMotive();
+        pushUsesLiveLevelState();
+        velocityStaysInMovementOrder();
+        pushTransferCommitsToDestination();
+        defaultPushUsesAnInclusiveHorizontalThreshold();
+        loadMovingPushPack(directory);
+        mobPushUsesFinalPositionsAndVelocities();
+        mobPushSeesTheClippedBox();
+        mobPushRechecksMembershipAfterCallbacks();
+        mobPushSkipsReciprocalWhenTheReceiverLeaves();
+        mobPushPairsRunInBothDirections();
+        mobPushRejectsTouchingBoxesAndRiders();
+        mountedMobSkipsDeferredPush();
+        standaloneMobPushStaysBeforeMove();
+        EntityDefinitions::loadPacks({});
+        collisionCommitsClippedState();
+        restitutionUsesCommittedPositionAndRequestedMotion();
+        physicsKindsFollowConstructorsAndTransfer();
+        attachedAndDetachedFireworksUseTheSamePhysics();
+        physicsTickKeepsItsIdSnapshot();
+        movementControlsFollowTheActor();
+        managedMobAiRunsAfterMovementAndPush();
+        managedMoveControlSurvivesItsOwnTransfer();
+        managedMobWithoutGoalsStillRunsTargetSyncAndControls();
+        mobAiRequestsRecheckOwnershipAndRegistry();
+        directMobAiKeepsItsInlineOrder();
+        ownerFollowsTheActor();
+        registryFollowsTheLevel();
+    } catch (const std::exception &error) {
+        std::cerr << error.what() << '\n';
+        result = 1;
+    }
+    ServerPaths::setRoot(originalRoot);
+    std::error_code ignored;
+    std::filesystem::remove_all(directory, ignored);
+    return result;
+}

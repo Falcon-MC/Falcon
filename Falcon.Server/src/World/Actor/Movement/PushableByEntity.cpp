@@ -50,7 +50,7 @@ PushableByEntityPreset PushableByEntityPreset::read(const json::Value &preset) {
     result.mSoundImpulseThreshold = numberIn(preset, "play_sound_impulse_threshold", result.mSoundImpulseThreshold);
     result.mSoundCooldownTicks = (int32_t) (numberIn(preset, "play_sound_cooldown_in_seconds", 0.0f)
                                             * TICKS_PER_SECOND);
-    result.mFilters = preset.get("filters");
+    result.mFilters = EntityFilter::compile(preset.get("filters"));
     return result;
 }
 
@@ -61,6 +61,7 @@ void PushableByEntityPresets::refresh(const json::Value *component) {
     mComponent = component;
     mPresets.clear();
     mReach = 0.0f;
+    mUsesOrdinaryFallback = component != nullptr && component->isObject() && component->mKeys.empty();
     const json::Value *presets = component == nullptr ? nullptr : component->get("presets");
     if (presets == nullptr || !presets->isArray())
         return;
@@ -100,6 +101,23 @@ Vector3f PushableByEntity::kick(const PushableByEntityPreset &preset, float offs
     const float vertical = selfOnGround ? preset.mVerticalKickMultiplier : 0.0f;
     return Vector3f(preset.mPushScaleSelf * (-directionX * speed), preset.mPushScaleSelf * (vertical * speed),
                     preset.mPushScaleSelf * (speed * -directionZ));
+}
+
+std::optional<Vector3f> PushableByEntity::defaultImpulse(float offsetX, float offsetZ, float pushThrough) {
+    constexpr float MIN_DISTANCE = 0.1f;
+    constexpr float DEFAULT_STRENGTH = 0.05f;
+    if (!std::isfinite(offsetX) || !std::isfinite(offsetZ) || !std::isfinite(pushThrough))
+        return std::nullopt;
+
+    const float distance = std::max(std::fabs(offsetX), std::fabs(offsetZ));
+    if (distance < MIN_DISTANCE)
+        return std::nullopt;
+
+    const float inverse = 1.0f / std::sqrt(distance);
+    const float strength = std::min(1.0f, inverse) * DEFAULT_STRENGTH;
+    const float resistance = 1.0f - pushThrough;
+    return Vector3f(((offsetX * inverse) * strength) * resistance, 0.0f,
+                    ((offsetZ * inverse) * strength) * resistance);
 }
 
 Vector3f PushableByEntity::legacyBoatPush(const PushableByEntityPreset &preset, float offsetX, float offsetZ) {

@@ -10,7 +10,8 @@ class ServerNetworkHandler;
 class MobEffectAura {
 public:
     void tick(ServerNetworkHandler &owner, MobActor &mob);
+};
 
-private:
+struct MobEffectAuraStateComponent {
     std::optional<int64_t> mNextTick;
 };

@@ -36,13 +36,5 @@ bool TrapDoorBlock::onWindBurst(ServerNetworkHandler &owner, Level &level, const
 
 bool TrapDoorBlock::onInteract(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,
                                const BlockState &state) const {
-    return OpenableBlock::toggle(owner, owner.getLevelFor(player), position, state);
-}
-
-void TrapDoorBlock::onPlaced(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,
-                             const BlockState &state, const ItemStack &usedItem, int blockFace) const {
-    (void) usedItem;
-    (void) blockFace;
-
-    OpenableBlock::openOnPlace(owner, owner.getLevelFor(player), position, state);
+    return OpenableBlock::toggle(owner, owner.getLevelFor(player), position, state, &player);
 }
