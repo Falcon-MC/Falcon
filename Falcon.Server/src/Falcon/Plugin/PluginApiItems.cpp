@@ -12,6 +12,7 @@
 #include "Falcon/Plugin/PluginServerApi.h"
 #include "Protocol/Types/ItemStack.h"
 
+#include <algorithm>
 #include <string>
 #include <utility>
 #include <vector>
@@ -82,7 +83,7 @@ namespace {
         if (identifier == nullptr)
             return nullptr;
 
-        const int32_t amount = count > 0x7fffffffu ? 0x7fffffff : (int32_t) count;
+        const auto amount = (int32_t) std::min<uint32_t>(count, 0xFFFF);
         ItemStack stack = owner().createItemStack(identifier, amount);
         if (stack.isAir())
             return nullptr;
@@ -123,7 +124,8 @@ namespace {
     void itemSetCount(FalconItem *handle, uint32_t count) {
         if (handle == nullptr || item(handle)->isAir())
             return;
-        item(handle)->mCount = count > 0x7fffffffu ? 0x7fffffff : (int) count;
+        // the wire carries 16 bits of count
+        item(handle)->mCount = (int) std::min<uint32_t>(count, 0xFFFF);
     }
 
     int32_t itemDamage(FalconItem *handle) {

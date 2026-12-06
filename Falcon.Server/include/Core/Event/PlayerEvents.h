@@ -9,8 +9,10 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
+class Actor;
 class BlockState;
 class ConnectionRequest;
 class Level;
@@ -173,6 +175,55 @@ struct PlayerChunkSentAfterEvent : public Event {
             : mPlayer(player), mLevel(level), mChunkX(chunkX), mChunkZ(chunkZ) {}
 };
 
+// a player about to be kicked by a command, a plugin, a script or the idle timer; the reason may be replaced
+struct PlayerKickBeforeEvent : public CancellableEvent {
+    ServerPlayer &mPlayer;
+    std::string mReason;
+    bool mIdle;
+
+    PlayerKickBeforeEvent(ServerPlayer &player, std::string reason, bool idle)
+            : mPlayer(player), mReason(std::move(reason)), mIdle(idle) {}
+};
+
+// a player started breaking a block, or stopped before it broke (mProgress from 0 to 1)
+struct PlayerBreakingBlockAfterEvent : public Event {
+    ServerPlayer &mPlayer;
+    Vector3i mBlockPosition;
+    int32_t mFace;
+    double mProgress;
+
+    PlayerBreakingBlockAfterEvent(ServerPlayer &player, const Vector3i &position, int32_t face, double progress)
+            : mPlayer(player), mBlockPosition(position), mFace(face), mProgress(progress) {}
+};
+
+// a player about to attack an entity with what they hold, before any damage or wear
+struct PlayerAttackEntityBeforeEvent : public CancellableEvent {
+    ServerPlayer &mPlayer;
+    Actor &mTarget;
+    const ItemStack &mItem;
+
+    PlayerAttackEntityBeforeEvent(ServerPlayer &player, Actor &target, const ItemStack &item)
+            : mPlayer(player), mTarget(target), mItem(item) {}
+};
+
+// a hit that may deal no damage
+struct PlayerHitEntityAfterEvent : public Event {
+    ServerPlayer &mPlayer;
+    Actor &mTarget;
+
+    PlayerHitEntityAfterEvent(ServerPlayer &player, Actor &target) : mPlayer(player), mTarget(target) {}
+};
+
+struct PlayerHitBlockAfterEvent : public Event {
+    ServerPlayer &mPlayer;
+    Vector3i mBlockPosition;
+    int32_t mFace;
+    const BlockState &mBlock;
+
+    PlayerHitBlockAfterEvent(ServerPlayer &player, const Vector3i &position, int32_t face, const BlockState &block)
+            : mPlayer(player), mBlockPosition(position), mFace(face), mBlock(block) {}
+};
+
 struct PlayerBeforeSignals {
     EventSignal<PlayerLoginAttemptBeforeEvent> mPlayerLoginAttempt;
     EventSignal<PlayerPreLoginBeforeEvent> mPlayerPreLogin;
@@ -189,6 +240,8 @@ struct PlayerBeforeSignals {
     EventSignal<PlayerDestroyBlockBeforeEvent> mPlayerDestroyBlock;
     EventSignal<PlayerInteractBlockBeforeEvent> mPlayerInteractBlock;
     EventSignal<PlayerPlaceBlockBeforeEvent> mPlayerPlaceBlock;
+    EventSignal<PlayerKickBeforeEvent> mPlayerKick;
+    EventSignal<PlayerAttackEntityBeforeEvent> mPlayerAttackEntity;
 
     void clearPlayerBeforeSignals() {
         mPlayerLoginAttempt.clear();
@@ -206,6 +259,8 @@ struct PlayerBeforeSignals {
         mPlayerDestroyBlock.clear();
         mPlayerInteractBlock.clear();
         mPlayerPlaceBlock.clear();
+        mPlayerKick.clear();
+        mPlayerAttackEntity.clear();
     }
 };
 
@@ -213,10 +268,18 @@ struct PlayerAfterSignals {
     EventSignal<PlayerCreationAfterEvent> mPlayerCreation;
     EventSignal<PlayerJumpAfterEvent> mPlayerJump;
     EventSignal<PlayerChunkSentAfterEvent> mPlayerChunkSent;
+    EventSignal<PlayerBreakingBlockAfterEvent> mPlayerStartBreakingBlock;
+    EventSignal<PlayerBreakingBlockAfterEvent> mPlayerCancelBreakingBlock;
+    EventSignal<PlayerHitEntityAfterEvent> mPlayerHitEntity;
+    EventSignal<PlayerHitBlockAfterEvent> mPlayerHitBlock;
 
     void clearPlayerAfterSignals() {
         mPlayerCreation.clear();
         mPlayerJump.clear();
         mPlayerChunkSent.clear();
+        mPlayerStartBreakingBlock.clear();
+        mPlayerCancelBreakingBlock.clear();
+        mPlayerHitEntity.clear();
+        mPlayerHitBlock.clear();
     }
 };

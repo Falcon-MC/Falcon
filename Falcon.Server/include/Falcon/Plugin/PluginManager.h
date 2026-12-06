@@ -44,6 +44,9 @@ public:
 
     void disableAll();
 
+    // SERVER_STARTED or SERVER_STOPPING
+    void dispatchServerState(FalconEventType type);
+
     void tick();
 
     uint64_t subscribe(LoadedPlugin &plugin, FalconEventType type, FalconEventPriority priority, bool ignoreCancelled,
@@ -100,7 +103,7 @@ public:
             mBusHooks.erase(found);
             return;
         }
-        const uint32_t id = signal.subscribe(std::move(handler));
+        const uint32_t id = signal.subscribe(std::move(handler), true);
         mBusHooks.emplace(&signal, [&signal, id] { signal.unsubscribe(id); });
     }
 
@@ -145,6 +148,7 @@ private:
     void _disable(LoadedPlugin &plugin);
 
     void _closeWindows(LoadedPlugin &plugin);
+    void _dispatchPluginState(FalconEventType type, LoadedPlugin &plugin);
 
     void _updateSubscribedTypes();
 

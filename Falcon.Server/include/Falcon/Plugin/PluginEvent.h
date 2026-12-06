@@ -35,6 +35,11 @@ struct PluginEvent {
     bool mCancellable = false;
     bool mCancelled = false;
     bool mMonitor = false;
+    // fields shown to plugins that the game does not read back: their setters do nothing
+    bool mResultReadOnly = false;
+    bool mBlocksReadOnly = false;
+    bool mDataReadOnly = false;
+    bool mPacketReadOnly = false;
     ServerPlayer *mPlayer = nullptr;
     std::string *mMessage = nullptr;
     // the join or leave message is still the game's own translation

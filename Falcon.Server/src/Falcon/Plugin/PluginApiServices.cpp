@@ -101,7 +101,7 @@ namespace {
 
     void eventSetData(FalconEvent *target, const char *data) {
         PluginEvent *source = event(target);
-        if (source->mMonitor)
+        if (source->mMonitor || source->mDataReadOnly)
             return;
 
         source->mCustomData = data == nullptr ? "" : data;

@@ -17,6 +17,7 @@
 #include "World/Level/Level.h"
 
 #include <algorithm>
+#include <climits>
 #include <string>
 #include <vector>
 
@@ -252,7 +253,7 @@ void PluginBusEvents::hookInventory(PluginManager &plugins, EventBus &bus) {
                         plugins.dispatch(event);
                         source.setCancelled(event.mCancelled);
                         if (!event.mCancelled)
-                            source.mBurnTime = std::max(0, (int) event.mAmount);
+                            source.mBurnTime = (int) std::clamp(event.mAmount, 0.0, (double) INT32_MAX);
                     });
 
     plugins.hookBus(plugins.hasSubscribers(FALCON_EVENT_FURNACE_SMELT), before.mFurnaceSmelt,
@@ -343,6 +344,7 @@ void PluginBusEvents::hookInventory(PluginManager &plugins, EventBus &bus) {
                         event.mBlockPosition = source.mBlockPosition;
                         event.mItem = &proposedInput;
                         event.mResult = &lapis;
+                        event.mResultReadOnly = true;
                         const std::string original = encodeEnchantOptions(source.mOptions);
                         event.mCustomData = original;
                         plugins.dispatch(event);
@@ -491,7 +493,9 @@ void PluginBusEvents::hookInventory(PluginManager &plugins, EventBus &bus) {
                         event.mCancelled = source.isCancelled();
                         event.mPlayer = &source.mPlayer;
                         event.mItem = &output;
+                        // the client already holds the output it predicted: a replacement would desync it
                         event.mResult = &output;
+                        event.mResultReadOnly = true;
                         event.mAmount = source.mRepetitions;
                         event.mPreviousAmount = source.mRecipeId;
                         event.mDrops = &source.mInputs;
@@ -537,7 +541,8 @@ void PluginBusEvents::hookInventory(PluginManager &plugins, EventBus &bus) {
                         plugins.dispatch(event);
                         source.setCancelled(event.mCancelled);
                         if (!event.mCancelled)
-                            source.mDamage = (int32_t) event.mAmount;
+                            source.mDamage =
+                                    (int32_t) std::clamp(event.mAmount, (double) INT32_MIN, (double) INT32_MAX);
                     });
 
     plugins.hookBus(plugins.hasSubscribers(FALCON_EVENT_ITEM_BREAK), after.mItemBreak,

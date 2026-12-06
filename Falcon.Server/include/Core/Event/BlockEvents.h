@@ -2,6 +2,7 @@
 
 #include "Core/Event/Event.h"
 #include "Core/Event/EventSignal.h"
+#include "Core/Math/Vector3f.h"
 #include "Core/Math/Vector3i.h"
 #include "Protocol/Types/ItemStack.h"
 #include "World/Level/Block/BlockState.h"
@@ -304,7 +305,59 @@ struct BlockBeforeSignals {
     }
 };
 
-struct BlockAfterSignals {
+// a button pushed: by an entity, or by nothing (a projectile or a command)
+struct ButtonPushAfterEvent : public Event {
+    Level &mLevel;
+    Vector3i mBlockPosition;
+    Actor *mSource;
 
-    void clearBlockAfterSignals() {}
+    ButtonPushAfterEvent(Level &level, const Vector3i &position, Actor *source)
+            : mLevel(level), mBlockPosition(position), mSource(source) {}
+};
+
+struct LeverActionAfterEvent : public Event {
+    Level &mLevel;
+    Vector3i mBlockPosition;
+    bool mPowered;
+    ServerPlayer &mPlayer;
+
+    LeverActionAfterEvent(Level &level, const Vector3i &position, bool powered, ServerPlayer &player)
+            : mLevel(level), mBlockPosition(position), mPowered(powered), mPlayer(player) {}
+};
+
+struct TripWireTripAfterEvent : public Event {
+    Level &mLevel;
+    Vector3i mBlockPosition;
+    bool mPowered;
+
+    TripWireTripAfterEvent(Level &level, const Vector3i &position, bool powered)
+            : mLevel(level), mBlockPosition(position), mPowered(powered) {}
+};
+
+struct TargetBlockHitAfterEvent : public Event {
+    Level &mLevel;
+    Vector3i mBlockPosition;
+    Vector3f mHit;
+    int32_t mPreviousPower;
+    int32_t mPower;
+    Actor *mSource;
+
+    TargetBlockHitAfterEvent(Level &level, const Vector3i &position, const Vector3f &hit, int32_t previousPower,
+                             int32_t power, Actor *source)
+            : mLevel(level), mBlockPosition(position), mHit(hit), mPreviousPower(previousPower), mPower(power),
+              mSource(source) {}
+};
+
+struct BlockAfterSignals {
+    EventSignal<ButtonPushAfterEvent> mButtonPush;
+    EventSignal<LeverActionAfterEvent> mLeverAction;
+    EventSignal<TripWireTripAfterEvent> mTripWireTrip;
+    EventSignal<TargetBlockHitAfterEvent> mTargetBlockHit;
+
+    void clearBlockAfterSignals() {
+        mButtonPush.clear();
+        mLeverAction.clear();
+        mTripWireTrip.clear();
+        mTargetBlockHit.clear();
+    }
 };

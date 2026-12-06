@@ -71,6 +71,11 @@ bool LeverBlock::onInteract(ServerNetworkHandler &owner, ServerPlayer &player, c
     Level &level = owner.getLevelFor(player);
     RedstoneSystem::onLeverActivated(owner, level, position, state);
     const BlockState toggled = level.getBlockState(position.x, position.y, position.z);
-    owner.getScriptEngine().onLeverAction(level, position, toggled.mStates.getBool("open_bit", false), player);
+    const bool powered = toggled.mStates.getBool("open_bit", false);
+    owner.getScriptEngine().onLeverAction(level, position, powered, player);
+    if (owner.getEventBus().after().mLeverAction.hasSubscribers()) {
+        LeverActionAfterEvent event(level, position, powered, player);
+        owner.getEventBus().after().mLeverAction.emit(event);
+    }
     return true;
 }

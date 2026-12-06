@@ -1054,6 +1054,13 @@ void ServerNetworkHandler::removeActor(int64_t uniqueId) {
     it = mActors.find(uniqueId);
     if (it == mActors.end())
         return;
+    if (mEventBus.before().mActorRemove.hasSubscribers()) {
+        ActorRemoveBeforeEvent event(*it->second);
+        mEventBus.before().mActorRemove.emit(event);
+        it = mActors.find(uniqueId);
+        if (it == mActors.end())
+            return;
+    }
 
     RideSystem::ejectAll(*this, *it->second);
     if (it->second->isRiding())

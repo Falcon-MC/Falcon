@@ -8,6 +8,7 @@
 #include "Network/NetworkIdentifier.h"
 #include "Protocol/Types/ItemStack.h"
 #include "Protocol/Types/SerializedSkin.h"
+#include "World/Level/Level.h"
 
 #include <cstdint>
 #include <string>
@@ -188,14 +189,30 @@ namespace {
 
         plugins.hookBus(plugins.hasSubscribers(FALCON_EVENT_ITEM_SPAWN), before.mItemSpawn,
                         [&plugins](ItemSpawnBeforeEvent &source) {
-                            ItemStack spawned = source.mItem;
                             PluginEvent event;
                             event.mType = FALCON_EVENT_ITEM_SPAWN;
                             event.mCancellable = true;
                             event.mCancelled = source.isCancelled();
                             event.mLevel = &source.mLevel;
-                            event.mItem = &spawned;
+                            // the live stack: the item functions change what drops, eventSetResult replaces it
+                            event.mItem = &source.mItem;
+                            event.mResult = &source.mItem;
                             event.mPosition = source.mPosition;
+                            plugins.dispatch(event);
+                            source.setCancelled(event.mCancelled);
+                        });
+
+        plugins.hookBus(plugins.hasSubscribers(FALCON_EVENT_GAMERULE_CHANGE), before.mGameRuleChange,
+                        [&plugins](GameRuleChangeBeforeEvent &source) {
+                            PluginEvent event;
+                            event.mType = FALCON_EVENT_GAMERULE_CHANGE;
+                            event.mCancellable = true;
+                            event.mCancelled = source.isCancelled();
+                            event.mLevel = &source.mLevel;
+                            event.mWorldName = source.mWorldName;
+                            event.mCause = source.mRule;
+                            event.mCustomData = source.mValue;
+                            event.mDataReadOnly = true;
                             plugins.dispatch(event);
                             source.setCancelled(event.mCancelled);
                         });
@@ -248,6 +265,8 @@ namespace {
                             event.mType = FALCON_EVENT_SPAWN_CHANGE;
                             event.mLevel = &source.mLevel;
                             event.mFrom = Vector3f((float) previous.x, (float) previous.y, (float) previous.z);
+                            const Vector3i &spawn = source.mLevel.getSpawnPosition();
+                            event.mTo = Vector3f((float) spawn.x, (float) spawn.y, (float) spawn.z);
                             plugins.dispatch(event);
                         });
 

@@ -82,7 +82,7 @@ namespace {
 
     void eventSetAmount(FalconEvent *target, double amount) {
         PluginEvent *source = event(target);
-        if (source->mMonitor)
+        if (source->mMonitor || !std::isfinite(amount))
             return;
         source->mAmount = amount;
     }
@@ -103,7 +103,7 @@ namespace {
 
     void eventSetTo(FalconEvent *target, FalconVec3 position) {
         PluginEvent *source = event(target);
-        if (source->mMonitor)
+        if (source->mMonitor || !std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z))
             return;
         source->mTo = Vector3f((float) position.x, (float) position.y, (float) position.z);
         source->mToChanged = true;
@@ -131,7 +131,7 @@ namespace {
 
     void eventSetPacketData(FalconEvent *target, const uint8_t *data, uint32_t length) {
         PluginEvent *source = event(target);
-        if (source->mMonitor || source->mPacketData == nullptr)
+        if (source->mMonitor || source->mPacketData == nullptr || source->mPacketReadOnly)
             return;
         if (data == nullptr) {
             source->mPacketData->clear();
@@ -180,7 +180,7 @@ namespace {
 
     void eventSetBlocks(FalconEvent *target, const FalconBlockPos *positions, uint32_t count) {
         PluginEvent *source = event(target);
-        if (source->mMonitor || source->mBlocks == nullptr)
+        if (source->mMonitor || source->mBlocks == nullptr || source->mBlocksReadOnly)
             return;
 
         source->mBlocks->clear();
@@ -255,7 +255,7 @@ namespace {
 
     void eventSetResult(FalconEvent *target, FalconItem *result) {
         PluginEvent *source = event(target);
-        if (source->mMonitor || source->mResult == nullptr || result == nullptr)
+        if (source->mMonitor || source->mResult == nullptr || source->mResultReadOnly || result == nullptr)
             return;
         *source->mResult = *item(result);
     }
