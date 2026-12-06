@@ -1,17 +1,12 @@
 #include "Scripting/Binding/ScriptApi.h"
 
 #include "Core/Json/Json.h"
-#include "Network/Handler/BlockActionHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "World/Actor/Actor.h"
 #include "World/Actor/ServerActor.h"
-#include "World/Item/ItemEnchantments.h"
-#include "World/Level/Block/BlockData.h"
 #include "World/Level/Level.h"
 #include "World/Level/Storage/Loot/LootItems.h"
 #include "World/Level/Storage/Loot/LootTableRegistry.h"
-
-#include <random>
 
 using namespace ScriptValues;
 
@@ -74,26 +69,18 @@ namespace {
     }
 
     JSValue rollTable(JSContext *ctx, const LootTable *table, const ItemStack &tool) {
-        std::vector<ItemStack> items;
-        if (table != nullptr) {
-            std::mt19937 random(std::random_device{}());
-            LootContext context(random);
-            context.mLootingLevel = ItemEnchantments::getLevel(tool, EnchantmentIds::LOOTING);
-            ServerNetworkHandler &host = ScriptApi::fromContext(ctx)->host();
-            for (const LootDrop &drop: table->roll(context))
-                items.push_back(LootItems::toItemStack(host, drop));
-        }
-        return itemArray(ctx, items);
+        if (table == nullptr)
+            return JS_NewArray(ctx);
+        return itemArray(ctx, LootItems::roll(ScriptApi::fromContext(ctx)->host(), *table, tool));
     }
 
     // undefined when the tool cannot harvest the block, as the game answers
     JSValue blockLoot(JSContext *ctx, Level *level, const Vector3i &position, const BlockState &state,
                       const ItemStack &tool) {
-        const BlockData *data = BlockDataTable::find(state.mName.c_str());
-        if (data != nullptr && !BlockActionHandler::canHarvest(*data, tool))
+        std::vector<ItemStack> items;
+        if (!LootItems::blockLoot(ScriptApi::fromContext(ctx)->host(), level, position, state, tool, items))
             return JS_UNDEFINED;
-        ServerNetworkHandler &host = ScriptApi::fromContext(ctx)->host();
-        return itemArray(ctx, BlockActionHandler::blockDrops(host, level, position, state, tool));
+        return itemArray(ctx, items);
     }
 
     JSValue lootDefinition(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {

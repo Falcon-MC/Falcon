@@ -1,4 +1,5 @@
 #include "Scripting/Binding/ScriptApi.h"
+#include "Scripting/Binding/ScriptBlockActions.h"
 
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/ServerNetworkHandler.h"
@@ -8,9 +9,7 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Level/Biome/BiomeRegistry.h"
-#include "World/Level/Block/Actor/BlockActor.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
-#include "World/Level/Block/BlockLightProperties.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Explosion.h"
 #include "World/Level/Level.h"
@@ -154,15 +153,8 @@ namespace {
             return api->throwError("LocationOutOfWorldBoundariesError", "");
         if (!loaded(level, at))
             return api->throwError("LocationInUnloadedChunkError", "");
-        const int sky = level.getSkyLightAt(at.x, at.y, at.z);
-        if (magic == 1)
-            return JS_NewInt32(ctx, sky);
-        // as Block.getLightLevel
-        const BlockState *state = level.peekBlockPtr(at.x, at.y, at.z);
-        if (state != nullptr && BlockLightProperties::lightFilter(BlockLightProperties::packed(*state)) >= 15)
-            return JS_NewInt32(ctx, 0);
-        return JS_NewInt32(ctx, std::max(level.getBlockLightAt(at.x, at.y, at.z),
-                                         std::max(sky - level.getSkyLightSubtracted(), 0)));
+        // as Block.getLightLevel and getSkyLightLevel
+        return JS_NewInt32(ctx, ScriptBlockActions::lightLevel(level, at, magic == 1));
     }
 
     JSValue dimensionGetTopmostBlock(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
@@ -359,67 +351,20 @@ namespace {
             return typeError(ctx);
         Level &level = levelOf(ctx, thisVal);
         JSValueConst filter = argc >= 5 ? argv[4] : JS_UNDEFINED;
-        const Vector3i low(std::min(begin.x, end.x), std::min(begin.y, end.y), std::min(begin.z, end.z));
-        const Vector3i high(std::max(begin.x, end.x), std::max(begin.y, end.y), std::max(begin.z, end.z));
-        const Vector3i span(high.x - low.x + 1, high.y - low.y + 1, high.z - low.z + 1);
-        const bool overlaps = destination.x <= high.x && destination.x + span.x - 1 >= low.x && destination.y <= high.y
-                              && destination.y + span.y - 1 >= low.y && destination.z <= high.z
-                              && destination.z + span.z - 1 >= low.z;
-        // Copy refuses an overlap, ForceCopy and Move take it
-        if (mode == 0 && overlaps)
+        // Copy refuses an overlap, Move leaves air, anything else forces the copy
+        ScriptBlockActions::CloneMode cloneMode = ScriptBlockActions::CloneMode::Force;
+        if (mode == 0)
+            cloneMode = ScriptBlockActions::CloneMode::Copy;
+        else if (mode == 2)
+            cloneMode = ScriptBlockActions::CloneMode::Move;
+        const ScriptBlockActions::CloneResult result = ScriptBlockActions::clone(
+                api->host(), level, begin, end, destination, cloneMode, [&](const BlockState &state) {
+                    return !JS_IsObject(filter) || ScriptRayQueries::blockPassesFilter(ctx, state, filter);
+                });
+        if (result == ScriptBlockActions::CloneResult::Overlap)
             return api->throwError("Error", "The source and destination regions overlap.");
-
-        struct Copied {
-            Vector3i mOffset;
-            BlockState mState;
-            bool mHasActor = false;
-            Tag mActor;
-        };
-        std::vector<Copied> copied;
-        for (int32_t x = low.x; x <= high.x; ++x) {
-            for (int32_t y = low.y; y <= high.y; ++y) {
-                for (int32_t z = low.z; z <= high.z; ++z) {
-                    if (!inHeight(level, y) || !loaded(level, Vector3i(x, y, z)))
-                        return api->throwError("UnloadedChunksError", "");
-                    const BlockState state = level.getBlockState(x, y, z);
-                    if (JS_IsObject(filter) && !ScriptRayQueries::blockPassesFilter(ctx, state, filter))
-                        continue;
-                    Copied entry;
-                    entry.mOffset = Vector3i(x - low.x, y - low.y, z - low.z);
-                    entry.mState = state;
-                    if (BlockActor *actor = level.getBlockActors().find(Vector3i(x, y, z))) {
-                        entry.mHasActor = true;
-                        entry.mActor = actor->saveNbt();
-                        entry.mActor.putString("id", actor->getBlockActorId());
-                    }
-                    copied.push_back(entry);
-                }
-            }
-        }
-        if (mode == 2) {
-            for (const Copied &entry: copied) {
-                const Vector3i source(low.x + entry.mOffset.x, low.y + entry.mOffset.y, low.z + entry.mOffset.z);
-                level.getBlockActors().remove(source);
-                api->setBlock(level, source.x, source.y, source.z, BlockState(BlockNames::AIR));
-            }
-        }
-        for (const Copied &entry: copied) {
-            const Vector3i target(destination.x + entry.mOffset.x, destination.y + entry.mOffset.y,
-                                  destination.z + entry.mOffset.z);
-            if (!inHeight(level, target.y) || !loaded(level, target))
-                continue;
-            level.getBlockActors().remove(target);
-            api->setBlock(level, target.x, target.y, target.z, entry.mState);
-            std::unique_ptr<BlockActor> actor = entry.mHasActor ? BlockActorStore::create(entry.mActor.getString("id"))
-                                                                : nullptr;
-            if (actor == nullptr)
-                continue;
-            actor->loadNbt(entry.mActor, api->host().getCodecContext());
-            actor->setPosition(target);
-            BlockActor &placed = *actor;
-            level.getBlockActors().insert(std::move(actor));
-            BlockActionHandler::broadcastBlockActorData(api->host(), level, placed);
-        }
+        if (result == ScriptBlockActions::CloneResult::Unloaded)
+            return api->throwError("UnloadedChunksError", "");
         return JS_UNDEFINED;
     }
 

@@ -287,6 +287,7 @@ namespace {
         PluginServerApi::fillWorldQueries(api);
         PluginServerApi::fillActors(api);
         PluginServerApi::fillAdmin(api);
+        PluginServerApi::fillPresentation(api);
         return api;
     }
 }

@@ -1590,6 +1590,126 @@ namespace {
         api.entityRemove(ghost);
     }
 
+    // the functions that reach what scripts reach, on the fixture's one chunk
+    void scriptParity(const FalconServerApi &api, Fixture &fixture) {
+        FalconLevel *level = fixture.levelHandle();
+        const FalconBlockPos low{8, 110, 8};
+        const FalconBlockPos high{10, 112, 10};
+        require(api.levelFillBlocks(level, low, high, "stone", nullptr, nullptr) == 27,
+                "the fill did not set 27 blocks");
+        const char *const stoneName[] = {"stone"};
+        FalconBlockFilter stone{sizeof(FalconBlockFilter), stoneName, 1, nullptr, 0, 0};
+        require(api.levelGetBlocks(level, low, high, &stone, nullptr, 0) == 27, "the stone filter missed blocks");
+        FalconBlockFilter notStone = stone;
+        notStone.exclude = 1;
+        require(api.levelGetBlocks(level, low, high, &notStone, nullptr, 0) == 0, "the exclude filter kept stone");
+        require(api.levelFillBlocks(level, low, high, "minecraft:glass", nullptr, &stone) == 27,
+                "the replace fill missed blocks");
+        require(api.levelFillBlocks(level, low, high, "nothing", nullptr, nullptr) == -1, "an unknown block was set");
+        require(api.levelFillBlocks(level, FalconBlockPos{8, 110, 8}, FalconBlockPos{40, 110, 8}, "stone", nullptr,
+                                    nullptr)
+                        == -1,
+                "a fill reached an unloaded chunk");
+        require(api.levelCloneBlocks(level, low, high, FalconBlockPos{9, 110, 9}, FALCON_CLONE_COPY, nullptr) == 0,
+                "an overlapping copy was made");
+        require(api.levelCloneBlocks(level, low, high, FalconBlockPos{12, 110, 12}, FALCON_CLONE_MOVE, nullptr) == 1,
+                "the move was refused");
+        const char *const glassName[] = {"glass"};
+        const FalconBlockFilter glass{sizeof(FalconBlockFilter), glassName, 1, nullptr, 0, 0};
+        require(api.levelGetBlocks(level, FalconBlockPos{12, 110, 12}, FalconBlockPos{14, 112, 14}, &glass, nullptr, 0)
+                        == 27,
+                "the moved blocks are missing");
+        require(api.levelGetBlocks(level, low, high, &glass, nullptr, 0) == 0, "the move left blocks behind");
+        FalconBlockPos positions[4] = {};
+        require(api.levelGetBlocks(level, FalconBlockPos{12, 110, 12}, FalconBlockPos{14, 112, 14}, &glass, positions,
+                                   4)
+                                == 27
+                        && positions[0].x == 12 && positions[0].y == 110,
+                "the positions were not written");
+        const int32_t light = api.levelLightLevel(level, FalconBlockPos{1, 120, 1}, 1);
+        require(light >= 0 && light <= 15, "the sky light is " + std::to_string(light));
+        require(api.levelLightLevel(level, FalconBlockPos{1000, 64, 1000}, 0) == -1, "an unloaded chunk has light");
+
+        require(api.structureSave("test:moved", level, FalconBlockPos{12, 110, 12}, FalconBlockPos{14, 112, 14}, 0, 0)
+                        == 1,
+                "the structure was not saved");
+        require(api.structureSave("test:moved", level, low, high, 0, 0) == 0, "a taken identifier was saved");
+        bool listed = false;
+        for (uint32_t index = 0, count = api.structureCount(); index < count; ++index)
+            listed = listed || std::string(api.structureId(index)) == "test:moved";
+        require(listed, "the structure is not listed");
+        require(api.structureDelete("test:moved") == 1 && api.structureDelete("test:moved") == 0,
+                "the structure was not deleted once");
+
+        FalconItem *rolled[64] = {};
+        const uint32_t count = api.lootFromTable("chests/simple_dungeon", nullptr, rolled, 64);
+        for (uint32_t index = 0; index < count && index < 64; ++index)
+            api.itemDestroy(rolled[index]);
+        require(count > 0, "the dungeon chest rolled nothing");
+        require(api.lootFromTable("nothing/here", nullptr, rolled, 64) == 0, "an unknown table rolled");
+
+        FalconEntity *body = api.playerEntity(fixture.playerHandle());
+        FalconEntityQuery query{};
+        query.size = sizeof(FalconEntityQuery);
+        query.type = "player";
+        query.location = FalconVec3{2.5, 100.0, 2.5};
+        query.radius = 2.0;
+        FalconEntity *found[4] = {};
+        require(api.levelQueryEntities(level, &query, found, 4) == 1 && found[0] == body,
+                "the query missed the player");
+        query.name = "Somebody";
+        require(api.levelQueryEntities(level, &query, found, 4) == 0, "the name filter kept the player");
+        query.size = 4;
+        require(api.levelQueryEntities(level, &query, found, 4) == 0, "a query of an older size was read");
+        require(api.entityState(body, FALCON_ENTITY_STATE_SNEAKING) == 0, "the player sneaks");
+        require(api.entityState(body, 42) == -1, "an unknown state was answered");
+
+        FalconItem *sword = api.itemCreate("minecraft:diamond_sword", 1);
+        require(api.itemSetFlag(sword, FALCON_ITEM_UNBREAKABLE, 1) == 1 && api.itemFlag(sword, FALCON_ITEM_UNBREAKABLE),
+                "the sword is breakable");
+        require(api.itemSetLockMode(sword, FALCON_ITEM_LOCK_INVENTORY) == 1
+                        && api.itemLockMode(sword) == FALCON_ITEM_LOCK_INVENTORY,
+                "the lock mode did not stay");
+        const char *const blocks[] = {"stone", "minecraft:dirt"};
+        require(api.itemSetBlockList(sword, FALCON_ITEM_CAN_DESTROY, blocks, 2) == 1
+                        && api.itemBlockListCount(sword, FALCON_ITEM_CAN_DESTROY) == 2
+                        && std::string(api.itemBlockListAt(sword, FALCON_ITEM_CAN_DESTROY, 0)) == "minecraft:stone",
+                "the can destroy list did not stay");
+        const char *const unknown[] = {"nothing"};
+        require(api.itemSetBlockList(sword, FALCON_ITEM_CAN_PLACE_ON, unknown, 1) == 0, "an unknown block was listed");
+        require(api.itemCanEnchant(sword, 9, 1) == 1 && api.itemCanEnchant(sword, 9, 50) == 0,
+                "sharpness was judged wrong");
+        require(api.itemSetDyeColor(sword, 0x112233) == 0, "a sword was dyed");
+        api.itemDestroy(sword);
+        FalconItem *helmet = api.itemCreate("minecraft:leather_helmet", 1);
+        require(api.itemSetDyeColor(helmet, 0x112233) == 1 && api.itemDyeColor(helmet) == 0x112233,
+                "the helmet colour did not stay");
+        require(api.itemSetDyeColor(helmet, -1) == 1 && api.itemDyeColor(helmet) == -1, "the colour was not cleared");
+        api.itemDestroy(helmet);
+
+        FalconPlayer *player = fixture.playerHandle();
+        require(api.playerSetChatStyle(player, FALCON_CHAT_NAME_PREFIX, "[A] ") == 1
+                        && std::string(api.playerChatStyle(player, FALCON_CHAT_NAME_PREFIX)) == "[A] ",
+                "the chat prefix did not stay");
+        const int32_t total = api.playerExperience(player, FALCON_XP_TOTAL);
+        require(api.playerAddExperience(player, 7) == total + 7, "the experience was not added");
+        require(api.playerPushFog(player, "minecraft:fog_hell", "test") == 0, "the fog was not pushed");
+        require(api.playerPushFog(player, "not an id", nullptr) == -1, "an invalid fog was pushed");
+        require(std::string(api.playerPopFog(player, "test")) == "minecraft:fog_hell", "the fog was not popped");
+        const FalconHudElement hotbar = FALCON_HUD_HOTBAR;
+        require(api.playerSetHudVisible(player, 0, &hotbar, 1) == 1 && api.playerIsHudElementHidden(player, hotbar),
+                "the hotbar stayed");
+        require(api.playerSetHudVisible(player, 1, nullptr, 0) == 1 && !api.playerIsHudElementHidden(player, hotbar),
+                "the hotbar did not come back");
+        require(api.playerSetInputPermission(player, FALCON_INPUT_JUMP, 0) == 1
+                        && api.playerInputPermission(player, FALCON_INPUT_JUMP) == 0,
+                "jumping was not locked");
+        require(api.playerInputPermission(player, 3) == -1, "category 3 was answered");
+        require(api.playerSetCameraFov(player, 20.0f, 0.0f, FALCON_CAMERA_EASE_LINEAR) == 0, "a fov of 20 was sent");
+        require(api.playerShakeCamera(player, 5.0f, 1.0f, FALCON_CAMERA_SHAKE_POSITIONAL) == 0,
+                "an intensity of 5 was sent");
+    }
+
     void run() {
         Fixture fixture;
         const FalconServerApi &api = PluginServerApi::get();
@@ -1620,6 +1740,7 @@ namespace {
         dropsAndTypes(api, fixture);
         pluginDrawnEntities(api, fixture);
         wasmParityAndTraps(api, fixture);
+        scriptParity(api, fixture);
     }
 }
 

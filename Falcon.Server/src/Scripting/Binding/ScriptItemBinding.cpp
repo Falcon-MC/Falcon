@@ -1,4 +1,5 @@
 #include "Scripting/Binding/ScriptApi.h"
+#include "Scripting/Binding/ScriptBlockActions.h"
 
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/MobActor.h"
@@ -14,8 +15,8 @@
 #include "World/Item/ItemData.h"
 #include "World/Item/ItemEnchantments.h"
 #include "World/Item/ItemNetworkIdTable.h"
+#include "World/Item/ItemProperties.h"
 #include "World/Item/PotionEffects.h"
-#include "World/Level/Block/BlockPaletteRegistry.h"
 #include "World/Level/Block/Actor/BlockActor.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Level.h"
@@ -687,10 +688,7 @@ namespace {
     }
 
     JSValue itemSetKeepOnDeath(JSContext *ctx, ScriptApi &, ScriptItemData &data, int argc, JSValueConst *argv) {
-        if (argc >= 1 && JS_ToBool(ctx, argv[0]) == 1)
-            data.mTag.putByte(TAG_KEEP_ON_DEATH, 1);
-        else
-            data.mTag.remove(TAG_KEEP_ON_DEATH);
+        ItemProperties::setKeepOnDeath(data.mTag, argc >= 1 && JS_ToBool(ctx, argv[0]) == 1);
         return JS_UNDEFINED;
     }
 
@@ -703,11 +701,11 @@ namespace {
     JSValue itemSetLockMode(JSContext *ctx, ScriptApi &, ScriptItemData &data, int argc, JSValueConst *argv) {
         const std::string mode = argc >= 1 ? toString(ctx, argv[0]) : std::string();
         if (mode == "slot")
-            data.mTag.putByte(TAG_ITEM_LOCK, 1);
+            ItemProperties::setLockMode(data.mTag, ItemLockMode::LockInSlot);
         else if (mode == "inventory")
-            data.mTag.putByte(TAG_ITEM_LOCK, 2);
+            ItemProperties::setLockMode(data.mTag, ItemLockMode::LockInInventory);
         else if (mode == "none")
-            data.mTag.remove(TAG_ITEM_LOCK);
+            ItemProperties::setLockMode(data.mTag, ItemLockMode::None);
         else
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
         return JS_UNDEFINED;
@@ -828,19 +826,13 @@ namespace {
         return stringArray(ctx, data.mCanPlaceOn);
     }
 
-    bool isBlockType(const std::string &identifier) {
-        const std::vector<std::string> &names = BlockPaletteRegistry::getInstance().getBlockNames();
-        return std::find(names.begin(), names.end(), identifier) != names.end()
-               || CustomContentRegistry::getInstance().findBlock(identifier) != nullptr;
-    }
-
     JSValue setBlockList(JSContext *ctx, std::vector<std::string> &target, int argc, JSValueConst *argv) {
         std::vector<std::string> blocks;
         if (!readStrings(ctx, argc >= 1 ? argv[0] : JS_UNDEFINED, blocks))
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
         for (std::string &block: blocks) {
             block = withNamespace(block);
-            if (!isBlockType(block))
+            if (!ScriptBlockActions::isBlockType(block))
                 return JS_ThrowTypeError(ctx, "Invalid block identifier: %s", block.c_str());
         }
         target = std::move(blocks);
@@ -1235,10 +1227,7 @@ namespace {
 
     JSValue durabilitySetUnbreakable(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
         ScriptItemData &data = componentData(ctx, thisVal);
-        if (argc >= 1 && JS_ToBool(ctx, argv[0]) == 1)
-            data.mTag.putByte(TAG_UNBREAKABLE, 1);
-        else
-            data.mTag.remove(TAG_UNBREAKABLE);
+        ItemProperties::setUnbreakable(data.mTag, argc >= 1 && JS_ToBool(ctx, argv[0]) == 1);
         return JS_UNDEFINED;
     }
 

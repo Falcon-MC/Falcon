@@ -1,7 +1,11 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Inventory/InventoryManager.h"
 #include "World/Inventory/PlayerInventory.h"
+#include "World/Item/DyeableItems.h"
+#include "World/Item/EnchantmentData.h"
 #include "World/Item/ItemEnchantments.h"
+#include "World/Item/ItemProperties.h"
+#include "Scripting/Binding/ScriptBlockActions.h"
 #include "Network/Handler/InventoryHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Falcon/Plugin/PluginApiHelpers.h"
@@ -306,7 +310,135 @@ namespace {
     }
 }
 
+namespace {
+    bool editable(FalconItem *handle) {
+        return handle != nullptr && !item(handle)->isAir();
+    }
+
+    // an item tag left empty goes, as a fresh stack has none
+    void tidyTag(ItemStack &stack) {
+        if (stack.mTag.isCompound() && stack.mTag.getKeys().empty())
+            stack.mTag = Tag();
+    }
+
+    int itemFlag(FalconItem *handle, FalconItemFlag flag) {
+        if (handle == nullptr)
+            return 0;
+        if (flag == FALCON_ITEM_UNBREAKABLE)
+            return ItemProperties::isUnbreakable(*item(handle)) ? 1 : 0;
+        if (flag == FALCON_ITEM_KEEP_ON_DEATH)
+            return ItemProperties::keepsOnDeath(*item(handle)) ? 1 : 0;
+        return 0;
+    }
+
+    int itemSetFlag(FalconItem *handle, FalconItemFlag flag, int value) {
+        if (!editable(handle) || flag > FALCON_ITEM_KEEP_ON_DEATH)
+            return 0;
+        ItemStack &stack = *item(handle);
+        if (flag == FALCON_ITEM_UNBREAKABLE)
+            ItemProperties::setUnbreakable(stack.mTag, value != 0);
+        else
+            ItemProperties::setKeepOnDeath(stack.mTag, value != 0);
+        tidyTag(stack);
+        return 1;
+    }
+
+    FalconItemLock itemLockMode(FalconItem *handle) {
+        return handle == nullptr ? FALCON_ITEM_LOCK_NONE : (FalconItemLock) ItemProperties::getLockMode(*item(handle));
+    }
+
+    int itemSetLockMode(FalconItem *handle, FalconItemLock mode) {
+        if (!editable(handle) || mode > FALCON_ITEM_LOCK_INVENTORY)
+            return 0;
+        ItemStack &stack = *item(handle);
+        ItemProperties::setLockMode(stack.mTag, (ItemLockMode) mode);
+        tidyTag(stack);
+        return 1;
+    }
+
+    std::vector<std::string> *blockListOf(FalconItem *handle, FalconItemBlockList list) {
+        if (handle == nullptr || list > FALCON_ITEM_CAN_DESTROY)
+            return nullptr;
+        return list == FALCON_ITEM_CAN_PLACE_ON ? &item(handle)->mCanPlace : &item(handle)->mCanBreak;
+    }
+
+    uint32_t itemBlockListCount(FalconItem *handle, FalconItemBlockList list) {
+        const std::vector<std::string> *blocks = blockListOf(handle, list);
+        return blocks == nullptr ? 0 : (uint32_t) blocks->size();
+    }
+
+    const char *itemBlockListAt(FalconItem *handle, FalconItemBlockList list, uint32_t index) {
+        const std::vector<std::string> *blocks = blockListOf(handle, list);
+        return blocks == nullptr || index >= blocks->size() ? nullptr : hold((*blocks)[index]);
+    }
+
+    // as ItemStack.setCanPlaceOn and setCanDestroy: every name a block type, the namespace optional
+    int itemSetBlockList(FalconItem *handle, FalconItemBlockList list, const char *const *blocks, uint32_t count) {
+        std::vector<std::string> *target = editable(handle) ? blockListOf(handle, list) : nullptr;
+        if (target == nullptr || (blocks == nullptr && count > 0))
+            return 0;
+        std::vector<std::string> names;
+        for (uint32_t index = 0; index < count; ++index) {
+            if (blocks[index] == nullptr)
+                return 0;
+            std::string name(blocks[index]);
+            if (name.find(':') == std::string::npos)
+                name = "minecraft:" + name;
+            if (!ScriptBlockActions::isBlockType(name))
+                return 0;
+            names.push_back(std::move(name));
+        }
+        *target = std::move(names);
+        return 1;
+    }
+
+    int64_t itemDyeColor(FalconItem *handle) {
+        if (handle == nullptr || !item(handle)->mTag.isCompound())
+            return -1;
+        const Tag *color = item(handle)->mTag.get(DyeableItems::TAG_CUSTOM_COLOR);
+        return color == nullptr ? -1 : (int64_t) ((uint32_t) color->asInt() & 0xFFFFFFu);
+    }
+
+    // the tag keeps the colour as opaque ARGB, as the dyeable component writes it
+    int itemSetDyeColor(FalconItem *handle, int64_t color) {
+        if (!editable(handle) || color < -1 || color > 0xFFFFFF)
+            return 0;
+        ItemStack &stack = *item(handle);
+        if (stack.mDefinition == nullptr || !DyeableItems::takesColor(stack.mDefinition->getIdentifier()))
+            return 0;
+        if (color < 0) {
+            if (stack.mTag.isCompound())
+                stack.mTag.remove(DyeableItems::TAG_CUSTOM_COLOR);
+            tidyTag(stack);
+            return 1;
+        }
+        if (!stack.mTag.isCompound())
+            stack.mTag = Tag::ofCompound();
+        stack.mTag.putInt(DyeableItems::TAG_CUSTOM_COLOR, (int32_t) (0xFF000000u | (uint32_t) color));
+        return 1;
+    }
+
+    // ItemEnchantableComponent.canAddEnchantment: tried on a copy
+    int itemCanEnchant(FalconItem *handle, uint32_t enchantment, int32_t level) {
+        const EnchantmentData *data = EnchantmentTable::findById((int32_t) enchantment);
+        if (!editable(handle) || data == nullptr)
+            return 0;
+        ItemStack copy = *item(handle);
+        return ItemEnchantments::apply(copy, *data, level, nullptr) == EnchantmentApplyResult::Success ? 1 : 0;
+    }
+}
+
 void PluginServerApi::fillItems(FalconServerApi &api) {
+    api.itemFlag = &itemFlag;
+    api.itemSetFlag = &itemSetFlag;
+    api.itemLockMode = &itemLockMode;
+    api.itemSetLockMode = &itemSetLockMode;
+    api.itemBlockListCount = &itemBlockListCount;
+    api.itemBlockListAt = &itemBlockListAt;
+    api.itemSetBlockList = &itemSetBlockList;
+    api.itemDyeColor = &itemDyeColor;
+    api.itemSetDyeColor = &itemSetDyeColor;
+    api.itemCanEnchant = &itemCanEnchant;
     api.itemCreate = &itemCreate;
     api.itemNetworkId = &itemNetworkId;
     api.itemCopy = &itemCopy;
