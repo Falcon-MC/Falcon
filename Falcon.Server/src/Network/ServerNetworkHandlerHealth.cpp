@@ -622,6 +622,14 @@ void ServerNetworkHandler::_respawnPlayer(ServerPlayer &player) {
     player.resetAirSupply();
     player.extinguish();
 
+    // the other players still show the dead body, red and lying down: they get the player again, alive at the
+    // spawn
+    despawnPlayerForViewers(player);
+    for (auto &entry: mPlayers) {
+        if (&entry.second != &player)
+            spawnPlayerTo(entry.second, player);
+    }
+
     const Vector3f eyePosition(spawn.x, spawn.y + PLAYER_BASE_OFFSET, spawn.z);
 
     RespawnPacket respawn;
