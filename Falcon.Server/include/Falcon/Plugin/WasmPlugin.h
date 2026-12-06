@@ -167,6 +167,9 @@ private:
 
     void _fault(const std::string &reason);
 
+    // a trapped instance is never called again: its listeners, tasks and services stop costing the server
+    void _releaseRegistrations();
+
     // WASI with the data folder as its only directory, writable or not, and stdout and stderr into the log
     bool _configureFiles(bool writable, std::string &error);
 
@@ -339,7 +342,7 @@ private:
 
 namespace WasmImports {
     // newest first; a module built for an older version only misses the functions added since
-    inline constexpr const char *PACKAGE_VERSIONS[] = {"1.0.6", "1.0.5"};
+    inline constexpr const char *PACKAGE_VERSIONS[] = {"1.0.7", "1.0.6", "1.0.5"};
 
     struct Definition {
         const char *mInterface;
