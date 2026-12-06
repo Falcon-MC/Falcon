@@ -104,9 +104,9 @@ void PortalBlock::onActorInside(ServerNetworkHandler &owner, Actor &actor, const
     if (actor.getPortalCooldown() > 0 || actor.getLastPortalTick() == owner.getCurrentTick())
         return;
 
-    // enable-nether off: the portal stays, it just leads nowhere; anyone already in the Nether can still leave
-    if (!owner.getProperties().getEnableNether()
-        && owner.getLevelFor(actor).getDimensionType() == DimensionType::Overworld)
+    // enable-nether off: the portal stays, it just leads nowhere
+    Level &from = owner.getLevelFor(actor);
+    if (from.getDimensionType() == DimensionType::Overworld && !owner.getWorldOf(from).hasLevel(DimensionType::Nether))
         return;
 
     actor.setLastPortalTick(owner.getCurrentTick());

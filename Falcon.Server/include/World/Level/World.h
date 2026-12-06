@@ -59,8 +59,17 @@ public:
     // opens a registered custom dimension's level: void generation, the overworld's database
     Level &addCustomLevel(DimensionType dimension);
 
+    // false for a turned-off Nether or End (enable-nether, enable-end) and an unknown custom dimension
     bool hasLevel(DimensionType dimension) const;
 
+    // set before open: a turned-off Nether or End is never opened, loaded, ticked or saved, and nothing travels
+    // there; its level object stays so references to it stay valid
+    void setVanillaDimensionsEnabled(bool nether, bool end) {
+        mNetherEnabled = nether;
+        mTheEndEnabled = end;
+    }
+
+    // the levels that run: a turned-off Nether or End is left out
     std::vector<Level *> getLevels();
 
     StructureBlockSystem &getStructureBlocks() {
@@ -102,6 +111,8 @@ private:
     Level::PacketBroadcaster mBroadcaster;
     ServerNetworkHandler *mOwner = nullptr;
     std::unique_ptr<EndDragonFight> mDragonFight;
+    bool mNetherEnabled = true;
+    bool mTheEndEnabled = true;
     // kept whole: fields the server ignores are written back unchanged
     Tag mTheEndData = Tag::ofCompound();
     TickingAreaManager mTickingAreas;

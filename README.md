@@ -44,8 +44,8 @@ Set any of these properties to `false` in `server.properties` and restart Falcon
 | `enable-redstone` | Stops circuit propagation and power queries. Redstone blocks remain placeable, and manual switches still work locally. |
 | `enable-mob-ai` | Stops mob sensors, AI goals, and pathfinding updates. Physics, lifecycle updates, and ridden controls still run. Some mobs have separate scripted or boss behaviour. |
 | `enable-natural-spawning` | Skips ambient mob spawning in every world. Spawn eggs, commands, and spawner blocks still work. |
-| `enable-nether` | Nether portals still light and stand, but entering one in the Overworld does nothing. Players already in the Nether can still leave through a portal. |
-| `enable-end` | End portals still open, but entering one outside the End does nothing. Players already in the End can still leave through the exit portal. |
+| `enable-nether` | The Nether of every world is never loaded, generated, ticked or saved, and nothing can go there: nether portals still light but lead nowhere, and `/execute in nether` and scripts can't reach it. A player saved in the Nether comes back at the world spawn, and its data stays on disk for when it is turned back on. |
+| `enable-end` | The End of every world is never loaded, generated, ticked or saved, and nothing can go there: end portals still open but lead nowhere, and `/execute in the_end` and scripts can't reach it. A player saved in the End comes back at the world spawn, and its data stays on disk for when it is turned back on. |
 
 ## Supported versions
 
