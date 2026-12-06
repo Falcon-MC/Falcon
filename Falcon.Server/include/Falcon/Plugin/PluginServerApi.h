@@ -43,4 +43,6 @@ public:
     static void fillActors(FalconServerApi &api);
 
     static void fillAdmin(FalconServerApi &api);
+
+    static void fillPresentation(FalconServerApi &api);
 };

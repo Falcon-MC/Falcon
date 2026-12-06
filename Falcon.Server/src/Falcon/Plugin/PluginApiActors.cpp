@@ -4,6 +4,7 @@
 #include "Network/Handler/LoginHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/CameraInstructionPacket.h"
+#include "Protocol/Packets/CameraShakePacket.h"
 #include "Protocol/Packets/PlayerSkinPacket.h"
 #include "Server/CameraPresetRegistry.h"
 #include "World/Actor/Mob/MobActor.h"
@@ -270,6 +271,99 @@ namespace {
         sendCamera(*player(target), packet);
     }
 
+    // Camera.setCamera with facingLocation or facingEntity: the entity's position as the camera sees it now
+    int playerSetCameraFacing(FalconPlayer *target, const char *preset, const FalconVec3 *location,
+                              const FalconVec3 *facingLocation, FalconEntity *facingEntity, float easeTime,
+                              FalconCameraEase ease) {
+        if (target == nullptr || preset == nullptr || ease > LAST_EASE || !std::isfinite(easeTime)
+            || !finiteVec3(location) || !finiteVec3(facingLocation)
+            || (facingLocation == nullptr) == (facingEntity == nullptr))
+            return 0;
+        const int presetId = CameraPresetRegistry::runtimeId(preset);
+        if (presetId < 0)
+            return 0;
+
+        CameraSetInstruction set;
+        set.mPresetRuntimeId = presetId;
+        if (easeTime > 0.0f) {
+            set.mEase.mHasValue = true;
+            set.mEase.mTime = easeTime;
+            set.mEase.mEaseType = (CameraEase) ease;
+        }
+        if (location != nullptr) {
+            set.mHasPos = true;
+            set.mPos = Vector3f((float) location->x, (float) location->y, (float) location->z);
+        }
+        set.mHasFacing = true;
+        set.mFacing = facingEntity != nullptr ? entity(facingEntity)->getPosition()
+                                              : Vector3f((float) facingLocation->x, (float) facingLocation->y,
+                                                         (float) facingLocation->z);
+
+        CameraInstructionPacket packet;
+        packet.mHasSetInstruction = true;
+        packet.mSetInstruction = set;
+        sendCamera(*player(target), packet);
+        return 1;
+    }
+
+    // Camera.setFov: 30 to 110 degrees; none gives the player's own back
+    int playerSetCameraFov(FalconPlayer *target, float fov, float easeTime, FalconCameraEase ease) {
+        if (target == nullptr || ease > LAST_EASE || !std::isfinite(easeTime) || easeTime < 0.0f
+            || !(fov == 0.0f || (fov >= 30.0f && fov <= 110.0f)))
+            return 0;
+        CameraInstructionPacket packet;
+        packet.mHasFovInstruction = true;
+        CameraFovInstruction &instruction = packet.mFovInstruction;
+        instruction.mClear = fov == 0.0f;
+        instruction.mFov = fov;
+        instruction.mEaseTime = easeTime;
+        instruction.mEaseType = (CameraEase) ease;
+        sendCamera(*player(target), packet);
+        return 1;
+    }
+
+    // Camera.addShake: a positive duration, an intensity in (0, 4]
+    int playerShakeCamera(FalconPlayer *target, float intensity, float seconds, FalconCameraShake type) {
+        if (target == nullptr || type > FALCON_CAMERA_SHAKE_ROTATIONAL || !(seconds > 0.0f) || !(intensity > 0.0f)
+            || intensity > 4.0f || !std::isfinite(seconds))
+            return 0;
+        CameraShakePacket packet;
+        packet.mIntensity = intensity;
+        packet.mDuration = seconds;
+        packet.mShakeType = type == FALCON_CAMERA_SHAKE_ROTATIONAL ? CameraShakePacket::ShakeType::Rotational
+                                                                   : CameraShakePacket::ShakeType::Positional;
+        packet.mShakeAction = CameraShakePacket::ShakeAction::Add;
+        owner().sendPacketTo(player(target)->getNetworkIdentifier(), packet);
+        return 1;
+    }
+
+    int playerStopCameraShake(FalconPlayer *target) {
+        if (target == nullptr)
+            return 0;
+        CameraShakePacket packet;
+        packet.mIntensity = 0.0f;
+        packet.mDuration = 0.0f;
+        packet.mShakeType = CameraShakePacket::ShakeType::Positional;
+        packet.mShakeAction = CameraShakePacket::ShakeAction::Stop;
+        owner().sendPacketTo(player(target)->getNetworkIdentifier(), packet);
+        return 1;
+    }
+
+    int playerAttachCamera(FalconPlayer *target, FalconEntity *attached) {
+        if (target == nullptr)
+            return 0;
+        CameraInstructionPacket packet;
+        if (attached == nullptr) {
+            packet.mHasDetachFromActor = true;
+            packet.mDetachFromActor = true;
+        } else {
+            packet.mHasAttachInstruction = true;
+            packet.mAttachInstruction.mUniqueActorId = entity(attached)->getUniqueId();
+        }
+        sendCamera(*player(target), packet);
+        return 1;
+    }
+
     int32_t playerItemCooldown(FalconPlayer *target, FalconItem *stack) {
         if (stack == nullptr)
             return 0;
@@ -309,6 +403,11 @@ void PluginServerApi::fillActors(FalconServerApi &api) {
     api.playerSkinImage = &playerSkinImage;
     api.playerSetSkin = &playerSetSkin;
     api.playerSetCamera = &playerSetCamera;
+    api.playerSetCameraFacing = &playerSetCameraFacing;
+    api.playerSetCameraFov = &playerSetCameraFov;
+    api.playerShakeCamera = &playerShakeCamera;
+    api.playerStopCameraShake = &playerStopCameraShake;
+    api.playerAttachCamera = &playerAttachCamera;
     api.playerFadeCamera = &playerFadeCamera;
     api.playerClearCamera = &playerClearCamera;
     api.playerItemCooldown = &playerItemCooldown;

@@ -12,11 +12,14 @@
 #include "World/Level/GameRules.h"
 #include "World/Level/Level.h"
 #include "World/Level/LevelGen/Biome/BiomeChunkGenDataRegistry.h"
+#include "World/Level/Storage/Loot/LootItems.h"
+#include "World/Level/Storage/Loot/LootTableRegistry.h"
 #include "World/Level/Structure/McStructure.h"
 #include "World/Level/TickingAreaManager.h"
 #include "World/Level/World.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cmath>
 #include <cstring>
 #include <memory>
@@ -308,7 +311,130 @@ namespace {
     }
 }
 
+namespace {
+    // StructureManager.createFromWorld: the identifier free, the region inside the world and small enough
+    int structureSave(const char *identifier, FalconLevel *handle, FalconBlockPos from, FalconBlockPos to,
+                      int includeEntities, int saveToWorld) {
+        if (identifier == nullptr || handle == nullptr || !ScriptStructureRegistry::isValidIdentifier(identifier))
+            return 0;
+        Level &target = *level(handle);
+        for (const FalconBlockPos &corner: {from, to}) {
+            if (corner.y < target.getMinY() || corner.y > target.getMaxY()
+                || !target.isChunkResident(corner.x >> 4, corner.z >> 4))
+                return 0;
+        }
+        const int32_t height = target.getMaxY() - target.getMinY() + 1;
+        if (std::llabs((int64_t) to.x - from.x) >= McStructure::MAX_HORIZONTAL_SIZE
+            || std::llabs((int64_t) to.y - from.y) >= height
+            || std::llabs((int64_t) to.z - from.z) >= McStructure::MAX_HORIZONTAL_SIZE)
+            return 0;
+        for (int32_t x = std::min(from.x, to.x) >> 4; x <= std::max(from.x, to.x) >> 4; ++x) {
+            for (int32_t z = std::min(from.z, to.z) >> 4; z <= std::max(from.z, to.z) >> 4; ++z) {
+                if (!target.isChunkResident(x, z))
+                    return 0;
+            }
+        }
+
+        ScriptStructureRegistry &registry = owner().getScriptEngine().structures();
+        const std::string id = ScriptStructureRegistry::normalize(identifier);
+        if (registry.exists(id))
+            return 0;
+        auto structure = std::make_shared<McStructure>(McStructure::capture(
+                owner(), target, Vector3i(from.x, from.y, from.z), Vector3i(to.x, to.y, to.z), true,
+                includeEntities != 0));
+        return registry.add(id, structure, saveToWorld != 0) ? 1 : 0;
+    }
+
+    int structureDelete(const char *identifier) {
+        if (identifier == nullptr || !ScriptStructureRegistry::isValidIdentifier(identifier))
+            return 0;
+        return owner().getScriptEngine().structures().remove(ScriptStructureRegistry::normalize(identifier)) ? 1 : 0;
+    }
+
+    // taken by structureCount, read by structureId: the world ones come from the database
+    std::vector<std::string> &structureList() {
+        static std::vector<std::string> list;
+        return list;
+    }
+
+    uint32_t structureCount() {
+        const ScriptStructureRegistry &registry = owner().getScriptEngine().structures();
+        std::vector<std::string> ids = registry.memoryIds();
+        for (const std::vector<std::string> &more: {registry.worldIds(), registry.packIds()}) {
+            for (const std::string &id: more) {
+                if (std::find(ids.begin(), ids.end(), id) == ids.end())
+                    ids.push_back(id);
+            }
+        }
+        structureList() = std::move(ids);
+        return (uint32_t) structureList().size();
+    }
+
+    const char *structureId(uint32_t index) {
+        const std::vector<std::string> &list = structureList();
+        return index < list.size() ? hold(list[index]) : nullptr;
+    }
+
+    uint32_t handOut(std::vector<ItemStack> &items, FalconItem **out, uint32_t capacity) {
+        for (uint32_t index = 0; out != nullptr && index < capacity && index < items.size(); ++index)
+            out[index] = copyOf(items[index]);
+        return (uint32_t) items.size();
+    }
+
+    ItemStack toolOf(FalconItem *tool) {
+        return tool == nullptr ? ItemStack::air() : valueOf(tool);
+    }
+
+    uint32_t lootFromTable(const char *table, FalconItem *tool, FalconItem **items, uint32_t capacity) {
+        if (table == nullptr)
+            return 0;
+        std::string path(table);
+        if (path.size() < 5 || path.compare(path.size() - 5, 5, ".json") != 0)
+            path += ".json";
+        const LootTable *found = LootTableRegistry::getInstance().get(path);
+        if (found == nullptr)
+            return 0;
+        std::vector<ItemStack> rolled = LootItems::roll(owner(), *found, toolOf(tool));
+        return handOut(rolled, items, capacity);
+    }
+
+    uint32_t lootFromBlock(FalconLevel *handle, FalconBlockPos position, FalconItem *tool, FalconItem **items,
+                           uint32_t capacity) {
+        if (handle == nullptr)
+            return 0;
+        Level &target = *level(handle);
+        if (position.y < target.getMinY() || position.y > target.getMaxY()
+            || !target.isChunkResident(position.x >> 4, position.z >> 4))
+            return 0;
+        const Vector3i at(position.x, position.y, position.z);
+        std::vector<ItemStack> dropped;
+        if (!LootItems::blockLoot(owner(), &target, at, target.getBlockState(at.x, at.y, at.z), toolOf(tool), dropped))
+            return 0;
+        return handOut(dropped, items, capacity);
+    }
+
+    uint32_t lootFromEntityType(const char *type, FalconItem *tool, FalconItem **items, uint32_t capacity) {
+        if (type == nullptr || *type == '\0')
+            return 0;
+        std::string identifier(type);
+        if (identifier.find(':') == std::string::npos)
+            identifier = "minecraft:" + identifier;
+        const LootTable *found = LootTableRegistry::getInstance().getForEntity(identifier);
+        if (found == nullptr)
+            return 0;
+        std::vector<ItemStack> rolled = LootItems::roll(owner(), *found, toolOf(tool));
+        return handOut(rolled, items, capacity);
+    }
+}
+
 void PluginServerApi::fillWorldQueries(FalconServerApi &api) {
+    api.structureSave = &structureSave;
+    api.structureDelete = &structureDelete;
+    api.structureCount = &structureCount;
+    api.structureId = &structureId;
+    api.lootFromTable = &lootFromTable;
+    api.lootFromBlock = &lootFromBlock;
+    api.lootFromEntityType = &lootFromEntityType;
     api.levelGameRuleCount = &levelGameRuleCount;
     api.levelGameRuleName = &levelGameRuleName;
     api.levelGameRule = &levelGameRule;

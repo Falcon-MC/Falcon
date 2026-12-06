@@ -1,4 +1,5 @@
 #include "Scripting/Binding/ScriptApi.h"
+#include "Scripting/Binding/ScriptActorActions.h"
 
 #include <functional>
 
@@ -1089,85 +1090,45 @@ void ScriptApi::_bindTickingAreas() {
 JSValue ScriptApi::queryEntities(JSValueConst options, const Level *level, bool playersOnly) {
     JSContext *ctx = mContext;
     const bool hasOptions = JS_IsObject(options);
-    double centerX = 0.0, centerY = 0.0, centerZ = 0.0;
-    double minDistance = -1.0, maxDistance = -1.0;
-    double volumeX = 0.0, volumeY = 0.0, volumeZ = 0.0;
-    bool hasVolume = false;
-    double closest = 0.0, farthest = 0.0;
+    ScriptActorActions::Area area;
     if (hasOptions) {
+        double x = 0.0, y = 0.0, z = 0.0;
         JSValue location = JS_GetPropertyStr(ctx, options, "location");
-        readVector3(ctx, location, centerX, centerY, centerZ);
+        if (readVector3(ctx, location, x, y, z))
+            area.mCenter = Vector3f((float) x, (float) y, (float) z);
         JS_FreeValue(ctx, location);
         JSValue volume = JS_GetPropertyStr(ctx, options, "volume");
-        hasVolume = JS_IsObject(volume) && readVector3(ctx, volume, volumeX, volumeY, volumeZ);
+        area.mHasVolume = JS_IsObject(volume) && readVector3(ctx, volume, x, y, z);
+        if (area.mHasVolume)
+            area.mVolume = Vector3f((float) x, (float) y, (float) z);
         JS_FreeValue(ctx, volume);
-        minDistance = readNumber(ctx, options, "minDistance", -1.0);
-        maxDistance = readNumber(ctx, options, "maxDistance", -1.0);
-        closest = readNumber(ctx, options, "closest", 0.0);
-        farthest = readNumber(ctx, options, "farthest", 0.0);
+        area.mMinDistance = readNumber(ctx, options, "minDistance", -1.0);
+        area.mMaxDistance = readNumber(ctx, options, "maxDistance", -1.0);
+        const double closest = readNumber(ctx, options, "closest", 0.0);
+        const double farthest = readNumber(ctx, options, "farthest", 0.0);
+        area.mClosest = closest >= 1.0 ? (size_t) closest : 0;
+        area.mFarthest = farthest >= 1.0 ? (size_t) farthest : 0;
     }
 
-    struct Candidate {
-        JSValue mValue;
-        double mDistance;
-    };
-    std::vector<Candidate> kept;
     JSAtom matchesAtom = JS_NewAtom(ctx, "matches");
-    const auto consider = [&](JSValue candidate, const Vector3f &position) {
-        const double dx = position.x - centerX, dy = position.y - centerY, dz = position.z - centerZ;
-        const double distance = dx * dx + dy * dy + dz * dz;
-        bool keep = (minDistance < 0.0 || distance >= minDistance * minDistance)
-                    && (maxDistance < 0.0 || distance <= maxDistance * maxDistance);
-        // the volume spans from the location, both ends included
-        if (keep && hasVolume) {
-            const double low[3] = {std::min(centerX, centerX + volumeX), std::min(centerY, centerY + volumeY),
-                                   std::min(centerZ, centerZ + volumeZ)};
-            const double high[3] = {std::max(centerX, centerX + volumeX), std::max(centerY, centerY + volumeY),
-                                    std::max(centerZ, centerZ + volumeZ)};
-            keep = position.x >= low[0] && position.x <= high[0] + 1.0 && position.y >= low[1]
-                   && position.y <= high[1] + 1.0 && position.z >= low[2] && position.z <= high[2] + 1.0;
-        }
-        if (keep && hasOptions) {
-            JSValue matches = JS_Invoke(ctx, candidate, matchesAtom, 1, &options);
-            keep = JS_ToBool(ctx, matches) == 1;
-            JS_FreeValue(ctx, matches);
-        }
-        if (keep)
-            kept.push_back(Candidate{candidate, distance});
-        else
-            JS_FreeValue(ctx, candidate);
+    const auto matches = [&](Actor &candidate) {
+        if (!hasOptions)
+            return true;
+        JSValue value = makeEntity(candidate);
+        JSValue matched = JS_Invoke(ctx, value, matchesAtom, 1, &options);
+        const bool keep = JS_ToBool(ctx, matched) == 1;
+        JS_FreeValue(ctx, matched);
+        JS_FreeValue(ctx, value);
+        return keep;
     };
-
-    if (!playersOnly) {
-        for (auto &entry: mHost.getActorMap()) {
-            ServerActor &actor = *entry.second;
-            if (actor.isAlive() && (level == nullptr || actor.isIn(*level)))
-                consider(makeActor(actor), actor.getPosition());
-        }
-    }
-    for (auto &entry: mHost.getPlayers()) {
-        ServerPlayer &player = entry.second;
-        if (player.isSpawned() && (level == nullptr || player.isIn(*level)))
-            consider(makePlayer(player), player.getPosition());
-    }
+    const ScriptActorActions::Scope scope = playersOnly ? ScriptActorActions::Scope::PlayersOnly
+                                                        : ScriptActorActions::Scope::Entities;
+    const std::vector<Actor *> selected = ScriptActorActions::select(mHost, level, scope, area, matches);
     JS_FreeAtom(ctx, matchesAtom);
 
-    size_t limit = kept.size();
-    if (closest >= 1.0 || farthest >= 1.0) {
-        const bool nearFirst = closest >= 1.0;
-        std::stable_sort(kept.begin(), kept.end(), [nearFirst](const Candidate &left, const Candidate &right) {
-            return nearFirst ? left.mDistance < right.mDistance : left.mDistance > right.mDistance;
-        });
-        limit = std::min(limit, (size_t) (nearFirst ? closest : farthest));
-    }
-
     JSValue array = JS_NewArray(ctx);
-    for (size_t i = 0; i < kept.size(); ++i) {
-        if (i < limit)
-            JS_SetPropertyUint32(ctx, array, (uint32_t) i, kept[i].mValue);
-        else
-            JS_FreeValue(ctx, kept[i].mValue);
-    }
+    for (size_t i = 0; i < selected.size(); ++i)
+        JS_SetPropertyUint32(ctx, array, (uint32_t) i, makeEntity(*selected[i]));
     return array;
 }
 
