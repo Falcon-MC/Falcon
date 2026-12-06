@@ -14,6 +14,11 @@ public:
     static ItemLockMode getLockMode(const ItemStack &item);
     static bool keepsOnDeath(const ItemStack &item);
 
+    // the item tag: a set flag makes it a compound, a cleared one leaves no key behind
+    static void setUnbreakable(Tag &tag, bool unbreakable);
+    static void setLockMode(Tag &tag, ItemLockMode mode);
+    static void setKeepOnDeath(Tag &tag, bool keep);
+
     // what a worn armor piece adds to its wearer's knockback resistance
     static float getArmorKnockbackResistance(const std::string &identifier);
     static float getArmorKnockbackResistance(const ItemStack &item);

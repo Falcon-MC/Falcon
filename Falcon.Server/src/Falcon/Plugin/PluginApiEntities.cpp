@@ -9,9 +9,18 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Falcon/Plugin/PluginActor.h"
 #include "Falcon/Plugin/PluginApiHelpers.h"
+#include "Scripting/Binding/ScriptActorActions.h"
+#include "Scripting/Binding/ScriptApi.h"
+#include "World/Actor/ActorPropertySchema.h"
+#include "World/Actor/ActorPropertyValues.h"
+#include "World/Actor/Mob/MobActor.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <string>
+#include <vector>
 
 using namespace PluginApiHelpers;
 
@@ -60,7 +69,7 @@ namespace {
     }
 
     const char *entityType(FalconEntity *target) {
-        return hold(entity(target)->getIdentifier());
+        return intern(entity(target)->getIdentifier());
     }
 
     uint64_t entityRuntimeId(FalconEntity *target) {
@@ -156,6 +165,8 @@ namespace {
     }
 
     void entitySetMotion(FalconEntity *target, FalconVec3 motion) {
+        if (!std::isfinite(motion.x) || !std::isfinite(motion.y) || !std::isfinite(motion.z))
+            return;
         Actor *value = entity(target);
         value->setMotion(toVector3f(motion));
         owner().sendActorMotion(*value);
@@ -170,6 +181,8 @@ namespace {
     }
 
     void entitySetHealth(FalconEntity *target, float health) {
+        if (!std::isfinite(health))
+            return;
         Actor *value = entity(target);
         value->setHealth(health);
 
@@ -229,9 +242,13 @@ namespace {
             return;
         }
         ServerActor *actorValue = asActor(value);
-        if (actorValue == nullptr)
+        if (actorValue == nullptr) {
+            // a player leaves through playerKick or playerRemoveSimulated
+            PluginApiGuard::refuse("entityRemove", PluginApiGuard::Refusal::NotOwner);
             return;
+        }
 
+        // removed at the start of the next tick: erasing it now could break a loop over the actors
         const int64_t id = actorValue->getUniqueId();
         owner().postToMainThread([id] { owner().removeActor(id); });
     }
@@ -263,7 +280,16 @@ namespace {
     }
 
     void entitySetInvisible(FalconEntity *target, int invisible) {
-        entity(target)->getFlags().set(ActorFlag::Invisible, invisible != 0);
+        Actor *value = entity(target);
+        value->getFlags().set(ActorFlag::Invisible, invisible != 0);
+
+        if (ServerPlayer *playerValue = asPlayer(value)) {
+            owner()._sendEntityData(*playerValue);
+            return;
+        }
+
+        if (ServerActor *actorValue = asActor(value))
+            owner().syncActorFlags(*actorValue);
     }
 
     void entitySetOnFire(FalconEntity *target, uint32_t ticks) {
@@ -337,7 +363,7 @@ namespace {
 
     FalconItem *itemEntityItem(FalconEntity *target) {
         auto *item = dynamic_cast<ItemActor *>(entity(target));
-        return item == nullptr ? nullptr : toHandle(new ItemStack(item->getItem()));
+        return item == nullptr ? nullptr : copyOf(item->getItem());
     }
 
     int32_t itemEntityPickupDelay(FalconEntity *target) {
@@ -383,38 +409,288 @@ namespace {
     }
 }
 
+namespace {
+    bool hasText(const char *value) {
+        return value != nullptr && *value != '\0';
+    }
+
+    std::string withNamespace(const char *identifier) {
+        const std::string value(identifier);
+        return value.find(':') == std::string::npos ? "minecraft:" + value : value;
+    }
+
+    bool queryMatches(const FalconEntityQuery &query, Actor &candidate) {
+        if (hasText(query.type) && candidate.getIdentifier() != withNamespace(query.type))
+            return false;
+        if (hasText(query.tag) && !candidate.hasTag(query.tag))
+            return false;
+        if (hasText(query.name) && candidate.getName() != query.name)
+            return false;
+        if (!hasText(query.family))
+            return true;
+        const std::vector<std::string> families = ScriptApi::entityFamilies(candidate);
+        return std::find(families.begin(), families.end(), query.family) != families.end();
+    }
+
+    // the query of scripts' getEntities, with plugin filters in place of the script ones
+    uint32_t levelQueryEntities(FalconLevel *handle, const FalconEntityQuery *query, FalconEntity **entities,
+                                uint32_t capacity) {
+        if (handle == nullptr || query == nullptr || query->size < sizeof(FalconEntityQuery)
+            || query->sort > FALCON_ENTITY_SORT_FARTHEST || !std::isfinite(query->radius))
+            return 0;
+        const Vector3f center = toVector3f(query->location);
+        if ((query->radius >= 0.0 || query->sort != FALCON_ENTITY_SORT_NONE) && !isFinite(center))
+            return 0;
+
+        ScriptActorActions::Area area;
+        area.mCenter = center;
+        area.mMaxDistance = query->radius;
+        const size_t every = (size_t) -1;
+        const size_t limit = query->limit == 0 ? every : (size_t) query->limit;
+        if (query->sort == FALCON_ENTITY_SORT_NEAREST)
+            area.mClosest = limit;
+        else if (query->sort == FALCON_ENTITY_SORT_FARTHEST)
+            area.mFarthest = limit;
+        const ScriptActorActions::Scope scope = query->includeItems != 0
+                                                        ? ScriptActorActions::Scope::EntitiesAndItems
+                                                        : ScriptActorActions::Scope::Entities;
+        std::vector<Actor *> found = ScriptActorActions::select(owner(), level(handle), scope, area,
+                                                                [query](Actor &candidate) {
+                                                                    return queryMatches(*query, candidate);
+                                                                });
+        if (query->sort == FALCON_ENTITY_SORT_NONE && found.size() > limit)
+            found.resize(limit);
+        for (uint32_t index = 0; entities != nullptr && index < capacity && index < found.size(); ++index)
+            entities[index] = toHandle(found[index]);
+        return (uint32_t) found.size();
+    }
+
+    int entityState(FalconEntity *target, FalconEntityState state) {
+        if (target == nullptr || state > FALCON_ENTITY_STATE_EMOTING)
+            return -1;
+        static const ScriptActorActions::State STATES[] = {
+                ScriptActorActions::State::Sneaking, ScriptActorActions::State::Sprinting,
+                ScriptActorActions::State::Swimming, ScriptActorActions::State::Gliding,
+                ScriptActorActions::State::OnGround, ScriptActorActions::State::InWater,
+                ScriptActorActions::State::Sleeping, ScriptActorActions::State::Climbing,
+                ScriptActorActions::State::Falling,  ScriptActorActions::State::Jumping,
+                ScriptActorActions::State::Emoting};
+        return ScriptActorActions::state(owner(), *entity(target), STATES[state]) ? 1 : 0;
+    }
+
+    int entityTriggerEvent(FalconEntity *target, const char *event) {
+        MobActor *mob = target == nullptr ? nullptr : dynamic_cast<MobActor *>(entity(target));
+        if (mob == nullptr || !hasText(event))
+            return 0;
+        mob->fireEvent(owner(), event);
+        return 1;
+    }
+
+    // a float keeps the digits it needs, as a script number prints
+    std::string numberText(double value) {
+        char text[32];
+        std::snprintf(text, sizeof(text), "%.9g", value);
+        return text;
+    }
+
+    const char *entityProperty(FalconEntity *target, const char *name) {
+        if (target == nullptr || name == nullptr)
+            return nullptr;
+        const ScriptActorActions::PropertyStore store = ScriptActorActions::properties(*entity(target));
+        const ActorPropertyDescription *descriptor = store.mValues == nullptr ? nullptr : store.find(name);
+        if (descriptor == nullptr)
+            return nullptr;
+        const ActorPropertyValues &values = *store.mValues;
+        switch (descriptor->mType) {
+            case ActorPropertyDescription::Type::Float:
+                return hold(numberText(values.getFloat(descriptor->mName, descriptor->mDefaultFloat)));
+            case ActorPropertyDescription::Type::Bool:
+                return values.getInt(descriptor->mName, descriptor->mDefaultInt) != 0 ? "true" : "false";
+            case ActorPropertyDescription::Type::Enum: {
+                const int32_t index = values.getInt(descriptor->mName, descriptor->mDefaultInt);
+                if (index < 0 || index >= (int32_t) descriptor->mEnumValues.size())
+                    return nullptr;
+                return hold(descriptor->mEnumValues[index]);
+            }
+            case ActorPropertyDescription::Type::Int:
+                break;
+        }
+        return hold(std::to_string(values.getInt(descriptor->mName, descriptor->mDefaultInt)));
+    }
+
+    bool parseNumber(const char *text, double &out) {
+        char *end = nullptr;
+        out = std::strtod(text, &end);
+        return end != text && *end == '\0' && std::isfinite(out);
+    }
+
+    // the bounds and kinds Entity.setProperty checks
+    int entitySetProperty(FalconEntity *target, const char *name, const char *value) {
+        if (target == nullptr || name == nullptr || value == nullptr)
+            return 0;
+        Actor &actor = *entity(target);
+        const ScriptActorActions::PropertyStore store = ScriptActorActions::properties(actor);
+        const ActorPropertyDescription *descriptor = store.mValues == nullptr ? nullptr : store.find(name);
+        if (descriptor == nullptr)
+            return 0;
+        ActorPropertyValues &values = *store.mValues;
+        const std::string text(value);
+        double number = 0.0;
+        switch (descriptor->mType) {
+            case ActorPropertyDescription::Type::Int: {
+                if (!parseNumber(value, number))
+                    return 0;
+                const int32_t whole = (int32_t) (float) number;
+                if (whole < descriptor->mMinInt || whole > descriptor->mMaxInt)
+                    return 0;
+                values.setInt(descriptor->mName, whole);
+                break;
+            }
+            case ActorPropertyDescription::Type::Float: {
+                if (!parseNumber(value, number))
+                    return 0;
+                const float read = (float) number;
+                if (read < descriptor->mMinFloat || descriptor->mMaxFloat < read)
+                    return 0;
+                values.setFloat(descriptor->mName, read);
+                break;
+            }
+            case ActorPropertyDescription::Type::Bool:
+                if (text != "true" && text != "false")
+                    return 0;
+                values.setInt(descriptor->mName, text == "true" ? 1 : 0);
+                break;
+            case ActorPropertyDescription::Type::Enum: {
+                const int32_t index = descriptor->findEnumIndex(text);
+                if (index < 0)
+                    return 0;
+                values.setInt(descriptor->mName, index);
+                break;
+            }
+        }
+        ScriptActorActions::syncProperties(owner(), actor);
+        return 1;
+    }
+
+    int entityResetProperty(FalconEntity *target, const char *name) {
+        if (target == nullptr || name == nullptr)
+            return 0;
+        Actor &actor = *entity(target);
+        const ScriptActorActions::PropertyStore store = ScriptActorActions::properties(actor);
+        const ActorPropertyDescription *descriptor = store.mValues == nullptr ? nullptr : store.find(name);
+        if (descriptor == nullptr)
+            return 0;
+        store.mValues->reset(*descriptor);
+        ScriptActorActions::syncProperties(owner(), actor);
+        return 1;
+    }
+
+    int entityApplyImpulse(FalconEntity *target, FalconVec3 impulse) {
+        const Vector3f push = toVector3f(impulse);
+        if (target == nullptr || !isFinite(push))
+            return 0;
+        Actor &actor = *entity(target);
+        const Vector3f &motion = actor.getMotion();
+        ScriptActorActions::setMotion(owner(), actor,
+                                      Vector3f(motion.x + push.x, motion.y + push.y, motion.z + push.z));
+        return 1;
+    }
+
+    // as the 2.0 Entity.applyKnockback: the horizontal force adds, the vertical strength replaces
+    int entityApplyKnockback(FalconEntity *target, double x, double z, double vertical) {
+        const Vector3f push((float) x, (float) vertical, (float) z);
+        if (target == nullptr || !isFinite(push))
+            return 0;
+        Actor &actor = *entity(target);
+        const Vector3f &motion = actor.getMotion();
+        ScriptActorActions::setMotion(owner(), actor, Vector3f(motion.x + push.x, push.y, motion.z + push.z));
+        return 1;
+    }
+
+    int entityLookAt(FalconEntity *target, FalconVec3 point) {
+        const Vector3f at = toVector3f(point);
+        if (target == nullptr || !isFinite(at))
+            return 0;
+        ScriptActorActions::lookAt(owner(), *entity(target), at);
+        return 1;
+    }
+
+    int entitySetRotation(FalconEntity *target, float pitch, float yaw) {
+        if (target == nullptr || !std::isfinite(pitch) || !std::isfinite(yaw))
+            return 0;
+        ScriptActorActions::setRotation(owner(), *entity(target), pitch, yaw);
+        return 1;
+    }
+
+    int entityPlayAnimation(FalconEntity *target, const char *animation) {
+        if (target == nullptr || !hasText(animation))
+            return 0;
+        Actor *value = entity(target);
+        if (ServerPlayer *playerValue = asPlayer(value)) {
+            owner().playPlayerAnimation(*playerValue, animation);
+            return 1;
+        }
+        ServerActor *actorValue = asActor(value);
+        if (actorValue == nullptr)
+            return 0;
+        owner().playActorAnimation(*actorValue, animation);
+        return 1;
+    }
+
+    int32_t entityExecuteCommand(FalconEntity *target, const char *commandLine) {
+        if (target == nullptr || !hasText(commandLine))
+            return -1;
+        Actor &actor = *entity(target);
+        const ScriptActorActions::CommandRun run =
+                ScriptActorActions::runCommand(owner(), owner().getLevelFor(actor), &actor, commandLine);
+        return run.mError ? -1 : run.mSuccessCount;
+    }
+}
+
 void PluginServerApi::fillEntities(FalconServerApi &api) {
-    api.entitySetPluginDrawn = &entitySetPluginDrawn;
-    api.entityIsPluginDrawn = &entityIsPluginDrawn;
-    api.entitySetSize = &entitySetSize;
-    api.playerEntity = &playerEntity;
-    api.entityPlayer = &entityPlayer;
-    api.entityType = &entityType;
-    api.entityRuntimeId = &entityRuntimeId;
-    api.serverEntity = &serverEntity;
-    api.entityLevel = &entityLevel;
-    api.entityPosition = &entityPosition;
-    api.entityRotation = &entityRotation;
-    api.entityTeleport = &entityTeleport;
-    api.entityTeleportWithRotation = &entityTeleportWithRotation;
-    api.entityMotion = &entityMotion;
-    api.entitySetMotion = &entitySetMotion;
-    api.entityHealth = &entityHealth;
-    api.entityMaxHealth = &entityMaxHealth;
-    api.entitySetHealth = &entitySetHealth;
-    api.entityIsAlive = &entityIsAlive;
-    api.entityDamage = &entityDamage;
-    api.entityKill = &entityKill;
-    api.entityRemove = &entityRemove;
-    api.entityNameTag = &entityNameTag;
-    api.entitySetNameTag = &entitySetNameTag;
-    api.entityIsOnFire = &entityIsOnFire;
-    api.entitySetOnFire = &entitySetOnFire;
-    api.entityIsInvisible = &entityIsInvisible;
-    api.entitySetInvisible = &entitySetInvisible;
-    api.levelEntityCount = &levelEntityCount;
-    api.levelEntity = &levelEntity;
-    api.itemEntityItem = &itemEntityItem;
-    api.itemEntityPickupDelay = &itemEntityPickupDelay;
-    api.itemEntitySetPickupDelay = &itemEntitySetPickupDelay;
+    api.levelQueryEntities = FALCON_API_GUARD(levelQueryEntities);
+    api.entityState = FALCON_API_GUARD(entityState);
+    api.entityTriggerEvent = FALCON_API_GUARD(entityTriggerEvent);
+    api.entityProperty = FALCON_API_GUARD(entityProperty);
+    api.entitySetProperty = FALCON_API_GUARD(entitySetProperty);
+    api.entityResetProperty = FALCON_API_GUARD(entityResetProperty);
+    api.entityApplyImpulse = FALCON_API_GUARD(entityApplyImpulse);
+    api.entityApplyKnockback = FALCON_API_GUARD(entityApplyKnockback);
+    api.entityLookAt = FALCON_API_GUARD(entityLookAt);
+    api.entitySetRotation = FALCON_API_GUARD(entitySetRotation);
+    api.entityPlayAnimation = FALCON_API_GUARD(entityPlayAnimation);
+    api.entityExecuteCommand = FALCON_API_GUARD(entityExecuteCommand);
+    api.entitySetPluginDrawn = FALCON_API_GUARD(entitySetPluginDrawn);
+    api.entityIsPluginDrawn = FALCON_API_GUARD(entityIsPluginDrawn);
+    api.entitySetSize = FALCON_API_GUARD(entitySetSize);
+    api.playerEntity = FALCON_API_GUARD(playerEntity);
+    api.entityPlayer = FALCON_API_GUARD(entityPlayer);
+    api.entityType = FALCON_API_GUARD(entityType);
+    api.entityRuntimeId = FALCON_API_GUARD(entityRuntimeId);
+    api.serverEntity = FALCON_API_GUARD(serverEntity);
+    api.entityLevel = FALCON_API_GUARD(entityLevel);
+    api.entityPosition = FALCON_API_GUARD(entityPosition);
+    api.entityRotation = FALCON_API_GUARD(entityRotation);
+    api.entityTeleport = FALCON_API_GUARD(entityTeleport);
+    api.entityTeleportWithRotation = FALCON_API_GUARD(entityTeleportWithRotation);
+    api.entityMotion = FALCON_API_GUARD(entityMotion);
+    api.entitySetMotion = FALCON_API_GUARD(entitySetMotion);
+    api.entityHealth = FALCON_API_GUARD(entityHealth);
+    api.entityMaxHealth = FALCON_API_GUARD(entityMaxHealth);
+    api.entitySetHealth = FALCON_API_GUARD(entitySetHealth);
+    api.entityIsAlive = FALCON_API_GUARD(entityIsAlive);
+    api.entityDamage = FALCON_API_GUARD(entityDamage);
+    api.entityKill = FALCON_API_GUARD(entityKill);
+    api.entityRemove = FALCON_API_GUARD(entityRemove);
+    api.entityNameTag = FALCON_API_GUARD(entityNameTag);
+    api.entitySetNameTag = FALCON_API_GUARD(entitySetNameTag);
+    api.entityIsOnFire = FALCON_API_GUARD(entityIsOnFire);
+    api.entitySetOnFire = FALCON_API_GUARD(entitySetOnFire);
+    api.entityIsInvisible = FALCON_API_GUARD(entityIsInvisible);
+    api.entitySetInvisible = FALCON_API_GUARD(entitySetInvisible);
+    api.levelEntityCount = FALCON_API_GUARD(levelEntityCount);
+    api.levelEntity = FALCON_API_GUARD(levelEntity);
+    api.itemEntityItem = FALCON_API_GUARD(itemEntityItem);
+    api.itemEntityPickupDelay = FALCON_API_GUARD(itemEntityPickupDelay);
+    api.itemEntitySetPickupDelay = FALCON_API_GUARD(itemEntitySetPickupDelay);
 }

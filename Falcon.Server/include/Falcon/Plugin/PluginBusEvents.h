@@ -20,4 +20,6 @@ namespace PluginBusEvents {
     void hookPlayer(PluginManager &plugins, EventBus &bus);
 
     void hookTeleport(PluginManager &plugins, EventBus &bus);
+
+    void hookOutcome(PluginManager &plugins, EventBus &bus);
 }

@@ -43,6 +43,10 @@ bool ButtonBlock::onWindBurst(ServerNetworkHandler &owner, Level &level, const V
         return false;
     RedstoneSystem::onButtonActivated(owner, level, position, state);
     owner.getScriptEngine().onButtonPush(level, position, nullptr);
+    if (owner.getEventBus().after().mButtonPush.hasSubscribers()) {
+        ButtonPushAfterEvent event(level, position, nullptr);
+        owner.getEventBus().after().mButtonPush.emit(event);
+    }
     return true;
 }
 
@@ -51,7 +55,12 @@ bool ButtonBlock::onInteract(ServerNetworkHandler &owner, ServerPlayer &player, 
     Level &level = owner.getLevelFor(player);
     const bool wasPressed = state.mStates.getBool("button_pressed_bit", false);
     RedstoneSystem::onButtonActivated(owner, level, position, state, &player);
-    if (!wasPressed)
-        owner.getScriptEngine().onButtonPush(level, position, &player);
+    if (wasPressed)
+        return true;
+    owner.getScriptEngine().onButtonPush(level, position, &player);
+    if (owner.getEventBus().after().mButtonPush.hasSubscribers()) {
+        ButtonPushAfterEvent event(level, position, &player);
+        owner.getEventBus().after().mButtonPush.emit(event);
+    }
     return true;
 }

@@ -348,8 +348,10 @@ namespace {
 
             SdkVersion version;
             const std::string text = name.substr(prefix.size(), name.size() - prefix.size() - suffix.size());
+            // a newer patch appends functions this server lacks: its loader would refuse the table
             if (!parseSdkVersion(text, version) || version.mMajor != FALCON_API_VERSION_MAJOR
-                || version.mMinor > FALCON_API_VERSION_MINOR)
+                || version.mMinor > FALCON_API_VERSION_MINOR
+                || (version.mMinor == FALCON_API_VERSION_MINOR && version.mPatch > FALCON_API_VERSION_PATCH))
                 continue;
 
             if (best.empty() || newerThan(version, bestVersion)) {
@@ -463,9 +465,8 @@ namespace {
         const fs::path sdkDirectory = pluginDirectory / SDK_DIRECTORY;
         const fs::path sdk = findSdk(sdkDirectory);
         if (sdk.empty()) {
-            error = "no " + std::string(SDK_PREFIX) + std::to_string(FALCON_API_VERSION_MAJOR) + ".x.jar for API "
-                    + std::to_string(FALCON_API_VERSION_MAJOR) + "." + std::to_string(FALCON_API_VERSION_MINOR) + " in "
-                    + sdkDirectory.string();
+            error = "no " + std::string(SDK_PREFIX) + std::to_string(FALCON_API_VERSION_MAJOR) + ".x.jar up to API "
+                    + PluginDescription::serverApiVersionText() + " in " + sdkDirectory.string();
             return false;
         }
 

@@ -61,6 +61,9 @@ public:
 
     ~Level();
 
+    // whether this address holds a level now: plugins keep raw level handles past a world unload
+    static bool exists(const Level *level);
+
     Level &operator=(Level &&other) noexcept;
 
     entt::registry &getActorRegistry() {

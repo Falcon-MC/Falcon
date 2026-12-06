@@ -328,6 +328,22 @@ void WasmPlugin::_fault(const std::string &reason) {
     mFaulted = true;
     LOG_ERROR(LogAreaID::Server, "[%s] The Wasm plugin trapped and will not be called again: %s",
               mPlugin.mDescription.mName.c_str(), reason.c_str());
+    _releaseRegistrations();
+}
+
+void WasmPlugin::_releaseRegistrations() {
+    // safe from inside a dispatch, a task or a service call: each of them runs over a copy
+    const FalconServerApi &api = PluginServerApi::get();
+    for (const std::unique_ptr<Binding> &binding: mBindings) {
+        if (binding->mActive && binding->mId != 0) {
+            api.unsubscribe(binding->mId);
+            binding->mActive = false;
+        }
+        if (!binding->mName.empty())
+            api.unregisterService(getHandle(), binding->mName.c_str());
+    }
+    for (const auto &task: mTasks)
+        api.cancelTask(task.first);
 }
 
 thread_local WasmPlugin *WasmPlugin::sRunning = nullptr;

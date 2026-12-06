@@ -60,6 +60,9 @@ public:
 
     virtual ~Actor();
 
+    // whether this address holds an actor now: plugins keep raw actor handles across ticks
+    static bool exists(const Actor *actor);
+
     virtual const char *getIdentifier() const = 0;
 
     virtual std::string getName() const;

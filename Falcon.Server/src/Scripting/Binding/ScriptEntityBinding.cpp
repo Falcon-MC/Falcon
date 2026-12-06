@@ -1,4 +1,5 @@
 #include "Scripting/Binding/ScriptApi.h"
+#include "Scripting/Binding/ScriptActorActions.h"
 #include "Protocol/Packets/PlayerUpdateEntityOverridesPacket.h"
 
 #include "World/Actor/ServerActor.h"
@@ -16,8 +17,6 @@
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Level/Block/BlockData.h"
 #include "World/Level/Block/BlockTags.h"
-#include "World/Level/Block/VanillaBlocks.h"
-#include "World/Level/Block/Systems/LiquidBlocksFetch.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
 #include "World/Level/WorldManager.h"
@@ -71,32 +70,14 @@ namespace {
         return nullptr;
     }
 
-    struct EntityPropertyStore {
-        const std::vector<ActorPropertyDescription> *mSchema = nullptr;
-        ActorPropertyValues *mValues = nullptr;
-
-        const ActorPropertyDescription *find(const std::string &name) const {
-            return mSchema == nullptr ? nullptr : ActorPropertySchema::find(*mSchema, name);
-        }
-    };
+    using EntityPropertyStore = ScriptActorActions::PropertyStore;
 
     EntityPropertyStore propertiesOf(const EntityTarget &target) {
-        EntityPropertyStore store;
-        if (target.mPlayer != nullptr) {
-            store.mSchema = ServerPlayer::getPropertySchema();
-            store.mValues = &target.mPlayer->getPropertyValues();
-        } else if (target.mServerActor != nullptr) {
-            store.mSchema = target.mServerActor->getPropertySchema();
-            store.mValues = &target.mServerActor->getPropertyValues();
-        }
-        return store;
+        return ScriptActorActions::properties(*target.mActor);
     }
 
     void syncProperties(const EntityTarget &target) {
-        if (target.mPlayer != nullptr)
-            target.mApi->host().syncPlayerProperties(*target.mPlayer);
-        else if (target.mServerActor != nullptr)
-            target.mApi->host().syncActorProperties(*target.mServerActor);
+        ScriptActorActions::syncProperties(target.mApi->host(), *target.mActor);
     }
 
     std::vector<std::string> familiesOf(const EntityTarget &target) {
@@ -330,40 +311,10 @@ namespace {
         return target.mApi->makeDimension(target.mApi->host().getLevelFor(*target.mActor));
     }
 
-    enum class EntityState { Sneaking, Sprinting, Climbing, Falling, InWater, OnGround, Sleeping, Swimming };
-
-    const Block *blockAt(Level &level, const Vector3f &position) {
-        const BlockState *state = level.peekBlockPtr((int32_t) std::floor(position.x), (int32_t) std::floor(position.y),
-                                                     (int32_t) std::floor(position.z));
-        return state == nullptr ? nullptr : VanillaBlocks::fromIdentifier(state->mName);
-    }
-
     JSValue entityGetFlag(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *, int magic) {
         const EntityTarget target = entityOf(ctx, thisVal);
-        Actor &actor = *target.mActor;
-        switch ((EntityState) magic) {
-            case EntityState::Sneaking:
-                return JS_NewBool(ctx, actor.getFlags().get(ActorFlag::Sneaking));
-            case EntityState::Sprinting:
-                return JS_NewBool(ctx, actor.getFlags().get(ActorFlag::Sprinting));
-            case EntityState::Climbing: {
-                const Block *block = blockAt(target.mApi->host().getLevelFor(actor), actor.getPosition());
-                return JS_NewBool(ctx, block != nullptr && block->isClimbable());
-            }
-            case EntityState::Falling:
-                return JS_NewBool(ctx, !actor.isOnGround() && actor.getFallDistance() > 0.0f);
-            case EntityState::InWater:
-                return JS_NewBool(
-                        ctx, LiquidBlocksFetch::at(target.mApi->host().getLevelFor(actor), actor.getPosition()).water);
-            case EntityState::OnGround:
-                return JS_NewBool(ctx, actor.isOnGround());
-            case EntityState::Sleeping:
-                return JS_NewBool(ctx, target.mPlayer != nullptr ? target.mPlayer->isSleeping()
-                                                                 : actor.getFlags().get(ActorFlag::Sleeping));
-            case EntityState::Swimming:
-                return JS_NewBool(ctx, actor.getFlags().get(ActorFlag::Swimming));
-        }
-        return JS_FALSE;
+        return JS_NewBool(ctx, ScriptActorActions::state(target.mApi->host(), *target.mActor,
+                                                         (ScriptActorActions::State) magic));
     }
 
     JSValue entitySetSneaking(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
@@ -592,23 +543,12 @@ namespace {
             {"minecraft:wolf", 0.85f, 0.85f},
     };
 
-    // player position sits 1.62001 above the feet, lowered when sneaking (0.35), lying (0.4) or asleep (0.2);
-    // the head is 0.1 below it
-    float playerEyeHeight(const ServerPlayer &player) {
-        const ActorFlags &flags = player.getFlags();
-        if (flags.get(ActorFlag::Swimming) || flags.get(ActorFlag::Gliding) || flags.get(ActorFlag::Crawling))
-            return 0.4f;
-        if (flags.get(ActorFlag::Sneaking))
-            return 1.62001f - 0.35f;
-        if (flags.get(ActorFlag::Sleeping))
-            return 0.2f;
-        return 1.62001f;
-    }
-
     Vector3f headOf(const EntityTarget &target) {
         const Vector3f &position = target.mActor->getPosition();
+        // the head is 0.1 below the eyes
         if (target.mPlayer != nullptr)
-            return Vector3f(position.x, position.y + playerEyeHeight(*target.mPlayer) - 0.1f, position.z);
+            return Vector3f(position.x, position.y + ScriptActorActions::eyeHeight(*target.mPlayer) - 0.1f,
+                            position.z);
         // only mobs get head offsets; other actors keep theirs at the feet
         if (dynamic_cast<const MobActor *>(target.mActor) == nullptr)
             return position;
@@ -635,11 +575,7 @@ namespace {
 
     // both angles wrapped to [-180, 180), never clamped
     void applyRotation(const EntityTarget &target, float pitch, float yaw) {
-        target.mActor->setRotation(Vector3f(wrapDegrees(pitch), wrapDegrees(yaw), 0.0f));
-        if (target.mPlayer != nullptr)
-            target.mPlayer->teleport(target.mApi->host(), target.mPlayer->getPosition());
-        else if (target.mServerActor != nullptr)
-            target.mApi->host().broadcastActorMove(*target.mServerActor);
+        ScriptActorActions::setRotation(target.mApi->host(), *target.mActor, pitch, yaw);
     }
 
     void rotationTowards(const Vector3f &from, const Vector3f &to, float &pitch, float &yaw) {
@@ -654,17 +590,7 @@ namespace {
         double x = 0.0, y = 0.0, z = 0.0;
         if (argc < 1 || !readVector3(ctx, argv[0], x, y, z))
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
-        // from the state position: the eyes of a player, the feet of anything else; a zero direction gives 0
-        Vector3f from = target.mActor->getPosition();
-        if (target.mPlayer != nullptr)
-            from.y += playerEyeHeight(*target.mPlayer);
-        const float dx = (float) x - from.x, dy = (float) y - from.y, dz = (float) z - from.z;
-        const float epsilon = 0.00000011920929f;
-        const float yaw = std::fabs(dx) > epsilon || std::fabs(dz) > epsilon ? std::atan2(dx, dz) * -57.295776f : 0.0f;
-        const float pitch = dx * dx + dy * dy + dz * dz > epsilon
-                                    ? std::atan2(dy, std::sqrt(dz * dz + dx * dx)) * -57.295776f
-                                    : 0.0f;
-        applyRotation(target, pitch, yaw);
+        ScriptActorActions::lookAt(target.mApi->host(), *target.mActor, Vector3f((float) x, (float) y, (float) z));
         return JS_UNDEFINED;
     }
 
@@ -1019,8 +945,7 @@ namespace {
     }
 
     void setMotion(const EntityTarget &target, const Vector3f &motion) {
-        target.mActor->setMotion(motion);
-        target.mApi->host().sendActorMotion(*target.mActor);
+        ScriptActorActions::setMotion(target.mApi->host(), *target.mActor, motion);
     }
 
     JSValue entityClearVelocity(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
@@ -1706,15 +1631,16 @@ namespace {
 
     JSValue playerGetState(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *, int magic) {
         ServerPlayer *player = playerOf(ctx, thisVal);
+        ServerNetworkHandler &host = ScriptApi::fromContext(ctx)->host();
         switch ((PlayerState) magic) {
             case PlayerState::Flying:
                 return JS_NewBool(ctx, player->isFlying());
             case PlayerState::Gliding:
-                return JS_NewBool(ctx, player->getFlags().get(ActorFlag::Gliding));
+                return JS_NewBool(ctx, ScriptActorActions::state(host, *player, ScriptActorActions::State::Gliding));
             case PlayerState::Jumping:
-                return JS_NewBool(ctx, player->getInputState().mJumping);
+                return JS_NewBool(ctx, ScriptActorActions::state(host, *player, ScriptActorActions::State::Jumping));
             case PlayerState::Emoting:
-                return JS_NewBool(ctx, player->getFlags().get(ActorFlag::Emoting));
+                return JS_NewBool(ctx, ScriptActorActions::state(host, *player, ScriptActorActions::State::Emoting));
         }
         return JS_FALSE;
     }
@@ -3374,17 +3300,17 @@ void ScriptApi::_bindEntity() {
              entitySetNameplateRenderDistance);
     property(entity, "Entity", "localizationKey", entityGetLocalizationKey);
     property(entity, "Entity", "target", entityGetTarget);
-    propertyMagic(entity, "Entity", "isSneaking", entityGetFlag, (int) EntityState::Sneaking,
+    propertyMagic(entity, "Entity", "isSneaking", entityGetFlag, (int) ScriptActorActions::State::Sneaking,
                   [](JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv, int) {
                       return entitySetSneaking(ctx, thisVal, argc, argv);
                   });
-    propertyMagic(entity, "Entity", "isSprinting", entityGetFlag, (int) EntityState::Sprinting);
-    propertyMagic(entity, "Entity", "isClimbing", entityGetFlag, (int) EntityState::Climbing);
-    propertyMagic(entity, "Entity", "isFalling", entityGetFlag, (int) EntityState::Falling);
-    propertyMagic(entity, "Entity", "isInWater", entityGetFlag, (int) EntityState::InWater);
-    propertyMagic(entity, "Entity", "isOnGround", entityGetFlag, (int) EntityState::OnGround);
-    propertyMagic(entity, "Entity", "isSleeping", entityGetFlag, (int) EntityState::Sleeping);
-    propertyMagic(entity, "Entity", "isSwimming", entityGetFlag, (int) EntityState::Swimming);
+    propertyMagic(entity, "Entity", "isSprinting", entityGetFlag, (int) ScriptActorActions::State::Sprinting);
+    propertyMagic(entity, "Entity", "isClimbing", entityGetFlag, (int) ScriptActorActions::State::Climbing);
+    propertyMagic(entity, "Entity", "isFalling", entityGetFlag, (int) ScriptActorActions::State::Falling);
+    propertyMagic(entity, "Entity", "isInWater", entityGetFlag, (int) ScriptActorActions::State::InWater);
+    propertyMagic(entity, "Entity", "isOnGround", entityGetFlag, (int) ScriptActorActions::State::OnGround);
+    propertyMagic(entity, "Entity", "isSleeping", entityGetFlag, (int) ScriptActorActions::State::Sleeping);
+    propertyMagic(entity, "Entity", "isSwimming", entityGetFlag, (int) ScriptActorActions::State::Swimming);
 
     method(entity, "Entity", "remove", entityRemove, 0);
     method(entity, "Entity", "teleport", entityTeleport, 2);

@@ -16,11 +16,30 @@ class Level;
 class ServerPlayer;
 struct ResourcePackOffer;
 
+// registered while it exists: a handle kept past its dispatch is refused, not read
 struct PluginEvent {
+    PluginEvent();
+
+    ~PluginEvent();
+
+    PluginEvent(const PluginEvent &) = delete;
+
+    PluginEvent &operator=(const PluginEvent &) = delete;
+
+    static bool exists(const PluginEvent *event);
+
+    // whether the item is one this event lends: its item, its result or one of its drops
+    bool lends(const ItemStack *item) const;
+
     FalconEventType mType = 0;
     bool mCancellable = false;
     bool mCancelled = false;
     bool mMonitor = false;
+    // fields shown to plugins that the game does not read back: their setters do nothing
+    bool mResultReadOnly = false;
+    bool mBlocksReadOnly = false;
+    bool mDataReadOnly = false;
+    bool mPacketReadOnly = false;
     ServerPlayer *mPlayer = nullptr;
     std::string *mMessage = nullptr;
     // the join or leave message is still the game's own translation

@@ -9,6 +9,17 @@
 namespace {
     // netherite is the only armor tier that carries one, body armor included
     const float NETHERITE_KNOCKBACK_RESISTANCE = 0.1f;
+
+    void setByte(Tag &tag, const char *key, int8_t value) {
+        if (value == 0) {
+            if (tag.isCompound())
+                tag.remove(key);
+            return;
+        }
+        if (!tag.isCompound())
+            tag = Tag::ofCompound();
+        tag.putByte(key, value);
+    }
 }
 
 bool ItemProperties::canDestroy(const ItemStack &item, const std::string &blockName) {
@@ -32,6 +43,18 @@ ItemLockMode ItemProperties::getLockMode(const ItemStack &item) {
 
 bool ItemProperties::keepsOnDeath(const ItemStack &item) {
     return item.mTag.isCompound() && item.mTag.getByte("minecraft:keep_on_death") != 0;
+}
+
+void ItemProperties::setUnbreakable(Tag &tag, bool unbreakable) {
+    setByte(tag, "Unbreakable", unbreakable ? 1 : 0);
+}
+
+void ItemProperties::setLockMode(Tag &tag, ItemLockMode mode) {
+    setByte(tag, "minecraft:item_lock", (int8_t) mode);
+}
+
+void ItemProperties::setKeepOnDeath(Tag &tag, bool keep) {
+    setByte(tag, "minecraft:keep_on_death", keep ? 1 : 0);
 }
 
 float ItemProperties::getArmorKnockbackResistance(const std::string &identifier) {
