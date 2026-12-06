@@ -165,6 +165,8 @@ namespace {
     }
 
     void entitySetMotion(FalconEntity *target, FalconVec3 motion) {
+        if (!std::isfinite(motion.x) || !std::isfinite(motion.y) || !std::isfinite(motion.z))
+            return;
         Actor *value = entity(target);
         value->setMotion(toVector3f(motion));
         owner().sendActorMotion(*value);
@@ -179,6 +181,8 @@ namespace {
     }
 
     void entitySetHealth(FalconEntity *target, float health) {
+        if (!std::isfinite(health))
+            return;
         Actor *value = entity(target);
         value->setHealth(health);
 

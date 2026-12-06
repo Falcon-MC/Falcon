@@ -561,6 +561,14 @@ void Actor::exhaust(float amount) {
     if (!mHungerEnabled || mDifficulty == DIFFICULTY_PEACEFUL || hasEffect(MobEffectId::Saturation))
         return;
 
+    if (isPlayer() && mEventBus != nullptr && mEventBus->before().mPlayerExhaust.hasSubscribers()) {
+        PlayerExhaustBeforeEvent event(static_cast<ServerPlayer &>(*this), amount);
+        mEventBus->before().mPlayerExhaust.emit(event);
+        if (event.isCancelled())
+            return;
+        amount = event.mAmount;
+    }
+
     float exhaustion = getExhaustion() + amount;
 
     while (exhaustion >= EXHAUSTION_PER_UNIT) {

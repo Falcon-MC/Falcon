@@ -47,6 +47,8 @@ void PluginBusEvents::hookPlayer(PluginManager &plugins, EventBus &bus) {
                         event.mPreviousAmount = source.mClientPort;
                         event.mAmount = source.mRequireAuthentication ? 1.0 : 0.0;
                         event.mPacketData = &clientData;
+                        event.mPacketReadOnly = true;
+                        event.mDataReadOnly = true;
                         const SerializedSkin &skin = request.getSkin();
                         event.mCustomData = "[\"" + Base64::encode(request.getDisplayName()) + "\",\""
                                             + Base64::encode(request.getIdentity()) + "\",\""
@@ -238,6 +240,34 @@ void PluginBusEvents::hookPlayer(PluginManager &plugins, EventBus &bus) {
                         event.mPlayer = &source.mPlayer;
                         event.mBlockPosition = source.mBlockPosition;
                         event.mBlockName = source.mBlock.mName;
+                        plugins.dispatch(event);
+                        source.setCancelled(event.mCancelled);
+                    });
+
+    plugins.hookBus(plugins.hasSubscribers(FALCON_EVENT_PLAYER_KICK), before.mPlayerKick,
+                    [&plugins](PlayerKickBeforeEvent &source) {
+                        PluginEvent event;
+                        event.mType = FALCON_EVENT_PLAYER_KICK;
+                        event.mCancellable = true;
+                        event.mCancelled = source.isCancelled();
+                        event.mPlayer = &source.mPlayer;
+                        event.mMessage = &source.mReason;
+                        event.mCause = source.mIdle ? "idle" : "kick";
+                        plugins.dispatch(event);
+                        source.setCancelled(event.mCancelled);
+                    });
+
+    plugins.hookBus(plugins.hasSubscribers(FALCON_EVENT_PLAYER_ITEM_ATTACK_ENTITY), before.mPlayerAttackEntity,
+                    [&plugins](PlayerAttackEntityBeforeEvent &source) {
+                        ItemStack held = source.mItem;
+                        PluginEvent event;
+                        event.mType = FALCON_EVENT_PLAYER_ITEM_ATTACK_ENTITY;
+                        event.mCancellable = true;
+                        event.mCancelled = source.isCancelled();
+                        event.mPlayer = &source.mPlayer;
+                        event.mEntity = &source.mPlayer;
+                        event.mTarget = &source.mTarget;
+                        event.mItem = &held;
                         plugins.dispatch(event);
                         source.setCancelled(event.mCancelled);
                     });

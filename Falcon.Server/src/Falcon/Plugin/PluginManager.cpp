@@ -25,6 +25,15 @@
 namespace {
     PluginManager *gInstance = nullptr;
 
+    // the last id the api defines; raise it with every new event type
+    constexpr FalconEventType LAST_EVENT_TYPE = FALCON_EVENT_PLAYER_EXHAUST;
+
+    // CUSTOM goes through subscribeCustom; 109, 114 and 115 were never assigned
+    bool isSubscribable(FalconEventType type) {
+        return type >= FALCON_EVENT_PLAYER_JOIN && type <= LAST_EVENT_TYPE && type != FALCON_EVENT_CUSTOM
+               && type != 109 && type != 114 && type != 115;
+    }
+
     std::string toLower(std::string value) {
         for (char &character: value) {
             if (character >= 'A' && character <= 'Z')
@@ -361,7 +370,22 @@ void PluginManager::enableAll() {
         }
 
         LOG_INFO(LogAreaID::Server, "Enabled plugin %s %s", name.c_str(), plugin->mDescription.mVersion.c_str());
+        _dispatchPluginState(FALCON_EVENT_PLUGIN_ENABLE, *plugin);
     }
+}
+
+void PluginManager::dispatchServerState(FalconEventType type) {
+    PluginEvent event;
+    event.mType = type;
+    dispatch(event);
+}
+
+void PluginManager::_dispatchPluginState(FalconEventType type, LoadedPlugin &plugin) {
+    PluginEvent event;
+    event.mType = type;
+    event.mCause = plugin.mDescription.mName;
+    event.mCustomData = plugin.mDescription.mVersion;
+    dispatch(event);
 }
 
 void PluginManager::disableAll() {
@@ -390,6 +414,9 @@ void PluginManager::_disable(LoadedPlugin &plugin) {
         }
     }
     _release(plugin);
+    // the other plugins hear about it once this one's listeners are gone
+    if (wasEnabled)
+        _dispatchPluginState(FALCON_EVENT_PLUGIN_DISABLE, plugin);
 }
 
 void PluginManager::_closeWindows(LoadedPlugin &plugin) {
@@ -463,16 +490,31 @@ void PluginManager::tick() {
 
 uint64_t PluginManager::subscribe(LoadedPlugin &plugin, FalconEventType type, FalconEventPriority priority,
                                   bool ignoreCancelled, FalconEventHandler handler, void *userData) {
-    if (handler == nullptr || priority > FALCON_PRIORITY_MONITOR)
+    if (handler == nullptr)
         return 0;
+    if (!isSubscribable(type)) {
+        LOG_ERROR(LogAreaID::Server, "[%s] Could not subscribe: %u is not an event type",
+                  plugin.mDescription.mName.c_str(), type);
+        return 0;
+    }
+    if (priority > FALCON_PRIORITY_MONITOR) {
+        LOG_ERROR(LogAreaID::Server, "[%s] Could not subscribe: %u is not a priority",
+                  plugin.mDescription.mName.c_str(), priority);
+        return 0;
+    }
 
     return _insertSubscription(Subscription{0, &plugin, type, priority, ignoreCancelled, handler, userData, ""});
 }
 
 uint64_t PluginManager::subscribeCustom(LoadedPlugin &plugin, const std::string &name, FalconEventPriority priority,
                                         bool ignoreCancelled, FalconEventHandler handler, void *userData) {
-    if (handler == nullptr || priority > FALCON_PRIORITY_MONITOR || name.empty())
+    if (handler == nullptr || name.empty())
         return 0;
+    if (priority > FALCON_PRIORITY_MONITOR) {
+        LOG_ERROR(LogAreaID::Server, "[%s] Could not subscribe: %u is not a priority",
+                  plugin.mDescription.mName.c_str(), priority);
+        return 0;
+    }
 
     return _insertSubscription(
             Subscription{0, &plugin, FALCON_EVENT_CUSTOM, priority, ignoreCancelled, handler, userData, name});
@@ -607,6 +649,7 @@ void PluginManager::_hookEventBus() {
     EventBus &bus = mOwner.getEventBus();
 
     // before the join and leave messages go out, so a plugin can replace them
+    // last on each signal: plugin listeners, MONITOR included, see what the scripts of the same signal decided
     mJoinHook = bus.before().mPlayerJoinMessage.subscribe([this](PlayerJoinMessageBeforeEvent &source) {
         PluginEvent event;
         event.mType = FALCON_EVENT_PLAYER_JOIN;
@@ -615,7 +658,7 @@ void PluginManager::_hookEventBus() {
         event.mMessageDefault = source.mDefault;
         dispatch(event);
         source.mDefault = event.mMessageDefault;
-    });
+    }, true);
 
     mQuitHook = bus.before().mPlayerLeaveMessage.subscribe([this](PlayerLeaveMessageBeforeEvent &source) {
         PluginEvent event;
@@ -628,7 +671,7 @@ void PluginManager::_hookEventBus() {
         dispatch(event);
         mLeavingPlayer = previous;
         source.mDefault = event.mMessageDefault;
-    });
+    }, true);
 
     mChatHook = bus.before().mChatSend.subscribe([this](PlayerChatBeforeEvent &source) {
         // the plugin chat event is the public chat only
@@ -643,7 +686,7 @@ void PluginManager::_hookEventBus() {
         event.mMessage = &source.mMessage;
         dispatch(event);
         source.setCancelled(event.mCancelled);
-    });
+    }, true);
 }
 
 void PluginManager::_updateBusHooks() {
@@ -656,6 +699,7 @@ void PluginManager::_updateBusHooks() {
     PluginBusEvents::hookServer(*this, bus);
     PluginBusEvents::hookPlayer(*this, bus);
     PluginBusEvents::hookTeleport(*this, bus);
+    PluginBusEvents::hookOutcome(*this, bus);
 }
 
 void PluginManager::_unhookBusEvents() {

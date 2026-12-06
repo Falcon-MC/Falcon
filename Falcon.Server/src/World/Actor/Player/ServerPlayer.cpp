@@ -310,7 +310,7 @@ bool ServerPlayer::_isFacing(ServerNetworkHandler &owner, const Vector3f &target
     return (look.x * toTarget.x + look.y * toTarget.y + look.z * toTarget.z) / length >= threshold;
 }
 
-bool ServerPlayer::_scriptsCancelAttack(ServerNetworkHandler &owner, Actor &target, const Vector3f *hitPosition) {
+bool ServerPlayer::_attackCancelled(ServerNetworkHandler &owner, Actor &target, const Vector3f *hitPosition) {
     // the aim runs from the server-side eye to the client's hit position
     Vector3f aim;
     bool aimed = false;
@@ -324,7 +324,22 @@ bool ServerPlayer::_scriptsCancelAttack(ServerNetworkHandler &owner, Actor &targ
             aimed = true;
         }
     }
-    return owner.getScriptEngine().beforePlayerItemAttackEntity(*this, target, aimed ? &aim : nullptr);
+    const bool cancelled = owner.getScriptEngine().beforePlayerItemAttackEntity(*this, target, aimed ? &aim : nullptr);
+    EventSignal<PlayerAttackEntityBeforeEvent> &attack = owner.getEventBus().before().mPlayerAttackEntity;
+    if (!attack.hasSubscribers())
+        return cancelled;
+    PlayerAttackEntityBeforeEvent event(*this, target, getInventory().getItemInHand());
+    event.setCancelled(cancelled);
+    attack.emit(event);
+    return event.isCancelled();
+}
+
+void ServerPlayer::_emitHitEntity(ServerNetworkHandler &owner, Actor &target) {
+    EventSignal<PlayerHitEntityAfterEvent> &hit = owner.getEventBus().after().mPlayerHitEntity;
+    if (!hit.hasSubscribers())
+        return;
+    PlayerHitEntityAfterEvent event(*this, target);
+    hit.emit(event);
 }
 
 // a punched projectile: shulker bullets break, fireballs and wind charges fly back the way the player looks
@@ -340,7 +355,7 @@ bool ServerPlayer::_attackProjectile(ServerNetworkHandler &owner, ServerActor &t
     const ActorSize size = target.getSize();
     if (checkReach && !_isFacing(owner, target.getPosition(), size.mWidth, size.mHeight))
         return false;
-    if (_scriptsCancelAttack(owner, target, hitPosition))
+    if (_attackCancelled(owner, target, hitPosition))
         return false;
     return projectile->onMeleeHit(owner, *this);
 }
@@ -389,9 +404,10 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
                 return false;
 
             owner.getScriptEngine().onPlayerSwingStart(*this, "Attack");
-            if (_scriptsCancelAttack(owner, target, hitPosition))
+            if (_attackCancelled(owner, target, hitPosition))
                 return false;
             owner.getScriptEngine().onEntityHitEntity(*this, target);
+            _emitHitEntity(owner, target);
             if (!target.isAlive())
                 return false;
 
@@ -454,9 +470,10 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
         return false;
 
     owner.getScriptEngine().onPlayerSwingStart(*this, "Attack");
-    if (_scriptsCancelAttack(owner, *victim, hitPosition))
+    if (_attackCancelled(owner, *victim, hitPosition))
         return false;
     owner.getScriptEngine().onEntityHitEntity(*this, *victim);
+    _emitHitEntity(owner, *victim);
     if (victim->isDead())
         return false;
 
