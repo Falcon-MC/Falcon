@@ -304,7 +304,7 @@ namespace {
         const bool clientSideGeneration = isClientSideGeneration(owner);
         BuildDecision decision(owner, player, level, streamRadius(state, level));
         const auto letClientBuild = [&](int32_t x, int32_t z, int64_t hash) {
-            if (!clientSideGeneration || decision.isServerBuilt(x, z))
+            if (!clientSideGeneration || state.mForceServerTerrain || decision.isServerBuilt(x, z))
                 return false;
 
             if (isBuiltWithNeighbours(level, x, z))

@@ -2,6 +2,7 @@
 #include "Network/ServerNetworkHandler.h"
 
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Actor/Misc/ItemActor.h"
 #include "World/Level/Dimension/Dimension.h"
 #include "World/Level/Level.h"
 #include "Network/Handler/BlockActionHandler.h"
@@ -11,6 +12,7 @@
 #include "Protocol/BlockStateHasher.h"
 #include "Protocol/Packets/ChangeDimensionPacket.h"
 #include "Protocol/Packets/MovePlayerPacket.h"
+#include "Protocol/Packets/RemoveActorPacket.h"
 #include "Protocol/Packets/ShowCreditsPacket.h"
 #include "Protocol/Packets/UpdateBlockPacket.h"
 
@@ -329,22 +331,38 @@ void ServerNetworkHandler::changePlayerLevel(ServerPlayer &player, Level &destin
     const Vector3f fromLocation = player.getPosition();
     previous.unregisterAllChunkLoaders(player.getRuntimeId());
 
+    if (sameDimension)
+        player.getInventoryManager().onCurrentWindowRemove();
+
     player.setWatchingEndCredits(false);
     BlockActionHandler::invalidateViewerBatch();
     player.moveToLevel(destinationLevel);
     // an awake player leaving the overworld can bring the remaining sleepers up to the threshold
     _updateSleepingPlayerList(previousWorld);
-    player.getVisibleActors().clear();
-    player.getVisiblePlayers().clear();
-    player.setAwaitingDimensionAck(true);
+    if (sameDimension) {
+        _clearWorldView(player);
+    } else {
+        player.getVisibleActors().clear();
+        player.getVisiblePlayers().clear();
+        player.setAwaitingDimensionAck(true);
+    }
+
+    const bool spawnReady = player.hasSpawnChunksReady();
     player.resetChunkStreaming();
+    if (sameDimension)
+        player.setSpawnChunksReady(spawnReady);
     BlockActionHandler::invalidateViewerBatch();
     ChunkStreamState &stream = player.getChunkStreamState();
     const uint64_t sendTick = stream.mSendTick;
     const unsigned sendsThisTick = stream.mSendsThisTick;
+    const int32_t radius = stream.mRadius;
+    // a world switch keeps the seed from login on the client
+    const bool forceServerTerrain = stream.mForceServerTerrain || otherWorld;
     stream = ChunkStreamState();
     stream.mSendTick = sendTick;
     stream.mSendsThisTick = sendsThisTick;
+    stream.mRadius = radius;
+    stream.mForceServerTerrain = forceServerTerrain;
 
     player.setPosition(destination);
     player.clearPendingMove();
@@ -352,19 +370,51 @@ void ServerNetworkHandler::changePlayerLevel(ServerPlayer &player, Level &destin
     if (otherWorld)
         _sendWorldState(player);
 
-    // the client drops terrain only on a dimension id change: same-dimension world moves hop through
-    // another dimension and complete on the first ack
     if (sameDimension) {
-        player.setPendingDimensionHop(true);
-        _sendDimensionChange(player,
-                             dimension == DimensionType::Overworld ? DimensionType::Nether : DimensionType::Overworld,
-                             destination);
+        // a real dimension transition may already be awaiting acknowledgement
+        if (player.isAwaitingDimensionAck()) {
+            ChunkStreamHandler::handleTeleport(*this, player);
+        } else {
+            player.teleport(*this, destination, MovePlayerTeleportationCause::Behavior);
+            ItemActorHandler::sendItemActorsTo(*this, player);
+        }
         return;
     }
 
     _sendDimensionChange(player, dimension, destination);
     ChunkStreamHandler::handleTeleport(*this, player);
     mScriptEngine.onPlayerDimensionChange(player, previous, fromLocation, destinationLevel, destination);
+}
+
+void ServerNetworkHandler::_clearWorldView(ServerPlayer &player) {
+    // without a dimension change the client still knows the entities from the previous world
+    std::vector<int64_t> removed;
+    const auto &visiblePlayers = player.getVisiblePlayers();
+    const auto &visibleActors = player.getVisibleActors();
+    removed.reserve(visiblePlayers.size() + visibleActors.size());
+    for (const auto &entry: mPlayers) {
+        if (visiblePlayers.contains(entry.second.getRuntimeId()))
+            removed.push_back(entry.second.getUniqueId());
+    }
+    for (const uint64_t id: visibleActors) {
+        if (const ServerActor *actor = getActorByRuntimeId(id))
+            removed.push_back(actor->getUniqueId());
+    }
+    for (const auto &item: mItemEntities) {
+        if (visibleActors.contains(item->getRuntimeId()))
+            removed.push_back(item->getUniqueId());
+    }
+
+    player.getVisiblePlayers().clear();
+    player.getVisibleActors().clear();
+    _invalidatePlayerVisibility(player);
+    despawnPlayerForViewers(player);
+
+    RemoveActorPacket packet;
+    for (const int64_t uniqueId: removed) {
+        packet.mUniqueActorId = uniqueId;
+        sendPacketTo(player.getNetworkIdentifier(), packet);
+    }
 }
 
 void ServerNetworkHandler::_sendDimensionChange(ServerPlayer &player, DimensionType dimension,
@@ -381,13 +431,6 @@ void ServerNetworkHandler::_sendDimensionChange(ServerPlayer &player, DimensionT
 void ServerNetworkHandler::onPlayerDimensionChangeAck(ServerPlayer &player) {
     if (!player.isAwaitingDimensionAck())
         return;
-
-    if (player.hasPendingDimensionHop()) {
-        player.setPendingDimensionHop(false);
-        _sendDimensionChange(player, player.getDimension(), player.getPosition());
-        ChunkStreamHandler::handleTeleport(*this, player);
-        return;
-    }
 
     player.setAwaitingDimensionAck(false);
     player.teleport(*this, player.getPosition(), MovePlayerTeleportationCause::Behavior);

@@ -35,6 +35,7 @@ struct ChunkStreamState {
     // Radius granted to the client in ChunkRadiusUpdated, 0 until it asks. The client drops chunks beyond it,
     // so streaming further marks chunks as sent that the client never keeps.
     int32_t mRadius = 0;
+    bool mForceServerTerrain = false;
 
     // Client side generation only.
     ClientSideGeneration::SavedChunkList mSavedChunks;

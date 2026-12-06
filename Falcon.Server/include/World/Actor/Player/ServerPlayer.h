@@ -925,14 +925,6 @@ public:
     }
 
     // a world change inside one dimension sent an intermediate dimension; the real one follows the ack
-    bool hasPendingDimensionHop() const {
-        return mPendingDimensionHop;
-    }
-
-    void setPendingDimensionHop(bool pending) {
-        mPendingDimensionHop = pending;
-    }
-
     void consumeOneHeldItem();
 
     bool isSleeping() const {
@@ -1455,7 +1447,6 @@ private:
     bool mAwaitingDimensionAck = false;
     bool mWatchingEndCredits = false;
     bool mSeenEndCredits = false;
-    bool mPendingDimensionHop = false;
     static constexpr int32_t DEEP_SLEEP_TICKS = 100;
 
     bool mSleeping = false;

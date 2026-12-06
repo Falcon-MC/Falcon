@@ -1,9 +1,15 @@
 #include "Network/Handler/ChunkStreamHandler.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/Packets/ChangeDimensionPacket.h"
+#include "Protocol/Packets/LevelChunkPacket.h"
+#include "Protocol/Packets/MovePlayerPacket.h"
+#include "Protocol/Packets/NetworkChunkPublisherUpdatePacket.h"
+#include "Protocol/Packets/RemoveActorPacket.h"
 #include "Protocol/Packets/RequestChunkRadiusPacket.h"
 #include "Server/ServerHost.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Chunk/ChunkWorker.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
@@ -16,6 +22,7 @@
 #include <stdexcept>
 #include <set>
 #include <string>
+#include <vector>
 
 class ServerTickProbe {
 public:
@@ -44,6 +51,90 @@ namespace {
         request.mMaxRadius = (int32_t) std::min(radius, 255);
         request.handle(id, handler);
         return player.getChunkStreamState().mRadius;
+    }
+
+    void transferBetweenWorlds(ServerNetworkHandler &owner) {
+        World *world = owner.loadWorld("Second", true, 2);
+        require(world != nullptr, "could not load the destination world");
+        Level &source = owner.getLevel();
+        Level &destination = world->getOverworld();
+        destination.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+        destination.setBlock(Vector3i(8, 99, 8), VanillaBlocks::fromIdentifier("minecraft:diamond_block")->toBlockState(),
+                             false);
+
+        const NetworkIdentifier id("world-transfer", 910), oldViewerId("world-transfer", 911);
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 9100, nullptr).first->second;
+        ServerPlayer &oldViewer = owner.getPlayers().try_emplace(oldViewerId, oldViewerId, 9101, nullptr).first->second;
+        const Vector3f position(8.0f, 100.0f, 8.0f);
+        for (ServerPlayer *participant: {&player, &oldViewer}) {
+            participant->moveToLevel(source);
+            participant->setPosition(position);
+            participant->setLoginState(ServerPlayer::LoginState::Spawned);
+        }
+        player.setSpawnChunksReady(true);
+        player.getChunkStreamState().mRadius = 5;
+        player.rememberSentChunk(ChunkStreamHandler::packChunk(0, 0));
+        player.getVisiblePlayers().insert(oldViewer.getRuntimeId());
+        oldViewer.getVisiblePlayers().insert(player.getRuntimeId());
+
+        const auto &context = owner.getCodecContext(id);
+        const std::string expectedTerrain = destination.getChunkData(0, 0, context.getBlockNetworkIds());
+        require(!expectedTerrain.empty(), "the destination test chunk was empty");
+        std::vector<int32_t> dimensionChanges;
+        bool moved = false;
+        bool published = false;
+        bool resentTerrain = false;
+        bool removedOldViewer = false;
+        bool removedFromOldViewer = false;
+        owner.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &target, std::string &bytes) {
+            ReadOnlyBinaryStream stream(bytes);
+            unsigned char sender = 0, recipient = 0;
+            const MinecraftPacketIds packetId = Packet::peekId(stream, sender, recipient);
+            if (packetId == MinecraftPacketIds::RemoveActor) {
+                RemoveActorPacket packet;
+                packet.read(stream, context);
+                removedOldViewer |= target == id && packet.mUniqueActorId == oldViewer.getUniqueId();
+                removedFromOldViewer |= target == oldViewerId && packet.mUniqueActorId == player.getUniqueId();
+            }
+            if (!(target == id))
+                return false;
+            if (packetId == MinecraftPacketIds::ChangeDimension) {
+                ChangeDimensionPacket packet;
+                packet.read(stream, context);
+                dimensionChanges.push_back(packet.mDimension);
+            } else if (packetId == MinecraftPacketIds::MovePlayer) {
+                MovePlayerPacket packet;
+                packet.read(stream, context);
+                moved = packet.mMode == MovePlayerMode::Teleport && packet.mPosition.x == position.x
+                        && packet.mPosition.z == position.z;
+            } else if (packetId == MinecraftPacketIds::NetworkChunkPublisherUpdate) {
+                NetworkChunkPublisherUpdatePacket packet;
+                packet.read(stream, context);
+                published = packet.mRadius == 5 * 16;
+            } else if (packetId == MinecraftPacketIds::LevelChunk) {
+                LevelChunkPacket packet;
+                packet.read(stream, context);
+                if (packet.mChunkX == 0 && packet.mChunkZ == 0)
+                    resentTerrain = published && packet.mDimension == 0 && packet.mData.starts_with(expectedTerrain);
+            }
+            return false;
+        });
+
+        owner.changePlayerLevel(player, destination, position);
+        const bool realTeleport = player.isIn(destination) && player.hasSpawnChunksReady()
+                                  && !player.isAwaitingDimensionAck() && dimensionChanges.empty() && moved;
+        const bool viewsCleared = player.getVisiblePlayers().empty() && oldViewer.getVisiblePlayers().empty()
+                                  && removedOldViewer && removedFromOldViewer;
+        const bool sentDestination = resentTerrain;
+        owner.changePlayerDimension(player, DimensionType::Nether, position);
+        const bool waitsForDimension = player.getDimension() == DimensionType::Nether && player.isAwaitingDimensionAck();
+        owner.onPlayerDimensionChangeAck(player);
+        owner.getNetworkHandler().setOutboundFilter(nullptr);
+        require(realTeleport, "same-dimension world transfer entered the dimension transition");
+        require(viewsCleared, "the previous world kept players visible across the transfer");
+        require(sentDestination, "the destination chunk was not sent at the already-loaded coordinates");
+        require(waitsForDimension && !player.isAwaitingDimensionAck() && dimensionChanges == std::vector<int32_t>{1},
+                "a real dimension change lost its acknowledgement");
     }
 
     void populatedChunkSendsWithoutResidentNeighbours() {
@@ -251,6 +342,7 @@ int main() {
         require(grant(handler, id, player, 20) == 20, "a 20 chunk request was not granted as asked");
         require(grant(handler, id, player, 64) == 32, "a request beyond view-distance was not brought back to it");
         require(grant(handler, id, player, 2) == 5, "a request under 5 chunks was not raised to 5");
+        transferBetweenWorlds(handler);
         flyingSendsEachChunkOnce();
         populatedChunkSendsWithoutResidentNeighbours();
         saturatedGenerationGivesPlayersATurn(false);
