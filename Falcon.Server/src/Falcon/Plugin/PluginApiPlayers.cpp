@@ -190,6 +190,8 @@ namespace {
     }
 
     void playerSetFood(FalconPlayer *target, float food) {
+        if (!std::isfinite(food))
+            return;
         ServerPlayer *value = player(target);
         value->setFood(food);
         owner().syncPlayerAttributes(*value);

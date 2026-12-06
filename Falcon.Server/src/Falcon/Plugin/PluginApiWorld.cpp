@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <cmath>
 #include <memory>
 #include <string>
 #include <vector>
@@ -381,7 +382,8 @@ namespace {
     }
 
     FalconEntity *levelSpawnEntity(FalconLevel *handle, const char *identifier, FalconVec3 position) {
-        if (identifier == nullptr)
+        if (identifier == nullptr || !std::isfinite(position.x) || !std::isfinite(position.y)
+            || !std::isfinite(position.z))
             return nullptr;
 
         ServerActor *spawned = owner().spawnActor(*level(handle), withNamespace(identifier), toVector3f(position));
@@ -453,10 +455,13 @@ namespace {
     }
 
     void levelCreateExplosion(FalconLevel *handle, FalconVec3 position, float power, int breakBlocks) {
-        if (power <= 0.0f)
+        if (!(power > 0.0f) || !std::isfinite(power) || !std::isfinite(position.x) || !std::isfinite(position.y)
+            || !std::isfinite(position.z))
             return;
 
-        Explosion explosion(owner(), *level(handle), toVector3f(position), (double) power, nullptr, false);
+        // the same bound as an explosion event's size
+        Explosion explosion(owner(), *level(handle), toVector3f(position), std::min((double) power, 128.0), nullptr,
+                            false);
         if (breakBlocks != 0)
             explosion.explode();
         else

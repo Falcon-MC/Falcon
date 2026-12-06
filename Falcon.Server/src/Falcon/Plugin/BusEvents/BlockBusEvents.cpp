@@ -32,6 +32,7 @@ namespace {
             event.mBlockName = source.mState.mName;
             event.mPreviousBlockName = source.mCurrent == nullptr ? std::string() : source.mCurrent->mName;
             event.mCustomData = PluginWorldEventData::encodeBlock(source.mState);
+            event.mDataReadOnly = true;
             if (source.mSource != nullptr)
                 event.mFrom = toVector3f(*source.mSource);
             plugins.dispatch(event);
@@ -96,6 +97,7 @@ namespace {
             event.mBlockPosition = source.mBlockPosition;
             event.mBlockFace = (uint32_t) source.mFace;
             event.mBlocks = &affected;
+            event.mBlocksReadOnly = true;
             plugins.dispatch(event);
             source.setCancelled(event.mCancelled);
         });
@@ -161,7 +163,7 @@ void PluginBusEvents::hookBlock(PluginManager &plugins, EventBus &bus) {
                         event.mAmount = (double) source.mPower;
                         event.mPreviousAmount = (double) source.mPreviousPower;
                         plugins.dispatch(event);
-                        source.mPower = std::clamp((int) event.mAmount, 0, RedstoneSystem::MAX_SIGNAL);
+                        source.mPower = (int) std::clamp(event.mAmount, 0.0, (double) RedstoneSystem::MAX_SIGNAL);
                     });
 
     plugins.hookBus(plugins.hasSubscribers(FALCON_EVENT_PRESSURE_PLATE_UPDATE), before.mPressurePlateUpdate,
@@ -208,16 +210,24 @@ void PluginBusEvents::hookBlock(PluginManager &plugins, EventBus &bus) {
                         event.mPlayer = source.mPlayer;
                         event.mBlockPosition = source.mBlockPosition;
                         event.mAmount = source.mRadius;
+                        const std::string original = std::string("{\"breaks\":")
+                                                     + (source.mBreaksBlocks ? "true" : "false")
+                                                     + ",\"fire\":" + std::to_string(source.mFireChance) + "}";
+                        event.mCustomData = original;
                         plugins.dispatch(event);
                         source.setCancelled(event.mCancelled || !std::isfinite(event.mAmount) || event.mAmount < 0.0);
                         if (source.isCancelled())
                             return;
-                        source.mRadius = event.mAmount;
+                        // the same bound as an entity's explosion
+                        source.mRadius = std::min(event.mAmount, 128.0);
+                        if (event.mCustomData == original)
+                            return;
                         if (const auto data = json::parse(event.mCustomData); data != nullptr && data->isObject()) {
                             if (const auto *blocks = data->get("breaks");
                                 blocks != nullptr && blocks->mType == json::Value::Type::Boolean)
                                 source.mBreaksBlocks = blocks->mBoolean;
-                            if (const auto *fire = data->get("fire"); fire != nullptr && fire->isNumber())
+                            if (const auto *fire = data->get("fire");
+                                fire != nullptr && fire->isNumber() && std::isfinite(fire->number()))
                                 source.mFireChance = std::clamp(fire->number(), 0.0, 1.0);
                         }
                     });

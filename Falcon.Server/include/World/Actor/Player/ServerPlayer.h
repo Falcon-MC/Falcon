@@ -1406,8 +1406,10 @@ private:
 
     bool _isFacing(ServerNetworkHandler &owner, const Vector3f &targetFeet, float width, float height) const;
 
-    // the playerItemAttackEntity before event; true when a script cancelled the attack
-    bool _scriptsCancelAttack(ServerNetworkHandler &owner, Actor &target, const Vector3f *hitPosition);
+    // the attack before events, scripts then plugins; true when one cancelled the attack
+    bool _attackCancelled(ServerNetworkHandler &owner, Actor &target, const Vector3f *hitPosition);
+
+    void _emitHitEntity(ServerNetworkHandler &owner, Actor &target);
 
     bool _attackProjectile(ServerNetworkHandler &owner, ServerActor &target, const Vector3f *hitPosition,
                            bool checkReach);

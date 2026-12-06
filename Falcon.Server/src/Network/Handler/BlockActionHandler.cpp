@@ -961,6 +961,10 @@ void BlockActionHandler::startBreakingBlock(ServerNetworkHandler &owner, ServerP
     }
 
     owner.getScriptEngine().onEntityHitBlock(player, position, face);
+    if (owner.getEventBus().after().mPlayerHitBlock.hasSubscribers()) {
+        PlayerHitBlockAfterEvent event(player, position, face, state);
+        owner.getEventBus().after().mPlayerHitBlock.emit(event);
+    }
 
     const Block *punchedBlock = VanillaBlocks::fromIdentifier(state.mName);
     if (punchedBlock != nullptr && punchedBlock->onPunch(owner, player, position, state))
@@ -979,6 +983,10 @@ void BlockActionHandler::startBreakingBlock(ServerNetworkHandler &owner, ServerP
 
     player.startBreakingBlock(position, face, breakSpeed, owner.getCurrentTick());
     owner.getScriptEngine().onPlayerStartBreakingBlock(player, position, face);
+    if (owner.getEventBus().after().mPlayerStartBreakingBlock.hasSubscribers()) {
+        PlayerBreakingBlockAfterEvent event(player, position, face, 0.0);
+        owner.getEventBus().after().mPlayerStartBreakingBlock.emit(event);
+    }
 
     owner.broadcastLevelEvent(level, LevelEventPacket::Event::BlockStartBreak,
                               Vector3f((float) position.x + 0.5f, (float) position.y + 0.5f, (float) position.z + 0.5f),
@@ -1192,9 +1200,15 @@ void BlockActionHandler::stopBreakingBlock(ServerNetworkHandler &owner, ServerPl
         return;
 
     const Vector3i position = player.getBreakingBlockPosition();
-    if (cancelled)
+    if (cancelled) {
         owner.getScriptEngine().onPlayerCancelBreakingBlock(player, position, player.getBreakingFace(),
                                                             player.getBreakProgress());
+        if (owner.getEventBus().after().mPlayerCancelBreakingBlock.hasSubscribers()) {
+            PlayerBreakingBlockAfterEvent event(player, position, player.getBreakingFace(),
+                                                std::clamp(player.getBreakProgress(), 0.0, 1.0));
+            owner.getEventBus().after().mPlayerCancelBreakingBlock.emit(event);
+        }
+    }
     player.stopBreakingBlock();
 
     owner.broadcastLevelEvent(owner.getLevelFor(player), LevelEventPacket::Event::BlockStopBreak,
