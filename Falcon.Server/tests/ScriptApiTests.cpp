@@ -2332,6 +2332,8 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         engine.startup();
         EntityDefinitions::initialize();
         World &world = owner.getWorlds().getDefault();
+        // the opened world has generated the chunk its random seed spawns in, and an existing chunk wins the insert
+        world.getOverworld().dropChunk(0, 0);
         world.getOverworld().insertChunk(LevelChunk(0, 0));
         world.getOverworld().setBlock(Vector3i(0, 101, 5),
                                       VanillaBlocks::fromIdentifier("minecraft:oak_fence")->toBlockState(), false);
