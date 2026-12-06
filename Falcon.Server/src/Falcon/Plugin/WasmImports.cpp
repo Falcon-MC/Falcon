@@ -732,6 +732,8 @@ namespace {
                     returnPlayer(call, 8, destination == nullptr ? nullptr
                                  : api().serverSpawnSimulatedPlayer(name.c_str(), destination, position, call.f32(6),
                                                                     call.u32(7)));
+                    // an owned resource: the guest gave its handle away with the call
+                    call.plugin().dropLevel(call.u32(2));
                 }},
                 {"players", "player-is-simulated", "I:i", [](Call &call) {
                     FalconPlayer *target = player(call.u64(0));
@@ -2732,6 +2734,235 @@ namespace {
                             binding->mHasFirst ? &runEntityTick : nullptr,
                             binding->mHasSecond ? &runEntityInteract : nullptr, binding};
                     call.resultS32(api().registerCustomEntity(self(call), &descriptor) != 0);
+                }},
+
+                {"players", "player-allow-flight", "I:i", [](Call &call) {
+                    FalconPlayer *target = player(call.u64(0));
+                    call.resultS32(target != nullptr && api().playerAllowFlight(target) != 0);
+                }},
+                {"players", "player-set-allow-flight", "Ii:", [](Call &call) {
+                    if (FalconPlayer *target = player(call.u64(0)))
+                        api().playerSetAllowFlight(target, call.flag(1) ? 1 : 0);
+                }},
+                {"players", "player-is-flying", "I:i", [](Call &call) {
+                    FalconPlayer *target = player(call.u64(0));
+                    call.resultS32(target != nullptr && api().playerIsFlying(target) != 0);
+                }},
+                {"players", "player-set-flying", "Ii:", [](Call &call) {
+                    if (FalconPlayer *target = player(call.u64(0)))
+                        api().playerSetFlying(target, call.flag(1) ? 1 : 0);
+                }},
+                {"players", "player-set-visible-to", "IIi:", [](Call &call) {
+                    FalconPlayer *target = player(call.u64(0));
+                    FalconPlayer *viewer = player(call.u64(1));
+                    if (target != nullptr && viewer != nullptr)
+                        api().playerSetVisibleTo(target, viewer, call.flag(2) ? 1 : 0);
+                }},
+                {"players", "player-spawn-to", "II:", [](Call &call) {
+                    FalconPlayer *target = player(call.u64(0));
+                    FalconPlayer *viewer = player(call.u64(1));
+                    if (target != nullptr && viewer != nullptr)
+                        api().playerSpawnTo(target, viewer);
+                }},
+                {"players", "player-despawn-from", "IIi:", [](Call &call) {
+                    FalconPlayer *target = player(call.u64(0));
+                    FalconPlayer *viewer = player(call.u64(1));
+                    if (target != nullptr && viewer != nullptr)
+                        api().playerDespawnFrom(target, viewer, call.flag(2) ? 1 : 0);
+                }},
+                {"players", "player-is-spawned-to", "II:i", [](Call &call) {
+                    FalconPlayer *target = player(call.u64(0));
+                    FalconPlayer *viewer = player(call.u64(1));
+                    call.resultS32(target != nullptr && viewer != nullptr
+                                   && api().playerIsSpawnedTo(target, viewer) != 0);
+                }},
+                {"players", "player-scale", "I:f", [](Call &call) {
+                    FalconPlayer *target = player(call.u64(0));
+                    call.resultF32(target == nullptr ? 0.0f : api().playerScale(target));
+                }},
+                {"players", "player-set-scale", "If:i", [](Call &call) {
+                    FalconPlayer *target = player(call.u64(0));
+                    call.resultS32(finite(call, call.f32(1)) && target != nullptr
+                                   && api().playerSetScale(target, call.f32(1)) != 0);
+                }},
+
+                {"entities", "entity-teleport-with-rotation", "IiiFFFiFFF:i", [](Call &call) {
+                    FalconEntity *target = entity(call.u64(0));
+                    bool hasLevel = false;
+                    bool hasRotation = false;
+                    FalconVec3 position;
+                    FalconVec3 rotation{};
+                    if (!call.option(call.u32(1), hasLevel) || !vec3(call, 3, position)
+                        || !call.option(call.u32(6), hasRotation) || (hasRotation && !vec3(call, 7, rotation)))
+                        return;
+                    FalconLevel *destination = hasLevel ? level(call, 2) : nullptr;
+                    call.resultS32(target != nullptr && (!hasLevel || destination != nullptr)
+                                   && api().entityTeleportWithRotation(target, destination, position,
+                                                                       hasRotation ? &rotation : nullptr) != 0);
+                }},
+                {"entities", "item-entity-item", "Ii:", [](Call &call) {
+                    FalconEntity *target = entity(call.u64(0));
+                    returnItem(call, 1, target == nullptr ? nullptr : api().itemEntityItem(target), true);
+                }},
+                {"entities", "item-entity-pickup-delay", "I:i", [](Call &call) {
+                    FalconEntity *target = entity(call.u64(0));
+                    call.resultS32(target == nullptr ? 0 : api().itemEntityPickupDelay(target));
+                }},
+                {"entities", "item-entity-set-pickup-delay", "Ii:", [](Call &call) {
+                    if (FalconEntity *target = entity(call.u64(0)))
+                        api().itemEntitySetPickupDelay(target, call.s32(1));
+                }},
+
+                {"levels", "level-set-spawn-position", "iiii:i", [](Call &call) {
+                    FalconLevel *target = level(call, 0);
+                    call.resultS32(target != nullptr && api().levelSetSpawnPosition(target, blockPos(call, 1)) != 0);
+                }},
+                // option<block-layer-state>: discriminant byte, then name and states-json from offset 4
+                {"levels", "level-get-block-layer", "iiiiii:", [](Call &call) {
+                    FalconLevel *target = level(call, 0);
+                    const char *states = nullptr;
+                    const char *name = target == nullptr ? nullptr
+                                                         : api().levelGetBlockLayer(target, blockPos(call, 1),
+                                                                                    call.u32(4), &states);
+                    if (name == nullptr) {
+                        const uint8_t absent = 0;
+                        call.write(call.u32(5), &absent, 1);
+                        return;
+                    }
+                    // c api strings rotate in a ring the guest's allocator may reach: copy before lowering
+                    const std::string nameCopy(name);
+                    const std::string statesCopy(states == nullptr ? "" : states);
+                    uint32_t fields[5] = {1, 0, (uint32_t) nameCopy.size(), 0, (uint32_t) statesCopy.size()};
+                    if (call.lower(nameCopy.data(), nameCopy.size(), 1, fields[1])
+                        && call.lower(statesCopy.data(), statesCopy.size(), 1, fields[3]))
+                        call.write(call.u32(5), fields, sizeof(fields));
+                }},
+                {"levels", "level-set-block-layer", "iiiiiiiiii:i", [](Call &call) {
+                    FalconLevel *target = level(call, 0);
+                    std::string name;
+                    std::string states;
+                    bool hasStates = false;
+                    const bool read = call.string(5, name) && optionalString(call, 7, hasStates, states);
+                    call.resultS32(read && target != nullptr
+                                   && api().levelSetBlockLayer(target, blockPos(call, 1), call.u32(4), name.c_str(),
+                                                               hasStates ? states.c_str() : nullptr) != 0);
+                }},
+                {"levels", "level-spawn-item", "iFFFiiFFFii:", [](Call &call) {
+                    FalconLevel *target = level(call, 0);
+                    FalconItem *dropped = item(call, 4);
+                    FalconVec3 position;
+                    FalconVec3 motion{};
+                    bool hasMotion = false;
+                    if (!vec3(call, 1, position) || !call.option(call.u32(5), hasMotion)
+                        || (hasMotion && !vec3(call, 6, motion)))
+                        return;
+                    returnEntity(call, 10, target == nullptr || dropped == nullptr
+                                                   ? nullptr
+                                                   : api().levelSpawnItem(target, position, dropped,
+                                                                          hasMotion ? &motion : nullptr,
+                                                                          call.s32(9)));
+                }},
+                {"levels", "level-load-chunk", "iii:i", [](Call &call) {
+                    FalconLevel *target = level(call, 0);
+                    call.resultS32(target != nullptr && api().levelLoadChunk(target, call.s32(1), call.s32(2)) != 0);
+                }},
+
+                {"event", "event-set-teleport-level", "i:i", [](Call &call) {
+                    FalconEvent *current = event(call);
+                    FalconLevel *destination = level(call, 0);
+                    call.resultS32(current != nullptr && destination != nullptr
+                                   && api().eventSetTeleportLevel(current, destination) != 0);
+                }},
+                {"event", "event-resource-pack-count", ":i", [](Call &call) {
+                    FalconEvent *current = event(call);
+                    call.resultS32(current == nullptr ? 0 : (int32_t) api().eventResourcePackCount(current));
+                }},
+                // option<offered-resource-pack>: discriminant byte, the record from offset 8 (it holds a u64):
+                // five strings, the size at 40, the data list at 48
+                {"event", "event-resource-pack-at", "ii:", [](Call &call) {
+                    FalconEvent *current = event(call);
+                    FalconOfferedResourcePack pack{};
+                    if (current == nullptr || api().eventResourcePackAt(current, call.u32(0), &pack) == 0) {
+                        const uint8_t absent = 0;
+                        call.write(call.u32(1), &absent, 1);
+                        return;
+                    }
+                    if (pack.dataSize > 0x7fffffffu) {
+                        call.fail("resource pack too large for guest memory");
+                        return;
+                    }
+                    // the offer holds these until the event ends; the guest allocator cannot reach them
+                    const char *texts[5] = {pack.id, pack.name, pack.version, pack.contentKey, pack.sha256};
+                    uint8_t buffer[64] = {};
+                    buffer[0] = 1;
+                    for (size_t index = 0; index < 5; ++index) {
+                        const char *text = texts[index] == nullptr ? "" : texts[index];
+                        const uint32_t length = (uint32_t) std::strlen(text);
+                        uint32_t address = 0;
+                        if (!call.lower(text, length, 1, address))
+                            return;
+                        std::memcpy(buffer + 8 + index * 8, &address, 4);
+                        std::memcpy(buffer + 12 + index * 8, &length, 4);
+                    }
+                    std::memcpy(buffer + 48, &pack.size, 8);
+                    const auto dataLength = (uint32_t) pack.dataSize;
+                    uint32_t dataAddress = 0;
+                    if (!call.lower(pack.data, pack.data == nullptr ? 0 : dataLength, 1, dataAddress))
+                        return;
+                    std::memcpy(buffer + 56, &dataAddress, 4);
+                    std::memcpy(buffer + 60, &dataLength, 4);
+                    call.write(call.u32(1), buffer, sizeof(buffer));
+                }},
+                // list<resource-pack-offer-entry>: 36 bytes each, option<string> id at 0, option<archive> at 12
+                // (data list at 16, option<string> key at 24)
+                {"event", "event-replace-resource-pack-offer", "iii:i", [](Call &call) {
+                    constexpr uint32_t MAX_PACKS = 128;
+                    constexpr uint32_t MAX_BYTES = 128 * 1024 * 1024;
+                    constexpr uint32_t RECORD_SIZE = 36;
+                    FalconEvent *current = event(call);
+                    const uint32_t count = call.u32(1);
+                    if (current == nullptr || count > MAX_PACKS) {
+                        call.resultS32(0);
+                        return;
+                    }
+                    const uint8_t *list = guestList(call, call.u32(0), count, RECORD_SIZE);
+                    if (list == nullptr)
+                        return;
+
+                    uint32_t total = 0;
+                    std::vector<FalconResourcePackOfferEntry> entries(count);
+                    std::vector<std::string> ids(count);
+                    std::vector<std::string> keys(count);
+                    for (uint32_t index = 0; index < count; ++index) {
+                        const uint8_t *record = list + index * RECORD_SIZE;
+                        uint32_t fields[9];
+                        std::memcpy(fields, record, sizeof(fields));
+                        bool hasId = false;
+                        bool hasArchive = false;
+                        if (!call.option(record[0], hasId) || !call.option(record[12], hasArchive)
+                            || (hasId && !call.readString(fields[1], fields[2], ids[index])))
+                            return;
+                        FalconResourcePackOfferEntry &entry = entries[index];
+                        entry.id = hasId ? ids[index].c_str() : nullptr;
+                        if (!hasArchive)
+                            continue;
+
+                        const uint32_t size = fields[5];
+                        bool hasKey = false;
+                        if (size > MAX_BYTES - total) {
+                            call.resultS32(0);
+                            return;
+                        }
+                        const uint8_t *archive = guestList(call, fields[4], size, 1);
+                        if (archive == nullptr || !call.option(record[24], hasKey)
+                            || (hasKey && !call.readString(fields[7], fields[8], keys[index])))
+                            return;
+                        total += size;
+                        entry.archive = {reinterpret_cast<const char *>(archive), size,
+                                         hasKey ? keys[index].c_str() : nullptr};
+                    }
+                    call.resultS32(api().eventReplaceResourcePackOffer(current, entries.data(), count,
+                                                                       call.u32(2) != 0 ? 1 : 0) != 0);
                 }},
         };
     }

@@ -1139,6 +1139,80 @@ namespace {
         inventories.onClientRemoveWindow(window);
     }
 
+    // functions of package 1.0.7, the level a simulated player spawn takes, and a trap dropping registrations
+    void wasmParityAndTraps(const FalconServerApi &api, Fixture &fixture) {
+        constexpr char module[] = R"((module
+          (import "falcon:plugin/server@1.0.7" "find-player" (func $find (param i32 i32 i32)))
+          (import "falcon:plugin/levels@1.0.7" "server-level" (func $level (param i32 i32)))
+          (import "falcon:plugin/levels@1.0.7" "level-get-block-layer"
+            (func $layer (param i32 i32 i32 i32 i32 i32)))
+          (import "falcon:plugin/players@1.0.7" "player-set-scale" (func $setScale (param i64 f32) (result i32)))
+          (import "falcon:plugin/players@1.0.7" "player-scale" (func $scale (param i64) (result f32)))
+          (import "falcon:plugin/players@1.0.7" "server-spawn-simulated-player"
+            (func $spawn (param i32 i32 i32 f64 f64 f64 f32 i32 i32)))
+          (import "falcon:plugin/events@1.0.7" "subscribe" (func $subscribe (param i32 i32 i32) (result i64)))
+          (memory (export "memory") 1)
+          (data (i32.const 128) "Tester")
+          (data (i32.const 144) "Bot_9")
+          (global $next (mut i32) (i32.const 1024))
+          (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32)
+            (local $at i32)
+            (local.set $at (global.get $next))
+            (global.set $next (i32.add (global.get $next) (i32.add (local.get 3) (i32.const 8))))
+            (local.get $at))
+          (func (export "falcon:plugin/plugin@1.0.7#on-enable") (result i32)
+            (local $player i64)
+            (local $handle i32)
+            (call $find (i32.const 128) (i32.const 6) (i32.const 0))
+            (local.set $player (i64.load (i32.const 8)))
+            (if (i32.eqz (call $setScale (local.get $player) (f32.const 2)))
+              (then (return (i32.const 0))))
+            (if (f32.ne (call $scale (local.get $player)) (f32.const 2))
+              (then (return (i32.const 0))))
+            (call $level (i32.const 0) (i32.const 16))
+            (local.set $handle (i32.load (i32.const 20)))
+            (call $layer (local.get $handle) (i32.const 0) (i32.const 64) (i32.const 0) (i32.const 0) (i32.const 32))
+            (if (i32.ne (i32.load8_u (i32.const 32)) (i32.const 1))
+              (then (return (i32.const 0))))
+            (call $spawn (i32.const 144) (i32.const 5) (local.get $handle) (f64.const 4.5) (f64.const 100)
+              (f64.const 4.5) (f32.const 0) (i32.const 0) (i32.const 64))
+            (call $layer (local.get $handle) (i32.const 0) (i32.const 64) (i32.const 0) (i32.const 0) (i32.const 32))
+            (if (i32.ne (i32.load8_u (i32.const 32)) (i32.const 0))
+              (then (return (i32.const 0))))
+            (i64.ne (call $subscribe (i32.const 23) (i32.const 2) (i32.const 0)) (i64.const 0)))
+          (func (export "falcon:plugin/plugin@1.0.7#on-event") (param i64)
+            unreachable)))";
+        const auto root = ServerPaths::getRoot() / "wasm-parity";
+        const auto directory = root / "WasmParity";
+        std::filesystem::create_directories(directory);
+        std::ofstream(directory / "plugin.json")
+                << R"({"name":"WasmParity","version":"1.0.0","main":"parity.wasm","runtime":"wasm"})";
+        wasm_byte_vec_t wasm;
+        require(wasmtime_wat2wasm(module, sizeof(module) - 1, &wasm) == nullptr, "the parity module did not assemble");
+        std::ofstream(directory / "parity.wasm", std::ios::binary).write(wasm.data, (std::streamsize) wasm.size);
+        wasm_byte_vec_delete(&wasm);
+
+        ServerTickProbe::reserveSpawns(fixture.owner);
+        auto &plugins = fixture.owner.getPluginManager();
+        plugins.loadAll(root.string());
+        plugins.enableAll();
+        require(plugins.hasSubscribers(FALCON_EVENT_SERVER_TICK),
+                "the 1.0.7 module did not scale the player, read a block layer, give its level away and subscribe");
+        require(api.playerScale(fixture.playerHandle()) == 2.0f, "the Wasm scale did not reach the player");
+
+        PluginEvent tick;
+        tick.mType = FALCON_EVENT_SERVER_TICK;
+        plugins.dispatch(tick);
+        require(!plugins.hasSubscribers(FALCON_EVENT_SERVER_TICK), "a trapped Wasm plugin kept its subscription");
+        plugins.disableAll();
+
+        api.playerSetScale(fixture.playerHandle(), 1.0f);
+        if (FalconPlayer *bot = api.findPlayer("Bot_9")) {
+            api.playerRemoveSimulated(bot);
+            ServerTickProbe::removeSimulated(fixture.owner);
+        }
+    }
+
     void uniqueId(const FalconServerApi &api, Fixture &fixture) {
         fixture.player->setUniqueId(-4242);
         require(api.playerUniqueId(fixture.playerHandle()) == -4242, "the player's unique id was not the one they keep");
@@ -1545,6 +1619,7 @@ namespace {
         pluginResourcePacks(api, fixture);
         dropsAndTypes(api, fixture);
         pluginDrawnEntities(api, fixture);
+        wasmParityAndTraps(api, fixture);
     }
 }
 
