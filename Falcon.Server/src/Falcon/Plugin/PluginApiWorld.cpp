@@ -13,6 +13,8 @@
 #include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Falcon/Plugin/PluginApiHelpers.h"
+#include "Scripting/Binding/ScriptBlockActions.h"
+#include "World/Level/Block/BlockTags.h"
 #include "Protocol/Types/ItemStack.h"
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
@@ -20,6 +22,7 @@
 #include "World/Level/Block/BlockData.h"
 #include "World/Item/ItemData.h"
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <vector>
@@ -487,7 +490,127 @@ bool PluginWorldEventData::decodeBlock(const std::string &payload, BlockState &s
     return value != nullptr && decodeBlock(*value, state);
 }
 
+namespace {
+    // a NULL filter, or one from an older header, lets every block through
+    bool passes(const FalconBlockFilter *filter, const BlockState &state) {
+        if (filter == nullptr || filter->size < sizeof(FalconBlockFilter)
+            || (filter->typeCount == 0 && filter->tagCount == 0))
+            return true;
+        bool listed = false;
+        for (uint32_t index = 0; !listed && filter->types != nullptr && index < filter->typeCount; ++index)
+            listed = filter->types[index] != nullptr && withNamespace(filter->types[index]) == state.mName;
+        for (uint32_t index = 0; !listed && filter->tags != nullptr && index < filter->tagCount; ++index)
+            listed = filter->tags[index] != nullptr && BlockTags::has(state, filter->tags[index]);
+        return filter->exclude != 0 ? !listed : listed;
+    }
+
+    // keeps the loops away from int overflow and a plugin from walking billions of columns
+    constexpr int64_t MAX_REGION_SPAN = 65536;
+
+    struct Region {
+        Vector3i mLow;
+        Vector3i mHigh;
+
+        bool isBounded() const {
+            return (int64_t) mHigh.x - mLow.x < MAX_REGION_SPAN && (int64_t) mHigh.z - mLow.z < MAX_REGION_SPAN;
+        }
+    };
+
+    Region regionOf(const FalconBlockPos &from, const FalconBlockPos &to) {
+        return Region{Vector3i(std::min(from.x, to.x), std::min(from.y, to.y), std::min(from.z, to.z)),
+                      Vector3i(std::max(from.x, to.x), std::max(from.y, to.y), std::max(from.z, to.z))};
+    }
+
+    bool regionLoaded(Level &value, const Region &region) {
+        if (!region.isBounded() || region.mLow.y < value.getMinY() || region.mHigh.y > value.getMaxY())
+            return false;
+        for (int32_t x = region.mLow.x >> 4; x <= region.mHigh.x >> 4; ++x) {
+            for (int32_t z = region.mLow.z >> 4; z <= region.mHigh.z >> 4; ++z) {
+                if (!value.isChunkResident(x, z))
+                    return false;
+            }
+        }
+        return true;
+    }
+
+    // Dimension.fillBlocks: the filter picks the blocks replaced
+    int64_t levelFillBlocks(FalconLevel *handle, FalconBlockPos from, FalconBlockPos to, const char *name,
+                            const char *statesJson, const FalconBlockFilter *filter) {
+        BlockState state;
+        if (handle == nullptr || name == nullptr || !resolveState(withNamespace(name), statesJson, state))
+            return -1;
+        Level &target = *level(handle);
+        const Region region = regionOf(from, to);
+        if (!regionLoaded(target, region))
+            return -1;
+        int64_t placed = 0;
+        for (int32_t x = region.mLow.x; x <= region.mHigh.x; ++x) {
+            for (int32_t y = region.mLow.y; y <= region.mHigh.y; ++y) {
+                for (int32_t z = region.mLow.z; z <= region.mHigh.z; ++z) {
+                    const BlockState *current = target.peekBlockPtr(x, y, z);
+                    if (current == nullptr || !passes(filter, *current))
+                        continue;
+                    ScriptBlockActions::setBlock(owner(), target, x, y, z, state);
+                    placed++;
+                }
+            }
+        }
+        return placed;
+    }
+
+    int levelCloneBlocks(FalconLevel *handle, FalconBlockPos from, FalconBlockPos to, FalconBlockPos destination,
+                         FalconCloneMode mode, const FalconBlockFilter *filter) {
+        if (handle == nullptr || mode > FALCON_CLONE_MOVE || !regionOf(from, to).isBounded())
+            return 0;
+        static const ScriptBlockActions::CloneMode MODES[] = {ScriptBlockActions::CloneMode::Copy,
+                                                              ScriptBlockActions::CloneMode::Force,
+                                                              ScriptBlockActions::CloneMode::Move};
+        const ScriptBlockActions::CloneResult result = ScriptBlockActions::clone(
+                owner(), *level(handle), toVector3i(from), toVector3i(to), toVector3i(destination), MODES[mode],
+                [filter](const BlockState &state) { return passes(filter, state); });
+        return result == ScriptBlockActions::CloneResult::Done ? 1 : 0;
+    }
+
+    uint32_t levelGetBlocks(FalconLevel *handle, FalconBlockPos from, FalconBlockPos to,
+                            const FalconBlockFilter *filter, FalconBlockPos *positions, uint32_t capacity) {
+        if (handle == nullptr)
+            return 0;
+        Level &target = *level(handle);
+        const Region region = regionOf(from, to);
+        if (!region.isBounded())
+            return 0;
+        const int32_t low = std::max(region.mLow.y, target.getMinY());
+        const int32_t high = std::min(region.mHigh.y, target.getMaxY());
+        uint32_t count = 0;
+        for (int64_t x = region.mLow.x; x <= region.mHigh.x; ++x) {
+            for (int64_t z = region.mLow.z; z <= region.mHigh.z; ++z) {
+                if (!target.isChunkResident((int32_t) x >> 4, (int32_t) z >> 4))
+                    continue;
+                for (int32_t y = low; y <= high; ++y) {
+                    const BlockState *state = target.peekBlockPtr((int32_t) x, y, (int32_t) z);
+                    if (state == nullptr || !passes(filter, *state))
+                        continue;
+                    if (positions != nullptr && count < capacity)
+                        positions[count] = FalconBlockPos{(int32_t) x, y, (int32_t) z};
+                    count++;
+                }
+            }
+        }
+        return count;
+    }
+
+    int32_t levelLightLevel(FalconLevel *handle, FalconBlockPos position, int sky) {
+        if (handle == nullptr)
+            return -1;
+        return ScriptBlockActions::lightLevel(*level(handle), toVector3i(position), sky != 0);
+    }
+}
+
 void PluginServerApi::fillWorld(FalconServerApi &api) {
+    api.levelFillBlocks = &levelFillBlocks;
+    api.levelCloneBlocks = &levelCloneBlocks;
+    api.levelGetBlocks = &levelGetBlocks;
+    api.levelLightLevel = &levelLightLevel;
     api.serverLevel = &serverLevel;
     api.levelDimension = &levelDimension;
     api.levelName = &levelName;
