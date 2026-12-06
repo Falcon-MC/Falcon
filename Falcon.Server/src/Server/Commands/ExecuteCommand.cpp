@@ -375,6 +375,12 @@ bool ExecuteCommand::run(CommandOrigin &sender, Context context, const std::vect
             name = name.substr(name.find(':') + 1);
 
         World &world = mHandler.getWorldOf(context.mLevel);
+        // a turned-off Nether or End can't be entered, even by a command
+        if ((name == "nether" && !world.hasLevel(DimensionType::Nether))
+            || ((name == "the_end" || name == "end") && !world.hasLevel(DimensionType::TheEnd))) {
+            sendUsageError(sender);
+            return false;
+        }
         if (custom && world.hasLevel(customDimension))
             context.mLevel = &world.getLevel(customDimension);
         else if (name == "overworld")

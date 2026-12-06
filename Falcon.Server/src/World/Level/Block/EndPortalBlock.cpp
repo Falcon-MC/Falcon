@@ -55,9 +55,9 @@ void EndPortalBlock::onActorInside(ServerNetworkHandler &owner, Actor &actor, co
     if (actor.getPortalCooldown() > 0)
         return;
 
-    // enable-end off: the portal stays, it just leads nowhere; anyone already in the End can still leave
-    if (!owner.getProperties().getEnableEnd()
-        && owner.getLevelFor(actor).getDimensionType() != DimensionType::TheEnd)
+    // enable-end off: the portal stays, it just leads nowhere
+    Level &from = owner.getLevelFor(actor);
+    if (from.getDimensionType() != DimensionType::TheEnd && !owner.getWorldOf(from).hasLevel(DimensionType::TheEnd))
         return;
 
     actor.setLastPortalTick(owner.getCurrentTick());

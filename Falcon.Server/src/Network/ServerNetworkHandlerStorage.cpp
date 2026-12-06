@@ -94,8 +94,13 @@ void ServerNetworkHandler::_loadPlayerData(ServerPlayer &player) {
     player.resetFallDistance();
 
     World *savedWorld = mWorlds.find(data.getString(ServerPlayer::TAG_LEVEL, std::string()));
-    if (savedWorld != nullptr) {
+    if (savedWorld != nullptr && savedWorld->hasLevel(player.getDimension())) {
         player.moveToLevel(savedWorld->getLevel(player.getDimension()));
+    } else if (savedWorld != nullptr) {
+        // saved in a Nether or End that is now turned off: back to that world's spawn
+        player.setDimension(DimensionType::Overworld);
+        player.moveToLevel(savedWorld->getOverworld());
+        player.setPosition(savedWorld->getOverworld().getSpawnPositionForPlayer());
     } else {
         player.moveToLevel(defaultWorld.getOverworld());
         player.setPosition(defaultWorld.getOverworld().getSpawnPositionForPlayer());

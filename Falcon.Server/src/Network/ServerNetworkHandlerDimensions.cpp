@@ -295,6 +295,10 @@ void ServerNetworkHandler::changePlayerLevel(ServerPlayer &player, Level &destin
     if (player.isIn(destinationLevel))
         return;
 
+    // a turned-off Nether or End takes nobody in
+    if (!getWorldOf(destinationLevel).hasLevel(destinationLevel.getDimensionType()))
+        return;
+
     const DimensionType dimension = destinationLevel.getDimensionType();
     const bool sameDimension = player.getDimension() == dimension;
     const bool otherWorld = player.getWorldId() != destinationLevel.getWorldId();
