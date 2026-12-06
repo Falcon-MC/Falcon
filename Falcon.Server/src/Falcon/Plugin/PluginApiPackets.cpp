@@ -26,5 +26,5 @@ namespace {
 }
 
 void PluginServerApi::fillPackets(FalconServerApi &api) {
-    api.playerSendPacket = &playerSendPacket;
+    api.playerSendPacket = FALCON_API_GUARD(playerSendPacket);
 }

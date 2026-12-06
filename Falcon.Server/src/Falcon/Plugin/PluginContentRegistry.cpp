@@ -34,6 +34,29 @@ void PluginContentRegistry::addEntity(const std::string &identifier, const Entit
     (void) registration;
 }
 
+void PluginContentRegistry::removePlugin(const LoadedPlugin &plugin) {
+    for (auto &[identifier, entry]: mItems) {
+        if (entry.mPlugin == &plugin)
+            entry = ItemEntry{};
+    }
+    for (auto &[identifier, entry]: mBlocks) {
+        if (entry.mPlugin == &plugin) {
+            entry.mPlugin = nullptr;
+            entry.mOnInteract = nullptr;
+            entry.mOnBreak = nullptr;
+            entry.mUserData = nullptr;
+        }
+    }
+    for (auto &[identifier, entry]: mEntities) {
+        if (entry.mPlugin == &plugin) {
+            entry.mPlugin = nullptr;
+            entry.mOnTick = nullptr;
+            entry.mOnInteract = nullptr;
+            entry.mUserData = nullptr;
+        }
+    }
+}
+
 const PluginContentRegistry::ItemEntry *PluginContentRegistry::findItem(const std::string &identifier) const {
     const auto it = mItems.find(identifier);
     return it == mItems.end() ? nullptr : &it->second;

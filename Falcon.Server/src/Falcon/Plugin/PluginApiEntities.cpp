@@ -69,7 +69,7 @@ namespace {
     }
 
     const char *entityType(FalconEntity *target) {
-        return hold(entity(target)->getIdentifier());
+        return intern(entity(target)->getIdentifier());
     }
 
     uint64_t entityRuntimeId(FalconEntity *target) {
@@ -238,9 +238,13 @@ namespace {
             return;
         }
         ServerActor *actorValue = asActor(value);
-        if (actorValue == nullptr)
+        if (actorValue == nullptr) {
+            // a player leaves through playerKick or playerRemoveSimulated
+            PluginApiGuard::refuse("entityRemove", PluginApiGuard::Refusal::NotOwner);
             return;
+        }
 
+        // removed at the start of the next tick: erasing it now could break a loop over the actors
         const int64_t id = actorValue->getUniqueId();
         owner().postToMainThread([id] { owner().removeActor(id); });
     }
@@ -272,7 +276,16 @@ namespace {
     }
 
     void entitySetInvisible(FalconEntity *target, int invisible) {
-        entity(target)->getFlags().set(ActorFlag::Invisible, invisible != 0);
+        Actor *value = entity(target);
+        value->getFlags().set(ActorFlag::Invisible, invisible != 0);
+
+        if (ServerPlayer *playerValue = asPlayer(value)) {
+            owner()._sendEntityData(*playerValue);
+            return;
+        }
+
+        if (ServerActor *actorValue = asActor(value))
+            owner().syncActorFlags(*actorValue);
     }
 
     void entitySetOnFire(FalconEntity *target, uint32_t ticks) {
@@ -346,7 +359,7 @@ namespace {
 
     FalconItem *itemEntityItem(FalconEntity *target) {
         auto *item = dynamic_cast<ItemActor *>(entity(target));
-        return item == nullptr ? nullptr : toHandle(new ItemStack(item->getItem()));
+        return item == nullptr ? nullptr : copyOf(item->getItem());
     }
 
     int32_t itemEntityPickupDelay(FalconEntity *target) {
@@ -631,49 +644,49 @@ namespace {
 }
 
 void PluginServerApi::fillEntities(FalconServerApi &api) {
-    api.levelQueryEntities = &levelQueryEntities;
-    api.entityState = &entityState;
-    api.entityTriggerEvent = &entityTriggerEvent;
-    api.entityProperty = &entityProperty;
-    api.entitySetProperty = &entitySetProperty;
-    api.entityResetProperty = &entityResetProperty;
-    api.entityApplyImpulse = &entityApplyImpulse;
-    api.entityApplyKnockback = &entityApplyKnockback;
-    api.entityLookAt = &entityLookAt;
-    api.entitySetRotation = &entitySetRotation;
-    api.entityPlayAnimation = &entityPlayAnimation;
-    api.entityExecuteCommand = &entityExecuteCommand;
-    api.entitySetPluginDrawn = &entitySetPluginDrawn;
-    api.entityIsPluginDrawn = &entityIsPluginDrawn;
-    api.entitySetSize = &entitySetSize;
-    api.playerEntity = &playerEntity;
-    api.entityPlayer = &entityPlayer;
-    api.entityType = &entityType;
-    api.entityRuntimeId = &entityRuntimeId;
-    api.serverEntity = &serverEntity;
-    api.entityLevel = &entityLevel;
-    api.entityPosition = &entityPosition;
-    api.entityRotation = &entityRotation;
-    api.entityTeleport = &entityTeleport;
-    api.entityTeleportWithRotation = &entityTeleportWithRotation;
-    api.entityMotion = &entityMotion;
-    api.entitySetMotion = &entitySetMotion;
-    api.entityHealth = &entityHealth;
-    api.entityMaxHealth = &entityMaxHealth;
-    api.entitySetHealth = &entitySetHealth;
-    api.entityIsAlive = &entityIsAlive;
-    api.entityDamage = &entityDamage;
-    api.entityKill = &entityKill;
-    api.entityRemove = &entityRemove;
-    api.entityNameTag = &entityNameTag;
-    api.entitySetNameTag = &entitySetNameTag;
-    api.entityIsOnFire = &entityIsOnFire;
-    api.entitySetOnFire = &entitySetOnFire;
-    api.entityIsInvisible = &entityIsInvisible;
-    api.entitySetInvisible = &entitySetInvisible;
-    api.levelEntityCount = &levelEntityCount;
-    api.levelEntity = &levelEntity;
-    api.itemEntityItem = &itemEntityItem;
-    api.itemEntityPickupDelay = &itemEntityPickupDelay;
-    api.itemEntitySetPickupDelay = &itemEntitySetPickupDelay;
+    api.levelQueryEntities = FALCON_API_GUARD(levelQueryEntities);
+    api.entityState = FALCON_API_GUARD(entityState);
+    api.entityTriggerEvent = FALCON_API_GUARD(entityTriggerEvent);
+    api.entityProperty = FALCON_API_GUARD(entityProperty);
+    api.entitySetProperty = FALCON_API_GUARD(entitySetProperty);
+    api.entityResetProperty = FALCON_API_GUARD(entityResetProperty);
+    api.entityApplyImpulse = FALCON_API_GUARD(entityApplyImpulse);
+    api.entityApplyKnockback = FALCON_API_GUARD(entityApplyKnockback);
+    api.entityLookAt = FALCON_API_GUARD(entityLookAt);
+    api.entitySetRotation = FALCON_API_GUARD(entitySetRotation);
+    api.entityPlayAnimation = FALCON_API_GUARD(entityPlayAnimation);
+    api.entityExecuteCommand = FALCON_API_GUARD(entityExecuteCommand);
+    api.entitySetPluginDrawn = FALCON_API_GUARD(entitySetPluginDrawn);
+    api.entityIsPluginDrawn = FALCON_API_GUARD(entityIsPluginDrawn);
+    api.entitySetSize = FALCON_API_GUARD(entitySetSize);
+    api.playerEntity = FALCON_API_GUARD(playerEntity);
+    api.entityPlayer = FALCON_API_GUARD(entityPlayer);
+    api.entityType = FALCON_API_GUARD(entityType);
+    api.entityRuntimeId = FALCON_API_GUARD(entityRuntimeId);
+    api.serverEntity = FALCON_API_GUARD(serverEntity);
+    api.entityLevel = FALCON_API_GUARD(entityLevel);
+    api.entityPosition = FALCON_API_GUARD(entityPosition);
+    api.entityRotation = FALCON_API_GUARD(entityRotation);
+    api.entityTeleport = FALCON_API_GUARD(entityTeleport);
+    api.entityTeleportWithRotation = FALCON_API_GUARD(entityTeleportWithRotation);
+    api.entityMotion = FALCON_API_GUARD(entityMotion);
+    api.entitySetMotion = FALCON_API_GUARD(entitySetMotion);
+    api.entityHealth = FALCON_API_GUARD(entityHealth);
+    api.entityMaxHealth = FALCON_API_GUARD(entityMaxHealth);
+    api.entitySetHealth = FALCON_API_GUARD(entitySetHealth);
+    api.entityIsAlive = FALCON_API_GUARD(entityIsAlive);
+    api.entityDamage = FALCON_API_GUARD(entityDamage);
+    api.entityKill = FALCON_API_GUARD(entityKill);
+    api.entityRemove = FALCON_API_GUARD(entityRemove);
+    api.entityNameTag = FALCON_API_GUARD(entityNameTag);
+    api.entitySetNameTag = FALCON_API_GUARD(entitySetNameTag);
+    api.entityIsOnFire = FALCON_API_GUARD(entityIsOnFire);
+    api.entitySetOnFire = FALCON_API_GUARD(entitySetOnFire);
+    api.entityIsInvisible = FALCON_API_GUARD(entityIsInvisible);
+    api.entitySetInvisible = FALCON_API_GUARD(entitySetInvisible);
+    api.levelEntityCount = FALCON_API_GUARD(levelEntityCount);
+    api.levelEntity = FALCON_API_GUARD(levelEntity);
+    api.itemEntityItem = FALCON_API_GUARD(itemEntityItem);
+    api.itemEntityPickupDelay = FALCON_API_GUARD(itemEntityPickupDelay);
+    api.itemEntitySetPickupDelay = FALCON_API_GUARD(itemEntitySetPickupDelay);
 }

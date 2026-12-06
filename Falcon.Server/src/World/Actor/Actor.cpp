@@ -12,6 +12,7 @@
 #include "World/Item/ItemEnchantments.h"
 #include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Core/Threading/LiveSet.h"
 
 #include <entt/entity/handle.hpp>
 #include <entt/entity/registry.hpp>
@@ -68,6 +69,12 @@ namespace {
     const int DIFFICULTY_EASY = 1;
     const int DIFFICULTY_NORMAL = 2;
     const int DIFFICULTY_HARD = 3;
+
+    // never freed: an actor owned by a static can outlive any static set
+    LiveSet<Actor> &liveActors() {
+        static auto *actors = new LiveSet<Actor>();
+        return *actors;
+    }
 }
 
 const float Actor::EXHAUSTION_PER_UNIT = 4.0f;
@@ -76,10 +83,17 @@ const float Actor::FALL_DAMAGE_THRESHOLD = 3.0f;
 Actor::Actor(uint64_t runtimeId)
         : mRuntimeId(runtimeId), mUniqueId((int64_t) runtimeId),
           mDetachedActorState(std::make_shared<StateBacking>(*this)),
-          mLevelEntity(entt::null) {}
+          mLevelEntity(entt::null) {
+    liveActors().add(this);
+}
 
 Actor::~Actor() {
+    liveActors().remove(this);
     _releaseLevelEntity();
+}
+
+bool Actor::exists(const Actor *actor) {
+    return liveActors().contains(actor);
 }
 
 void Actor::setOnFire(bool onFire) {
