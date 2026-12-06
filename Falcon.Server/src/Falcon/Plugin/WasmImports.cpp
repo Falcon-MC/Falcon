@@ -3006,6 +3006,7 @@ namespace {
                     }
                     call.resultS32(api().eventReplaceResourcePackOffer(current, entries.data(), count,
                                                                        call.u32(2) != 0 ? 1 : 0) != 0);
+                }},
                 {"entities", "entity-state", "Ii:i", [](Call &call) {
                     FalconEntity *target = entity(call.u64(0));
                     call.resultS32(target == nullptr ? -1 : api().entityState(target, call.u32(1)));
