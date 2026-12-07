@@ -2129,6 +2129,12 @@ EntityDataMap ServerNetworkHandler::_buildPlayerData(ServerPlayer &player) {
         metadata.mEntries.push_back(std::move(name));
     }
 
+    EntityDataEntry alwaysShowNameTag;
+    alwaysShowNameTag.mId = ActorFlags::ALWAYS_SHOW_NAME_TAG_DATA_ID;
+    alwaysShowNameTag.mFormat = EntityDataFormat::Byte;
+    alwaysShowNameTag.mByteValue = 1;
+    metadata.mEntries.push_back(alwaysShowNameTag);
+
     EntityDataEntry flags;
     flags.mId = ActorFlags::FLAGS_DATA_ID;
     flags.mFormat = EntityDataFormat::Long;
