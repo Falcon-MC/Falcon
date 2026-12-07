@@ -18,6 +18,7 @@ bool ActorFlags::get(ActorFlag flag) const {
 }
 
 void ActorFlags::applyPlayerDefaults() {
+    set(ActorFlag::CanShowName, true);
     set(ActorFlag::CanWalk, true);
     set(ActorFlag::CanClimb, true);
     set(ActorFlag::Breathing, true);
