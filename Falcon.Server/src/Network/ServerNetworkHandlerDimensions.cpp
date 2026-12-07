@@ -347,22 +347,24 @@ void ServerNetworkHandler::changePlayerLevel(ServerPlayer &player, Level &destin
         player.setAwaitingDimensionAck(true);
     }
 
+    ChunkStreamState &stream = player.getChunkStreamState();
+    ChunkStreamState nextStream;
+    nextStream.mSendTick = stream.mSendTick;
+    nextStream.mSendsThisTick = stream.mSendsThisTick;
+    nextStream.mRadius = stream.mRadius;
+    // the client keeps the seed from login; only the foreign chunks it received can be stale on return
+    const uint32_t terrainOrigin = stream.mTerrainOriginWorld.value_or(previous.getWorldId());
+    nextStream.mTerrainOriginWorld = terrainOrigin;
+    if (sameDimension && otherWorld && destinationLevel.getWorldId() == terrainOrigin
+        && getProperties().getClientSideChunkGenerationEnabled())
+        nextStream.mTerrainRefresh = player.getSentChunks();
+
     const bool spawnReady = player.hasSpawnChunksReady();
     player.resetChunkStreaming();
     if (sameDimension)
         player.setSpawnChunksReady(spawnReady);
     BlockActionHandler::invalidateViewerBatch();
-    ChunkStreamState &stream = player.getChunkStreamState();
-    const uint64_t sendTick = stream.mSendTick;
-    const unsigned sendsThisTick = stream.mSendsThisTick;
-    const int32_t radius = stream.mRadius;
-    // a world switch keeps the seed from login on the client
-    const bool forceServerTerrain = stream.mForceServerTerrain || otherWorld;
-    stream = ChunkStreamState();
-    stream.mSendTick = sendTick;
-    stream.mSendsThisTick = sendsThisTick;
-    stream.mRadius = radius;
-    stream.mForceServerTerrain = forceServerTerrain;
+    stream = std::move(nextStream);
 
     player.setPosition(destination);
     player.clearPendingMove();

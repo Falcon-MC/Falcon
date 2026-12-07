@@ -137,6 +137,61 @@ namespace {
                 "a real dimension change lost its acknowledgement");
     }
 
+    void returningToTerrainOriginRefreshesOnlyForeignChunks() {
+        ServerNetworkHandler owner("World transfer with client generation", "", 1);
+        PropertiesSettings settings = owner.getProperties();
+        settings.setProperty("client-side-chunk-generation-enabled", "true");
+        settings.setProperty("client-side-chunk-generation-server-structures", "");
+        settings.setProperty("tick-distance", "4");
+        owner.setProperties(settings);
+
+        Level &source = owner.getWorlds().add("OriginGenerated", 14, 1).getOverworld();
+        Level &foreign = owner.getWorlds().add("SecondGenerated", 14, 2).getOverworld();
+
+        const NetworkIdentifier id("world-transfer-client-generation", 912);
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 9120, nullptr).first->second;
+        const Vector3f position(16008.0f, 100.0f, 16008.0f);
+        const int64_t foreignChunk = ChunkStreamHandler::packChunk(1012, 1000);
+        const int64_t freshChunk = ChunkStreamHandler::packChunk(1013, 1000);
+        player.moveToLevel(source);
+        player.setPosition(position);
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.setSpawnChunksReady(true);
+        player.setServerBuildRatio(0.0f);
+        ChunkStreamState &stream = player.getChunkStreamState();
+        stream.mRadius = 14;
+
+        owner.changePlayerLevel(player, foreign, position);
+        ChunkStreamHandler::dropPendingChunks(stream);
+        stream.mSendQueue = {foreignChunk};
+        ChunkStreamHandler::admitQueuedChunks(owner, player, 0);
+        require(stream.mSendQueue == std::vector<int64_t>{foreignChunk},
+                "the foreign world left an outer chunk to the login seed");
+        player.rememberSentChunk(foreignChunk);
+
+        owner.changePlayerLevel(player, source, position);
+        require(stream.mTerrainRefresh.contains(foreignChunk),
+                "the return should refresh just the chunks previously sent from the foreign world");
+        require(!source.isChunkPopulated(1012, 1000), "the return did not exercise a cold chunk");
+
+        ChunkStreamHandler::dropPendingChunks(stream);
+        stream.mSendQueue = {freshChunk};
+        ChunkStreamHandler::admitQueuedChunks(owner, player, 0);
+        require(stream.mClientBuilt == std::vector<int64_t>{freshChunk},
+                "the server kept building untouched outer chunks after the return");
+
+        stream.mSendQueue = {foreignChunk};
+        ChunkStreamHandler::admitQueuedChunks(owner, player, 0);
+        require(stream.mSendQueue == std::vector<int64_t>{foreignChunk},
+                "the client was allowed to reuse a cold, previously foreign chunk");
+
+        source.insertChunk(LevelChunk(1012, 1000)).setPopulated(true);
+        ServerTickProbe::nextChunkStreamTick(owner);
+        ChunkStreamHandler::tick(owner, player);
+        require(player.getSentChunks().contains(foreignChunk) && stream.mTerrainRefresh.empty(),
+                "the server did not replace the foreign chunk with terrain from the login world");
+    }
+
     void populatedChunkSendsWithoutResidentNeighbours() {
         ServerNetworkHandler owner("Single populated chunk", "", 1);
         Level &level = owner.getWorlds().getDefault().getOverworld();
@@ -343,6 +398,7 @@ int main() {
         require(grant(handler, id, player, 64) == 32, "a request beyond view-distance was not brought back to it");
         require(grant(handler, id, player, 2) == 5, "a request under 5 chunks was not raised to 5");
         transferBetweenWorlds(handler);
+        returningToTerrainOriginRefreshesOnlyForeignChunks();
         flyingSendsEachChunkOnce();
         populatedChunkSendsWithoutResidentNeighbours();
         saturatedGenerationGivesPlayersATurn(false);

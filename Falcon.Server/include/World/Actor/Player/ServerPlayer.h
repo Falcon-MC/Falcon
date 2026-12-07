@@ -924,7 +924,6 @@ public:
         mAwaitingDimensionAck = awaiting;
     }
 
-    // a world change inside one dimension sent an intermediate dimension; the real one follows the ack
     void consumeOneHeldItem();
 
     bool isSleeping() const {
