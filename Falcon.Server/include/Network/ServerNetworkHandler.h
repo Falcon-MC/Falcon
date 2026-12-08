@@ -47,6 +47,7 @@
 #include "Protocol/Packets/LoginPacket.h"
 
 #include <array>
+#include <atomic>
 #include <map>
 #include <cmath>
 #include <functional>
@@ -1516,6 +1517,10 @@ private:
     std::unordered_map<NetworkIdentifier, PacketRateLimiter, NetworkIdentifier::Hasher> mRateLimiters;
     // the message a player was disconnected with, kept until the connection closes
     std::unordered_map<NetworkIdentifier, std::string, NetworkIdentifier::Hasher> mLeaveReasons;
+    // connections not logged in yet, with the tick they are dropped at
+    std::unordered_map<NetworkIdentifier, int64_t, NetworkIdentifier::Hasher> mLoginDeadlines;
+    // written each tick, read by the transport thread when a connection asks in
+    std::atomic<int> mAuthenticatedConnections{0};
     ClientProbeTracker mClientProbes;
 
     // a client the attestation service asked to remove, kept until it has said what platform it is on

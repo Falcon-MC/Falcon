@@ -45,6 +45,8 @@ namespace {
     const size_t MAX_BUFFERED_SIGNALS = 256;
     const size_t MAX_BUFFERED_CANDIDATES = 32;
     const size_t MAX_CANDIDATE_LENGTH = 1024;
+    // a client batch is refused past 8 MiB once read: the message carrying it has no reason to be larger
+    const size_t MAX_CLIENT_MESSAGE_SIZE = 8 * 1024 * 1024 + 1024;
     const char *IDENTITY_KEY_FILE = "nethernet-identity.pem";
 
     struct CandidateSubnet {
@@ -640,6 +642,7 @@ bool NetherNetInstance::_negotiateOffer(const std::string &networkID, const std:
     const std::shared_ptr<nethernet::Connection> connection =
             std::make_shared<nethernet::Connection>(id, peerConnection);
 
+    connection->setMaxInboundSize(MAX_CLIENT_MESSAGE_SIZE);
     connection->setRemoteFingerprint(remoteFingerprints.front().mValue);
     connection->setRemoteOffer(offer);
     connection->setRemoteRequest(nethernet::SignalingServer::currentRequestHeaders());
