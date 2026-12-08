@@ -20,6 +20,7 @@
 #include "World/Level/Storage/FalconDataVersion.h"
 #include "World/Level/Level.h"
 #include "Network/Handler/InventoryHandler.h"
+#include "Network/Handler/MovementHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/AnimatePacket.h"
 #include "Protocol/Packets/CameraInstructionPacket.h"
@@ -310,26 +311,11 @@ bool ServerPlayer::_isFacing(ServerNetworkHandler &owner, const Vector3f &target
     return (look.x * toTarget.x + look.y * toTarget.y + look.z * toTarget.z) / length >= threshold;
 }
 
-bool ServerPlayer::_attackCancelled(ServerNetworkHandler &owner, Actor &target, const Vector3f *hitPosition) {
-    // the aim runs from the server-side eye to the client's hit position
-    Vector3f aim;
-    bool aimed = false;
-    if (hitPosition != nullptr && std::isfinite(hitPosition->x) && std::isfinite(hitPosition->y)
-        && std::isfinite(hitPosition->z)) {
-        const Vector3f delta(hitPosition->x - getPosition().x, hitPosition->y - (getPosition().y + getEyeHeight()),
-                             hitPosition->z - getPosition().z);
-        const float length = std::sqrt(delta.x * delta.x + delta.y * delta.y + delta.z * delta.z);
-        if (length > 0.0f) {
-            aim = Vector3f(delta.x / length, delta.y / length, delta.z / length);
-            aimed = true;
-        }
-    }
-    const bool cancelled = owner.getScriptEngine().beforePlayerItemAttackEntity(*this, target, aimed ? &aim : nullptr);
+bool ServerPlayer::_attackCancelled(ServerNetworkHandler &owner, Actor &target) {
     EventSignal<PlayerAttackEntityBeforeEvent> &attack = owner.getEventBus().before().mPlayerAttackEntity;
     if (!attack.hasSubscribers())
-        return cancelled;
+        return false;
     PlayerAttackEntityBeforeEvent event(*this, target, getInventory().getItemInHand());
-    event.setCancelled(cancelled);
     attack.emit(event);
     return event.isCancelled();
 }
@@ -343,8 +329,7 @@ void ServerPlayer::_emitHitEntity(ServerNetworkHandler &owner, Actor &target) {
 }
 
 // a punched projectile: shulker bullets break, fireballs and wind charges fly back the way the player looks
-bool ServerPlayer::_attackProjectile(ServerNetworkHandler &owner, ServerActor &target, const Vector3f *hitPosition,
-                                     bool checkReach) {
+bool ServerPlayer::_attackProjectile(ServerNetworkHandler &owner, ServerActor &target, bool checkReach) {
     auto *projectile = dynamic_cast<ProjectileActor *>(&target);
     if (projectile == nullptr)
         return false;
@@ -355,13 +340,12 @@ bool ServerPlayer::_attackProjectile(ServerNetworkHandler &owner, ServerActor &t
     const ActorSize size = target.getSize();
     if (checkReach && !_isFacing(owner, target.getPosition(), size.mWidth, size.mHeight))
         return false;
-    if (_attackCancelled(owner, target, hitPosition))
+    if (_attackCancelled(owner, target))
         return false;
     return projectile->onMeleeHit(owner, *this);
 }
 
-bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRuntimeId, const Vector3f *hitPosition,
-                               bool checkReach) {
+bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRuntimeId, bool checkReach) {
     ActorEventPacket swing;
     swing.mRuntimeActorId = getRuntimeId();
     swing.mEventId = (uint8_t) EntityEventType::ArmSwing;
@@ -389,7 +373,7 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
             if (target.getRuntimeId() != targetRuntimeId || !target.isAlive() || !target.sharesLevelWith(*this))
                 continue;
             if (target.isProjectile())
-                return _attackProjectile(owner, target, hitPosition, checkReach);
+                return _attackProjectile(owner, target, checkReach);
 
             const Vector3f actorDelta(target.getPosition().x - getPosition().x,
                                       target.getPosition().y - getPosition().y,
@@ -404,7 +388,7 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
                 return false;
 
             owner.getScriptEngine().onPlayerSwingStart(*this, "Attack");
-            if (_attackCancelled(owner, target, hitPosition))
+            if (_attackCancelled(owner, target))
                 return false;
             owner.getScriptEngine().onEntityHitEntity(*this, target);
             _emitHitEntity(owner, target);
@@ -470,7 +454,7 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
         return false;
 
     owner.getScriptEngine().onPlayerSwingStart(*this, "Attack");
-    if (_attackCancelled(owner, *victim, hitPosition))
+    if (_attackCancelled(owner, *victim))
         return false;
     owner.getScriptEngine().onEntityHitEntity(*this, *victim);
     _emitHitEntity(owner, *victim);
@@ -776,6 +760,8 @@ void ServerPlayer::tickSpinAttack(ServerNetworkHandler &owner) {
 
 void ServerPlayer::teleport(ServerNetworkHandler &owner, const Vector3f &position, MovePlayerTeleportationCause cause) {
     Actor::teleport(position);
+    // the destination decides the ground: a player grounded before is not assumed grounded after
+    setOnGround(MovementHandler::checkLoadedGroundState(owner.getLevelFor(*this), position, this));
     markTeleported();
     clearPendingMove();
 

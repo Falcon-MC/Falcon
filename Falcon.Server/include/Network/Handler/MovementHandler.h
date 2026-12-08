@@ -25,6 +25,9 @@ public:
     static bool checkGroundState(Level &level, const Vector3f &previousFeet, const Vector3f &feetPosition,
                                  const Actor *actor = nullptr);
 
+    // false where a chunk under the body isn't loaded: the probe would generate it on the tick thread
+    static bool checkLoadedGroundState(Level &level, const Vector3f &feetPosition, const Actor *actor);
+
     static bool tickFluidEffects(ServerNetworkHandler &owner, ServerPlayer &player);
 
     // one air per tick with eyes in water, a drowning hit every 20 ticks once empty; turtle helmet: 200 ticks

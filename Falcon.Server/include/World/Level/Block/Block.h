@@ -171,6 +171,11 @@ public:
         return false;
     }
 
+    // the game's jukebox_playlist_source: a jukebox right below plays the music discs of its single container
+    virtual bool isJukeboxPlaylistSource() const {
+        return false;
+    }
+
     virtual bool isLeaves() const {
         return false;
     }

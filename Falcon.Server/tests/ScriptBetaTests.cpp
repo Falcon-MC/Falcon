@@ -55,19 +55,14 @@ import { world, system, BlockBoundingBoxUtils, BlockVolume, ListBlockVolume, Poi
 const r = {};
 const log = (line) => { r.events = (r.events || "") + line + ";"; };
 const save = () => world.setDynamicProperty("beta", JSON.stringify(r));
-const round = (v) => Math.round(v * 100) / 100;
 
 world.beforeEvents.playerPlaceBlock.subscribe((e) => {
     log("place:" + e.permutationToPlace.type.id + ":" + e.face + ":" + e.faceLocation.x + ":" + e.block.x + ","
         + e.block.y + "," + e.block.z + ":" + e.player.name + ":" + e.dimension.id);
     e.cancel = e.permutationToPlace.type.id === "minecraft:dirt";
 });
-world.beforeEvents.playerItemAttackEntity.subscribe((e) => {
-    const aim = e.aimDirection === undefined ? "none"
-        : round(e.aimDirection.x) + "," + round(e.aimDirection.y) + "," + round(e.aimDirection.z);
-    log("attack:" + e.target.typeId + ":" + (e.itemStack === undefined ? "empty" : e.itemStack.typeId) + ":" + aim);
-    e.cancel = true;
-});
+// the 26.70 beta dropped the item attack before event
+r.itemAttack = String(world.beforeEvents.playerItemAttackEntity);
 world.afterEvents.playerUseNameTag.subscribe((e) => {
     log("named:" + e.entityNamed.typeId + ":" + e.newName + ":" + String(e.previousName) + ":" + e.player.name);
 });
@@ -240,11 +235,6 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         MobActor *mob = dynamic_cast<MobActor *>(cow);
         require(mob != nullptr, "no fixture cow");
         mob->startDefinition(owner);
-        const float health = cow->getHealth();
-        // eye at 101.62: the hit is straight ahead along z
-        const Vector3f hit(0.5f, 101.62f, 2.5f);
-        require(!player.attackActor(owner, cow->getRuntimeId(), &hit) && cow->getHealth() == health,
-                "a cancelled attack still hurt the cow");
 
         ItemStack tag = owner.createItemStack("minecraft:name_tag", 1);
         Tag display = Tag::ofCompound();
@@ -289,9 +279,9 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         expect(*r, "events",
                "place:minecraft:stone:Up:0.25:1,100,2:Alex:minecraft:overworld;"
                "place:minecraft:dirt:Up:0.25:1,100,2:Alex:minecraft:overworld;"
-               "attack:minecraft:cow:empty:0,0,1;"
                "named:minecraft:cow:Bessie:undefined:Alex;named:minecraft:cow:Daisy:Bessie:Alex;"
                "beforeChat:hi:Sam;chat:hi:Sam;beforeChat:stop:Sam;");
+        expect(*r, "itemAttack", "undefined");
         expect(*r, "weather", "Clear,Clear,Rain,Thunder");
         expect(*r, "netherWeather", "Clear");
         expect(*r, "waypoints", "Everyone");
