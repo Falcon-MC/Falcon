@@ -37,6 +37,24 @@ namespace {
         return buffer.str();
     }
 
+    // a "major.minor.patch" format version at least the one given, each number compared in turn
+    bool formatAtLeast(const json::Value *version, int32_t major, int32_t minor, int32_t patch) {
+        if (version == nullptr || !version->isString())
+            return false;
+
+        std::istringstream parts(version->mString);
+        const int32_t wanted[3] = {major, minor, patch};
+        for (const int32_t number: wanted) {
+            int32_t found = 0;
+            if (!(parts >> found))
+                found = 0;
+            if (found != number)
+                return found > number;
+            parts.ignore(1);
+        }
+        return true;
+    }
+
     std::string qualify(const std::string &identifier) {
         if (identifier.find(':') != std::string::npos)
             return identifier;
@@ -742,6 +760,9 @@ void CustomContentRegistry::_loadPackItems(const std::string &packPath, ItemDefi
                 definition.mCreativeGroup = menuCategory->get("group")->string();
         }
 
+        // an unset minimum_critical_power is -1 from format 1.26.70, no critical hit at all
+        if (formatAtLeast(root->get("format_version"), 1, 26, 70))
+            definition.mMinimumCriticalPower = -1.0f;
         readItemComponents(definition, item->get("components"));
 
         if (definition.mIcon.empty())
