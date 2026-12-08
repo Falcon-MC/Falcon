@@ -20,6 +20,7 @@
 #include "World/Level/Storage/FalconDataVersion.h"
 #include "World/Level/Level.h"
 #include "Network/Handler/InventoryHandler.h"
+#include "Network/Handler/MovementHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/AnimatePacket.h"
 #include "Protocol/Packets/CameraInstructionPacket.h"
@@ -776,6 +777,8 @@ void ServerPlayer::tickSpinAttack(ServerNetworkHandler &owner) {
 
 void ServerPlayer::teleport(ServerNetworkHandler &owner, const Vector3f &position, MovePlayerTeleportationCause cause) {
     Actor::teleport(position);
+    // the destination decides the ground: a player grounded before is not assumed grounded after
+    setOnGround(MovementHandler::checkLoadedGroundState(owner.getLevelFor(*this), position, this));
     markTeleported();
     clearPendingMove();
 

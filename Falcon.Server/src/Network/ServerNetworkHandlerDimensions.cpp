@@ -383,6 +383,8 @@ void ServerNetworkHandler::changePlayerLevel(ServerPlayer &player, Level &destin
         return;
     }
 
+    // a spyglass or any other use held through the portal ends with the dimension change, as on the client
+    stopItemUse(player);
     _sendDimensionChange(player, dimension, destination);
     ChunkStreamHandler::handleTeleport(*this, player);
     mScriptEngine.onPlayerDimensionChange(player, previous, fromLocation, destinationLevel, destination);
