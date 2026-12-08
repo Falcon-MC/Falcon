@@ -24,4 +24,6 @@ private:
     static bool shouldFreeze(Level &level, const Vector3i &position);
 
     static bool shouldSnow(Level &level, const Vector3i &position);
+
+    static bool shouldSnowlog(Level &level, const Vector3i &position);
 };

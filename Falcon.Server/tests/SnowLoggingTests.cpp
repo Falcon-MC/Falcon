@@ -10,8 +10,11 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Inventory/PlayerInventory.h"
 #include "World/Level/Block/BlockPrecipitation.h"
+#include "World/Level/Block/Systems/PrecipitationSystem.h"
+#include "World/Level/BlockTickingQueue.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
+#include "World/Level/LevelGen/Biome/BiomeIds.h"
 #include "World/Level/World.h"
 
 #include <chrono>
@@ -97,6 +100,35 @@ namespace {
         require(ordinarySnow.mName == "minecraft:snow_layer", "snow placement on a solid block changed");
         require(level.getBlockState(stone.x, stone.y, stone.z).mName == "minecraft:stone",
                 "ordinary snow placement changed its support block");
+
+        // falling snow covers a snowloggable plant in its own block, the plant kept in the second layer
+        level.dropChunk(1, 0);
+        LevelChunk &cold = level.insertChunk(LevelChunk(1, 0));
+        cold.setPopulated(true);
+        cold.setBiome((uint32_t) BiomeIds::ICE_PLAINS);
+        for (int32_t x = 16; x < 32; ++x) {
+            for (int32_t z = 0; z < 16; ++z) {
+                level.setBlockState(x, 99, z, BlockState("minecraft:grass_block"));
+                level.setBlockState(x, 100, z, BlockState("minecraft:poppy"));
+            }
+        }
+        level.setActiveColumns({BlockTickingQueue::column(1, 0)});
+        level.setRainingState(true);
+        int32_t covered = 0;
+        for (int32_t tick = 0; tick < 400 && covered == 0; ++tick) {
+            PrecipitationSystem::tick(owner, level);
+            for (int32_t x = 16; x < 32; ++x) {
+                for (int32_t z = 0; z < 16; ++z) {
+                    require(level.getBlockState(x, 101, z).mName == "minecraft:air", "snow fell on top of a poppy");
+                    if (level.getBlockState(x, 100, z).mName != "minecraft:snow_layer")
+                        continue;
+                    require(level.getBlockStateAtLayer(x, 100, z, 1).mName == "minecraft:poppy",
+                            "falling snow replaced the poppy");
+                    ++covered;
+                }
+            }
+        }
+        require(covered > 0, "falling snow never covered a poppy");
     }
 }
 
