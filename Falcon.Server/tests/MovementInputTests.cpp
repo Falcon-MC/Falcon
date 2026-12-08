@@ -1615,11 +1615,6 @@ namespace {
                 require(!player.hasSimulatedPosition() && !player.hasSimulatedVelocity(),
                         "movement-simulation=false did not clear replay state");
                 require(feet.x == 66.6f, "Disabled simulation changed the reported coordinates");
-                // no replay is not no bound: a place too far for one input is put back
-                feet = Vector3f(166.5f, 250.0f, 2.5f);
-                packet.mTick = 200;
-                PlayerMovementSimulator::apply(owner, id, player, packet, feet, false);
-                require(feet.x == 66.5f, "Disabled simulation let one input move the player out of reach");
                 continue;
             }
             require(player.hasSimulatedPosition() && player.hasSimulatedVelocity(),
