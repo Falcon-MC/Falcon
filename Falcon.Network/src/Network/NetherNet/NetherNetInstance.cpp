@@ -462,7 +462,7 @@ bool NetherNetInstance::_negotiateOffer(const std::string &networkID, const std:
     const std::vector<nethernet::Fingerprint> remoteFingerprints = nethernet::Description::parseFingerprints(offer);
 
     if (remoteFingerprints.empty()) {
-        LOG_WARN(LogAreaID::Network, "NetherNet offer has no a=fingerprint line, rejecting identity assertion");
+        LOG_WARN(LogAreaID::Network, "NetherNet offer has no single usable a=fingerprint line, rejecting it");
         errorCode = nethernet::ErrorCodeFailedToSetRemoteDescription;
         return false;
     }
