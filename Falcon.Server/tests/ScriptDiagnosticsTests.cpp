@@ -1,5 +1,6 @@
 #include "Core/Json/Json.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/ProtocolInfo.h"
 #include "Scripting/BehaviorPackManager.h"
 #include "Scripting/Binding/ScriptNetBinding.h"
 #include "Scripting/ScriptPackConfiguration.h"
@@ -123,7 +124,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
                "InvalidArgumentError:Invalid value passed. DSN must use TLS when force_tls is enabled.");
         expect(*report, "init", "ok");
         expect(*report, "again", "SentryAlreadyInitializedError:Sentry is already initialized");
-        expect(*report, "tags", "blue|true|diagnostics|1.26.60");
+        expect(*report, "tags", std::string("blue|true|diagnostics|") + ProtocolInfo::MINECRAFT_VERSION_NETWORK);
         expect(*report, "crumb", "ok");
         expect(*report, "capture", "ok");
         expect(*report, "badLevel", "TypeError:Native type conversion failed.");

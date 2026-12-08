@@ -143,6 +143,7 @@ const Entry ENTRIES[] = {
         {"minecraft:brick_slab", BlockMaterialType::Solid, false},
         {"minecraft:brick_stairs", BlockMaterialType::Solid, false},
         {"minecraft:brick_wall", BlockMaterialType::Solid, false},
+        {"minecraft:brittle_ice", BlockMaterialType::Ice, true},
         {"minecraft:brown_candle", BlockMaterialType::NonSolid, false},
         {"minecraft:brown_candle_cake", BlockMaterialType::Solid, false},
         {"minecraft:brown_carpet", BlockMaterialType::NonSolid, false},
