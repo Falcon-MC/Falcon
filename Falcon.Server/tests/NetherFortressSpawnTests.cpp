@@ -63,6 +63,23 @@ namespace {
                 require(condition.mWeight == 8, "the wither skeleton weight differs");
         }
         require(total == 28, "the fortress weights do not add up to 28");
+        for (const SpawnRule &rule: *rules)
+            require(rule.mConditions[0].mSurfaceDensity < 0 && rule.mConditions[0].mUndergroundDensity < 0,
+                    "a fortress entry has a density limit without the experiment");
+
+        // nether_spawning_balance keeps the list and adds a density limit to every entry
+        const std::vector<SpawnRule> *balanced =
+                StructureSpawnOverrides::forStructure("minecraft:fortress", "monster", true);
+        require(balanced != nullptr && balanced->size() == 5, "the balanced fortress has no five monster entries");
+        for (size_t index = 0; index < balanced->size(); ++index) {
+            const SpawnCondition &condition = (*balanced)[index].mConditions[0];
+            require((*balanced)[index].mIdentifier == (*rules)[index].mIdentifier
+                            && condition.mWeight == (*rules)[index].mConditions[0].mWeight
+                            && condition.mHerds[0].mMinSize == 2 && condition.mHerds[0].mMaxSize == 3,
+                    "the experiment changed a fortress entry beyond its density");
+            require(condition.mSurfaceDensity == 0 && condition.mUndergroundDensity == 3,
+                    "a balanced fortress entry is not limited to 0 on the surface and 3 underground");
+        }
         require(StructureSpawnOverrides::forStructure("minecraft:fortress", "animal") == nullptr,
                 "the fortress replaces another population");
         require(StructureSpawnOverrides::forStructure("minecraft:village", "monster") == nullptr,
@@ -114,6 +131,61 @@ namespace {
         const std::vector<std::string> peaceful = spawner.candidatesAt(level, Vector3i(3, 61, 3), false, 0, players);
         require(!contains(peaceful, "minecraft:blaze"), "a blaze spawns on peaceful");
 
+        // the world's experiment picks the balanced list for the piece
+        const std::vector<SpawnRule> *plain = StructureSpawnOverrides::find(level, Vector3i(3, 61, 3), "monster");
+        require(plain != nullptr && plain->front().mConditions[0].mUndergroundDensity < 0,
+                "the fortress piece uses the balanced list without the experiment");
+        level.setExperiments({SpawnRules::NETHER_SPAWNING_BALANCE});
+        const std::vector<SpawnRule> *balanced = StructureSpawnOverrides::find(level, Vector3i(3, 61, 3), "monster");
+        require(balanced != nullptr && balanced->front().mConditions[0].mUndergroundDensity == 3,
+                "the fortress piece ignores the world's nether spawning experiment");
+        level.setExperiments({});
+
+    }
+
+    const SpawnRule *findRule(const std::vector<SpawnRule> &rules, const std::string &identifier) {
+        const auto found = std::find_if(rules.begin(), rules.end(),
+                                        [&](const SpawnRule &rule) { return rule.mIdentifier == identifier; });
+        return found == rules.end() ? nullptr : &*found;
+    }
+
+    // the experiment's pack replaces the enderman rule for the worlds that enable it; a behavior pack still wins
+    void checkNetherSpawningBalanceRules(const std::filesystem::path &directory) {
+        ServerNetworkHandler owner("Nether spawning balance", "", 1);
+        Level &level = owner.getWorlds().getDefault().getLevel(DimensionType::Nether);
+        level.setExperiments({});
+        const SpawnRule *vanilla = findRule(SpawnRules::getRules(level), "minecraft:enderman");
+        require(vanilla != nullptr && vanilla->mConditions.size() == 3,
+                "the enderman rule changed without the experiment");
+
+        level.setExperiments({SpawnRules::NETHER_SPAWNING_BALANCE});
+        const SpawnRule *balanced = findRule(SpawnRules::getRules(level), "minecraft:enderman");
+        require(balanced != nullptr && balanced->mPopulation == "monster" && balanced->mConditions.size() == 4,
+                "the experiment did not replace the enderman rule");
+        const SpawnCondition &warped = balanced->mConditions[2];
+        require(warped.mWeight == 10 && warped.mUnderground && !warped.mOnSurface && !warped.mHasBrightness
+                        && warped.mSurfaceDensity == 0 && warped.mUndergroundDensity == 4,
+                "the warped forest enderman condition is not the experiment's");
+        require(balanced->mConditions[1].mWeight == 6 && balanced->mConditions[1].mBiomeFilter != nullptr
+                        && balanced->mConditions[1].mBiomeFilter->get("all_of") != nullptr,
+                "the nether enderman condition lost its biome tags");
+        require(SpawnRules::getRules().size() == SpawnRules::getRules(level).size()
+                        && findRule(SpawnRules::getRules(), "minecraft:enderman")->mConditions.size() == 3,
+                "the experiment changed the game's own rules");
+
+        const std::filesystem::path pack = directory / "enderman-pack";
+        std::filesystem::create_directories(pack / "spawn_rules");
+        std::ofstream(pack / "spawn_rules" / "enderman.json")
+                << R"({"format_version": "1.8.0", "minecraft:spawn_rules": {"description": {"identifier": )"
+                   R"("minecraft:enderman", "population_control": "monster"}, "conditions": [)"
+                   R"({"minecraft:spawns_on_surface": {}, "minecraft:weight": {"default": 1}}]}})";
+        SpawnRules::addPack(pack.string());
+        const SpawnRule *packed = findRule(SpawnRules::getRules(level), "minecraft:enderman");
+        require(packed != nullptr && packed->mConditions.size() == 1 && packed->mConditions[0].mWeight == 1,
+                "the experiment won over a behavior pack's enderman rule");
+
+        SpawnRules::initialize();
+        level.setExperiments({});
     }
 
     void checkGlobalSpawnCap(const std::filesystem::path &directory) {
@@ -190,6 +262,7 @@ int main() {
         SpawnRules::initialize();
         checkTable();
         checkCandidates(directory);
+        checkNetherSpawningBalanceRules(directory);
         checkGlobalSpawnCap(directory);
         checkPopulationCountPerLevel();
         std::cout << "fortress spawn checks passed\n";

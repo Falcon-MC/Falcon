@@ -6,7 +6,10 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
+
+class Level;
 
 struct SpawnHerd {
     int32_t mMinSize = 1;
@@ -69,11 +72,18 @@ struct DespawnRule {
 
 class SpawnRules {
 public:
+    // the experiment whose pack replaces the enderman's spawn rule
+    static constexpr const char *NETHER_SPAWNING_BALANCE = "nether_spawning_balance";
+
     static void initialize();
 
     static void addPack(const std::string &packRoot);
 
     static const std::vector<SpawnRule> &getRules();
+
+    // the rules the level spawns from: an enabled experiment's pack sits above the game's rules, below the behavior
+    // packs
+    static const std::vector<SpawnRule> &getRules(const Level &level);
 
     static const std::string &getPopulation(const std::string &identifier);
 
@@ -81,6 +91,16 @@ public:
 
 private:
     static std::vector<SpawnRule> &_rules();
+
+    // the nether_spawning_balance pack's own rules, then the rule set they make with the others
+    static std::vector<SpawnRule> &_netherBalanceOverrides();
+
+    static std::vector<SpawnRule> &_netherBalanceRules();
+
+    static bool &_netherBalanceStale();
+
+    // identifiers a behavior pack defines: they win over the experiment's
+    static std::unordered_set<std::string> &_packIdentifiers();
 
     static std::unordered_map<std::string, std::string> &_populations();
 
