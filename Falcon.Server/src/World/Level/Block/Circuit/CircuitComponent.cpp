@@ -886,6 +886,7 @@ void RepeaterCapacitor::updateDependencies(CircuitSceneGraph &graph, const Vecto
 
 void RepeaterCapacitor::checkLock(CircuitSystem &system, const Vector3i &position) {
     (void) system, (void) position;
+    const bool wasLocked = mLocked;
     mLocked = false;
     for (const CircuitSourceItem &item: mSideComponents) {
         if (item.mComponent->getStrength() > item.mDampening) {
@@ -893,9 +894,12 @@ void RepeaterCapacitor::checkLock(CircuitSystem &system, const Vector3i &positio
             mOnStates[1] = mOnStates[0];
             mOnStates[2] = mOnStates[0];
             mOnStates[3] = mOnStates[0];
-            return;
+            break;
         }
     }
+    // the block shows the lock: its state follows even when the strength stays
+    if (mLocked != wasLocked)
+        setNeedsUpdate(true);
 }
 
 void RepeaterCapacitor::cacheValues(CircuitSystem &system, const Vector3i &position) {

@@ -5,6 +5,7 @@
 #include "Core/Math/AxisAlignedBB.h"
 #include "Core/Math/Vector3f.h"
 #include "Core/Math/Vector3i.h"
+#include "World/Level/BaseGameVersion.h"
 #include "World/Level/BlockUpdateScheduler.h"
 #include "World/Level/BlockUpdateType.h"
 #include "World/Level/ClientSideGeneration.h"
@@ -234,6 +235,17 @@ public:
     // game rules belong to the world: Nether and End use the overworld ones
     void shareGameRulesWith(Level &overworld) {
         mRulesOwner = &overworld;
+    }
+
+    // the world's, kept by the overworld like its game rules
+    const BaseGameVersion &getBaseGameVersion() const {
+        return mRulesOwner == nullptr ? mBaseGameVersion : mRulesOwner->mBaseGameVersion;
+    }
+
+    // a state a block takes from its neighbours, as a repeater's lock or a scaffolding's bottom: from 1.26.60 its
+    // change updates the neighbours, an older world only shows it
+    bool derivedStatesUpdateNeighbours() const {
+        return !getBaseGameVersion().isBefore(1, 26, 60);
     }
 
     void initializeGameRules();
@@ -745,6 +757,7 @@ private:
     NamedTickQueue mNamedTicks;
     NeighborChangeQueue mNeighborChanges;
     std::vector<std::string> mExperiments;
+    BaseGameVersion mBaseGameVersion;
     int64_t mLiquidTick = 0;
     bool mBatchLight = false;
     std::unordered_set<int64_t> mBatchedLightColumns;

@@ -252,6 +252,7 @@ Level &Level::operator=(Level &&other) noexcept {
     mNamedTicks = std::move(other.mNamedTicks);
     mNeighborChanges = std::move(other.mNeighborChanges);
     mExperiments = std::move(other.mExperiments);
+    mBaseGameVersion = other.mBaseGameVersion;
     mVillageManager = std::move(other.mVillageManager);
     mPoiManager = std::move(other.mPoiManager);
     mGameRules = std::move(other.mGameRules);
@@ -302,6 +303,7 @@ bool Level::openStorage(const std::string &worldsDirectory) {
 
             mWorldStartCount = (uint32_t) levelDat.getLong("worldStartCount", DEFAULT_WORLD_START_COUNT);
             mExperiments = readExperiments(levelDat);
+            mBaseGameVersion = BaseGameVersion::parse(levelDat.getString("baseGameVersion"));
             mBonusChestEnabled = levelDat.getByte("bonusChestEnabled", 0) != 0;
             mBonusChestSpawned = levelDat.getByte("bonusChestSpawned", 0) != 0;
             mEducationFeaturesEnabled = levelDat.getByte("educationFeaturesEnabled", 0) != 0;

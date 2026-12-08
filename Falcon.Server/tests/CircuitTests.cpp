@@ -174,6 +174,28 @@ namespace {
                             std::to_string(ticks[delay] - ticks[delay - 1]) + " ticks, not one evaluation");
     }
 
+    // a powered repeater feeding the side locks it: the block shows the lock while it lasts
+    void repeaterLockState() {
+        Fixture fixture;
+        const Vector3i repeater = ORIGIN;
+        const Vector3i side(repeater.x, repeater.y, repeater.z - 1);
+        const Vector3i sideSource(repeater.x, repeater.y, repeater.z - 2);
+        const auto locked = [&]() { return fixture.at(repeater).mStates.getByte("locked", 0) != 0; };
+        fixture.set(repeater, fixture.repeater("west", 0));
+        // cardinal_direction north: the side repeater takes its input from the north and feeds the main one
+        fixture.set(side, fixture.repeater("north", 0));
+        fixture.run(6);
+        require(fixture.at(repeater).mStates.contains("locked") && !locked(), "an unfed repeater showed a lock");
+
+        fixture.set(sideSource, fixture.block("minecraft:redstone_block"));
+        require(fixture.within(10, locked) != 0, "a powered side repeater did not show the lock");
+        require(fixture.at(side).mName == "minecraft:powered_repeater", "the side repeater did not power");
+
+        fixture.set(sideSource, BlockState(BlockNames::AIR));
+        require(fixture.within(10, [&]() { return !locked(); }) != 0,
+                "the lock stayed after the side repeater went off");
+    }
+
     // a torch turns off one evaluation after its block is powered, and back on one after
     void torchInverts() {
         Fixture fixture;
@@ -674,6 +696,7 @@ int main() {
         evaluatesEverySecondTick();
         dustDampening();
         repeaterDelay();
+        repeaterLockState();
         torchInverts();
         torchRing();
         torchRingOutsidePower();
