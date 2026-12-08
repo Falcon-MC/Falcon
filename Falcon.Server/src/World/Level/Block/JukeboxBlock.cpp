@@ -40,13 +40,21 @@ bool JukeboxBlock::onInteract(ServerNetworkHandler &owner, ServerPlayer &player,
     player.consumeOneHeldItem();
 
     // the "now playing" banner goes to the player who put the record in
-    TextPacket popup;
-    popup.mType = TextPacket::Type::JukeboxPopup;
-    popup.mNeedsTranslation = true;
-    popup.mMessage = "record.nowPlaying";
-    popup.mParameters = {std::string("%item.record_") + song->mDisc + ".desc"};
-    owner.sendPacketTo(player.getNetworkIdentifier(), popup);
+    owner.sendPacketTo(player.getNetworkIdentifier(), JukeboxBlockActor::nowPlaying(*song));
     return true;
+}
+
+bool JukeboxBlock::watchesNeighbour(const Vector3i &position, const BlockState &state, const Vector3i *changed) const {
+    (void) state;
+    return changed != nullptr && *changed == Vector3i(position.x, position.y + 1, position.z);
+}
+
+void JukeboxBlock::onNeighbourChanged(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                      const BlockState &state) const {
+    (void) owner;
+    (void) state;
+    if (JukeboxBlockActor *jukebox = level.getBlockActors().find<JukeboxBlockActor>(position))
+        jukebox->onBlockAboveChanged();
 }
 
 void JukeboxBlock::onPlaced(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,

@@ -186,6 +186,7 @@ struct CustomBlockDefinition {
     int32_t mTickMax = 10;
     bool mRedstoneConsumer = false;
     int32_t mRedstoneMinPower = 0;
+    bool mJukeboxPlaylistSource = false;
     bool mEntityFallOn = false;
     float mMinFallDistance = 0.0f;
     // minecraft:instrument_sound: up and down faces to a note sound

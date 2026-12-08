@@ -29,6 +29,10 @@ public:
     // only while nobody has it open
     bool seatsPet(Level &level, const Vector3i &position, const BlockState &state) const override;
 
+    bool isJukeboxPlaylistSource() const override {
+        return true;
+    }
+
     static ChestBlockActor &getOrCreate(Level &level, const Vector3i &position);
 
     static void pair(Level &level, const Vector3i &position);
