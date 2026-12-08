@@ -1063,18 +1063,22 @@ namespace {
         #title;
         #elements = [];
         #closeButton = false;
+        #topCloseButton;
         constructor(player, title, options) {
             if (!native.isPlayer(player)) throw invalidPlayer(player, "constructor");
             if (typeof title !== "string" && !isRawMessage(title)) throw conversion();
-            optionBag(options);
+            this.#topCloseButton = optionBag(options).topCloseButtonVisible;
             this.#title = title;
             this.#screen = new Screen(player, "minecraft:custom_form", "custom_form_data_", (reader, writable) => {
                 const layout = this.#elements.map((build, index) => build(reader, "layout[" + index + "]", writable));
                 writable("closeButton.onClick", () => {});
+                // 26.70 forms name their style; the corner close button shows unless the options hide it
                 return {
                     title: reader.text(this.#title),
-                    closeButton: { button_visible: true, label: "Close", onClick: 0, visible: this.#closeButton },
+                    style_id: "modalForm",
+                    top_close_button_visible: reader.flag(this.#topCloseButton, true),
                     layout: list(layout),
+                    closeButton: { button_visible: true, label: "Close", onClick: 0, visible: this.#closeButton },
                 };
             });
         }
