@@ -445,6 +445,10 @@ namespace {
             return false;
         }
 
+        if (!BundleInventory::accepts(source)) {
+            return false;
+        }
+
         std::vector<ItemStack> projected = view->mContents;
         ItemStack &target = projected[(size_t) slot];
         if (target.isAir()) {
@@ -472,6 +476,10 @@ namespace {
         }
 
         if (BundleInventory::isBundle(incoming) && BundleInventory::getBundleId(incoming) == destination.mDynamicId) {
+            return false;
+        }
+
+        if (!BundleInventory::accepts(incoming)) {
             return false;
         }
 
@@ -509,6 +517,17 @@ namespace {
             case 2: return item.isAir() || BannerPatterns::itemIndexOf(item) != BannerPatterns::NO_ITEM;
             default: return true;
         }
+    }
+
+    const char *const ENCHANTING_MATERIAL = "minecraft:lapis_lazuli";
+
+    bool isEnchantingMaterial(const ItemStack &item) {
+        return !item.isAir() && item.mDefinition->getIdentifier() == ENCHANTING_MATERIAL;
+    }
+
+    // the table's second slot takes lapis lazuli only: whatever sits there pays for the enchantment
+    bool acceptsInEnchantingSlot(ContainerSlotType container, const ItemStack &item) {
+        return container != ContainerSlotType::EnchantingMaterial || item.isAir() || isEnchantingMaterial(item);
     }
 
     bool acceptsInBeaconSlot(ContainerSlotType container, const ItemStack &item) {
@@ -611,6 +630,7 @@ namespace {
         if (!acceptsInSmithingSlot(context, action.mDestination.mContainerName.mContainer, *source)
             || !acceptsInLoomSlot(action.mDestination.mContainerName.mContainer, *source)
             || !acceptsInBeaconSlot(action.mDestination.mContainerName.mContainer, *source)
+            || !acceptsInEnchantingSlot(action.mDestination.mContainerName.mContainer, *source)
             || !acceptsInArmorSlot(action.mDestination.mContainerName, action.mDestination.mSlot, *source)) {
             return false;
         }
@@ -686,6 +706,8 @@ namespace {
             || !acceptsInLoomSlot(action.mSource.mContainerName.mContainer, *destination)
             || !acceptsInBeaconSlot(action.mDestination.mContainerName.mContainer, *source)
             || !acceptsInBeaconSlot(action.mSource.mContainerName.mContainer, *destination)
+            || !acceptsInEnchantingSlot(action.mDestination.mContainerName.mContainer, *source)
+            || !acceptsInEnchantingSlot(action.mSource.mContainerName.mContainer, *destination)
             || !acceptsInArmorSlot(action.mDestination.mContainerName, action.mDestination.mSlot, *source)
             || !acceptsInArmorSlot(action.mSource.mContainerName, action.mSource.mSlot, *destination)) {
             return false;
@@ -826,6 +848,10 @@ namespace {
             && !consumeTradeItem(context, action.mSource.mContainerName.mContainer, *source, action.mCount))
             return false;
 
+        // one item entity holds one stack: a created output can be several
+        if (dropped && action.mCount > PlayerInventory::getMaxStackSize(*source))
+            return false;
+
         if (dropped && context.mDroppedItems != nullptr) {
             ItemStack drop = *source;
             drop.mCount = action.mCount;
@@ -871,8 +897,9 @@ namespace {
         if (!EnchantmentHelper::readOption(action.mRecipeNetworkId, enchantments, consumeCost, requiredLevel))
             return false;
 
+        // the table enchants an item once: an enchanted one gets no options, and takes none rolled for another
         ItemStack *input = inventory.resolveSlot(ContainerSlotType::EnchantingInput, 0);
-        if (input == nullptr || input->isAir())
+        if (input == nullptr || input->isAir() || !ItemEnchantments::read(*input).empty())
             return false;
 
         ItemStack *lapis = inventory.resolveSlot(ContainerSlotType::EnchantingMaterial, 0);
@@ -881,7 +908,7 @@ namespace {
             if (context.mPlayerXpLevel < requiredLevel)
                 return false;
 
-            if (lapis == nullptr || lapis->isAir() || lapis->mCount < consumeCost)
+            if (lapis == nullptr || !isEnchantingMaterial(*lapis) || lapis->mCount < consumeCost)
                 return false;
         }
 
@@ -1358,19 +1385,24 @@ namespace {
         }
 
         std::vector<ItemStack> results;
-        // the client's descriptor: only the kind and count are its to name
-        for (ItemStack result: action.mResultItems) {
-            result.mUsingNetId = false;
-            result.mNetId = 0;
-            result.mUserData.clear();
-            result.mTag = Tag();
+        // the client's descriptor: only the kind and count are its to name, the item is made here; kept whole it
+        // would carry the client's own block, tag and adventure lists into the inventory
+        for (const ItemStack &described: action.mResultItems) {
+            ItemStack result;
+            result.mDefinition = described.mDefinition;
+            if (context.mCodecContext != nullptr)
+                result.mBlockDefinition = context.mCodecContext->getBlockDefinitions().getDefinition(
+                        described.mDefinition->getIdentifier());
+            result.mCount = described.mCount;
+            result.mDamage = described.mDamage;
             results.push_back(std::move(result));
         }
 
         if (table == ContainerType::ElementConstructor) {
-            // the unknown element only comes out of the material reducer
+            // the unknown element only comes out of the material reducer; an element has no data value
             const std::string &identifier = results.front().mDefinition->getIdentifier();
-            if (results.size() != 1 || ChemistryRecipes::elementNumber(identifier) <= 0)
+            if (results.size() != 1 || results.front().mDamage != 0
+                || ChemistryRecipes::elementNumber(identifier) <= 0)
                 return false;
         } else if (table == ContainerType::CompoundCreator) {
             const ItemStack &result = results.front();

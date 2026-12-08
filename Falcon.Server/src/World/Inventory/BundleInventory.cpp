@@ -3,6 +3,7 @@
 #include "World/Inventory/ItemStackNbt.h"
 #include "World/Inventory/PlayerInventory.h"
 #include "World/Item/BundleItem.h"
+#include "World/Level/Block/ContainerBlock.h"
 
 #include <atomic>
 #include <unordered_set>
@@ -20,6 +21,10 @@ bool BundleInventory::isBundle(const ItemStack &item) {
         return false;
     }
     return BundleItem::matches(item.mDefinition->getIdentifier());
+}
+
+bool BundleInventory::accepts(const ItemStack &item) {
+    return !ContainerBlock::isShulkerBoxItem(item);
 }
 
 int32_t BundleInventory::nextBundleId() {

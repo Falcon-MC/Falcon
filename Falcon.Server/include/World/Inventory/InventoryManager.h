@@ -51,6 +51,10 @@ public:
 
     static const int UI_SLOT_CURSOR = 0;
 
+    // item stack requests one player runs in a tick: each one works on a copy of the inventory and of the open
+    // container, far more than a client sends even after a stall
+    static constexpr int MAX_REQUESTS_PER_TICK = 32;
+
     InventoryManager();
 
     void attach(ServerPlayer *player, ServerNetworkHandler *owner);
@@ -143,6 +147,10 @@ public:
         return mCraftingTableWindowId != CONTAINER_ID_NONE;
     }
 
+    bool isCraftingTableOpenIn(const Level &level) const {
+        return isCraftingTableOpen() && mCraftingTableLevel == &level;
+    }
+
     const Vector3i &getCraftingTablePosition() const {
         return mCraftingTablePosition;
     }
@@ -172,6 +180,9 @@ public:
     }
 
     void tickFurnace(ServerNetworkHandler &owner);
+
+    // the furnace of the open window; nullptr once it is gone or the player left its world
+    FurnaceBlockActor *getOpenFurnace() const;
 
     void loadFurnaceView();
 
@@ -225,6 +236,11 @@ public:
         return mContainerWindowId != CONTAINER_ID_NONE;
     }
 
+    // a plugin window belongs to no world
+    bool isContainerOpenIn(const Level &level) const {
+        return isContainerOpen() && (mPluginWindow != nullptr || mContainerLevel == &level);
+    }
+
     int getContainerWindowId() const {
         return mContainerWindowId;
     }
@@ -247,7 +263,13 @@ public:
         mTouchedColumns.clear();
     }
 
-    bool refreshEnchantInput(const ItemStack &current, int32_t newSeed);
+    // true when the player opened a container of that column since the last save; it is forgotten
+    bool forgetTouchedColumn(const Level &level, int64_t column);
+
+    // false once this tick's requests are spent
+    bool takeRequestBudget(int64_t tick);
+
+    bool refreshEnchantInput(const ItemStack &current);
 
     // the options last sent to this player: the only ones it may take, and the earlier ones are dropped
     void setEnchantOptions(std::vector<int32_t> enchantNetIds);
@@ -257,9 +279,12 @@ public:
 
     void clearEnchantOptions();
 
+    // kept until the player enchants: taking the item out and back offers the same options
     int32_t getEnchantSeed() const {
         return mEnchantSeed;
     }
+
+    void rerollEnchantSeed();
 
     Container *getContainer();
 
@@ -300,6 +325,12 @@ private:
     int _getNewWindowId();
 
     bool _allowPluginOpen(const Vector3i &position);
+
+    // one window at a time, and none while the client still has to confirm a close
+    bool _hasOpenWindow() const;
+
+    // the crafting table keeps nothing: what its grid held goes back to the player
+    void _returnCraftingTableItems();
 
     void _touchColumn(const Vector3i &position);
 
@@ -349,6 +380,7 @@ private:
     int mMainInventoryWindowId;
     int mCraftingTableWindowId;
     Vector3i mCraftingTablePosition;
+    const Level *mCraftingTableLevel = nullptr;
     int mAnvilWindowId = CONTAINER_ID_NONE;
     ContainerType mAnvilWindowType = ContainerType::Anvil;
     Vector3i mAnvilPosition;
@@ -358,6 +390,8 @@ private:
     int32_t mStonecutterSelectedRecipe = 0;
     int mContainerWindowId = CONTAINER_ID_NONE;
     Vector3i mContainerPosition;
+    // the world a block container was opened in: the same position in another one is another block
+    const Level *mContainerLevel = nullptr;
     int64_t mContainerActorId = -1;
     std::shared_ptr<Container> mPluginWindow;
     std::function<void(int)> mPluginWindowClosed;
@@ -367,10 +401,12 @@ private:
     std::string mEnchantInputId;
     int32_t mEnchantInputCount = 0;
     int32_t mEnchantInputDamage = 0;
+    Tag mEnchantInputTag;
     int32_t mEnchantSeed = 0;
     std::vector<int32_t> mEnchantOptionIds;
     int mFurnaceWindowId;
     Vector3i mFurnacePosition;
+    const Level *mFurnaceLevel = nullptr;
     FurnaceKind mFurnaceKind;
     ContainerType mFurnaceContainerType;
     int mFurnaceBurnTime;
@@ -383,4 +419,6 @@ private:
     bool mHasPendingOpenMainInventory;
     bool mPluginOpen = false;
     Vector3i mPluginOpenPosition;
+    int64_t mRequestBudgetTick = -1;
+    int mRequestsThisTick = 0;
 };

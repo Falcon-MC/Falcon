@@ -445,8 +445,18 @@ bool ServerNetworkHandler::syncActorPersistence(Level &level, const std::vector<
     for (const int64_t column: unloaded) {
         const int32_t chunkX = (int32_t) (column >> 32);
         const int32_t chunkZ = (int32_t) (column & 0xffffffff);
-        if (saveActorsForChunk(level, chunkX, chunkZ, true))
-            loadedChunks.erase(column);
+        if (!saveActorsForChunk(level, chunkX, chunkZ, true))
+            continue;
+        loadedChunks.erase(column);
+
+        // the column's containers are on disk now: so are the players who moved items in or out of them, or a crash
+        // before the next save would bring back one side only
+        for (auto &entry: mPlayers) {
+            ServerPlayer &player = entry.second;
+            if (player.getInventoryManager().forgetTouchedColumn(level, column) && player.isSpawned()
+                && !player.getName().empty() && !player.isSimulated())
+                _savePlayerData(player);
+        }
     }
     if (!unloaded.empty())
         saveStrayActors(level, loadedChunks);

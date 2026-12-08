@@ -287,7 +287,7 @@ namespace {
             const Tag allowed = nestedCompounds(NbtIo::MAX_DEPTH);
             const std::string encoded = encodeTag(allowed, variant);
             ReadOnlyBinaryStream stream(encoded);
-            check(NbtIo::readTag(stream, variant) == allowed, label + " accepts 16 nested compounds");
+            check(NbtIo::readTag(stream, variant) == allowed, label + " accepts the deepest nesting");
 
             bool writeThrew = false;
             try {
@@ -295,7 +295,7 @@ namespace {
             } catch (const NbtException &) {
                 writeThrew = true;
             }
-            check(writeThrew, label + " refuses to write 17 nested compounds");
+            check(writeThrew, label + " refuses to write one level deeper");
 
             std::string tooDeep = bytes({0x0A});
             tooDeep += variant == NbtVariant::Network ? bytes({0x00}) : bytes({0x00, 0x00});
@@ -310,7 +310,7 @@ namespace {
             for (int i = 0; i <= NbtIo::MAX_DEPTH + 1; i++)
                 tooDeep += bytes({0x00});
 
-            check(throwsOnRead(tooDeep, variant), label + " refuses to read 17 nested compounds");
+            check(throwsOnRead(tooDeep, variant), label + " refuses to read one level deeper");
         }
     }
 

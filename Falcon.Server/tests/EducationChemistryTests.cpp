@@ -140,6 +140,28 @@ namespace {
                         && inventory.getItem(0).mDefinition->getIdentifier() == "minecraft:element_6",
                 "the element constructor made no carbon");
 
+        // a descriptor names a kind and a count: nothing else of it reaches the inventory
+        ItemStack forgedCarbon = item(server, "minecraft:element_6");
+        forgedCarbon.mBlockDefinition = server.getBlockDefinitions().getDefinition("minecraft:bedrock");
+        require(forgedCarbon.mBlockDefinition != nullptr, "missing block definition minecraft:bedrock");
+        forgedCarbon.mCanPlace = {"minecraft:stone"};
+        forgedCarbon.mCanBreak = {"minecraft:stone"};
+        forgedCarbon.mTag = Tag::ofCompound();
+        forgedCarbon.mTag.putByte("Unbreakable", 1);
+        PlayerInventory forged;
+        request.mActions[1] = results({forgedCarbon});
+        require(execute(server, forged, request, ContainerType::ElementConstructor) == ItemStackRequestHandler::RESULT_OK
+                        && forged.getItem(0).mBlockDefinition != forgedCarbon.mBlockDefinition
+                        && forged.getItem(0).mCanPlace.empty() && forged.getItem(0).mCanBreak.empty()
+                        && !forged.getItem(0).mTag.isCompound(),
+                "an element kept the block, the tag or the adventure lists its descriptor carried");
+
+        PlayerInventory withData;
+        request.mActions[1] = results({item(server, "minecraft:element_6", 1, 7)});
+        require(execute(server, withData, request, ContainerType::ElementConstructor)
+                        == ItemStackRequestHandler::RESULT_ERROR,
+                "the element constructor made an element with a data value");
+
         PlayerInventory other;
         request.mActions[1] = results({item(server, "minecraft:element_0")});
         require(execute(server, other, request, ContainerType::ElementConstructor)

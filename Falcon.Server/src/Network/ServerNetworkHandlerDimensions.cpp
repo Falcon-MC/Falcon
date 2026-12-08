@@ -331,8 +331,8 @@ void ServerNetworkHandler::changePlayerLevel(ServerPlayer &player, Level &destin
     const Vector3f fromLocation = player.getPosition();
     previous.unregisterAllChunkLoaders(player.getRuntimeId());
 
-    if (sameDimension)
-        player.getInventoryManager().onCurrentWindowRemove();
+    // an open window names a block or an actor of the world being left
+    player.getInventoryManager().onCurrentWindowRemove();
 
     player.setWatchingEndCredits(false);
     BlockActionHandler::invalidateViewerBatch();

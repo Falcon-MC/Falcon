@@ -302,7 +302,7 @@ ItemStack CraftingManager::findResult(const std::vector<ItemStack> &grid, int gr
 bool CraftingManager::matchResult(const std::vector<ItemStack> &grid, int gridWidth, const ItemStack &result,
                                   const std::vector<ItemStack> &recipeOutputs,
                                   const std::vector<uint32_t> &recipeSourceIndices, CraftingRecipeMatch &match,
-                                  ItemStack &outOutput) {
+                                  ItemStack &outOutput, int32_t *outNetworkId) {
     if (result.isAir() || result.mDefinition == nullptr) {
         return false;
     }
@@ -317,6 +317,8 @@ bool CraftingManager::matchResult(const std::vector<ItemStack> &grid, int gridWi
 
         if (matchNetworkRecipe(grid, gridWidth, (int32_t) index + 1, recipeOutputs, recipeSourceIndices, match)) {
             outOutput = candidate;
+            if (outNetworkId != nullptr)
+                *outNetworkId = (int32_t) index + 1;
             return true;
         }
     }
