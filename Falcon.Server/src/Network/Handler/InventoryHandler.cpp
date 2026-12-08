@@ -79,6 +79,13 @@ namespace {
         return dx * dx + dy * dy + dz * dz <= OPEN_CONTAINER_REACH * OPEN_CONTAINER_REACH;
     }
 
+    // the block of the workstation a player opened, air once its chunk left memory: a read would load it back
+    const BlockState &workstationBlock(Level &level, const Vector3i &position) {
+        static const BlockState unloaded;
+        const BlockState *state = level.peekBlockPtr(position.x, position.y, position.z);
+        return state != nullptr ? *state : unloaded;
+    }
+
     bool hasLeftOpenContainer(ServerNetworkHandler &owner, ServerPlayer &player) {
         InventoryManager &manager = player.getInventoryManager();
         if (!manager.isContainerOpen())
@@ -481,7 +488,7 @@ void InventoryHandler::handleItemStackRequest(ServerNetworkHandler &owner, const
     };
 
     const bool grindstoneOpen = manager.isGrindstoneOpenIn(level) && VanillaBlocks::getAs<GrindstoneBlock>(
-            level.getBlockState(anvilPosition.x, anvilPosition.y, anvilPosition.z).mName) != nullptr;
+            workstationBlock(level, anvilPosition).mName) != nullptr;
     const bool leftGrindstone = manager.isGrindstoneOpen() && (!grindstoneOpen || !withinContainerReach(
             player, Vector3f((float) anvilPosition.x + 0.5f, (float) anvilPosition.y + 0.5f,
                              (float) anvilPosition.z + 0.5f)));
@@ -489,7 +496,7 @@ void InventoryHandler::handleItemStackRequest(ServerNetworkHandler &owner, const
         manager.onCurrentWindowRemove();
 
     const bool loomOpen = manager.isLoomOpenIn(level) && VanillaBlocks::getAs<LoomBlock>(
-            level.getBlockState(anvilPosition.x, anvilPosition.y, anvilPosition.z).mName) != nullptr;
+            workstationBlock(level, anvilPosition).mName) != nullptr;
     const bool leftLoom = manager.isLoomOpen() && (!loomOpen || !withinContainerReach(
             player, Vector3f((float) anvilPosition.x + 0.5f, (float) anvilPosition.y + 0.5f,
                              (float) anvilPosition.z + 0.5f)));
@@ -552,9 +559,7 @@ void InventoryHandler::handleItemStackRequest(ServerNetworkHandler &owner, const
 
         const bool overBudget = !manager.takeRequestBudget(owner.getCurrentTick());
 
-        const bool anvilOpen = manager.isAnvilOpen()
-                               && AnvilBlock::matches(
-                                       level.getBlockState(anvilPosition.x, anvilPosition.y, anvilPosition.z));
+        const bool anvilOpen = manager.isAnvilOpen() && AnvilBlock::matches(workstationBlock(level, anvilPosition));
         const int32_t gameType = player.getGameType();
         const bool creativeMode = gameType == (int32_t) GameType::Creative || gameType == (int32_t) GameType::Spectator;
         int32_t enchantLevelsConsumed = 0;
@@ -565,15 +570,13 @@ void InventoryHandler::handleItemStackRequest(ServerNetworkHandler &owner, const
         CartographyLock cartographyLock;
         CartographyExpansion cartographyExpansion;
         const bool cartographyOpen = manager.isCartographyOpen()
-                                     && level.getBlockState(anvilPosition.x, anvilPosition.y, anvilPosition.z).mName
+                                     && workstationBlock(level, anvilPosition).mName
                                                 == CartographyTableBlock::IDENTIFIER;
-        const bool stonecutterOpen =
-                manager.isStonecutterOpen()
-                && StonecutterBlock::matches(
-                        level.getBlockState(anvilPosition.x, anvilPosition.y, anvilPosition.z).mName);
+        const bool stonecutterOpen = manager.isStonecutterOpen()
+                                     && StonecutterBlock::matches(workstationBlock(level, anvilPosition).mName);
 
         const bool smithingOpen = manager.isSmithingOpen() && VanillaBlocks::getAs<SmithingTableBlock>(
-                level.getBlockState(anvilPosition.x, anvilPosition.y, anvilPosition.z).mName) != nullptr;
+                workstationBlock(level, anvilPosition).mName) != nullptr;
 
         // creative only: the spectator shares the creative flag below but has no creative inventory
         bool creativeCraft = false;

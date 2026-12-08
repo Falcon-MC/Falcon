@@ -47,6 +47,7 @@
 #include "Protocol/Packets/LoginPacket.h"
 
 #include <array>
+#include <atomic>
 #include <map>
 #include <cmath>
 #include <functional>
@@ -748,6 +749,9 @@ public:
     // keeps what a skin carries beside its image within the limits a skin change is held to
     static void boundSkin(SerializedSkin &skin);
 
+    // counts and total size a skin stays under to be stored and relayed: Falcon's own bounds, not the game's
+    static bool isSkinWithinLimits(const SerializedSkin &skin);
+
     std::vector<ServerPlayer *> resolveTargets(CommandOrigin &sender, const std::string &selector);
 
     // non-player actors only: players come from resolveTargets; any-entity commands call both
@@ -1036,7 +1040,11 @@ public:
 
     void _disconnect(const NetworkIdentifier &id, DisconnectReason reason, const std::string &message);
 
-    bool _allowPacket(const NetworkIdentifier &id, RateLimitedPacket category);
+    // cost: what the packet asks for when one packet can ask for many
+    bool _allowPacket(const NetworkIdentifier &id, RateLimitedPacket category, uint32_t cost = 1);
+
+    // a join step went through after the login: the connection is not stalled
+    void _noteLoginProgress(const NetworkIdentifier &id);
 
     enum class LoginGate { Accept, Ignore, Reject };
 
@@ -1274,6 +1282,11 @@ private:
     ServerPlayer *_getPlayer(const NetworkIdentifier &id);
 
     void _retryLoginsAwaitingKeys();
+
+    void _closeSession(const NetworkIdentifier &id, DisconnectFailReason reason, const std::string &message);
+
+    // closes the connections that logged in and never reached the world
+    void _expireStalledLogins();
 
     // custom items keep their ids; one colliding with a vanilla id gets the first id the client leaves free
     std::shared_ptr<const ItemNetworkIdMap> _itemNetworkIdsFor(int protocol) const;
@@ -1516,6 +1529,10 @@ private:
     std::unordered_map<NetworkIdentifier, PacketRateLimiter, NetworkIdentifier::Hasher> mRateLimiters;
     // the message a player was disconnected with, kept until the connection closes
     std::unordered_map<NetworkIdentifier, std::string, NetworkIdentifier::Hasher> mLeaveReasons;
+    // connections not logged in yet, with the tick they are dropped at
+    std::unordered_map<NetworkIdentifier, int64_t, NetworkIdentifier::Hasher> mLoginDeadlines;
+    // written each tick, read by the transport thread when a connection asks in
+    std::atomic<int> mAuthenticatedConnections{0};
     ClientProbeTracker mClientProbes;
 
     // a client the attestation service asked to remove, kept until it has said what platform it is on
@@ -1630,6 +1647,11 @@ private:
         std::chrono::steady_clock::time_point mReceived;
     };
     std::vector<LoginAwaitingKeys> mLoginsAwaitingKeys;
+
+    // logged in and not in the world yet: when the last join step went through
+    std::unordered_map<NetworkIdentifier, std::chrono::steady_clock::time_point, NetworkIdentifier::Hasher>
+            mLoginProgress;
+    std::chrono::steady_clock::time_point mNextLoginSweep;
 
     std::unique_ptr<PluginManager> mPluginManager;
 };

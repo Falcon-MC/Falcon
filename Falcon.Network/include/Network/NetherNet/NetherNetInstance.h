@@ -126,13 +126,19 @@ public:
     void attachSignaling(const std::shared_ptr<nethernet::Signaling> &signaling);
 
 private:
+    // source: who sent the offer, an address or a signaling id; its connections waiting to open are counted under it
     bool _negotiate(const std::string &networkID, const std::string &offer, std::string &answer, int &errorCode,
-                    const std::string &signalKey = std::string(), bool anonymousAllowed = false,
-                    size_t lanAnswerBudget = 0, bool localLanAnswer = false);
+                    const std::string &source, const std::string &signalKey = std::string(),
+                    bool anonymousAllowed = false, size_t lanAnswerBudget = 0, bool localLanAnswer = false);
 
     bool _negotiateOffer(const std::string &networkID, const std::string &offer, std::string &answer, int &errorCode,
-                         const std::string &signalKey, int &clientCheck, bool anonymousAllowed, size_t lanAnswerBudget,
-                         bool localLanAnswer);
+                         const std::string &source, const std::string &signalKey, int &clientCheck,
+                         bool anonymousAllowed, size_t lanAnswerBudget, bool localLanAnswer);
+
+    // a place among the connections waiting to open, held while the offer is answered; mMutex not held
+    bool _reservePending(const std::string &source);
+
+    void _releasePending(const std::string &source);
 
     void _onSignal(const nethernet::Signal &signal);
 
@@ -167,8 +173,17 @@ private:
     std::function<void(int, int)> mNegotiationFailureObserver;
     uint64_t mNetworkId = 0;
 
+    // answered, its channels not open yet: let go at the deadline, a peer that never connects must not stay
+    struct PendingPeer {
+        std::shared_ptr<nethernet::Connection> mConnection;
+        std::chrono::steady_clock::time_point mDeadline;
+        std::string mSource;
+    };
+
     std::mutex mMutex;
-    std::vector<std::shared_ptr<nethernet::Connection>> mPending;
+    std::vector<PendingPeer> mPending;
+    std::unordered_map<std::string, size_t> mReservedPending;
+    size_t mReservedPendingTotal = 0;
     std::unordered_map<NetworkIdentifier, std::shared_ptr<nethernet::Connection>, NetworkIdentifier::Hasher> mPeers;
 
     struct ClosingPeer {
@@ -181,8 +196,21 @@ private:
     unsigned int mSignalSubscription = 0;
     std::unordered_map<std::string, std::weak_ptr<rtc::PeerConnection>> mNegotiating;
     std::unordered_map<std::string, std::weak_ptr<nethernet::Connection>> mNegotiatingConnections;
-    std::unordered_map<std::string, std::vector<std::string>> mBufferedCandidates;
-    std::vector<std::thread> mNegotiationThreads;
+    // candidates that came before their offer; dropped at the deadline when no offer follows
+    struct BufferedCandidates {
+        std::vector<std::string> mCandidates;
+        std::chrono::steady_clock::time_point mDeadline;
+    };
+
+    std::unordered_map<std::string, BufferedCandidates> mBufferedCandidates;
+
+    struct NegotiationThread {
+        std::thread mThread;
+        // set as the thread's last step: it can then be joined without waiting
+        std::shared_ptr<std::atomic<bool>> mDone;
+    };
+
+    std::vector<NegotiationThread> mNegotiationThreads;
 
     unsigned long long mNextConnectionID;
     bool mIsServer;
