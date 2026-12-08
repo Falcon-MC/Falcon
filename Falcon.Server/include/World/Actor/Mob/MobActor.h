@@ -282,6 +282,8 @@ public:
 
     void playDefinitionSound(ServerNetworkHandler &owner, const std::string &sound);
 
+    void playDefinitionSounds(ServerNetworkHandler &owner, const json::Value &sounds);
+
     void setParent(uint64_t runtimeId) {
         mParentRuntimeId = runtimeId;
     }

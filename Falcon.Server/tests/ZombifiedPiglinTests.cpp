@@ -1,4 +1,5 @@
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "World/Actor/AI/Navigation/PathFinder.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/MobActor.h"
@@ -7,9 +8,11 @@
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
 
+#include <algorithm>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace {
     const int32_t TICKS_PER_SECOND = 20;
@@ -148,6 +151,43 @@ namespace {
                         && !zombified->hasComponentGroup("minecraft:pig_zombie_adult"),
                 "the baby pig gave an adult");
     }
+
+    // the 1.26.70 definitions list the transformation sound; an unarmed piglin stays unarmed
+    void piglinZombifiesWithItsSound() {
+        Arena arena(DimensionType::Overworld);
+        ServerPlayer &listener = arena.player(1, Vector3f(4.5f, 64.0f, 0.5f));
+        for (int32_t x = -2; x <= 2; x++) {
+            for (int32_t z = -2; z <= 2; z++)
+                listener.rememberSentChunk(((int64_t) x << 32) | (uint32_t) z);
+        }
+        std::vector<std::string> sounds;
+        arena.mOwner.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &, std::string &bytes) {
+            ReadOnlyBinaryStream header(bytes);
+            unsigned char sender = 0, recipient = 0;
+            if (Packet::peekId(header, sender, recipient) != MinecraftPacketIds::LevelSoundEvent)
+                return false;
+            ReadOnlyBinaryStream body(bytes);
+            LevelSoundEventPacket packet;
+            packet.readHeader(body);
+            packet.read(body, arena.mOwner.getCodecContext());
+            sounds.push_back(packet.mSound);
+            return false;
+        });
+
+        MobActor &piglin = arena.spawn("minecraft:piglin", Vector3f(0.5f, 64.0f, 0.5f), "minecraft:entity_spawned");
+        for (int slot = 0; slot < MobEquipment::SLOT_COUNT; ++slot)
+            piglin.getEquipment().setSlot(slot, ItemStack::air());
+        piglin.fireEvent(arena.mOwner, "become_zombie_event");
+        arena.ticks(2);
+        arena.mOwner.getNetworkHandler().setOutboundFilter(nullptr);
+
+        MobActor *zombified = arena.first("minecraft:zombie_pigman");
+        require(zombified != nullptr && arena.countOf("minecraft:piglin") == 0, "the piglin did not zombify");
+        require(std::count(sounds.begin(), sounds.end(), "converted_to_zombified") == 1,
+                "the zombification played no sound");
+        require(zombified->getEquipment().getSlot(MobEquipment::MAINHAND).isAir(),
+                "the unarmed piglin became an armed zombified piglin");
+    }
 }
 
 int main() {
@@ -156,6 +196,7 @@ int main() {
         groupAnger();
         pigStruckByLightning();
         babyPigStruckByLightning();
+        piglinZombifiesWithItsSound();
     } catch (const std::exception &error) {
         std::cout << "FAILED: " << error.what() << std::endl;
         return 1;
