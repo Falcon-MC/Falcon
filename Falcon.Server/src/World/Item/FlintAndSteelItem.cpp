@@ -10,6 +10,7 @@ FALCON_REGISTER_ITEM_CUSTOM(
 #include "World/Inventory/InventoryManager.h"
 #include "World/Inventory/PlayerInventory.h"
 #include "World/Item/FireStarterHelpers.h"
+#include "World/Level/Block/CandleBlock.h"
 #include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/LevelSoundEventPacket.h"
@@ -28,6 +29,13 @@ bool FlintAndSteelItem::onUseOnBlock(ServerNetworkHandler &owner, ServerPlayer &
         return false;
 
     Level &level = owner.getLevelFor(player);
+
+    // reached by a sneaking player only: the candle takes a lighter itself otherwise
+    const BlockState clicked = level.getBlockState(blockPosition.x, blockPosition.y, blockPosition.z);
+    if (CandleBlock::matches(clicked.mName) && CandleBlock::light(owner, level, blockPosition, clicked, &player)) {
+        owner.damagePlayerHeldItem(player, 1);
+        return true;
+    }
 
     const Vector3i placement = relativeToFace(blockPosition, face);
     const bool ignitable = canIgniteAgainst(level, blockPosition, placement);
