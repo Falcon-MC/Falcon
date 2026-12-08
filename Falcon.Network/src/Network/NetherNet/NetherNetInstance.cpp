@@ -39,6 +39,12 @@ namespace {
     // offers are free to send: what they hold until they connect or time out is bounded, overall and per sender
     const size_t MAX_PENDING_CONNECTIONS = 256;
     const size_t MAX_PENDING_PER_SOURCE = 16;
+    // each offer from the online signaling is answered on its own thread, which waits on candidate gathering
+    const size_t MAX_ONLINE_NEGOTIATIONS = 32;
+    // candidates held for offers not seen yet
+    const size_t MAX_BUFFERED_SIGNALS = 256;
+    const size_t MAX_BUFFERED_CANDIDATES = 32;
+    const size_t MAX_CANDIDATE_LENGTH = 1024;
     const char *IDENTITY_KEY_FILE = "nethernet-identity.pem";
 
     struct CandidateSubnet {
@@ -338,7 +344,7 @@ nethernet::Credentials NetherNetInstance::_currentCredentials() {
 
 void NetherNetInstance::_detachSignaling() {
     std::shared_ptr<nethernet::Signaling> signaling;
-    std::vector<std::thread> threads;
+    std::vector<NegotiationThread> threads;
 
     {
         std::lock_guard<std::mutex> lock(mMutex);
@@ -352,9 +358,9 @@ void NetherNetInstance::_detachSignaling() {
         signaling->close();
     }
 
-    for (std::thread &thread: threads) {
-        if (thread.joinable())
-            thread.join();
+    for (NegotiationThread &negotiation: threads) {
+        if (negotiation.mThread.joinable())
+            negotiation.mThread.join();
     }
 
     std::lock_guard<std::mutex> lock(mMutex);
@@ -376,7 +382,28 @@ void NetherNetInstance::_onSignal(const nethernet::Signal &signal) {
     if (!mIsHosting || mOnlineSignaling == nullptr)
         return;
 
-    mNegotiationThreads.emplace_back(&NetherNetInstance::_answerOffer, this, signal);
+    // a thread that answered is joined here: left alone, each would keep its stack until the signaling detaches
+    for (size_t i = 0; i < mNegotiationThreads.size();) {
+        if (!mNegotiationThreads[i].mDone->load()) {
+            i++;
+            continue;
+        }
+
+        mNegotiationThreads[i].mThread.join();
+        mNegotiationThreads.erase(mNegotiationThreads.begin() + (long) i);
+    }
+
+    // past the cap the offer is left unanswered, as one lost on the way
+    if (mNegotiationThreads.size() >= MAX_ONLINE_NEGOTIATIONS)
+        return;
+
+    NegotiationThread negotiation;
+    negotiation.mDone = std::make_shared<std::atomic<bool>>(false);
+    negotiation.mThread = std::thread([this, signal, done = negotiation.mDone]() {
+        _answerOffer(signal);
+        done->store(true);
+    });
+    mNegotiationThreads.push_back(std::move(negotiation));
 }
 
 void NetherNetInstance::_answerOffer(nethernet::Signal offer) {
@@ -425,7 +452,17 @@ void NetherNetInstance::_addRemoteCandidate(const std::string &signalKey, const 
         peerConnection = it != mNegotiating.end() ? it->second.lock() : nullptr;
 
         if (peerConnection == nullptr) {
-            mBufferedCandidates[signalKey].push_back(candidate);
+            auto buffered = mBufferedCandidates.find(signalKey);
+            if (buffered == mBufferedCandidates.end()) {
+                if (mBufferedCandidates.size() >= MAX_BUFFERED_SIGNALS)
+                    return;
+                buffered = mBufferedCandidates.emplace(signalKey, BufferedCandidates()).first;
+                buffered->second.mDeadline = std::chrono::steady_clock::now() + PENDING_TIMEOUT;
+            }
+
+            if (buffered->second.mCandidates.size() < MAX_BUFFERED_CANDIDATES
+                && candidate.size() <= MAX_CANDIDATE_LENGTH)
+                buffered->second.mCandidates.push_back(candidate);
             return;
         }
 
@@ -663,7 +700,7 @@ bool NetherNetInstance::_negotiateOffer(const std::string &networkID, const std:
             mNegotiatingConnections[signalKey] = connection;
             const auto it = mBufferedCandidates.find(signalKey);
             if (it != mBufferedCandidates.end()) {
-                buffered = std::move(it->second);
+                buffered = std::move(it->second.mCandidates);
                 mBufferedCandidates.erase(it);
             }
         }
@@ -859,6 +896,13 @@ void NetherNetInstance::runEvents() {
             }
 
             i++;
+        }
+
+        for (auto it = mBufferedCandidates.begin(); it != mBufferedCandidates.end();) {
+            if (now >= it->second.mDeadline)
+                it = mBufferedCandidates.erase(it);
+            else
+                ++it;
         }
 
         for (auto it = mNegotiating.begin(); it != mNegotiating.end();) {
