@@ -190,7 +190,8 @@ namespace {
         loaded.loadNbt(jukebox.saveNbt(), server.getCodecContext());
         require(loaded.getPlaylistPosition() == 2, "the playlist position did not load");
 
-        for (int tick = 0; tick < 71 * 20; ++tick)
+        // the once-a-second end check: disc 11 (71 s) ends at 72 s, disc 13 (178 s) at 179 s
+        for (int tick = 0; tick < 72 * 20; ++tick)
             jukebox.tick(server);
         require(jukebox.isPlaying() && holds(jukebox.getRecord(), "minecraft:music_disc_13")
                         && jukebox.getPlaylistPosition() == 5
@@ -198,7 +199,7 @@ namespace {
                         && holds(chest.getContainerItem(1), "minecraft:diamond"),
                 "a finished disc was not swapped for the next one");
 
-        for (int tick = 0; tick < 178 * 20; ++tick)
+        for (int tick = 0; tick < 179 * 20; ++tick)
             jukebox.tick(server);
         require(holds(jukebox.getRecord(), "minecraft:music_disc_11") && jukebox.getPlaylistPosition() == 2
                         && holds(chest.getContainerItem(5), "minecraft:music_disc_13"),
@@ -210,7 +211,7 @@ namespace {
                         && chest.getContainerItem(5).isAir(),
                 "ejecting did not skip to the next disc");
 
-        for (int tick = 0; tick < 178 * 20; ++tick)
+        for (int tick = 0; tick < 179 * 20; ++tick)
             jukebox.tick(server);
         require(jukebox.isPlaying() && holds(jukebox.getRecord(), "minecraft:music_disc_13")
                         && jukebox.getPlaylistPosition() == -1 && !jukebox.saveNbt().contains("PlaylistPosition"),
