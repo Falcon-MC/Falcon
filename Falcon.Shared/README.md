@@ -30,7 +30,7 @@ and the server all build on it, and it depends on none of them.
 - **Math** - vectors, bounding boxes and constants in `Core/Math`
 - **Logging** - `BedrockLog` and its file and content log end points in `Core/Debug`
 
-Nesting is limited to `NbtIo::MAX_DEPTH` (16) levels below the root on both read and write.
+Nesting is limited to `NbtIo::MAX_DEPTH` (512) levels below the root on both read and write.
 
 ## Usage
 

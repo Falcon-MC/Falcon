@@ -4,12 +4,14 @@
 #include <cstdio>
 
 namespace ScriptValues {
+    // the length keeps embedded NUL characters
     std::string toString(JSContext *ctx, JSValueConst value) {
-        const char *chars = JS_ToCString(ctx, value);
+        size_t length = 0;
+        const char *chars = JS_ToCStringLen(ctx, &length, value);
         if (chars == nullptr)
             return std::string();
 
-        std::string result(chars);
+        std::string result(chars, length);
         JS_FreeCString(ctx, chars);
         return result;
     }

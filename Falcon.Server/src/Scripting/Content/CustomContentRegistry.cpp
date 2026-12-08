@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -37,20 +38,18 @@ namespace {
         return buffer.str();
     }
 
-    // a "major.minor.patch" format version at least the one given, each number compared in turn
-    bool formatAtLeast(const json::Value *version, int32_t major, int32_t minor, int32_t patch) {
-        if (version == nullptr || !version->isString())
+    // a "major.minor.patch" format_version at or past the given one; anything else is older
+    bool formatAtLeast(const json::Value &root, int major, int minor, int patch) {
+        const json::Value *format = root.get("format_version");
+        if (format == nullptr || !format->isString())
             return false;
-
-        std::istringstream parts(version->mString);
-        const int32_t wanted[3] = {major, minor, patch};
-        for (const int32_t number: wanted) {
-            int32_t found = 0;
-            if (!(parts >> found))
-                found = 0;
-            if (found != number)
-                return found > number;
-            parts.ignore(1);
+        int parts[3] = {0, 0, 0};
+        if (std::sscanf(format->string().c_str(), "%d.%d.%d", &parts[0], &parts[1], &parts[2]) != 3)
+            return false;
+        const int wanted[3] = {major, minor, patch};
+        for (int index = 0; index < 3; ++index) {
+            if (parts[index] != wanted[index])
+                return parts[index] > wanted[index];
         }
         return true;
     }
@@ -761,7 +760,7 @@ void CustomContentRegistry::_loadPackItems(const std::string &packPath, ItemDefi
         }
 
         // an unset minimum_critical_power is -1 from format 1.26.70, no critical hit at all
-        if (formatAtLeast(root->get("format_version"), 1, 26, 70))
+        if (formatAtLeast(*root, 1, 26, 70))
             definition.mMinimumCriticalPower = -1.0f;
         readItemComponents(definition, item->get("components"));
 
@@ -1558,11 +1557,12 @@ void CustomContentRegistry::_loadPackBlocks(const std::string &packPath, ItemDef
 
             const json::Value *blockEntity = components->get("minecraft:block_entity");
             if (blockEntity != nullptr && blockEntity->isObject()) {
-                // container and entity_storage need the experiment, the document fails without it
+                // entity_storage needs the experiment, and so does container before format 1.26.20; the document
+                // fails without it
                 const json::Value *storage = blockEntity->get("entity_storage");
                 const bool storesEntities = storage != nullptr && storage->boolean(false);
                 const json::Value *container = blockEntity->get("container");
-                if (!mUpcomingCreatorFeatures && container != nullptr) {
+                if (!mUpcomingCreatorFeatures && container != nullptr && !formatAtLeast(*root, 1, 26, 20)) {
                     LOG_ERROR(LogAreaID::Script, "To use 'container' in 'minecraft:block_entity', experimental "
                                                  "creator features are required");
                     continue;

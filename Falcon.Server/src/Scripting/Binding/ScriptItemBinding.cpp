@@ -1106,10 +1106,11 @@ namespace {
         if (id == "minecraft:compostable")
             return vanillaComponent(data.mTypeId, "minecraft:compostable") != nullptr ? "ItemCompostableComponent"
                                                                                       : nullptr;
-        // every item placing a block carries it, not checked against the game
-        if (id == "minecraft:block_actor_dynamic_properties") {
+        // the item of a pack block: the game no longer hands it out on vanilla items
+        if (id == "minecraft:block_dynamic_properties") {
             ItemStack stack;
             return gameStack(api, data, stack) && stack.mBlockDefinition != nullptr
+                                   && CustomContentRegistry::getInstance().findBlock(data.mTypeId) != nullptr
                            ? "ItemBlockDynamicPropertiesComponent"
                            : nullptr;
         }
@@ -1120,7 +1121,7 @@ namespace {
         return nullptr;
     }
 
-    const char *const ITEM_COMPONENT_IDS[] = {"minecraft:block_actor_dynamic_properties",
+    const char *const ITEM_COMPONENT_IDS[] = {"minecraft:block_dynamic_properties",
                                               "minecraft:book",
                                               "minecraft:compostable",
                                               "minecraft:cooldown",
@@ -2059,6 +2060,12 @@ namespace {
         return api->makeInstance("ContainerSlot", ref);
     }
 
+    // an ItemStack's amount goes up to 255 for any item: a slot keeps no more than the item's max stack size
+    void clampToStackSize(ItemStack &stack) {
+        if (!stack.isAir())
+            stack.mCount = std::min<int>(stack.mCount, PlayerInventory::getMaxStackSize(stack));
+    }
+
     JSValue containerSetItem(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
         ScriptApi *api = ScriptApi::fromContext(ctx);
         int32_t slot = 0;
@@ -2075,6 +2082,7 @@ namespace {
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
         if (JS_IsException(checkRules(ctx, thisVal, stack)))
             return JS_EXCEPTION;
+        clampToStackSize(stack);
         view.mSet(slot, std::move(stack));
         return JS_UNDEFINED;
     }
@@ -2221,6 +2229,7 @@ namespace {
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
         if (JS_IsException(checkRules(ctx, thisVal, stack)))
             return JS_EXCEPTION;
+        clampToStackSize(stack);
         slot.mSet(std::move(stack));
         return JS_UNDEFINED;
     }
