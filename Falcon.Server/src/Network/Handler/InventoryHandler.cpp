@@ -465,10 +465,9 @@ void InventoryHandler::handleItemStackRequest(ServerNetworkHandler &owner, const
 
     const Vector3i tablePosition = manager.getCraftingTablePosition();
     const bool leftCraftingTable = manager.isCraftingTableOpen() && (!manager.isCraftingTableOpenIn(level)
-            || VanillaBlocks::getAs<CraftingTableBlock>(
-                       level.getBlockState(tablePosition.x, tablePosition.y, tablePosition.z).mName) == nullptr
             || !withinContainerReach(player, Vector3f((float) tablePosition.x + 0.5f, (float) tablePosition.y + 0.5f,
-                                                      (float) tablePosition.z + 0.5f)));
+                                                      (float) tablePosition.z + 0.5f))
+            || VanillaBlocks::getAs<CraftingTableBlock>(workstationBlock(level, tablePosition).mName) == nullptr);
     if (leftCraftingTable)
         manager.onCurrentWindowRemove();
 
