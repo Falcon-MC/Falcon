@@ -11,6 +11,13 @@ namespace {
     const char *GEOMETRY_ENGINE_VERSION = "0.0.0";
     const char *DEFAULT_RESOURCE_PATCH = "{\"geometry\":{\"default\":\"geometry.humanoid.custom\"}}";
 
+    // read before the login is verified, and megabytes of "{}" are a few bytes once compressed: far above
+    // what the game writes, the rest is left unread
+    const size_t MAX_SKIN_ANIMATIONS = 32;
+    const size_t MAX_PERSONA_PIECES = 128;
+    const size_t MAX_PIECE_TINTS = 128;
+    const size_t TINT_COLORS = 4;
+
     struct PersonaPieceTypeName {
         const char *mSerializeName;
         const char *mTypeName;
@@ -89,7 +96,7 @@ namespace {
         return (int32_t) color;
     }
 
-    std::vector<std::string> extractJsonArrayStrings(const std::string &json, const std::string &key) {
+    std::vector<std::string> extractJsonArrayStrings(const std::string &json, const std::string &key, size_t limit) {
         std::vector<std::string> values;
 
         const std::string pattern = "\"" + key + "\"";
@@ -124,6 +131,8 @@ namespace {
 
             if (c == '"') {
                 values.push_back(value);
+                if (values.size() == limit)
+                    break;
                 inString = false;
                 continue;
             }
@@ -134,7 +143,7 @@ namespace {
         return values;
     }
 
-    std::vector<std::string> extractJsonArrayObjects(const std::string &json, const std::string &key) {
+    std::vector<std::string> extractJsonArrayObjects(const std::string &json, const std::string &key, size_t limit) {
         std::vector<std::string> objects;
 
         const std::string pattern = "\"" + key + "\"";
@@ -177,6 +186,8 @@ namespace {
                 if (objectDepth == 0 && objectStart != std::string::npos) {
                     objects.push_back(json.substr(objectStart, i - objectStart + 1));
                     objectStart = std::string::npos;
+                    if (objects.size() == limit)
+                        break;
                 }
             }
         }
@@ -457,7 +468,8 @@ void ConnectionRequest::parseSkin(const std::string &clientPayload) {
     // vanilla sends the server copy of a login skin with the primary user flag cleared
     skin.mPrimaryUser = false;
 
-    for (const std::string &object: extractJsonArrayObjects(clientPayload, "AnimatedImageData")) {
+    for (const std::string &object: extractJsonArrayObjects(clientPayload, "AnimatedImageData",
+                                                             MAX_SKIN_ANIMATIONS)) {
         SkinAnimationData animation;
         animation.mImage.mWidth = findJsonInt(object, "ImageWidth");
         animation.mImage.mHeight = findJsonInt(object, "ImageHeight");
@@ -468,7 +480,7 @@ void ConnectionRequest::parseSkin(const std::string &clientPayload) {
         skin.mAnimations.push_back(animation);
     }
 
-    for (const std::string &object: extractJsonArrayObjects(clientPayload, "PersonaPieces")) {
+    for (const std::string &object: extractJsonArrayObjects(clientPayload, "PersonaPieces", MAX_PERSONA_PIECES)) {
         PersonaPieceData piece;
         piece.mId = findJsonString(object, "PieceId");
         piece.mPieceType = resolvePersonaPieceType(findJsonString(object, "PieceType"));
@@ -478,11 +490,11 @@ void ConnectionRequest::parseSkin(const std::string &clientPayload) {
         skin.mPersonaPieces.push_back(piece);
     }
 
-    for (const std::string &object: extractJsonArrayObjects(clientPayload, "PieceTintColors")) {
+    for (const std::string &object: extractJsonArrayObjects(clientPayload, "PieceTintColors", MAX_PIECE_TINTS)) {
         PersonaPieceTintData tint;
         tint.mType = PERSONA_PIECE_TYPES[resolvePersonaPieceType(findJsonString(object, "PieceType"))].mSerializeName;
-        tint.mColors.assign(4, 0);
-        const std::vector<std::string> colors = extractJsonArrayStrings(object, "Colors");
+        tint.mColors.assign(TINT_COLORS, 0);
+        const std::vector<std::string> colors = extractJsonArrayStrings(object, "Colors", TINT_COLORS);
         for (size_t i = 0; i < colors.size() && i < tint.mColors.size(); i++)
             tint.mColors[i] = parseArgbColor(colors[i]);
         skin.mTintColors.push_back(tint);
