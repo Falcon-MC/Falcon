@@ -697,6 +697,11 @@ namespace {
         const std::vector<std::string> excludeBiomes = stringList(ctx, argv[1], "excludeBiomes");
         const std::vector<std::string> includeTags = stringList(ctx, argv[1], "includeTags");
         const std::vector<std::string> excludeTags = stringList(ctx, argv[1], "excludeTags");
+        // the namespace lists are beta only: a listed namespace counts as a listed biome
+        const std::vector<std::string> includeNamespaces =
+                api->isBeta() ? stringList(ctx, argv[1], "includeNamespaces") : std::vector<std::string>();
+        const std::vector<std::string> excludeNamespaces =
+                api->isBeta() ? stringList(ctx, argv[1], "excludeNamespaces") : std::vector<std::string>();
 
         std::vector<std::string> biomes;
         for (const Vector3i &location: locations) {
@@ -715,10 +720,11 @@ namespace {
         const auto named = [](const std::vector<std::string> &list, const std::string &id) {
             return contains(list, id) || contains(list, biomeShortName(id));
         };
+        const auto spaceOf = [](const std::string &id) { return id.substr(0, id.find(':')); };
         bool anyIncluded = false, allIncluded = true;
         for (const std::string &biome: biomes) {
             const std::vector<std::string> tags = biomeTags(*api, biome);
-            if (named(excludeBiomes, biome))
+            if (named(excludeBiomes, biome) || contains(excludeNamespaces, spaceOf(biome)))
                 return JS_FALSE;
             for (const std::string &tag: excludeTags) {
                 if (contains(tags, tag))
@@ -727,9 +733,10 @@ namespace {
             bool allTags = !includeTags.empty();
             for (const std::string &tag: includeTags)
                 allTags = allTags && contains(tags, tag);
-            const bool listed = named(includeBiomes, biome);
+            const bool listed = named(includeBiomes, biome) || contains(includeNamespaces, spaceOf(biome));
+            const bool anyListed = !includeBiomes.empty() || !includeNamespaces.empty();
             const bool included = superset ? (listed || allTags)
-                                           : ((includeBiomes.empty() || listed) && (includeTags.empty() || allTags));
+                                           : ((!anyListed || listed) && (includeTags.empty() || allTags));
             anyIncluded = anyIncluded || included;
             allIncluded = allIncluded && included;
         }

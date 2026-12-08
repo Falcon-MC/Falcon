@@ -149,6 +149,10 @@ public:
         return mTrack == ScriptApiTrack::Stable1;
     }
 
+    bool isBeta() const {
+        return mTrack == ScriptApiTrack::Beta;
+    }
+
     ScriptPrivilege privilege() const {
         return mPrivilege;
     }

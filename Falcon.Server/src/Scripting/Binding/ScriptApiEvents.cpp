@@ -923,6 +923,17 @@ bool ScriptApi::_acceptsBlockFilter(JSValueConst filter, const BlockState *state
     if (present && namedIn(excludeTypes, state->mName))
         return false;
 
+    // the namespace lists are beta only
+    if (mTrack == ScriptApiTrack::Beta) {
+        const std::string space = state->mName.substr(0, state->mName.find(':'));
+        const std::vector<std::string> includeNamespaces = optionStrings(ctx, filter, "includeNamespaces", present);
+        if (present && std::find(includeNamespaces.begin(), includeNamespaces.end(), space) == includeNamespaces.end())
+            return false;
+        const std::vector<std::string> excludeNamespaces = optionStrings(ctx, filter, "excludeNamespaces", present);
+        if (present && std::find(excludeNamespaces.begin(), excludeNamespaces.end(), space) != excludeNamespaces.end())
+            return false;
+    }
+
     const std::vector<std::string> includeTags = optionStrings(ctx, filter, "includeTags", present);
     if (present) {
         bool any = false;
