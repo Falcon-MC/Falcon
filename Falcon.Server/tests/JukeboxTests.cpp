@@ -9,6 +9,7 @@
 #include "World/Level/Level.h"
 #include "World/Level/WorldManager.h"
 
+#include <cstdint>
 #include <iostream>
 #include <stdexcept>
 
@@ -75,7 +76,8 @@ namespace {
         jukebox.setRecord(item(server, "minecraft:music_disc_11"), true);
         jukebox.tick(server);
         require(jukebox.isPlaying() && !jukebox.canTakeFromSlot(0), "a hopper could take a playing record");
-        for (int tick = 1; tick < 71 * 20; ++tick)
+        // 71 seconds: the once-a-second check at 1420 ticks is not past it yet, the one at 1440 is
+        for (int tick = 1; tick < 72 * 20; ++tick)
             jukebox.tick(server);
         require(jukebox.isPlaying(), "the song ended early");
         jukebox.tick(server);
@@ -85,7 +87,36 @@ namespace {
         Tag saved = jukebox.saveNbt();
         JukeboxBlockActor loaded;
         loaded.loadNbt(saved, server.getCodecContext());
-        require(!loaded.getRecord().isAir() && !loaded.isPlaying(), "a saved record did not load as finished");
+        require(!loaded.getRecord().isAir() && !loaded.isPlaying() && !saved.contains("TicksPlaying"),
+                "a finished record did not load as finished");
+
+        jukebox.setRecord(item(server, "minecraft:music_disc_11"), true);
+        jukebox.tick(server);
+        for (int tick = 0; tick < 607; ++tick)
+            jukebox.tick(server);
+        const Tag playing = jukebox.saveNbt();
+        require(playing.contains("TicksPlaying", Tag::Type::Long) && playing.getLong("TicksPlaying") == 607
+                        && playing.getByte("FinishedRecording", 1) == 0
+                        && jukebox.getSpawnCompound().contains("TicksPlaying", Tag::Type::Long),
+                "a playing song did not save its ticks as a long");
+        const auto resumes = [&](const Tag &data) {
+            JukeboxBlockActor resumed;
+            resumed.loadNbt(data, server.getCodecContext());
+            return resumed.isPlaying() && resumed.saveNbt().getLong("TicksPlaying") == data.getLong("TicksPlaying");
+        };
+        const auto withTicks = [&](int64_t ticks, bool finished) {
+            Tag data = playing;
+            data.putLong("TicksPlaying", ticks);
+            data.putByte("FinishedRecording", finished ? 1 : 0);
+            return data;
+        };
+        require(resumes(playing) && resumes(withTicks(71 * 20 + 19, false)),
+                "a song saved while playing did not resume");
+        require(!resumes(withTicks(72 * 20, false)) && !resumes(withTicks(607, true)),
+                "a song saved past its end or finished resumed");
+        Tag shortTicks = playing;
+        shortTicks.putInt("TicksPlaying", 607);
+        require(!resumes(shortTicks), "TicksPlaying as an int resumed a song");
         jukebox.eject(server);
     }
 

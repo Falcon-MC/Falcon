@@ -35,6 +35,7 @@ public:
 
     Tag saveNbt() const override;
 
+    // a song saved while playing goes on where it was
     void loadNbt(const Tag &data, const PacketCodecContext &context) override;
 
     // the client starts or stops the disc from FinishedRecording
@@ -90,10 +91,13 @@ private:
 
     void _drop(ServerNetworkHandler &owner);
 
+    void _putFields(Tag &data) const;
+
     ItemStack mRecord = ItemStack::air();
     bool mFinishedRecording = true;
-    // the client's copy: the game never counts it up on the server
+    // since the song started: saved, and sent so a client starts the disc at the right point
     int32_t mTicksPlaying = 0;
-    int32_t mPlayedTicks = 0;
+    // the game checks the song's end once a second
+    int32_t mSecondTicks = 0;
     Pending mPending = Pending::None;
 };

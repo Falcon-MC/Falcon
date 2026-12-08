@@ -8,6 +8,7 @@
 #include "World/Level/Block/Systems/RedstoneSystem.h"
 #include "World/Level/Level.h"
 
+#include <cstdint>
 #include <cstring>
 
 namespace {
@@ -49,29 +50,48 @@ std::string JukeboxBlockActor::soundOf(const Song &song) {
 
 Tag JukeboxBlockActor::saveNbt() const {
     Tag data = Tag::ofCompound();
-    if (!mRecord.isAir())
-        data.put(TAG_RECORD_ITEM, ItemStackNbt::write(mRecord));
+    _putFields(data);
     return data;
 }
 
-// a loaded record counts as finished: the game does not resume it
 void JukeboxBlockActor::loadNbt(const Tag &data, const PacketCodecContext &context) {
     mFinishedRecording = true;
     mTicksPlaying = 0;
-    mPlayedTicks = 0;
+    mSecondTicks = 0;
     mPending = Pending::None;
     mRecord = ItemStack::air();
     if (const Tag *record = data.get(TAG_RECORD_ITEM))
         mRecord = ItemStackNbt::read(*record, context);
+
+    const Tag *ticks = data.get(TAG_TICKS_PLAYING);
+    const Tag *finished = data.get(TAG_FINISHED_RECORDING);
+    const Song *song = findSong(mRecord);
+    if (ticks == nullptr || ticks->getType() != Tag::Type::Long || song == nullptr
+        || (finished != nullptr && finished->getType() == Tag::Type::Byte && finished->asByte() != 0))
+        return;
+    const int64_t played = ticks->asLong();
+    // the game resumes it unless its last once-a-second check was already past the song
+    const int64_t secondTicks = played % TICKS_PER_SECOND;
+    if (played < 0 || played >= INT32_MAX || (float) (played - secondTicks) > song->mSeconds * TICKS_PER_SECOND)
+        return;
+    mTicksPlaying = (int32_t) played;
+    mSecondTicks = (int32_t) secondTicks;
+    mFinishedRecording = false;
 }
 
 Tag JukeboxBlockActor::getSpawnCompound() const {
     Tag data = BlockActor::getSpawnCompound();
-    data.putByte(TAG_FINISHED_RECORDING, mFinishedRecording ? 1 : 0);
-    data.putInt(TAG_TICKS_PLAYING, mTicksPlaying);
+    _putFields(data);
+    return data;
+}
+
+// the same fields go to the world and to clients; TicksPlaying is a long, the only type the game reads
+void JukeboxBlockActor::_putFields(Tag &data) const {
     if (!mRecord.isAir())
         data.put(TAG_RECORD_ITEM, ItemStackNbt::write(mRecord));
-    return data;
+    data.putByte(TAG_FINISHED_RECORDING, mFinishedRecording ? 1 : 0);
+    if (!mFinishedRecording && findSong(mRecord) != nullptr)
+        data.putLong(TAG_TICKS_PLAYING, mTicksPlaying);
 }
 
 const ItemStack &JukeboxBlockActor::getContainerItem(int slot) const {
@@ -98,7 +118,7 @@ void JukeboxBlockActor::setRecord(ItemStack record, bool play) {
         record.mCount = 1;
     mRecord = std::move(record);
     mTicksPlaying = 0;
-    mPlayedTicks = 0;
+    mSecondTicks = 0;
     // the game marks it playing at once: a hopper below cannot take it before it has played
     const bool plays = play && findSong(mRecord) != nullptr;
     mFinishedRecording = !plays;
@@ -118,7 +138,7 @@ void JukeboxBlockActor::play(ServerNetworkHandler &owner) {
 
     mFinishedRecording = false;
     mTicksPlaying = 0;
-    mPlayedTicks = 0;
+    mSecondTicks = 0;
     const BlockState state = mLevel->getBlockState(mPosition.x, mPosition.y, mPosition.z);
     owner.playBlockSound(*mLevel, soundOf(*song),
                          Vector3f((float) mPosition.x + 0.5f, (float) mPosition.y + 0.5f, (float) mPosition.z + 0.5f),
@@ -152,7 +172,7 @@ bool JukeboxBlockActor::tick(ServerNetworkHandler &owner) {
     if (state->mName != BlockNames::JUKEBOX)
         return false;
 
-    // the song's length counts from the tick after it starts
+    // the song counts from the tick after it starts
     if (mPending == Pending::Play) {
         play(owner);
         return true;
@@ -163,9 +183,17 @@ bool JukeboxBlockActor::tick(ServerNetworkHandler &owner) {
     if (mFinishedRecording)
         return true;
 
-    // the game ends the song when its sound runs out
     const Song *song = findSong(mRecord);
-    if (song == nullptr || ++mPlayedTicks >= (int32_t) (song->mSeconds * TICKS_PER_SECOND))
+    if (song == nullptr) {
+        stop(owner);
+        return true;
+    }
+    ++mTicksPlaying;
+    if (++mSecondTicks < TICKS_PER_SECOND)
+        return true;
+    // the game ends the song at the first once-a-second check past its length
+    mSecondTicks = 0;
+    if ((float) mTicksPlaying > song->mSeconds * TICKS_PER_SECOND)
         stop(owner);
     return true;
 }
@@ -205,7 +233,7 @@ void JukeboxBlockActor::_drop(ServerNetworkHandler &owner) {
     const ItemStack record = mRecord;
     mRecord = ItemStack::air();
     mTicksPlaying = 0;
-    mPlayedTicks = 0;
+    mSecondTicks = 0;
     ItemActorHandler::dropItem(owner, *mLevel, ItemActorHandler::randomPopPosition(target), record,
                                ItemActorHandler::randomDropMotion(), ItemActorHandler::DROP_PICKUP_DELAY);
 }
