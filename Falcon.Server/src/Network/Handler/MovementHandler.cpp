@@ -22,6 +22,7 @@
 #include "World/Item/ItemEnchantments.h"
 #include "Network/Handler/BadPacketHandler.h"
 #include "Network/Handler/BlockActionHandler.h"
+#include "Network/Handler/InventoryHandler.h"
 #include "Network/Handler/NetworkHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/PlayerAuthInputPacket.h"
@@ -543,7 +544,10 @@ void MovementHandler::handlePlayerAuthInput(ServerNetworkHandler &owner, const N
     // in packet order: a block broken in one hit sends its StartBreak and its destroy on the same input
     // a one-hit block goes in the item use transaction, but the client lists its abort and the next block's start
     // among the actions of the same input: validate the destroy while its break is still the current one
-    bool transactionBreakPending = packet.mHasItemUseTransaction && packet.mItemUseTransaction.mActionType == 2;
+    const bool hasItemUse = packet.mHasItemUseTransaction
+                            && (packet.mItemUseTransaction.mHand != HandSlot::OffHand
+                                || InventoryHandler::hasOffhandParity(owner, player));
+    bool transactionBreakPending = hasItemUse && packet.mItemUseTransaction.mActionType == 2;
     const Vector3i transactionBreakPosition = packet.mItemUseTransaction.mBlockPosition;
     const auto completeTransactionBreak = [&]() {
         if (!transactionBreakPending || !player.isBreakingBlock()
@@ -591,7 +595,8 @@ void MovementHandler::handlePlayerAuthInput(ServerNetworkHandler &owner, const N
             owner.getScriptEngine().onItemStopUseOn(player, action.mBlockPosition);
         }
     }
-    if (packet.mHasItemUseTransaction) {
+    if (hasItemUse) {
+        const ActiveHandScope hand(owner, player, packet.mItemUseTransaction.mHand);
         if (packet.mItemUseTransaction.mActionType == 0)
             BlockActionHandler::placeBlock(owner, player, packet.mItemUseTransaction);
         else if (transactionBreakPending)
@@ -696,12 +701,25 @@ void MovementHandler::handlePlayerAuthInput(ServerNetworkHandler &owner, const N
     if (startsUsingItem)
         player.clearAwaitingConsumableRelease();
     // a single click can carry both a start signal and a use-in-air transaction
-    if (startsUsingItem || (packet.mHasItemUseTransaction && packet.mItemUseTransaction.mActionType == 1))
+    if (packet.mHasItemUseTransaction && packet.mItemUseTransaction.mActionType == 1) {
+        if (hasItemUse) {
+            const ActiveHandScope hand(owner, player, packet.mItemUseTransaction.mHand);
+            owner._useHeldItem(player);
+        }
+    } else if (startsUsingItem) {
         owner._useHeldItem(player);
+    }
     // the input starting a use also stops the sprint: flags sent before the use clear UsingItem and the client
     // drops the use it just began
     if (flagsChanged)
         owner._sendEntityData(player);
+
+    // the input flag and the player action carry the same key press: one swap per input
+    bool swapOffhand = packet.hasInputFlag((int32_t) PlayerAuthInputData::SwapOffhand);
+    for (const PlayerBlockActionData &action: packet.mPlayerActions)
+        swapOffhand = swapOffhand || action.mAction == PlayerActionType::SwapOffhand;
+    if (swapOffhand)
+        InventoryHandler::swapOffhand(owner, player);
 
     (void) id;
 }

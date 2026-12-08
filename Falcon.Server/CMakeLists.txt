@@ -4,7 +4,7 @@ project(Falcon.Server LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-set(FALCON_BEDROCK_DATA_PROTOCOL 2225)
+set(FALCON_BEDROCK_DATA_PROTOCOL 2259)
 include("${falcon_bedrock_data_SOURCE_DIR}/cmake/FalconBedrockData.cmake")
 
 falcon_bedrock_data_file(recipes.json FALCON_RECIPES_JSON)
@@ -34,9 +34,11 @@ falcon_bedrock_data_embed_text(FILE item_palette.json NAMESPACE FalconItemData S
         DELIMITER falconitems OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/ItemPaletteJson.h")
 falcon_bedrock_data_embed_binary(FILE item_components.nbt NAMESPACE FalconItemData SYMBOL kItemComponentsNbt
         OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/ItemComponentsNbt.h")
+# the structure archive is published separately from the protocol data
+set(FALCON_BEDROCK_DATA_PROTOCOL 2225)
 falcon_bedrock_data_embed_binary(FILE structures.pack NAMESPACE FalconStructureData SYMBOL kStructuresPack
         OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/StructuresPack.h")
-set(FALCON_OLDER_DATA_PROTOCOLS 2169)
+set(FALCON_OLDER_DATA_PROTOCOLS 2168 2169 2193 2225)
 set(FALCON_OLDER_DATA_INCLUDES "")
 set(FALCON_OLDER_DATA_ENTRIES "")
 foreach(olderProtocol IN LISTS FALCON_OLDER_DATA_PROTOCOLS)
@@ -62,7 +64,7 @@ foreach(olderProtocol IN LISTS FALCON_OLDER_DATA_PROTOCOLS)
             "${olderNamespace}::kCreativeItemsJson, ${olderNamespace}::kBlockPaletteNbt, "
             "${olderNamespace}::kBlockPaletteNbtSize},\n")
 endforeach()
-set(FALCON_BEDROCK_DATA_PROTOCOL 2225)
+set(FALCON_BEDROCK_DATA_PROTOCOL 2259)
 configure_file(cmake/OlderProtocolData.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/OlderProtocolData.h" @ONLY)
 falcon_bedrock_data_embed_binary(FILE block_definitions.nbt NAMESPACE FalconBlockDefinitionData
         SYMBOL kBlockDefinitionsNbt OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/BlockDefinitionsNbt.h")
@@ -136,7 +138,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${FALCON_LANGUAGE
 configure_file(cmake/LanguageFiles.h.in "${FALCON_GENERATED_DIR}/LanguageFiles.h" @ONLY)
 
 if(NOT FALCON_BUILD_VERSION)
-    set(FALCON_BUILD_VERSION "1.26.60.01")
+    set(FALCON_BUILD_VERSION "1.26.70.01")
 endif()
 if(NOT FALCON_BUILD_ID)
     set(FALCON_BUILD_ID "0")
@@ -281,6 +283,7 @@ if(FALCON_BUILD_EMBEDDED_TESTS)
     falcon_add_test(dragon-fight FalconDragonFightTests tests/DragonFightTests.cpp)
     falcon_add_test(nether-portal-search FalconNetherPortalTests tests/NetherPortalTests.cpp)
     falcon_add_test(sulfur-caves-generation FalconSulfurCavesTests tests/SulfurCavesTests.cpp)
+    falcon_add_test(ice-caves-generation FalconIceCavesTests tests/IceCavesTests.cpp)
     falcon_add_test(end-gateway FalconEndGatewayTests tests/EndGatewayTests.cpp)
     falcon_add_test(script-api-foundation FalconScriptApiTests tests/ScriptApiTests.cpp)
     falcon_add_test(script-api-blocks FalconScriptBlockTests tests/ScriptBlockTests.cpp)

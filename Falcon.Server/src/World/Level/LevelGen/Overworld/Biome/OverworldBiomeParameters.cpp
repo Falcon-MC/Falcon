@@ -517,7 +517,6 @@ namespace {
         }
 
         void _addUndergroundBiomes() {
-            // the cave biomes and their ranges (ice caves need an experiment)
             const Parameter caveDepth = span(0.2f, 0.9f);
             _addUnderground(FULL_RANGE, span(-1.0f, 0.7f), span(0.8f, 1.0f), FULL_RANGE, caveDepth, FULL_RANGE,
                             BiomeIds::DRIPSTONE_CAVES);
@@ -527,6 +526,9 @@ namespace {
                             span(EROSIONS[5], EROSIONS[6]), caveDepth, span(-1.1f, -0.85f), BiomeIds::SULFUR_CAVES);
             _addUnderground(FULL_RANGE, FULL_RANGE, FULL_RANGE, span(EROSIONS[0], EROSIONS[1]), point(1.1f), FULL_RANGE,
                             BiomeIds::DEEP_DARK);
+            _addUnderground(span(-1.0f, -0.8f), span(-1.0f, 0.7f),
+                            span(DEEP_OCEAN_CONTINENTALNESS, OCEAN_CONTINENTALNESS), FULL_RANGE, caveDepth,
+                            span(0.5f, 1.1f), BiomeIds::ICE_CAVES);
         }
 
         int32_t _pickMiddleBiome(int32_t temperature, int32_t humidity, const Parameter &weirdness) const {

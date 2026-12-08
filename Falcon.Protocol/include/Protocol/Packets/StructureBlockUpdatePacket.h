@@ -28,4 +28,5 @@ public:
     StructureEditorData mEditorData;
     bool mTrigger = false;
     bool mWaterlogged = false;
+    bool mKeepStructureVoid = false;
 };

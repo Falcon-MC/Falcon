@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Core/Math/Vector3f.h"
+#include "Protocol/Types/HandSlot.h"
 
 #include <cstdint>
 
@@ -13,6 +14,28 @@ class ItemStackRequestPacket;
 class InventoryTransactionPacket;
 class ContainerClosePacket;
 class CraftingEventPacket;
+class MobArmorEquipmentPacket;
+
+// an item use from the offhand: the held item is the offhand until the scope ends, then the slot is synced
+class ActiveHandScope {
+public:
+    ActiveHandScope(ServerNetworkHandler &owner, ServerPlayer &player, HandSlot hand, bool sync = true);
+
+    ~ActiveHandScope();
+
+    void syncOnExit() {
+        mSync = true;
+    }
+
+    ActiveHandScope(const ActiveHandScope &) = delete;
+    ActiveHandScope &operator=(const ActiveHandScope &) = delete;
+
+private:
+    ServerNetworkHandler &mOwner;
+    ServerPlayer &mPlayer;
+    bool mOffhand;
+    bool mSync;
+};
 
 class InventoryHandler {
 public:
@@ -20,9 +43,22 @@ public:
 
     static void sendArmorContent(ServerNetworkHandler &owner, ServerPlayer &player);
 
+    // the armor other players see: hidden pieces go out as air
+    static void fillArmorEquipment(ServerNetworkHandler &owner, ServerPlayer &player, MobArmorEquipmentPacket &packet);
+
+    static void setArmorHidden(ServerNetworkHandler &owner, ServerPlayer &player, bool hidden);
+
+    static void revealHiddenArmor(ServerNetworkHandler &owner, ServerPlayer &player);
+
+    static void tickHiddenArmor(ServerNetworkHandler &owner, ServerPlayer &player);
+
     static void sendOffhandContent(ServerNetworkHandler &owner, ServerPlayer &player);
 
     static void sendHeldItem(ServerNetworkHandler &owner, ServerPlayer &player);
+
+    static bool hasOffhandParity(ServerNetworkHandler &owner, const ServerPlayer &player);
+
+    static void swapOffhand(ServerNetworkHandler &owner, ServerPlayer &player);
 
     static void handleMobEquipment(ServerNetworkHandler &owner, ServerPlayer &player, const MobEquipmentPacket &packet);
 

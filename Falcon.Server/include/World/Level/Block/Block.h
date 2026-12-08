@@ -637,6 +637,10 @@ public:
         return BlockStateHasher::hash(mIdentifier, mStates);
     }
 
+    virtual bool queuedTickRequiresNeighbours() const {
+        return true;
+    }
+
 private:
     int32_t mTypeId;
     std::string mIdentifier;

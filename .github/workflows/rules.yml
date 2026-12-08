@@ -3,7 +3,7 @@ name: Rules
 on:
   pull_request:
   push:
-    branches: [main, 26.60]
+    branches: [main, '26.70']
 
 jobs:
   rules:

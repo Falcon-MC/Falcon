@@ -15,6 +15,8 @@ public:
      */
     void add(int32_t currentId, int32_t clientId);
 
+    void addDisplayAlias(int32_t currentId, int32_t clientId);
+
     int32_t toClient(int32_t currentId) const;
 
     int32_t toCurrent(int32_t clientId) const;

@@ -1,8 +1,11 @@
 #include "World/Item/ItemProperties.h"
 
+#include "Scripting/Content/CustomContentRegistry.h"
 #include "World/Item/BodyArmor.h"
+#include "World/Item/Components/ItemComponentTypes.h"
 #include "World/Item/ItemData.h"
 #include "World/Item/ItemTypes.h"
+#include "World/Item/VanillaItems.h"
 
 #include <algorithm>
 
@@ -43,6 +46,22 @@ ItemLockMode ItemProperties::getLockMode(const ItemStack &item) {
 
 bool ItemProperties::keepsOnDeath(const ItemStack &item) {
     return item.mTag.isCompound() && item.mTag.getByte("minecraft:keep_on_death") != 0;
+}
+
+bool ItemProperties::allowsOffhand(const ItemStack &item) {
+    if (item.isAir() || item.mDefinition == nullptr)
+        return true;
+
+    const std::string &identifier = item.mDefinition->getIdentifier();
+    if (const CustomItemDefinition *custom = CustomContentRegistry::getInstance().findItem(identifier))
+        return custom->mAllowOffHand;
+
+    if (ItemDataTable::find(identifier) == nullptr)
+        return true;
+
+    const Item *type = VanillaItems::fromIdentifier(identifier);
+    return (type != nullptr && type->allowsOffHand())
+           || ItemDataTable::getComponents(identifier).get<AllowOffHandItemComponent>() != nullptr;
 }
 
 void ItemProperties::setUnbreakable(Tag &tag, bool unbreakable) {

@@ -12,8 +12,8 @@
 <p align="center">
 	<a href="https://falcon-mc.com"><img src="https://img.shields.io/badge/website-falcon--mc.com-2ea44f" alt="Website"></a>
 	<a href="https://github.com/Falcon-MC/Falcon/actions/workflows/ci.yml"><img src="https://github.com/Falcon-MC/Falcon/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-	<img src="https://img.shields.io/badge/minecraft-v1.26.60%20(Bedrock)-56383E" alt="Minecraft">
-	<img src="https://img.shields.io/badge/protocol-2225-blue" alt="Protocol">
+	<img src="https://img.shields.io/badge/minecraft-v1.26.70%20(Bedrock)-56383E" alt="Minecraft">
+	<img src="https://img.shields.io/badge/protocol-2259-blue" alt="Protocol">
 	<img src="https://img.shields.io/badge/language-C%2B%2B20-00599C" alt="C++20">
 	<img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey" alt="Platform">
 </p>
@@ -49,7 +49,7 @@ Set any of these properties to `false` in `server.properties` and restart Falcon
 
 ## Supported versions
 
-Falcon speaks Minecraft **1.26.60** (protocol 2225). 1.26.52, 1.26.45 and 1.26.40 can join with
+Falcon speaks Minecraft **1.26.70** (protocol 2259). 1.26.60, 1.26.52, 1.26.45 and 1.26.40 can join with
 `any-version=true`.
 
 ## Plugins

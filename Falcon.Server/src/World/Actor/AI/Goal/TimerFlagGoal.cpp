@@ -17,12 +17,12 @@ namespace {
 }
 
 TimerFlagGoal::TimerFlagGoal(ActorFlag flag, int32_t minDuration, int32_t maxDuration, int32_t minCooldown,
-                             int32_t maxCooldown, std::shared_ptr<json::Value> onStart,
-                             std::shared_ptr<json::Value> onEnd, uint8_t controlFlags,
-                             std::shared_ptr<json::Value> filters, bool delayFirst)
+                            int32_t maxCooldown, std::shared_ptr<json::Value> onStart,
+                            std::shared_ptr<json::Value> onEnd, uint8_t controlFlags,
+                            std::shared_ptr<json::Value> filters, bool delayFirst, bool onEndWhenInterrupted)
         : mFlag(flag), mMinDuration(minDuration), mMaxDuration(maxDuration), mMinCooldown(minCooldown),
           mMaxCooldown(maxCooldown), mOnStart(std::move(onStart)), mOnEnd(std::move(onEnd)),
-          mFilters(std::move(filters)), mDelayFirst(delayFirst) {
+          mFilters(std::move(filters)), mDelayFirst(delayFirst), mOnEndWhenInterrupted(onEndWhenInterrupted) {
     setRequiredControlFlags(controlFlags);
 }
 
@@ -67,7 +67,10 @@ void TimerFlagGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
 }
 
 void TimerFlagGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
-    mCooldownEndTick = mDelayFirst ? 0 : owner.getCurrentTick() + std::max(1, _roll(mMinCooldown, mMaxCooldown));
+    const int64_t now = owner.getCurrentTick();
+    const bool interrupted = now < mEndTick;
+    mCooldownEndTick = mDelayFirst ? 0 : now + std::max(1, _roll(mMinCooldown, mMaxCooldown));
     _setFlag(owner, mob, false);
-    EntityEvents::fireTrigger(owner, mob, mOnEnd.get());
+    if (!interrupted || mOnEndWhenInterrupted)
+        EntityEvents::fireTrigger(owner, mob, mOnEnd.get());
 }

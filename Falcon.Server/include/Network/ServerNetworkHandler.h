@@ -1236,6 +1236,8 @@ private:
 
     void handle(const NetworkIdentifier &id, const EmotePacket &packet) override;
 
+    void handle(const NetworkIdentifier &id, const PlayerToggleArmorVisibilityRequestPacket &packet) override;
+
     void handle(const NetworkIdentifier &id, const AnimatePacket &packet) override;
 
     void handle(const NetworkIdentifier &id, const LevelSoundEventPacket &packet) override;
