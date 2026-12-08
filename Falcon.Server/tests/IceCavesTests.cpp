@@ -96,6 +96,7 @@ namespace {
         require(BlockNetworkIdTable::getNetworkIds(2259) == nullptr, "the preview's brittle ice was remapped");
     }
 
+    // ice, frosted ice and brittle ice take 1 from the light and still top the heightmap
     void brittleIceFiltersSkylight() {
         LevelChunk chunk(0, 0);
         const BlockState cover = VanillaBlocks::BRITTLE_ICE().toBlockState();
@@ -103,10 +104,16 @@ namespace {
         cracked.putInt("age", 3);
         chunk.setBlock(8, 24, 8, cover);
         chunk.setBlock(9, 24, 8, BlockState(cover.mName, cracked));
+        chunk.setBlock(10, 24, 8, BlockState("minecraft:ice"));
+        chunk.setBlock(11, 24, 8, VanillaBlocks::fromIdentifier("minecraft:frosted_ice")->toBlockState());
         LightSystem::computeSkyLight(chunk);
         require(chunk.getSkyLight(8, 25, 8) == LightSystem::MAX_LIGHT, "the sky above the ice is dark");
-        require(chunk.getSkyLight(8, 23, 8) == 13, "fresh brittle ice has the wrong skylight attenuation");
-        require(chunk.getSkyLight(9, 23, 8) == 13, "fully cracked ice has the wrong skylight attenuation");
+        require(chunk.getSkyLight(8, 23, 8) == 14, "fresh brittle ice has the wrong skylight attenuation");
+        require(chunk.getSkyLight(9, 23, 8) == 14, "fully cracked ice has the wrong skylight attenuation");
+        require(chunk.getSkyLight(10, 23, 8) == 14, "ice has the wrong skylight attenuation");
+        require(chunk.getSkyLight(11, 23, 8) == 14, "frosted ice has the wrong skylight attenuation");
+        for (int32_t x = 8; x <= 11; ++x)
+            require(chunk.getHeight(x, 8) == 25, "ice no longer tops the heightmap");
     }
 
     void brittleIceItemSurvivesPickupAndPlacement() {

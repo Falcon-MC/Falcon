@@ -8,14 +8,17 @@
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/Actor/SculkSensorBlockActor.h"
 #include "World/Level/Block/BlockNames.h"
+#include "World/Level/Block/FrostedIceBlock.h"
 #include "World/Level/Block/OpenableBlock.h"
 #include "World/Level/Block/SculkSensorBlock.h"
 #include "World/Level/Block/Systems/BlockContactSystem.h"
+#include "World/Level/Block/Systems/RandomTickSystem.h"
 #include "World/Level/Block/Systems/RedstoneSystem.h"
 #include "World/Level/Block/TntBlock.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Explosion.h"
 #include "World/Level/Level.h"
+#include "World/Level/LightSystem.h"
 #include "World/Level/Vibration/GameEvent.h"
 #include "World/Level/Vibration/MovementGameEvents.h"
 #include "World/Level/Vibration/VibrationListener.h"
@@ -547,6 +550,33 @@ namespace {
         require(receivedWithin(fixture, 6) == &GameEvents::PRIME_FUSE, "lighting TNT made no prime_fuse");
     }
 
+    // a 2x2 sheet: each block keeps two frosted neighbours, the melting one is the closest to the probe
+    void frostedIceCracksAndMelts() {
+        VibrationFixture fixture;
+        const Block *frosted = VanillaBlocks::fromIdentifier(FrostedIceBlock::IDENTIFIER);
+        const Vector3i ice(11, 64, 8);
+        for (const Vector3i &sheet: {ice, Vector3i(12, 64, 8), Vector3i(11, 64, 9), Vector3i(12, 64, 9)})
+            fixture.place(sheet, frosted->toBlockState());
+        // glowstone over the sheet: light enough to melt it whatever the sky over the fixture
+        fixture.place(Vector3i(ice.x, ice.y + 1, ice.z), BlockState("minecraft:glowstone"));
+        LightSystem::computeBlockLight(*fixture.mLevel.peekChunkPtr(0, 0));
+        require(RandomTickSystem::getFullLight(fixture.mLevel, ice) > 11, "the frosted ice is too dark to melt");
+
+        for (int crack = 1; crack <= 3; ++crack) {
+            frosted->onScheduledUpdate(fixture.mOwner, fixture.mLevel, ice,
+                                       fixture.mLevel.getBlockState(ice.x, ice.y, ice.z));
+            require(fixture.mLevel.getBlockState(ice.x, ice.y, ice.z).mStates.getInt("age", 0) == crack,
+                    "the frosted ice did not crack");
+            require(receivedWithin(fixture, 5) == &GameEvents::BLOCK_CHANGE, "a crack made no block_change");
+        }
+        frosted->onScheduledUpdate(fixture.mOwner, fixture.mLevel, ice,
+                                   fixture.mLevel.getBlockState(ice.x, ice.y, ice.z));
+        require(fixture.mLevel.getBlockState(ice.x, ice.y, ice.z).mName == BlockNames::WATER,
+                "the fully cracked frosted ice did not melt");
+        require(receivedWithin(fixture, 5) == &GameEvents::BLOCK_DESTROY,
+                "melting from the last crack made no block_destroy");
+    }
+
     void strikesShotsAndBlasts() {
         VibrationFixture fixture;
         fixture.mOwner.strikeLightning(fixture.mLevel, Vector3f(11.5f, 65.0f, 8.5f));
@@ -598,6 +628,7 @@ int main() {
         landingAndSculkTouch();
         playerBreaksBlock();
         mechanisms();
+        frostedIceCracksAndMelts();
         strikesShotsAndBlasts();
         hurtsAndRides();
         sculkSensorActivates();
