@@ -30,6 +30,7 @@
 #include "Server/Functions/FunctionManager.h"
 #include "Scripting/ScriptEngine.h"
 #include "Server/Profiler.h"
+#include "Server/ServerPerformanceWarning.h"
 #include "Server/PropertiesSettings.h"
 #include "Resources/ResourcePackManager.h"
 #include "World/Actor/ActorDamageSource.h"
@@ -1634,6 +1635,7 @@ private:
     static const size_t TICK_SAMPLE_COUNT = 100;
     std::deque<std::chrono::steady_clock::time_point> mTickStartSamples;
     std::deque<double> mTickDurationSamples;
+    ServerPerformanceWarning mPerformanceWarning;
 
     std::mutex mConsoleQueueMutex;
     std::queue<std::string> mConsoleQueue;
