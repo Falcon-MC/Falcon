@@ -110,6 +110,42 @@ namespace {
         return dx * dx + dy * dy + dz * dz <= MOVEMENT_BLOCK_RANGE * MOVEMENT_BLOCK_RANGE;
     }
 
+    int64_t blockViewerColumn(const Vector3f &position) {
+        const int32_t chunkX = (int32_t) std::floor(position.x) >> 4;
+        const int32_t chunkZ = (int32_t) std::floor(position.z) >> 4;
+        return (int64_t) (((uint64_t) chunkX << 32) | (uint32_t) chunkZ);
+    }
+
+    bool watchesBlockColumn(ServerPlayer &player, const Level &level, int64_t column) {
+        return player.getWorldId() == level.getWorldId() && player.getDimension() == level.getDimensionType()
+               && player.getSentChunks().count(column) != 0;
+    }
+
+    struct ColumnViewers {
+        std::vector<std::reference_wrapper<const NetworkIdentifier>> mIds;
+        std::vector<ServerPlayer *> mPlayers;
+    };
+
+    thread_local ServerNetworkHandler *viewerBatchOwner = nullptr;
+    thread_local std::unordered_map<const Level *, std::unordered_map<int64_t, ColumnViewers>> viewerBatchColumns;
+
+    const ColumnViewers *findBlockViewers(ServerNetworkHandler &owner, Level &level, int64_t column) {
+        if (viewerBatchOwner != &owner)
+            return nullptr;
+
+        auto [it, inserted] = viewerBatchColumns[&level].try_emplace(column);
+        ColumnViewers &viewers = it->second;
+        if (inserted) {
+            for (auto &entry: owner.getPlayers()) {
+                if (!watchesBlockColumn(entry.second, level, column))
+                    continue;
+                viewers.mIds.emplace_back(entry.first);
+                viewers.mPlayers.push_back(&entry.second);
+            }
+        }
+        return &viewers;
+    }
+
     const double BREAK_SPEED_CHANGE_EPSILON = 0.0001;
     const double BREAK_PROGRESS_EPSILON = 0.000001;
     // progress counts server ticks from the tick after the start, not input ticks:
@@ -452,19 +488,29 @@ namespace {
     }
 }
 
+BlockActionHandler::ViewerBatch::ViewerBatch(ServerNetworkHandler &owner) {
+    invalidateViewerBatch();
+    viewerBatchOwner = &owner;
+}
+
+BlockActionHandler::ViewerBatch::~ViewerBatch() {
+    invalidateViewerBatch();
+    viewerBatchOwner = nullptr;
+}
+
+void BlockActionHandler::invalidateViewerBatch() {
+    viewerBatchColumns.clear();
+}
+
 void BlockActionHandler::broadcastToViewers(ServerNetworkHandler &owner, Level &level, const Vector3f &position,
                                             const Packet &packet, const ServerPlayer *except) {
-    const int32_t chunkX = (int32_t) std::floor(position.x) >> 4;
-    const int32_t chunkZ = (int32_t) std::floor(position.z) >> 4;
-    const int64_t key = ((int64_t) chunkX << 32) | (uint32_t) chunkZ;
+    const int64_t key = blockViewerColumn(position);
 
     EventSignal<WorldEffectBeforeEvent> *worldEffect = worldEffectSignal(owner, packet);
     if (worldEffect != nullptr && worldEffect->hasSubscribers()) {
         std::vector<NetworkIdentifier> viewers;
         for (auto &entry: owner.getPlayers()) {
-            if (&entry.second != except && entry.second.getWorldId() == level.getWorldId()
-                && entry.second.getDimension() == level.getDimensionType()
-                && entry.second.getSentChunks().count(key) != 0)
+            if (&entry.second != except && watchesBlockColumn(entry.second, level, key))
                 viewers.push_back(entry.first);
         }
         WorldEffectBeforeEvent event(level, position, packet, viewers);
@@ -474,22 +520,35 @@ void BlockActionHandler::broadcastToViewers(ServerNetworkHandler &owner, Level &
         return;
     }
 
-    const bool individualHooks = owner.getNetworkHandler().hasSendHook();
-    std::vector<NetworkIdentifier> viewers;
+    NetworkHandler &network = owner.getNetworkHandler();
+    const bool individualHooks = network.hasSendHook();
+    if (except == nullptr && !individualHooks && !network.hasOutboundFilter()) {
+        if (const ColumnViewers *viewers = findBlockViewers(owner, level, key)) {
+            if (packet.getId() == MinecraftPacketIds::UpdateBlock) {
+                for (ServerPlayer *viewer: viewers->mPlayers) {
+                    if (isNearPlayer(*viewer, position))
+                        viewer->awaitMovementChange();
+                }
+            }
+            network.sendToMany(viewers->mIds, packet, owner.getCodecContext());
+            return;
+        }
+    }
+
+    std::vector<std::reference_wrapper<const NetworkIdentifier>> viewers;
     if (!individualHooks)
         viewers.reserve(owner.getPlayers().size());
     for (auto &entry: owner.getPlayers()) {
         if (&entry.second == except)
             continue;
 
-        if (entry.second.getWorldId() != level.getWorldId()
-            || entry.second.getDimension() != level.getDimensionType() || entry.second.getSentChunks().count(key) == 0)
+        if (!watchesBlockColumn(entry.second, level, key))
             continue;
 
         if (individualHooks)
             owner.getNetworkHandler().send(entry.first, packet, owner.getCodecContext());
         else
-            viewers.push_back(entry.first);
+            viewers.emplace_back(entry.first);
         if (packet.getId() == MinecraftPacketIds::UpdateBlock && isNearPlayer(entry.second, position))
             entry.second.awaitMovementChange();
     }
@@ -902,6 +961,10 @@ void BlockActionHandler::startBreakingBlock(ServerNetworkHandler &owner, ServerP
     }
 
     owner.getScriptEngine().onEntityHitBlock(player, position, face);
+    if (owner.getEventBus().after().mPlayerHitBlock.hasSubscribers()) {
+        PlayerHitBlockAfterEvent event(player, position, face, state);
+        owner.getEventBus().after().mPlayerHitBlock.emit(event);
+    }
 
     const Block *punchedBlock = VanillaBlocks::fromIdentifier(state.mName);
     if (punchedBlock != nullptr && punchedBlock->onPunch(owner, player, position, state))
@@ -920,6 +983,10 @@ void BlockActionHandler::startBreakingBlock(ServerNetworkHandler &owner, ServerP
 
     player.startBreakingBlock(position, face, breakSpeed, owner.getCurrentTick());
     owner.getScriptEngine().onPlayerStartBreakingBlock(player, position, face);
+    if (owner.getEventBus().after().mPlayerStartBreakingBlock.hasSubscribers()) {
+        PlayerBreakingBlockAfterEvent event(player, position, face, 0.0);
+        owner.getEventBus().after().mPlayerStartBreakingBlock.emit(event);
+    }
 
     owner.broadcastLevelEvent(level, LevelEventPacket::Event::BlockStartBreak,
                               Vector3f((float) position.x + 0.5f, (float) position.y + 0.5f, (float) position.z + 0.5f),
@@ -1087,15 +1154,44 @@ void BlockActionHandler::sendBreakingFx(ServerNetworkHandler &owner, ServerPlaye
     punch.mPosition = center;
     punch.mData = blockHash;
     punch.mBlockFace = player.getBreakingFace();
-    broadcastToViewers(owner, level, center, punch);
-
-    owner.playBlockSound(level, LevelSoundEvent::HIT, center, blockHash);
 
     ActorEventPacket swing;
     swing.mRuntimeActorId = player.getRuntimeId();
     swing.mEventId = (uint8_t) EntityEventType::ArmSwing;
     swing.mEventData = 0;
     swing.mHasFirePosition = false;
+
+    NetworkHandler &network = owner.getNetworkHandler();
+    const BeforeEvents &before = owner.getEventBus().before();
+    if (!network.hasSendHook() && !network.hasOutboundFilter()
+        && !before.mWorldParticle.hasSubscribers() && !before.mWorldSound.hasSubscribers()) {
+        LevelSoundEventPacket hit;
+        hit.mSound = LevelSoundEvent::HIT;
+        hit.mPosition = center;
+        hit.mExtraData = blockHash;
+        hit.mExtraDataIsBlock = true;
+
+        const int64_t column = blockViewerColumn(center);
+        const NetworkHandler::BroadcastPacket effects[] = {{punch}, {hit}, {swing, &player.getNetworkIdentifier()}};
+        if (const ColumnViewers *cached = findBlockViewers(owner, level, column)) {
+            if (network.sendCorkedToMany(cached->mIds, effects, owner.getCodecContext()))
+                return;
+        }
+
+        thread_local std::vector<std::reference_wrapper<const NetworkIdentifier>> viewers;
+        viewers.clear();
+        viewers.reserve(owner.getPlayers().size());
+        for (auto &entry: owner.getPlayers()) {
+            if (watchesBlockColumn(entry.second, level, column))
+                viewers.emplace_back(entry.first);
+        }
+
+        if (network.sendCorkedToMany(viewers, effects, owner.getCodecContext()))
+            return;
+    }
+
+    broadcastToViewers(owner, level, center, punch);
+    owner.playBlockSound(level, LevelSoundEvent::HIT, center, blockHash);
     broadcastToViewers(owner, level, center, swing, &player);
 }
 
@@ -1104,9 +1200,15 @@ void BlockActionHandler::stopBreakingBlock(ServerNetworkHandler &owner, ServerPl
         return;
 
     const Vector3i position = player.getBreakingBlockPosition();
-    if (cancelled)
+    if (cancelled) {
         owner.getScriptEngine().onPlayerCancelBreakingBlock(player, position, player.getBreakingFace(),
                                                             player.getBreakProgress());
+        if (owner.getEventBus().after().mPlayerCancelBreakingBlock.hasSubscribers()) {
+            PlayerBreakingBlockAfterEvent event(player, position, player.getBreakingFace(),
+                                                std::clamp(player.getBreakProgress(), 0.0, 1.0));
+            owner.getEventBus().after().mPlayerCancelBreakingBlock.emit(event);
+        }
+    }
     player.stopBreakingBlock();
 
     owner.broadcastLevelEvent(owner.getLevelFor(player), LevelEventPacket::Event::BlockStopBreak,

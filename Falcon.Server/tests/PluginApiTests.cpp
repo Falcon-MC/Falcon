@@ -1,5 +1,6 @@
 #include "Falcon/Plugin/LoadedPlugin.h"
 #include "Falcon/Plugin/PluginActor.h"
+#include "Falcon/Plugin/PluginApiGuard.h"
 #include "Falcon/Plugin/PluginCommand.h"
 #include "Falcon/Plugin/PluginEvent.h"
 #include "Falcon/Plugin/PluginManager.h"
@@ -38,6 +39,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 class ServerTickProbe {
@@ -1041,6 +1043,8 @@ namespace {
         require(api.playerOpenWindow(handle, fixture.playerHandle(), &chest) == 0, "a second window opened over the first");
         const FalconWindowDescriptor empty{0, FalconBlockPos{2, 102, 2}, -1, 0, &windowClosed, &closes};
         require(api.playerOpenWindow(handle, fixture.playerHandle(), &empty) == 0, "a window without slots opened");
+        require(fixture.player->getInventoryManager().getCurrentWindowType() == ContainerType::Container,
+                "container type 0 did not open a chest");
 
         FalconItem *diamonds = api.itemCreate("minecraft:diamond", 5);
         require(api.playerSetWindowItem(fixture.playerHandle(), window, 3, diamonds) == 1, "the slot was not set");
@@ -1137,6 +1141,80 @@ namespace {
         require(fixture.player->getPluginNameTag() == "Window closed",
                 "Wasm did not receive the correct close callback before on-disable");
         inventories.onClientRemoveWindow(window);
+    }
+
+    // functions of package 1.0.7, the level a simulated player spawn takes, and a trap dropping registrations
+    void wasmParityAndTraps(const FalconServerApi &api, Fixture &fixture) {
+        constexpr char module[] = R"((module
+          (import "falcon:plugin/server@1.0.7" "find-player" (func $find (param i32 i32 i32)))
+          (import "falcon:plugin/levels@1.0.7" "server-level" (func $level (param i32 i32)))
+          (import "falcon:plugin/levels@1.0.7" "level-get-block-layer"
+            (func $layer (param i32 i32 i32 i32 i32 i32)))
+          (import "falcon:plugin/players@1.0.7" "player-set-scale" (func $setScale (param i64 f32) (result i32)))
+          (import "falcon:plugin/players@1.0.7" "player-scale" (func $scale (param i64) (result f32)))
+          (import "falcon:plugin/players@1.0.7" "server-spawn-simulated-player"
+            (func $spawn (param i32 i32 i32 f64 f64 f64 f32 i32 i32)))
+          (import "falcon:plugin/events@1.0.7" "subscribe" (func $subscribe (param i32 i32 i32) (result i64)))
+          (memory (export "memory") 1)
+          (data (i32.const 128) "Tester")
+          (data (i32.const 144) "Bot_9")
+          (global $next (mut i32) (i32.const 1024))
+          (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32)
+            (local $at i32)
+            (local.set $at (global.get $next))
+            (global.set $next (i32.add (global.get $next) (i32.add (local.get 3) (i32.const 8))))
+            (local.get $at))
+          (func (export "falcon:plugin/plugin@1.0.7#on-enable") (result i32)
+            (local $player i64)
+            (local $handle i32)
+            (call $find (i32.const 128) (i32.const 6) (i32.const 0))
+            (local.set $player (i64.load (i32.const 8)))
+            (if (i32.eqz (call $setScale (local.get $player) (f32.const 2)))
+              (then (return (i32.const 0))))
+            (if (f32.ne (call $scale (local.get $player)) (f32.const 2))
+              (then (return (i32.const 0))))
+            (call $level (i32.const 0) (i32.const 16))
+            (local.set $handle (i32.load (i32.const 20)))
+            (call $layer (local.get $handle) (i32.const 0) (i32.const 64) (i32.const 0) (i32.const 0) (i32.const 32))
+            (if (i32.ne (i32.load8_u (i32.const 32)) (i32.const 1))
+              (then (return (i32.const 0))))
+            (call $spawn (i32.const 144) (i32.const 5) (local.get $handle) (f64.const 4.5) (f64.const 100)
+              (f64.const 4.5) (f32.const 0) (i32.const 0) (i32.const 64))
+            (call $layer (local.get $handle) (i32.const 0) (i32.const 64) (i32.const 0) (i32.const 0) (i32.const 32))
+            (if (i32.ne (i32.load8_u (i32.const 32)) (i32.const 0))
+              (then (return (i32.const 0))))
+            (i64.ne (call $subscribe (i32.const 23) (i32.const 2) (i32.const 0)) (i64.const 0)))
+          (func (export "falcon:plugin/plugin@1.0.7#on-event") (param i64)
+            unreachable)))";
+        const auto root = ServerPaths::getRoot() / "wasm-parity";
+        const auto directory = root / "WasmParity";
+        std::filesystem::create_directories(directory);
+        std::ofstream(directory / "plugin.json")
+                << R"({"name":"WasmParity","version":"1.0.0","main":"parity.wasm","runtime":"wasm"})";
+        wasm_byte_vec_t wasm;
+        require(wasmtime_wat2wasm(module, sizeof(module) - 1, &wasm) == nullptr, "the parity module did not assemble");
+        std::ofstream(directory / "parity.wasm", std::ios::binary).write(wasm.data, (std::streamsize) wasm.size);
+        wasm_byte_vec_delete(&wasm);
+
+        ServerTickProbe::reserveSpawns(fixture.owner);
+        auto &plugins = fixture.owner.getPluginManager();
+        plugins.loadAll(root.string());
+        plugins.enableAll();
+        require(plugins.hasSubscribers(FALCON_EVENT_SERVER_TICK),
+                "the 1.0.7 module did not scale the player, read a block layer, give its level away and subscribe");
+        require(api.playerScale(fixture.playerHandle()) == 2.0f, "the Wasm scale did not reach the player");
+
+        PluginEvent tick;
+        tick.mType = FALCON_EVENT_SERVER_TICK;
+        plugins.dispatch(tick);
+        require(!plugins.hasSubscribers(FALCON_EVENT_SERVER_TICK), "a trapped Wasm plugin kept its subscription");
+        plugins.disableAll();
+
+        api.playerSetScale(fixture.playerHandle(), 1.0f);
+        if (FalconPlayer *bot = api.findPlayer("Bot_9")) {
+            api.playerRemoveSimulated(bot);
+            ServerTickProbe::removeSimulated(fixture.owner);
+        }
     }
 
     void uniqueId(const FalconServerApi &api, Fixture &fixture) {
@@ -1299,7 +1377,7 @@ namespace {
         require(!sender.canExecuteCommand(*weather), "an unassigned player received a group command");
         fixture.player->setXuid("12345");
         fixture.player->setName("Renamed");
-        PluginPermissions reloaded(fixture.owner.getEventBus());
+        PluginPermissions reloaded;
         require(reloaded.commandPermission(*fixture.player, *weather) == true, "the XUID assignment was not saved");
         require(api.playerHasPermission(fixture.playerHandle(), "test.read"), "inherited plugin node was ignored");
         LoadedPlugin plugin;
@@ -1439,7 +1517,7 @@ namespace {
         require(ghost != nullptr, "the custom entity did not spawn");
         auto *actor = dynamic_cast<PluginActor *>(reinterpret_cast<Actor *>(ghost));
         require(actor != nullptr, "the custom entity is not a plugin actor");
-        fixture.player->getSentChunks().insert(ChunkStreamHandler::packChunk(0, 0));
+        fixture.player->rememberSentChunk(ChunkStreamHandler::packChunk(0, 0));
         LevelChunk *chunk = fixture.level->peekChunkPtr(0, 0);
         require(chunk != nullptr, "the fixture's chunk is gone");
         chunk->setPopulated(true);
@@ -1516,6 +1594,219 @@ namespace {
         api.entityRemove(ghost);
     }
 
+    // the functions that reach what scripts reach, on the fixture's one chunk
+    void scriptParity(const FalconServerApi &api, Fixture &fixture) {
+        FalconLevel *level = fixture.levelHandle();
+        const FalconBlockPos low{8, 110, 8};
+        const FalconBlockPos high{10, 112, 10};
+        require(api.levelFillBlocks(level, low, high, "stone", nullptr, nullptr) == 27,
+                "the fill did not set 27 blocks");
+        const char *const stoneName[] = {"stone"};
+        FalconBlockFilter stone{sizeof(FalconBlockFilter), stoneName, 1, nullptr, 0, 0};
+        require(api.levelGetBlocks(level, low, high, &stone, nullptr, 0) == 27, "the stone filter missed blocks");
+        FalconBlockFilter notStone = stone;
+        notStone.exclude = 1;
+        require(api.levelGetBlocks(level, low, high, &notStone, nullptr, 0) == 0, "the exclude filter kept stone");
+        require(api.levelFillBlocks(level, low, high, "minecraft:glass", nullptr, &stone) == 27,
+                "the replace fill missed blocks");
+        require(api.levelFillBlocks(level, low, high, "nothing", nullptr, nullptr) == -1, "an unknown block was set");
+        require(api.levelFillBlocks(level, FalconBlockPos{8, 110, 8}, FalconBlockPos{40, 110, 8}, "stone", nullptr,
+                                    nullptr)
+                        == -1,
+                "a fill reached an unloaded chunk");
+        require(api.levelCloneBlocks(level, low, high, FalconBlockPos{9, 110, 9}, FALCON_CLONE_COPY, nullptr) == 0,
+                "an overlapping copy was made");
+        require(api.levelCloneBlocks(level, low, high, FalconBlockPos{12, 110, 12}, FALCON_CLONE_MOVE, nullptr) == 1,
+                "the move was refused");
+        const char *const glassName[] = {"glass"};
+        const FalconBlockFilter glass{sizeof(FalconBlockFilter), glassName, 1, nullptr, 0, 0};
+        require(api.levelGetBlocks(level, FalconBlockPos{12, 110, 12}, FalconBlockPos{14, 112, 14}, &glass, nullptr, 0)
+                        == 27,
+                "the moved blocks are missing");
+        require(api.levelGetBlocks(level, low, high, &glass, nullptr, 0) == 0, "the move left blocks behind");
+        FalconBlockPos positions[4] = {};
+        require(api.levelGetBlocks(level, FalconBlockPos{12, 110, 12}, FalconBlockPos{14, 112, 14}, &glass, positions,
+                                   4)
+                                == 27
+                        && positions[0].x == 12 && positions[0].y == 110,
+                "the positions were not written");
+        const int32_t light = api.levelLightLevel(level, FalconBlockPos{1, 120, 1}, 1);
+        require(light >= 0 && light <= 15, "the sky light is " + std::to_string(light));
+        require(api.levelLightLevel(level, FalconBlockPos{1000, 64, 1000}, 0) == -1, "an unloaded chunk has light");
+
+        require(api.structureSave("test:moved", level, FalconBlockPos{12, 110, 12}, FalconBlockPos{14, 112, 14}, 0, 0)
+                        == 1,
+                "the structure was not saved");
+        require(api.structureSave("test:moved", level, low, high, 0, 0) == 0, "a taken identifier was saved");
+        bool listed = false;
+        for (uint32_t index = 0, count = api.structureCount(); index < count; ++index)
+            listed = listed || std::string(api.structureId(index)) == "test:moved";
+        require(listed, "the structure is not listed");
+        require(api.structureDelete("test:moved") == 1 && api.structureDelete("test:moved") == 0,
+                "the structure was not deleted once");
+
+        FalconItem *rolled[64] = {};
+        const uint32_t count = api.lootFromTable("chests/simple_dungeon", nullptr, rolled, 64);
+        for (uint32_t index = 0; index < count && index < 64; ++index)
+            api.itemDestroy(rolled[index]);
+        require(count > 0, "the dungeon chest rolled nothing");
+        require(api.lootFromTable("nothing/here", nullptr, rolled, 64) == 0, "an unknown table rolled");
+
+        FalconEntity *body = api.playerEntity(fixture.playerHandle());
+        FalconEntityQuery query{};
+        query.size = sizeof(FalconEntityQuery);
+        query.type = "player";
+        query.location = FalconVec3{2.5, 100.0, 2.5};
+        query.radius = 2.0;
+        FalconEntity *found[4] = {};
+        require(api.levelQueryEntities(level, &query, found, 4) == 1 && found[0] == body,
+                "the query missed the player");
+        query.name = "Somebody";
+        require(api.levelQueryEntities(level, &query, found, 4) == 0, "the name filter kept the player");
+        query.size = 4;
+        require(api.levelQueryEntities(level, &query, found, 4) == 0, "a query of an older size was read");
+        require(api.entityState(body, FALCON_ENTITY_STATE_SNEAKING) == 0, "the player sneaks");
+        require(api.entityState(body, 42) == -1, "an unknown state was answered");
+
+        FalconItem *sword = api.itemCreate("minecraft:diamond_sword", 1);
+        require(api.itemSetFlag(sword, FALCON_ITEM_UNBREAKABLE, 1) == 1 && api.itemFlag(sword, FALCON_ITEM_UNBREAKABLE),
+                "the sword is breakable");
+        require(api.itemSetLockMode(sword, FALCON_ITEM_LOCK_INVENTORY) == 1
+                        && api.itemLockMode(sword) == FALCON_ITEM_LOCK_INVENTORY,
+                "the lock mode did not stay");
+        const char *const blocks[] = {"stone", "minecraft:dirt"};
+        require(api.itemSetBlockList(sword, FALCON_ITEM_CAN_DESTROY, blocks, 2) == 1
+                        && api.itemBlockListCount(sword, FALCON_ITEM_CAN_DESTROY) == 2
+                        && std::string(api.itemBlockListAt(sword, FALCON_ITEM_CAN_DESTROY, 0)) == "minecraft:stone",
+                "the can destroy list did not stay");
+        const char *const unknown[] = {"nothing"};
+        require(api.itemSetBlockList(sword, FALCON_ITEM_CAN_PLACE_ON, unknown, 1) == 0, "an unknown block was listed");
+        require(api.itemCanEnchant(sword, 9, 1) == 1 && api.itemCanEnchant(sword, 9, 50) == 0,
+                "sharpness was judged wrong");
+        require(api.itemSetDyeColor(sword, 0x112233) == 0, "a sword was dyed");
+        api.itemDestroy(sword);
+        FalconItem *helmet = api.itemCreate("minecraft:leather_helmet", 1);
+        require(api.itemSetDyeColor(helmet, 0x112233) == 1 && api.itemDyeColor(helmet) == 0x112233,
+                "the helmet colour did not stay");
+        require(api.itemSetDyeColor(helmet, -1) == 1 && api.itemDyeColor(helmet) == -1, "the colour was not cleared");
+        api.itemDestroy(helmet);
+
+        FalconPlayer *player = fixture.playerHandle();
+        require(api.playerSetChatStyle(player, FALCON_CHAT_NAME_PREFIX, "[A] ") == 1
+                        && std::string(api.playerChatStyle(player, FALCON_CHAT_NAME_PREFIX)) == "[A] ",
+                "the chat prefix did not stay");
+        const int32_t total = api.playerExperience(player, FALCON_XP_TOTAL);
+        require(api.playerAddExperience(player, 7) == total + 7, "the experience was not added");
+        require(api.playerPushFog(player, "minecraft:fog_hell", "test") == 0, "the fog was not pushed");
+        require(api.playerPushFog(player, "not an id", nullptr) == -1, "an invalid fog was pushed");
+        require(std::string(api.playerPopFog(player, "test")) == "minecraft:fog_hell", "the fog was not popped");
+        const FalconHudElement hotbar = FALCON_HUD_HOTBAR;
+        require(api.playerSetHudVisible(player, 0, &hotbar, 1) == 1 && api.playerIsHudElementHidden(player, hotbar),
+                "the hotbar stayed");
+        require(api.playerSetHudVisible(player, 1, nullptr, 0) == 1 && !api.playerIsHudElementHidden(player, hotbar),
+                "the hotbar did not come back");
+        require(api.playerSetInputPermission(player, FALCON_INPUT_JUMP, 0) == 1
+                        && api.playerInputPermission(player, FALCON_INPUT_JUMP) == 0,
+                "jumping was not locked");
+        require(api.playerInputPermission(player, 3) == -1, "category 3 was answered");
+        require(api.playerSetCameraFov(player, 20.0f, 0.0f, FALCON_CAMERA_EASE_LINEAR) == 0, "a fov of 20 was sent");
+        require(api.playerShakeCamera(player, 5.0f, 1.0f, FALCON_CAMERA_SHAKE_POSITIONAL) == 0,
+                "an intensity of 5 was sent");
+    }
+
+    // null, freed and borrowed handles are refused instead of read
+    void handleSafety(const FalconServerApi &api, Fixture &fixture) {
+        require(api.playerName(nullptr) == nullptr && api.entityHealth(nullptr) == 0.0f
+                        && api.levelGetBlock(nullptr, FalconBlockPos{0, 0, 0}) == nullptr,
+                "a null handle was read");
+        require(api.playerPing(nullptr) == -1 && api.itemIsEmpty(nullptr) == 1, "a refusal returned a real value");
+
+        FalconEntity *zombie = api.levelSpawnEntity(fixture.levelHandle(), "minecraft:zombie", FalconVec3{8.5, 100.0, 8.5});
+        require(zombie != nullptr && api.entityIsAlive(zombie) == 1, "the zombie did not spawn");
+        fixture.owner.removeActor(reinterpret_cast<Actor *>(zombie)->getUniqueId());
+        require(api.entityIsAlive(zombie) == 0 && api.entityHealth(zombie) == 0.0f, "a removed entity was read");
+        api.entitySetHealth(zombie, 5.0f);
+
+        FalconEvent *gone = nullptr;
+        {
+            PluginEvent kept;
+            kept.mType = FALCON_EVENT_SERVER_TICK;
+            gone = reinterpret_cast<FalconEvent *>(&kept);
+            require(api.eventType(gone) == FALCON_EVENT_SERVER_TICK, "a live event was refused");
+        }
+        require(api.eventType(gone) == 0, "an event was read after its dispatch");
+
+        std::vector<ItemStack> drops{fixture.owner.createItemStack("minecraft:stone", 3)};
+        PluginEvent breaking;
+        breaking.mDrops = &drops;
+        FalconItem *lent = api.eventDropAt(reinterpret_cast<FalconEvent *>(&breaking), 0);
+        api.itemDestroy(lent);
+        require(drops.size() == 1 && api.itemCount(lent) == 3, "a borrowed drop was freed");
+        FalconItem *owned = api.itemCreate("minecraft:stone", 2);
+        api.itemDestroy(owned);
+        require(api.itemCount(owned) == 0, "a destroyed item was read");
+
+        // more than the old ring of 32 strings
+        const char *first = api.levelName(fixture.levelHandle());
+        const std::string expected = first;
+        for (int index = 0; index < 100; ++index)
+            api.playerName(fixture.playerHandle());
+        require(expected == first, "a returned string did not last until the next tick");
+
+        LoadedPlugin worker;
+        worker.mDescription.mName = "Worker";
+        const char *name = nullptr;
+        const char *offThread = "unset";
+        std::thread([&] {
+            name = api.pluginName(PluginManager::toHandle(worker));
+            offThread = api.playerName(fixture.playerHandle());
+        }).join();
+        require(name != nullptr && std::string(name) == "Worker", "a thread-safe call was refused off the main thread");
+        require(offThread == nullptr, "a player was read off the main thread");
+    }
+
+    void taskCompletion(void *userData) {
+        ++*static_cast<int *>(userData);
+    }
+
+    void slowWork(void *) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+
+    void ownedByOnePlugin(FalconEvent *, void *) {}
+
+    // a plugin's async completion runs before it stops, never after; its ids are its own
+    void schedulerLifecycle(const FalconServerApi &api, Fixture &fixture) {
+        PluginManager &manager = fixture.owner.getPluginManager();
+        PluginScheduler &scheduler = manager.getScheduler();
+        LoadedPlugin first;
+        first.mDescription.mName = "First";
+        first.mEnabled = true;
+        LoadedPlugin second;
+        second.mDescription.mName = "Second";
+        second.mEnabled = true;
+
+        int completions = 0;
+        require(scheduler.runAsync(first, &slowWork, &taskCompletion, &completions) != 0, "the job was refused");
+        require(scheduler.runAsync(first, &slowWork, &taskCompletion, &completions) != 0, "the second job was refused");
+        scheduler.stopPlugin(first, true);
+        require(completions == 2, "a completion owed to a stopping plugin did not run before it stopped");
+        scheduler.tick();
+        require(completions == 2, "a completion ran again after its plugin stopped");
+        require(scheduler.runAsync(first, &slowWork, &taskCompletion, &completions) == 0
+                        && scheduler.schedule(first, &taskCompletion, &completions, 1, 0) == 0,
+                "a stopping plugin was given new work");
+
+        const uint64_t task = scheduler.schedule(second, &taskCompletion, &completions, 5, 0);
+        require(!scheduler.cancel(task, &first), "a plugin cancelled another plugin's task");
+        require(scheduler.cancel(task, &second), "a plugin could not cancel its own task");
+
+        const uint64_t listener = api.subscribe(PluginManager::toHandle(second), FALCON_EVENT_SERVER_TICK,
+                                                FALCON_PRIORITY_NORMAL, 0, &ownedByOnePlugin, nullptr);
+        require(!manager.unsubscribe(listener, &first), "a plugin removed another plugin's listener");
+        require(manager.unsubscribe(listener, &second), "a plugin could not remove its own listener");
+    }
+
     void run() {
         Fixture fixture;
         const FalconServerApi &api = PluginServerApi::get();
@@ -1545,6 +1836,10 @@ namespace {
         pluginResourcePacks(api, fixture);
         dropsAndTypes(api, fixture);
         pluginDrawnEntities(api, fixture);
+        wasmParityAndTraps(api, fixture);
+        scriptParity(api, fixture);
+        handleSafety(api, fixture);
+        schedulerLifecycle(api, fixture);
     }
 }
 

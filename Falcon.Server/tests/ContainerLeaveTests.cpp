@@ -174,6 +174,32 @@ namespace {
     }
 
     // a player who leaves with a chest open no longer counts as looking into it
+    void doubleChestTracksBothChunks(ServerNetworkHandler &owner) {
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        level.insertChunk(LevelChunk(1, 0));
+        const Vector3i left(15, 100, 4);
+        const Vector3i right(16, 100, 4);
+        const BlockState state = VanillaBlocks::fromIdentifier("minecraft:chest")->toBlockState();
+        level.setBlock(left, state, false);
+        level.setBlock(right, state, false);
+        auto &first = level.getBlockActors().getOrCreate<ChestBlockActor>(left);
+        auto &second = level.getBlockActors().getOrCreate<ChestBlockActor>(right);
+        first.pairWith(second);
+
+        const NetworkIdentifier id;
+        ServerPlayer player(id, 4002);
+        player.moveToLevel(level);
+        player.setPosition(Vector3f(15.5f, 100.0f, 4.5f));
+        player.getInventoryManager().attach(&player, &owner);
+        require(player.getInventoryManager().onClientOpenChest(left), "the double chest did not open");
+        require(player.getInventoryManager().getTouchedColumns().size() == 2,
+                "opening a double chest omitted one of its columns");
+        player.getInventoryManager().closeAllWindows();
+        require(!owner.saveActorsForChunk(level, 0, 0, true), "closed storage reported a successful unload");
+        require(level.getBlockActors().find<ChestBlockActor>(left) == &first,
+                "a failed chunk save removed its chest from memory");
+    }
+
     void run() {
         ServerNetworkHandler owner("Container leave", "", 1);
         Level &level = owner.getWorlds().getDefault().getOverworld();
@@ -278,12 +304,23 @@ namespace {
                 "a move after walking away changed the inventory or refreshed the chest");
         player.setPosition(previousPosition);
 
+        size_t disconnects = 0;
+        owner.getNetworkHandler().setSendHook([&](const std::vector<NetworkIdentifier> &, MinecraftPacketIds packet) {
+            if (packet == MinecraftPacketIds::Disconnect)
+                ++disconnects;
+            return true;
+        });
+        owner._disconnect(id, DisconnectReason::Timeout, "Timed out");
+        owner._disconnect(id, DisconnectReason::Kicked, "Repeated close");
+        require(disconnects == 1, "a pending disconnect sent another packet");
+        owner.getNetworkHandler().setSendHook(nullptr);
         ServerTickProbe::leave(owner, id);
         require(owner.getPlayers().find(id) == owner.getPlayers().end(), "the player stayed after leaving");
         require(chest.getViewerCount() == 0, "the chest still counts the player who left");
 
         inventoryRegistry(owner);
         liveInventoryTransfer(owner);
+        doubleChestTracksBothChunks(owner);
     }
 }
 

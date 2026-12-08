@@ -5,6 +5,10 @@
 #include "Core/Utility/BinaryStream.h"
 #include "Core/Utility/ReadOnlyBinaryStream.h"
 
+namespace {
+    constexpr size_t MAX_RETAINED_BATCH_FRAMES = 64;
+}
+
 BatchedNetworkPeer::BatchedNetworkPeer(std::shared_ptr<NetworkPeer> peer)
         : mPeer(std::move(peer)), mBatchReliability(Reliability::ReliableOrdered),
           mBatchCompressibility(Compressibility::Compressible) {}
@@ -22,10 +26,13 @@ void BatchedNetworkPeer::sendPacket(const std::string &data, Reliability reliabi
 
     mBatchReliability = reliability;
 
-    BinaryStream stream;
-    stream.putUnsignedVarInt((uint32_t) data.size());
-
-    mBatchBuffer.append(stream.getBuffer());
+    if (data.size() < 128) {
+        mBatchBuffer.push_back((char) data.size());
+    } else {
+        BinaryStream stream;
+        stream.putUnsignedVarInt((uint32_t) data.size());
+        mBatchBuffer.append(stream.getBuffer());
+    }
     mBatchBuffer.append(data);
 
     if (mBatchBuffer.size() >= MAX_BATCH_SIZE)
@@ -56,10 +63,9 @@ void BatchedNetworkPeer::_sendBatch() {
 }
 
 bool BatchedNetworkPeer::_unbatch(std::string batch) {
-    std::vector<std::pair<size_t, size_t>> frames;
     size_t cursor = 0;
     while (cursor < batch.size()) {
-        if (frames.size() >= 65536) return false;
+        if (mIncomingPackets.size() >= 65536) return false;
         uint32_t length = 0;
         bool complete = false;
         for (unsigned shift = 0; shift < 35; shift += 7) {
@@ -73,13 +79,11 @@ bool BatchedNetworkPeer::_unbatch(std::string batch) {
             }
         }
         if (!complete || length == 0 || length > batch.size() - cursor) return false;
-        frames.emplace_back(cursor, length);
+        mIncomingPackets.emplace_back(cursor, length);
         cursor += length;
     }
-    if (frames.empty()) return false;
+    if (mIncomingPackets.empty()) return false;
     mIncomingBatch = std::move(batch);
-    mIncomingPackets = std::move(frames);
-    mIncomingIndex = 0;
     return true;
 }
 
@@ -87,11 +91,15 @@ NetworkPeer::DataStatus BatchedNetworkPeer::receivePacket(std::string &outData) 
     if (mFailed) return DataStatus::NoData;
     if (mIncomingIndex == mIncomingPackets.size()) {
         mIncomingBatch.clear();
-        mIncomingPackets.clear();
+        if (mIncomingPackets.capacity() > MAX_RETAINED_BATCH_FRAMES)
+            decltype(mIncomingPackets)().swap(mIncomingPackets);
+        else
+            mIncomingPackets.clear();
         mIncomingIndex = 0;
         std::string batch;
         if (mPeer->receivePacket(batch) == DataStatus::NoData) return DataStatus::NoData;
         if (!_unbatch(std::move(batch))) {
+            decltype(mIncomingPackets)().swap(mIncomingPackets);
             mFailed = true;
             return DataStatus::NoData;
         }

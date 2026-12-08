@@ -209,6 +209,10 @@ namespace {
             setBits(owner, level, cell, state, {{"powered_bit", pressed}});
             refreshHooksOf(owner, level, cell);
             owner.getScriptEngine().onTripWireTrip(level, cell, pressed, sources);
+            if (owner.getEventBus().after().mTripWireTrip.hasSubscribers()) {
+                TripWireTripAfterEvent event(level, cell, pressed);
+                owner.getEventBus().after().mTripWireTrip.emit(event);
+            }
         }
         if (pressed)
             level.scheduleUpdate(cell, DetectorSystem::WIRE_RECHECK_TICKS);
@@ -335,4 +339,8 @@ void DetectorSystem::onTargetHit(ServerNetworkHandler &owner, Level &level, cons
     detectors.mTargetPositions[key] = position;
     RedstoneSystem::updateAroundRedstone(owner, level, position);
     owner.getScriptEngine().onTargetBlockHit(level, position, hit, previousPower, power, &projectile);
+    if (owner.getEventBus().after().mTargetBlockHit.hasSubscribers()) {
+        TargetBlockHitAfterEvent event(level, position, hit, previousPower, power, &projectile);
+        owner.getEventBus().after().mTargetBlockHit.emit(event);
+    }
 }

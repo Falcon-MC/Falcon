@@ -1,6 +1,7 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Falcon/Plugin/PluginApiHelpers.h"
+#include "Falcon/Plugin/PluginManager.h"
 #include "Falcon/Plugin/PluginPackets.h"
 #include "Falcon/Plugin/PluginServerApi.h"
 
@@ -19,12 +20,16 @@ namespace {
 
         const std::string payload = data == nullptr ? std::string()
                                                     : std::string(reinterpret_cast<const char *>(data), length);
-        handler.getNetworkHandler().send(player(target)->getNetworkIdentifier(),
-                                         PluginPackets::encode(packetId, payload));
+        const NetworkIdentifier &id = player(target)->getNetworkIdentifier();
+        std::string packet = PluginPackets::encode(packetId, payload);
+        // the raw send skips the outbound filter: other plugins still see this packet go out
+        if (!PluginPackets::onSend(PluginManager::getInstance(), id, packet))
+            return 0;
+        handler.getNetworkHandler().send(id, packet);
         return 1;
     }
 }
 
 void PluginServerApi::fillPackets(FalconServerApi &api) {
-    api.playerSendPacket = &playerSendPacket;
+    api.playerSendPacket = FALCON_API_GUARD(playerSendPacket);
 }

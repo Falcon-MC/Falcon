@@ -1,6 +1,7 @@
 #include "Falcon/Plugin/PluginCommand.h"
 
 #include "Core/Debug/BedrockLog.h"
+#include "Falcon/Plugin/PluginApiGuard.h"
 
 #include <utility>
 
@@ -26,6 +27,8 @@ bool PluginCommand::execute(CommandOrigin &sender, const std::vector<std::string
         values.push_back(argument.c_str());
 
     try {
+        const PluginApiGuard::CallScope scope(&mPlugin);
+        const PluginApiGuard::SenderScope running(sender);
         return mHandler(reinterpret_cast<FalconCommandSender *>(&sender), values.data(), (uint32_t) values.size(),
                         mUserData)
                != 0;

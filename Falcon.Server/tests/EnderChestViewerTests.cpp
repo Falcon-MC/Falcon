@@ -43,7 +43,7 @@ namespace {
         player.setPosition(Vector3f(2.5f, 100.0f, 0.5f));
         player.getInventoryManager().attach(&player, &owner);
         // the chest's chunk was sent, so its lid events reach this player
-        player.getSentChunks().insert(0);
+        player.rememberSentChunk(0);
         return player;
     }
 

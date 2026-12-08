@@ -49,7 +49,7 @@ void ServerNetworkHandler::_savePlayerData(const ServerPlayer &player, bool chec
     if (!player.getXuid().empty())
         data.putString(PlayerDataProvider::TAG_OWNER_XUID, player.getXuid());
 
-    if (mPlayerData.saveData(player.getName(), data))
+    if (mPlayerData.savePlayerData(player.getName(), player.getXuid(), data))
         LOG_INFO(LogAreaID::Server, "Saved player data for %s", player.getName().c_str());
     else {
         LOG_WARN(LogAreaID::Server, "Could not save player data for %s", player.getName().c_str());
@@ -80,13 +80,12 @@ void ServerNetworkHandler::_loadPlayerData(ServerPlayer &player) {
     World &defaultWorld = mWorlds.getDefault();
     player.moveToLevel(defaultWorld.getOverworld());
     player.setPosition(defaultWorld.getOverworld().getSpawnPositionForPlayer());
-    mOps.bindXuid(player.getName(), player.getXuid());
-    player.setOp(mOps.isOp(player.getName(), player.getXuid()));
+    player.setOp(mOps.isOp(player.getXuid()));
 
     player.setUniqueId(allocateActorUniqueId());
 
     Tag data;
-    if (!mPlayerData.loadData(player.getName(), data)) {
+    if (!mPlayerData.loadPlayerData(player.getName(), player.getXuid(), data)) {
         player.resetFallDistance();
         return;
     }
@@ -95,8 +94,13 @@ void ServerNetworkHandler::_loadPlayerData(ServerPlayer &player) {
     player.resetFallDistance();
 
     World *savedWorld = mWorlds.find(data.getString(ServerPlayer::TAG_LEVEL, std::string()));
-    if (savedWorld != nullptr) {
+    if (savedWorld != nullptr && savedWorld->hasLevel(player.getDimension())) {
         player.moveToLevel(savedWorld->getLevel(player.getDimension()));
+    } else if (savedWorld != nullptr) {
+        // saved in a Nether or End that is now turned off: back to that world's spawn
+        player.setDimension(DimensionType::Overworld);
+        player.moveToLevel(savedWorld->getOverworld());
+        player.setPosition(savedWorld->getOverworld().getSpawnPositionForPlayer());
     } else {
         player.moveToLevel(defaultWorld.getOverworld());
         player.setPosition(defaultWorld.getOverworld().getSpawnPositionForPlayer());
@@ -196,14 +200,16 @@ void ServerNetworkHandler::loadBlockActorsForChunk(Level &level, int32_t chunkX,
     level.getBlockActors().loadChunk(chunkX, chunkZ, level.loadBlockEntities(chunkX, chunkZ), mCodecContext);
 }
 
-void ServerNetworkHandler::saveBlockActorsForChunk(Level &level, int32_t chunkX, int32_t chunkZ, bool cull) {
-    level.saveBlockEntities(chunkX, chunkZ, level.getBlockActors().saveChunk(chunkX, chunkZ));
+bool ServerNetworkHandler::saveBlockActorsForChunk(Level &level, int32_t chunkX, int32_t chunkZ, bool cull) {
+    if (!level.saveBlockEntities(chunkX, chunkZ, level.getBlockActors().saveChunk(chunkX, chunkZ)))
+        return false;
 
     if (cull)
         level.getBlockActors().unloadChunk(chunkX, chunkZ);
+    return true;
 }
 
-void ServerNetworkHandler::saveActorsForChunk(Level &level, int32_t chunkX, int32_t chunkZ, bool cull) {
+bool ServerNetworkHandler::saveActorsForChunk(Level &level, int32_t chunkX, int32_t chunkZ, bool cull) {
     std::vector<Tag> entities;
     std::vector<int64_t> culled;
 
@@ -219,9 +225,26 @@ void ServerNetworkHandler::saveActorsForChunk(Level &level, int32_t chunkX, int3
             culled.push_back(entry.first);
     }
 
-    ItemActorHandler::saveItemsInChunk(*this, level, chunkX, chunkZ, entities, cull);
-    level.saveEntities(chunkX, chunkZ, entities);
+    ItemActorHandler::saveItemsInChunk(*this, level, chunkX, chunkZ, entities);
+    if (!cull)
+        return level.saveEntities(chunkX, chunkZ, entities);
 
+    if (!level.beginStorageBatch())
+        return false;
+    try {
+        if (!level.saveEntities(chunkX, chunkZ, entities)
+            || !saveBlockActorsForChunk(level, chunkX, chunkZ, false)
+            || !level.commitStorageBatch()) {
+            level.discardStorageBatch();
+            return false;
+        }
+    } catch (...) {
+        level.discardStorageBatch();
+        throw;
+    }
+
+    ItemActorHandler::unloadItemsInChunk(*this, level, chunkX, chunkZ);
+    level.getBlockActors().unloadChunk(chunkX, chunkZ);
     for (const int64_t uniqueId: culled) {
         auto it = mActors.find(uniqueId);
         if (it == mActors.end())
@@ -231,14 +254,25 @@ void ServerNetworkHandler::saveActorsForChunk(Level &level, int32_t chunkX, int3
         it = mActors.find(uniqueId);
         if (it == mActors.end())
             continue;
+        if (mEventBus.before().mActorRemove.hasSubscribers()) {
+            ActorRemoveBeforeEvent event(*it->second);
+            mEventBus.before().mActorRemove.emit(event);
+            it = mActors.find(uniqueId);
+            if (it == mActors.end())
+                continue;
+        }
 
         broadcastActorRemove(*it->second);
         _unregisterActor(uniqueId);
     }
+    return true;
 }
 
-void ServerNetworkHandler::saveAllActors() {
+bool ServerNetworkHandler::saveAllActors() {
+    bool saved = true;
     for (Level *level: getLevels()) {
+        if (!level->isStorageOpen())
+            continue;
         PistonSystem::finishMoves(*this, *level);
         const std::unordered_set<int64_t> &columns = getWorldOf(*level).getActorLoadedChunks(level->getDimensionType());
 
@@ -252,28 +286,39 @@ void ServerNetworkHandler::saveAllActors() {
         }
 
         // two writes per loaded column, thousands with many players: a write slowdown sleeps a millisecond on each
-        level->beginStorageBatch();
-        for (const int64_t column: columns) {
-            const int32_t chunkX = (int32_t) (column >> 32);
-            const int32_t chunkZ = (int32_t) (column & 0xffffffff);
-
-            std::vector<Tag> entities;
-            const auto found = byChunk.find(column);
-            if (found != byChunk.end())
-                entities = std::move(found->second);
-
-            ItemActorHandler::saveItemsInChunk(*this, *level, chunkX, chunkZ, entities, false);
-            level->saveEntities(chunkX, chunkZ, entities);
-            saveBlockActorsForChunk(*level, chunkX, chunkZ, false);
+        if (!level->beginStorageBatch()) {
+            saved = false;
+            continue;
         }
-        level->commitStorageBatch();
+        try {
+            for (const int64_t column: columns) {
+                const int32_t chunkX = (int32_t) (column >> 32);
+                const int32_t chunkZ = (int32_t) (column & 0xffffffff);
 
-        saveStrayActors(*level, columns);
+                std::vector<Tag> entities;
+                const auto found = byChunk.find(column);
+                if (found != byChunk.end())
+                    entities = std::move(found->second);
+
+                ItemActorHandler::saveItemsInChunk(*this, *level, chunkX, chunkZ, entities);
+                level->saveEntities(chunkX, chunkZ, entities);
+                saveBlockActorsForChunk(*level, chunkX, chunkZ, false);
+            }
+            if (!level->commitStorageBatch())
+                saved = false;
+        } catch (...) {
+            level->discardStorageBatch();
+            throw;
+        }
+
+        if (!saveStrayActors(*level, columns))
+            saved = false;
     }
+    return saved;
 }
 
 // one walked out of the loaded columns keeps ticking: the column it left is written without it
-void ServerNetworkHandler::saveStrayActors(Level &level, const std::unordered_set<int64_t> &loadedColumns) {
+bool ServerNetworkHandler::saveStrayActors(Level &level, const std::unordered_set<int64_t> &loadedColumns) {
     std::unordered_map<int64_t, std::vector<Tag>> byChunk;
     for (auto &entry: mActors) {
         int64_t column = 0;
@@ -292,8 +337,12 @@ void ServerNetworkHandler::saveStrayActors(Level &level, const std::unordered_se
             byChunk[column].push_back(item->saveNbt());
     }
 
-    for (const auto &entry: byChunk)
-        level.appendEntities((int32_t) (entry.first >> 32), (int32_t) (entry.first & 0xffffffff), entry.second);
+    bool saved = true;
+    for (const auto &entry: byChunk) {
+        if (!level.appendEntities((int32_t) (entry.first >> 32), (int32_t) (entry.first & 0xffffffff), entry.second))
+            saved = false;
+    }
+    return saved;
 }
 
 bool ServerNetworkHandler::_isStorageWriteStalled() {
@@ -333,9 +382,11 @@ void ServerNetworkHandler::autoSave(bool wait) {
     saveWorldDynamicProperties(wait);
     saveScoreboard(wait);
     mScriptEngine.saveWorldClocks();
-    saveAllActors();
-    for (auto &entry: mPlayers)
-        entry.second.getInventoryManager().clearTouchedColumns();
+    const bool savedActors = saveAllActors();
+    if (savedActors) {
+        for (auto &entry: mPlayers)
+            entry.second.getInventoryManager().clearTouchedColumns();
+    }
 
     for (World *world: mWorlds.getWorlds())
         world->saveAll(wait);
@@ -343,6 +394,9 @@ void ServerNetworkHandler::autoSave(bool wait) {
         if (entry.first->getSaveFailureCount() != entry.second)
             throw std::runtime_error("Could not save level: " + entry.first->getName());
     }
+
+    if (wait && !savedActors)
+        throw std::runtime_error("Could not save world entities");
 
     const long long elapsed =
             std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
@@ -391,9 +445,8 @@ bool ServerNetworkHandler::syncActorPersistence(Level &level, const std::vector<
     for (const int64_t column: unloaded) {
         const int32_t chunkX = (int32_t) (column >> 32);
         const int32_t chunkZ = (int32_t) (column & 0xffffffff);
-        saveActorsForChunk(level, chunkX, chunkZ, true);
-        saveBlockActorsForChunk(level, chunkX, chunkZ, true);
-        loadedChunks.erase(column);
+        if (saveActorsForChunk(level, chunkX, chunkZ, true))
+            loadedChunks.erase(column);
     }
     if (!unloaded.empty())
         saveStrayActors(level, loadedChunks);

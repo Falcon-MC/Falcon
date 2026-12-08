@@ -549,6 +549,10 @@ Vector3f ServerNetworkHandler::_respawnPositionFor(ServerPlayer &player, Level *
     if (!player.hasSpawnPoint() || player.getSpawnWorld() != world.getName())
         return overworld.getSpawnPositionForPlayer();
 
+    // a spawn point in a turned-off Nether or End is kept for later but not used
+    if (!world.hasLevel(player.getSpawnDimension()))
+        return overworld.getSpawnPositionForPlayer();
+
     // a /spawnpoint spawn has no block to check
     if (!player.hasSpawnBlock()) {
         destination = &world.getLevel(player.getSpawnDimension());
@@ -623,6 +627,14 @@ void ServerNetworkHandler::_respawnPlayer(ServerPlayer &player) {
     player.clearPendingMove();
     player.resetAirSupply();
     player.extinguish();
+
+    // the other players still show the dead body, red and lying down: they get the player again, alive at the
+    // spawn
+    despawnPlayerForViewers(player);
+    for (auto &entry: mPlayers) {
+        if (&entry.second != &player)
+            spawnPlayerTo(entry.second, player);
+    }
 
     const Vector3f eyePosition(spawn.x, spawn.y + PLAYER_BASE_OFFSET, spawn.z);
 

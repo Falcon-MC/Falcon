@@ -1,4 +1,5 @@
 #include "Scripting/Binding/ScriptApi.h"
+#include "Scripting/Binding/ScriptActorActions.h"
 #include "Scripting/Binding/ScriptCustomCommand.h"
 
 #include "Core/Debug/BedrockLog.h"
@@ -509,21 +510,12 @@ bool ScriptApi::runCustomCommand(const ScriptCustomCommand &command, CommandOrig
 }
 
 JSValue ScriptApi::runCommand(Level &level, Actor *entity, const std::string &commandLine) {
-    ScriptCommandOrigin sender(level, entity);
-    std::string line = commandLine;
-    if (!line.empty() && line[0] == '/')
-        line.erase(0, 1);
-
-    const bool success = mHost.getCommands().dispatch(sender, line);
-    // syntax, permission and unknown command errors throw; a command that ran on nothing counts zero
-    const std::string &key = sender.getLastKey();
-    if (!success && key.compare(0, 17, "commands.generic.") == 0 && key != "commands.generic.noTargetMatch")
-        return throwError("CommandError", sender.getLastMessage());
-
-    // commands report no count: each output names one target, a silent success counts one
-    const int32_t count = success ? std::max(1, sender.getOutputCount()) : 0;
+    const ScriptActorActions::CommandRun run = ScriptActorActions::runCommand(mHost, level, entity, commandLine);
+    if (run.mError)
+        return throwError("CommandError", run.mMessage);
     JSValue result = makeInstance("CommandResult", new ScriptNative());
-    JS_DefinePropertyValueStr(mContext, result, "successCount", JS_NewInt32(mContext, count), JS_PROP_ENUMERABLE);
+    JS_DefinePropertyValueStr(mContext, result, "successCount", JS_NewInt32(mContext, run.mSuccessCount),
+                              JS_PROP_ENUMERABLE);
     return result;
 }
 

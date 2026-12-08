@@ -494,6 +494,7 @@ PlayerMovementRegistry &ServerNetworkHandler::getPlayerMovementRegistry() {
 void ServerNetworkHandler::erasePlayer(const NetworkIdentifier &id) {
     const auto player = mPlayers.find(id);
     if (player != mPlayers.end()) {
+        BlockActionHandler::invalidateViewerBatch();
         mPlayerMovementRegistry->remove(player->second.getRuntimeId());
         // out of the index now: a walk in progress would visit a freed player
         mPlayersByRuntimeId.erase(player->second.getRuntimeId());
@@ -501,6 +502,8 @@ void ServerNetworkHandler::erasePlayer(const NetworkIdentifier &id) {
             std::vector<ServerPlayer *> &players = bucket.second;
             players.erase(std::remove(players.begin(), players.end(), &player->second), players.end());
         }
+        if (mNetworkHandler != nullptr)
+            mNetworkHandler->setSessionCodecContext(id, nullptr);
         mPlayers.erase(player);
     }
 }
@@ -794,6 +797,7 @@ bool ServerNetworkHandler::startServerListening(const ConnectionDefinition &defi
     _queueSpawnWarmup();
     mNetworkHandler->startIoThread();
     _loadScripts();
+    mPluginManager->dispatchServerState(FALCON_EVENT_SERVER_STARTED);
     return true;
 }
 
@@ -860,6 +864,7 @@ void ServerNetworkHandler::stopServerListening() {
         }
     };
     finish([this]() { mScriptEngine.shutdown(); });
+    finish([this]() { mPluginManager->dispatchServerState(FALCON_EVENT_SERVER_STOPPING); });
     finish([this]() { mPluginManager->disableAll(); });
 
     if (!mPlayers.empty()) {
@@ -889,7 +894,10 @@ void ServerNetworkHandler::stopServerListening() {
 
     finish([this]() { saveWorldDynamicProperties(true); });
     finish([this]() { saveScoreboard(true); });
-    finish([this]() { saveAllActors(); });
+    finish([this]() {
+        if (!saveAllActors())
+            throw std::runtime_error("Could not save world entities");
+    });
 
     for (World *world: mWorlds.getWorlds()) {
         LOG_INFO(LogAreaID::Server, "Saving level %s", world->getName().c_str());
@@ -1048,9 +1056,12 @@ void ServerNetworkHandler::tick(bool paused) {
     mProfiler.endSection(ProfilerSection::Plugins);
 
     mProfiler.beginSection(ProfilerSection::NetworkEvents);
-    mNetworkHandler->cork();
-    mNetworkHandler->runEvents();
-    mNetworkHandler->uncork();
+    {
+        const BlockActionHandler::ViewerBatch viewerBatch(*this);
+        mNetworkHandler->cork();
+        mNetworkHandler->runEvents();
+        mNetworkHandler->uncork();
+    }
     mProfiler.endSection(ProfilerSection::NetworkEvents);
 
     mProfiler.beginSection(ProfilerSection::OverworldMaintenance);
@@ -1090,13 +1101,16 @@ void ServerNetworkHandler::tick(bool paused) {
 
     mProfiler.beginSection(ProfilerSection::Players);
     mPlayerMovementCatchup.clear();
-    mNetworkHandler->cork();
-    for (auto &entry: mPlayers) {
-        if (entry.second.isSimulated())
-            _tickSimulatedPlayer(entry.second);
-        _tickPlayer(entry.second);
+    {
+        const BlockActionHandler::ViewerBatch viewerBatch(*this);
+        mNetworkHandler->cork();
+        for (auto &entry: mPlayers) {
+            if (entry.second.isSimulated())
+                _tickSimulatedPlayer(entry.second);
+            _tickPlayer(entry.second);
+        }
+        mNetworkHandler->uncork();
     }
-    mNetworkHandler->uncork();
     mProfiler.endSection(ProfilerSection::Players);
 
     mProfiler.beginSection(ProfilerSection::BlockActors);
@@ -1105,7 +1119,10 @@ void ServerNetworkHandler::tick(bool paused) {
     mProfiler.endSection(ProfilerSection::BlockActors);
 
     mProfiler.beginSection(ProfilerSection::ItemActors);
+    mPlayerIndexDirty = true;
+    mNetworkHandler->cork();
     ItemActorHandler::tickItemActors(*this);
+    mNetworkHandler->uncork();
     mProfiler.endSection(ProfilerSection::ItemActors);
 
     mProfiler.beginSection(ProfilerSection::ActorTick);
@@ -1119,8 +1136,8 @@ void ServerNetworkHandler::tick(bool paused) {
             broadcastPlayerMove(entry.second);
     };
     mProfiler.beginSection(ProfilerSection::Visibility);
-    updateActorVisibility();
     mNetworkHandler->cork();
+    updateActorVisibility();
     updatePlayerVisibility();
     if (!catchup)
         broadcastPlayerMoves();
@@ -1195,6 +1212,8 @@ void ServerNetworkHandler::tick(bool paused) {
     std::vector<std::pair<NetworkIdentifier, int>> unanswered;
     const bool unofficialClientsAllowed = mProperties.getAllowUnofficialClients();
     for (auto &entry: mPlayers) {
+        if (mLeaveReasons.contains(entry.first))
+            continue;
         // no client to probe, time out or idle
         if (entry.second.isSimulated()) {
             entry.second.getAcknowledgements().acknowledgeAll();
@@ -1466,7 +1485,8 @@ void ServerNetworkHandler::onConnectionClosed(const NetworkIdentifier &id, Disco
     mClientProbes.forget(id);
     std::string leaveReason = message.empty() ? std::string("Client disconnect") : message;
     if (const auto kicked = mLeaveReasons.find(id); kicked != mLeaveReasons.end()) {
-        leaveReason = kicked->second;
+        if (!kicked->second.empty())
+            leaveReason = kicked->second;
         mLeaveReasons.erase(kicked);
     }
     for (size_t index = 0; index < mPendingRemovals.size();) {
@@ -1518,6 +1538,7 @@ void ServerNetworkHandler::onConnectionClosed(const NetworkIdentifier &id, Disco
             PlayerLeaveAfterEvent leaveEvent(player->getName(), player);
             mEventBus.after().mPlayerLeave.emit(leaveEvent);
         }
+        mPluginManager->getPermissions().forgetPlayer(player->getName());
     }
 
     if (player != nullptr) {
@@ -1620,6 +1641,8 @@ void ServerNetworkHandler::setMaxPlayers(int maxPlayers) {
 }
 
 void ServerNetworkHandler::onDataReceived(const NetworkIdentifier &id, const std::string &data) {
+    if (mLeaveReasons.contains(id))
+        return;
     if (!_allowPacket(id, RateLimitedPacket::Inbound))
         return;
 
@@ -1907,23 +1930,34 @@ ServerPlayer *ServerNetworkHandler::_getPlayer(const NetworkIdentifier &id) {
 
 void ServerNetworkHandler::_disconnect(const NetworkIdentifier &id, DisconnectReason reason,
                                        const std::string &message) {
-    ServerPlayer *simulated = _getPlayer(id);
-    // what the leave event gives as the reason, once the connection closes
-    if (!message.empty() && simulated != nullptr)
-        mLeaveReasons[id] = message;
-    if (simulated != nullptr && simulated->isSimulated()) {
+    ServerPlayer *player = _getPlayer(id);
+    std::string text = message;
+    // plain kicks only: a disconnect for a bad packet or an exploit is not up to a listener
+    EventSignal<PlayerKickBeforeEvent> &kick = mEventBus.before().mPlayerKick;
+    const bool kicked = reason == DisconnectReason::Kicked || reason == DisconnectReason::KickedForIdle;
+    if (kicked && player != nullptr && player->isSpawned() && !player->isSimulated() && !mLeaveReasons.contains(id)
+        && kick.hasSubscribers()) {
+        PlayerKickBeforeEvent event(*player, text, reason == DisconnectReason::KickedForIdle);
+        kick.emit(event);
+        if (event.isCancelled())
+            return;
+        text = std::move(event.mReason);
+    }
+    // Keep the first reason and queue one close while waiting for the transport to report it.
+    if (player != nullptr && !mLeaveReasons.try_emplace(id, text).second)
+        return;
+    if (player != nullptr && player->isSimulated()) {
         removeSimulatedPlayer(id);
         return;
     }
     // a player who never made it into the world: the reason is what an operator would ask about
-    const ServerPlayer *leaving = _getPlayer(id);
-    if (leaving == nullptr || !leaving->isSpawned())
+    if (player == nullptr || !player->isSpawned())
         ServerTelemetry::getInstance().countFailure(ServerTelemetry::FailureStage::Login, (int) reason);
 
     DisconnectPacket disconnect;
     disconnect.mReason = (int32_t) reason;
     disconnect.mMessageSkipped = false;
-    disconnect.mKickMessage = message;
+    disconnect.mKickMessage = text;
 
     mNetworkHandler->send(id, disconnect, mCodecContext);
     mNetworkHandler->flush(id);
@@ -2096,6 +2130,12 @@ EntityDataMap ServerNetworkHandler::_buildPlayerData(ServerPlayer &player) {
         name.mStringValue = *nameTag;
         metadata.mEntries.push_back(std::move(name));
     }
+
+    EntityDataEntry alwaysShowNameTag;
+    alwaysShowNameTag.mId = ActorFlags::ALWAYS_SHOW_NAME_TAG_DATA_ID;
+    alwaysShowNameTag.mFormat = EntityDataFormat::Byte;
+    alwaysShowNameTag.mByteValue = 1;
+    metadata.mEntries.push_back(alwaysShowNameTag);
 
     EntityDataEntry flags;
     flags.mId = ActorFlags::FLAGS_DATA_ID;
@@ -2501,8 +2541,8 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const RequestPerm
         return;
     if (op)
         mOps.addOp(target->getName(), target->getXuid());
-    else
-        mOps.removeOp(target->getName());
+    else if (!target->getXuid().empty())
+        mOps.removeOp(target->getName(), target->getXuid());
     setPlayerOp(*target, op);
 }
 
@@ -2921,13 +2961,15 @@ ItemActor *ServerNetworkHandler::dropItem(Level &level, const Vector3f &position
         return nullptr;
     }
     EventSignal<ItemSpawnBeforeEvent> &itemSpawn = mEventBus.before().mItemSpawn;
-    if (itemSpawn.hasSubscribers()) {
-        ItemSpawnBeforeEvent event(level, position, item);
-        itemSpawn.emit(event);
-        if (event.isCancelled())
-            return nullptr;
-    }
-    return ItemActorHandler::dropItem(*this, level, position, item, motion, pickupDelay);
+    if (!itemSpawn.hasSubscribers())
+        return ItemActorHandler::dropItem(*this, level, position, item, motion, pickupDelay);
+
+    ItemStack spawned = item;
+    ItemSpawnBeforeEvent event(level, position, spawned);
+    itemSpawn.emit(event);
+    if (event.isCancelled() || spawned.isAir() || spawned.mCount <= 0)
+        return nullptr;
+    return ItemActorHandler::dropItem(*this, level, position, spawned, motion, pickupDelay);
 }
 
 void ServerNetworkHandler::_sendChunks(ServerPlayer &player) {
@@ -2994,6 +3036,13 @@ void ServerNetworkHandler::broadcastWorldTime(World &world) {
 bool ServerNetworkHandler::changeGameRule(World &world, const std::string &name, const std::string &value) {
     Level &overworld = world.getOverworld();
     GameRules &rules = overworld.getGameRules();
+    EventSignal<GameRuleChangeBeforeEvent> &gameRuleChange = mEventBus.before().mGameRuleChange;
+    if (gameRuleChange.hasSubscribers() && rules.find(name) != nullptr) {
+        GameRuleChangeBeforeEvent event(overworld, world.getName(), name, value);
+        gameRuleChange.emit(event);
+        if (event.isCancelled())
+            return false;
+    }
     if (!rules.setFromString(name, value))
         return false;
 
@@ -3060,12 +3109,8 @@ void ServerNetworkHandler::changeDifficulty(Difficulty difficulty) {
     const Difficulty previous = mProperties.getDifficulty();
     EventSignal<DifficultyChangeAfterEvent> &difficultyChange = mEventBus.after().mDifficultyChange;
     if (difficultyChange.hasSubscribers()) {
-        for (World *world: mWorlds.getWorlds()) {
-            for (Level *level: world->getLevels()) {
-                DifficultyChangeAfterEvent event(*level, previous, difficulty);
-                difficultyChange.emit(event);
-            }
-        }
+        DifficultyChangeAfterEvent event(getLevel(), previous, difficulty);
+        difficultyChange.emit(event);
     }
     setDifficulty(NAMES[(size_t) difficulty]);
 

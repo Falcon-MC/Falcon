@@ -61,6 +61,9 @@ public:
 
     ~Level();
 
+    // whether this address holds a level now: plugins keep raw level handles past a world unload
+    static bool exists(const Level *level);
+
     Level &operator=(Level &&other) noexcept;
 
     entt::registry &getActorRegistry() {
@@ -265,14 +268,15 @@ public:
         return mStorage.isOpen();
     }
 
-    void saveEntities(int32_t chunkX, int32_t chunkZ, const std::vector<Tag> &entities);
+    bool saveEntities(int32_t chunkX, int32_t chunkZ, const std::vector<Tag> &entities);
 
     // the entity and block entity writes in between go to the database as one write (LevelStorage::beginBatch())
-    void beginStorageBatch();
+    bool beginStorageBatch();
 
     bool commitStorageBatch();
+    void discardStorageBatch();
 
-    void appendEntities(int32_t chunkX, int32_t chunkZ, const std::vector<Tag> &entities);
+    bool appendEntities(int32_t chunkX, int32_t chunkZ, const std::vector<Tag> &entities);
 
     std::vector<Tag> loadEntities(int32_t chunkX, int32_t chunkZ);
 
@@ -304,7 +308,7 @@ public:
         return mStorage.hasSavedData(key);
     }
 
-    void saveBlockEntities(int32_t chunkX, int32_t chunkZ, const std::vector<Tag> &blockEntities);
+    bool saveBlockEntities(int32_t chunkX, int32_t chunkZ, const std::vector<Tag> &blockEntities);
 
     std::vector<Tag> loadBlockEntities(int32_t chunkX, int32_t chunkZ);
 
@@ -795,7 +799,7 @@ private:
     std::vector<int64_t> mQueuedEntityErasures;
     std::vector<int64_t> mErasingEntityBatch;
     std::unordered_set<int64_t> mErasingEntities;
-    std::future<void> mEntityEraseWrite;
+    std::future<bool> mEntityEraseWrite;
 
     void _flushEntityErasures(bool wait);
     std::unordered_set<int64_t> mRepopulatedChunks;

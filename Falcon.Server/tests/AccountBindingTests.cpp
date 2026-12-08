@@ -2,6 +2,7 @@
 #include "Network/Handler/LoginHandler.h"
 #include "Network/ConnectionRequest.h"
 #include "Network/LoginChainVerifier.h"
+#include "Network/NetworkIdentifier.h"
 #include "Network/NetherNet/NetherNetDescription.h"
 #include "Network/NetherNet/NetherNetIdentity.h"
 #include "Server/BanList.h"
@@ -14,6 +15,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <unordered_set>
 
 namespace {
     void require(bool condition, const char *message) {
@@ -50,6 +52,16 @@ namespace {
                 "an unsigned transport was treated as account-bound");
     }
 
+    void rakNetEndpointIsPartOfSessionIdentity() {
+        const RakNet::RakNetGUID guid(42);
+        const NetworkIdentifier first(guid, RakNet::SystemAddress("127.0.0.1", 19132));
+        const NetworkIdentifier same(guid, RakNet::SystemAddress("127.0.0.1", 19132));
+        const NetworkIdentifier otherPort(guid, RakNet::SystemAddress("127.0.0.1", 19133));
+        const NetworkIdentifier otherAddress(guid, RakNet::SystemAddress("127.0.0.2", 19132));
+        const std::unordered_set<NetworkIdentifier, NetworkIdentifier::Hasher> sessions{first, otherPort, otherAddress};
+        require(sessions.size() == 3 && sessions.count(same) == 1, "RakNet sessions were not keyed by endpoint");
+    }
+
     void operatorsFollowTheAccount(const std::filesystem::path &directory) {
         const std::string path = (directory / "ops.txt").string();
         {
@@ -58,25 +70,18 @@ namespace {
         }
 
         OpList ops(path);
-        require(ops.isOp("Steve", "1001"), "the first account under an operator name was refused");
-
-        ops.bindXuid("Steve", "1001");
-        require(ops.isOp("Steve", "1001"), "the recorded account lost its rank");
-        require(!ops.isOp("Steve", "2002"), "another account took an operator name over");
-        require(ops.isOp("Steve", ""), "an unsigned login has no account to compare");
-
-        ops.bindXuid("Steve", "2002");
-        require(!ops.isOp("Steve", "2002"), "a recorded account was replaced");
+        require(!ops.isOp("1001") && !ops.isOp(""), "a name-only entry granted operator");
+        ops.addOp("Steve", "1001");
+        require(ops.isOp("1001"), "the recorded account lost its rank");
+        require(!ops.isOp("2002") && !ops.isOp(""), "another session inherited the rank");
+        ops.addOp("Steve", "");
+        require(ops.isOp("1001"), "a transient operator grant cleared the verified account");
 
         OpList reloaded(path);
-        require(reloaded.isOp("Steve", "1001") && !reloaded.isOp("Steve", "2002"),
+        require(reloaded.isOp("1001") && !reloaded.isOp("2002"),
                 "the recorded account did not survive a reload");
-        require(reloaded.getNames().size() == 1 && reloaded.getNames()[0] == "steve",
-                "the account leaked into the operator names");
-
-        reloaded.addOp("Steve", "2002");
-        require(reloaded.isOp("Steve", "2002") && !reloaded.isOp("Steve", "1001"),
-                "an explicit grant did not move the rank to the new account");
+        reloaded.removeOp("Renamed", "1001");
+        require(!reloaded.isOp("1001"), "revoking a renamed account left its rank active");
     }
 
     void bansFollowTheAccount(const std::filesystem::path &directory) {
@@ -116,31 +121,45 @@ namespace {
         require(provider.loadData("alex smith", loaded) && loaded.getInt("Marker") == 7,
                 "an ordinary name did not load back");
 
-        // a gamertag changing hands twice: each account finds its own save again
         Tag first = Tag::ofCompound();
         first.putString(PlayerDataProvider::TAG_OWNER_XUID, "4004");
         first.putInt("Marker", 1);
-        require(provider.saveData("Shared", first), "the first account could not save");
-
-        require(provider.claimData("Shared", "4004") && provider.hasData("Shared"),
-                "an account was parted from its own save");
-        require(provider.claimData("Shared", "5005") && !provider.hasData("Shared"),
-                "another account was handed a save that is not its own");
+        require(provider.saveData("Shared", first), "the first legacy account could not save");
+        require(!provider.claimData("Shared", ""), "an unsigned login could access a legacy account file");
+        require(provider.claimData("Renamed", "4004") && provider.loadPlayerData("Renamed", "4004", loaded)
+                        && loaded.getInt("Marker") == 1,
+                "a verified account lost its legacy save after renaming");
+        require(!provider.loadPlayerData("Shared", "5005", loaded), "another account could read the first save");
 
         Tag second = Tag::ofCompound();
         second.putString(PlayerDataProvider::TAG_OWNER_XUID, "5005");
         second.putInt("Marker", 2);
-        require(provider.saveData("Shared", second), "the second account could not save");
+        require(provider.claimData("Shared", "5005") && provider.savePlayerData("Shared", "5005", second),
+                "a second account using the same name could not save");
+        require(provider.saveData("Shared", data), "the offline save could not be written");
+        require(provider.loadPlayerData("Shared", "", loaded) && loaded.getInt("Marker") == 7,
+                "an offline session inherited an Xbox save");
+        require(provider.loadPlayerData("Shared", "4004", loaded) && loaded.getInt("Marker") == 1,
+                "the first account lost its save");
+        require(provider.loadPlayerData("Renamed", "5005", loaded) && loaded.getInt("Marker") == 2,
+                "the second account lost its save");
+    }
 
-        require(provider.claimData("Shared", "4004") && provider.loadData("Shared", loaded)
-                        && loaded.getInt("Marker") == 1,
-                "the first account did not get its save back");
-        require(provider.claimData("Shared", "5005") && provider.loadData("Shared", loaded)
-                        && loaded.getInt("Marker") == 2,
-                "the second account did not get its save back");
-        require(provider.claimData("Shared", "4004") && provider.loadData("Shared", loaded)
-                        && loaded.getInt("Marker") == 1,
-                "a save was lost on the third change of hands");
+    void compressedSavesAreIndependent(const std::filesystem::path &directory) {
+        PlayerDataProvider provider((directory / "compression").string());
+        Tag data = Tag::ofCompound();
+        Tag loaded;
+        const std::string first(32000, 'a');
+        const std::string second(900, 'b');
+
+        data.putString("Payload", first);
+        require(provider.saveData("First", data), "the larger player save failed");
+        data.putString("Payload", second);
+        require(provider.saveData("Second", data), "the smaller player save failed");
+        require(provider.loadData("First", loaded) && loaded.getString("Payload", "") == first,
+                "the later save changed the first gzip stream");
+        require(provider.loadData("Second", loaded) && loaded.getString("Payload", "") == second,
+                "the second gzip stream depends on the first");
     }
 }
 
@@ -148,9 +167,11 @@ int main() {
     try {
         const std::filesystem::path directory = scratch();
         transportIdentityMatchesLoginKey();
+        rakNetEndpointIsPartOfSessionIdentity();
         operatorsFollowTheAccount(directory);
         bansFollowTheAccount(directory);
         playerNamesNeverLeaveTheDirectory(directory);
+        compressedSavesAreIndependent(directory);
         // a signed login is encrypted even with network-encryption off; an unsigned one follows the setting
         require(LoginHandler::requiresEncryption(false, true) && LoginHandler::requiresEncryption(true, false)
                         && LoginHandler::requiresEncryption(true, true) && !LoginHandler::requiresEncryption(false, false),

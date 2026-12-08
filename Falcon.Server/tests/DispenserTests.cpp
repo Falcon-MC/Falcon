@@ -127,7 +127,7 @@ namespace {
             player.moveToLevel(mLevel);
             player.setPosition(Vector3f(8.5f, 100.0f, 8.5f));
             player.setLoginState(ServerPlayer::LoginState::Spawned);
-            player.getSentChunks().insert(0);
+            player.rememberSentChunk(0);
             mOwner.getNetworkHandler().setOutboundFilter([this](const NetworkIdentifier &, std::string &bytes) {
                 ReadOnlyBinaryStream header(bytes);
                 unsigned char sender = 0, recipient = 0;

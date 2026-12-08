@@ -1054,6 +1054,13 @@ void ServerNetworkHandler::removeActor(int64_t uniqueId) {
     it = mActors.find(uniqueId);
     if (it == mActors.end())
         return;
+    if (mEventBus.before().mActorRemove.hasSubscribers()) {
+        ActorRemoveBeforeEvent event(*it->second);
+        mEventBus.before().mActorRemove.emit(event);
+        it = mActors.find(uniqueId);
+        if (it == mActors.end())
+            return;
+    }
 
     RideSystem::ejectAll(*this, *it->second);
     if (it->second->isRiding())
@@ -1191,28 +1198,43 @@ void ServerNetworkHandler::updateActorVisibility() {
     ItemActorHandler::indexForViewers(*this);
     for (auto &entry: mPlayers) {
         ServerPlayer &player = entry.second;
+        const bool refreshItems = ItemActorHandler::viewerNeedsRefresh(*this, player);
         if (!player.isSpawned())
             continue;
 
         std::unordered_set<uint64_t> &visible = player.getVisibleActors();
-
-        // the ones seen, then the ones near: never every actor for every player
-        seenIds.assign(visible.begin(), visible.end());
-        for (const uint64_t runtimeId: seenIds) {
-            ServerActor *actor = getActorByRuntimeId(runtimeId);
-            if (actor == nullptr) {
-                // dropped items share the set and its ids, not the actor table
-                ItemActorHandler::hideIfOutOfView(*this, player, runtimeId);
-                continue;
-            }
-
+        const auto hideActorIfOutOfView = [&](ServerActor &actor) {
             // an autonomous actor stays known once sent, wherever it goes
-            const bool kept = actor->isAutonomous() && player.sharesLevelWith(*actor);
-            if ((actor->isAlive() || actor->isDead()) && (kept || canPlayerSeeActor(player, *actor)))
-                continue;
+            const bool kept = actor.isAutonomous() && player.sharesLevelWith(actor);
+            if ((actor.isAlive() || actor.isDead()) && (kept || canPlayerSeeActor(player, actor)))
+                return;
+            visible.erase(actor.getRuntimeId());
+            _sendActorRemove(player, actor);
+        };
 
-            visible.erase(runtimeId);
-            _sendActorRemove(player, *actor);
+        if (!refreshItems && mActors.size() < visible.size()) {
+            // a few regular actors should not force a scan of all visible dropped items
+            for (const auto &actorEntry: mActors) {
+                ServerActor &actor = *actorEntry.second;
+                if (visible.contains(actor.getRuntimeId()))
+                    hideActorIfOutOfView(actor);
+            }
+        } else if (refreshItems || !mActors.empty()) {
+            // the ones seen, then the ones near: never every actor for every player
+            seenIds.assign(visible.begin(), visible.end());
+            for (const uint64_t runtimeId: seenIds) {
+                ServerActor *actor = getActorByRuntimeId(runtimeId);
+                if (actor != nullptr)
+                    hideActorIfOutOfView(*actor);
+                else if (refreshItems)
+                    ItemActorHandler::hideIfOutOfView(*this, player, runtimeId);
+            }
+        }
+
+        if (!refreshItems) {
+            ItemActorHandler::updateChangedItemsForViewer(*this, player);
+            if (mActorIndex.empty())
+                continue;
         }
 
         const Vector3f position = player.getPosition();
@@ -1220,7 +1242,8 @@ void ServerNetworkHandler::updateActorVisibility() {
         const int32_t centreZ = (int32_t) std::floor(position.z) >> 4;
         for (int32_t chunkX = centreX - RANGE_CHUNKS; chunkX <= centreX + RANGE_CHUNKS; chunkX++) {
             for (int32_t chunkZ = centreZ - RANGE_CHUNKS; chunkZ <= centreZ + RANGE_CHUNKS; chunkZ++) {
-                ItemActorHandler::showColumnTo(*this, player, chunkX, chunkZ);
+                if (refreshItems)
+                    ItemActorHandler::showColumnTo(*this, player, chunkX, chunkZ);
 
                 const auto bucket = mActorIndex.find(_actorIndexKey(chunkX, chunkZ));
                 if (bucket == mActorIndex.end())
@@ -1267,6 +1290,10 @@ void ServerNetworkHandler::changeActorDimension(Actor &actor, DimensionType dime
 }
 
 void ServerNetworkHandler::changeActorLevel(Actor &actor, Level &destination, const Vector3f &position) {
+    // a turned-off Nether or End takes nobody in
+    if (!getWorldOf(destination).hasLevel(destination.getDimensionType()))
+        return;
+
     if (ServerPlayer *player = dynamic_cast<ServerPlayer *>(&actor)) {
         changePlayerLevel(*player, destination, position);
         return;

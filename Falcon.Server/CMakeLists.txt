@@ -559,6 +559,8 @@ option(FALCON_EXPORT_SYMBOLS "Export the server symbols so internal plugins can 
 
 if(FALCON_EXPORT_SYMBOLS)
     set_target_properties(FalconServer PROPERTIES ENABLE_EXPORTS ON)
+    # the server headers use C++20 (std::span, defaulted comparisons): plugins linking the server get it too
+    target_compile_features(FalconServer INTERFACE cxx_std_20)
 
     if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
         set(FALCON_EXPORT_INPUTS "${CMAKE_CURRENT_BINARY_DIR}/FalconServerExports.txt")
@@ -581,6 +583,10 @@ if(FALCON_EXPORT_SYMBOLS)
             "set(FALCON_INTERNAL_INCLUDE_DIRECTORIES \"$<TARGET_PROPERTY:FalconCore,INCLUDE_DIRECTORIES>\")\n"
             "set(FALCON_INTERNAL_COMPILE_DEFINITIONS \"$<TARGET_PROPERTY:FalconCore,COMPILE_DEFINITIONS>\")\n"
             "set(FALCON_INTERNAL_CXX_COMPILER_ID \"${CMAKE_CXX_COMPILER_ID}\")\n"
-            "set(FALCON_INTERNAL_CXX_COMPILER_VERSION \"${CMAKE_CXX_COMPILER_VERSION}\")\n")
+            "set(FALCON_INTERNAL_CXX_COMPILER_VERSION \"${CMAKE_CXX_COMPILER_VERSION}\")\n"
+            "# the server headers need C++20: an internal plugin built against them does too\n"
+            "if(DEFINED target AND TARGET \"\${target}\")\n"
+            "    target_compile_features(\"\${target}\" PRIVATE cxx_std_20)\n"
+            "endif()\n")
     file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/FalconInternalSDK.cmake" CONTENT "${FALCON_INTERNAL_SDK}")
 endif()

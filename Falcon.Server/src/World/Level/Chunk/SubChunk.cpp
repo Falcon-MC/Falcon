@@ -356,6 +356,22 @@ void SubChunk::setBlock(int x, int y, int z, const BlockState &state) {
         mRandomTickYMask |= (uint16_t) (1u << y);
 }
 
+void SubChunk::fillBlockLayer(int y, const BlockState &state) {
+    if (mBlocks.empty()) {
+        if (mPalette[0] == &state || *mPalette[0] == state)
+            return;
+
+        mBlocks.assign(BLOCK_COUNT, 0);
+    }
+
+    const uint16_t index = _paletteIndexFor(state);
+    for (int position = y; position < BLOCK_COUNT; position += 16)
+        mBlocks.set(position, index);
+
+    if (mRandomTickPaletteValid && ((mRandomTickPaletteMask >> (index & 63)) & 1) != 0)
+        mRandomTickYMask |= (uint16_t) (1u << y);
+}
+
 void SubChunk::_ensureLayer1() {
     if (!mBlocks2.empty())
         return;

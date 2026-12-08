@@ -227,20 +227,20 @@ namespace {
 }
 
 void PluginServerApi::fillEffects(FalconServerApi &api) {
-    api.entityAddEffect = &entityAddEffect;
-    api.entityRemoveEffect = &entityRemoveEffect;
-    api.entityEffect = &entityEffect;
-    api.entityEffectCount = &entityEffectCount;
-    api.entityEffectAt = &entityEffectAt;
-    api.entityClearEffects = &entityClearEffects;
-    api.entityAttributeCount = &entityAttributeCount;
-    api.entityAttributeName = &entityAttributeName;
-    api.entityAttribute = &entityAttribute;
-    api.entitySetAttribute = &entitySetAttribute;
-    api.entitySetMaxHealth = &entitySetMaxHealth;
-    api.playerPlaySound = &playerPlaySound;
-    api.levelPlaySound = &levelPlaySound;
-    api.playerStopSound = &playerStopSound;
-    api.playerSpawnParticle = &playerSpawnParticle;
-    api.levelSpawnParticle = &levelSpawnParticle;
+    api.entityAddEffect = FALCON_API_GUARD(entityAddEffect);
+    api.entityRemoveEffect = FALCON_API_GUARD(entityRemoveEffect);
+    api.entityEffect = FALCON_API_GUARD(entityEffect);
+    api.entityEffectCount = FALCON_API_GUARD(entityEffectCount);
+    api.entityEffectAt = FALCON_API_GUARD(entityEffectAt);
+    api.entityClearEffects = FALCON_API_GUARD(entityClearEffects);
+    api.entityAttributeCount = FALCON_API_GUARD(entityAttributeCount);
+    api.entityAttributeName = FALCON_API_GUARD(entityAttributeName);
+    api.entityAttribute = FALCON_API_GUARD(entityAttribute);
+    api.entitySetAttribute = FALCON_API_GUARD(entitySetAttribute);
+    api.entitySetMaxHealth = FALCON_API_GUARD(entitySetMaxHealth);
+    api.playerPlaySound = FALCON_API_GUARD(playerPlaySound);
+    api.levelPlaySound = FALCON_API_GUARD(levelPlaySound);
+    api.playerStopSound = FALCON_API_GUARD(playerStopSound);
+    api.playerSpawnParticle = FALCON_API_GUARD(playerSpawnParticle);
+    api.levelSpawnParticle = FALCON_API_GUARD(levelSpawnParticle);
 }

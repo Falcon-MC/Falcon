@@ -28,12 +28,14 @@ bool OpCommand::execute(CommandOrigin &sender, const std::vector<std::string> &a
     }
 
     ServerPlayer *target = mHandler.getPlayerByExactName(arguments[0]);
-    mHandler.getOpList().addOp(arguments[0], target != nullptr ? target->getXuid() : std::string());
+    if (target == nullptr) {
+        sender.sendTranslation("commands.generic.noTargetMatch", {});
+        return false;
+    }
 
-    if (target != nullptr)
-        mHandler.setPlayerOp(*target, true);
-
-    sender.sendTranslation("commands.op.success", {arguments[0]});
+    mHandler.getOpList().addOp(target->getName(), target->getXuid());
+    mHandler.setPlayerOp(*target, true);
+    sender.sendTranslation("commands.op.success", {target->getName()});
     return true;
 }
 

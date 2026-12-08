@@ -17,6 +17,7 @@ World &ServerNetworkHandler::_openWorld(const std::string &name, int64_t seed, b
         BlockActionHandler::broadcastToViewers(*this, level, position, packet);
     };
 
+    world.setVanillaDimensionsEnabled(mProperties.getEnableNether(), mProperties.getEnableEnd());
     if (!world.open(WorldManager::getWorldsDirectory(), _getChunkWorkerThreadCount(), broadcaster, this)) {
         const uint32_t id = world.getId();
         mWorlds.remove(id);
@@ -115,14 +116,19 @@ void ServerNetworkHandler::_unloadWorldNow(uint32_t id, const std::string &name)
     for (Level *level: world->getLevels()) {
         PistonSystem::finishMoves(*this, *level);
         std::unordered_set<int64_t> &loadedChunks = world->getActorLoadedChunks(level->getDimensionType());
-        for (const int64_t column: loadedChunks) {
-            const int32_t chunkX = (int32_t) (column >> 32);
-            const int32_t chunkZ = (int32_t) (column & 0xffffffff);
-            saveActorsForChunk(*level, chunkX, chunkZ, true);
-            saveBlockActorsForChunk(*level, chunkX, chunkZ, true);
+        for (auto column = loadedChunks.begin(); column != loadedChunks.end();) {
+            const int32_t chunkX = (int32_t) (*column >> 32);
+            const int32_t chunkZ = (int32_t) (*column & 0xffffffff);
+            if (!saveActorsForChunk(*level, chunkX, chunkZ, true)) {
+                LOG_WARN(LogAreaID::Server, "Kept world %s loaded after a chunk save failed", name.c_str());
+                return;
+            }
+            column = loadedChunks.erase(column);
         }
-        loadedChunks.clear();
-        saveStrayActors(*level, loadedChunks);
+        if (!saveStrayActors(*level, loadedChunks)) {
+            LOG_WARN(LogAreaID::Server, "Kept world %s loaded after an entity save failed", name.c_str());
+            return;
+        }
     }
 
     std::vector<int64_t> stranded;

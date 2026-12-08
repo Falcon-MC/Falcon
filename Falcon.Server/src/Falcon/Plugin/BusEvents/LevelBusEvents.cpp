@@ -51,6 +51,7 @@ namespace {
         event.mPosition = source.mPosition;
         event.mPacketId = (uint32_t) source.mPacket.getId();
         event.mPacketData = &payload;
+        event.mPacketReadOnly = true;
         event.mCustomData = recipients;
         plugins.dispatch(event);
         source.setCancelled(event.mCancelled);
@@ -181,7 +182,7 @@ void PluginBusEvents::hookLevel(PluginManager &plugins, EventBus &bus) {
                         plugins.dispatch(event);
                         source.setCancelled(event.mCancelled);
                         if (!source.isCancelled())
-                            source.mSize = std::max(event.mAmount, 0.0);
+                            source.mSize = std::clamp(event.mAmount, 0.0, 128.0);
                     });
 
     plugins.hookBus(plugins.hasSubscribers(FALCON_EVENT_ENTITY_PRE_EXPLODE), before.mActorExplode,
@@ -196,6 +197,9 @@ void PluginBusEvents::hookLevel(PluginManager &plugins, EventBus &bus) {
                         event.mAmount = source.mSize;
                         event.mState = source.mBreakBlocks;
                         event.mPreviousAmount = source.mFireChance;
+                        event.mCustomData = std::string("{\"breakBlocks\":") + (source.mBreakBlocks ? "true" : "false")
+                                            + ",\"fireChance\":" + std::to_string(source.mFireChance) + "}";
+                        const std::string original = event.mCustomData;
                         plugins.dispatch(event);
                         source.setCancelled(event.mCancelled || !std::isfinite(event.mAmount) || event.mAmount <= 0);
                         if (source.isCancelled())
@@ -204,7 +208,7 @@ void PluginBusEvents::hookLevel(PluginManager &plugins, EventBus &bus) {
                         source.mSize = std::min(event.mAmount, 128.0);
                         bool breakBlocks = event.mState;
                         double fireChance = event.mPreviousAmount;
-                        if (!event.mCustomData.empty()) {
+                        if (event.mCustomData != original) {
                             const auto data = json::parse(event.mCustomData);
                             if (data != nullptr) {
                                 if (const auto *value = data->get("breakBlocks"))
@@ -242,13 +246,15 @@ void PluginBusEvents::hookLevel(PluginManager &plugins, EventBus &bus) {
                         event.mTarget = &source.mProjectile;
                         event.mItem = &bow;
                         event.mAmount = source.mForce;
+                        const std::string original = std::to_string(source.mProjectile.getRuntimeId());
+                        event.mCustomData = original;
                         plugins.dispatch(event);
                         source.setCancelled(event.mCancelled || !std::isfinite(event.mAmount) || event.mAmount < 0);
                         if (source.isCancelled())
                             return;
 
                         // the runtime id of an actor shot in its place
-                        if (!event.mCustomData.empty()) {
+                        if (event.mCustomData != original) {
                             uint64_t replacementId = 0;
                             const char *end = event.mCustomData.data() + event.mCustomData.size();
                             const auto parsed = std::from_chars(event.mCustomData.data(), end, replacementId);
@@ -286,9 +292,12 @@ void PluginBusEvents::hookLevel(PluginManager &plugins, EventBus &bus) {
                             event.mBlockName = source.mLevel.getBlockState(block.x, block.y, block.z).mName;
                         }
 
-                        for (auto &entry: plugins.getOwner().getPlayers()) {
-                            if (entry.second.getUniqueId() == source.mProjectile.getOwnerUniqueId())
-                                event.mAttacker = &entry.second;
+                        event.mAttacker = plugins.getOwner().getActor(source.mProjectile.getOwnerUniqueId());
+                        if (event.mAttacker == nullptr) {
+                            for (auto &entry: plugins.getOwner().getPlayers()) {
+                                if (entry.second.getUniqueId() == source.mProjectile.getOwnerUniqueId())
+                                    event.mAttacker = &entry.second;
+                            }
                         }
 
                         plugins.dispatch(event);

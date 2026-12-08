@@ -327,14 +327,19 @@ void ServerNetworkHandler::_tickPlayer(ServerPlayer &player) {
     player.getBossBars().tick(*this, player);
 
     if (player.isBreakingBlock()) {
-        const Vector3i breakingPosition = player.getBreakingBlockPosition();
-        if (!BlockActionHandler::canBreakBlock(*this, player, breakingPosition)) {
+        if (mCurrentTick <= player.getBreakStartTick()
+            && !BlockActionHandler::canBreakBlock(*this, player, player.getBreakingBlockPosition())) {
             BlockActionHandler::stopBreakingBlock(*this, player);
         } else {
             BlockActionHandler::continueBreakingBlock(*this, player);
 
-            if (player.isBreakingBlock() && player.getBreakingFxTicker() % BREAKING_FX_INTERVAL == 0)
-                BlockActionHandler::sendBreakingFx(*this, player);
+            if (player.isBreakingBlock()) {
+                const int32_t elapsed = player.getBreakingFxTicker();
+                const int64_t phase = (int64_t) (player.getRuntimeId() % BREAKING_FX_INTERVAL);
+                // the first hit gives immediate feedback; spread periodic effects across ticks
+                if (elapsed == 0 || (elapsed >= 3 && mCurrentTick % BREAKING_FX_INTERVAL == phase))
+                    BlockActionHandler::sendBreakingFx(*this, player);
+            }
         }
     }
 

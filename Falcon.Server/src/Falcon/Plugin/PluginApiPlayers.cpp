@@ -76,9 +76,13 @@ namespace {
             if (sameName(entry.second.getName(), playerName))
                 return nullptr;
         }
-        return toHandle(host.spawnSimulatedPlayer(playerName, target,
-                                                  Vector3f((float) position.x, (float) position.y, (float) position.z),
-                                                  yaw, (int32_t) gameMode));
+        ServerPlayer *spawned = host.spawnSimulatedPlayer(
+                playerName, target, Vector3f((float) position.x, (float) position.y, (float) position.z), yaw,
+                (int32_t) gameMode);
+        // removed with the plugin that spawned it
+        if (spawned != nullptr && PluginApiGuard::current() != nullptr)
+            PluginApiGuard::current()->mSimulatedPlayers.insert(spawned->getRuntimeId());
+        return toHandle(spawned);
     }
 
     int playerIsSimulated(FalconPlayer *target) {
@@ -186,6 +190,8 @@ namespace {
     }
 
     void playerSetFood(FalconPlayer *target, float food) {
+        if (!std::isfinite(food))
+            return;
         ServerPlayer *value = player(target);
         value->setFood(food);
         owner().syncPlayerAttributes(*value);
@@ -204,10 +210,11 @@ namespace {
     void playerSetOperator(FalconPlayer *target, int operator_) {
         ServerPlayer *value = player(target);
         const bool isOp = operator_ != 0;
+        // an empty xuid removes the entry by name
         if (isOp)
             owner().getOpList().addOp(value->getName(), value->getXuid());
         else
-            owner().getOpList().removeOp(value->getName());
+            owner().getOpList().removeOp(value->getName(), value->getXuid());
         owner().setPlayerOp(*value, isOp);
     }
 }
@@ -220,32 +227,32 @@ namespace {
 }
 
 void PluginServerApi::fillPlayers(FalconServerApi &api) {
-    api.playerHasChunk = &playerHasChunk;
-    api.playerGameMode = &playerGameMode;
-    api.playerSetGameMode = &playerSetGameMode;
-    api.playerSetVisibleTo = &playerSetVisibleTo;
-    api.playerSpawnTo = &playerSpawnTo;
-    api.playerDespawnFrom = &playerDespawnFrom;
-    api.playerIsSpawnedTo = &playerIsSpawnedTo;
-    api.playerAllowFlight = &playerAllowFlight;
-    api.playerSetAllowFlight = &playerSetAllowFlight;
-    api.playerIsFlying = &playerIsFlying;
-    api.playerSetFlying = &playerSetFlying;
-    api.playerScale = &playerScale;
-    api.playerSetScale = &playerSetScale;
-    api.serverSpawnSimulatedPlayer = &serverSpawnSimulatedPlayer;
-    api.playerIsSimulated = &playerIsSimulated;
-    api.playerRemoveSimulated = &playerRemoveSimulated;
-    api.playerXuid = &playerXuid;
-    api.playerProtocolVersion = &playerProtocolVersion;
-    api.playerUniqueId = &playerUniqueId;
-    api.playerUuid = &playerUuid;
-    api.playerAddress = &playerAddress;
-    api.playerSendTitle = &playerSendTitle;
-    api.playerSendActionBar = &playerSendActionBar;
-    api.playerFood = &playerFood;
-    api.playerSetFood = &playerSetFood;
-    api.playerXpLevel = &playerXpLevel;
-    api.playerSetXpLevel = &playerSetXpLevel;
-    api.playerSetOperator = &playerSetOperator;
+    api.playerHasChunk = FALCON_API_GUARD(playerHasChunk);
+    api.playerGameMode = FALCON_API_GUARD(playerGameMode);
+    api.playerSetGameMode = FALCON_API_GUARD(playerSetGameMode);
+    api.playerSetVisibleTo = FALCON_API_GUARD(playerSetVisibleTo);
+    api.playerSpawnTo = FALCON_API_GUARD(playerSpawnTo);
+    api.playerDespawnFrom = FALCON_API_GUARD(playerDespawnFrom);
+    api.playerIsSpawnedTo = FALCON_API_GUARD(playerIsSpawnedTo);
+    api.playerAllowFlight = FALCON_API_GUARD(playerAllowFlight);
+    api.playerSetAllowFlight = FALCON_API_GUARD(playerSetAllowFlight);
+    api.playerIsFlying = FALCON_API_GUARD(playerIsFlying);
+    api.playerSetFlying = FALCON_API_GUARD(playerSetFlying);
+    api.playerScale = FALCON_API_GUARD(playerScale);
+    api.playerSetScale = FALCON_API_GUARD(playerSetScale);
+    api.serverSpawnSimulatedPlayer = FALCON_API_GUARD(serverSpawnSimulatedPlayer);
+    api.playerIsSimulated = FALCON_API_GUARD(playerIsSimulated);
+    api.playerRemoveSimulated = FALCON_API_GUARD(playerRemoveSimulated);
+    api.playerXuid = FALCON_API_GUARD(playerXuid);
+    api.playerProtocolVersion = FALCON_API_GUARD(playerProtocolVersion);
+    api.playerUniqueId = FALCON_API_GUARD(playerUniqueId);
+    api.playerUuid = FALCON_API_GUARD(playerUuid);
+    api.playerAddress = FALCON_API_GUARD(playerAddress);
+    api.playerSendTitle = FALCON_API_GUARD(playerSendTitle);
+    api.playerSendActionBar = FALCON_API_GUARD(playerSendActionBar);
+    api.playerFood = FALCON_API_GUARD(playerFood);
+    api.playerSetFood = FALCON_API_GUARD(playerSetFood);
+    api.playerXpLevel = FALCON_API_GUARD(playerXpLevel);
+    api.playerSetXpLevel = FALCON_API_GUARD(playerSetXpLevel);
+    api.playerSetOperator = FALCON_API_GUARD(playerSetOperator);
 }

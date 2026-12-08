@@ -295,6 +295,10 @@ void ServerNetworkHandler::changePlayerLevel(ServerPlayer &player, Level &destin
     if (player.isIn(destinationLevel))
         return;
 
+    // a turned-off Nether or End takes nobody in
+    if (!getWorldOf(destinationLevel).hasLevel(destinationLevel.getDimensionType()))
+        return;
+
     const DimensionType dimension = destinationLevel.getDimensionType();
     const bool sameDimension = player.getDimension() == dimension;
     const bool otherWorld = player.getWorldId() != destinationLevel.getWorldId();
@@ -326,6 +330,7 @@ void ServerNetworkHandler::changePlayerLevel(ServerPlayer &player, Level &destin
     previous.unregisterAllChunkLoaders(player.getRuntimeId());
 
     player.setWatchingEndCredits(false);
+    BlockActionHandler::invalidateViewerBatch();
     player.moveToLevel(destinationLevel);
     // an awake player leaving the overworld can bring the remaining sleepers up to the threshold
     _updateSleepingPlayerList(previousWorld);
@@ -333,6 +338,7 @@ void ServerNetworkHandler::changePlayerLevel(ServerPlayer &player, Level &destin
     player.getVisiblePlayers().clear();
     player.setAwaitingDimensionAck(true);
     player.resetChunkStreaming();
+    BlockActionHandler::invalidateViewerBatch();
     ChunkStreamState &stream = player.getChunkStreamState();
     const uint64_t sendTick = stream.mSendTick;
     const unsigned sendsThisTick = stream.mSendsThisTick;

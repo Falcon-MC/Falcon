@@ -20,16 +20,19 @@ bool DeopCommand::execute(CommandOrigin &sender, const std::vector<std::string> 
         }
         for (ServerPlayer *target: targets) {
             const std::string name = target->getName();
-            mHandler.getOpList().removeOp(name);
+            if (!target->getXuid().empty())
+                mHandler.getOpList().removeOp(name, target->getXuid());
             mHandler.setPlayerOp(*target, false);
             sender.sendTranslation("commands.deop.success", {name});
         }
         return true;
     }
 
-    mHandler.getOpList().removeOp(arguments[0]);
-
     ServerPlayer *target = mHandler.getPlayerByExactName(arguments[0]);
+    if (target == nullptr)
+        mHandler.getOpList().removeOp(arguments[0]);
+    else if (!target->getXuid().empty())
+        mHandler.getOpList().removeOp(target->getName(), target->getXuid());
     if (target != nullptr)
         mHandler.setPlayerOp(*target, false);
 

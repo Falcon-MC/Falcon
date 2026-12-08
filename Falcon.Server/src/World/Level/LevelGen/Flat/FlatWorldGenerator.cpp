@@ -151,10 +151,7 @@ void FlatWorldGenerator::generate(LevelChunk &chunk) const {
             if (block.mName == AIR)
                 continue;
 
-            for (int32_t x = 0; x < 16; ++x) {
-                for (int32_t z = 0; z < 16; ++z)
-                    chunk.setBlock(x, LevelChunk::MIN_Y + index, z, block);
-            }
+            chunk.fillBlockLayer(LevelChunk::MIN_Y + index, block);
         }
     }
 

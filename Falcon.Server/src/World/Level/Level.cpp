@@ -17,11 +17,13 @@
 #include "World/Level/Block/BlockSupport.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "Core/Debug/BedrockLog.h"
+#include "Core/Threading/LiveSet.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Level/Block/BlockNames.h"
+#include "World/Level/Chunk/ChunkWorkerLimits.h"
 #include "World/Level/Chunk/SubChunk.h"
 #include "World/Level/Block/LiquidView.h"
 
@@ -151,14 +153,28 @@ bool Level::hasExperiment(const std::string &name) const {
     return std::find(mExperiments.begin(), mExperiments.end(), name) != mExperiments.end();
 }
 
+namespace {
+    // never freed: a level owned by a static can outlive any static set
+    LiveSet<Level> &liveLevels() {
+        static auto *levels = new LiveSet<Level>();
+        return *levels;
+    }
+}
+
+bool Level::exists(const Level *level) {
+    return liveLevels().contains(level);
+}
+
 Level::Level(const std::string &name, int viewDistance, int64_t seed, DimensionType dimension)
         : mName(name), mViewDistance(viewDistance), mSeed(seed), mDimension(dimension),
           mGenerator(DimensionFactory::createGenerator(dimension, seed)), mLiquidPhysics(*this),
           mActorRegistry(std::make_unique<entt::registry>()) {
     mActorRegistry->ctx().emplace<std::shared_ptr<ActorRegistryLifetime>>(std::make_shared<ActorRegistryLifetime>());
+    liveLevels().add(this);
 }
 
 Level::~Level() {
+    liveLevels().remove(this);
     mActorRegistry->ctx().get<std::shared_ptr<ActorRegistryLifetime>>().reset();
     _detachActors();
     RedstoneSystem::forgetLevel(*this);
@@ -410,26 +426,24 @@ void Level::saveAll(bool wait) {
     }
 }
 
-void Level::saveEntities(int32_t chunkX, int32_t chunkZ, const std::vector<Tag> &entities) {
-    if (!mStorage.isOpen())
-        return;
-
-    mStorage.saveEntities(chunkX, chunkZ, entities);
+bool Level::saveEntities(int32_t chunkX, int32_t chunkZ, const std::vector<Tag> &entities) {
+    return mStorage.saveEntities(chunkX, chunkZ, entities);
 }
 
-void Level::beginStorageBatch() {
-    mStorage.beginBatch();
+bool Level::beginStorageBatch() {
+    return mStorage.beginBatch();
 }
 
 bool Level::commitStorageBatch() {
     return mStorage.commitBatch();
 }
 
-void Level::appendEntities(int32_t chunkX, int32_t chunkZ, const std::vector<Tag> &entities) {
-    if (!mStorage.isOpen())
-        return;
+void Level::discardStorageBatch() {
+    mStorage.discardBatch();
+}
 
-    mStorage.appendEntities(chunkX, chunkZ, entities);
+bool Level::appendEntities(int32_t chunkX, int32_t chunkZ, const std::vector<Tag> &entities) {
+    return mStorage.appendEntities(chunkX, chunkZ, entities);
 }
 
 std::vector<Tag> Level::loadEntities(int32_t chunkX, int32_t chunkZ) {
@@ -453,16 +467,12 @@ bool Level::hasStoredEntity(int64_t uniqueId) const {
 }
 
 void Level::eraseEntity(int64_t uniqueId) {
-    if (!mStorage.isOpen())
+    if (!mStorage.isOpen() || !mErasingEntities.insert(uniqueId).second)
         return;
-
-    if (mChunkWorker == nullptr || !mChunkWorker->isRunning()) {
-        mStorage.eraseEntity(uniqueId);
-        return;
-    }
 
     mQueuedEntityErasures.push_back(uniqueId);
-    mErasingEntities.insert(uniqueId);
+    if (mChunkWorker == nullptr || !mChunkWorker->isRunning())
+        _flushEntityErasures(false);
 }
 
 void Level::_flushEntityErasures(bool wait) {
@@ -470,28 +480,30 @@ void Level::_flushEntityErasures(bool wait) {
         if (!wait && mEntityEraseWrite.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
             return;
 
-        mEntityEraseWrite.get();
-        for (const int64_t uniqueId: mErasingEntityBatch)
-            mErasingEntities.erase(uniqueId);
+        if (mEntityEraseWrite.get()) {
+            for (const int64_t uniqueId: mErasingEntityBatch)
+                mErasingEntities.erase(uniqueId);
+        } else {
+            mQueuedEntityErasures.insert(mQueuedEntityErasures.end(), mErasingEntityBatch.begin(),
+                                        mErasingEntityBatch.end());
+        }
         mErasingEntityBatch.clear();
     }
 
     if (mQueuedEntityErasures.empty())
         return;
 
-    if (mChunkWorker == nullptr || !mChunkWorker->isRunning()) {
-        for (const int64_t uniqueId: mQueuedEntityErasures) {
-            mStorage.eraseEntity(uniqueId);
-            mErasingEntities.erase(uniqueId);
+    if (wait || mChunkWorker == nullptr || !mChunkWorker->isRunning()) {
+        if (mStorage.eraseEntities(mQueuedEntityErasures)) {
+            for (const int64_t uniqueId: mQueuedEntityErasures)
+                mErasingEntities.erase(uniqueId);
+            mQueuedEntityErasures.clear();
         }
-        mQueuedEntityErasures.clear();
         return;
     }
 
     mErasingEntityBatch.swap(mQueuedEntityErasures);
     mEntityEraseWrite = mChunkWorker->requestEraseEntities(mErasingEntityBatch);
-    if (wait)
-        _flushEntityErasures(true);
 }
 
 void Level::saveTickingArea(const std::string &id, const Tag &area) {
@@ -523,11 +535,8 @@ bool Level::loadSavedData(const std::string &key, Tag &data, bool wrapped) {
     return mStorage.loadSavedData(key, data, wrapped);
 }
 
-void Level::saveBlockEntities(int32_t chunkX, int32_t chunkZ, const std::vector<Tag> &blockEntities) {
-    if (!mStorage.isOpen())
-        return;
-
-    mStorage.saveBlockEntities(chunkX, chunkZ, blockEntities);
+bool Level::saveBlockEntities(int32_t chunkX, int32_t chunkZ, const std::vector<Tag> &blockEntities) {
+    return mStorage.saveBlockEntities(chunkX, chunkZ, blockEntities);
 }
 
 std::vector<Tag> Level::loadBlockEntities(int32_t chunkX, int32_t chunkZ) {
@@ -1598,7 +1607,7 @@ bool Level::isChunkRequested(int32_t chunkX, int32_t chunkZ) const {
 bool Level::canRequestChunk() const {
     return mChunkWorker != nullptr && mChunkWorker->isRunning() && _generationBacklog() < MAX_GENERATION_BACKLOG
            && mCompletedChunks.size() < MAX_COMPLETED_BACKLOG
-           && mChunkWorker->getOutstandingGenerationCount() < ChunkWorker::MAX_OUTSTANDING_GENERATION;
+           && mChunkWorker->getOutstandingGenerationCount() < ChunkWorkerLimits::outstandingGeneration(*mGenerator);
 }
 
 bool Level::requestChunkAsync(int32_t chunkX, int32_t chunkZ) {
@@ -1614,7 +1623,7 @@ bool Level::requestChunkAsync(int32_t chunkX, int32_t chunkZ) {
 
     _finishPendingChangeWrite(false);
     if (_generationBacklog() >= MAX_GENERATION_BACKLOG || mCompletedChunks.size() >= MAX_COMPLETED_BACKLOG
-        || mChunkWorker->getOutstandingGenerationCount() >= ChunkWorker::MAX_OUTSTANDING_GENERATION
+        || mChunkWorker->getOutstandingGenerationCount() >= ChunkWorkerLimits::outstandingGeneration(*mGenerator)
         || (mPendingChangeWrite.valid() && mPersistingChangeKeys.count(key) != 0))
         return false;
 
@@ -1683,11 +1692,19 @@ size_t Level::drainCompletedChunks() {
     for (ChunkLoadResult &result: results)
         mCompletedChunks.push_back(std::move(result));
 
-    size_t added = 0;
+    if (mCompletedChunks.empty())
+        return 0;
 
-    // capped per tick; a populated result only replaces a still-unpopulated resident chunk: never
-    // overwrites edits made since the copy
-    while (!mCompletedChunks.empty() && added < MAX_CHUNK_INSERTS_PER_TICK) {
+    size_t added = 0;
+    const auto extraInsertDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2);
+    const size_t burstLimit = ChunkWorkerLimits::outstandingGeneration(*mGenerator);
+
+    // Keep the normal allowance and integrate one more batch when the results are cheap to install.
+    // A populated result only replaces a still-unpopulated resident chunk, preserving later edits.
+    while (!mCompletedChunks.empty() && added < burstLimit) {
+        if (added >= MAX_CHUNK_INSERTS_PER_TICK && std::chrono::steady_clock::now() >= extraInsertDeadline)
+            break;
+
         ChunkLoadResult &result = mCompletedChunks.front();
         const int64_t key = _packChunk(result.mX, result.mZ);
         mPendingChunks.erase(key);

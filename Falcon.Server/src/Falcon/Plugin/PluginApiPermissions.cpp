@@ -15,7 +15,7 @@ namespace {
     int registerPermission(FalconPlugin *source, const char *node, FalconPermissionDefault defaultValue) {
         if (source == nullptr || node == nullptr)
             return 0;
-        return permissions().registerPermission(node, defaultValue) ? 1 : 0;
+        return permissions().registerPermission(node, defaultValue, plugin(source)) ? 1 : 0;
     }
 
     int playerHasPermission(FalconPlayer *target, const char *node) {
@@ -58,10 +58,10 @@ namespace {
 }
 
 void PluginServerApi::fillPermissions(FalconServerApi &api) {
-    api.registerPermission = &registerPermission;
-    api.playerHasPermission = &playerHasPermission;
-    api.playerPermissionOverride = &playerPermissionOverride;
-    api.playerSetPermission = &playerSetPermission;
-    api.playerUnsetPermission = &playerUnsetPermission;
-    api.senderHasPermission = &senderHasPermission;
+    api.registerPermission = FALCON_API_GUARD(registerPermission);
+    api.playerHasPermission = FALCON_API_GUARD(playerHasPermission);
+    api.playerPermissionOverride = FALCON_API_GUARD(playerPermissionOverride);
+    api.playerSetPermission = FALCON_API_GUARD(playerSetPermission);
+    api.playerUnsetPermission = FALCON_API_GUARD(playerUnsetPermission);
+    api.senderHasPermission = FALCON_API_GUARD(senderHasPermission);
 }
