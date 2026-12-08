@@ -4,6 +4,7 @@
 #include "World/Actor/AI/Goal/BehaviorItems.h"
 #include "World/Actor/Definition/EntityFilter.h"
 #include "World/Actor/Movement/BandwidthOptimization.h"
+#include "World/Level/Block/BlockPlacementFilter.h"
 #include "Core/Json/Json.h"
 #include "Core/Math/Vector3f.h"
 
@@ -32,7 +33,7 @@ public:
         Ageable, Breedable, IsBaby, LookedAt, Variant, MarkVariant, SkinId, SpawnEntity,
         Rideable, EffectAura, Teleport, Heartbeat, AmbientSoundInterval, BandwidthOptimization,
         ItemControllable, InputGroundControlled, FreeCameraControlled, UnderwaterMovement,
-        FlyingSpeed, ControlledByPlayer, CanPowerJump, DashAction, OnEquipmentChanged, Count
+        FlyingSpeed, ControlledByPlayer, CanPowerJump, DashAction, OnEquipmentChanged, Trail, Count
     };
 
     struct NumericValue {
@@ -275,6 +276,29 @@ public:
         bool mDodgeProjectiles = false;
     };
 
+    // minecraft:trail; a definition before format 1.26.70 names the filter spawn_filter and the offset spawn_offset
+    struct Trail {
+        enum class Shape : uint8_t { Corners, Square, Circle };
+        enum class Checks : uint8_t { None, Block, Standard };
+
+        struct Condition {
+            int32_t mYOffset = 0;
+            // any of them matches
+            std::vector<BlockPlacementFilter::Match> mBlocks;
+        };
+
+        std::string mBlock = "minecraft:air";
+        std::shared_ptr<const EntityFilter::Group> mFilter;
+        // x to the right, y up, z forward of the way the entity faces
+        Vector3f mOffset;
+        // every one holds
+        std::vector<Condition> mConditions;
+        int32_t mExtent = 0;
+        Shape mShape = Shape::Corners;
+        Checks mChecks = Checks::Block;
+        bool mOnlyOnBlockChange = false;
+    };
+
     struct Heartbeat {
         std::string mIntervalExpression;
     };
@@ -336,7 +360,7 @@ public:
                      std::shared_ptr<const PushableByEntityPresets>, VariantValue, SpawnEntity,
                      std::shared_ptr<const Rideable>, EffectAura, Teleport, Heartbeat, AmbientSoundInterval,
                      BandwidthSettings, ItemControllable, FreeCameraControl, ControlledByPlayer, DashAction,
-                     OnEquipmentChanged> mFields;
+                     OnEquipmentChanged, std::shared_ptr<const Trail>> mFields;
     };
 
     using ComponentGroup = std::vector<Component>;

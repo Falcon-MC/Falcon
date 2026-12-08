@@ -27,6 +27,7 @@
 #include "World/Actor/Mob/Component/MobAngerLevel.h"
 #include "World/Actor/Mob/Component/MobEffectAura.h"
 #include "World/Actor/Mob/Component/MobTeleport.h"
+#include "World/Actor/Mob/Component/MobTrail.h"
 #include "World/Actor/Mob/Component/MobDweller.h"
 #include "World/Actor/Mob/Component/MobEconomy.h"
 #include "World/Actor/Mob/MobEquipment.h"
@@ -717,6 +718,7 @@ private:
     friend class ServerNetworkHandler;
     friend class MobEffectAura;
     friend class MobTeleport;
+    friend class MobTrail;
     friend class LookedAtSensor;
     friend class MobEntitySpawner;
 
@@ -1046,6 +1048,7 @@ private:
     std::optional<Vector3i> mSuspectPosition;
     int64_t mSuspectTick = 0;
     MobDweller mDweller;
+    MobTrail mTrail;
     MobAddRider mAddRider;
     MobAdmiration mAdmiration;
     ActorLeash mLeash;
