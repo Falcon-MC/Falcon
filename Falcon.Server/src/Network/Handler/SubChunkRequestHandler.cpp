@@ -16,6 +16,7 @@
 #include <set>
 #include <string>
 #include <tuple>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -79,6 +80,8 @@ void SubChunkRequestHandler::handleRequest(ServerNetworkHandler &owner, ServerPl
     std::vector<SubChunkData> entries;
     entries.reserve(packet.mPositionOffsets.size());
     std::set<std::tuple<int32_t, int32_t, int32_t>> seen;
+    // a column asked section by section reads its stored block actors once
+    std::unordered_map<int64_t, std::vector<Tag>> storedBlockActors;
 
     for (const Vector3i &offset: packet.mPositionOffsets) {
         if (!seen.emplace(offset.x, offset.y, offset.z).second)
@@ -146,11 +149,14 @@ void SubChunkRequestHandler::handleRequest(ServerNetworkHandler &owner, ServerPl
 
         BlockActorStore &blockActors = level.getBlockActors();
         std::string blockEntities;
-        if (blockActors.isChunkLoaded(chunkX, chunkZ))
+        if (blockActors.isChunkLoaded(chunkX, chunkZ)) {
             blockEntities = blockActors.encodeSubChunkNetwork(chunkX, subChunkY, chunkZ);
-        else
-            blockEntities = BlockActorStore::encodeNetworkForSection(level.loadBlockEntities(chunkX, chunkZ),
-                                                                     subChunkY);
+        } else {
+            const auto stored = storedBlockActors.try_emplace(ChunkStreamHandler::packChunk(chunkX, chunkZ));
+            if (stored.second)
+                stored.first->second = level.loadBlockEntities(chunkX, chunkZ);
+            blockEntities = BlockActorStore::encodeNetworkForSection(stored.first->second, subChunkY);
+        }
 
         entry.mResult = SubChunkRequestResult::Success;
         entry.mHasData = true;

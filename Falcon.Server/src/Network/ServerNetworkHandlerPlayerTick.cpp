@@ -1,6 +1,8 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Network/Handler/InventoryHandler.h"
 
+#include "Core/Debug/BedrockLog.h"
+
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/Mob/MobActor.h"
@@ -195,7 +197,15 @@ void ServerNetworkHandler::_tickPlayerMovementCatchup() {
                     entity.emplace_or_replace<BoatMovementInputComponent>(player->getUniqueId());
             }
 
-            const auto result = _consumePlayerMovementInput(*player);
+            PlayerMovementInputResult result = PlayerMovementInputResult::Empty;
+            try {
+                result = _consumePlayerMovementInput(*player);
+            } catch (const std::exception &exception) {
+                LOG_ERROR(LogAreaID::Network, "Unhandled exception while moving %s: %s", player->getName().c_str(),
+                          exception.what());
+                player->getMovementInputs().clearPending();
+                _disconnect(entry.first, DisconnectReason::Unknown, "disconnectionScreen.internalError.cantConnect");
+            }
             if (stagesBoatInput && result != PlayerMovementInputResult::Committed) {
                 if (auto *mount = resolveMount(vehicle))
                     mount->getLevelEntity().remove<BoatMovementInputComponent>();

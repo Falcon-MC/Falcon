@@ -14,7 +14,7 @@ PacketRateLimiter::PacketRateLimiter(const Rates &perSecond) {
 }
 
 // token bucket per category: continuous refill, at most one second of burst; rate <= 0 disables it
-bool PacketRateLimiter::tryAcquire(RateLimitedPacket category) {
+bool PacketRateLimiter::tryAcquire(RateLimitedPacket category, double cost) {
     Bucket &bucket = mBuckets[(size_t) category];
     if (bucket.mRate <= 0.0)
         return true;
@@ -24,10 +24,10 @@ bool PacketRateLimiter::tryAcquire(RateLimitedPacket category) {
     bucket.mLastRefill = now;
     bucket.mTokens = std::min(bucket.mRate, bucket.mTokens + elapsed * bucket.mRate);
 
-    if (bucket.mTokens < 1.0)
+    if (bucket.mTokens < cost)
         return false;
 
-    bucket.mTokens -= 1.0;
+    bucket.mTokens -= cost;
     return true;
 }
 
