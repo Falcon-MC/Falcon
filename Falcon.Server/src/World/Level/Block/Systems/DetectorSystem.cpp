@@ -1,7 +1,9 @@
 #include "World/Level/Block/Systems/DetectorSystem.h"
 
+#include "Core/Math/VectorMath.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Scripting/ScriptEngine.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/ServerActor.h"
@@ -20,6 +22,8 @@ namespace {
     const char *HOOK = "minecraft:tripwire_hook";
     const char *WIRE = "minecraft:trip_wire";
     const char *TARGET = "minecraft:target";
+    const char *HOOK_ATTACH_SOUND = "attach";
+    const char *HOOK_DETACH_SOUND = "detach";
 
     struct TargetPower {
         int32_t mPower = 0;
@@ -63,6 +67,18 @@ namespace {
         BlockActionHandler::broadcastBlockUpdate(owner, level, position, updated);
     }
 
+    // one sound a change, a click before an attach or detach; both hooks play the change of the refreshed one
+    void playHookSound(ServerNetworkHandler &owner, Level &level, const Vector3i &hook, bool attached, bool powered,
+                       bool wasAttached, bool wasPowered) {
+        const char *sound = nullptr;
+        if (powered != wasPowered)
+            sound = powered ? LevelSoundEvent::POWER_ON : LevelSoundEvent::POWER_OFF;
+        else if (attached != wasAttached)
+            sound = attached ? HOOK_ATTACH_SOUND : HOOK_DETACH_SOUND;
+        if (sound != nullptr)
+            owner.playLevelSound(level, sound, VectorMath::centerOf(hook));
+    }
+
     void notifyHook(ServerNetworkHandler &owner, Level &level, const Vector3i &hook, int facing) {
         RedstoneSystem::updateAroundRedstone(owner, level, hook);
         RedstoneSystem::updateAroundRedstone(owner, level,
@@ -102,6 +118,7 @@ namespace {
         const bool wasAttached = state.mStates.getBool("attached_bit", false);
         const bool wasPowered = state.mStates.getBool("powered_bit", false);
         setBits(owner, level, hook, state, {{"attached_bit", attached}, {"powered_bit", powered}});
+        playHookSound(owner, level, hook, attached, powered, wasAttached, wasPowered);
         if (wasPowered != powered || wasAttached != attached)
             notifyHook(owner, level, hook, facing);
         if (other > 0) {
@@ -111,6 +128,7 @@ namespace {
             const bool farChanged = farState.mStates.getBool("attached_bit", false) != attached
                                     || farState.mStates.getBool("powered_bit", false) != powered;
             setBits(owner, level, farHook, farState, {{"attached_bit", attached}, {"powered_bit", powered}});
+            playHookSound(owner, level, farHook, attached, powered, wasAttached, wasPowered);
             if (farChanged)
                 notifyHook(owner, level, farHook, RedstoneFace::opposite(facing));
         }

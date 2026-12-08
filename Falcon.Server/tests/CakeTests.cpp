@@ -376,6 +376,20 @@ namespace {
         require(arena.mPlayer->getInventory().getItemInHand().mCount == 1, "lighting a candle cake kept the charge");
     }
 
+    // sneaking skips the candle and uses the item: flint and steel lights it there
+    void sneakingFlintAndSteel(Arena &arena) {
+        const Vector3i candle = arena.place(58, arena.block("minecraft:candle"));
+        const Vector3i above(candle.x, candle.y + 1, candle.z);
+        arena.hold("minecraft:flint_and_steel", 1);
+        require(arena.useItemOn(candle, 1), "flint and steel did nothing on a candle");
+        require(arena.lit(candle), "sneaking with flint and steel did not light the candle");
+        require(arena.mPlayer->getInventory().getItemInHand().mDamage == 1, "lighting a candle did not wear the tool");
+        require(arena.at(above).mName == "minecraft:air", "lighting a candle set a fire");
+
+        arena.useItemOn(candle, 1);
+        require(arena.lit(candle), "flint and steel put a lit candle out");
+    }
+
     // a burning arrow lights what it hits and flies on; a cold one lights nothing
     void projectiles(Arena &arena) {
         const Vector3i candle = arena.place(54, arena.block("minecraft:candle"));
@@ -417,6 +431,7 @@ int main() {
             comparator(arena);
             smoke(arena);
             fireCharge(arena);
+            sneakingFlintAndSteel(arena);
             projectiles(arena);
             wind(arena);
         }

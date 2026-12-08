@@ -467,8 +467,9 @@ static void recordInput(ServerNetworkHandler &owner, ServerPlayer &player, const
     }
 
     state.mTouchOnlyHotbar = packet.hasInputFlag((int32_t) PlayerAuthInputData::HotbarOnlyTouch);
-    state.mMoveX = packet.mRawMoveVectorX;
-    state.mMoveY = packet.mRawMoveVectorY;
+    // read by scripts and plugins as a stick position
+    state.mMoveX = std::isfinite(packet.mRawMoveVectorX) ? std::clamp(packet.mRawMoveVectorX, -1.0f, 1.0f) : 0.0f;
+    state.mMoveY = std::isfinite(packet.mRawMoveVectorY) ? std::clamp(packet.mRawMoveVectorY, -1.0f, 1.0f) : 0.0f;
     state.mJumping = packet.hasInputFlag((int32_t) PlayerAuthInputData::Jumping);
 
     const bool jump = packet.hasInputFlag((int32_t) PlayerAuthInputData::JumpDown);
@@ -592,9 +593,15 @@ void MovementHandler::handlePlayerAuthInput(ServerNetworkHandler &owner, const N
             BlockActionHandler::completeBreakingBlock(owner, player, action.mBlockPosition);
             player.clearLastBlockAttacked();
         } else if (action.mAction == PlayerActionType::StartItemUseOn) {
-            owner.getScriptEngine().onItemStartUseOn(player, action.mBlockPosition, action.mFace);
+            // scripts read the block: one in reach and loaded, peeked so a far position loads nothing
+            const Vector3i &position = action.mBlockPosition;
+            if (BlockActionHandler::canInteractWithBlock(player, position)
+                && owner.getLevelFor(player).peekBlockPtr(position.x, position.y, position.z) != nullptr)
+                owner.getScriptEngine().onItemStartUseOn(player, position, action.mFace);
         } else if (action.mAction == PlayerActionType::StopItemUseOn) {
-            owner.getScriptEngine().onItemStopUseOn(player, action.mBlockPosition);
+            const Vector3i &position = action.mBlockPosition;
+            if (owner.getLevelFor(player).peekBlockPtr(position.x, position.y, position.z) != nullptr)
+                owner.getScriptEngine().onItemStopUseOn(player, position);
         }
     }
     if (hasItemUse) {

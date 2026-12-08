@@ -599,6 +599,9 @@ namespace {
         const BlockState state = level.getBlockState(position.x, position.y, position.z);
         BlockActor *actor = level.getBlockActors().find(position);
         const CustomBlockDefinition *custom = CustomContentRegistry::getInstance().findBlock(state.mName);
+        // a pack block's container is there from its placement, a script's setBlock included
+        if (actor == nullptr && custom != nullptr && custom->mContainerSlots > 0)
+            actor = DataDrivenBlockActor::attach(level, position, state);
         // a pack block's actor takes them only when its minecraft:block_entity asks for them
         if (actor != nullptr
             && (dynamic_cast<DataDrivenBlockActor *>(actor) == nullptr
@@ -612,8 +615,8 @@ namespace {
             ids.emplace_back("minecraft:instrument_sound");
         if (actor != nullptr && actor->getContainer() != nullptr && dynamic_cast<JukeboxBlockActor *>(actor) == nullptr)
             ids.emplace_back("minecraft:inventory");
-        if (MapColors::find(state.mName) != nullptr)
-            ids.emplace_back("minecraft:map_color");
+        // every block has these, a block no map draws reads as transparent
+        ids.emplace_back("minecraft:map_color");
         ids.emplace_back("minecraft:movable");
         if (PistonSystem::isPiston(state.mName))
             ids.emplace_back("minecraft:piston");
@@ -1793,10 +1796,11 @@ namespace {
     JSValue contextSetSelected(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
         if (argc < 1 || !JS_IsString(argv[0]))
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
-        const char *raw = JS_ToCString(ctx, argv[0]);
+        size_t length = 0;
+        const char *raw = JS_ToCStringLen(ctx, &length, argv[0]);
         if (raw == nullptr)
             return JS_EXCEPTION;
-        const std::string recipeId(raw);
+        const std::string recipeId(raw, length);
         JS_FreeCString(ctx, raw);
         const ContextAt at = contextAt(ctx, thisVal);
         if (at.mPlayer == nullptr)
