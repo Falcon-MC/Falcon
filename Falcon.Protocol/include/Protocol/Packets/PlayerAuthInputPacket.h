@@ -109,6 +109,9 @@ class PlayerAuthInputPacket : public Packet {
 public:
     static const MinecraftPacketIds ID = MinecraftPacketIds::PlayerAuthInput;
 
+    // the game defines fewer than a hundred flags, and every check walks the list
+    static const uint32_t MAX_INPUT_FLAGS = 256;
+
     PlayerAuthInputPacket();
 
     MinecraftPacketIds getId() const override {

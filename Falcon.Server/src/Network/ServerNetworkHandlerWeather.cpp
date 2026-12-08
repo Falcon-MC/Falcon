@@ -260,7 +260,8 @@ void ServerNetworkHandler::_tickWeather(World &world) {
         const int32_t targetX = chunkX + offset(weatherRandom());
         const int32_t targetZ = chunkZ + offset(weatherRandom());
 
-        int32_t surfaceY = (int32_t) std::floor(playerPosition.y) + 16;
+        // from the build limit at most: a player far above it would have every empty block below scanned
+        int32_t surfaceY = (int32_t) std::min(std::floor(playerPosition.y) + 16.0f, (float) level.getMaxY());
         while (surfaceY > 0 && !level.isSolidAt(targetX, surfaceY, targetZ))
             --surfaceY;
 

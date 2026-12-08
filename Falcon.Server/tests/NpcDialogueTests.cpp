@@ -173,6 +173,18 @@ namespace {
         require(entry(metadata, NpcActor::ACTIONS_DATA_ID) == nullptr, "an npc without actions sent some");
     }
 
+    // the buttons of an npc that showed this player nothing stay dead, whoever names it
+    void unopened(Arena &arena) {
+        const std::string json = json::stringify(*json::parse(R"([{"button_name":"Hi","data":[],"mode":0,
+                "text":"tag @initiator add uninvited","type":1},
+                {"button_name":"","data":[],"mode":2,"text":"tag @initiator add uninvited","type":1}])"));
+        arena.request(NpcRequestPacket::RequestType::SetAction, json);
+        require(arena.mNpc->getActions().size() == 2, "the actions were not set");
+        arena.request(NpcRequestPacket::RequestType::ExecuteCommandAction, "", 0);
+        arena.request(NpcRequestPacket::RequestType::ExecuteOpeningCommands, "");
+        require(!arena.mPlayer->hasTag("uninvited"), "an npc ran its commands for a player it showed no dialogue");
+    }
+
     // talking opens the npc's own dialogue: empty texts, the client reads the actor data
     void interaction(Arena &arena) {
         const std::vector<NpcDialoguePacket> sent =
@@ -306,6 +318,7 @@ int main() {
         ServerPaths::setRoot(directory);
         Arena arena;
         spawnData(arena);
+        unopened(arena);
         interaction(arena);
         editing(arena);
         persistence(arena);

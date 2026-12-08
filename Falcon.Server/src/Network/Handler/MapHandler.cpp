@@ -199,9 +199,10 @@ void MapHandler::handleCreateLockedCopy(ServerNetworkHandler &owner, ServerPlaye
     if (!manager.isCartographyOpen() || packet.mNewMapId == MapItemSavedData::INVALID_ID)
         return;
 
+    // peeked: a table whose chunk left memory is not read back for this
     const Vector3i &position = manager.getAnvilPosition();
-    if (owner.getLevelFor(player).getBlockState(position.x, position.y, position.z).mName
-        != CartographyTableBlock::IDENTIFIER)
+    const BlockState *table = owner.getLevelFor(player).peekBlockPtr(position.x, position.y, position.z);
+    if (table == nullptr || table->mName != CartographyTableBlock::IDENTIFIER)
         return;
 
     const PlayerInventory &inventory = player.getInventory();

@@ -267,6 +267,8 @@ void LoginHandler::handleRequestNetworkSettings(ServerNetworkHandler &owner, con
 
         LOG_WARN(LogAreaID::Network, "%s uses protocol %d, which the server does not support", id.getAddress().c_str(),
                  packet.mProtocolVersion);
+        // nothing more to say to it: left open, it could ask again for as long as it likes
+        owner.getNetworkHandler().closeConnection(id);
         return;
     }
 
@@ -593,6 +595,7 @@ void LoginHandler::completeLogin(ServerNetworkHandler &owner, const NetworkIdent
 void LoginHandler::_finishLogin(ServerNetworkHandler &owner, const NetworkIdentifier &id, ServerPlayer &player) {
     player.setLoginState(ServerPlayer::LoginState::LoggedIn);
     player.setLoggedInTick(owner.getCurrentTick());
+    owner._noteLoginProgress(id);
 
     LOG_INFO(LogAreaID::Server, "Player %s logged in, uuid %s, xuid %s", player.getName().c_str(),
              player.getUuid().c_str(), player.getXuid().c_str());
@@ -640,10 +643,12 @@ void LoginHandler::handleResourcePackClientResponse(ServerNetworkHandler &owner,
         return;
     switch (packet.mStatus) {
         case ResourcePackClientResponsePacket::Status::SendPacks: {
+            // a pack named twice is announced once
+            std::unordered_set<const ResourcePack *> announced;
             for (const std::string &requested: packet.mPackIds) {
                 const std::string uuid = requested.substr(0, requested.find('_'));
                 const ResourcePack *pack = offer->findById(uuid);
-                if (pack == nullptr)
+                if (pack == nullptr || !announced.insert(pack).second)
                     continue;
 
                 ResourcePackDataInfoPacket info;
@@ -680,6 +685,7 @@ void LoginHandler::handleResourcePackClientResponse(ServerNetworkHandler &owner,
         case ResourcePackClientResponsePacket::Status::Completed:
             sendStartGame(owner, player);
             player.setResourcePackOffer(nullptr);
+            owner._noteLoginProgress(id);
             break;
 
         case ResourcePackClientResponsePacket::Status::Refused:
@@ -709,6 +715,7 @@ void LoginHandler::handleResourcePackChunkRequest(ServerNetworkHandler &owner, c
     // each answer is a megabyte: a chunk goes out a few times per login at most
     if (!requester->second.countPackChunkRequest(pack->mUuidString, packet.mChunkIndex))
         return;
+    owner._noteLoginProgress(id);
 
     const uint64_t remaining = pack->mSize - offset;
     const uint64_t length = remaining < (uint64_t) RESOURCE_PACK_CHUNK_SIZE ? remaining

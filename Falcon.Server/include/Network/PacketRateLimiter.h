@@ -15,6 +15,10 @@ enum class RateLimitedPacket : uint8_t {
     Sound,
     Animate,
     Emote,
+    ChunkRadius,
+    SubChunk,
+    PackResponse,
+    Npc,
     Count
 };
 
@@ -24,7 +28,7 @@ public:
 
     explicit PacketRateLimiter(const Rates &perSecond);
 
-    bool tryAcquire(RateLimitedPacket category);
+    bool tryAcquire(RateLimitedPacket category, double cost = 1.0);
 
     bool markFlooded();
 

@@ -481,6 +481,15 @@ void startServer(const ServerSettings &settings) {
                 }
             }
             host.tick();
+
+            nextTick += tickInterval;
+
+            // the wait handles logins and movement too: an error there ends with the same save
+            const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+            if (now - nextTick > catchupResetInterval)
+                nextTick = now;
+            else
+                host.waitForNextTick(nextTick);
         } catch (const std::exception &error) {
             LOG_ERROR(LogAreaID::Server, "The server stopped on an error: %s", error.what());
             failed = true;
@@ -490,14 +499,6 @@ void startServer(const ServerSettings &settings) {
             failed = true;
             break;
         }
-
-        nextTick += tickInterval;
-
-        const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
-        if (now - nextTick > catchupResetInterval)
-            nextTick = now;
-        else
-            host.waitForNextTick(nextTick);
     }
 
     gRunning.store(false);
