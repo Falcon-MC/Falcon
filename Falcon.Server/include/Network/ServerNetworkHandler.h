@@ -1375,6 +1375,8 @@ private:
 
     void _sendWorldState(ServerPlayer &player);
 
+    void _clearWorldView(ServerPlayer &player);
+
     void _sendDimensionChange(ServerPlayer &player, DimensionType dimension, const Vector3f &position);
 
     World &_openWorld(const std::string &name, int64_t seed, bool starting = false);
