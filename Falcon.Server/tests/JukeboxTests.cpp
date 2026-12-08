@@ -1,8 +1,10 @@
 #include "Network/ServerNetworkHandler.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
+#include "World/Level/Block/Actor/ChestBlockActor.h"
 #include "World/Level/Block/Actor/HopperBlockActor.h"
 #include "World/Level/Block/Actor/JukeboxBlockActor.h"
+#include "World/Level/Block/ChestBlock.h"
 #include "World/Level/Block/JukeboxBlock.h"
 #include "World/Level/Block/Systems/RedstoneSystem.h"
 #include "World/Level/Block/VanillaBlocks.h"
@@ -19,6 +21,7 @@
 
 namespace {
     const Vector3i JUKEBOX(4, 100, 4);
+    const Vector3i PLAYLIST(8, 100, 8);
     const char *const FLURRY = "minecraft:music_disc_flurry";
 
     void require(bool condition, const char *message) {
@@ -131,6 +134,68 @@ namespace {
         require(jukebox.isPlaying() && !jukebox.canHoldInSlot(0, item(server, "minecraft:music_disc_13")),
                 "a hopper's record did not play or a second one fit");
     }
+
+    bool holds(const ItemStack &stack, const char *name) {
+        return !stack.isAir() && stack.mDefinition->getIdentifier() == name;
+    }
+
+    // a chest above plays its discs in slot order, takes each finished one back and loops; ejecting skips ahead
+    void checkPlaylist(ServerNetworkHandler &server, Level &level) {
+        const Vector3i above(PLAYLIST.x, PLAYLIST.y + 1, PLAYLIST.z);
+        level.setBlock(PLAYLIST, BlockState("minecraft:jukebox"), false);
+        level.setBlock(above, VanillaBlocks::CHEST().toBlockState(), false);
+        Container &chest = *ChestBlock::getOrCreate(level, above).getContainer();
+        chest.setContainerItem(1, item(server, "minecraft:diamond"));
+        chest.setContainerItem(2, item(server, "minecraft:music_disc_11"));
+        chest.setContainerItem(5, item(server, "minecraft:music_disc_13"));
+        JukeboxBlockActor &jukebox = level.getBlockActors().getOrCreate<JukeboxBlockActor>(PLAYLIST);
+
+        jukebox.tick(server);
+        require(jukebox.isPlaying() && holds(jukebox.getRecord(), "minecraft:music_disc_11")
+                        && jukebox.getPlaylistPosition() == 2 && chest.getContainerItem(2).isAir(),
+                "an empty jukebox did not take the first disc of the chest");
+        require(jukebox.saveNbt().getInt("PlaylistPosition", -1) == 2, "the playlist position was not saved");
+        JukeboxBlockActor loaded;
+        loaded.loadNbt(jukebox.saveNbt(), server.getCodecContext());
+        require(loaded.getPlaylistPosition() == 2, "the playlist position did not load");
+
+        for (int tick = 0; tick < 71 * 20; ++tick)
+            jukebox.tick(server);
+        require(jukebox.isPlaying() && holds(jukebox.getRecord(), "minecraft:music_disc_13")
+                        && jukebox.getPlaylistPosition() == 5
+                        && holds(chest.getContainerItem(2), "minecraft:music_disc_11")
+                        && holds(chest.getContainerItem(1), "minecraft:diamond"),
+                "a finished disc was not swapped for the next one");
+
+        for (int tick = 0; tick < 178 * 20; ++tick)
+            jukebox.tick(server);
+        require(holds(jukebox.getRecord(), "minecraft:music_disc_11") && jukebox.getPlaylistPosition() == 2
+                        && holds(chest.getContainerItem(5), "minecraft:music_disc_13"),
+                "the playlist did not loop back to the first disc");
+
+        jukebox.eject(server);
+        jukebox.tick(server);
+        require(jukebox.isPlaying() && holds(jukebox.getRecord(), "minecraft:music_disc_13")
+                        && chest.getContainerItem(5).isAir(),
+                "ejecting did not skip to the next disc");
+
+        for (int tick = 0; tick < 178 * 20; ++tick)
+            jukebox.tick(server);
+        require(jukebox.isPlaying() && holds(jukebox.getRecord(), "minecraft:music_disc_13")
+                        && jukebox.getPlaylistPosition() == -1 && !jukebox.saveNbt().contains("PlaylistPosition"),
+                "with no disc left in the chest the record did not play again");
+
+        // a double chest is no single container: the jukebox no longer reads it
+        jukebox.eject(server);
+        chest.setContainerItem(3, item(server, "minecraft:music_disc_cat"));
+        const Vector3i beside(above.x + 1, above.y, above.z);
+        level.setBlock(beside, VanillaBlocks::CHEST().toBlockState(), false);
+        ChestBlock::getOrCreate(level, beside);
+        ChestBlock::pair(level, above);
+        require(ChestBlock::getOrCreate(level, above).isPaired(), "the test chests did not pair");
+        jukebox.tick(server);
+        require(jukebox.getRecord().isAir(), "a double chest fed the jukebox");
+    }
 }
 
 int main() {
@@ -145,6 +210,7 @@ int main() {
         checkPlayer(server, level, *block);
         checkSongEnd(server, level);
         checkHopper(server, level);
+        checkPlaylist(server, level);
     } catch (const std::exception &error) {
         std::clog << "Jukebox regression failed: " << error.what() << '\n';
         return 1;

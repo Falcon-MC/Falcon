@@ -30,6 +30,7 @@
 #include "Server/Functions/FunctionManager.h"
 #include "Scripting/ScriptEngine.h"
 #include "Server/Profiler.h"
+#include "Server/ServerPerformanceWarning.h"
 #include "Server/PropertiesSettings.h"
 #include "Resources/ResourcePackManager.h"
 #include "World/Actor/ActorDamageSource.h"
@@ -749,6 +750,9 @@ public:
     // keeps what a skin carries beside its image within the limits a skin change is held to
     static void boundSkin(SerializedSkin &skin);
 
+    // counts and total size a skin stays under to be stored and relayed: Falcon's own bounds, not the game's
+    static bool isSkinWithinLimits(const SerializedSkin &skin);
+
     std::vector<ServerPlayer *> resolveTargets(CommandOrigin &sender, const std::string &selector);
 
     // non-player actors only: players come from resolveTargets; any-entity commands call both
@@ -1037,7 +1041,11 @@ public:
 
     void _disconnect(const NetworkIdentifier &id, DisconnectReason reason, const std::string &message);
 
-    bool _allowPacket(const NetworkIdentifier &id, RateLimitedPacket category);
+    // cost: what the packet asks for when one packet can ask for many
+    bool _allowPacket(const NetworkIdentifier &id, RateLimitedPacket category, uint32_t cost = 1);
+
+    // a join step went through after the login: the connection is not stalled
+    void _noteLoginProgress(const NetworkIdentifier &id);
 
     enum class LoginGate { Accept, Ignore, Reject };
 
@@ -1275,6 +1283,11 @@ private:
     ServerPlayer *_getPlayer(const NetworkIdentifier &id);
 
     void _retryLoginsAwaitingKeys();
+
+    void _closeSession(const NetworkIdentifier &id, DisconnectFailReason reason, const std::string &message);
+
+    // closes the connections that logged in and never reached the world
+    void _expireStalledLogins();
 
     // custom items keep their ids; one colliding with a vanilla id gets the first id the client leaves free
     std::shared_ptr<const ItemNetworkIdMap> _itemNetworkIdsFor(int protocol) const;
@@ -1622,6 +1635,7 @@ private:
     static const size_t TICK_SAMPLE_COUNT = 100;
     std::deque<std::chrono::steady_clock::time_point> mTickStartSamples;
     std::deque<double> mTickDurationSamples;
+    ServerPerformanceWarning mPerformanceWarning;
 
     std::mutex mConsoleQueueMutex;
     std::queue<std::string> mConsoleQueue;
@@ -1635,6 +1649,11 @@ private:
         std::chrono::steady_clock::time_point mReceived;
     };
     std::vector<LoginAwaitingKeys> mLoginsAwaitingKeys;
+
+    // logged in and not in the world yet: when the last join step went through
+    std::unordered_map<NetworkIdentifier, std::chrono::steady_clock::time_point, NetworkIdentifier::Hasher>
+            mLoginProgress;
+    std::chrono::steady_clock::time_point mNextLoginSweep;
 
     std::unique_ptr<PluginManager> mPluginManager;
 };

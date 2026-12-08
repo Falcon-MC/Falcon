@@ -159,6 +159,7 @@ void StructureBlockSystem::update(ServerNetworkHandler &owner, ServerPlayer &pla
     actor.mShowBoundingBox = edit.mBoundingBoxVisible && edit.mType != StructureBlockType::Corner;
     actor.mIgnoreEntities = settings.mIgnoringEntities;
     actor.mRemoveBlocks = settings.mIgnoringBlocks;
+    actor.mKeepStructureVoid = packet.mKeepStructureVoid;
     actor.mRedstoneSaveMode = (int32_t) edit.mRedstoneSaveMode;
     actor.mRotation = (uint8_t) settings.mRotation;
     actor.mMirror = (uint8_t) settings.mMirror;
@@ -244,6 +245,7 @@ void StructureBlockSystem::activate(ServerNetworkHandler &owner, Level &level, c
     options.mBlocks = !actor.mRemoveBlocks;
     options.mEntities = !actor.mIgnoreEntities;
     options.mWaterlogged = waterlogged;
+    options.mKeepStructureVoid = actor.mKeepStructureVoid;
     options.mRotation = actor.mRotation;
     options.mMirror = (McStructure::Mirror) actor.mMirror;
     options.mIntegrity = actor.mIntegrity / 100.0f;

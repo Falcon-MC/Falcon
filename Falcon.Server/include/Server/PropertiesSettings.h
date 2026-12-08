@@ -178,6 +178,14 @@ public:
         return getInt("player-idle-timeout");
     }
 
+    int getServerPerformanceWarningThresholdMs() const {
+        return getInt("server-performance-warning-threshold-ms");
+    }
+
+    int getServerPerformanceWarningCooldownMinutes() const {
+        return getInt("server-performance-warning-cooldown-minutes");
+    }
+
     int getMaxThreads() const {
         return getInt("max-threads");
     }

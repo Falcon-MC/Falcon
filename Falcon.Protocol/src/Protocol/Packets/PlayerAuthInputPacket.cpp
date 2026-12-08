@@ -89,9 +89,9 @@ void PlayerAuthInputPacket::read(ReadOnlyBinaryStream &stream, const PacketCodec
 
     if (!context.getCapabilities().mDoubledPresence || stream.getBool()) {
         uint32_t inputCount = stream.getUnsignedVarInt();
-        // an entry is a byte at least: a count the packet cannot hold must not size the allocation
-        if (inputCount > stream.getRemainingLength())
-            throw BinaryDataException("Input data count " + std::to_string(inputCount) + " exceeds the packet");
+        if (inputCount > MAX_INPUT_FLAGS)
+            throw BinaryDataException("Tried to read " + std::to_string(inputCount) +
+                                      " input flags but the maximum is " + std::to_string(MAX_INPUT_FLAGS));
         mInputData.reserve(inputCount);
         for (uint32_t i = 0; i < inputCount; i++) {
             mInputData.push_back(stream.getVarInt());

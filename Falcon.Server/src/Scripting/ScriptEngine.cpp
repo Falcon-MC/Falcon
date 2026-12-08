@@ -1016,7 +1016,7 @@ void ScriptEngine::onCustomBlockRandomTick(Level &level, const std::string &bloc
                    [&](ScriptApi &api, JSValue event) { api.fillBlockEvent(event, level, position); });
 }
 
-// every pack's onNamedTick sees the event; isName answers only for the one that scheduled it
+// every pack's onNamedTick sees the event; isMine answers only for the one that scheduled it
 void ScriptEngine::onCustomBlockNamedTick(Level &level, const Vector3i &position, const BlockState &state,
                                           const std::string &eventNamespace, const std::string &eventName) {
     const CustomBlockDefinition *block = CustomContentRegistry::getInstance().findBlock(state.mName);
@@ -1705,20 +1705,6 @@ bool ScriptEngine::beforePlayerInteractWithEntity(ServerPlayer &player, Actor &t
                      JS_SetPropertyStr(ctx, event, "player", api.makePlayer(player));
                      JS_SetPropertyStr(ctx, event, "target", api.makeEntity(target));
                      JS_SetPropertyStr(ctx, event, "itemStack", api.makeItem(player.getInventory().getItemInHand()));
-                 });
-}
-
-bool ScriptEngine::beforePlayerItemAttackEntity(ServerPlayer &player, Actor &target, const Vector3f *aim) {
-    return _emit("before.playerItemAttackEntity", "WorldBeforeEvents.playerItemAttackEntity", true,
-                 [&](ScriptApi &api, JSValue event) {
-                     JSContext *ctx = api.context();
-                     JS_SetPropertyStr(ctx, event, "player", api.makePlayer(player));
-                     JS_SetPropertyStr(ctx, event, "target", api.makeEntity(target));
-                     const ItemStack &held = player.getInventory().getItemInHand();
-                     if (!held.isAir() && held.mDefinition != nullptr)
-                         JS_SetPropertyStr(ctx, event, "itemStack", api.makeItem(held));
-                     if (aim != nullptr)
-                         JS_SetPropertyStr(ctx, event, "aimDirection", vector3(ctx, aim->x, aim->y, aim->z));
                  });
 }
 

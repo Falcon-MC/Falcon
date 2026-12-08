@@ -85,7 +85,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
                   "\"00000000-0000-4000-8000-600000000001\", \"version\": [1, 0, 0], \"min_engine_version\": [1, 21, "
                   "0]}, \"modules\": [{\"type\": \"script\", \"language\": \"javascript\", \"uuid\": "
                   "\"00000000-0000-4000-9000-600000000001\", \"entry\": \"scripts/main.js\", \"version\": [2, 1, 0]}], "
-                  "\"dependencies\": [{\"module_name\": \"@minecraft/server\", \"version\": \"2.12.0-beta\"}, "
+                  "\"dependencies\": [{\"module_name\": \"@minecraft/server\", \"version\": \"2.13.0-beta\"}, "
                   "{\"module_name\": \"@minecraft/diagnostics\", \"version\": \"1.0.0-beta\"}, "
                   "{\"module_name\": \"@minecraft/server-admin\", \"version\": \"1.0.0-beta\"}, "
                   "{\"module_name\": \"@minecraft/common\", \"version\": \"1.3.0\"}]}\n");
@@ -97,7 +97,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
                   "\"00000000-0000-4000-8000-600000000002\", \"version\": [1, 0, 0], \"min_engine_version\": [1, 21, "
                   "0]}, \"modules\": [{\"type\": \"script\", \"language\": \"javascript\", \"uuid\": "
                   "\"00000000-0000-4000-9000-600000000002\", \"entry\": \"../outside.js\", \"version\": [1, 0, 0]}], "
-                  "\"dependencies\": [{\"module_name\": \"@minecraft/server\", \"version\": \"2.12.0-beta\"}]}\n");
+                  "\"dependencies\": [{\"module_name\": \"@minecraft/server\", \"version\": \"2.13.0-beta\"}]}\n");
         writeFile(directory / "packs" / "outside.js", "export const ran = true;\n");
 
         ServerNetworkHandler owner("Script diagnostics", "", 1);

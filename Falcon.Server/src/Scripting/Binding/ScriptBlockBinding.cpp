@@ -599,6 +599,9 @@ namespace {
         const BlockState state = level.getBlockState(position.x, position.y, position.z);
         BlockActor *actor = level.getBlockActors().find(position);
         const CustomBlockDefinition *custom = CustomContentRegistry::getInstance().findBlock(state.mName);
+        // a pack block's container is there from its placement, a script's setBlock included
+        if (actor == nullptr && custom != nullptr && custom->mContainerSlots > 0)
+            actor = DataDrivenBlockActor::attach(level, position, state);
         // a pack block's actor takes them only when its minecraft:block_entity asks for them
         if (actor != nullptr
             && (dynamic_cast<DataDrivenBlockActor *>(actor) == nullptr
@@ -612,8 +615,8 @@ namespace {
             ids.emplace_back("minecraft:instrument_sound");
         if (actor != nullptr && actor->getContainer() != nullptr && dynamic_cast<JukeboxBlockActor *>(actor) == nullptr)
             ids.emplace_back("minecraft:inventory");
-        if (MapColors::find(state.mName) != nullptr)
-            ids.emplace_back("minecraft:map_color");
+        // every block has these, a block no map draws reads as transparent
+        ids.emplace_back("minecraft:map_color");
         ids.emplace_back("minecraft:movable");
         if (PistonSystem::isPiston(state.mName))
             ids.emplace_back("minecraft:piston");
@@ -1346,18 +1349,22 @@ namespace {
         return JS_UNDEFINED;
     }
 
-    // the event name argument and the block's location checks of the named tick methods
-    JSValue namedTickTarget(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv, BlockAt &at,
-                            std::string &name) {
-        if (argc < 1 || !JS_IsString(argv[0]))
-            return JS_ThrowTypeError(ctx, "Native type conversion failed.");
+    // the block's location checks of the named tick methods
+    JSValue namedTickBlock(JSContext *ctx, JSValueConst thisVal, BlockAt &at) {
         at = blockAt(ctx, thisVal);
-        name = toString(ctx, argv[0]);
         if (at.mPosition.y < at.mLevel->getMinY() || at.mPosition.y > at.mLevel->getMaxY())
             return at.mApi->throwError("LocationOutOfWorldBoundariesError", "");
         if (at.mLevel->peekChunkPtr(at.mPosition.x >> 4, at.mPosition.z >> 4) == nullptr)
             return at.mApi->throwError("LocationInUnloadedChunkError", "");
         return JS_UNDEFINED;
+    }
+
+    JSValue namedTickTarget(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv, BlockAt &at,
+                            std::string &name) {
+        if (argc < 1 || !JS_IsString(argv[0]))
+            return JS_ThrowTypeError(ctx, "Native type conversion failed.");
+        name = toString(ctx, argv[0]);
+        return namedTickBlock(ctx, thisVal, at);
     }
 
     // the events are namespaced with the script module uuid, due tickDelay level ticks from now
@@ -1403,7 +1410,7 @@ namespace {
         return JS_NewBool(ctx, at.mLevel->getNamedTicks().has(at.mPosition, at.mApi->scriptModuleUuid(), name));
     }
 
-    JSValue blockRemoveScheduledNamedTick(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
+    JSValue blockRemoveScheduledNamedTicks(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
         BlockAt at;
         std::string name;
         JSValue refused = namedTickTarget(ctx, thisVal, argc, argv, at, name);
@@ -1413,16 +1420,47 @@ namespace {
         return JS_UNDEFINED;
     }
 
-    // true only for the pack that scheduled it: the name is namespaced with its script module uuid
-    JSValue namedTickIsName(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
-        if (argc < 1 || !JS_IsString(argv[0]))
+    // whatever pack scheduled them
+    JSValue blockGetScheduledNamedTickCount(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
+        BlockAt at;
+        JSValue refused = namedTickBlock(ctx, thisVal, at);
+        if (JS_IsException(refused))
+            return refused;
+        return JS_NewInt64(ctx, (int64_t) at.mLevel->getNamedTicks().count(at.mPosition));
+    }
+
+    // this pack's events only, each as a ScheduledNamedTick
+    JSValue blockGetAllScheduledNamedTicks(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
+        BlockAt at;
+        JSValue refused = namedTickBlock(ctx, thisVal, at);
+        if (JS_IsException(refused))
+            return refused;
+        JSValue events = JS_NewArray(ctx);
+        uint32_t index = 0;
+        for (const auto &event: at.mLevel->getNamedTicks().list(at.mPosition, at.mApi->scriptModuleUuid(),
+                                                                at.mApi->host().getCurrentTick())) {
+            JSValue entry = JS_NewObject(ctx);
+            JS_SetPropertyStr(ctx, entry, "eventName", string(ctx, event.first));
+            JS_SetPropertyStr(ctx, entry, "tickDelay", JS_NewInt64(ctx, event.second));
+            JS_SetPropertyUint32(ctx, events, index++, entry);
+        }
+        return events;
+    }
+
+    JSValue namedTickGetName(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
+        const ScriptNamedTickEvent *event = ScriptApi::fromContext(ctx)->native<ScriptNamedTickEvent>(thisVal);
+        if (event == nullptr)
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
+        return string(ctx, event->mEventName);
+    }
+
+    // true only for the pack that scheduled it: the event is namespaced with its script module uuid
+    JSValue namedTickIsMine(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
         ScriptApi *api = ScriptApi::fromContext(ctx);
         const ScriptNamedTickEvent *event = api->native<ScriptNamedTickEvent>(thisVal);
         if (event == nullptr)
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
-        return JS_NewBool(ctx,
-                          event->mEventName == toString(ctx, argv[0]) && event->mNamespace == api->scriptModuleUuid());
+        return JS_NewBool(ctx, event->mNamespace == api->scriptModuleUuid());
     }
 
     JSValue neighborGetChanges(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
@@ -1758,10 +1796,11 @@ namespace {
     JSValue contextSetSelected(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
         if (argc < 1 || !JS_IsString(argv[0]))
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
-        const char *raw = JS_ToCString(ctx, argv[0]);
+        size_t length = 0;
+        const char *raw = JS_ToCStringLen(ctx, &length, argv[0]);
         if (raw == nullptr)
             return JS_EXCEPTION;
-        const std::string recipeId(raw);
+        const std::string recipeId(raw, length);
         JS_FreeCString(ctx, raw);
         const ContextAt at = contextAt(ctx, thisVal);
         if (at.mPlayer == nullptr)
@@ -2082,7 +2121,9 @@ void ScriptApi::_bindBlockSurface() {
     method(block, "Block", "hasComponent", blockHasComponent, 1);
     method(block, "Block", "scheduleNamedTick", blockScheduleNamedTick, 2);
     method(block, "Block", "hasScheduledNamedTick", blockHasScheduledNamedTick, 1);
-    method(block, "Block", "removeScheduledNamedTick", blockRemoveScheduledNamedTick, 1);
+    method(block, "Block", "removeScheduledNamedTicks", blockRemoveScheduledNamedTicks, 1);
+    method(block, "Block", "getScheduledNamedTickCount", blockGetScheduledNamedTickCount, 0);
+    method(block, "Block", "getAllScheduledNamedTicks", blockGetAllScheduledNamedTicks, 0);
 
     if (mSurface.has("BlockComponent")) {
         JSValue base = defineClass("BlockComponent");
@@ -2090,7 +2131,8 @@ void ScriptApi::_bindBlockSurface() {
     }
     if (mSurface.has("BlockComponentNamedTickEvent")) {
         JSValue named = defineClass("BlockComponentNamedTickEvent");
-        method(named, "BlockComponentNamedTickEvent", "isName", namedTickIsName, 1);
+        property(named, "BlockComponentNamedTickEvent", "name", namedTickGetName);
+        method(named, "BlockComponentNamedTickEvent", "isMine", namedTickIsMine, 0);
     }
     if (mSurface.has("BlockComponentNeighborChangedAfterEvent")) {
         JSValue neighbor = defineClass("BlockComponentNeighborChangedAfterEvent");
