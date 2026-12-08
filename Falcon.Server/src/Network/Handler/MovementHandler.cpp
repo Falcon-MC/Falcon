@@ -100,8 +100,16 @@ namespace {
             customLiquid = event.mExactLiquid;
         }
 
+        // a circle around the feet, the distance taken to the block centres
+        const float reach = (float) radius * (float) radius;
         for (int32_t x = centerX - radius; x <= centerX + radius; ++x) {
             for (int32_t z = centerZ - radius; z <= centerZ + radius; ++z) {
+                const float dx = (float) x + 0.5f - feetPosition.x;
+                const float dy = (float) y + 0.5f - feetPosition.y;
+                const float dz = (float) z + 0.5f - feetPosition.z;
+                if (dx * dx + dy * dy + dz * dz >= reach)
+                    continue;
+
                 // a column not loaded is unknown, never read through: that would generate it here
                 const BlockState *water = level.peekBlockPtr(x, y, z);
                 if (water == nullptr || (customLiquid ? !(*water == liquid)
@@ -242,6 +250,12 @@ bool MovementHandler::checkGroundState(Level &level, const Vector3f &previousFee
     return feetPosition.y <= previousFeet.y
            && (previousFeet.x != feetPosition.x || previousFeet.z != feetPosition.z)
            && checkGroundState(level, Vector3f(previousFeet.x, feetPosition.y, previousFeet.z), actor);
+}
+
+bool MovementHandler::checkLoadedGroundState(Level &level, const Vector3f &feetPosition, const Actor *actor) {
+    const auto *player = dynamic_cast<const ServerPlayer *>(actor);
+    const float halfWidth = player == nullptr ? PLAYER_HALF_WIDTH : player->getBodyWidth() * 0.5f;
+    return columnsResident(level, feetPosition, halfWidth) && checkGroundState(level, feetPosition, actor);
 }
 
 void MovementHandler::handleMovement(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3f &feetPosition,
