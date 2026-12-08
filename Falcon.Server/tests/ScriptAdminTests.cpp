@@ -324,6 +324,10 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("blocked", 
         require(!configs.get("anything").allowsModule("@minecraft/server-net")
                         && configs.get("anything").allowsModule("@minecraft/server-admin"),
                 "the default permissions.json does not hold the default module list");
+        // the game takes these two whatever the list says
+        require(configs.get("anything").allowsModule("@minecraft/common")
+                        && configs.get("anything").allowsModule("@minecraft/server-graphics"),
+                "the default permissions refused @minecraft/common or @minecraft/server-graphics");
     }
 }
 
