@@ -9,14 +9,20 @@
 #include "World/Level/Block/Systems/RedstoneSystem.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Level.h"
+#include "World/Level/LevelSoundEventIds.h"
+#include "World/Level/Storage/Loot/LootContext.h"
+#include "World/Level/Storage/Loot/LootItems.h"
+#include "World/Level/Storage/Loot/LootTableRegistry.h"
 #include "World/Level/WorldManager.h"
 
 #include <iostream>
+#include <random>
 #include <stdexcept>
 
 namespace {
     const Vector3i JUKEBOX(4, 100, 4);
     const Vector3i PLAYLIST(8, 100, 8);
+    const char *const FLURRY = "minecraft:music_disc_flurry";
 
     void require(bool condition, const char *message) {
         if (!condition)
@@ -40,6 +46,30 @@ namespace {
                 "wrong song for 5 or bounce");
         require(JukeboxBlockActor::soundOf(*thirteen) == "record.13", "wrong record sound");
         require(JukeboxBlockActor::findSong(item(server, "minecraft:diamond")) == nullptr, "a diamond played");
+
+        const JukeboxBlockActor::Song *flurry = JukeboxBlockActor::findSong(item(server, FLURRY));
+        require(flurry != nullptr && flurry->mComparatorSignal == 7 && flurry->mSeconds == 154.0f
+                        && JukeboxBlockActor::soundOf(*flurry) == "record.flurry"
+                        && LevelSoundEventIds::fromName("record.flurry") == 618,
+                "wrong song for flurry");
+    }
+
+    // the igloo chest has a 30% pool of its own for the disc
+    void checkIglooLoot(ServerNetworkHandler &server) {
+        const LootTable *loot = LootTableRegistry::getInstance().get("loot_tables/chests/igloo_chest.json");
+        require(loot != nullptr, "no igloo chest loot table");
+        std::mt19937 random(5);
+        int discs = 0;
+        for (int chest = 0; chest < 1000; ++chest) {
+            LootContext context(random);
+            for (const LootDrop &drop: loot->roll(context)) {
+                if (drop.mIdentifier != FLURRY)
+                    continue;
+                require(!LootItems::toItemStack(server, drop).isAir(), "the igloo disc made no item");
+                ++discs;
+            }
+        }
+        require(discs > 250 && discs < 350, "the igloo chest did not give flurry about 30% of the time");
     }
 
     void checkPlayer(ServerNetworkHandler &server, Level &level, const JukeboxBlock &block) {
@@ -176,6 +206,7 @@ int main() {
         const auto *block = VanillaBlocks::getAs<JukeboxBlock>("minecraft:jukebox");
         require(block != nullptr, "the jukebox block was not registered");
         checkSongs(server);
+        checkIglooLoot(server);
         checkPlayer(server, level, *block);
         checkSongEnd(server, level);
         checkHopper(server, level);

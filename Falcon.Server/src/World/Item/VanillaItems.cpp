@@ -1437,6 +1437,10 @@ Item VanillaItems::MUSIC_DISC_FAR() {
     return Item(*ItemDataTable::find("minecraft:music_disc_far"));
 }
 
+Item VanillaItems::MUSIC_DISC_FLURRY() {
+    return Item(*ItemDataTable::find("minecraft:music_disc_flurry"));
+}
+
 Item VanillaItems::MUSIC_DISC_LAVA_CHICKEN() {
     return Item(*ItemDataTable::find("minecraft:music_disc_lava_chicken"));
 }
