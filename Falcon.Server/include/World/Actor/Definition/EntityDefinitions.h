@@ -271,8 +271,15 @@ public:
         float mDarkChance = 0.01f;
         int32_t mMinimumTicks = 0;
         int32_t mMaximumTicks = 400;
+        // toward a target: a random distance back along the line, then a random offset each way on each axis
+        float mTargetMinimumDistance = 16.0f;
+        float mTargetMaximumDistance = 16.0f;
+        Vector3f mTargetOffset{4.0f, 8.0f, 4.0f};
+        // a LevelSoundEvent played at both ends, 118 the teleport one; UNDEFINED for none
+        int32_t mSound = 118;
         bool mRandomTeleports = true;
         bool mDodgeProjectiles = false;
+        bool mIntoLiquid = false;
     };
 
     struct Heartbeat {
