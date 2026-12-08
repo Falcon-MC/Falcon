@@ -16,6 +16,9 @@ bool FreezingSystem::isSuppressed(Level &level, const Actor &actor) {
     const auto *player = dynamic_cast<const ServerPlayer *>(&actor);
     if (player != nullptr && player->isSpectator())
         return true;
+    // a burning actor thaws until the fire goes out
+    if (actor.isOnFire())
+        return true;
     bool suppressed = FreezingMobEffect::isProtected(actor) || FreezingMobEffect::isImmune(actor);
     const auto *serverActor = dynamic_cast<const ServerActor *>(&actor);
     const ActorSize size = serverActor != nullptr ? serverActor->getSize() : ActorSize{0.6f, 1.8f};
