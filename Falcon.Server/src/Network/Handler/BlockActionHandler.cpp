@@ -151,6 +151,7 @@ namespace {
     // progress counts server ticks from the tick after the start, not input ticks:
     // a client-predicted destroy can arrive up to this many ticks early
     const int64_t BREAK_TICK_TOLERANCE = 2;
+    constexpr int32_t JAVA_MINING_EFFECTS_PROTOCOL = 2259;
     const float REACH_MAX_DIFF = 6.0f;
     const uint64_t RIGHT_CLICK_DEDUP_MICROSECONDS = 100000;
 
@@ -249,16 +250,22 @@ namespace {
 
         const MobEffectInstance *haste = player.getEffect(MobEffectId::Haste);
         const MobEffectInstance *fatigue = player.getEffect(MobEffectId::MiningFatigue);
-        const bool hasConduitPower = player.getEffect(MobEffectId::ConduitPower) != nullptr;
+        const MobEffectInstance *conduit = player.getEffect(MobEffectId::ConduitPower);
+        const bool legacyEffects = player.getCodec() != nullptr
+                                   && player.getCodec()->getProtocolVersion() < JAVA_MINING_EFFECTS_PROTOCOL;
 
         int32_t hasteLevel = haste == nullptr ? 0 : haste->level();
-        if (hasConduitPower)
-            hasteLevel = std::max(hasteLevel, 2);
+        if (conduit != nullptr)
+            hasteLevel = std::max(hasteLevel, legacyEffects ? conduit->level() : 2);
 
-        if (hasteLevel > 0)
+        // older clients apply both the dig-speed attribute and the separate effect bonus
+        if (hasteLevel > 0) {
             speedMultiplier *= 1.0 + 0.2 * (double) hasteLevel;
+            if (legacyEffects)
+                speedMultiplier *= std::pow(1.2, (double) hasteLevel);
+        }
         if (fatigue)
-            speedMultiplier *= std::pow(0.3, (double) fatigue->level());
+            speedMultiplier *= std::pow(legacyEffects ? 0.21 : 0.3, (double) fatigue->level());
 
         seconds /= (double) speedMultiplier;
         if (!situational)
@@ -274,7 +281,7 @@ namespace {
                                              EnchantmentIds::AQUA_AFFINITY)
                                      > 0;
         if (inWater && !hasAquaAffinity)
-            seconds *= hasConduitPower && blockHardness >= 0.5 ? 2.5 : 5.0;
+            seconds *= conduit != nullptr && blockHardness >= 0.5 ? 2.5 : 5.0;
 
         return seconds;
     }
