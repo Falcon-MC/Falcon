@@ -60,6 +60,8 @@ namespace nethernet {
     namespace {
 
         thread_local std::string gRequestHeaders;
+        // the peer of the socket this thread serves
+        thread_local std::string gRequestAddress;
 
         // clears the headers of the request when its handling ends, whichever way it ends
         struct RequestHeadersScope {
@@ -653,6 +655,7 @@ namespace nethernet {
             }
 
             std::thread([this, client, address]() {
+                gRequestAddress = address;
                 _handleClient((long long) client);
                 FALCON_SIGNALING_CLOSE_SOCKET(client);
                 _releaseSlot(address);
@@ -786,6 +789,10 @@ namespace nethernet {
 
     const std::string &SignalingServer::currentRequestHeaders() {
         return gRequestHeaders;
+    }
+
+    const std::string &SignalingServer::currentRequestAddress() {
+        return gRequestAddress;
     }
 
     std::vector<std::string> SignalingServer::currentRequestHostAddresses() {

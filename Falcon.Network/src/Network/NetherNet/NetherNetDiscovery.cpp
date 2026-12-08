@@ -5,6 +5,7 @@
 #include <ws2tcpip.h>
 #else
 
+#include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/select.h>
@@ -270,6 +271,16 @@ namespace nethernet {
             return true;
         }
 
+        std::string senderAddress(const void *from) {
+            const struct sockaddr *address = (const struct sockaddr *) from;
+            char text[INET6_ADDRSTRLEN] = {0};
+            if (address->sa_family == AF_INET)
+                inet_ntop(AF_INET, &((const struct sockaddr_in *) from)->sin_addr, text, sizeof(text));
+            else if (address->sa_family == AF_INET6)
+                inet_ntop(AF_INET6, &((const struct sockaddr_in6 *) from)->sin6_addr, text, sizeof(text));
+            return text;
+        }
+
     }
 
     DiscoveryListener::DiscoveryListener() : mRunning(false), mSocket(FALCON_DISCOVERY_INVALID_SOCKET), mNetworkId(0) {
@@ -431,7 +442,7 @@ namespace nethernet {
             const size_t answerBudget = MAX_LAN_SIGNAL_LENGTH - response.toString().size();
             int errorCode = 0;
             if (!mOfferHandler(signal.mNetworkID, signal.mData, response.mData, errorCode, isLocalAddress(from),
-                               answerBudget))
+                               answerBudget, senderAddress(from)))
                 return;
 
             _sendMessage(senderId, response.toString(), from, fromLength);
