@@ -29,7 +29,7 @@ namespace {
             {"strad", 9, 188.0f},    {"ward", 10, 251.0f},   {"11", 11, 71.0f},      {"wait", 12, 238.0f},
             {"pigstep", 13, 149.0f}, {"otherside", 14, 195.0f}, {"5", 15, 178.0f},   {"relic", 14, 218.0f},
             {"creator", 12, 176.0f}, {"creator_music_box", 11, 73.0f}, {"precipice", 13, 299.0f},
-            {"tears", 10, 175.0f},   {"lava_chicken", 9, 134.0f}, {"bounce", 8, 234.0f}};
+            {"tears", 10, 175.0f},   {"lava_chicken", 9, 134.0f}, {"bounce", 8, 234.0f}, {"flurry", 7, 154.0f}};
 
     constexpr int32_t TICKS_PER_SECOND = 20;
 }

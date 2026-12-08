@@ -763,6 +763,7 @@ namespace {
             {"minecraft:music_disc_creator", "record_creator"},
             {"minecraft:music_disc_creator_music_box", "record_creator_music_box"},
             {"minecraft:music_disc_far", "record_far"},
+            {"minecraft:music_disc_flurry", "record_flurry"},
             {"minecraft:music_disc_lava_chicken", "record_lava_chicken"},
             {"minecraft:music_disc_mall", "record_mall"},
             {"minecraft:music_disc_mellohi", "record_mellohi"},

@@ -614,6 +614,7 @@ const ItemData gItemDataTable[] = {
         {ItemTypeIds::ZOMBIE_PIGMAN_SPAWN_EGG, "minecraft:zombie_pigman_spawn_egg", "Zombie Pigman Spawn Egg", 64, 0, ToolType::None, 0, 0, 0, ArmorSlot::None, 0, 0, 0, 0, 0.0f},
         {ItemTypeIds::ZOMBIE_SPAWN_EGG, "minecraft:zombie_spawn_egg", "Zombie Spawn Egg", 64, 0, ToolType::None, 0, 0, 0, ArmorSlot::None, 0, 0, 0, 0, 0.0f},
         {ItemTypeIds::ZOMBIE_VILLAGER_SPAWN_EGG, "minecraft:zombie_villager_spawn_egg", "Zombie Villager Spawn Egg", 64, 0, ToolType::None, 0, 0, 0, ArmorSlot::None, 0, 0, 0, 0, 0.0f},
+        {ItemTypeIds::MUSIC_DISC_FLURRY, "minecraft:music_disc_flurry", "Music Disc Flurry", 1, 0, ToolType::None, 0, 0, 0, ArmorSlot::None, 0, 0, 0, 0, 0.0f},
 };
 
 const size_t gItemDataCount = sizeof(gItemDataTable) / sizeof(gItemDataTable[0]);
