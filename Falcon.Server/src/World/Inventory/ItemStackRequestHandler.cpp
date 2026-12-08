@@ -19,7 +19,6 @@
 #include "World/Item/CraftingRecipeTable.h"
 #include "World/Item/EnchantmentData.h"
 #include "World/Item/EnchantmentHelper.h"
-#include "World/Item/Components/ItemComponentTypes.h"
 #include "World/Item/ItemData.h"
 #include "World/Item/VanillaItems.h"
 #include "World/Item/ItemEnchantments.h"
@@ -128,6 +127,7 @@ namespace {
         const std::unordered_map<int32_t, uint32_t> *mStonecutterRecipes = nullptr;
         const CraftingDataPacket *mSmithingRecipes = nullptr;
         int32_t mClientProtocol = 0;
+        bool mOffhandParity = false;
         bool mSmithingActive = false;
         std::array<int, PlayerInventory::SMITHING_SIZE> mSmithingConsumed{};
         bool mStonecutterActive = false;
@@ -1717,26 +1717,11 @@ namespace {
 
     bool rejectedByOffhand(PlayerInventory &inventory, RequestContext &context, const FullContainerName &destination,
                            const FullContainerName &source, int sourceSlot) {
-        constexpr int32_t UNRESTRICTED_OFFHAND_PROTOCOL = 2259;
-        if (destination.mContainer != ContainerSlotType::Offhand
-            || context.mClientProtocol >= UNRESTRICTED_OFFHAND_PROTOCOL)
+        if (destination.mContainer != ContainerSlotType::Offhand || context.mOffhandParity)
             return false;
 
         const ItemStack *item = resolveSlot(inventory, context, source, sourceSlot);
-        if (item == nullptr || item->isAir() || item->mDefinition == nullptr)
-            return false;
-
-        const std::string &identifier = item->mDefinition->getIdentifier();
-        if (const CustomItemDefinition *custom = CustomContentRegistry::getInstance().findItem(identifier))
-            return !custom->mAllowOffHand;
-
-        if (ItemDataTable::find(identifier) == nullptr)
-            return false;
-
-        const Item *type = VanillaItems::fromIdentifier(identifier);
-        if (type != nullptr && type->allowsOffHand())
-            return false;
-        return ItemDataTable::getComponents(identifier).get<AllowOffHandItemComponent>() == nullptr;
+        return item != nullptr && !ItemProperties::allowsOffhand(*item);
     }
 
     bool isCraftInput(ContainerSlotType container) {
@@ -1958,7 +1943,7 @@ ItemStackResponseEntry ItemStackRequestHandler::execute(
         int32_t clientProtocol, bool grindstoneOpen, int32_t *outGrindstoneXpCost, int32_t beaconLevels,
         BeaconChoice *outBeacon, bool loomOpen, const CartographyRecipes::Maps *craftingMaps,
         CartographyExpansion *outCartographyExpansion, ServerPlayer *eventPlayer, EventBus *eventBus,
-        ContainerType chemistryTable, LabTableCombine *outLabTableCombine) {
+        ContainerType chemistryTable, LabTableCombine *outLabTableCombine, bool offhandParity) {
     ItemStackResponseEntry entry;
     entry.mRequestId = request.mRequestId;
     entry.mResult = RESULT_OK;
@@ -1990,6 +1975,7 @@ ItemStackResponseEntry ItemStackRequestHandler::execute(
     context.mStonecutterRecipes = stonecutterRecipes;
     context.mSmithingRecipes = smithingRecipes;
     context.mClientProtocol = clientProtocol;
+    context.mOffhandParity = offhandParity;
     context.mTradeOffers = tradeOffers;
     context.mBeaconLevels = beaconLevels;
     context.mChemistryTable = chemistryTable;

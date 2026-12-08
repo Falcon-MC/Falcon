@@ -297,12 +297,18 @@ ActiveHandScope::~ActiveHandScope() {
     InventoryHandler::sendOffhandContent(mOwner, mPlayer);
 }
 
+bool InventoryHandler::hasOffhandParity(ServerNetworkHandler &owner, const ServerPlayer &player) {
+    return player.getCodec() != nullptr && player.getCodec()->getCapabilities().mTransactionHandOnEveryUse
+           && owner.getLevelFor(player).hasExperiment("offhand_parity");
+}
+
 void InventoryHandler::swapOffhand(ServerNetworkHandler &owner, ServerPlayer &player) {
     if (!player.isSpawned() || player.isDead() || player.isSpectator())
         return;
 
     PlayerInventory &inventory = player.getInventory();
-    inventory.swapOffhand();
+    if (hasOffhandParity(owner, player) || ItemProperties::allowsOffhand(inventory.getItemInHand()))
+        inventory.swapOffhand();
     player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, inventory.getSelectedSlot());
     player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Offhand, 0);
     sendHeldItem(owner, player);
@@ -599,7 +605,7 @@ void InventoryHandler::handleItemStackRequest(ServerNetworkHandler &owner, const
                 beacon == nullptr ? -1 : beacon->getLevels(), &beaconChoice,
                 loomOpen && !leftLoom && gameType != (int32_t) GameType::Spectator,
                 cartographyOpen ? nullptr : &cartographyMaps, &cartographyExpansion, &player, &owner.getEventBus(),
-                chemistryTable, &labTableCombine);
+                chemistryTable, &labTableCombine, hasOffhandParity(owner, player));
 
         if (entry.mResult == ItemStackRequestHandler::RESULT_OK && labTableCombine.mCombined)
             ChemistryTableBlock::react(owner, level, manager.getContainerPosition(), labTableCombine.mReaction);
@@ -865,6 +871,10 @@ bool InventoryHandler::interactWithEntity(ServerNetworkHandler &owner, ServerPla
 
 void InventoryHandler::handleTransaction(ServerNetworkHandler &owner, ServerPlayer &player,
                                          const InventoryTransactionPacket &packet) {
+    if (packet.mHand == HandSlot::OffHand && !hasOffhandParity(owner, player)) {
+        owner._sendInventory(player);
+        return;
+    }
     const ActiveHandScope hand(owner, player, packet.mHand);
     if (packet.mTransactionType == InventoryTransactionType::ItemUseOnEntity) {
         if (packet.mHotbarSlot != player.getInventory().getSelectedSlot()) {

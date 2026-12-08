@@ -56,6 +56,8 @@ public:
 
     static void sendHeldItem(ServerNetworkHandler &owner, ServerPlayer &player);
 
+    static bool hasOffhandParity(ServerNetworkHandler &owner, const ServerPlayer &player);
+
     static void swapOffhand(ServerNetworkHandler &owner, ServerPlayer &player);
 
     static void handleMobEquipment(ServerNetworkHandler &owner, ServerPlayer &player, const MobEquipmentPacket &packet);

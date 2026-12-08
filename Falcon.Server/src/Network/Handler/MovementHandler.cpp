@@ -544,7 +544,10 @@ void MovementHandler::handlePlayerAuthInput(ServerNetworkHandler &owner, const N
     // in packet order: a block broken in one hit sends its StartBreak and its destroy on the same input
     // a one-hit block goes in the item use transaction, but the client lists its abort and the next block's start
     // among the actions of the same input: validate the destroy while its break is still the current one
-    bool transactionBreakPending = packet.mHasItemUseTransaction && packet.mItemUseTransaction.mActionType == 2;
+    const bool hasItemUse = packet.mHasItemUseTransaction
+                            && (packet.mItemUseTransaction.mHand != HandSlot::OffHand
+                                || InventoryHandler::hasOffhandParity(owner, player));
+    bool transactionBreakPending = hasItemUse && packet.mItemUseTransaction.mActionType == 2;
     const Vector3i transactionBreakPosition = packet.mItemUseTransaction.mBlockPosition;
     const auto completeTransactionBreak = [&]() {
         if (!transactionBreakPending || !player.isBreakingBlock()
@@ -592,7 +595,7 @@ void MovementHandler::handlePlayerAuthInput(ServerNetworkHandler &owner, const N
             owner.getScriptEngine().onItemStopUseOn(player, action.mBlockPosition);
         }
     }
-    if (packet.mHasItemUseTransaction) {
+    if (hasItemUse) {
         const ActiveHandScope hand(owner, player, packet.mItemUseTransaction.mHand);
         if (packet.mItemUseTransaction.mActionType == 0)
             BlockActionHandler::placeBlock(owner, player, packet.mItemUseTransaction);
@@ -699,8 +702,10 @@ void MovementHandler::handlePlayerAuthInput(ServerNetworkHandler &owner, const N
         player.clearAwaitingConsumableRelease();
     // a single click can carry both a start signal and a use-in-air transaction
     if (packet.mHasItemUseTransaction && packet.mItemUseTransaction.mActionType == 1) {
-        const ActiveHandScope hand(owner, player, packet.mItemUseTransaction.mHand);
-        owner._useHeldItem(player);
+        if (hasItemUse) {
+            const ActiveHandScope hand(owner, player, packet.mItemUseTransaction.mHand);
+            owner._useHeldItem(player);
+        }
     } else if (startsUsingItem) {
         owner._useHeldItem(player);
     }

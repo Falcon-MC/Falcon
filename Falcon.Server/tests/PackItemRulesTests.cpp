@@ -42,7 +42,8 @@ namespace {
     }
 
     // moves the whole stack of inventory slot 0 into the off hand
-    int32_t moveToOffhand(ServerNetworkHandler &owner, PlayerInventory &inventory, int32_t protocol) {
+    int32_t moveToOffhand(ServerNetworkHandler &owner, PlayerInventory &inventory, int32_t protocol,
+                          bool offhandParity = false) {
         ItemStackRequest request;
         request.mRequestId = -1;
 
@@ -58,7 +59,8 @@ namespace {
                                                 owner.getRecipeSourceIndices(), false, false, nullptr, nullptr,
                                                 &owner.getCodecContext(), nullptr, 0, false, nullptr, false, nullptr,
                                                 nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
-                                                nullptr, protocol)
+                                                nullptr, protocol, false, nullptr, -1, nullptr, false, nullptr,
+                                                nullptr, nullptr, nullptr, ContainerType::None, nullptr, offhandParity)
                 .mResult;
     }
 
@@ -115,7 +117,7 @@ namespace {
         player.setPosition(Vector3f(0.5f, 100.0f, 0.5f));
         player.getInventoryManager().attach(&player, &owner);
 
-        // clients before 26.70 require the pack item to allow offhand use
+        // an unrestricted offhand requires the experiment, even on 26.70
         {
             PlayerInventory refused;
             refused.setItem(0, owner.createItemStack("test:plain", 1));
@@ -129,10 +131,14 @@ namespace {
                             && allowed.getOffhand().mDefinition->getIdentifier() == "test:club",
                     "a pack item with allow_off_hand was kept out of the off hand");
 
-            require(moveToOffhand(owner, refused, 2259) == ItemStackRequestHandler::RESULT_OK
+            require(moveToOffhand(owner, refused, 2259) != ItemStackRequestHandler::RESULT_OK
+                            && refused.getOffhand().isAir(),
+                    "26.70 accepted a plain pack item without the offhand parity experiment");
+
+            require(moveToOffhand(owner, refused, 2259, true) == ItemStackRequestHandler::RESULT_OK
                             && !refused.getOffhand().isAir()
                             && refused.getOffhand().mDefinition->getIdentifier() == "test:plain",
-                    "26.70 kept a plain pack item out of the off hand");
+                    "offhand parity kept a plain pack item out of the off hand");
         }
 
         // each request of a packet stands alone: one that fails or holds nothing does not stop the next
