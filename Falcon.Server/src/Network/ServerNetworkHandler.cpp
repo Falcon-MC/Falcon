@@ -1298,8 +1298,11 @@ void ServerNetworkHandler::tick(bool paused) {
     mProfiler.endSection(ProfilerSection::TickAccounting);
     mProfiler.endTick((uint32_t) mPlayers.size(), loadedChunks, pendingChunkTasks, fluidsProcessed, fluidsScheduled);
 
-    const double elapsedMs =
-            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tickStart).count();
+    const std::chrono::steady_clock::time_point tickEnd = std::chrono::steady_clock::now();
+    const double elapsedMs = std::chrono::duration<double, std::milli>(tickEnd - tickStart).count();
+    if (mPerformanceWarning.onTick(tickEnd - tickStart, tickEnd, mProperties.getServerPerformanceWarningThresholdMs(),
+                                   mProperties.getServerPerformanceWarningCooldownMinutes()))
+        broadcastTranslation(ServerPerformanceWarning::MESSAGE, {});
 
     ServerTelemetry::getInstance().recordTick(elapsedMs);
     mTickDurationSamples.push_back(elapsedMs);
