@@ -1207,6 +1207,29 @@ void ServerNetworkHandler::tick(bool paused) {
     mProfiler.endSection(ProfilerSection::Scripts);
 
     mProfiler.beginSection(ProfilerSection::ClientMaintenance);
+    // a named player passed every login check; a connection still unnamed at its deadline is dropped
+    int authenticated = 0;
+    for (const auto &entry: mPlayers) {
+        if (!entry.second.isSimulated() && !entry.second.getName().empty())
+            authenticated++;
+    }
+    mAuthenticatedConnections.store(authenticated);
+
+    std::vector<NetworkIdentifier> lateLogins;
+    for (auto it = mLoginDeadlines.begin(); it != mLoginDeadlines.end();) {
+        const ServerPlayer *waiting = _getPlayer(it->first);
+        if (waiting != nullptr && !waiting->getName().empty()) {
+            it = mLoginDeadlines.erase(it);
+        } else if (mCurrentTick >= it->second) {
+            lateLogins.push_back(it->first);
+            it = mLoginDeadlines.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (const NetworkIdentifier &late: lateLogins)
+        _disconnect(late, DisconnectReason::Timeout, "disconnectionScreen.timeout");
+
     std::vector<std::pair<NetworkIdentifier, std::string>> timedOut;
     std::vector<NetworkIdentifier> idle;
     std::vector<std::pair<NetworkIdentifier, int>> unanswered;
@@ -1449,7 +1472,11 @@ void ServerNetworkHandler::_updateDiscoveryProperties() {
 
 bool ServerNetworkHandler::onValidateIncomingConnection(const NetworkIdentifier &id) {
     (void) id;
-    return true;
+    // called on the transport thread: atomics only. connections cost memory before they log in, and a
+    // peer can open them without an account
+    static const int MAX_UNAUTHENTICATED_CONNECTIONS = 256;
+    const int waiting = (int) mNetworkHandler->getConnectionCount() - mAuthenticatedConnections.load();
+    return waiting < MAX_UNAUTHENTICATED_CONNECTIONS;
 }
 
 bool ServerNetworkHandler::isServerFull(const NetworkIdentifier &joining) const {
@@ -1468,6 +1495,10 @@ bool ServerNetworkHandler::isServerFull(const NetworkIdentifier &joining) const 
 void ServerNetworkHandler::onNewIncomingConnection(const NetworkIdentifier &id, uint16_t mtuSize) {
     LOG_INFO(LogAreaID::Network, "Player connected: %s", id.toString().c_str());
 
+    // a minute: the game logs in within seconds, a first fetch of the auth keys can hold a login longer
+    static const int64_t LOGIN_DEADLINE_TICKS = TICKS_PER_MINUTE;
+    mLoginDeadlines[id] = mCurrentTick + LOGIN_DEADLINE_TICKS;
+
     EventSignal<ConnectionOpenBeforeEvent> &connectionOpen = mEventBus.before().mConnectionOpen;
     if (connectionOpen.hasSubscribers()) {
         ConnectionOpenBeforeEvent open(id, mtuSize);
@@ -1482,6 +1513,7 @@ void ServerNetworkHandler::onNewIncomingConnection(const NetworkIdentifier &id, 
 void ServerNetworkHandler::onConnectionClosed(const NetworkIdentifier &id, DisconnectFailReason reason,
                                               const std::string &message) {
     mRateLimiters.erase(id);
+    mLoginDeadlines.erase(id);
     mClientProbes.forget(id);
     std::string leaveReason = message.empty() ? std::string("Client disconnect") : message;
     if (const auto kicked = mLeaveReasons.find(id); kicked != mLeaveReasons.end()) {
