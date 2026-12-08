@@ -20,6 +20,7 @@
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/AnvilBlock.h"
 #include "World/Level/Block/CartographyTableBlock.h"
+#include "World/Level/Block/CraftingTableBlock.h"
 #include "World/Level/Block/ChemistryTableBlock.h"
 #include "World/Level/Block/StonecutterBlock.h"
 #include "World/Level/Block/SmithingTableBlock.h"
@@ -82,6 +83,10 @@ namespace {
         InventoryManager &manager = player.getInventoryManager();
         if (!manager.isContainerOpen())
             return false;
+
+        // the same position in another world is another block
+        if (!manager.isContainerOpenIn(owner.getLevelFor(player)))
+            return true;
 
         if (manager.getContainerActorId() != -1) {
             const ServerActor *actor = owner.getActor(manager.getContainerActorId());
@@ -437,11 +442,28 @@ void InventoryHandler::handleItemStackRequest(ServerNetworkHandler &owner, const
     // the client named its bundles by the ids it knew: its requests wait for the new ones
     const bool renumberedBundles = BundleInventory::separateBundleIds(inventory, openContainer);
 
-    player.getInventoryManager().loadFurnaceView();
-
     InventoryManager &manager = player.getInventoryManager();
     Level &level = owner.getLevelFor(player);
     const Vector3i anvilPosition = manager.getAnvilPosition();
+
+    // a furnace broken, left behind or in the world the player came from closes: its slots are a view of the block
+    const Vector3i furnacePosition = manager.getFurnacePosition();
+    const bool leftFurnace = manager.isFurnaceOpen() && (manager.getOpenFurnace() == nullptr || !withinContainerReach(
+            player, Vector3f((float) furnacePosition.x + 0.5f, (float) furnacePosition.y + 0.5f,
+                             (float) furnacePosition.z + 0.5f)));
+    if (leftFurnace)
+        manager.onCurrentWindowRemove();
+    else
+        manager.loadFurnaceView();
+
+    const Vector3i tablePosition = manager.getCraftingTablePosition();
+    const bool leftCraftingTable = manager.isCraftingTableOpen() && (!manager.isCraftingTableOpenIn(level)
+            || VanillaBlocks::getAs<CraftingTableBlock>(
+                       level.getBlockState(tablePosition.x, tablePosition.y, tablePosition.z).mName) == nullptr
+            || !withinContainerReach(player, Vector3f((float) tablePosition.x + 0.5f, (float) tablePosition.y + 0.5f,
+                                                      (float) tablePosition.z + 0.5f)));
+    if (leftCraftingTable)
+        manager.onCurrentWindowRemove();
 
     Level &mapLevel = MapItem::getMapLevel(owner, player);
     CartographyRecipes::Maps cartographyMaps;
@@ -506,8 +528,12 @@ void InventoryHandler::handleItemStackRequest(ServerNetworkHandler &owner, const
         trader = nullptr;
     }
 
-    const bool leftContainer = leftGrindstone || leftLoom || leftSmithing || leftWorkbench || leftTrade
-                               || hasLeftOpenContainer(owner, player);
+    const bool leftContainer = leftFurnace || leftCraftingTable || leftGrindstone || leftLoom || leftSmithing
+                               || leftWorkbench || leftTrade || hasLeftOpenContainer(owner, player);
+
+    // the enchanting table's block actor has slots of its own that no screen shows: the request never sees them
+    const bool enchantingOpen = manager.isContainerOpen() && manager.getCurrentWindowType() == ContainerType::Enchantment
+                                && manager.getContainer() != nullptr;
 
     BeaconBlockActor *beacon = nullptr;
     if (manager.isContainerOpen() && manager.getCurrentWindowType() == ContainerType::Beacon
@@ -523,6 +549,8 @@ void InventoryHandler::handleItemStackRequest(ServerNetworkHandler &owner, const
             response.mEntries.push_back(std::move(done));
             continue;
         }
+
+        const bool overBudget = !manager.takeRequestBudget(owner.getCurrentTick());
 
         const bool anvilOpen = manager.isAnvilOpen()
                                && AnvilBlock::matches(
@@ -552,9 +580,9 @@ void InventoryHandler::handleItemStackRequest(ServerNetworkHandler &owner, const
         for (const ItemStackRequestAction &action: request.mActions)
             creativeCraft = creativeCraft || action.mType == ItemStackRequestActionType::CraftCreative;
 
-        // the enchanting slots exist only while the table's window is open
+        // the enchanting slots exist only while the table's window is open and the table stands
         bool strayEnchanting = false;
-        if (!manager.isContainerOpen() || manager.getCurrentWindowType() != ContainerType::Enchantment) {
+        if (!enchantingOpen) {
             for (const ItemStackRequestAction &action: request.mActions)
                 strayEnchanting = strayEnchanting || usesEnchantingTable(action);
         }
@@ -567,7 +595,7 @@ void InventoryHandler::handleItemStackRequest(ServerNetworkHandler &owner, const
                 lockedRecipe = lockedRecipe || !RecipeUnlockSystem::mayCraft(owner, player, action.mRecipeNetworkId);
         }
 
-        if (leftContainer || renumberedBundles || strayEnchanting || lockedRecipe
+        if (overBudget || leftContainer || renumberedBundles || strayEnchanting || lockedRecipe
             || takesForeignEnchant(manager, inventory, request)
             || (creativeCraft && gameType != (int32_t) GameType::Creative)
             || !allowRequest(owner, player, request)) {
@@ -595,7 +623,8 @@ void InventoryHandler::handleItemStackRequest(ServerNetworkHandler &owner, const
         ItemStackResponseEntry entry = ItemStackRequestHandler::execute(
                 inventory, request, owner.getCreativeItems(), owner.getRecipeOutputs(), owner.getRecipeSourceIndices(),
                 player.getInventoryManager().isCraftingTableOpen(), player.getInventoryManager().isFurnaceOpen(),
-                player.getInventoryManager().getContainer(), &droppedItems, &owner.getCodecContext(), &bundles,
+                enchantingOpen ? nullptr : player.getInventoryManager().getContainer(), &droppedItems,
+                &owner.getCodecContext(), &bundles,
                 player.getExperience().getXpLevel(), creativeMode, &enchantLevelsConsumed, anvilOpen,
                 &anvilLevelsConsumed, &anvilUsed, cartographyOpen ? &cartographyMaps : nullptr, &cartographyLock,
                 stonecutterOpen ? &owner.getStonecutterRecipeIndices() : nullptr, &craftedRecipeItem, tradeOffers,
@@ -646,8 +675,10 @@ void InventoryHandler::handleItemStackRequest(ServerNetworkHandler &owner, const
         }
 
         // the item is enchanted now: its other options go with it, the next ones are rolled for what it became
-        if (entry.mResult == ItemStackRequestHandler::RESULT_OK && craftsEnchant(request))
+        if (entry.mResult == ItemStackRequestHandler::RESULT_OK && craftsEnchant(request)) {
             manager.clearEnchantOptions();
+            manager.rerollEnchantSeed();
+        }
 
         if (entry.mResult == ItemStackRequestHandler::RESULT_OK && enchantLevelsConsumed > 0) {
             player.getExperience().subtractXpLevels(enchantLevelsConsumed);
@@ -676,13 +707,13 @@ void InventoryHandler::handleItemStackRequest(ServerNetworkHandler &owner, const
             playBundleSounds(owner, player, request, true);
             if (!craftedRecipeItem.isAir()) {
                 const InventoryManager &invManager = player.getInventoryManager();
-                const Vector3i tablePosition = smithingOpen ? anvilPosition : invManager.getCraftingTablePosition();
+                const Vector3i craftPosition = smithingOpen ? anvilPosition : invManager.getCraftingTablePosition();
                 if (smithingOpen)
-                    owner.playLevelSound(level, "smithing_table.use", Vector3f((float) tablePosition.x + 0.5f,
-                                         (float) tablePosition.y + 0.5f, (float) tablePosition.z + 0.5f));
+                    owner.playLevelSound(level, "smithing_table.use", Vector3f((float) craftPosition.x + 0.5f,
+                                         (float) craftPosition.y + 0.5f, (float) craftPosition.z + 0.5f));
                 owner.getScriptEngine().onPlayerCraftRecipe(
                         player, craftedRecipeItem,
-                        smithingOpen || invManager.isCraftingTableOpen() ? &tablePosition : nullptr);
+                        smithingOpen || invManager.isCraftingTableOpen() ? &craftPosition : nullptr);
             }
         }
 
@@ -784,9 +815,7 @@ void InventoryHandler::_updateEnchantOptions(ServerNetworkHandler &owner, Server
     const ItemStack empty;
     const ItemStack &current = input == nullptr ? empty : *input;
 
-    const int32_t seed = (int32_t) (owner.getCurrentTick() * 31 + manager.getContainerPosition().x * 7
-                                    + manager.getContainerPosition().z);
-    if (!manager.refreshEnchantInput(current, seed))
+    if (!manager.refreshEnchantInput(current))
         return;
 
     PlayerEnchantOptionsPacket packet;
@@ -1165,11 +1194,35 @@ void InventoryHandler::handleCraftingEvent(ServerNetworkHandler &owner, ServerPl
 
     CraftingRecipeMatch match;
     ItemStack output = ItemStack::air();
+    int32_t recipeNetworkId = 0;
     const std::vector<ItemStack> &recipeOutputs = owner.getRecipeOutputs();
     const std::vector<uint32_t> &recipeSourceIndices = owner.getRecipeSourceIndices();
     if (!CraftingManager::matchResult(grid, gridWidth, packet.mOutputs.front(), recipeOutputs, recipeSourceIndices,
-                                      match, output)) {
+                                      match, output, &recipeNetworkId)) {
         return;
+    }
+
+    // the same gates as a crafting item stack request: the locked recipes and the listeners
+    if (!RecipeUnlockSystem::mayCraft(owner, player, recipeNetworkId))
+        return;
+
+    EventSignal<CraftItemBeforeEvent> &crafting = owner.getEventBus().before().mCraftItem;
+    if (crafting.hasSubscribers()) {
+        std::vector<ItemStack> inputs;
+        std::vector<std::pair<int32_t, int32_t>> slots;
+        for (size_t slot = 0; slot < match.mRequiredBySlot.size() && slot < grid.size(); ++slot) {
+            if (match.mRequiredBySlot[slot] <= 0)
+                continue;
+            slots.emplace_back((int32_t) slot, grid[slot].mCount);
+            ItemStack ingredient = grid[slot];
+            ingredient.mCount = match.mRequiredBySlot[slot];
+            inputs.push_back(std::move(ingredient));
+        }
+        CraftItemBeforeEvent event(player, output, 1, recipeNetworkId, inputs, gridWidth,
+                                   match.mRecipe != nullptr ? match.mRecipe->mWidth : 0, slots);
+        crafting.emit(event);
+        if (event.isCancelled())
+            return;
     }
 
     PlayerInventory working = inventory;
