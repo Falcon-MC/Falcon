@@ -1106,10 +1106,11 @@ namespace {
         if (id == "minecraft:compostable")
             return vanillaComponent(data.mTypeId, "minecraft:compostable") != nullptr ? "ItemCompostableComponent"
                                                                                       : nullptr;
-        // every item placing a block carries it, not checked against the game
-        if (id == "minecraft:block_actor_dynamic_properties") {
+        // the item of a pack block: the game no longer hands it out on vanilla items
+        if (id == "minecraft:block_dynamic_properties") {
             ItemStack stack;
             return gameStack(api, data, stack) && stack.mBlockDefinition != nullptr
+                                   && CustomContentRegistry::getInstance().findBlock(data.mTypeId) != nullptr
                            ? "ItemBlockDynamicPropertiesComponent"
                            : nullptr;
         }
@@ -1120,7 +1121,7 @@ namespace {
         return nullptr;
     }
 
-    const char *const ITEM_COMPONENT_IDS[] = {"minecraft:block_actor_dynamic_properties",
+    const char *const ITEM_COMPONENT_IDS[] = {"minecraft:block_dynamic_properties",
                                               "minecraft:book",
                                               "minecraft:compostable",
                                               "minecraft:cooldown",

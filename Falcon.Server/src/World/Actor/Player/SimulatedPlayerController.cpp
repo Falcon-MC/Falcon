@@ -210,8 +210,7 @@ bool SimulatedPlayerController::attack(ServerNetworkHandler &owner, ServerPlayer
         return false;
     _markAction(owner);
     // its own id: the swing goes out, no target is found
-    return player.attackActor(owner, target == nullptr ? player.getRuntimeId() : target->getRuntimeId(), nullptr,
-                              false);
+    return player.attackActor(owner, target == nullptr ? player.getRuntimeId() : target->getRuntimeId(), false);
 }
 
 bool SimulatedPlayerController::interactWithEntity(ServerNetworkHandler &owner, ServerPlayer &player, Actor &target) {
