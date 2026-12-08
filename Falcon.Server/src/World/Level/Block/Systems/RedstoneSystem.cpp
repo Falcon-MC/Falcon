@@ -170,6 +170,7 @@ namespace {
     // the game's lamp: an unpowered lamp goes dark four ticks later
     const int LIT_LAMP_TURN_OFF_DELAY = 4;
     const int OBSERVER_PULSE_TICKS = 2;
+    const char *const REPEATER_LOCKED = "locked";
     const char *const OBSERVER_NAME = "minecraft:observer";
     const char *SOUND_POWER_ON = LevelSoundEvent::POWER_ON;
     const char *SOUND_POWER_OFF = LevelSoundEvent::POWER_OFF;
@@ -548,6 +549,9 @@ namespace {
                 if (repeater != nullptr) {
                     repeater->setDelay(stateInt(state, "repeater_delay", 0));
                     repeater->setStrength(isDiodePowered(state) ? RedstoneSystem::MAX_SIGNAL : 0);
+                    // the circuit starts unlocked: a block shown locked hears the first evaluation either way
+                    if (stateBool(state, REPEATER_LOCKED, false))
+                        repeater->setNeedsUpdate(true);
                 }
                 break;
             }
@@ -728,7 +732,22 @@ namespace {
                                                         : RedstoneTorchBlock::getUnlitState(state));
                 return;
             }
-            case CircuitKind::Repeater:
+            case CircuitKind::Repeater: {
+                const bool powered = strength > 0;
+                const RedstoneDiodeBlock *diode = blockAs<RedstoneDiodeBlock>(state);
+                BlockState next = powered ? diode->getPoweredState(state) : diode->getUnpoweredState(state);
+                const BaseCircuitComponent *component = stateOf(level).mCircuit->getComponent(position);
+                if (component != nullptr && component->getInstanceType() == CircuitComponentType::Repeater
+                    && next.mStates.contains(REPEATER_LOCKED))
+                    next.mStates.putByte(REPEATER_LOCKED,
+                                         static_cast<const RepeaterCapacitor *>(component)->isLocked() ? 1 : 0);
+                if (next == state)
+                    return;
+                setLockedBlock(level, position, next);
+                if (isDiodePowered(state) == powered && level.derivedStatesUpdateNeighbours())
+                    level.updateAround(position);
+                return;
+            }
             case CircuitKind::Comparator: {
                 const bool powered = strength > 0;
                 if (isDiodePowered(state) == powered)
