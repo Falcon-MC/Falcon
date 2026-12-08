@@ -11,9 +11,11 @@
 #include "World/Inventory/PlayerInventory.h"
 #include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Scripting/ScriptEngine.h"
 
 #include <algorithm>
 #include <utility>
+#include <vector>
 
 namespace {
     const char *HOPPER = "minecraft:hopper";
@@ -388,8 +390,10 @@ bool HopperBlockActor::pullFrom(ServerNetworkHandler &owner, Level &level, const
 }
 
 bool HopperBlockActor::pickUpItems(ServerNetworkHandler &owner, Level &level, float minX, float minY, float minZ,
-                                   float maxX, float maxY, float maxZ, Container &target) {
+                                   float maxX, float maxY, float maxZ, Container &target, Actor *collector) {
     bool pickedUp = false;
+    // the events fire once the scan is over: a script spawning items would move the list under it
+    std::vector<ItemStack> picked;
 
     for (const std::unique_ptr<ItemActor> &entry: owner.getItemEntities()) {
         if (isFull(target))
@@ -412,6 +416,10 @@ bool HopperBlockActor::pickUpItems(ServerNetworkHandler &owner, Level &level, fl
         if (moved <= 0)
             continue;
 
+        if (collector != nullptr) {
+            picked.push_back(remaining);
+            picked.back().mCount = moved;
+        }
         remaining.mCount -= moved;
         if (remaining.mCount <= 0)
             actor.setRemoved(true);
@@ -421,5 +429,8 @@ bool HopperBlockActor::pickUpItems(ServerNetworkHandler &owner, Level &level, fl
         pickedUp = true;
     }
 
+    // only what moved, a whole stack as much as part of one
+    for (const ItemStack &item: picked)
+        owner.getScriptEngine().onEntityItemPickup(*collector, item);
     return pickedUp;
 }

@@ -64,6 +64,9 @@ const std::string *ScriptPackConfig::findSecret(const std::string &name) const {
 }
 
 bool ScriptPackConfig::allowsModule(const std::string &module) const {
+    // the game skips the list for these two
+    if (module == "@minecraft/common" || module == "@minecraft/server-graphics")
+        return true;
     // the name itself or a lone "*"
     for (const std::string &allowed: mAllowedModules) {
         if (allowed == module || allowed == "*")

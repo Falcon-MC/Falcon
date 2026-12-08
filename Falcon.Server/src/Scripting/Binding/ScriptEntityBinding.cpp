@@ -34,6 +34,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <unordered_map>
@@ -610,19 +611,38 @@ namespace {
         return flag;
     }
 
-    // false when maxDistance allows no ray
-    bool readRayDistance(JSContext *ctx, JSValueConst options, float &distance) {
+    // 1 for a ray, 0 when maxDistance allows none, -1 with the exception thrown
+    int readRayDistance(JSContext *ctx, JSValueConst options, float &distance) {
         double requested = 0.0;
         const bool present = JS_IsObject(options) && readNumber(ctx, options, "maxDistance", requested);
-        return ScriptRaycast::clampDistance(present, requested, distance);
+        // the option is an int: a value it cannot hold throws before the fraction is dropped
+        if (present && (requested < INT32_MIN || requested > INT32_MAX)) {
+            char value[32];
+            if (std::isfinite(requested) && std::fabs(requested) < 1e15)
+                std::snprintf(value, sizeof(value), "%.0f", requested);
+            else
+                std::snprintf(value, sizeof(value), "%g", requested);
+            JSValue fields = JS_NewObject(ctx);
+            JS_SetPropertyStr(ctx, fields, "minValue", JS_NewFloat64(ctx, INT32_MIN));
+            JS_SetPropertyStr(ctx, fields, "maxValue", JS_NewFloat64(ctx, INT32_MAX));
+            JS_SetPropertyStr(ctx, fields, "value", JS_NewFloat64(ctx, requested));
+            ScriptApi::fromContext(ctx)->throwError("PropertyOutOfBoundsError",
+                                                    std::string("Unsupported or out of bounds value set on Property: "
+                                                                "maxDistance, Value: ")
+                                                            + value + ", Property bounds: [-2147483648, 2147483647]",
+                                                    fields);
+            return -1;
+        }
+        return ScriptRaycast::clampDistance(present, requested, distance) ? 1 : 0;
     }
 
     JSValue entityGetBlockFromViewDirection(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
         const EntityTarget target = entityOf(ctx, thisVal);
         JSValueConst options = argc >= 1 ? argv[0] : JS_UNDEFINED;
         ScriptRaycast::BlockOptions ray;
-        if (!readRayDistance(ctx, options, ray.mMaxDistance))
-            return JS_UNDEFINED;
+        const int cast = readRayDistance(ctx, options, ray.mMaxDistance);
+        if (cast <= 0)
+            return cast < 0 ? JS_EXCEPTION : JS_UNDEFINED;
         ray.mIncludeLiquids = readFlag(ctx, options, "includeLiquidBlocks");
         ray.mIncludePassable = readFlag(ctx, options, "includePassableBlocks");
         ray.mAccepts = [ctx, options](const BlockState &state) { return blockStatePassesFilter(ctx, state, options); };
@@ -644,9 +664,12 @@ namespace {
     JSValue entityGetEntitiesFromViewDirection(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
         const EntityTarget target = entityOf(ctx, thisVal);
         JSValueConst options = argc >= 1 ? argv[0] : JS_UNDEFINED;
-        JSValue array = JS_NewArray(ctx);
         float distance = 0.0f;
-        if (!readRayDistance(ctx, options, distance))
+        const int cast = readRayDistance(ctx, options, distance);
+        if (cast < 0)
+            return JS_EXCEPTION;
+        JSValue array = JS_NewArray(ctx);
+        if (cast == 0)
             return array;
 
         ServerNetworkHandler &host = target.mApi->host();
@@ -3203,8 +3226,9 @@ JSValue ScriptRayQueries::blockFromRay(JSContext *ctx, Level &level, const Vecto
                                        JSValueConst options) {
     ScriptApi *api = ScriptApi::fromContext(ctx);
     ScriptRaycast::BlockOptions ray;
-    if (!readRayDistance(ctx, options, ray.mMaxDistance))
-        return JS_UNDEFINED;
+    const int cast = readRayDistance(ctx, options, ray.mMaxDistance);
+    if (cast <= 0)
+        return cast < 0 ? JS_EXCEPTION : JS_UNDEFINED;
     ray.mIncludeLiquids = readFlag(ctx, options, "includeLiquidBlocks");
     ray.mIncludePassable = readFlag(ctx, options, "includePassableBlocks");
     ray.mAccepts = [ctx, options](const BlockState &state) { return blockStatePassesFilter(ctx, state, options); };
@@ -3224,9 +3248,12 @@ JSValue ScriptRayQueries::blockFromRay(JSContext *ctx, Level &level, const Vecto
 JSValue ScriptRayQueries::entitiesFromRay(JSContext *ctx, Level &level, const Vector3f &origin,
                                           const Vector3f &direction, JSValueConst options, const Actor *except) {
     ScriptApi *api = ScriptApi::fromContext(ctx);
-    JSValue array = JS_NewArray(ctx);
     float distance = 0.0f;
-    if (!readRayDistance(ctx, options, distance))
+    const int cast = readRayDistance(ctx, options, distance);
+    if (cast < 0)
+        return JS_EXCEPTION;
+    JSValue array = JS_NewArray(ctx);
+    if (cast == 0)
         return array;
 
     ServerNetworkHandler &host = api->host();

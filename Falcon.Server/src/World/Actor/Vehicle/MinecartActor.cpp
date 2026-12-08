@@ -823,7 +823,7 @@ void MinecartActor::_tickHopper(ServerNetworkHandler &owner) {
     if (HopperBlockActor::pullFrom(owner, level, above, container, above)
         || HopperBlockActor::pickUpItems(owner, level, position.x - half - 0.25f, position.y,
                                          position.z - half - 0.25f, position.x + half + 0.25f,
-                                         position.y + HEIGHT + 0.5f, position.z + half + 0.25f, container))
+                                         position.y + HEIGHT + 0.5f, position.z + half + 0.25f, container, this))
         mHopperCooldown = HOPPER_COOLDOWN;
 }
 
