@@ -159,14 +159,6 @@ namespace {
         return found->second;
     }
 
-    Actor *shooterOf(ServerNetworkHandler &owner, const ServerActor &projectile) {
-        for (auto &entry: owner.getPlayers()) {
-            if (entry.second.getUniqueId() == projectile.getOwnerUniqueId())
-                return &entry.second;
-        }
-        return owner.getActor(projectile.getOwnerUniqueId());
-    }
-
     // the durations by difficulty an effect of mob_effect lists
     void applyEffects(ServerNetworkHandler &owner, const json::Value &effects, Actor &target) {
         const Difficulty difficulty = owner.getProperties().getDifficulty();
@@ -241,20 +233,13 @@ namespace {
 
 void DefinitionProjectileActor::_hitTarget(ServerNetworkHandler &owner, const Vector3f &hitPosition, Actor &target) {
     const OnHit &onHit = onHitOf(getIdentifier());
-    Actor *shooter = shooterOf(owner, *this);
-
     if (onHit.mDamages) {
         static thread_local std::mt19937 random(std::random_device{}());
         const int32_t low = std::min(onHit.mDamageMin, onHit.mDamageMax);
         const int32_t high = std::max(onHit.mDamageMin, onHit.mDamageMax);
         const float damage = (float) std::uniform_int_distribution<int32_t>(low, high)(random);
-        const Vector3f motion = getMotion();
-        const Vector3f origin(hitPosition.x - motion.x, hitPosition.y - motion.y, hitPosition.z - motion.z);
-
-        ActorDamageSource source = ActorDamageSource::environment(deathMessageOf(getIdentifier()), target.getName());
-        source.mDeathMessageParameters.push_back(shooter == nullptr ? std::string() : shooter->getName());
-        source.mAttacker = shooter;
-        source.fromOrigin(origin).asProjectile().withDamager(this);
+        const ActorDamageSource source = owner.projectileHitSource(*this, target, deathMessageOf(getIdentifier()),
+                                                                   hitPosition);
 
         bool dealt = false;
         if (auto *player = dynamic_cast<ServerPlayer *>(&target))

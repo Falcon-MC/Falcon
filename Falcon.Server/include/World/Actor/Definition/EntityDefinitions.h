@@ -7,6 +7,7 @@
 #include "Core/Json/Json.h"
 #include "Core/Math/Vector3f.h"
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -355,6 +356,15 @@ public:
     static void loadPacks(const std::vector<BehaviorPack> &packs);
 
     static const json::Value *find(const std::string &identifier);
+
+    // major, minor and patch of an entity file's format_version
+    using FormatVersion = std::array<int32_t, 3>;
+
+    // a missing or unreadable format_version reads 0.0.0, older than any
+    static FormatVersion parseFormatVersion(const json::Value *formatVersion);
+
+    // written for a format older than version: a behavior pack definition by its file; the embedded ones are current
+    static bool predatesFormat(const json::Value *definition, const FormatVersion &version);
 
     static constexpr uint32_t NO_COMPONENT = UINT32_MAX;
 

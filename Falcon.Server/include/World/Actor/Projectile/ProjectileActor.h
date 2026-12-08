@@ -163,6 +163,9 @@ protected:
         component.mPower = 1.0f;
         return component;
     }
+
+private:
+    float _impactDamage() const;
 };
 
 class EggActor final : public ThrownProjectileActor {
