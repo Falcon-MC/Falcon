@@ -1473,6 +1473,10 @@ void CustomContentRegistry::_loadPackBlocks(const std::string &packPath, ItemDef
         if (components != nullptr && components->isObject()) {
             definition.mCustomComponents = readCustomComponents(*components);
 
+            const json::Value *playlistSource = components->get("minecraft:jukebox_playlist_source");
+            definition.mJukeboxPlaylistSource = playlistSource != nullptr
+                                                && (playlistSource->isObject() || playlistSource->boolean(false));
+
             const json::Value *consumer = components->get("minecraft:redstone_consumer");
             // both descriptions start zeroed, min_power 0, min_fall_distance 0
             if (consumer != nullptr && consumer->isObject()) {
