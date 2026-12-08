@@ -52,9 +52,10 @@ namespace nethernet {
 
     class DiscoveryListener {
     public:
-        // localSender: the datagram came from a loopback or private address
+        // localSender: the datagram came from a loopback or private address; sender: that address, without its port
         typedef std::function<bool(const std::string &networkID, const std::string &offer, std::string &answer,
-                                   int &errorCode, bool localSender, size_t answerBudget)> OfferHandler;
+                                   int &errorCode, bool localSender, size_t answerBudget,
+                                   const std::string &sender)> OfferHandler;
         typedef std::function<ServerData()> ServerDataProvider;
 
         DiscoveryListener();
