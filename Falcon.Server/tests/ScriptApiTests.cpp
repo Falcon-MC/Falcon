@@ -1765,10 +1765,11 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
     const listener = toggled.subscribe((value) => seen.push(value));
     ui.readOnly = errorOf(() => new CustomForm(p, "t").toggle("x", new ObservableBoolean(true)));
     const name = new ObservableString("n", { clientWritable: true });
-    const form = new CustomForm(p, { rawtext: [{ text: "title" }] }).toggle("on", toggled).button("go", () => {
-        ui.clicked = true;
-        save();
-    }).textField("name", name).slider("s", new ObservableNumber(2, { clientWritable: true }), 0, 5).closeButton();
+    const form = new CustomForm(p, { rawtext: [{ text: "title" }] }, { topCloseButtonVisible: false })
+        .toggle("on", toggled).button("go", () => {
+            ui.clicked = true;
+            save();
+        }).textField("name", name).slider("s", new ObservableNumber(2, { clientWritable: true }), 0, 5).closeButton();
     ui.notShowing = errorOf(() => form.close());
     form.show().then((reason) => {
         ui.closed = [reason, reason === DataDrivenScreenClosedReason.ClientClosed, form.isShowing(), seen.join(","),
@@ -1825,6 +1826,15 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
             save();
         });
 });
+)JS";
+
+    // server-ui 2.4.0 released the multi button row and the third message box button; 2.3.0 has neither
+    const char *const STABLE_UI = R"JS(
+import { world } from "@minecraft/server";
+import * as ui from "@minecraft/server-ui";
+r.members = [typeof ui.CustomForm.prototype.multiButtonRow, typeof ui.MessageBox.prototype.button3WithOptions]
+    .join("|");
+world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty(KEY, JSON.stringify(r)));
 )JS";
 
     const char *const GAPS = R"JS(
@@ -1997,8 +2007,15 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
                   std::string(PRELUDE) + STABLE1);
         writePack(packs, "beta",
                   "{\"module_name\": \"@minecraft/server\", \"version\": \"beta\"},"
-                  " {\"module_name\": \"@minecraft/server-ui\", \"version\": \"2.4.0-beta\"}",
+                  " {\"module_name\": \"@minecraft/server-ui\", \"version\": \"2.5.0-beta\"}",
                   std::string(PRELUDE) + BETA);
+        writePack(packs, "stableui",
+                  "{\"module_name\": \"@minecraft/server\", \"version\": \"2.12.0\"},"
+                  " {\"module_name\": \"@minecraft/server-ui\", \"version\": \"2.4.0\"}",
+                  std::string(PRELUDE) + "const KEY = \"stableUi\";\n" + STABLE_UI);
+        writePack(packs, "oldui",
+                  server2 + ", {\"module_name\": \"@minecraft/server-ui\", \"version\": \"2.3.0\"}",
+                  std::string(PRELUDE) + "const KEY = \"oldUi\";\n" + STABLE_UI);
         writePack(packs, "legacyui",
                   "{\"module_name\": \"@minecraft/server\", \"version\": \"1.19.0\"},"
                   " {\"module_name\": \"@minecraft/server-ui\", \"version\": \"1.0.0\"}",
@@ -2328,7 +2345,7 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
                             && wandComponents->get("item_properties")->getInt("use_duration") == 0,
                     "an item without the use components got them");
         }
-        require(engine.loadPacks(manager.getPacks()) == 16, "only the sixteen valid packs start");
+        require(engine.loadPacks(manager.getPacks()) == 18, "only the eighteen valid packs start");
 
         NetworkIdentifier id;
         ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 1001).first->second;
@@ -2826,6 +2843,9 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         require(variable(stores[0], formPrefix + ".closeButton.label").mStringValue == "Close"
                         && variable(stores[0], formPrefix + ".closeButton.visible").mBoolValue,
                 "the close button is wrong");
+        require(variable(stores[0], formPrefix + ".style_id").mStringValue == "modalForm"
+                        && !variable(stores[0], formPrefix + ".top_close_button_visible").mBoolValue,
+                "the form style or the corner close button is wrong");
         const auto &title = variable(stores[0], formPrefix + ".title");
         require(title.mType == DataStoreScalarType::String && title.mStringValue == R"({"rawtext":[{"text":"title"}]})"
                         && variable(stores[0], formPrefix + ".title.__is_object").mBoolValue,
@@ -3282,6 +3302,8 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         require(filtered->get("filter_slow") == nullptr, "the client debug timeout did not hold the answer back");
         const std::unique_ptr<json::Value> legacyUi = result(owner, "legacyUi");
         expect(*legacyUi, "members", "undefined|undefined|undefined|false|function");
+        expect(*result(owner, "stableUi"), "members", "function|function");
+        expect(*result(owner, "oldUi"), "members", "undefined|undefined");
         expect(*legacyUi, "positional", "object");
         expect(*legacyUi, "response", "false|false|[\"x\"]");
 
