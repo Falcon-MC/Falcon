@@ -296,6 +296,29 @@ namespace {
         require(server.getScriptEngine().structures().find("corner_test") != nullptr
                 && !level.hasSavedData(std::string(ScriptStructureRegistry::WORLD_PREFIX) + "mystructure:corner_test"),
                 "the rising redstone edge did not save the structure in memory");
+
+        // keep structure void: the void cell of editor_test comes back as a structure void block
+        const Vector3i keepTarget(2, 220, 6);
+        for (int x = keepTarget.x; x < keepTarget.x + 3; ++x)
+            set(Vector3i(x, keepTarget.y, keepTarget.z), stone);
+        edit.mEditorData.mName = "editor_test";
+        edit.mEditorData.mType = StructureBlockType::Load;
+        edit.mEditorData.mSettings.mOffset = Vector3i(keepTarget.x - editor.x, keepTarget.y - editor.y,
+                                                      keepTarget.z - editor.z);
+        edit.mEditorData.mSettings.mAnimationMode = StructureAnimationMode::None;
+        edit.mKeepStructureVoid = true;
+        edit.mTrigger = true;
+        edit.handle(id, server);
+        const auto *keeper = level.getBlockActors().find<StructureBlockActor>(editor);
+        require(keeper != nullptr && keeper->mKeepStructureVoid && keeper->saveNbt().getByte("keepStructureVoid") == 1
+                && keeper->getSpawnCompound().getByte("keepStructureVoid") == 1,
+                "the structure block did not keep the keep structure void option");
+        require(stateAt(Vector3i(3, keepTarget.y, keepTarget.z)).mName == BlockNames::STRUCTURE_VOID
+                && stateAt(Vector3i(4, keepTarget.y, keepTarget.z)).mName == BlockNames::AIR,
+                "keep structure void did not load the void cell as a structure void");
+        StructureBlockActor reloaded;
+        reloaded.loadNbt(keeper->saveNbt(), server.getCodecContext());
+        require(reloaded.mKeepStructureVoid, "the keep structure void option did not survive a save");
     }
 
     std::vector<const StructureProcessors::Rule *> rules(const std::string &name) {

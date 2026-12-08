@@ -13,7 +13,7 @@
 class Level;
 class ServerNetworkHandler;
 
-// a .mcstructure: two block layers in zyx order (z fastest), -1 a void cell left untouched on placement
+// a .mcstructure: two block layers in zyx order (z fastest), -1 a void cell left untouched unless voids are kept
 class McStructure {
 public:
     static constexpr int32_t VOID_INDEX = -1;
@@ -28,6 +28,8 @@ public:
         bool mBlocks = true;
         bool mEntities = true;
         bool mWaterlogged = false;
+        // a void cell becomes a structure void block instead of leaving the world untouched
+        bool mKeepStructureVoid = false;
         // a block that can hold water and lands in water keeps it on layer 1
         bool mKeepWorldWater = false;
         // the share of blocks kept, 1 keeps all
