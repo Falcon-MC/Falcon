@@ -446,6 +446,8 @@ static const char *inputModeName(int32_t mode) {
             return "Gamepad";
         case PlayerInputMode::MotionController:
             return "MotionController";
+        case PlayerInputMode::GamepadAndMouse:
+            return "GamepadAndMouse";
         default:
             return nullptr;
     }
