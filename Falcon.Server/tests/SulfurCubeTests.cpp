@@ -220,7 +220,7 @@ namespace {
         // the values of the archetype groups in the definition
         const PhysicsCase cases[] = {{"minecraft:oak_log", "bouncy", 0.9f, 0.3f, 0.01f},
                                      {"minecraft:honeycomb_block", "sticky", 0.0f, 2.0f, 0.01f},
-                                     {"minecraft:blue_ice", "fast_sliding", 0.1f, 0.05f, 0.01f},
+                                     {"minecraft:blue_ice", "cold", 0.1f, 0.05f, 0.01f},
                                      {"minecraft:white_wool", "light", 1.0f, 0.3f, 1.8f}};
         for (const PhysicsCase &test: cases) {
             Fixture fixture;

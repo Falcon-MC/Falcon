@@ -105,7 +105,10 @@ namespace {
         const auto *time = data.get("time");
         timer->mMinimumSeconds = number(time).value_or(0.0f);
         timer->mMaximumSeconds = timer->mMinimumSeconds;
-        if (time != nullptr && time->isArray() && !time->mArray.empty()) {
+        if (time != nullptr && time->isObject()) {
+            timer->mMinimumSeconds = number(time->get("min")).value_or(0.0f);
+            timer->mMaximumSeconds = number(time->get("max")).value_or(timer->mMinimumSeconds);
+        } else if (time != nullptr && time->isArray() && !time->mArray.empty()) {
             const auto *randomInterval = data.get("randomInterval");
             timer->mMinimumSeconds = number(time->mArray.front().get()).value_or(0.0f);
             timer->mMaximumSeconds = randomInterval == nullptr || randomInterval->boolean(true)

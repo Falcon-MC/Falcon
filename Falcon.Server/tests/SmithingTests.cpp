@@ -5,6 +5,7 @@
 #include "Network/Handler/LoginHandler.h"
 #include "Network/Handler/InventoryHandler.h"
 #include "Protocol/Packets/ItemStackRequestPacket.h"
+#include "Protocol/ProtocolInfo.h"
 #include "World/Level/Block/SmithingTableBlock.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -74,7 +75,8 @@ namespace {
         return ItemStackRequestHandler::execute(
                 inventory, request, {}, owner.getRecipeOutputs(), owner.getRecipeSourceIndices(), false, false,
                 nullptr, nullptr, &owner.getCodecContext(), nullptr, 0, false, nullptr, false, nullptr, nullptr,
-                nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, recipes, 2225)
+                nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, recipes,
+                owner.getCodecContext().getCodec().getProtocolVersion())
                 .mResult;
     }
 
@@ -85,7 +87,8 @@ namespace {
         ServerPlayer player(id, 4001);
         LoginHandler::sendCraftingData(owner, player);
         const auto &context = owner.getCodecContext(id);
-        require(context.getCodec().getProtocolVersion() == 2225, "expected the Bedrock 26.60 codec");
+        require(context.getCodec().getProtocolVersion() == ProtocolInfo::CURRENT_PROTOCOL,
+                "expected the default Bedrock codec");
         const auto &catalog = owner.getCachedCraftingData();
         const auto &shared = owner.getSharedLoginPacket(
                 ServerNetworkHandler::SharedLoginPacket::CraftingData, context.getCodec().getProtocolVersion());

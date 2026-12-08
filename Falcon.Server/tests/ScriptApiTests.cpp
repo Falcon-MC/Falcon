@@ -2775,7 +2775,7 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         expect(*forms, "enums", "PlayerQuit|UserBusy|true");
         expect(*forms, "sealed", "ReferenceError");
 
-        // DDUI: the store property and the screen go out together; client writes come back through the counts
+        // the screen binds to its variables as soon as it opens
         sent.clear();
         owner.getNetworkHandler().setOutboundFilter([&sent](const NetworkIdentifier &, std::string &data) {
             ReadOnlyBinaryStream header(data);
@@ -2804,37 +2804,36 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         require(screens.size() == 2 && screens[0].mScreenId == "minecraft:custom_form"
                         && screens[1].mScreenId == "minecraft:message_box",
                 "the data-driven screens were not shown");
-        require(stores.size() == 2, "the screen properties were not sent");
-        const DataStoreChange &formData = stores[0].mUpdates[0].mChange;
-        require(formData.mDataStoreName == "minecraft"
-                        && formData.mProperty == "custom_form_data_" + std::to_string(screens[0].mFormId),
-                "the form property is misnamed");
-        const auto child = [](const DataStoreChangeValue &value, const char *key) -> const DataStoreChangeValue & {
-            for (const auto &entry: value.mMapValue) {
-                if (entry.first == key)
-                    return entry.second;
+        require(stores.size() == 2, "the screen variables were not sent");
+        const std::string formPrefix = "minecraft.custom_form_data_" + std::to_string(screens[0].mDataInstanceId);
+        const std::string boxPrefix = "minecraft.message_box_data_" + std::to_string(screens[1].mDataInstanceId);
+        const auto variable = [](const ClientboundDataStorePacket &store, const std::string &name)
+                -> const DataStoreScalar & {
+            for (const auto &action: store.mUpdates) {
+                if (action.mType == DataStoreActionType::Change && action.mChange.mVariableName == name) {
+                    require(action.mChange.mUpdateCount == 1, "incorrect initial variable count");
+                    return action.mChange.mNewVariableValue;
+                }
             }
-            throw std::runtime_error(std::string("missing store key ") + key);
+            throw std::runtime_error("missing store variable " + name);
         };
-        const DataStoreChangeValue &layout = child(formData.mNewValue, "layout");
-        require(child(layout, "length").mType == DataStoreChangeValueType::Long
-                        && child(layout, "length").mLongValue == 4,
-                "the layout length is not a long");
-        require(child(child(layout, "0"), "toggle_visible").mBoolValue, "the toggle is not flagged");
-        require(child(child(formData.mNewValue, "closeButton"), "label").mStringValue == "Close"
-                        && child(child(formData.mNewValue, "closeButton"), "visible").mBoolValue,
+        const auto &length = variable(stores[0], formPrefix + ".layout.length");
+        require(length.mType == DataStoreScalarType::Number && length.mNumberValue == 4, "incorrect layout length");
+        require(variable(stores[0], formPrefix + ".layout[0].toggle_visible").mBoolValue, "the toggle is not flagged");
+        require(variable(stores[0], formPrefix + ".closeButton.label").mStringValue == "Close"
+                        && variable(stores[0], formPrefix + ".closeButton.visible").mBoolValue,
                 "the close button is wrong");
-        require(child(formData.mNewValue, "title").mType == DataStoreChangeValueType::Map,
-                "a raw message title is not structured");
+        const auto &title = variable(stores[0], formPrefix + ".title");
+        require(title.mType == DataStoreScalarType::String && title.mStringValue == R"({"rawtext":[{"text":"title"}]})"
+                        && variable(stores[0], formPrefix + ".title.__is_object").mBoolValue,
+                "a raw message title is not encoded as an object");
+        require(variable(stores[1], boxPrefix + ".button2.label").mStringValue == "b", "the message button is wrong");
 
-        const auto write = [&](const std::string &property, const char *path, DataStoreScalar data, int32_t pathCount) {
+        const auto write = [&](const std::string &name, DataStoreScalar data, int32_t count) {
             ServerboundDataStorePacket update;
-            update.mUpdate.mDataStoreName = "minecraft";
-            update.mUpdate.mProperty = property;
-            update.mUpdate.mPath = path;
+            update.mUpdate.mVariableName = name;
             update.mUpdate.mData = data;
-            update.mUpdate.mUpdateCount = 1;
-            update.mUpdate.mPathUpdateCount = pathCount;
+            update.mUpdate.mUpdateCount = count;
             BinaryStream stream;
             update.writeWithHeader(stream, owner.getCodecContext());
             static_cast<NetworkHandler::Listener &>(owner).onDataReceived(id, stream.getBuffer());
@@ -2845,12 +2844,13 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         DataStoreScalar click;
         click.mType = DataStoreScalarType::Number;
         click.mNumberValue = 1;
-        write(formData.mProperty, "layout[0].toggled", on, 1);
-        // a stale path count is answered, not applied
-        write(formData.mProperty, "layout[0].toggled", on, 1);
-        write(formData.mProperty, "layout[1].onClick", click, 1);
-        write(formData.mProperty, "title", on, 1);
-        write("message_box_data_" + std::to_string(screens[1].mFormId), "button2.onClick", click, 1);
+        write(formPrefix + ".layout[0].toggled", on, 2);
+        // a stale variable count is answered, not applied
+        on.mBoolValue = false;
+        write(formPrefix + ".layout[0].toggled", on, 2);
+        write(formPrefix + ".layout[1].onClick", click, 2);
+        write(formPrefix + ".title", on, 2);
+        write(boxPrefix + ".button2.onClick", click, 2);
         const auto close = [&](int32_t formId, ServerboundDataDrivenScreenClosedPacket::CloseReason reason) {
             ServerboundDataDrivenScreenClosedPacket closed;
             closed.mFormId = formId;
