@@ -16,7 +16,7 @@ namespace {
     // stable versions published for game 1.26.70, betas from the 1.26.70 stable builds
     const KnownModule KNOWN_MODULES[] = {
             {"@minecraft/server", 19, 12, "2.13.0-beta", true},
-            {"@minecraft/server-ui", 3, 3, "2.4.0-beta", true},
+            {"@minecraft/server-ui", 3, 4, "2.5.0-beta", true},
             {"@minecraft/common", 3, -1, nullptr, true},
             {"@minecraft/server-graphics", 0, -1, "1.1.0-beta", true},
             {"@minecraft/server-gametest", -1, -1, "1.0.0-beta", true},
