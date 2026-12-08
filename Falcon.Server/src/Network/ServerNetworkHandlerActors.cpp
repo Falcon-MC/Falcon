@@ -2459,6 +2459,7 @@ void ServerNetworkHandler::tickActors() {
             }
 
             const Vector3f previousPosition = actor.getPosition();
+            actor.getProjectileData().mMoveStart = previousPosition;
 
             Vector3f position = previousPosition;
             position.x += motion.x;

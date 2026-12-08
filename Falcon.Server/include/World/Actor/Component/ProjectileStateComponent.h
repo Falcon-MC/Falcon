@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 struct ProjectileData {
     int32_t mPotionId = -1;
@@ -29,6 +30,8 @@ struct ProjectileData {
     Vector3i mStuckBlock;
     // the point it struck: it stays while that point is inside the block's shape
     Vector3f mStuckAt;
+    // where the move of the current tick began; unset before the first move
+    std::optional<Vector3f> mMoveStart;
     bool mPickupCreativeOnly = false;
     ItemStack mPickupItem;
     int32_t mFavoredSlot = -1;

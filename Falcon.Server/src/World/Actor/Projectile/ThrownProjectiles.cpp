@@ -149,7 +149,8 @@ bool EnderPearlActor::onHit(ServerNetworkHandler &owner, const Vector3f &hitPosi
         if (shooter.getUniqueId() != ownerId)
             continue;
 
-        Vector3f destination = hitPosition;
+        // the game sends the thrower where the pearl was the tick before it hit
+        Vector3f destination = getProjectileData().mMoveStart.value_or(hitPosition);
         EventSignal<ActorTeleportBeforeEvent> &teleport = owner.getEventBus().before().mActorTeleport;
         if (teleport.hasSubscribers()) {
             ActorTeleportBeforeEvent event(shooter, destination, TeleportCause::EnderPearl);
