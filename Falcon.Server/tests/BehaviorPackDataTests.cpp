@@ -1,5 +1,6 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Scripting/BehaviorPackManager.h"
+#include "Scripting/Content/CustomContentRegistry.h"
 #include "Server/CameraPresetRegistry.h"
 #include "Server/Localization.h"
 #include "Server/ServerHost.h"
@@ -107,6 +108,17 @@ namespace {
         std::ofstream(pack / "items" / "test.json") << R"({
             "format_version": "1.26.0",
             "minecraft:item": {"description": {"identifier": "example:catalog_item"}, "components": {}}
+        })";
+        // minimum_critical_power left out: -1 from format 1.26.70, 0 before
+        std::ofstream(pack / "items" / "new_dart.json") << R"({
+            "format_version": "1.26.70",
+            "minecraft:item": {"description": {"identifier": "example:new_dart"},
+                               "components": {"minecraft:projectile": {"projectile_entity": "minecraft:snowball"}}}
+        })";
+        std::ofstream(pack / "items" / "old_dart.json") << R"({
+            "format_version": "1.26.60",
+            "minecraft:item": {"description": {"identifier": "example:old_dart"},
+                               "components": {"minecraft:projectile": {"projectile_entity": "minecraft:snowball"}}}
         })";
         std::filesystem::create_directories(pack / "item_catalog");
         std::ofstream(pack / "item_catalog" / "crafting_item_catalog.json") << R"({
@@ -619,6 +631,12 @@ namespace {
         require(group.mName == "example:building" && group.mCategory == 1 && group.mIcon.mDefinition != nullptr
                         && group.mIcon.mDefinition->getIdentifier() == "minecraft:stone",
                 "the catalog did not override the item's group, category and icon");
+        const CustomItemDefinition *newDart = CustomContentRegistry::getInstance().findItem("example:new_dart");
+        const CustomItemDefinition *oldDart = CustomContentRegistry::getInstance().findItem("example:old_dart");
+        require(newDart != nullptr && newDart->mMinimumCriticalPower == -1.0f,
+                "a 1.26.70 projectile item kept critical hits by default");
+        require(oldDart != nullptr && oldDart->mMinimumCriticalPower == 0.0f,
+                "an older projectile item lost its default critical power");
         require(CameraPresetRegistry::runtimeId("example:child") >= 0, "server startup omitted pack cameras");
         const auto greeting = Localization::getInstance().translate("fr_FR", "pack.test.greeting", {"Alex"});
         require(greeting == "Bonjour Alex", "server startup omitted pack texts");
