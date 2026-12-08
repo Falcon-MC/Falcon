@@ -522,6 +522,7 @@ namespace {
                                         "InputPermissionCategory",
                                         "Direction",
                                         "PlayerInventoryType",
+                                        "PlayerDimensionChangeSource",
                                         "EntityComponentTypes",
                                         "ItemComponentTypes",
                                         "BlockComponentTypes",
@@ -596,6 +597,7 @@ namespace {
                                                     "ItemComponentConsumeEvent",
                                                     "ItemComponentHitEntityEvent",
                                                     "ItemComponentMineBlockEvent",
+                                                    "ItemComponentReleaseUseEvent",
                                                     "ItemComponentUseEvent",
                                                     "ItemComponentUseOnEvent"};
 

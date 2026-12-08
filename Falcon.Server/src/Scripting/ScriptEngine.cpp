@@ -1467,6 +1467,20 @@ void ScriptEngine::onItemStopUse(ServerPlayer &player, const ItemStack &used, in
         JS_SetPropertyStr(ctx, event, "source", api.makePlayer(player));
         JS_SetPropertyStr(ctx, event, "useDuration", JS_NewInt32(ctx, useDuration < 0 ? 0 : useDuration));
     };
+    if (released && !used.isAir() && used.mDefinition != nullptr) {
+        // item custom components hear it before the world after events
+        const CustomItemDefinition *item =
+                CustomContentRegistry::getInstance().findItem(used.mDefinition->getIdentifier());
+        if (item != nullptr)
+            _fireComponent(false, item->mCustomComponents, "onReleaseUse", "ItemComponentReleaseUseEvent",
+                           [&](ScriptApi &api, JSValue event) {
+                               JSContext *ctx = api.context();
+                               JS_SetPropertyStr(ctx, event, "itemStack", api.makeItem(used));
+                               JS_SetPropertyStr(ctx, event, "remainingUseDuration",
+                                                 JS_NewInt32(ctx, useDuration < 0 ? 0 : useDuration));
+                               JS_SetPropertyStr(ctx, event, "source", api.makePlayer(player));
+                           });
+    }
     if (released)
         _emit("after.itemReleaseUse", "WorldAfterEvents.itemReleaseUse", false, fill);
     _emit("after.itemStopUse", "WorldAfterEvents.itemStopUse", false, fill);
@@ -1836,10 +1850,13 @@ void ScriptEngine::onPlayerGameModeChange(ServerPlayer &player, int32_t fromGame
 }
 
 void ScriptEngine::onPlayerDimensionChange(ServerPlayer &player, const Level &from, const Vector3f &fromLocation,
-                                           const Level &to, const Vector3f &toLocation) {
+                                           const Level &to, const Vector3f &toLocation, DimensionChangeCause cause) {
+    static const char *const SOURCES[] = {"Portal", "TeleportCommand", "PlayerRespawn", "Unknown"};
     _emit("after.playerDimensionChange", "WorldAfterEvents.playerDimensionChange", false,
           [&](ScriptApi &api, JSValue event) {
               JSContext *ctx = api.context();
+              if (api.surface().has("PlayerDimensionChangeAfterEvent.source"))
+                  JS_SetPropertyStr(ctx, event, "source", JS_NewString(ctx, SOURCES[(size_t) cause]));
               JS_SetPropertyStr(ctx, event, "player", api.makePlayer(player));
               JS_SetPropertyStr(ctx, event, "fromDimension", api.makeDimension(from));
               JS_SetPropertyStr(ctx, event, "fromLocation",
@@ -1847,6 +1864,17 @@ void ScriptEngine::onPlayerDimensionChange(ServerPlayer &player, const Level &fr
               JS_SetPropertyStr(ctx, event, "toDimension", api.makeDimension(to));
               JS_SetPropertyStr(ctx, event, "toLocation", vector3(ctx, toLocation.x, toLocation.y, toLocation.z));
           });
+}
+
+void ScriptEngine::onPortalActivate(const Level &level, const Vector3i &position, ServerPlayer *player) {
+    _emit("after.portalActivate", "WorldAfterEvents.portalActivate", false, [&](ScriptApi &api, JSValue event) {
+        JSContext *ctx = api.context();
+        JS_SetPropertyStr(ctx, event, "dimension", api.makeDimension(level));
+        JS_SetPropertyStr(ctx, event, "location",
+                          vector3(ctx, (float) position.x, (float) position.y, (float) position.z));
+        if (player != nullptr)
+            JS_SetPropertyStr(ctx, event, "player", api.makePlayer(*player));
+    });
 }
 
 void ScriptEngine::onPlayerEmote(ServerPlayer &player, const std::string &personaPieceId) {

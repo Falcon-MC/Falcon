@@ -615,7 +615,7 @@ void ServerNetworkHandler::_respawnPlayer(ServerPlayer &player) {
     }
 
     if (player.getDimension() != destination->getDimensionType())
-        changePlayerLevel(player, *destination, spawn);
+        changePlayerLevel(player, *destination, spawn, DimensionChangeCause::PlayerRespawn);
 
     player.setDead(false);
     player.grantSpawnInvulnerability();
