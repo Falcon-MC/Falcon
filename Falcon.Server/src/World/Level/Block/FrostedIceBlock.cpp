@@ -44,6 +44,13 @@ void FrostedIceBlock::onScheduledUpdate(ServerNetworkHandler &owner, Level &leve
     level.scheduleUpdate(position, nextMeltDelay());
 }
 
+void FrostedIceBlock::onPlacedInLevel(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                      const BlockState &state) const {
+    (void) owner;
+    (void) state;
+    level.scheduleUpdate(position, nextMeltDelay());
+}
+
 void FrostedIceBlock::onNeighbourChanged(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                          const BlockState &state) const {
     (void) owner;

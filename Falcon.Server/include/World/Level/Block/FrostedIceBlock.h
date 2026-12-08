@@ -22,6 +22,10 @@ public:
     void onNeighbourChanged(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                             const BlockState &state) const override;
 
+    // the game sets frosted ice and nothing more, frost walker as a trail: the ice schedules its own melt
+    void onPlacedInLevel(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                         const BlockState &state) const override;
+
 private:
     static int countFrostedNeighbours(Level &level, const Vector3i &position);
 

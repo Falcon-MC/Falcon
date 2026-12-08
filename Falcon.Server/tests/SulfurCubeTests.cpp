@@ -2,6 +2,7 @@
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/EntityFilter.h"
 #include "World/Actor/Misc/ItemActor.h"
+#include "World/Actor/Mob/Component/MobTrail.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Movement/ActorMovementSystem.h"
 #include "World/Actor/Movement/BuoyancySystem.h"
@@ -351,6 +352,55 @@ namespace {
         require(!EntityFilter::test(filter, fixture.mOwner, hot, &player), "frost walker boots walk over the hot cube");
     }
 
+    size_t countAt(Fixture &fixture, int32_t y, const std::string &name) {
+        size_t count = 0;
+        for (int32_t x = -8; x <= 8; x++) {
+            for (int32_t z = -8; z <= 8; z++)
+                count += fixture.mLevel.getBlockState(x, y, z).mName == name ? 1 : 0;
+        }
+        return count;
+    }
+
+    void flood(Fixture &fixture) {
+        const BlockState water = VanillaBlocks::fromIdentifier("minecraft:water")->toBlockState();
+        for (int32_t x = -8; x <= 8; x++) {
+            for (int32_t z = -8; z <= 8; z++)
+                fixture.mLevel.setBlockState(x, FLOOR_Y, z, water);
+        }
+    }
+
+    // the cold archetype's trail: frosted ice on the water sources within 3 blocks under it, on the ground only
+    void checkColdTrail() {
+        Fixture fixture;
+        MobActor &cold = fixture.cube(Vector3f(0.5f, 64.0f, 0.5f));
+        fixture.feed(cold, "minecraft:blue_ice");
+        require(archetypeOf(cold) == "cold", "blue ice makes the cube cold");
+
+        flood(fixture);
+        cold.setPosition(Vector3f(0.5f, 64.0f, 0.5f));
+        cold.setOnGround(true);
+        MobTrail trail;
+        trail.tick(fixture.mOwner, cold);
+        require(countAt(fixture, FLOOR_Y, "minecraft:frosted_ice") == 25, "a circle of 3 freezes under the cold cube");
+        require(fixture.mLevel.getBlockState(3, FLOOR_Y, 0).mName == "minecraft:water", "the circle edge stays water");
+        require(fixture.mLevel.isUpdateScheduled(Vector3i(0, FLOOR_Y, 0)), "the frosted ice is due to melt");
+
+        flood(fixture);
+        cold.setPosition(Vector3f(3.5f, 64.0f, 0.5f));
+        cold.setOnGround(false);
+        trail.tick(fixture.mOwner, cold);
+        require(countAt(fixture, FLOOR_Y, "minecraft:frosted_ice") == 0, "a cold cube in the air freezes nothing");
+
+        Fixture other;
+        MobActor &regular = other.cube(Vector3f(0.5f, 64.0f, 0.5f));
+        other.feed(regular, "minecraft:dirt");
+        flood(other);
+        regular.setOnGround(true);
+        MobTrail none;
+        none.tick(other.mOwner, regular);
+        require(countAt(other, FLOOR_Y, "minecraft:frosted_ice") == 0, "only the cold archetype freezes water");
+    }
+
     // pushable_by_entity ball with the regular preset
     void checkKick() {
         const auto preset = json::parse(R"({"push_mode":"ball","min_distance":0.0,"max_distance":1.0,
@@ -440,6 +490,7 @@ int main() {
         checkInteractions();
         checkPickup();
         checkFrostWalker();
+        checkColdTrail();
     } catch (const std::exception &exception) {
         std::cout << "Sulfur cube check failed: " << exception.what() << '\n';
         return 1;
