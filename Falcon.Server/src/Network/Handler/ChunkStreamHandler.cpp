@@ -302,9 +302,12 @@ namespace {
 
         Level &level = owner.getLevelFor(player);
         const bool clientSideGeneration = isClientSideGeneration(owner);
+        const uint32_t worldId = level.getWorldId();
+        const bool foreignTerrain = state.mTerrainOriginWorld.value_or(worldId) != worldId;
         BuildDecision decision(owner, player, level, streamRadius(state, level));
         const auto letClientBuild = [&](int32_t x, int32_t z, int64_t hash) {
-            if (!clientSideGeneration || decision.isServerBuilt(x, z))
+            if (!clientSideGeneration || foreignTerrain || state.mTerrainRefresh.contains(hash)
+                || decision.isServerBuilt(x, z))
                 return false;
 
             if (isBuiltWithNeighbours(level, x, z))
@@ -462,6 +465,7 @@ namespace {
             sendChunk(owner, player, level, chunkX, chunkZ, hash);
             level.registerChunkLoader(player.getRuntimeId(), chunkX, chunkZ);
             player.rememberSentChunk(hash);
+            state.mTerrainRefresh.erase(hash);
             BlockActionHandler::invalidateViewerBatch();
             if (sent.size() >= ChunkStreamHandler::SPAWN_CHUNK_COUNT)
                 state.mDestinationPriorityUntil = 0;
@@ -603,6 +607,7 @@ namespace {
 
         state.mLastLoaderChunk = centre;
         updateInRadiusChunks(state, radius, position.x >> 4, position.z >> 4);
+        std::erase_if(state.mTerrainRefresh, [&state](int64_t hash) { return !state.mInRadius.contains(hash); });
         removeOutOfRadiusChunks(state, owner, player);
         pruneQueueOutOfRadius(state, state.mReadyToSend, level, player.getRuntimeId());
         // The chunks left to the client go back through the decision with the rest of the queue.
