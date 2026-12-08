@@ -1749,7 +1749,9 @@ namespace {
         return player;
     }
 
-    const char *const INPUT_MODES[] = {nullptr, "KeyboardAndMouse", "Touch", "Gamepad", "MotionController"};
+    // by the wire value of the input mode
+    const char *const INPUT_MODES[] = {nullptr, "KeyboardAndMouse", "Touch", "Gamepad", "MotionController",
+                                       "GamepadAndMouse"};
 
     JSValue inputGetTouchOnlyHotbar(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
         ServerPlayer *player = inputOwner(ctx, thisVal);
@@ -1994,7 +1996,7 @@ namespace {
         if (player == nullptr)
             return JS_EXCEPTION;
         const int32_t mode = player->getInputState().mInputMode;
-        return JS_NewString(ctx, mode >= 1 && mode <= 4 ? INPUT_MODES[mode] : "KeyboardAndMouse");
+        return JS_NewString(ctx, mode >= 1 && mode <= 5 ? INPUT_MODES[mode] : "KeyboardAndMouse");
     }
 
     JSValue inputGetButtonState(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {

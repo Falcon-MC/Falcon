@@ -131,7 +131,7 @@ struct ScriptBlockPart : ScriptNative {
     std::string mComponentId;
 };
 
-// a BlockComponentNamedTickEvent: the name and namespace isName compares
+// a BlockComponentNamedTickEvent: its name and the namespace isMine compares
 struct ScriptNamedTickEvent : ScriptNative {
     std::string mNamespace;
     std::string mEventName;

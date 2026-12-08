@@ -146,7 +146,7 @@ namespace {
         ServerPlayer &victim = arena.player(9004, Vector3f(1.5f, 100.0f, 0.5f));
         arena.mOwner.addEffect(victim, MobEffectId::Resistance, FULL_RESISTANCE_AMPLIFIER, 1000);
         const float health = victim.getHealth();
-        require(attacker.attackActor(arena.mOwner, victim.getRuntimeId(), nullptr, false),
+        require(attacker.attackActor(arena.mOwner, victim.getRuntimeId(), false),
                 "resistance: the punch did not land");
         require(victim.getHealth() == health, "resistance: the punched player lost health");
         require(arena.mPlayerHurts == 1, "resistance: the punch was not reported as a hurt");

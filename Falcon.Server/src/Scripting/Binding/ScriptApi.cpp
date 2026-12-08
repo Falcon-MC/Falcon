@@ -609,7 +609,7 @@ namespace {
             {"ItemFoodComponent", "minecraft:food"},
             {"ItemInventoryComponent", "minecraft:inventory"},
             {"ItemPotionComponent", "minecraft:potion"},
-            {"ItemBlockDynamicPropertiesComponent", "minecraft:block_actor_dynamic_properties"},
+            {"ItemBlockDynamicPropertiesComponent", "minecraft:block_dynamic_properties"},
             {"EntityInventoryComponent", "minecraft:inventory"},
             {"EntityEquippableComponent", "minecraft:equippable"},
             {"EntityEnderInventoryComponent", "minecraft:ender_inventory"},
@@ -631,7 +631,7 @@ namespace {
         if (found != nullptr)
             return *found;
 
-        // every server version depends on common ^1.x: an unpinned common is the newest 1.x of 1.26.60, 1.3
+        // every server version depends on common ^1.x: an unpinned common is the newest 1.x of 1.26.70, 1.3
         ScriptModuleVersion fallback;
         if (std::strcmp(name, "@minecraft/common") == 0) {
             fallback.mTrack = ScriptApiTrack::Stable1;

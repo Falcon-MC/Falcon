@@ -236,9 +236,6 @@ public:
 
     bool beforePlayerInteractWithEntity(ServerPlayer &player, Actor &target);
 
-    // a melee attack about to land; aim is null when the attack has no direction; true when cancelled
-    bool beforePlayerItemAttackEntity(ServerPlayer &player, Actor &target, const Vector3f *aim);
-
     // after a name tag named the entity; previous is empty when it had no name
     void onPlayerUseNameTag(ServerPlayer &player, Actor &named, const std::string &newName,
                             const std::string &previousName);

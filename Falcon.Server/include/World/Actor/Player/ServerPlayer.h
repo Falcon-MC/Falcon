@@ -335,10 +335,8 @@ public:
         return changed;
     }
 
-    // hitPosition: where the client says it hit, in world space; null when unknown
     // checkReach false: a gametest simulated player attacks at any distance, facing anywhere
-    bool attackActor(ServerNetworkHandler &owner, uint64_t targetRuntimeId, const Vector3f *hitPosition = nullptr,
-                     bool checkReach = true);
+    bool attackActor(ServerNetworkHandler &owner, uint64_t targetRuntimeId, bool checkReach = true);
 
     Vector3f getLookDirection() const;
 
@@ -1419,13 +1417,12 @@ private:
 
     bool _isFacing(ServerNetworkHandler &owner, const Vector3f &targetFeet, float width, float height) const;
 
-    // the attack before events, scripts then plugins; true when one cancelled the attack
-    bool _attackCancelled(ServerNetworkHandler &owner, Actor &target, const Vector3f *hitPosition);
+    // the plugin attack before event; true when it cancelled the attack
+    bool _attackCancelled(ServerNetworkHandler &owner, Actor &target);
 
     void _emitHitEntity(ServerNetworkHandler &owner, Actor &target);
 
-    bool _attackProjectile(ServerNetworkHandler &owner, ServerActor &target, const Vector3f *hitPosition,
-                           bool checkReach);
+    bool _attackProjectile(ServerNetworkHandler &owner, ServerActor &target, bool checkReach);
 
     bool _hasShieldReady(int64_t currentTick) const;
 

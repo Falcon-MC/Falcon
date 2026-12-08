@@ -983,17 +983,20 @@ system.runTimeout(() => {
     r.cart = cartInventory.inventorySize + ":" + cartInventory.containerType + ":" + cartInventory.canBeSiphonedFrom
         + ":" + cartInventory.container.size + ":" + cartInventory.container.getItem(4).amount + ":"
         + (cart.getComponent("equippable") === undefined);
-    const chestItem = new ItemStack("chest");
-    const blockProperties = chestItem.getComponent("minecraft:block_actor_dynamic_properties");
+    // the components pack's block: vanilla items never carry the component
+    const blockItem = new ItemStack("test:stateful");
+    const blockProperties = blockItem.getComponent("minecraft:block_dynamic_properties");
     blockProperties.set("test:key", 5);
-    const chestClone = chestItem.clone();
+    const blockClone = blockItem.clone();
     r.blockProperties = blockProperties.get("test:key") + ":" + (blockProperties.totalByteCount() > 0) + ":"
-        + chestClone.getComponent("block_actor_dynamic_properties").get("test:key") + ":"
-        + (new ItemStack("apple").getComponent("block_actor_dynamic_properties") === undefined);
+        + blockClone.getComponent("block_dynamic_properties").get("test:key") + ":"
+        + (new ItemStack("apple").getComponent("block_dynamic_properties") === undefined) + ":"
+        + (new ItemStack("chest").getComponent("block_dynamic_properties") === undefined) + ":"
+        + (blockItem.getComponent("block_actor_dynamic_properties") === undefined);
     blockProperties.set("test:key", undefined);
     // a component outlives its ItemStack only as a weak handle: every member then throws
     const deadBook = new ItemStack("writable_book").getComponent("book");
-    const deadProperties = new ItemStack("chest").getComponent("block_actor_dynamic_properties");
+    const deadProperties = new ItemStack("test:stateful").getComponent("block_dynamic_properties");
     const invalid = (read) => { try { read(); return "no throw"; } catch (e) {
         return e.name + "|" + (e instanceof InvalidItemStackError) + "|" + e.itemType.id + "|" + e.message; } };
     r.deadBook = deadBook.isValid + ";" + deadBook.typeId + ";" + invalid(() => deadBook.pageCount) + ";"
@@ -3566,7 +3569,7 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
                "InvalidItemStackError|true|minecraft:writable_book|Failed to call function 'getPageContent' due to "
                "the ItemStack being invalid (has the ItemStack been removed?).");
         expect(it, "deadProperties",
-               "false;InvalidItemStackError|true|minecraft:chest|Failed to call function 'totalByteCount' due to "
+               "false;InvalidItemStackError|true|test:stateful|Failed to call function 'totalByteCount' due to "
                "the ItemStack being invalid (has the ItemStack been removed?).");
         expect(it, "liveBook", "true;2");
         expect(it, "potionsMore", "49:Consume:true:minecraft:potion");
@@ -3575,7 +3578,7 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         expect(it, "cursorMore", "ok:true:true:true");
         expect(it, "rules", "ContainerRulesError:BannedItem");
         expect(it, "cart", "27:minecart_chest:true:27:7:true");
-        expect(it, "blockProperties", "5:true:5:true");
+        expect(it, "blockProperties", "5:true:5:true:true:true");
         expect(it, "blockPropertiesCleared", "undefined");
         expect(it, "stateMatches", "true:false:false:false");
         expect(it, "blockType", "minecraft:stone:true:true");
