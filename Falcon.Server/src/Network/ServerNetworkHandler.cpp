@@ -129,6 +129,7 @@
 #include "Protocol/Packets/PlayerToggleCrafterSlotRequestPacket.h"
 #include "Protocol/Packets/PositionTrackingDBClientRequestPacket.h"
 #include "Protocol/Packets/EmotePacket.h"
+#include "Protocol/Packets/PlayerToggleArmorVisibilityRequestPacket.h"
 #include "Protocol/Packets/RequestPermissionsPacket.h"
 #include "Protocol/Packets/SetDefaultGameTypePacket.h"
 #include "Protocol/Packets/ModalFormRequestPacket.h"
@@ -1819,6 +1820,7 @@ const std::unordered_set<MinecraftPacketIds> &ServerNetworkHandler::_serverbound
             MinecraftPacketIds::PositionTrackingDBClientRequest,
             MinecraftPacketIds::PlayerToggleCrafterSlotRequest,
             MinecraftPacketIds::PlayerSkin,
+            MinecraftPacketIds::PlayerToggleArmorVisibilityRequest,
     };
 
     return allowed;
@@ -2588,6 +2590,14 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const UpdateClien
         player->getClientDevice().mGraphicsMode = (int32_t) packet.mGraphicsMode;
 }
 
+void ServerNetworkHandler::handle(const NetworkIdentifier &id, const PlayerToggleArmorVisibilityRequestPacket &packet) {
+    ServerPlayer *player = _getPlayer(id);
+    if (player == nullptr || !player->isSpawned())
+        return;
+
+    InventoryHandler::setArmorHidden(*this, *player, packet.mHideArmor);
+}
+
 void ServerNetworkHandler::handle(const NetworkIdentifier &id, const ModalFormResponsePacket &packet) {
     ServerPlayer *player = _getPlayer(id);
     if (player == nullptr || !player->isSpawned() || packet.mHasFormData == packet.mHasCancelReason)
@@ -3045,6 +3055,12 @@ bool ServerNetworkHandler::changeGameRule(World &world, const std::string &name,
     }
 
     overworld.saveGameRules();
+    if (rule->mName == "invisiblearmor") {
+        for (auto &entry: mPlayers) {
+            if (entry.second.isSpawned() && entry.second.getWorldId() == world.getId())
+                InventoryHandler::sendArmorContent(*this, entry.second);
+        }
+    }
     mScriptEngine.onGameRuleChange(rule->mName, rule->mType == GameRuleData::Type::Bool, rule->mBoolValue,
                                    rule->mIntValue);
     return true;

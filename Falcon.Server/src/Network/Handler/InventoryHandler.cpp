@@ -13,6 +13,7 @@
 #include "World/Inventory/BundleInventory.h"
 #include "World/Inventory/ItemStackRequestHandler.h"
 #include "World/Inventory/PlayerInventory.h"
+#include "World/Item/ItemData.h"
 #include "World/Item/MapItem.h"
 #include "World/Item/PackShooter.h"
 #include "World/Level/Block/Actor/BeaconBlockActor.h"
@@ -26,6 +27,7 @@
 #include "World/Level/Block/LoomBlock.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Level.h"
+#include "World/Level/World.h"
 #include "World/Item/EnchantmentHelper.h"
 #include "Protocol/Packets/PlayerEnchantOptionsPacket.h"
 #include "Protocol/Types/StartGameTypes.h"
@@ -213,18 +215,104 @@ void InventoryHandler::sendInventory(ServerNetworkHandler &owner, ServerPlayer &
     sendHeldItem(owner, player);
 }
 
-void InventoryHandler::sendArmorContent(ServerNetworkHandler &owner, ServerPlayer &player) {
-    const PlayerInventory &inventory = player.getInventory();
+namespace {
+    // hidden armor reappears this long after a hit
+    const int64_t ARMOR_REVEAL_TICKS = 100;
 
+    bool isArmorShown(ServerNetworkHandler &owner, const ServerPlayer &player) {
+        return !player.isArmorHidden() || player.getArmorRevealEndTick() != 0
+               || !owner.getWorldFor(player).getOverworld().getGameRules().getBool("invisiblearmor");
+    }
+
+    // elytra, heads and carved pumpkins give no armor points: they stay visible
+    ItemStack shownArmorPiece(const ItemStack &item, bool armorShown) {
+        if (armorShown || item.isAir() || item.mDefinition == nullptr)
+            return item;
+        const ItemData *data = ItemDataTable::find(item.mDefinition->getIdentifier());
+        return data != nullptr && data->mArmorPoints > 0 ? ItemStack::air() : item;
+    }
+}
+
+void InventoryHandler::fillArmorEquipment(ServerNetworkHandler &owner, ServerPlayer &player,
+                                          MobArmorEquipmentPacket &packet) {
+    const PlayerInventory &inventory = player.getInventory();
+    const bool shown = isArmorShown(owner, player);
+
+    packet.mRuntimeActorId = (int64_t) player.getRuntimeId();
+    packet.mHelmet = shownArmorPiece(inventory.getArmor(PlayerInventory::ARMOR_HEAD), shown);
+    packet.mChestplate = shownArmorPiece(inventory.getArmor(PlayerInventory::ARMOR_TORSO), shown);
+    packet.mLeggings = shownArmorPiece(inventory.getArmor(PlayerInventory::ARMOR_LEGS), shown);
+    packet.mBoots = shownArmorPiece(inventory.getArmor(PlayerInventory::ARMOR_FEET), shown);
+    packet.mBody = inventory.getBodyArmor();
+}
+
+void InventoryHandler::setArmorHidden(ServerNetworkHandler &owner, ServerPlayer &player, bool hidden) {
+    if (player.isArmorHidden() == hidden)
+        return;
+
+    player.setArmorHidden(hidden);
+    player.setArmorRevealEndTick(0);
+    sendArmorContent(owner, player);
+}
+
+void InventoryHandler::revealHiddenArmor(ServerNetworkHandler &owner, ServerPlayer &player) {
+    const bool wasShown = isArmorShown(owner, player);
+    if (!player.isArmorHidden())
+        return;
+
+    player.setArmorRevealEndTick(owner.getCurrentTick() + ARMOR_REVEAL_TICKS);
+    if (!wasShown)
+        sendArmorContent(owner, player);
+}
+
+void InventoryHandler::tickHiddenArmor(ServerNetworkHandler &owner, ServerPlayer &player) {
+    const int64_t end = player.getArmorRevealEndTick();
+    if (end == 0 || owner.getCurrentTick() < end)
+        return;
+
+    player.setArmorRevealEndTick(0);
+    sendArmorContent(owner, player);
+}
+
+void InventoryHandler::sendArmorContent(ServerNetworkHandler &owner, ServerPlayer &player) {
     MobArmorEquipmentPacket equipment;
-    equipment.mRuntimeActorId = (int64_t) player.getRuntimeId();
-    equipment.mHelmet = inventory.getArmor(PlayerInventory::ARMOR_HEAD);
-    equipment.mChestplate = inventory.getArmor(PlayerInventory::ARMOR_TORSO);
-    equipment.mLeggings = inventory.getArmor(PlayerInventory::ARMOR_LEGS);
-    equipment.mBoots = inventory.getArmor(PlayerInventory::ARMOR_FEET);
-    equipment.mBody = inventory.getBodyArmor();
+    fillArmorEquipment(owner, player, equipment);
 
     owner.sendToPlayerViewers(player, equipment, false);
+}
+
+ActiveHandScope::ActiveHandScope(ServerNetworkHandler &owner, ServerPlayer &player, HandSlot hand, bool sync) :
+    mOwner(owner), mPlayer(player), mOffhand(hand == HandSlot::OffHand), mSync(sync) {
+    if (mOffhand)
+        mPlayer.getInventory().setOffhandActive(true);
+}
+
+ActiveHandScope::~ActiveHandScope() {
+    if (!mOffhand)
+        return;
+    mPlayer.getInventory().setOffhandActive(false);
+    if (!mSync)
+        return;
+    mPlayer.getInventoryManager().syncSlot(InventoryManager::InventoryId::Offhand, 0);
+    InventoryHandler::sendOffhandContent(mOwner, mPlayer);
+}
+
+bool InventoryHandler::hasOffhandParity(ServerNetworkHandler &owner, const ServerPlayer &player) {
+    return player.getCodec() != nullptr && player.getCodec()->getCapabilities().mTransactionHandOnEveryUse
+           && owner.getLevelFor(player).hasExperiment("offhand_parity");
+}
+
+void InventoryHandler::swapOffhand(ServerNetworkHandler &owner, ServerPlayer &player) {
+    if (!player.isSpawned() || player.isDead() || player.isSpectator())
+        return;
+
+    PlayerInventory &inventory = player.getInventory();
+    if (hasOffhandParity(owner, player) || ItemProperties::allowsOffhand(inventory.getItemInHand()))
+        inventory.swapOffhand();
+    player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, inventory.getSelectedSlot());
+    player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Offhand, 0);
+    sendHeldItem(owner, player);
+    sendOffhandContent(owner, player);
 }
 
 void InventoryHandler::sendOffhandContent(ServerNetworkHandler &owner, ServerPlayer &player) {
@@ -517,7 +605,7 @@ void InventoryHandler::handleItemStackRequest(ServerNetworkHandler &owner, const
                 beacon == nullptr ? -1 : beacon->getLevels(), &beaconChoice,
                 loomOpen && !leftLoom && gameType != (int32_t) GameType::Spectator,
                 cartographyOpen ? nullptr : &cartographyMaps, &cartographyExpansion, &player, &owner.getEventBus(),
-                chemistryTable, &labTableCombine);
+                chemistryTable, &labTableCombine, hasOffhandParity(owner, player));
 
         if (entry.mResult == ItemStackRequestHandler::RESULT_OK && labTableCombine.mCombined)
             ChemistryTableBlock::react(owner, level, manager.getContainerPosition(), labTableCombine.mReaction);
@@ -783,6 +871,11 @@ bool InventoryHandler::interactWithEntity(ServerNetworkHandler &owner, ServerPla
 
 void InventoryHandler::handleTransaction(ServerNetworkHandler &owner, ServerPlayer &player,
                                          const InventoryTransactionPacket &packet) {
+    if (packet.mHand == HandSlot::OffHand && !hasOffhandParity(owner, player)) {
+        owner._sendInventory(player);
+        return;
+    }
+    const ActiveHandScope hand(owner, player, packet.mHand);
     if (packet.mTransactionType == InventoryTransactionType::ItemUseOnEntity) {
         if (packet.mHotbarSlot != player.getInventory().getSelectedSlot()) {
             owner._sendInventory(player);
@@ -814,6 +907,7 @@ void InventoryHandler::handleTransaction(ServerNetworkHandler &owner, ServerPlay
             transaction.mClientInteractPrediction = packet.mClientInteractPrediction;
             transaction.mTriggerType = packet.mTriggerType;
             transaction.mClientCooldownState = packet.mClientCooldownState;
+            transaction.mHand = packet.mHand;
             BlockActionHandler::placeBlock(owner, player, transaction);
         } else if (packet.mActionType == 1) {
             owner._useHeldItem(player);

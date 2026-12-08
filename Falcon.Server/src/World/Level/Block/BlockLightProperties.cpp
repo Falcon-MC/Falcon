@@ -2,6 +2,7 @@
 
 #include "World/Level/Block/BlockData.h"
 #include "World/Level/Block/BlockIdentifier.h"
+#include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/VanillaBlocks.h"
 
 namespace {
@@ -19,7 +20,8 @@ namespace {
         const std::string &identifier = state.mName;
         if (BlockIdentifier::equalsAny(identifier,
                                        {"minecraft:water", "minecraft:flowing_water", "minecraft:lava",
-                                        "minecraft:flowing_lava", "minecraft:ice", "minecraft:frosted_ice"}))
+                                        "minecraft:flowing_lava", "minecraft:ice", "minecraft:frosted_ice",
+                                        BlockNames::BRITTLE_ICE}))
             return 2;
 
         if (identifier == "minecraft:packed_ice")

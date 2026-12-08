@@ -4,11 +4,15 @@
 #include "Core/Json/Json.h"
 #include "CreativeItemsJson.h"
 #include "Network/ProtocolData.h"
+#include "World/Item/ItemNetworkIdTable.h"
+#include "World/Level/Block/BlockNames.h"
 
+#include <algorithm>
 #include <deque>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -148,7 +152,18 @@ namespace {
     }
 
     const Storage &storage() {
-        static const Storage loaded = load(FalconCreativeItemData::kCreativeItemsJson);
+        static const Storage loaded = [] {
+            Storage result = load(FalconCreativeItemData::kCreativeItemsJson);
+            const auto find = [&result](std::string_view identifier) {
+                return std::find_if(result.mEntries.begin(), result.mEntries.end(), [identifier](const auto &entry) {
+                    return entry.mIdentifier == identifier;
+                });
+            };
+            const auto ice = find(BlockNames::ICE);
+            if (ice != result.mEntries.end() && find(BlockNames::BRITTLE_ICE) == result.mEntries.end())
+                result.mEntries.push_back({BlockNames::BRITTLE_ICE, ice->mGroupIndex, 0, nullptr, 0});
+            return result;
+        }();
         return loaded;
     }
 
@@ -196,8 +211,15 @@ size_t CreativeContentTable::getEntryCount() {
 }
 
 bool CreativeContentTable::isKnownBy(size_t index, int32_t protocol) {
+    const CreativeEntry &entry = storage().mEntries[index];
     const ProtocolData *data = ProtocolData::find(protocol);
-    if (data == nullptr)
+    if (data != nullptr)
+        return olderKeys(*data).count(keyOf(entry)) != 0;
+    if (std::string_view(entry.mIdentifier) != BlockNames::BRITTLE_ICE)
         return true;
-    return olderKeys(*data).count(keyOf(storage().mEntries[index])) != 0;
+
+    const auto &palette = ItemNetworkIdTable::getPalette(protocol);
+    return std::any_of(palette.begin(), palette.end(), [](const ItemNetworkIdEntry &item) {
+        return item.mIdentifier == BlockNames::BRITTLE_ICE;
+    });
 }

@@ -878,10 +878,15 @@ public:
         mItemUseStartTick = tick;
     }
 
-    // the slot and item a use started with
-    void setItemUseSource(int slot, const ItemStack &item) {
+    // the slot, hand and item a use started with
+    void setItemUseSource(int slot, const ItemStack &item, bool offhand) {
         mItemUseSlot = slot;
         mItemUseItem = item;
+        mItemUseOffhand = offhand;
+    }
+
+    bool isItemUseOffhand() const {
+        return mItemUseOffhand;
     }
 
     int getItemUseSlot() const {
@@ -1049,6 +1054,23 @@ public:
     void startSpinAttack(ServerNetworkHandler &owner, int32_t ticks);
 
     void tickSpinAttack(ServerNetworkHandler &owner);
+
+    bool isArmorHidden() const {
+        return mArmorHidden;
+    }
+
+    void setArmorHidden(bool hidden) {
+        mArmorHidden = hidden;
+    }
+
+    // 0 when the hidden armor is not shown after a hit
+    int64_t getArmorRevealEndTick() const {
+        return mArmorRevealEndTick;
+    }
+
+    void setArmorRevealEndTick(int64_t tick) {
+        mArmorRevealEndTick = tick;
+    }
 
     bool isAwaitingConsumableRelease() const {
         return mAwaitingConsumableRelease;
@@ -1440,6 +1462,7 @@ private:
     std::string mLocale;
     int64_t mItemUseStartTick = 0;
     int mItemUseSlot = -1;
+    bool mItemUseOffhand = false;
     ItemStack mItemUseItem;
     int32_t mSpinAttackTicks = 0;
     ChunkStreamState mChunkStreamState;
@@ -1462,6 +1485,8 @@ private:
     int32_t mTicksSinceInAir = 0;
     bool mAwaitingConsumableRelease = false;
     int64_t mLastEarlyConsumableReleaseTick = 0;
+    bool mArmorHidden = false;
+    int64_t mArmorRevealEndTick = 0;
     bool mHasLastRightClick = false;
     Vector3i mLastRightClickBlockPosition;
     int32_t mLastRightClickFace = 0;

@@ -71,5 +71,5 @@ public:
             const CartographyRecipes::Maps *craftingMaps = nullptr,
             CartographyExpansion *outCartographyExpansion = nullptr, ServerPlayer *eventPlayer = nullptr,
             EventBus *eventBus = nullptr, ContainerType chemistryTable = ContainerType::None,
-            LabTableCombine *outLabTableCombine = nullptr);
+            LabTableCombine *outLabTableCombine = nullptr, bool offhandParity = false);
 };

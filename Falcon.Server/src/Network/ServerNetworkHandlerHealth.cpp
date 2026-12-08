@@ -1,4 +1,5 @@
 #include "Network/ServerNetworkHandler.h"
+#include "Network/Handler/InventoryHandler.h"
 
 #include "World/Level/Vibration/GameEvent.h"
 #include "World/Actor/Mob/Hostile/WitherActor.h"
@@ -239,6 +240,7 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
         return DamageResult::Dealt;
 
     const float health = player.reduceHealth(amount);
+    InventoryHandler::revealHiddenArmor(*this, player);
 
     EntityHurtAfterEvent hurtEvent(player, amount, key);
     mEventBus.after().mEntityHurt.emit(hurtEvent);

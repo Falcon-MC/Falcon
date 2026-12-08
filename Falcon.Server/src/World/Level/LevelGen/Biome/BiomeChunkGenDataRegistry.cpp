@@ -876,6 +876,20 @@ void BiomeChunkGenDataRegistry::initialize() {
 
     if (_featuresByBiome().find(BiomeIds::ICE_CAVES) == _featuresByBiome().end())
         _featuresByBiome()[BiomeIds::ICE_CAVES] = iceCavesFeatures();
+    auto &iceCaves = _featuresByBiome().at(BiomeIds::ICE_CAVES);
+    static constexpr const char *CREVASSE_RULE = "minecraft:ice_caves_surface_ice_crevasse_feature_rules";
+    if (std::none_of(iceCaves.begin(), iceCaves.end(), [](const BiomeFeatureEntry &entry) {
+            return entry.mIdentifier == CREVASSE_RULE;
+        })) {
+        BiomeFeatureEntry crevasse = featureEntry(CREVASSE_RULE, "minecraft:ice_crevasse_snap_to_floor_feature");
+        crevasse.mPass = "surface_pass";
+        crevasse.mCoordinates[0] = {1, "0.000000", "16.000000"};
+        crevasse.mCoordinates[1] = {1, "-40.000000", "256.000000"};
+        crevasse.mCoordinates[2] = {1, "0.000000", "16.000000"};
+        crevasse.mChancePercent = "100.000000";
+        crevasse.mIterations = "16.000000";
+        iceCaves.push_back(std::move(crevasse));
+    }
     if (_featuresByBiome().find(BiomeIds::DAPPLED_FOREST) == _featuresByBiome().end())
         _featuresByBiome()[BiomeIds::DAPPLED_FOREST] = dappledForestFeatures(_featuresByBiome());
 
