@@ -759,6 +759,9 @@ void CustomContentRegistry::_loadPackItems(const std::string &packPath, ItemDefi
                 definition.mCreativeGroup = menuCategory->get("group")->string();
         }
 
+        // an unset minimum_critical_power is -1 from format 1.26.70, no critical hit at all
+        if (formatAtLeast(*root, 1, 26, 70))
+            definition.mMinimumCriticalPower = -1.0f;
         readItemComponents(definition, item->get("components"));
 
         if (definition.mIcon.empty())
