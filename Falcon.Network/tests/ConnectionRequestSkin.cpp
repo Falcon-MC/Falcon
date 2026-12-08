@@ -47,6 +47,21 @@ int main() {
         require(!skin.mPrimaryUser, "primary user flag set");
         require(skin.mProfileHash == "fixture-hash", "profile hash lost");
 
+        // an entry per "{}" would let a small compressed login allocate without bound
+        std::string flood = "{\"SkinId\":\"flood\",\"SkinImageWidth\":1,\"SkinImageHeight\":1,"
+                            "\"SkinData\":\"AAAA/w==\",\"AnimatedImageData\":[";
+        for (int index = 0; index < 5000; index++)
+            flood += "{},";
+        flood += "{}],\"PersonaPieces\":[";
+        for (int index = 0; index < 5000; index++)
+            flood += "{},";
+        flood += "{}]}";
+
+        ConnectionRequest flooded;
+        flooded.parse("", "e30." + base64(flood) + ".");
+        require(flooded.getSkin().mAnimations.size() == 32 && flooded.getSkin().mPersonaPieces.size() == 128,
+                "a login filled the skin with unbounded entries");
+
         LOG_INFO(LogAreaID::Network, "Login skin tests passed");
     } catch (const std::exception &error) {
         LOG_ERROR(LogAreaID::Network, "Login skin test failed: %s", error.what());
