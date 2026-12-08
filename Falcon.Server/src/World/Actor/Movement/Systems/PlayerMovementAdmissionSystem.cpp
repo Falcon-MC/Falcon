@@ -33,15 +33,13 @@ bool PlayerMovementAdmissionSystem::prepare(PlayerMovementContext &context) {
         context.player.getEffects().setMovementSpeedBonus(bonus);
     }
     // a simulated player has no client position to fall back on: the server always simulates it
-    if (!context.player.isSimulated() && !context.owner.getProperties().getMovementSimulation()) {
-        context.player.clearMovementSimulation();
-        return false;
-    }
+    const bool replayed = context.player.isSimulated() || context.owner.getProperties().getMovementSimulation();
 
     // only server state decides to skip: a server teleport keeps a movement change pending until acked, riding is
     // server state; the client's HandleTeleport and vehicle flags aren't trusted: one bit would let it go anywhere
     const bool riding = context.player.isRiding();
-    const bool skip = riding || context.player.isSleeping() || context.player.skipsForPendingMovementChange();
+    const bool skip = !replayed || riding || context.player.isSleeping()
+                      || context.player.skipsForPendingMovementChange();
     if (skip || !chunkLoaded(context.level, state.start)
         || !chunkLoaded(context.level, *context.prediction.feetPosition)) {
         // not replayed is not unchecked: an input claiming a place too far to reach in one step, a column the
