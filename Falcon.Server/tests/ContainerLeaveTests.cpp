@@ -12,6 +12,8 @@
 #include "World/Inventory/ItemStackNbt.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/Actor/ChestBlockActor.h"
+#include "World/Level/Block/Actor/FurnaceBlockActor.h"
+#include "World/Level/Block/Inventory/FurnaceInventory.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
@@ -200,6 +202,63 @@ namespace {
                 "a failed chunk save removed its chest from memory");
     }
 
+    // a window names a position: in another world the same position is another block, and stays untouched
+    void windowsStayInTheirWorld(ServerNetworkHandler &owner) {
+        World &world = owner.getWorlds().getDefault();
+        Level &overworld = world.getOverworld();
+        Level &nether = world.getLevel(DimensionType::Nether);
+        const Vector3i position(4, 100, 4);
+        overworld.setBlock(position, VanillaBlocks::fromIdentifier("minecraft:furnace")->toBlockState(), false);
+        FurnaceBlockActor &furnace = overworld.getBlockActors().getOrCreate<FurnaceBlockActor>(position);
+        ChestBlockActor &netherChest = nether.getBlockActors().getOrCreate<ChestBlockActor>(position);
+        netherChest.getContainer()->setContainerItem(0, owner.createItemStack("minecraft:diamond", 3));
+
+        const NetworkIdentifier id("window-world", 4012);
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 4012).first->second;
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.moveToLevel(overworld);
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.setPosition(Vector3f(4.5f, 100.0f, 2.5f));
+        InventoryManager &manager = player.getInventoryManager();
+        manager.attach(&player, &owner);
+
+        require(manager.onClientOpenFurnace(position, FurnaceKind::Furnace, ContainerType::Furnace),
+                "the furnace did not open");
+        ChestBlockActor &beside = overworld.getBlockActors().getOrCreate<ChestBlockActor>(Vector3i(5, 100, 4));
+        require(!manager.onClientOpenChest(beside.getPosition()) && beside.getViewerCount() == 0,
+                "a chest opened while the furnace window was open");
+
+        // moved without a close, as a client that keeps its window would be
+        player.moveToLevel(nether);
+        require(manager.getOpenFurnace() == nullptr, "the furnace window found a furnace in another world");
+        ItemStackRequestPacket nothing;
+        InventoryHandler::handleItemStackRequest(owner, id, player, nothing);
+        require(!manager.isFurnaceOpen(), "the furnace window stayed open in another world");
+        require(nether.getBlockActors().find<ChestBlockActor>(position) == &netherChest
+                        && netherChest.getContainer()->getContainerItem(0).mCount == 3,
+                "the furnace window replaced the block actor at its position in another world");
+        require(overworld.getBlockActors().find<FurnaceBlockActor>(position) == &furnace,
+                "leaving its world removed the furnace");
+        // the client never confirmed that close
+        manager.closeAllWindows();
+
+        player.moveToLevel(overworld);
+        const Vector3i chestPosition(4, 100, 6);
+        overworld.setBlock(chestPosition, VanillaBlocks::fromIdentifier("minecraft:chest")->toBlockState(), false);
+        ChestBlockActor &chest = overworld.getBlockActors().getOrCreate<ChestBlockActor>(chestPosition);
+        require(manager.onClientOpenChest(chest.getPosition()) && manager.getContainer() != nullptr,
+                "the chest did not open");
+        nether.getBlockActors().getOrCreate<ChestBlockActor>(chest.getPosition());
+        player.moveToLevel(nether);
+        require(manager.getContainer() == nullptr, "a chest window reached the chest at its position in another world");
+        player.moveToLevel(overworld);
+
+        owner.changePlayerLevel(player, nether, Vector3f(4.5f, 100.0f, 2.5f));
+        require(!manager.isContainerOpen() && chest.getViewerCount() == 0,
+                "changing dimension left the chest window open");
+        owner.getPlayers().erase(id);
+    }
+
     void run() {
         ServerNetworkHandler owner("Container leave", "", 1);
         Level &level = owner.getWorlds().getDefault().getOverworld();
@@ -321,6 +380,7 @@ namespace {
         inventoryRegistry(owner);
         liveInventoryTransfer(owner);
         doubleChestTracksBothChunks(owner);
+        windowsStayInTheirWorld(owner);
     }
 }
 

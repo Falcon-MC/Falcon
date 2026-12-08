@@ -47,6 +47,7 @@
 #include <algorithm>
 #include <cmath>
 #include <array>
+#include <random>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -125,10 +126,12 @@ void InventoryManager::attach(ServerPlayer *player, ServerNetworkHandler *owner)
     mMainInventoryWindowId = CONTAINER_ID_NONE;
     mCraftingTableWindowId = CONTAINER_ID_NONE;
     mCraftingTablePosition = Vector3i(0, 0, 0);
+    mCraftingTableLevel = nullptr;
     mAnvilWindowId = CONTAINER_ID_NONE;
     mAnvilPosition = Vector3i(0, 0, 0);
     mFurnaceWindowId = CONTAINER_ID_NONE;
     mFurnacePosition = Vector3i(0, 0, 0);
+    mFurnaceLevel = nullptr;
     mFurnaceKind = FurnaceKind::Furnace;
     mFurnaceContainerType = ContainerType::Furnace;
     mFurnaceBurnTime = 0;
@@ -140,6 +143,7 @@ void InventoryManager::attach(ServerPlayer *player, ServerNetworkHandler *owner)
     mHasPendingCloseWindow = false;
     mPendingCloseWindowId = CONTAINER_ID_NONE;
     mHasPendingOpenMainInventory = false;
+    rerollEnchantSeed();
 }
 
 int InventoryManager::_getNewWindowId() {
@@ -378,22 +382,29 @@ BlockActorStore *InventoryManager::_blockActors() const {
     return &mOwner->getLevelFor(*mPlayer).getBlockActors();
 }
 
+FurnaceBlockActor *InventoryManager::getOpenFurnace() const {
+    if (mPlayer == nullptr || mOwner == nullptr || !isFurnaceOpen())
+        return nullptr;
+
+    Level &level = mOwner->getLevelFor(*mPlayer);
+    return mFurnaceLevel == &level ? level.getBlockActors().find<FurnaceBlockActor>(mFurnacePosition) : nullptr;
+}
+
 void InventoryManager::_storeFurnaceState(bool clearLocal) {
-    BlockActorStore *blockActors = _blockActors();
-    if (mPlayer == nullptr || !isFurnaceOpen() || blockActors == nullptr) {
+    if (mPlayer == nullptr || !isFurnaceOpen()) {
         return;
     }
 
-    FurnaceBlockActor &state = blockActors->getOrCreate<FurnaceBlockActor>(mFurnacePosition);
-    state.mKind = mFurnaceKind;
+    // found, never created: by now the position may hold another block's actor, which creating one would replace
+    FurnaceBlockActor *state = getOpenFurnace();
     for (int slot = 0; slot < FurnaceInventory::SIZE; ++slot) {
         const ItemStack &local = mPlayer->getInventory().getFurnaceItem(slot);
         const ItemStack &observed = mFurnaceObservedItems[(size_t) slot];
-        if (!furnaceItemsEqual(local, observed)) {
-            state.mInventory.mItems[(size_t) slot] = local;
+        if (state != nullptr && !furnaceItemsEqual(local, observed)) {
+            state->mInventory.mItems[(size_t) slot] = local;
             if (slot == FurnaceInventory::SLOT_OUTPUT && !observed.isAir()
                 && (local.isAir() || local.mCount < observed.mCount))
-                _releaseFurnaceExperience(*mOwner, state);
+                _releaseFurnaceExperience(*mOwner, *state);
         }
         mFurnaceObservedItems[(size_t) slot] = local;
         if (clearLocal) {
@@ -718,12 +729,14 @@ void InventoryManager::tickFurnace(ServerNetworkHandler &owner) {
     }
 
     Level &level = owner.getLevelFor(*mPlayer);
-    if (!FurnaceBlock::matches(level.getBlockState(mFurnacePosition.x, mFurnacePosition.y, mFurnacePosition.z))) {
+    FurnaceBlockActor *furnace = getOpenFurnace();
+    if (furnace == nullptr
+        || !FurnaceBlock::matches(level.getBlockState(mFurnacePosition.x, mFurnacePosition.y, mFurnacePosition.z))) {
         onClientRemoveWindow(mFurnaceWindowId);
         return;
     }
 
-    FurnaceBlockActor &state = level.getBlockActors().getOrCreate<FurnaceBlockActor>(mFurnacePosition);
+    FurnaceBlockActor &state = *furnace;
     PlayerInventory &inventory = mPlayer->getInventory();
     const int previousBurn = mFurnaceBurnTime;
     const int previousMaxBurn = mFurnaceMaxBurnTime;
@@ -776,14 +789,13 @@ void InventoryManager::tickFurnace(ServerNetworkHandler &owner) {
 }
 
 void InventoryManager::loadFurnaceView() {
-    BlockActorStore *blockActors = _blockActors();
-    if (mPlayer == nullptr || !isFurnaceOpen() || blockActors == nullptr)
+    const FurnaceBlockActor *state = getOpenFurnace();
+    if (state == nullptr)
         return;
 
-    const FurnaceBlockActor &state = blockActors->getOrCreate<FurnaceBlockActor>(mFurnacePosition);
     for (int slot = 0; slot < FurnaceInventory::SIZE; ++slot) {
-        mPlayer->getInventory().setFurnaceItem(slot, state.mInventory.mItems[(size_t) slot]);
-        mFurnaceObservedItems[(size_t) slot] = state.mInventory.mItems[(size_t) slot];
+        mPlayer->getInventory().setFurnaceItem(slot, state->mInventory.mItems[(size_t) slot]);
+        mFurnaceObservedItems[(size_t) slot] = state->mInventory.mItems[(size_t) slot];
     }
 }
 
@@ -919,6 +931,7 @@ void InventoryManager::onCurrentWindowRemove() {
         if (mPluginWindow == closing) {
             _closeContainerWindow();
             mContainerWindowId = CONTAINER_ID_NONE;
+            mContainerLevel = nullptr;
         }
         return;
     }
@@ -931,12 +944,16 @@ void InventoryManager::onCurrentWindowRemove() {
         mTradeWindowId = CONTAINER_ID_NONE;
     } else if (mCraftingTableWindowId == currentWindowId) {
         mCraftingTableWindowId = CONTAINER_ID_NONE;
+        mCraftingTableLevel = nullptr;
+        // the client answers this close with its own, which no longer finds the table open
+        _returnCraftingTableItems();
     } else if (mAnvilWindowId == currentWindowId) {
         _closeAnvil();
         mAnvilWindowId = CONTAINER_ID_NONE;
     } else if (mFurnaceWindowId == currentWindowId) {
         _storeFurnaceState(true);
         mFurnaceWindowId = CONTAINER_ID_NONE;
+        mFurnaceLevel = nullptr;
         if (mOwner != nullptr && mPlayer != nullptr)
             mOwner->getScriptEngine().onBlockContainerClosed(mOwner->getLevelFor(*mPlayer), mFurnacePosition,
                                                              *mPlayer);
@@ -948,8 +965,29 @@ void InventoryManager::onCurrentWindowRemove() {
     } else if (mContainerWindowId == currentWindowId) {
         _closeContainerWindow();
         mContainerWindowId = CONTAINER_ID_NONE;
+        mContainerLevel = nullptr;
     } else {
         mMainInventoryWindowId = CONTAINER_ID_NONE;
+    }
+}
+
+bool InventoryManager::_hasOpenWindow() const {
+    return mMainInventoryWindowId != CONTAINER_ID_NONE || mCraftingTableWindowId != CONTAINER_ID_NONE
+           || mFurnaceWindowId != CONTAINER_ID_NONE || mAnvilWindowId != CONTAINER_ID_NONE
+           || mContainerWindowId != CONTAINER_ID_NONE || mTradeWindowId != CONTAINER_ID_NONE || mHasPendingCloseWindow;
+}
+
+void InventoryManager::_returnCraftingTableItems() {
+    if (mPlayer == nullptr || mOwner == nullptr)
+        return;
+
+    PlayerInventory &inventory = mPlayer->getInventory();
+    for (int slot = 0; slot < PlayerInventory::CRAFTING_TABLE_SIZE; ++slot) {
+        ItemStack item = inventory.getCraftingTableItem(slot);
+        if (item.isAir())
+            continue;
+        inventory.setCraftingTableItem(slot, ItemStack::air());
+        _returnToInventory(std::move(item));
     }
 }
 
@@ -1006,8 +1044,7 @@ bool InventoryManager::onClientOpenCraftingTable(const Vector3i &position) {
         return mCraftingTablePosition == position;
     }
 
-    if (mMainInventoryWindowId != CONTAINER_ID_NONE || mFurnaceWindowId != CONTAINER_ID_NONE
-        || mAnvilWindowId != CONTAINER_ID_NONE || mHasPendingCloseWindow) {
+    if (_hasOpenWindow()) {
         return false;
     }
 
@@ -1017,6 +1054,7 @@ bool InventoryManager::onClientOpenCraftingTable(const Vector3i &position) {
     const int windowId = _getNewWindowId();
     mCraftingTableWindowId = windowId;
     mCraftingTablePosition = position;
+    mCraftingTableLevel = mOwner == nullptr ? nullptr : &mOwner->getLevelFor(*mPlayer);
     mCurrentWindowType = ContainerType::Workbench;
 
     ContainerOpenPacket open;
@@ -1152,8 +1190,7 @@ bool InventoryManager::_openWorkbench(ContainerType type, const Vector3i &positi
     if (mAnvilWindowId != CONTAINER_ID_NONE)
         return mAnvilWindowType == type && mAnvilPosition == position && mWorkbenchLevel == level;
 
-    if (mMainInventoryWindowId != CONTAINER_ID_NONE || mCraftingTableWindowId != CONTAINER_ID_NONE
-        || mFurnaceWindowId != CONTAINER_ID_NONE || mContainerWindowId != CONTAINER_ID_NONE || mHasPendingCloseWindow)
+    if (_hasOpenWindow())
         return false;
 
     if (!_allowPluginOpen(position))
@@ -1362,19 +1399,25 @@ bool InventoryManager::openContainer(ContainerType type, const Vector3i &positio
     return true;
 }
 
-bool InventoryManager::refreshEnchantInput(const ItemStack &current, int32_t newSeed) {
+bool InventoryManager::refreshEnchantInput(const ItemStack &current) {
     const std::string identifier = current.isAir() || current.mDefinition == nullptr
                                            ? std::string()
                                            : current.mDefinition->getIdentifier();
 
-    if (identifier == mEnchantInputId && current.mCount == mEnchantInputCount && current.mDamage == mEnchantInputDamage)
+    // the tag too: an enchanted item of the same kind is another item, with no options of its own
+    if (identifier == mEnchantInputId && current.mCount == mEnchantInputCount
+        && current.mDamage == mEnchantInputDamage && current.mTag == mEnchantInputTag)
         return false;
 
     mEnchantInputId = identifier;
     mEnchantInputCount = current.mCount;
     mEnchantInputDamage = current.mDamage;
-    mEnchantSeed = newSeed;
+    mEnchantInputTag = current.mTag;
     return true;
+}
+
+void InventoryManager::rerollEnchantSeed() {
+    mEnchantSeed = (int32_t) std::random_device{}();
 }
 
 void InventoryManager::setEnchantOptions(std::vector<int32_t> enchantNetIds) {
@@ -1387,7 +1430,8 @@ bool InventoryManager::offersEnchant(int32_t enchantNetId, const ItemStack &inpu
         return false;
 
     return !input.isAir() && input.mDefinition != nullptr && input.mDefinition->getIdentifier() == mEnchantInputId
-           && input.mCount == mEnchantInputCount && input.mDamage == mEnchantInputDamage;
+           && input.mCount == mEnchantInputCount && input.mDamage == mEnchantInputDamage
+           && input.mTag == mEnchantInputTag;
 }
 
 void InventoryManager::clearEnchantOptions() {
@@ -1396,6 +1440,7 @@ void InventoryManager::clearEnchantOptions() {
     mEnchantInputId.clear();
     mEnchantInputCount = 0;
     mEnchantInputDamage = 0;
+    mEnchantInputTag = Tag();
 }
 
 void InventoryManager::refreshOpenContainer(const Vector3i &position) {
@@ -1410,13 +1455,14 @@ void InventoryManager::refreshOpenContainer(const Vector3i &position) {
 Container *InventoryManager::getContainer() {
     if (mPluginWindow != nullptr)
         return isContainerOpen() ? mPluginWindow.get() : nullptr;
-    if (mContainerActorId != -1) {
-        ServerActor *actor = mOwner == nullptr ? nullptr : mOwner->getActor(mContainerActorId);
-        return actor == nullptr || !isContainerOpen() ? nullptr : actor->getEntityContainer();
-    }
+    // the window names a position or an actor of the world it was opened in
     BlockActorStore *blockActors = _blockActors();
-    if (!isContainerOpen() || blockActors == nullptr)
+    if (blockActors == nullptr || !isContainerOpenIn(mOwner->getLevelFor(*mPlayer)))
         return nullptr;
+    if (mContainerActorId != -1) {
+        ServerActor *actor = mOwner->getActor(mContainerActorId);
+        return actor == nullptr ? nullptr : actor->getEntityContainer();
+    }
 
     BlockActor *blockActor = blockActors->find(mContainerPosition);
     if (blockActor == nullptr)
@@ -1443,6 +1489,24 @@ void InventoryManager::_touchColumn(const Vector3i &position) {
         mTouchedColumns.push_back(column);
 }
 
+bool InventoryManager::forgetTouchedColumn(const Level &level, int64_t column) {
+    const auto found = std::find(mTouchedColumns.begin(), mTouchedColumns.end(),
+                                 std::pair<const Level *, int64_t>(&level, column));
+    if (found == mTouchedColumns.end())
+        return false;
+
+    mTouchedColumns.erase(found);
+    return true;
+}
+
+bool InventoryManager::takeRequestBudget(int64_t tick) {
+    if (tick != mRequestBudgetTick) {
+        mRequestBudgetTick = tick;
+        mRequestsThisTick = 0;
+    }
+    return mRequestsThisTick++ < MAX_REQUESTS_PER_TICK;
+}
+
 bool InventoryManager::onClientOpenBlockContainer(const Vector3i &position, ContainerType type) {
     if (mPlayer == nullptr || mSender == nullptr)
         return false;
@@ -1450,8 +1514,7 @@ bool InventoryManager::onClientOpenBlockContainer(const Vector3i &position, Cont
     if (mContainerWindowId != CONTAINER_ID_NONE)
         return mContainerActorId == -1 && mContainerPosition == position;
 
-    if (mMainInventoryWindowId != CONTAINER_ID_NONE || mCraftingTableWindowId != CONTAINER_ID_NONE
-        || mFurnaceWindowId != CONTAINER_ID_NONE || mAnvilWindowId != CONTAINER_ID_NONE || mHasPendingCloseWindow)
+    if (_hasOpenWindow())
         return false;
 
     BlockActorStore *blockActors = _blockActors();
@@ -1462,6 +1525,7 @@ bool InventoryManager::onClientOpenBlockContainer(const Vector3i &position, Cont
     const int windowId = _getNewWindowId();
     mContainerWindowId = windowId;
     mContainerPosition = position;
+    mContainerLevel = &mOwner->getLevelFor(*mPlayer);
     mCurrentWindowType = type;
     _touchColumn(position);
 
@@ -1512,12 +1576,12 @@ bool InventoryManager::openEntityContainer(ServerActor &actor, ContainerType typ
         return false;
     if (mContainerWindowId != CONTAINER_ID_NONE)
         return mContainerActorId == actor.getUniqueId();
-    if (mMainInventoryWindowId != CONTAINER_ID_NONE || mCraftingTableWindowId != CONTAINER_ID_NONE
-        || mFurnaceWindowId != CONTAINER_ID_NONE || mAnvilWindowId != CONTAINER_ID_NONE || mHasPendingCloseWindow)
+    if (_hasOpenWindow())
         return false;
 
     const int windowId = _getNewWindowId();
     mContainerWindowId = windowId;
+    mContainerLevel = &mOwner->getLevelFor(*mPlayer);
     mContainerActorId = actor.getUniqueId();
     const Vector3f &position = actor.getPosition();
     mContainerPosition = Vector3i((int32_t) std::floor(position.x), (int32_t) std::floor(position.y),
@@ -1551,6 +1615,7 @@ int InventoryManager::openPluginWindow(std::shared_ptr<Container> container, Con
     mContainerWindowId = windowId;
     mContainerActorId = actorId;
     mContainerPosition = position;
+    mContainerLevel = nullptr;
     mCurrentWindowType = type;
     mPluginWindow = std::move(container);
     mPluginWindowClosed = std::move(onClosed);
@@ -1617,8 +1682,7 @@ bool InventoryManager::onClientOpenChest(const Vector3i &position) {
     if (mContainerWindowId != CONTAINER_ID_NONE)
         return mContainerActorId == -1 && mContainerPosition == position;
 
-    if (mMainInventoryWindowId != CONTAINER_ID_NONE || mCraftingTableWindowId != CONTAINER_ID_NONE
-        || mFurnaceWindowId != CONTAINER_ID_NONE || mAnvilWindowId != CONTAINER_ID_NONE || mHasPendingCloseWindow)
+    if (_hasOpenWindow())
         return false;
 
     BlockActorStore *blockActors = _blockActors();
@@ -1629,6 +1693,7 @@ bool InventoryManager::onClientOpenChest(const Vector3i &position) {
     const int windowId = _getNewWindowId();
     mContainerWindowId = windowId;
     mContainerPosition = position;
+    mContainerLevel = &mOwner->getLevelFor(*mPlayer);
     mCurrentWindowType = ContainerType::Container;
     _touchColumn(position);
 
@@ -1730,7 +1795,9 @@ void InventoryManager::_animateBarrel(const Vector3i &position, bool open) {
 
 void InventoryManager::_closeBlockContainer() {
     BlockActorStore *blockActors = _blockActors();
-    BlockActor *blockActor = blockActors == nullptr ? nullptr : blockActors->find(mContainerPosition);
+    // another world: the block at that position there never counted this viewer
+    BlockActor *blockActor = blockActors == nullptr || mContainerLevel != &mOwner->getLevelFor(*mPlayer)
+                                     ? nullptr : blockActors->find(mContainerPosition);
     if (blockActor == nullptr)
         return;
     if (mOwner != nullptr && mPlayer != nullptr)
@@ -1782,8 +1849,7 @@ bool InventoryManager::onClientOpenFurnace(const Vector3i &position, FurnaceKind
     if (mFurnaceWindowId != CONTAINER_ID_NONE) {
         return mFurnacePosition == position;
     }
-    if (mMainInventoryWindowId != CONTAINER_ID_NONE || mCraftingTableWindowId != CONTAINER_ID_NONE
-        || mAnvilWindowId != CONTAINER_ID_NONE || mHasPendingCloseWindow) {
+    if (_hasOpenWindow()) {
         return false;
     }
 
@@ -1794,6 +1860,7 @@ bool InventoryManager::onClientOpenFurnace(const Vector3i &position, FurnaceKind
     const int windowId = _getNewWindowId();
     mFurnaceWindowId = windowId;
     mFurnacePosition = position;
+    mFurnaceLevel = &mOwner->getLevelFor(*mPlayer);
     _touchColumn(position);
     mFurnaceKind = kind;
     mFurnaceContainerType = type;
@@ -1839,7 +1906,8 @@ void InventoryManager::onClientOpenMainInventory() {
     }
 
     if (mCraftingTableWindowId != CONTAINER_ID_NONE || mContainerWindowId != CONTAINER_ID_NONE
-        || mFurnaceWindowId != CONTAINER_ID_NONE || mAnvilWindowId != CONTAINER_ID_NONE) {
+        || mFurnaceWindowId != CONTAINER_ID_NONE || mAnvilWindowId != CONTAINER_ID_NONE
+        || mTradeWindowId != CONTAINER_ID_NONE) {
         mHasPendingOpenMainInventory = true;
         onCurrentWindowRemove();
         return;
@@ -1877,6 +1945,7 @@ void InventoryManager::onClientRemoveWindow(int windowId) {
 
     if (windowId == mCraftingTableWindowId) {
         mCraftingTableWindowId = CONTAINER_ID_NONE;
+        mCraftingTableLevel = nullptr;
     }
 
     if (windowId == mAnvilWindowId) {
@@ -1892,10 +1961,12 @@ void InventoryManager::onClientRemoveWindow(int windowId) {
     if (windowId == mContainerWindowId) {
         _closeContainerWindow();
         mContainerWindowId = CONTAINER_ID_NONE;
+        mContainerLevel = nullptr;
     }
     if (windowId == mFurnaceWindowId) {
         _storeFurnaceState(true);
         mFurnaceWindowId = CONTAINER_ID_NONE;
+        mFurnaceLevel = nullptr;
         if (mOwner != nullptr && mPlayer != nullptr)
             mOwner->getScriptEngine().onBlockContainerClosed(mOwner->getLevelFor(*mPlayer), mFurnacePosition,
                                                              *mPlayer);
