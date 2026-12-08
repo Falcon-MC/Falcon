@@ -196,8 +196,21 @@ private:
     unsigned int mSignalSubscription = 0;
     std::unordered_map<std::string, std::weak_ptr<rtc::PeerConnection>> mNegotiating;
     std::unordered_map<std::string, std::weak_ptr<nethernet::Connection>> mNegotiatingConnections;
-    std::unordered_map<std::string, std::vector<std::string>> mBufferedCandidates;
-    std::vector<std::thread> mNegotiationThreads;
+    // candidates that came before their offer; dropped at the deadline when no offer follows
+    struct BufferedCandidates {
+        std::vector<std::string> mCandidates;
+        std::chrono::steady_clock::time_point mDeadline;
+    };
+
+    std::unordered_map<std::string, BufferedCandidates> mBufferedCandidates;
+
+    struct NegotiationThread {
+        std::thread mThread;
+        // set as the thread's last step: it can then be joined without waiting
+        std::shared_ptr<std::atomic<bool>> mDone;
+    };
+
+    std::vector<NegotiationThread> mNegotiationThreads;
 
     unsigned long long mNextConnectionID;
     bool mIsServer;
