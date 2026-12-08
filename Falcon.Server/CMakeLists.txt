@@ -465,6 +465,7 @@ if(FALCON_BUILD_EMBEDDED_TESTS)
     falcon_add_test(block-placement-filter FalconBlockPlacementFilterTests tests/BlockPlacementFilterTests.cpp)
     falcon_add_test(block-ticking-queue FalconBlockTickingQueueTests tests/BlockTickingQueueTests.cpp)
     falcon_add_test(signaling-properties FalconSignalingPropertiesTests tests/SignalingPropertiesTests.cpp)
+    falcon_add_test(server-performance-warning FalconServerPerformanceWarningTests tests/ServerPerformanceWarningTests.cpp)
     falcon_add_test(fluid-parity FalconFluidParityTests tests/FluidParityTests.cpp
             TIMEOUT 300 ARGS platform drain stairs twosrc twosrcair hole hole2 holefar waterfall ledge still placeflow
             lavaplat lavawater basalt drops waterlog waterlogout waterlogslab sourceabove netherlava ~sponge@41
