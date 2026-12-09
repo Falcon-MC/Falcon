@@ -15,7 +15,7 @@ float ArmorProtection::apply(const ItemStack *armor, size_t count, float amount,
                             || deathMessageKey == "death.attack.inFire";
     const bool fallDamage = deathMessageKey == "death.fell.accident.generic";
     const bool explosionDamage = deathMessageKey == "death.attack.explosion";
-    const bool projectileDamage = deathMessageKey == "death.attack.arrow";
+    const bool projectileDamage = deathMessageKey == "death.attack.arrow" || deathMessageKey == "death.attack.trident";
     const bool armorDamage = isReducedByArmor(deathMessageKey);
 
     int armorPoints = 0;
