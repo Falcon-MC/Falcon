@@ -1205,7 +1205,8 @@ namespace {
         JSValue released = ScriptEntityStorage::release(*api, storage, uniqueId, *level, position,
                                                         [&storage, &bucket](Tag saved) {
                                                             storage.add(bucket, std::move(saved));
-                                                        });
+                                                        },
+                                                        true);
         if (!JS_IsException(released))
             storage.save(data->mTag);
         return released;

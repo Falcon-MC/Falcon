@@ -2158,7 +2158,8 @@ JSValue ScriptEntityStorage::store(ScriptApi &api, BlockEntityStorage &storage, 
 }
 
 JSValue ScriptEntityStorage::release(ScriptApi &api, BlockEntityStorage &storage, int64_t uniqueId, Level &level,
-                                     const Vector3f &position, const std::function<void(Tag)> &putBack) {
+                                     const Vector3f &position, const std::function<void(Tag)> &putBack,
+                                     bool atPosition) {
     const std::string bucket = api.scriptModuleUuid();
     const std::vector<Tag> *entities = storage.bucket(bucket);
     const Tag *stored = nullptr;
@@ -2175,7 +2176,12 @@ JSValue ScriptEntityStorage::release(ScriptApi &api, BlockEntityStorage &storage
     // out of the bucket before the spawn: its after event runs script that can reach the storage again
     Tag taken;
     storage.take(bucket, uniqueId, taken);
-    ServerActor *released = StoredActor::restore(api.host(), level, identifier, saved, position);
+    // the save's own position wins over the spawn point unless the release names a location
+    ServerActor *released = StoredActor::restore(api.host(), level, identifier, saved, position,
+                                                 [&position, atPosition](ServerActor &spawned) {
+                                                     if (atPosition)
+                                                         spawned.setPosition(position);
+                                                 });
     if (released == nullptr) {
         putBack(std::move(taken));
         return error(api, BlockEntityStorage::Result::SpawnFailed);

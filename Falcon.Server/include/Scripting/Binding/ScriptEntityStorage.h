@@ -43,9 +43,9 @@ namespace ScriptEntityStorage {
     JSValue store(ScriptApi &api, BlockEntityStorage &storage, Actor &actor);
 
     // the stored entity leaves the bucket, then spawns at position; a spawn that fails hands the save to putBack
-    // and throws
+    // and throws. atPosition: placed at position even where its save says otherwise, as a release to a location
     JSValue release(ScriptApi &api, BlockEntityStorage &storage, int64_t uniqueId, Level &level,
-                    const Vector3f &position, const std::function<void(Tag)> &putBack);
+                    const Vector3f &position, const std::function<void(Tag)> &putBack, bool atPosition = false);
 
     // into the destination's bucket of the same module without passing through the world; destination is another
     // storage

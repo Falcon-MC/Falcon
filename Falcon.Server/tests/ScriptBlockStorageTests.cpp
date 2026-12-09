@@ -81,7 +81,8 @@ const fail = (f) => { try { f(); return "ok"; } catch (e) { return e.name + ":" 
 const dimension = () => world.getDimension("overworld");
 const at = (x, z) => dimension().getBlock({ x, y: 100, z });
 const where = (x, y, z) => ({ dimension: dimension(), x, y, z });
-const jarItem = new ItemStack("test:jar");
+// made in the event handler, once the world runs
+let jarItem;
 
 system.afterEvents.scriptEventReceive.subscribe((event) => {
     if (event.id === "storage:store") {
@@ -124,6 +125,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
             jar.totalSize(), pigs() - before].join("|");
         save();
     } else if (event.id === "storage:item") {
+        jarItem = new ItemStack("test:jar");
         const storage = jarItem.getComponent("block_entity_storage");
         r.itemComponent = [storage instanceof ItemBlockEntityStorageComponent, storage.typeId,
             ItemBlockEntityStorageComponent.componentId, storage.size(), storage.totalSize(),
