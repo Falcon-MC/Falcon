@@ -175,6 +175,82 @@ namespace {
 
         EntityDefinitions::loadPacks({});
     }
+
+    // the 1.26.70 fields: how far toward the target and how much spread, and whether water may be landed in
+    void targetDistanceAndLiquid(const std::filesystem::path &directory) {
+        const auto packRoot = directory / "teleport-fields-pack";
+        std::filesystem::create_directories(packRoot / "entities");
+        std::ofstream(packRoot / "entities" / "teleport.json") << R"({
+            "minecraft:entity": {
+                "description": {"identifier": "test:teleport_fields"},
+                "component_groups": {
+                    "toward": {"minecraft:teleport": {
+                        "light_teleport_chance": 0, "dark_teleport_chance": 0, "random_teleports": false,
+                        "target_distance": 1, "target_teleport_chance": 1,
+                        "target_teleport_distance": [4, 4], "target_teleport_offset": [0, 0, 0],
+                        "on_teleport_sound": "undefined"
+                    }},
+                    "dry": {"minecraft:teleport": {
+                        "light_teleport_chance": 0, "dark_teleport_chance": 0, "random_teleports": false,
+                        "random_teleport_cube": [0, 0, 0]
+                    }},
+                    "wet": {"minecraft:teleport": {
+                        "light_teleport_chance": 0, "dark_teleport_chance": 0, "random_teleports": false,
+                        "random_teleport_cube": [0, 0, 0], "can_teleport_into_liquid": true
+                    }}
+                }
+            }
+        })";
+        BehaviorPack pack;
+        pack.mPath = packRoot.string();
+        EntityDefinitions::loadPacks({pack});
+
+        {
+            ServerNetworkHandler owner("Teleport fields", "", 1);
+            Level &level = owner.getWorlds().getDefault().getOverworld();
+            for (int32_t x = -1; x <= 0; x++) {
+                for (int32_t z = -1; z <= 1; z++)
+                    level.insertChunk(LevelChunk(x, z)).setPopulated(true);
+            }
+            for (int32_t x = -8; x <= 8; ++x) {
+                for (int32_t z = -8; z <= 24; ++z)
+                    level.setBlockState(x, 60, z, BlockState("minecraft:stone"));
+            }
+
+            CowActor cow(601, "test:teleport_fields");
+            cow.getAttributes() = ActorAttributes::createActorDefaults();
+            const Vector3f from(0.5f, 61.0f, 0.5f);
+            cow.setPosition(from);
+            cow.moveToLevel(level);
+            cow.addComponentGroup("toward");
+            auto *target = owner.spawnActor(level, "minecraft:pig", Vector3f(0.5f, 61.0f, 16.5f));
+            require(target != nullptr, "the teleport target did not spawn");
+            cow.setTarget(owner, target->getRuntimeId());
+
+            MobTeleport teleport;
+            teleport.tick(owner, cow);
+            // the step follows the line from the target's eye to the middle of the mob
+            const float dy = from.y + cow.getSize().mHeight * 0.5f - (61.0f + target->getSize().mHeight * 0.85f);
+            const float dz = from.z - 16.5f;
+            const float length = std::sqrt(dy * dy + dz * dz);
+            const Vector3f moved = cow.getPosition();
+            require(moved.x == 0.5f && moved.y == 61.0f && std::fabs(moved.z - (from.z - dz / length * 4.0f)) < 0.001f,
+                    "the mob did not step the target_teleport_distance toward its target, without offset");
+            cow.clearTarget();
+            cow.removeComponentGroup("toward");
+
+            level.setBlockState(0, 61, 0, BlockState("minecraft:water"));
+            cow.setPosition(from);
+            cow.addComponentGroup("dry");
+            require(!cow.randomTeleport(owner) && cow.getPosition() == from, "the mob teleported into water");
+            cow.removeComponentGroup("dry");
+            cow.addComponentGroup("wet");
+            require(cow.randomTeleport(owner) && cow.getPosition() == from,
+                    "can_teleport_into_liquid did not allow the water");
+        }
+
+        EntityDefinitions::loadPacks({});
+    }
 }
 
 int main() {
@@ -190,6 +266,7 @@ int main() {
         EntityDefinitions::initialize();
         dodge(directory);
         randomCountdownFollowsTheActor(directory);
+        targetDistanceAndLiquid(directory);
         std::cout << "enderman teleport checks passed\n";
     } catch (const std::exception &error) {
         std::cout << error.what() << '\n';

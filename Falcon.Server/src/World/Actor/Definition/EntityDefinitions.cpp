@@ -9,6 +9,7 @@
 #include "World/Actor/Definition/EntityFilter.h"
 #include "World/Actor/Mob/MobEquipment.h"
 #include "World/Actor/Movement/PushableByEntity.h"
+#include "World/Level/LevelSoundEventIds.h"
 #include "EntityDefinitionsJson.h"
 
 #include <algorithm>
@@ -615,6 +616,23 @@ namespace {
                                                      number(cube->mArray[1].get()).value_or(teleport.mRandomCube.y),
                                                      number(cube->mArray[2].get()).value_or(teleport.mRandomCube.z));
                 }
+                if (const auto *range = data.get("target_teleport_distance");
+                    range != nullptr && range->isArray() && range->mArray.size() >= 2) {
+                    teleport.mTargetMinimumDistance =
+                            number(range->mArray[0].get()).value_or(teleport.mTargetMinimumDistance);
+                    teleport.mTargetMaximumDistance =
+                            number(range->mArray[1].get()).value_or(teleport.mTargetMaximumDistance);
+                }
+                if (const auto *offset = data.get("target_teleport_offset");
+                    offset != nullptr && offset->isArray() && offset->mArray.size() >= 3) {
+                    const Vector3f fallback = teleport.mTargetOffset;
+                    teleport.mTargetOffset = Vector3f(number(offset->mArray[0].get()).value_or(fallback.x),
+                                                       number(offset->mArray[1].get()).value_or(fallback.y),
+                                                       number(offset->mArray[2].get()).value_or(fallback.z));
+                }
+                if (const auto *sound = data.get("on_teleport_sound"); sound != nullptr && sound->isString())
+                    teleport.mSound = LevelSoundEventIds::fromName(sound->mString);
+                teleport.mIntoLiquid = boolean(data.get("can_teleport_into_liquid"), false);
                 break;
             }
             case ComponentId::EntitySensor:
