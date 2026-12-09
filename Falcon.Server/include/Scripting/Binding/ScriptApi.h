@@ -549,9 +549,10 @@ public:
     // WorldSoundOptions, or PlayerSoundOptions without isBroadcast; an exception value when refused, undefined otherwise
     JSValue readSoundOptions(JSValueConst options, ScriptSoundOptions &read, bool world);
 
-    // the SoundInstance; recipient: Player.playSound's player, null for every player in the level
+    // the SoundInstance; recipient: Player.playSound's player, null for every player in the level; attached: the
+    // entity the sound follows, null for a sound that stays where it is
     JSValue playSound(Level &level, ServerPlayer *recipient, const std::string &eventId, const Vector3f &position,
-                      const ScriptSoundOptions &options);
+                      const ScriptSoundOptions &options, const ScriptEntityRef *attached = nullptr);
 
     JSValue soundDefinitionRegistry() const {
         return mSoundDefinitionRegistry;
