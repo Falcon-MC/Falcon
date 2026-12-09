@@ -1546,10 +1546,10 @@ void CustomContentRegistry::_loadPackBlocks(const std::string &packPath, ItemDef
 
             const json::Value *neighbor = components->get("minecraft:neighbor_change");
             if (neighbor != nullptr) {
-                // BlockDefinitionNeighborChangeValidate: the document fails without the experiment
-                if (!mUpcomingCreatorFeatures) {
+                // released from the experiment for format 1.26.60; an older document still needs it
+                if (!mUpcomingCreatorFeatures && !formatAtLeast(*root, 1, 26, 60)) {
                     LOG_ERROR(LogAreaID::Script,
-                              "To use 'minecraft:neighbor_change', experimental creator features are required");
+                              "Format version 1.26.60 is at least required to use minecraft:neighbor_change");
                     continue;
                 }
                 if (!readNeighborDirections(*neighbor, definition.mNeighborDirections)) {
@@ -1604,16 +1604,16 @@ void CustomContentRegistry::_loadPackBlocks(const std::string &packPath, ItemDef
 
             const json::Value *vibration = components->get("minecraft:vibration_properties");
             if (vibration != nullptr) {
-                // the document fails without the experiment
-                if (!mUpcomingCreatorFeatures) {
+                // released from the experiment for format 1.26.60, its fields lost their can_ prefix
+                if (!mUpcomingCreatorFeatures && !formatAtLeast(*root, 1, 26, 60)) {
                     LOG_ERROR(LogAreaID::Script,
-                              "To use 'minecraft:vibration_properties', experimental creator features are required");
+                              "Format version 1.26.60 is at least required to use minecraft:vibration_properties");
                     continue;
                 }
-                const json::Value *dampen = vibration->get("can_dampen_vibrations");
+                const json::Value *dampen = vibration->get("dampen_vibrations");
                 if (dampen != nullptr)
                     definition.mCanDampenVibrations = dampen->boolean(false);
-                const json::Value *occlude = vibration->get("can_occlude_vibrations");
+                const json::Value *occlude = vibration->get("occlude_vibrations");
                 if (occlude != nullptr)
                     definition.mCanOccludeVibrations = occlude->boolean(false);
             }

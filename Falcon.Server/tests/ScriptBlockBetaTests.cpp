@@ -73,6 +73,15 @@ namespace {
   }
 })JSON";
 
+    // from format 1.26.60 the component needs no experiment
+    const char *const RELEASED_WATCHER_BLOCK = R"JSON({
+  "format_version": "1.26.60",
+  "minecraft:block": {
+    "description": { "identifier": "test:released_watcher" },
+    "components": { "minecraft:neighbor_change": { "neighbor_directions": ["down"] } }
+  }
+})JSON";
+
     const char *const SCRIPT = R"JS(
 import { world, system, BlockComponentNamedTickEvent, BlockComponentNeighborChangedAfterEvent }
     from "@minecraft/server";
@@ -191,17 +200,20 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         return player;
     }
 
-    // without upcoming_creator_features the game rejects a block using minecraft:neighbor_change
+    // before format 1.26.60 the game rejects a block using minecraft:neighbor_change without the experiment
     void checkNeighborChangeNeedsExperiment(const std::filesystem::path &directory) {
         const std::filesystem::path packs = directory / "gated";
         writePack(packs, "gated", "");
         writeFile(packs / "gated" / "blocks" / "watcher.json", WATCHER_BLOCK);
+        writeFile(packs / "gated" / "blocks" / "released_watcher.json", RELEASED_WATCHER_BLOCK);
         ServerNetworkHandler probe("Script block beta gate", "", 1);
         BehaviorPackManager manager;
         manager.discover(packs.string());
         CustomContentRegistry &registry = CustomContentRegistry::getInstance();
         registry.load(manager, probe.getItemDefinitions(), probe.getBlockDefinitions());
         require(registry.findBlock("test:watcher") == nullptr, "a neighbor_change block loaded without the experiment");
+        require(registry.neighborDirectionsOf("test:released_watcher") == (1 << 0),
+                "a 1.26.60 neighbor_change block needed the experiment or lost its directions");
         registry.reset();
         registry.setUpcomingCreatorFeatures(true);
         registry.load(manager, probe.getItemDefinitions(), probe.getBlockDefinitions());

@@ -46,7 +46,16 @@ namespace {
   "format_version": "1.21.90",
   "minecraft:block": {
     "description": { "identifier": "test:dampener" },
-    "components": { "minecraft:vibration_properties": { "can_dampen_vibrations": true } }
+    "components": { "minecraft:vibration_properties": { "dampen_vibrations": true } }
+  }
+})JSON";
+
+    // from format 1.26.60 the component needs no experiment
+    const char *const RELEASED_DAMPENER_BLOCK = R"JSON({
+  "format_version": "1.26.60",
+  "minecraft:block": {
+    "description": { "identifier": "test:released_dampener" },
+    "components": { "minecraft:vibration_properties": { "occlude_vibrations": true } }
   }
 })JSON";
 
@@ -121,11 +130,12 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         require(actual == wanted, std::string(key) + ": expected \"" + wanted + "\", got \"" + actual + "\"");
     }
 
-    // without upcoming_creator_features the game rejects a block using minecraft:vibration_properties
+    // before format 1.26.60 the game rejects a block using minecraft:vibration_properties without the experiment
     void checkVibrationNeedsExperiment(const std::filesystem::path &directory) {
         const std::filesystem::path packs = directory / "gated";
         writePack(packs, "gated", "");
         writeFile(packs / "gated" / "blocks" / "dampener.json", DAMPENER_BLOCK);
+        writeFile(packs / "gated" / "blocks" / "released_dampener.json", RELEASED_DAMPENER_BLOCK);
         ServerNetworkHandler probe("Script block recipe gate", "", 1);
         BehaviorPackManager manager;
         manager.discover(packs.string());
@@ -134,13 +144,16 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         registry.setUpcomingCreatorFeatures(false);
         registry.load(manager, probe.getItemDefinitions(), probe.getBlockDefinitions());
         require(registry.findBlock("test:dampener") == nullptr,
-                "a vibration_properties block loaded without the experiment");
+                "a 1.21.90 vibration_properties block loaded without the experiment");
+        const CustomBlockDefinition *released = registry.findBlock("test:released_dampener");
+        require(released != nullptr && !released->mCanDampenVibrations && released->mCanOccludeVibrations,
+                "a 1.26.60 vibration_properties block needed the experiment or lost occlude_vibrations");
         registry.reset();
         registry.setUpcomingCreatorFeatures(true);
         registry.load(manager, probe.getItemDefinitions(), probe.getBlockDefinitions());
         const CustomBlockDefinition *dampener = registry.findBlock("test:dampener");
         require(dampener != nullptr && dampener->mCanDampenVibrations && !dampener->mCanOccludeVibrations,
-                "can_dampen_vibrations and the default can_occlude_vibrations were not read");
+                "dampen_vibrations and the default occlude_vibrations were not read");
         registry.reset();
     }
 
