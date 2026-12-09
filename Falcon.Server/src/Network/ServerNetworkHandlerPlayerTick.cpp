@@ -42,7 +42,8 @@ namespace {
 
         const auto riderEntity = player.getLevelEntity();
         const auto vehicleEntity = std::as_const(*vehicle).getLevelEntity();
-        if (!riderEntity || !vehicleEntity || riderEntity.registry() != vehicleEntity.registry())
+        if (!riderEntity || !vehicleEntity || riderEntity.registry() != vehicleEntity.registry()
+            || !player.sharesLevelWith(*vehicle))
             return nullptr;
 
         if (vehicleEntity.any_of<BoatFlagComponent, MinecartFlagComponent>()) {
@@ -132,17 +133,18 @@ ServerNetworkHandler::PlayerMovementInputResult ServerNetworkHandler::_consumePl
         applyFlightRequests(false);
 
         const auto entity = player.getLevelEntity();
+        const DimensionType dimension = player.getDimension();
         const bool wasRiding = player.isRiding();
         MovementHandler::handlePlayerAuthInput(*this, player.getNetworkIdentifier(), player, *packet);
         committed = _applyPendingPlayerMove(player);
         const Vector3f position = player.getPosition();
         applyFlightRequests(true);
 
-        if (committed && entity && entity == player.getLevelEntity() && position == player.getPosition()
-            && !wasRiding && !player.isRiding() && !player.isSpectator()) {
+        if (committed && entity && entity == player.getLevelEntity() && dimension == player.getDimension()
+            && position == player.getPosition() && !wasRiding && !player.isRiding() && !player.isSpectator()) {
             entity.emplace_or_replace<PlayerPushRequestComponent>(mCurrentTick, position);
             mPostMovePlayerPushes.push_back({player.getNetworkIdentifier(),
-                                            {player.getUniqueId(), entity.registry(), entity.entity()}});
+                                            {player.getUniqueId(), entity.registry(), entity.entity(), dimension}});
         }
     }
 
@@ -171,6 +173,7 @@ void ServerNetworkHandler::_tickPlayerMovementCatchup() {
             return nullptr;
         const auto entity = mount->getLevelEntity();
         return entity && entity.registry() == queued.mRegistry && entity.entity() == queued.mEntity
+                               && mount->getDimension() == queued.mDimension
                        ? mount : nullptr;
     };
     mNetworkHandler->cork();
@@ -190,7 +193,7 @@ void ServerNetworkHandler::_tickPlayerMovementCatchup() {
                 if (mount == nullptr)
                     return true;
                 const auto entity = mount->getLevelEntity();
-                vehicle = {mount->getUniqueId(), entity.registry(), entity.entity()};
+                vehicle = {mount->getUniqueId(), entity.registry(), entity.entity(), mount->getDimension()};
                 stagesBoatInput = entity.all_of<BoatFlagComponent>()
                                   && mount->getPassengers().front() == player->getUniqueId();
                 if (stagesBoatInput)

@@ -334,7 +334,8 @@ namespace {
             first.get<MobBreathingComponent>().mAirSupply = -4;
             auto &nether = arena.mOwner.getWorlds().getDefault().getLevel(DimensionType::Nether);
             actor.moveToLevel(nether);
-            require(!first && actor.getAirSupply() == -4, "transfer lost the registry air supply");
+            require(first && actor.getLevelEntity() == first && actor.getAirSupply() == -4,
+                    "a dimension change in the world replaced the entity or lost the air supply");
             require(lifetime.use_count() == 1
                             && actor.getLevelEntity().get<MobDefinitionComponent>().mState == lifetime.lock()
                             && &actor.getComponents() == &componentView && actor.getDefinition() == definition,

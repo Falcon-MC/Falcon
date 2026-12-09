@@ -392,7 +392,8 @@ namespace {
         const int64_t uniqueId = sheep.getUniqueId();
         const entt::handle first = sheep.getLevelEntity();
         arena.mOwner.changeActorLevel(sheep, nether, Vector3f(64.5f, 64.0f, 0.5f));
-        require(!first && sheep.getLevelEntity().registry() == &nether.getActorRegistry(),
+        require(sheep.getLevelEntity() == first && sheep.getDimension() == DimensionType::Nether
+                        && sheep.getLevelEntity().registry() == &nether.getActorRegistry(),
                 "the pending cull did not bind the sheep to its destination");
         const std::vector<Tag> stored = nether.loadEntities(4, 0);
         require(stored.size() == 1 && stored.front().getLong("UniqueID", -1) == uniqueId,

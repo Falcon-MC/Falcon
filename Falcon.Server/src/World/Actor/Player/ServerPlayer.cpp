@@ -1070,7 +1070,7 @@ Tag ServerPlayer::saveNbt(const std::string &levelName) const {
     data.putInt(TAG_AIR, mAirSupply);
     mWardenSpawnTracker.save(data);
     data.putString(TAG_LEVEL, levelName);
-    data.putInt("DimensionId", Dimension::toId(mDimension));
+    data.putInt("DimensionId", Dimension::toId(getDimension()));
     data.putInt(TAG_GAME_MODE, mGameType);
     data.putInt(TAG_TIME_SINCE_REST, mTimeSinceRest);
     data.putBool("HasSeenCredits", mSeenEndCredits);
