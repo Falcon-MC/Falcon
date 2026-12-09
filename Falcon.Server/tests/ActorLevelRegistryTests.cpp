@@ -15,10 +15,14 @@
 #include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/Component/ActorPortalComponent.h"
 #include "World/Actor/Component/ActorTagsComponent.h"
+#include "World/Actor/Component/BlockMovementSlowdownMultiplierComponent.h"
 #include "World/Actor/Component/ActorRideComponent.h"
 #include "World/Actor/Component/ActorRotationComponent.h"
 #include "World/Actor/Component/DimensionTypeComponent.h"
+#include "World/Actor/Component/FallDistanceComponent.h"
+#include "World/Actor/Component/HorizontalCollisionFlagComponent.h"
 #include "World/Actor/Component/MobBodyRotationComponent.h"
+#include "World/Actor/Component/OnGroundFlagComponent.h"
 #include "World/Actor/Mob/Component/PostMoveMobAiRequestComponent.h"
 #include "World/Actor/Misc/ExperienceOrbActor.h"
 #include "World/Actor/Misc/PaintingActor.h"
@@ -115,9 +119,17 @@ namespace {
             actor.updateFallDistance();
             const Vector3f stuckMultiplier(0.25f, 0.5f, 0.75f);
             actor.makeStuckInBlock(stuckMultiplier);
-            first.get<ActorCollisionStateComponent>().mHorizontalCollision = true;
-            require(actor.hasHorizontalCollision() && first.get<ActorCollisionStateComponent>().mFallDistance == 4.0f,
-                    "the facade did not use the registry's collision state");
+            first.emplace<HorizontalCollisionFlagComponent>();
+            require(actor.hasHorizontalCollision() && first.all_of<OnGroundFlagComponent>()
+                            && first.get<FallDistanceComponent>().mFallDistance == 4.0f
+                            && first.get<BlockMovementSlowdownMultiplierComponent>().mMultiplier == stuckMultiplier,
+                    "the accessors did not use the registry's collision components");
+            actor.setHorizontalCollision(false);
+            actor.setOnGround(false);
+            require(!first.any_of<HorizontalCollisionFlagComponent, OnGroundFlagComponent>() && !actor.isOnGround(),
+                    "clearing a collision flag left its component");
+            actor.setHorizontalCollision(true);
+            actor.setOnGround(true);
 
             neighbour.reset();
             require(&state.mPosition == &actor.getPosition() && actor.getPosition() == position,
@@ -141,7 +153,8 @@ namespace {
             require(actor.getPosition() == position && actor.getMotion() == motion,
                     "leaving the level lost the position or motion");
             require(!transferred && actor.takeStuckMultiplier(taken) && taken == stuckMultiplier
-                            && !actor.takeStuckMultiplier(taken),
+                            && !actor.takeStuckMultiplier(taken)
+                            && !actor.entity().all_of<BlockMovementSlowdownMultiplierComponent>(),
                     "the detached actor did not retain and consume its pending stuck multiplier");
             actor.moveToLevel(nether);
             require(actor.isOnGround() && actor.getFallDistance() == 4.0f && !actor.takeStuckMultiplier(taken),
@@ -1822,7 +1835,7 @@ namespace {
         TestActor actor(50);
         const entt::handle outside = actor.entity();
         require(outside && !actor.getLevelEntity() && outside.get<ActorOwnerComponent>().mActor == &actor
-                        && outside.all_of<DimensionTypeComponent, ActorCollisionStateComponent,
+                        && outside.all_of<DimensionTypeComponent, FallDistanceComponent,
                                           StateVectorComponent, ActorRotationComponent, ActorHeadRotationComponent,
                                           ActorTagsComponent>()
                         && !outside.any_of<ActorLifetimeComponent, MobBodyRotationComponent>(),

@@ -3,7 +3,6 @@
 #include "World/Actor/ActorAttributes.h"
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Component/AABBShapeComponent.h"
-#include "World/Actor/Component/ActorCollisionStateComponent.h"
 #include "World/Actor/Component/ActorCombatComponent.h"
 #include "World/Actor/Component/ActorDataFlagComponent.h"
 #include "World/Actor/Component/ActorHeadRotationComponent.h"
@@ -14,6 +13,7 @@
 #include "World/Actor/Component/ActorRotationComponent.h"
 #include "World/Actor/Component/ActorUniqueIDComponent.h"
 #include "World/Actor/Component/DimensionTypeComponent.h"
+#include "World/Actor/Component/FallDistanceComponent.h"
 #include "World/Actor/Component/MobBodyRotationComponent.h"
 #include "World/Actor/Component/RuntimeIDComponent.h"
 #include "World/Actor/Component/StateVectorComponent.h"
@@ -279,55 +279,37 @@ public:
 
     bool tickFire();
 
-    bool isOnGround() const {
-        return mCollisionState->mOnGround;
-    }
+    bool isOnGround() const;
 
-    void setOnGround(bool onGround) {
-        mCollisionState->mOnGround = onGround;
-    }
+    void setOnGround(bool onGround);
 
-    bool hasHorizontalCollision() const {
-        return mCollisionState->mHorizontalCollision;
-    }
+    bool hasHorizontalCollision() const;
 
-    void setHorizontalCollision(bool collision) {
-        mCollisionState->mHorizontalCollision = collision;
-    }
+    void setHorizontalCollision(bool collision);
 
-    void makeStuckInBlock(const Vector3f &multiplier) {
-        mCollisionState->mStuckMultiplier = multiplier;
-        mCollisionState->mStuck = true;
-    }
+    void makeStuckInBlock(const Vector3f &multiplier);
 
-    bool takeStuckMultiplier(Vector3f &multiplier) {
-        if (!mCollisionState->mStuck)
-            return false;
-
-        multiplier = mCollisionState->mStuckMultiplier;
-        mCollisionState->mStuck = false;
-        return true;
-    }
+    bool takeStuckMultiplier(Vector3f &multiplier);
 
     float getFallDistance() const {
-        return mCollisionState->mFallDistance;
+        return mFallDistance->mFallDistance;
     }
 
     float getHighestPosition() const {
-        return mCollisionState->mHighestPosition;
+        return mHighestPosition;
     }
 
     void setHighestPosition(float highestPosition) {
-        mCollisionState->mHighestPosition = highestPosition;
+        mHighestPosition = highestPosition;
     }
 
     void updateFallDistance() {
-        mCollisionState->mFallDistance = mCollisionState->mHighestPosition - getPosition().y;
+        mFallDistance->mFallDistance = mHighestPosition - getPosition().y;
     }
 
     void resetFallDistance() {
-        mCollisionState->mFallDistance = 0.0f;
-        mCollisionState->mHighestPosition = getPosition().y;
+        mFallDistance->mFallDistance = 0.0f;
+        mHighestPosition = getPosition().y;
     }
 
     ExperienceManager &getExperience() {
@@ -740,7 +722,9 @@ private:
     ActorHeadRotationComponent *mHeadRotation;
     // absent on the actors without a body
     MobBodyRotationComponent *mBodyRotation = nullptr;
-    ActorCollisionStateComponent *mCollisionState;
+    FallDistanceComponent *mFallDistance;
+    // the fall distance is measured down from it; the game keeps no such value
+    float mHighestPosition = 0.0f;
     DimensionTypeComponent *mDimensionType;
     RuntimeIDComponent *mRuntimeIdComponent;
     ActorUniqueIDComponent *mUniqueIdComponent;
