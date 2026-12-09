@@ -36,13 +36,15 @@ Measure every step against `dev` with the benchmark at the end of this page.
   `ActorCombatComponent` and the others hold a `std::shared_ptr<State>` aliasing a part of it, so a reference a
   caller holds survives a transfer to another level. The accessors (`getPosition`, `getFlags`, `getEffects`...) read
   the backing, not the registry.
-- **Kinds are empty tag components** (`PlayerComponent`, `MobFlagComponent`, ...) mirrored by `ActorTypeFlag` bits on
-  the actor, so a kind can be checked before the actor has an entity (`hasActorKind` in
-  `ServerNetworkHandlerActors.cpp`).
+- **Kinds are empty tag components** (`ActorKindComponents.h`: `PlayerComponent`, `MobFlagComponent`,
+  `ProjectileFlagComponent`, ...), emplaced by each class's constructor (`_addKind`) and read with `Actor::hasKind`.
+  Kinds the game has no tag for (an arrow, a thrown projectile) are asked of the class.
+- **`ActorOwnerComponent` links the entity to its actor** (`Actor *mActor`), as the game's does; the shooter or owner
+  of a projectile is `ServerActor::getOwnerUniqueId`, a member, as the game keeps it in synched actor data.
 - **Few systems use views.** `ServerNetworkHandler::_applyPostMoveMobAi` walks a view of
-  `PostMoveMobAiRequestComponent, ActorComponent, MobFlagComponent, MobMovementControlComponent` and re-checks
+  `PostMoveMobAiRequestComponent, ActorOwnerComponent, MobFlagComponent, MobMovementControlComponent` and re-checks
   `view.contains(entity)` before each step; `ActorPushSystem` reads `storage<MobFlagComponent>()`; `Level` walks
-  `view<ActorComponent, DimensionTypeComponent>()` to detach actors. Everything else is the per-actor loop of
+  `view<ActorOwnerComponent, DimensionTypeComponent>()` to detach actors. Everything else is the per-actor loop of
   `ServerNetworkHandler::tickActors` and `_tickPlayer`, calling methods.
 - **A second, private registry** runs the player movement simulation: `PlayerMovementRegistry` keeps
   `StateVectorComponent`, `MoveInputComponent`, `PlayerTravelComponent` and others in `std::unordered_map` pools. They
@@ -76,8 +78,8 @@ state into it.
   of the tick as the game does for most of them (listed in [components.md](components.md#per-tick-components)).
 - `static constexpr bool in_place_delete = true;` when code keeps a pointer to the component while other entities of
   the same storage can be destroyed (today: `AABBDimensionsComponent`, `ActorCollisionStateComponent`,
-  `ActorOwnerComponent`, `MobBreathingComponent`, `MobBreedingStateComponent`, `MobTamingStateComponent`, which the
-  classes reach through a cached pointer).
+  `DimensionTypeComponent`, `MobBreathingComponent`, `MobBreedingStateComponent`, `MobTamingStateComponent`, which
+  the classes reach through a cached pointer).
 - A component may point at shared read-only data, such as the `const EntityDefinitions::Component *mSource` of
   `DamageOverTimeComponent`; it never owns a network or session object.
 

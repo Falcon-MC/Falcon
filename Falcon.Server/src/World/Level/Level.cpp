@@ -1,6 +1,6 @@
 #include "World/Level/Level.h"
 
-#include "World/Actor/Component/ActorComponent.h"
+#include "World/Actor/Component/ActorOwnerComponent.h"
 #include "World/Actor/Component/ActorRegistryLifetime.h"
 #include "World/Actor/Component/DimensionTypeComponent.h"
 #include "World/Level/Biome/BiomeRegistry.h"
@@ -204,7 +204,7 @@ void Level::closeActorRegistry(entt::registry &registry) {
 
 void Level::_detachActors(entt::registry &registry, const DimensionType *dimension) {
     std::vector<Actor *> leaving;
-    const auto actors = std::as_const(registry).view<const ActorComponent, const DimensionTypeComponent>();
+    const auto actors = std::as_const(registry).view<const ActorOwnerComponent, const DimensionTypeComponent>();
     for (const auto [entity, owner, type]: actors.each()) {
         if (dimension == nullptr || type.mDimensionType == *dimension)
             leaving.push_back(owner.mActor);
@@ -295,7 +295,7 @@ Level &Level::operator=(Level &&other) noexcept {
         other.mOwnedActorRegistry = createActorRegistry();
         other.mActorRegistry = other.mOwnedActorRegistry.get();
     }
-    const auto actors = std::as_const(*mActorRegistry).view<const ActorComponent, const DimensionTypeComponent>();
+    const auto actors = std::as_const(*mActorRegistry).view<const ActorOwnerComponent, const DimensionTypeComponent>();
     for (const auto [entity, owner, type]: actors.each()) {
         if (mOwnedActorRegistry != nullptr || type.mDimensionType == mDimension)
             owner.mActor->moveToLevel(*this);

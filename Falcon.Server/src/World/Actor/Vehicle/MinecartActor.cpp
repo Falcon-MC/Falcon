@@ -246,7 +246,7 @@ static const ActorClassRegistry::Registration gActorRegistrationCommandBlockMine
 
 MinecartActor::MinecartActor(uint64_t runtimeId, const std::string &identifier)
         : ServerActor(runtimeId, identifier), mKind(kindOf(identifier)) {
-    addTypeFlag(ActorTypeFlag::MinecartFlagComponent);
+    _addKind<MinecartFlagComponent>();
     if (mKind == Kind::Chest || mKind == Kind::Hopper)
         mChest = std::make_unique<VehicleChest>(identifier);
 }
