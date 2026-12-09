@@ -76,6 +76,16 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         overworld.containsBlock(volume, { excludeNamespaces: ["minecraft"] }),
         overworld.containsBiomes(volume, { includeNamespaces: ["minecraft"] }, false),
         overworld.containsBiomes(volume, { excludeNamespaces: ["minecraft"] }, false)].join("|");
+    const fail = (f) => { try { f(); return "ok"; } catch (e) { return e.name + ":" + e.message; } };
+    // the top of the stone is 1.5 below: the legacy ray drops 1.9 to 1, the precise one keeps it
+    const origin = { x: 0.5, y: 101.5, z: 0.5 };
+    const down = { x: 0, y: -1, z: 0 };
+    const hit = (options) => String(overworld.getBlockFromRay(origin, down, options)?.block.typeId);
+    r.precise = [hit({ maxDistance: 1.9 }), hit({ maxDistance: 1.9, usePreciseRaycast: true }),
+        fail(() => overworld.getEntitiesFromRay(origin, down, { maxDistance: -1, usePreciseRaycast: true })),
+        overworld.getEntitiesFromRay(origin, down, { maxDistance: -1 }).length,
+        String(overworld.getBlockBelow({ x: 0, y: 102, z: 0 }, { maxDistance: 1.9999, usePreciseRaycast: true }))]
+        .join("|");
     save();
 });
 const note = (key, line) => { r[key] = (r[key] || "") + line + ";"; save(); };
@@ -339,6 +349,9 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         expect(*r, "release", "test:release:7:Alex;");
         expect(*r, "travel", "Alex:minecraft:nether:Unknown;Alex:minecraft:overworld:TeleportCommand;");
         expect(*r, "namespaces", "true|false|false|true|true|false|true|false");
+        expect(*r, "precise",
+               "undefined|minecraft:stone|InvalidArgumentError:maxDistance must be greater than or equal to zero|0|"
+               "undefined");
         expect(*r, "events",
                "place:minecraft:stone:Up:0.25:1,100,2:Alex:minecraft:overworld;"
                "place:minecraft:dirt:Up:0.25:1,100,2:Alex:minecraft:overworld;"
