@@ -20,6 +20,7 @@
 #include "World/Actor/Mob/Hostile/WitherActor.h"
 #include "World/Actor/Mob/MobEntitySpawner.h"
 #include "World/Actor/Component/SpawnActorComponent.h"
+#include "World/Actor/Component/MobEffectComponent.h"
 #include "World/Actor/Movement/BuoyancySystem.h"
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -351,6 +352,7 @@ MobActor::MobActor(uint64_t runtimeId, const std::string &identifier)
     mSitComponent = &entity.emplace<SitComponent>();
     mMountTamingComponent = &entity.emplace<MountTamingComponent>();
     mBreathing = &entity.emplace<BreathableComponent>();
+    _emplaceBodyRotationComponent();
     _addKind<MobFlagComponent>();
 }
 
@@ -592,26 +594,26 @@ void MobActor::_tickSensors(ServerNetworkHandler &owner) {
     }
 }
 
-MobSensorStateComponent &MobActor::_sensorState() {
-    return _entity().get_or_emplace<MobSensorStateComponent>();
+EntitySensorComponent &MobActor::_entitySensor() {
+    return _entity().get_or_emplace<EntitySensorComponent>();
 }
 
-MobSensorStateComponent *MobActor::_findSensorState() {
-    return _entity().try_get<MobSensorStateComponent>();
+EntitySensorComponent *MobActor::_findEntitySensor() {
+    return _entity().try_get<EntitySensorComponent>();
 }
 
 void MobActor::_tickEntitySensor(ServerNetworkHandler &owner) {
     const auto *sensor = _fields<EntityDefinitions::EntitySensor>(ComponentId::EntitySensor);
     if (sensor == nullptr || sensor->mSubsensors.empty()) {
-        if (auto *state = _findSensorState())
+        if (auto *state = _findEntitySensor())
             state->mEntityCooldowns.clear();
         return;
     }
 
-    _sensorState().mEntityCooldowns.resize(sensor->mSubsensors.size(), 0);
+    _entitySensor().mEntityCooldowns.resize(sensor->mSubsensors.size(), 0);
     for (size_t index = 0; index < sensor->mSubsensors.size(); ++index) {
         // an event can transfer the mob: look up the cooldown slot again after every callback
-        int32_t &cooldown = _sensorState().mEntityCooldowns[index];
+        int32_t &cooldown = _entitySensor().mEntityCooldowns[index];
         if (cooldown > 0) {
             --cooldown;
             continue;
@@ -679,14 +681,14 @@ void MobActor::_tickTargetNearbySensor(ServerNetworkHandler &owner) {
     const auto *sensor = _fields<EntityDefinitions::TargetNearbySensor>(ComponentId::TargetNearbySensor);
     const Actor *target = sensor == nullptr ? nullptr : getTarget(owner);
     if (target == nullptr) {
-        if (auto *state = _findSensorState()) {
+        if (auto *state = _findEntitySensor()) {
             state->mTargetOutsideRange = false;
             state->mTargetSeenInsideRange = false;
         }
         return;
     }
 
-    auto &state = _sensorState();
+    auto &state = _entitySensor();
     const float distanceSquared = distanceSquaredTo(*target);
     const bool visible = !sensor->mMustSee || canSee(owner, *target);
 
@@ -1023,8 +1025,10 @@ void MobActor::_copyComponentsTo(entt::handle destination) const {
     destination.emplace<LookControlComponent>(*mLookControl);
     destination.emplace<JumpControlComponent>(*mJumpControl);
     destination.emplace<BodyControlComponent>(*mBodyControl);
-    if (const auto *sensors = source.try_get<MobSensorStateComponent>())
-        destination.emplace<MobSensorStateComponent>(*sensors);
+    if (const auto *sensor = source.try_get<EntitySensorComponent>())
+        destination.emplace<EntitySensorComponent>(*sensor);
+    if (const auto *lookedAt = source.try_get<LookedAtComponent>())
+        destination.emplace<LookedAtComponent>(*lookedAt);
     const auto *state = source.try_get<DamageOverTimeComponent>();
     if (state != nullptr && state->mSource != nullptr)
         destination.emplace<DamageOverTimeComponent>(*state);
@@ -1039,9 +1043,9 @@ void MobActor::_copyComponentsTo(entt::handle destination) const {
         destination.emplace<AttackCooldownComponent>(*attackCooldown);
     if (const auto spawner = _findEntitySpawner())
         destination.emplace<SpawnActorComponent>(spawner);
-    const auto *aura = source.try_get<MobEffectAuraStateComponent>();
+    const auto *aura = source.try_get<MobEffectComponent>();
     if (aura != nullptr && aura->mNextTick)
-        destination.emplace<MobEffectAuraStateComponent>(*aura);
+        destination.emplace<MobEffectComponent>(*aura);
     if (const auto *teleport = source.try_get<TeleportComponent>())
         destination.emplace<TeleportComponent>(*teleport);
     destination.emplace<ActorEquipmentComponent>(*mEquipment);
