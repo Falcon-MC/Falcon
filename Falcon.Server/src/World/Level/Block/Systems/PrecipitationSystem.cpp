@@ -3,7 +3,6 @@
 #include "Network/Handler/BlockActionHandler.h"
 #include "World/Level/Block/BlockPrecipitation.h"
 #include "World/Level/Block/IceBlock.h"
-#include "World/Level/Block/LeavesBlock.h"
 #include "World/Level/Block/SnowLayerBlock.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Block/WaterBlock.h"
@@ -187,13 +186,5 @@ bool PrecipitationSystem::shouldSnowlog(Level &level, const Vector3i &position) 
 
 bool PrecipitationSystem::canHoldSnow(Level &level, const Vector3i &below) {
     const BlockState *support = stateAt(level, below);
-    if (support == nullptr || IceBlock::matches(support->mName) || support->mName == "minecraft:packed_ice")
-        return false;
-
-    // thin snow collides but cannot hold another layer a whole block above it
-    const SnowLayerBlock *snow = VanillaBlocks::getAs<SnowLayerBlock>(support->mName);
-    if (snow != nullptr && snow->canBeReplaced(*support))
-        return false;
-
-    return level.isSolidAt(below.x, below.y, below.z) || VanillaBlocks::getAs<LeavesBlock>(support->mName) != nullptr;
+    return support != nullptr && SnowLayerBlock::canRestOn(*support);
 }
