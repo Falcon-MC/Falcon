@@ -5,12 +5,12 @@
 #include "Core/Json/Json.h"
 
 namespace {
-    struct NavigationComponent {
+    struct NavigationVariant {
         const char *mName;
         NavigationMode mMode;
     };
 
-    const NavigationComponent NAVIGATION_COMPONENTS[] = {{"minecraft:navigation.walk", NavigationMode::Walk},
+    const NavigationVariant NAVIGATION_COMPONENTS[] = {{"minecraft:navigation.walk", NavigationMode::Walk},
                                                          {"minecraft:navigation.generic", NavigationMode::Walk},
                                                          {"minecraft:navigation.climb", NavigationMode::Climb},
                                                          {"minecraft:navigation.swim", NavigationMode::Swim},
@@ -85,7 +85,7 @@ namespace {
 
 PathOptions PathOptions::read(const MobActor &mob) {
     PathOptions options;
-    for (const NavigationComponent &candidate: NAVIGATION_COMPONENTS) {
+    for (const NavigationVariant &candidate: NAVIGATION_COMPONENTS) {
         const json::Value *component = mob.getComponent(candidate.mName);
         if (component == nullptr)
             continue;

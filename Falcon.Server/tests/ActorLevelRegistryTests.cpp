@@ -1345,8 +1345,10 @@ namespace {
                         && trident.getLevelEntity().all_of<ProjectileFlagComponent, ThrownTridentFlagComponent>()
                         && thrown.getLevelEntity().all_of<ProjectileFlagComponent>(),
                 "attachment lost an exact or inherited physics kind");
-        require(dataProjectile.isProjectile() && !dataProjectile.getLevelEntity().all_of<ProjectileFlagComponent>(),
-                "the projectile state flag must not imply a native projectile class");
+        // as in the game, a definition projectile carries the projectile tag too: the tag is no class to cast to
+        require(dataProjectile.isProjectile() && dataProjectile.getLevelEntity().all_of<ProjectileFlagComponent>()
+                        && dynamic_cast<ProjectileActor *>(static_cast<Actor *>(&dataProjectile)) == nullptr,
+                "a definition projectile lost its projectile tag or became a projectile class");
 
         const auto old = trident.getLevelEntity();
         trident.moveToLevel(second);
