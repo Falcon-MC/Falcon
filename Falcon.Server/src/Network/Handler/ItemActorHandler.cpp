@@ -754,8 +754,8 @@ namespace {
     }
 }
 
-ItemActor *ItemActorHandler::dropItem(ServerNetworkHandler &owner, Level &level, const Vector3f &position,
-                                      const ItemStack &item, const Vector3f &motion, int pickupDelay) {
+ItemActor *ItemActorHandler::dropItem(ServerNetworkHandler &owner, Level &level, Vector3f position,
+                                      const ItemStack &item, Vector3f motion, int pickupDelay) {
     if (item.isAir() || item.mCount <= 0)
         return nullptr;
 

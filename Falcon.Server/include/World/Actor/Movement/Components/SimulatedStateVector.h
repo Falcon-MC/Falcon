@@ -3,7 +3,8 @@
 #include <cstdint>
 #include "Core/Math/Vector3f.h"
 
-struct StateVectorComponent {
+// the player movement simulation's own state; the actor's is StateVectorComponent
+struct SimulatedStateVector {
     Vector3f start;
     Vector3f simulated;
     Vector3f velocity;

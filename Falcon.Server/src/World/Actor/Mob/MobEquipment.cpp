@@ -314,7 +314,7 @@ void MobEquipment::dropOnDeath(ServerNetworkHandler &owner, Level &level, const 
     }
 }
 
-void MobEquipment::dropAll(ServerNetworkHandler &owner, Level &level, const Vector3f &position) {
+void MobEquipment::dropAll(ServerNetworkHandler &owner, Level &level, Vector3f position) {
     for (ItemStack &slot: mSlots) {
         ItemStack item = std::move(slot);
         slot = ItemStack::air();
@@ -326,7 +326,7 @@ void MobEquipment::dropAll(ServerNetworkHandler &owner, Level &level, const Vect
     dropInventory(owner, level, position);
 }
 
-void MobEquipment::dropInventory(ServerNetworkHandler &owner, Level &level, const Vector3f &position) {
+void MobEquipment::dropInventory(ServerNetworkHandler &owner, Level &level, Vector3f position) {
     for (ItemStack &slot: mInventory) {
         ItemStack item = std::move(slot);
         slot = ItemStack::air();

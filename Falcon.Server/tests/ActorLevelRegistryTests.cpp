@@ -90,8 +90,6 @@ namespace {
             const Vector3f position(3.0f, 64.0f, -8.0f);
             const Vector3f motion(0.25f, 0.1f, 0.75f);
             actor.setPosition(position);
-            const Vector3f *const positionReference = &actor.getPosition();
-            const Vector3f *const motionReference = &actor.getMotion();
             require(!actor.getLevelEntity(), "a detached actor has a registry entity");
 
             actor.moveToLevel(overworld);
@@ -101,11 +99,13 @@ namespace {
                     "the actor did not join the overworld registry");
             actor.moveToLevel(overworld);
             require(actor.getLevelEntity() == first, "reentering the same level replaced the entity");
-            auto &state = *first.get<ActorComponents::StateVectorComponent>().mState;
+            auto &state = first.get<StateVectorComponent>();
+            const Vector3f *const positionReference = &actor.getPosition();
+            const Vector3f *const motionReference = &actor.getMotion();
             require(state.mPosition == position && &state.mPosition == positionReference
-                            && &state.mMotion == motionReference,
-                    "the facade did not resolve its position through the registry");
-            state.mMotion = motion;
+                            && &state.mPositionDelta == motionReference,
+                    "the accessors did not read the registry's state vector");
+            state.mPositionDelta = motion;
             require(actor.getMotion() == motion, "the facade did not resolve its motion through the registry");
             actor.setOnGround(true);
             actor.setHighestPosition(68.0f);
@@ -129,14 +129,14 @@ namespace {
                             && actor.getWorldId() == 2 && actor.getDimension() == DimensionType::Nether,
                     "the transfer changed an external id or selected the wrong dimension");
             require(actor.getPosition() == position && actor.getMotion() == motion
-                            && &actor.getPosition() == positionReference && &actor.getMotion() == motionReference,
-                    "a level transfer changed the position or motion references");
+                            && &actor.getPosition() == &transferred.get<StateVectorComponent>().mPosition,
+                    "a world change lost the position or motion, or left the accessors on the old entity");
             require(actor.isOnGround() && actor.hasHorizontalCollision() && actor.getFallDistance() == 4.0f,
                     "the transfer lost the collision state");
             actor.setDimension(DimensionType::Overworld);
             Vector3f taken;
-            require(&actor.getPosition() == positionReference && &actor.getMotion() == motionReference,
-                    "detachment changed the position or motion references");
+            require(actor.getPosition() == position && actor.getMotion() == motion,
+                    "leaving the level lost the position or motion");
             require(!transferred && actor.takeStuckMultiplier(taken) && taken == stuckMultiplier
                             && !actor.takeStuckMultiplier(taken),
                     "the detached actor did not retain and consume its pending stuck multiplier");
@@ -171,20 +171,21 @@ namespace {
 
             actor.moveToLevel(first);
             const auto original = actor.getLevelEntity();
-            const auto &movement = original.get<ActorComponents::StateVectorComponent>().mState;
+            auto &movement = original.get<StateVectorComponent>();
             const auto &metadata = original.get<ActorMetadataComponent>().mState;
+            const auto &backing = original.get<ActorTagsComponent>().mTags;
             lifetime = metadata;
-            require(!movement.owner_before(metadata) && !metadata.owner_before(movement)
+            require(!backing.owner_before(metadata) && !metadata.owner_before(backing)
                             && &metadata->mRotation == &rotation && &metadata->mFlags == &flags,
                     "the registry did not share the facade's backing allocation");
 
-            *movement = {Vector3f(1.0f, 64.0f, 1.0f), Vector3f(0.0f, 0.0f, 0.0f)};
+            movement = {Vector3f(1.0f, 64.0f, 1.0f), Vector3f(0.0f, 0.0f, 0.0f)};
             actor.markMovementSynced();
             const Vector3f spun(45.0f, 60.0f, 75.0f);
             metadata->mRotation = spun;
             actor.setFireTicks(40);
             require(actor.needsMovementSync(), "changing registry rotation did not mark movement for sync");
-            *movement = {movement->mPosition, Vector3f(0.25f, 0.0f, 0.0f)};
+            movement = {movement.mPosition, Vector3f(0.25f, 0.0f, 0.0f)};
             require(rotation == spun && flags.get(ActorFlag::OnFire) && flags.get(ActorFlag::Sprinting),
                     "movement or actor updates did not preserve the registry metadata");
             const Tag saved = actor.saveNbt();
@@ -246,7 +247,7 @@ namespace {
 
             actor.moveToLevel(first);
             const auto original = actor.getLevelEntity();
-            const auto &movement = original.get<ActorComponents::StateVectorComponent>().mState;
+            const auto &movement = original.get<ActorTagsComponent>().mTags;
             const auto &registeredAttributes = original.get<ActorAttributesComponent>().mAttributes;
             const auto &registeredEffects = original.get<ActorEffectsComponent>().mEffects;
             require(!movement.owner_before(registeredAttributes) && !registeredAttributes.owner_before(movement)
@@ -372,7 +373,7 @@ namespace {
 
         actor.moveToLevel(first);
         const auto original = actor.getLevelEntity();
-        const auto &movement = original.get<ActorComponents::StateVectorComponent>().mState;
+        const auto &movement = original.get<ActorTagsComponent>().mTags;
         const auto &combat = original.get<ActorCombatComponent>().mState;
         const std::weak_ptr<ActorCombatComponent::State> lifetime = combat;
         require(!movement.owner_before(combat) && !combat.owner_before(movement)
@@ -470,7 +471,7 @@ namespace {
 
         actor.moveToLevel(first);
         const auto source = actor.getLevelEntity();
-        const auto &movement = source.get<ActorComponents::StateVectorComponent>().mState;
+        const auto &movement = source.get<ActorTagsComponent>().mTags;
         const auto &ride = source.get<ActorRideComponent>().mState;
         const std::weak_ptr<ActorRideComponent::State> lifetime = ride;
         require(!movement.owner_before(ride) && !ride.owner_before(movement)
@@ -785,7 +786,7 @@ namespace {
                 "push included a candidate from another registry with the same logical level ids");
         right.moveToLevel(level);
 
-        auto &state = *right.getLevelEntity().get<ActorComponents::StateVectorComponent>().mState;
+        auto &state = right.getLevelEntity().get<StateVectorComponent>();
         state.mPosition.x = 2.0f;
         receiver.mPushers.clear();
         const auto moved = ActorPushSystem::computePush(owner, receiver, noMotion);
@@ -837,22 +838,22 @@ namespace {
                 "detached actors must apply pre-move gravity and drag before displacement");
 
         actor.moveToLevel(level);
-        auto &state = *actor.getLevelEntity().get<ActorComponents::StateVectorComponent>().mState;
+        auto &state = actor.getLevelEntity().get<StateVectorComponent>();
         state = {start, upward};
         ActorMovementSystem::tick(owner, actor);
-        require(state.mPosition.y == start.y + afterGravity && state.mMotion.y == afterGravity,
+        require(state.mPosition.y == start.y + afterGravity && state.mPositionDelta.y == afterGravity,
                 "attached actors must use and commit the same pre-move state");
 
         actor.mGravityAfterMove = true;
         state = {start, upward};
         ActorMovementSystem::tick(owner, actor);
-        require(state.mPosition.y == start.y + upward.y && state.mMotion.y == afterGravity,
+        require(state.mPosition.y == start.y + upward.y && state.mPositionDelta.y == afterGravity,
                 "post-move gravity must affect velocity only after displacement");
 
         state = {start, upward};
         actor.makeStuckInBlock(Vector3f(1.0f, 0.5f, 1.0f));
         ActorMovementSystem::tick(owner, actor);
-        require(state.mPosition.y == start.y + 0.25f && state.mMotion == Vector3f(0.0f, 0.0f, 0.0f),
+        require(state.mPosition.y == start.y + 0.25f && state.mPositionDelta == Vector3f(0.0f, 0.0f, 0.0f),
                 "the stuck multiplier must affect the move before motion is reset");
     }
 
@@ -879,9 +880,9 @@ namespace {
         const auto moved = actor.getLevelEntity();
         require(!old && moved.registry() == &destination.getActorRegistry() && actor.mMotionDuringPush == upward,
                 "the callback must see the committed input motion before it transfers the actor");
-        const auto &state = *moved.get<ActorComponents::StateVectorComponent>().mState;
+        const auto &state = moved.get<StateVectorComponent>();
         const float afterGravity = (upward.y - actor.getPhysics().mGravity) * PreMoveTravelVelocitySystem::AIR_FRICTION;
-        require(state.mPosition.y == 64.0f + afterGravity && state.mMotion.y == afterGravity,
+        require(state.mPosition.y == 64.0f + afterGravity && state.mPositionDelta.y == afterGravity,
                 "the pending move must commit to the destination after the callback");
     }
 
@@ -1192,9 +1193,9 @@ namespace {
         float fallDistance = 0.0f;
         PostMoveTravelVelocitySystem::apply(actor, actor.getPhysics(), box, Vector3f(1.0f, -2.0f, 3.0f), result,
                                             LiquidContact{}, fallDistance);
-        const auto &state = *actor.getLevelEntity().get<ActorComponents::StateVectorComponent>().mState;
+        const auto &state = actor.getLevelEntity().get<StateVectorComponent>();
         require(state.mPosition.x == 0.0f && std::fabs(state.mPosition.y - 64.0f) < 0.00001f
-                        && state.mPosition.z == 0.0f && state.mMotion == Vector3f(0.0f, 0.0f, 3.0f),
+                        && state.mPosition.z == 0.0f && state.mPositionDelta == Vector3f(0.0f, 0.0f, 3.0f),
                 "post-move must restore scaled feet and clip the collided motion axes");
         require(actor.isOnGround() && std::fabs(fallDistance - 3.0f) < 0.00001f && actor.getFallDistance() == 0.0f,
                 "landing must observe the committed position before resetting fall distance");
@@ -1788,15 +1789,13 @@ namespace {
 
         incoming.setDimension(DimensionType::Overworld);
         require(!incoming.getLevelEntity(), "a direct dimension change kept the previous registry entity");
-        const auto *const positionReference = &incoming.getPosition();
         {
             Level temporary("registry-temporary", 1);
             incoming.moveToLevel(temporary);
             incoming.setPosition(Vector3f(1.0f, 71.0f, 13.0f));
         }
         require(!incoming.getLevelEntity(), "destroying a level left an actor with a stale registry");
-        require(incoming.getPosition() == Vector3f(1.0f, 71.0f, 13.0f)
-                        && &incoming.getPosition() == positionReference,
+        require(incoming.getPosition() == Vector3f(1.0f, 71.0f, 13.0f),
                 "destroying the level lost or invalidated the actor's position");
     }
 
@@ -1814,27 +1813,28 @@ namespace {
         const entt::handle outside = actor.entity();
         require(outside && !actor.getLevelEntity() && outside.get<ActorOwnerComponent>().mActor == &actor
                         && outside.all_of<DimensionTypeComponent, ActorCollisionStateComponent,
-                                          ActorComponents::StateVectorComponent, ActorTagsComponent>()
+                                          StateVectorComponent, ActorTagsComponent>()
                         && !outside.all_of<ActorLifetimeComponent>(),
                 "an actor outside any world has no entity or the wrong components");
         const Vector3f position(1.0f, 2.0f, 3.0f);
         actor.setPosition(position);
         actor.addTag("created");
-        const Vector3f *const positionReference = &actor.getPosition();
+        const std::vector<std::string> *const tagsReference = &actor.getTags();
 
         Level level("creation-level", 1);
         actor.moveToLevel(level);
         const entt::handle placed = actor.getLevelEntity();
         require(!outside && placed && actor.entity() == placed && placed.registry() == &level.getActorRegistry(),
                 "entering a world did not move the entity into the world's registry");
-        require(&actor.getPosition() == positionReference && actor.getPosition() == position && actor.hasTag("created"),
+        require(actor.getPosition() == position && &actor.getPosition() == &placed.get<StateVectorComponent>().mPosition
+                        && &actor.getTags() == tagsReference && actor.hasTag("created"),
                 "entering a world lost the state set before");
 
         actor.setDimension(DimensionType::Nether);
         const entt::handle left = actor.entity();
         require(!placed && !actor.getLevelEntity() && left && left.registry() == outside.registry()
                         && left.get<DimensionTypeComponent>().mDimensionType == DimensionType::Nether
-                        && &actor.getPosition() == positionReference,
+                        && actor.getPosition() == position && &actor.getTags() == tagsReference,
                 "leaving the level did not keep the actor's entity outside any world");
 
         EntityProbeCow cow(51, "minecraft:cow");
@@ -1939,6 +1939,38 @@ namespace {
     }
 }
 
+namespace {
+    // a spawn handler can move the actor whose position the caller passed to another world: that frees the slot
+    // the position lived in, and the next actor added to the world would take it
+    void spawnsKeepTheirPositionWhenTheSourceLeaves() {
+        ServerNetworkHandler owner("spawn-copies", "", 1);
+        Level &here = owner.getWorlds().getDefault().getOverworld();
+        Level &elsewhere = owner.getWorlds().add("spawn-copies-other", 1, 0).getOverworld();
+        const Vector3f at(5.5f, 70.0f, -3.5f);
+        auto source = std::make_unique<ServerActor>(90, "test:actor");
+        source->setUniqueId(90);
+        source->setPosition(at);
+        source->moveToLevel(here);
+        ServerActor &mover = ActorLevelRegistryProbe::addActor(owner, std::move(source));
+        auto &spawns = owner.getEventBus().before().mActorSpawn;
+        const auto subscription = spawns.subscribe([&](ActorSpawnBeforeEvent &) {
+            if (mover.isIn(here))
+                mover.moveToLevel(elsewhere);
+        });
+        owner.spawnExperienceOrbs(here, mover.getPosition(), 30);
+        spawns.unsubscribe(subscription);
+
+        int orbs = 0;
+        for (const auto &[id, actor]: owner.getActors()) {
+            if (actor->getTypeId() != "minecraft:xp_orb")
+                continue;
+            ++orbs;
+            require(actor->getPosition() == at, "an orb spawned away from the position its caller passed");
+        }
+        require(mover.isIn(elsewhere) && orbs > 1, "the spawn handler did not move the source between the orbs");
+    }
+}
+
 int main() {
     const auto originalRoot = ServerPaths::getRoot();
     const auto directory = std::filesystem::temp_directory_path()
@@ -1994,6 +2026,7 @@ int main() {
         worldDimensionsShareOneRegistry();
         entityExistsFromCreation();
         identityFollowsTheActor();
+        spawnsKeepTheirPositionWhenTheSourceLeaves();
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
         result = 1;

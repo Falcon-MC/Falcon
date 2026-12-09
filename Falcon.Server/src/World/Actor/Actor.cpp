@@ -102,6 +102,7 @@ const float Actor::FALL_DAMAGE_THRESHOLD = 3.0f;
 
 Actor::Actor(uint64_t runtimeId)
         : mRegistry(&unplacedActors()), mEntity(mRegistry->create()), mActorState(_emplaceBaseComponents(runtimeId)),
+          mStateVector(&mRegistry->get<StateVectorComponent>(mEntity)),
           mCollisionState(&mRegistry->get<ActorCollisionStateComponent>(mEntity)),
           mDimensionType(&mRegistry->get<DimensionTypeComponent>(mEntity)),
           mRuntimeIdComponent(&mRegistry->get<RuntimeIDComponent>(mEntity)),
@@ -160,9 +161,8 @@ Actor::StateBacking *Actor::_emplaceBaseComponents(uint64_t runtimeId) {
     registry.emplace<RuntimeIDComponent>(mEntity, runtimeId);
     // the runtime id until the server assigns one
     registry.emplace<ActorUniqueIDComponent>(mEntity, (int64_t) runtimeId);
-    using StateVector = ActorComponents::StateVectorComponent;
+    registry.emplace<StateVectorComponent>(mEntity);
     // facade components alias one backing to keep references valid
-    registry.emplace<StateVector>(mEntity, std::shared_ptr<StateVector::State>(backing, &backing->mMovement));
     registry.emplace<ActorMetadataComponent>(
             mEntity, std::shared_ptr<ActorMetadataComponent::State>(backing, &backing->mMetadata));
     registry.emplace<ActorCombatComponent>(
@@ -178,7 +178,7 @@ Actor::StateBacking *Actor::_emplaceBaseComponents(uint64_t runtimeId) {
 }
 
 void Actor::_emplaceLifetimeComponent() {
-    const auto &backing = mRegistry->get<ActorComponents::StateVectorComponent>(mEntity).mState;
+    const auto &backing = mRegistry->get<ActorMetadataComponent>(mEntity).mState;
     mRegistry->emplace<ActorLifetimeComponent>(
             mEntity, std::shared_ptr<ActorLifetimeComponent::State>(backing, &mActorState->mLifetime));
 }
@@ -248,7 +248,6 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
                   FireworksRocketFlagComponent, MinecartFlagComponent, BoatFlagComponent>(source, mEntity, destination,
                                                                                          entity);
         // the facades share the backing: copies keep every reference valid
-        copyComponent<ActorComponents::StateVectorComponent>(source, mEntity, destination, entity);
         copyComponent<ActorMetadataComponent>(source, mEntity, destination, entity);
         copyComponent<ActorCombatComponent>(source, mEntity, destination, entity);
         copyComponent<ActorLifetimeComponent>(source, mEntity, destination, entity);
@@ -257,6 +256,7 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
         copyComponent<ActorTagsComponent>(source, mEntity, destination, entity);
         copyComponent<ActorAttributesComponent>(source, mEntity, destination, entity);
         copyComponent<ActorEffectsComponent>(source, mEntity, destination, entity);
+        destination.emplace<StateVectorComponent>(entity, *mStateVector);
         destination.emplace<ActorCollisionStateComponent>(entity, *mCollisionState);
         destination.emplace<AABBDimensionsComponent>(entity, size);
         _copyComponentsTo(entt::handle(destination, entity));
@@ -268,6 +268,7 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
     mRegistry->destroy(mEntity);
     mRegistry = &destination;
     mEntity = entity;
+    mStateVector = &destination.get<StateVectorComponent>(entity);
     mCollisionState = &destination.get<ActorCollisionStateComponent>(entity);
     mDimensionType = &destination.get<DimensionTypeComponent>(entity);
     mRuntimeIdComponent = &destination.get<RuntimeIDComponent>(entity);

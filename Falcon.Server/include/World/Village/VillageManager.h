@@ -36,7 +36,7 @@ public:
 
     // villages whose box grown by half the chunk tick range holds the player, then their raids;
     // an out-of-range village's raid only advances once the village is lost or the raid is over
-    void tickVillagesNear(ServerNetworkHandler &owner, Level &level, int64_t currentTick, const Vector3f &position,
+    void tickVillagesNear(ServerNetworkHandler &owner, Level &level, int64_t currentTick, Vector3f position,
                           int32_t chunkTickRange);
 
     bool isRegistered(PoiType type, const Vector3i &position, const std::string &name) const;

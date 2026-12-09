@@ -32,10 +32,11 @@ Measure every step against `dev` with the benchmark at the end of this page.
   replaces `DimensionTypeComponent` and drops the per-tick requests; entering a world, changing world or leaving every
   world (`setDimension`, a world closing) copies the components to a new entity of the other registry
   (`_copyComponentsTo`), then the classes take their pointers again (`_bindComponents`).
-- **Most components are facades.** `Actor` owns a `StateBacking`; `StateVectorComponent`, `ActorMetadataComponent`,
-  `ActorCombatComponent` and the others hold a `std::shared_ptr<State>` aliasing a part of it, so a reference a
-  caller holds survives a transfer to another level. The accessors (`getPosition`, `getFlags`, `getEffects`...) read
-  the backing, not the registry.
+- **Values and facades.** `StateVectorComponent` holds the position and the motion as values; `getPosition`,
+  `getMotion` and their setters read it through a cached pointer, so a reference to them is good until the actor's
+  next world change. The components not moved yet are facades: `ActorMetadataComponent`, `ActorCombatComponent` and
+  the others hold a `std::shared_ptr<State>` aliasing a part of a `StateBacking` they share, so a reference a caller
+  holds survives a world change. Their accessors (`getFlags`, `getEffects`...) read the backing, not the registry.
 - **Kinds are empty tag components** (`ActorKindComponents.h`: `PlayerComponent`, `MobFlagComponent`,
   `ProjectileFlagComponent`, ...), emplaced by each class's constructor (`_addKind`) and read with `Actor::hasKind`.
   Kinds the game has no tag for (an arrow, a thrown projectile) are asked of the class.
@@ -50,8 +51,9 @@ Measure every step against `dev` with the benchmark at the end of this page.
   `view<ActorOwnerComponent, DimensionTypeComponent>()` to detach actors. Everything else is the per-actor loop of
   `ServerNetworkHandler::tickActors` and `_tickPlayer`, calling methods.
 - **A second, private registry** runs the player movement simulation: `PlayerMovementRegistry` keeps
-  `StateVectorComponent`, `MoveInputComponent`, `PlayerTravelComponent` and others in `std::unordered_map` pools. They
-  are not EnTT components, and this `StateVectorComponent` is not the actor's one.
+  `SimulatedStateVector`, `MoveInputComponent`, `PlayerTravelComponent` and others in `std::unordered_map` pools. They
+  are not EnTT components; `SimulatedStateVector` is the simulation's own state, not the actor's
+  `StateVectorComponent`.
 
 ## Where it is going
 
@@ -82,8 +84,8 @@ state into it.
 - `static constexpr bool in_place_delete = true;` when code keeps a pointer to the component while other entities of
   the same storage can be destroyed (today: `AABBDimensionsComponent`, `ActorCollisionStateComponent`,
   `ActorDefinitionIdentifierComponent`, `ActorUniqueIDComponent`, `DimensionTypeComponent`, `MobBreathingComponent`,
-  `MobBreedingStateComponent`, `MobTamingStateComponent`, `RuntimeIDComponent`, which the classes reach through a
-  cached pointer).
+  `MobBreedingStateComponent`, `MobTamingStateComponent`, `RuntimeIDComponent`, `StateVectorComponent`, which the
+  classes reach through a cached pointer).
 - A component may point at shared read-only data, such as the `const EntityDefinitions::Component *mSource` of
   `DamageOverTimeComponent`; it never owns a network or session object.
 

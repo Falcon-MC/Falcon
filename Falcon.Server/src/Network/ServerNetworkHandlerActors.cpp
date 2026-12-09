@@ -157,7 +157,7 @@ namespace {
     }
 }
 
-ServerActor *ServerNetworkHandler::spawnActor(Level &level, const std::string &identifier, const Vector3f &position,
+ServerActor *ServerNetworkHandler::spawnActor(Level &level, const std::string &identifier, Vector3f position,
                                               const std::function<void(ServerActor &)> &configure,
                                               const std::string &spawnEvent) {
     // taken first: configure may spawn another actor
@@ -228,7 +228,7 @@ ServerActor *ServerNetworkHandler::spawnActor(Level &level, const std::string &i
     return result;
 }
 
-ServerActor *ServerNetworkHandler::spawnBabyActor(Level &level, const std::string &identifier, const Vector3f &position,
+ServerActor *ServerNetworkHandler::spawnBabyActor(Level &level, const std::string &identifier, Vector3f position,
                                                   float scale) {
     mSpawnCause = "Born";
     ServerActor *baby = spawnActor(level, identifier, position);
@@ -262,7 +262,7 @@ ServerActor *ServerNetworkHandler::spawnBabyActor(Level &level, const std::strin
     return baby;
 }
 
-FallingBlock *ServerNetworkHandler::spawnFallingBlock(Level &level, const BlockState &state, const Vector3f &position) {
+FallingBlock *ServerNetworkHandler::spawnFallingBlock(Level &level, const BlockState &state, Vector3f position) {
     const uint64_t runtimeId = allocateRuntimeId();
 
     std::unique_ptr<FallingBlock> actor(new FallingBlock(runtimeId, state));
@@ -279,7 +279,7 @@ FallingBlock *ServerNetworkHandler::spawnFallingBlock(Level &level, const BlockS
     return result;
 }
 
-PrimedTntActor *ServerNetworkHandler::spawnPrimedTnt(Level &level, const Vector3f &position, const Vector3f &motion,
+PrimedTntActor *ServerNetworkHandler::spawnPrimedTnt(Level &level, Vector3f position, Vector3f motion,
                                                      int32_t fuse, bool allowUnderwater) {
     const uint64_t runtimeId = allocateRuntimeId();
 
@@ -298,7 +298,7 @@ PrimedTntActor *ServerNetworkHandler::spawnPrimedTnt(Level &level, const Vector3
     return result;
 }
 
-void ServerNetworkHandler::spawnExperienceOrbs(Level &level, const Vector3f &position, int amount) {
+void ServerNetworkHandler::spawnExperienceOrbs(Level &level, Vector3f position, int amount) {
     if (amount <= 0)
         return;
     if (mDropCapture != nullptr) {
@@ -600,7 +600,7 @@ bool ServerNetworkHandler::allowProjectileLaunch(ServerActor &projectile, Actor 
     return true;
 }
 
-bool ServerNetworkHandler::onThrownProjectileHit(ServerActor &projectile, const Vector3f &hitPosition,
+bool ServerNetworkHandler::onThrownProjectileHit(ServerActor &projectile, Vector3f hitPosition,
                                                  ServerPlayer *hitPlayer) {
     Level &level = getLevelFor(projectile);
 
@@ -965,7 +965,7 @@ bool ServerNetworkHandler::onArrowProjectileHitTarget(ServerActor &projectile, c
     return true;
 }
 
-bool ServerNetworkHandler::onThrownProjectileHitActor(ServerActor &projectile, const Vector3f &hitPosition,
+bool ServerNetworkHandler::onThrownProjectileHitActor(ServerActor &projectile, Vector3f hitPosition,
                                                       ServerActor &hitActor) {
     if (dynamic_cast<const ArrowActor *>(&projectile) != nullptr)
         return onArrowProjectileHitTarget(projectile, hitPosition, hitActor);
@@ -1345,9 +1345,11 @@ void ServerNetworkHandler::changeActorLevel(Actor &actor, Level &destination, co
     if (mob != nullptr && mob->getComponent("minecraft:dimension_bound") != nullptr)
         return;
 
+    // a copy: the caller can pass the actor's own position, which a world change moves
+    const Vector3f arrival = position;
     broadcastActorRemove(*traveller);
     traveller->moveToLevel(destination);
-    traveller->setPosition(position);
+    traveller->setPosition(arrival);
     traveller->setMotion(Vector3f(0.0f, 0.0f, 0.0f));
     traveller->resetFallDistance();
     detachActorIfUnloaded(*traveller, destination);
@@ -1921,7 +1923,7 @@ void ServerNetworkHandler::saveWorldDynamicProperties(bool checked) {
 }
 
 
-void ServerNetworkHandler::explodeAfterActors(Level &level, const Vector3f &center, double size,
+void ServerNetworkHandler::explodeAfterActors(Level &level, Vector3f center, double size,
                                               const ServerActor &source, bool fromTnt) {
     bool breakBlocks = true;
     double fireChance = 0;

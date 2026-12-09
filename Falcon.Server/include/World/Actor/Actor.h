@@ -114,11 +114,11 @@ public:
     }
 
     const Vector3f &getPosition() const {
-        return mActorState->mMovement.mPosition;
+        return mStateVector->mPosition;
     }
 
     void setPosition(const Vector3f &position) {
-        mActorState->mMovement.mPosition = position;
+        mStateVector->mPosition = position;
     }
 
     void teleport(const Vector3f &position);
@@ -187,11 +187,11 @@ public:
     }
 
     const Vector3f &getMotion() const {
-        return mActorState->mMovement.mMotion;
+        return mStateVector->mPositionDelta;
     }
 
     void setMotion(const Vector3f &motion) {
-        mActorState->mMovement.mMotion = motion;
+        mStateVector->mPositionDelta = motion;
     }
 
     int64_t getVehicleId() const {
@@ -671,8 +671,8 @@ private:
     friend class ActorMovementSystem;
     friend class PostMoveTravelVelocitySystem;
 
-    ActorComponents::StateVectorComponent::State &_movementState() {
-        return mActorState->mMovement;
+    StateVectorComponent &_movementState() {
+        return *mStateVector;
     }
 
     ActorCombatComponent::State &_combatState() {
@@ -702,7 +702,6 @@ private:
     struct StateBacking {
         explicit StateBacking(Actor &actor) : mEffects(actor) {}
 
-        ActorComponents::StateVectorComponent::State mMovement;
         ActorMetadataComponent::State mMetadata;
         ActorCombatComponent::State mCombat;
         ActorLifetimeComponent::State mLifetime;
@@ -719,6 +718,7 @@ private:
     entt::entity mEntity;
     // owned by the facade components, which alias it: references survive a world change
     StateBacking *const mActorState;
+    StateVectorComponent *mStateVector;
     ActorCollisionStateComponent *mCollisionState;
     DimensionTypeComponent *mDimensionType;
     RuntimeIDComponent *mRuntimeIdComponent;

@@ -94,7 +94,7 @@ void VillageManager::tick(ServerNetworkHandler &owner, Level &level, int64_t cur
 }
 
 void VillageManager::tickVillagesNear(ServerNetworkHandler &owner, Level &level, int64_t currentTick,
-                                      const Vector3f &position, int32_t chunkTickRange) {
+                                      Vector3f position, int32_t chunkTickRange) {
     const float margin = (float) (uint32_t) (16 * chunkTickRange) * 0.5f;
     for (const std::shared_ptr<Village> &village: mVillages) {
         if (village->contains(margin, position)) {
