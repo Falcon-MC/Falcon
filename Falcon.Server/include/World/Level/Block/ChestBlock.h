@@ -21,6 +21,10 @@ public:
     void onPlaced(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position, const BlockState &state,
                   const ItemStack &usedItem, int blockFace) const override;
 
+    // the game pairs a chest whenever a block change makes its block actor: a player, /setblock or /fill alike
+    void onPlacedInLevel(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                         const BlockState &state) const override;
+
     void onBroken(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                   const BlockState &state) const override;
 
