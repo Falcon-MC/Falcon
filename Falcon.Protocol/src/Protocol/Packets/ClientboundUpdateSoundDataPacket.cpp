@@ -2,6 +2,11 @@
 
 #include "Protocol/NetworkPacketHandler.h"
 
+namespace {
+    // before the update type, the event variant was bound once for each of its seven alternatives
+    constexpr int EVERY_UPDATE_COPIES = 7;
+}
+
 ClientboundUpdateSoundDataPacket::ClientboundUpdateSoundDataPacket() = default;
 
 void ClientboundUpdateSoundDataPacket::write(BinaryStream &stream, const PacketCodecContext &context) const {
@@ -13,7 +18,21 @@ void ClientboundUpdateSoundDataPacket::write(BinaryStream &stream, const PacketC
     // a tagged variant: its index, then each alternative's own type tag
     stream.putUnsignedVarInt((uint32_t) mType);
     stream.putByte((unsigned char) mType);
+    writeEventData(stream);
+}
 
+void ClientboundUpdateSoundDataPacket::read(ReadOnlyBinaryStream &stream, const PacketCodecContext &context) {
+    mServerSoundHandle = (int64_t) stream.getLLong();
+    if (!context.getCapabilities().mSoundDataUpdateType) {
+        readEveryUpdate(stream);
+        return;
+    }
+    stream.getUnsignedVarInt();
+    mType = (SoundDataUpdateType) stream.getByte();
+    readEventData(stream);
+}
+
+void ClientboundUpdateSoundDataPacket::writeEventData(BinaryStream &stream) const {
     switch (mType) {
         case SoundDataUpdateType::SetVolume:
             stream.putLFloat(mVolume.mVolume);
@@ -33,15 +52,7 @@ void ClientboundUpdateSoundDataPacket::write(BinaryStream &stream, const PacketC
     }
 }
 
-void ClientboundUpdateSoundDataPacket::read(ReadOnlyBinaryStream &stream, const PacketCodecContext &context) {
-    mServerSoundHandle = (int64_t) stream.getLLong();
-    if (!context.getCapabilities().mSoundDataUpdateType) {
-        readEveryUpdate(stream);
-        return;
-    }
-    stream.getUnsignedVarInt();
-    mType = (SoundDataUpdateType) stream.getByte();
-
+void ClientboundUpdateSoundDataPacket::readEventData(ReadOnlyBinaryStream &stream) {
     switch (mType) {
         case SoundDataUpdateType::SetVolume:
             mVolume.mVolume = stream.getLFloat();
@@ -62,45 +73,17 @@ void ClientboundUpdateSoundDataPacket::read(ReadOnlyBinaryStream &stream, const 
 }
 
 void ClientboundUpdateSoundDataPacket::writeEveryUpdate(BinaryStream &stream) const {
-    stream.putUnsignedVarInt(0);
-
-    stream.putUnsignedVarInt(0);
-    stream.putLFloat(mVolume.mVolume);
-
-    stream.putUnsignedVarInt(0);
-    stream.putLFloat(mPitch.mPitch);
-
-    stream.putUnsignedVarInt(0);
-    stream.putLFloat(mFade.mTargetVolume);
-    stream.putLFloat(mFade.mDuration);
-
-    stream.putUnsignedVarInt(0);
-    stream.putLFloat(mSeekTo.mSeconds);
-
-    stream.putUnsignedVarInt(0);
-
-    stream.putUnsignedVarInt(0);
+    for (int copy = 0; copy < EVERY_UPDATE_COPIES; copy++) {
+        stream.putUnsignedVarInt((uint32_t) mType);
+        writeEventData(stream);
+    }
 }
 
 void ClientboundUpdateSoundDataPacket::readEveryUpdate(ReadOnlyBinaryStream &stream) {
-    stream.getUnsignedVarInt();
-
-    stream.getUnsignedVarInt();
-    mVolume.mVolume = stream.getLFloat();
-
-    stream.getUnsignedVarInt();
-    mPitch.mPitch = stream.getLFloat();
-
-    stream.getUnsignedVarInt();
-    mFade.mTargetVolume = stream.getLFloat();
-    mFade.mDuration = stream.getLFloat();
-
-    stream.getUnsignedVarInt();
-    mSeekTo.mSeconds = stream.getLFloat();
-
-    stream.getUnsignedVarInt();
-
-    stream.getUnsignedVarInt();
+    for (int copy = 0; copy < EVERY_UPDATE_COPIES; copy++) {
+        mType = (SoundDataUpdateType) stream.getUnsignedVarInt();
+        readEventData(stream);
+    }
 }
 
 void ClientboundUpdateSoundDataPacket::handle(const NetworkIdentifier &id, NetworkPacketHandler &handler) const {
