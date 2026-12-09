@@ -836,6 +836,24 @@ float ServerNetworkHandler::computeProjectileDamage(ServerActor &projectile) {
     return (float) damage;
 }
 
+ActorDamageSource ServerNetworkHandler::projectileHitSource(ServerActor &projectile, const Actor &victim,
+                                                           const std::string &deathMessageKey,
+                                                           const Vector3f &hitPosition) {
+    const ProjectileComponent &settings = projectile.getProjectileComponent();
+    Actor *shooter = getEntity(projectile.getOwnerUniqueId());
+    const Vector3f motion = projectile.getMotion();
+    const Vector3f origin(hitPosition.x - motion.x, hitPosition.y - motion.y, hitPosition.z - motion.z);
+
+    ActorDamageSource source = ActorDamageSource::environment(
+            settings.mDeathMessageOverride.empty() ? deathMessageKey : settings.mDeathMessageOverride,
+            victim.getName());
+    source.mDeathMessageParameters.push_back(shooter != nullptr ? shooter->getName() : projectile.getName());
+    source.mAttacker = shooter;
+    source.fromOrigin(origin).asProjectile().withDamager(&projectile).scalingWithDifficulty(
+            settings.mScalesWithDifficulty);
+    return source;
+}
+
 bool ServerNetworkHandler::onArrowProjectileHitTarget(ServerActor &projectile, const Vector3f &hitPosition,
                                                       Actor &target) {
     ProjectileData &data = projectile.getProjectileData();
@@ -854,14 +872,8 @@ bool ServerNetworkHandler::onArrowProjectileHitTarget(ServerActor &projectile, c
     bool applyArrowEffect = false;
     ServerPlayer *victimPlayer = dynamic_cast<ServerPlayer *>(&target);
     if (victimPlayer != nullptr) {
-        const Vector3f motion = projectile.getMotion();
-        const Vector3f origin(hitPosition.x - motion.x, hitPosition.y - motion.y, hitPosition.z - motion.z);
-
-        ActorDamageSource source = ActorDamageSource::environment("death.attack.arrow", victimPlayer->getName());
-        source.mDeathMessageParameters.push_back(shooter == nullptr ? std::string() : shooter->getName());
-        source.mAttacker = shooter;
-        source.fromOrigin(origin).asProjectile().withDamager(&projectile);
-
+        const ActorDamageSource source = projectileHitSource(projectile, *victimPlayer, "death.attack.arrow",
+                                                             hitPosition);
         const DamageResult result = hurt(*victimPlayer, damage, source);
         applyArrowEffect = result == DamageResult::Dealt;
         if (result == DamageResult::Blocked) {
@@ -881,10 +893,9 @@ bool ServerNetworkHandler::onArrowProjectileHitTarget(ServerActor &projectile, c
     } else {
         ServerActor *victimActor = dynamic_cast<ServerActor *>(&target);
         if (victimActor != nullptr) {
-            ActorDamageSource source = ActorDamageSource::environment("death.attack.arrow", victimActor->getName());
-            source.mAttacker = shooter != nullptr ? (Actor *) shooter
-                                                  : (Actor *) getActor(projectile.getOwnerUniqueId());
-            applyArrowEffect = damageActor(*victimActor, damage, source.asProjectile().withDamager(&projectile),
+            applyArrowEffect = damageActor(*victimActor, damage,
+                                           projectileHitSource(projectile, *victimActor, "death.attack.arrow",
+                                                               hitPosition),
                                            data.mLootingLevel);
             if (!isTrident && victimActor->stopsProjectiles())
                 return true;

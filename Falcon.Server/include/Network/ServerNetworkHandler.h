@@ -455,6 +455,11 @@ public:
 
     static float computeProjectileDamage(ServerActor &projectile);
 
+    // a projectile's hit: its owner attacks, else it names itself in the death message; impact_damage's death message
+    // key replaces deathMessageKey and its scale_damage_with_difficulty is kept
+    ActorDamageSource projectileHitSource(ServerActor &projectile, const Actor &victim,
+                                          const std::string &deathMessageKey, const Vector3f &hitPosition);
+
     void returnProjectileToOwner(ServerPlayer &player, ServerActor &projectile);
 
 

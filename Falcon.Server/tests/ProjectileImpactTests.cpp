@@ -157,6 +157,27 @@ namespace {
         require(dealt == 1.0f, "a breeze wind charge did not deal 1, dealt " + std::to_string(dealt));
     }
 
+    // power_multiplier 1.3 by the speed, rounded up: 2 at its launch speed, 1 once it slowed under 10/13
+    void iceBall(Arena &arena) {
+        ServerActor *cow = nullptr;
+        const float slow = hitCow(arena, "minecraft:ice_ball", 40.5f, cow, 101.4f);
+        require(slow == 1.0f, "a slow ice ball did not deal 1, dealt " + std::to_string(slow));
+
+        ServerActor &fast = arena.spawn("minecraft:cow", Vector3f(-40.5f, 100.0f, 6.5f));
+        const float before = fast.getHealth();
+        ServerActor &ball = launch(arena, "minecraft:ice_ball", Vector3f(-40.5f, 100.4f, 5.0f));
+        ball.setMotion(Vector3f(0.0f, 0.0f, 1.5f));
+        const int64_t id = ball.getUniqueId();
+        const Vector3f standing = fast.getPosition();
+        for (int32_t tick = 0; tick < 5 && arena.alive(id); ++tick) {
+            fast.setMotion(Vector3f(0.0f, 0.0f, 0.0f));
+            fast.setPosition(standing);
+            arena.mOwner.tickActors();
+        }
+        require(before - fast.getHealth() == 2.0f,
+                "an ice ball at launch speed did not deal 2, dealt " + std::to_string(before - fast.getHealth()));
+    }
+
     void evocationFangs(Arena &arena) {
         ServerActor &summoner = arena.spawn("minecraft:evocation_illager", Vector3f(10.5f, 100.0f, -20.5f));
         ServerActor &cow = arena.spawn("minecraft:cow", Vector3f(10.5f, 100.0f, -10.5f));
@@ -356,6 +377,7 @@ int main() {
         llamaSpit(arena);
         shulkerBullet(arena);
         breezeWindCharge(arena);
+        iceBall(arena);
         evocationFangs(arena);
         shulkerHoming(arena);
         shulkerTargetLost(arena);

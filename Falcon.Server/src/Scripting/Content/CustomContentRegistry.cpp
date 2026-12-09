@@ -11,6 +11,7 @@
 #include "Protocol/Types/ItemDefinition.h"
 #include "Protocol/Types/ItemDefinitionRegistry.h"
 #include "Scripting/BehaviorPackManager.h"
+#include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/Molang.h"
 #include "World/Level/Block/Actor/DataDrivenBlockActor.h"
 #include "World/Level/Block/NoteBlock.h"
@@ -687,7 +688,10 @@ void CustomContentRegistry::_loadPackActors(const std::string &packPath) {
             if (projectile != nullptr) {
                 definition.mIsProjectile = true;
                 definition.mHasProjectileComponent = true;
-                definition.mProjectileComponent = ProjectileComponent::read(*projectile);
+                const EntityDefinitions::FormatVersion format =
+                        EntityDefinitions::parseFormatVersion(root->get("format_version"));
+                definition.mProjectileComponent =
+                        ProjectileComponent::read(*projectile, format >= ProjectileComponent::IMPACT_DAMAGE_FORMAT);
             }
 
             const json::Value *collision = components->get("minecraft:collision_box");

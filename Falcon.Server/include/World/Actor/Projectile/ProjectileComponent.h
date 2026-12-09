@@ -3,6 +3,7 @@
 #include "Core/Json/Json.h"
 #include "World/Level/LevelSoundEventIds.h"
 
+#include <array>
 #include <cstdint>
 #include <string>
 
@@ -15,6 +16,8 @@ struct CustomActorDefinition;
 struct ProjectileComponent {
     // the loader's default particle
     static constexpr int32_t PARTICLE_ICON_CRACK = 14;
+    // the entity format that brought scale_damage_with_difficulty and death_message_override to impact_damage
+    static constexpr std::array<int32_t, 3> IMPACT_DAMAGE_FORMAT{1, 26, 70};
 
     // should_bounce: "no", "if_invulnerable", "if_no_damage_dealt"
     enum class Bounce : uint8_t { No = 0, IfInvulnerable = 1, IfNoDamageDealt = 2 };
@@ -48,8 +51,13 @@ struct ProjectileComponent {
     int32_t mHitGroundSound = LevelSoundEventIds::UNDEFINED;
     // ParticleType; 0 has no name, scripts read it as undefined
     int32_t mParticle = PARTICLE_ICON_CRACK;
+    // on_hit impact_damage, both read from format 1.26.70 on: a mob's projectile hurts a player by the difficulty, as
+    // its own hit does; the death message key that replaces the projectile's
+    bool mScalesWithDifficulty = false;
+    std::string mDeathMessageOverride;
 
-    static ProjectileComponent read(const json::Value &component);
+    // impact_damage fields an older definition does not have are left off
+    static ProjectileComponent read(const json::Value &component, bool currentFormat);
 
     // ParticleType by its exact name, 0 for any other name
     static int32_t particleType(const std::string &name);
