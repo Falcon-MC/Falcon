@@ -412,6 +412,9 @@ public:
         return false;
     }
 
+    // a dropped item inside the block is pushed out to the nearest open side: the blocks of the game's solid flag
+    virtual bool pushesItemsOut(const BlockState &state) const;
+
     // a dropped item ran into the block; true when the block took over its motion
     virtual bool onItemHit(ServerNetworkHandler &owner, Level &level, const Vector3i &position, const BlockState &state,
                            ItemActor &item) const {
