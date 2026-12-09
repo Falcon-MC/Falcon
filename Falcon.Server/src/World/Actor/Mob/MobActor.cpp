@@ -20,6 +20,7 @@
 #include "World/Actor/Definition/Molang.h"
 #include "World/Actor/Mob/Hostile/WitherActor.h"
 #include "World/Actor/Mob/MobEntitySpawner.h"
+#include "World/Actor/Component/SpawnActorComponent.h"
 #include "World/Actor/Movement/BuoyancySystem.h"
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -1027,7 +1028,7 @@ void MobActor::_copyComponentsTo(entt::handle destination) const {
     if (attackCooldown != nullptr && attackCooldown->mSource != nullptr)
         destination.emplace<MobAttackCooldownComponent>(*attackCooldown);
     if (const auto spawner = _findEntitySpawner())
-        destination.emplace<MobEntitySpawnerComponent>(spawner);
+        destination.emplace<SpawnActorComponent>(spawner);
     const auto *aura = source.try_get<MobEffectAuraStateComponent>();
     if (aura != nullptr && aura->mNextTick)
         destination.emplace<MobEffectAuraStateComponent>(*aura);
@@ -1511,12 +1512,12 @@ void MobActor::_tickTransformation(ServerNetworkHandler &owner) {
 }
 
 std::shared_ptr<MobEntitySpawner> MobActor::_findEntitySpawner() const {
-    const auto *component = _entity().try_get<MobEntitySpawnerComponent>();
+    const auto *component = _entity().try_get<SpawnActorComponent>();
     return component == nullptr ? nullptr : component->mState;
 }
 
 void MobActor::_storeEntitySpawner(const std::shared_ptr<MobEntitySpawner> &state) {
-    _entity().emplace_or_replace<MobEntitySpawnerComponent>(state);
+    _entity().emplace_or_replace<SpawnActorComponent>(state);
 }
 
 bool MobActor::_tickInstantDespawn(ServerNetworkHandler &owner) {
