@@ -118,9 +118,10 @@ struct BiomeLegacyWorldGenRulesData {
 
 struct BiomeReplacementData {
     int16_t mBiome = 0;
-    int32_t mDimension = 0;
+    int16_t mDimension = 0;
     std::vector<int16_t> mTargetBiomes;
     float mAmount = 0.0f;
+    float mNoiseFrequencyScale = 0.0f;
     uint32_t mReplacementIndex = 0;
 };
 
