@@ -351,6 +351,7 @@ MobActor::MobActor(uint64_t runtimeId, const std::string &identifier)
     mSitComponent = &entity.emplace<SitComponent>();
     mMountTamingComponent = &entity.emplace<MountTamingComponent>();
     mBreathing = &entity.emplace<MobBreathingComponent>();
+    _emplaceBodyRotationComponent();
     _addKind<MobFlagComponent>();
 }
 

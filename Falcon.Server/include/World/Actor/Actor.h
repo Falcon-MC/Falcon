@@ -5,13 +5,16 @@
 #include "World/Actor/Component/AABBDimensionsComponent.h"
 #include "World/Actor/Component/ActorCollisionStateComponent.h"
 #include "World/Actor/Component/ActorCombatComponent.h"
+#include "World/Actor/Component/ActorHeadRotationComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/Component/ActorLifetimeComponent.h"
 #include "World/Actor/Component/ActorMetadataComponent.h"
 #include "World/Actor/Component/ActorPortalComponent.h"
 #include "World/Actor/Component/ActorRideComponent.h"
+#include "World/Actor/Component/ActorRotationComponent.h"
 #include "World/Actor/Component/ActorUniqueIDComponent.h"
 #include "World/Actor/Component/DimensionTypeComponent.h"
+#include "World/Actor/Component/MobBodyRotationComponent.h"
 #include "World/Actor/Component/RuntimeIDComponent.h"
 #include "World/Actor/Component/StateVectorComponent.h"
 #include "World/Actor/MobEffect.h"
@@ -178,12 +181,23 @@ public:
             portal.mSearch.reset();
     }
 
-    const Vector3f &getRotation() const {
-        return mRotation;
+    // x pitch, y yaw, z head yaw: built from the components that hold them
+    Vector3f getRotation() const {
+        const Vector2f &rotation = mActorRotation->mRotationDegree;
+        return Vector3f(rotation.x, rotation.y, mHeadRotation->mHeadRot);
     }
 
     void setRotation(const Vector3f &rotation) {
-        mRotation = rotation;
+        mActorRotation->mRotationDegree = Vector2f(rotation.x, rotation.y);
+        mHeadRotation->mHeadRot = rotation.z;
+        // a mob's body turns with its yaw
+        if (mBodyRotation != nullptr)
+            mBodyRotation->mBodyRot = rotation.y;
+    }
+
+    // a mob's body yaw; the yaw of the other actors
+    float getBodyRotation() const {
+        return mBodyRotation != nullptr ? mBodyRotation->mBodyRot : mActorRotation->mRotationDegree.y;
     }
 
     const Vector3f &getMotion() const {
@@ -609,6 +623,9 @@ protected:
     // ServerActor only: players and item actors have no limited lifetime
     void _emplaceLifetimeComponent();
 
+    // MobActor only: the actors with a body
+    void _emplaceBodyRotationComponent();
+
     ActorLifetimeComponent::State &_lifetimeState() {
         return mActorState->mLifetime;
     }
@@ -719,6 +736,10 @@ private:
     // owned by the facade components, which alias it: references survive a world change
     StateBacking *const mActorState;
     StateVectorComponent *mStateVector;
+    ActorRotationComponent *mActorRotation;
+    ActorHeadRotationComponent *mHeadRotation;
+    // absent on the actors without a body
+    MobBodyRotationComponent *mBodyRotation = nullptr;
     ActorCollisionStateComponent *mCollisionState;
     DimensionTypeComponent *mDimensionType;
     RuntimeIDComponent *mRuntimeIdComponent;
@@ -727,7 +748,6 @@ private:
     mutable AABBDimensionsComponent *mNominalDimensions = nullptr;
 
 protected:
-    Vector3f &mRotation = mActorState->mMetadata.mRotation;
     ActorFlags &mFlags = mActorState->mMetadata.mFlags;
     ActorAttributes &mAttributes = mActorState->mAttributes;
     MobEffectManager &mEffects = mActorState->mEffects;
