@@ -45,7 +45,8 @@ namespace {
                                       "minecraft:input_ground_controlled", "minecraft:free_camera_controlled",
                                       "minecraft:underwater_movement", "minecraft:flying_speed",
                                       "minecraft:behavior.controlled_by_player", "minecraft:can_power_jump",
-                                      "minecraft:dash_action", "minecraft:on_equipment_changed"};
+                                      "minecraft:dash_action", "minecraft:on_equipment_changed",
+                                      "minecraft:trail"};
     static_assert(BUILTIN_NAMES.size() == (size_t) ComponentId::Count);
 
     struct ComponentIds {
@@ -304,6 +305,63 @@ namespace {
         return result;
     }
 
+    std::shared_ptr<const EntityDefinitions::Trail> compileTrail(const json::Value &data) {
+        using Trail = EntityDefinitions::Trail;
+        auto trail = std::make_shared<Trail>();
+        if (const auto *block = data.get("block_type"); block != nullptr && block->isString())
+            trail->mBlock = block->mString.find(':') == std::string::npos ? "minecraft:" + block->mString
+                                                                          : block->mString;
+
+        // the names before format 1.26.70; the fields added since keep their defaults, the old behaviour
+        const auto *filter = data.get("placement_filter");
+        trail->mFilter = EntityFilter::compile(filter != nullptr ? filter : data.get("spawn_filter"));
+        const auto *offset = data.get("offset");
+        if (offset == nullptr)
+            offset = data.get("spawn_offset");
+        if (offset != nullptr && offset->isArray() && offset->mArray.size() >= 3) {
+            trail->mOffset = Vector3f(number(offset->mArray[0].get()).value_or(0.0f),
+                                      number(offset->mArray[1].get()).value_or(0.0f),
+                                      number(offset->mArray[2].get()).value_or(0.0f));
+        }
+
+        if (const auto *shape = data.get("shape"); shape != nullptr && shape->isString()) {
+            if (shape->mString == "square")
+                trail->mShape = Trail::Shape::Square;
+            else if (shape->mString == "circle")
+                trail->mShape = Trail::Shape::Circle;
+        }
+        trail->mExtent = truncatedCount(data.get("extent"), 0);
+        if (const auto *checks = data.get("placement_checks"); checks != nullptr && checks->isString()) {
+            if (checks->mString == "none")
+                trail->mChecks = Trail::Checks::None;
+            else if (checks->mString == "standard")
+                trail->mChecks = Trail::Checks::Standard;
+        }
+        trail->mOnlyOnBlockChange = boolean(data.get("place_only_on_block_position_change"), false);
+
+        const auto *conditions = data.get("placement_conditions");
+        if (conditions == nullptr || !conditions->isArray()) {
+            Trail::Condition air;
+            air.mBlocks.push_back({"minecraft:air", {}, {}, false});
+            trail->mConditions.push_back(std::move(air));
+            return trail;
+        }
+        const std::string owner = "minecraft:trail";
+        for (const auto &entry: conditions->mArray) {
+            Trail::Condition condition;
+            condition.mYOffset = truncatedCount(entry->get("y_offset"), 0);
+            if (const auto *blocks = entry->get("block_types"); blocks != nullptr && blocks->isArray()) {
+                for (const auto &block: blocks->mArray) {
+                    BlockPlacementFilter::Match match;
+                    if (BlockPlacementFilter::parseMatch(*block, owner, match))
+                        condition.mBlocks.push_back(std::move(match));
+                }
+            }
+            trail->mConditions.push_back(std::move(condition));
+        }
+        return trail;
+    }
+
     std::shared_ptr<const EntityDefinitions::Rideable> compileRideable(const json::Value &data) {
         auto rideable = std::make_shared<EntityDefinitions::Rideable>();
         if (const auto *mode = data.get("dismount_mode"))
@@ -428,6 +486,9 @@ namespace {
             }
             case ComponentId::Rideable:
                 result.mFields = compileRideable(data);
+                break;
+            case ComponentId::Trail:
+                result.mFields = compileTrail(data);
                 break;
             case ComponentId::OnEquipmentChanged: {
                 auto &events = result.mFields.emplace<EntityDefinitions::OnEquipmentChanged>();
