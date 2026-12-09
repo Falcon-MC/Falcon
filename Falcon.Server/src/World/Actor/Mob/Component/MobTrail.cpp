@@ -6,7 +6,7 @@
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "World/Actor/Definition/EntityFilter.h"
 #include "World/Actor/Mob/MobActor.h"
-#include "World/Level/Block/BlockData.h"
+#include "World/Level/Block/BlockSolidity.h"
 #include "World/Level/Block/BlockPaletteRegistry.h"
 #include "World/Level/Block/BlockSupport.h"
 #include "World/Level/Block/Components/PlacementOrientation.h"
@@ -118,10 +118,10 @@ void MobTrail::_place(ServerNetworkHandler &owner, MobActor &mob, const Trail &t
     BlockState state;
     if (!resolveBlock(trail.mBlock, state))
         return;
-    // a solid block on the mob itself would shut it in: the game refuses it without an offset
-    const BlockData *data = BlockDataTable::find(state.mName.c_str());
+    // a solid block on the mob itself would shut it in: the game refuses it without an offset, by its isSolid
+    // flag (a snow layer is not solid)
     const bool noOffset = trail.mOffset.x == 0.0f && trail.mOffset.y == 0.0f && trail.mOffset.z == 0.0f;
-    if (noOffset && data != nullptr && data->mSolid)
+    if (noOffset && BlockSolidity::isSolid(state.mName))
         return;
     if (trail.mFilter != nullptr && !EntityFilter::test(*trail.mFilter, owner, mob, mob.getTarget(owner)))
         return;
