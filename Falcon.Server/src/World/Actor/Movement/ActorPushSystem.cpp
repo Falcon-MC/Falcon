@@ -5,7 +5,7 @@
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Misc/PaintingActor.h"
 #include "World/Actor/Movement/PushableByEntity.h"
-#include "World/Actor/Movement/PlayerPushRequestComponent.h"
+#include "World/Actor/Component/PushActorsRequestComponent.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "Network/ServerNetworkHandler.h"
@@ -173,7 +173,7 @@ bool ActorPushSystem::hasPlayerPushRequest(const ServerNetworkHandler &owner, co
         || player.isAwaitingDimensionAck() || player.isAwaitingTeleport())
         return false;
 
-    const auto *request = entity.try_get<PlayerPushRequestComponent>();
+    const auto *request = entity.try_get<PushActorsRequestComponent>();
     return request != nullptr && request->mTick == owner.getCurrentTick() && request->mPosition == player.getPosition();
 }
 
