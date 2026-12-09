@@ -6,6 +6,7 @@
 #include "World/Level/Block/Components/BlockBehaviorRegistry.h"
 #include "World/Level/Block/Components/PlacementOrientation.h"
 #include "World/Level/Block/BlockData.h"
+#include "World/Level/Block/BlockSolidity.h"
 #include "World/Inventory/Container.h"
 #include "World/Inventory/PlayerInventory.h"
 #include "World/Item/ItemEnchantments.h"
@@ -204,6 +205,10 @@ std::vector<BlockDrop> Block::grassDrops(const std::string &shearedItem, int32_t
     if (rand() % GRASS_SEED_CHANCE == 0)
         drops.push_back({"minecraft:wheat_seeds", 1});
     return drops;
+}
+
+bool Block::pushesItemsOut(const BlockState &state) const {
+    return BlockSolidity::isSolid(state.mName);
 }
 
 bool Block::canSurvive(Level &level, const Vector3i &position, const BlockState &state) const {

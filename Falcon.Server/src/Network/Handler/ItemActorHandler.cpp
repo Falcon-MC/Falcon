@@ -5,6 +5,7 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/BlockShape.h"
+#include "World/Level/Block/BlockSolidity.h"
 #include "World/Level/Block/ContainerBlock.h"
 #include "World/Level/Block/FireBlock.h"
 #include "World/Level/Block/LavaBlock.h"
@@ -28,6 +29,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -352,6 +354,66 @@ add.mMetadata.mEntries.push_back(flags3);
         broadcastItemActorMove(owner, actor);
     }
 
+    // an unloaded block pushes nothing
+    bool pushesItemsOut(Level &level, int32_t x, int32_t y, int32_t z) {
+        const BlockState *state = level.peekBlockPtr(x, y, z);
+        if (state == nullptr)
+            return false;
+
+        const Block *block = VanillaBlocks::fromIdentifier(state->mName);
+        return block != nullptr ? block->pushesItemsOut(*state) : BlockSolidity::isSolid(state->mName);
+    }
+
+    // an item stuck in a block heads for the nearest open side at 0.1 to 0.3 a tick, up when no side is open;
+    // the bottom side is never chosen
+    bool pushOutOfBlock(Level &level, const ItemActor &actor, Vector3f &motion) {
+        const Vector3f &position = actor.getPosition();
+        const float centerY = position.y + ITEM_HEIGHT * 0.5f;
+        const int32_t x = (int32_t) std::floor(position.x);
+        const int32_t y = (int32_t) std::floor(centerY);
+        const int32_t z = (int32_t) std::floor(position.z);
+        if (!pushesItemsOut(level, x, y, z))
+            return false;
+
+        const float inX = position.x - (float) x;
+        const float inY = centerY - (float) y;
+        const float inZ = position.z - (float) z;
+        enum class Side { West, East, Up, North, South };
+        Side side = Side::Up;
+        float nearest = std::numeric_limits<float>::max();
+        const auto consider = [&](Side candidate, int32_t nextX, int32_t nextY, int32_t nextZ, float distance) {
+            if (distance < nearest && !pushesItemsOut(level, nextX, nextY, nextZ)) {
+                nearest = distance;
+                side = candidate;
+            }
+        };
+        consider(Side::West, x - 1, y, z, inX);
+        consider(Side::East, x + 1, y, z, 1.0f - inX);
+        consider(Side::Up, x, y + 1, z, 1.0f - inY);
+        consider(Side::North, x, y, z - 1, inZ);
+        consider(Side::South, x, y, z + 1, 1.0f - inZ);
+
+        const float speed = randomUnitFloat() * 0.2f + 0.1f;
+        switch (side) {
+            case Side::West:
+                motion.x = -speed;
+                break;
+            case Side::East:
+                motion.x = speed;
+                break;
+            case Side::Up:
+                motion.y = speed;
+                break;
+            case Side::North:
+                motion.z = -speed;
+                break;
+            case Side::South:
+                motion.z = speed;
+                break;
+        }
+        return true;
+    }
+
     void moveItemActor(ServerNetworkHandler &owner, ItemActor &actor) {
         // the game moves an item at rest on the ground on one tick in four
         if (actor.isOnGround() && (actor.getAge() & RESTING_MOVE_MASK) != 0)
@@ -364,6 +426,20 @@ add.mMetadata.mEntries.push_back(flags3);
         const int32_t fromChunkZ = (int32_t) std::floor(position.z) >> 4;
         if (!level.isChunkResident(fromChunkX, fromChunkZ))
             return;
+
+        // pushed out, the item passes through blocks for the tick
+        Vector3f pushed = actor.getMotion();
+        pushed.y -= ITEM_GRAVITY;
+        if (pushOutOfBlock(level, actor, pushed)) {
+            actor.setOnGround(false);
+            actor.setPosition(Vector3f(position.x + pushed.x, position.y + pushed.y, position.z + pushed.z));
+            pushed.x *= 1.0f - ITEM_HORIZONTAL_DRAG;
+            pushed.y *= 1.0f - ITEM_VERTICAL_DRAG;
+            pushed.z *= 1.0f - ITEM_HORIZONTAL_DRAG;
+            actor.setMotion(pushed);
+            broadcastItemActorMove(owner, actor);
+            return;
+        }
 
         if (actor.isOnGround()) {
             if (hasSupportBelow(owner, actor)) {
