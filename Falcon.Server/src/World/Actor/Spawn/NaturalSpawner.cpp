@@ -329,7 +329,7 @@ void NaturalSpawner::_collectCandidates(Level &level, const SpawnSite &site, int
     // a structure piece can replace the monsters of the spot with its own list
     const std::vector<SpawnRule> *monsters =
             StructureSpawnOverrides::find(level, site.mPosition, POOLS[MONSTER_POOL]);
-    for (const SpawnRule &rule: SpawnRules::getRules()) {
+    for (const SpawnRule &rule: SpawnRules::getRules(level)) {
         if (monsters == nullptr || rule.mPopulation != POOLS[MONSTER_POOL])
             consider(rule);
     }

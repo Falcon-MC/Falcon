@@ -163,7 +163,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
     void run(const std::filesystem::path &directory) {
         const std::filesystem::path packs = directory / "packs";
         writePack(packs, "debug",
-                  "{\"module_name\": \"@minecraft/server\", \"version\": \"2.12.0-beta\"},"
+                  "{\"module_name\": \"@minecraft/server\", \"version\": \"2.13.0-beta\"},"
                   " {\"module_name\": \"@minecraft/debug-utilities\", \"version\": \"1.0.0-beta\"},"
                   " {\"module_name\": \"@minecraft/common\", \"version\": \"1.3.0\"}",
                   DEBUG);

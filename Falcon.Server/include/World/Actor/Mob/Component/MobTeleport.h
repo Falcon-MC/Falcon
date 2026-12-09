@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Core/Math/Vector3f.h"
+#include "World/Actor/Definition/EntityDefinitions.h"
 
 #include <cstdint>
 
@@ -20,7 +21,8 @@ public:
     bool randomTeleport(ServerNetworkHandler &owner, MobActor &mob);
 
 private:
-    bool _teleportTowards(ServerNetworkHandler &owner, MobActor &mob, const Vector3f &target);
+    bool _teleportTowards(ServerNetworkHandler &owner, MobActor &mob, const EntityDefinitions::Teleport &teleport,
+                          const Vector3f &target);
 };
 
 struct MobTeleportStateComponent {

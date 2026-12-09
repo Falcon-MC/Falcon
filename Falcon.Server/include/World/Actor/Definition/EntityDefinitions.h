@@ -8,6 +8,7 @@
 #include "Core/Json/Json.h"
 #include "Core/Math/Vector3f.h"
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -272,8 +273,38 @@ public:
         float mDarkChance = 0.01f;
         int32_t mMinimumTicks = 0;
         int32_t mMaximumTicks = 400;
+        // toward a target: a random distance back along the line, then a random offset each way on each axis
+        float mTargetMinimumDistance = 16.0f;
+        float mTargetMaximumDistance = 16.0f;
+        Vector3f mTargetOffset{4.0f, 8.0f, 4.0f};
+        // a LevelSoundEvent played at both ends, 118 the teleport one; UNDEFINED for none
+        int32_t mSound = 118;
         bool mRandomTeleports = true;
         bool mDodgeProjectiles = false;
+        bool mIntoLiquid = false;
+    };
+
+    // minecraft:trail; a definition before format 1.26.70 names the filter spawn_filter and the offset spawn_offset
+    struct Trail {
+        enum class Shape : uint8_t { Corners, Square, Circle };
+        enum class Checks : uint8_t { None, Block, Standard };
+
+        struct Condition {
+            int32_t mYOffset = 0;
+            // any of them matches
+            std::vector<BlockPlacementFilter::Match> mBlocks;
+        };
+
+        std::string mBlock = "minecraft:air";
+        std::shared_ptr<const EntityFilter::Group> mFilter;
+        // x to the right, y up, z forward of the way the entity faces
+        Vector3f mOffset;
+        // every one holds
+        std::vector<Condition> mConditions;
+        int32_t mExtent = 0;
+        Shape mShape = Shape::Corners;
+        Checks mChecks = Checks::Block;
+        bool mOnlyOnBlockChange = false;
     };
 
     // minecraft:trail; a definition before format 1.26.70 names the filter spawn_filter and the offset spawn_offset
@@ -379,6 +410,15 @@ public:
     static void loadPacks(const std::vector<BehaviorPack> &packs);
 
     static const json::Value *find(const std::string &identifier);
+
+    // major, minor and patch of an entity file's format_version
+    using FormatVersion = std::array<int32_t, 3>;
+
+    // a missing or unreadable format_version reads 0.0.0, older than any
+    static FormatVersion parseFormatVersion(const json::Value *formatVersion);
+
+    // written for a format older than version: a behavior pack definition by its file; the embedded ones are current
+    static bool predatesFormat(const json::Value *definition, const FormatVersion &version);
 
     static constexpr uint32_t NO_COMPONENT = UINT32_MAX;
 

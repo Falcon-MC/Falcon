@@ -30,6 +30,7 @@
 #include "Server/Functions/FunctionManager.h"
 #include "Scripting/ScriptEngine.h"
 #include "Server/Profiler.h"
+#include "Server/ServerPerformanceWarning.h"
 #include "Server/PropertiesSettings.h"
 #include "Resources/ResourcePackManager.h"
 #include "World/Actor/ActorDamageSource.h"
@@ -91,6 +92,9 @@ struct QueuedActorCommand {
 };
 
 // packet handling spans ServerNetworkHandler*.cpp and Network/Handler; all player damage goes through hurt()
+// the PlayerDimensionChangeSource of a player's dimension change
+enum class DimensionChangeCause : uint8_t { Portal, TeleportCommand, PlayerRespawn, Unknown };
+
 class ServerNetworkHandler : public NetworkHandler::Listener,
                              public NetworkPacketHandler,
                              public RakPeerHelper::IPSupportInterface,
@@ -273,12 +277,14 @@ public:
 
     void changePlayerDimension(ServerPlayer &player, DimensionType dimension, const Vector3f &position);
 
-    // goes through the dimension change handshake
-    void changePlayerLevel(ServerPlayer &player, Level &destination, const Vector3f &position);
+    // goes through the dimension change handshake; cause: what scripts are told moved the player
+    void changePlayerLevel(ServerPlayer &player, Level &destination, const Vector3f &position,
+                           DimensionChangeCause cause = DimensionChangeCause::Unknown);
 
     void changeActorDimension(Actor &actor, DimensionType dimension, const Vector3f &position);
 
-    void changeActorLevel(Actor &actor, Level &destination, const Vector3f &position);
+    void changeActorLevel(Actor &actor, Level &destination, const Vector3f &position,
+                          DimensionChangeCause cause = DimensionChangeCause::Unknown);
 
     void leaveTheEnd(ServerPlayer &player);
 
@@ -448,6 +454,11 @@ public:
     bool onArrowProjectileHitTarget(ServerActor &projectile, const Vector3f &hitPosition, Actor &target);
 
     static float computeProjectileDamage(ServerActor &projectile);
+
+    // a projectile's hit: its owner attacks, else it names itself in the death message; impact_damage's death message
+    // key replaces deathMessageKey and its scale_damage_with_difficulty is kept
+    ActorDamageSource projectileHitSource(ServerActor &projectile, const Actor &victim,
+                                          const std::string &deathMessageKey, const Vector3f &hitPosition);
 
     void returnProjectileToOwner(ServerPlayer &player, ServerActor &projectile);
 
@@ -1634,6 +1645,7 @@ private:
     static const size_t TICK_SAMPLE_COUNT = 100;
     std::deque<std::chrono::steady_clock::time_point> mTickStartSamples;
     std::deque<double> mTickDurationSamples;
+    ServerPerformanceWarning mPerformanceWarning;
 
     std::mutex mConsoleQueueMutex;
     std::queue<std::string> mConsoleQueue;

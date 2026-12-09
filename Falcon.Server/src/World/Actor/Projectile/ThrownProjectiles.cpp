@@ -2,6 +2,7 @@
 
 #include "World/Actor/ActorDamageSource.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
+#include "World/Actor/Mob/Component/MobShooter.h"
 #include "World/Actor/Mob/Hostile/BlazeActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Level.h"
@@ -23,6 +24,7 @@ namespace {
     const char *SNOWBALL_PARTICLE = "minecraft:snowballpoof";
     // ICE_BALL_BREAK is particle type 105 (v2225)
     const int32_t ICE_BALL_BREAK_PARTICLE_EVENT = 0x4000 | 105;
+    const float ICE_BALL_KNOCKBACK = 0.3f;
     const float EGG_KNOCKBACK = 0.2f;
     const int32_t EGG_HATCH_CHANCE = 8;
     const int32_t EGG_QUADRUPLE_HATCH_CHANCE = 32;
@@ -57,15 +59,7 @@ namespace {
     // the thrower is the attacker: the one a hit mob turns on
     ActorDamageSource thrownBy(ServerNetworkHandler &owner, ServerActor &projectile, const Vector3f &hitPosition,
                                const Actor &target) {
-        Actor *shooter = owner.getEntity(projectile.getOwnerUniqueId());
-        const Vector3f motion = projectile.getMotion();
-        const Vector3f origin(hitPosition.x - motion.x, hitPosition.y - motion.y, hitPosition.z - motion.z);
-
-        ActorDamageSource source = ActorDamageSource::environment("death.attack.arrow", target.getName());
-        source.mDeathMessageParameters.push_back(shooter == nullptr ? std::string() : shooter->getName());
-        source.mAttacker = shooter;
-        source.fromOrigin(origin).asProjectile().withDamager(&projectile);
-        return source;
+        return owner.projectileHitSource(projectile, target, "death.attack.arrow", hitPosition);
     }
 
     // a harmless throwable still hurts the player for nothing and pushes, even into a raised shield
@@ -92,19 +86,48 @@ bool SnowballActor::onHitActor(ServerNetworkHandler &owner, const Vector3f &hitP
     return true;
 }
 
+// impact_damage: its damage roll plus power_multiplier times the speed, rounded up by ceil_pre_critical_damage
+float IceBallActor::_impactDamage() const {
+    static std::mt19937 random(std::random_device{}());
+    const json::Value *definition = EntityDefinitions::find(getIdentifier());
+    const json::Value *components = definition == nullptr ? nullptr : definition->get("components");
+    const json::Value *projectile = components == nullptr ? nullptr : components->get("minecraft:projectile");
+    const json::Value *onHit = projectile == nullptr ? nullptr : projectile->get("on_hit");
+    const json::Value *impact = onHit == nullptr ? nullptr : onHit->get("impact_damage");
+    if (impact == nullptr)
+        return 0.0f;
+
+    const Vector3f motion = getMotion();
+    const float speed = std::sqrt(motion.x * motion.x + motion.y * motion.y + motion.z * motion.z);
+    const json::Value *multiplier = impact->get("power_multiplier");
+    const json::Value *ceiled = impact->get("ceil_pre_critical_damage");
+    const float damage = (float) std::max(0, MobShooter::impactDamage(*impact, random))
+                         + speed * (multiplier == nullptr ? 0.0f : (float) multiplier->number(0.0));
+    return ceiled != nullptr && ceiled->boolean(false) ? std::ceil(damage) : damage;
+}
+
 bool IceBallActor::onHit(ServerNetworkHandler &owner, const Vector3f &hitPosition, ServerPlayer *hitPlayer) {
-    (void) hitPlayer;
+    if (hitPlayer != nullptr
+        && owner.hurt(*hitPlayer, _impactDamage(), thrownBy(owner, *this, hitPosition, *hitPlayer))
+                   != DamageResult::Ignored)
+        knockBackFrom(owner, *hitPlayer, hitPosition, ICE_BALL_KNOCKBACK);
+
     LevelEventPacket particle;
     particle.mEventId = ICE_BALL_BREAK_PARTICLE_EVENT;
     particle.mPosition = hitPosition;
     particle.mData = 0;
     BlockActionHandler::broadcastToViewers(owner, owner.getLevelFor(*this), hitPosition, particle);
-    owner.playLevelSound(owner.getLevelFor(*this), "ice_ball.break", hitPosition);
+    // hit_sound land: the ice ball's own sounds turn it into its break sound
+    const int32_t hitSound = getProjectileComponent().mHitSound;
+    if (hitSound != LevelSoundEventIds::UNDEFINED)
+        owner.playLevelSound(owner.getLevelFor(*this), LevelSoundEventIds::nameOf(hitSound), hitPosition,
+                             getIdentifier());
     return true;
 }
 
 bool IceBallActor::onHitActor(ServerNetworkHandler &owner, const Vector3f &hitPosition, ServerActor &hitActor) {
-    (void) hitActor;
+    owner.damageActor(hitActor, _impactDamage(), thrownBy(owner, *this, hitPosition, hitActor), 0);
+    knockBackFrom(owner, hitActor, hitPosition, ICE_BALL_KNOCKBACK);
     return onHit(owner, hitPosition, nullptr);
 }
 
@@ -149,7 +172,8 @@ bool EnderPearlActor::onHit(ServerNetworkHandler &owner, const Vector3f &hitPosi
         if (shooter.getUniqueId() != ownerId)
             continue;
 
-        Vector3f destination = hitPosition;
+        // the game sends the thrower where the pearl was the tick before it hit
+        Vector3f destination = getProjectileData().mMoveStart.value_or(hitPosition);
         EventSignal<ActorTeleportBeforeEvent> &teleport = owner.getEventBus().before().mActorTeleport;
         if (teleport.hasSubscribers()) {
             ActorTeleportBeforeEvent event(shooter, destination, TeleportCause::EnderPearl);

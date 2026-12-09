@@ -163,9 +163,10 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
     if (isDamageDisabledByGameRule(getWorldFor(player).getOverworld().getGameRules(), key))
         return DamageResult::Ignored;
 
-    // a mob's own hit, not its projectile: the game scales it before the invulnerability window and armor
+    // a mob's own hit, its evoker fangs, or its projectile when that scales: the game scales it before the
+    // invulnerability window and armor
     const MobActor *mobAttacker = dynamic_cast<const MobActor *>(source.mAttacker);
-    if (mobAttacker != nullptr && !source.mProjectile && mobAttacker->scalesDamageWithDifficulty()) {
+    if (mobAttacker != nullptr && (!source.mProjectile || source.mScalesWithDifficulty)) {
         // peaceful scales it to 0: the hit still lands, with its knockback and hurt animation
         amount = DamageCause::scaleForDifficulty(amount, mProperties.getDifficulty());
     }
@@ -253,7 +254,9 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
         return DamageResult::Dealt;
     }
 
-    if (source.mAttacker != nullptr && player.catchFireFrom(*source.mAttacker, mProperties.getDifficulty()))
+    // a burning mob's own hit, never its projectile
+    if (source.mAttacker != nullptr && !source.mProjectile
+        && player.catchFireFrom(*source.mAttacker, mProperties.getDifficulty()))
         _sendEntityData(player);
 
     _sendHealth(player);
@@ -615,7 +618,7 @@ void ServerNetworkHandler::_respawnPlayer(ServerPlayer &player) {
     }
 
     if (player.getDimension() != destination->getDimensionType())
-        changePlayerLevel(player, *destination, spawn);
+        changePlayerLevel(player, *destination, spawn, DimensionChangeCause::PlayerRespawn);
 
     player.setDead(false);
     player.grantSpawnInvulnerability();

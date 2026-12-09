@@ -154,6 +154,8 @@ system.runTimeout(() => {
     cauldron.setFluidType("Lava");
     r.cauldronAfter = cauldron.fillLevel + ":" + cauldron.getFluidType() + ":" + capture(() => cauldron.setFluidType("Potion"));
 
+    // a stable pack never sees a chiseled bookshelf's books as an inventory
+    r.bookshelf = String(dim.getBlock({ x: 8, y: 100, z: 8 }).getComponent("inventory"));
     const jukebox = dim.getBlock({ x: 7, y: 100, z: 7 }).getComponent("record_player");
     jukebox.setRecord("minecraft:music_disc_cat");
     r.record = jukebox.getRecord().typeId;
@@ -600,6 +602,8 @@ system.runTimeout(() => world.setDynamicProperty("blocks", JSON.stringify(r)), 3
         level.setBlock(Vector3i(6, 100, 6), CauldronBlock::makeState(CauldronBlock::Liquid::Water, 3), false);
         level.setBlock(Vector3i(7, 100, 7), vanilla("minecraft:jukebox"), false);
         level.getBlockActors().getOrCreate<JukeboxBlockActor>(Vector3i(7, 100, 7));
+        level.setBlock(Vector3i(8, 100, 8), vanilla("minecraft:chiseled_bookshelf"), false);
+        level.getBlockActors().getOrCreate<ChiseledBookshelfBlockActor>(Vector3i(8, 100, 8));
         level.setBlock(Vector3i(20, 99, 25), vanilla("minecraft:dirt"), false);
         BlockState lower = vanilla("minecraft:wooden_door");
         BlockState upper = lower;
@@ -804,6 +808,7 @@ system.runTimeout(() => world.setDynamicProperty("blocks", JSON.stringify(r)), 3
         // red mixed with blue dye 0x3C44AA: each channel averaged, then truncated
         expect(r, "fluidDye", "157,34,85,255:157,34,85,255:throw:TypeError");
         expect(r, "jukebox", "true:false:true");
+        expect(r, "bookshelf", "undefined");
         expect(r, "dye", "ok:ok:Red");
         expect(r, "dynamic", "3:abc:true:throw:Error:true");
         expect(r, "containsBiomes", "true:false:false");

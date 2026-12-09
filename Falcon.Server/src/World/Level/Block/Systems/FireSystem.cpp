@@ -14,6 +14,7 @@
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Block/ObsidianBlock.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Scripting/ScriptEngine.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "World/Level/Block/BlockIdentifier.h"
 #include "World/Level/Block/BlockNames.h"
@@ -335,15 +336,18 @@ bool FireSystem::canSurviveAt(Level &level, const Vector3i &position) {
     return isTopFacingSurfaceSolid(stateAt(level, relative(position, 0, -1, 0))) || canNeighbourBurn(level, position);
 }
 
-bool FireSystem::ignite(ServerNetworkHandler &owner, Level &level, const Vector3i &position, bool canLightPortal) {
+bool FireSystem::ignite(ServerNetworkHandler &owner, Level &level, const Vector3i &position, bool canLightPortal,
+                        ServerPlayer *igniter) {
     if (!isChunkReady(level, position))
         return false;
 
     if (stateAt(level, position).mName != BlockNames::AIR)
         return false;
 
-    if (canLightPortal && ObsidianBlock::tryLightPortal(level, position, &owner))
+    if (canLightPortal && ObsidianBlock::tryLightPortal(level, position, &owner)) {
+        owner.getScriptEngine().onPortalActivate(level, position, igniter);
         return true;
+    }
 
     if (!canSurviveAt(level, position))
         return false;

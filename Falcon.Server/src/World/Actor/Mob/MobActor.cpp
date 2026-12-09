@@ -1557,7 +1557,7 @@ void MobActor::_tickTransformation(ServerNetworkHandler &owner) {
         mTransformationTicks = transformationTicks(*transformation);
         const json::Value *sound = transformation->get("begin_transform_sound");
         if (sound != nullptr)
-            playDefinitionSound(owner, sound->string());
+            playDefinitionSounds(owner, *sound);
     }
 
     if (transformation == nullptr)
@@ -1704,7 +1704,7 @@ void MobActor::_transform(ServerNetworkHandler &owner, const json::Value &transf
 
     const json::Value *sound = transformation.get("transformation_sound");
     if (sound != nullptr)
-        playDefinitionSound(owner, sound->string());
+        playDefinitionSounds(owner, *sound);
 
     mTransformed = true;
 }
@@ -1759,6 +1759,16 @@ void MobActor::playDefinitionSound(ServerNetworkHandler &owner, const std::strin
         owner.playNamedSound(level, sound, getPosition(), 1.0f, 1.0f);
     else
         owner.playLevelSound(level, sound, getPosition(), getIdentifier());
+}
+
+// one sound or a list of them, each played
+void MobActor::playDefinitionSounds(ServerNetworkHandler &owner, const json::Value &sounds) {
+    if (!sounds.isArray()) {
+        playDefinitionSound(owner, sounds.string());
+        return;
+    }
+    for (const std::unique_ptr<json::Value> &entry: sounds.mArray)
+        playDefinitionSound(owner, entry->string());
 }
 
 bool MobActor::onInteract(ServerNetworkHandler &owner, ServerPlayer &player) {

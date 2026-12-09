@@ -38,7 +38,8 @@ namespace {
                             " \"modules\": [{\"type\": \"script\", \"language\": \"javascript\","
                             " \"uuid\": \"00000000-0000-4000-9000-400000000081\", \"entry\": \"scripts/main.js\","
                             " \"version\": [1, 0, 0]}],"
-                            " \"dependencies\": [{\"module_name\": \"@minecraft/server\", \"version\": \"beta\"}]}\n");
+                            " \"dependencies\": [{\"module_name\": \"@minecraft/server\","
+                            " \"version\": \"2.12.0\"}]}\n");
         writeFile(root / name / "scripts" / "main.js", script);
     }
 
@@ -169,7 +170,8 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
 
         if (!experiment) {
             engine.emitScriptEvent("poi:gated", "");
-            expect(*result(owner), "gated", "undefined|undefined|undefined|undefined|undefined");
+            // 2.12.0 exports the classes in any world: only the dimension's manager needs the experiment
+            expect(*result(owner), "gated", "function|function|function|function|undefined");
             engine.shutdown();
             return;
         }

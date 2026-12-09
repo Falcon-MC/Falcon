@@ -19,6 +19,12 @@ public:
     void onPlaced(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,
                   const BlockState &state, const ItemStack &usedItem, int blockFace) const override;
 
+    // only the block above: a playlist source there feeds the jukebox
+    bool watchesNeighbour(const Vector3i &position, const BlockState &state, const Vector3i *changed) const override;
+
+    void onNeighbourChanged(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                            const BlockState &state) const override;
+
     int getComparatorSignal(Level &level, const Vector3i &position, const BlockState &state) const override;
 
     bool isSignalSource() const override {

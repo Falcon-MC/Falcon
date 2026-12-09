@@ -1,9 +1,11 @@
 #include "World/Level/Block/FrostedIceBlock.h"
 
+#include "Core/Math/VectorMath.h"
 #include "World/Level/Block/BlockClassRegistry.h"
 #include "World/Level/Block/WaterBlock.h"
 #include "World/Level/Block/Systems/RandomTickSystem.h"
 #include "World/Level/Level.h"
+#include "World/Level/Vibration/GameEvent.h"
 
 #include <cstdlib>
 
@@ -74,15 +76,20 @@ int FrostedIceBlock::countFrostedNeighbours(Level &level, const Vector3i &positi
 
 void FrostedIceBlock::slightlyMelt(Level &level, const Vector3i &position, const BlockState &state, bool source) {
     const int age = state.mStates.getInt("age", 0);
+    const Vector3f center = VectorMath::centerOf(position);
     if (age < MAX_AGE) {
         Tag states = state.mStates;
         states.putInt("age", age + 1);
-        level.setBlock(position, BlockState(IDENTIFIER, states), true);
+        const BlockState cracked(IDENTIFIER, states);
+        level.setBlock(position, cracked, true);
         level.scheduleUpdate(position, nextMeltDelay());
+        level.postGameEvent(GameEvents::BLOCK_CHANGE, center, nullptr, &cracked);
         return;
     }
 
+    const BlockState melted = state;
     level.setBlock(position, WaterBlock::source(), true);
+    level.postGameEvent(GameEvents::BLOCK_DESTROY, center, nullptr, &melted);
     if (!source)
         return;
 

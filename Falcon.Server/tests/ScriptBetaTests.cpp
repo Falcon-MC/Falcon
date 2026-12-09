@@ -10,6 +10,7 @@
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Level/Block/Systems/FireSystem.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/GameRules.h"
@@ -55,18 +56,28 @@ import { world, system, BlockBoundingBoxUtils, BlockVolume, ListBlockVolume, Poi
 const r = {};
 const log = (line) => { r.events = (r.events || "") + line + ";"; };
 const save = () => world.setDynamicProperty("beta", JSON.stringify(r));
-const round = (v) => Math.round(v * 100) / 100;
 
 world.beforeEvents.playerPlaceBlock.subscribe((e) => {
     log("place:" + e.permutationToPlace.type.id + ":" + e.face + ":" + e.faceLocation.x + ":" + e.block.x + ","
         + e.block.y + "," + e.block.z + ":" + e.player.name + ":" + e.dimension.id);
     e.cancel = e.permutationToPlace.type.id === "minecraft:dirt";
 });
-world.beforeEvents.playerItemAttackEntity.subscribe((e) => {
-    const aim = e.aimDirection === undefined ? "none"
-        : round(e.aimDirection.x) + "," + round(e.aimDirection.y) + "," + round(e.aimDirection.z);
-    log("attack:" + e.target.typeId + ":" + (e.itemStack === undefined ? "empty" : e.itemStack.typeId) + ":" + aim);
-    e.cancel = true;
+// the 26.70 beta dropped the item attack before event
+r.itemAttack = String(world.beforeEvents.playerItemAttackEntity);
+const note = (key, line) => { r[key] = (r[key] || "") + line + ";"; save(); };
+world.afterEvents.portalActivate.subscribe((e) => {
+    note("portal", e.dimension.id + ":" + e.location.x + "," + e.location.y + "," + e.location.z + ":"
+        + (e.player === undefined ? "none" : e.player.name));
+});
+world.afterEvents.playerDimensionChange.subscribe((e) => {
+    note("travel", e.player.name + ":" + e.toDimension.id + ":" + e.source);
+});
+system.beforeEvents.startup.subscribe((event) => {
+    event.itemComponentRegistry.registerCustomComponent("test:release", {
+        onReleaseUse(e) {
+            note("release", e.itemStack.typeId + ":" + e.remainingUseDuration + ":" + e.source.name);
+        },
+    });
 });
 world.afterEvents.playerUseNameTag.subscribe((e) => {
     log("named:" + e.entityNamed.typeId + ":" + e.newName + ":" + String(e.previousName) + ":" + e.player.name);
@@ -211,6 +222,10 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
                   " {\"function\": \"set_banner_details\", \"base_color\": 7,"
                   " \"patterns\": {\"pattern\": \"bricks\", \"color\": \"black\"}}]}]}]}");
 
+        writeFile(packs / "beta" / "items" / "release.json",
+                  "{\"format_version\": \"1.21.90\", \"minecraft:item\": {\"description\": {\"identifier\":"
+                  " \"test:release\"}, \"components\": {\"test:release\": {}}}}");
+
         ServerNetworkHandler owner("Script beta", "", 1);
         ScriptEngine &engine = owner.getScriptEngine();
         engine.bindHost(owner);
@@ -240,11 +255,6 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         MobActor *mob = dynamic_cast<MobActor *>(cow);
         require(mob != nullptr, "no fixture cow");
         mob->startDefinition(owner);
-        const float health = cow->getHealth();
-        // eye at 101.62: the hit is straight ahead along z
-        const Vector3f hit(0.5f, 101.62f, 2.5f);
-        require(!player.attackActor(owner, cow->getRuntimeId(), &hit) && cow->getHealth() == health,
-                "a cancelled attack still hurt the cow");
 
         ItemStack tag = owner.createItemStack("minecraft:name_tag", 1);
         Tag display = Tag::ofCompound();
@@ -285,13 +295,38 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         const GameRules::Rule *waypoints = level.getGameRules().find("playerwaypoints");
         require(waypoints != nullptr && waypoints->mIntValue == 0, "playerWaypoints did not reach the game rule");
 
+        // a frame two wide and three high, lit from inside by the player
+        const BlockState obsidian = VanillaBlocks::fromIdentifier("minecraft:obsidian")->toBlockState();
+        for (int32_t x = 5; x <= 6; ++x) {
+            level.setBlock(Vector3i(x, 99, 8), obsidian, false);
+            level.setBlock(Vector3i(x, 103, 8), obsidian, false);
+        }
+        for (int32_t y = 100; y <= 102; ++y) {
+            level.setBlock(Vector3i(4, y, 8), obsidian, false);
+            level.setBlock(Vector3i(7, y, 8), obsidian, false);
+        }
+        require(FireSystem::ignite(owner, level, Vector3i(5, 100, 8), true, &player), "the portal frame did not light");
+
+        ItemStack release;
+        release.mDefinition = owner.getItemDefinitions().getDefinition("test:release");
+        release.mCount = 1;
+        require(release.mDefinition != nullptr, "the custom item was not registered");
+        engine.onItemStopUse(player, release, 7, true);
+        engine.onItemStopUse(player, release, 3, false);
+
+        owner.changePlayerDimension(player, DimensionType::Nether, Vector3f(0.5f, 80.0f, 0.5f));
+        owner.changePlayerLevel(player, level, Vector3f(0.5f, 100.0f, 0.5f), DimensionChangeCause::TeleportCommand);
+
         const std::unique_ptr<json::Value> r = result(owner);
+        expect(*r, "portal", "minecraft:overworld:5,100,8:Alex;");
+        expect(*r, "release", "test:release:7:Alex;");
+        expect(*r, "travel", "Alex:minecraft:nether:Unknown;Alex:minecraft:overworld:TeleportCommand;");
         expect(*r, "events",
                "place:minecraft:stone:Up:0.25:1,100,2:Alex:minecraft:overworld;"
                "place:minecraft:dirt:Up:0.25:1,100,2:Alex:minecraft:overworld;"
-               "attack:minecraft:cow:empty:0,0,1;"
                "named:minecraft:cow:Bessie:undefined:Alex;named:minecraft:cow:Daisy:Bessie:Alex;"
                "beforeChat:hi:Sam;chat:hi:Sam;beforeChat:stop:Sam;");
+        expect(*r, "itemAttack", "undefined");
         expect(*r, "weather", "Clear,Clear,Rain,Thunder");
         expect(*r, "netherWeather", "Clear");
         expect(*r, "waypoints", "Everyone");

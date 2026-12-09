@@ -983,17 +983,20 @@ system.runTimeout(() => {
     r.cart = cartInventory.inventorySize + ":" + cartInventory.containerType + ":" + cartInventory.canBeSiphonedFrom
         + ":" + cartInventory.container.size + ":" + cartInventory.container.getItem(4).amount + ":"
         + (cart.getComponent("equippable") === undefined);
-    const chestItem = new ItemStack("chest");
-    const blockProperties = chestItem.getComponent("minecraft:block_actor_dynamic_properties");
+    // the components pack's block: vanilla items never carry the component
+    const blockItem = new ItemStack("test:stateful");
+    const blockProperties = blockItem.getComponent("minecraft:block_dynamic_properties");
     blockProperties.set("test:key", 5);
-    const chestClone = chestItem.clone();
+    const blockClone = blockItem.clone();
     r.blockProperties = blockProperties.get("test:key") + ":" + (blockProperties.totalByteCount() > 0) + ":"
-        + chestClone.getComponent("block_actor_dynamic_properties").get("test:key") + ":"
-        + (new ItemStack("apple").getComponent("block_actor_dynamic_properties") === undefined);
+        + blockClone.getComponent("block_dynamic_properties").get("test:key") + ":"
+        + (new ItemStack("apple").getComponent("block_dynamic_properties") === undefined) + ":"
+        + (new ItemStack("chest").getComponent("block_dynamic_properties") === undefined) + ":"
+        + (blockItem.getComponent("block_actor_dynamic_properties") === undefined);
     blockProperties.set("test:key", undefined);
     // a component outlives its ItemStack only as a weak handle: every member then throws
     const deadBook = new ItemStack("writable_book").getComponent("book");
-    const deadProperties = new ItemStack("chest").getComponent("block_actor_dynamic_properties");
+    const deadProperties = new ItemStack("test:stateful").getComponent("block_dynamic_properties");
     const invalid = (read) => { try { read(); return "no throw"; } catch (e) {
         return e.name + "|" + (e instanceof InvalidItemStackError) + "|" + e.itemType.id + "|" + e.message; } };
     r.deadBook = deadBook.isValid + ";" + deadBook.typeId + ";" + invalid(() => deadBook.pageCount) + ";"
@@ -1762,10 +1765,11 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
     const listener = toggled.subscribe((value) => seen.push(value));
     ui.readOnly = errorOf(() => new CustomForm(p, "t").toggle("x", new ObservableBoolean(true)));
     const name = new ObservableString("n", { clientWritable: true });
-    const form = new CustomForm(p, { rawtext: [{ text: "title" }] }).toggle("on", toggled).button("go", () => {
-        ui.clicked = true;
-        save();
-    }).textField("name", name).slider("s", new ObservableNumber(2, { clientWritable: true }), 0, 5).closeButton();
+    const form = new CustomForm(p, { rawtext: [{ text: "title" }] }, { topCloseButtonVisible: false })
+        .toggle("on", toggled).button("go", () => {
+            ui.clicked = true;
+            save();
+        }).textField("name", name).slider("s", new ObservableNumber(2, { clientWritable: true }), 0, 5).closeButton();
     ui.notShowing = errorOf(() => form.close());
     form.show().then((reason) => {
         ui.closed = [reason, reason === DataDrivenScreenClosedReason.ClientClosed, form.isShowing(), seen.join(","),
@@ -1822,6 +1826,15 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
             save();
         });
 });
+)JS";
+
+    // server-ui 2.4.0 released the multi button row and the third message box button; 2.3.0 has neither
+    const char *const STABLE_UI = R"JS(
+import { world } from "@minecraft/server";
+import * as ui from "@minecraft/server-ui";
+r.members = [typeof ui.CustomForm.prototype.multiButtonRow, typeof ui.MessageBox.prototype.button3WithOptions]
+    .join("|");
+world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty(KEY, JSON.stringify(r)));
 )JS";
 
     const char *const GAPS = R"JS(
@@ -1994,8 +2007,15 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
                   std::string(PRELUDE) + STABLE1);
         writePack(packs, "beta",
                   "{\"module_name\": \"@minecraft/server\", \"version\": \"beta\"},"
-                  " {\"module_name\": \"@minecraft/server-ui\", \"version\": \"2.4.0-beta\"}",
+                  " {\"module_name\": \"@minecraft/server-ui\", \"version\": \"2.5.0-beta\"}",
                   std::string(PRELUDE) + BETA);
+        writePack(packs, "stableui",
+                  "{\"module_name\": \"@minecraft/server\", \"version\": \"2.12.0\"},"
+                  " {\"module_name\": \"@minecraft/server-ui\", \"version\": \"2.4.0\"}",
+                  std::string(PRELUDE) + "const KEY = \"stableUi\";\n" + STABLE_UI);
+        writePack(packs, "oldui",
+                  server2 + ", {\"module_name\": \"@minecraft/server-ui\", \"version\": \"2.3.0\"}",
+                  std::string(PRELUDE) + "const KEY = \"oldUi\";\n" + STABLE_UI);
         writePack(packs, "legacyui",
                   "{\"module_name\": \"@minecraft/server\", \"version\": \"1.19.0\"},"
                   " {\"module_name\": \"@minecraft/server-ui\", \"version\": \"1.0.0\"}",
@@ -2325,7 +2345,7 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
                             && wandComponents->get("item_properties")->getInt("use_duration") == 0,
                     "an item without the use components got them");
         }
-        require(engine.loadPacks(manager.getPacks()) == 16, "only the sixteen valid packs start");
+        require(engine.loadPacks(manager.getPacks()) == 18, "only the eighteen valid packs start");
 
         NetworkIdentifier id;
         ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 1001).first->second;
@@ -2548,7 +2568,8 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         engine.onEntitySneak(player, false);
         engine.onPlayerInteractWithEntity(player, *cow, player.getInventory().getItemInHand());
         engine.onPlayerDimensionChange(player, world.getOverworld(), player.getPosition(),
-                                       world.getLevel(DimensionType::Nether), player.getPosition());
+                                       world.getLevel(DimensionType::Nether), player.getPosition(),
+                                       DimensionChangeCause::Unknown);
         MobEffectInstance speed;
         speed.mId = MobEffectId::Speed;
         speed.mDuration = 400;
@@ -2823,6 +2844,9 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         require(variable(stores[0], formPrefix + ".closeButton.label").mStringValue == "Close"
                         && variable(stores[0], formPrefix + ".closeButton.visible").mBoolValue,
                 "the close button is wrong");
+        require(variable(stores[0], formPrefix + ".style_id").mStringValue == "modalForm"
+                        && !variable(stores[0], formPrefix + ".top_close_button_visible").mBoolValue,
+                "the form style or the corner close button is wrong");
         const auto &title = variable(stores[0], formPrefix + ".title");
         require(title.mType == DataStoreScalarType::String && title.mStringValue == R"({"rawtext":[{"text":"title"}]})"
                         && variable(stores[0], formPrefix + ".title.__is_object").mBoolValue,
@@ -3279,6 +3303,8 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         require(filtered->get("filter_slow") == nullptr, "the client debug timeout did not hold the answer back");
         const std::unique_ptr<json::Value> legacyUi = result(owner, "legacyUi");
         expect(*legacyUi, "members", "undefined|undefined|undefined|false|function");
+        expect(*result(owner, "stableUi"), "members", "function|function");
+        expect(*result(owner, "oldUi"), "members", "undefined|undefined");
         expect(*legacyUi, "positional", "object");
         expect(*legacyUi, "response", "false|false|[\"x\"]");
 
@@ -3566,7 +3592,7 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
                "InvalidItemStackError|true|minecraft:writable_book|Failed to call function 'getPageContent' due to "
                "the ItemStack being invalid (has the ItemStack been removed?).");
         expect(it, "deadProperties",
-               "false;InvalidItemStackError|true|minecraft:chest|Failed to call function 'totalByteCount' due to "
+               "false;InvalidItemStackError|true|test:stateful|Failed to call function 'totalByteCount' due to "
                "the ItemStack being invalid (has the ItemStack been removed?).");
         expect(it, "liveBook", "true;2");
         expect(it, "potionsMore", "49:Consume:true:minecraft:potion");
@@ -3575,7 +3601,7 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         expect(it, "cursorMore", "ok:true:true:true");
         expect(it, "rules", "ContainerRulesError:BannedItem");
         expect(it, "cart", "27:minecart_chest:true:27:7:true");
-        expect(it, "blockProperties", "5:true:5:true");
+        expect(it, "blockProperties", "5:true:5:true:true:true");
         expect(it, "blockPropertiesCleared", "undefined");
         expect(it, "stateMatches", "true:false:false:false");
         expect(it, "blockType", "minecraft:stone:true:true");

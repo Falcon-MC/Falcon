@@ -11,6 +11,7 @@
 #include "Protocol/Types/ItemDefinition.h"
 #include "Protocol/Types/ItemDefinitionRegistry.h"
 #include "Scripting/BehaviorPackManager.h"
+#include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/Molang.h"
 #include "World/Level/Block/Actor/DataDrivenBlockActor.h"
 #include "World/Level/Block/NoteBlock.h"
@@ -18,6 +19,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -35,6 +37,22 @@ namespace {
         std::ostringstream buffer;
         buffer << file.rdbuf();
         return buffer.str();
+    }
+
+    // a "major.minor.patch" format_version at or past the given one; anything else is older
+    bool formatAtLeast(const json::Value &root, int major, int minor, int patch) {
+        const json::Value *format = root.get("format_version");
+        if (format == nullptr || !format->isString())
+            return false;
+        int parts[3] = {0, 0, 0};
+        if (std::sscanf(format->string().c_str(), "%d.%d.%d", &parts[0], &parts[1], &parts[2]) != 3)
+            return false;
+        const int wanted[3] = {major, minor, patch};
+        for (int index = 0; index < 3; ++index) {
+            if (parts[index] != wanted[index])
+                return parts[index] > wanted[index];
+        }
+        return true;
     }
 
     std::string qualify(const std::string &identifier) {
@@ -670,7 +688,10 @@ void CustomContentRegistry::_loadPackActors(const std::string &packPath) {
             if (projectile != nullptr) {
                 definition.mIsProjectile = true;
                 definition.mHasProjectileComponent = true;
-                definition.mProjectileComponent = ProjectileComponent::read(*projectile);
+                const EntityDefinitions::FormatVersion format =
+                        EntityDefinitions::parseFormatVersion(root->get("format_version"));
+                definition.mProjectileComponent =
+                        ProjectileComponent::read(*projectile, format >= ProjectileComponent::IMPACT_DAMAGE_FORMAT);
             }
 
             const json::Value *collision = components->get("minecraft:collision_box");
@@ -742,6 +763,9 @@ void CustomContentRegistry::_loadPackItems(const std::string &packPath, ItemDefi
                 definition.mCreativeGroup = menuCategory->get("group")->string();
         }
 
+        // an unset minimum_critical_power is -1 from format 1.26.70, no critical hit at all
+        if (formatAtLeast(*root, 1, 26, 70))
+            definition.mMinimumCriticalPower = -1.0f;
         readItemComponents(definition, item->get("components"));
 
         if (definition.mIcon.empty())
@@ -1473,6 +1497,10 @@ void CustomContentRegistry::_loadPackBlocks(const std::string &packPath, ItemDef
         if (components != nullptr && components->isObject()) {
             definition.mCustomComponents = readCustomComponents(*components);
 
+            const json::Value *playlistSource = components->get("minecraft:jukebox_playlist_source");
+            definition.mJukeboxPlaylistSource = playlistSource != nullptr
+                                                && (playlistSource->isObject() || playlistSource->boolean(false));
+
             const json::Value *consumer = components->get("minecraft:redstone_consumer");
             // both descriptions start zeroed, min_power 0, min_fall_distance 0
             if (consumer != nullptr && consumer->isObject()) {
@@ -1522,10 +1550,10 @@ void CustomContentRegistry::_loadPackBlocks(const std::string &packPath, ItemDef
 
             const json::Value *neighbor = components->get("minecraft:neighbor_change");
             if (neighbor != nullptr) {
-                // BlockDefinitionNeighborChangeValidate: the document fails without the experiment
-                if (!mUpcomingCreatorFeatures) {
+                // released from the experiment for format 1.26.60; an older document still needs it
+                if (!mUpcomingCreatorFeatures && !formatAtLeast(*root, 1, 26, 60)) {
                     LOG_ERROR(LogAreaID::Script,
-                              "To use 'minecraft:neighbor_change', experimental creator features are required");
+                              "Format version 1.26.60 is at least required to use minecraft:neighbor_change");
                     continue;
                 }
                 if (!readNeighborDirections(*neighbor, definition.mNeighborDirections)) {
@@ -1537,11 +1565,12 @@ void CustomContentRegistry::_loadPackBlocks(const std::string &packPath, ItemDef
 
             const json::Value *blockEntity = components->get("minecraft:block_entity");
             if (blockEntity != nullptr && blockEntity->isObject()) {
-                // container and entity_storage need the experiment, the document fails without it
+                // entity_storage needs the experiment, and so does container before format 1.26.20; the document
+                // fails without it
                 const json::Value *storage = blockEntity->get("entity_storage");
                 const bool storesEntities = storage != nullptr && storage->boolean(false);
                 const json::Value *container = blockEntity->get("container");
-                if (!mUpcomingCreatorFeatures && container != nullptr) {
+                if (!mUpcomingCreatorFeatures && container != nullptr && !formatAtLeast(*root, 1, 26, 20)) {
                     LOG_ERROR(LogAreaID::Script, "To use 'container' in 'minecraft:block_entity', experimental "
                                                  "creator features are required");
                     continue;
@@ -1579,16 +1608,16 @@ void CustomContentRegistry::_loadPackBlocks(const std::string &packPath, ItemDef
 
             const json::Value *vibration = components->get("minecraft:vibration_properties");
             if (vibration != nullptr) {
-                // the document fails without the experiment
-                if (!mUpcomingCreatorFeatures) {
+                // released from the experiment for format 1.26.60, its fields lost their can_ prefix
+                if (!mUpcomingCreatorFeatures && !formatAtLeast(*root, 1, 26, 60)) {
                     LOG_ERROR(LogAreaID::Script,
-                              "To use 'minecraft:vibration_properties', experimental creator features are required");
+                              "Format version 1.26.60 is at least required to use minecraft:vibration_properties");
                     continue;
                 }
-                const json::Value *dampen = vibration->get("can_dampen_vibrations");
+                const json::Value *dampen = vibration->get("dampen_vibrations");
                 if (dampen != nullptr)
                     definition.mCanDampenVibrations = dampen->boolean(false);
-                const json::Value *occlude = vibration->get("can_occlude_vibrations");
+                const json::Value *occlude = vibration->get("occlude_vibrations");
                 if (occlude != nullptr)
                     definition.mCanOccludeVibrations = occlude->boolean(false);
             }

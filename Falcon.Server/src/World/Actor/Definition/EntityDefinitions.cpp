@@ -9,11 +9,13 @@
 #include "World/Actor/Definition/EntityFilter.h"
 #include "World/Actor/Mob/MobEquipment.h"
 #include "World/Actor/Movement/PushableByEntity.h"
+#include "World/Level/LevelSoundEventIds.h"
 #include "EntityDefinitionsJson.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <deque>
 #include <unordered_map>
 
@@ -74,6 +76,7 @@ namespace {
     }
 
     std::map<std::string, std::unique_ptr<json::Value>, std::less<>> packDefinitions;
+    std::unordered_map<const json::Value *, EntityDefinitions::FormatVersion> packFormats;
 
     using CompiledDefinitions = std::unordered_map<const json::Value *, EntityDefinitions::CompiledDefinition>;
     CompiledDefinitions vanillaComponents;
@@ -615,6 +618,23 @@ namespace {
                                                      number(cube->mArray[1].get()).value_or(teleport.mRandomCube.y),
                                                      number(cube->mArray[2].get()).value_or(teleport.mRandomCube.z));
                 }
+                if (const auto *range = data.get("target_teleport_distance");
+                    range != nullptr && range->isArray() && range->mArray.size() >= 2) {
+                    teleport.mTargetMinimumDistance =
+                            number(range->mArray[0].get()).value_or(teleport.mTargetMinimumDistance);
+                    teleport.mTargetMaximumDistance =
+                            number(range->mArray[1].get()).value_or(teleport.mTargetMaximumDistance);
+                }
+                if (const auto *offset = data.get("target_teleport_offset");
+                    offset != nullptr && offset->isArray() && offset->mArray.size() >= 3) {
+                    const Vector3f fallback = teleport.mTargetOffset;
+                    teleport.mTargetOffset = Vector3f(number(offset->mArray[0].get()).value_or(fallback.x),
+                                                       number(offset->mArray[1].get()).value_or(fallback.y),
+                                                       number(offset->mArray[2].get()).value_or(fallback.z));
+                }
+                if (const auto *sound = data.get("on_teleport_sound"); sound != nullptr && sound->isString())
+                    teleport.mSound = LevelSoundEventIds::fromName(sound->mString);
+                teleport.mIntoLiquid = boolean(data.get("can_teleport_into_liquid"), false);
                 break;
             }
             case ComponentId::EntitySensor:
@@ -820,6 +840,7 @@ void EntityDefinitions::loadPacks(const std::vector<BehaviorPack> &packs) {
     EntityFilter::clearPackDefinitions();
     packComponents.clear();
     packDefinitions.clear();
+    packFormats.clear();
     for (const auto &pack: packs) {
         pack.visitJson("entities", [](const json::Value &doc) {
             const auto *definition = doc.get("minecraft:entity");
@@ -828,7 +849,11 @@ void EntityDefinitions::loadPacks(const std::vector<BehaviorPack> &packs) {
             if (identifier == nullptr || !identifier->isString() || identifier->mString.empty())
                 return;
 
-            packDefinitions[identifier->mString] = definition->clone();
+            auto &stored = packDefinitions[identifier->mString];
+            if (stored != nullptr)
+                packFormats.erase(stored.get());
+            stored = definition->clone();
+            packFormats[stored.get()] = parseFormatVersion(doc.get("format_version"));
         });
     }
     for (const auto &[identifier, definition]: packDefinitions) {
@@ -848,6 +873,27 @@ const json::Value *EntityDefinitions::find(const std::string &identifier) {
     if (const auto pack = packDefinitions.find(identifier); pack != packDefinitions.end())
         return pack->second.get();
     return _root() == nullptr ? nullptr : _root()->get(identifier);
+}
+
+EntityDefinitions::FormatVersion EntityDefinitions::parseFormatVersion(const json::Value *formatVersion) {
+    FormatVersion version{0, 0, 0};
+    if (formatVersion == nullptr || !formatVersion->isString())
+        return version;
+    const std::string &text = formatVersion->mString;
+    size_t start = 0;
+    for (int32_t &part: version) {
+        const size_t end = text.find('.', start);
+        part = std::atoi(text.substr(start, end == std::string::npos ? std::string::npos : end - start).c_str());
+        if (end == std::string::npos)
+            break;
+        start = end + 1;
+    }
+    return version;
+}
+
+bool EntityDefinitions::predatesFormat(const json::Value *definition, const FormatVersion &version) {
+    const auto found = packFormats.find(definition);
+    return found != packFormats.end() && found->second < version;
 }
 
 uint32_t EntityDefinitions::findComponentId(std::string_view name) {

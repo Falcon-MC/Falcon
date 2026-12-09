@@ -1,5 +1,7 @@
 #include "World/Level/Block/Systems/PrecipitationSystem.h"
 
+#include "Network/Handler/BlockActionHandler.h"
+#include "World/Level/Block/BlockPrecipitation.h"
 #include "World/Level/Block/IceBlock.h"
 #include "World/Level/Block/LeavesBlock.h"
 #include "World/Level/Block/SnowLayerBlock.h"
@@ -118,7 +120,23 @@ void PrecipitationSystem::tickColumn(Level &level, const LevelChunk &chunk, int3
     if (WaterBlock::isSource(chunk.getBlock(x & 15, surface, z & 15)) && shouldFreeze(level, below))
         BlockChangeSystem::change(level, below, BlockState(IceBlock::IDENTIFIER), BlockChangeCause::Form, true);
 
-    if (level.isRaining() && level.canRainAt(x, z) && shouldSnow(level, top))
+    if (!level.isRaining() || !level.canRainAt(x, z))
+        return;
+
+    // a plant the snow can cover takes the layer in its own block and moves to the second layer
+    const BlockState surfaceBlock = chunk.getBlock(x & 15, surface, z & 15);
+    if (BlockPrecipitation::isSnowloggable(surfaceBlock)) {
+        if (!shouldSnowlog(level, below)
+            || !BlockChangeSystem::change(level, below, VanillaBlocks::SNOW_LAYER().toBlockState(),
+                                          BlockChangeCause::Form, true))
+            return;
+        level.setBlockStateAtLayer(below.x, below.y, below.z, 1, surfaceBlock);
+        if (ServerNetworkHandler *owner = level.getOwner())
+            BlockActionHandler::broadcastBlockUpdate(*owner, level, below, surfaceBlock, 1);
+        return;
+    }
+
+    if (shouldSnow(level, top))
         BlockChangeSystem::change(level, top, VanillaBlocks::SNOW_LAYER().toBlockState(), BlockChangeCause::Form, true);
 }
 
@@ -148,6 +166,20 @@ bool PrecipitationSystem::shouldSnow(Level &level, const Vector3i &position) {
 
     const BlockState *state = stateAt(level, position);
     if (state == nullptr || state->mName != BlockNames::AIR)
+        return false;
+
+    return canHoldSnow(level, Vector3i(position.x, position.y - 1, position.z));
+}
+
+bool PrecipitationSystem::shouldSnowlog(Level &level, const Vector3i &position) {
+    if (!isInRange(level, position) || !isCold(level, position))
+        return false;
+
+    if (RandomTickSystem::getBlockLight(level, position) >= MAX_FREEZE_LIGHT)
+        return false;
+
+    const BlockState *extra = level.peekBlockPtr(position.x, position.y, position.z, 1);
+    if (extra == nullptr || extra->mName != BlockNames::AIR)
         return false;
 
     return canHoldSnow(level, Vector3i(position.x, position.y - 1, position.z));
