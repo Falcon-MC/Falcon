@@ -1,7 +1,6 @@
 #include "World/Actor/Actor.h"
 
 #include "World/Actor/Component/ActorOwnerComponent.h"
-#include "World/Actor/Component/ActorEffectsComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/Component/ActorTagsComponent.h"
 #include "World/Actor/Component/BlockMovementSlowdownMultiplierComponent.h"
@@ -115,6 +114,7 @@ Actor::Actor(uint64_t runtimeId)
           mStateVector(&mRegistry->get<StateVectorComponent>(mEntity)),
           mDataFlags(&mRegistry->get<ActorDataFlagComponent>(mEntity)),
           mAttributesComponent(&mRegistry->get<AttributesComponent>(mEntity)),
+          mMobEffects(&mRegistry->get<MobEffectsComponent>(mEntity)),
           mActorRotation(&mRegistry->get<ActorRotationComponent>(mEntity)),
           mHeadRotation(&mRegistry->get<ActorHeadRotationComponent>(mEntity)),
           mFallDistance(&mRegistry->get<FallDistanceComponent>(mEntity)),
@@ -168,7 +168,7 @@ bool Actor::tickFire() {
 }
 
 Actor::StateBacking *Actor::_emplaceBaseComponents(uint64_t runtimeId) {
-    const auto backing = std::make_shared<StateBacking>(*this);
+    const auto backing = std::make_shared<StateBacking>();
     entt::registry &registry = *mRegistry;
     registry.emplace<ActorOwnerComponent>(mEntity, this);
     registry.emplace<DimensionTypeComponent>(mEntity);
@@ -180,6 +180,7 @@ Actor::StateBacking *Actor::_emplaceBaseComponents(uint64_t runtimeId) {
     registry.emplace<ActorHeadRotationComponent>(mEntity);
     registry.emplace<ActorDataFlagComponent>(mEntity);
     registry.emplace<AttributesComponent>(mEntity);
+    registry.emplace<MobEffectsComponent>(mEntity);
     // facade components alias one backing to keep references valid
     registry.emplace<ActorCombatComponent>(
             mEntity, std::shared_ptr<ActorCombatComponent::State>(backing, &backing->mCombat));
@@ -187,7 +188,6 @@ Actor::StateBacking *Actor::_emplaceBaseComponents(uint64_t runtimeId) {
             mEntity, std::shared_ptr<ActorPortalComponent::State>(backing, &backing->mPortal));
     registry.emplace<ActorRideComponent>(mEntity, std::shared_ptr<ActorRideComponent::State>(backing, &backing->mRide));
     registry.emplace<ActorTagsComponent>(mEntity, std::shared_ptr<std::vector<std::string>>(backing, &backing->mTags));
-    registry.emplace<ActorEffectsComponent>(mEntity, std::shared_ptr<MobEffectManager>(backing, &backing->mEffects));
     registry.emplace<FallDistanceComponent>(mEntity);
     return backing.get();
 }
@@ -272,12 +272,12 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
         copyComponent<ActorPortalComponent>(source, mEntity, destination, entity);
         copyComponent<ActorRideComponent>(source, mEntity, destination, entity);
         copyComponent<ActorTagsComponent>(source, mEntity, destination, entity);
-        copyComponent<ActorEffectsComponent>(source, mEntity, destination, entity);
         destination.emplace<StateVectorComponent>(entity, *mStateVector);
         destination.emplace<ActorRotationComponent>(entity, *mActorRotation);
         destination.emplace<ActorHeadRotationComponent>(entity, *mHeadRotation);
         destination.emplace<ActorDataFlagComponent>(entity, *mDataFlags);
         destination.emplace<AttributesComponent>(entity, *mAttributesComponent);
+        destination.emplace<MobEffectsComponent>(entity, *mMobEffects);
         if (mBodyRotation != nullptr)
             destination.emplace<MobBodyRotationComponent>(entity, *mBodyRotation);
         copyKinds<OnGroundFlagComponent, HorizontalCollisionFlagComponent>(source, mEntity, destination, entity);
@@ -296,6 +296,7 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
     mStateVector = &destination.get<StateVectorComponent>(entity);
     mDataFlags = &destination.get<ActorDataFlagComponent>(entity);
     mAttributesComponent = &destination.get<AttributesComponent>(entity);
+    mMobEffects = &destination.get<MobEffectsComponent>(entity);
     mActorRotation = &destination.get<ActorRotationComponent>(entity);
     mHeadRotation = &destination.get<ActorHeadRotationComponent>(entity);
     if (mBodyRotation != nullptr)

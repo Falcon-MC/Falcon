@@ -16,6 +16,7 @@
 #include "World/Actor/Component/DimensionTypeComponent.h"
 #include "World/Actor/Component/FallDistanceComponent.h"
 #include "World/Actor/Component/MobBodyRotationComponent.h"
+#include "World/Actor/Component/MobEffectsComponent.h"
 #include "World/Actor/Component/RuntimeIDComponent.h"
 #include "World/Actor/Component/StateVectorComponent.h"
 #include "World/Actor/MobEffect.h"
@@ -670,6 +671,11 @@ private:
     friend class PortalBlock;
     friend class ActorMovementSystem;
     friend class PostMoveTravelVelocitySystem;
+    friend class MobEffectManager;
+
+    MobEffectsComponent &_mobEffects() const {
+        return *mMobEffects;
+    }
 
     StateVectorComponent &_movementState() {
         return *mStateVector;
@@ -700,14 +706,11 @@ private:
     void _changeDimension(DimensionType dimension);
 
     struct StateBacking {
-        explicit StateBacking(Actor &actor) : mEffects(actor) {}
-
         ActorCombatComponent::State mCombat;
         ActorLifetimeComponent::State mLifetime;
         ActorPortalComponent::State mPortal;
         ActorRideComponent::State mRide;
         std::vector<std::string> mTags;
-        MobEffectManager mEffects;
     };
 
     StateBacking *_emplaceBaseComponents(uint64_t runtimeId);
@@ -719,6 +722,7 @@ private:
     StateVectorComponent *mStateVector;
     ActorDataFlagComponent *mDataFlags;
     AttributesComponent *mAttributesComponent;
+    MobEffectsComponent *mMobEffects;
     ActorRotationComponent *mActorRotation;
     ActorHeadRotationComponent *mHeadRotation;
     // absent on the actors without a body
@@ -733,5 +737,6 @@ private:
     mutable AABBShapeComponent *mShape = nullptr;
 
 protected:
-    MobEffectManager &mEffects = mActorState->mEffects;
+    // the effects it runs are in MobEffectsComponent; it keeps the event callback and Falcon's derived state
+    MobEffectManager mEffects{*this};
 };

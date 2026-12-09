@@ -213,9 +213,8 @@ public:
 
     bool has(MobEffectId id) const;
     const MobEffectInstance *get(MobEffectId id) const;
-    const std::unordered_map<int32_t, MobEffectInstance> &getAll() const {
-        return mEffects;
-    }
+    // in the actor's MobEffectsComponent: good until its next world change
+    const std::unordered_map<int32_t, MobEffectInstance> &getAll() const;
 
     void setEventCallback(EventCallback callback) {
         mEventCallback = std::move(callback);
@@ -242,13 +241,14 @@ private:
     static std::unique_ptr<MobEffect> create(MobEffectId id);
     const MobEffect &effect(MobEffectId id) const;
     void refreshDerivedAttributes();
+    // looked up at each use: a hook or an event can move the actor to another world, which moves its effects
+    std::unordered_map<int32_t, MobEffectInstance> &_effects() const;
     void emit(const MobEffectInstance &instance, MobEffectEvent event) const;
 
     static inline AddFilter sAddFilter;
     static inline AddListener sAddListener;
 
     Actor &mActor;
-    std::unordered_map<int32_t, MobEffectInstance> mEffects;
     EventCallback mEventCallback;
     bool mAttributesDirty = false;
     float mMovementSpeedBonus = 0.0f;

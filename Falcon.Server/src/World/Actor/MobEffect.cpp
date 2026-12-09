@@ -298,6 +298,14 @@ const MobEffect &MobEffectManager::effect(MobEffectId id) const {
     return *it->second;
 }
 
+std::unordered_map<int32_t, MobEffectInstance> &MobEffectManager::_effects() const {
+    return mActor._mobEffects().mEffects;
+}
+
+const std::unordered_map<int32_t, MobEffectInstance> &MobEffectManager::getAll() const {
+    return _effects();
+}
+
 void MobEffectManager::emit(const MobEffectInstance &instance, MobEffectEvent eventType) const {
     if (mEventCallback)
         mEventCallback(instance, eventType);
@@ -332,50 +340,50 @@ bool MobEffectManager::add(const MobEffectInstance &input) {
 
     instance.mAmplifier = std::clamp(instance.mAmplifier, 0, 255);
     const int32_t key = (int32_t) instance.mId;
-    auto existing = mEffects.find(key);
-    if (existing != mEffects.end()) {
-        if (instance.mAmplifier < existing->second.mAmplifier
+    const auto existing = _effects().find(key);
+    if (existing != _effects().end()
+        && (instance.mAmplifier < existing->second.mAmplifier
             || (instance.mAmplifier == existing->second.mAmplifier && !instance.mInfinite
-                && instance.mDuration <= existing->second.mDuration))
-            return false;
-        if (!allowedByListeners(mActor, instance))
-            return false;
-        const MobEffectInstance previous = existing->second;
-        existing->second = instance;
+                && instance.mDuration <= existing->second.mDuration)))
+        return false;
+    if (!allowedByListeners(mActor, instance))
+        return false;
+
+    // found again: a listener can move the actor to another world
+    auto &effects = _effects();
+    const auto current = effects.find(key);
+    if (current != effects.end()) {
+        const MobEffectInstance previous = current->second;
+        current->second = instance;
         effect(instance.mId).onRefresh(mActor, previous, instance);
         refreshDerivedAttributes();
         emit(instance, MobEffectEvent::Modify);
-        if (sAddListener)
-            sAddListener(mActor, instance);
-        return true;
+    } else {
+        effects.emplace(key, instance);
+        effect(instance.mId).onAdd(mActor, instance);
+        refreshDerivedAttributes();
+        emit(instance, MobEffectEvent::Add);
     }
-
-    if (!allowedByListeners(mActor, instance))
-        return false;
-    mEffects.emplace(key, instance);
-    effect(instance.mId).onAdd(mActor, instance);
-    refreshDerivedAttributes();
-    emit(instance, MobEffectEvent::Add);
     if (sAddListener)
         sAddListener(mActor, instance);
     return true;
 }
 
 bool MobEffectManager::remove(MobEffectId id) {
-    auto it = mEffects.find((int32_t) id);
-    if (it == mEffects.end())
+    const auto found = _effects().find((int32_t) id);
+    if (found == _effects().end())
         return false;
-    MobEffectInstance instance = it->second;
+    const MobEffectInstance instance = found->second;
     effect(id).onRemove(mActor, instance);
-    mEffects.erase(it);
+    _effects().erase((int32_t) id);
     refreshDerivedAttributes();
     emit(instance, MobEffectEvent::Remove);
     return true;
 }
 
 void MobEffectManager::clear() {
-    while (!mEffects.empty())
-        remove((MobEffectId) mEffects.begin()->first);
+    while (!_effects().empty())
+        remove((MobEffectId) _effects().begin()->first);
 }
 
 void MobEffectManager::resetFreezing() {
@@ -387,7 +395,7 @@ void MobEffectManager::resetFreezing() {
 }
 
 bool MobEffectManager::tick(int32_t tickDiff) {
-    if (tickDiff <= 0 || mEffects.empty() || !mActor.isAlive())
+    if (tickDiff <= 0 || _effects().empty() || !mActor.isAlive())
         return false;
     const float oldHealth = mActor.getHealth();
     const float oldFood = mActor.getFood();
@@ -397,9 +405,17 @@ bool MobEffectManager::tick(int32_t tickDiff) {
     const float oldMovement = mActor.getAttributes().get("minecraft:movement");
     const int64_t oldFlags = mActor.getFlags().getLowBits();
     const int64_t oldFlags2 = mActor.getFlags().getHighBits();
+    std::vector<int32_t> keys;
+    keys.reserve(_effects().size());
+    for (const auto &entry: _effects())
+        keys.push_back(entry.first);
     std::vector<MobEffectId> expired;
-    for (auto &entry: mEffects) {
-        MobEffectInstance &instance = entry.second;
+    for (const int32_t key: keys) {
+        const auto found = _effects().find(key);
+        if (found == _effects().end())
+            continue;
+        // a copy: the effect's tick can hurt or heal, and the events that fire can move the actor to another world
+        const MobEffectInstance instance = found->second;
         const MobEffect &type = effect(instance.mId);
         const int32_t interval = std::max(1, type.getApplyInterval(instance));
         const int32_t elapsed = instance.mInfinite ? 0 : instance.mDuration;
@@ -410,11 +426,14 @@ bool MobEffectManager::tick(int32_t tickDiff) {
         }
         if (elapsed % interval == 0)
             type.tick(mActor, instance);
-        if (!instance.mInfinite) {
-            instance.mDuration -= tickDiff;
-            if (instance.mDuration <= 0)
-                expired.push_back(instance.mId);
-        }
+        if (instance.mInfinite)
+            continue;
+        const auto ticked = _effects().find(key);
+        if (ticked == _effects().end())
+            continue;
+        ticked->second.mDuration -= tickDiff;
+        if (ticked->second.mDuration <= 0)
+            expired.push_back(instance.mId);
     }
     for (MobEffectId id: expired)
         remove(id);
@@ -425,12 +444,13 @@ bool MobEffectManager::tick(int32_t tickDiff) {
 }
 
 bool MobEffectManager::has(MobEffectId id) const {
-    return mEffects.find((int32_t) id) != mEffects.end();
+    return _effects().count((int32_t) id) != 0;
 }
 
 const MobEffectInstance *MobEffectManager::get(MobEffectId id) const {
-    auto it = mEffects.find((int32_t) id);
-    return it == mEffects.end() ? nullptr : &it->second;
+    const auto &effects = _effects();
+    const auto found = effects.find((int32_t) id);
+    return found == effects.end() ? nullptr : &found->second;
 }
 
 float MobEffectManager::movementSpeedMultiplier() const {
