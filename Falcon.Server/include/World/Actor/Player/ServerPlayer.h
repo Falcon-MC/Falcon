@@ -1345,12 +1345,12 @@ public:
     }
 
     bool hasMovedSinceBroadcast() const {
-        return getPosition() != mBroadcastPosition || mRotation != mBroadcastRotation;
+        return getPosition() != mBroadcastPosition || getRotation() != mBroadcastRotation;
     }
 
     void markMoveBroadcast() {
         mBroadcastPosition = getPosition();
-        mBroadcastRotation = mRotation;
+        mBroadcastRotation = getRotation();
     }
 
     size_t getSentChunkCount() const {

@@ -1056,9 +1056,10 @@ Tag ServerPlayer::saveNbt(const std::string &levelName) const {
     const Vector3f &motion = getMotion();
     data.put(TAG_POS, floatList(position.x, position.y, position.z));
     data.put(TAG_MOTION, floatList(motion.x, motion.y, motion.z));
-    data.put(TAG_ROTATION, floatList(mRotation.x, mRotation.y, mRotation.z));
+    const Vector3f rotation = getRotation();
+    data.put(TAG_ROTATION, floatList(rotation.x, rotation.y, rotation.z));
 
-    data.putFloat(TAG_HEALTH, mAttributes.get("minecraft:health"));
+    data.putFloat(TAG_HEALTH, getAttributes().get("minecraft:health"));
     data.putInt(TAG_AIR, mAirSupply);
     mWardenSpawnTracker.save(data);
     data.putString(TAG_LEVEL, levelName);
@@ -1178,13 +1179,13 @@ void ServerPlayer::loadNbt(const Tag &data, const PacketCodecContext &context) {
     setMotion(Vector3f(listValue(data, TAG_MOTION, 0, 0.0f), listValue(data, TAG_MOTION, 1, 0.0f),
                        listValue(data, TAG_MOTION, 2, 0.0f)));
 
-    mRotation = Vector3f(listValue(data, TAG_ROTATION, 0, 0.0f), listValue(data, TAG_ROTATION, 1, 0.0f),
-                         listValue(data, TAG_ROTATION, 2, 0.0f));
+    setRotation(Vector3f(listValue(data, TAG_ROTATION, 0, 0.0f), listValue(data, TAG_ROTATION, 1, 0.0f),
+                         listValue(data, TAG_ROTATION, 2, 0.0f)));
 
     setDimension(Dimension::fromId(data.getInt("DimensionId", 0)));
 
     const float storedHealth = data.getFloat(TAG_HEALTH, 20.0f);
-    mAttributes.set("minecraft:health", storedHealth);
+    getAttributes().set("minecraft:health", storedHealth);
     mAirSupply = std::clamp(data.getInt(TAG_AIR, MAX_AIR_SUPPLY), -20, MAX_AIR_SUPPLY);
     mGameType = data.getInt(TAG_GAME_MODE, mGameType);
     mTimeSinceRest = data.getInt(TAG_TIME_SINCE_REST, mTimeSinceRest);
@@ -1276,7 +1277,7 @@ void ServerPlayer::loadNbt(const Tag &data, const PacketCodecContext &context) {
             addEffect(effect);
         }
     }
-    mAttributes.setClamped("minecraft:health", storedHealth);
+    getAttributes().setClamped("minecraft:health", storedHealth);
 }
 
 // FilterProfanity defaults to true; a debug timeout counts only above 0
