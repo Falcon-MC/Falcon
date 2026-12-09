@@ -65,6 +65,17 @@ world.beforeEvents.playerPlaceBlock.subscribe((e) => {
 // the 26.70 beta dropped the item attack before event
 r.itemAttack = String(world.beforeEvents.playerItemAttackEntity);
 system.afterEvents.scriptEventReceive.subscribe((event) => {
+    if (event.id !== "beta:shulker")
+        return;
+    const box = new ItemStack("red_shulker_box");
+    const inventory = box.getComponent("inventory");
+    inventory.container.setItem(3, new ItemStack("diamond", 5));
+    r.shulker = [inventory.container.size, inventory.container.getItem(3).amount,
+        box.clone().getComponent("inventory").container.getItem(3).typeId,
+        new ItemStack("chest").getComponent("inventory") === undefined].join("|");
+    save();
+});
+system.afterEvents.scriptEventReceive.subscribe((event) => {
     if (event.id !== "beta:namespaces")
         return;
     const overworld = world.getDimension("overworld");
@@ -321,6 +332,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
 
         level.setBlock(Vector3i(0, 99, 0), stone, false);
         engine.emitScriptEvent("beta:namespaces", "");
+        engine.emitScriptEvent("beta:shulker", "");
 
         // a frame two wide and three high, lit from inside by the player
         const BlockState obsidian = VanillaBlocks::fromIdentifier("minecraft:obsidian")->toBlockState();
@@ -352,6 +364,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         expect(*r, "precise",
                "undefined|minecraft:stone|InvalidArgumentError:maxDistance must be greater than or equal to zero|0|"
                "undefined");
+        expect(*r, "shulker", "27|5|minecraft:diamond|true");
         expect(*r, "events",
                "place:minecraft:stone:Up:0.25:1,100,2:Alex:minecraft:overworld;"
                "place:minecraft:dirt:Up:0.25:1,100,2:Alex:minecraft:overworld;"
