@@ -197,6 +197,9 @@ struct CustomBlockDefinition {
     // minecraft:vibration_properties, both optional and false by default
     bool mCanDampenVibrations = false;
     bool mCanOccludeVibrations = false;
+    // minecraft:climbable: climbing where the feet are, and a sneaking player holding still there
+    bool mCanClimb = false;
+    bool mCanHoldPositionWhileSneaking = false;
     // minecraft:block_entity: the block keeps a data-driven block actor
     bool mBlockEntity = false;
     // its dynamic_properties: scripts may add dynamic properties to the block

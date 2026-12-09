@@ -13,6 +13,10 @@
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/Actor/ContainerBlockActor.h"
 #include "World/Level/Block/Actor/JukeboxBlockActor.h"
+#include "World/Level/Block/ScaffoldingBlock.h"
+#include "World/Level/Block/VanillaBlocks.h"
+#include "World/Level/Block/ItemFrameBlock.h"
+#include "World/Level/Block/Actor/ItemFrameBlockActor.h"
 #include "World/Level/Block/Actor/DataDrivenBlockActor.h"
 #include "World/Level/Block/Actor/StoredActor.h"
 #include "World/Level/Block/Actor/PistonArmBlockActor.h"
@@ -602,6 +606,8 @@ namespace {
         // a pack block's container is there from its placement, a script's setBlock included
         if (actor == nullptr && custom != nullptr && custom->mContainerSlots > 0)
             actor = DataDrivenBlockActor::attach(level, position, state);
+        // every block answers, false when it is not climbable
+        ids.emplace_back("minecraft:climbable");
         // a pack block's actor takes them only when its minecraft:block_entity asks for them
         if (actor != nullptr
             && (dynamic_cast<DataDrivenBlockActor *>(actor) == nullptr
@@ -615,6 +621,8 @@ namespace {
             ids.emplace_back("minecraft:instrument_sound");
         if (actor != nullptr && actor->getContainer() != nullptr && dynamic_cast<JukeboxBlockActor *>(actor) == nullptr)
             ids.emplace_back("minecraft:inventory");
+        if (dynamic_cast<ItemFrameBlockActor *>(actor) != nullptr)
+            ids.emplace_back("minecraft:item_frame");
         // every block has these, a block no map draws reads as transparent
         ids.emplace_back("minecraft:map_color");
         ids.emplace_back("minecraft:movable");
@@ -638,11 +646,13 @@ namespace {
     }
 
     const char *const COMPONENT_CLASSES[][2] = {
+            {"minecraft:climbable", "BlockClimbablePropertiesComponent"},
             {"minecraft:dynamic_properties", "BlockDynamicPropertiesComponent"},
             {"minecraft:entity_storage", "BlockEntityStorageComponent"},
             {"minecraft:fluid_container", "BlockFluidContainerComponent"},
             {"minecraft:instrument_sound", "BlockInstrumentComponent"},
             {"minecraft:inventory", "BlockInventoryComponent"},
+            {"minecraft:item_frame", "BlockItemFrameComponent"},
             {"minecraft:map_color", "BlockMapColorComponent"},
             {"minecraft:movable", "BlockMovableComponent"},
             {"minecraft:piston", "BlockPistonComponent"},
@@ -1148,6 +1158,93 @@ namespace {
         float color[4] = {0.0f, 0.0f, 0.0f, 0.0f};
         MapColors::getColor(at.state(), biome, color);
         return rgba(ctx, color);
+    }
+
+    // a pack block's minecraft:climbable, or a vanilla block players climb; scaffolding is descended by sneaking
+    JSValue climbableGet(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *, int magic) {
+        const BlockAt at = blockAt(ctx, thisVal);
+        if (at.mPosition.y < at.mLevel->getMinY() || at.mPosition.y > at.mLevel->getMaxY())
+            return at.mApi->throwError("LocationOutOfWorldBoundariesError", "");
+        if (at.mLevel->peekChunkPtr(at.mPosition.x >> 4, at.mPosition.z >> 4) == nullptr)
+            return at.mApi->throwError("LocationInUnloadedChunkError", "");
+        const BlockState state = at.state();
+        if (const CustomBlockDefinition *custom = CustomContentRegistry::getInstance().findBlock(state.mName))
+            return JS_NewBool(ctx, magic == 0 ? custom->mCanClimb : custom->mCanHoldPositionWhileSneaking);
+        const Block *block = VanillaBlocks::fromIdentifier(state.mName);
+        const bool climbable = block != nullptr && block->isClimbable();
+        const bool scaffolding = dynamic_cast<const ScaffoldingBlock *>(block) != nullptr;
+        return JS_NewBool(ctx, magic == 0 ? climbable : climbable && !scaffolding);
+    }
+
+    // ItemFrameRotation by the frame's rotation, in 45 degree steps
+    const char *const FRAME_ROTATIONS[] = {"None",         "Clockwise45",  "Clockwise90",  "Clockwise135",
+                                           "Clockwise180", "Clockwise225", "Clockwise270", "Clockwise315"};
+
+    ItemFrameBlockActor *frameAt(const BlockAt &at) {
+        ItemFrameBlockActor *frame = at.mLevel->getBlockActors().find<ItemFrameBlockActor>(at.mPosition);
+        if (frame == nullptr)
+            at.mApi->throwError("InvalidBlockComponentError",
+                                "Attempting to access invalid block component minecraft:item_frame.");
+        return frame;
+    }
+
+    JSValue frameGetItem(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
+        const BlockAt at = blockAt(ctx, thisVal);
+        const ItemFrameBlockActor *frame = frameAt(at);
+        if (frame == nullptr)
+            return JS_EXCEPTION;
+        return frame->isEmpty() ? JS_UNDEFINED : at.mApi->makeItem(frame->getItem());
+    }
+
+    // undefined clears the frame without dropping what it held
+    JSValue frameSetItem(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
+        const BlockAt at = blockAt(ctx, thisVal);
+        ItemStack stack = ItemStack::air();
+        if (argc >= 1 && !JS_IsUndefined(argv[0])) {
+            const ScriptItemRef *item = at.mApi->native<ScriptItemRef>(argv[0]);
+            if (item == nullptr || !at.mApi->toItemStack(*item->mItem, stack))
+                return JS_ThrowTypeError(ctx, "Native type conversion failed.");
+        }
+        const ItemFrameBlockActor *frame = frameAt(at);
+        if (frame == nullptr)
+            return JS_EXCEPTION;
+        ItemFrameBlock::setFramed(at.mApi->host(), *at.mLevel, at.mPosition, std::move(stack), frame->getRotation(),
+                                  false);
+        return JS_UNDEFINED;
+    }
+
+    JSValue frameDropItem(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
+        const BlockAt at = blockAt(ctx, thisVal);
+        const ItemFrameBlockActor *frame = frameAt(at);
+        if (frame == nullptr)
+            return JS_EXCEPTION;
+        ItemFrameBlock::setFramed(at.mApi->host(), *at.mLevel, at.mPosition, ItemStack::air(), 0, true);
+        return JS_UNDEFINED;
+    }
+
+    JSValue frameGetRotation(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
+        const BlockAt at = blockAt(ctx, thisVal);
+        const ItemFrameBlockActor *frame = frameAt(at);
+        if (frame == nullptr)
+            return JS_EXCEPTION;
+        return JS_NewString(ctx, FRAME_ROTATIONS[frame->getRotation()]);
+    }
+
+    JSValue frameSetRotation(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
+        const BlockAt at = blockAt(ctx, thisVal);
+        const std::string name = argc >= 1 && JS_IsString(argv[0]) ? toString(ctx, argv[0]) : std::string();
+        int rotation = -1;
+        for (int index = 0; index < ItemFrameBlockActor::ROTATION_COUNT; ++index) {
+            if (name == FRAME_ROTATIONS[index])
+                rotation = index;
+        }
+        if (rotation < 0)
+            return JS_ThrowTypeError(ctx, "Native type conversion failed.");
+        const ItemFrameBlockActor *frame = frameAt(at);
+        if (frame == nullptr)
+            return JS_EXCEPTION;
+        ItemFrameBlock::setFramed(at.mApi->host(), *at.mLevel, at.mPosition, frame->getItem(), rotation, false);
+        return JS_UNDEFINED;
     }
 
     JSValue movableGet(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *, int magic) {
@@ -2214,6 +2311,20 @@ void ScriptApi::_bindBlockSurface() {
         JSValue instrument = defineClass("BlockInstrumentComponent");
         method(instrument, "BlockInstrumentComponent", "getInstrumentName", instrumentGetName, 1);
         method(instrument, "BlockInstrumentComponent", "playInstrumentSound", instrumentPlaySound, 2);
+    }
+    if (mSurface.has("BlockClimbablePropertiesComponent")) {
+        JSValue climbable = defineClass("BlockClimbablePropertiesComponent");
+        propertyMagic(climbable, "BlockClimbablePropertiesComponent", "canClimb", climbableGet, 0);
+        propertyMagic(climbable, "BlockClimbablePropertiesComponent", "canHoldPositionWhileSneaking", climbableGet,
+                      1);
+    }
+    if (mSurface.has("BlockItemFrameComponent")) {
+        JSValue frame = defineClass("BlockItemFrameComponent");
+        method(frame, "BlockItemFrameComponent", "getFramedItem", frameGetItem, 0);
+        method(frame, "BlockItemFrameComponent", "setFramedItem", frameSetItem, 1);
+        method(frame, "BlockItemFrameComponent", "dropFramedItem", frameDropItem, 0);
+        method(frame, "BlockItemFrameComponent", "getRotation", frameGetRotation, 0);
+        method(frame, "BlockItemFrameComponent", "setRotation", frameSetRotation, 1);
     }
     if (mSurface.has("BlockMapColorComponent")) {
         JSValue color = defineClass("BlockMapColorComponent");

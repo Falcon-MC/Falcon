@@ -1,4 +1,5 @@
 #include "World/Actor/Movement/ActorMovementSystem.h"
+#include "Scripting/Content/CustomContentRegistry.h"
 
 #include "World/Actor/Movement/ActorCollisionSystem.h"
 #include "World/Actor/ActorFlags.h"
@@ -193,7 +194,15 @@ bool ActorMovementSystem::_isClimbing(Level &level, const ServerActor &actor, co
     if (!physics.mClimbsLadders && !physics.mClimbsWalls)
         return false;
 
-    const Block *block = _blockAt(level, actor.getPosition());
+    const Vector3f &position = actor.getPosition();
+    const BlockState *state = level.peekBlockPtr((int32_t) std::floor(position.x), (int32_t) std::floor(position.y),
+                                                 (int32_t) std::floor(position.z));
+    if (state == nullptr)
+        return false;
+    // a pack block climbs only with minecraft:climbable can_climb
+    if (const CustomBlockDefinition *custom = CustomContentRegistry::getInstance().findBlock(state->mName))
+        return custom->mCanClimb;
+    const Block *block = VanillaBlocks::fromIdentifier(state->mName);
     return block != nullptr && block->isClimbable();
 }
 

@@ -6,6 +6,8 @@
 #include "Server/ServerPaths.h"
 #include "World/Actor/ActorAttributes.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Level/Block/Actor/BlockActorStore.h"
+#include "World/Level/Block/Actor/ItemFrameBlockActor.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/BlockTickingQueue.h"
 #include "World/Level/Level.h"
@@ -83,12 +85,36 @@ namespace {
 })JSON";
 
     const char *const SCRIPT = R"JS(
-import { world, system, BlockComponentNamedTickEvent, BlockComponentNeighborChangedAfterEvent }
-    from "@minecraft/server";
+import { world, system, ItemStack, BlockComponentNamedTickEvent, BlockComponentNeighborChangedAfterEvent,
+    BlockItemFrameComponent, ItemFrameRotation } from "@minecraft/server";
 
 const r = {};
 const save = () => world.setDynamicProperty("blockbeta", JSON.stringify(r));
 const fail = (f) => { try { f(); return "ok"; } catch (e) { return e.name + ":" + e.message; } };
+
+system.afterEvents.scriptEventReceive.subscribe((event) => {
+    if (event.id !== "components:frame")
+        return;
+    const dimension = world.getDimension("overworld");
+    const frame = dimension.getBlock({ x: 6, y: 100, z: 6 }).getComponent("minecraft:item_frame");
+    frame.setFramedItem(new ItemStack("diamond", 5));
+    frame.setRotation(ItemFrameRotation.Clockwise90);
+    const held = frame.getFramedItem();
+    r.frame = [frame instanceof BlockItemFrameComponent, held.typeId, held.amount, frame.getRotation(),
+        BlockItemFrameComponent.componentId].join("|");
+    frame.setFramedItem(undefined);
+    r.frameCleared = String(frame.getFramedItem()) + "|" + frame.getRotation();
+    frame.setFramedItem(new ItemStack("apple"));
+    frame.dropFramedItem();
+    r.frameDropped = String(frame.getFramedItem()) + "|" + frame.getRotation();
+    const climb = (x, z) => {
+        const c = dimension.getBlock({ x, y: 100, z }).getComponent("climbable");
+        return c.canClimb + "/" + c.canHoldPositionWhileSneaking;
+    };
+    r.climb = [climb(7, 7), climb(8, 8), climb(9, 9),
+        String(dimension.getBlock({ x: 1, y: 100, z: 1 }).getComponent("item_frame"))].join("|");
+    save();
+});
 
 system.beforeEvents.startup.subscribe((event) => {
     event.blockComponentRegistry.registerCustomComponent("test:named", {
@@ -230,6 +256,10 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         writePack(packs, "blockbeta", SCRIPT);
         writeFile(packs / "blockbeta" / "blocks" / "timer.json", TIMER_BLOCK);
         writeFile(packs / "blockbeta" / "blocks" / "watcher.json", WATCHER_BLOCK);
+        // holding still while sneaking, without climbing
+        writeFile(packs / "blockbeta" / "blocks" / "climb.json",
+                  R"({"format_version": "1.26.70", "minecraft:block": {"description": {"identifier": "test:climb"},)"
+                  R"( "components": {"minecraft:climbable": {"can_hold_position_while_sneaking": true}}}})");
         CustomContentRegistry::getInstance().setUpcomingCreatorFeatures(true);
 
         ServerNetworkHandler owner("Script block beta", "", 1);
@@ -250,6 +280,11 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         level.setActiveColumns({BlockTickingQueue::column(0, 0)});
         ServerPlayer &player = addPlayer(owner, level, "Alex", Vector3f(0.5f, 100.0f, 0.5f));
         level.setBlock(Vector3i(1, 100, 1), BlockState("test:timer"), false);
+        level.setBlock(Vector3i(6, 100, 6), BlockState("minecraft:frame"), false);
+        level.getBlockActors().getOrCreate<ItemFrameBlockActor>(Vector3i(6, 100, 6));
+        level.setBlock(Vector3i(7, 100, 7), BlockState("test:climb"), false);
+        level.setBlock(Vector3i(8, 100, 8), BlockState("minecraft:ladder"), false);
+        level.setBlock(Vector3i(9, 100, 9), BlockState("minecraft:stone"), false);
         engine.tick(0);
         engine.onEntityHitBlock(player, Vector3i(1, 100, 1), 1);
 
@@ -282,6 +317,15 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         expect(*r, "listed", "4:gone@2,gone@2,ping@3,pong@5");
         expect(*r, "removed", "false:2:ping@3,pong@5");
         expect(*r, "hit", "test:timer:test:timer:Up");
+
+        const size_t itemsBefore = owner.getItemEntities().size();
+        engine.emitScriptEvent("components:frame", "");
+        const std::unique_ptr<json::Value> components = result(owner);
+        expect(*components, "frame", "true|minecraft:diamond|1|Clockwise90|minecraft:item_frame");
+        expect(*components, "frameCleared", "undefined|Clockwise90");
+        expect(*components, "frameDropped", "undefined|None");
+        require(owner.getItemEntities().size() == itemsBefore + 1, "dropFramedItem did not drop the apple");
+        expect(*components, "climb", "false/true|true/true|false/false|undefined");
         expect(*r, "fired", "3:ping:true:test:timer:true;5:pong:true:test:timer:true;");
     }
 }
