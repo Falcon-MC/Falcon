@@ -307,6 +307,29 @@ public:
         bool mOnlyOnBlockChange = false;
     };
 
+    // minecraft:trail; a definition before format 1.26.70 names the filter spawn_filter and the offset spawn_offset
+    struct Trail {
+        enum class Shape : uint8_t { Corners, Square, Circle };
+        enum class Checks : uint8_t { None, Block, Standard };
+
+        struct Condition {
+            int32_t mYOffset = 0;
+            // any of them matches
+            std::vector<BlockPlacementFilter::Match> mBlocks;
+        };
+
+        std::string mBlock = "minecraft:air";
+        std::shared_ptr<const EntityFilter::Group> mFilter;
+        // x to the right, y up, z forward of the way the entity faces
+        Vector3f mOffset;
+        // every one holds
+        std::vector<Condition> mConditions;
+        int32_t mExtent = 0;
+        Shape mShape = Shape::Corners;
+        Checks mChecks = Checks::Block;
+        bool mOnlyOnBlockChange = false;
+    };
+
     struct Heartbeat {
         std::string mIntervalExpression;
     };
