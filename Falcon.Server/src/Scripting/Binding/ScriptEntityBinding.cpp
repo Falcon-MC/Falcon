@@ -209,6 +209,25 @@ namespace {
         if (typeExcluded)
             return false;
 
+        // the beta also filters by the type's namespace; an empty namespaces list asks for nothing
+        if (target.mApi->isBeta()) {
+            const std::string space = typeId.substr(0, typeId.find(':'));
+            JSValue excludeNamespaces = JS_GetPropertyStr(ctx, options, "excludeNamespaces");
+            const bool namespaceExcluded = arrayContainsString(ctx, excludeNamespaces, space);
+            JS_FreeValue(ctx, excludeNamespaces);
+            JSValue namespaces = JS_GetPropertyStr(ctx, options, "namespaces");
+            uint32_t wanted = 0;
+            if (JS_IsArray(namespaces)) {
+                JSValue lengthValue = JS_GetPropertyStr(ctx, namespaces, "length");
+                JS_ToUint32(ctx, &wanted, lengthValue);
+                JS_FreeValue(ctx, lengthValue);
+            }
+            const bool namespaceMissing = wanted > 0 && !arrayContainsString(ctx, namespaces, space);
+            JS_FreeValue(ctx, namespaces);
+            if (namespaceExcluded || namespaceMissing)
+                return false;
+        }
+
         const std::vector<std::string> families = familiesOf(target);
         JSValue excludeFamilies = JS_GetPropertyStr(ctx, options, "excludeFamilies");
         bool familyExcluded = false;
@@ -406,7 +425,7 @@ namespace {
         return matches;
     }
 
-    // one entry of the list matches: a type, a tag or a permutation
+    // one entry of the list matches: a type, a tag, a permutation or a namespace
     bool listMatches(JSContext *ctx, const BlockState &state, JSValueConst list, int kind) {
         uint32_t length = 0;
         JSValue lengthValue = JS_GetPropertyStr(ctx, list, "length");
@@ -422,6 +441,8 @@ namespace {
                 found = name == state.mName;
             } else if (kind == 1) {
                 found = BlockTags::has(state, toString(ctx, entry));
+            } else if (kind == 3) {
+                found = toString(ctx, entry) == state.mName.substr(0, state.mName.find(':'));
             } else {
                 found = stateMatches(ctx, state, entry);
             }
@@ -434,10 +455,14 @@ namespace {
     bool blockStatePassesFilter(JSContext *ctx, const BlockState &state, JSValueConst filter) {
         if (!JS_IsObject(filter))
             return true;
-        static const char *const EXCLUDES[] = {"excludeTypes", "excludeTags", "excludePermutations"};
-        static const char *const INCLUDES[] = {"includeTypes", "includeTags", "includePermutations"};
+        static const char *const EXCLUDES[] = {"excludeTypes", "excludeTags", "excludePermutations",
+                                               "excludeNamespaces"};
+        static const char *const INCLUDES[] = {"includeTypes", "includeTags", "includePermutations",
+                                               "includeNamespaces"};
+        // the namespace lists are beta only
+        const int kinds = ScriptApi::fromContext(ctx)->isBeta() ? 4 : 3;
         bool rejected = false, anyInclude = false, included = false;
-        for (int kind = 0; kind < 3; ++kind) {
+        for (int kind = 0; kind < kinds; ++kind) {
             JSValue exclude = JS_GetPropertyStr(ctx, filter, EXCLUDES[kind]);
             if (!rejected && JS_IsArray(exclude))
                 rejected = listMatches(ctx, state, exclude, kind);
