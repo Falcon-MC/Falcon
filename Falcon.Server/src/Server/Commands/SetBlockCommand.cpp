@@ -2,6 +2,8 @@
 
 #include "Server/Commands/CommandEnums.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Level/Block/Actor/BlockActorStore.h"
+#include "World/Level/Block/Actor/ChestBlockActor.h"
 #include "World/Level/Block/BlockPaletteRegistry.h"
 #include "World/Level/Block/BlockSupport.h"
 #include "World/Level/Level.h"
@@ -79,6 +81,11 @@ bool SetBlockCommand::placeBlock(ServerNetworkHandler &handler, Level &level, co
     } else {
         level.onBlockBroken(position, existing);
     }
+
+    // the game closes a paired chest and splits it before a command swaps its block, another chest included
+    ChestBlockActor *chest = level.getBlockActors().find<ChestBlockActor>(position);
+    if (chest != nullptr && !(existing == state))
+        chest->forceClose();
 
     level.setBlock(position, state, false);
     level.onBlockPlaced(position, state);
