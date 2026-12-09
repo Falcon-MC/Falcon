@@ -1567,7 +1567,8 @@ namespace {
         }
     }
 
-    void managedMoveControlSurvivesItsOwnTransfer() {
+    // in its world the mob keeps its entity; to another world its components move to a new one
+    void managedMoveControlSurvivesItsOwnTransfer(bool otherWorld) {
         std::vector<MobPhase> phases;
         ServerNetworkHandler owner("control-transfer", "", 1);
         World &world = owner.getWorlds().getDefault();
@@ -1577,7 +1578,8 @@ namespace {
         auto &mob = static_cast<AiOrderMob &>(ActorLevelRegistryProbe::addActor(owner, std::move(actor)));
         const auto initial = mob.getLevelEntity();
         const auto *const controls = initial.get<MobMovementControlComponent>().mControls.get();
-        Level &destination = world.getLevel(DimensionType::Nether);
+        Level &destination = otherWorld ? owner.getWorlds().add("control-transfer-other", 1, 0).getOverworld()
+                                        : world.getLevel(DimensionType::Nether);
         bool inControlPhase = false;
         mob.mOnGoal = [&](ServerNetworkHandler &, MobActor &) { inControlPhase = true; };
         mob.mOnGravityCheck = [&] {
@@ -1589,7 +1591,8 @@ namespace {
 
         owner.tickActors();
 
-        require(!initial && mob.getLevelEntity().registry() == &destination.getActorRegistry()
+        require((otherWorld ? !initial : mob.getLevelEntity() == initial) && mob.isIn(destination)
+                        && mob.getLevelEntity().registry() == &destination.getActorRegistry()
                         && mob.getLevelEntity().get<MobMovementControlComponent>().mControls.get() == controls,
                 "move control lost its state during a synchronous level transfer");
         require(mob.getMoveControl().isMoving() && mob.getMotion().x > 0.0f,
@@ -1884,7 +1887,8 @@ int main() {
         physicsTickKeepsItsIdSnapshot();
         movementControlsFollowTheActor();
         managedMobAiRunsAfterMovementAndPush();
-        managedMoveControlSurvivesItsOwnTransfer();
+        managedMoveControlSurvivesItsOwnTransfer(false);
+        managedMoveControlSurvivesItsOwnTransfer(true);
         managedMobWithoutGoalsStillRunsTargetSyncAndControls();
         mobAiRequestsRecheckOwnershipAndRegistry();
         directMobAiKeepsItsInlineOrder();
