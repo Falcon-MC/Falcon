@@ -15,6 +15,7 @@
 #include "World/Actor/Definition/Molang.h"
 #include "World/Level/Block/Actor/DataDrivenBlockActor.h"
 #include "World/Level/Block/NoteBlock.h"
+#include "World/Level/Block/VoxelShapeRegistry.h"
 
 #include <algorithm>
 #include <cctype>
@@ -131,12 +132,35 @@ namespace {
         return ArmorSlot::None;
     }
 
-    void parseBox(const json::Value *value, CustomBlockBox &box) {
+    // shapeName: the block may name a voxel shape in place of a box
+    void parseBox(const json::Value *value, CustomBlockBox &box, bool shapeName) {
         if (value == nullptr)
             return;
 
         if (value->mType == json::Value::Type::Boolean) {
             box.mEnabled = value->boolean(true);
+            box.mVoxelShape.clear();
+            return;
+        }
+
+        if (value->isString()) {
+            const std::string identifier = value->string();
+            // the game refuses a shape name without the experiment from format 1.26.70
+            if (!shapeName) {
+                LOG_ERROR(LogAreaID::Script,
+                          "Voxel shape \"%s\" in minecraft:collision_box needs format 1.26.70 or later and the Voxel "
+                          "Shapes experiment, the box is kept",
+                          identifier.c_str());
+                return;
+            }
+            const std::vector<AxisAlignedBB> *boxes = VoxelShapeRegistry::findBoxes(identifier);
+            if (boxes == nullptr) {
+                LOG_ERROR(LogAreaID::Script, "Unknown voxel shape \"%s\" in minecraft:collision_box",
+                          identifier.c_str());
+                return;
+            }
+            box.mVoxelShape = identifier;
+            box.mEnabled = !boxes->empty();
             return;
         }
 
@@ -144,6 +168,7 @@ namespace {
             return;
 
         box.mEnabled = true;
+        box.mVoxelShape.clear();
         readVec3(value->get("origin"), box.mOrigin);
         readVec3(value->get("size"), box.mSize);
     }
@@ -185,8 +210,8 @@ namespace {
             }
         }
 
-        parseBox(components.get("minecraft:collision_box"), definition.mCollision);
-        parseBox(components.get("minecraft:selection_box"), definition.mSelection);
+        parseBox(components.get("minecraft:collision_box"), definition.mCollision, definition.mVoxelShapeCollision);
+        parseBox(components.get("minecraft:selection_box"), definition.mSelection, false);
 
         const json::Value *geometry = components.get("minecraft:geometry");
         if (geometry != nullptr && geometry->isString())
@@ -1654,6 +1679,7 @@ void CustomContentRegistry::_loadPackBlocks(const std::string &packPath, ItemDef
                 definition.mCanHoldPositionWhileSneaking = hold != nullptr && hold->boolean(false);
             }
 
+            definition.mVoxelShapeCollision = mVoxelShapes && formatAtLeast(*root, 1, 26, 70);
             applyBlockComponents(*components, definition);
             const json::Value *placement = components->get("minecraft:placement_filter");
             if (placement != nullptr && placement->isObject())
@@ -1743,6 +1769,25 @@ namespace {
     Tag collisionBoxComponent(const CustomBlockBox &box) {
         Tag component = Tag::ofCompound();
         component.putByte("enabled", box.mEnabled ? 1 : 0);
+
+        // a voxel shape goes out as its boxes, in pixels like a plain box
+        const std::vector<AxisAlignedBB> *shape =
+                box.mVoxelShape.empty() ? nullptr : VoxelShapeRegistry::findBoxes(box.mVoxelShape);
+        if (shape != nullptr) {
+            Tag boxes = Tag::ofList(Tag::Type::Compound);
+            for (const AxisAlignedBB &part: *shape) {
+                Tag entry = Tag::ofCompound();
+                entry.putFloat("minX", part.mMinX * 16.0f);
+                entry.putFloat("minY", part.mMinY * 16.0f);
+                entry.putFloat("minZ", part.mMinZ * 16.0f);
+                entry.putFloat("maxX", part.mMaxX * 16.0f);
+                entry.putFloat("maxY", part.mMaxY * 16.0f);
+                entry.putFloat("maxZ", part.mMaxZ * 16.0f);
+                boxes.addToList(entry);
+            }
+            component.put("boxes", boxes);
+            return component;
+        }
 
         if (box.mEnabled) {
             const float minX = box.mOrigin[0] + 8.0f;

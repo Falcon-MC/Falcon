@@ -4,6 +4,7 @@
 #include "World/Level/Block/BlockCollisionShapes.h"
 #include "World/Level/Block/BlockData.h"
 #include "World/Level/Block/VanillaBlocks.h"
+#include "World/Level/Block/VoxelShapeRegistry.h"
 
 #include <algorithm>
 #include <string>
@@ -60,6 +61,11 @@ namespace {
         if (const CustomBlockDefinition *custom = CustomContentRegistry::getInstance().findBlock(state.mName)) {
             if (!custom->mCollision.mEnabled)
                 return {};
+            // a named voxel shape: its boxes, the same ones the client gets
+            if (!custom->mCollision.mVoxelShape.empty()) {
+                const std::vector<AxisAlignedBB> *shape = VoxelShapeRegistry::findBoxes(custom->mCollision.mVoxelShape);
+                return shape != nullptr ? *shape : std::vector<AxisAlignedBB>{};
+            }
             const CustomBlockBox &box = custom->mCollision;
             return {AxisAlignedBB((box.mOrigin[0] + 8.0f) / 16.0f, box.mOrigin[1] / 16.0f,
                                   (box.mOrigin[2] + 8.0f) / 16.0f, (box.mOrigin[0] + 8.0f + box.mSize[0]) / 16.0f,
