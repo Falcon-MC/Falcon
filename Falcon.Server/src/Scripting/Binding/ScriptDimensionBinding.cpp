@@ -135,7 +135,7 @@ namespace {
                               (float) at.z + 0.5f);
         JSValue hit = ScriptRayQueries::blockFromRay(ctx, levelOf(ctx, thisVal), origin,
                                                      Vector3f(0.0f, up ? 1.0f : -1.0f, 0.0f),
-                                                     argc >= 2 ? argv[1] : JS_UNDEFINED);
+                                                     argc >= 2 ? argv[1] : JS_UNDEFINED, true);
         if (!JS_IsObject(hit))
             return hit;
         JSValue block = JS_GetPropertyStr(ctx, hit, "block");

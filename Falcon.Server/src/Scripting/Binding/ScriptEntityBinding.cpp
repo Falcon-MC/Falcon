@@ -636,8 +636,11 @@ namespace {
         return flag;
     }
 
+    // BlockSearchOptions never take usePreciseRaycast
+    enum class RayKind { Block, Entity, Search };
+
     // 1 for a ray, 0 when maxDistance allows none, -1 with the exception thrown
-    int readRayDistance(JSContext *ctx, JSValueConst options, float &distance) {
+    int readRayDistance(JSContext *ctx, JSValueConst options, float &distance, RayKind kind) {
         double requested = 0.0;
         const bool present = JS_IsObject(options) && readNumber(ctx, options, "maxDistance", requested);
         // the option is an int: a value it cannot hold throws before the fraction is dropped
@@ -658,6 +661,18 @@ namespace {
                                                     fields);
             return -1;
         }
+        // the beta's precise ray keeps the fraction; an entity ray refuses a negative distance
+        if (kind != RayKind::Search && ScriptApi::fromContext(ctx)->isBeta()
+            && readFlag(ctx, options, "usePreciseRaycast")) {
+            if (kind == RayKind::Entity && present && requested < 0.0) {
+                ScriptApi::fromContext(ctx)->throwError("InvalidArgumentError",
+                                                        "maxDistance must be greater than or equal to zero");
+                return -1;
+            }
+            distance = present ? (float) std::min(requested, (double) ScriptRaycast::MAX_DISTANCE)
+                               : (float) ScriptRaycast::DEFAULT_DISTANCE;
+            return distance > 0.0f ? 1 : 0;
+        }
         return ScriptRaycast::clampDistance(present, requested, distance) ? 1 : 0;
     }
 
@@ -665,7 +680,7 @@ namespace {
         const EntityTarget target = entityOf(ctx, thisVal);
         JSValueConst options = argc >= 1 ? argv[0] : JS_UNDEFINED;
         ScriptRaycast::BlockOptions ray;
-        const int cast = readRayDistance(ctx, options, ray.mMaxDistance);
+        const int cast = readRayDistance(ctx, options, ray.mMaxDistance, RayKind::Block);
         if (cast <= 0)
             return cast < 0 ? JS_EXCEPTION : JS_UNDEFINED;
         ray.mIncludeLiquids = readFlag(ctx, options, "includeLiquidBlocks");
@@ -690,7 +705,7 @@ namespace {
         const EntityTarget target = entityOf(ctx, thisVal);
         JSValueConst options = argc >= 1 ? argv[0] : JS_UNDEFINED;
         float distance = 0.0f;
-        const int cast = readRayDistance(ctx, options, distance);
+        const int cast = readRayDistance(ctx, options, distance, RayKind::Entity);
         if (cast < 0)
             return JS_EXCEPTION;
         JSValue array = JS_NewArray(ctx);
@@ -3250,10 +3265,10 @@ bool ScriptRayQueries::blockPassesFilter(JSContext *ctx, const BlockState &state
 }
 
 JSValue ScriptRayQueries::blockFromRay(JSContext *ctx, Level &level, const Vector3f &origin, const Vector3f &direction,
-                                       JSValueConst options) {
+                                       JSValueConst options, bool search) {
     ScriptApi *api = ScriptApi::fromContext(ctx);
     ScriptRaycast::BlockOptions ray;
-    const int cast = readRayDistance(ctx, options, ray.mMaxDistance);
+    const int cast = readRayDistance(ctx, options, ray.mMaxDistance, search ? RayKind::Search : RayKind::Block);
     if (cast <= 0)
         return cast < 0 ? JS_EXCEPTION : JS_UNDEFINED;
     ray.mIncludeLiquids = readFlag(ctx, options, "includeLiquidBlocks");
@@ -3276,7 +3291,7 @@ JSValue ScriptRayQueries::entitiesFromRay(JSContext *ctx, Level &level, const Ve
                                           const Vector3f &direction, JSValueConst options, const Actor *except) {
     ScriptApi *api = ScriptApi::fromContext(ctx);
     float distance = 0.0f;
-    const int cast = readRayDistance(ctx, options, distance);
+    const int cast = readRayDistance(ctx, options, distance, RayKind::Entity);
     if (cast < 0)
         return JS_EXCEPTION;
     JSValue array = JS_NewArray(ctx);
