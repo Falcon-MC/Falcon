@@ -1900,6 +1900,34 @@ namespace {
         return JS_NewInt32(ctx, entities == nullptr ? 0 : (int32_t) entities->size());
     }
 
+    // every module's buckets together, the count the capacity is checked against
+    JSValue storageTotalSize(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
+        const BlockAt at = blockAt(ctx, thisVal);
+        BlockEntityStorage *storage = nullptr;
+        JSValue refused = storageTarget(at, storage);
+        if (JS_IsException(refused))
+            return refused;
+        return JS_NewInt32(ctx, (int32_t) storage->total());
+    }
+
+    // out of this module's bucket and gone: nothing spawns, nothing drops
+    JSValue storageRemove(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
+        const BlockAt at = blockAt(ctx, thisVal);
+        if (argc < 1 || !JS_IsString(argv[0]))
+            return JS_ThrowTypeError(ctx, "Native type conversion failed.");
+        BlockEntityStorage *storage = nullptr;
+        JSValue refused = storageTarget(at, storage);
+        if (JS_IsException(refused))
+            return refused;
+        const int64_t uniqueId = parseStoredId(toString(ctx, argv[0]));
+        if (uniqueId == -1)
+            return storageError(at, BlockEntityStorage::Result::InvalidId);
+        Tag removed;
+        if (!storage->take(at.mApi->scriptModuleUuid(), uniqueId, removed))
+            return storageError(at, BlockEntityStorage::Result::NotFound);
+        return JS_UNDEFINED;
+    }
+
     // the actor's save plus UniqueID and Definition, then the actor leaves the world
     JSValue storageStore(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
         const BlockAt at = blockAt(ctx, thisVal);
@@ -2064,6 +2092,10 @@ JSValue ScriptApi::makeBlockComponent(Level &level, const Vector3i &position, co
     const std::vector<std::string> ids = componentIdsAt(level, position);
     if (std::strcmp(cls, "BlockCustomComponentInstance") != 0 && std::find(ids.begin(), ids.end(), id) == ids.end())
         return JS_UNDEFINED;
+    // the beta alone opens a chiseled bookshelf's books as an inventory
+    if (mTrack != ScriptApiTrack::Beta && std::strcmp(cls, "BlockInventoryComponent") == 0
+        && dynamic_cast<ChiseledBookshelfBlockActor *>(level.getBlockActors().find(position)) != nullptr)
+        return JS_UNDEFINED;
 
     ScriptBlockPart *part = new ScriptBlockPart();
     part->mBlock.mWorldId = level.getWorldId();
@@ -2223,8 +2255,10 @@ void ScriptApi::_bindBlockSurface() {
         JSValue storage = defineClass("BlockEntityStorageComponent");
         method(storage, "BlockEntityStorageComponent", "getEntities", storageGetEntities, 0);
         method(storage, "BlockEntityStorageComponent", "release", storageRelease, 1);
+        method(storage, "BlockEntityStorageComponent", "remove", storageRemove, 1);
         method(storage, "BlockEntityStorageComponent", "size", storageSize, 0);
         method(storage, "BlockEntityStorageComponent", "store", storageStore, 1);
+        method(storage, "BlockEntityStorageComponent", "totalSize", storageTotalSize, 0);
         method(storage, "BlockEntityStorageComponent", "transfer", storageTransfer, 2);
     }
     if (mSurface.has("BlockEntityStorageInfo")) {
