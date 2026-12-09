@@ -800,6 +800,8 @@ namespace {
 
 void BehaviorGoals::build(MobActor &mob, GoalSelector &selector) {
     const std::string prefix = BEHAVIOR_PREFIX;
+    selector.setBuildInputs({mob.getMovementSpeed(), mob.getFollowRange(), mob.getComponent("minecraft:attack"),
+                             mob.getComponent(HOME_COMPONENT)});
 
     for (const auto &entry: mob.getComponents()) {
         if (entry.first.rfind(prefix, 0) != 0 || entry.second == nullptr)
@@ -807,7 +809,7 @@ void BehaviorGoals::build(MobActor &mob, GoalSelector &selector) {
 
         std::unique_ptr<Goal> goal = _create(mob, entry.first.substr(prefix.size()), *entry.second);
         if (goal != nullptr)
-            selector.addGoal((int32_t) numberOf(*entry.second, "priority", 0.0f), std::move(goal));
+            selector.addGoal((int32_t) numberOf(*entry.second, "priority", 0.0f), std::move(goal), entry.second);
     }
 
     if (mob.getComponent(HOME_COMPONENT) != nullptr && !mob.hasHome())
@@ -1236,8 +1238,12 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         return std::make_unique<TakeBlockGoal>(std::move(settings));
     }
 
-    if (behavior == "swell")
-        return std::make_unique<SwellGoal>();
+    if (behavior == "swell") {
+        SwellGoal::Settings settings;
+        settings.mStartDistance = numberOf(component, "start_distance", settings.mStartDistance);
+        settings.mStopDistance = numberOf(component, "stop_distance", settings.mStopDistance);
+        return std::make_unique<SwellGoal>(settings);
+    }
 
     if (behavior == "random_look_around")
         return std::make_unique<RandomLookAroundGoal>();

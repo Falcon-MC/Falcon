@@ -414,7 +414,7 @@ void MobActor::tick(ServerNetworkHandler &owner) {
     MobEquipmentChanged::tick(owner, *this);
     if (aiEnabled && !hasOwnAreaAttack())
         mAreaAttack.tick(owner, *this);
-    if (!hasOwnExplosion() && !mExplode.tick(owner, *this))
+    if (!mExplode.tick(owner, *this))
         return;
     _tickSpellEffects();
     _tickTimer(owner);
@@ -675,40 +675,52 @@ int32_t MobActor::_countSensedEntities(ServerNetworkHandler &owner, const Entity
     return count;
 }
 
-// minecraft:target_nearby_sensor events on transitions only: entering inside range, leaving past outside range,
-// losing sight while inside; the gap between ranges is hysteresis: no toggling on the boundary
+// minecraft:target_nearby_sensor, as the game runs it: the range is the gap between the two collision boxes, and
+// the events fire on transitions only, from what the sensor saw on its previous tick:
+// - on_inside_range: the target came closer than inside_range, or came back into sight there;
+// - on_outside_range: it went farther than outside_range;
+// - on_vision_lost_inside_range: it was in sight and no longer is, anywhere up to outside_range
 void MobActor::_tickTargetNearbySensor(ServerNetworkHandler &owner) {
     const auto *sensor = _fields<EntityDefinitions::TargetNearbySensor>(ComponentId::TargetNearbySensor);
     const Actor *target = sensor == nullptr ? nullptr : getTarget(owner);
     if (target == nullptr) {
         if (auto *state = _findEntitySensor()) {
+            state->mTargetInsideRange = false;
             state->mTargetOutsideRange = false;
-            state->mTargetSeenInsideRange = false;
+            state->mTargetSeen = false;
         }
         return;
     }
 
     auto &state = _entitySensor();
-    const float distanceSquared = distanceSquaredTo(*target);
-    const bool visible = !sensor->mMustSee || canSee(owner, *target);
-
-    if (distanceSquared <= sensor->mInsideRangeSquared) {
-        state.mTargetOutsideRange = false;
-        if (visible && !state.mTargetSeenInsideRange) {
-            state.mTargetSeenInsideRange = true;
-            EntityEvents::fireTrigger(owner, *this, sensor->mOnInsideRange, getTarget(owner));
-        } else if (!visible && state.mTargetSeenInsideRange) {
-            state.mTargetSeenInsideRange = false;
-            EntityEvents::fireTrigger(owner, *this, sensor->mOnVisionLostInsideRange, getTarget(owner));
-        }
-        return;
+    const float gap = boxDistanceTo(*target);
+    const float gapSquared = gap * gap;
+    const bool inside = gapSquared < sensor->mInsideRangeSquared;
+    const bool outside = gapSquared > sensor->mOutsideRangeSquared;
+    bool entered = false;
+    bool lostSight = false;
+    bool seen = false;
+    if (sensor->mMustSee) {
+        seen = canSee(owner, *target);
+        if (inside && seen)
+            entered = !state.mTargetInsideRange || !state.mTargetSeen;
+        else if (!seen && !outside)
+            lostSight = state.mTargetSeen;
+    } else {
+        entered = inside && !state.mTargetInsideRange;
     }
+    const bool left = outside && !state.mTargetOutsideRange;
+    state.mTargetInsideRange = inside;
+    state.mTargetOutsideRange = outside;
+    state.mTargetSeen = seen;
 
-    if (distanceSquared > sensor->mOutsideRangeSquared && !state.mTargetOutsideRange) {
-        state.mTargetOutsideRange = true;
-        state.mTargetSeenInsideRange = false;
+    // one transition at most: entering needs inside, leaving outside, and losing sight not outside
+    if (entered)
+        EntityEvents::fireTrigger(owner, *this, sensor->mOnInsideRange, getTarget(owner));
+    else if (left)
         EntityEvents::fireTrigger(owner, *this, sensor->mOnOutsideRange, getTarget(owner));
-    }
+    else if (lostSight)
+        EntityEvents::fireTrigger(owner, *this, sensor->mOnVisionLostInsideRange, getTarget(owner));
 }
 
 void MobActor::_tickHurtOnCondition(ServerNetworkHandler &owner) {
@@ -3356,6 +3368,18 @@ Actor *MobActor::findActor(ServerNetworkHandler &owner, uint64_t runtimeId) {
     if (ServerPlayer *player = findPlayer(owner, runtimeId))
         return player;
     return owner.getActorByRuntimeId(runtimeId);
+}
+
+float MobActor::boxDistanceTo(const Actor &other) const {
+    return ActorPushSystem::boundingBoxOf(*this).distanceTo(ActorPushSystem::boundingBoxOf(other));
+}
+
+void MobActor::detonate(ServerNetworkHandler &owner, Explosion &explosion, bool breaksBlocks) {
+    (void) owner;
+    if (breaksBlocks)
+        explosion.explode();
+    else
+        explosion.explodeWithoutBlocks();
 }
 
 float MobActor::distanceSquaredTo(const Actor &other) const {

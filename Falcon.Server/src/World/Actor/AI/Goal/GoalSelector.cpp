@@ -4,9 +4,9 @@
 
 #include <algorithm>
 
-void GoalSelector::addGoal(int32_t priority, std::unique_ptr<Goal> goal) {
+void GoalSelector::addGoal(int32_t priority, std::unique_ptr<Goal> goal, const json::Value *component) {
     mKeepsAfloat = mKeepsAfloat || goal->keepsAfloat();
-    mGoals.push_back({priority, std::move(goal)});
+    mGoals.push_back({priority, std::move(goal), component});
 }
 
 void GoalSelector::tick(ServerNetworkHandler &owner, MobActor &mob) {
@@ -85,19 +85,23 @@ void GoalSelector::clear(ServerNetworkHandler &owner, MobActor &mob) {
 }
 
 void GoalSelector::rebuild(ServerNetworkHandler &owner, MobActor &mob, GoalSelector next) {
-    // a goal can change unrelated component groups without finishing its current action
+    // a component group change leaves the behaviors it did not touch running: a goal built from the same behavior
+    // component with the same mob inputs carries on. Stopping it would drop what it holds, such as the target, whose
+    // loss fires on_target_escape: the creeper's fuse group would put itself out
+    const bool sameInputs = mBuildInputs == next.mBuildInputs;
     for (auto &old: mGoals) {
+        // a goal with its own key carries on whatever the inputs: it changes unrelated groups mid-action
         const auto *key = old.mGoal->getRebuildKey();
-        if (key != nullptr) {
-            const auto match = std::find_if(next.mGoals.begin(), next.mGoals.end(), [key](const auto &candidate) {
+        const auto match = std::find_if(next.mGoals.begin(), next.mGoals.end(), [&](const auto &candidate) {
+            if (key != nullptr)
                 return candidate.mGoal->getRebuildKey() == key;
-            });
-            if (match != next.mGoals.end()) {
-                match->mGoal = std::move(old.mGoal);
-                match->mRunning = old.mRunning;
-                match->mPendingStart = old.mPendingStart;
-                continue;
-            }
+            return sameInputs && old.mComponent != nullptr && candidate.mComponent == old.mComponent;
+        });
+        if (match != next.mGoals.end()) {
+            match->mGoal = std::move(old.mGoal);
+            match->mRunning = old.mRunning;
+            match->mPendingStart = old.mPendingStart;
+            continue;
         }
         if (old.mRunning)
             old.mGoal->stop(owner, mob);

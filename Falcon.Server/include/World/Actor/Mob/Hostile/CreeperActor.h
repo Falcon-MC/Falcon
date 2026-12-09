@@ -3,18 +3,16 @@
 #include "World/Actor/Mob/Hostile/HostileActor.h"
 
 #include <cstdint>
+#include <vector>
 
+// the fuse is the definition's: minecraft:target_nearby_sensor adds minecraft:explode near the target, flint and
+// steel adds it through minecraft:interact. The creeper swells while that fuse keeps it ignited
 class CreeperActor : public HostileActor {
 public:
     static constexpr const char *IDENTIFIER = "minecraft:creeper";
     static constexpr int32_t MAX_SWELL = 30;
 
     using HostileActor::HostileActor;
-
-    // the swell counter drives the fuse and the explosion
-    bool hasOwnExplosion() const override {
-        return true;
-    }
 
     ActorSize getSize() const override {
         return nominalSizeOr({0.6f, 1.8f});
@@ -26,30 +24,22 @@ public:
 
     void tick(ServerNetworkHandler &owner) override;
 
-    bool isExpired() const override {
-        return mExploded || MobActor::isExpired();
-    }
-
-    bool onInteract(ServerNetworkHandler &owner, ServerPlayer &player) override;
-
     void onStruckByLightning(ServerNetworkHandler &owner) override;
 
-    void fillSpawnMetadata(EntityDataMap &metadata) const override;
+    void detonate(ServerNetworkHandler &owner, Explosion &explosion, bool breaksBlocks) override;
 
     Tag saveNbt() const override;
 
     void loadNbt(const Tag &data) override;
 
-    bool isPowered() const {
-        return mPowered;
-    }
-
-    bool isIgnited() const {
-        return mIgnited;
-    }
+    bool isPowered() const;
 
     int32_t getSwell() const {
         return mSwell;
+    }
+
+    int32_t getSwellDirection() const {
+        return mSwellDirection;
     }
 
     void setSwellDirection(int32_t direction) {
@@ -57,16 +47,9 @@ public:
     }
 
 private:
-    void _syncFuse(ServerNetworkHandler &owner);
-
-    void _explode(ServerNetworkHandler &owner);
-
     void _dropChargedHead(ServerNetworkHandler &owner, const std::vector<int64_t> &candidates);
 
     int32_t mSwell = 0;
     int32_t mSwellDirection = -1;
-    bool mIgnited = false;
     bool mPowered = false;
-    bool mExploded = false;
-    bool mFuseVisible = false;
 };
