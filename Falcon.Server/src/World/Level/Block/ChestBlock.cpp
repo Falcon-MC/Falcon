@@ -7,6 +7,7 @@ FALCON_REGISTER_BLOCK(ChestBlock, 40);
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/Actor/ChestBlockActor.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
+#include "World/Level/Block/VanillaBlocks.h"
 #include "World/Containers/Managers/Models/ChestContainerManagerModel.h"
 #include "World/Level/Level.h"
 #include "Network/Handler/ItemActorHandler.h"
@@ -36,6 +37,12 @@ namespace {
             return offsetZ == 0;
 
         return true;
+    }
+
+    bool pairsWith(const BlockState &chest, const BlockState &neighbour) {
+        const ChestBlock *chestBlock = VanillaBlocks::getAs<ChestBlock>(chest.mName);
+        const ChestBlock *neighbourBlock = VanillaBlocks::getAs<ChestBlock>(neighbour.mName);
+        return chestBlock != nullptr && neighbourBlock != nullptr && chestBlock->getKind() == neighbourBlock->getKind();
     }
 }
 
@@ -70,7 +77,7 @@ void ChestBlock::pair(Level &level, const Vector3i &position) {
 
         const Vector3i neighbour(position.x + offset[0], position.y, position.z + offset[1]);
         const BlockState &neighbourState = level.getBlockState(neighbour.x, neighbour.y, neighbour.z);
-        if (neighbourState.mName != state.mName || facingOf(neighbourState) != facing)
+        if (!pairsWith(state, neighbourState) || facingOf(neighbourState) != facing)
             continue;
 
         ChestBlockActor *other = level.getBlockActors().find<ChestBlockActor>(neighbour);
@@ -92,7 +99,7 @@ void ChestBlock::pair(Level &level, const Vector3i &position) {
             if (event.isCancelled())
                 continue;
             const BlockState neighbourNow = level.getBlockState(neighbour.x, neighbour.y, neighbour.z);
-            if (neighbourNow.mName != state.mName || facingOf(neighbourNow) != facing)
+            if (!pairsWith(state, neighbourNow) || facingOf(neighbourNow) != facing)
                 continue;
         }
         ChestBlockActor *left = level.getBlockActors().find<ChestBlockActor>(position);
