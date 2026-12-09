@@ -200,6 +200,49 @@ namespace {
                 "the weather left an ice plains layer of height " + std::to_string(heightAt(level, icePlains)));
     }
 
+    // a landing layer adds to the layer under it up to 8 layers, the rest above; it covers a plant; a fence holds none
+    void checkLanding(ServerNetworkHandler &owner, Level &level) {
+        const Block *snow = VanillaBlocks::fromIdentifier("minecraft:snow_layer");
+        const auto allows = [](const Vector3i &, BlockState &) { return true; };
+        bool placed = false;
+
+        const Vector3i lower(2, 101, 6);
+        const Vector3i upper(lower.x, lower.y + 1, lower.z);
+        level.setBlockState(lower.x, lower.y - 1, lower.z, BlockState("minecraft:stone"));
+        level.setBlockState(lower.x, lower.y, lower.z, snowLayer(5));
+        require(snow->placeLanded(owner, level, upper, snowLayer(4), allows, placed) && placed,
+                "a layer did not land on a layer");
+        require(heightAt(level, lower) == 7 && heightAt(level, upper) == 2,
+                "5 layers landing on 6 left heights " + std::to_string(heightAt(level, lower)) + " and "
+                        + std::to_string(heightAt(level, upper)));
+
+        const Vector3i plant(6, 101, 6);
+        level.setBlockState(plant.x, plant.y - 1, plant.z, BlockState("minecraft:grass_block"));
+        level.setBlockState(plant.x, plant.y, plant.z, BlockState("minecraft:poppy"));
+        require(snow->placeLanded(owner, level, Vector3i(plant.x, plant.y + 1, plant.z), snowLayer(2), allows, placed)
+                        && placed,
+                "a layer did not land on a poppy");
+        require(heightAt(level, plant) == 2
+                        && level.getBlockStateAtLayer(plant.x, plant.y, plant.z, 1).mName == "minecraft:poppy",
+                "a layer landing on a poppy did not cover it");
+
+        const Vector3i fence(10, 101, 6);
+        level.setBlockState(fence.x, fence.y - 1, fence.z, BlockState("minecraft:oak_fence"));
+        require(snow->placeLanded(owner, level, fence, snowLayer(0), allows, placed) && !placed,
+                "a layer landed on a fence");
+        require(level.getBlockState(fence.x, fence.y, fence.z).mName == "minecraft:air", "a fence held a landing layer");
+
+        // a layer over air falls; the poppy it covered breaks
+        const Vector3i hanging(14, 103, 6);
+        level.setBlockState(hanging.x, hanging.y, hanging.z, snowLayer(1));
+        level.setBlockStateAtLayer(hanging.x, hanging.y, hanging.z, 1, BlockState("minecraft:poppy"));
+        snow->onScheduledUpdate(owner, level, hanging, level.getBlockState(hanging.x, hanging.y, hanging.z));
+        require(level.getBlockState(hanging.x, hanging.y, hanging.z).mName == "minecraft:air",
+                "a covering layer over air did not fall");
+        require(level.getBlockStateAtLayer(hanging.x, hanging.y, hanging.z, 1).mName == "minecraft:air",
+                "the covered poppy stayed when its layer fell");
+    }
+
     void run(const std::filesystem::path &directory) {
         ServerNetworkHandler owner("Snow logging", "", 1);
         const auto properties = directory / "test.properties";
@@ -292,6 +335,7 @@ namespace {
         checkLostSupport(owner, level);
         checkLightMelting(owner, level);
         checkWeatherMelting(owner, level);
+        checkLanding(owner, level);
     }
 }
 
