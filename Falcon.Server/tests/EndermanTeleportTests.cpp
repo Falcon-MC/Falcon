@@ -1,4 +1,5 @@
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/Packets/LevelEventGenericPacket.h"
 #include "Scripting/BehaviorPackManager.h"
 #include "Server/PropertiesSettings.h"
 #include "Server/ServerPaths.h"
@@ -18,6 +19,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -56,6 +58,11 @@ namespace {
         require(snowball != nullptr, "the snowball did not spawn");
         require(!enderman->dodgeProjectile(owner, *snowball), "a snowball made the enderman teleport");
 
+        std::optional<LevelEventGenericPacket> trail;
+        level.setPacketBroadcaster([&trail](Level &, const Vector3f &, const Packet &packet) {
+            if (const auto *event = dynamic_cast<const LevelEventGenericPacket *>(&packet))
+                trail = *event;
+        });
         ServerActor *arrow = owner.spawnActor(level, "minecraft:arrow", Vector3f(0.5f, 62.0f, 3.5f));
         require(arrow != nullptr, "the arrow did not spawn");
         require(enderman->dodgeProjectile(owner, *arrow), "the enderman did not dodge the arrow");
@@ -63,6 +70,20 @@ namespace {
         require(landed.y == 61.0f, "the enderman did not land on the floor");
         require(std::fabs(landed.x - 0.5f) <= 16.0f && std::fabs(landed.z - 0.5f) <= 16.0f,
                 "the enderman left its teleport cube");
+
+        // the teleport trail: from the old spot to the middle of the landing block, 128 particles
+        require(trail.has_value() && trail->mEventId == 2023, "the teleport sent no trail");
+        require(trail->mData.getFloat("Startx") == 0.5f && trail->mData.getFloat("Starty") == 61.0f
+                        && trail->mData.getFloat("Startz") == 0.5f,
+                "the trail did not start where the enderman stood");
+        require(trail->mData.getFloat("Endx") == std::floor(landed.x) + 0.5f
+                        && trail->mData.getFloat("Endy") == 61.5f
+                        && trail->mData.getFloat("Endz") == std::floor(landed.z) + 0.5f,
+                "the trail did not end in the middle of the landing block");
+        require(trail->mData.getInt("Count") == 128 && trail->mData.getFloat("DirScale") == 0.2f,
+                "the trail count or direction scale is not the game's");
+        require(trail->mData.getFloat("Variationx") > 0.0f && trail->mData.getFloat("Variationy") > 0.0f,
+                "the trail has no spread from the enderman's size");
     }
     void randomCountdownFollowsTheActor(const std::filesystem::path &directory) {
         const auto packRoot = directory / "teleport-pack";

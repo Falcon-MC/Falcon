@@ -34,7 +34,9 @@ namespace {
     const float BABY_SCALE = 0.5f;
     const float ENDER_PEARL_DAMAGE = 5.0f;
     const char *ENDER_PEARL_DEATH_MESSAGE = "death.fell.accident.generic";
-    const char *ENDER_PEARL_PARTICLE = "minecraft:endermanpop_emitter";
+    // LevelEvent ParticlesTeleport where the pearl lands, SoundTeleport where the thrower leaves and arrives
+    const int32_t LEVEL_EVENT_PARTICLES_TELEPORT = 2013;
+    const int32_t LEVEL_EVENT_SOUND_TELEPORT = 1032;
     const float WIND_CHARGE_FACE_OFFSET = 0.25f;
     const float WIND_CHARGE_HALF_BLOCK = 0.5f;
     const char *const BREEZE_WIND_CHARGE = "minecraft:breeze_wind_charge_projectile";
@@ -167,6 +169,11 @@ bool EnderPearlActor::onHit(ServerNetworkHandler &owner, const Vector3f &hitPosi
     (void) hitPlayer;
 
     const int64_t ownerId = getOwnerUniqueId();
+    Level &level = owner.getLevelFor(*this);
+    // the game puffs the particles only for a pearl whose thrower is still in the world
+    if (owner.getEntity(ownerId) != nullptr)
+        owner.broadcastLevelEvent(level, LEVEL_EVENT_PARTICLES_TELEPORT, hitPosition, 0);
+
     for (auto &entry: owner.getPlayers()) {
         ServerPlayer &shooter = entry.second;
         if (shooter.getUniqueId() != ownerId)
@@ -181,7 +188,10 @@ bool EnderPearlActor::onHit(ServerNetworkHandler &owner, const Vector3f &hitPosi
             if (event.isCancelled())
                 break;
         }
+        const Vector3f from = shooter.getPosition();
         shooter.teleport(owner, destination, MovePlayerTeleportationCause::Behavior);
+        owner.broadcastLevelEvent(level, LEVEL_EVENT_SOUND_TELEPORT, from, 0);
+        owner.broadcastLevelEvent(level, LEVEL_EVENT_SOUND_TELEPORT, shooter.getPosition(), 0);
         owner.hurt(shooter, ENDER_PEARL_DAMAGE,
                    ActorDamageSource::environment(ENDER_PEARL_DEATH_MESSAGE, shooter.getName())
                            .withoutArmor()
@@ -189,7 +199,6 @@ bool EnderPearlActor::onHit(ServerNetworkHandler &owner, const Vector3f &hitPosi
         break;
     }
 
-    owner.spawnParticleEffect(owner.getLevelFor(*this), ENDER_PEARL_PARTICLE, hitPosition);
     return true;
 }
 
