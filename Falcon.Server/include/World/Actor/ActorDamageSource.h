@@ -9,7 +9,9 @@
 
 class Actor;
 
-enum class DamageResult { Ignored, Blocked, Dealt };
+// Absorbed: a worn minecraft:damage_absorption item took the whole hit; it lands like a dealt one, health and
+// armor untouched
+enum class DamageResult { Ignored, Blocked, Dealt, Absorbed };
 
 class ActorDamageSource {
 public:

@@ -245,6 +245,14 @@ public:
         (void) source;
     }
 
+    // true when a worn minecraft:damage_absorption item took the whole hit
+    virtual bool absorbWithArmorSlot(ServerNetworkHandler &owner, float amount, const ActorDamageSource &source) {
+        (void) owner;
+        (void) amount;
+        (void) source;
+        return false;
+    }
+
     virtual void kill(ServerNetworkHandler &owner, ServerPlayer *source = nullptr, int32_t lootingLevel = 0);
 
     void tickFire(ServerNetworkHandler &owner);

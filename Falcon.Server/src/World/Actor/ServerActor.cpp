@@ -213,6 +213,21 @@ bool ServerActor::hurt(ServerNetworkHandler &owner, float amount, const ActorDam
     else if (auto *mobAttacker = dynamic_cast<MobActor *>(attacker); mobAttacker != nullptr && mobAttacker != this)
         mobAttacker->setLastHurtMob(getRuntimeId());
 
+    // a worn minecraft:damage_absorption item takes what is left of the hit, all of it: the hit lands, health
+    // and armor untouched
+    const float remaining = getNoDamageTicks() > 0 ? amount - getLastDamageAmount() : amount;
+    if (remaining > 0.0f && absorbWithArmorSlot(owner, remaining, damageSource)) {
+        setNoDamageTicks(INVULNERABILITY_TICKS);
+        setLastDamageAmount(amount);
+        owner.broadcastActorEvent(*this, EntityEventType::HurtAnimation);
+        if (source != nullptr && !damageSource.mProjectile) {
+            const Vector3f sourcePosition = source->getPosition();
+            owner.knockBack(*this, getPosition().x - sourcePosition.x, getPosition().z - sourcePosition.z,
+                            ATTACK_KNOCKBACK);
+        }
+        return true;
+    }
+
     const float rawAmount = amount;
     if (damageSource.mApplyArmor) {
         hurtArmor(owner, amount, damageSource);

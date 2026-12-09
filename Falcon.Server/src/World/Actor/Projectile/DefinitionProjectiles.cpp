@@ -242,8 +242,10 @@ void DefinitionProjectileActor::_hitTarget(ServerNetworkHandler &owner, const Ve
                                                                    hitPosition);
 
         bool dealt = false;
-        if (auto *player = dynamic_cast<ServerPlayer *>(&target))
-            dealt = owner.hurt(*player, damage, source) == DamageResult::Dealt;
+        if (auto *player = dynamic_cast<ServerPlayer *>(&target)) {
+            const DamageResult result = owner.hurt(*player, damage, source);
+            dealt = result == DamageResult::Dealt || result == DamageResult::Absorbed;
+        }
         else if (auto *actor = dynamic_cast<ServerActor *>(&target))
             dealt = owner.damageActor(*actor, damage, source);
 

@@ -16,7 +16,10 @@
 #include "Core/Debug/BedrockLog.h"
 #include "Core/Event/GameEvents.h"
 #include "Core/Math/MathConstants.h"
+#include "World/Inventory/InventoryManager.h"
+#include "World/Item/DamageAbsorption.h"
 #include "World/Item/ItemData.h"
+#include "World/Item/ItemDurability.h"
 #include "World/Item/ItemEnchantments.h"
 #include "World/Item/ItemProperties.h"
 #include "World/Item/TotemItem.h"
@@ -25,6 +28,7 @@
 #include "Network/Handler/ItemActorHandler.h"
 #include "Protocol/Packets/ActorEventPacket.h"
 #include "Protocol/Packets/DeathInfoPacket.h"
+#include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Protocol/Packets/MovePlayerPacket.h"
 #include "Protocol/Packets/RespawnPacket.h"
 #include "Protocol/Packets/SetHealthPacket.h"
@@ -32,6 +36,7 @@
 #include "World/Actor/Movement/MovementConstants.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <optional>
@@ -62,6 +67,36 @@ namespace {
             return !rules.getBool("freezedamage");
 
         return false;
+    }
+
+    // the body slot counts too: a player gets one from commands
+    bool absorbWithArmorSlot(ServerNetworkHandler &owner, ServerPlayer &player, float amount,
+                             const ActorDamageSource &source) {
+        PlayerInventory &inventory = player.getInventory();
+        const std::array<const ItemStack *, DamageAbsorption::SLOT_COUNT> slots = {
+                &inventory.getArmor(PlayerInventory::ARMOR_HEAD), &inventory.getArmor(PlayerInventory::ARMOR_TORSO),
+                &inventory.getArmor(PlayerInventory::ARMOR_LEGS), &inventory.getArmor(PlayerInventory::ARMOR_FEET),
+                &inventory.getBodyArmor()};
+        const int slot = DamageAbsorption::findSlot(slots, source);
+        if (slot < 0)
+            return false;
+
+        // absorbed whether or not Unbreaking spares the item
+        ItemStack item = *slots[(size_t) slot];
+        if (!ItemDurability::apply(&player, item, DamageAbsorption::wearOf(amount)))
+            return true;
+
+        if (item.isAir())
+            owner.playLevelSound(owner.getLevelFor(player), LevelSoundEvent::BREAK, player.getPosition(),
+                                 "minecraft:player");
+        if (slot < PlayerInventory::ARMOR_SIZE) {
+            inventory.setArmor(slot, std::move(item));
+            player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Armor, slot);
+        } else {
+            inventory.setBodyArmor(std::move(item));
+        }
+        InventoryHandler::sendArmorContent(owner, player);
+        return true;
     }
 }
 
@@ -226,6 +261,13 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
     if (source.mRespectCooldown) {
         player.setNoDamageTicks(10);
         player.setLastDamageAmount(rawAmount);
+    }
+
+    // a worn minecraft:damage_absorption item takes what is left of the hit, all of it: before armor and
+    // effects, whatever the cause bypasses
+    if (amount > 0.0f && absorbWithArmorSlot(*this, player, amount, source)) {
+        _broadcastEntityEvent(player, (uint8_t) EntityEventType::HurtAnimation);
+        return DamageResult::Absorbed;
     }
 
     if (source.mApplyArmor) {

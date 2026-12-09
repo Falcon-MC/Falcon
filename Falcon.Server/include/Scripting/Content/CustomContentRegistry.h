@@ -127,6 +127,8 @@ struct CustomItemDefinition {
     ArmorSlot mWearableSlot = ArmorSlot::None;
     int32_t mProtection = 0;
     bool mHidesPlayerLocation = false;
+    // minecraft:damage_absorption: the cause names a worn item takes the hits of, "all" for every cause
+    std::vector<std::string> mAbsorbableCauses;
     std::vector<CustomComponentUse> mCustomComponents;
     bool mHasDigger = false;
     bool mDiggerUseEfficiency = false;

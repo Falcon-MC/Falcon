@@ -20,10 +20,10 @@ bool MobAttack::hit(ServerNetworkHandler &owner, MobActor &mob, Actor &target, f
 
     bool landed = false;
     if (ServerPlayer *player = dynamic_cast<ServerPlayer *>(&target)) {
-        landed = owner.hurt(*player, damage,
-                            ActorDamageSource::attack(DEATH_MESSAGE, player->getName(), mob, mob.getName(),
-                                                      mob.getPosition()))
-                 == DamageResult::Dealt;
+        const DamageResult result = owner.hurt(
+                *player, damage,
+                ActorDamageSource::attack(DEATH_MESSAGE, player->getName(), mob, mob.getName(), mob.getPosition()));
+        landed = result == DamageResult::Dealt || result == DamageResult::Absorbed;
     } else if (ServerActor *actor = dynamic_cast<ServerActor *>(&target)) {
         landed = owner.damageActor(*actor, damage, &mob);
     }
