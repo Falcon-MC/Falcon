@@ -5,7 +5,6 @@
 #include "World/Level/LevelGen/Biome/BiomeIds.h"
 
 #include <unordered_map>
-#include <utility>
 
 namespace {
     using ClimateMap = std::unordered_map<int32_t, ClimateAttributes>;
@@ -81,17 +80,71 @@ namespace {
             add(result, BiomeIds::SULFUR_CAVES, 0.800000011920929f, 0.4000000059604645f, true);
             add(result, BiomeIds::ICE_CAVES, 0.0f, 0.0f, false);
 
-            // the vanilla biomes whose snow_accumulation starts above 0; every other one starts at 0
-            const std::pair<int32_t, float> snowMinimums[] = {
-                    {BiomeIds::LEGACY_FROZEN_OCEAN, 0.125f}, {BiomeIds::FROZEN_RIVER, 0.125f},
-                    {BiomeIds::ICE_PLAINS, 0.25f},           {BiomeIds::COLD_BEACH, 0.125f},
-                    {BiomeIds::COLD_TAIGA, 0.125f},          {BiomeIds::COLD_TAIGA_HILLS, 0.125f},
-                    {BiomeIds::FROZEN_OCEAN, 0.125f},        {BiomeIds::DEEP_FROZEN_OCEAN, 0.125f},
-                    {BiomeIds::ICE_PLAINS_SPIKES, 0.5f},     {BiomeIds::JAGGED_PEAKS, 0.125f},
-                    {BiomeIds::FROZEN_PEAKS, 0.125f},        {BiomeIds::SNOWY_SLOPES, 0.125f},
-                    {BiomeIds::GROVE, 0.125f},               {BiomeIds::ICE_CAVES, 0.125f}};
-            for (const auto &[biomeId, minimum]: snowMinimums)
-                result[biomeId].mSnowAccumulationMin = minimum;
+            // the snow_accumulation of the vanilla biomes, from the 26.70 vanilla behaviour packs
+            struct SnowAccumulation {
+                int32_t mBiomeId;
+                float mMin;
+                float mMax;
+            };
+            const SnowAccumulation snowAccumulations[] = {
+                    {BiomeIds::OCEAN, 0.0f, 0.125f},
+                    {BiomeIds::PLAINS, 0.0f, 0.125f},
+                    {BiomeIds::DESERT, 0.0f, 0.125f},
+                    {BiomeIds::EXTREME_HILLS, 0.0f, 0.25f},
+                    {BiomeIds::FOREST, 0.0f, 0.125f},
+                    {BiomeIds::TAIGA, 0.0f, 0.25f},
+                    {BiomeIds::SWAMPLAND, 0.0f, 0.125f},
+                    {BiomeIds::RIVER, 0.0f, 0.125f},
+                    {BiomeIds::LEGACY_FROZEN_OCEAN, 0.125f, 0.25f},
+                    {BiomeIds::FROZEN_RIVER, 0.125f, 0.25f},
+                    {BiomeIds::ICE_PLAINS, 0.25f, 1.0f},
+                    {BiomeIds::MUSHROOM_ISLAND, 0.0f, 0.125f},
+                    {BiomeIds::BEACH, 0.0f, 0.125f},
+                    {BiomeIds::JUNGLE, 0.0f, 0.125f},
+                    {BiomeIds::JUNGLE_EDGE, 0.0f, 0.125f},
+                    {BiomeIds::DEEP_OCEAN, 0.0f, 0.125f},
+                    {BiomeIds::STONE_BEACH, 0.0f, 0.25f},
+                    {BiomeIds::COLD_BEACH, 0.125f, 0.25f},
+                    {BiomeIds::BIRCH_FOREST, 0.0f, 0.125f},
+                    {BiomeIds::ROOFED_FOREST, 0.0f, 0.125f},
+                    {BiomeIds::COLD_TAIGA, 0.125f, 0.5f},
+                    {BiomeIds::MEGA_TAIGA, 0.0f, 0.125f},
+                    {BiomeIds::EXTREME_HILLS_PLUS_TREES, 0.0f, 0.125f},
+                    {BiomeIds::SAVANNA, 0.0f, 0.125f},
+                    {BiomeIds::SAVANNA_PLATEAU, 0.0f, 0.125f},
+                    {BiomeIds::MESA, 0.0f, 0.125f},
+                    {BiomeIds::MESA_PLATEAU_STONE, 0.0f, 0.125f},
+                    {BiomeIds::WARM_OCEAN, 0.0f, 0.125f},
+                    {BiomeIds::LUKEWARM_OCEAN, 0.0f, 0.125f},
+                    {BiomeIds::DEEP_LUKEWARM_OCEAN, 0.0f, 0.125f},
+                    {BiomeIds::COLD_OCEAN, 0.0f, 0.125f},
+                    {BiomeIds::DEEP_COLD_OCEAN, 0.0f, 0.125f},
+                    {BiomeIds::FROZEN_OCEAN, 0.125f, 0.25f},
+                    {BiomeIds::DEEP_FROZEN_OCEAN, 0.125f, 0.25f},
+                    {BiomeIds::BAMBOO_JUNGLE, 0.0f, 0.125f},
+                    {BiomeIds::SUNFLOWER_PLAINS, 0.0f, 0.125f},
+                    {BiomeIds::EXTREME_HILLS_MUTATED, 0.0f, 0.125f},
+                    {BiomeIds::FLOWER_FOREST, 0.0f, 0.125f},
+                    {BiomeIds::ICE_PLAINS_SPIKES, 0.5f, 1.5f},
+                    {BiomeIds::BIRCH_FOREST_MUTATED, 0.0f, 0.125f},
+                    {BiomeIds::REDWOOD_TAIGA_MUTATED, 0.0f, 0.125f},
+                    {BiomeIds::SAVANNA_MUTATED, 0.0f, 0.125f},
+                    {BiomeIds::MESA_BRYCE, 0.0f, 0.125f},
+                    {BiomeIds::JAGGED_PEAKS, 0.125f, 0.25f},
+                    {BiomeIds::FROZEN_PEAKS, 0.125f, 0.25f},
+                    {BiomeIds::SNOWY_SLOPES, 0.125f, 0.5f},
+                    {BiomeIds::GROVE, 0.125f, 0.25f},
+                    {BiomeIds::MANGROVE_SWAMP, 0.0f, 0.125f},
+                    {BiomeIds::PALE_GARDEN, 0.0f, 0.125f},
+                    {BiomeIds::DAPPLED_FOREST, 0.0f, 0.125f},
+                    {BiomeIds::ICE_CAVES, 0.125f, 0.5f}};
+            for (const SnowAccumulation &snow: snowAccumulations) {
+                const ClimateMap::iterator found = result.find(snow.mBiomeId);
+                if (found == result.end())
+                    continue;
+                found->second.mSnowAccumulationMin = snow.mMin;
+                found->second.mSnowAccumulationMax = snow.mMax;
+            }
 
             return result;
         }();
