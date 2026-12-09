@@ -32,9 +32,9 @@ Measure every step against `dev` with the benchmark at the end of this page.
   replaces `DimensionTypeComponent` and drops the per-tick requests; entering a world, changing world or leaving every
   world (`setDimension`, a world closing) copies the components to a new entity of the other registry
   (`_copyComponentsTo`), then the classes take their pointers again (`_bindComponents`).
-- **Values.** `Actor`'s state components hold values; none shares a backing any more. `StateVectorComponent` holds the position and the motion as values; `getPosition`,
-  `getMotion` and their setters read it through a cached pointer, so a reference to them is good until the actor's
-  next world change. The rotation is in `ActorRotationComponent` (pitch and yaw), `ActorHeadRotationComponent` and,
+- **Values.** `Actor`'s state components hold values; none shares a backing any more. `StateVectorComponent` holds
+  the position and the motion; `getPosition`, `getMotion` and their setters read it through a cached pointer, so a
+  reference to them is good until the actor's next world change. The rotation is in `ActorRotationComponent` (pitch and yaw), `ActorHeadRotationComponent` and,
   on mobs, `MobBodyRotationComponent`; `getRotation` builds the vector from them and returns a copy.
   `ActorDataFlagComponent` holds the actor data flags: the reference `getFlags` returns is good until the next world
   change too, and so is the one `getAttributes` returns (`AttributesComponent`). The active effects are in
