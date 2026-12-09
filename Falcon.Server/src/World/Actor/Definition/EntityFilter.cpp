@@ -106,18 +106,18 @@ namespace {
     }
 
     const MobActor *mobOf(const Actor &actor) {
-        return actor.hasTypeFlag(ActorTypeFlag::MobFlagComponent) ? static_cast<const MobActor *>(&actor) : nullptr;
+        return actor.hasKind<MobFlagComponent>() ? static_cast<const MobActor *>(&actor) : nullptr;
     }
 
     const ServerPlayer *playerOf(const Actor &actor) {
-        return actor.hasTypeFlag(ActorTypeFlag::PlayerComponent) ? static_cast<const ServerPlayer *>(&actor)
+        return actor.hasKind<PlayerComponent>() ? static_cast<const ServerPlayer *>(&actor)
                                                                   : nullptr;
     }
 
     // players and item actors are the only actors that are not server actors
     const ServerActor *serverActorOf(const Actor &actor) {
-        return actor.hasTypeFlag(ActorTypeFlag::PlayerComponent)
-                               || actor.hasTypeFlag(ActorTypeFlag::ItemActorFlagComponent)
+        return actor.hasKind<PlayerComponent>()
+                               || actor.hasKind<ItemActorFlagComponent>()
                        ? nullptr
                        : static_cast<const ServerActor *>(&actor);
     }

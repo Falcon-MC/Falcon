@@ -1,7 +1,6 @@
 #pragma once
 
 #include "World/Actor/Actor.h"
-#include "World/Actor/Component/ActorOwnerComponent.h"
 #include "World/Actor/ActorPropertySchema.h"
 #include "World/Actor/ActorPropertyValues.h"
 #include "World/Actor/ActorSize.h"
@@ -355,11 +354,11 @@ public:
     }
 
     void setOwnerUniqueId(int64_t owner) {
-        mActorOwner->mUniqueId = owner;
+        mOwnerUniqueId = owner;
     }
 
     int64_t getOwnerUniqueId() const {
-        return mActorOwner->mUniqueId;
+        return mOwnerUniqueId;
     }
 
     void setOwnerPlayerHandle(uint32_t handle) {
@@ -503,7 +502,6 @@ public:
 
 protected:
     void _copyComponentsTo(entt::handle destination) const override;
-    void _bindComponents() noexcept override;
 
     ProjectileState &_projectileState() const;
 
@@ -546,7 +544,8 @@ private:
     std::unordered_map<uint64_t, MoveSent> mMovesSent;
     const CustomActorDefinition *mDefinition = nullptr;
     bool mIsProjectile = false;
-    ActorOwnerComponent *mActorOwner;
+    // the shooter or owner: the game sends it as synched actor data, it has no component
+    int64_t mOwnerUniqueId = -1;
     uint32_t mOwnerPlayerHandle = 0xFFFFFFFF;
     int32_t mExperienceValue = 0;
     int32_t mPickupDelay = 0;

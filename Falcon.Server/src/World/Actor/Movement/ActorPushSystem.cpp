@@ -122,12 +122,12 @@ struct ActorPushSystem::Contact {
 };
 
 AxisAlignedBB ActorPushSystem::boundingBoxOf(const ServerActor &actor) {
-    return serverActorBounds(actor, actor.hasTypeFlag(ActorTypeFlag::PaintingFlagComponent), actor.getPosition());
+    return serverActorBounds(actor, actor.hasKind<PaintingFlagComponent>(), actor.getPosition());
 }
 
 AxisAlignedBB ActorPushSystem::boundingBoxOf(const Actor &actor) {
     // players and item actors are the only actors that are not server actors
-    if (actor.hasTypeFlag(ActorTypeFlag::PlayerComponent) || actor.hasTypeFlag(ActorTypeFlag::ItemActorFlagComponent))
+    if (actor.hasKind<PlayerComponent>() || actor.hasKind<ItemActorFlagComponent>())
         return boxAround(actor.getPosition(), PLAYER_WIDTH, PLAYER_HEIGHT);
 
     return boundingBoxOf(static_cast<const ServerActor &>(actor));
@@ -216,10 +216,10 @@ Vector3f ActorPushSystem::_computePush(ServerNetworkHandler &owner, ServerActor 
     const auto *paintings = registry == nullptr ? nullptr : registry->storage<PaintingFlagComponent>();
     const auto *mobs = registry == nullptr ? nullptr : registry->storage<MobFlagComponent>();
     const Vector3f position = actor.getPosition();
-    const bool isPainting = registry == nullptr ? actor.hasTypeFlag(ActorTypeFlag::PaintingFlagComponent)
+    const bool isPainting = registry == nullptr ? actor.hasKind<PaintingFlagComponent>()
                                                  : paintings != nullptr && paintings->contains(entity.entity());
     const AxisAlignedBB self = serverActorBounds(actor, isPainting, position).offset(offset.x, offset.y, offset.z);
-    const bool isMob = registry == nullptr ? actor.hasTypeFlag(ActorTypeFlag::MobFlagComponent)
+    const bool isMob = registry == nullptr ? actor.hasKind<MobFlagComponent>()
                                             : mobs != nullptr && mobs->contains(entity.entity());
     const MobActor *mob = isMob ? &static_cast<const MobActor &>(actor) : nullptr;
     // detached actors still use logical level ids
@@ -306,7 +306,7 @@ Vector3f ActorPushSystem::_computePush(ServerNetworkHandler &owner, ServerActor 
 
         const bool painting = registry != nullptr && candidate.registry() == registry
                                       ? paintings != nullptr && paintings->contains(candidate.entity())
-                                      : other.hasTypeFlag(ActorTypeFlag::PaintingFlagComponent);
+                                      : other.hasKind<PaintingFlagComponent>();
         // the actor's cached movement state points at the live registry payload
         const Vector3f &otherPosition = other.getPosition();
         const AxisAlignedBB box = serverActorBounds(other, painting, otherPosition);

@@ -62,8 +62,7 @@ bool SwimWithEntityGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
             consider(player);
     });
     owner.forEachActorNear(mob.getPosition(), mSettings.mSearchRange, [&](ServerActor &actor) {
-        const auto entity = std::as_const(actor).getLevelEntity();
-        if (entity ? entity.all_of<MobFlagComponent>() : actor.hasTypeFlag(ActorTypeFlag::MobFlagComponent))
+        if (actor.hasKind<MobFlagComponent>())
             consider(actor);
     });
     mCompanion = nearest != nullptr && closest > squared(mSettings.mStopDistance) ? nearest->getUniqueId() : 0;

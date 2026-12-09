@@ -1,7 +1,7 @@
 #include "World/Actor/Actor.h"
 
 #include "World/Actor/Component/ActorAttributesComponent.h"
-#include "World/Actor/Component/ActorComponent.h"
+#include "World/Actor/Component/ActorOwnerComponent.h"
 #include "World/Actor/Component/ActorEffectsComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/Component/ActorTagsComponent.h"
@@ -85,30 +85,9 @@ namespace {
         return *registry;
     }
 
-    void emplaceKinds(entt::registry &registry, entt::entity entity, uint16_t kinds) {
-        const auto has = [kinds](ActorTypeFlag flag) { return (kinds & (uint16_t) flag) != 0; };
-        if (has(ActorTypeFlag::PlayerComponent))
-            registry.emplace<PlayerComponent>(entity);
-        if (has(ActorTypeFlag::ItemActorFlagComponent))
-            registry.emplace<ItemActorFlagComponent>(entity);
-        if (has(ActorTypeFlag::MobFlagComponent))
-            registry.emplace<MobFlagComponent>(entity);
-        if (has(ActorTypeFlag::PaintingFlagComponent))
-            registry.emplace<PaintingFlagComponent>(entity);
-        if (has(ActorTypeFlag::ExperienceOrbFlagComponent))
-            registry.emplace<ExperienceOrbFlagComponent>(entity);
-        if (has(ActorTypeFlag::ProjectileActorFlagComponent))
-            registry.emplace<ProjectileActorFlagComponent>(entity);
-        if (has(ActorTypeFlag::ThrownProjectileActorFlagComponent))
-            registry.emplace<ThrownProjectileActorFlagComponent>(entity);
-        if (has(ActorTypeFlag::ArrowFlagComponent))
-            registry.emplace<ArrowFlagComponent>(entity);
-        if (has(ActorTypeFlag::FireworksRocketFlagComponent))
-            registry.emplace<FireworksRocketFlagComponent>(entity);
-        if (has(ActorTypeFlag::MinecartFlagComponent))
-            registry.emplace<MinecartFlagComponent>(entity);
-        if (has(ActorTypeFlag::BoatFlagComponent))
-            registry.emplace<BoatFlagComponent>(entity);
+    template <typename... Kinds>
+    void copyKinds(const entt::registry &source, entt::entity from, entt::registry &destination, entt::entity to) {
+        ((source.all_of<Kinds>(from) ? (void) destination.emplace<Kinds>(to) : (void) 0), ...);
     }
 
     template <typename Component>
@@ -175,7 +154,7 @@ bool Actor::tickFire() {
 Actor::StateBacking *Actor::_emplaceBaseComponents() {
     const auto backing = std::make_shared<StateBacking>(*this);
     entt::registry &registry = *mRegistry;
-    registry.emplace<ActorComponent>(mEntity, this);
+    registry.emplace<ActorOwnerComponent>(mEntity, this);
     registry.emplace<DimensionTypeComponent>(mEntity);
     using StateVector = ActorComponents::StateVectorComponent;
     // facade components alias one backing to keep references valid
@@ -200,13 +179,36 @@ void Actor::_emplaceLifetimeComponent() {
             mEntity, std::shared_ptr<ActorLifetimeComponent::State>(backing, &mActorState->mLifetime));
 }
 
-void Actor::addTypeFlag(ActorTypeFlag flag) {
-    if (hasTypeFlag(flag))
-        return;
-
-    mTypeFlags |= (uint16_t) flag;
-    emplaceKinds(*mRegistry, mEntity, (uint16_t) flag);
+template <typename Kind>
+bool Actor::hasKind() const {
+    return mRegistry->all_of<Kind>(mEntity);
 }
+
+template <typename Kind>
+void Actor::_addKind() {
+    mRegistry->emplace_or_replace<Kind>(mEntity);
+}
+
+template bool Actor::hasKind<PlayerComponent>() const;
+template bool Actor::hasKind<ItemActorFlagComponent>() const;
+template bool Actor::hasKind<MobFlagComponent>() const;
+template bool Actor::hasKind<PaintingFlagComponent>() const;
+template bool Actor::hasKind<ExperienceOrbFlagComponent>() const;
+template bool Actor::hasKind<ProjectileFlagComponent>() const;
+template bool Actor::hasKind<ThrownTridentFlagComponent>() const;
+template bool Actor::hasKind<FireworksRocketFlagComponent>() const;
+template bool Actor::hasKind<MinecartFlagComponent>() const;
+template bool Actor::hasKind<BoatFlagComponent>() const;
+template void Actor::_addKind<PlayerComponent>();
+template void Actor::_addKind<ItemActorFlagComponent>();
+template void Actor::_addKind<MobFlagComponent>();
+template void Actor::_addKind<PaintingFlagComponent>();
+template void Actor::_addKind<ExperienceOrbFlagComponent>();
+template void Actor::_addKind<ProjectileFlagComponent>();
+template void Actor::_addKind<ThrownTridentFlagComponent>();
+template void Actor::_addKind<FireworksRocketFlagComponent>();
+template void Actor::_addKind<MinecartFlagComponent>();
+template void Actor::_addKind<BoatFlagComponent>();
 
 entt::handle Actor::_entity() const {
     return entt::handle(*mRegistry, mEntity);
@@ -233,9 +235,12 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
     const entt::registry &source = *mRegistry;
     const entt::entity entity = destination.create();
     try {
-        destination.emplace<ActorComponent>(entity, this);
+        destination.emplace<ActorOwnerComponent>(entity, this);
         destination.emplace<DimensionTypeComponent>(entity, dimension);
-        emplaceKinds(destination, entity, mTypeFlags);
+        copyKinds<PlayerComponent, ItemActorFlagComponent, MobFlagComponent, PaintingFlagComponent,
+                  ExperienceOrbFlagComponent, ProjectileFlagComponent, ThrownTridentFlagComponent,
+                  FireworksRocketFlagComponent, MinecartFlagComponent, BoatFlagComponent>(source, mEntity, destination,
+                                                                                         entity);
         // the facades share the backing: copies keep every reference valid
         copyComponent<ActorComponents::StateVectorComponent>(source, mEntity, destination, entity);
         copyComponent<ActorMetadataComponent>(source, mEntity, destination, entity);

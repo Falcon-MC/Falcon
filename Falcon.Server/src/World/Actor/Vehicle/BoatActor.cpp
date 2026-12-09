@@ -148,7 +148,7 @@ namespace {
 }
 
 BoatActor::BoatActor(uint64_t runtimeId, const std::string &identifier) : ServerActor(runtimeId, identifier) {
-    addTypeFlag(ActorTypeFlag::BoatFlagComponent);
+    _addKind<BoatFlagComponent>();
     if (identifier == CHEST_BOAT)
         mChest = std::make_unique<VehicleChest>(identifier);
 }
@@ -395,9 +395,7 @@ void BoatActor::followController(ServerNetworkHandler &owner, ServerPlayer &play
         return;
 
     const auto entity = vehicle->getLevelEntity();
-    const bool isBoat = entity ? entity.all_of<BoatFlagComponent>()
-                               : vehicle->hasTypeFlag(ActorTypeFlag::BoatFlagComponent);
-    if (!isBoat)
+    if (!vehicle->hasKind<BoatFlagComponent>())
         return;
 
     auto &boat = static_cast<BoatActor &>(*vehicle);

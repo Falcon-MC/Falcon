@@ -346,7 +346,7 @@ MobActor::MobActor(uint64_t runtimeId, const std::string &identifier)
     mBreedingState = &entity.emplace<MobBreedingStateComponent>();
     mTamingState = &entity.emplace<MobTamingStateComponent>();
     mBreathing = &entity.emplace<MobBreathingComponent>();
-    addTypeFlag(ActorTypeFlag::MobFlagComponent);
+    _addKind<MobFlagComponent>();
 }
 
 void MobActor::startDefinition(ServerNetworkHandler &owner) {

@@ -4,7 +4,7 @@
 #include "World/Actor/Actor.h"
 #include "World/Actor/Component/ActorAttributesComponent.h"
 #include "World/Actor/Component/ActorCombatComponent.h"
-#include "World/Actor/Component/ActorComponent.h"
+#include "World/Actor/Component/ActorOwnerComponent.h"
 #include "World/Actor/Component/ActorLifetimeComponent.h"
 #include "World/Actor/Component/ActorEffectsComponent.h"
 #include "World/Actor/Component/GoalSelectorComponent.h"
@@ -13,7 +13,6 @@
 #include "World/Actor/Component/ActorMetadataComponent.h"
 #include "World/Actor/Component/ActorPortalComponent.h"
 #include "World/Actor/Component/ActorTagsComponent.h"
-#include "World/Actor/Component/ActorOwnerComponent.h"
 #include "World/Actor/Component/ActorRideComponent.h"
 #include "World/Actor/Component/DimensionTypeComponent.h"
 #include "World/Actor/Mob/Component/PostMoveMobAiRequestComponent.h"
@@ -62,10 +61,6 @@ namespace {
     public:
         using Actor::Actor;
 
-        explicit TestActor(ActorTypeFlag kind) : Actor(13) {
-            addTypeFlag(kind);
-        }
-
         entt::handle entity() const {
             return _entity();
         }
@@ -101,7 +96,7 @@ namespace {
             actor.moveToLevel(overworld);
             const entt::handle first = actor.getLevelEntity();
             require(first && first.registry() == &overworld.getActorRegistry()
-                            && first.get<ActorComponent>().mActor == &actor,
+                            && first.get<ActorOwnerComponent>().mActor == &actor,
                     "the actor did not join the overworld registry");
             actor.moveToLevel(overworld);
             require(actor.getLevelEntity() == first, "reentering the same level replaced the entity");
@@ -127,7 +122,7 @@ namespace {
             actor.moveToLevel(nether);
             const entt::const_handle transferred = std::as_const(actor).getLevelEntity();
             require(!first && transferred && transferred.registry() == &nether.getActorRegistry()
-                            && transferred.get<ActorComponent>().mActor == &actor,
+                            && transferred.get<ActorOwnerComponent>().mActor == &actor,
                     "the actor was not transferred between registries");
             require(actor.getRuntimeId() == 10 && actor.getUniqueId() == 20
                             && actor.getWorldId() == 2 && actor.getDimension() == DimensionType::Nether,
@@ -417,15 +412,27 @@ namespace {
     }
 
     template <typename Kind>
-    void kindTagFollowsTheActor(ActorTypeFlag kind) {
+    class KindActor final : public Actor {
+    public:
+        KindActor() : Actor(13) {
+            _addKind<Kind>();
+        }
+
+        const char *getIdentifier() const override {
+            return "test:actor";
+        }
+    };
+
+    template <typename Kind>
+    void kindTagFollowsTheActor() {
         Level first("registry-first", 1);
         Level second("registry-second", 1);
         TestActor untagged(14);
         untagged.moveToLevel(first);
         entt::entity secondEntity = entt::null;
         {
-            TestActor tagged(kind);
-            require(tagged.hasTypeFlag(kind) && !tagged.getLevelEntity(), "a detached actor lost its kind");
+            KindActor<Kind> tagged;
+            require(tagged.template hasKind<Kind>() && !tagged.getLevelEntity(), "a detached actor lost its kind");
 
             tagged.moveToLevel(first);
             const entt::handle original = tagged.getLevelEntity();
@@ -439,7 +446,7 @@ namespace {
             require(transferred.registry() == &second.getActorRegistry() && transferred.all_of<Kind>(),
                     "the destination did not receive the kind tag");
             tagged.setDimension(DimensionType::Nether);
-            require(!tagged.getLevelEntity() && tagged.hasTypeFlag(kind), "detaching lost the actor's kind");
+            require(!tagged.getLevelEntity() && tagged.template hasKind<Kind>(), "detaching lost the actor's kind");
             require(!second.getActorRegistry().all_of<Kind>(transferred.entity()), "the tag survived detachment");
 
             tagged.moveToLevel(second);
@@ -1258,26 +1265,26 @@ namespace {
         ThrownTridentActor trident(52, "minecraft:thrown_trident", size);
         ThrownProjectileActor thrown(53, "test:thrown", size);
         SizedActor dataProjectile(54, "test:data_projectile", size, true);
-        require(orb.hasTypeFlag(ActorTypeFlag::ExperienceOrbFlagComponent)
-                        && firework.hasTypeFlag(ActorTypeFlag::FireworksRocketFlagComponent)
-                        && trident.hasTypeFlag(ActorTypeFlag::ArrowFlagComponent)
-                        && thrown.hasTypeFlag(ActorTypeFlag::ThrownProjectileActorFlagComponent),
+        require(orb.hasKind<ExperienceOrbFlagComponent>() && firework.hasKind<FireworksRocketFlagComponent>()
+                        && firework.hasKind<ProjectileFlagComponent>() && trident.hasKind<ProjectileFlagComponent>()
+                        && trident.hasKind<ThrownTridentFlagComponent>() && thrown.hasKind<ProjectileFlagComponent>()
+                        && !thrown.hasKind<ThrownTridentFlagComponent>() && !orb.hasKind<ProjectileFlagComponent>(),
                 "detached actor constructors did not set their physics kinds");
 
         for (Actor *actor: std::initializer_list<Actor *>{&orb, &firework, &trident, &thrown, &dataProjectile})
             actor->moveToLevel(first);
         require(orb.getLevelEntity().all_of<ExperienceOrbFlagComponent>()
-                        && firework.getLevelEntity().all_of<ProjectileActorFlagComponent, FireworksRocketFlagComponent>()
-                        && trident.getLevelEntity().all_of<ProjectileActorFlagComponent, ArrowFlagComponent>()
-                        && thrown.getLevelEntity().all_of<ProjectileActorFlagComponent, ThrownProjectileActorFlagComponent>(),
+                        && firework.getLevelEntity().all_of<ProjectileFlagComponent, FireworksRocketFlagComponent>()
+                        && trident.getLevelEntity().all_of<ProjectileFlagComponent, ThrownTridentFlagComponent>()
+                        && thrown.getLevelEntity().all_of<ProjectileFlagComponent>(),
                 "attachment lost an exact or inherited physics kind");
-        require(dataProjectile.isProjectile() && !dataProjectile.getLevelEntity().all_of<ProjectileActorFlagComponent>(),
+        require(dataProjectile.isProjectile() && !dataProjectile.getLevelEntity().all_of<ProjectileFlagComponent>(),
                 "the projectile state flag must not imply a native projectile class");
 
         const auto old = trident.getLevelEntity();
         trident.moveToLevel(second);
-        require(!first.getActorRegistry().any_of<ProjectileActorFlagComponent, ArrowFlagComponent>(old.entity())
-                        && trident.getLevelEntity().all_of<ProjectileActorFlagComponent, ArrowFlagComponent>(),
+        require(!first.getActorRegistry().any_of<ProjectileFlagComponent, ThrownTridentFlagComponent>(old.entity())
+                        && trident.getLevelEntity().all_of<ProjectileFlagComponent, ThrownTridentFlagComponent>(),
                 "native projectile kinds did not transfer with the actor");
     }
 
@@ -1734,32 +1741,32 @@ namespace {
         actor.setOwnerUniqueId(501);
         actor.moveToLevel(overworld);
         const auto initial = actor.getLevelEntity();
-        require(initial.get<ActorOwnerComponent>().mUniqueId == 501,
-                "attaching a mob did not preserve the detached owner");
-        initial.get<ActorOwnerComponent>().mUniqueId = 702;
-        require(actor.getOwnerUniqueId() == 702, "registry owner did not reach the mob facade");
+        require(actor.getOwnerUniqueId() == 501 && initial.get<ActorOwnerComponent>().mActor == &actor,
+                "entering a level lost the owner or the entity's link to its actor");
+        actor.setOwnerUniqueId(702);
         require(actor.saveNbt().getLong("OwnerNew", 0) == MobActor::NO_OWNER,
                 "the mob save must use the tame owner field");
         {
             Level nether("owner-nether", 1, 0, DimensionType::Nether);
             actor.moveToLevel(nether);
-            require(!initial && actor.getLevelEntity().get<ActorOwnerComponent>().mUniqueId == 702,
-                    "the mob lost its owner during transfer");
+            require(!initial && actor.getOwnerUniqueId() == 702
+                            && actor.getLevelEntity().get<ActorOwnerComponent>().mActor == &actor,
+                    "the mob lost its owner or its link during transfer");
         }
         require(!actor.getLevelEntity() && actor.getOwnerUniqueId() == 702,
-                "level teardown discarded the detached owner");
+                "level teardown discarded the owner");
 
         ServerActor ordinary(42, "test:actor");
         ordinary.moveToLevel(overworld);
-        ordinary.getLevelEntity().get<ActorOwnerComponent>().mUniqueId = 702;
+        ordinary.setOwnerUniqueId(702);
         const Tag saved = ordinary.saveNbt();
-        require(saved.getLong("OwnerNew", -1) == 702, "registry owner did not reach the ordinary actor save");
+        require(saved.getLong("OwnerNew", -1) == 702, "the owner did not reach the ordinary actor save");
 
         ServerActor restored(43, "test:actor");
         restored.loadNbt(saved);
         restored.moveToLevel(overworld);
-        require(restored.getLevelEntity().get<ActorOwnerComponent>().mUniqueId == 702,
-                "loading a detached save discarded the owner");
+        require(restored.getOwnerUniqueId() == 702, "loading a save outside any world discarded the owner");
+        require(ServerActor(44, "test:actor").getOwnerUniqueId() == -1, "a new actor has an owner");
     }
 
     void registryFollowsTheLevel() {
@@ -1804,7 +1811,7 @@ namespace {
     void entityExistsFromCreation() {
         TestActor actor(50);
         const entt::handle outside = actor.entity();
-        require(outside && !actor.getLevelEntity() && outside.get<ActorComponent>().mActor == &actor
+        require(outside && !actor.getLevelEntity() && outside.get<ActorOwnerComponent>().mActor == &actor
                         && outside.all_of<DimensionTypeComponent, ActorCollisionStateComponent,
                                           ActorComponents::StateVectorComponent, ActorTagsComponent>()
                         && !outside.all_of<ActorLifetimeComponent>(),
@@ -1915,10 +1922,10 @@ int main() {
         attributesAndEffectsFollowTheActor();
         combatStateFollowsTheActor();
         rideStateFollowsTheActor();
-        kindTagFollowsTheActor<PlayerComponent>(ActorTypeFlag::PlayerComponent);
-        kindTagFollowsTheActor<ItemActorFlagComponent>(ActorTypeFlag::ItemActorFlagComponent);
-        kindTagFollowsTheActor<MobFlagComponent>(ActorTypeFlag::MobFlagComponent);
-        kindTagFollowsTheActor<PaintingFlagComponent>(ActorTypeFlag::PaintingFlagComponent);
+        kindTagFollowsTheActor<PlayerComponent>();
+        kindTagFollowsTheActor<ItemActorFlagComponent>();
+        kindTagFollowsTheActor<MobFlagComponent>();
+        kindTagFollowsTheActor<PaintingFlagComponent>();
         failedTransferKeepsSource();
         serverActorLifetimeFollowsTheActor();
         dimensionsFollowTheActor();
