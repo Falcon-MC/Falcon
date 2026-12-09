@@ -39,6 +39,11 @@ public:
     void onScheduledUpdate(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                            const BlockState &state) const override;
 
+    // the game adds a landing layer to the layer it lands on, up to 8 layers, the rest in the block above
+    bool placeLanded(ServerNetworkHandler &owner, Level &level, const Vector3i &position, const BlockState &state,
+                     const std::function<bool(const Vector3i &, BlockState &)> &allows,
+                     bool &placed) const override;
+
     PlacementMergeResult mergePlacement(Level &level, const Vector3i &clickedPosition, int blockFace,
                                         const Vector3f &clickPosition, Vector3i &position,
                                         BlockState &state) const override;

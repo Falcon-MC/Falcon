@@ -7,6 +7,7 @@
 #include "World/Level/Block/BlockSupport.h"
 #include "World/Level/Block/Systems/BlockChangeSystem.h"
 #include "World/Level/Block/Systems/FallingBlockSystem.h"
+#include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Level.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "Network/ServerNetworkHandler.h"
@@ -177,6 +178,25 @@ void FallingBlock::_land(ServerNetworkHandler &owner, const Vector3i &position) 
         return;
     }
 
+    // listeners may cancel each block the landing sets
+    const auto allows = [&](const Vector3i &changed, BlockState &state) {
+        EventSignal<ActorBlockChangeBeforeEvent> &blockChange = owner.getEventBus().before().mActorBlockChange;
+        if (!blockChange.hasSubscribers())
+            return true;
+        ActorBlockChangeBeforeEvent event(*this, level, changed, state);
+        blockChange.emit(event);
+        return !event.isCancelled();
+    };
+    bool landed = false;
+    const Block *block = VanillaBlocks::fromState(mBlockState);
+    if (block != nullptr && block->placeLanded(owner, level, position, mBlockState, allows, landed)) {
+        if (!landed) {
+            FallingBlockSystem::spawnDestroyParticle(owner, level, position, mBlockState);
+            _dropItem(owner);
+        }
+        return;
+    }
+
     const BlockState existing = level.getBlockState(position.x, position.y, position.z);
     const bool blocked = existing.mName != BlockNames::AIR && FallingBlockSystem::isTransparent(existing)
                          && !BlockSupport::isReplaceable(existing);
@@ -201,13 +221,8 @@ void FallingBlock::_land(ServerNetworkHandler &owner, const Vector3i &position) 
             placed = concrete;
     }
 
-    EventSignal<ActorBlockChangeBeforeEvent> &blockChange = owner.getEventBus().before().mActorBlockChange;
-    if (blockChange.hasSubscribers()) {
-        ActorBlockChangeBeforeEvent event(*this, level, target, placed);
-        blockChange.emit(event);
-        if (event.isCancelled())
-            return;
-    }
+    if (!allows(target, placed))
+        return;
 
     if (!BlockSupport::isReplaceable(existing))
         FallingBlockSystem::spawnDestroyParticle(owner, level, position, existing);

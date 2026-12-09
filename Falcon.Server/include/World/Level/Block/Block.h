@@ -105,6 +105,22 @@ public:
         (void) fallDistance;
     }
 
+    // a falling block of this block landed in `position`: true when the block places itself its own way, asking
+    // `allows` (which may change the block) before each block it sets, `placed` false when nothing of it can stay
+    // and the falling block drops its item; false for the usual placement
+    virtual bool placeLanded(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                             const BlockState &state,
+                             const std::function<bool(const Vector3i &, BlockState &)> &allows,
+                             bool &placed) const {
+        (void) owner;
+        (void) level;
+        (void) position;
+        (void) state;
+        (void) allows;
+        placed = false;
+        return false;
+    }
+
     virtual bool onPunch(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,
                          const BlockState &state) const {
         (void) owner;
