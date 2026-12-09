@@ -615,6 +615,7 @@ namespace {
             {"ItemInventoryComponent", "minecraft:inventory"},
             {"ItemPotionComponent", "minecraft:potion"},
             {"ItemBlockDynamicPropertiesComponent", "minecraft:block_dynamic_properties"},
+            {"ItemBlockEntityStorageComponent", "minecraft:block_entity_storage"},
             {"EntityInventoryComponent", "minecraft:inventory"},
             {"EntityEquippableComponent", "minecraft:equippable"},
             {"EntityEnderInventoryComponent", "minecraft:ender_inventory"},
