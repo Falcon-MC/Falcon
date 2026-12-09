@@ -216,7 +216,7 @@ public:
         return getVehicleId() != 0;
     }
 
-    // good until the passengers change or the actor changes world
+    // good until any actor's ride links change or this actor changes world: the storage moves on removal
     const std::vector<int64_t> &getPassengers() const;
 
     bool hasPassengers() const {
