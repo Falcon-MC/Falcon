@@ -113,6 +113,11 @@ void ChestBlockActor::onRemoved() {
     forceClose();
 }
 
+// the game closes a chest a piston lifts, the rest of its double chest with it, and the pair splits
+void ChestBlockActor::onPistonMove() {
+    forceClose();
+}
+
 void ChestBlockActor::animateLid(ServerNetworkHandler &owner, bool open) {
     if (mLevel == nullptr)
         return;
