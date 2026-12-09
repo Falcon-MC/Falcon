@@ -225,6 +225,11 @@ EntityProperties ServerPlayer::getNetworkProperties() const {
 
 void ServerPlayer::_copyComponentsTo(entt::handle destination) const {
     destination.emplace<PlayerInventoryComponent>(_entity().get<PlayerInventoryComponent>());
+    destination.emplace<BreathableComponent>(*mBreathable);
+}
+
+void ServerPlayer::_bindComponents() noexcept {
+    mBreathable = &_entity().get<BreathableComponent>();
 }
 
 ServerPlayer::ServerPlayer(const NetworkIdentifier &id, uint64_t runtimeId, PacketSender *sender)
@@ -232,6 +237,7 @@ ServerPlayer::ServerPlayer(const NetworkIdentifier &id, uint64_t runtimeId, Pack
           mInventory(*_entity().emplace<PlayerInventoryComponent>(std::make_shared<PlayerInventory>()).mInventory),
           mSender(sender) {
     _addKind<PlayerComponent>();
+    mBreathable = &_entity().emplace<BreathableComponent>(MAX_AIR_SUPPLY);
     getEffects().setEventCallback([this](const MobEffectInstance &effect, MobEffectEvent event) {
         if (mSender == nullptr || !mEffectsNetworkReady)
             return;
@@ -1059,7 +1065,7 @@ Tag ServerPlayer::saveNbt(const std::string &levelName) const {
     data.put(TAG_ROTATION, floatList(mRotation.x, mRotation.y, mRotation.z));
 
     data.putFloat(TAG_HEALTH, mAttributes.get("minecraft:health"));
-    data.putInt(TAG_AIR, mAirSupply);
+    data.putInt(TAG_AIR, getAirSupply());
     mWardenSpawnTracker.save(data);
     data.putString(TAG_LEVEL, levelName);
     data.putInt("DimensionId", Dimension::toId(getDimension()));
@@ -1185,7 +1191,7 @@ void ServerPlayer::loadNbt(const Tag &data, const PacketCodecContext &context) {
 
     const float storedHealth = data.getFloat(TAG_HEALTH, 20.0f);
     mAttributes.set("minecraft:health", storedHealth);
-    mAirSupply = std::clamp(data.getInt(TAG_AIR, MAX_AIR_SUPPLY), -20, MAX_AIR_SUPPLY);
+    setAirSupply(std::clamp(data.getInt(TAG_AIR, MAX_AIR_SUPPLY), -20, MAX_AIR_SUPPLY));
     mGameType = data.getInt(TAG_GAME_MODE, mGameType);
     mTimeSinceRest = data.getInt(TAG_TIME_SINCE_REST, mTimeSinceRest);
     mSeenEndCredits = data.getBool("HasSeenCredits");

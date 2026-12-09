@@ -1841,21 +1841,33 @@ namespace {
         const entt::handle created = cow.entity();
         require(!cow.getLevelEntity()
                         && created.all_of<MobFlagComponent, ActorOwnerComponent, ActorLifetimeComponent,
-                                          MobBreedingStateComponent, MobTamingStateComponent, MobBreathingComponent,
+                                          MobBreedingStateComponent, MobTamingStateComponent, BreathableComponent,
                                           MobDefinitionComponent, MobMovementControlComponent,
                                           ActorEquipmentComponent>(),
                 "a new mob lacks its class components");
         cow.setAirSupply(7);
         cow.getEquipment().ensureInventorySize(3);
-        require(created.get<MobBreathingComponent>().mAirSupply == 7
+        require(created.get<BreathableComponent>().mAirSupply == 7
                         && created.get<ActorEquipmentComponent>().mEquipment.getInventorySize() == 3,
                 "a mob outside any world wrote no component");
         cow.moveToLevel(level);
         const entt::handle mob = cow.getLevelEntity();
         require(!created && cow.getAirSupply() == 7 && cow.getEquipment().getInventorySize() == 3
                         && &cow.getEquipment() == &mob.get<ActorEquipmentComponent>().mEquipment
-                        && mob.get<MobBreathingComponent>().mAirSupply == 7,
+                        && mob.get<BreathableComponent>().mAirSupply == 7,
                 "entering a world lost the mob's components");
+
+        ServerPlayer player(NetworkIdentifier("creation-player", 52), 52);
+        player.moveToLevel(level);
+        const int fullAir = ServerPlayer::MAX_AIR_SUPPLY;
+        require(player.getAirSupply() == fullAir
+                        && player.getLevelEntity().get<BreathableComponent>().mAirSupply == fullAir,
+                "a new player does not start with full air in its component");
+        player.setAirSupply(-3);
+        Level other("creation-other-level", 1);
+        player.moveToLevel(other);
+        require(player.getAirSupply() == -3 && player.getLevelEntity().get<BreathableComponent>().mAirSupply == -3,
+                "a world change lost the player's air supply");
     }
 
     void worldDimensionsShareOneRegistry() {

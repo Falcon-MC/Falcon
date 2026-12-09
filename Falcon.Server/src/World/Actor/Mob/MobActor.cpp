@@ -344,7 +344,7 @@ MobActor::MobActor(uint64_t runtimeId, const std::string &identifier)
     const entt::handle entity = _entity();
     mBreedingState = &entity.emplace<MobBreedingStateComponent>();
     mTamingState = &entity.emplace<MobTamingStateComponent>();
-    mBreathing = &entity.emplace<MobBreathingComponent>();
+    mBreathing = &entity.emplace<BreathableComponent>();
     _addKind<MobFlagComponent>();
 }
 
@@ -1006,7 +1006,7 @@ void MobActor::_copyComponentsTo(entt::handle destination) const {
     const auto source = _entity();
     destination.emplace<MobBreedingStateComponent>(*mBreedingState);
     destination.emplace<MobTamingStateComponent>(*mTamingState);
-    destination.emplace<MobBreathingComponent>(*mBreathing);
+    destination.emplace<BreathableComponent>(*mBreathing);
     destination.emplace<MobDefinitionComponent>(source.get<MobDefinitionComponent>());
     if (const auto *selector = source.try_get<GoalSelectorComponent>())
         destination.emplace<GoalSelectorComponent>(*selector);
@@ -1043,7 +1043,7 @@ void MobActor::_bindComponents() noexcept {
     const auto entity = _entity();
     mBreedingState = &entity.get<MobBreedingStateComponent>();
     mTamingState = &entity.get<MobTamingStateComponent>();
-    mBreathing = &entity.get<MobBreathingComponent>();
+    mBreathing = &entity.get<BreathableComponent>();
     mEquipment = &entity.get<ActorEquipmentComponent>();
 }
 
@@ -1132,7 +1132,7 @@ void MobActor::_tickAttackCooldown(ServerNetworkHandler &owner) {
 
 int32_t MobActor::getAirSupply() const {
     const int32_t supply = mBreathing->mAirSupply;
-    return supply == MobBreathingComponent::UNSET_AIR_SUPPLY ? getMaxAirSupply() : supply;
+    return supply == BreathableComponent::UNSET_AIR_SUPPLY ? getMaxAirSupply() : supply;
 }
 
 void MobActor::setAirSupply(int32_t ticks) {
@@ -1153,7 +1153,7 @@ void MobActor::_tickBreathing(ServerNetworkHandler &owner) {
 
     const auto &breathable = std::get<EntityDefinitions::Breathable>(source->mFields);
     const int32_t totalSupply = breathable.mTotalSupplyTicks;
-    if (mBreathing->mAirSupply == MobBreathingComponent::UNSET_AIR_SUPPLY || mBreathing->mAirSupply > totalSupply)
+    if (mBreathing->mAirSupply == BreathableComponent::UNSET_AIR_SUPPLY || mBreathing->mAirSupply > totalSupply)
         mBreathing->mAirSupply = totalSupply;
 
     Level &level = owner.getLevelFor(*this);
@@ -3126,7 +3126,7 @@ Tag MobActor::saveNbt() const {
     }
     if (mTargetCaptainId != 0)
         data.putLong(TAG_TARGET_CAPTAIN, mTargetCaptainId);
-    if (mBreathing->mAirSupply != MobBreathingComponent::UNSET_AIR_SUPPLY)
+    if (mBreathing->mAirSupply != BreathableComponent::UNSET_AIR_SUPPLY)
         data.putShort(TAG_AIR, (int16_t) std::clamp(mBreathing->mAirSupply, -32768, 32767));
     if (mRolledMovementSpeed >= 0.0f)
         data.putFloat(TAG_MOVEMENT_SPEED, mRolledMovementSpeed);

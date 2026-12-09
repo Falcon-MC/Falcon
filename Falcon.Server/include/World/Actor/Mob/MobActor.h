@@ -1,6 +1,7 @@
 #pragma once
 
 #include "World/Actor/Component/ActorEquipmentComponent.h"
+#include "World/Actor/Component/BreathableComponent.h"
 #include "World/Actor/Component/DamageOverTimeComponent.h"
 #include "World/Actor/Component/MobTimedEventsComponent.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
@@ -15,7 +16,6 @@
 #include "World/Actor/Mob/Component/MobAddRider.h"
 #include "World/Actor/Mob/Component/MobAdmiration.h"
 #include "World/Actor/Mob/Component/MobAreaAttack.h"
-#include "World/Actor/Mob/Component/MobBreathingComponent.h"
 #include "World/Actor/Mob/Component/MobDefinitionComponent.h"
 #include "World/Actor/Mob/Component/MobSensorStateComponent.h"
 #include "World/Actor/Mob/Component/MobBreedingStateComponent.h"
@@ -1042,7 +1042,7 @@ private:
     MobExplode mExplode;
     int32_t mCelebrationTicks = 0;
     int32_t mCelebrationSoundTicks = 0;
-    MobBreathingComponent *mBreathing = nullptr;
+    BreathableComponent *mBreathing = nullptr;
     bool mPanicking = false;
     bool mAvoidingMobs = false;
     int32_t mInactivityTicks = 0;
