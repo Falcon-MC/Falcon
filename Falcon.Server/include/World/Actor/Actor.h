@@ -5,6 +5,7 @@
 #include "World/Actor/Component/AABBDimensionsComponent.h"
 #include "World/Actor/Component/ActorCollisionStateComponent.h"
 #include "World/Actor/Component/ActorCombatComponent.h"
+#include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/Component/ActorLifetimeComponent.h"
 #include "World/Actor/Component/ActorMetadataComponent.h"
 #include "World/Actor/Component/ActorPortalComponent.h"
@@ -38,21 +39,6 @@ class PortalBlock;
 // the EntityHealCause values
 enum class HealCause { Heal, Regeneration, SelfHeal, TotemOfUndying };
 
-// the game's empty tag components for actor kinds, one bit each: a kind is checked without a cast
-enum class ActorTypeFlag : uint16_t {
-    PlayerComponent = 1 << 0,
-    ItemActorFlagComponent = 1 << 1,
-    MobFlagComponent = 1 << 2,
-    PaintingFlagComponent = 1 << 3,
-    ExperienceOrbFlagComponent = 1 << 4,
-    ProjectileActorFlagComponent = 1 << 5,
-    ThrownProjectileActorFlagComponent = 1 << 6,
-    ArrowFlagComponent = 1 << 7,
-    FireworksRocketFlagComponent = 1 << 8,
-    MinecartFlagComponent = 1 << 9,
-    BoatFlagComponent = 1 << 10
-};
-
 class Actor {
 public:
     explicit Actor(uint64_t runtimeId);
@@ -72,9 +58,9 @@ public:
         return false;
     }
 
-    bool hasTypeFlag(ActorTypeFlag flag) const {
-        return (mTypeFlags & (uint16_t) flag) != 0;
-    }
+    // the kind tags of ActorKindComponents.h, on the actor's entity in or out of a world: no cast needed
+    template <typename Kind>
+    bool hasKind() const;
 
     // falling blocks and actors with can_stand_on_powder_snow or leather boots
     virtual bool canStandOnPowderSnow() const {
@@ -660,10 +646,10 @@ protected:
     static const float FALL_DAMAGE_THRESHOLD;
     static const int FOOD_TICK_PERIOD = 80;
 
-    // set by the constructor of each kind, with its tag component
-    void addTypeFlag(ActorTypeFlag flag);
+    // the constructor of each kind tags its entity
+    template <typename Kind>
+    void _addKind();
 
-    uint16_t mTypeFlags = 0;
     uint64_t mRuntimeId;
     int64_t mUniqueId;
     uint32_t mWorldId = 0;

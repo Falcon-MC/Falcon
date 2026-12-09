@@ -259,10 +259,7 @@ namespace {
         if (vehicle == nullptr)
             return nullptr;
 
-        const auto entity = std::as_const(*vehicle).getLevelEntity();
-        const bool isMob = entity.registry() != nullptr ? entity.all_of<MobFlagComponent>()
-                                                        : vehicle->hasTypeFlag(ActorTypeFlag::MobFlagComponent);
-        if (!isMob)
+        if (!vehicle->hasKind<MobFlagComponent>())
             return nullptr;
 
         auto *mount = static_cast<MobActor *>(vehicle);
@@ -297,10 +294,7 @@ ServerPlayer *RideControlSystem::controllerOf(ServerNetworkHandler &owner, const
     if (rider == nullptr)
         return nullptr;
 
-    const auto entity = std::as_const(*rider).getLevelEntity();
-    const bool isPlayer = entity.registry() != nullptr ? entity.all_of<PlayerComponent>()
-                                                       : rider->hasTypeFlag(ActorTypeFlag::PlayerComponent);
-    return isPlayer ? static_cast<ServerPlayer *>(rider) : nullptr;
+    return rider->hasKind<PlayerComponent>() ? static_cast<ServerPlayer *>(rider) : nullptr;
 }
 
 void RideControlSystem::receiveInput(ServerNetworkHandler &owner, ServerPlayer &player,

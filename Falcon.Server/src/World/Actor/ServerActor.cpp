@@ -75,18 +75,13 @@ namespace {
 }
 
 ServerActor::ServerActor(uint64_t runtimeId, const std::string &identifier)
-        : Actor(runtimeId), mIdentifier(identifier), mActorOwner(&_entity().emplace<ActorOwnerComponent>()) {
+        : Actor(runtimeId), mIdentifier(identifier) {
     _emplaceLifetimeComponent();
 }
 
 void ServerActor::_copyComponentsTo(entt::handle destination) const {
-    destination.emplace<ActorOwnerComponent>(*mActorOwner);
     if (mProjectileState != nullptr)
         destination.emplace<ProjectileStateComponent>(_entity().get<ProjectileStateComponent>());
-}
-
-void ServerActor::_bindComponents() noexcept {
-    mActorOwner = &_entity().get<ActorOwnerComponent>();
 }
 
 void ServerActor::tick(ServerNetworkHandler &owner) {

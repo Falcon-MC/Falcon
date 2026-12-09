@@ -231,7 +231,7 @@ ServerPlayer::ServerPlayer(const NetworkIdentifier &id, uint64_t runtimeId, Pack
         : Actor(runtimeId), mId(id), mLoginState(LoginState::Connecting),
           mInventory(*_entity().emplace<PlayerInventoryComponent>(std::make_shared<PlayerInventory>()).mInventory),
           mSender(sender) {
-    addTypeFlag(ActorTypeFlag::PlayerComponent);
+    _addKind<PlayerComponent>();
     getEffects().setEventCallback([this](const MobEffectInstance &effect, MobEffectEvent event) {
         if (mSender == nullptr || !mEffectsNetworkReady)
             return;

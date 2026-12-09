@@ -9,7 +9,7 @@ public:
 
     ProjectileActor(uint64_t runtimeId, const std::string &identifier, const ActorSize &size)
             : SizedActor(runtimeId, identifier, size, true) {
-        addTypeFlag(ActorTypeFlag::ProjectileActorFlagComponent);
+        _addKind<ProjectileFlagComponent>();
     }
 
     virtual float getGravity() const {
@@ -57,9 +57,7 @@ protected:
 class ThrownProjectileActor : public ProjectileActor {
 public:
     ThrownProjectileActor(uint64_t runtimeId, const std::string &identifier, const ActorSize &size)
-            : ProjectileActor(runtimeId, identifier, size) {
-        addTypeFlag(ActorTypeFlag::ThrownProjectileActorFlagComponent);
-    }
+            : ProjectileActor(runtimeId, identifier, size) {}
 
     float getGravity() const override {
         return 0.03f;
@@ -290,9 +288,7 @@ private:
 class ArrowActor : public ProjectileActor {
 public:
     ArrowActor(uint64_t runtimeId, const std::string &identifier, const ActorSize &size)
-            : ProjectileActor(runtimeId, identifier, size) {
-        addTypeFlag(ActorTypeFlag::ArrowFlagComponent);
-    }
+            : ProjectileActor(runtimeId, identifier, size) {}
 
     float getInertia() const override {
         return 0.99f;
@@ -301,14 +297,17 @@ public:
 
 class ThrownTridentActor final : public ArrowActor {
 public:
-    using ArrowActor::ArrowActor;
+    ThrownTridentActor(uint64_t runtimeId, const std::string &identifier, const ActorSize &size)
+            : ArrowActor(runtimeId, identifier, size) {
+        _addKind<ThrownTridentFlagComponent>();
+    }
 };
 
 class FireworksRocketActor : public ProjectileActor {
 public:
     FireworksRocketActor(uint64_t runtimeId, const std::string &identifier, const ActorSize &size)
             : ProjectileActor(runtimeId, identifier, size) {
-        addTypeFlag(ActorTypeFlag::FireworksRocketFlagComponent);
+        _addKind<FireworksRocketFlagComponent>();
     }
 
     // not a projectile to the game: the default snow shape
