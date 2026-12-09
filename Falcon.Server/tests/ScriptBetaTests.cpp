@@ -64,6 +64,20 @@ world.beforeEvents.playerPlaceBlock.subscribe((e) => {
 });
 // the 26.70 beta dropped the item attack before event
 r.itemAttack = String(world.beforeEvents.playerItemAttackEntity);
+system.afterEvents.scriptEventReceive.subscribe((event) => {
+    if (event.id !== "beta:namespaces")
+        return;
+    const overworld = world.getDimension("overworld");
+    const player = world.getPlayers()[0];
+    const volume = new BlockVolume({ x: 0, y: 99, z: 0 }, { x: 0, y: 99, z: 0 });
+    r.namespaces = [player.matches({ namespaces: ["minecraft"] }), player.matches({ namespaces: ["test"] }),
+        player.matches({ excludeNamespaces: ["minecraft"] }), player.matches({ namespaces: [] }),
+        overworld.containsBlock(volume, { includeNamespaces: ["minecraft"] }),
+        overworld.containsBlock(volume, { excludeNamespaces: ["minecraft"] }),
+        overworld.containsBiomes(volume, { includeNamespaces: ["minecraft"] }, false),
+        overworld.containsBiomes(volume, { excludeNamespaces: ["minecraft"] }, false)].join("|");
+    save();
+});
 const note = (key, line) => { r[key] = (r[key] || "") + line + ";"; save(); };
 world.afterEvents.portalActivate.subscribe((e) => {
     note("portal", e.dimension.id + ":" + e.location.x + "," + e.location.y + "," + e.location.z + ":"
@@ -295,6 +309,9 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         const GameRules::Rule *waypoints = level.getGameRules().find("playerwaypoints");
         require(waypoints != nullptr && waypoints->mIntValue == 0, "playerWaypoints did not reach the game rule");
 
+        level.setBlock(Vector3i(0, 99, 0), stone, false);
+        engine.emitScriptEvent("beta:namespaces", "");
+
         // a frame two wide and three high, lit from inside by the player
         const BlockState obsidian = VanillaBlocks::fromIdentifier("minecraft:obsidian")->toBlockState();
         for (int32_t x = 5; x <= 6; ++x) {
@@ -321,6 +338,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         expect(*r, "portal", "minecraft:overworld:5,100,8:Alex;");
         expect(*r, "release", "test:release:7:Alex;");
         expect(*r, "travel", "Alex:minecraft:nether:Unknown;Alex:minecraft:overworld:TeleportCommand;");
+        expect(*r, "namespaces", "true|false|false|true|true|false|true|false");
         expect(*r, "events",
                "place:minecraft:stone:Up:0.25:1,100,2:Alex:minecraft:overworld;"
                "place:minecraft:dirt:Up:0.25:1,100,2:Alex:minecraft:overworld;"
