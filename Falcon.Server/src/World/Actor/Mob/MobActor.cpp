@@ -9,6 +9,7 @@
 #include "Network/Handler/BlockActionHandler.h"
 #include "World/Actor/AI/Control/BodyControl.h"
 #include "World/Actor/AI/Goal/BehaviorGoals.h"
+#include "World/Actor/Component/OnEquipmentChangedComponent.h"
 #include "World/Actor/Component/GoalSelectorComponent.h"
 #include "World/Actor/Component/MobMovementControlComponent.h"
 #include "World/Actor/AI/Goal/BehaviorItems.h"
@@ -20,6 +21,7 @@
 #include "World/Actor/Definition/Molang.h"
 #include "World/Actor/Mob/Hostile/WitherActor.h"
 #include "World/Actor/Mob/MobEntitySpawner.h"
+#include "World/Actor/Component/SpawnActorComponent.h"
 #include "World/Actor/Movement/BuoyancySystem.h"
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -1031,16 +1033,16 @@ void MobActor::_copyComponentsTo(entt::handle destination) const {
     if (attackCooldown != nullptr && attackCooldown->mSource != nullptr)
         destination.emplace<MobAttackCooldownComponent>(*attackCooldown);
     if (const auto spawner = _findEntitySpawner())
-        destination.emplace<MobEntitySpawnerComponent>(spawner);
+        destination.emplace<SpawnActorComponent>(spawner);
     const auto *aura = source.try_get<MobEffectAuraStateComponent>();
     if (aura != nullptr && aura->mNextTick)
         destination.emplace<MobEffectAuraStateComponent>(*aura);
     if (const auto *teleport = source.try_get<MobTeleportStateComponent>())
         destination.emplace<MobTeleportStateComponent>(*teleport);
     destination.emplace<MobEquipmentComponent>(_equipmentState());
-    const auto *equipmentChanged = source.try_get<MobEquipmentChangedComponent>();
+    const auto *equipmentChanged = source.try_get<OnEquipmentChangedComponent>();
     if (equipmentChanged != nullptr && equipmentChanged->mItems != nullptr)
-        destination.emplace<MobEquipmentChangedComponent>(*equipmentChanged);
+        destination.emplace<OnEquipmentChangedComponent>(*equipmentChanged);
 }
 
 void MobActor::_bindComponents() noexcept {
@@ -1516,12 +1518,12 @@ void MobActor::_tickTransformation(ServerNetworkHandler &owner) {
 }
 
 std::shared_ptr<MobEntitySpawner> MobActor::_findEntitySpawner() const {
-    const auto *component = _entity().try_get<MobEntitySpawnerComponent>();
+    const auto *component = _entity().try_get<SpawnActorComponent>();
     return component == nullptr ? nullptr : component->mState;
 }
 
 void MobActor::_storeEntitySpawner(const std::shared_ptr<MobEntitySpawner> &state) {
-    _entity().emplace_or_replace<MobEntitySpawnerComponent>(state);
+    _entity().emplace_or_replace<SpawnActorComponent>(state);
 }
 
 bool MobActor::_tickInstantDespawn(ServerNetworkHandler &owner) {
