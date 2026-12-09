@@ -174,6 +174,8 @@ AI tools are allowed. Hiding them, or submitting their output unread, is not.
 
 ## 🤝 Conduct
 
+Everyone taking part in Falcon follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+
 - Be kind, patient and constructive, especially with newcomers.
 - Critique code, not people.
 - Maintainers have the final say on what fits the project. A closed pull request is not a personal rejection.
