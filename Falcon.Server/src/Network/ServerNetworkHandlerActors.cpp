@@ -875,7 +875,7 @@ bool ServerNetworkHandler::onArrowProjectileHitTarget(ServerActor &projectile, c
         const ActorDamageSource source = projectileHitSource(projectile, *victimPlayer, "death.attack.arrow",
                                                              hitPosition);
         const DamageResult result = hurt(*victimPlayer, damage, source);
-        applyArrowEffect = result == DamageResult::Dealt;
+        applyArrowEffect = result == DamageResult::Dealt || result == DamageResult::Absorbed;
         if (result == DamageResult::Blocked) {
             if (!isTrident)
                 return true;

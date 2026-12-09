@@ -1117,9 +1117,10 @@ namespace {
         if (!readDamageSource(ctx, *target.mApi, *target.mActor, argc >= 2 ? argv[1] : JS_UNDEFINED, source))
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
 
-        if (target.mPlayer != nullptr)
-            return JS_NewBool(ctx,
-                              target.mApi->host().hurt(*target.mPlayer, (float) amount, source) == DamageResult::Dealt);
+        if (target.mPlayer != nullptr) {
+            const DamageResult result = target.mApi->host().hurt(*target.mPlayer, (float) amount, source);
+            return JS_NewBool(ctx, result == DamageResult::Dealt || result == DamageResult::Absorbed);
+        }
         if (target.mServerActor != nullptr)
             return JS_NewBool(ctx, target.mServerActor->hurt(target.mApi->host(), (float) amount, source));
         return JS_FALSE;

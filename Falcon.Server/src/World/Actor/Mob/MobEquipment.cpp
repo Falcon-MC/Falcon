@@ -7,6 +7,7 @@
 #include "World/Inventory/ItemStackNbt.h"
 #include "World/Inventory/PlayerInventory.h"
 #include "World/Item/BodyArmor.h"
+#include "World/Item/DamageAbsorption.h"
 #include "World/Item/ItemData.h"
 #include "World/Item/ItemDurability.h"
 #include "World/Item/Item.h"
@@ -391,6 +392,25 @@ void MobEquipment::hurtArmor(ServerNetworkHandler &owner, const MobActor &mob, f
 
     if (changed)
         broadcast(owner, mob);
+}
+
+bool MobEquipment::absorbHit(ServerNetworkHandler &owner, const MobActor &mob, float amount,
+                             const ActorDamageSource &source) {
+    const std::array<const ItemStack *, DamageAbsorption::SLOT_COUNT> slots = {
+            &mSlots[HEAD], &mSlots[CHEST], &mSlots[LEGS], &mSlots[FEET], &mSlots[BODY]};
+    const int slot = DamageAbsorption::findSlot(slots, source);
+    if (slot < 0)
+        return false;
+
+    // absorbed whether or not Unbreaking spares the item
+    ItemStack &item = mSlots[(size_t) (HEAD + slot)];
+    if (!ItemDurability::apply(nullptr, item, DamageAbsorption::wearOf(amount), true, &owner.getEventBus()))
+        return true;
+
+    if (item.isAir())
+        owner.playLevelSound(owner.getLevelFor(mob), LevelSoundEvent::BREAK, mob.getPosition(), mob.getIdentifier());
+    broadcast(owner, mob);
+    return true;
 }
 
 bool MobEquipment::repairSlot(int slot, int32_t amount) {
