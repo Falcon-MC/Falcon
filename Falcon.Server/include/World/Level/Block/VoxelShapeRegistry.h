@@ -9,7 +9,7 @@
 class VoxelShapeRegistry {
 public:
     // the Voxel Shapes experiment's level.dat toggle
-    static constexpr const char *EXPERIMENT = "vavs";
+    static constexpr const char *EXPERIMENT = "voxel_shapes";
 
     static const VoxelShapesPacket &getPacket();
 
