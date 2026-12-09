@@ -52,6 +52,8 @@ struct ScriptEventOrigin {
 };
 
 // one runtime shared by every pack, one context per pack: packs never see each other's globals or handlers
+enum class DimensionChangeCause : uint8_t;
+
 class ScriptEngine {
 public:
     static const int64_t DEFAULT_WATCHDOG_MS = 2000;
@@ -263,7 +265,10 @@ public:
     void onPlayerGameModeChange(ServerPlayer &player, int32_t fromGameMode, int32_t toGameMode);
 
     void onPlayerDimensionChange(ServerPlayer &player, const Level &from, const Vector3f &fromLocation, const Level &to,
-                                 const Vector3f &toLocation);
+                                 const Vector3f &toLocation, DimensionChangeCause cause);
+
+    // a nether portal lit by the fire at position; player null when nobody lit it
+    void onPortalActivate(const Level &level, const Vector3i &position, ServerPlayer *player);
 
     void onPlayerEmote(ServerPlayer &player, const std::string &personaPieceId);
 

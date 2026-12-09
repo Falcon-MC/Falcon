@@ -74,7 +74,8 @@ void EndPortalBlock::onActorInside(ServerNetworkHandler &owner, Actor &actor, co
         actor.setPortalCooldown(PortalBlock::PORTAL_COOLDOWN_TICKS);
         owner.changeActorLevel(
                 actor, end,
-                Vector3f((float) END_PLATFORM_X + 0.5f, (float) END_PLATFORM_Y + 1.0f, (float) END_PLATFORM_Z + 0.5f));
+                Vector3f((float) END_PLATFORM_X + 0.5f, (float) END_PLATFORM_Y + 1.0f, (float) END_PLATFORM_Z + 0.5f),
+                DimensionChangeCause::Portal);
         return;
     }
 
@@ -85,7 +86,7 @@ void EndPortalBlock::onActorInside(ServerNetworkHandler &owner, Actor &actor, co
     }
 
     Level &overworld = world.getOverworld();
-    owner.changeActorLevel(actor, overworld, overworld.getSpawnPositionForPlayer());
+    owner.changeActorLevel(actor, overworld, overworld.getSpawnPositionForPlayer(), DimensionChangeCause::Portal);
 }
 
 void EndPortalBlock::spawnObsidianPlatform(Level &level, const Vector3i &position, ServerNetworkHandler *owner) {

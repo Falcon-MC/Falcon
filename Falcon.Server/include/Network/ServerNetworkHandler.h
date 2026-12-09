@@ -92,6 +92,9 @@ struct QueuedActorCommand {
 };
 
 // packet handling spans ServerNetworkHandler*.cpp and Network/Handler; all player damage goes through hurt()
+// the PlayerDimensionChangeSource of a player's dimension change
+enum class DimensionChangeCause : uint8_t { Portal, TeleportCommand, PlayerRespawn, Unknown };
+
 class ServerNetworkHandler : public NetworkHandler::Listener,
                              public NetworkPacketHandler,
                              public RakPeerHelper::IPSupportInterface,
@@ -274,12 +277,14 @@ public:
 
     void changePlayerDimension(ServerPlayer &player, DimensionType dimension, const Vector3f &position);
 
-    // goes through the dimension change handshake
-    void changePlayerLevel(ServerPlayer &player, Level &destination, const Vector3f &position);
+    // goes through the dimension change handshake; cause: what scripts are told moved the player
+    void changePlayerLevel(ServerPlayer &player, Level &destination, const Vector3f &position,
+                           DimensionChangeCause cause = DimensionChangeCause::Unknown);
 
     void changeActorDimension(Actor &actor, DimensionType dimension, const Vector3f &position);
 
-    void changeActorLevel(Actor &actor, Level &destination, const Vector3f &position);
+    void changeActorLevel(Actor &actor, Level &destination, const Vector3f &position,
+                          DimensionChangeCause cause = DimensionChangeCause::Unknown);
 
     void leaveTheEnd(ServerPlayer &player);
 

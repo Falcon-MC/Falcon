@@ -8,6 +8,7 @@
 class BlockState;
 class Level;
 class ServerNetworkHandler;
+class ServerPlayer;
 
 // spread gated by the dofiretick game rule
 class FireSystem {
@@ -28,8 +29,9 @@ public:
 
     static bool canSurviveAt(Level &level, const Vector3i &position);
 
+    // igniter: the player lighting it, null when none; scripts learn who activated a portal
     static bool ignite(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
-                       bool canLightPortal = false);
+                       bool canLightPortal = false, ServerPlayer *igniter = nullptr);
 
     static void onNormalUpdate(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                const BlockState &state);

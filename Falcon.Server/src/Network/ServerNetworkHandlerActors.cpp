@@ -1289,13 +1289,14 @@ void ServerNetworkHandler::changeActorDimension(Actor &actor, DimensionType dime
     changeActorLevel(actor, getWorldFor(actor).getLevel(dimension), position);
 }
 
-void ServerNetworkHandler::changeActorLevel(Actor &actor, Level &destination, const Vector3f &position) {
+void ServerNetworkHandler::changeActorLevel(Actor &actor, Level &destination, const Vector3f &position,
+                                            DimensionChangeCause cause) {
     // a turned-off Nether or End takes nobody in
     if (!getWorldOf(destination).hasLevel(destination.getDimensionType()))
         return;
 
     if (ServerPlayer *player = dynamic_cast<ServerPlayer *>(&actor)) {
-        changePlayerLevel(*player, destination, position);
+        changePlayerLevel(*player, destination, position, cause);
         return;
     }
 

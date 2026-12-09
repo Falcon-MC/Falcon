@@ -269,10 +269,10 @@ void ServerNetworkHandler::leaveTheEnd(ServerPlayer &player) {
     const Vector3f spawn = _respawnPositionFor(player, destination, anchor);
     // the anchor supplies a return point without spending a respawn charge
     if (destination->getDimensionType() != DimensionType::TheEnd) {
-        changePlayerLevel(player, *destination, spawn);
+        changePlayerLevel(player, *destination, spawn, DimensionChangeCause::Portal);
     } else {
         Level &overworld = getWorldFor(player).getOverworld();
-        changePlayerLevel(player, overworld, overworld.getSpawnPositionForPlayer());
+        changePlayerLevel(player, overworld, overworld.getSpawnPositionForPlayer(), DimensionChangeCause::Portal);
     }
 }
 
@@ -293,7 +293,8 @@ void ServerNetworkHandler::changePlayerDimension(ServerPlayer &player, Dimension
     changePlayerLevel(player, getWorldFor(player).getLevel(dimension), position);
 }
 
-void ServerNetworkHandler::changePlayerLevel(ServerPlayer &player, Level &destinationLevel, const Vector3f &position) {
+void ServerNetworkHandler::changePlayerLevel(ServerPlayer &player, Level &destinationLevel, const Vector3f &position,
+                                             DimensionChangeCause cause) {
     if (player.isIn(destinationLevel))
         return;
 
@@ -387,7 +388,7 @@ void ServerNetworkHandler::changePlayerLevel(ServerPlayer &player, Level &destin
     stopItemUse(player);
     _sendDimensionChange(player, dimension, destination);
     ChunkStreamHandler::handleTeleport(*this, player);
-    mScriptEngine.onPlayerDimensionChange(player, previous, fromLocation, destinationLevel, destination);
+    mScriptEngine.onPlayerDimensionChange(player, previous, fromLocation, destinationLevel, destination, cause);
 }
 
 void ServerNetworkHandler::_clearWorldView(ServerPlayer &player) {
