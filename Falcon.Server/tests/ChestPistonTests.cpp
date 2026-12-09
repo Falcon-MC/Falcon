@@ -91,6 +91,9 @@ namespace {
         level.setBlock(Vector3i(3, 64, 2), VanillaBlocks::fromIdentifier("minecraft:redstone_block")->toBlockState(),
                        false);
         PistonSystem::onRedstoneUpdate(fixture.mOwner, level, piston, level.getBlockState(piston.x, piston.y, piston.z));
+        // the piston starts pushing a few ticks after its signal
+        for (int tick = 0; tick < 4 && level.getBlockActors().find(pushed) != nullptr; ++tick)
+            fixture.step();
 
         require(level.getBlockActors().find(pushed) == nullptr, "the piston did not lift the chest");
         require(!stays.isPaired() && stays.getViewerCount() == 0,
