@@ -1,8 +1,6 @@
 #include "World/Level/Block/FrostedIceBlock.h"
 
 #include "Core/Math/VectorMath.h"
-#include "Network/ServerNetworkHandler.h"
-#include "Protocol/BlockStateHasher.h"
 #include "World/Level/Block/BlockClassRegistry.h"
 #include "World/Level/Block/Systems/RandomTickSystem.h"
 #include "World/Level/Block/VanillaBlocks.h"
@@ -21,7 +19,6 @@ namespace {
     const int MAX_MELT_DELAY = 40;
     // with this many frosted neighbours or more, the ice melts 1 time in 3
     const int CROWDED_NEIGHBOURS = 2;
-    const int32_t LEVEL_EVENT_PARTICLES_DESTROY_BLOCK_NO_SOUND = 2021;
     const char *AGE = "age";
 
     // up, down, north, south, west, east: the order the game melts the neighbours in
@@ -44,8 +41,10 @@ int32_t FrostedIceBlock::nextMeltDelay() {
 // the ice has no random tick and ignores its neighbours: this tick is all of its melting
 void FrostedIceBlock::onScheduledUpdate(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                         const BlockState &state) const {
+    (void) owner;
+
     if (shouldMelt(level, position, state))
-        slightlyMelt(owner, level, position, state, true);
+        slightlyMelt(level, position, state, true);
 
     if (matches(level.getBlockState(position.x, position.y, position.z).mName))
         level.scheduleUpdate(position, nextMeltDelay());
@@ -80,8 +79,7 @@ bool FrostedIceBlock::shouldMelt(Level &level, const Vector3i &position, const B
     return RandomTickSystem::getFullLight(level, position) > MELT_LIGHT_LEVEL - state.mStates.getInt(AGE, 0);
 }
 
-void FrostedIceBlock::slightlyMelt(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
-                                   const BlockState &state, bool source) {
+void FrostedIceBlock::slightlyMelt(Level &level, const Vector3i &position, const BlockState &state, bool source) {
     const int age = state.mStates.getInt(AGE, 0);
     const Vector3f center = VectorMath::centerOf(position);
     if (age < MAX_AGE) {
@@ -106,14 +104,7 @@ void FrostedIceBlock::slightlyMelt(ServerNetworkHandler &owner, Level &level, co
         if (!matches(neighbour.mName))
             continue;
 
-        const int neighbourAge = neighbour.mStates.getInt(AGE, 0);
-        slightlyMelt(owner, level, side, neighbour, false);
-        // the game puffs the block's particles, silently, over a neighbour that melted or first cracked
-        if (neighbourAge == 0 || !matches(level.getBlockState(side.x, side.y, side.z).mName)) {
-            Tag states = neighbour.mStates;
-            states.putInt(AGE, 0);
-            owner.broadcastLevelEvent(level, LEVEL_EVENT_PARTICLES_DESTROY_BLOCK_NO_SOUND, VectorMath::centerOf(side),
-                                      (int32_t) BlockStateHasher::hash(IDENTIFIER, states));
-        }
+        // the game puffs particles over a neighbour only for ice that melts into air: frosted ice melts into water
+        slightlyMelt(level, side, neighbour, false);
     }
 }

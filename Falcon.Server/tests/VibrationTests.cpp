@@ -1,6 +1,7 @@
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/LevelEventGenericPacket.h"
+#include "Protocol/Packets/LevelEventPacket.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/RideSystem.h"
@@ -571,8 +572,19 @@ namespace {
                     "the frosted ice did not crack");
             require(receivedWithin(fixture, 5) == &GameEvents::BLOCK_CHANGE, "a crack made no block_change");
         }
+        // ice that melts into water puffs no particles over the neighbours it melts
+        const int32_t DESTROY_NO_SOUND = 2021;
+        int puffs = 0;
+        EventSignal<WorldEffectBeforeEvent> &particles = fixture.mOwner.getEventBus().before().mWorldParticle;
+        const uint32_t watching = particles.subscribe([&puffs, DESTROY_NO_SOUND](WorldEffectBeforeEvent &event) {
+            if (event.mPacket.getId() == MinecraftPacketIds::LevelEvent
+                && static_cast<const LevelEventPacket &>(event.mPacket).mEventId == DESTROY_NO_SOUND)
+                ++puffs;
+        });
         frosted->onScheduledUpdate(fixture.mOwner, fixture.mLevel, ice,
                                    fixture.mLevel.getBlockState(ice.x, ice.y, ice.z));
+        particles.unsubscribe(watching);
+        require(puffs == 0, "melting frosted ice puffed particles over its neighbour");
         // the flowing water it melts into settles at once, its tick queued to spread it
         require(fixture.mLevel.getBlockState(ice.x, ice.y, ice.z).mName == BlockNames::WATER
                         && fixture.mLevel.getLiquidPhysics().hasTickAt(ice),

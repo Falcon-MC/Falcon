@@ -34,6 +34,5 @@ private:
 
     static bool shouldMelt(Level &level, const Vector3i &position, const BlockState &state);
 
-    static void slightlyMelt(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
-                             const BlockState &state, bool source);
+    static void slightlyMelt(Level &level, const Vector3i &position, const BlockState &state, bool source);
 };
