@@ -135,6 +135,7 @@ const Entry BELOW[] = {
         {"minecraft:chiseled_red_sandstone", NoteBlockInstrument::BassDrum},
         {"minecraft:chiseled_resin_bricks", NoteBlockInstrument::BassDrum},
         {"minecraft:chiseled_sandstone", NoteBlockInstrument::BassDrum},
+        {"minecraft:chiseled_soulshale", NoteBlockInstrument::BassDrum},
         {"minecraft:chiseled_stone_bricks", NoteBlockInstrument::BassDrum},
         {"minecraft:chiseled_sulfur", NoteBlockInstrument::BassDrum},
         {"minecraft:chiseled_tuff", NoteBlockInstrument::BassDrum},

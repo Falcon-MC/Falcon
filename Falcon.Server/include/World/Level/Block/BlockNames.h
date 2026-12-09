@@ -218,6 +218,7 @@ namespace BlockNames {
     inline constexpr const char *const CHISELED_RED_SANDSTONE = "minecraft:chiseled_red_sandstone";
     inline constexpr const char *const CHISELED_RESIN_BRICKS = "minecraft:chiseled_resin_bricks";
     inline constexpr const char *const CHISELED_SANDSTONE = "minecraft:chiseled_sandstone";
+    inline constexpr const char *const CHISELED_SOULSHALE = "minecraft:chiseled_soulshale";
     inline constexpr const char *const CHISELED_STONE_BRICKS = "minecraft:chiseled_stone_bricks";
     inline constexpr const char *const CHISELED_SULFUR = "minecraft:chiseled_sulfur";
     inline constexpr const char *const CHISELED_TUFF = "minecraft:chiseled_tuff";

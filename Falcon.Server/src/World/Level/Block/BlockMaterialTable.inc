@@ -219,6 +219,7 @@ const Entry ENTRIES[] = {
         {"minecraft:chiseled_red_sandstone", BlockMaterialType::Solid, true},
         {"minecraft:chiseled_resin_bricks", BlockMaterialType::Solid, true},
         {"minecraft:chiseled_sandstone", BlockMaterialType::Solid, true},
+        {"minecraft:chiseled_soulshale", BlockMaterialType::Solid, true},
         {"minecraft:chiseled_stone_bricks", BlockMaterialType::Solid, true},
         {"minecraft:chiseled_sulfur", BlockMaterialType::Solid, true},
         {"minecraft:chiseled_tuff", BlockMaterialType::Solid, true},

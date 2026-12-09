@@ -1485,5 +1485,6 @@ public:
     static const int32_t ICE_CRYSTAL = 11900;
     static const int32_t ICICLE = 11901;
     static const int32_t BRITTLE_ICE = 11902;
-    static const int32_t FIRST_UNUSED_BLOCK_ID = 11903;
+    static const int32_t CHISELED_SOULSHALE = 11903;
+    static const int32_t FIRST_UNUSED_BLOCK_ID = 11904;
 };
