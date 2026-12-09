@@ -83,11 +83,10 @@ state into it.
   of the tick as the game does for most of them (listed in [components.md](components.md#per-tick-components)).
 - `static constexpr bool in_place_delete = true;` when code keeps a pointer to the component while other entities of
   the same storage can be destroyed (today: `AABBDimensionsComponent`, `ActorCollisionStateComponent`,
-  `ActorDefinitionIdentifierComponent`, `ActorEquipmentComponent`, `ActorUniqueIDComponent`, `BodyControlComponent`,
-  `BreathableComponent`, `DimensionTypeComponent`, `JumpControlComponent`, `LookControlComponent`,
-  `MobBreedingStateComponent`, `MobTamingStateComponent`, `MoveControlComponent`, `NavigationComponent`,
-  `ProjectileComponent`, `RuntimeIDComponent`, `StateVectorComponent`, which the classes reach through a cached
-  pointer).
+  `ActorDefinitionIdentifierComponent`, `ActorEquipmentComponent`, `ActorUniqueIDComponent`, `AgeableComponent`,
+  `BodyControlComponent`, `BreathableComponent`, `BreedableComponent`, `DimensionTypeComponent`, `JumpControlComponent`,
+  `LookControlComponent`, `MountTamingComponent`, `MoveControlComponent`, `NavigationComponent`, `ProjectileComponent`,
+  `RuntimeIDComponent`, `SitComponent`, `StateVectorComponent`, which the classes reach through a cached pointer).
 - A component may point at shared read-only data, such as the `const EntityDefinitions::Component *mSource` of
   `DamageOverTimeComponent`; it never owns a network or session object.
 
