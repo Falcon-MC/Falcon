@@ -914,17 +914,17 @@ void MobActor::_tickSpellEffects() {
 void MobActor::_tickTimer(ServerNetworkHandler &owner) {
     const auto *source = _component(ComponentId::Timer);
     const auto entity = _entity();
-    auto *state = entity.try_get<MobTimerComponent>();
+    auto *state = entity.try_get<TimerComponent>();
     if (source == nullptr) {
         if (state != nullptr) {
             state->mSource = nullptr;
             if (!state->mLoaded)
-                entity.remove<MobTimerComponent>();
+                entity.remove<TimerComponent>();
         }
         return;
     }
     if (state == nullptr)
-        state = &entity.emplace<MobTimerComponent>();
+        state = &entity.emplace<TimerComponent>();
 
     const auto &timer = *std::get<std::shared_ptr<const EntityDefinitions::Timer>>(source->mFields);
     if (source != state->mSource) {
@@ -1016,15 +1016,15 @@ void MobActor::_copyComponentsTo(entt::handle destination) const {
     const auto *state = source.try_get<DamageOverTimeComponent>();
     if (state != nullptr && state->mSource != nullptr)
         destination.emplace<DamageOverTimeComponent>(*state);
-    const auto *timer = source.try_get<MobTimerComponent>();
+    const auto *timer = source.try_get<TimerComponent>();
     if (timer != nullptr && (timer->mSource != nullptr || timer->mLoaded))
-        destination.emplace<MobTimerComponent>(*timer);
-    const auto *scheduler = source.try_get<MobSchedulerComponent>();
+        destination.emplace<TimerComponent>(*timer);
+    const auto *scheduler = source.try_get<SchedulerComponent>();
     if (scheduler != nullptr && scheduler->mSource != nullptr)
-        destination.emplace<MobSchedulerComponent>(*scheduler);
-    const auto *attackCooldown = source.try_get<MobAttackCooldownComponent>();
+        destination.emplace<SchedulerComponent>(*scheduler);
+    const auto *attackCooldown = source.try_get<AttackCooldownComponent>();
     if (attackCooldown != nullptr && attackCooldown->mSource != nullptr)
-        destination.emplace<MobAttackCooldownComponent>(*attackCooldown);
+        destination.emplace<AttackCooldownComponent>(*attackCooldown);
     if (const auto spawner = _findEntitySpawner())
         destination.emplace<MobEntitySpawnerComponent>(spawner);
     const auto *aura = source.try_get<MobEffectAuraStateComponent>();
@@ -1074,16 +1074,16 @@ void MobActor::_tickDamageOverTime(ServerNetworkHandler &owner) {
 void MobActor::_tickScheduler(ServerNetworkHandler &owner) {
     const auto *source = _component(ComponentId::Scheduler);
     const auto entity = _entity();
-    auto *state = entity.try_get<MobSchedulerComponent>();
+    auto *state = entity.try_get<SchedulerComponent>();
     if (source == nullptr) {
         if (state != nullptr)
-            entity.remove<MobSchedulerComponent>();
+            entity.remove<SchedulerComponent>();
         return;
     }
     if (state == nullptr)
-        state = &entity.emplace<MobSchedulerComponent>();
+        state = &entity.emplace<SchedulerComponent>();
     if (source != state->mSource)
-        *state = MobSchedulerComponent{source};
+        *state = SchedulerComponent{source};
 
     const auto &events = std::get<EntityDefinitions::Scheduler>(source->mFields);
     const auto holds = [this, &owner](const EntityDefinitions::ScheduledEvent &entry) {
@@ -1112,11 +1112,11 @@ void MobActor::_tickAttackCooldown(ServerNetworkHandler &owner) {
     const auto *source = _component(ComponentId::AttackCooldown);
     const auto entity = _entity();
     if (source == nullptr) {
-        entity.remove<MobAttackCooldownComponent>();
+        entity.remove<AttackCooldownComponent>();
         return;
     }
 
-    auto &state = entity.get_or_emplace<MobAttackCooldownComponent>();
+    auto &state = entity.get_or_emplace<AttackCooldownComponent>();
     const auto &fields = std::get<EntityDefinitions::AttackCooldown>(source->mFields);
     if (state.mSource != source) {
         const float minimum = fields.mMinimumSeconds;
@@ -2996,7 +2996,7 @@ void MobActor::removeComponentGroup(const std::string &group) {
     const json::Value *definedGroups = definition == nullptr ? nullptr : definition->get("component_groups");
     const json::Value *removed = definedGroups == nullptr ? nullptr : definedGroups->get(group);
     if (removed != nullptr && removed->get(TIMER_COMPONENT) != nullptr) {
-        if (auto *timer = _entity().try_get<MobTimerComponent>())
+        if (auto *timer = _entity().try_get<TimerComponent>())
             timer->mSource = nullptr;
     }
 }
@@ -3119,7 +3119,7 @@ Tag MobActor::saveNbt() const {
     data.putByte("Sheared", getComponent("minecraft:is_sheared") != nullptr ? 1 : 0);
     data.putInt("InLove", breeding.mLoveTicks);
     data.putInt(TAG_TEMPER, mTamingState->mTemper);
-    const auto *timer = _entity().try_get<MobTimerComponent>();
+    const auto *timer = _entity().try_get<TimerComponent>();
     if (timer != nullptr && (timer->mSource != nullptr || timer->mLoaded)) {
         data.putLong(TAG_TIMER_STAMP, timer->mStamp);
         data.putByte(TAG_TIMER_EXECUTED, timer->mExecuted ? 1 : 0);
@@ -3162,10 +3162,10 @@ void MobActor::loadNbt(const Tag &data) {
     auto &spawnEvent = _definitionIdentifier().mInitEvent;
     spawnEvent = data.getString(TAG_SPAWN_EVENT, spawnEvent);
     const auto entity = _entity();
-    auto *timer = entity.try_get<MobTimerComponent>();
+    auto *timer = entity.try_get<TimerComponent>();
     const bool timerLoaded = data.contains(TAG_TIMER_STAMP);
     if (timerLoaded && timer == nullptr)
-        timer = &entity.emplace<MobTimerComponent>();
+        timer = &entity.emplace<TimerComponent>();
     if (timer != nullptr) {
         timer->mLoaded = timerLoaded;
         if (timerLoaded) {

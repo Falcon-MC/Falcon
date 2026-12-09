@@ -1878,6 +1878,12 @@ namespace {
                         && shot.getProjectileData().mPunchLevel == 2
                         && &shot.getProjectileData() == &shotEntity.get<ProjectileComponent>().mData,
                 "entering a world lost the projectile flag or its flight");
+
+        cow.getLevelEntity().emplace<TimerComponent>(TimerComponent{nullptr, 1234, true, true});
+        cow.moveToLevel(other);
+        const auto *timer = cow.getLevelEntity().try_get<TimerComponent>();
+        require(timer != nullptr && timer->mStamp == 1234 && timer->mExecuted && timer->mLoaded,
+                "a world change lost the mob's loaded timer");
     }
 
     void worldDimensionsShareOneRegistry() {
