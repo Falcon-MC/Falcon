@@ -500,7 +500,7 @@ ServerActor *ServerNetworkHandler::spawnProjectile(ServerPlayer &player, const s
         ProjectileComponent component;
         const bool defined = ProjectileComponent::findSpawned(*this, actor, player, component);
         if (defined)
-            actor.getProjectileComponent() = component;
+            actor.getProjectileComponent().setSettings(component);
         else
             component = actor.getProjectileComponent();
         // no minecraft:projectile and no projectile class: nothing gives it a power, it stays put
@@ -859,12 +859,15 @@ ActorDamageSource ServerNetworkHandler::projectileHitSource(ServerActor &project
 
 bool ServerNetworkHandler::onArrowProjectileHitTarget(ServerActor &projectile, const Vector3f &hitPosition,
                                                       Actor &target) {
-    ProjectileData &data = projectile.getProjectileData();
+    // damage, effect and fire events can move the projectile to another world, which moves its data: read it at
+    // each use
+    const auto data = [&projectile]() -> ProjectileData & { return projectile.getProjectileData(); };
     const bool isTrident = dynamic_cast<const ThrownTridentActor *>(&projectile) != nullptr;
 
     float damage = computeProjectileDamage(projectile);
-    if (isTrident && data.mImpalingLevel > 0 && LiquidBlocksFetch::at(getLevelFor(target), target.getPosition()).water)
-        damage += IMPALING_DAMAGE_PER_LEVEL * (float) data.mImpalingLevel;
+    if (isTrident && data().mImpalingLevel > 0
+        && LiquidBlocksFetch::at(getLevelFor(target), target.getPosition()).water)
+        damage += IMPALING_DAMAGE_PER_LEVEL * (float) data().mImpalingLevel;
 
     ServerPlayer *shooter = nullptr;
     for (auto &entry: mPlayers) {
@@ -891,9 +894,9 @@ bool ServerNetworkHandler::onArrowProjectileHitTarget(ServerActor &projectile, c
             if (!isTrident)
                 return true;
 
-            data.mHadCollision = true;
-            if (data.mLoyaltyLevel > 0 && shooter != nullptr) {
-                data.mReturning = true;
+            data().mHadCollision = true;
+            if (data().mLoyaltyLevel > 0 && shooter != nullptr) {
+                data().mReturning = true;
                 playLevelSound(getLevelFor(projectile), LevelSoundEvent::TRIDENT_RETURN, hitPosition);
                 return false;
             }
@@ -904,25 +907,25 @@ bool ServerNetworkHandler::onArrowProjectileHitTarget(ServerActor &projectile, c
     } else {
         ServerActor *victimActor = dynamic_cast<ServerActor *>(&target);
         if (victimActor != nullptr) {
-            applyArrowEffect = damageActor(*victimActor, damage, hitSource(*victimActor), data.mLootingLevel);
+            applyArrowEffect = damageActor(*victimActor, damage, hitSource(*victimActor), data().mLootingLevel);
             if (!isTrident && victimActor->stopsProjectiles())
                 return true;
         }
     }
 
-    if (!isTrident && applyArrowEffect && data.mPotionId >= 0 && target.isAlive()) {
+    if (!isTrident && applyArrowEffect && data().mPotionId >= 0 && target.isAlive()) {
         if (victimPlayer != nullptr)
-            applyPotionEffects(*victimPlayer, data.mPotionId, 0.125f);
+            applyPotionEffects(*victimPlayer, data().mPotionId, 0.125f);
         else if (auto *victim = dynamic_cast<ServerActor *>(&target))
-            applyPotionEffects(*victim, data.mPotionId, 0.125f);
+            applyPotionEffects(*victim, data().mPotionId, 0.125f);
     }
 
     const Vector3f targetPosition = target.getPosition();
-    const float knockback = ARROW_KNOCKBACK + PUNCH_KNOCKBACK_PER_LEVEL * (float) data.mPunchLevel;
+    const float knockback = ARROW_KNOCKBACK + PUNCH_KNOCKBACK_PER_LEVEL * (float) data().mPunchLevel;
     knockBack(target, targetPosition.x - hitPosition.x, targetPosition.z - hitPosition.z, knockback);
 
-    const int32_t flameTicks = data.mFlameTicks > 0 && !target.hasEffect(MobEffectId::FireResistance)
-                              ? allowCombustion(target, data.mFlameTicks, &projectile) : 0;
+    const int32_t flameTicks = data().mFlameTicks > 0 && !target.hasEffect(MobEffectId::FireResistance)
+                              ? allowCombustion(target, data().mFlameTicks, &projectile) : 0;
     if (flameTicks > 0) {
         target.setFireTicks(flameTicks);
         target.setOnFire(true);
@@ -941,14 +944,14 @@ bool ServerNetworkHandler::onArrowProjectileHitTarget(ServerActor &projectile, c
         playLevelSound(level, LevelSoundEventIds::nameOf(hitSound), hitPosition);
 
     if (isTrident) {
-        data.mHadCollision = true;
+        data().mHadCollision = true;
 
         if (projectile.getProjectileComponent().mLightning && level.hasSkyLight()
             && getWorldOf(level).getOverworld().isThundering())
             strikeLightning(level, targetPosition);
 
-        if (data.mLoyaltyLevel > 0 && shooter != nullptr) {
-            data.mReturning = true;
+        if (data().mLoyaltyLevel > 0 && shooter != nullptr) {
+            data().mReturning = true;
             playLevelSound(level, LevelSoundEvent::TRIDENT_RETURN, hitPosition);
             return false;
         }
@@ -957,8 +960,8 @@ bool ServerNetworkHandler::onArrowProjectileHitTarget(ServerActor &projectile, c
         return true;
     }
 
-    if (data.mPiercingLevel > 0) {
-        data.mPiercingLevel -= 1;
+    if (data().mPiercingLevel > 0) {
+        data().mPiercingLevel -= 1;
         return false;
     }
 
