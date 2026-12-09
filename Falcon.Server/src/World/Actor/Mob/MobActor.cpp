@@ -1,5 +1,4 @@
 #include "World/Actor/Mob/MobActor.h"
-#include "World/Actor/Mob/Component/MobEquipmentComponent.h"
 #include "Protocol/Packets/UpdateTradePacket.h"
 #include "World/Actor/Misc/BalloonActor.h"
 #include "World/Actor/Movement/MovementConstants.h"
@@ -341,7 +340,7 @@ MobActor::MobActor(uint64_t runtimeId, const std::string &identifier)
                   _entity().emplace<MobDefinitionComponent>(std::make_shared<MobDefinitionState>()).mState.get()),
           mMovementControls(
                   _entity().emplace<MobMovementControlComponent>(std::make_shared<MobMovementControls>()).mControls.get()),
-          mEquipment(_entity().emplace<MobEquipmentComponent>(std::make_shared<MobEquipment>()).mEquipment.get()) {
+          mEquipment(&_entity().emplace<ActorEquipmentComponent>()) {
     const entt::handle entity = _entity();
     mBreedingState = &entity.emplace<MobBreedingStateComponent>();
     mTamingState = &entity.emplace<MobTamingStateComponent>();
@@ -1033,7 +1032,7 @@ void MobActor::_copyComponentsTo(entt::handle destination) const {
         destination.emplace<MobEffectAuraStateComponent>(*aura);
     if (const auto *teleport = source.try_get<MobTeleportStateComponent>())
         destination.emplace<MobTeleportStateComponent>(*teleport);
-    destination.emplace<MobEquipmentComponent>(_equipmentState());
+    destination.emplace<ActorEquipmentComponent>(*mEquipment);
     const auto *equipmentChanged = source.try_get<MobEquipmentChangedComponent>();
     if (equipmentChanged != nullptr && equipmentChanged->mItems != nullptr)
         destination.emplace<MobEquipmentChangedComponent>(*equipmentChanged);
@@ -1045,6 +1044,7 @@ void MobActor::_bindComponents() noexcept {
     mBreedingState = &entity.get<MobBreedingStateComponent>();
     mTamingState = &entity.get<MobTamingStateComponent>();
     mBreathing = &entity.get<MobBreathingComponent>();
+    mEquipment = &entity.get<ActorEquipmentComponent>();
 }
 
 void MobActor::_tickDamageOverTime(ServerNetworkHandler &owner) {
@@ -1412,18 +1412,10 @@ Container *MobActor::getEntityContainer() {
     return &mInventoryView;
 }
 
-MobEquipmentComponent &MobActor::_equipmentState() {
-    return _entity().get<MobEquipmentComponent>();
-}
-
-const MobEquipmentComponent &MobActor::_equipmentState() const {
-    return _entity().get<MobEquipmentComponent>();
-}
-
 int MobActor::getInventoryStrength() const {
     const auto *strength = _fields<EntityDefinitions::Strength>(ComponentId::Strength);
     const int maximum = strength == nullptr ? 5 : std::clamp((int) strength->mMaximum, 0, 255);
-    const int32_t loaded = _equipmentState().mLoadedStrength;
+    const int32_t loaded = mLoadedStrength;
     if (loaded >= 0)
         return std::min(loaded, maximum);
     const int value = strength == nullptr ? 0 : (int) strength->mValue;
@@ -2045,24 +2037,24 @@ bool MobActor::_tryInteract(ServerNetworkHandler &owner, ServerPlayer &player) {
         const bool givesItem = flagIn(*interaction, "give_item");
         if (takesItem || givesItem) {
             ItemStack held = player.getInventory().getItemInHand();
-            ItemStack carried = mEquipment->getSlot(MobEquipment::MAINHAND);
+            ItemStack carried = getEquipment().getSlot(MobEquipment::MAINHAND);
             if (takesItem && carried.isAir() && !held.isAir()) {
                 held.mCount = 1;
-                mEquipment->setSlot(MobEquipment::MAINHAND, std::move(held));
+                getEquipment().setSlot(MobEquipment::MAINHAND, std::move(held));
                 mTamingState->mOwnerId = player.getUniqueId();
                 mTamingState->mLegacyOwnerName.clear();
                 setPersistent(true);
                 player.consumeOneHeldItem();
             } else if (givesItem && !carried.isAir() && held.isAir()) {
-                mEquipment->setSlot(MobEquipment::MAINHAND, ItemStack::air());
+                getEquipment().setSlot(MobEquipment::MAINHAND, ItemStack::air());
                 mTamingState->mOwnerId = NO_OWNER;
                 mTamingState->mLegacyOwnerName.clear();
                 _givePlayerItem(owner, player, std::move(carried));
-                mEquipment->dropInventory(owner, owner.getLevelFor(*this), getPosition());
+                getEquipment().dropInventory(owner, owner.getLevelFor(*this), getPosition());
             } else {
                 continue;
             }
-            mEquipment->broadcast(owner, *this);
+            getEquipment().broadcast(owner, *this);
             _syncOwner(owner);
         }
 
@@ -2979,7 +2971,7 @@ void MobActor::addComponentGroup(const std::string &group) {
     const json::Value *groups = definition == nullptr ? nullptr : definition->get("component_groups");
     const json::Value *added = groups == nullptr ? nullptr : groups->get(group);
     if (added != nullptr && added->get("minecraft:strength") != nullptr)
-        _equipmentState().mLoadedStrength = -1;
+        mLoadedStrength = -1;
     // only an added group sets the color: one loaded back keeps the saved, maybe dyed, color
     if (const json::Value *color = added == nullptr ? nullptr : added->get(COLOR_COMPONENT))
         mColor = (int32_t) numberIn(color, "value", 0.0f);
@@ -3196,7 +3188,7 @@ void MobActor::loadNbt(const Tag &data) {
         mColor = (int32_t) data.getByte(TAG_COLOR, 0);
     breeding.mLoveTicks = std::max(0, data.getInt("InLove", 0));
     mTamingState->mTemper = data.getInt(TAG_TEMPER, 0);
-    _equipmentState().mLoadedStrength = data.getInt("Strength", -1);
+    mLoadedStrength = data.getInt("Strength", -1);
     mTargetCaptainId = data.getLong(TAG_TARGET_CAPTAIN, 0);
     mEconomy.loadNbt(data);
     mDweller.loadNbt(data);

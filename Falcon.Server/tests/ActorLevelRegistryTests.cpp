@@ -1842,14 +1842,19 @@ namespace {
         require(!cow.getLevelEntity()
                         && created.all_of<MobFlagComponent, ActorOwnerComponent, ActorLifetimeComponent,
                                           MobBreedingStateComponent, MobTamingStateComponent, MobBreathingComponent,
-                                          MobDefinitionComponent, MobMovementControlComponent, MobEquipmentComponent>(),
+                                          MobDefinitionComponent, MobMovementControlComponent,
+                                          ActorEquipmentComponent>(),
                 "a new mob lacks its class components");
         cow.setAirSupply(7);
-        require(created.get<MobBreathingComponent>().mAirSupply == 7, "a mob outside any world wrote no component");
-        const auto *const equipment = &cow.getEquipment();
+        cow.getEquipment().ensureInventorySize(3);
+        require(created.get<MobBreathingComponent>().mAirSupply == 7
+                        && created.get<ActorEquipmentComponent>().mEquipment.getInventorySize() == 3,
+                "a mob outside any world wrote no component");
         cow.moveToLevel(level);
-        require(!created && cow.getAirSupply() == 7 && &cow.getEquipment() == equipment
-                        && cow.getLevelEntity().get<MobBreathingComponent>().mAirSupply == 7,
+        const entt::handle mob = cow.getLevelEntity();
+        require(!created && cow.getAirSupply() == 7 && cow.getEquipment().getInventorySize() == 3
+                        && &cow.getEquipment() == &mob.get<ActorEquipmentComponent>().mEquipment
+                        && mob.get<MobBreathingComponent>().mAirSupply == 7,
                 "entering a world lost the mob's components");
     }
 
