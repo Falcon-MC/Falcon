@@ -61,6 +61,7 @@
 #include <unordered_set>
 #include <vector>
 
+class Explosion;
 class Level;
 class LootTable;
 class MobEntitySpawner;
@@ -122,14 +123,13 @@ public:
         return 0;
     }
 
-    // a class with its own contact attack, explosion or rolled health keeps it over the definition component
+    // a class with its own contact attack or rolled health keeps it over the definition component
     virtual bool hasOwnAreaAttack() const {
         return false;
     }
 
-    virtual bool hasOwnExplosion() const {
-        return false;
-    }
+    // the blast of minecraft:explode once its fuse burned; the charged creeper looks at the mobs it kills
+    virtual void detonate(ServerNetworkHandler &owner, Explosion &explosion, bool breaksBlocks);
 
     // minecraft:health of the active groups sets the maximum: off by default, the classes roll their health
     virtual bool followsDefinitionHealth() const {
@@ -530,6 +530,9 @@ public:
     bool acceptsRider(const MobActor &rider, bool checkFamilies = true) const;
 
     float distanceSquaredTo(const Actor &other) const;
+
+    // the gap between the two collision boxes, 0 when they touch: the game's range for target sensors and swelling
+    float boxDistanceTo(const Actor &other) const;
 
     // degrees per tick, from the active minecraft:movement.* component
     float getMaxTurn() const;
