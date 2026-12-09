@@ -19,9 +19,6 @@ public:
     void onScheduledUpdate(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                            const BlockState &state) const override;
 
-    void onNeighbourChanged(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
-                            const BlockState &state) const override;
-
     // the game sets frosted ice and nothing more, frost walker as a trail: the ice schedules its own melt
     void onPlacedInLevel(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                          const BlockState &state) const override;
@@ -29,5 +26,8 @@ public:
 private:
     static int countFrostedNeighbours(Level &level, const Vector3i &position);
 
-    static void slightlyMelt(Level &level, const Vector3i &position, const BlockState &state, bool source);
+    static bool shouldMelt(Level &level, const Vector3i &position, const BlockState &state);
+
+    static void slightlyMelt(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                             const BlockState &state, bool source);
 };
