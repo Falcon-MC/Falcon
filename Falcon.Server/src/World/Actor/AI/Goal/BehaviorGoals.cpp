@@ -800,6 +800,8 @@ namespace {
 
 void BehaviorGoals::build(MobActor &mob, GoalSelector &selector) {
     const std::string prefix = BEHAVIOR_PREFIX;
+    selector.setBuildInputs({mob.getMovementSpeed(), mob.getFollowRange(), mob.getComponent("minecraft:attack"),
+                             mob.getComponent(HOME_COMPONENT)});
 
     for (const auto &entry: mob.getComponents()) {
         if (entry.first.rfind(prefix, 0) != 0 || entry.second == nullptr)
@@ -807,7 +809,7 @@ void BehaviorGoals::build(MobActor &mob, GoalSelector &selector) {
 
         std::unique_ptr<Goal> goal = _create(mob, entry.first.substr(prefix.size()), *entry.second);
         if (goal != nullptr)
-            selector.addGoal((int32_t) numberOf(*entry.second, "priority", 0.0f), std::move(goal));
+            selector.addGoal((int32_t) numberOf(*entry.second, "priority", 0.0f), std::move(goal), entry.second);
     }
 
     if (mob.getComponent(HOME_COMPONENT) != nullptr && !mob.hasHome())

@@ -70,8 +70,8 @@ namespace {
         }
 
         // the player's feet: a creeper's box and the player's are 0.6 wide, so the gap is the distance less 0.6
-        void placePlayer(float x) {
-            mPlayer->setPosition(Vector3f(x, 100.0f, 0.5f));
+        void placePlayer(float x, float z = 0.5f) {
+            mPlayer->setPosition(Vector3f(x, 100.0f, z));
         }
 
         bool alive(int64_t uniqueId) {
@@ -144,18 +144,22 @@ namespace {
                     "leaving the outside range did not put the fuse out");
             require(creeper.getSwellDirection() < 0 && creeper.getSwell() == swollen - 1,
                     "the creeper did not start shrinking once its fuse was out");
-            for (int32_t tick = 0; tick < 40; tick++)
+            // the creeper walks back towards its target meanwhile, still too far to light a fuse
+            for (int32_t tick = 0; tick < 5; tick++)
                 arena.tick(&creeper, id);
-            require(arena.alive(id) && creeper.getSwell() == 0, "the creeper exploded or stayed swollen after its fuse went out");
+            require(arena.alive(id) && creeper.getComponent(EXPLODE) == nullptr && creeper.getSwell() == swollen - 6,
+                    "the creeper exploded or did not keep shrinking after its fuse went out");
 
             // coming back close lights a fresh fuse, which burns its full length
-            arena.placePlayer(2.6f);
+            arena.placePlayer(creeper.getPosition().x + 2.1f, creeper.getPosition().z);
             int32_t ticks = 0;
             while (arena.alive(id) && ticks < 40) {
                 arena.tick(&creeper, id);
                 ++ticks;
             }
-            require(!arena.alive(id) && ticks == 31, "a relit fuse did not burn its full length");
+            require(!arena.alive(id) && ticks == 31,
+                    "a relit fuse did not burn its full length: " + std::to_string(ticks) + " ticks, "
+                            + (arena.alive(id) ? "alive" : "exploded"));
         }
     }
 
