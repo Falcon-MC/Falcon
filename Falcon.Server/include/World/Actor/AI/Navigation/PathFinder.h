@@ -14,12 +14,11 @@ class Path;
 
 class PathFinder {
 public:
-    static constexpr int32_t MAX_EXPANSIONS = 100;
-    // the game's own budget, 140 nodes with the start; a search expands its start on top of its budget
-    static constexpr int32_t GAME_MAX_EXPANSIONS = 139;
+    // the game's budget, 140 nodes with the start; a search expands its start on top of its budget
+    static constexpr int32_t MAX_EXPANSIONS = 139;
     static constexpr int32_t MAX_SEARCHES_PER_TICK = 4;
 
-    // one search's bounds; the defaults are every walk's
+    // one search's bounds
     struct Limits {
         int32_t mMaxExpansions = MAX_EXPANSIONS;
         // nodes this far from the target or farther are dropped, as the game drops them at the follow range;
@@ -31,12 +30,10 @@ public:
 
     static bool tryReserveSearch(int64_t tick);
 
+    // the game bounds every navigation path by the mob's follow range
     bool findPath(Level &level, const MobActor &mob, const Vector3f &target, const PathOptions &options, Path &path);
 
     // any actor of the given size, a gametest simulated player among them
-    bool findPath(Level &level, const Actor &actor, const ActorSize &size, const Vector3f &target,
-                  const PathOptions &options, Path &path);
-
     bool findPath(Level &level, const Actor &actor, const ActorSize &size, const Vector3f &target,
                   const PathOptions &options, const Limits &limits, Path &path);
 

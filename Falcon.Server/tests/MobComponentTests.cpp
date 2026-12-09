@@ -745,6 +745,58 @@ namespace {
                 "a search ran past its node budget");
     }
 
+    void mobPathsStopAtTheFollowRange(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 0; x <= 24; ++x) {
+            for (int32_t z = 1; z <= 3; ++z)
+                arena.mLevel->setBlockState(x, 99, z, BlockState("minecraft:stone"));
+        }
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(1.5f, 100.0f, 2.5f));
+        const float range = cow.getFollowRange();
+        require(range >= 2.0f && range <= 22.0f && closeTo(range, std::floor(range)),
+                "the cow's follow range does not fit the test floor");
+
+        // the start's nearest neighbour is a block closer than the target: at the follow range it is dropped
+        const Vector3f inside(2.5f + range - 1.0f, 100.0f, 2.5f);
+        const Vector3f outside(2.5f + range, 100.0f, 2.5f);
+        PathFinder &finder = PathFinder::get();
+        Path path;
+        require(finder.findPath(*arena.mLevel, cow, inside, PathOptions(), path) && path.reachesTarget(),
+                "a mob's path did not reach a target inside its follow range");
+        require(!finder.findPath(*arena.mLevel, cow, outside, PathOptions(), path),
+                "a mob's path kept nodes at its follow range from the target");
+
+        cow.getNavigation().setOptions(PathOptions());
+        cow.getNavigation().moveTo(outside, 1.0f);
+        PathFinder::tryReserveSearch(-1);
+        cow.getNavigation().tick(arena.mOwner, cow);
+        require(cow.getNavigation().isDone(), "the navigation walked towards a target past the follow range");
+    }
+
+    void pathSearchStopsAfterTheGamesNodeBudget(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t chunkX = 2; chunkX <= 9; ++chunkX) {
+            arena.mLevel->dropChunk(chunkX, 0);
+            arena.mLevel->insertChunk(LevelChunk(chunkX, 0)).setPopulated(true);
+        }
+        // a strip one block wide over the void: each node pops the next one along, the start first
+        for (int32_t x = 0; x <= 145; ++x)
+            arena.mLevel->setBlockState(x, 99, 2, BlockState("minecraft:stone"));
+
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 2.5f));
+        PathFinder &finder = PathFinder::get();
+        Path path;
+        const PathFinder::Limits limits;
+        require(finder.findPath(*arena.mLevel, cow, cow.getSize(), Vector3f(139.5f, 100.0f, 2.5f), PathOptions(),
+                                limits, path)
+                        && path.reachesTarget(),
+                "a search did not reach the 140th node it pops");
+        require(finder.findPath(*arena.mLevel, cow, cow.getSize(), Vector3f(140.5f, 100.0f, 2.5f), PathOptions(),
+                                limits, path)
+                        && !path.reachesTarget(),
+                "a search popped more than the game's 140 nodes");
+    }
+
     void frogSwallowsPrey(const std::filesystem::path &directory) {
         Arena arena(directory);
         MobActor &frog = arena.spawn("minecraft:frog", Vector3f(2.5f, 100.0f, 2.5f));
@@ -1361,6 +1413,8 @@ int main() {
         breedingMobsCanReachEggSitesFromUnderwater(directory);
         frogMovesOnlyToLandItCanReach(directory);
         pathSearchKeepsItsLimits(directory);
+        mobPathsStopAtTheFollowRange(directory);
+        pathSearchStopsAfterTheGamesNodeBudget(directory);
         frogBreedingEnablesEggLaying(directory);
         pandaRollsForwardInTimedBounces(directory);
         frogLaysOverSourceWater(directory);
