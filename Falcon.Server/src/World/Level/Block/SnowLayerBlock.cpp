@@ -17,6 +17,7 @@
 #include "World/Level/Block/Systems/RandomTickSystem.h"
 #include "World/Level/Block/ThinFenceBlock.h"
 #include "World/Level/Block/VanillaBlocks.h"
+#include "World/Level/Block/WaterBlock.h"
 #include "World/Level/Level.h"
 #include "World/Level/Block/BlockNames.h"
 
@@ -130,10 +131,49 @@ namespace {
                            const BlockState &state, const BlockState &support) {
         if (!isLostSupport(support))
             return;
-        // a layer holding a plant in its space stays
-        if (level.getBlockStateAtLayer(position.x, position.y, position.z, 1).mName != BlockNames::AIR)
-            return;
+
+        // the plant the layer covers breaks with its drops; the layer falls alone
+        const BlockState covered = level.getBlockStateAtLayer(position.x, position.y, position.z, 1);
+        if (covered.mName != BlockNames::AIR && !WaterBlock::matches(covered.mName)) {
+            const BlockState air(BlockNames::AIR);
+            level.setBlockStateAtLayer(position.x, position.y, position.z, 1, air);
+            BlockActionHandler::broadcastBlockUpdate(owner, level, position, air, 1);
+            if (level.getGameRules().getBool("dotiledrops"))
+                BlockActionHandler::spawnBlockDrops(owner, level, position, covered, ItemStack::air());
+        }
         FallingBlockSystem::spawnFallingBlock(owner, level, position, state);
+    }
+
+    // where the game lets a landing layer stay: an empty block, a layer that isn't full or a plant the snow covers,
+    // over a block a layer rests on
+    bool mayLand(Level &level, const Vector3i &position) {
+        const BlockState *state = level.peekBlockPtr(position.x, position.y, position.z);
+        const BlockState *below = level.peekBlockPtr(position.x, position.y - 1, position.z);
+        if (state == nullptr || below == nullptr)
+            return false;
+
+        const bool covers = BlockPrecipitation::isSnowloggable(*state)
+                            && level.getBlockStateAtLayer(position.x, position.y, position.z, 1).mName == BlockNames::AIR;
+        if (state->mName != BlockNames::AIR && !covers && !(isSnowLayer(*state) && !isFullLayer(*state)))
+            return false;
+        return SnowLayerBlock::canRestOn(*below);
+    }
+
+    // `layers` layers in the block, a plant the snow covers moved to the second layer
+    bool setLayers(ServerNetworkHandler &owner, Level &level, const Vector3i &position, int layers,
+                   const std::function<bool(const Vector3i &, BlockState &)> &allows) {
+        const BlockState existing = level.getBlockState(position.x, position.y, position.z);
+        BlockState snow = VanillaBlocks::SNOW_LAYER().toBlockState();
+        snow.mStates.putInt(SNOW_LAYER_HEIGHT, layers - 1);
+        if (!allows(position, snow))
+            return false;
+
+        FallingBlockSystem::setBlockState(owner, level, position, snow);
+        if (BlockPrecipitation::isSnowloggable(existing)) {
+            level.setBlockStateAtLayer(position.x, position.y, position.z, 1, existing);
+            BlockActionHandler::broadcastBlockUpdate(owner, level, position, existing, 1);
+        }
+        return true;
     }
 }
 
@@ -216,6 +256,36 @@ void SnowLayerBlock::onScheduledUpdate(ServerNetworkHandler &owner, Level &level
         return;
     }
     fallIfUnsupported(owner, level, position, state, *support);
+}
+
+bool SnowLayerBlock::placeLanded(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                 const BlockState &state,
+                                 const std::function<bool(const Vector3i &, BlockState &)> &allows,
+                                 bool &placed) const {
+    // a layer that isn't full and a plant stop a falling block above them; the game's falling layer lands inside
+    Vector3i target = position;
+    const BlockState *below = level.peekBlockPtr(position.x, position.y - 1, position.z);
+    if (below != nullptr && ((isSnowLayer(*below) && !isFullLayer(*below)) || BlockPrecipitation::isSnowloggable(*below)))
+        target.y -= 1;
+
+    placed = mayLand(level, target);
+    if (!placed)
+        return true;
+
+    const int layers = heightOf(state) + 1;
+    const BlockState existing = level.getBlockState(target.x, target.y, target.z);
+    if (!isSnowLayer(existing)) {
+        setLayers(owner, level, target, layers, allows);
+        return true;
+    }
+
+    const int room = SNOW_LAYER_MAX_HEIGHT - heightOf(existing);
+    const int rest = layers - room;
+    const Vector3i above(target.x, target.y + 1, target.z);
+    if (setLayers(owner, level, target, heightOf(existing) + 1 + std::min(room, layers), allows) && rest >= 1
+        && rest <= SNOW_LAYER_MAX_HEIGHT && mayLand(level, above))
+        setLayers(owner, level, above, rest, allows);
+    return true;
 }
 
 PlacementMergeResult SnowLayerBlock::mergePlacement(Level &level, const Vector3i &clickedPosition, int blockFace,
