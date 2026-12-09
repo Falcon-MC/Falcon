@@ -426,10 +426,8 @@ bool MobEffectManager::tick(int32_t tickDiff) {
         }
         if (elapsed % interval == 0)
             type.tick(mActor, instance);
-        if (instance.mInfinite)
-            continue;
         const auto ticked = _effects().find(key);
-        if (ticked == _effects().end())
+        if (ticked == _effects().end() || ticked->second.mInfinite)
             continue;
         ticked->second.mDuration -= tickDiff;
         if (ticked->second.mDuration <= 0)
