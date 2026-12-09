@@ -27,6 +27,7 @@
 #include "World/Actor/AI/Goal/TimerFlagGoal.h"
 #include "World/Actor/AI/Navigation/PathFinder.h"
 #include "World/Actor/Component/GoalSelectorComponent.h"
+#include "World/Actor/Component/SpawnActorComponent.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/EntityFilter.h"
 #include "World/Actor/Definition/KnockbackRules.h"
@@ -34,7 +35,6 @@
 #include "World/Actor/Mob/Hostile/AbstractSlimeActor.h"
 #include "World/Actor/Mob/Component/MobShareables.h"
 #include "World/Actor/Mob/MobActor.h"
-#include "World/Actor/Mob/MobEntitySpawner.h"
 #include "World/Actor/Mob/Neutral/DolphinActor.h"
 #include "World/Actor/Mob/Passive/AllayActor.h"
 #include "World/Actor/Mob/Passive/FoxActor.h"
@@ -1399,7 +1399,7 @@ namespace {
             cow.setPosition(Vector3f(2.5f, 100.0f, 2.5f));
             cow.moveToLevel(level);
             cow.tick(owner);
-            require(!cow.getLevelEntity().all_of<MobEntitySpawnerComponent>(),
+            require(!cow.getLevelEntity().all_of<SpawnActorComponent>(),
                     "a mob without an active spawner allocated countdown state");
             cow.setDimension(DimensionType::Nether);
             cow.setDimension(DimensionType::Overworld);
@@ -1428,14 +1428,14 @@ namespace {
                         "the first tick discarded the saved countdowns");
             }
 
-            const auto state = cow.getLevelEntity().get<MobEntitySpawnerComponent>().mState;
+            const auto state = cow.getLevelEntity().get<SpawnActorComponent>().mState;
             {
                 Level temporary("entity-spawner-transfer", 1);
                 temporary.setWorldId(level.getWorldId());
                 cow.moveToLevel(temporary);
                 ServerTickProbe::advance(owner);
                 cow.tick(owner);
-                require(cow.getLevelEntity().get<MobEntitySpawnerComponent>().mState == state
+                require(cow.getLevelEntity().get<SpawnActorComponent>().mState == state
                                 && timers(cow) == std::vector<int32_t>{1, 0, 0},
                         "a level transfer restarted or relocated the live countdowns");
             }
@@ -1455,7 +1455,7 @@ namespace {
             cow.tick(owner);
             spawnSignal.unsubscribe(subscription);
             require(cow.getLevelEntity().registry() == &destination.getActorRegistry()
-                            && cow.getLevelEntity().get<MobEntitySpawnerComponent>().mState == state
+                            && cow.getLevelEntity().get<SpawnActorComponent>().mState == state
                             && timers(cow) == std::vector<int32_t>{-1, -1, -1},
                     "a spawn callback changed the destination countdown or single-use state");
             int32_t children = 0;

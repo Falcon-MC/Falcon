@@ -26,7 +26,7 @@
 #include "World/Actor/Mob/Component/MobShooter.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Actor/Movement/BandwidthOptimization.h"
-#include "World/Actor/Movement/PlayerPushRequestComponent.h"
+#include "World/Actor/Component/PushActorsRequestComponent.h"
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Misc/PaintingActor.h"
@@ -2185,7 +2185,7 @@ void ServerNetworkHandler::_applyPostMovePlayerPushes() {
         if (player != nullptr && ActorPushSystem::hasPlayerPushRequest(*this, *player))
             ActorPushSystem::applyAfterPlayerMove(*this, *player);
         if (auto *remaining = getPendingPlayer(queued))
-            remaining->getLevelEntity().remove<PlayerPushRequestComponent>();
+            remaining->getLevelEntity().remove<PushActorsRequestComponent>();
     }
     mPostMovePlayerPushes.clear();
 }
