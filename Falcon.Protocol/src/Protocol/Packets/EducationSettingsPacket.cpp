@@ -33,8 +33,10 @@ void EducationSettingsPacket::write(BinaryStream &stream, const PacketCodecConte
     stream.putBool(mQuizAttached);
 
     stream.putOptionalPresent(mHasExternalLinkSettings);
-    if (mHasExternalLinkSettings)
-        stream.putBool(mExternalLinkSettings);
+    if (mHasExternalLinkSettings) {
+        stream.putString(mExternalLinkUrl);
+        stream.putString(mExternalLinkDisplayName);
+    }
 }
 
 void EducationSettingsPacket::read(ReadOnlyBinaryStream &stream, const PacketCodecContext &context) {
@@ -64,8 +66,10 @@ void EducationSettingsPacket::read(ReadOnlyBinaryStream &stream, const PacketCod
     mQuizAttached = stream.getBool();
 
     mHasExternalLinkSettings = stream.getOptionalPresent();
-    if (mHasExternalLinkSettings)
-        mExternalLinkSettings = stream.getBool();
+    if (mHasExternalLinkSettings) {
+        mExternalLinkUrl = stream.getString();
+        mExternalLinkDisplayName = stream.getString();
+    }
 }
 
 void EducationSettingsPacket::handle(const NetworkIdentifier &id, NetworkPacketHandler &handler) const {
