@@ -203,6 +203,7 @@ namespace {
         {"minecraft:chiseled_red_sandstone", {216, 127, 51, 255}, {0, 0, 0, 0}, (MapTintMethod) 0, false},
         {"minecraft:chiseled_resin_bricks", {159, 82, 36, 255}, {0, 0, 0, 0}, (MapTintMethod) 0, false},
         {"minecraft:chiseled_sandstone", {247, 233, 163, 255}, {0, 0, 0, 0}, (MapTintMethod) 0, false},
+        {"minecraft:chiseled_soulshale", {58, 142, 140, 255}, {0, 0, 0, 0}, (MapTintMethod) 0, false},
         {"minecraft:chiseled_stone_bricks", {112, 112, 112, 255}, {0, 0, 0, 0}, (MapTintMethod) 0, false},
         {"minecraft:chiseled_sulfur", {229, 229, 51, 255}, {0, 0, 0, 0}, (MapTintMethod) 0, false},
         {"minecraft:chiseled_tuff", {57, 41, 35, 255}, {0, 0, 0, 0}, (MapTintMethod) 0, false},
