@@ -39,7 +39,7 @@ void CameraInstructionPacket::write(BinaryStream &stream, const PacketCodecConte
     if (mHasFovInstruction) {
         stream.putLFloat(mFovInstruction.mFov);
         stream.putLFloat(mFovInstruction.mEaseTime);
-        stream.putByte((unsigned char) mFovInstruction.mEaseType);
+        stream.putString(CameraCodec::easeName(mFovInstruction.mEaseType));
         stream.putBool(mFovInstruction.mClear);
     }
 
@@ -93,7 +93,7 @@ void CameraInstructionPacket::read(ReadOnlyBinaryStream &stream, const PacketCod
     if (mHasFovInstruction) {
         mFovInstruction.mFov = stream.getLFloat();
         mFovInstruction.mEaseTime = stream.getLFloat();
-        mFovInstruction.mEaseType = (CameraEase) stream.getByte();
+        mFovInstruction.mEaseType = CameraCodec::easeFromName(stream.getString());
         mFovInstruction.mClear = stream.getBool();
     }
 
