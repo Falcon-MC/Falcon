@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include "World/Actor/Actor.h"
+#include "World/Actor/Component/BreathableComponent.h"
 #include "World/Actor/ActorPropertyValues.h"
 #include "World/Actor/Movement/BlockCollisionEngine.h"
 #include "World/Actor/Movement/ServerPlayerMovementComponent.h"
@@ -1198,15 +1199,15 @@ public:
     }
 
     int getAirSupply() const {
-        return mAirSupply;
+        return mBreathable->mAirSupply;
     }
 
     void setAirSupply(int airSupply) {
-        mAirSupply = airSupply;
+        mBreathable->mAirSupply = airSupply;
     }
 
     void resetAirSupply() {
-        mAirSupply = MAX_AIR_SUPPLY;
+        mBreathable->mAirSupply = MAX_AIR_SUPPLY;
     }
 
     int getTurtleHelmetTicks() const {
@@ -1407,6 +1408,8 @@ public:
 protected:
     void _copyComponentsTo(entt::handle destination) const override;
 
+    void _bindComponents() noexcept override;
+
 private:
     std::optional<float> mWindImpulseHeight;
     float _applyAttackerModifiers(float baseDamage, float damage) const;
@@ -1488,7 +1491,7 @@ private:
     Vector3f mLastRightClickPlayerPosition;
     Vector3f mLastRightClickPosition;
     uint64_t mLastRightClickTimeMicros = 0;
-    int mAirSupply = MAX_AIR_SUPPLY;
+    BreathableComponent *mBreathable = nullptr;
     int mTurtleHelmetTicks = 0;
     std::chrono::steady_clock::time_point mLastTeleport{};
     std::chrono::steady_clock::time_point mLastSkinChange{};
