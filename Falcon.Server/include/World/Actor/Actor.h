@@ -12,6 +12,7 @@
 #include "World/Actor/Component/ActorRideComponent.h"
 #include "World/Actor/Component/ActorRotationComponent.h"
 #include "World/Actor/Component/ActorUniqueIDComponent.h"
+#include "World/Actor/Component/AttributesComponent.h"
 #include "World/Actor/Component/DimensionTypeComponent.h"
 #include "World/Actor/Component/FallDistanceComponent.h"
 #include "World/Actor/Component/MobBodyRotationComponent.h"
@@ -256,11 +257,11 @@ public:
     }
 
     ActorAttributes &getAttributes() {
-        return mAttributes;
+        return mAttributesComponent->mAttributes;
     }
 
     const ActorAttributes &getAttributes() const {
-        return mAttributes;
+        return mAttributesComponent->mAttributes;
     }
 
     bool isOnFire() const {
@@ -321,7 +322,7 @@ public:
     }
 
     void syncExperience() {
-        mExperience.applyTo(mAttributes);
+        mExperience.applyTo(getAttributes());
     }
 
     void setXpAndProgress(int level, float progress);
@@ -706,7 +707,6 @@ private:
         ActorPortalComponent::State mPortal;
         ActorRideComponent::State mRide;
         std::vector<std::string> mTags;
-        ActorAttributes mAttributes;
         MobEffectManager mEffects;
     };
 
@@ -718,6 +718,7 @@ private:
     StateBacking *const mActorState;
     StateVectorComponent *mStateVector;
     ActorDataFlagComponent *mDataFlags;
+    AttributesComponent *mAttributesComponent;
     ActorRotationComponent *mActorRotation;
     ActorHeadRotationComponent *mHeadRotation;
     // absent on the actors without a body
@@ -732,6 +733,5 @@ private:
     mutable AABBShapeComponent *mShape = nullptr;
 
 protected:
-    ActorAttributes &mAttributes = mActorState->mAttributes;
     MobEffectManager &mEffects = mActorState->mEffects;
 };

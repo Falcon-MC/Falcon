@@ -1,6 +1,5 @@
 #include "World/Actor/Actor.h"
 
-#include "World/Actor/Component/ActorAttributesComponent.h"
 #include "World/Actor/Component/ActorOwnerComponent.h"
 #include "World/Actor/Component/ActorEffectsComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
@@ -115,6 +114,7 @@ Actor::Actor(uint64_t runtimeId)
         : mRegistry(&unplacedActors()), mEntity(mRegistry->create()), mActorState(_emplaceBaseComponents(runtimeId)),
           mStateVector(&mRegistry->get<StateVectorComponent>(mEntity)),
           mDataFlags(&mRegistry->get<ActorDataFlagComponent>(mEntity)),
+          mAttributesComponent(&mRegistry->get<AttributesComponent>(mEntity)),
           mActorRotation(&mRegistry->get<ActorRotationComponent>(mEntity)),
           mHeadRotation(&mRegistry->get<ActorHeadRotationComponent>(mEntity)),
           mFallDistance(&mRegistry->get<FallDistanceComponent>(mEntity)),
@@ -179,6 +179,7 @@ Actor::StateBacking *Actor::_emplaceBaseComponents(uint64_t runtimeId) {
     registry.emplace<ActorRotationComponent>(mEntity);
     registry.emplace<ActorHeadRotationComponent>(mEntity);
     registry.emplace<ActorDataFlagComponent>(mEntity);
+    registry.emplace<AttributesComponent>(mEntity);
     // facade components alias one backing to keep references valid
     registry.emplace<ActorCombatComponent>(
             mEntity, std::shared_ptr<ActorCombatComponent::State>(backing, &backing->mCombat));
@@ -186,7 +187,6 @@ Actor::StateBacking *Actor::_emplaceBaseComponents(uint64_t runtimeId) {
             mEntity, std::shared_ptr<ActorPortalComponent::State>(backing, &backing->mPortal));
     registry.emplace<ActorRideComponent>(mEntity, std::shared_ptr<ActorRideComponent::State>(backing, &backing->mRide));
     registry.emplace<ActorTagsComponent>(mEntity, std::shared_ptr<std::vector<std::string>>(backing, &backing->mTags));
-    registry.emplace<ActorAttributesComponent>(mEntity, std::shared_ptr<ActorAttributes>(backing, &backing->mAttributes));
     registry.emplace<ActorEffectsComponent>(mEntity, std::shared_ptr<MobEffectManager>(backing, &backing->mEffects));
     registry.emplace<FallDistanceComponent>(mEntity);
     return backing.get();
@@ -272,12 +272,12 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
         copyComponent<ActorPortalComponent>(source, mEntity, destination, entity);
         copyComponent<ActorRideComponent>(source, mEntity, destination, entity);
         copyComponent<ActorTagsComponent>(source, mEntity, destination, entity);
-        copyComponent<ActorAttributesComponent>(source, mEntity, destination, entity);
         copyComponent<ActorEffectsComponent>(source, mEntity, destination, entity);
         destination.emplace<StateVectorComponent>(entity, *mStateVector);
         destination.emplace<ActorRotationComponent>(entity, *mActorRotation);
         destination.emplace<ActorHeadRotationComponent>(entity, *mHeadRotation);
         destination.emplace<ActorDataFlagComponent>(entity, *mDataFlags);
+        destination.emplace<AttributesComponent>(entity, *mAttributesComponent);
         if (mBodyRotation != nullptr)
             destination.emplace<MobBodyRotationComponent>(entity, *mBodyRotation);
         copyKinds<OnGroundFlagComponent, HorizontalCollisionFlagComponent>(source, mEntity, destination, entity);
@@ -295,6 +295,7 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
     mEntity = entity;
     mStateVector = &destination.get<StateVectorComponent>(entity);
     mDataFlags = &destination.get<ActorDataFlagComponent>(entity);
+    mAttributesComponent = &destination.get<AttributesComponent>(entity);
     mActorRotation = &destination.get<ActorRotationComponent>(entity);
     mHeadRotation = &destination.get<ActorHeadRotationComponent>(entity);
     if (mBodyRotation != nullptr)
@@ -425,21 +426,21 @@ void Actor::addXpLevels(int amount) {
 }
 
 float Actor::getHealth() const {
-    return mAttributes.get(ATTRIBUTE_HEALTH);
+    return getAttributes().get(ATTRIBUTE_HEALTH);
 }
 
 void Actor::setHealth(float health) {
     const float previous = getHealth();
-    mAttributes.setClamped(ATTRIBUTE_HEALTH, health);
+    getAttributes().setClamped(ATTRIBUTE_HEALTH, health);
     _healthChanged(previous);
 }
 
 float Actor::getMaxHealth() const {
-    return mAttributes.getMaximum(ATTRIBUTE_HEALTH);
+    return getAttributes().getMaximum(ATTRIBUTE_HEALTH);
 }
 
 void Actor::setMaxHealth(float maxHealth) {
-    mAttributes.setBaseMaximum(ATTRIBUTE_HEALTH, maxHealth);
+    getAttributes().setBaseMaximum(ATTRIBUTE_HEALTH, maxHealth);
 }
 
 bool Actor::catchFireFrom(const Actor &attacker, Difficulty difficulty) {
@@ -530,19 +531,19 @@ void Actor::knockBack(float x, float z, float horizontalPower, float verticalPow
 }
 
 float Actor::getFood() const {
-    return mAttributes.get(ATTRIBUTE_HUNGER);
+    return getAttributes().get(ATTRIBUTE_HUNGER);
 }
 
 float Actor::getMaxFood() const {
-    return mAttributes.getMaximum(ATTRIBUTE_HUNGER);
+    return getAttributes().getMaximum(ATTRIBUTE_HUNGER);
 }
 
 void Actor::setFood(float food) {
-    mAttributes.setClamped(ATTRIBUTE_HUNGER, food);
+    getAttributes().setClamped(ATTRIBUTE_HUNGER, food);
 }
 
 void Actor::addFood(float amount) {
-    setFood(mAttributes.get(ATTRIBUTE_HUNGER) + amount);
+    setFood(getAttributes().get(ATTRIBUTE_HUNGER) + amount);
 }
 
 bool Actor::isHungry() const {
@@ -554,23 +555,23 @@ bool Actor::canEat() const {
 }
 
 float Actor::getSaturation() const {
-    return mAttributes.get(ATTRIBUTE_SATURATION);
+    return getAttributes().get(ATTRIBUTE_SATURATION);
 }
 
 void Actor::setSaturation(float saturation) {
-    mAttributes.setClamped(ATTRIBUTE_SATURATION, saturation);
+    getAttributes().setClamped(ATTRIBUTE_SATURATION, saturation);
 }
 
 void Actor::addSaturation(float amount) {
-    setSaturation(mAttributes.get(ATTRIBUTE_SATURATION) + amount);
+    setSaturation(getAttributes().get(ATTRIBUTE_SATURATION) + amount);
 }
 
 float Actor::getExhaustion() const {
-    return mAttributes.get(ATTRIBUTE_EXHAUSTION);
+    return getAttributes().get(ATTRIBUTE_EXHAUSTION);
 }
 
 void Actor::setExhaustion(float exhaustion) {
-    mAttributes.setClamped(ATTRIBUTE_EXHAUSTION, exhaustion);
+    getAttributes().setClamped(ATTRIBUTE_EXHAUSTION, exhaustion);
 }
 
 bool Actor::hasTag(const std::string &tag) const {
@@ -736,9 +737,9 @@ void Actor::consumeFood(int nutrition, float saturation) {
 }
 
 void Actor::resetHunger() {
-    mAttributes.setClamped(ATTRIBUTE_HUNGER, getMaxFood());
-    mAttributes.setClamped(ATTRIBUTE_SATURATION, mAttributes.getMaximum(ATTRIBUTE_SATURATION));
-    mAttributes.setClamped(ATTRIBUTE_EXHAUSTION, 0.0f);
+    getAttributes().setClamped(ATTRIBUTE_HUNGER, getMaxFood());
+    getAttributes().setClamped(ATTRIBUTE_SATURATION, getAttributes().getMaximum(ATTRIBUTE_SATURATION));
+    getAttributes().setClamped(ATTRIBUTE_EXHAUSTION, 0.0f);
     mFoodTickTimer = 0;
     mPendingStarveDamage = false;
 }
@@ -805,7 +806,7 @@ void Actor::kill() {
     mEffects.resetFreezing();
     extinguish();
     const float previous = getHealth();
-    mAttributes.set(ATTRIBUTE_HEALTH, 0.0f);
+    getAttributes().set(ATTRIBUTE_HEALTH, 0.0f);
     _healthChanged(previous);
     setMotion(Vector3f(0.0f, 0.0f, 0.0f));
     resetFallDistance();
@@ -819,15 +820,15 @@ float Actor::reduceHealth(float amount) {
     if (amount <= 0.0f || !isAlive())
         return getHealth();
 
-    const float absorption = mAttributes.get("minecraft:absorption");
+    const float absorption = getAttributes().get("minecraft:absorption");
     if (absorption > 0.0f) {
         const float absorbed = std::min(absorption, amount);
-        mAttributes.setClamped("minecraft:absorption", absorption - absorbed);
+        getAttributes().setClamped("minecraft:absorption", absorption - absorbed);
         amount -= absorbed;
     }
 
     const float previous = getHealth();
-    mAttributes.setClamped(ATTRIBUTE_HEALTH, previous - amount);
+    getAttributes().setClamped(ATTRIBUTE_HEALTH, previous - amount);
     _healthChanged(previous);
     return getHealth();
 }
@@ -851,7 +852,7 @@ float Actor::heal(float amount, HealCause cause) {
             return getHealth();
     }
     const float previous = getHealth();
-    mAttributes.setClamped(ATTRIBUTE_HEALTH, previous + amount);
+    getAttributes().setClamped(ATTRIBUTE_HEALTH, previous + amount);
     _healthChanged(previous);
     if (sHealListener && getHealth() > previous)
         sHealListener(*this, getHealth() - previous, cause);
