@@ -36,6 +36,8 @@ public:
 
     void onRemoved() override;
 
+    void onPistonMove() override;
+
     // both halves of a double chest
     void animateLid(ServerNetworkHandler &owner, bool open);
 
