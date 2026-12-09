@@ -5,6 +5,7 @@
 #include "World/Level/LevelGen/Biome/BiomeIds.h"
 
 #include <unordered_map>
+#include <utility>
 
 namespace {
     using ClimateMap = std::unordered_map<int32_t, ClimateAttributes>;
@@ -79,6 +80,18 @@ namespace {
             add(result, BiomeIds::DAPPLED_FOREST, 0.6000000238418579f, 0.6000000238418579f, true);
             add(result, BiomeIds::SULFUR_CAVES, 0.800000011920929f, 0.4000000059604645f, true);
             add(result, BiomeIds::ICE_CAVES, 0.0f, 0.0f, false);
+
+            // the vanilla biomes whose snow_accumulation starts above 0; every other one starts at 0
+            const std::pair<int32_t, float> snowMinimums[] = {
+                    {BiomeIds::LEGACY_FROZEN_OCEAN, 0.125f}, {BiomeIds::FROZEN_RIVER, 0.125f},
+                    {BiomeIds::ICE_PLAINS, 0.25f},           {BiomeIds::COLD_BEACH, 0.125f},
+                    {BiomeIds::COLD_TAIGA, 0.125f},          {BiomeIds::COLD_TAIGA_HILLS, 0.125f},
+                    {BiomeIds::FROZEN_OCEAN, 0.125f},        {BiomeIds::DEEP_FROZEN_OCEAN, 0.125f},
+                    {BiomeIds::ICE_PLAINS_SPIKES, 0.5f},     {BiomeIds::JAGGED_PEAKS, 0.125f},
+                    {BiomeIds::FROZEN_PEAKS, 0.125f},        {BiomeIds::SNOWY_SLOPES, 0.125f},
+                    {BiomeIds::GROVE, 0.125f},               {BiomeIds::ICE_CAVES, 0.125f}};
+            for (const auto &[biomeId, minimum]: snowMinimums)
+                result[biomeId].mSnowAccumulationMin = minimum;
 
             return result;
         }();

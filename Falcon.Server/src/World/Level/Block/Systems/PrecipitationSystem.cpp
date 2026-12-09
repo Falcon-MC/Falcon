@@ -14,6 +14,7 @@
 #include "World/Level/Block/BlockNames.h"
 
 #include <algorithm>
+#include <optional>
 #include <random>
 
 namespace {
@@ -36,6 +37,25 @@ namespace {
 
     bool isInRange(Level &level, const Vector3i &position) {
         return position.y >= level.getMinY() && position.y <= level.getMaxY();
+    }
+
+    const ClimateAttributes *climateAt(Level &level, const Vector3i &position) {
+        LevelChunk *chunk = level.peekChunkPtr(position.x >> 4, position.z >> 4);
+        return chunk == nullptr ? nullptr
+                                : ClimateAttributes::getForBiome(
+                                          (int32_t) chunk->getBiomeAt(position.x & 15, position.y, position.z & 15));
+    }
+
+    // the biome's temperature, lower high up
+    std::optional<float> temperatureAt(Level &level, const Vector3i &position) {
+        const ClimateAttributes *climate = climateAt(level, position);
+        if (climate == nullptr)
+            return std::nullopt;
+
+        float temperature = climate->mTemperature;
+        if (position.y > TEMPERATURE_FALLOFF_START)
+            temperature -= (float) (position.y - TEMPERATURE_FALLOFF_START) * TEMPERATURE_FALLOFF_PER_BLOCK;
+        return temperature;
     }
 }
 
@@ -64,28 +84,31 @@ bool PrecipitationSystem::isRainingOn(Level &level, const Vector3i &position) {
     if (!level.isRaining() || position.y < level.getHeightAt(position.x, position.z))
         return false;
 
-    LevelChunk *chunk = level.peekChunkPtr(position.x >> 4, position.z >> 4);
-    const ClimateAttributes *climate = chunk == nullptr ? nullptr
-                                                        : ClimateAttributes::getForBiome((int32_t) chunk->getBiomeAt(
-                                                                  position.x & 15, position.y, position.z & 15));
+    const ClimateAttributes *climate = climateAt(level, position);
     return climate != nullptr && climate->mRain && !isCold(level, position);
 }
 
+bool PrecipitationSystem::isSnowingOn(Level &level, const Vector3i &position) {
+    if (!level.isRaining() || position.y < level.getHeightAt(position.x, position.z))
+        return false;
+
+    const ClimateAttributes *climate = climateAt(level, position);
+    return climate != nullptr && climate->mRain && isCold(level, position);
+}
+
 bool PrecipitationSystem::isCold(Level &level, const Vector3i &position) {
-    LevelChunk *chunk = level.peekChunkPtr(position.x >> 4, position.z >> 4);
-    if (chunk == nullptr)
-        return false;
+    const std::optional<float> temperature = temperatureAt(level, position);
+    return temperature.has_value() && *temperature < COLD_TEMPERATURE;
+}
 
-    const ClimateAttributes *climate = ClimateAttributes::getForBiome(
-            (int32_t) chunk->getBiomeAt(position.x & 15, position.y, position.z & 15));
-    if (climate == nullptr)
-        return false;
+bool PrecipitationSystem::isWarm(Level &level, const Vector3i &position) {
+    const std::optional<float> temperature = temperatureAt(level, position);
+    return temperature.has_value() && *temperature > COLD_TEMPERATURE;
+}
 
-    float temperature = climate->mTemperature;
-    if (position.y > TEMPERATURE_FALLOFF_START)
-        temperature -= (float) (position.y - TEMPERATURE_FALLOFF_START) * TEMPERATURE_FALLOFF_PER_BLOCK;
-
-    return temperature < COLD_TEMPERATURE;
+int PrecipitationSystem::getSnowAccumulationMinimum(Level &level, const Vector3i &position) {
+    const ClimateAttributes *climate = climateAt(level, position);
+    return climate == nullptr ? 0 : (int) (climate->mSnowAccumulationMin * 8.0f);
 }
 
 void PrecipitationSystem::tickColumn(Level &level, const LevelChunk &chunk, int32_t x, int32_t z) {

@@ -13,10 +13,12 @@
 #include "World/Level/Block/SnowLayerBlock.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Block/Systems/PrecipitationSystem.h"
+#include "World/Level/Block/Systems/RandomTickSystem.h"
 #include "World/Level/BlockTickingQueue.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/LevelGen/Biome/BiomeIds.h"
+#include "World/Level/LightSystem.h"
 #include "World/Level/World.h"
 
 #include <chrono>
@@ -115,6 +117,89 @@ namespace {
                 "a layer on a fence stayed");
     }
 
+    int heightAt(Level &level, const Vector3i &position) {
+        return level.getBlockState(position.x, position.y, position.z).mStates.getInt("height", -1);
+    }
+
+    void randomTick(ServerNetworkHandler &owner, Level &level, const Vector3i &position) {
+        const BlockState state = level.getBlockState(position.x, position.y, position.z);
+        VanillaBlocks::fromIdentifier(state.mName)->onRandomTick(owner, level, position, state);
+    }
+
+    // block light melts a layer at 12 up to 4 at 15, the covered plant back in its place; snow over it stays
+    void checkLightMelting(ServerNetworkHandler &owner, Level &level) {
+        const Vector3i layer(2, 101, 2);
+        level.setBlockState(layer.x, layer.y - 1, layer.z, BlockState("minecraft:stone"));
+        level.setBlockState(layer.x, layer.y, layer.z, snowLayer(6));
+        level.setBlockState(layer.x, layer.y, layer.z + 2, BlockState("minecraft:glowstone"));
+
+        const Vector3i covered(8, 101, 2);
+        level.setBlockState(covered.x, covered.y - 1, covered.z, BlockState("minecraft:grass_block"));
+        level.setBlockState(covered.x, covered.y, covered.z, snowLayer(0));
+        level.setBlockStateAtLayer(covered.x, covered.y, covered.z, 1, BlockState("minecraft:poppy"));
+        level.setBlockState(covered.x + 1, covered.y, covered.z, BlockState("minecraft:glowstone"));
+
+        const Vector3i buried(12, 101, 2);
+        level.setBlockState(buried.x, buried.y - 1, buried.z, BlockState("minecraft:stone"));
+        level.setBlockState(buried.x, buried.y, buried.z, snowLayer(7));
+        level.setBlockState(buried.x, buried.y + 1, buried.z, BlockState("minecraft:snow"));
+        level.setBlockState(buried.x + 1, buried.y, buried.z, BlockState("minecraft:glowstone"));
+        LightSystem::computeBlockLight(level.getChunk(0, 0));
+
+        const int light = RandomTickSystem::getBlockLight(level, layer);
+        require(light >= 12 && light < 15, "the glowstone gave the layer light " + std::to_string(light));
+        randomTick(owner, level, layer);
+        require(heightAt(level, layer) == 6 - (light - 11),
+                "light " + std::to_string(light) + " left a layer of height " + std::to_string(heightAt(level, layer)));
+
+        randomTick(owner, level, covered);
+        require(level.getBlockState(covered.x, covered.y, covered.z).mName == "minecraft:poppy",
+                "the melted layer did not give the poppy its place back");
+        require(level.getBlockStateAtLayer(covered.x, covered.y, covered.z, 1).mName == "minecraft:air",
+                "the poppy stayed in the second layer");
+
+        randomTick(owner, level, buried);
+        require(heightAt(level, buried) == 7, "a layer under a snow block melted");
+    }
+
+    // the weather melts a layer at a time: down to nothing in a warm biome, to the minimum of a cold one
+    void checkWeatherMelting(ServerNetworkHandler &owner, Level &level) {
+        level.setRainingState(false);
+        level.dropChunk(2, 0);
+        LevelChunk &warm = level.insertChunk(LevelChunk(2, 0));
+        warm.setPopulated(true);
+        warm.setBiome((uint32_t) BiomeIds::PLAINS);
+        const Vector3i plains(34, 101, 2);
+        level.setBlockState(plains.x, plains.y - 1, plains.z, BlockState("minecraft:stone"));
+
+        level.getGameRules().setFromString("doweathercycle", "false");
+        level.setBlockState(plains.x, plains.y, plains.z, snowLayer(2));
+        for (int tick = 0; tick < 400; ++tick)
+            randomTick(owner, level, plains);
+        require(heightAt(level, plains) == 2, "the weather melted snow without the weather cycle");
+
+        level.getGameRules().setFromString("doweathercycle", "true");
+        int height = 2;
+        for (int tick = 0; tick < 4000 && height >= 0; ++tick) {
+            randomTick(owner, level, plains);
+            const int next = heightAt(level, plains);
+            require(next >= height - 1, "the weather melted more than a layer at once");
+            height = next;
+        }
+        require(level.getBlockState(plains.x, plains.y, plains.z).mName == "minecraft:air",
+                "the snow of a warm biome never melted away");
+
+        // ice plains keep 2 layers: the weather takes the rest in daylight
+        const Vector3i icePlains(20, 110, 4);
+        level.setBlockState(icePlains.x, icePlains.y - 1, icePlains.z, BlockState("minecraft:stone"));
+        level.setBlockState(icePlains.x, icePlains.y, icePlains.z, snowLayer(5));
+        const bool bright = RandomTickSystem::getFullLight(level, icePlains) > 11;
+        for (int tick = 0; tick < 4000; ++tick)
+            randomTick(owner, level, icePlains);
+        require(heightAt(level, icePlains) == (bright ? 1 : 5),
+                "the weather left an ice plains layer of height " + std::to_string(heightAt(level, icePlains)));
+    }
+
     void run(const std::filesystem::path &directory) {
         ServerNetworkHandler owner("Snow logging", "", 1);
         const auto properties = directory / "test.properties";
@@ -205,6 +290,8 @@ namespace {
 
         checkSupport();
         checkLostSupport(owner, level);
+        checkLightMelting(owner, level);
+        checkWeatherMelting(owner, level);
     }
 }
 
