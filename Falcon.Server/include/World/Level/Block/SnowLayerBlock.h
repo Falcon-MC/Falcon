@@ -10,6 +10,9 @@ public:
 
     static bool matches(const std::string &identifier);
 
+    // whether a layer can rest on `below`: the game checks it before placing or forming one
+    static bool canRestOn(const BlockState &below);
+
     bool canBeReplaced(const BlockState &state) const override;
 
     bool shapesCollisionPerActor() const override {
@@ -21,6 +24,20 @@ public:
     bool staysUnderPlacedActor() const override {
         return true;
     }
+
+    bool canPlaceAt(Level &level, const Vector3i &position, int blockFace) const override;
+
+    // only the block under the layer: the game ignores the other neighbours
+    bool watchesNeighbour(const Vector3i &position, const BlockState &state, const Vector3i *changed) const override;
+
+    void onNeighbourChanged(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                            const BlockState &state) const override;
+
+    void onPlacedInLevel(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                         const BlockState &state) const override;
+
+    void onScheduledUpdate(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                           const BlockState &state) const override;
 
     PlacementMergeResult mergePlacement(Level &level, const Vector3i &clickedPosition, int blockFace,
                                         const Vector3f &clickPosition, Vector3i &position,

@@ -10,6 +10,8 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Inventory/PlayerInventory.h"
 #include "World/Level/Block/BlockPrecipitation.h"
+#include "World/Level/Block/SnowLayerBlock.h"
+#include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Block/Systems/PrecipitationSystem.h"
 #include "World/Level/BlockTickingQueue.h"
 #include "World/Level/Chunk/LevelChunk.h"
@@ -40,6 +42,77 @@ namespace {
         use.mClickPosition = Vector3f(clickX, 0.5f, 0.5f);
         use.mClientInteractPrediction = ItemUsePredictedResult::Success;
         require(BlockActionHandler::placeBlock(owner, player, use), "snow placement was not handled");
+    }
+
+    BlockState withStates(const std::string &name, const std::string &key, const std::string &value) {
+        BlockState state(name);
+        state.mStates = Tag::ofCompound();
+        state.mStates.putString(key, value);
+        return state;
+    }
+
+    BlockState snowLayer(int32_t height) {
+        BlockState state = VanillaBlocks::SNOW_LAYER().toBlockState();
+        state.mStates.putInt("height", height);
+        return state;
+    }
+
+    void checkSupport() {
+        const char *const resting[] = {"minecraft:stone", "minecraft:packed_ice", "minecraft:blue_ice",
+                                       "minecraft:oak_leaves", "minecraft:soul_sand", "minecraft:mud",
+                                       "minecraft:glass", "minecraft:oak_double_slab"};
+        for (const char *name: resting)
+            require(SnowLayerBlock::canRestOn(BlockState(name)), std::string("snow refused ") + name);
+
+        const char *const refused[] = {"minecraft:ice", "minecraft:frosted_ice", "minecraft:barrier",
+                                       "minecraft:oak_fence", "minecraft:glass_pane", "minecraft:iron_bars",
+                                       "minecraft:oak_slab", "minecraft:air", "minecraft:dandelion",
+                                       "minecraft:cobblestone_wall"};
+        for (const char *name: refused)
+            require(!SnowLayerBlock::canRestOn(BlockState(name)), std::string("snow rested on ") + name);
+
+        require(SnowLayerBlock::canRestOn(withStates("minecraft:oak_slab", "minecraft:vertical_half", "top")),
+                "snow refused a top slab");
+        require(SnowLayerBlock::canRestOn(snowLayer(7)), "snow refused a full layer");
+        require(!SnowLayerBlock::canRestOn(snowLayer(3)), "snow rested on a layer that isn't full");
+    }
+
+    // the tick a change under the layer queues
+    void tickLayer(ServerNetworkHandler &owner, Level &level, const Vector3i &position) {
+        const BlockState state = level.getBlockState(position.x, position.y, position.z);
+        const Block *block = VanillaBlocks::fromIdentifier(state.mName);
+        const Vector3i below(position.x, position.y - 1, position.z);
+        const Vector3i side(position.x + 1, position.y, position.z);
+        require(block->watchesNeighbour(position, state, &below), "a layer ignored the block under it");
+        require(!block->watchesNeighbour(position, state, &side), "a layer heard a side neighbour");
+        block->onScheduledUpdate(owner, level, position, state);
+    }
+
+    void checkLostSupport(ServerNetworkHandler &owner, Level &level) {
+        // the support broken under a layer: it falls
+        const Vector3i hanging(12, 101, 12);
+        level.setBlockState(hanging.x, hanging.y, hanging.z, snowLayer(2));
+        level.setBlockState(hanging.x, hanging.y - 1, hanging.z, BlockState("minecraft:air"));
+        level.setBlockState(hanging.x, hanging.y - 2, hanging.z, BlockState("minecraft:stone"));
+        tickLayer(owner, level, hanging);
+        require(level.getBlockState(hanging.x, hanging.y, hanging.z).mName == "minecraft:air",
+                "a layer over air did not fall");
+
+        // a layer on leaves stays: it may rest there
+        const Vector3i onLeaves(13, 101, 12);
+        level.setBlockState(onLeaves.x, onLeaves.y - 1, onLeaves.z, BlockState("minecraft:oak_leaves"));
+        level.setBlockState(onLeaves.x, onLeaves.y, onLeaves.z, snowLayer(0));
+        tickLayer(owner, level, onLeaves);
+        require(level.getBlockState(onLeaves.x, onLeaves.y, onLeaves.z).mName == "minecraft:snow_layer",
+                "a layer on leaves moved");
+
+        // a fence can neither hold the layer nor let it fall: it is removed
+        const Vector3i onFence(14, 101, 12);
+        level.setBlockState(onFence.x, onFence.y - 1, onFence.z, BlockState("minecraft:oak_fence"));
+        level.setBlockState(onFence.x, onFence.y, onFence.z, snowLayer(0));
+        tickLayer(owner, level, onFence);
+        require(level.getBlockState(onFence.x, onFence.y, onFence.z).mName == "minecraft:air",
+                "a layer on a fence stayed");
     }
 
     void run(const std::filesystem::path &directory) {
@@ -129,6 +202,9 @@ namespace {
             }
         }
         require(covered > 0, "falling snow never covered a poppy");
+
+        checkSupport();
+        checkLostSupport(owner, level);
     }
 }
 

@@ -595,8 +595,8 @@ namespace {
         require(StructureMaterials::stopsTopSolidSearch(BlockState("minecraft:stone"), false, false), "stone stops");
         require(StructureMaterials::stopsTopSolidSearch(BlockState("minecraft:wall_sign"), false, false),
                 "wooden signs stop the search");
-        require(!StructureMaterials::stopsTopSolidSearch(BlockState("minecraft:ice"), true, true),
-                "ice has the air material");
+        require(StructureMaterials::stopsTopSolidSearch(BlockState("minecraft:ice"), true, true),
+                "ice has the ice material, solid for the search");
         require(!StructureMaterials::stopsTopSolidSearch(BlockState("minecraft:oak_leaves"), true, false),
                 "leaves are looked through");
         require(StructureMaterials::stopsTopSolidSearch(BlockState("minecraft:oak_leaves"), false, true),
