@@ -1958,6 +1958,11 @@ namespace {
         const auto *timer = cow.getLevelEntity().try_get<TimerComponent>();
         require(timer != nullptr && timer->mStamp == 1234 && timer->mExecuted && timer->mLoaded,
                 "a world change lost the mob's loaded timer");
+
+        cow.getLevelEntity().emplace<TeleportComponent>(TeleportComponent{5});
+        cow.moveToLevel(level);
+        const auto *teleport = cow.getLevelEntity().try_get<TeleportComponent>();
+        require(teleport != nullptr && teleport->mCountdown == 5, "a world change lost the mob's teleport countdown");
     }
 
     void worldDimensionsShareOneRegistry() {
