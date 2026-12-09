@@ -25,7 +25,7 @@
 #include "World/Actor/Movement/ActorMovementTickNeededComponent.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Actor/Movement/BoatMovementInputComponent.h"
-#include "World/Actor/Movement/PlayerPushRequestComponent.h"
+#include "World/Actor/Component/PushActorsRequestComponent.h"
 #include "World/Actor/Movement/PostMoveTravelVelocitySystem.h"
 
 #include "World/Actor/Movement/PreMoveTravelVelocitySystem.h"
@@ -516,11 +516,11 @@ namespace {
         ServerPlayer player(NetworkIdentifier("ride-push", 61), 61);
         player.moveToLevel(first);
         const auto playerEntity = player.getLevelEntity();
-        playerEntity.emplace<PlayerPushRequestComponent>(1, player.getPosition());
+        playerEntity.emplace<PushActorsRequestComponent>(1, player.getPosition());
         player._setVehicleId(0);
-        require(playerEntity.all_of<PlayerPushRequestComponent>(), "a no-op ride update invalidated the pending push");
+        require(playerEntity.all_of<PushActorsRequestComponent>(), "a no-op ride update invalidated the pending push");
         player._setVehicleId(actor.getUniqueId());
-        require(!playerEntity.all_of<PlayerPushRequestComponent>()
+        require(!playerEntity.all_of<PushActorsRequestComponent>()
                         && playerEntity.get<ActorRideComponent>().mState->mVehicleId == actor.getUniqueId(),
                 "a changed ride link kept its pending player push");
     }
@@ -1841,8 +1841,9 @@ namespace {
         const entt::handle created = cow.entity();
         require(!cow.getLevelEntity()
                         && created.all_of<MobFlagComponent, ActorOwnerComponent, ActorLifetimeComponent,
-                                          MobBreedingStateComponent, MobTamingStateComponent, MobBreathingComponent,
-                                          MobDefinitionComponent, MobMovementControlComponent, MobEquipmentComponent>(),
+                                          BreedableComponent, AgeableComponent, MobTamingStateComponent,
+                                          MobBreathingComponent, MobDefinitionComponent, MobMovementControlComponent,
+                                          MobEquipmentComponent>(),
                 "a new mob lacks its class components");
         cow.setAirSupply(7);
         require(created.get<MobBreathingComponent>().mAirSupply == 7, "a mob outside any world wrote no component");
@@ -1877,7 +1878,7 @@ namespace {
             const Vector3f stuck(0.25f, 0.5f, 0.25f);
             actor.makeStuckInBlock(stuck);
             entity.emplace<PostMoveMobAiRequestComponent>(uint64_t{3});
-            entity.emplace<PlayerPushRequestComponent>(int64_t{5}, position);
+            entity.emplace<PushActorsRequestComponent>(int64_t{5}, position);
             entity.emplace<ActorMovementTickNeededComponent>();
             entity.emplace<BoatMovementInputComponent>(int64_t{42});
 
@@ -1887,7 +1888,7 @@ namespace {
                             && actor.getDimension() == DimensionType::Nether && actor.isIn(nether)
                             && !actor.isIn(overworld) && !actor.sharesLevelWith(neighbour),
                     "the dimension component did not follow the level");
-            require(!entity.any_of<PostMoveMobAiRequestComponent, PlayerPushRequestComponent,
+            require(!entity.any_of<PostMoveMobAiRequestComponent, PushActorsRequestComponent,
                                    ActorMovementTickNeededComponent, BoatMovementInputComponent>(),
                     "requests queued in the old dimension survived the change");
             Vector3f taken;

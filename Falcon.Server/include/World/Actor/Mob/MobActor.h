@@ -17,7 +17,8 @@
 #include "World/Actor/Mob/Component/MobBreathingComponent.h"
 #include "World/Actor/Mob/Component/MobDefinitionComponent.h"
 #include "World/Actor/Mob/Component/MobSensorStateComponent.h"
-#include "World/Actor/Mob/Component/MobBreedingStateComponent.h"
+#include "World/Actor/Component/AgeableComponent.h"
+#include "World/Actor/Component/BreedableComponent.h"
 #include "World/Actor/Mob/Component/MobTamingStateComponent.h"
 #include "World/Actor/Mob/Component/MobEquipmentChanged.h"
 #include "World/Actor/Mob/Component/MobEquipmentComponent.h"
@@ -371,7 +372,7 @@ public:
     }
 
     bool isInLove() const {
-        return _breedingState().mLoveTicks > 0;
+        return mBreedableComponent->mLoveTicks > 0;
     }
 
     void finishBreeding(ServerNetworkHandler &owner);
@@ -818,14 +819,6 @@ private:
     void _markComponentsChanged();
     ActorSize _resolveDefinitionSize(const ActorSize &fallback) const;
 
-    MobBreedingStateComponent &_breedingState() {
-        return *mBreedingState;
-    }
-
-    const MobBreedingStateComponent &_breedingState() const {
-        return *mBreedingState;
-    }
-
     void _tickLifecycle(ServerNetworkHandler &owner);
 
     void _tickSensors(ServerNetworkHandler &owner);
@@ -962,7 +955,8 @@ private:
     GoalSelector *mGoalSelector = nullptr;
     bool mTargetAcquired = false;
     bool mTargetEscaped = false;
-    MobBreedingStateComponent *mBreedingState = nullptr;
+    BreedableComponent *mBreedableComponent = nullptr;
+    AgeableComponent *mAgeableComponent = nullptr;
     int32_t mInteractCooldown = 0;
     MobTamingStateComponent *mTamingState = nullptr;
     std::optional<int32_t> mColor;
