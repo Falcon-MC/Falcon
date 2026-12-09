@@ -44,6 +44,8 @@ namespace {
     void run() {
         ServerNetworkHandler owner("ChestPairCommand", "", 1);
         Level &level = owner.getWorlds().getDefault().getOverworld();
+        // a running server owns its levels: without it a placement reaches no block
+        level.setOwner(&owner);
         level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
 
         RecordingOrigin console(&owner);
