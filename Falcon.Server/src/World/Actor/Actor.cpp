@@ -103,6 +103,7 @@ const float Actor::FALL_DAMAGE_THRESHOLD = 3.0f;
 Actor::Actor(uint64_t runtimeId)
         : mRegistry(&unplacedActors()), mEntity(mRegistry->create()), mActorState(_emplaceBaseComponents(runtimeId)),
           mStateVector(&mRegistry->get<StateVectorComponent>(mEntity)),
+          mDataFlags(&mRegistry->get<ActorDataFlagComponent>(mEntity)),
           mActorRotation(&mRegistry->get<ActorRotationComponent>(mEntity)),
           mHeadRotation(&mRegistry->get<ActorHeadRotationComponent>(mEntity)),
           mCollisionState(&mRegistry->get<ActorCollisionStateComponent>(mEntity)),
@@ -130,28 +131,28 @@ void Actor::setOnFire(bool onFire) {
 
 void Actor::setFireTicks(int fireTicks) {
     _combatState().mFireTicks = std::max(0, std::min(fireTicks, 32767));
-    mFlags.set(ActorFlag::OnFire, _combatState().mFireTicks > 0);
+    getFlags().set(ActorFlag::OnFire, _combatState().mFireTicks > 0);
 }
 
 void Actor::extinguish() {
     _combatState().mFireTicks = 0;
-    mFlags.set(ActorFlag::OnFire, false);
+    getFlags().set(ActorFlag::OnFire, false);
 }
 
 bool Actor::tickFire() {
     auto &fireTicks = _combatState().mFireTicks;
     if (fireTicks <= 0) {
-        mFlags.set(ActorFlag::OnFire, false);
+        getFlags().set(ActorFlag::OnFire, false);
         return false;
     }
 
     --fireTicks;
     if (fireTicks <= 0) {
-        mFlags.set(ActorFlag::OnFire, false);
+        getFlags().set(ActorFlag::OnFire, false);
         return false;
     }
 
-    mFlags.set(ActorFlag::OnFire, true);
+    getFlags().set(ActorFlag::OnFire, true);
     return fireTicks % 20 == 0;
 }
 
@@ -166,9 +167,8 @@ Actor::StateBacking *Actor::_emplaceBaseComponents(uint64_t runtimeId) {
     registry.emplace<StateVectorComponent>(mEntity);
     registry.emplace<ActorRotationComponent>(mEntity);
     registry.emplace<ActorHeadRotationComponent>(mEntity);
+    registry.emplace<ActorDataFlagComponent>(mEntity);
     // facade components alias one backing to keep references valid
-    registry.emplace<ActorMetadataComponent>(
-            mEntity, std::shared_ptr<ActorMetadataComponent::State>(backing, &backing->mMetadata));
     registry.emplace<ActorCombatComponent>(
             mEntity, std::shared_ptr<ActorCombatComponent::State>(backing, &backing->mCombat));
     registry.emplace<ActorPortalComponent>(
@@ -182,7 +182,7 @@ Actor::StateBacking *Actor::_emplaceBaseComponents(uint64_t runtimeId) {
 }
 
 void Actor::_emplaceLifetimeComponent() {
-    const auto &backing = mRegistry->get<ActorMetadataComponent>(mEntity).mState;
+    const auto &backing = mRegistry->get<ActorCombatComponent>(mEntity).mState;
     mRegistry->emplace<ActorLifetimeComponent>(
             mEntity, std::shared_ptr<ActorLifetimeComponent::State>(backing, &mActorState->mLifetime));
 }
@@ -256,7 +256,6 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
                   FireworksRocketFlagComponent, MinecartFlagComponent, BoatFlagComponent>(source, mEntity, destination,
                                                                                          entity);
         // the facades share the backing: copies keep every reference valid
-        copyComponent<ActorMetadataComponent>(source, mEntity, destination, entity);
         copyComponent<ActorCombatComponent>(source, mEntity, destination, entity);
         copyComponent<ActorLifetimeComponent>(source, mEntity, destination, entity);
         copyComponent<ActorPortalComponent>(source, mEntity, destination, entity);
@@ -267,6 +266,7 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
         destination.emplace<StateVectorComponent>(entity, *mStateVector);
         destination.emplace<ActorRotationComponent>(entity, *mActorRotation);
         destination.emplace<ActorHeadRotationComponent>(entity, *mHeadRotation);
+        destination.emplace<ActorDataFlagComponent>(entity, *mDataFlags);
         if (mBodyRotation != nullptr)
             destination.emplace<MobBodyRotationComponent>(entity, *mBodyRotation);
         destination.emplace<ActorCollisionStateComponent>(entity, *mCollisionState);
@@ -281,6 +281,7 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
     mRegistry = &destination;
     mEntity = entity;
     mStateVector = &destination.get<StateVectorComponent>(entity);
+    mDataFlags = &destination.get<ActorDataFlagComponent>(entity);
     mActorRotation = &destination.get<ActorRotationComponent>(entity);
     mHeadRotation = &destination.get<ActorHeadRotationComponent>(entity);
     if (mBodyRotation != nullptr)
@@ -748,7 +749,7 @@ bool Actor::tickHunger(int tickDiff, int difficulty, bool naturalRegeneration) {
     }
 
     if (!canSprint())
-        mFlags.set(ActorFlag::Sprinting, false);
+        getFlags().set(ActorFlag::Sprinting, false);
 
     return getFood() != previousFood || getSaturation() != previousSaturation || getExhaustion() != previousExhaustion
            || getHealth() != previousHealth;

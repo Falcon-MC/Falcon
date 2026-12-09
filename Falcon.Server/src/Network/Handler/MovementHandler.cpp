@@ -678,24 +678,26 @@ void MovementHandler::handlePlayerAuthInput(ServerNetworkHandler &owner, const N
     for (const auto &[flag, toggle]: {std::pair{ActorFlag::Swimming, &before.mPlayerToggleSwim},
                                       std::pair{ActorFlag::Gliding, &before.mPlayerToggleGlide}}) {
         const bool wasActive = previous.get(flag);
-        const bool active = flags.get(flag);
+        const bool active = player.getFlags().get(flag);
         if (active != wasActive && !allowPlayerState(*toggle, player, active))
-            flags.set(flag, wasActive);
+            player.getFlags().set(flag, wasActive);
     }
 
-    flags.set(ActorFlag::Emoting, packet.hasInputFlag((int32_t) PlayerAuthInputData::Emoting));
+    // read again: a toggle handler can move the player to another world, which moves its flags
+    ActorFlags &current = player.getFlags();
+    current.set(ActorFlag::Emoting, packet.hasInputFlag((int32_t) PlayerAuthInputData::Emoting));
 
     if (player.hasSimulatedVelocity()) {
-        flags.set(ActorFlag::Crawling, player.isSimulatedCrawling());
+        current.set(ActorFlag::Crawling, player.isSimulatedCrawling());
     } else {
         if (packet.hasInputFlag((int32_t) PlayerAuthInputData::StartCrawling))
-            flags.set(ActorFlag::Crawling, true);
+            current.set(ActorFlag::Crawling, true);
         if (packet.hasInputFlag((int32_t) PlayerAuthInputData::StopCrawling))
-            flags.set(ActorFlag::Crawling, false);
+            current.set(ActorFlag::Crawling, false);
     }
 
-    const bool flagsChanged = flags.getLowBits() != previous.getLowBits()
-                              || flags.getHighBits() != previous.getHighBits();
+    const bool flagsChanged = current.getLowBits() != previous.getLowBits()
+                              || current.getHighBits() != previous.getHighBits();
 
     if (sneaking != previous.get(ActorFlag::Sneaking))
         owner.getScriptEngine().onEntitySneak(player, sneaking);

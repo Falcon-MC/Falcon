@@ -4,6 +4,7 @@
 #include "World/Actor/Actor.h"
 #include "World/Actor/Component/ActorAttributesComponent.h"
 #include "World/Actor/Component/ActorCombatComponent.h"
+#include "World/Actor/Component/ActorDataFlagComponent.h"
 #include "World/Actor/Component/ActorDefinitionIdentifierComponent.h"
 #include "World/Actor/Component/ActorOwnerComponent.h"
 #include "World/Actor/Component/ActorLifetimeComponent.h"
@@ -12,7 +13,6 @@
 #include "World/Actor/Component/GoalSelectorComponent.h"
 #include "World/Actor/Component/MobMovementControlComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
-#include "World/Actor/Component/ActorMetadataComponent.h"
 #include "World/Actor/Component/ActorPortalComponent.h"
 #include "World/Actor/Component/ActorTagsComponent.h"
 #include "World/Actor/Component/ActorRideComponent.h"
@@ -155,77 +155,75 @@ namespace {
     public:
         using ServerActor::ServerActor;
 
+        entt::handle entity() const {
+            return _entity();
+        }
+
         void configure(const Vector3f &rotation) {
             setRotation(rotation);
-            mFlags.set(ActorFlag::Sprinting, true);
+            getFlags().set(ActorFlag::Sprinting, true);
         }
     };
 
     void metadataFollowsTheActor() {
         Level first("metadata-first", 1);
-        std::weak_ptr<ActorMetadataComponent::State> lifetime;
+        MetadataActor actor(10, "test:metadata");
+        const Vector3f initial(10.0f, 20.0f, 30.0f);
+        actor.configure(initial);
+        require(actor.getRotation() == initial && actor.getFlags().get(ActorFlag::Sprinting)
+                        && actor.entity().get<ActorDataFlagComponent>().mFlags.get(ActorFlag::Sprinting),
+                "the accessors did not write the rotation and flag components");
+
+        actor.moveToLevel(first);
+        const auto original = actor.getLevelEntity();
+        auto &movement = original.get<StateVectorComponent>();
+        auto &rotation = original.get<ActorRotationComponent>();
+        auto &head = original.get<ActorHeadRotationComponent>();
+        auto &flags = original.get<ActorDataFlagComponent>().mFlags;
+        require(rotation.mRotationDegree == Vector2f(initial.x, initial.y) && head.mHeadRot == initial.z
+                        && !original.all_of<MobBodyRotationComponent>(),
+                "the rotation components did not hold the pitch, yaw and head yaw");
+        require(&actor.getFlags() == &flags && flags.get(ActorFlag::Sprinting),
+                "the flag accessor did not read the registry's data flag component");
+
+        movement = {Vector3f(1.0f, 64.0f, 1.0f), Vector3f(0.0f, 0.0f, 0.0f)};
+        actor.markMovementSynced();
+        const Vector3f spun(45.0f, 60.0f, 75.0f);
+        rotation.mRotationDegree = Vector2f(spun.x, spun.y);
+        head.mHeadRot = spun.z;
+        actor.setFireTicks(40);
+        require(actor.needsMovementSync(), "changing registry rotation did not mark movement for sync");
+        movement = {movement.mPosition, Vector3f(0.25f, 0.0f, 0.0f)};
+        require(actor.getRotation() == spun && flags.get(ActorFlag::OnFire) && flags.get(ActorFlag::Sprinting),
+                "movement or actor updates did not preserve the registry rotation and flags");
+        const Tag saved = actor.saveNbt();
+        const auto *angles = saved.get("Rotation");
+        require(angles != nullptr && angles->isList() && angles->getList().size() == 2
+                        && angles->getList()[0].asFloat() == spun.y && angles->getList()[1].asFloat() == spun.x,
+                "the registry rotation changed the saved yaw and pitch format");
+
         {
-            MetadataActor actor(10, "test:metadata");
-            const Vector3f initial(10.0f, 20.0f, 30.0f);
-            actor.configure(initial);
-            auto &flags = actor.getFlags();
-            require(actor.getRotation() == initial && flags.get(ActorFlag::Sprinting),
-                    "protected fields bypassed the facade");
+            Level second("metadata-second", 1, 0, DimensionType::Nether);
+            actor.moveToLevel(second);
+            const auto moved = actor.getLevelEntity();
+            require(!original && actor.getRotation() == spun
+                            && moved.get<ActorHeadRotationComponent>().mHeadRot == spun.z
+                            && &actor.getFlags() == &moved.get<ActorDataFlagComponent>().mFlags
+                            && actor.getFlags().get(ActorFlag::OnFire) && actor.getFlags().get(ActorFlag::Sprinting),
+                    "a world change lost the rotation or the flags, or left the accessors on the old entity");
 
-            actor.moveToLevel(first);
-            const auto original = actor.getLevelEntity();
-            auto &movement = original.get<StateVectorComponent>();
-            auto &rotation = original.get<ActorRotationComponent>();
-            auto &head = original.get<ActorHeadRotationComponent>();
-            const auto &metadata = original.get<ActorMetadataComponent>().mState;
-            const auto &backing = original.get<ActorTagsComponent>().mTags;
-            lifetime = metadata;
-            require(rotation.mRotationDegree == Vector2f(initial.x, initial.y) && head.mHeadRot == initial.z
-                            && !original.all_of<MobBodyRotationComponent>(),
-                    "the rotation components did not hold the pitch, yaw and head yaw");
-            require(!backing.owner_before(metadata) && !metadata.owner_before(backing) && &metadata->mFlags == &flags,
-                    "the registry did not share the facade's backing allocation");
-
-            movement = {Vector3f(1.0f, 64.0f, 1.0f), Vector3f(0.0f, 0.0f, 0.0f)};
-            actor.markMovementSynced();
-            const Vector3f spun(45.0f, 60.0f, 75.0f);
-            rotation.mRotationDegree = Vector2f(spun.x, spun.y);
-            head.mHeadRot = spun.z;
-            actor.setFireTicks(40);
-            require(actor.needsMovementSync(), "changing registry rotation did not mark movement for sync");
-            movement = {movement.mPosition, Vector3f(0.25f, 0.0f, 0.0f)};
-            require(actor.getRotation() == spun && flags.get(ActorFlag::OnFire) && flags.get(ActorFlag::Sprinting),
-                    "movement or actor updates did not preserve the registry rotation and flags");
-            const Tag saved = actor.saveNbt();
-            const auto *angles = saved.get("Rotation");
-            require(angles != nullptr && angles->isList() && angles->getList().size() == 2
-                            && angles->getList()[0].asFloat() == spun.y && angles->getList()[1].asFloat() == spun.x,
-                    "the registry rotation changed the saved yaw and pitch format");
-
-            {
-                Level second("metadata-second", 1, 0, DimensionType::Nether);
-                actor.moveToLevel(second);
-                const auto moved = actor.getLevelEntity();
-                require(!original && moved.get<ActorMetadataComponent>().mState == lifetime.lock()
-                                && actor.getRotation() == spun
-                                && moved.get<ActorHeadRotationComponent>().mHeadRot == spun.z
-                                && &actor.getFlags() == &flags,
-                        "a world change lost the rotation or replaced the flag references");
-
-                actor.setDimension(DimensionType::Overworld);
-                require(!moved && actor.getRotation() == spun && &actor.getFlags() == &flags,
-                        "direct detach lost the rotation or replaced the flag references");
-                actor.moveToLevel(second);
-                const auto reattached = actor.getLevelEntity();
-                require(reattached.get<ActorMetadataComponent>().mState == lifetime.lock()
-                                && reattached.get<ActorRotationComponent>().mRotationDegree == Vector2f(spun.x, spun.y),
-                        "reattachment replaced the metadata backing or lost the rotation");
-            }
-            require(!actor.getLevelEntity() && actor.getRotation() == spun && &actor.getFlags() == &flags
-                            && flags.get(ActorFlag::OnFire),
-                    "level teardown lost rotation or flag metadata");
+            actor.setDimension(DimensionType::Overworld);
+            require(!moved && actor.getRotation() == spun && actor.getFlags().get(ActorFlag::OnFire)
+                            && &actor.getFlags() == &actor.entity().get<ActorDataFlagComponent>().mFlags,
+                    "leaving the level lost the rotation or the flags");
+            actor.moveToLevel(second);
+            const auto reattached = actor.getLevelEntity();
+            require(reattached.get<ActorRotationComponent>().mRotationDegree == Vector2f(spun.x, spun.y)
+                            && reattached.get<ActorDataFlagComponent>().mFlags.get(ActorFlag::Sprinting),
+                    "reattachment lost the rotation or the flags");
         }
-        require(lifetime.expired(), "the metadata survived actor destruction");
+        require(!actor.getLevelEntity() && actor.getRotation() == spun && actor.getFlags().get(ActorFlag::OnFire),
+                "level teardown lost the rotation or the flags");
     }
 
     class AttributeEffectActor final : public ServerActor {

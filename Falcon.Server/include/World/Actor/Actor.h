@@ -5,10 +5,10 @@
 #include "World/Actor/Component/AABBDimensionsComponent.h"
 #include "World/Actor/Component/ActorCollisionStateComponent.h"
 #include "World/Actor/Component/ActorCombatComponent.h"
+#include "World/Actor/Component/ActorDataFlagComponent.h"
 #include "World/Actor/Component/ActorHeadRotationComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/Component/ActorLifetimeComponent.h"
-#include "World/Actor/Component/ActorMetadataComponent.h"
 #include "World/Actor/Component/ActorPortalComponent.h"
 #include "World/Actor/Component/ActorRideComponent.h"
 #include "World/Actor/Component/ActorRotationComponent.h"
@@ -240,11 +240,11 @@ public:
     }
 
     ActorFlags &getFlags() {
-        return mFlags;
+        return mDataFlags->mFlags;
     }
 
     const ActorFlags &getFlags() const {
-        return mFlags;
+        return mDataFlags->mFlags;
     }
 
     float getNameplateRenderDistance() const {
@@ -264,7 +264,7 @@ public:
     }
 
     bool isOnFire() const {
-        return mFlags.get(ActorFlag::OnFire);
+        return getFlags().get(ActorFlag::OnFire);
     }
 
     void setOnFire(bool onFire = true);
@@ -719,7 +719,6 @@ private:
     struct StateBacking {
         explicit StateBacking(Actor &actor) : mEffects(actor) {}
 
-        ActorMetadataComponent::State mMetadata;
         ActorCombatComponent::State mCombat;
         ActorLifetimeComponent::State mLifetime;
         ActorPortalComponent::State mPortal;
@@ -736,6 +735,7 @@ private:
     // owned by the facade components, which alias it: references survive a world change
     StateBacking *const mActorState;
     StateVectorComponent *mStateVector;
+    ActorDataFlagComponent *mDataFlags;
     ActorRotationComponent *mActorRotation;
     ActorHeadRotationComponent *mHeadRotation;
     // absent on the actors without a body
@@ -748,7 +748,6 @@ private:
     mutable AABBDimensionsComponent *mNominalDimensions = nullptr;
 
 protected:
-    ActorFlags &mFlags = mActorState->mMetadata.mFlags;
     ActorAttributes &mAttributes = mActorState->mAttributes;
     MobEffectManager &mEffects = mActorState->mEffects;
 };
