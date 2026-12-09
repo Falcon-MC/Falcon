@@ -170,11 +170,11 @@ namespace {
               R"({"damage":3,"scale_damage_with_difficulty":true,"death_message_override":"death.attack.older"})");
         write("unscaled.json", "1.26.70", "test:unscaled_shot",
               R"({"damage":3,"scale_damage_with_difficulty":false,"death_message_override":"death.attack.custom"})");
+        // the arena's server loads its own packs: these come after it
+        Arena arena(directory, "hard");
         BehaviorPack pack;
         pack.mPath = packRoot.string();
         EntityDefinitions::loadPacks({pack});
-
-        Arena arena(directory, "hard");
         MobActor &skeleton = arena.spawn("minecraft:skeleton", Vector3f(0.5f, 100.0f, 0.5f));
         ServerPlayer &player = arena.player(9101);
         ServerPlayer &archer = arena.player(9102);

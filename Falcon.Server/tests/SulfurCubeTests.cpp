@@ -377,6 +377,8 @@ namespace {
         require(archetypeOf(cold) == "cold", "blue ice makes the cube cold");
 
         flood(fixture);
+        // placed blocks reach their placement hooks through the level's server
+        fixture.mLevel.setOwner(&fixture.mOwner);
         cold.setPosition(Vector3f(0.5f, 64.0f, 0.5f));
         cold.setOnGround(true);
         MobTrail trail;

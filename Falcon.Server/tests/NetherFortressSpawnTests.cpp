@@ -154,8 +154,11 @@ namespace {
         ServerNetworkHandler owner("Nether spawning balance", "", 1);
         Level &level = owner.getWorlds().getDefault().getLevel(DimensionType::Nether);
         level.setExperiments({});
+        // the game's own rule (its vanilla_1.16 pack): warped forests in both nether conditions, no density limit
         const SpawnRule *vanilla = findRule(SpawnRules::getRules(level), "minecraft:enderman");
-        require(vanilla != nullptr && vanilla->mConditions.size() == 3,
+        require(vanilla != nullptr && vanilla->mConditions.size() == 4
+                        && vanilla->mConditions[1].mBiomeFilter->get("all_of")->mArray.size() == 2
+                        && vanilla->mConditions[2].mUndergroundDensity < 0,
                 "the enderman rule changed without the experiment");
 
         level.setExperiments({SpawnRules::NETHER_SPAWNING_BALANCE});
@@ -167,10 +170,11 @@ namespace {
                         && warped.mSurfaceDensity == 0 && warped.mUndergroundDensity == 4,
                 "the warped forest enderman condition is not the experiment's");
         require(balanced->mConditions[1].mWeight == 6 && balanced->mConditions[1].mBiomeFilter != nullptr
-                        && balanced->mConditions[1].mBiomeFilter->get("all_of") != nullptr,
-                "the nether enderman condition lost its biome tags");
+                        && balanced->mConditions[1].mBiomeFilter->get("all_of") != nullptr
+                        && balanced->mConditions[1].mBiomeFilter->get("all_of")->mArray.size() == 3,
+                "the nether enderman condition does not leave warped forests out");
         require(SpawnRules::getRules().size() == SpawnRules::getRules(level).size()
-                        && findRule(SpawnRules::getRules(), "minecraft:enderman")->mConditions.size() == 3,
+                        && findRule(SpawnRules::getRules(), "minecraft:enderman")->mConditions[2].mUndergroundDensity < 0,
                 "the experiment changed the game's own rules");
 
         const std::filesystem::path pack = directory / "enderman-pack";
