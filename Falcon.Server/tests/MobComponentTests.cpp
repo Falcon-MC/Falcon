@@ -665,6 +665,42 @@ namespace {
                 "the frog did not navigate toward the surface");
     }
 
+    // every sampled block the search tests, none a target
+    class SampleCountingGoal final : public BaseMoveToBlockGoal {
+    public:
+        explicit SampleCountingGoal(Settings settings) : BaseMoveToBlockGoal(settings) {}
+
+        int32_t mSamples = 0;
+
+    protected:
+        bool isValidTarget(ServerNetworkHandler &owner, MobActor &mob, const Vector3i &position) override {
+            (void) owner;
+            (void) mob;
+            (void) position;
+            ++mSamples;
+            return false;
+        }
+    };
+
+    void moveToBlockRollsEachSampleOnce(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        // ground in five of the nine columns across the range: a roll over the other four finds none
+        for (int32_t x = 0; x <= 4; ++x) {
+            for (int32_t z = -4; z <= 4; ++z)
+                arena.mLevel->setBlockState(x, 99, z, BlockState("minecraft:stone"));
+        }
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 0.5f));
+        BaseMoveToBlockGoal::Settings move;
+        move.mSearchRange = 4;
+        move.mSearchHeight = 2;
+        move.mSearchCount = 200;
+        SampleCountingGoal goal(move);
+        require(!goal.canUse(arena.mOwner, cow), "the counting goal found a target");
+        // one roll each: about 111 samples land on ground; ten rolls each would land nearly all 200
+        require(goal.mSamples > 60 && goal.mSamples < 160,
+                ("a sample rolled more than once, " + std::to_string(goal.mSamples) + " of 200 found ground").c_str());
+    }
+
     void frogMovesOnlyToLandItCanReach(const std::filesystem::path &directory) {
         Arena arena(directory);
         // a pond walled up to y 103, dry stone past its east wall
@@ -1410,6 +1446,7 @@ int main() {
         frogSwallowsPrey(directory);
         aquaticGoalsRunThroughTheRegistry(directory);
         turtleLaysOnSand(directory);
+        moveToBlockRollsEachSampleOnce(directory);
         breedingMobsCanReachEggSitesFromUnderwater(directory);
         frogMovesOnlyToLandItCanReach(directory);
         pathSearchKeepsItsLimits(directory);

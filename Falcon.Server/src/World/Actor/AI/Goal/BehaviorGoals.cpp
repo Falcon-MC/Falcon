@@ -85,6 +85,7 @@
 #include "World/Actor/AI/Goal/PlayerRideTamedGoal.h"
 #include "World/Actor/AI/Goal/RaidGardenGoal.h"
 #include "World/Actor/AI/Goal/RamAttackGoal.h"
+#include "World/Actor/AI/Goal/RandomGroundPosition.h"
 #include "World/Actor/AI/Goal/RandomHoverGoal.h"
 #include "World/Actor/AI/Goal/RandomLookAroundAndSitGoal.h"
 #include "World/Actor/AI/Goal/RandomLookAroundGoal.h"
@@ -1927,6 +1928,8 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         move.mSearchRange = (int32_t) std::clamp(numberOf(component, "search_range_xz", 0.0f), 0.0f, 64.0f);
         move.mSearchHeight = (int32_t) std::clamp(numberOf(component, "search_range_y", 0.0f), 0.0f, 32.0f);
         move.mSearchCount = (int32_t) std::clamp(numberOf(component, "find_valid_position_retries", 1.0f), 1.0f, 32.0f);
+        // the game's dig search is its own: each retry tries up to ten positions
+        move.mSampleRolls = RandomGroundPosition::DEFAULT_ATTEMPTS;
         move.mGoalRadius = std::clamp(numberOf(component, "goal_radius", 2.0f), 0.25f, 4.0f);
 
         SearchAndDigGoal::DigSettings dig;

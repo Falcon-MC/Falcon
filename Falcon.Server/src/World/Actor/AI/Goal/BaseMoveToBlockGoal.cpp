@@ -164,7 +164,7 @@ bool BaseMoveToBlockGoal::findTarget(ServerNetworkHandler &owner, MobActor &mob)
         for (int32_t attempt = 0; attempt < mSettings.mSearchCount; ++attempt) {
             Vector3i ground;
             if (!RandomGroundPosition::find(level, mob, mSettings.mSearchRange, mSettings.mSearchHeight, nullptr,
-                                            moveRandom(), ground))
+                                            moveRandom(), ground, mSettings.mSampleRolls))
                 continue;
             found |= _tryCandidate(owner, mob, origin, Vector3i(ground.x, ground.y - 1, ground.z), best);
         }
