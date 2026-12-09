@@ -405,8 +405,9 @@ bool MobEffectManager::tick(int32_t tickDiff) {
     const float oldMovement = mActor.getAttributes().get("minecraft:movement");
     const int64_t oldFlags = mActor.getFlags().getLowBits();
     const int64_t oldFlags2 = mActor.getFlags().getHighBits();
-    std::vector<int32_t> keys;
-    keys.reserve(_effects().size());
+    // taken out while the tick runs: a nested tick starts from an empty buffer
+    std::vector<int32_t> keys = std::move(mTickKeys);
+    keys.clear();
     for (const auto &entry: _effects())
         keys.push_back(entry.first);
     std::vector<MobEffectId> expired;
@@ -435,6 +436,7 @@ bool MobEffectManager::tick(int32_t tickDiff) {
     }
     for (MobEffectId id: expired)
         remove(id);
+    mTickKeys = std::move(keys);
     return oldHealth != mActor.getHealth() || oldFood != mActor.getFood() || oldSaturation != mActor.getSaturation()
            || oldExhaustion != mActor.getExhaustion() || oldMaxHealth != mActor.getMaxHealth()
            || oldMovement != mActor.getAttributes().get("minecraft:movement")
