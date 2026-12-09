@@ -103,6 +103,8 @@ const float Actor::FALL_DAMAGE_THRESHOLD = 3.0f;
 Actor::Actor(uint64_t runtimeId)
         : mRegistry(&unplacedActors()), mEntity(mRegistry->create()), mActorState(_emplaceBaseComponents(runtimeId)),
           mStateVector(&mRegistry->get<StateVectorComponent>(mEntity)),
+          mActorRotation(&mRegistry->get<ActorRotationComponent>(mEntity)),
+          mHeadRotation(&mRegistry->get<ActorHeadRotationComponent>(mEntity)),
           mCollisionState(&mRegistry->get<ActorCollisionStateComponent>(mEntity)),
           mDimensionType(&mRegistry->get<DimensionTypeComponent>(mEntity)),
           mRuntimeIdComponent(&mRegistry->get<RuntimeIDComponent>(mEntity)),
@@ -162,6 +164,8 @@ Actor::StateBacking *Actor::_emplaceBaseComponents(uint64_t runtimeId) {
     // the runtime id until the server assigns one
     registry.emplace<ActorUniqueIDComponent>(mEntity, (int64_t) runtimeId);
     registry.emplace<StateVectorComponent>(mEntity);
+    registry.emplace<ActorRotationComponent>(mEntity);
+    registry.emplace<ActorHeadRotationComponent>(mEntity);
     // facade components alias one backing to keep references valid
     registry.emplace<ActorMetadataComponent>(
             mEntity, std::shared_ptr<ActorMetadataComponent::State>(backing, &backing->mMetadata));
@@ -181,6 +185,10 @@ void Actor::_emplaceLifetimeComponent() {
     const auto &backing = mRegistry->get<ActorMetadataComponent>(mEntity).mState;
     mRegistry->emplace<ActorLifetimeComponent>(
             mEntity, std::shared_ptr<ActorLifetimeComponent::State>(backing, &mActorState->mLifetime));
+}
+
+void Actor::_emplaceBodyRotationComponent() {
+    mBodyRotation = &mRegistry->emplace<MobBodyRotationComponent>(mEntity, getRotation().y);
 }
 
 template <typename Kind>
@@ -257,6 +265,10 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
         copyComponent<ActorAttributesComponent>(source, mEntity, destination, entity);
         copyComponent<ActorEffectsComponent>(source, mEntity, destination, entity);
         destination.emplace<StateVectorComponent>(entity, *mStateVector);
+        destination.emplace<ActorRotationComponent>(entity, *mActorRotation);
+        destination.emplace<ActorHeadRotationComponent>(entity, *mHeadRotation);
+        if (mBodyRotation != nullptr)
+            destination.emplace<MobBodyRotationComponent>(entity, *mBodyRotation);
         destination.emplace<ActorCollisionStateComponent>(entity, *mCollisionState);
         destination.emplace<AABBDimensionsComponent>(entity, size);
         _copyComponentsTo(entt::handle(destination, entity));
@@ -269,6 +281,10 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
     mRegistry = &destination;
     mEntity = entity;
     mStateVector = &destination.get<StateVectorComponent>(entity);
+    mActorRotation = &destination.get<ActorRotationComponent>(entity);
+    mHeadRotation = &destination.get<ActorHeadRotationComponent>(entity);
+    if (mBodyRotation != nullptr)
+        mBodyRotation = &destination.get<MobBodyRotationComponent>(entity);
     mCollisionState = &destination.get<ActorCollisionStateComponent>(entity);
     mDimensionType = &destination.get<DimensionTypeComponent>(entity);
     mRuntimeIdComponent = &destination.get<RuntimeIDComponent>(entity);

@@ -8,6 +8,7 @@
 #include "World/Actor/Component/ActorOwnerComponent.h"
 #include "World/Actor/Component/ActorLifetimeComponent.h"
 #include "World/Actor/Component/ActorEffectsComponent.h"
+#include "World/Actor/Component/ActorHeadRotationComponent.h"
 #include "World/Actor/Component/GoalSelectorComponent.h"
 #include "World/Actor/Component/MobMovementControlComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
@@ -15,7 +16,9 @@
 #include "World/Actor/Component/ActorPortalComponent.h"
 #include "World/Actor/Component/ActorTagsComponent.h"
 #include "World/Actor/Component/ActorRideComponent.h"
+#include "World/Actor/Component/ActorRotationComponent.h"
 #include "World/Actor/Component/DimensionTypeComponent.h"
+#include "World/Actor/Component/MobBodyRotationComponent.h"
 #include "World/Actor/Mob/Component/PostMoveMobAiRequestComponent.h"
 #include "World/Actor/Misc/ExperienceOrbActor.h"
 #include "World/Actor/Misc/PaintingActor.h"
@@ -153,7 +156,7 @@ namespace {
         using ServerActor::ServerActor;
 
         void configure(const Vector3f &rotation) {
-            mRotation = rotation;
+            setRotation(rotation);
             mFlags.set(ActorFlag::Sprinting, true);
         }
     };
@@ -165,29 +168,34 @@ namespace {
             MetadataActor actor(10, "test:metadata");
             const Vector3f initial(10.0f, 20.0f, 30.0f);
             actor.configure(initial);
-            const auto &rotation = actor.getRotation();
             auto &flags = actor.getFlags();
-            require(rotation == initial && flags.get(ActorFlag::Sprinting), "protected fields bypassed the facade");
+            require(actor.getRotation() == initial && flags.get(ActorFlag::Sprinting),
+                    "protected fields bypassed the facade");
 
             actor.moveToLevel(first);
             const auto original = actor.getLevelEntity();
             auto &movement = original.get<StateVectorComponent>();
+            auto &rotation = original.get<ActorRotationComponent>();
+            auto &head = original.get<ActorHeadRotationComponent>();
             const auto &metadata = original.get<ActorMetadataComponent>().mState;
             const auto &backing = original.get<ActorTagsComponent>().mTags;
             lifetime = metadata;
-            require(!backing.owner_before(metadata) && !metadata.owner_before(backing)
-                            && &metadata->mRotation == &rotation && &metadata->mFlags == &flags,
+            require(rotation.mRotationDegree == Vector2f(initial.x, initial.y) && head.mHeadRot == initial.z
+                            && !original.all_of<MobBodyRotationComponent>(),
+                    "the rotation components did not hold the pitch, yaw and head yaw");
+            require(!backing.owner_before(metadata) && !metadata.owner_before(backing) && &metadata->mFlags == &flags,
                     "the registry did not share the facade's backing allocation");
 
             movement = {Vector3f(1.0f, 64.0f, 1.0f), Vector3f(0.0f, 0.0f, 0.0f)};
             actor.markMovementSynced();
             const Vector3f spun(45.0f, 60.0f, 75.0f);
-            metadata->mRotation = spun;
+            rotation.mRotationDegree = Vector2f(spun.x, spun.y);
+            head.mHeadRot = spun.z;
             actor.setFireTicks(40);
             require(actor.needsMovementSync(), "changing registry rotation did not mark movement for sync");
             movement = {movement.mPosition, Vector3f(0.25f, 0.0f, 0.0f)};
-            require(rotation == spun && flags.get(ActorFlag::OnFire) && flags.get(ActorFlag::Sprinting),
-                    "movement or actor updates did not preserve the registry metadata");
+            require(actor.getRotation() == spun && flags.get(ActorFlag::OnFire) && flags.get(ActorFlag::Sprinting),
+                    "movement or actor updates did not preserve the registry rotation and flags");
             const Tag saved = actor.saveNbt();
             const auto *angles = saved.get("Rotation");
             require(angles != nullptr && angles->isList() && angles->getList().size() == 2
@@ -199,18 +207,22 @@ namespace {
                 actor.moveToLevel(second);
                 const auto moved = actor.getLevelEntity();
                 require(!original && moved.get<ActorMetadataComponent>().mState == lifetime.lock()
-                                && &actor.getRotation() == &rotation && &actor.getFlags() == &flags,
-                        "transfer replaced the metadata references");
+                                && actor.getRotation() == spun
+                                && moved.get<ActorHeadRotationComponent>().mHeadRot == spun.z
+                                && &actor.getFlags() == &flags,
+                        "a world change lost the rotation or replaced the flag references");
 
                 actor.setDimension(DimensionType::Overworld);
-                require(!moved && &actor.getRotation() == &rotation && &actor.getFlags() == &flags,
-                        "direct detach replaced the metadata references");
+                require(!moved && actor.getRotation() == spun && &actor.getFlags() == &flags,
+                        "direct detach lost the rotation or replaced the flag references");
                 actor.moveToLevel(second);
-                require(actor.getLevelEntity().get<ActorMetadataComponent>().mState == lifetime.lock(),
-                        "reattachment replaced the metadata backing");
+                const auto reattached = actor.getLevelEntity();
+                require(reattached.get<ActorMetadataComponent>().mState == lifetime.lock()
+                                && reattached.get<ActorRotationComponent>().mRotationDegree == Vector2f(spun.x, spun.y),
+                        "reattachment replaced the metadata backing or lost the rotation");
             }
-            require(!actor.getLevelEntity() && &actor.getRotation() == &rotation && rotation == spun
-                            && &actor.getFlags() == &flags && flags.get(ActorFlag::OnFire),
+            require(!actor.getLevelEntity() && actor.getRotation() == spun && &actor.getFlags() == &flags
+                            && flags.get(ActorFlag::OnFire),
                     "level teardown lost rotation or flag metadata");
         }
         require(lifetime.expired(), "the metadata survived actor destruction");
@@ -1813,8 +1825,9 @@ namespace {
         const entt::handle outside = actor.entity();
         require(outside && !actor.getLevelEntity() && outside.get<ActorOwnerComponent>().mActor == &actor
                         && outside.all_of<DimensionTypeComponent, ActorCollisionStateComponent,
-                                          StateVectorComponent, ActorTagsComponent>()
-                        && !outside.all_of<ActorLifetimeComponent>(),
+                                          StateVectorComponent, ActorRotationComponent, ActorHeadRotationComponent,
+                                          ActorTagsComponent>()
+                        && !outside.any_of<ActorLifetimeComponent, MobBodyRotationComponent>(),
                 "an actor outside any world has no entity or the wrong components");
         const Vector3f position(1.0f, 2.0f, 3.0f);
         actor.setPosition(position);
@@ -1842,15 +1855,23 @@ namespace {
         require(!cow.getLevelEntity()
                         && created.all_of<MobFlagComponent, ActorOwnerComponent, ActorLifetimeComponent,
                                           MobBreedingStateComponent, MobTamingStateComponent, MobBreathingComponent,
-                                          MobDefinitionComponent, MobMovementControlComponent, MobEquipmentComponent>(),
+                                          MobDefinitionComponent, MobMovementControlComponent, MobEquipmentComponent,
+                                          MobBodyRotationComponent>(),
                 "a new mob lacks its class components");
         cow.setAirSupply(7);
         require(created.get<MobBreathingComponent>().mAirSupply == 7, "a mob outside any world wrote no component");
+        const Vector3f facing(5.0f, 90.0f, 120.0f);
+        cow.setRotation(facing);
+        require(created.get<MobBodyRotationComponent>().mBodyRot == facing.y && cow.getBodyRotation() == facing.y,
+                "a mob's body did not turn with its yaw");
         const auto *const equipment = &cow.getEquipment();
         cow.moveToLevel(level);
         require(!created && cow.getAirSupply() == 7 && &cow.getEquipment() == equipment
                         && cow.getLevelEntity().get<MobBreathingComponent>().mAirSupply == 7,
                 "entering a world lost the mob's components");
+        require(cow.getRotation() == facing
+                        && cow.getLevelEntity().get<MobBodyRotationComponent>().mBodyRot == facing.y,
+                "entering a world lost the mob's rotation or its body yaw");
     }
 
     void worldDimensionsShareOneRegistry() {

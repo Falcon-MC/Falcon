@@ -346,6 +346,7 @@ MobActor::MobActor(uint64_t runtimeId, const std::string &identifier)
     mBreedingState = &entity.emplace<MobBreedingStateComponent>();
     mTamingState = &entity.emplace<MobTamingStateComponent>();
     mBreathing = &entity.emplace<MobBreathingComponent>();
+    _emplaceBodyRotationComponent();
     _addKind<MobFlagComponent>();
 }
 

@@ -1056,7 +1056,8 @@ Tag ServerPlayer::saveNbt(const std::string &levelName) const {
     const Vector3f &motion = getMotion();
     data.put(TAG_POS, floatList(position.x, position.y, position.z));
     data.put(TAG_MOTION, floatList(motion.x, motion.y, motion.z));
-    data.put(TAG_ROTATION, floatList(mRotation.x, mRotation.y, mRotation.z));
+    const Vector3f rotation = getRotation();
+    data.put(TAG_ROTATION, floatList(rotation.x, rotation.y, rotation.z));
 
     data.putFloat(TAG_HEALTH, mAttributes.get("minecraft:health"));
     data.putInt(TAG_AIR, mAirSupply);
@@ -1178,8 +1179,8 @@ void ServerPlayer::loadNbt(const Tag &data, const PacketCodecContext &context) {
     setMotion(Vector3f(listValue(data, TAG_MOTION, 0, 0.0f), listValue(data, TAG_MOTION, 1, 0.0f),
                        listValue(data, TAG_MOTION, 2, 0.0f)));
 
-    mRotation = Vector3f(listValue(data, TAG_ROTATION, 0, 0.0f), listValue(data, TAG_ROTATION, 1, 0.0f),
-                         listValue(data, TAG_ROTATION, 2, 0.0f));
+    setRotation(Vector3f(listValue(data, TAG_ROTATION, 0, 0.0f), listValue(data, TAG_ROTATION, 1, 0.0f),
+                         listValue(data, TAG_ROTATION, 2, 0.0f)));
 
     setDimension(Dimension::fromId(data.getInt("DimensionId", 0)));
 
