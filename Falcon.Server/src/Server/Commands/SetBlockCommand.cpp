@@ -76,6 +76,10 @@ bool SetBlockCommand::placeBlock(ServerNetworkHandler &handler, Level &level, co
     if (mode == "keep" && existing.mName != BlockNames::AIR)
         return false;
 
+    // the game reports no change when the same block, states included, is already there; destroy breaks it first
+    if (mode != "destroy" && existing == state)
+        return false;
+
     if (mode == "destroy" && existing.mName != BlockNames::AIR) {
         BlockActionHandler::destroyBlock(handler, level, position, existing, true, ItemStack::air());
     } else {
