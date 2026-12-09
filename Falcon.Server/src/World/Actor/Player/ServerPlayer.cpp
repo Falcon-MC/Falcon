@@ -525,10 +525,13 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
     if (wasOnFire != victim->isOnFire())
         owner._sendEntityData(*victim);
 
-    damageArmor(owner, *victim, effectiveDamage);
+    // a hit a worn item absorbed never reaches the armor: nothing wears and thorns stay still
+    const bool reachedArmor = result != DamageResult::Absorbed;
+    if (reachedArmor)
+        damageArmor(owner, *victim, effectiveDamage);
 
     int thornsDamage = 0;
-    for (int slot = 0; slot < PlayerInventory::ARMOR_SIZE; ++slot) {
+    for (int slot = 0; reachedArmor && slot < PlayerInventory::ARMOR_SIZE; ++slot) {
         ItemStack armor = victim->getInventory().getArmor(slot);
         const int thorns = ItemEnchantments::getLevel(armor, EnchantmentIds::THORNS);
         if (thorns <= 0)

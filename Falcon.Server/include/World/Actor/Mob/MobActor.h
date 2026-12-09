@@ -216,6 +216,10 @@ public:
         getEquipment().hurtArmor(owner, *this, amount, source);
     }
 
+    bool absorbWithArmorSlot(ServerNetworkHandler &owner, float amount, const ActorDamageSource &source) override {
+        return getEquipment().absorbHit(owner, *this, amount, source);
+    }
+
     bool ignoresMovementSlowdown(const std::string &blockName) const override;
 
     bool burnsInDaylight() const override;

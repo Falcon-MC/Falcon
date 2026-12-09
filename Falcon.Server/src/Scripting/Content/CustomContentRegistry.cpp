@@ -1049,6 +1049,23 @@ void CustomContentRegistry::readItemComponents(CustomItemDefinition &definition,
     if (durability != nullptr && durability->isObject() && durability->get("max_durability") != nullptr)
         definition.mMaxDurability = integer(durability->get("max_durability"));
 
+    // the hits it takes wear it down: the game rejects the component on an item without durability
+    const json::Value *damageAbsorption = components->get("minecraft:damage_absorption");
+    if (damageAbsorption != nullptr && damageAbsorption->isObject()) {
+        const json::Value *causes = damageAbsorption->get("absorbable_causes");
+        if (definition.mMaxDurability <= 0) {
+            LOG_WARN(LogAreaID::Script,
+                     "Ignoring minecraft:damage_absorption of %s: it needs a minecraft:durability with a positive "
+                     "max_durability",
+                     definition.mIdentifier.c_str());
+        } else if (causes != nullptr && causes->isArray()) {
+            for (const std::unique_ptr<json::Value> &cause: causes->mArray) {
+                if (cause->isString() && !cause->string().empty())
+                    definition.mAbsorbableCauses.push_back(cause->string());
+            }
+        }
+    }
+
     const json::Value *enchantable = components->get("minecraft:enchantable");
     if (enchantable != nullptr && enchantable->isObject()) {
         definition.mHasEnchantable = true;
