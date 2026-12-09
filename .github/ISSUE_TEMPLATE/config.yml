@@ -3,6 +3,9 @@ contact_links:
   - name: Report a security vulnerability
     url: https://github.com/Falcon-MC/Falcon/security/advisories/new
     about: Report vulnerabilities privately. Never open a public issue for them.
+  - name: Ask a question
+    url: https://github.com/Falcon-MC/Falcon/discussions/categories/q-a
+    about: Questions about setting up or using Falcon go to Discussions. Issues are for bugs and feature requests.
   - name: Roadmap
     url: https://github.com/orgs/Falcon-MC/projects/1
     about: See what is planned and what is already being worked on.
