@@ -17,7 +17,8 @@ void ClientMovementPredictionSyncPacket::write(BinaryStream &stream, const Packe
     stream.putLFloat(mUnknown1);
     stream.putLFloat(mUnknown2);
     stream.putLFloat(mUnknown3);
-    stream.putUnsignedVarLong(mRuntimeActorId);
+    // the actor unique id, a signed varint
+    stream.putVarLong(mActorUniqueId);
     stream.putBool(mFlying);
 }
 
@@ -33,7 +34,7 @@ void ClientMovementPredictionSyncPacket::read(ReadOnlyBinaryStream &stream, cons
     mUnknown1 = stream.getLFloat();
     mUnknown2 = stream.getLFloat();
     mUnknown3 = stream.getLFloat();
-    mRuntimeActorId = stream.getUnsignedVarLong();
+    mActorUniqueId = stream.getVarLong();
     mFlying = stream.getBool();
 }
 

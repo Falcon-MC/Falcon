@@ -3,7 +3,6 @@
 #include "Protocol/Packet.h"
 
 #include <cstdint>
-#include <optional>
 
 class AnimatePacket : public Packet {
 public:
@@ -39,5 +38,6 @@ public:
     uint64_t mRuntimeActorId;
     float mData;
     std::string mSwingSource;
-    std::optional<uint8_t> mHand;
+    // 0 main hand, 1 off hand
+    uint8_t mHand = 0;
 };

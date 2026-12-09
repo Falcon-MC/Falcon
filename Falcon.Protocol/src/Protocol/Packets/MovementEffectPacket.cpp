@@ -6,15 +6,16 @@ MovementEffectPacket::MovementEffectPacket() = default;
 
 void MovementEffectPacket::write(BinaryStream &stream, const PacketCodecContext &context) const {
     stream.putUnsignedVarLong(mActorRuntimeId);
-    stream.putUnsignedVarInt((uint32_t) (int32_t) mEffectType);
-    stream.putUnsignedVarInt(mDuration);
+    // the game writes the effect type and the duration as signed varints
+    stream.putVarInt((int32_t) mEffectType);
+    stream.putVarInt((int32_t) mDuration);
     stream.putUnsignedVarLong(mTick);
 }
 
 void MovementEffectPacket::read(ReadOnlyBinaryStream &stream, const PacketCodecContext &context) {
     mActorRuntimeId = stream.getUnsignedVarLong();
-    mEffectType = (MovementEffectType) (int32_t) stream.getUnsignedVarInt();
-    mDuration = stream.getUnsignedVarInt();
+    mEffectType = (MovementEffectType) stream.getVarInt();
+    mDuration = (uint32_t) stream.getVarInt();
     mTick = stream.getUnsignedVarLong();
 }
 

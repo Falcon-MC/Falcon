@@ -26,7 +26,7 @@ public:
 
     void handle(const NetworkIdentifier &id, NetworkPacketHandler &handler) const override;
 
-    uint64_t mRuntimeActorId = 0;
+    int64_t mActorUniqueId = 0;
     std::vector<bool> mFlags;
     Vector3f mBoundingBox;
     float mSpeed = 0.0f;
