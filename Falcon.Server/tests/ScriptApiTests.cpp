@@ -975,6 +975,8 @@ system.runTimeout(() => {
     r.inventoryMore = playerInventory.containerType + ":" + playerInventory.private + ":"
         + playerInventory.canBeSiphonedFrom + ":" + playerInventory.restrictToOwner + ":"
         + playerInventory.additionalSlotsPerStrength + ":" + (playerInventory.container.containerRules === undefined);
+    // shulker box contents are the beta's alone
+    r.shulkerStable = String(new ItemStack("red_shulker_box").getComponent("inventory"));
     r.rules = (() => { try { new ItemStack("bundle").getComponent("inventory").container.addItem(new ItemStack("shulker_box"));
         return "ok"; } catch (e) { return e.name + ":" + e.reason; } })();
     const cart = world.getDimension("overworld").getEntities({ type: "minecraft:chest_minecart" })[0];
@@ -3600,6 +3602,7 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         expect(it, "inventoryMore", "inventory:false:false:false:0:true");
         expect(it, "cursorMore", "ok:true:true:true");
         expect(it, "rules", "ContainerRulesError:BannedItem");
+        expect(it, "shulkerStable", "undefined");
         expect(it, "cart", "27:minecart_chest:true:27:7:true");
         expect(it, "blockProperties", "5:true:5:true:true:true");
         expect(it, "blockPropertiesCleared", "undefined");

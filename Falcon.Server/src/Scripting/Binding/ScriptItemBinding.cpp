@@ -1,6 +1,9 @@
 #include "Scripting/Binding/ScriptApi.h"
 #include "Scripting/Binding/ScriptBlockActions.h"
 #include "World/Inventory/VirtualContainer.h"
+#include "World/Level/Block/Inventory/SimpleContainerInventory.h"
+#include "World/Level/Block/Actor/ContainerBlockActor.h"
+#include "World/Level/Block/ContainerBlock.h"
 
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/MobActor.h"
@@ -462,10 +465,36 @@ namespace {
     }
 
     // the bundle's contents live in its NBT: every write goes back to the stack the script holds
+    // a shulker box item keeps its slots under Items, as the block saves them
+    ScriptContainerView shulkerContainer(ScriptApi &api, const std::shared_ptr<ScriptItemData> &item,
+                                         const std::shared_ptr<ItemStack> &shulker) {
+        ScriptContainerView view;
+        auto contents = std::make_shared<SimpleContainerInventory>(ShulkerBoxBlockActor::SIZE);
+        const Tag *items = shulker->mTag.getType() == Tag::Type::Compound ? shulker->mTag.get("Items") : nullptr;
+        if (items != nullptr)
+            contents->loadItems(*items, api.host().getCodecContext());
+        view.mSize = ShulkerBoxBlockActor::SIZE;
+        view.mGet = [contents](int slot) -> const ItemStack & { return contents->getContainerItem(slot); };
+        view.mSet = [item, shulker, contents](int slot, ItemStack stack) {
+            contents->setContainerItem(slot, std::move(stack));
+            if (shulker->mTag.getType() != Tag::Type::Compound)
+                shulker->mTag = Tag::ofCompound();
+            shulker->mTag.put("Items", contents->saveItems());
+            const std::string typeId = item->mTypeId;
+            ScriptApi::readItemStack(*shulker, *item);
+            item->mTypeId = typeId;
+        };
+        return view;
+    }
+
     ScriptContainerView itemContainer(ScriptApi &api, const std::shared_ptr<ScriptItemData> &item) {
         ScriptContainerView view;
         auto bundle = std::make_shared<ItemStack>();
-        if (item == nullptr || !api.toItemStack(*item, *bundle) || !BundleInventory::isBundle(*bundle))
+        if (item == nullptr || !api.toItemStack(*item, *bundle))
+            return view;
+        if (api.isBeta() && ContainerBlock::isShulkerBoxItem(*bundle))
+            return shulkerContainer(api, item, bundle);
+        if (!BundleInventory::isBundle(*bundle))
             return view;
         const PacketCodecContext &context = api.host().getCodecContext();
         auto contents = std::make_shared<std::vector<ItemStack>>(BundleInventory::readContents(*bundle, context));
@@ -1135,7 +1164,12 @@ namespace {
         }
         if (id == "minecraft:inventory") {
             ItemStack stack;
-            return gameStack(api, data, stack) && BundleInventory::isBundle(stack) ? "ItemInventoryComponent" : nullptr;
+            // a shulker box's contents are the beta's alone
+            return gameStack(api, data, stack)
+                                   && (BundleInventory::isBundle(stack)
+                                       || (api.isBeta() && ContainerBlock::isShulkerBoxItem(stack)))
+                           ? "ItemInventoryComponent"
+                           : nullptr;
         }
         return nullptr;
     }
