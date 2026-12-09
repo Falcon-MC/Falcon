@@ -2,7 +2,6 @@
 #include "Scripting/BehaviorPackManager.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/Actor.h"
-#include "World/Actor/Component/ActorAttributesComponent.h"
 #include "World/Actor/Component/ActorCombatComponent.h"
 #include "World/Actor/Component/ActorDataFlagComponent.h"
 #include "World/Actor/Component/ActorDefinitionIdentifierComponent.h"
@@ -15,6 +14,7 @@
 #include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/Component/ActorPortalComponent.h"
 #include "World/Actor/Component/ActorTagsComponent.h"
+#include "World/Actor/Component/AttributesComponent.h"
 #include "World/Actor/Component/BlockMovementSlowdownMultiplierComponent.h"
 #include "World/Actor/Component/ActorRideComponent.h"
 #include "World/Actor/Component/ActorRotationComponent.h"
@@ -244,7 +244,7 @@ namespace {
         using ServerActor::ServerActor;
 
         void configure() {
-            mAttributes = ActorAttributes::createActorDefaults();
+            getAttributes() = ActorAttributes::createActorDefaults();
         }
 
         MobEffectManager &effectManager() {
@@ -254,30 +254,29 @@ namespace {
 
     void attributesAndEffectsFollowTheActor() {
         Level first("attributes-first", 1);
-        std::weak_ptr<ActorAttributes> attributesLifetime;
         std::weak_ptr<MobEffectManager> effectsLifetime;
         {
             AttributeEffectActor actor(10, "test:attributes");
-            auto &attributes = actor.getAttributes();
             auto &effects = actor.effectManager();
             actor.configure();
             Tag data = Tag::ofCompound();
             data.putFloat("MaxHealth", 18.0f);
             data.putFloat("Health", 16.0f);
             actor.loadNbt(data);
-            require(actor.getHealth() == 16.0f && actor.getMaxHealth() == 18.0f && &effects == &actor.getEffects(),
-                    "detached NBT load did not use the facade's attributes and effects");
+            require(actor.getHealth() == 16.0f && actor.getMaxHealth() == 18.0f && &effects == &actor.getEffects()
+                            && !actor.getLevelEntity(),
+                    "detached NBT load did not use the attributes component and the effects facade");
 
             actor.moveToLevel(first);
             const auto original = actor.getLevelEntity();
             const auto &movement = original.get<ActorTagsComponent>().mTags;
-            const auto &registeredAttributes = original.get<ActorAttributesComponent>().mAttributes;
             const auto &registeredEffects = original.get<ActorEffectsComponent>().mEffects;
-            require(!movement.owner_before(registeredAttributes) && !registeredAttributes.owner_before(movement)
-                            && !movement.owner_before(registeredEffects) && !registeredEffects.owner_before(movement)
-                            && registeredAttributes.get() == &attributes && registeredEffects.get() == &effects,
-                    "the registry did not share the facade's attributes and effects backing");
-            attributesLifetime = registeredAttributes;
+            require(&actor.getAttributes() == &original.get<AttributesComponent>().mAttributes
+                            && original.get<AttributesComponent>().mAttributes.get("minecraft:health") == 16.0f,
+                    "the attributes accessor did not read the registry's attributes component");
+            require(!movement.owner_before(registeredEffects) && !registeredEffects.owner_before(movement)
+                            && registeredEffects.get() == &effects,
+                    "the registry did not share the facade's effects backing");
             effectsLifetime = registeredEffects;
 
             {
@@ -293,19 +292,19 @@ namespace {
                 effects.setEventCallback({});
                 const auto moved = actor.getLevelEntity();
                 require(!original && moved && moved.registry() == &second.getActorRegistry()
-                                && moved.get<ActorAttributesComponent>().mAttributes == attributesLifetime.lock()
+                                && &actor.getAttributes() == &moved.get<AttributesComponent>().mAttributes
+                                && actor.getHealth() == 16.0f && actor.getMaxHealth() == 18.0f
                                 && moved.get<ActorEffectsComponent>().mEffects == effectsLifetime.lock(),
-                        "transfer from an effect event replaced the attributes or effect manager");
+                        "transfer from an effect event lost the attributes or replaced the effect manager");
             }
-            require(!actor.getLevelEntity() && &actor.getAttributes() == &attributes && &actor.getEffects() == &effects
-                            && actor.getHealth() == 16.0f && actor.hasEffect(MobEffectId::Invisibility),
+            require(!actor.getLevelEntity() && &actor.getEffects() == &effects && actor.getHealth() == 16.0f
+                            && actor.getMaxHealth() == 18.0f && actor.hasEffect(MobEffectId::Invisibility),
                     "level teardown lost attributes or a running effect");
             require(actor.removeEffect(MobEffectId::Invisibility) && !actor.getFlags().get(ActorFlag::Invisible),
                     "the detached effect manager could not update its owner");
             actor.moveToLevel(first);
         }
-        require(attributesLifetime.expired() && effectsLifetime.expired(),
-                "attributes or effects survived actor destruction");
+        require(effectsLifetime.expired(), "the effects survived actor destruction");
     }
 
     void portalStateFollowsTheActor() {
@@ -602,7 +601,7 @@ namespace {
         require(source.get<ActorRideComponent>().mState.get() == ride && actor.getVehicleId() == 41
                         && &actor.getPassengers() == &ride->mPassengers && ride->mPassengers == std::vector<int64_t>{42},
                 "transfer failure invalidated ride state");
-        require(source.get<ActorAttributesComponent>().mAttributes.get() == attributesReference
+        require(&source.get<AttributesComponent>().mAttributes == attributesReference
                         && source.get<ActorEffectsComponent>().mEffects.get() == effectsReference
                         && &actor.getAttributes() == attributesReference && &actor.getEffects() == effectsReference,
                 "transfer failure invalidated attributes or effects");

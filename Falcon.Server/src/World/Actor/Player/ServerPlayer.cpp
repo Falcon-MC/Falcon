@@ -1059,7 +1059,7 @@ Tag ServerPlayer::saveNbt(const std::string &levelName) const {
     const Vector3f rotation = getRotation();
     data.put(TAG_ROTATION, floatList(rotation.x, rotation.y, rotation.z));
 
-    data.putFloat(TAG_HEALTH, mAttributes.get("minecraft:health"));
+    data.putFloat(TAG_HEALTH, getAttributes().get("minecraft:health"));
     data.putInt(TAG_AIR, mAirSupply);
     mWardenSpawnTracker.save(data);
     data.putString(TAG_LEVEL, levelName);
@@ -1185,7 +1185,7 @@ void ServerPlayer::loadNbt(const Tag &data, const PacketCodecContext &context) {
     setDimension(Dimension::fromId(data.getInt("DimensionId", 0)));
 
     const float storedHealth = data.getFloat(TAG_HEALTH, 20.0f);
-    mAttributes.set("minecraft:health", storedHealth);
+    getAttributes().set("minecraft:health", storedHealth);
     mAirSupply = std::clamp(data.getInt(TAG_AIR, MAX_AIR_SUPPLY), -20, MAX_AIR_SUPPLY);
     mGameType = data.getInt(TAG_GAME_MODE, mGameType);
     mTimeSinceRest = data.getInt(TAG_TIME_SINCE_REST, mTimeSinceRest);
@@ -1277,7 +1277,7 @@ void ServerPlayer::loadNbt(const Tag &data, const PacketCodecContext &context) {
             addEffect(effect);
         }
     }
-    mAttributes.setClamped("minecraft:health", storedHealth);
+    getAttributes().setClamped("minecraft:health", storedHealth);
 }
 
 // FilterProfanity defaults to true; a debug timeout counts only above 0
