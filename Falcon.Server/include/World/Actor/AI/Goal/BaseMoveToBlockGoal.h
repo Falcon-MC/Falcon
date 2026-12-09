@@ -18,6 +18,9 @@ public:
         int32_t mSearchHeight = 0;
         // random ground positions tried; 0 scans the box ring by ring from the mob
         int32_t mSearchCount = 0;
+        // rolls behind each of those positions: the game's move-to-block goals roll once, a roll with no ground in
+        // its column is a position lost
+        int32_t mSampleRolls = 1;
         float mGoalRadius = 0.0f;
         // a stuck walk ends the goal and holds it off for these ticks; 0 only repaths
         int32_t mGiveUpTicks = 0;
