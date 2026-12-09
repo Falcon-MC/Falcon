@@ -1,4 +1,5 @@
 #include "Scripting/ScriptEngine.h"
+#include "World/Inventory/VirtualContainer.h"
 
 #include <algorithm>
 
@@ -1875,6 +1876,61 @@ void ScriptEngine::onPortalActivate(const Level &level, const Vector3i &position
         if (player != nullptr)
             JS_SetPropertyStr(ctx, event, "player", api.makePlayer(*player));
     });
+}
+
+void ScriptEngine::onVirtualContainerItemChange(ServerPlayer &player,
+                                                const std::shared_ptr<VirtualContainer> &container, int slot,
+                                                const ItemStack &before, const ItemStack &after) {
+    for (std::unique_ptr<ScriptApi> &api: mApis) {
+        if (api.get() != container->getOwner() || !api->hasSubscribers("after.virtualContainerItemChange"))
+            continue;
+        _arm();
+        JSContext *ctx = api->context();
+        JSValue event = api->makeEvent("WorldAfterEvents.virtualContainerItemChange");
+        JS_SetPropertyStr(ctx, event, "container", api->virtualContainerObject(container));
+        JS_SetPropertyStr(ctx, event, "player", api->makePlayer(player));
+        JS_SetPropertyStr(ctx, event, "slot", JS_NewInt32(ctx, slot));
+        if (!before.isAir() && before.mDefinition != nullptr)
+            JS_SetPropertyStr(ctx, event, "beforeItemStack", api->makeItem(before));
+        if (!after.isAir() && after.mDefinition != nullptr)
+            JS_SetPropertyStr(ctx, event, "itemStack", api->makeItem(after));
+        ScriptApi &owner = *api;
+        api->emitFiltered("after.virtualContainerItemChange", event,
+                          [&](JSValueConst options) { return owner.acceptsVirtualContainer(options, *container); });
+        _pumpJobs();
+    }
+}
+
+void ScriptEngine::onVirtualContainerClose(ServerPlayer &player, const std::shared_ptr<VirtualContainer> &container,
+                                           VirtualContainerCloseReason reason) {
+    static const char *const REASONS[] = {"PlayerClosed",     "PlayerDied",   "PlayerLeft",
+                                          "PlayerSpectating", "ServerClosed", "UserBusy"};
+    for (std::unique_ptr<ScriptApi> &api: mApis) {
+        if (api.get() != container->getOwner())
+            continue;
+        if (api->hasSubscribers("after.virtualContainerClose")) {
+            _arm();
+            JSContext *ctx = api->context();
+            JSValue event = api->makeEvent("WorldAfterEvents.virtualContainerClose");
+            JS_SetPropertyStr(ctx, event, "container", api->virtualContainerObject(container));
+            JSValue items = JS_NewArray(ctx);
+            for (int slot = 0; slot < container->getContainerSize(); ++slot) {
+                const ItemStack &item = container->getContainerItem(slot);
+                JS_SetPropertyUint32(ctx, items, (uint32_t) slot,
+                                     item.isAir() || item.mDefinition == nullptr ? JS_UNDEFINED : api->makeItem(item));
+            }
+            JS_SetPropertyStr(ctx, event, "items", items);
+            JS_SetPropertyStr(ctx, event, "player", api->makePlayer(player));
+            JS_SetPropertyStr(ctx, event, "reason", JS_NewString(ctx, REASONS[(size_t) reason]));
+            ScriptApi &owner = *api;
+            api->emitFiltered("after.virtualContainerClose", event,
+                              [&](JSValueConst options) { return owner.acceptsVirtualContainer(options, *container); });
+            _pumpJobs();
+        }
+        // no screen shows it any more: its events no longer need the object the pack opened it with
+        if (mHost != nullptr && mHost->getVirtualContainerViewers(*container).empty())
+            api->forgetVirtualContainer(container.get());
+    }
 }
 
 void ScriptEngine::onPlayerEmote(ServerPlayer &player, const std::string &personaPieceId) {

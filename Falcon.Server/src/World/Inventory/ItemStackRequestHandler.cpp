@@ -312,7 +312,8 @@ namespace {
         }
         if (container == ContainerSlotType::LevelEntity || container == ContainerSlotType::HorseEquip
             || container == ContainerSlotType::Barrel || container == ContainerSlotType::ShulkerBox
-            || container == ContainerSlotType::CrafterBlockContainer) {
+            || container == ContainerSlotType::CrafterBlockContainer
+            || container == ContainerSlotType::VirtualContainer) {
             const int index = context.mOpenContainer == nullptr
                                       ? -1 : context.mOpenContainer->getNetworkSlotIndex(container, slot);
             return index >= 0 && (size_t) index < context.mContainerSlots.size()
@@ -2248,7 +2249,8 @@ ItemStackResponseEntry ItemStackRequestHandler::execute(
             || slot.mContainerName.mContainer == ContainerSlotType::Barrel
             || slot.mContainerName.mContainer == ContainerSlotType::ShulkerBox
             || slot.mContainerName.mContainer == ContainerSlotType::CrafterBlockContainer
-            || slot.mContainerName.mContainer == ContainerSlotType::LabTableInput) {
+            || slot.mContainerName.mContainer == ContainerSlotType::LabTableInput
+            || slot.mContainerName.mContainer == ContainerSlotType::VirtualContainer) {
             const int index = openContainer == nullptr
                                       ? -1 : openContainer->getNetworkSlotIndex(slot.mContainerName.mContainer, slot.mSlot);
             if (index < 0 || (size_t) index >= context.mContainerSlots.size())

@@ -140,6 +140,7 @@
 #include "Protocol/Packets/SetHealthPacket.h"
 #include "Protocol/BlockStateHasher.h"
 #include "Protocol/Packets/ContainerClosePacket.h"
+#include "Protocol/Packets/VirtualContainerClosePacket.h"
 #include "Protocol/Packets/CompletedUsingItemPacket.h"
 #include "Protocol/Packets/CraftingDataPacket.h"
 #include "Protocol/Packets/CraftingEventPacket.h"
@@ -3580,6 +3581,16 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const ContainerCl
     player->markActive(mCurrentTick);
 
     InventoryHandler::handleContainerClose(*player, packet);
+}
+
+// the client tells it closed the screen, by itself or as asked; a request is the server's to send
+void ServerNetworkHandler::handle(const NetworkIdentifier &id, const VirtualContainerClosePacket &packet) {
+    ServerPlayer *player = _getPlayer(id);
+    if (player == nullptr || !player->isSpawned() || packet.mKind == VirtualContainerCloseKind::Request)
+        return;
+
+    player->markActive(mCurrentTick);
+    player->getInventoryManager().onClientCloseVirtualContainer(packet.mSessionId, packet.mCause);
 }
 
 void ServerNetworkHandler::handle(const NetworkIdentifier &id, const PacketViolationWarningPacket &packet) {

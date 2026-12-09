@@ -38,6 +38,7 @@ class ServerPlayer;
 class ServerActor;
 class CommandOrigin;
 class ScriptCustomCommand;
+class VirtualContainer;
 
 // what the running script may touch: early execution before startup ends, restricted inside before events
 enum class ScriptPrivilege { Normal, Early, Restricted };
@@ -564,6 +565,21 @@ public:
         return mPrimitiveShapes;
     }
 
+    JSValue virtualContainerManager() const {
+        return mVirtualContainerManager;
+    }
+
+    // the VirtualContainer object the pack opened the container with, so its events hand out that same object
+    JSValue virtualContainerObject(const std::shared_ptr<VirtualContainer> &container);
+
+    void rememberVirtualContainer(const VirtualContainer *container, JSValueConst object);
+
+    // no screen shows it any more: the object is the pack's alone to keep
+    void forgetVirtualContainer(const VirtualContainer *container);
+
+    // VirtualContainerEventOptions: containers names it, or the options name none
+    bool acceptsVirtualContainer(JSValueConst options, const VirtualContainer &container);
+
     void emitProjectileHitBlock(ServerActor &projectile, int32_t x, int32_t y, int32_t z, const Vector3f &from,
                                 const Vector3f &to);
 
@@ -778,6 +794,8 @@ private:
 
     void _bindAimAssist();
 
+    void _bindVirtualContainers();
+
     void _runQueuedCommands();
 
     void _freeQueuedCommand(QueuedCommand &command);
@@ -895,6 +913,8 @@ private:
     JSValue mLootTableManager = JS_UNDEFINED;
     JSValue mSoundDefinitionRegistry = JS_UNDEFINED;
     JSValue mPrimitiveShapes = JS_UNDEFINED;
+    JSValue mVirtualContainerManager = JS_UNDEFINED;
+    std::unordered_map<const VirtualContainer *, JSValue> mVirtualContainerObjects;
     std::vector<std::shared_ptr<ScriptSoundState>> mTrackedSounds;
 
     std::unordered_map<std::string, std::vector<JSValue>> mSubscribers;
