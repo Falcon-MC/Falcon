@@ -1,31 +1,108 @@
 #include "Protocol/Packets/LegacyTelemetryEventPacket.h"
 
+#include "Core/Utility/BinaryDataException.h"
 #include "Protocol/NetworkPacketHandler.h"
+
+#include <string>
 
 namespace {
 
-    int32_t toPayloadType(EventDataType type) {
+    // the event data is its own variant: Falcon fills the first nine, the others go as the empty one
+    namespace Payload {
+        constexpr uint32_t Achievement = 0;
+        constexpr uint32_t Interaction = 1;
+        constexpr uint32_t PortalCreated = 2;
+        constexpr uint32_t PortalUsed = 3;
+        constexpr uint32_t MobKilled = 4;
+        constexpr uint32_t CauldronUsed = 5;
+        constexpr uint32_t PlayerDied = 6;
+        constexpr uint32_t BossKilled = 7;
+        constexpr uint32_t SlashCommand = 8;
+        constexpr uint32_t MobBorn = 9;
+        constexpr uint32_t PoiCauldronUsed = 10;
+        constexpr uint32_t ComposterUsed = 11;
+        constexpr uint32_t BellUsed = 12;
+        constexpr uint32_t ActorDefinition = 13;
+        constexpr uint32_t RaidUpdate = 14;
+        constexpr uint32_t TargetBlockHit = 15;
+        constexpr uint32_t PiglinBarter = 16;
+        constexpr uint32_t CopperWaxedOrUnwaxed = 17;
+        constexpr uint32_t CodeBuilderRuntimeAction = 18;
+        constexpr uint32_t CodeBuilderScoreboard = 19;
+        constexpr uint32_t ItemUsed = 20;
+        constexpr uint32_t Empty = 21;
+    }
+
+    uint32_t toPayloadType(EventDataType type) {
         switch (type) {
             case EventDataType::AchievementAwarded:
-                return 0;
+                return Payload::Achievement;
             case EventDataType::EntityInteract:
-                return 1;
+                return Payload::Interaction;
             case EventDataType::PortalBuilt:
-                return 2;
+                return Payload::PortalCreated;
             case EventDataType::PortalUsed:
-                return 3;
+                return Payload::PortalUsed;
             case EventDataType::MobKilled:
-                return 4;
+                return Payload::MobKilled;
             case EventDataType::CauldronUsed:
-                return 5;
+                return Payload::CauldronUsed;
             case EventDataType::PlayerDied:
-                return 6;
+                return Payload::PlayerDied;
             case EventDataType::BossKilled:
-                return 7;
+                return Payload::BossKilled;
             case EventDataType::SlashCommandExecuted:
-                return 8;
+                return Payload::SlashCommand;
             default:
-                return 0;
+                return Payload::Empty;
+        }
+    }
+
+    // payloads Falcon does not keep: read past their fields
+    void skipPayload(ReadOnlyBinaryStream &stream, uint32_t payload) {
+        switch (payload) {
+            case Payload::MobBorn:
+                stream.getVarInt();
+                stream.getVarInt();
+                stream.getUnsignedVarInt();
+                break;
+            case Payload::PoiCauldronUsed:
+            case Payload::ComposterUsed:
+                stream.getUnsignedVarInt();
+                stream.getVarInt();
+                break;
+            case Payload::BellUsed:
+            case Payload::TargetBlockHit:
+            case Payload::CopperWaxedOrUnwaxed:
+                stream.getVarInt();
+                break;
+            case Payload::ActorDefinition:
+            case Payload::CodeBuilderRuntimeAction:
+                stream.getString();
+                break;
+            case Payload::RaidUpdate:
+                stream.getVarInt();
+                stream.getVarInt();
+                stream.getBool();
+                break;
+            case Payload::PiglinBarter:
+                stream.getVarInt();
+                stream.getBool();
+                break;
+            case Payload::CodeBuilderScoreboard:
+                stream.getString();
+                stream.getVarInt();
+                break;
+            case Payload::ItemUsed:
+                stream.getLShort();
+                stream.getLInt();
+                stream.getLInt();
+                stream.getLInt();
+                break;
+            case Payload::Empty:
+                break;
+            default:
+                throw BinaryDataException("Invalid telemetry event payload " + std::to_string(payload));
         }
     }
 
@@ -62,73 +139,57 @@ void LegacyTelemetryEventPacket::write(BinaryStream &stream, const PacketCodecCo
     stream.putVarLong(mUniqueActorId);
     stream.putVarInt((int32_t) mEventData.mType);
     stream.putBool(mUsePlayerId);
-    stream.putUnsignedVarInt((uint32_t) toPayloadType(mEventData.mType));
 
-    switch (mEventData.mType) {
-        case EventDataType::AchievementAwarded:
-            stream.putVarInt(mEventData.mAchievementId);
+    const uint32_t payload = toPayloadType(mEventData.mType);
+    stream.putUnsignedVarInt(payload);
+
+    switch (payload) {
+        case Payload::Achievement:
+            stream.putUnsignedVarInt((uint32_t) mEventData.mAchievementId);
             break;
-        case EventDataType::EntityInteract:
-            stream.putVarInt(mEventData.mInteractionType);
+        case Payload::Interaction:
+            stream.putVarLong(mEventData.mInteractedActorId);
+            stream.putUnsignedVarInt((uint32_t) mEventData.mInteractionType);
             stream.putVarInt(mEventData.mLegacyActorTypeId);
             stream.putVarInt(mEventData.mActorVariant);
-            stream.putByte((unsigned char) mEventData.mPaletteColor);
+            stream.putUnsignedVarInt((uint32_t) mEventData.mPaletteColor);
             break;
-        case EventDataType::PortalBuilt:
+        case Payload::PortalCreated:
             stream.putVarInt(mEventData.mDimensionId);
             break;
-        case EventDataType::PortalUsed:
+        case Payload::PortalUsed:
             stream.putVarInt(mEventData.mFromDimensionId);
             stream.putVarInt(mEventData.mToDimensionId);
             break;
-        case EventDataType::MobKilled:
+        case Payload::MobKilled:
             stream.putVarLong(mEventData.mKillerUniqueActorId);
             stream.putVarLong(mEventData.mVictimUniqueActorId);
+            stream.putVarInt(mEventData.mInstigatorChildActorType);
             stream.putVarInt(mEventData.mActorDamageCause);
             stream.putVarInt(mEventData.mVillagerTradeTier);
             stream.putString(mEventData.mVillagerDisplayName);
             break;
-        case EventDataType::CauldronUsed:
-            stream.putUnsignedVarInt((uint32_t) mEventData.mPotionId);
-            stream.putVarInt(mEventData.mColor);
+        case Payload::CauldronUsed:
+            stream.putUnsignedVarInt((uint32_t) mEventData.mColor);
+            stream.putVarInt(mEventData.mPotionId);
             stream.putVarInt(mEventData.mFillLevel);
             break;
-        case EventDataType::PlayerDied:
+        case Payload::PlayerDied:
             stream.putVarInt(mEventData.mAttackerActorId);
+            stream.putVarInt(mEventData.mInstigatorMobVariant);
             stream.putVarInt(mEventData.mActorDamageCause);
+            stream.putBool(mEventData.mDiedInRaid);
             break;
-        case EventDataType::BossKilled:
+        case Payload::BossKilled:
             stream.putVarLong(mEventData.mBossUniqueActorId);
             stream.putVarInt(mEventData.mPlayerPartySize);
             stream.putVarInt(mEventData.mBossActorType);
             break;
-        case EventDataType::AgentCommand:
-            stream.putVarInt((int32_t) mEventData.mAgentResult);
-            stream.putVarInt(mEventData.mAgentDataValue);
-            stream.putString(mEventData.mAgentCommand);
-            stream.putString(mEventData.mAgentDataKey);
-            stream.putString(mEventData.mAgentOutput);
-            break;
-        case EventDataType::AgentCreated:
-            break;
-        case EventDataType::PatternRemoved:
-            stream.putVarInt(mEventData.mPatternItemId);
-            stream.putVarInt(mEventData.mPatternAuxValue);
-            stream.putVarInt(mEventData.mPatternsSize);
-            stream.putVarInt(mEventData.mPatternIndex);
-            stream.putVarInt(mEventData.mPatternColor);
-            break;
-        case EventDataType::SlashCommandExecuted:
+        case Payload::SlashCommand:
             stream.putVarInt(mEventData.mSlashSuccessCount);
             stream.putVarInt(mEventData.mSlashErrorCount);
             stream.putString(mEventData.mSlashCommandName);
             stream.putString(joinBySemicolon(mEventData.mSlashOutputMessages));
-            break;
-        case EventDataType::FishBucketed:
-            stream.putVarInt(mEventData.mFishPattern);
-            stream.putVarInt(mEventData.mFishPreset);
-            stream.putVarInt(mEventData.mFishBucketedActorType);
-            stream.putBool(mEventData.mFishReleaseEvent);
             break;
         default:
             break;
@@ -140,75 +201,58 @@ void LegacyTelemetryEventPacket::read(ReadOnlyBinaryStream &stream, const Packet
     mEventData = EventData();
     mEventData.mType = (EventDataType) stream.getVarInt();
     mUsePlayerId = stream.getBool();
-    stream.getUnsignedVarInt();
 
-    switch (mEventData.mType) {
-        case EventDataType::AchievementAwarded:
-            mEventData.mAchievementId = stream.getVarInt();
+    const uint32_t payload = stream.getUnsignedVarInt();
+    switch (payload) {
+        case Payload::Achievement:
+            mEventData.mAchievementId = (int32_t) stream.getUnsignedVarInt();
             break;
-        case EventDataType::EntityInteract:
-            mEventData.mInteractionType = stream.getVarInt();
+        case Payload::Interaction:
+            mEventData.mInteractedActorId = stream.getVarLong();
+            mEventData.mInteractionType = (int32_t) stream.getUnsignedVarInt();
             mEventData.mLegacyActorTypeId = stream.getVarInt();
             mEventData.mActorVariant = stream.getVarInt();
-            mEventData.mPaletteColor = stream.getByte();
+            mEventData.mPaletteColor = (int32_t) stream.getUnsignedVarInt();
             break;
-        case EventDataType::PortalBuilt:
+        case Payload::PortalCreated:
             mEventData.mDimensionId = stream.getVarInt();
             break;
-        case EventDataType::PortalUsed:
+        case Payload::PortalUsed:
             mEventData.mFromDimensionId = stream.getVarInt();
             mEventData.mToDimensionId = stream.getVarInt();
             break;
-        case EventDataType::MobKilled:
+        case Payload::MobKilled:
             mEventData.mKillerUniqueActorId = stream.getVarLong();
             mEventData.mVictimUniqueActorId = stream.getVarLong();
+            mEventData.mInstigatorChildActorType = stream.getVarInt();
             mEventData.mActorDamageCause = stream.getVarInt();
             mEventData.mVillagerTradeTier = stream.getVarInt();
             mEventData.mVillagerDisplayName = stream.getString();
             break;
-        case EventDataType::CauldronUsed:
+        case Payload::CauldronUsed:
+            mEventData.mColor = (int32_t) stream.getUnsignedVarInt();
             mEventData.mPotionId = stream.getVarInt();
-            mEventData.mColor = stream.getVarInt();
             mEventData.mFillLevel = stream.getVarInt();
             break;
-        case EventDataType::PlayerDied:
+        case Payload::PlayerDied:
             mEventData.mAttackerActorId = stream.getVarInt();
+            mEventData.mInstigatorMobVariant = stream.getVarInt();
             mEventData.mActorDamageCause = stream.getVarInt();
+            mEventData.mDiedInRaid = stream.getBool();
             break;
-        case EventDataType::BossKilled:
+        case Payload::BossKilled:
             mEventData.mBossUniqueActorId = stream.getVarLong();
             mEventData.mPlayerPartySize = stream.getVarInt();
             mEventData.mBossActorType = stream.getVarInt();
             break;
-        case EventDataType::AgentCommand:
-            mEventData.mAgentResult = (AgentResult) stream.getVarInt();
-            mEventData.mAgentDataValue = stream.getVarInt();
-            mEventData.mAgentCommand = stream.getString();
-            mEventData.mAgentDataKey = stream.getString();
-            mEventData.mAgentOutput = stream.getString();
-            break;
-        case EventDataType::AgentCreated:
-            break;
-        case EventDataType::PatternRemoved:
-            mEventData.mPatternItemId = stream.getVarInt();
-            mEventData.mPatternAuxValue = stream.getVarInt();
-            mEventData.mPatternsSize = stream.getVarInt();
-            mEventData.mPatternIndex = stream.getVarInt();
-            mEventData.mPatternColor = stream.getVarInt();
-            break;
-        case EventDataType::SlashCommandExecuted:
+        case Payload::SlashCommand:
             mEventData.mSlashSuccessCount = stream.getVarInt();
             mEventData.mSlashErrorCount = stream.getVarInt();
             mEventData.mSlashCommandName = stream.getString();
             mEventData.mSlashOutputMessages = splitBySemicolon(stream.getString());
             break;
-        case EventDataType::FishBucketed:
-            mEventData.mFishPattern = stream.getVarInt();
-            mEventData.mFishPreset = stream.getVarInt();
-            mEventData.mFishBucketedActorType = stream.getVarInt();
-            mEventData.mFishReleaseEvent = stream.getBool();
-            break;
         default:
+            skipPayload(stream, payload);
             break;
     }
 }
