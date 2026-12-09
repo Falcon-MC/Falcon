@@ -1841,8 +1841,9 @@ namespace {
         const entt::handle created = cow.entity();
         require(!cow.getLevelEntity()
                         && created.all_of<MobFlagComponent, ActorOwnerComponent, ActorLifetimeComponent,
-                                          MobBreedingStateComponent, MobTamingStateComponent, MobBreathingComponent,
-                                          MobDefinitionComponent, MobMovementControlComponent, MobEquipmentComponent>(),
+                                          BreedableComponent, AgeableComponent, MobTamingStateComponent,
+                                          MobBreathingComponent, MobDefinitionComponent, MobMovementControlComponent,
+                                          MobEquipmentComponent>(),
                 "a new mob lacks its class components");
         cow.setAirSupply(7);
         require(created.get<MobBreathingComponent>().mAirSupply == 7, "a mob outside any world wrote no component");
