@@ -5,7 +5,6 @@
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/Actor/ChestBlockActor.h"
 #include "World/Level/Block/BlockPaletteRegistry.h"
-#include "World/Level/Block/BlockSupport.h"
 #include "World/Level/Level.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/ServerNetworkHandler.h"
@@ -73,7 +72,8 @@ bool SetBlockCommand::placeBlock(ServerNetworkHandler &handler, Level &level, co
 
     const BlockState existing = level.getBlockState(position.x, position.y, position.z);
 
-    if (mode == "keep" && !BlockSupport::isReplaceable(existing))
+    // keep places into air only: grass, water or a snow layer stay
+    if (mode == "keep" && existing.mName != BlockNames::AIR)
         return false;
 
     if (mode == "destroy" && existing.mName != BlockNames::AIR) {

@@ -150,8 +150,9 @@ bool FillCommand::execute(CommandOrigin &sender, const std::vector<std::string> 
             level->scheduleFluidTick(entry.first, 1);
     }
 
+    // the game fails with its usual count: "0 blocks filled"
     if (placed.empty()) {
-        sender.sendTranslation("commands.fill.failed", {});
+        sender.sendTranslation("commands.fill.success", {"0"});
         return false;
     }
 
