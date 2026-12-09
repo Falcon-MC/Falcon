@@ -471,11 +471,10 @@ void DefinitionProjectileActor::launchAt(ServerNetworkHandler &owner, const Acto
     if (!getProjectileComponent().mHoming)
         return;
     setMotion(shooter.getMotion());
-    auto &homing = _projectileState().mHoming;
-    if (homing == nullptr)
-        homing = std::make_unique<HomingProjectileState>();
-    homing->mTargetId = target.getUniqueId();
-    _chooseDirection(owner, *homing, -1);
+    if (mHoming == nullptr)
+        mHoming = std::make_unique<HomingProjectileState>();
+    mHoming->mTargetId = target.getUniqueId();
+    _chooseDirection(owner, *mHoming, -1);
 }
 
 // the game's homing move, aimed or not: toward the leg's goal while the target lives, else falling
@@ -483,7 +482,7 @@ bool DefinitionProjectileActor::steer(ServerNetworkHandler &owner, Vector3f &mot
     if (!getProjectileComponent().mHoming)
         return false;
 
-    auto *homing = _projectileState().mHoming.get();
+    auto *homing = mHoming.get();
     if (homing != nullptr && _homingTarget(owner, *homing) != nullptr) {
         auto &delta = homing->mTargetDelta;
         delta = Vector3f(clampUnit(delta.x * HOMING_ACCELERATION), clampUnit(delta.y * HOMING_ACCELERATION),
@@ -501,7 +500,7 @@ bool DefinitionProjectileActor::steer(ServerNetworkHandler &owner, Vector3f &mot
 void DefinitionProjectileActor::afterMove(ServerNetworkHandler &owner) {
     if (!getProjectileComponent().mHoming)
         return;
-    auto *state = _projectileState().mHoming.get();
+    auto *state = mHoming.get();
     if (state == nullptr)
         return;
     auto &homing = *state;
@@ -539,9 +538,9 @@ void DefinitionProjectileActor::afterMove(ServerNetworkHandler &owner) {
 // a reflected homing projectile forgets its target
 void DefinitionProjectileActor::reflect(Actor &attacker, const Vector3f &direction) {
     ProjectileActor::reflect(attacker, direction);
-    if (auto *state = _findProjectileState(); state != nullptr && state->mHoming != nullptr) {
-        state->mHoming->mTargetId = -1;
-        state->mHoming->mAxis = -1;
+    if (mHoming != nullptr) {
+        mHoming->mTargetId = -1;
+        mHoming->mAxis = -1;
     }
 }
 

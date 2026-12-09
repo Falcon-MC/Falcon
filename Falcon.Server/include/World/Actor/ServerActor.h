@@ -8,7 +8,7 @@
 #include "World/Actor/ActorDamageSource.h"
 #include "World/Actor/DynamicPropertyValue.h"
 #include "World/Actor/Movement/PhysicsComponent.h"
-#include "World/Actor/Component/ProjectileStateComponent.h"
+#include "World/Actor/Projectile/ProjectileComponent.h"
 #include "Core/Math/Vector3f.h"
 #include "Core/NBT/Tag.h"
 #include "Protocol/PacketCodecContext.h"
@@ -374,13 +374,9 @@ public:
         return mOwnerPlayerHandle != 0xFFFFFFFF;
     }
 
-    bool isProjectile() const {
-        return mIsProjectile;
-    }
+    bool isProjectile() const;
 
-    void setProjectile(bool value) {
-        mIsProjectile = value;
-    }
+    void setProjectile(bool value);
 
     ProjectileData &getProjectileData();
 
@@ -494,7 +490,7 @@ public:
     }
 
     virtual bool shouldSave() const {
-        return isAlive() && !mIsProjectile && !hasOwnerPlayer();
+        return isAlive() && !isProjectile() && !hasOwnerPlayer();
     }
 
     virtual Tag saveNbt() const;
@@ -513,14 +509,9 @@ protected:
         return *mDefinitionIdentifier;
     }
 
-    ProjectileState &_projectileState() const;
-
-    ProjectileState *_findProjectileState() {
-        return mProjectileState;
-    }
-
-    const ProjectileState *_findProjectileState() const {
-        return mProjectileState;
+    // null until the projectile data or settings were first asked for
+    const ProjectileComponent *_findProjectileComponent() const {
+        return mProjectile;
     }
 
     // the component of an entity whose definition has no minecraft:projectile
@@ -541,6 +532,8 @@ protected:
     }
 
 private:
+    ProjectileComponent &_projectileComponent() const;
+
     ProjectileComponent &_projectileConfig() const;
 
     ActorDefinitionIdentifierComponent *mDefinitionIdentifier;
@@ -553,13 +546,12 @@ private:
     bool mMovementSynced = false;
     std::unordered_map<uint64_t, MoveSent> mMovesSent;
     const CustomActorDefinition *mDefinition = nullptr;
-    bool mIsProjectile = false;
     // the shooter or owner: the game sends it as synched actor data, it has no component
     int64_t mOwnerUniqueId = -1;
     uint32_t mOwnerPlayerHandle = 0xFFFFFFFF;
     int32_t mExperienceValue = 0;
     int32_t mPickupDelay = 0;
-    mutable ProjectileState *mProjectileState = nullptr;
+    mutable ProjectileComponent *mProjectile = nullptr;
     std::string mNameTag;
     bool mPersistent = true;
     int32_t mFarFromPlayerTicks = 0;

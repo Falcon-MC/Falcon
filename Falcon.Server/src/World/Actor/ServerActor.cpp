@@ -82,12 +82,13 @@ ServerActor::ServerActor(uint64_t runtimeId, const std::string &identifier)
 
 void ServerActor::_copyComponentsTo(entt::handle destination) const {
     destination.emplace<ActorDefinitionIdentifierComponent>(*mDefinitionIdentifier);
-    if (mProjectileState != nullptr)
-        destination.emplace<ProjectileStateComponent>(_entity().get<ProjectileStateComponent>());
+    if (mProjectile != nullptr)
+        destination.emplace<ProjectileComponent>(*mProjectile);
 }
 
 void ServerActor::_bindComponents() noexcept {
     mDefinitionIdentifier = &_entity().get<ActorDefinitionIdentifierComponent>();
+    mProjectile = _entity().try_get<ProjectileComponent>();
 }
 
 void ServerActor::tick(ServerNetworkHandler &owner) {
@@ -318,28 +319,40 @@ void ServerActor::kill(ServerNetworkHandler &owner, ServerPlayer *source, int32_
     owner.getScriptEngine().onEntityDie(*this, fallback);
 }
 
-ProjectileState &ServerActor::_projectileState() const {
-    if (mProjectileState == nullptr)
-        mProjectileState = _entity().emplace<ProjectileStateComponent>(std::make_shared<ProjectileState>()).mState.get();
-    return *mProjectileState;
+bool ServerActor::isProjectile() const {
+    return hasKind<ProjectileFlagComponent>();
+}
+
+void ServerActor::setProjectile(bool value) {
+    if (value)
+        _addKind<ProjectileFlagComponent>();
+    else
+        _entity().remove<ProjectileFlagComponent>();
+}
+
+ProjectileComponent &ServerActor::_projectileComponent() const {
+    if (mProjectile == nullptr)
+        mProjectile = &_entity().emplace<ProjectileComponent>();
+    return *mProjectile;
 }
 
 ProjectileComponent &ServerActor::_projectileConfig() const {
-    auto &state = _projectileState();
-    if (!state.mConfigRead) {
-        if (!ProjectileComponent::find(mDefinitionIdentifier->mIdentifier, mDefinition, state.mConfig))
-            state.mConfig = _undefinedProjectileComponent();
-        state.mConfigRead = true;
+    ProjectileComponent &projectile = _projectileComponent();
+    if (!projectile.mSettingsRead) {
+        ProjectileComponent settings;
+        if (!ProjectileComponent::find(mDefinitionIdentifier->mIdentifier, mDefinition, settings))
+            settings = _undefinedProjectileComponent();
+        projectile.setSettings(settings);
     }
-    return state.mConfig;
+    return projectile;
 }
 
 ProjectileData &ServerActor::getProjectileData() {
-    return _projectileState().mData;
+    return _projectileComponent().mData;
 }
 
 const ProjectileData &ServerActor::getProjectileData() const {
-    return _projectileState().mData;
+    return _projectileComponent().mData;
 }
 
 const ProjectileComponent &ServerActor::getProjectileComponent() const {

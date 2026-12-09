@@ -83,8 +83,8 @@ public:
 
     // a hit that fires a definition event leaves the projectile in place a tick, for the event to run
     bool isHeldAfterHit() const {
-        const auto *state = _findProjectileState();
-        return state != nullptr && state->mHeldAfterHit;
+        const auto *projectile = _findProjectileComponent();
+        return projectile != nullptr && projectile->mData.mHeldAfterHit;
     }
 
     // the tick after a held hit; the projectile is removed after it
@@ -94,10 +94,18 @@ public:
 
 protected:
     void holdAfterHit(const Vector3f &hitPosition) {
-        _projectileState().mHeldAfterHit = true;
+        getProjectileData().mHeldAfterHit = true;
         setPosition(hitPosition);
         setMotion(Vector3f(0.0f, 0.0f, 0.0f));
     }
+};
+
+struct HomingProjectileState {
+    int64_t mTargetId = -1;
+    Vector3f mTargetDelta;
+    int32_t mFlightSteps = 0;
+    // The axis of the current leg. X is 0, Y is 1, Z is 2, and -1 means no axis.
+    int32_t mAxis = -1;
 };
 
 // minecraft:projectile on_hit, read from the entity's definition: impact_damage, catch_fire, mob_effect,
@@ -122,6 +130,11 @@ public:
 
     void reflect(Actor &attacker, const Vector3f &direction) override;
 
+    // null until launchAt aimed it
+    const HomingProjectileState *getHoming() const {
+        return mHoming.get();
+    }
+
 protected:
     // what the hit does to the actor or player struck, before anything that removes the projectile
     void _hitTarget(ServerNetworkHandler &owner, const Vector3f &hitPosition, Actor &target);
@@ -135,6 +148,8 @@ private:
 
     // the next leg of the flight: one block along an open axis toward the target, never along `axis`
     void _chooseDirection(ServerNetworkHandler &owner, HomingProjectileState &homing, int32_t axis);
+
+    std::unique_ptr<HomingProjectileState> mHoming;
 };
 
 class SnowballActor final : public ThrownProjectileActor {
@@ -210,12 +225,12 @@ public:
     using ThrownProjectileActor::ThrownProjectileActor;
 
     int32_t getPotionId() const {
-        const auto *state = _findProjectileState();
-        return state == nullptr ? 0 : state->mThrownPotionId;
+        const auto *projectile = _findProjectileComponent();
+        return projectile == nullptr ? 0 : projectile->mData.mThrownPotionId;
     }
 
     void setPotionId(int32_t potionId) {
-        _projectileState().mThrownPotionId = potionId;
+        getProjectileData().mThrownPotionId = potionId;
     }
 };
 

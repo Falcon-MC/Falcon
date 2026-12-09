@@ -1,6 +1,6 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Server/ServerPaths.h"
-#include "World/Actor/Component/ProjectileStateComponent.h"
+#include "World/Actor/Projectile/ProjectileComponent.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Level/Block/VanillaBlocks.h"
@@ -55,36 +55,42 @@ namespace {
         Level first("projectile-first", 1);
         ServerActor ordinary(101, "test:ordinary");
         ordinary.moveToLevel(first);
-        require(!ordinary.getLevelEntity().all_of<ProjectileStateComponent>(),
-                "an actor with no projectile accesses acquired projectile state");
+        require(!ordinary.getLevelEntity().all_of<ProjectileComponent>() && !ordinary.isProjectile()
+                        && !ordinary.getLevelEntity().all_of<ProjectileFlagComponent>(),
+                "an actor with no projectile accesses acquired projectile state or the projectile flag");
 
         TestProjectile projectile(102);
         projectile.setProjectile(true);
         projectile.moveToLevel(first);
         const auto initial = projectile.getLevelEntity();
-        require(!initial.all_of<ProjectileStateComponent>(), "projectile attachment read unused state");
+        require(projectile.isProjectile() && initial.all_of<ProjectileFlagComponent>(),
+                "marking the actor a projectile did not flag its entity");
+        require(!initial.all_of<ProjectileComponent>(), "projectile attachment read unused state");
         const auto &view = std::as_const(projectile);
         const auto &data = view.getProjectileData();
         require(data.mImpactDamage == -1 && projectile.mConfigReads == 0,
                 "the const data accessor loaded settings or lost data defaults");
-        require(&initial.get<ProjectileStateComponent>().mState->mData == &data,
+        require(&initial.get<ProjectileComponent>().mData == &data,
                 "the first const access did not store projectile data in the level");
         const auto &config = view.getProjectileComponent();
-        require(config.mGravity == 0.125f && projectile.mConfigReads == 1, "the lazy fallback was not loaded once");
+        require(config.mGravity == 0.125f && projectile.mConfigReads == 1 && &config.mData == &data,
+                "the lazy fallback was not loaded once into the same component");
         projectile.getProjectileData().mImpactDamage = 8;
         projectile.getProjectileComponent().mGravity = 0.25f;
 
+        // a world change moves the component: the accessors follow it, old references do not
         const auto verify = [&] {
-            require(&view.getProjectileData() == &data && &view.getProjectileComponent() == &config,
-                    "a level membership change invalidated a projectile reference");
-            require(data.mImpactDamage == 8 && config.mGravity == 0.25f && projectile.mConfigReads == 1,
-                    "a level membership change discarded runtime projectile data or settings");
+            const ProjectileComponent &current = view.getProjectileComponent();
+            require(&view.getProjectileData() == &current.mData && current.mData.mImpactDamage == 8
+                            && current.mGravity == 0.25f && projectile.mConfigReads == 1,
+                    "a world change discarded runtime projectile data or settings");
         };
         {
             Level second("projectile-second", 1, 0, DimensionType::Nether);
             projectile.moveToLevel(second);
-            const auto &moved = projectile.getLevelEntity().get<ProjectileStateComponent>();
-            require(!initial && &moved.mState->mData == &data && &moved.mState->mConfig == &config,
+            const auto moved = projectile.getLevelEntity();
+            require(!initial && &moved.get<ProjectileComponent>() == &view.getProjectileComponent()
+                            && moved.all_of<ProjectileFlagComponent>(),
                     "projectile state did not follow the actor between registries");
             verify();
         }
@@ -92,9 +98,13 @@ namespace {
         verify();
 
         projectile.moveToLevel(first);
-        require(projectile.getLevelEntity().all_of<ProjectileStateComponent>(),
+        require(projectile.getLevelEntity().all_of<ProjectileComponent, ProjectileFlagComponent>(),
                 "reattachment did not restore the projectile component");
         verify();
+
+        projectile.setProjectile(false);
+        require(!projectile.isProjectile() && !projectile.getLevelEntity().all_of<ProjectileFlagComponent>(),
+                "unmarking the projectile left its flag");
 
         const TestProjectile detached(103);
         require(detached.getProjectileComponent().mGravity == 0.125f && detached.mConfigReads == 1,

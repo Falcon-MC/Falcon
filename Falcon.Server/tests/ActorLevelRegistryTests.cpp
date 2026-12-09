@@ -1868,6 +1868,16 @@ namespace {
         player.moveToLevel(other);
         require(player.getAirSupply() == -3 && player.getLevelEntity().get<BreathableComponent>().mAirSupply == -3,
                 "a world change lost the player's air supply");
+
+        ServerActor shot(53, "test:shot");
+        shot.setProjectile(true);
+        shot.getProjectileData().mPunchLevel = 2;
+        shot.moveToLevel(level);
+        const entt::handle shotEntity = shot.getLevelEntity();
+        require(shot.isProjectile() && shotEntity.all_of<ProjectileFlagComponent>()
+                        && shot.getProjectileData().mPunchLevel == 2
+                        && &shot.getProjectileData() == &shotEntity.get<ProjectileComponent>().mData,
+                "entering a world lost the projectile flag or its flight");
     }
 
     void worldDimensionsShareOneRegistry() {
