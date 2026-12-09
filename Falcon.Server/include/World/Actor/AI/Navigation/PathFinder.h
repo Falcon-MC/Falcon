@@ -53,7 +53,13 @@ private:
         bool mClosed;
     };
 
-    static constexpr uint32_t INDEX_CAPACITY = 2048;
+    // the most new nodes one expansion offers: a ground step's 11, then a swimmer's 18 through the water
+    static constexpr uint32_t MAX_OFFERS_PER_EXPANSION = 29;
+    // the game keeps every node a search reaches: the table holds a whole search at the game's budget
+    static constexpr uint32_t MAX_NODES = 1 + (MAX_EXPANSIONS + 1) * MAX_OFFERS_PER_EXPANSION;
+    // at most half full: probes stay short
+    static constexpr uint32_t INDEX_CAPACITY = 8192;
+    static_assert(MAX_NODES <= INDEX_CAPACITY / 2, "a search at the game's budget would fill the node table");
     static constexpr int32_t NOT_IN_HEAP = -1;
 
     int32_t _findNode(int32_t x, int32_t y, int32_t z) const;

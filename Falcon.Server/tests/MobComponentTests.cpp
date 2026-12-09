@@ -873,6 +873,31 @@ namespace {
                 "a search popped more than the game's 140 nodes");
     }
 
+    void pathSearchKeepsEveryNodeItReaches(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t chunkX = 2; chunkX <= 8; ++chunkX) {
+            arena.mLevel->dropChunk(chunkX, 0);
+            arena.mLevel->insertChunk(LevelChunk(chunkX, 0)).setPopulated(true);
+        }
+        // a water tube three blocks across: each step down its middle opens nine new nodes, 130 steps over a
+        // thousand
+        for (int32_t x = -1; x <= 135; ++x) {
+            for (int32_t y = 99; y <= 101; ++y) {
+                for (int32_t z = 1; z <= 3; ++z)
+                    arena.mLevel->setBlockState(x, y, z, BlockState("minecraft:water"));
+            }
+        }
+
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 2.5f));
+        PathOptions swim;
+        swim.mMode = NavigationMode::Swim;
+        Path path;
+        require(PathFinder::get().findPath(*arena.mLevel, cow, ActorSize{0.5f, 0.5f}, Vector3f(130.5f, 100.0f, 2.5f),
+                                           swim, PathFinder::Limits(), path)
+                        && path.reachesTarget(),
+                "a search dropped the nodes it reached past a thousand");
+    }
+
     void frogSwallowsPrey(const std::filesystem::path &directory) {
         Arena arena(directory);
         MobActor &frog = arena.spawn("minecraft:frog", Vector3f(2.5f, 100.0f, 2.5f));
@@ -1492,6 +1517,7 @@ int main() {
         pathSearchKeepsItsLimits(directory);
         mobPathsStopAtTheFollowRange(directory);
         pathSearchStopsAfterTheGamesNodeBudget(directory);
+        pathSearchKeepsEveryNodeItReaches(directory);
         frogBreedingEnablesEggLaying(directory);
         pandaRollsForwardInTimedBounces(directory);
         frogLaysOverSourceWater(directory);

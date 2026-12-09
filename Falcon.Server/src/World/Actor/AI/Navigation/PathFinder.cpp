@@ -62,9 +62,9 @@ bool PathFinder::findPath(Level &level, const Actor &actor, const ActorSize &siz
     path.clear();
     mNodes.clear();
     mHeap.clear();
-    if (mNodes.capacity() < INDEX_CAPACITY / 2) {
-        mNodes.reserve(INDEX_CAPACITY / 2);
-        mHeap.reserve(INDEX_CAPACITY / 2);
+    if (mNodes.capacity() < MAX_NODES) {
+        mNodes.reserve(MAX_NODES);
+        mHeap.reserve(MAX_NODES);
     }
 
     mStamp++;
@@ -176,7 +176,8 @@ void PathFinder::_offer(int32_t x, int32_t y, int32_t z, int32_t g, int32_t pare
 
     if (mMaxDistanceSquared >= 0 && _distanceSquaredToTarget(x, y, z) >= mMaxDistanceSquared)
         return;
-    if (mNodes.size() >= INDEX_CAPACITY / 2)
+    // only a budget above the game's gets here
+    if (mNodes.size() >= MAX_NODES)
         return;
 
     const int32_t index = (int32_t) mNodes.size();
