@@ -1,9 +1,11 @@
 #pragma once
 
 #include "World/Actor/Component/ActorEquipmentComponent.h"
+#include "World/Actor/Component/AttackCooldownComponent.h"
 #include "World/Actor/Component/BreathableComponent.h"
 #include "World/Actor/Component/DamageOverTimeComponent.h"
-#include "World/Actor/Component/MobTimedEventsComponent.h"
+#include "World/Actor/Component/SchedulerComponent.h"
+#include "World/Actor/Component/TimerComponent.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 
 #include "World/Actor/ActorDamageSource.h"
