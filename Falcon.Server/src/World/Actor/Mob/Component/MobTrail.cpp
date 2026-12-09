@@ -135,7 +135,7 @@ void MobTrail::_place(ServerNetworkHandler &owner, MobActor &mob, const Trail &t
         level.setBlock(position, state, false);
         placed.push_back(position);
     }
-    // the neighbours hear of the shape once it stands whole: frosted ice melts beside fewer than two of its kind
+    // the neighbours hear of the shape once it stands whole
     for (const Vector3i &position: placed)
         level.onBlockPlaced(position, state);
 }
