@@ -13,6 +13,7 @@
 #include "World/Level/Block/StairsBlock.h"
 #include "World/Level/Block/Systems/BlockChangeSystem.h"
 #include "World/Level/Block/Systems/FallingBlockSystem.h"
+#include "World/Level/Block/Systems/PrecipitationSystem.h"
 #include "World/Level/Block/Systems/RandomTickSystem.h"
 #include "World/Level/Block/ThinFenceBlock.h"
 #include "World/Level/Block/VanillaBlocks.h"
@@ -29,6 +30,10 @@ namespace {
     const int SNOW_LAYER_MAX_HEIGHT = 7;
     const int SNOW_MELT_LIGHT_LEVEL = 12;
     const char *SNOW_LAYER_HEIGHT = "height";
+    // the weather melts a layer on 1 random tick in 16, in a light above 11 unless the biome is warm
+    const int WEATHER_MELT_CHANCE = 16;
+    const int WEATHER_MELT_LIGHT_LEVEL = 11;
+    const int SNOW_BLOCK_LAYERS = 8;
 
     int heightOf(const BlockState &state) {
         return state.mStates.getInt(SNOW_LAYER_HEIGHT, 0);
@@ -63,6 +68,62 @@ namespace {
             && (material == BlockMaterialType::Air || material == BlockMaterialType::Water))
             return true;
         return (isSnowLayer(support) && !isFullLayer(support)) || BlockPrecipitation::isSnowloggable(support);
+    }
+
+    // the layers stacked from the block down, a snow block counting 8: the game looks `blocks` blocks further down
+    // at most
+    int snowDepth(Level &level, Vector3i position, int blocks) {
+        int depth = 0;
+        for (int block = 0; block <= blocks; ++block, --position.y) {
+            const BlockState *state = level.peekBlockPtr(position.x, position.y, position.z);
+            if (state != nullptr && isSnowLayer(*state))
+                depth += heightOf(*state) + 1;
+            else if (state != nullptr && state->mName == BlockNames::SNOW)
+                depth += SNOW_BLOCK_LAYERS;
+            else
+                break;
+        }
+        return depth;
+    }
+
+    // the weather melts snow above the biome's snow_accumulation minimum where it isn't snowing, or in a warm biome
+    bool meltsInWeather(Level &level, const Vector3i &position) {
+        if (!level.getGameRules().getBool("doweathercycle") || RandomTickSystem::nextInt(WEATHER_MELT_CHANCE) != 0)
+            return false;
+
+        const bool warm = PrecipitationSystem::isWarm(level, position);
+        if (!warm
+            && (PrecipitationSystem::isSnowingOn(level, position)
+                || RandomTickSystem::getFullLight(level, position) <= WEATHER_MELT_LIGHT_LEVEL))
+            return false;
+
+        const int minimum = PrecipitationSystem::getSnowAccumulationMinimum(level, position);
+        return minimum <= 0 || snowDepth(level, position, minimum + 1) > minimum;
+    }
+
+    // true when the layer melted away: the plant it covered takes its place again
+    bool melt(ServerNetworkHandler &owner, Level &level, const Vector3i &position, const BlockState &state,
+              int layers) {
+        if (layers <= 0)
+            return false;
+
+        const int height = heightOf(state);
+        if (layers <= height) {
+            Tag states = state.mStates;
+            states.putInt(SNOW_LAYER_HEIGHT, height - layers);
+            BlockChangeSystem::change(level, position, BlockState(state.mName, states), BlockChangeCause::Fade, true);
+            return false;
+        }
+
+        const BlockState covered = level.getBlockStateAtLayer(position.x, position.y, position.z, 1);
+        if (!BlockChangeSystem::change(level, position, covered, BlockChangeCause::Fade, true))
+            return false;
+        if (covered.mName != BlockNames::AIR) {
+            const BlockState air(BlockNames::AIR);
+            level.setBlockStateAtLayer(position.x, position.y, position.z, 1, air);
+            BlockActionHandler::broadcastBlockUpdate(owner, level, position, air, 1);
+        }
+        return true;
     }
 
     void fallIfUnsupported(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
@@ -185,13 +246,20 @@ PlacementMergeResult SnowLayerBlock::mergePlacement(Level &level, const Vector3i
 
 void SnowLayerBlock::onRandomTick(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                   const BlockState &state) const {
-    if (RandomTickSystem::getBlockLight(level, position) >= SNOW_MELT_LIGHT_LEVEL) {
-        BlockChangeSystem::change(level, position, BlockState(BlockNames::AIR), BlockChangeCause::Fade, true);
+    // under more snow the layer neither melts nor falls
+    const BlockState *above = level.peekBlockPtr(position.x, position.y + 1, position.z);
+    if (above == nullptr || isSnowLayer(*above) || above->mName == BlockNames::SNOW)
         return;
-    }
 
-    // a layer that didn't melt checks whether it must fall
+    // block light melts a layer at 12 up to 4 at 15; below 12 only the weather melts, one layer
+    const bool weatherMelts = meltsInWeather(level, position);
+    const int light = RandomTickSystem::getBlockLight(level, position);
+    const int layers = light >= SNOW_MELT_LIGHT_LEVEL ? light - (SNOW_MELT_LIGHT_LEVEL - 1) : weatherMelts ? 1 : 0;
+    if (melt(owner, level, position, state, layers))
+        return;
+
+    // a layer that didn't melt away checks whether it must fall
     const BlockState *support = level.peekBlockPtr(position.x, position.y - 1, position.z);
     if (support != nullptr)
-        fallIfUnsupported(owner, level, position, state, *support);
+        fallIfUnsupported(owner, level, position, level.getBlockState(position.x, position.y, position.z), *support);
 }
