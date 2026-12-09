@@ -1,9 +1,11 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Scripting/BehaviorPackManager.h"
 #include "Server/ServerPaths.h"
+#include "World/Actor/Component/MobEffectComponent.h"
 #include "World/Actor/Component/MobTimedEventsComponent.h"
 #include "World/Actor/Definition/LookedAtSensor.h"
-#include "World/Actor/Mob/Component/MobSensorStateComponent.h"
+#include "World/Actor/Component/EntitySensorComponent.h"
+#include "World/Actor/Component/LookedAtComponent.h"
 #include "World/Actor/Mob/Passive/CowActor.h"
 #include "World/Actor/Movement/MovementConstants.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -288,14 +290,14 @@ namespace {
 
         cow.moveToLevel(arena.mLevel);
         auto first = cow.getLevelEntity();
-        const auto &state = first.get<MobSensorStateComponent>();
+        const auto &state = first.get<EntitySensorComponent>();
         require(state.mEntityCooldowns == std::vector<int32_t>{3, 0} && state.mTargetSeenInsideRange,
                 "attachment lost the detached sensor state");
         {
             Level destination("sensor-transfer", 1);
             destination.setWorldId(arena.mLevel.getWorldId());
             cow.moveToLevel(destination);
-            require(!first && cow.getLevelEntity().get<MobSensorStateComponent>().mTargetSeenInsideRange,
+            require(!first && cow.getLevelEntity().get<EntitySensorComponent>().mTargetSeenInsideRange,
                     "transfer lost the target hysteresis state");
         }
 
@@ -305,7 +307,7 @@ namespace {
         require(!cow.getLevelEntity() && !cow.hasComponentGroup("inside") && !cow.hasComponentGroup("override_mark"),
                 "teardown lost the target hysteresis or subsensor cooldown");
         cow.moveToLevel(arena.mLevel);
-        require(cow.getLevelEntity().get<MobSensorStateComponent>().mEntityCooldowns == std::vector<int32_t>{2},
+        require(cow.getLevelEntity().get<EntitySensorComponent>().mEntityCooldowns == std::vector<int32_t>{2},
                 "the replacement subsensor did not retain and decrement its cooldown slot");
         const Tag saved = cow.saveNbt();
 
@@ -425,7 +427,7 @@ namespace {
         cow.setPosition(Vector3f(2.5f, 100.0f, 4.5f));
         cow.moveToLevel(arena.mLevel);
         sensor.tick(arena.mOwner, cow);
-        require(!cow.getLevelEntity().all_of<MobSensorStateComponent>(),
+        require(!cow.getLevelEntity().all_of<LookedAtComponent>(),
                 "a mob without a sensor allocated dwell state");
         cow.setDimension(DimensionType::Nether);
         cow.setDimension(DimensionType::Overworld);
@@ -445,8 +447,8 @@ namespace {
         };
         ServerPlayer &looker = addPlayer(701, 0.5f, true);
         addPlayer(702, 1.5f, false);
-        const auto state = [&]() -> const MobLookedAtState & {
-            return cow.getLevelEntity().get<MobSensorStateComponent>().mLookedAt.value();
+        const auto state = [&]() -> const LookedAtComponent & {
+            return cow.getLevelEntity().get<LookedAtComponent>();
         };
         const auto expectDwell = [&](int32_t ticks) {
             require(state().mLookTicks.size() == 1 && state().mLookTicks.at(looker.getRuntimeId()) == ticks,
@@ -507,7 +509,7 @@ namespace {
         cow.removeComponentGroup("replacement");
         cow.removeComponentGroup("sensing");
         sensor.tick(arena.mOwner, cow);
-        require(!cow.getLevelEntity().get<MobSensorStateComponent>().mLookedAt,
+        require(!cow.getLevelEntity().all_of<LookedAtComponent>(),
                 "removing the effective sensor kept its dwell state");
         cow.addComponentGroup("sensing");
         sensor.tick(arena.mOwner, cow);
@@ -545,7 +547,7 @@ namespace {
                             && !pig->hasEffect(MobEffectId::Speed),
                     "the aura did not use the compiled duration, ambient flag and target filter");
             require(cow.getLevelEntity().registry() == &destination.getActorRegistry()
-                            && cow.getLevelEntity().get<MobEffectAuraStateComponent>().mNextTick == 4,
+                            && cow.getLevelEntity().get<MobEffectComponent>().mNextTick == 4,
                     "an effect callback dropped the deadline during transfer");
         }
 
@@ -562,20 +564,20 @@ namespace {
         aura.tick(owner, cow);
         const auto *effect = player.getEffect(MobEffectId::Speed);
         require(effect != nullptr && effect->mDuration == 2 && !effect->mAmbient
-                        && cow.getLevelEntity().get<MobEffectAuraStateComponent>().mNextTick == 4,
+                        && cow.getLevelEntity().get<MobEffectComponent>().mNextTick == 4,
                 "a zero cooldown did not bypass the deadline or overwrote it");
         cow.removeComponentGroup("continuous");
         player.removeEffect(MobEffectId::Speed);
         ServerTickProbe::advance(owner, 1);
         aura.tick(owner, cow);
         require(player.hasEffect(MobEffectId::Speed)
-                        && cow.getLevelEntity().get<MobEffectAuraStateComponent>().mNextTick == 9,
+                        && cow.getLevelEntity().get<MobEffectComponent>().mNextTick == 9,
                 "the aura did not start a new cooldown after its original deadline");
 
         CowActor restored(502, "test:effect_aura");
         restored.loadNbt(cow.saveNbt());
         restored.moveToLevel(arena.mLevel);
-        require(!restored.getLevelEntity().all_of<MobEffectAuraStateComponent>(),
+        require(!restored.getLevelEntity().all_of<MobEffectComponent>(),
                 "a transient aura deadline persisted through NBT");
         player.removeEffect(MobEffectId::Speed);
         aura.tick(owner, restored);
