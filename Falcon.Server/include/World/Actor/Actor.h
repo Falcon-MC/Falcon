@@ -6,7 +6,6 @@
 #include "World/Actor/Component/ActorDataFlagComponent.h"
 #include "World/Actor/Component/ActorHeadRotationComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
-#include "World/Actor/Component/ActorPortalComponent.h"
 #include "World/Actor/Component/ActorRotationComponent.h"
 #include "World/Actor/Component/ActorUniqueIDComponent.h"
 #include "World/Actor/Component/AttributesComponent.h"
@@ -15,6 +14,7 @@
 #include "World/Actor/Component/MobBodyRotationComponent.h"
 #include "World/Actor/Component/MobEffectsComponent.h"
 #include "World/Actor/Component/MobHurtTimeComponent.h"
+#include "World/Actor/Component/PortalCooldownDurationComponent.h"
 #include "World/Actor/Component/RuntimeIDComponent.h"
 #include "World/Actor/Component/StateVectorComponent.h"
 #include "World/Actor/Component/TagsComponent.h"
@@ -41,6 +41,7 @@ class EventBus;
 class ServerNetworkHandler;
 class Level;
 class PortalBlock;
+struct NetherPortalSearch;
 
 // the EntityHealCause values
 enum class HealCause { Heal, Regeneration, SelfHeal, TotemOfUndying };
@@ -156,30 +157,29 @@ public:
     }
 
     int32_t getPortalCooldown() const {
-        return _portalState().mCooldown;
+        return mPortalCooldown->mCooldown;
     }
 
     void setPortalCooldown(int32_t ticks) {
-        _portalState().mCooldown = ticks;
+        mPortalCooldown->mCooldown = ticks;
     }
 
     int64_t getLastPortalTick() const {
-        return _portalState().mLastContactTick;
+        return mLastPortalTick;
     }
 
     void setLastPortalTick(int64_t tick) {
-        _portalState().mLastContactTick = tick;
+        mLastPortalTick = tick;
     }
 
     int32_t getPortalTicks() const {
-        return _portalState().mContactTicks;
+        return mPortalTicks;
     }
 
     void setPortalTicks(int32_t ticks) {
-        auto &portal = _portalState();
-        portal.mContactTicks = ticks;
+        mPortalTicks = ticks;
         if (ticks == 0)
-            portal.mSearch.reset();
+            mPortalSearch.reset();
     }
 
     // x pitch, y yaw, z head yaw: built from the components that hold them
@@ -646,14 +646,6 @@ private:
         return *mStateVector;
     }
 
-    ActorPortalComponent::State &_portalState() {
-        return mActorState->mPortal;
-    }
-
-    const ActorPortalComponent::State &_portalState() const {
-        return mActorState->mPortal;
-    }
-
     bool _isInWorld() const;
     // a world change, or leaving every world: the components go to the other registry's new entity
     void _moveToRegistry(entt::registry &destination, DimensionType dimension);
@@ -662,16 +654,11 @@ private:
     // the dimension changes inside the world's registry: the entity stays, its requests do not
     void _changeDimension(DimensionType dimension);
 
-    struct StateBacking {
-        ActorPortalComponent::State mPortal;
-    };
-
-    StateBacking *_emplaceBaseComponents(uint64_t runtimeId);
+    // returns the state vector, the first component the actor caches
+    StateVectorComponent *_emplaceBaseComponents(uint64_t runtimeId);
 
     entt::registry *mRegistry;
     entt::entity mEntity;
-    // owned by the facade components, which alias it: references survive a world change
-    StateBacking *const mActorState;
     StateVectorComponent *mStateVector;
     ActorDataFlagComponent *mDataFlags;
     AttributesComponent *mAttributesComponent;
@@ -683,6 +670,7 @@ private:
     MobBodyRotationComponent *mBodyRotation = nullptr;
     FallDistanceComponent *mFallDistance;
     MobHurtTimeComponent *mHurtTimeComponent;
+    PortalCooldownDurationComponent *mPortalCooldown;
     // the fall distance is measured down from it; the game keeps no such value
     float mHighestPosition = 0.0f;
     DimensionTypeComponent *mDimensionType;
@@ -690,6 +678,10 @@ private:
     ActorUniqueIDComponent *mUniqueIdComponent;
     // absent until a size is stored or the actor enters a world
     mutable AABBShapeComponent *mShape = nullptr;
+    // a nether portal's destination being looked up; this and the contact ticks wait for the dimension work
+    std::shared_ptr<NetherPortalSearch> mPortalSearch;
+    int64_t mLastPortalTick = -1;
+    int32_t mPortalTicks = 0;
     // no game component holds these
     int64_t mFreezingBlockTick = -1;
     int mNoDamageTicks = 0;

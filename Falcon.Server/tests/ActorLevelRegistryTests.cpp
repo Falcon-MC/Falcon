@@ -10,7 +10,6 @@
 #include "World/Actor/Component/GoalSelectorComponent.h"
 #include "World/Actor/Component/MobMovementControlComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
-#include "World/Actor/Component/ActorPortalComponent.h"
 #include "World/Actor/Component/AttributesComponent.h"
 #include "World/Actor/Component/BlockMovementSlowdownMultiplierComponent.h"
 #include "World/Actor/Component/DeathTickingComponent.h"
@@ -25,6 +24,7 @@
 #include "World/Actor/Component/OnFireComponent.h"
 #include "World/Actor/Component/OnGroundFlagComponent.h"
 #include "World/Actor/Component/PassengerComponent.h"
+#include "World/Actor/Component/PortalCooldownDurationComponent.h"
 #include "World/Actor/Component/TagsComponent.h"
 #include "World/Actor/Component/VehicleComponent.h"
 #include "World/Actor/Component/WasHandledBySculkCatalystFlagComponent.h"
@@ -326,38 +326,35 @@ namespace {
 
     void portalStateFollowsTheActor() {
         Level overworld("portal-state", 1);
-        std::weak_ptr<ActorPortalComponent::State> lifetime;
+        TestActor actor(10);
+        require(actor.getPortalCooldown() == 0 && actor.getPortalTicks() == 0 && actor.getLastPortalTick() == -1
+                        && actor.entity().get<PortalCooldownDurationComponent>().mCooldown == 0,
+                "a new actor had portal progress");
+        actor.setPortalCooldown(34);
+        actor.setPortalTicks(17);
+        actor.setLastPortalTick(9);
+        actor.moveToLevel(overworld);
+        const auto first = actor.getLevelEntity();
+        auto &cooldown = first.get<PortalCooldownDurationComponent>();
+        require(cooldown.mCooldown == 34 && actor.getPortalTicks() == 17 && actor.getLastPortalTick() == 9,
+                "attach lost the detached portal state");
+        cooldown.mCooldown = 20;
+
         {
-            TestActor actor(10);
-            require(actor.getPortalCooldown() == 0 && actor.getPortalTicks() == 0 && actor.getLastPortalTick() == -1,
-                    "a new actor had portal progress");
-            actor.setPortalCooldown(34);
-            actor.setPortalTicks(17);
-            actor.setLastPortalTick(9);
-            actor.moveToLevel(overworld);
-            const auto first = actor.getLevelEntity();
-            const auto &state = first.get<ActorPortalComponent>().mState;
-            lifetime = state;
-            require(state->mCooldown == 34 && state->mContactTicks == 17 && state->mLastContactTick == 9,
-                    "attach lost the detached portal state");
-            state->mCooldown = 20;
-
-            {
-                Level nether("portal-state", 1, 0, DimensionType::Nether);
-                actor.moveToLevel(nether);
-                const auto second = actor.getLevelEntity();
-                require(!first && second.get<ActorPortalComponent>().mState == lifetime.lock()
-                                && actor.getPortalCooldown() == 20 && actor.getPortalTicks() == 17,
-                        "transfer replaced or reset portal state");
-                actor.setPortalTicks(0);
-                actor.setLastPortalTick(11);
-            }
-
-            require(!actor.getLevelEntity() && actor.getPortalTicks() == 0 && actor.getPortalCooldown() == 20
-                            && actor.getLastPortalTick() == 11,
-                    "detaching from a destroyed level lost portal progress");
+            Level nether("portal-state", 1, 0, DimensionType::Nether);
+            actor.moveToLevel(nether);
+            const auto second = actor.getLevelEntity();
+            require(!first && second.get<PortalCooldownDurationComponent>().mCooldown == 20
+                            && actor.getPortalCooldown() == 20 && actor.getPortalTicks() == 17,
+                    "a world change lost or reset the portal state");
+            actor.setPortalTicks(0);
+            actor.setLastPortalTick(11);
         }
-        require(lifetime.expired(), "portal state outlived its actor");
+
+        require(!actor.getLevelEntity() && actor.getPortalTicks() == 0 && actor.getPortalCooldown() == 20
+                        && actor.getLastPortalTick() == 11
+                        && actor.entity().get<PortalCooldownDurationComponent>().mCooldown == 20,
+                "detaching from a destroyed level lost portal progress");
     }
 
     void tagsKeepTheirOrderAcrossTransferAndSave() {

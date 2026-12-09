@@ -126,7 +126,7 @@ void PortalBlock::onActorInside(ServerNetworkHandler &owner, Actor &actor, const
     const DimensionType target = current == DimensionType::Overworld ? DimensionType::Nether : DimensionType::Overworld;
     Level &destination = owner.getWorldOf(level).getLevel(target);
 
-    auto &search = actor._portalState().mSearch;
+    auto &search = actor.mPortalSearch;
     if (search != nullptr && (search->mWorldId != level.getWorldId() || search->mSourceDimension != current))
         search.reset();
 

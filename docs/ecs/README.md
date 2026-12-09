@@ -32,25 +32,24 @@ Measure every step against `dev` with the benchmark at the end of this page.
   replaces `DimensionTypeComponent` and drops the per-tick requests; entering a world, changing world or leaving every
   world (`setDimension`, a world closing) copies the components to a new entity of the other registry
   (`_copyComponentsTo`), then the classes take their pointers again (`_bindComponents`).
-- **Values and facades.** `StateVectorComponent` holds the position and the motion as values; `getPosition`,
-  `getMotion` and their setters read it through a cached pointer, so a reference to them is good until the actor's
-  next world change. The rotation is in `ActorRotationComponent` (pitch and yaw), `ActorHeadRotationComponent` and,
-  on mobs, `MobBodyRotationComponent`; `getRotation` builds the vector from them and returns a copy.
-  `ActorDataFlagComponent` holds the actor data flags: the reference `getFlags` returns is good until the next world
-  change too, and so is the one `getAttributes` returns (`AttributesComponent`). The active effects are in
-  `MobEffectsComponent`; `getEffects` returns the actor's `MobEffectManager`, a member that runs them, keeps the
-  event callback and Falcon's derived state, and looks the component up again after every hook or event it runs.
-  The combat state is in `OnFireComponent` (present while burning), `IsDeadFlagComponent`,
+- **Values.** `Actor`'s state components hold values; none shares a backing any more. `StateVectorComponent` holds the
+  position and the motion; `getPosition`, `getMotion` and their setters read it through a cached pointer, so a reference
+  to them is good until the actor's next world change. The rotation is in `ActorRotationComponent` (pitch and yaw),
+  `ActorHeadRotationComponent` and, on mobs, `MobBodyRotationComponent`; `getRotation` builds the vector from them and
+  returns a copy. `ActorDataFlagComponent` holds the actor data flags: the reference `getFlags` returns is good until
+  the next world change too, and so is the one `getAttributes` returns (`AttributesComponent`). The active effects are
+  in `MobEffectsComponent`; `getEffects` returns the actor's `MobEffectManager`, a member that runs them, keeps the
+  event callback and Falcon's derived state, and looks the component up again after every hook or event it runs. The
+  combat state is in `OnFireComponent` (present while burning), `IsDeadFlagComponent`,
   `WasHandledBySculkCatalystFlagComponent` and `MobHurtTimeComponent`; the parts with no game component (no-damage
-  ticks, spawn invulnerability, last damage, the knockback override, the freezing block tick) are `Actor` members.
-  On server actors, `ActorLimitedLifetimeComponent` is present while a limited life runs and `DeathTickingComponent`
-  from the first tick dead; the age (`getLifetimeTicks`) is a `ServerActor` member. The tags are in
-  `TagsComponent<IDType<LevelTagSetIDType>>`, as strings until a level tag set exists (`IDType` and
-  `LevelTagSetIDType` are only declared, to spell the game's name). `PassengerComponent` (the vehicle ridden) is
-  present while the actor rides, `VehicleComponent` (the passengers) while it carries some.
-  The one component not moved yet is a facade: `ActorPortalComponent` holds a `std::shared_ptr<State>` aliasing a
-  `StateBacking`, so a reference a caller holds survives a world change. Its accessors (`getPortalCooldown`...)
-  read the backing, not the registry.
+  ticks, spawn invulnerability, last damage, the knockback override, the freezing block tick) are `Actor` members. On
+  server actors, `ActorLimitedLifetimeComponent` is present while a limited life runs and `DeathTickingComponent` from
+  the first tick dead; the age (`getLifetimeTicks`) is a `ServerActor` member. The tags are in
+  `TagsComponent<IDType<LevelTagSetIDType>>`, as strings until a level tag set exists (`IDType` and `LevelTagSetIDType`
+  are only declared, to spell the game's name). `PassengerComponent` (the vehicle ridden) is present while the actor
+  rides, `VehicleComponent` (the passengers) while it carries some. `PortalCooldownDurationComponent` holds the portal
+  cooldown; the portal search and contact ticks are `Actor` members until the dimension work names them
+  (`DimensionTransitionComponent`).
 - **Kinds are empty tag components** (`ActorKindComponents.h`: `PlayerComponent`, `MobFlagComponent`,
   `ProjectileFlagComponent`, ...), emplaced by each class's constructor (`_addKind`) and read with `Actor::hasKind`.
   Kinds the game has no tag for (an arrow, a thrown projectile) are asked of the class.
@@ -101,7 +100,8 @@ state into it.
   `ActorDefinitionIdentifierComponent`, `ActorHeadRotationComponent`, `ActorRotationComponent`,
   `ActorUniqueIDComponent`, `AgeableComponent`, `AttributesComponent`, `BreedableComponent`, `DimensionTypeComponent`,
   `FallDistanceComponent`, `MobBodyRotationComponent`, `MobBreathingComponent`, `MobEffectsComponent`,
-  `MobHurtTimeComponent`, `MountTamingComponent`, `RuntimeIDComponent`, `SitComponent`, `StateVectorComponent`,
+  `MobHurtTimeComponent`, `MountTamingComponent`, `PortalCooldownDurationComponent`, `RuntimeIDComponent`,
+  `SitComponent`, `StateVectorComponent`,
   `TagsComponent<IDType<LevelTagSetIDType>>`, which the classes reach through a cached pointer).
 - A component may point at shared read-only data, such as the `const EntityDefinitions::Component *mSource` of
   `DamageOverTimeComponent`; it never owns a network or session object.
