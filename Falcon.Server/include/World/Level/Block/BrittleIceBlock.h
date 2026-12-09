@@ -20,4 +20,8 @@ public:
         (void) state;
         return true;
     }
+
+private:
+    void crack(ServerNetworkHandler &owner, Level &level, const Vector3i &position, const BlockState &state,
+               bool source) const;
 };
