@@ -2,18 +2,22 @@
 
 #include "World/Actor/ActorAttributes.h"
 #include "World/Actor/ActorFlags.h"
-#include "World/Actor/Component/AABBDimensionsComponent.h"
-#include "World/Actor/Component/ActorCollisionStateComponent.h"
-#include "World/Actor/Component/ActorCombatComponent.h"
+#include "World/Actor/Component/AABBShapeComponent.h"
+#include "World/Actor/Component/ActorDataFlagComponent.h"
+#include "World/Actor/Component/ActorHeadRotationComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
-#include "World/Actor/Component/ActorLifetimeComponent.h"
-#include "World/Actor/Component/ActorMetadataComponent.h"
-#include "World/Actor/Component/ActorPortalComponent.h"
-#include "World/Actor/Component/ActorRideComponent.h"
+#include "World/Actor/Component/ActorRotationComponent.h"
 #include "World/Actor/Component/ActorUniqueIDComponent.h"
+#include "World/Actor/Component/AttributesComponent.h"
 #include "World/Actor/Component/DimensionTypeComponent.h"
+#include "World/Actor/Component/FallDistanceComponent.h"
+#include "World/Actor/Component/MobBodyRotationComponent.h"
+#include "World/Actor/Component/MobEffectsComponent.h"
+#include "World/Actor/Component/MobHurtTimeComponent.h"
+#include "World/Actor/Component/PortalCooldownDurationComponent.h"
 #include "World/Actor/Component/RuntimeIDComponent.h"
 #include "World/Actor/Component/StateVectorComponent.h"
+#include "World/Actor/Component/TagsComponent.h"
 #include "World/Actor/MobEffect.h"
 #include "World/Actor/Player/ExperienceManager.h"
 #include "Core/Math/Vector3f.h"
@@ -37,6 +41,7 @@ class EventBus;
 class ServerNetworkHandler;
 class Level;
 class PortalBlock;
+struct NetherPortalSearch;
 
 // the EntityHealCause values
 enum class HealCause { Heal, Regeneration, SelfHeal, TotemOfUndying };
@@ -152,38 +157,48 @@ public:
     }
 
     int32_t getPortalCooldown() const {
-        return _portalState().mCooldown;
+        return mPortalCooldown->mCooldown;
     }
 
     void setPortalCooldown(int32_t ticks) {
-        _portalState().mCooldown = ticks;
+        mPortalCooldown->mCooldown = ticks;
     }
 
     int64_t getLastPortalTick() const {
-        return _portalState().mLastContactTick;
+        return mLastPortalTick;
     }
 
     void setLastPortalTick(int64_t tick) {
-        _portalState().mLastContactTick = tick;
+        mLastPortalTick = tick;
     }
 
     int32_t getPortalTicks() const {
-        return _portalState().mContactTicks;
+        return mPortalTicks;
     }
 
     void setPortalTicks(int32_t ticks) {
-        auto &portal = _portalState();
-        portal.mContactTicks = ticks;
+        mPortalTicks = ticks;
         if (ticks == 0)
-            portal.mSearch.reset();
+            mPortalSearch.reset();
     }
 
-    const Vector3f &getRotation() const {
-        return mRotation;
+    // x pitch, y yaw, z head yaw: built from the components that hold them
+    Vector3f getRotation() const {
+        const Vector2f &rotation = mActorRotation->mRotationDegree;
+        return Vector3f(rotation.x, rotation.y, mHeadRotation->mHeadRot);
     }
 
     void setRotation(const Vector3f &rotation) {
-        mRotation = rotation;
+        mActorRotation->mRotationDegree = Vector2f(rotation.x, rotation.y);
+        mHeadRotation->mHeadRot = rotation.z;
+        // a mob's body turns with its yaw
+        if (mBodyRotation != nullptr)
+            mBodyRotation->mBodyRot = rotation.y;
+    }
+
+    // a mob's body yaw; the yaw of the other actors
+    float getBodyRotation() const {
+        return mBodyRotation != nullptr ? mBodyRotation->mBodyRot : mActorRotation->mRotationDegree.y;
     }
 
     const Vector3f &getMotion() const {
@@ -194,17 +209,15 @@ public:
         mStateVector->mPositionDelta = motion;
     }
 
-    int64_t getVehicleId() const {
-        return mActorState->mRide.mVehicleId;
-    }
+    // 0 when not riding
+    int64_t getVehicleId() const;
 
     bool isRiding() const {
         return getVehicleId() != 0;
     }
 
-    const std::vector<int64_t> &getPassengers() const {
-        return mActorState->mRide.mPassengers;
-    }
+    // good until any actor's ride links change or this actor changes world: the storage moves on removal
+    const std::vector<int64_t> &getPassengers() const;
 
     bool hasPassengers() const {
         return !getPassengers().empty();
@@ -212,25 +225,18 @@ public:
 
     void _setVehicleId(int64_t vehicleId);
 
-    void _addPassenger(int64_t passengerId) {
-        mActorState->mRide.mPassengers.push_back(passengerId);
-    }
+    void _addPassenger(int64_t passengerId);
 
-    void _removePassenger(int64_t passengerId) {
-        auto &passengers = mActorState->mRide.mPassengers;
-        passengers.erase(std::remove(passengers.begin(), passengers.end(), passengerId), passengers.end());
-    }
+    void _removePassenger(int64_t passengerId);
 
-    void _clearPassengers() {
-        mActorState->mRide.mPassengers.clear();
-    }
+    void _clearPassengers();
 
     ActorFlags &getFlags() {
-        return mFlags;
+        return mDataFlags->mFlags;
     }
 
     const ActorFlags &getFlags() const {
-        return mFlags;
+        return mDataFlags->mFlags;
     }
 
     float getNameplateRenderDistance() const {
@@ -242,15 +248,15 @@ public:
     }
 
     ActorAttributes &getAttributes() {
-        return mAttributes;
+        return mAttributesComponent->mAttributes;
     }
 
     const ActorAttributes &getAttributes() const {
-        return mAttributes;
+        return mAttributesComponent->mAttributes;
     }
 
     bool isOnFire() const {
-        return mFlags.get(ActorFlag::OnFire);
+        return getFlags().get(ActorFlag::OnFire);
     }
 
     void setOnFire(bool onFire = true);
@@ -259,61 +265,41 @@ public:
 
     void extinguish();
 
-    int getFireTicks() const {
-        return _combatState().mFireTicks;
-    }
+    int getFireTicks() const;
 
     bool tickFire();
 
-    bool isOnGround() const {
-        return mCollisionState->mOnGround;
-    }
+    bool isOnGround() const;
 
-    void setOnGround(bool onGround) {
-        mCollisionState->mOnGround = onGround;
-    }
+    void setOnGround(bool onGround);
 
-    bool hasHorizontalCollision() const {
-        return mCollisionState->mHorizontalCollision;
-    }
+    bool hasHorizontalCollision() const;
 
-    void setHorizontalCollision(bool collision) {
-        mCollisionState->mHorizontalCollision = collision;
-    }
+    void setHorizontalCollision(bool collision);
 
-    void makeStuckInBlock(const Vector3f &multiplier) {
-        mCollisionState->mStuckMultiplier = multiplier;
-        mCollisionState->mStuck = true;
-    }
+    void makeStuckInBlock(const Vector3f &multiplier);
 
-    bool takeStuckMultiplier(Vector3f &multiplier) {
-        if (!mCollisionState->mStuck)
-            return false;
-
-        multiplier = mCollisionState->mStuckMultiplier;
-        mCollisionState->mStuck = false;
-        return true;
-    }
+    bool takeStuckMultiplier(Vector3f &multiplier);
 
     float getFallDistance() const {
-        return mCollisionState->mFallDistance;
+        return mFallDistance->mFallDistance;
     }
 
     float getHighestPosition() const {
-        return mCollisionState->mHighestPosition;
+        return mHighestPosition;
     }
 
     void setHighestPosition(float highestPosition) {
-        mCollisionState->mHighestPosition = highestPosition;
+        mHighestPosition = highestPosition;
     }
 
     void updateFallDistance() {
-        mCollisionState->mFallDistance = mCollisionState->mHighestPosition - getPosition().y;
+        mFallDistance->mFallDistance = mHighestPosition - getPosition().y;
     }
 
     void resetFallDistance() {
-        mCollisionState->mFallDistance = 0.0f;
-        mCollisionState->mHighestPosition = getPosition().y;
+        mFallDistance->mFallDistance = 0.0f;
+        mHighestPosition = getPosition().y;
     }
 
     ExperienceManager &getExperience() {
@@ -325,7 +311,7 @@ public:
     }
 
     void syncExperience() {
-        mExperience.applyTo(mAttributes);
+        mExperience.applyTo(getAttributes());
     }
 
     void setXpAndProgress(int level, float progress);
@@ -356,63 +342,58 @@ public:
     }
 
     void markInFreezingBlock(int64_t tick) {
-        _combatState().mFreezingBlockTick = tick;
+        mFreezingBlockTick = tick;
     }
 
     bool touchedFreezingBlock(int64_t tick) const {
-        return _combatState().mFreezingBlockTick == tick;
+        return mFreezingBlockTick == tick;
     }
 
     int getNoDamageTicks() const {
-        return _combatState().mNoDamageTicks;
+        return mNoDamageTicks;
     }
 
     void setNoDamageTicks(int ticks) {
-        _combatState().mNoDamageTicks = std::max(0, ticks);
+        mNoDamageTicks = std::max(0, ticks);
     }
 
     static constexpr int SPAWN_INVULNERABILITY_TICKS = 60;
 
     bool isSpawnInvulnerable() const {
-        return _combatState().mSpawnInvulnerabilityTicks > 0;
+        return mSpawnInvulnerabilityTicks > 0;
     }
 
     void grantSpawnInvulnerability() {
-        _combatState().mSpawnInvulnerabilityTicks = SPAWN_INVULNERABILITY_TICKS;
+        mSpawnInvulnerabilityTicks = SPAWN_INVULNERABILITY_TICKS;
     }
 
     void tickSpawnInvulnerability() {
-        auto &ticks = _combatState().mSpawnInvulnerabilityTicks;
-        if (ticks > 0)
-            --ticks;
+        if (mSpawnInvulnerabilityTicks > 0)
+            --mSpawnInvulnerabilityTicks;
     }
 
     float getLastDamageAmount() const {
-        return _combatState().mLastDamageAmount;
+        return mLastDamageAmount;
     }
 
     void setLastDamageAmount(float amount) {
-        _combatState().mLastDamageAmount = std::max(0.0f, amount);
+        mLastDamageAmount = std::max(0.0f, amount);
     }
 
     int getAttackTime() const {
-        return _combatState().mAttackTime;
+        return mHurtTimeComponent->mHurtTime;
     }
 
     void setAttackTime(int ticks) {
-        _combatState().mAttackTime = std::max(0, ticks);
+        mHurtTimeComponent->mHurtTime = std::max(0, ticks);
     }
 
     void tickCombat(int tickDiff = 1);
 
     // a sculk catalyst handles each death once
-    bool isHandledBySculkCatalyst() const {
-        return _combatState().mHandledBySculkCatalyst;
-    }
+    bool isHandledBySculkCatalyst() const;
 
-    void setHandledBySculkCatalyst() {
-        _combatState().mHandledBySculkCatalyst = true;
-    }
+    void setHandledBySculkCatalyst();
 
     MovementGameEventState &getMovementGameEventState() {
         return mMovementGameEventState;
@@ -429,16 +410,15 @@ public:
     // the push a plugin set for the hit being dealt: the next knockback this tick uses it in place of its own, the
     // others of that hit are skipped; tickCombat forgets it
     void setKnockbackOverride(float horizontal, float vertical) {
-        auto &combat = _combatState();
-        combat.mKnockbackOverride = true;
-        combat.mKnockbackOverrideUsed = false;
-        combat.mKnockbackHorizontal = horizontal;
-        combat.mKnockbackVertical = vertical;
+        mKnockbackOverride = true;
+        mKnockbackOverrideUsed = false;
+        mKnockbackHorizontal = horizontal;
+        mKnockbackVertical = vertical;
     }
 
     void clearKnockbackOverride() {
-        _combatState().mKnockbackOverride = false;
-        _combatState().mKnockbackOverrideUsed = false;
+        mKnockbackOverride = false;
+        mKnockbackOverrideUsed = false;
     }
 
     // the game's knockback with its own powers, as minecraft:apply_knockback_rules sets them; (x, z) points away
@@ -500,13 +480,9 @@ public:
 
     bool tickHunger(int tickDiff, int difficulty, bool naturalRegeneration);
 
-    bool isDead() const {
-        return _combatState().mIsDead;
-    }
+    bool isDead() const;
 
-    void setDead(bool isDead) {
-        _combatState().mIsDead = isDead;
-    }
+    void setDead(bool isDead);
 
     void kill();
 
@@ -558,7 +534,7 @@ public:
     }
 
     const std::vector<std::string> &getTags() const {
-        return mActorState->mTags;
+        return mTags->mTags;
     }
 
     bool hasTag(const std::string &tag) const;
@@ -606,19 +582,11 @@ protected:
     // the candidate became the actor's entity: cached component pointers follow it
     virtual void _bindComponents() noexcept {}
 
-    // ServerActor only: players and item actors have no limited lifetime
-    void _emplaceLifetimeComponent();
-
-    ActorLifetimeComponent::State &_lifetimeState() {
-        return mActorState->mLifetime;
-    }
-
-    const ActorLifetimeComponent::State &_lifetimeState() const {
-        return mActorState->mLifetime;
-    }
+    // MobActor only: the actors with a body
+    void _emplaceBodyRotationComponent();
 
     const ActorSize *storedNominalSize() const {
-        return mNominalDimensions != nullptr ? &mNominalDimensions->mSize : nullptr;
+        return mShape != nullptr ? &mShape->mSize : nullptr;
     }
 
     ActorSize nominalSizeOr(ActorSize fallback) const {
@@ -628,9 +596,7 @@ protected:
 
     void setNominalSize(ActorSize size) const;
 
-    void _clearSculkCatalystDeathMarker() {
-        _combatState().mHandledBySculkCatalyst = false;
-    }
+    void _clearSculkCatalystDeathMarker();
 
     MovementGameEventState mMovementGameEventState;
     void _changeFood(float food);
@@ -670,25 +636,14 @@ private:
     friend class PortalBlock;
     friend class ActorMovementSystem;
     friend class PostMoveTravelVelocitySystem;
+    friend class MobEffectManager;
+
+    MobEffectsComponent &_mobEffects() const {
+        return *mMobEffects;
+    }
 
     StateVectorComponent &_movementState() {
         return *mStateVector;
-    }
-
-    ActorCombatComponent::State &_combatState() {
-        return mActorState->mCombat;
-    }
-
-    const ActorCombatComponent::State &_combatState() const {
-        return mActorState->mCombat;
-    }
-
-    ActorPortalComponent::State &_portalState() {
-        return mActorState->mPortal;
-    }
-
-    const ActorPortalComponent::State &_portalState() const {
-        return mActorState->mPortal;
     }
 
     bool _isInWorld() const;
@@ -699,36 +654,45 @@ private:
     // the dimension changes inside the world's registry: the entity stays, its requests do not
     void _changeDimension(DimensionType dimension);
 
-    struct StateBacking {
-        explicit StateBacking(Actor &actor) : mEffects(actor) {}
-
-        ActorMetadataComponent::State mMetadata;
-        ActorCombatComponent::State mCombat;
-        ActorLifetimeComponent::State mLifetime;
-        ActorPortalComponent::State mPortal;
-        ActorRideComponent::State mRide;
-        std::vector<std::string> mTags;
-        ActorAttributes mAttributes;
-        MobEffectManager mEffects;
-    };
-
-    StateBacking *_emplaceBaseComponents(uint64_t runtimeId);
+    // returns the state vector, the first component the actor caches
+    StateVectorComponent *_emplaceBaseComponents(uint64_t runtimeId);
 
     entt::registry *mRegistry;
     entt::entity mEntity;
-    // owned by the facade components, which alias it: references survive a world change
-    StateBacking *const mActorState;
     StateVectorComponent *mStateVector;
-    ActorCollisionStateComponent *mCollisionState;
+    ActorDataFlagComponent *mDataFlags;
+    AttributesComponent *mAttributesComponent;
+    MobEffectsComponent *mMobEffects;
+    TagsComponent<IDType<LevelTagSetIDType>> *mTags;
+    ActorRotationComponent *mActorRotation;
+    ActorHeadRotationComponent *mHeadRotation;
+    // absent on the actors without a body
+    MobBodyRotationComponent *mBodyRotation = nullptr;
+    FallDistanceComponent *mFallDistance;
+    MobHurtTimeComponent *mHurtTimeComponent;
+    PortalCooldownDurationComponent *mPortalCooldown;
+    // the fall distance is measured down from it; the game keeps no such value
+    float mHighestPosition = 0.0f;
     DimensionTypeComponent *mDimensionType;
     RuntimeIDComponent *mRuntimeIdComponent;
     ActorUniqueIDComponent *mUniqueIdComponent;
     // absent until a size is stored or the actor enters a world
-    mutable AABBDimensionsComponent *mNominalDimensions = nullptr;
+    mutable AABBShapeComponent *mShape = nullptr;
+    // a nether portal's destination being looked up; this and the contact ticks wait for the dimension work
+    std::shared_ptr<NetherPortalSearch> mPortalSearch;
+    int64_t mLastPortalTick = -1;
+    int32_t mPortalTicks = 0;
+    // no game component holds these
+    int64_t mFreezingBlockTick = -1;
+    int mNoDamageTicks = 0;
+    int mSpawnInvulnerabilityTicks = 0;
+    float mLastDamageAmount = 0.0f;
+    bool mKnockbackOverride = false;
+    bool mKnockbackOverrideUsed = false;
+    float mKnockbackHorizontal = 0.0f;
+    float mKnockbackVertical = 0.0f;
 
 protected:
-    Vector3f &mRotation = mActorState->mMetadata.mRotation;
-    ActorFlags &mFlags = mActorState->mMetadata.mFlags;
-    ActorAttributes &mAttributes = mActorState->mAttributes;
-    MobEffectManager &mEffects = mActorState->mEffects;
+    // the effects it runs are in MobEffectsComponent; it keeps the event callback and Falcon's derived state
+    MobEffectManager mEffects{*this};
 };
