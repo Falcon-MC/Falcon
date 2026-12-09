@@ -9,15 +9,10 @@ void ServerPresenceInfoPacket::write(BinaryStream &stream, const PacketCodecCont
     if (!mHasPresenceConfiguration)
         return;
 
-    stream.putOptionalPresent(mHasExperienceName);
-    if (mHasExperienceName)
-        stream.putString(mExperienceName);
-
-    stream.putOptionalPresent(mHasWorldName);
-    if (mHasWorldName)
-        stream.putString(mWorldName);
-
-    stream.putString(mRichPresenceId);
+    // the same presence configuration as the start game's join info: only an optional rich presence id
+    stream.putOptionalPresent(mPresenceConfiguration.mHasRichPresenceId);
+    if (mPresenceConfiguration.mHasRichPresenceId)
+        stream.putString(mPresenceConfiguration.mRichPresenceId);
 }
 
 void ServerPresenceInfoPacket::read(ReadOnlyBinaryStream &stream, const PacketCodecContext &context) {
@@ -25,15 +20,10 @@ void ServerPresenceInfoPacket::read(ReadOnlyBinaryStream &stream, const PacketCo
     if (!mHasPresenceConfiguration)
         return;
 
-    mHasExperienceName = stream.getOptionalPresent();
-    if (mHasExperienceName)
-        mExperienceName = stream.getString();
-
-    mHasWorldName = stream.getOptionalPresent();
-    if (mHasWorldName)
-        mWorldName = stream.getString();
-
-    mRichPresenceId = stream.getString();
+    mPresenceConfiguration = PresenceConfiguration();
+    mPresenceConfiguration.mHasRichPresenceId = stream.getOptionalPresent();
+    if (mPresenceConfiguration.mHasRichPresenceId)
+        mPresenceConfiguration.mRichPresenceId = stream.getString();
 }
 
 void ServerPresenceInfoPacket::handle(const NetworkIdentifier &id, NetworkPacketHandler &handler) const {
