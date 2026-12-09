@@ -142,8 +142,9 @@ void SummonEntityGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
 
     const Spawn &spawn = choice.mSequence[mStep];
     ++mDelayTicks;
-    const Vector3f &self = mob.getPosition();
-    const Vector3f &aim = target->getPosition();
+    // copies: each summon fires spawn events, which can move either actor to another world
+    const Vector3f self = mob.getPosition();
+    const Vector3f aim = target->getPosition();
     while (mDelayTicks >= spawn.mBaseDelay && mSpawned < spawn.mCount) {
         // heights from where both stand now; the shape's origin from where they stood when the cast began
         const float bottom = std::min(aim.y, self.y);

@@ -3120,8 +3120,8 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const ActorPickRe
     putPickedItem(*player, std::move(picked), packet.mHotbarSlot);
 }
 
-ItemActor *ServerNetworkHandler::dropItem(Level &level, const Vector3f &position, const ItemStack &item,
-                                          const Vector3f &motion, int pickupDelay) {
+ItemActor *ServerNetworkHandler::dropItem(Level &level, Vector3f position, const ItemStack &item,
+                                          Vector3f motion, int pickupDelay) {
     if (mDropCapture != nullptr) {
         if (!item.isAir() && item.mCount > 0)
             mDropCapture->mItems.push_back(item);

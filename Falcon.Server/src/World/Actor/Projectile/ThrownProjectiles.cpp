@@ -234,7 +234,7 @@ bool WindChargeActor::onHitActor(ServerNetworkHandler &owner, const Vector3f &hi
     return true;
 }
 
-void WindChargeActor::_burst(ServerNetworkHandler &owner, const Vector3f &center) {
+void WindChargeActor::_burst(ServerNetworkHandler &owner, Vector3f center) {
     Level &level = owner.getLevelFor(*this);
     const bool breeze = getIdentifier() == BREEZE_WIND_CHARGE;
 
@@ -315,7 +315,7 @@ namespace {
     const int32_t DRAGON_BREATH_REAPPLICATION_DELAY = 20;
 }
 
-void DragonFireballActor::_burst(ServerNetworkHandler &owner, const Vector3f &hitPosition) {
+void DragonFireballActor::_burst(ServerNetworkHandler &owner, Vector3f hitPosition) {
     Level &level = owner.getLevelFor(*this);
     owner.playLevelSound(level, LevelSoundEvent::EXPLODE, hitPosition);
 
