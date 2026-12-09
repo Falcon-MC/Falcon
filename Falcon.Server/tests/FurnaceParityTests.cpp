@@ -14,6 +14,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace {
     const Vector3i AT(8, 100, 8);
@@ -117,7 +118,28 @@ namespace {
                 "scaffolding did not start a 50-tick burn");
     }
 
+    // lighting swaps the block to its lit form and going out swaps it back: the block actor and its items stay
+    void litFurnacesKeepTheirActor() {
+        const std::pair<FurnaceKind, const char *> kinds[] = {{FurnaceKind::BlastFurnace, "minecraft:raw_iron"},
+                                                              {FurnaceKind::Smoker, "minecraft:beef"},
+                                                              {FurnaceKind::Furnace, "minecraft:raw_iron"}};
+        for (const auto &[kind, input]: kinds) {
+            Fixture fixture(kind);
+            fixture.load(input, "minecraft:coal", 2);
+            fixture.tick();
+            const std::string lit = fixture.mLevel.getBlockState(AT.x, AT.y, AT.z).mName;
+            require(lit.rfind("minecraft:lit_", 0) == 0, "the furnace did not light: " + lit);
+            require(fixture.mLevel.getBlockActors().find(AT) == fixture.mFurnace,
+                    "lighting " + lit + " dropped its block actor");
+            require(fixture.mFurnace->getInventory().getContainerItem(0).mCount == 2,
+                    "lighting " + lit + " lost its input");
 
+            fixture.tick(2000);
+            require(fixture.mLevel.getBlockActors().find(AT) == fixture.mFurnace,
+                    "going out dropped the block actor of " + lit);
+            require(fixture.outputCount() == 2, lit + " did not cook both items");
+        }
+    }
 }
 
 int main(int argc, char **argv) {
@@ -134,6 +156,7 @@ int main(int argc, char **argv) {
         if (scenario == "fuels") {
             fuels();
             storedExperience();
+            litFurnacesKeepTheirActor();
         } else if (scenario == "plants")
             plantFuels();
         else
