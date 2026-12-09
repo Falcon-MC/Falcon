@@ -12,6 +12,7 @@
 #include "World/Level/Block/OpenableBlock.h"
 #include "World/Level/Block/SculkSensorBlock.h"
 #include "World/Level/Block/Systems/BlockContactSystem.h"
+#include "World/Level/Block/Systems/LiquidPhysicsSystem.h"
 #include "World/Level/Block/Systems/RandomTickSystem.h"
 #include "World/Level/Block/Systems/RedstoneSystem.h"
 #include "World/Level/Block/TntBlock.h"
@@ -572,8 +573,10 @@ namespace {
         }
         frosted->onScheduledUpdate(fixture.mOwner, fixture.mLevel, ice,
                                    fixture.mLevel.getBlockState(ice.x, ice.y, ice.z));
-        require(fixture.mLevel.getBlockState(ice.x, ice.y, ice.z).mName == BlockNames::FLOWING_WATER,
-                "the fully cracked frosted ice did not melt into flowing water");
+        // the flowing water it melts into settles at once, its tick queued to spread it
+        require(fixture.mLevel.getBlockState(ice.x, ice.y, ice.z).mName == BlockNames::WATER
+                        && fixture.mLevel.getLiquidPhysics().hasTickAt(ice),
+                "the fully cracked frosted ice did not melt into water that flows");
         require(receivedWithin(fixture, 5) == &GameEvents::BLOCK_DESTROY,
                 "melting from the last crack made no block_destroy");
         require(fixture.mLevel.getBlockState(neighbour.x, neighbour.y, neighbour.z).mStates.getInt("age", 0) == 1,
