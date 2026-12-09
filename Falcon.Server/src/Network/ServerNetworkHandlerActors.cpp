@@ -117,6 +117,9 @@ namespace {
     const float ARROW_KNOCKBACK = 0.3f;
     const float PUNCH_KNOCKBACK_PER_LEVEL = 0.5f;
     const float IMPALING_DAMAGE_PER_LEVEL = 2.5f;
+    const char *const ARROW_DEATH_KEY = "death.attack.arrow";
+    // the game's message for a thrown trident, the thrower's name as its second parameter
+    const char *const TRIDENT_DEATH_KEY = "death.attack.trident";
     const float TRIDENT_RETURN_SPEED = 0.6f;
     const float TRIDENT_RETURN_REACH = 1.5f;
     const float FIREWORK_HORIZONTAL_ACCELERATION = 1.15f;
@@ -869,11 +872,19 @@ bool ServerNetworkHandler::onArrowProjectileHitTarget(ServerActor &projectile, c
             shooter = &entry.second;
     }
 
+    // a trident's own message keeps the projectile cause the arrow message gives
+    const auto hitSource = [&](const Actor &victim) {
+        ActorDamageSource source = projectileHitSource(projectile, victim,
+                                                       isTrident ? TRIDENT_DEATH_KEY : ARROW_DEATH_KEY, hitPosition);
+        if (isTrident)
+            source.withCause("projectile");
+        return source;
+    };
+
     bool applyArrowEffect = false;
     ServerPlayer *victimPlayer = dynamic_cast<ServerPlayer *>(&target);
     if (victimPlayer != nullptr) {
-        const ActorDamageSource source = projectileHitSource(projectile, *victimPlayer, "death.attack.arrow",
-                                                             hitPosition);
+        const ActorDamageSource source = hitSource(*victimPlayer);
         const DamageResult result = hurt(*victimPlayer, damage, source);
         applyArrowEffect = result == DamageResult::Dealt;
         if (result == DamageResult::Blocked) {
@@ -893,10 +904,7 @@ bool ServerNetworkHandler::onArrowProjectileHitTarget(ServerActor &projectile, c
     } else {
         ServerActor *victimActor = dynamic_cast<ServerActor *>(&target);
         if (victimActor != nullptr) {
-            applyArrowEffect = damageActor(*victimActor, damage,
-                                           projectileHitSource(projectile, *victimActor, "death.attack.arrow",
-                                                               hitPosition),
-                                           data.mLootingLevel);
+            applyArrowEffect = damageActor(*victimActor, damage, hitSource(*victimActor), data.mLootingLevel);
             if (!isTrident && victimActor->stopsProjectiles())
                 return true;
         }

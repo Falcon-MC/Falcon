@@ -3,6 +3,7 @@
 #include "Server/ServerPaths.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Misc/EvocationFangActor.h"
+#include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/MobEffect.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/Projectile/ProjectileActor.h"
@@ -136,6 +137,25 @@ namespace {
                 dirt += level.getBlockState(x, y, 9).mName == "minecraft:dirt" ? 1 : 0;
         }
         require(dirt < 12, "the ghast fireball's explosion broke nothing");
+    }
+
+    // a thrown trident has its own death message, still a projectile hit; an arrow keeps the arrow message
+    void tridentDeathMessage(Arena &arena) {
+        auto *cow = dynamic_cast<MobActor *>(&arena.spawn("minecraft:cow", Vector3f(80.5f, 100.0f, 6.5f)));
+        require(cow != nullptr, "the cow is no mob");
+        ServerActor &trident = arena.spawn("minecraft:thrown_trident", Vector3f(80.5f, 100.4f, 5.5f));
+        require(dynamic_cast<ThrownTridentActor *>(&trident) != nullptr, "no thrown trident class");
+        arena.mOwner.onArrowProjectileHitTarget(trident, Vector3f(80.5f, 100.4f, 6.2f), *cow);
+        require(cow->getLastHurtSource().mDeathMessageKey == "death.attack.trident",
+                "a trident hit gave " + cow->getLastHurtSource().mDeathMessageKey);
+        require(cow->getLastHurtSource().mCause == "projectile", "a trident hit lost the projectile cause");
+
+        auto *other = dynamic_cast<MobActor *>(&arena.spawn("minecraft:cow", Vector3f(84.5f, 100.0f, 6.5f)));
+        ServerActor &arrow = arena.spawn("minecraft:arrow", Vector3f(84.5f, 100.4f, 5.5f));
+        arrow.setMotion(Vector3f(0.0f, 0.0f, 3.0f));
+        arena.mOwner.onArrowProjectileHitTarget(arrow, Vector3f(84.5f, 100.4f, 6.2f), *other);
+        require(other->getLastHurtSource().mDeathMessageKey == "death.attack.arrow",
+                "an arrow hit gave " + other->getLastHurtSource().mDeathMessageKey);
     }
 
     void llamaSpit(Arena &arena) {
@@ -375,6 +395,7 @@ int main() {
         smallFireball(arena);
         ghastFireball(arena);
         llamaSpit(arena);
+        tridentDeathMessage(arena);
         shulkerBullet(arena);
         breezeWindCharge(arena);
         iceBall(arena);
