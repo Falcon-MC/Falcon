@@ -19,9 +19,10 @@ namespace {
 
     const int32_t MAX_TRAVEL_TICKS = 1200;
     const int32_t MAX_STAY_TICKS = 1200;
-    // the walk repaths when its path runs out, else when the travel ticks fall on a multiple of a number rolled
-    // anew each tick between 200 and 399; the searches wait as long
-    const int32_t REPATH_INTERVAL = 200;
+    // the searches wait 200 to 399 calls
+    const int32_t SEARCH_INTERVAL = 200;
+    // the walk repaths when its path runs out, else every 100 travel ticks
+    const int32_t REPATH_INTERVAL = 100;
     const float NO_TARGET_DISTANCE = 99999.99f;
 
     std::mt19937 &moveRandom() {
@@ -65,7 +66,7 @@ bool BaseMoveToBlockGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
         --mSearchCooldown;
         return false;
     }
-    mSearchCooldown = REPATH_INTERVAL + std::uniform_int_distribution<int32_t>(0, REPATH_INTERVAL - 1)(moveRandom());
+    mSearchCooldown = SEARCH_INTERVAL + std::uniform_int_distribution<int32_t>(0, SEARCH_INTERVAL - 1)(moveRandom());
     return findTarget(owner, mob);
 }
 
@@ -115,9 +116,7 @@ void BaseMoveToBlockGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
 
     mReached = false;
     ++mTravelTicks;
-    const int32_t interval = REPATH_INTERVAL
-                             + std::uniform_int_distribution<int32_t>(0, REPATH_INTERVAL - 1)(moveRandom());
-    if (!mob.getNavigation().isDone() && mTravelTicks % interval != 0)
+    if (!mob.getNavigation().isDone() && mTravelTicks % REPATH_INTERVAL != 0)
         return;
 
     moveToTarget(mob);
