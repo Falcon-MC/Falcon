@@ -4,7 +4,7 @@
 
 #include <cstdint>
 
-struct PlayerPushRequestComponent {
+struct PushActorsRequestComponent {
     int64_t mTick;
     Vector3f mPosition;
 };

@@ -98,11 +98,11 @@ state into it.
 - `static constexpr bool in_place_delete = true;` when code keeps a pointer to the component while other entities of
   the same storage can be destroyed (today: `AABBShapeComponent`, `ActorDataFlagComponent`,
   `ActorDefinitionIdentifierComponent`, `ActorHeadRotationComponent`, `ActorRotationComponent`,
-  `ActorUniqueIDComponent`, `AttributesComponent`, `DimensionTypeComponent`, `FallDistanceComponent`,
-  `MobBodyRotationComponent`, `MobBreathingComponent`, `MobBreedingStateComponent`, `MobEffectsComponent`,
-  `MobHurtTimeComponent`, `MobTamingStateComponent`, `PortalCooldownDurationComponent`, `RuntimeIDComponent`,
-  `StateVectorComponent`, `TagsComponent<IDType<LevelTagSetIDType>>`, which the classes reach through a cached
-  pointer).
+  `ActorUniqueIDComponent`, `AgeableComponent`, `AttributesComponent`, `BreedableComponent`, `DimensionTypeComponent`,
+  `FallDistanceComponent`, `MobBodyRotationComponent`, `MobBreathingComponent`, `MobEffectsComponent`,
+  `MobHurtTimeComponent`, `MountTamingComponent`, `PortalCooldownDurationComponent`, `RuntimeIDComponent`,
+  `SitComponent`, `StateVectorComponent`,
+  `TagsComponent<IDType<LevelTagSetIDType>>`, which the classes reach through a cached pointer).
 - A component may point at shared read-only data, such as the `const EntityDefinitions::Component *mSource` of
   `DamageOverTimeComponent`; it never owns a network or session object.
 
