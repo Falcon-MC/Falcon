@@ -388,27 +388,21 @@ public:
     const ProjectileComponent &getProjectileComponent() const;
 
     int32_t getLifetimeTicks() const {
-        return _lifetimeState().mLifetimeTicks;
+        return mLifetimeTicks;
     }
 
     void addLifetimeTick() {
-        _lifetimeState().mLifetimeTicks++;
+        mLifetimeTicks++;
     }
 
-    // a summoned actor's entity_lifespan in ticks; the client counts it down from actor data 78
-    void setLimitedLife(int32_t ticks) {
-        _lifetimeState().mLimitedLifeTicks = ticks;
-    }
+    // a summoned actor's entity_lifespan in ticks, negative for none; the client counts it down from actor data 78
+    void setLimitedLife(int32_t ticks);
 
-    int32_t getLimitedLifeTicks() const {
-        return _lifetimeState().mLimitedLifeTicks;
-    }
+    // -1 without a limited life
+    int32_t getLimitedLifeTicks() const;
 
     // true on the tick the limited life runs out
-    bool tickLimitedLife() {
-        auto &ticks = _lifetimeState().mLimitedLifeTicks;
-        return ticks > 0 && --ticks == 0;
-    }
+    bool tickLimitedLife();
 
     void setExperienceValue(int32_t value) {
         mExperienceValue = value;
@@ -431,13 +425,9 @@ public:
             mPickupDelay--;
     }
 
-    int32_t getDeathTicks() const {
-        return _lifetimeState().mDeathTicks;
-    }
+    int32_t getDeathTicks() const;
 
-    void addDeathTick() {
-        _lifetimeState().mDeathTicks++;
-    }
+    void addDeathTick();
 
     const std::string &getNameTag() const {
         return mNameTag;
@@ -537,6 +527,8 @@ private:
     ProjectileComponent &_projectileConfig() const;
 
     ActorDefinitionIdentifierComponent *mDefinitionIdentifier;
+    // the actor's age in ticks; no game component holds it
+    int32_t mLifetimeTicks = 0;
     float mCollisionScale = 1.0f;
     bool mDiscardsFriction = false;
     double mBuoyancyTimer = 0.0;

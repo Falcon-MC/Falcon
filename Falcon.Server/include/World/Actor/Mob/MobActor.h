@@ -20,7 +20,8 @@
 #include "World/Actor/Mob/Component/MobAdmiration.h"
 #include "World/Actor/Mob/Component/MobAreaAttack.h"
 #include "World/Actor/Mob/Component/MobDefinitionComponent.h"
-#include "World/Actor/Mob/Component/MobSensorStateComponent.h"
+#include "World/Actor/Component/EntitySensorComponent.h"
+#include "World/Actor/Component/LookedAtComponent.h"
 #include "World/Actor/Component/AgeableComponent.h"
 #include "World/Actor/Component/BreedableComponent.h"
 #include "World/Actor/Component/MountTamingComponent.h"
@@ -811,8 +812,8 @@ private:
         return component == nullptr ? nullptr : std::get_if<Fields>(&component->mFields);
     }
 
-    MobSensorStateComponent &_sensorState();
-    MobSensorStateComponent *_findSensorState();
+    EntitySensorComponent &_entitySensor();
+    EntitySensorComponent *_findEntitySensor();
 
     void _registerGoals(ServerNetworkHandler &owner);
 
