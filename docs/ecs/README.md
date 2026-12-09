@@ -46,10 +46,11 @@ Measure every step against `dev` with the benchmark at the end of this page.
   On server actors, `ActorLimitedLifetimeComponent` is present while a limited life runs and `DeathTickingComponent`
   from the first tick dead; the age (`getLifetimeTicks`) is a `ServerActor` member. The tags are in
   `TagsComponent<IDType<LevelTagSetIDType>>`, as strings until a level tag set exists (`IDType` and
-  `LevelTagSetIDType` are only declared, to spell the game's name).
-  The components not moved yet are facades: `ActorPortalComponent` and the others hold a `std::shared_ptr<State>`
-  aliasing a part of a `StateBacking` they share, so a reference a caller holds survives a world change. Their
-  accessors (`getPassengers`, `getPortalCooldown`...) read the backing, not the registry.
+  `LevelTagSetIDType` are only declared, to spell the game's name). `PassengerComponent` (the vehicle ridden) is
+  present while the actor rides, `VehicleComponent` (the passengers) while it carries some.
+  The one component not moved yet is a facade: `ActorPortalComponent` holds a `std::shared_ptr<State>` aliasing a
+  `StateBacking`, so a reference a caller holds survives a world change. Its accessors (`getPortalCooldown`...)
+  read the backing, not the registry.
 - **Kinds are empty tag components** (`ActorKindComponents.h`: `PlayerComponent`, `MobFlagComponent`,
   `ProjectileFlagComponent`, ...), emplaced by each class's constructor (`_addKind`) and read with `Actor::hasKind`.
   Kinds the game has no tag for (an arrow, a thrown projectile) are asked of the class.
