@@ -121,7 +121,6 @@ void ChestBlock::onBroken(ServerNetworkHandler &owner, Level &level, const Vecto
         return;
 
     chest->unpackLoot(owner);
-    chest->unpair();
 
     const Vector3f dropPosition((float) position.x + 0.5f, (float) position.y + 0.5f, (float) position.z + 0.5f);
     ChestInventory &inventory = chest->getInventory();
