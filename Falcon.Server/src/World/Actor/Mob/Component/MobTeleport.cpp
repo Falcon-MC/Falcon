@@ -170,10 +170,7 @@ void MobTeleport::tick(ServerNetworkHandler &owner, MobActor &mob) {
     if (!teleport->mRandomTeleports)
         return;
 
-    const auto entity = mob.getLevelEntity();
-    if (!entity && !mob.mDetachedTeleport)
-        mob.mDetachedTeleport.emplace();
-    auto &state = entity ? entity.get_or_emplace<MobTeleportStateComponent>() : *mob.mDetachedTeleport;
+    auto &state = mob._entity().get_or_emplace<MobTeleportStateComponent>();
     if (state.mCountdown > 1) {
         --state.mCountdown;
         return;

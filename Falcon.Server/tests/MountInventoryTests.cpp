@@ -49,8 +49,8 @@ namespace {
         bool mRejectTransfer = false;
 
     protected:
-        void _transferLevelEntityState(entt::handle destination) const override {
-            HorseActor::_transferLevelEntityState(destination);
+        void _copyComponentsTo(entt::handle destination) const override {
+            HorseActor::_copyComponentsTo(destination);
             if (mRejectTransfer)
                 throw std::runtime_error("equipment transfer refused");
         }
