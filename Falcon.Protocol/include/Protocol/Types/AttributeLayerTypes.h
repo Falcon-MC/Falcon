@@ -6,22 +6,10 @@
 #include <string>
 #include <vector>
 
-enum class AttributeLayerWeightType {
-    Float,
-    String,
-};
-
-class AttributeLayerWeight {
-public:
-    AttributeLayerWeightType mType = AttributeLayerWeightType::Float;
-    float mFloatValue = 0.0f;
-    std::string mStringValue;
-};
-
 class AttributeLayerSettings {
 public:
     int32_t mPriority = 0;
-    AttributeLayerWeight mWeight;
+    float mWeight = 0.0f;
     bool mEnabled = false;
     bool mTransitionsPaused = false;
 };

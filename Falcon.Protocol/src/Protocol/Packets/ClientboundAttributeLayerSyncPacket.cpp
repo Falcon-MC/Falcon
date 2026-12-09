@@ -29,32 +29,10 @@ namespace {
         return 0;
     }
 
-    void writeWeight(BinaryStream &stream, const AttributeLayerWeight &weight) {
-        if (weight.mType == AttributeLayerWeightType::Float) {
-            stream.putUnsignedVarInt(0);
-            stream.putLFloat(weight.mFloatValue);
-        } else {
-            stream.putUnsignedVarInt(1);
-            stream.putString(weight.mStringValue);
-        }
-    }
-
-    AttributeLayerWeight readWeight(ReadOnlyBinaryStream &stream) {
-        AttributeLayerWeight weight;
-        uint32_t type = stream.getUnsignedVarInt();
-        if (type == 0) {
-            weight.mType = AttributeLayerWeightType::Float;
-            weight.mFloatValue = stream.getLFloat();
-        } else {
-            weight.mType = AttributeLayerWeightType::String;
-            weight.mStringValue = stream.getString();
-        }
-        return weight;
-    }
-
     void writeSettings(BinaryStream &stream, const AttributeLayerSettings &settings) {
         stream.putLInt((uint32_t) settings.mPriority);
-        writeWeight(stream, settings.mWeight);
+        // a plain float in every supported version, not a float-or-string variant
+        stream.putLFloat(settings.mWeight);
         stream.putBool(settings.mEnabled);
         stream.putBool(settings.mTransitionsPaused);
     }
@@ -62,7 +40,7 @@ namespace {
     AttributeLayerSettings readSettings(ReadOnlyBinaryStream &stream) {
         AttributeLayerSettings settings;
         settings.mPriority = (int32_t) stream.getLInt();
-        settings.mWeight = readWeight(stream);
+        settings.mWeight = stream.getLFloat();
         settings.mEnabled = stream.getBool();
         settings.mTransitionsPaused = stream.getBool();
         return settings;
