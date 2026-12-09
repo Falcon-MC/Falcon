@@ -24,8 +24,3 @@ private:
     bool _teleportTowards(ServerNetworkHandler &owner, MobActor &mob, const EntityDefinitions::Teleport &teleport,
                           const Vector3f &target);
 };
-
-struct MobTeleportStateComponent {
-    // ticks to the next random teleport; 0 at spawn, so the first one comes at once
-    int32_t mCountdown = 0;
-};
