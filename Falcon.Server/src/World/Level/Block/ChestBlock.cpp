@@ -10,6 +10,7 @@ FALCON_REGISTER_BLOCK(ChestBlock, 40);
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Containers/Managers/Models/ChestContainerManagerModel.h"
 #include "World/Level/Level.h"
+#include "Network/Handler/BlockActionHandler.h"
 #include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandler.h"
 
@@ -110,13 +111,28 @@ void ChestBlock::pair(Level &level, const Vector3i &position) {
     }
 }
 
+// the actor first: the placing item's data goes into it; the pair follows from onPlacedInLevel
 void ChestBlock::onPlaced(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,
                           const BlockState &state, const ItemStack &usedItem, int blockFace) const {
     (void) state;
     (void) usedItem;
     (void) blockFace;
 
-    pair(owner.getLevelFor(player), position);
+    getOrCreate(owner.getLevelFor(player), position);
+}
+
+void ChestBlock::onPlacedInLevel(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                 const BlockState &state) const {
+    (void) state;
+
+    pair(level, position);
+    ChestBlockActor *chest = level.getBlockActors().find<ChestBlockActor>(position);
+    ChestBlockActor *other = chest == nullptr ? nullptr : chest->getPair();
+    if (other == nullptr)
+        return;
+
+    BlockActionHandler::broadcastBlockActorData(owner, level, *chest);
+    BlockActionHandler::broadcastBlockActorData(owner, level, *other);
 }
 
 void ChestBlock::onBroken(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
