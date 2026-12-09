@@ -75,13 +75,19 @@ namespace {
 }
 
 ServerActor::ServerActor(uint64_t runtimeId, const std::string &identifier)
-        : Actor(runtimeId), mIdentifier(identifier) {
+        : Actor(runtimeId),
+          mDefinitionIdentifier(&_entity().emplace<ActorDefinitionIdentifierComponent>(identifier)) {
     _emplaceLifetimeComponent();
 }
 
 void ServerActor::_copyComponentsTo(entt::handle destination) const {
+    destination.emplace<ActorDefinitionIdentifierComponent>(*mDefinitionIdentifier);
     if (mProjectileState != nullptr)
         destination.emplace<ProjectileStateComponent>(_entity().get<ProjectileStateComponent>());
+}
+
+void ServerActor::_bindComponents() noexcept {
+    mDefinitionIdentifier = &_entity().get<ActorDefinitionIdentifierComponent>();
 }
 
 void ServerActor::tick(ServerNetworkHandler &owner) {
@@ -240,7 +246,7 @@ bool ServerActor::hurt(ServerNetworkHandler &owner, float amount, const ActorDam
 
     owner.broadcastActorEvent(*this, EntityEventType::HurtAnimation);
     owner.getLevelFor(*this).postGameEvent(GameEvents::ENTITY_DAMAGE, getPosition(), this);
-    owner.playLevelSound(owner.getLevelFor(*this), LevelSoundEvent::HIT, getPosition(), mIdentifier);
+    owner.playLevelSound(owner.getLevelFor(*this), LevelSoundEvent::HIT, getPosition(), mDefinitionIdentifier->mIdentifier);
     owner.getScriptEngine().onEntityHurt(*this, amount, damageSource);
 
     // a projectile pushes along its own flight, not away from whoever shot it
@@ -321,7 +327,7 @@ ProjectileState &ServerActor::_projectileState() const {
 ProjectileComponent &ServerActor::_projectileConfig() const {
     auto &state = _projectileState();
     if (!state.mConfigRead) {
-        if (!ProjectileComponent::find(mIdentifier, mDefinition, state.mConfig))
+        if (!ProjectileComponent::find(mDefinitionIdentifier->mIdentifier, mDefinition, state.mConfig))
             state.mConfig = _undefinedProjectileComponent();
         state.mConfigRead = true;
     }
@@ -347,7 +353,7 @@ ProjectileComponent &ServerActor::getProjectileComponent() {
 const std::vector<ActorPropertyDescription> *ServerActor::getPropertySchema() const {
     if (mDefinition != nullptr)
         return &mDefinition->mProperties;
-    return EntityDefinitions::findProperties(mIdentifier);
+    return EntityDefinitions::findProperties(mDefinitionIdentifier->mIdentifier);
 }
 
 const ActorPropertyDescription *ServerActor::findPropertyDescription(const std::string &name) const {
@@ -427,7 +433,7 @@ bool ServerActor::assignProperty(const ActorPropertyDescription &descriptor, con
 Tag ServerActor::saveNbt() const {
     Tag data = Tag::ofCompound();
 
-    data.putString("identifier", mIdentifier);
+    data.putString("identifier", mDefinitionIdentifier->mIdentifier);
     data.putLong("UniqueID", getUniqueId());
     data.putLong(FalconDataVersion::TAG, FalconDataVersion::CURRENT);
     const Vector3f &position = getPosition();

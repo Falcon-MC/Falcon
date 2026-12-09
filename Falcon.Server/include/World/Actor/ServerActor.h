@@ -1,5 +1,6 @@
 #pragma once
 
+#include "World/Actor/Component/ActorDefinitionIdentifierComponent.h"
 #include "World/Actor/Actor.h"
 #include "World/Actor/ActorPropertySchema.h"
 #include "World/Actor/ActorPropertyValues.h"
@@ -298,11 +299,11 @@ public:
     }
 
     const char *getIdentifier() const override {
-        return mIdentifier.c_str();
+        return mDefinitionIdentifier->mIdentifier.c_str();
     }
 
     const std::string &getTypeId() const {
-        return mIdentifier;
+        return mDefinitionIdentifier->mIdentifier;
     }
 
     void setDefinition(const CustomActorDefinition *definition) {
@@ -502,6 +503,15 @@ public:
 
 protected:
     void _copyComponentsTo(entt::handle destination) const override;
+    void _bindComponents() noexcept override;
+
+    ActorDefinitionIdentifierComponent &_definitionIdentifier() {
+        return *mDefinitionIdentifier;
+    }
+
+    const ActorDefinitionIdentifierComponent &_definitionIdentifier() const {
+        return *mDefinitionIdentifier;
+    }
 
     ProjectileState &_projectileState() const;
 
@@ -533,7 +543,7 @@ protected:
 private:
     ProjectileComponent &_projectileConfig() const;
 
-    std::string mIdentifier;
+    ActorDefinitionIdentifierComponent *mDefinitionIdentifier;
     float mCollisionScale = 1.0f;
     bool mDiscardsFriction = false;
     double mBuoyancyTimer = 0.0;

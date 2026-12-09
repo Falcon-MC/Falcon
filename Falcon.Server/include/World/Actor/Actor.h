@@ -10,7 +10,9 @@
 #include "World/Actor/Component/ActorMetadataComponent.h"
 #include "World/Actor/Component/ActorPortalComponent.h"
 #include "World/Actor/Component/ActorRideComponent.h"
+#include "World/Actor/Component/ActorUniqueIDComponent.h"
 #include "World/Actor/Component/DimensionTypeComponent.h"
+#include "World/Actor/Component/RuntimeIDComponent.h"
 #include "World/Actor/Component/StateVectorComponent.h"
 #include "World/Actor/MobEffect.h"
 #include "World/Actor/Player/ExperienceManager.h"
@@ -96,19 +98,19 @@ public:
     }
 
     uint64_t getRuntimeId() const {
-        return mRuntimeId;
+        return mRuntimeIdComponent->mRuntimeId;
     }
 
     int64_t getUniqueId() const {
-        return mUniqueId;
+        return mUniqueIdComponent->mActorUniqueId;
     }
 
     void setUniqueId(int64_t uniqueId) {
-        mUniqueId = uniqueId;
+        mUniqueIdComponent->mActorUniqueId = uniqueId;
     }
 
     bool hasAssignedUniqueId() const {
-        return mUniqueId != (int64_t) mRuntimeId;
+        return getUniqueId() != (int64_t) getRuntimeId();
     }
 
     const Vector3f &getPosition() const {
@@ -650,8 +652,6 @@ protected:
     template <typename Kind>
     void _addKind();
 
-    uint64_t mRuntimeId;
-    int64_t mUniqueId;
     uint32_t mWorldId = 0;
     EventBus *mEventBus = nullptr;
     int64_t mSentVisibleEffects = 0;
@@ -713,7 +713,7 @@ private:
         MobEffectManager mEffects;
     };
 
-    StateBacking *_emplaceBaseComponents();
+    StateBacking *_emplaceBaseComponents(uint64_t runtimeId);
 
     entt::registry *mRegistry;
     entt::entity mEntity;
@@ -721,6 +721,8 @@ private:
     StateBacking *const mActorState;
     ActorCollisionStateComponent *mCollisionState;
     DimensionTypeComponent *mDimensionType;
+    RuntimeIDComponent *mRuntimeIdComponent;
+    ActorUniqueIDComponent *mUniqueIdComponent;
     // absent until a size is stored or the actor enters a world
     mutable AABBDimensionsComponent *mNominalDimensions = nullptr;
 
