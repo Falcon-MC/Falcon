@@ -1,5 +1,4 @@
 #include "Core/Json/Json.h"
-#include "Core/Utility/BinaryStream.h"
 #include "Core/Utility/ReadOnlyBinaryStream.h"
 #include "Network/Handler/NetworkHandler.h"
 #include "Network/ServerNetworkHandler.h"
@@ -148,9 +147,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         close.mSessionId = session;
         close.mKind = kind;
         close.mCause = cause;
-        BinaryStream stream;
-        close.writeWithHeader(stream, owner.getCodecContext());
-        static_cast<NetworkHandler::Listener &>(owner).onDataReceived(id, stream.getBuffer());
+        close.handle(id, owner);
     }
 
     void run(const std::filesystem::path &directory) {
