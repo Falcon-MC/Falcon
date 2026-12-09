@@ -15,7 +15,6 @@ namespace {
         capabilities.mAttributeNoiseAlignment = false;
         capabilities.mMoveDeltaTicks = false;
         capabilities.mPlaySoundRangeAndPosition = false;
-        capabilities.mSubChunkHeightMapRows = false;
         capabilities.mDiagnosticsActorPosition = false;
 
         std::shared_ptr<ProtocolCodec> codec = std::make_shared<ProtocolCodec>(capabilities);
