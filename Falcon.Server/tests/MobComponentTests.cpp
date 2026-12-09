@@ -624,6 +624,46 @@ namespace {
                 "the panda retained an eating flag or skipped the snack cooldown");
     }
 
+    // walks to a block the test picks, searches nothing
+    class FixedTargetGoal final : public BaseMoveToBlockGoal {
+    public:
+        FixedTargetGoal(Settings settings, const Vector3i &target) : BaseMoveToBlockGoal(settings) {
+            setTarget(target);
+        }
+
+    protected:
+        bool isValidTarget(ServerNetworkHandler &owner, MobActor &mob, const Vector3i &position) override {
+            (void) owner;
+            (void) mob;
+            return position == getTarget();
+        }
+    };
+
+    void moveToBlockRepathsEveryHundredTicks(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 0; x <= 10; ++x) {
+            for (int32_t z = 0; z <= 2; ++z)
+                arena.mLevel->setBlockState(x, 99, z, BlockState("minecraft:stone"));
+        }
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 1.5f));
+        cow.getNavigation().setOptions(PathOptions());
+        BaseMoveToBlockGoal::Settings move;
+        move.mSpeed = 1.0f;
+        move.mGoalRadius = 0.5f;
+        FixedTargetGoal goal(move, Vector3i(8, 99, 1));
+        goal.start(arena.mOwner, cow);
+        PathFinder::tryReserveSearch(-1);
+        cow.getNavigation().tick(arena.mOwner, cow);
+        require(cow.getNavigation().getPath() != nullptr, "the walk found no path to its block");
+
+        // the cow stands still and its path never runs out: only the goal's own repath replaces it
+        for (int32_t tick = 1; tick < 100; ++tick)
+            goal.tick(arena.mOwner, cow);
+        require(cow.getNavigation().getPath() != nullptr, "the walk repathed before its 100th travel tick");
+        goal.tick(arena.mOwner, cow);
+        require(cow.getNavigation().getPath() == nullptr, "the walk did not repath on its 100th travel tick");
+    }
+
     void breedingMobsCanReachEggSitesFromUnderwater(const std::filesystem::path &directory) {
         Arena arena(directory);
         for (int32_t x = 0; x < 8; ++x) {
@@ -1364,6 +1404,7 @@ int main() {
         frogBreedingEnablesEggLaying(directory);
         pandaRollsForwardInTimedBounces(directory);
         frogLaysOverSourceWater(directory);
+        moveToBlockRepathsEveryHundredTicks(directory);
         lazyPandaRestingPoses(directory);
         frogspawnHatches(directory);
         effectImmunity(directory);
