@@ -192,8 +192,8 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("blocked", 
         writePack(packs, "refuser", REFUSER_UUID, std::string(SERVER_BETA) + ", " + ADMIN_BETA, REFUSER);
         writePack(packs, "blocked", "0000000a-0000-4000-9000-000000000003",
                   std::string(SERVER_BETA)
-                          + ", {\"module_name\": \"@minecraft/server-graphics\", \"version\": "
-                            "\"1.0.0\"}",
+                          + ", {\"module_name\": \"@minecraft/server-ui\", \"version\": "
+                            "\"2.4.0\"}",
                   BLOCKED);
         writeFile(directory / "config" / "default" / "permissions.json",
                   R"({"allowed_modules": ["@minecraft/server", "@minecraft/server-admin"]})");
