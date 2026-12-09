@@ -8,6 +8,7 @@
 #include "Server/ServerPaths.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/Actor/BlockEntityStorage.h"
+#include "World/Level/Block/Actor/ContainerBlockActor.h"
 #include "World/Level/Block/Actor/DataDrivenBlockActor.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
@@ -110,6 +111,13 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
             jar.store(dimension().spawnEntity("minecraft:pig", { x: 5.5, y: 100, z: 5.5 }));
         r.full = fail(() => jar.store(dimension().spawnEntity("minecraft:pig", { x: 6.5, y: 100, z: 6.5 }))) + ":"
             + jar.size();
+        r.bookshelf = at(7, 7).getComponent("inventory").container.size;
+        // a removed entity leaves the storage without coming back into the world
+        const pigs = () => dimension().getEntities({ type: "minecraft:pig" }).length;
+        const before = pigs();
+        r.removed = [jar.totalSize(), other.totalSize(), fail(() => jar.remove("abc")),
+            fail(() => jar.remove("12345")), fail(() => jar.remove(jar.getEntities()[0].uniqueId)), jar.size(),
+            jar.totalSize(), pigs() - before].join("|");
         save();
     }
 });
@@ -300,6 +308,8 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         World &world = owner.getWorlds().getDefault();
         Level &level = world.getOverworld();
         level.insertChunk(LevelChunk(0, 0));
+        level.setBlock(Vector3i(7, 100, 7), BlockState("minecraft:chiseled_bookshelf"), false);
+        level.getBlockActors().getOrCreate<ChiseledBookshelfBlockActor>(Vector3i(7, 100, 7));
         level.setBlock(Vector3i(1, 100, 1), BlockState("test:jar"), false);
         level.setBlock(Vector3i(2, 100, 2), BlockState("minecraft:stone"), false);
         level.setBlock(Vector3i(3, 100, 3), BlockState("test:jar"), false);
@@ -339,6 +349,9 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         expect(*r, "moved", "0:1");
         expect(*r, "released", "minecraft:pig:true:0:4.5,4.5");
         expect(*r, "full", "Error:Entity storage is full.:4");
+        expect(*r, "bookshelf", "6");
+        expect(*r, "removed",
+               "4|0|Error:Invalid entity ID.|Error:The entity was not found in storage.|ok|3|3|0");
 
         // a pack block has no class: its block actor leaves once the block is replaced
         level.setBlock(Vector3i(3, 100, 3), BlockState("minecraft:stone"), false);

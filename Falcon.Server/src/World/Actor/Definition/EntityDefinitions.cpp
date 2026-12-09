@@ -9,11 +9,13 @@
 #include "World/Actor/Definition/EntityFilter.h"
 #include "World/Actor/Mob/MobEquipment.h"
 #include "World/Actor/Movement/PushableByEntity.h"
+#include "World/Level/LevelSoundEventIds.h"
 #include "EntityDefinitionsJson.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <deque>
 #include <unordered_map>
 
@@ -45,7 +47,8 @@ namespace {
                                       "minecraft:input_ground_controlled", "minecraft:free_camera_controlled",
                                       "minecraft:underwater_movement", "minecraft:flying_speed",
                                       "minecraft:behavior.controlled_by_player", "minecraft:can_power_jump",
-                                      "minecraft:dash_action", "minecraft:on_equipment_changed"};
+                                      "minecraft:dash_action", "minecraft:on_equipment_changed",
+                                      "minecraft:trail"};
     static_assert(BUILTIN_NAMES.size() == (size_t) ComponentId::Count);
 
     struct ComponentIds {
@@ -73,6 +76,7 @@ namespace {
     }
 
     std::map<std::string, std::unique_ptr<json::Value>, std::less<>> packDefinitions;
+    std::unordered_map<const json::Value *, EntityDefinitions::FormatVersion> packFormats;
 
     using CompiledDefinitions = std::unordered_map<const json::Value *, EntityDefinitions::CompiledDefinition>;
     CompiledDefinitions vanillaComponents;
@@ -304,6 +308,63 @@ namespace {
         return result;
     }
 
+    std::shared_ptr<const EntityDefinitions::Trail> compileTrail(const json::Value &data) {
+        using Trail = EntityDefinitions::Trail;
+        auto trail = std::make_shared<Trail>();
+        if (const auto *block = data.get("block_type"); block != nullptr && block->isString())
+            trail->mBlock = block->mString.find(':') == std::string::npos ? "minecraft:" + block->mString
+                                                                          : block->mString;
+
+        // the names before format 1.26.70; the fields added since keep their defaults, the old behaviour
+        const auto *filter = data.get("placement_filter");
+        trail->mFilter = EntityFilter::compile(filter != nullptr ? filter : data.get("spawn_filter"));
+        const auto *offset = data.get("offset");
+        if (offset == nullptr)
+            offset = data.get("spawn_offset");
+        if (offset != nullptr && offset->isArray() && offset->mArray.size() >= 3) {
+            trail->mOffset = Vector3f(number(offset->mArray[0].get()).value_or(0.0f),
+                                      number(offset->mArray[1].get()).value_or(0.0f),
+                                      number(offset->mArray[2].get()).value_or(0.0f));
+        }
+
+        if (const auto *shape = data.get("shape"); shape != nullptr && shape->isString()) {
+            if (shape->mString == "square")
+                trail->mShape = Trail::Shape::Square;
+            else if (shape->mString == "circle")
+                trail->mShape = Trail::Shape::Circle;
+        }
+        trail->mExtent = truncatedCount(data.get("extent"), 0);
+        if (const auto *checks = data.get("placement_checks"); checks != nullptr && checks->isString()) {
+            if (checks->mString == "none")
+                trail->mChecks = Trail::Checks::None;
+            else if (checks->mString == "standard")
+                trail->mChecks = Trail::Checks::Standard;
+        }
+        trail->mOnlyOnBlockChange = boolean(data.get("place_only_on_block_position_change"), false);
+
+        const auto *conditions = data.get("placement_conditions");
+        if (conditions == nullptr || !conditions->isArray()) {
+            Trail::Condition air;
+            air.mBlocks.push_back({"minecraft:air", {}, {}, false});
+            trail->mConditions.push_back(std::move(air));
+            return trail;
+        }
+        const std::string owner = "minecraft:trail";
+        for (const auto &entry: conditions->mArray) {
+            Trail::Condition condition;
+            condition.mYOffset = truncatedCount(entry->get("y_offset"), 0);
+            if (const auto *blocks = entry->get("block_types"); blocks != nullptr && blocks->isArray()) {
+                for (const auto &block: blocks->mArray) {
+                    BlockPlacementFilter::Match match;
+                    if (BlockPlacementFilter::parseMatch(*block, owner, match))
+                        condition.mBlocks.push_back(std::move(match));
+                }
+            }
+            trail->mConditions.push_back(std::move(condition));
+        }
+        return trail;
+    }
+
     std::shared_ptr<const EntityDefinitions::Rideable> compileRideable(const json::Value &data) {
         auto rideable = std::make_shared<EntityDefinitions::Rideable>();
         if (const auto *mode = data.get("dismount_mode"))
@@ -428,6 +489,9 @@ namespace {
             }
             case ComponentId::Rideable:
                 result.mFields = compileRideable(data);
+                break;
+            case ComponentId::Trail:
+                result.mFields = compileTrail(data);
                 break;
             case ComponentId::OnEquipmentChanged: {
                 auto &events = result.mFields.emplace<EntityDefinitions::OnEquipmentChanged>();
@@ -554,6 +618,23 @@ namespace {
                                                      number(cube->mArray[1].get()).value_or(teleport.mRandomCube.y),
                                                      number(cube->mArray[2].get()).value_or(teleport.mRandomCube.z));
                 }
+                if (const auto *range = data.get("target_teleport_distance");
+                    range != nullptr && range->isArray() && range->mArray.size() >= 2) {
+                    teleport.mTargetMinimumDistance =
+                            number(range->mArray[0].get()).value_or(teleport.mTargetMinimumDistance);
+                    teleport.mTargetMaximumDistance =
+                            number(range->mArray[1].get()).value_or(teleport.mTargetMaximumDistance);
+                }
+                if (const auto *offset = data.get("target_teleport_offset");
+                    offset != nullptr && offset->isArray() && offset->mArray.size() >= 3) {
+                    const Vector3f fallback = teleport.mTargetOffset;
+                    teleport.mTargetOffset = Vector3f(number(offset->mArray[0].get()).value_or(fallback.x),
+                                                       number(offset->mArray[1].get()).value_or(fallback.y),
+                                                       number(offset->mArray[2].get()).value_or(fallback.z));
+                }
+                if (const auto *sound = data.get("on_teleport_sound"); sound != nullptr && sound->isString())
+                    teleport.mSound = LevelSoundEventIds::fromName(sound->mString);
+                teleport.mIntoLiquid = boolean(data.get("can_teleport_into_liquid"), false);
                 break;
             }
             case ComponentId::EntitySensor:
@@ -759,6 +840,7 @@ void EntityDefinitions::loadPacks(const std::vector<BehaviorPack> &packs) {
     EntityFilter::clearPackDefinitions();
     packComponents.clear();
     packDefinitions.clear();
+    packFormats.clear();
     for (const auto &pack: packs) {
         pack.visitJson("entities", [](const json::Value &doc) {
             const auto *definition = doc.get("minecraft:entity");
@@ -767,7 +849,11 @@ void EntityDefinitions::loadPacks(const std::vector<BehaviorPack> &packs) {
             if (identifier == nullptr || !identifier->isString() || identifier->mString.empty())
                 return;
 
-            packDefinitions[identifier->mString] = definition->clone();
+            auto &stored = packDefinitions[identifier->mString];
+            if (stored != nullptr)
+                packFormats.erase(stored.get());
+            stored = definition->clone();
+            packFormats[stored.get()] = parseFormatVersion(doc.get("format_version"));
         });
     }
     for (const auto &[identifier, definition]: packDefinitions) {
@@ -787,6 +873,27 @@ const json::Value *EntityDefinitions::find(const std::string &identifier) {
     if (const auto pack = packDefinitions.find(identifier); pack != packDefinitions.end())
         return pack->second.get();
     return _root() == nullptr ? nullptr : _root()->get(identifier);
+}
+
+EntityDefinitions::FormatVersion EntityDefinitions::parseFormatVersion(const json::Value *formatVersion) {
+    FormatVersion version{0, 0, 0};
+    if (formatVersion == nullptr || !formatVersion->isString())
+        return version;
+    const std::string &text = formatVersion->mString;
+    size_t start = 0;
+    for (int32_t &part: version) {
+        const size_t end = text.find('.', start);
+        part = std::atoi(text.substr(start, end == std::string::npos ? std::string::npos : end - start).c_str());
+        if (end == std::string::npos)
+            break;
+        start = end + 1;
+    }
+    return version;
+}
+
+bool EntityDefinitions::predatesFormat(const json::Value *definition, const FormatVersion &version) {
+    const auto found = packFormats.find(definition);
+    return found != packFormats.end() && found->second < version;
 }
 
 uint32_t EntityDefinitions::findComponentId(std::string_view name) {

@@ -67,36 +67,58 @@ namespace {
         return !match.mTags.empty();
     }
 
-    bool matches(const BlockPlacementFilter::Match &match, const BlockState &support) {
-        if (!match.mTags.empty()) {
-            for (const std::string &tag: match.mTags) {
-                const bool has = BlockTags::has(support, tag);
-                if (match.mAllTags && !has)
-                    return false;
-                if (!match.mAllTags && has)
-                    return true;
-            }
-            return match.mAllTags;
-        }
-        if (support.mName != match.mName)
-            return false;
-        for (const auto &[name, value]: match.mStates) {
-            const Tag *state = support.mStates.get(name);
-            if (state == nullptr || stateText(*state) != value)
-                return false;
-        }
-        return true;
-    }
-
     bool accepts(const BlockPlacementFilter::Condition &condition, const BlockState &support) {
         if (condition.mAnyBlock)
             return !DecorationSupport::isAir(support);
         for (const BlockPlacementFilter::Match &match: condition.mBlocks) {
-            if (matches(match, support))
+            if (BlockPlacementFilter::matches(match, support))
                 return true;
         }
         return false;
     }
+}
+
+bool BlockPlacementFilter::parseMatch(const json::Value &block, const std::string &identifier, Match &match) {
+    if (block.isString()) {
+        match.mName = namespaced(block.mString);
+        return true;
+    }
+    if (block.isObject() && block.get("tags") != nullptr) {
+        if (parseTags(block.get("tags")->string(), match))
+            return true;
+        LOG_WARN(LogAreaID::Script, "%s: unsupported placement filter tags \"%s\"", identifier.c_str(),
+                 block.get("tags")->string().c_str());
+        return false;
+    }
+    if (!block.isObject() || block.get("name") == nullptr)
+        return false;
+    match.mName = namespaced(block.get("name")->string());
+    if (const json::Value *states = block.get("states"); states != nullptr && states->isObject()) {
+        for (const auto &[name, value]: states->mObject)
+            match.mStates.emplace_back(name, valueText(*value));
+    }
+    return true;
+}
+
+bool BlockPlacementFilter::matches(const Match &match, const BlockState &block) {
+    if (!match.mTags.empty()) {
+        for (const std::string &tag: match.mTags) {
+            const bool has = BlockTags::has(block, tag);
+            if (match.mAllTags && !has)
+                return false;
+            if (!match.mAllTags && has)
+                return true;
+        }
+        return match.mAllTags;
+    }
+    if (block.mName != match.mName)
+        return false;
+    for (const auto &[name, value]: match.mStates) {
+        const Tag *state = block.mStates.get(name);
+        if (state == nullptr || stateText(*state) != value)
+            return false;
+    }
+    return true;
 }
 
 BlockPlacementFilter BlockPlacementFilter::parse(const json::Value &component, const std::string &identifier) {
@@ -117,24 +139,8 @@ BlockPlacementFilter BlockPlacementFilter::parse(const json::Value &component, c
             condition.mAnyBlock = false;
             for (const std::unique_ptr<json::Value> &block: blocks->mArray) {
                 Match match;
-                if (block->isString()) {
-                    match.mName = namespaced(block->mString);
-                } else if (block->isObject() && block->get("tags") != nullptr) {
-                    if (!parseTags(block->get("tags")->string(), match)) {
-                        LOG_WARN(LogAreaID::Script, "%s: unsupported placement filter tags \"%s\"", identifier.c_str(),
-                                 block->get("tags")->string().c_str());
-                        continue;
-                    }
-                } else if (block->isObject() && block->get("name") != nullptr) {
-                    match.mName = namespaced(block->get("name")->string());
-                    if (const json::Value *states = block->get("states"); states != nullptr && states->isObject()) {
-                        for (const auto &[name, value]: states->mObject)
-                            match.mStates.emplace_back(name, valueText(*value));
-                    }
-                } else {
-                    continue;
-                }
-                condition.mBlocks.push_back(std::move(match));
+                if (parseMatch(*block, identifier, match))
+                    condition.mBlocks.push_back(std::move(match));
             }
         }
         filter.mConditions.push_back(std::move(condition));
