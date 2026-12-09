@@ -35,8 +35,13 @@ public:
     SeekToSoundData mSeekTo;
 
 private:
+    void writeEventData(BinaryStream &stream) const;
+
+    void readEventData(ReadOnlyBinaryStream &stream);
+
     /**
-     * Versions before the update type sent every update one after the other.
+     * Versions before the update type bound the event once per alternative: the whole event, without its type
+     * tag, seven times.
      */
     void writeEveryUpdate(BinaryStream &stream) const;
 
