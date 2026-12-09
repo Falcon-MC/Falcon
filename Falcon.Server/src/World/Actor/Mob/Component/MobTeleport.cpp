@@ -9,6 +9,7 @@
 #include "World/Level/Block/BlockShape.h"
 #include "World/Level/Level.h"
 #include "World/Level/LevelSoundEventIds.h"
+#include "World/Level/Particle/TeleportTrailParticle.h"
 #include "World/Level/Vibration/GameEvent.h"
 
 #include <entt/entity/handle.hpp>
@@ -90,6 +91,9 @@ namespace {
         mob.getNavigation().stop(mob);
         mob.teleport(destination);
         owner.broadcastActorMove(mob, true);
+        // the trail ends in the middle of the landing block, not at the mob's own spot in it
+        level.addParticle(TeleportTrailParticle(from, Vector3f((float) x + 0.5f, (float) y + 0.5f, (float) z + 0.5f),
+                                                box.mMaxX - box.mMinX, box.mMaxY - box.mMinY));
         level.postGameEvent(GameEvents::TELEPORT, from, &mob);
         if (!mob.getFlags().get(ActorFlag::Silent) && teleport.mSound != LevelSoundEventIds::UNDEFINED) {
             const std::string sound = LevelSoundEventIds::nameOf(teleport.mSound);
