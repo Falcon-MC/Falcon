@@ -64,6 +64,7 @@
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Block/BlockData.h"
 #include "World/Level/Block/BlockShape.h"
+#include "World/Level/Block/VoxelShapeRegistry.h"
 #include "World/Level/Block/Inventory/EnderChestInventoryStore.h"
 #include "Protocol/Codec/ProtocolCodec.h"
 #include "Protocol/Packets/DisconnectPacket.h"
@@ -871,6 +872,7 @@ void ServerNetworkHandler::_loadScripts() {
 
     CustomContentRegistry::getInstance().setUpcomingCreatorFeatures(
             getLevel().hasExperiment("upcoming_creator_features"));
+    CustomContentRegistry::getInstance().setVoxelShapes(getLevel().hasExperiment(VoxelShapeRegistry::EXPERIMENT));
     CustomContentRegistry::getInstance().load(mBehaviorPacks, mItemDefinitions, mBlockDefinitions);
     mCreativeItems.clear();
     mCreativeSourceIndices.clear();
