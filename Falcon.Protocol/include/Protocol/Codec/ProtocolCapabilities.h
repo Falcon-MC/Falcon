@@ -37,6 +37,8 @@ struct ProtocolCapabilities {
 
     bool mStartGameEditorMigration = true;
     bool mEducationAgentCapabilities = true;
+    // the server presence info's configuration has a presence flag; before, it was always there
+    bool mServerPresenceOptionalConfiguration = true;
     bool mSoundDataUpdateType = true;
     bool mDiagnosticsOptionalFields = true;
 

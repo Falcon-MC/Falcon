@@ -5,8 +5,11 @@
 ServerPresenceInfoPacket::ServerPresenceInfoPacket() = default;
 
 void ServerPresenceInfoPacket::write(BinaryStream &stream, const PacketCodecContext &context) const {
-    stream.putOptionalPresent(mHasPresenceConfiguration);
-    if (!mHasPresenceConfiguration)
+    // up to 2193 the configuration is required: an empty one is written when there is none
+    const bool optional = context.getCapabilities().mServerPresenceOptionalConfiguration;
+    if (optional)
+        stream.putOptionalPresent(mHasPresenceConfiguration);
+    if (optional && !mHasPresenceConfiguration)
         return;
 
     // the same presence configuration as the start game's join info: only an optional rich presence id
@@ -16,11 +19,12 @@ void ServerPresenceInfoPacket::write(BinaryStream &stream, const PacketCodecCont
 }
 
 void ServerPresenceInfoPacket::read(ReadOnlyBinaryStream &stream, const PacketCodecContext &context) {
-    mHasPresenceConfiguration = stream.getOptionalPresent();
+    mPresenceConfiguration = PresenceConfiguration();
+    mHasPresenceConfiguration =
+            !context.getCapabilities().mServerPresenceOptionalConfiguration || stream.getOptionalPresent();
     if (!mHasPresenceConfiguration)
         return;
 
-    mPresenceConfiguration = PresenceConfiguration();
     mPresenceConfiguration.mHasRichPresenceId = stream.getOptionalPresent();
     if (mPresenceConfiguration.mHasRichPresenceId)
         mPresenceConfiguration.mRichPresenceId = stream.getString();

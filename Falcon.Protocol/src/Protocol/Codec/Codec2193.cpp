@@ -17,6 +17,7 @@ namespace Codec2193 {
         capabilities.mPlayerListPlayFabId = false;
         capabilities.mStartGameEditorMigration = false;
         capabilities.mEducationAgentCapabilities = false;
+        capabilities.mServerPresenceOptionalConfiguration = false;
         capabilities.mSoundDataUpdateType = false;
         capabilities.mDiagnosticsOptionalFields = false;
         return capabilities;
