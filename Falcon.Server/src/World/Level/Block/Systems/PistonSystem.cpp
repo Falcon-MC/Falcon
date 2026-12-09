@@ -367,6 +367,8 @@ bool PistonSystem::_doMove(ServerNetworkHandler &owner, Level &level, const Vect
     for (const Vector3i &source: toMove) {
         moved.push_back(stateAt(level, source));
         closeViewersAt(owner, level, source);
+        if (BlockActor *actor = level.getBlockActors().find(source))
+            actor->onPistonMove();
         movedActors.push_back(level.getBlockActors().take(source));
     }
 
