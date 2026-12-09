@@ -1254,7 +1254,7 @@ bool BlockActionHandler::isBlockChangeAllowed(Level &level, const Vector3i &posi
 }
 
 bool BlockActionHandler::isBlockedByActor(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
-                                          const BlockState &state, const ServerPlayer &placer) {
+                                          const BlockState &state, const Actor &placer) {
     const BlockData *data = BlockDataTable::find(state.mName.c_str());
     if (data == nullptr || !data->mSolid)
         return false;
@@ -1281,7 +1281,8 @@ bool BlockActionHandler::isBlockedByActor(ServerNetworkHandler &owner, Level &le
     for (auto &entry: owner.getActorMap()) {
         ServerActor &actor = *entry.second;
 
-        if (actor.isProjectile() || actor.isDead() || isPlacementIgnoredActor(actor.getIdentifier()))
+        if (&actor == &placer || actor.isProjectile() || actor.isDead()
+            || isPlacementIgnoredActor(actor.getIdentifier()))
             continue;
 
         if (&owner.getLevelFor(actor) != &level)

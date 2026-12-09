@@ -422,6 +422,7 @@ void MobActor::tick(ServerNetworkHandler &owner) {
 
     if (RideControlSystem::tick(owner, *this)) {
         ServerActor::tick(owner);
+        mTrail.tick(owner, *this);
         MovementGameEvents::track(owner, *this);
         RideSystem::syncPassengerPositions(owner, *this);
         return;
@@ -445,6 +446,7 @@ void MobActor::tick(ServerNetworkHandler &owner) {
         tickControls(owner);
     }
     ServerActor::tick(owner);
+    mTrail.tick(owner, *this);
     MovementGameEvents::track(owner, *this);
     RideSystem::syncPassengerPositions(owner, *this);
 }
