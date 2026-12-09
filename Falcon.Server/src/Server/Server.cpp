@@ -509,9 +509,11 @@ void startServer(const ServerSettings &settings) {
     BedrockLog::shutdown();
 
     // saved by now; on Windows the console thread can sit in std::getline holding the stdin lock, and a normal exit
-    // flushes stdin too: it hangs; worker and plugin host threads block destructors alike: _Exit skips them
+    // or fflush(nullptr) locks stdin too: it hangs, so only the output streams are flushed; worker and plugin host
+    // threads block destructors alike: _Exit skips them
     std::cout.flush();
-    std::fflush(nullptr);
+    std::fflush(stdout);
+    std::fflush(stderr);
     std::_Exit(failed ? 1 : 0);
 }
 
