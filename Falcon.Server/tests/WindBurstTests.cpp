@@ -91,6 +91,18 @@ namespace {
         require(far.getMotion().x == 0.0f, "a pig out of reach was pushed");
     }
 
+    // primed tnt is pushed from its feet, a mob from its eyes: level with the burst, the tnt goes down
+    void tntIsPushedFromItsFeet() {
+        Arena arena;
+        ServerActor &tnt = arena.spawn("minecraft:tnt", Vector3f(2.0f, 100.0f, 0.5f));
+        ServerActor &pig = arena.spawn("minecraft:pig", Vector3f(0.5f, 100.0f, 2.0f));
+        tnt.setMotion(Vector3f());
+        pig.setMotion(Vector3f());
+        WindBurst::burst(arena.mOwner, arena.mLevel, Vector3f(0.5f, 100.5f, 0.5f), playerCharge(), nullptr);
+        require(tnt.getMotion().x > 0.0f && tnt.getMotion().y < 0.0f, "the tnt was not pushed from its feet");
+        require(pig.getMotion().z > 0.0f && pig.getMotion().y > 0.0f, "the pig was not pushed from its eyes");
+    }
+
     // the burst of a charge striking a wall still pushes a mob in front of it
     void blockHits() {
         Arena arena;
@@ -171,6 +183,7 @@ int main() {
         impacts();
         pushes();
         blockHits();
+        tntIsPushedFromItsFeet();
         toggles();
         reflections();
         std::cout << "wind burst checks passed\n";
