@@ -55,4 +55,7 @@ struct ProtocolCapabilities {
 
     // data store records name one flat variable, not a data store, property and path
     bool mDataStoreVariables = true;
+
+    // each field of a camera preset's aim assist has its own presence flag
+    bool mCameraAimAssistOptionalFields = true;
 };
