@@ -5,6 +5,9 @@
 #include "World/Actor/Component/ActorEffectsComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/Component/ActorTagsComponent.h"
+#include "World/Actor/Mob/Component/PostMoveMobAiRequestComponent.h"
+#include "World/Actor/Movement/ActorMovementTickNeededComponent.h"
+#include "World/Actor/Movement/BoatMovementInputComponent.h"
 #include "World/Actor/Movement/PlayerPushRequestComponent.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/ServerActor.h"
@@ -147,6 +150,8 @@ void Actor::_resetLevelEntity() {
     mCollisionState = &mDetachedCollisionState;
     mDetachedSize = mNominalDimensions->mSize;
     mNominalDimensions = nullptr;
+    mDetachedDimensionType = *mDimensionType;
+    mDimensionType = &mDetachedDimensionType;
     mActorRegistry = nullptr;
     mLevelEntity = entt::null;
 }
@@ -154,11 +159,19 @@ void Actor::_resetLevelEntity() {
 void Actor::_transferLevelEntityState(entt::handle) const {}
 
 void Actor::setDimension(DimensionType dimension) {
-    if (mDimension != dimension && mActorRegistry != nullptr) {
+    if (getDimension() != dimension && mActorRegistry != nullptr) {
         _detachLevelEntityState();
         _releaseLevelEntity();
     }
-    mDimension = dimension;
+    mDimensionType->mDimensionType = dimension;
+}
+
+void Actor::_changeDimension(DimensionType dimension) {
+    const entt::handle entity = getLevelEntity();
+    // requests queued in the old dimension go, as they do when the actor changes registry
+    entity.remove<PostMoveMobAiRequestComponent, PlayerPushRequestComponent, BoatMovementInputComponent,
+                  ActorMovementTickNeededComponent>();
+    entity.replace<DimensionTypeComponent>(dimension);
 }
 
 entt::handle Actor::getLevelEntity() {
@@ -187,7 +200,10 @@ void Actor::_setVehicleId(int64_t vehicleId) {
 
 void Actor::moveToLevel(const Level &level) {
     entt::registry &destination = *level.mActorRegistry;
-    if (mActorRegistry != &destination) {
+    if (mActorRegistry == &destination) {
+        if (getDimension() != level.getDimensionType())
+            _changeDimension(level.getDimensionType());
+    } else {
         const auto *serverActor = dynamic_cast<const ServerActor *>(this);
         const ActorSize size = serverActor != nullptr
                                        ? serverActor->getSize()
@@ -195,8 +211,10 @@ void Actor::moveToLevel(const Level &level) {
         const entt::entity entity = destination.create();
         ActorCollisionStateComponent *collision;
         AABBDimensionsComponent *dimensions;
+        DimensionTypeComponent *dimensionType;
         try {
             destination.emplace<ActorComponent>(entity, this);
+            dimensionType = &destination.emplace<DimensionTypeComponent>(entity, level.getDimensionType());
             if (hasTypeFlag(ActorTypeFlag::PlayerComponent))
                 destination.emplace<PlayerComponent>(entity);
             if (hasTypeFlag(ActorTypeFlag::ItemActorFlagComponent))
@@ -255,17 +273,17 @@ void Actor::moveToLevel(const Level &level) {
         mDetachedActorState.reset();
         mCollisionState = collision;
         mNominalDimensions = dimensions;
+        mDimensionType = dimensionType;
         _commitLevelEntityState();
     }
 
-    mDimension = level.getDimensionType();
     mWorldId = level.getWorldId();
     ServerNetworkHandler *owner = level.getOwner();
     mEventBus = owner != nullptr ? &owner->getEventBus() : nullptr;
 }
 
 bool Actor::isIn(const Level &level) const {
-    return mDimension == level.getDimensionType() && mWorldId == level.getWorldId();
+    return getDimension() == level.getDimensionType() && mWorldId == level.getWorldId();
 }
 
 void Actor::teleport(const Vector3f &position) {

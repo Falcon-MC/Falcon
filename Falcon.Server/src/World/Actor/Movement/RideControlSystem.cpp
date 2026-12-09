@@ -383,10 +383,11 @@ bool RideControlSystem::tickMovementCatchup(ServerNetworkHandler &owner, MobActo
     const int64_t riderId = expectedRider.getUniqueId();
     const auto mountEntity = mob.getLevelEntity();
     const auto riderEntity = expectedRider.getLevelEntity();
+    const DimensionType dimension = mob.getDimension();
     const auto stillMounted = [&] {
         return owner.getActor(mountId) == &mob && RideSystem::resolve(owner, riderId) == &expectedRider
                && mob.getLevelEntity() == mountEntity && expectedRider.getLevelEntity() == riderEntity
-               && catchupMount(owner, expectedRider) == &mob;
+               && mob.getDimension() == dimension && catchupMount(owner, expectedRider) == &mob;
     };
 
     // Use the ordinary input rules without advancing world-tick timers.

@@ -1506,10 +1506,12 @@ private:
     int32_t mPackHoldTicks = 0;
     bool mJoinedTracked = false;
     std::vector<ActorChange> mActorChanges;
+    // a world's registry holds every dimension: the dimension tells an actor that moved from one that stayed
     struct ActorTickMembership {
         int64_t mUniqueId;
         const entt::registry *mRegistry;
         entt::entity mEntity;
+        DimensionType mDimension;
     };
     bool _queuePostMoveMobPush(ServerActor &actor);
     void _applyPostMoveMobPushes();

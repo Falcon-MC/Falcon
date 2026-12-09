@@ -9,6 +9,7 @@
 #include "World/Actor/Component/ActorMetadataComponent.h"
 #include "World/Actor/Component/ActorPortalComponent.h"
 #include "World/Actor/Component/ActorRideComponent.h"
+#include "World/Actor/Component/DimensionTypeComponent.h"
 #include "World/Actor/Component/StateVectorComponent.h"
 #include "World/Actor/MobEffect.h"
 #include "World/Actor/Player/ExperienceManager.h"
@@ -135,7 +136,7 @@ public:
     void teleport(const Vector3f &position);
 
     DimensionType getDimension() const {
-        return mDimension;
+        return mDimensionType->mDimensionType;
     }
 
     void setDimension(DimensionType dimension);
@@ -144,10 +145,10 @@ public:
         return mWorldId;
     }
 
-    // dimension and world change together
+    // dimension and world change together; inside one world only DimensionTypeComponent changes
     void moveToLevel(const Level &level);
 
-    // a transfer replaces the handle; the actor's external ids stay the same
+    // a world change replaces the handle; the actor's external ids stay the same
     entt::handle getLevelEntity();
     entt::const_handle getLevelEntity() const;
 
@@ -159,7 +160,7 @@ public:
     bool isIn(const Level &level) const;
 
     bool sharesLevelWith(const Actor &other) const {
-        return mDimension == other.mDimension && mWorldId == other.mWorldId;
+        return getDimension() == other.getDimension() && mWorldId == other.mWorldId;
     }
 
     int32_t getPortalCooldown() const {
@@ -671,7 +672,6 @@ protected:
     uint16_t mTypeFlags = 0;
     uint64_t mRuntimeId;
     int64_t mUniqueId;
-    DimensionType mDimension = DimensionType::Overworld;
     uint32_t mWorldId = 0;
     EventBus *mEventBus = nullptr;
     int64_t mSentVisibleEffects = 0;
@@ -713,6 +713,8 @@ private:
 
     void _releaseLevelEntity();
     void _resetLevelEntity();
+    // the dimension changes inside the world's registry: the entity stays, its requests do not
+    void _changeDimension(DimensionType dimension);
 
     struct StateBacking {
         explicit StateBacking(Actor &actor) : mEffects(actor) {}
@@ -732,6 +734,8 @@ private:
     StateBacking *const mActorState = mDetachedActorState.get();
     ActorCollisionStateComponent mDetachedCollisionState;
     ActorCollisionStateComponent *mCollisionState = &mDetachedCollisionState;
+    DimensionTypeComponent mDetachedDimensionType;
+    DimensionTypeComponent *mDimensionType = &mDetachedDimensionType;
     mutable std::optional<ActorSize> mDetachedSize;
     AABBDimensionsComponent *mNominalDimensions = nullptr;
     entt::registry *mActorRegistry = nullptr;

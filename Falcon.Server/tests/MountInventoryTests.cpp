@@ -510,7 +510,8 @@ namespace {
         horse.addComponentGroup("listen");
         MobEquipmentChanged::tick(arena.mOwner, horse);
         spawns.unsubscribe(spawnSubscription);
-        require(!first && horse.getLevelEntity().get<MobEquipmentChangedComponent>().mItems == remembered.lock(),
+        require(horse.getLevelEntity() == first && horse.getDimension() == DimensionType::Nether
+                        && horse.getLevelEntity().get<MobEquipmentChangedComponent>().mItems == remembered.lock(),
                 "the callback's transfer discarded the remembered slots");
         require(horse.hasComponentGroup("reacted") && horse.hasComponentGroup("equipped") && horse.hasComponentGroup("offhand")
                         && !horse.hasComponentGroup("next_tick") && !horse.hasComponentGroup("unexpected"),

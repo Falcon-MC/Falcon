@@ -57,10 +57,20 @@ public:
         int32_t mZ;
     };
 
+    // standalone: the level owns its actor registry
     Level(const std::string &name, int viewDistance, int64_t seed = 0,
           DimensionType dimension = DimensionType::Overworld);
 
+    // a world's level: its actors live in the world's registry, told apart by their DimensionTypeComponent
+    Level(const std::string &name, int viewDistance, int64_t seed, DimensionType dimension,
+          entt::registry &actorRegistry);
+
     ~Level();
+
+    static std::unique_ptr<entt::registry> createActorRegistry();
+
+    // the actors still in it keep their state and lose their entity; queued work sees the registry gone
+    static void closeActorRegistry(entt::registry &registry);
 
     // whether this address holds a level now: plugins keep raw level handles past a world unload
     static bool exists(const Level *level);
@@ -858,6 +868,11 @@ private:
     PacketBroadcaster mPacketBroadcaster;
     std::unordered_set<int64_t> mBlockLightQueue;
 
+    Level(const std::string &name, int viewDistance, int64_t seed, DimensionType dimension,
+          std::unique_ptr<entt::registry> ownedActorRegistry, entt::registry *actorRegistry);
+
+    static void _detachActors(entt::registry &registry, const DimensionType *dimension);
     void _detachActors();
-    std::unique_ptr<entt::registry> mActorRegistry;
+    std::unique_ptr<entt::registry> mOwnedActorRegistry;
+    entt::registry *mActorRegistry;
 };

@@ -699,6 +699,7 @@ void BoatActor::tickMovementCatchup(ServerNetworkHandler &owner) {
     if (!entity || mExpired)
         return;
 
+    const DimensionType dimension = getDimension();
     BoatMovementInputComponent input{};
     if (const auto *request = entity.try_get<BoatMovementInputComponent>())
         input = *request;
@@ -713,7 +714,7 @@ void BoatActor::tickMovementCatchup(ServerNetworkHandler &owner) {
         _step(owner, false, false);
     }
 
-    if (owner.getActor(uniqueId) == this && getLevelEntity() == entity)
+    if (owner.getActor(uniqueId) == this && getLevelEntity() == entity && getDimension() == dimension)
         _syncRidersAndMovement(owner, _controller(owner));
 }
 
