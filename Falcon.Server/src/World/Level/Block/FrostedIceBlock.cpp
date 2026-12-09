@@ -5,6 +5,7 @@
 #include "Protocol/BlockStateHasher.h"
 #include "World/Level/Block/BlockClassRegistry.h"
 #include "World/Level/Block/Systems/RandomTickSystem.h"
+#include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Level.h"
 #include "World/Level/Vibration/GameEvent.h"
 
@@ -29,13 +30,6 @@ namespace {
 
     Vector3i offset(const Vector3i &position, const Vector3i &delta) {
         return Vector3i(position.x + delta.x, position.y + delta.y, position.z + delta.z);
-    }
-
-    // the game melts frosted ice into flowing water, not still water
-    BlockState meltWater() {
-        Tag states = Tag::ofCompound();
-        states.putInt("liquid_depth", 0);
-        return BlockState("minecraft:flowing_water", states);
     }
 }
 
@@ -100,7 +94,8 @@ void FrostedIceBlock::slightlyMelt(ServerNetworkHandler &owner, Level &level, co
     }
 
     const BlockState melted = state;
-    level.setBlock(position, meltWater(), true);
+    // the game melts frosted ice into flowing water, not still water
+    level.setBlock(position, VanillaBlocks::FLOWING_WATER().toBlockState(), true);
     level.postGameEvent(GameEvents::BLOCK_DESTROY, center, nullptr, &melted);
     if (!source)
         return;

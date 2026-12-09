@@ -572,7 +572,7 @@ namespace {
         }
         frosted->onScheduledUpdate(fixture.mOwner, fixture.mLevel, ice,
                                    fixture.mLevel.getBlockState(ice.x, ice.y, ice.z));
-        require(fixture.mLevel.getBlockState(ice.x, ice.y, ice.z).mName == "minecraft:flowing_water",
+        require(fixture.mLevel.getBlockState(ice.x, ice.y, ice.z).mName == BlockNames::FLOWING_WATER,
                 "the fully cracked frosted ice did not melt into flowing water");
         require(receivedWithin(fixture, 5) == &GameEvents::BLOCK_DESTROY,
                 "melting from the last crack made no block_destroy");
