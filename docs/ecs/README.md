@@ -97,11 +97,11 @@ state into it.
   of the tick as the game does for most of them (listed in [components.md](components.md#per-tick-components)).
 - `static constexpr bool in_place_delete = true;` when code keeps a pointer to the component while other entities of
   the same storage can be destroyed (today: `AABBShapeComponent`, `ActorDataFlagComponent`,
-  `ActorDefinitionIdentifierComponent`, `ActorHeadRotationComponent`, `ActorRotationComponent`,
-  `ActorUniqueIDComponent`, `AgeableComponent`, `AttributesComponent`, `BreedableComponent`, `DimensionTypeComponent`,
-  `FallDistanceComponent`, `MobBodyRotationComponent`, `MobBreathingComponent`, `MobEffectsComponent`,
-  `MobHurtTimeComponent`, `MountTamingComponent`, `PortalCooldownDurationComponent`, `RuntimeIDComponent`,
-  `SitComponent`, `StateVectorComponent`,
+  `ActorDefinitionIdentifierComponent`, `ActorEquipmentComponent`, `ActorHeadRotationComponent`,
+  `ActorRotationComponent`, `ActorUniqueIDComponent`, `AgeableComponent`, `AttributesComponent`, `BreedableComponent`,
+  `DimensionTypeComponent`, `FallDistanceComponent`, `MobBodyRotationComponent`, `MobBreathingComponent`,
+  `MobEffectsComponent`, `MobHurtTimeComponent`, `MountTamingComponent`, `PortalCooldownDurationComponent`,
+  `RuntimeIDComponent`, `SitComponent`, `StateVectorComponent`,
   `TagsComponent<IDType<LevelTagSetIDType>>`, which the classes reach through a cached pointer).
 - A component may point at shared read-only data, such as the `const EntityDefinitions::Component *mSource` of
   `DamageOverTimeComponent`; it never owns a network or session object.
