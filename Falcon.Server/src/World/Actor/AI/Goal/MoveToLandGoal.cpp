@@ -47,16 +47,11 @@ bool MoveToLandGoal::isValidTarget(ServerNetworkHandler &owner, MobActor &mob, c
     return above != nullptr && BlockMaterial::find(*above, material) && material == BlockMaterialType::Air;
 }
 
-// a path that reaches the block above, not one ending near it: land behind a wall is skipped; the game's bounds,
-// its node budget and no node at the follow range from the target or farther
+// a path that reaches the block above, not one ending near it: land behind a wall is skipped
 bool MoveToLandGoal::canReach(ServerNetworkHandler &owner, MobActor &mob, const Vector3i &position) const {
-    PathFinder::Limits limits;
-    limits.mMaxExpansions = PathFinder::GAME_MAX_EXPANSIONS;
-    limits.mMaxDistance = mob.getFollowRange();
     const Vector3f point((float) position.x, (float) position.y + getSettings().mTargetYOffset, (float) position.z);
     Path path;
-    return PathFinder::get().findPath(owner.getLevelFor(mob), mob, mob.getSize(), point,
-                                      mob.getNavigation().getOptions(), limits, path)
+    return PathFinder::get().findPath(owner.getLevelFor(mob), mob, point, mob.getNavigation().getOptions(), path)
            && path.reachesTarget();
 }
 

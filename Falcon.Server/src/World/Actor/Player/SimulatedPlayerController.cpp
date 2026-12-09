@@ -45,6 +45,8 @@ namespace {
     const float NAVIGATION_STUCK_DISTANCE_SQUARED = 1.0e-4f;
     // a navigated entity is followed to within a block (SimulatedPlayer.navigateToEntity)
     const float FOLLOW_DISTANCE = 1.0f;
+    // a player is a mob to the game: its paths stop at the follow range every mob starts with
+    const float PLAYER_FOLLOW_RANGE = 16.0f;
 
     int32_t faceOf(const char *face) {
         static const char *const FACES[] = {"Down", "Up", "North", "South", "West", "East"};
@@ -573,7 +575,9 @@ bool SimulatedPlayerController::_findPath(ServerNetworkHandler &owner, ServerPla
     mStuckTicks = 0;
     mLastNavigationPosition = player.getPosition();
     mNavigationTarget = target;
-    if (!PathFinder::get().findPath(owner.getLevelFor(player), player, size, target, PathOptions(), path))
+    PathFinder::Limits limits;
+    limits.mMaxDistance = PLAYER_FOLLOW_RANGE;
+    if (!PathFinder::get().findPath(owner.getLevelFor(player), player, size, target, PathOptions(), limits, path))
         return false;
     mWaypoints = path.getWaypoints();
     return path.reachesTarget();

@@ -52,12 +52,9 @@ bool PathFinder::tryReserveSearch(int64_t tick) {
 
 bool PathFinder::findPath(Level &level, const MobActor &mob, const Vector3f &target, const PathOptions &options,
                           Path &path) {
-    return findPath(level, mob, mob.getSize(), target, options, path);
-}
-
-bool PathFinder::findPath(Level &level, const Actor &actor, const ActorSize &size, const Vector3f &target,
-                          const PathOptions &options, Path &path) {
-    return findPath(level, actor, size, target, options, Limits(), path);
+    Limits limits;
+    limits.mMaxDistance = mob.getFollowRange();
+    return findPath(level, mob, mob.getSize(), target, options, limits, path);
 }
 
 bool PathFinder::findPath(Level &level, const Actor &actor, const ActorSize &size, const Vector3f &target,
