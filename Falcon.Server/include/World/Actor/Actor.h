@@ -6,7 +6,6 @@
 #include "World/Actor/Component/ActorDataFlagComponent.h"
 #include "World/Actor/Component/ActorHeadRotationComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
-#include "World/Actor/Component/ActorLifetimeComponent.h"
 #include "World/Actor/Component/ActorPortalComponent.h"
 #include "World/Actor/Component/ActorRideComponent.h"
 #include "World/Actor/Component/ActorRotationComponent.h"
@@ -592,19 +591,8 @@ protected:
     // the candidate became the actor's entity: cached component pointers follow it
     virtual void _bindComponents() noexcept {}
 
-    // ServerActor only: players and item actors have no limited lifetime
-    void _emplaceLifetimeComponent();
-
     // MobActor only: the actors with a body
     void _emplaceBodyRotationComponent();
-
-    ActorLifetimeComponent::State &_lifetimeState() {
-        return mActorState->mLifetime;
-    }
-
-    const ActorLifetimeComponent::State &_lifetimeState() const {
-        return mActorState->mLifetime;
-    }
 
     const ActorSize *storedNominalSize() const {
         return mShape != nullptr ? &mShape->mSize : nullptr;
@@ -684,7 +672,6 @@ private:
     void _changeDimension(DimensionType dimension);
 
     struct StateBacking {
-        ActorLifetimeComponent::State mLifetime;
         ActorPortalComponent::State mPortal;
         ActorRideComponent::State mRide;
         std::vector<std::string> mTags;

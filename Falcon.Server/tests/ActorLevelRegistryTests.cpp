@@ -5,7 +5,7 @@
 #include "World/Actor/Component/ActorDataFlagComponent.h"
 #include "World/Actor/Component/ActorDefinitionIdentifierComponent.h"
 #include "World/Actor/Component/ActorOwnerComponent.h"
-#include "World/Actor/Component/ActorLifetimeComponent.h"
+#include "World/Actor/Component/ActorLimitedLifetimeComponent.h"
 #include "World/Actor/Component/ActorHeadRotationComponent.h"
 #include "World/Actor/Component/GoalSelectorComponent.h"
 #include "World/Actor/Component/MobMovementControlComponent.h"
@@ -14,6 +14,7 @@
 #include "World/Actor/Component/ActorTagsComponent.h"
 #include "World/Actor/Component/AttributesComponent.h"
 #include "World/Actor/Component/BlockMovementSlowdownMultiplierComponent.h"
+#include "World/Actor/Component/DeathTickingComponent.h"
 #include "World/Actor/Component/ActorRideComponent.h"
 #include "World/Actor/Component/ActorRotationComponent.h"
 #include "World/Actor/Component/DimensionTypeComponent.h"
@@ -640,6 +641,10 @@ namespace {
         public:
             LifetimeProbe(int64_t id, TickLog &log) : ServerActor(id, "test:lifetime"), mLog(log) {}
 
+            entt::handle entity() const {
+                return _entity();
+            }
+
             bool isDrawnByPlugin() const override {
                 return true;
             }
@@ -665,16 +670,17 @@ namespace {
         Level &level = owner.getWorlds().getDefault().getOverworld();
         auto limited = std::make_unique<LifetimeProbe>(65, log);
         require(limited->getLifetimeTicks() == 0 && limited->getDeathTicks() == 0
-                        && limited->getLimitedLifeTicks() == -1 && !limited->tickLimitedLife(),
+                        && limited->getLimitedLifeTicks() == -1 && !limited->tickLimitedLife()
+                        && !limited->entity().any_of<ActorLimitedLifetimeComponent, DeathTickingComponent>(),
                 "a detached server actor lost its lifetime defaults");
         limited->addLifetimeTick();
         limited->addDeathTick();
         limited->setLimitedLife(2);
         limited->moveToLevel(level);
         const auto initial = limited->getLevelEntity();
-        const auto *const lifetime = initial.get<ActorLifetimeComponent>().mState.get();
-        require(lifetime->mLifetimeTicks == 1 && lifetime->mLimitedLifeTicks == 2 && lifetime->mDeathTicks == 1,
-                "the component missed the detached lifetime counters");
+        require(limited->getLifetimeTicks() == 1 && initial.get<ActorLimitedLifetimeComponent>().mTicksLeft == 2
+                        && initial.get<DeathTickingComponent>().mDeathTicks == 1,
+                "the components missed the detached lifetime counters");
 
         {
             Level temporary("lifetime transfer", 1, 0, DimensionType::Nether);
@@ -690,19 +696,26 @@ namespace {
                     failed = true;
                 }
                 require(failed && !reject.mCandidate && limited->getLevelEntity() == initial
-                                && initial.get<ActorLifetimeComponent>().mState.get() == lifetime,
+                                && initial.get<ActorLimitedLifetimeComponent>().mTicksLeft == 2,
                         "a failed transfer discarded the source lifetime");
             }
             limited->moveToLevel(temporary);
-            require(limited->getLevelEntity().get<ActorLifetimeComponent>().mState.get() == lifetime,
-                    "transfer replaced the persistent lifetime state");
+            const auto moved = limited->getLevelEntity();
+            require(moved.get<ActorLimitedLifetimeComponent>().mTicksLeft == 2
+                            && moved.get<DeathTickingComponent>().mDeathTicks == 1 && limited->getLifetimeTicks() == 1,
+                    "a world change lost the lifetime counters");
         }
         require(!limited->getLevelEntity() && limited->getLifetimeTicks() == 1
                         && limited->getLimitedLifeTicks() == 2 && limited->getDeathTicks() == 1,
                 "level teardown discarded the lifetime counters");
         limited->moveToLevel(level);
-        require(limited->getLevelEntity().get<ActorLifetimeComponent>().mState.get() == lifetime,
-                "reattachment replaced the lifetime state");
+        require(limited->getLevelEntity().get<ActorLimitedLifetimeComponent>().mTicksLeft == 2,
+                "reattachment lost the limited life");
+        limited->setLimitedLife(-1);
+        require(limited->getLimitedLifeTicks() == -1
+                        && !limited->getLevelEntity().all_of<ActorLimitedLifetimeComponent>(),
+                "clearing the limited life left its component");
+        limited->setLimitedLife(2);
 
         ServerActor restored(67, "test:lifetime");
         restored.loadNbt(limited->saveNbt());
@@ -1860,7 +1873,7 @@ namespace {
                         && outside.all_of<DimensionTypeComponent, FallDistanceComponent,
                                           StateVectorComponent, ActorRotationComponent, ActorHeadRotationComponent,
                                           ActorTagsComponent>()
-                        && !outside.any_of<ActorLifetimeComponent, MobBodyRotationComponent>(),
+                        && !outside.any_of<ActorLimitedLifetimeComponent, MobBodyRotationComponent>(),
                 "an actor outside any world has no entity or the wrong components");
         const Vector3f position(1.0f, 2.0f, 3.0f);
         actor.setPosition(position);
@@ -1886,7 +1899,7 @@ namespace {
         EntityProbeCow cow(51, "minecraft:cow");
         const entt::handle created = cow.entity();
         require(!cow.getLevelEntity()
-                        && created.all_of<MobFlagComponent, ActorOwnerComponent, ActorLifetimeComponent,
+                        && created.all_of<MobFlagComponent, ActorOwnerComponent,
                                           MobBreedingStateComponent, MobTamingStateComponent, MobBreathingComponent,
                                           MobDefinitionComponent, MobMovementControlComponent, MobEquipmentComponent,
                                           MobBodyRotationComponent>(),
