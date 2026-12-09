@@ -1939,6 +1939,38 @@ namespace {
     }
 }
 
+namespace {
+    // a spawn handler can move the actor whose position the caller passed to another world: that frees the slot
+    // the position lived in, and the next actor added to the world would take it
+    void spawnsKeepTheirPositionWhenTheSourceLeaves() {
+        ServerNetworkHandler owner("spawn-copies", "", 1);
+        Level &here = owner.getWorlds().getDefault().getOverworld();
+        Level &elsewhere = owner.getWorlds().add("spawn-copies-other", 1, 0).getOverworld();
+        const Vector3f at(5.5f, 70.0f, -3.5f);
+        auto source = std::make_unique<ServerActor>(90, "test:actor");
+        source->setUniqueId(90);
+        source->setPosition(at);
+        source->moveToLevel(here);
+        ServerActor &mover = ActorLevelRegistryProbe::addActor(owner, std::move(source));
+        auto &spawns = owner.getEventBus().before().mActorSpawn;
+        const auto subscription = spawns.subscribe([&](ActorSpawnBeforeEvent &) {
+            if (mover.isIn(here))
+                mover.moveToLevel(elsewhere);
+        });
+        owner.spawnExperienceOrbs(here, mover.getPosition(), 30);
+        spawns.unsubscribe(subscription);
+
+        int orbs = 0;
+        for (const auto &[id, actor]: owner.getActors()) {
+            if (actor->getTypeId() != "minecraft:xp_orb")
+                continue;
+            ++orbs;
+            require(actor->getPosition() == at, "an orb spawned away from the position its caller passed");
+        }
+        require(mover.isIn(elsewhere) && orbs > 1, "the spawn handler did not move the source between the orbs");
+    }
+}
+
 int main() {
     const auto originalRoot = ServerPaths::getRoot();
     const auto directory = std::filesystem::temp_directory_path()
@@ -1994,6 +2026,7 @@ int main() {
         worldDimensionsShareOneRegistry();
         entityExistsFromCreation();
         identityFollowsTheActor();
+        spawnsKeepTheirPositionWhenTheSourceLeaves();
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
         result = 1;

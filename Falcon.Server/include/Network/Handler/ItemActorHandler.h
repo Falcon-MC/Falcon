@@ -25,8 +25,8 @@ public:
 
     static Vector3f randomPopPosition(const Vector3i &block);
 
-    static ItemActor *dropItem(ServerNetworkHandler &owner, Level &level, const Vector3f &position,
-                               const ItemStack &item, const Vector3f &motion, int pickupDelay);
+    static ItemActor *dropItem(ServerNetworkHandler &owner, Level &level, Vector3f position,
+                               const ItemStack &item, Vector3f motion, int pickupDelay);
 
     static void collect(ServerNetworkHandler &owner, ItemActor &item, const Actor &collector);
 

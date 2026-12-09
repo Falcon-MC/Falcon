@@ -512,7 +512,8 @@ bool FishingHookActor::_allowReel(ServerNetworkHandler &owner, ServerPlayer &ang
 
 void FishingHookActor::_catch(ServerNetworkHandler &owner, ServerPlayer &angler) {
     Level &level = owner.getLevelFor(*this);
-    const Vector3f &position = getPosition();
+    // copies: each drop fires spawn events, which can move the hook or the angler to another world
+    const Vector3f position = getPosition();
     const int32_t x = (int32_t) std::floor(position.x);
     const int32_t y = (int32_t) std::floor(position.y);
     const int32_t z = (int32_t) std::floor(position.z);
@@ -529,7 +530,7 @@ void FishingHookActor::_catch(ServerNetworkHandler &owner, ServerPlayer &angler)
     context.mLuck = (float) ItemEnchantments::getLevel(angler.getInventory().getItemInHand(),
                                                        EnchantmentIds::LUCK_OF_THE_SEA);
 
-    const Vector3f &target = angler.getPosition();
+    const Vector3f target = angler.getPosition();
     const float dx = (target.x - position.x) * PULL_STRENGTH;
     const float dy = (target.y + 1.0f - position.y) * PULL_STRENGTH;
     const float dz = (target.z - position.z) * PULL_STRENGTH;

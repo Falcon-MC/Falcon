@@ -407,27 +407,29 @@ public:
     }
 
     // during the actor pass the explosion waits for its end, where the explosions of the tick share their lookups
-    void explodeAfterActors(Level &level, const Vector3f &center, double size, const ServerActor &source,
+    void explodeAfterActors(Level &level, Vector3f center, double size, const ServerActor &source,
                             bool fromTnt);
 
-    ServerActor *spawnActor(Level &level, const std::string &identifier, const Vector3f &position,
+    // the spawn and drop positions are copies: callers pass an actor's own position, and the events fired here can
+    // move that actor to another world, which frees the component the position lives in
+    ServerActor *spawnActor(Level &level, const std::string &identifier, Vector3f position,
                             const std::function<void(ServerActor &)> &configure = nullptr,
                             const std::string &spawnEvent = {});
 
-    ServerActor *spawnBabyActor(Level &level, const std::string &identifier, const Vector3f &position, float scale);
+    ServerActor *spawnBabyActor(Level &level, const std::string &identifier, Vector3f position, float scale);
 
     // the EntityInitializationCause the next spawnActor reports, Spawned otherwise
     void setSpawnCause(const char *cause) {
         mSpawnCause = cause;
     }
 
-    FallingBlock *spawnFallingBlock(Level &level, const BlockState &state, const Vector3f &position);
+    FallingBlock *spawnFallingBlock(Level &level, const BlockState &state, Vector3f position);
 
     // allowUnderwater: from underwater TNT, its blast breaks blocks in water too
-    PrimedTntActor *spawnPrimedTnt(Level &level, const Vector3f &position, const Vector3f &motion, int32_t fuse,
+    PrimedTntActor *spawnPrimedTnt(Level &level, Vector3f position, Vector3f motion, int32_t fuse,
                                    bool allowUnderwater = false);
 
-    void spawnExperienceOrbs(Level &level, const Vector3f &position, int amount);
+    void spawnExperienceOrbs(Level &level, Vector3f position, int amount);
 
     // bows fire from eye level; thrown items leave the hand slightly lower
     static constexpr float THROWN_PROJECTILE_DROP = -0.3f;
@@ -448,9 +450,9 @@ public:
     // a projectile's rotation along its flight; set it before the spawn packet goes out
     static void faceMotion(ServerActor &actor, const Vector3f &motion);
 
-    bool onThrownProjectileHit(ServerActor &projectile, const Vector3f &hitPosition, ServerPlayer *hitPlayer);
+    bool onThrownProjectileHit(ServerActor &projectile, Vector3f hitPosition, ServerPlayer *hitPlayer);
 
-    bool onThrownProjectileHitActor(ServerActor &projectile, const Vector3f &hitPosition, ServerActor &hitActor);
+    bool onThrownProjectileHitActor(ServerActor &projectile, Vector3f hitPosition, ServerActor &hitActor);
 
     bool onArrowProjectileHitTarget(ServerActor &projectile, const Vector3f &hitPosition, Actor &target);
 
@@ -875,7 +877,7 @@ public:
     // overworld levels only; saves level.dat and sends it to every spawned player
     void changeWorldSpawn(Level &level, const Vector3i &spawn);
 
-    ItemActor *dropItem(Level &level, const Vector3f &position, const ItemStack &item, const Vector3f &motion,
+    ItemActor *dropItem(Level &level, Vector3f position, const ItemStack &item, Vector3f motion,
                         int pickupDelay);
 
     // what dropItem and spawnExperienceOrbs keep in place of spawning while a capture is set: a death gathers its

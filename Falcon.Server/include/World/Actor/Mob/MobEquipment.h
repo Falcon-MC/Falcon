@@ -64,9 +64,9 @@ public:
     void dropOnDeath(ServerNetworkHandler &owner, Level &level, const MobActor &mob, bool killedByPlayer,
                      int32_t lootingLevel);
 
-    void dropAll(ServerNetworkHandler &owner, Level &level, const Vector3f &position);
+    void dropAll(ServerNetworkHandler &owner, Level &level, Vector3f position);
 
-    void dropInventory(ServerNetworkHandler &owner, Level &level, const Vector3f &position);
+    void dropInventory(ServerNetworkHandler &owner, Level &level, Vector3f position);
 
     bool addInventoryItem(const ItemStack &item, int capacity);
 
