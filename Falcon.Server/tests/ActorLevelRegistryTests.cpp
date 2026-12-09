@@ -1841,7 +1841,7 @@ namespace {
         const entt::handle created = cow.entity();
         require(!cow.getLevelEntity()
                         && created.all_of<MobFlagComponent, ActorOwnerComponent, ActorLifetimeComponent,
-                                          BreedableComponent, AgeableComponent, MobTamingStateComponent,
+                                          BreedableComponent, AgeableComponent, SitComponent, MountTamingComponent,
                                           MobBreathingComponent, MobDefinitionComponent, MobMovementControlComponent,
                                           MobEquipmentComponent>(),
                 "a new mob lacks its class components");
