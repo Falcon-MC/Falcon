@@ -54,12 +54,13 @@ namespace {
 
         // the transport keeps the last fingerprint of the first media section: the signed one must be that one
         const std::string media = "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n";
-        const std::string other = "a=fingerprint:sha-256 FF:EE:DD:CC:BB:AA:99:88:77:66:55:44:33:22:11:00:"
-                                  "FF:EE:DD:CC:BB:AA:99:88:77:66:55:44:33:22:11:00\r\n";
+        const std::string otherFingerprint = "a=fingerprint:sha-256 FF:EE:DD:CC:BB:AA:99:88:77:66:55:44:33:22:11:00:"
+                                             "FF:EE:DD:CC:BB:AA:99:88:77:66:55:44:33:22:11:00\r\n";
         const std::string identity = "a=identity:" + nethernet::Description::encodeIdentity(assertion) + "\r\n";
         require(LoginChainVerifier::verifiesTransportOffer(media + fingerprints + identity, publicKey(client)),
                 "a media-level fingerprint lost its account signature");
-        require(!LoginChainVerifier::verifiesTransportOffer(media + fingerprints + other + identity, publicKey(client)),
+        require(!LoginChainVerifier::verifiesTransportOffer(media + fingerprints + otherFingerprint + identity,
+                                                              publicKey(client)),
                 "a signature for one certificate vouched for another");
     }
 
