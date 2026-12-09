@@ -1405,9 +1405,7 @@ public:
                          bool disablesShield);
 
 protected:
-    void _transferLevelEntityState(entt::handle destination) const override;
-    void _commitLevelEntityState() noexcept override;
-    void _detachLevelEntityState() noexcept override;
+    void _copyComponentsTo(entt::handle destination) const override;
 
 private:
     std::optional<float> mWindImpulseHeight;
@@ -1587,8 +1585,8 @@ private:
     bool mHasPendingServerMotion = false;
     Vector3f mPendingServerMotion;
     int64_t mPendingServerMotionTick = 0;
-    std::shared_ptr<PlayerInventory> mDetachedInventory = std::make_shared<PlayerInventory>();
-    PlayerInventory &mInventory = *mDetachedInventory;
+    // shared by the entity's component: references to it survive a world change
+    PlayerInventory &mInventory;
     uint64_t mLastHurtByRuntimeId = 0;
     int64_t mLastHurtByTick = 0;
     uint64_t mLastAttackedRuntimeId = 0;

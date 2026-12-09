@@ -25,13 +25,13 @@ Measure every step against `dev` with the benchmark at the end of this page.
   (`Level::createActorRegistry`, `Level::getActorRegistry()`). Every actor entity has a `DimensionTypeComponent`; code
   that asks whether two actors share a dimension compares it (`Actor::sharesLevelWith`), not the registries. A
   standalone `Level`, as the tests build, owns its own registry.
-- **The entity is created when the actor enters a world.** `Actor::moveToLevel` creates it and emplaces the base
-  components; `ServerActor`, `MobActor`, `ServerPlayer` and `FishingHookActor` add theirs in
-  `_transferLevelEntityState`, then take pointers to them in `_commitLevelEntityState`. A dimension change inside the
-  world replaces `DimensionTypeComponent` and drops the per-tick requests; a world change copies the components to the
-  other registry. Leaving copies the values back in `_detachLevelEntityState` and destroys the entity
-  (`_releaseLevelEntity`); closing a world does that for the actors still in it. Until it enters a world, an actor
-  keeps everything in `mDetached*` members.
+- **Every actor has its entity from its construction.** The `Actor` constructor creates it in the registry of the
+  actors outside any world (just created, loading, prototypes) and emplaces the base components; `ServerActor`,
+  `MobActor`, `ServerPlayer` and `FishingHookActor` emplace theirs in their constructors and keep pointers to the ones
+  they read often. `getLevelEntity()` stays null until the actor enters a world. A dimension change inside a world
+  replaces `DimensionTypeComponent` and drops the per-tick requests; entering a world, changing world or leaving every
+  world (`setDimension`, a world closing) copies the components to a new entity of the other registry
+  (`_copyComponentsTo`), then the classes take their pointers again (`_bindComponents`).
 - **Most components are facades.** `Actor` owns a `StateBacking`; `StateVectorComponent`, `ActorMetadataComponent`,
   `ActorCombatComponent` and the others hold a `std::shared_ptr<State>` aliasing a part of it, so a reference a
   caller holds survives a transfer to another level. The accessors (`getPosition`, `getFlags`, `getEffects`...) read
@@ -55,11 +55,11 @@ state into it.
 
 1. **One registry per world.** The game keeps one registry for all dimensions and puts a `DimensionTypeComponent` on
    every actor: its own views filter on it. A dimension change then replaces one component instead of copying every
-   component to another registry, and `_transferLevelEntityState` with its detached copies goes away.
+   component to another registry.
 2. **Components hold values.** No `std::shared_ptr` facade: the accessors read `entity.get<T>()`. A reference held
    across a call that can destroy the entity (scripts, plugins, events) must be re-read after it.
 3. **Entity setup in one place.** The base components are emplaced where the entity is created; a class adds its own
-   in the hook that replaces `_transferLevelEntityState`; a component that comes from the entity definition (most
+   in its constructor; a component that comes from the entity definition (most
    `minecraft:*` JSON components have a game component: `minecraft:breathable` is `BreathableComponent`,
    `minecraft:timer` is `TimerComponent`) is emplaced and removed when the component groups change, as
    `MobActor::_tickDamageOverTime` already does with `get_or_emplace` and `remove`.
@@ -109,14 +109,14 @@ state into it.
    (`Falcon.Server/src/Falcon/Plugin/PluginApi*.cpp`) and internal plugins built against the server headers call
    those accessors and must not notice.
 3. **Saves**: `ServerActor::saveNbt`/`loadNbt`, `MobActor::saveNbt`/`loadNbt` and `ServerPlayer::saveNbt`/`loadNbt`
-   keep their tag names and formats and go through the accessors. Loading runs before the actor enters a level: until
-   the actor has its entity from its creation, the value goes to the detached copy.
+   keep their tag names and formats and go through the accessors. Loading runs before the actor enters a world, on
+   its entity in the registry of the actors outside any world.
 4. **Network**: `ServerNetworkHandler::_sendEntityData`, `syncActorFlags`, `_sendAttributes` and `broadcastActorMove`
    read the accessors; nothing changes for them. When `SynchedActorDataComponent` and `ActorDataDirtyFlagsComponent`
    land, a setter marks the item dirty and the send reads the dirty items.
-5. **Transfers**: while registries are per level, carry the component in `_transferLevelEntityState`,
-   `_detachLevelEntityState` and `_commitLevelEntityState`, and extend `tests/ActorLevelRegistryTests.cpp`.
-6. Delete the old member, its detached copy and the replaced Falcon component. No compatibility alias.
+5. **World changes**: copy the component in the class's `_copyComponentsTo`, take a cached pointer again in
+   `_bindComponents`, and extend `tests/ActorLevelRegistryTests.cpp`.
+6. Delete the old member and the replaced Falcon component. No compatibility alias.
 7. Run the benchmark before and after, and put both results in the pull request.
 
 ## What stays out of components

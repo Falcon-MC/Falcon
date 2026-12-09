@@ -66,6 +66,10 @@ namespace {
             addTypeFlag(kind);
         }
 
+        entt::handle entity() const {
+            return _entity();
+        }
+
         const char *getIdentifier() const override {
             return "test:actor";
         }
@@ -1359,8 +1363,8 @@ namespace {
             bool mRejectTransfer = false;
 
         protected:
-            void _transferLevelEntityState(entt::handle destination) const override {
-                SlimeActor::_transferLevelEntityState(destination);
+            void _copyComponentsTo(entt::handle destination) const override {
+                SlimeActor::_copyComponentsTo(destination);
                 if (mRejectTransfer)
                     throw std::runtime_error("probe rejected the controls transfer");
             }
@@ -1788,6 +1792,59 @@ namespace {
                 "destroying the level lost or invalidated the actor's position");
     }
 
+    class EntityProbeCow final : public CowActor {
+    public:
+        using CowActor::CowActor;
+
+        entt::handle entity() const {
+            return _entity();
+        }
+    };
+
+    void entityExistsFromCreation() {
+        TestActor actor(50);
+        const entt::handle outside = actor.entity();
+        require(outside && !actor.getLevelEntity() && outside.get<ActorComponent>().mActor == &actor
+                        && outside.all_of<DimensionTypeComponent, ActorCollisionStateComponent,
+                                          ActorComponents::StateVectorComponent, ActorTagsComponent>()
+                        && !outside.all_of<ActorLifetimeComponent>(),
+                "an actor outside any world has no entity or the wrong components");
+        const Vector3f position(1.0f, 2.0f, 3.0f);
+        actor.setPosition(position);
+        actor.addTag("created");
+        const Vector3f *const positionReference = &actor.getPosition();
+
+        Level level("creation-level", 1);
+        actor.moveToLevel(level);
+        const entt::handle placed = actor.getLevelEntity();
+        require(!outside && placed && actor.entity() == placed && placed.registry() == &level.getActorRegistry(),
+                "entering a world did not move the entity into the world's registry");
+        require(&actor.getPosition() == positionReference && actor.getPosition() == position && actor.hasTag("created"),
+                "entering a world lost the state set before");
+
+        actor.setDimension(DimensionType::Nether);
+        const entt::handle left = actor.entity();
+        require(!placed && !actor.getLevelEntity() && left && left.registry() == outside.registry()
+                        && left.get<DimensionTypeComponent>().mDimensionType == DimensionType::Nether
+                        && &actor.getPosition() == positionReference,
+                "leaving the level did not keep the actor's entity outside any world");
+
+        EntityProbeCow cow(51, "minecraft:cow");
+        const entt::handle created = cow.entity();
+        require(!cow.getLevelEntity()
+                        && created.all_of<MobFlagComponent, ActorOwnerComponent, ActorLifetimeComponent,
+                                          MobBreedingStateComponent, MobTamingStateComponent, MobBreathingComponent,
+                                          MobDefinitionComponent, MobMovementControlComponent, MobEquipmentComponent>(),
+                "a new mob lacks its class components");
+        cow.setAirSupply(7);
+        require(created.get<MobBreathingComponent>().mAirSupply == 7, "a mob outside any world wrote no component");
+        const auto *const equipment = &cow.getEquipment();
+        cow.moveToLevel(level);
+        require(!created && cow.getAirSupply() == 7 && &cow.getEquipment() == equipment
+                        && cow.getLevelEntity().get<MobBreathingComponent>().mAirSupply == 7,
+                "entering a world lost the mob's components");
+    }
+
     void worldDimensionsShareOneRegistry() {
         TestActor actor(40);
         TestActor neighbour(41);
@@ -1895,6 +1952,7 @@ int main() {
         ownerFollowsTheActor();
         registryFollowsTheLevel();
         worldDimensionsShareOneRegistry();
+        entityExistsFromCreation();
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
         result = 1;

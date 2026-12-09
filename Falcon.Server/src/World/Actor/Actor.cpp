@@ -78,21 +78,60 @@ namespace {
         static auto *actors = new LiveSet<Actor>();
         return *actors;
     }
+
+    // the actors outside any world: created, loading, prototypes; never freed for the same reason
+    entt::registry &unplacedActors() {
+        static entt::registry *registry = Level::createActorRegistry().release();
+        return *registry;
+    }
+
+    void emplaceKinds(entt::registry &registry, entt::entity entity, uint16_t kinds) {
+        const auto has = [kinds](ActorTypeFlag flag) { return (kinds & (uint16_t) flag) != 0; };
+        if (has(ActorTypeFlag::PlayerComponent))
+            registry.emplace<PlayerComponent>(entity);
+        if (has(ActorTypeFlag::ItemActorFlagComponent))
+            registry.emplace<ItemActorFlagComponent>(entity);
+        if (has(ActorTypeFlag::MobFlagComponent))
+            registry.emplace<MobFlagComponent>(entity);
+        if (has(ActorTypeFlag::PaintingFlagComponent))
+            registry.emplace<PaintingFlagComponent>(entity);
+        if (has(ActorTypeFlag::ExperienceOrbFlagComponent))
+            registry.emplace<ExperienceOrbFlagComponent>(entity);
+        if (has(ActorTypeFlag::ProjectileActorFlagComponent))
+            registry.emplace<ProjectileActorFlagComponent>(entity);
+        if (has(ActorTypeFlag::ThrownProjectileActorFlagComponent))
+            registry.emplace<ThrownProjectileActorFlagComponent>(entity);
+        if (has(ActorTypeFlag::ArrowFlagComponent))
+            registry.emplace<ArrowFlagComponent>(entity);
+        if (has(ActorTypeFlag::FireworksRocketFlagComponent))
+            registry.emplace<FireworksRocketFlagComponent>(entity);
+        if (has(ActorTypeFlag::MinecartFlagComponent))
+            registry.emplace<MinecartFlagComponent>(entity);
+        if (has(ActorTypeFlag::BoatFlagComponent))
+            registry.emplace<BoatFlagComponent>(entity);
+    }
+
+    template <typename Component>
+    void copyComponent(const entt::registry &source, entt::entity from, entt::registry &destination, entt::entity to) {
+        if (const auto *component = source.try_get<Component>(from))
+            destination.emplace<Component>(to, *component);
+    }
 }
 
 const float Actor::EXHAUSTION_PER_UNIT = 4.0f;
 const float Actor::FALL_DAMAGE_THRESHOLD = 3.0f;
 
 Actor::Actor(uint64_t runtimeId)
-        : mRuntimeId(runtimeId), mUniqueId((int64_t) runtimeId),
-          mDetachedActorState(std::make_shared<StateBacking>(*this)),
-          mLevelEntity(entt::null) {
+        : mRuntimeId(runtimeId), mUniqueId((int64_t) runtimeId), mRegistry(&unplacedActors()),
+          mEntity(mRegistry->create()), mActorState(_emplaceBaseComponents()),
+          mCollisionState(&mRegistry->get<ActorCollisionStateComponent>(mEntity)),
+          mDimensionType(&mRegistry->get<DimensionTypeComponent>(mEntity)) {
     liveActors().add(this);
 }
 
 Actor::~Actor() {
     liveActors().remove(this);
-    _releaseLevelEntity();
+    mRegistry->destroy(mEntity);
 }
 
 bool Actor::exists(const Actor *actor) {
@@ -133,41 +172,115 @@ bool Actor::tickFire() {
     return fireTicks % 20 == 0;
 }
 
-void Actor::_releaseLevelEntity() {
-    if (mActorRegistry == nullptr)
+Actor::StateBacking *Actor::_emplaceBaseComponents() {
+    const auto backing = std::make_shared<StateBacking>(*this);
+    entt::registry &registry = *mRegistry;
+    registry.emplace<ActorComponent>(mEntity, this);
+    registry.emplace<DimensionTypeComponent>(mEntity);
+    using StateVector = ActorComponents::StateVectorComponent;
+    // facade components alias one backing to keep references valid
+    registry.emplace<StateVector>(mEntity, std::shared_ptr<StateVector::State>(backing, &backing->mMovement));
+    registry.emplace<ActorMetadataComponent>(
+            mEntity, std::shared_ptr<ActorMetadataComponent::State>(backing, &backing->mMetadata));
+    registry.emplace<ActorCombatComponent>(
+            mEntity, std::shared_ptr<ActorCombatComponent::State>(backing, &backing->mCombat));
+    registry.emplace<ActorPortalComponent>(
+            mEntity, std::shared_ptr<ActorPortalComponent::State>(backing, &backing->mPortal));
+    registry.emplace<ActorRideComponent>(mEntity, std::shared_ptr<ActorRideComponent::State>(backing, &backing->mRide));
+    registry.emplace<ActorTagsComponent>(mEntity, std::shared_ptr<std::vector<std::string>>(backing, &backing->mTags));
+    registry.emplace<ActorAttributesComponent>(mEntity, std::shared_ptr<ActorAttributes>(backing, &backing->mAttributes));
+    registry.emplace<ActorEffectsComponent>(mEntity, std::shared_ptr<MobEffectManager>(backing, &backing->mEffects));
+    registry.emplace<ActorCollisionStateComponent>(mEntity);
+    return backing.get();
+}
+
+void Actor::_emplaceLifetimeComponent() {
+    const auto &backing = mRegistry->get<ActorComponents::StateVectorComponent>(mEntity).mState;
+    mRegistry->emplace<ActorLifetimeComponent>(
+            mEntity, std::shared_ptr<ActorLifetimeComponent::State>(backing, &mActorState->mLifetime));
+}
+
+void Actor::addTypeFlag(ActorTypeFlag flag) {
+    if (hasTypeFlag(flag))
         return;
 
-    entt::registry &registry = *mActorRegistry;
-    const entt::entity entity = mLevelEntity;
-    _resetLevelEntity();
-    registry.destroy(entity);
+    mTypeFlags |= (uint16_t) flag;
+    emplaceKinds(*mRegistry, mEntity, (uint16_t) flag);
 }
 
-void Actor::_resetLevelEntity() {
-    const auto &movement = mActorRegistry->get<ActorComponents::StateVectorComponent>(mLevelEntity).mState;
-    mDetachedActorState = std::shared_ptr<StateBacking>(movement, mActorState);
-    mDetachedCollisionState = *mCollisionState;
-    mCollisionState = &mDetachedCollisionState;
-    mDetachedSize = mNominalDimensions->mSize;
-    mNominalDimensions = nullptr;
-    mDetachedDimensionType = *mDimensionType;
-    mDimensionType = &mDetachedDimensionType;
-    mActorRegistry = nullptr;
-    mLevelEntity = entt::null;
+entt::handle Actor::_entity() const {
+    return entt::handle(*mRegistry, mEntity);
 }
 
-void Actor::_transferLevelEntityState(entt::handle) const {}
+void Actor::setNominalSize(ActorSize size) const {
+    if (mNominalDimensions != nullptr)
+        mNominalDimensions->mSize = size;
+    else
+        mNominalDimensions = &mRegistry->emplace<AABBDimensionsComponent>(mEntity, size);
+}
+
+bool Actor::_isInWorld() const {
+    return mRegistry != &unplacedActors();
+}
+
+void Actor::_copyComponentsTo(entt::handle) const {}
+
+void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension) {
+    const auto *serverActor = dynamic_cast<const ServerActor *>(this);
+    const ActorSize size = serverActor != nullptr
+                                   ? serverActor->getSize()
+                                   : nominalSizeOr({ServerActor::DEFAULT_WIDTH, ServerActor::DEFAULT_HEIGHT});
+    const entt::registry &source = *mRegistry;
+    const entt::entity entity = destination.create();
+    try {
+        destination.emplace<ActorComponent>(entity, this);
+        destination.emplace<DimensionTypeComponent>(entity, dimension);
+        emplaceKinds(destination, entity, mTypeFlags);
+        // the facades share the backing: copies keep every reference valid
+        copyComponent<ActorComponents::StateVectorComponent>(source, mEntity, destination, entity);
+        copyComponent<ActorMetadataComponent>(source, mEntity, destination, entity);
+        copyComponent<ActorCombatComponent>(source, mEntity, destination, entity);
+        copyComponent<ActorLifetimeComponent>(source, mEntity, destination, entity);
+        copyComponent<ActorPortalComponent>(source, mEntity, destination, entity);
+        copyComponent<ActorRideComponent>(source, mEntity, destination, entity);
+        copyComponent<ActorTagsComponent>(source, mEntity, destination, entity);
+        copyComponent<ActorAttributesComponent>(source, mEntity, destination, entity);
+        copyComponent<ActorEffectsComponent>(source, mEntity, destination, entity);
+        destination.emplace<ActorCollisionStateComponent>(entity, *mCollisionState);
+        destination.emplace<AABBDimensionsComponent>(entity, size);
+        _copyComponentsTo(entt::handle(destination, entity));
+    } catch (...) {
+        destination.destroy(entity);
+        throw;
+    }
+
+    mRegistry->destroy(mEntity);
+    mRegistry = &destination;
+    mEntity = entity;
+    mCollisionState = &destination.get<ActorCollisionStateComponent>(entity);
+    mDimensionType = &destination.get<DimensionTypeComponent>(entity);
+    mNominalDimensions = &destination.get<AABBDimensionsComponent>(entity);
+    _bindComponents();
+}
+
+void Actor::_leaveWorld() {
+    _moveToRegistry(unplacedActors(), getDimension());
+    mEventBus = nullptr;
+}
 
 void Actor::setDimension(DimensionType dimension) {
-    if (getDimension() != dimension && mActorRegistry != nullptr) {
-        _detachLevelEntityState();
-        _releaseLevelEntity();
-    }
-    mDimensionType->mDimensionType = dimension;
+    if (getDimension() == dimension)
+        return;
+
+    // leaving the level: the actor is in no level until moved into one
+    if (_isInWorld())
+        _moveToRegistry(unplacedActors(), dimension);
+    else
+        mRegistry->replace<DimensionTypeComponent>(mEntity, dimension);
 }
 
 void Actor::_changeDimension(DimensionType dimension) {
-    const entt::handle entity = getLevelEntity();
+    const entt::handle entity = _entity();
     // requests queued in the old dimension go, as they do when the actor changes registry
     entity.remove<PostMoveMobAiRequestComponent, PlayerPushRequestComponent, BoatMovementInputComponent,
                   ActorMovementTickNeededComponent>();
@@ -175,19 +288,11 @@ void Actor::_changeDimension(DimensionType dimension) {
 }
 
 entt::handle Actor::getLevelEntity() {
-    return _getMutableLevelEntity();
-}
-
-entt::handle Actor::_getMutableLevelEntity() const {
-    if (mActorRegistry == nullptr)
-        return {};
-    return entt::handle(*mActorRegistry, mLevelEntity);
+    return _isInWorld() ? _entity() : entt::handle();
 }
 
 entt::const_handle Actor::getLevelEntity() const {
-    if (mActorRegistry == nullptr)
-        return {};
-    return entt::const_handle(*mActorRegistry, mLevelEntity);
+    return _isInWorld() ? entt::const_handle(*mRegistry, mEntity) : entt::const_handle();
 }
 
 void Actor::_setVehicleId(int64_t vehicleId) {
@@ -200,87 +305,16 @@ void Actor::_setVehicleId(int64_t vehicleId) {
 
 void Actor::moveToLevel(const Level &level) {
     entt::registry &destination = *level.mActorRegistry;
-    if (mActorRegistry == &destination) {
-        if (getDimension() != level.getDimensionType())
-            _changeDimension(level.getDimensionType());
-    } else {
-        const auto *serverActor = dynamic_cast<const ServerActor *>(this);
-        const ActorSize size = serverActor != nullptr
-                                       ? serverActor->getSize()
-                                       : nominalSizeOr({ServerActor::DEFAULT_WIDTH, ServerActor::DEFAULT_HEIGHT});
-        const entt::entity entity = destination.create();
-        ActorCollisionStateComponent *collision;
-        AABBDimensionsComponent *dimensions;
-        DimensionTypeComponent *dimensionType;
-        try {
-            destination.emplace<ActorComponent>(entity, this);
-            dimensionType = &destination.emplace<DimensionTypeComponent>(entity, level.getDimensionType());
-            if (hasTypeFlag(ActorTypeFlag::PlayerComponent))
-                destination.emplace<PlayerComponent>(entity);
-            if (hasTypeFlag(ActorTypeFlag::ItemActorFlagComponent))
-                destination.emplace<ItemActorFlagComponent>(entity);
-            if (hasTypeFlag(ActorTypeFlag::MobFlagComponent))
-                destination.emplace<MobFlagComponent>(entity);
-            if (hasTypeFlag(ActorTypeFlag::PaintingFlagComponent))
-                destination.emplace<PaintingFlagComponent>(entity);
-            if (hasTypeFlag(ActorTypeFlag::ExperienceOrbFlagComponent))
-                destination.emplace<ExperienceOrbFlagComponent>(entity);
-            if (hasTypeFlag(ActorTypeFlag::ProjectileActorFlagComponent))
-                destination.emplace<ProjectileActorFlagComponent>(entity);
-            if (hasTypeFlag(ActorTypeFlag::ThrownProjectileActorFlagComponent))
-                destination.emplace<ThrownProjectileActorFlagComponent>(entity);
-            if (hasTypeFlag(ActorTypeFlag::ArrowFlagComponent))
-                destination.emplace<ArrowFlagComponent>(entity);
-            if (hasTypeFlag(ActorTypeFlag::FireworksRocketFlagComponent))
-                destination.emplace<FireworksRocketFlagComponent>(entity);
-            if (hasTypeFlag(ActorTypeFlag::MinecartFlagComponent))
-                destination.emplace<MinecartFlagComponent>(entity);
-            if (hasTypeFlag(ActorTypeFlag::BoatFlagComponent))
-                destination.emplace<BoatFlagComponent>(entity);
-            using StateVector = ActorComponents::StateVectorComponent;
-            const auto movement = mActorRegistry == nullptr
-                                          ? std::shared_ptr<StateVector::State>(mDetachedActorState, &mActorState->mMovement)
-                                          : mActorRegistry->get<StateVector>(mLevelEntity).mState;
-            // facade components alias one backing to keep references valid
-            destination.emplace<StateVector>(entity, movement);
-            destination.emplace<ActorMetadataComponent>(
-                    entity, std::shared_ptr<ActorMetadataComponent::State>(movement, &mActorState->mMetadata));
-            destination.emplace<ActorCombatComponent>(
-                    entity, std::shared_ptr<ActorCombatComponent::State>(movement, &mActorState->mCombat));
-            if (serverActor != nullptr)
-                destination.emplace<ActorLifetimeComponent>(
-                        entity, std::shared_ptr<ActorLifetimeComponent::State>(movement, &mActorState->mLifetime));
-            destination.emplace<ActorPortalComponent>(
-                    entity, std::shared_ptr<ActorPortalComponent::State>(movement, &mActorState->mPortal));
-            destination.emplace<ActorRideComponent>(
-                    entity, std::shared_ptr<ActorRideComponent::State>(movement, &mActorState->mRide));
-            destination.emplace<ActorTagsComponent>(
-                    entity, std::shared_ptr<std::vector<std::string>>(movement, &mActorState->mTags));
-            destination.emplace<ActorAttributesComponent>(
-                    entity, std::shared_ptr<ActorAttributes>(movement, &mAttributes));
-            destination.emplace<ActorEffectsComponent>(entity, std::shared_ptr<MobEffectManager>(movement, &mEffects));
-            collision = &destination.emplace<ActorCollisionStateComponent>(entity, *mCollisionState);
-            dimensions = &destination.emplace<AABBDimensionsComponent>(entity, size);
-            _transferLevelEntityState(entt::handle(destination, entity));
-        } catch (...) {
-            destination.destroy(entity);
-            throw;
-        }
-
-        _releaseLevelEntity();
-        mActorRegistry = &destination;
-        mLevelEntity = entity;
-        mDetachedActorState.reset();
-        mCollisionState = collision;
-        mNominalDimensions = dimensions;
-        mDimensionType = dimensionType;
-        _commitLevelEntityState();
-    }
+    if (mRegistry != &destination)
+        _moveToRegistry(destination, level.getDimensionType());
+    else if (getDimension() != level.getDimensionType())
+        _changeDimension(level.getDimensionType());
 
     mWorldId = level.getWorldId();
     ServerNetworkHandler *owner = level.getOwner();
     mEventBus = owner != nullptr ? &owner->getEventBus() : nullptr;
 }
+
 
 bool Actor::isIn(const Level &level) const {
     return getDimension() == level.getDimensionType() && mWorldId == level.getWorldId();

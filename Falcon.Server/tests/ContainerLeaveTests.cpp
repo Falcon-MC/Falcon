@@ -53,8 +53,8 @@ namespace {
         mutable entt::handle mCandidate;
 
     protected:
-        void _transferLevelEntityState(entt::handle destination) const override {
-            ServerPlayer::_transferLevelEntityState(destination);
+        void _copyComponentsTo(entt::handle destination) const override {
+            ServerPlayer::_copyComponentsTo(destination);
             if (mRejectTransfer) {
                 mCandidate = destination;
                 throw std::runtime_error("inventory transfer refused");

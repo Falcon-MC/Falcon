@@ -135,24 +135,13 @@ namespace {
 }
 
 FishingHookActor::FishingHookActor(uint64_t runtimeId, const std::string &identifier)
-        : ServerActor(runtimeId, identifier), mDetachedFishingState(std::make_shared<FishingHookState>()),
-          mFishingState(mDetachedFishingState.get()) {}
+        : ServerActor(runtimeId, identifier),
+          mFishingState(
+                  _entity().emplace<FishingHookStateComponent>(std::make_shared<FishingHookState>()).mState.get()) {}
 
-void FishingHookActor::_transferLevelEntityState(entt::handle destination) const {
-    ServerActor::_transferLevelEntityState(destination);
-    const auto source = getLevelEntity();
-    destination.emplace<FishingHookStateComponent>(
-            source ? source.get<FishingHookStateComponent>().mState : mDetachedFishingState);
-}
-
-void FishingHookActor::_commitLevelEntityState() noexcept {
-    ServerActor::_commitLevelEntityState();
-    mDetachedFishingState.reset();
-}
-
-void FishingHookActor::_detachLevelEntityState() noexcept {
-    ServerActor::_detachLevelEntityState();
-    mDetachedFishingState = getLevelEntity().get<FishingHookStateComponent>().mState;
+void FishingHookActor::_copyComponentsTo(entt::handle destination) const {
+    ServerActor::_copyComponentsTo(destination);
+    destination.emplace<FishingHookStateComponent>(_entity().get<FishingHookStateComponent>());
 }
 
 bool FishingHookActor::isExpired() const {

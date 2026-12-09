@@ -29,8 +29,7 @@ void MobEquipmentChanged::tick(ServerNetworkHandler &owner, MobActor &mob) {
     if (slots == nullptr || slots->empty())
         return;
 
-    const auto entity = mob.getLevelEntity();
-    auto &state = entity ? entity.get_or_emplace<MobEquipmentChangedComponent>() : mob.mDetachedEquipmentChanged;
+    auto &state = mob._entity().get_or_emplace<MobEquipmentChangedComponent>();
     if (state.mItems == nullptr)
         state.mItems = std::make_shared<MobEquipmentChangedComponent::SlotItems>();
 
