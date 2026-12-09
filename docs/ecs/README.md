@@ -43,6 +43,8 @@ Measure every step against `dev` with the benchmark at the end of this page.
   The combat state is in `OnFireComponent` (present while burning), `IsDeadFlagComponent`,
   `WasHandledBySculkCatalystFlagComponent` and `MobHurtTimeComponent`; the parts with no game component (no-damage
   ticks, spawn invulnerability, last damage, the knockback override, the freezing block tick) are `Actor` members.
+  On server actors, `ActorLimitedLifetimeComponent` is present while a limited life runs and `DeathTickingComponent`
+  from the first tick dead; the age (`getLifetimeTicks`) is a `ServerActor` member.
   The components not moved yet are facades: `ActorPortalComponent` and the others hold a `std::shared_ptr<State>`
   aliasing a part of a `StateBacking` they share, so a reference a caller holds survives a world change. Their
   accessors (`getTags`, `getPassengers`...) read the backing, not the registry.

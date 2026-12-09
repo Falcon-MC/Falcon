@@ -1,6 +1,8 @@
 #include "World/Actor/ServerActor.h"
 
 #include "World/Actor/ActorDamageSource.h"
+#include "World/Actor/Component/ActorLimitedLifetimeComponent.h"
+#include "World/Actor/Component/DeathTickingComponent.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/Molang.h"
 #include "World/Actor/DynamicPropertyStore.h"
@@ -76,8 +78,32 @@ namespace {
 
 ServerActor::ServerActor(uint64_t runtimeId, const std::string &identifier)
         : Actor(runtimeId),
-          mDefinitionIdentifier(&_entity().emplace<ActorDefinitionIdentifierComponent>(identifier)) {
-    _emplaceLifetimeComponent();
+          mDefinitionIdentifier(&_entity().emplace<ActorDefinitionIdentifierComponent>(identifier)) {}
+
+void ServerActor::setLimitedLife(int32_t ticks) {
+    if (ticks >= 0)
+        _entity().emplace_or_replace<ActorLimitedLifetimeComponent>(ticks);
+    else
+        _entity().remove<ActorLimitedLifetimeComponent>();
+}
+
+int32_t ServerActor::getLimitedLifeTicks() const {
+    const auto *lifetime = _entity().try_get<ActorLimitedLifetimeComponent>();
+    return lifetime != nullptr ? lifetime->mTicksLeft : -1;
+}
+
+bool ServerActor::tickLimitedLife() {
+    auto *lifetime = _entity().try_get<ActorLimitedLifetimeComponent>();
+    return lifetime != nullptr && lifetime->mTicksLeft > 0 && --lifetime->mTicksLeft == 0;
+}
+
+int32_t ServerActor::getDeathTicks() const {
+    const auto *dying = _entity().try_get<DeathTickingComponent>();
+    return dying != nullptr ? dying->mDeathTicks : 0;
+}
+
+void ServerActor::addDeathTick() {
+    _entity().get_or_emplace<DeathTickingComponent>().mDeathTicks++;
 }
 
 void ServerActor::_copyComponentsTo(entt::handle destination) const {
