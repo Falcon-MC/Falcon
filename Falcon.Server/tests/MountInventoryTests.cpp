@@ -12,6 +12,7 @@
 #include "Protocol/Packets/ItemStackResponsePacket.h"
 #include "Scripting/BehaviorPackManager.h"
 #include "Server/ServerPaths.h"
+#include "World/Actor/Component/OnEquipmentChangedComponent.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/Component/MobEquipmentChanged.h"
 #include "World/Actor/Mob/Component/MobEquipmentComponent.h"
@@ -486,7 +487,7 @@ namespace {
         horse.addComponentGroup("listen");
         MobEquipmentChanged::tick(arena.mOwner, horse);
         const auto first = horse.getLevelEntity();
-        const auto remembered = std::weak_ptr(first.get<MobEquipmentChangedComponent>().mItems);
+        const auto remembered = std::weak_ptr(first.get<OnEquipmentChangedComponent>().mItems);
         require(!remembered.expired() && !horse.hasComponentGroup("equipped") && !horse.hasComponentGroup("unexpected"),
                 "the first scan fired an event for the loaded item");
 
@@ -511,7 +512,7 @@ namespace {
         MobEquipmentChanged::tick(arena.mOwner, horse);
         spawns.unsubscribe(spawnSubscription);
         require(horse.getLevelEntity() == first && horse.getDimension() == DimensionType::Nether
-                        && horse.getLevelEntity().get<MobEquipmentChangedComponent>().mItems == remembered.lock(),
+                        && horse.getLevelEntity().get<OnEquipmentChangedComponent>().mItems == remembered.lock(),
                 "the callback's transfer discarded the remembered slots");
         require(horse.hasComponentGroup("reacted") && horse.hasComponentGroup("equipped") && horse.hasComponentGroup("offhand")
                         && !horse.hasComponentGroup("next_tick") && !horse.hasComponentGroup("unexpected"),

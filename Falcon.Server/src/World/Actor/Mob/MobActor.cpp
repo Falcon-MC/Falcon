@@ -9,6 +9,7 @@
 #include "Network/Handler/BlockActionHandler.h"
 #include "World/Actor/AI/Control/BodyControl.h"
 #include "World/Actor/AI/Goal/BehaviorGoals.h"
+#include "World/Actor/Component/OnEquipmentChangedComponent.h"
 #include "World/Actor/Component/GoalSelectorComponent.h"
 #include "World/Actor/Component/MobMovementControlComponent.h"
 #include "World/Actor/AI/Goal/BehaviorItems.h"
@@ -1034,9 +1035,9 @@ void MobActor::_copyComponentsTo(entt::handle destination) const {
     if (const auto *teleport = source.try_get<MobTeleportStateComponent>())
         destination.emplace<MobTeleportStateComponent>(*teleport);
     destination.emplace<MobEquipmentComponent>(_equipmentState());
-    const auto *equipmentChanged = source.try_get<MobEquipmentChangedComponent>();
+    const auto *equipmentChanged = source.try_get<OnEquipmentChangedComponent>();
     if (equipmentChanged != nullptr && equipmentChanged->mItems != nullptr)
-        destination.emplace<MobEquipmentChangedComponent>(*equipmentChanged);
+        destination.emplace<OnEquipmentChangedComponent>(*equipmentChanged);
 }
 
 void MobActor::_bindComponents() noexcept {
