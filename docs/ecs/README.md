@@ -40,7 +40,10 @@ Measure every step against `dev` with the benchmark at the end of this page.
   change too, and so is the one `getAttributes` returns (`AttributesComponent`). The active effects are in
   `MobEffectsComponent`; `getEffects` returns the actor's `MobEffectManager`, a member that runs them, keeps the
   event callback and Falcon's derived state, and looks the component up again after every hook or event it runs.
-  The components not moved yet are facades: `ActorCombatComponent` and the others hold a `std::shared_ptr<State>`
+  The combat state is in `OnFireComponent` (present while burning), `IsDeadFlagComponent`,
+  `WasHandledBySculkCatalystFlagComponent` and `MobHurtTimeComponent`; the parts with no game component (no-damage
+  ticks, spawn invulnerability, last damage, the knockback override, the freezing block tick) are `Actor` members.
+  The components not moved yet are facades: `ActorPortalComponent` and the others hold a `std::shared_ptr<State>`
   aliasing a part of a `StateBacking` they share, so a reference a caller holds survives a world change. Their
   accessors (`getTags`, `getPassengers`...) read the backing, not the registry.
 - **Kinds are empty tag components** (`ActorKindComponents.h`: `PlayerComponent`, `MobFlagComponent`,
@@ -93,8 +96,8 @@ state into it.
   `ActorDefinitionIdentifierComponent`, `ActorHeadRotationComponent`, `ActorRotationComponent`,
   `ActorUniqueIDComponent`, `AttributesComponent`, `DimensionTypeComponent`, `FallDistanceComponent`,
   `MobBodyRotationComponent`, `MobBreathingComponent`, `MobBreedingStateComponent`, `MobEffectsComponent`,
-  `MobTamingStateComponent`, `RuntimeIDComponent`, `StateVectorComponent`, which the classes reach through a cached
-  pointer).
+  `MobHurtTimeComponent`, `MobTamingStateComponent`, `RuntimeIDComponent`, `StateVectorComponent`, which the classes
+  reach through a cached pointer).
 - A component may point at shared read-only data, such as the `const EntityDefinitions::Component *mSource` of
   `DamageOverTimeComponent`; it never owns a network or session object.
 

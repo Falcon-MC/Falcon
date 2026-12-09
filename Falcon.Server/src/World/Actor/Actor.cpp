@@ -5,6 +5,9 @@
 #include "World/Actor/Component/ActorTagsComponent.h"
 #include "World/Actor/Component/BlockMovementSlowdownMultiplierComponent.h"
 #include "World/Actor/Component/HorizontalCollisionFlagComponent.h"
+#include "World/Actor/Component/IsDeadFlagComponent.h"
+#include "World/Actor/Component/OnFireComponent.h"
+#include "World/Actor/Component/WasHandledBySculkCatalystFlagComponent.h"
 #include "World/Actor/Component/OnGroundFlagComponent.h"
 #include "World/Actor/Mob/Component/PostMoveMobAiRequestComponent.h"
 #include "World/Actor/Movement/ActorMovementTickNeededComponent.h"
@@ -118,6 +121,7 @@ Actor::Actor(uint64_t runtimeId)
           mActorRotation(&mRegistry->get<ActorRotationComponent>(mEntity)),
           mHeadRotation(&mRegistry->get<ActorHeadRotationComponent>(mEntity)),
           mFallDistance(&mRegistry->get<FallDistanceComponent>(mEntity)),
+          mHurtTimeComponent(&mRegistry->get<MobHurtTimeComponent>(mEntity)),
           mDimensionType(&mRegistry->get<DimensionTypeComponent>(mEntity)),
           mRuntimeIdComponent(&mRegistry->get<RuntimeIDComponent>(mEntity)),
           mUniqueIdComponent(&mRegistry->get<ActorUniqueIDComponent>(mEntity)) {
@@ -135,36 +139,59 @@ bool Actor::exists(const Actor *actor) {
 
 void Actor::setOnFire(bool onFire) {
     if (onFire)
-        setFireTicks(std::max(_combatState().mFireTicks, 160));
+        setFireTicks(std::max(getFireTicks(), 160));
     else
         extinguish();
 }
 
 void Actor::setFireTicks(int fireTicks) {
-    _combatState().mFireTicks = std::max(0, std::min(fireTicks, 32767));
-    getFlags().set(ActorFlag::OnFire, _combatState().mFireTicks > 0);
+    const int ticks = std::max(0, std::min(fireTicks, 32767));
+    if (ticks > 0)
+        mRegistry->emplace_or_replace<OnFireComponent>(mEntity, ticks);
+    else
+        mRegistry->remove<OnFireComponent>(mEntity);
+    getFlags().set(ActorFlag::OnFire, ticks > 0);
 }
 
 void Actor::extinguish() {
-    _combatState().mFireTicks = 0;
+    mRegistry->remove<OnFireComponent>(mEntity);
     getFlags().set(ActorFlag::OnFire, false);
 }
 
-bool Actor::tickFire() {
-    auto &fireTicks = _combatState().mFireTicks;
-    if (fireTicks <= 0) {
-        getFlags().set(ActorFlag::OnFire, false);
-        return false;
-    }
+int Actor::getFireTicks() const {
+    const auto *fire = mRegistry->try_get<OnFireComponent>(mEntity);
+    return fire != nullptr ? fire->mFireTicks : 0;
+}
 
-    --fireTicks;
-    if (fireTicks <= 0) {
-        getFlags().set(ActorFlag::OnFire, false);
+bool Actor::tickFire() {
+    auto *fire = mRegistry->try_get<OnFireComponent>(mEntity);
+    if (fire == nullptr || --fire->mFireTicks <= 0) {
+        extinguish();
         return false;
     }
 
     getFlags().set(ActorFlag::OnFire, true);
-    return fireTicks % 20 == 0;
+    return fire->mFireTicks % 20 == 0;
+}
+
+bool Actor::isDead() const {
+    return mRegistry->all_of<IsDeadFlagComponent>(mEntity);
+}
+
+void Actor::setDead(bool isDead) {
+    setFlagComponent<IsDeadFlagComponent>(*mRegistry, mEntity, isDead);
+}
+
+bool Actor::isHandledBySculkCatalyst() const {
+    return mRegistry->all_of<WasHandledBySculkCatalystFlagComponent>(mEntity);
+}
+
+void Actor::setHandledBySculkCatalyst() {
+    mRegistry->emplace_or_replace<WasHandledBySculkCatalystFlagComponent>(mEntity);
+}
+
+void Actor::_clearSculkCatalystDeathMarker() {
+    mRegistry->remove<WasHandledBySculkCatalystFlagComponent>(mEntity);
 }
 
 Actor::StateBacking *Actor::_emplaceBaseComponents(uint64_t runtimeId) {
@@ -182,18 +209,17 @@ Actor::StateBacking *Actor::_emplaceBaseComponents(uint64_t runtimeId) {
     registry.emplace<AttributesComponent>(mEntity);
     registry.emplace<MobEffectsComponent>(mEntity);
     // facade components alias one backing to keep references valid
-    registry.emplace<ActorCombatComponent>(
-            mEntity, std::shared_ptr<ActorCombatComponent::State>(backing, &backing->mCombat));
     registry.emplace<ActorPortalComponent>(
             mEntity, std::shared_ptr<ActorPortalComponent::State>(backing, &backing->mPortal));
     registry.emplace<ActorRideComponent>(mEntity, std::shared_ptr<ActorRideComponent::State>(backing, &backing->mRide));
     registry.emplace<ActorTagsComponent>(mEntity, std::shared_ptr<std::vector<std::string>>(backing, &backing->mTags));
     registry.emplace<FallDistanceComponent>(mEntity);
+    registry.emplace<MobHurtTimeComponent>(mEntity);
     return backing.get();
 }
 
 void Actor::_emplaceLifetimeComponent() {
-    const auto &backing = mRegistry->get<ActorCombatComponent>(mEntity).mState;
+    const auto &backing = mRegistry->get<ActorPortalComponent>(mEntity).mState;
     mRegistry->emplace<ActorLifetimeComponent>(
             mEntity, std::shared_ptr<ActorLifetimeComponent::State>(backing, &mActorState->mLifetime));
 }
@@ -267,7 +293,6 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
                   FireworksRocketFlagComponent, MinecartFlagComponent, BoatFlagComponent>(source, mEntity, destination,
                                                                                          entity);
         // the facades share the backing: copies keep every reference valid
-        copyComponent<ActorCombatComponent>(source, mEntity, destination, entity);
         copyComponent<ActorLifetimeComponent>(source, mEntity, destination, entity);
         copyComponent<ActorPortalComponent>(source, mEntity, destination, entity);
         copyComponent<ActorRideComponent>(source, mEntity, destination, entity);
@@ -282,6 +307,9 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
             destination.emplace<MobBodyRotationComponent>(entity, *mBodyRotation);
         copyKinds<OnGroundFlagComponent, HorizontalCollisionFlagComponent>(source, mEntity, destination, entity);
         destination.emplace<FallDistanceComponent>(entity, *mFallDistance);
+        destination.emplace<MobHurtTimeComponent>(entity, *mHurtTimeComponent);
+        copyKinds<IsDeadFlagComponent, WasHandledBySculkCatalystFlagComponent>(source, mEntity, destination, entity);
+        copyComponent<OnFireComponent>(source, mEntity, destination, entity);
         copyComponent<BlockMovementSlowdownMultiplierComponent>(source, mEntity, destination, entity);
         destination.emplace<AABBShapeComponent>(entity, size);
         _copyComponentsTo(entt::handle(destination, entity));
@@ -302,6 +330,7 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
     if (mBodyRotation != nullptr)
         mBodyRotation = &destination.get<MobBodyRotationComponent>(entity);
     mFallDistance = &destination.get<FallDistanceComponent>(entity);
+    mHurtTimeComponent = &destination.get<MobHurtTimeComponent>(entity);
     mDimensionType = &destination.get<DimensionTypeComponent>(entity);
     mRuntimeIdComponent = &destination.get<RuntimeIDComponent>(entity);
     mUniqueIdComponent = &destination.get<ActorUniqueIDComponent>(entity);
@@ -449,7 +478,7 @@ bool Actor::catchFireFrom(const Actor &attacker, Difficulty difficulty) {
         return false;
 
     const int fireTicks = 2 * (int) difficulty * 20;
-    if (fireTicks <= _combatState().mFireTicks)
+    if (fireTicks <= getFireTicks())
         return false;
 
     setFireTicks(fireTicks);
@@ -471,21 +500,19 @@ void Actor::tickCombat(int tickDiff) {
         return;
 
     clearKnockbackOverride();
-    auto &combat = _combatState();
-    combat.mNoDamageTicks = std::max(0, combat.mNoDamageTicks - tickDiff);
-    combat.mAttackTime = std::max(0, combat.mAttackTime - tickDiff);
-    if (combat.mNoDamageTicks == 0)
-        combat.mLastDamageAmount = 0.0f;
+    mNoDamageTicks = std::max(0, mNoDamageTicks - tickDiff);
+    mHurtTimeComponent->mHurtTime = std::max(0, mHurtTimeComponent->mHurtTime - tickDiff);
+    if (mNoDamageTicks == 0)
+        mLastDamageAmount = 0.0f;
 }
 
 void Actor::knockBack(float x, float z, float force, float verticalLimit) {
-    auto &combat = _combatState();
-    if (combat.mKnockbackOverride) {
-        if (combat.mKnockbackOverrideUsed)
+    if (mKnockbackOverride) {
+        if (mKnockbackOverrideUsed)
             return;
-        combat.mKnockbackOverrideUsed = true;
-        force = combat.mKnockbackHorizontal;
-        verticalLimit = combat.mKnockbackVertical;
+        mKnockbackOverrideUsed = true;
+        force = mKnockbackHorizontal;
+        verticalLimit = mKnockbackVertical;
     }
     const float length = std::sqrt(x * x + z * z);
     if (length <= 0.0f || force <= 0.0f)
@@ -801,7 +828,7 @@ bool Actor::tickHunger(int tickDiff, int difficulty, bool naturalRegeneration) {
 }
 
 void Actor::kill() {
-    _combatState().mIsDead = true;
+    setDead(true);
     mEffects.clear();
     // a respawn starts thawed
     mEffects.resetFreezing();
@@ -811,10 +838,9 @@ void Actor::kill() {
     _healthChanged(previous);
     setMotion(Vector3f(0.0f, 0.0f, 0.0f));
     resetFallDistance();
-    auto &combat = _combatState();
-    combat.mNoDamageTicks = 0;
-    combat.mAttackTime = 0;
-    combat.mLastDamageAmount = 0.0f;
+    mNoDamageTicks = 0;
+    mHurtTimeComponent->mHurtTime = 0;
+    mLastDamageAmount = 0.0f;
 }
 
 float Actor::reduceHealth(float amount) {

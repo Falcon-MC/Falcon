@@ -2,7 +2,6 @@
 #include "Scripting/BehaviorPackManager.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/Actor.h"
-#include "World/Actor/Component/ActorCombatComponent.h"
 #include "World/Actor/Component/ActorDataFlagComponent.h"
 #include "World/Actor/Component/ActorDefinitionIdentifierComponent.h"
 #include "World/Actor/Component/ActorOwnerComponent.h"
@@ -20,9 +19,13 @@
 #include "World/Actor/Component/DimensionTypeComponent.h"
 #include "World/Actor/Component/FallDistanceComponent.h"
 #include "World/Actor/Component/HorizontalCollisionFlagComponent.h"
+#include "World/Actor/Component/IsDeadFlagComponent.h"
 #include "World/Actor/Component/MobBodyRotationComponent.h"
 #include "World/Actor/Component/MobEffectsComponent.h"
+#include "World/Actor/Component/MobHurtTimeComponent.h"
+#include "World/Actor/Component/OnFireComponent.h"
 #include "World/Actor/Component/OnGroundFlagComponent.h"
+#include "World/Actor/Component/WasHandledBySculkCatalystFlagComponent.h"
 #include "World/Actor/Mob/Component/PostMoveMobAiRequestComponent.h"
 #include "World/Actor/Misc/ExperienceOrbActor.h"
 #include "World/Actor/Misc/PaintingActor.h"
@@ -405,15 +408,18 @@ namespace {
         actor.setHandledBySculkCatalyst();
         actor.setKnockbackOverride(0.75f, 0.25f);
 
+        const entt::handle outside = actor.entity();
+        require(outside.get<OnFireComponent>().mFireTicks == 40 && outside.get<MobHurtTimeComponent>().mHurtTime == 12
+                        && outside.all_of<WasHandledBySculkCatalystFlagComponent>()
+                        && !outside.all_of<IsDeadFlagComponent>(),
+                "the combat accessors did not write the components outside any world");
+
         actor.moveToLevel(first);
         const auto original = actor.getLevelEntity();
-        const auto &movement = original.get<ActorTagsComponent>().mTags;
-        const auto &combat = original.get<ActorCombatComponent>().mState;
-        const std::weak_ptr<ActorCombatComponent::State> lifetime = combat;
-        require(!movement.owner_before(combat) && !combat.owner_before(movement)
-                        && combat->mNoDamageTicks == 7 && combat->mLastDamageAmount == 4.0f && combat->mFireTicks == 40
-                        && combat->mFreezingBlockTick == 90 && combat->mHandledBySculkCatalyst,
-                "attachment did not preserve the detached combat state in the actor backing");
+        require(original.get<OnFireComponent>().mFireTicks == 40 && original.get<MobHurtTimeComponent>().mHurtTime == 12
+                        && original.all_of<WasHandledBySculkCatalystFlagComponent>() && actor.getNoDamageTicks() == 7
+                        && actor.getLastDamageAmount() == 4.0f && actor.touchedFreezingBlock(90),
+                "attachment did not carry the combat components and the actor's combat state");
 
         actor.knockBack(1.0f, 0.0f);
         const Vector3f pushed = actor.getMotion();
@@ -421,30 +427,37 @@ namespace {
         {
             Level second("combat-second", 1, 0, DimensionType::Nether);
             actor.moveToLevel(second);
-            require(!original && actor.getLevelEntity().get<ActorCombatComponent>().mState == lifetime.lock(),
-                    "transfer replaced the combat backing");
+            require(!original && actor.getLevelEntity().get<OnFireComponent>().mFireTicks == 40
+                            && actor.getLevelEntity().all_of<WasHandledBySculkCatalystFlagComponent>(),
+                    "a world change lost the fire or the sculk catalyst marker");
             actor.knockBack(0.0f, 1.0f);
             require(actor.getMotion() == pushed, "transfer allowed a consumed knockback override to be used twice");
             actor.tickCombat(2);
             actor.tickSpawnInvulnerability();
             require(actor.getNoDamageTicks() == 5 && actor.getAttackTime() == 10 && actor.getLastDamageAmount() == 4.0f
-                            && lifetime.lock()->mSpawnInvulnerabilityTicks == Actor::SPAWN_INVULNERABILITY_TICKS - 1
-                            && !lifetime.lock()->mKnockbackOverride && actor.isOnFire(),
+                            && actor.getLevelEntity().get<MobHurtTimeComponent>().mHurtTime == 10
+                            && actor.isSpawnInvulnerable() && actor.isOnFire(),
                     "combat and spawn immunity did not advance independently of fire");
+            actor.knockBack(1.0f, 0.0f);
+            require(actor.getMotion() != pushed, "tickCombat did not forget the knockback override");
+            actor.setMotion(pushed);
         }
 
-        require(!actor.getLevelEntity() && !lifetime.expired() && actor.touchedFreezingBlock(90)
-                        && actor.isHandledBySculkCatalyst(),
+        require(!actor.getLevelEntity() && actor.touchedFreezingBlock(90) && actor.isHandledBySculkCatalyst()
+                        && actor.getFireTicks() == 40,
                 "level teardown lost the detached combat state");
         actor.setDead(true);
-        require(actor.isDead() && actor.isAlive(), "setting the death marker changed health-based alive semantics");
+        require(actor.isDead() && actor.isAlive() && actor.entity().all_of<IsDeadFlagComponent>(),
+                "setting the death marker changed health-based alive semantics");
         actor.tickCombat(5);
         require(actor.getNoDamageTicks() == 0 && actor.getAttackTime() == 5 && actor.getLastDamageAmount() == 0.0f,
                 "detached combat did not clear last damage when immunity ended");
         actor.kill();
         require(actor.isDead() && !actor.isAlive() && !actor.isOnFire() && actor.getFireTicks() == 0
-                        && actor.getAttackTime() == 0,
+                        && actor.getAttackTime() == 0 && !actor.entity().all_of<OnFireComponent>(),
                 "killing a detached actor did not clear its health, fire and attack time");
+        actor.setDead(false);
+        require(!actor.isDead() && !actor.entity().all_of<IsDeadFlagComponent>(), "clearing death left its flag");
     }
 
     template <typename Kind>
@@ -587,7 +600,6 @@ namespace {
         const auto *const attributesReference = &actor.getAttributes();
         const auto *const effectsReference = &actor.getEffects();
         const auto source = actor.getLevelEntity();
-        const auto *const combat = source.get<ActorCombatComponent>().mState.get();
         const auto *const ride = source.get<ActorRideComponent>().mState.get();
 
         RejectDimensions probe;
@@ -608,8 +620,7 @@ namespace {
                 "transfer failure changed or invalidated the movement state");
         require(&actor.getFlags() == flagsReference && flagsReference->get(ActorFlag::Sprinting),
                 "transfer failure invalidated metadata");
-        require(source.get<ActorCombatComponent>().mState.get() == combat && actor.getNoDamageTicks() == 5,
-                "transfer failure invalidated combat state");
+        require(actor.getNoDamageTicks() == 5, "transfer failure lost the combat state");
         require(source.get<ActorRideComponent>().mState.get() == ride && actor.getVehicleId() == 41
                         && &actor.getPassengers() == &ride->mPassengers && ride->mPassengers == std::vector<int64_t>{42},
                 "transfer failure invalidated ride state");

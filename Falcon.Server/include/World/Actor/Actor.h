@@ -3,7 +3,6 @@
 #include "World/Actor/ActorAttributes.h"
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Component/AABBShapeComponent.h"
-#include "World/Actor/Component/ActorCombatComponent.h"
 #include "World/Actor/Component/ActorDataFlagComponent.h"
 #include "World/Actor/Component/ActorHeadRotationComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
@@ -17,6 +16,7 @@
 #include "World/Actor/Component/FallDistanceComponent.h"
 #include "World/Actor/Component/MobBodyRotationComponent.h"
 #include "World/Actor/Component/MobEffectsComponent.h"
+#include "World/Actor/Component/MobHurtTimeComponent.h"
 #include "World/Actor/Component/RuntimeIDComponent.h"
 #include "World/Actor/Component/StateVectorComponent.h"
 #include "World/Actor/MobEffect.h"
@@ -275,9 +275,7 @@ public:
 
     void extinguish();
 
-    int getFireTicks() const {
-        return _combatState().mFireTicks;
-    }
+    int getFireTicks() const;
 
     bool tickFire();
 
@@ -354,63 +352,58 @@ public:
     }
 
     void markInFreezingBlock(int64_t tick) {
-        _combatState().mFreezingBlockTick = tick;
+        mFreezingBlockTick = tick;
     }
 
     bool touchedFreezingBlock(int64_t tick) const {
-        return _combatState().mFreezingBlockTick == tick;
+        return mFreezingBlockTick == tick;
     }
 
     int getNoDamageTicks() const {
-        return _combatState().mNoDamageTicks;
+        return mNoDamageTicks;
     }
 
     void setNoDamageTicks(int ticks) {
-        _combatState().mNoDamageTicks = std::max(0, ticks);
+        mNoDamageTicks = std::max(0, ticks);
     }
 
     static constexpr int SPAWN_INVULNERABILITY_TICKS = 60;
 
     bool isSpawnInvulnerable() const {
-        return _combatState().mSpawnInvulnerabilityTicks > 0;
+        return mSpawnInvulnerabilityTicks > 0;
     }
 
     void grantSpawnInvulnerability() {
-        _combatState().mSpawnInvulnerabilityTicks = SPAWN_INVULNERABILITY_TICKS;
+        mSpawnInvulnerabilityTicks = SPAWN_INVULNERABILITY_TICKS;
     }
 
     void tickSpawnInvulnerability() {
-        auto &ticks = _combatState().mSpawnInvulnerabilityTicks;
-        if (ticks > 0)
-            --ticks;
+        if (mSpawnInvulnerabilityTicks > 0)
+            --mSpawnInvulnerabilityTicks;
     }
 
     float getLastDamageAmount() const {
-        return _combatState().mLastDamageAmount;
+        return mLastDamageAmount;
     }
 
     void setLastDamageAmount(float amount) {
-        _combatState().mLastDamageAmount = std::max(0.0f, amount);
+        mLastDamageAmount = std::max(0.0f, amount);
     }
 
     int getAttackTime() const {
-        return _combatState().mAttackTime;
+        return mHurtTimeComponent->mHurtTime;
     }
 
     void setAttackTime(int ticks) {
-        _combatState().mAttackTime = std::max(0, ticks);
+        mHurtTimeComponent->mHurtTime = std::max(0, ticks);
     }
 
     void tickCombat(int tickDiff = 1);
 
     // a sculk catalyst handles each death once
-    bool isHandledBySculkCatalyst() const {
-        return _combatState().mHandledBySculkCatalyst;
-    }
+    bool isHandledBySculkCatalyst() const;
 
-    void setHandledBySculkCatalyst() {
-        _combatState().mHandledBySculkCatalyst = true;
-    }
+    void setHandledBySculkCatalyst();
 
     MovementGameEventState &getMovementGameEventState() {
         return mMovementGameEventState;
@@ -427,16 +420,15 @@ public:
     // the push a plugin set for the hit being dealt: the next knockback this tick uses it in place of its own, the
     // others of that hit are skipped; tickCombat forgets it
     void setKnockbackOverride(float horizontal, float vertical) {
-        auto &combat = _combatState();
-        combat.mKnockbackOverride = true;
-        combat.mKnockbackOverrideUsed = false;
-        combat.mKnockbackHorizontal = horizontal;
-        combat.mKnockbackVertical = vertical;
+        mKnockbackOverride = true;
+        mKnockbackOverrideUsed = false;
+        mKnockbackHorizontal = horizontal;
+        mKnockbackVertical = vertical;
     }
 
     void clearKnockbackOverride() {
-        _combatState().mKnockbackOverride = false;
-        _combatState().mKnockbackOverrideUsed = false;
+        mKnockbackOverride = false;
+        mKnockbackOverrideUsed = false;
     }
 
     // the game's knockback with its own powers, as minecraft:apply_knockback_rules sets them; (x, z) points away
@@ -498,13 +490,9 @@ public:
 
     bool tickHunger(int tickDiff, int difficulty, bool naturalRegeneration);
 
-    bool isDead() const {
-        return _combatState().mIsDead;
-    }
+    bool isDead() const;
 
-    void setDead(bool isDead) {
-        _combatState().mIsDead = isDead;
-    }
+    void setDead(bool isDead);
 
     void kill();
 
@@ -629,9 +617,7 @@ protected:
 
     void setNominalSize(ActorSize size) const;
 
-    void _clearSculkCatalystDeathMarker() {
-        _combatState().mHandledBySculkCatalyst = false;
-    }
+    void _clearSculkCatalystDeathMarker();
 
     MovementGameEventState mMovementGameEventState;
     void _changeFood(float food);
@@ -681,14 +667,6 @@ private:
         return *mStateVector;
     }
 
-    ActorCombatComponent::State &_combatState() {
-        return mActorState->mCombat;
-    }
-
-    const ActorCombatComponent::State &_combatState() const {
-        return mActorState->mCombat;
-    }
-
     ActorPortalComponent::State &_portalState() {
         return mActorState->mPortal;
     }
@@ -706,7 +684,6 @@ private:
     void _changeDimension(DimensionType dimension);
 
     struct StateBacking {
-        ActorCombatComponent::State mCombat;
         ActorLifetimeComponent::State mLifetime;
         ActorPortalComponent::State mPortal;
         ActorRideComponent::State mRide;
@@ -728,6 +705,7 @@ private:
     // absent on the actors without a body
     MobBodyRotationComponent *mBodyRotation = nullptr;
     FallDistanceComponent *mFallDistance;
+    MobHurtTimeComponent *mHurtTimeComponent;
     // the fall distance is measured down from it; the game keeps no such value
     float mHighestPosition = 0.0f;
     DimensionTypeComponent *mDimensionType;
@@ -735,6 +713,15 @@ private:
     ActorUniqueIDComponent *mUniqueIdComponent;
     // absent until a size is stored or the actor enters a world
     mutable AABBShapeComponent *mShape = nullptr;
+    // no game component holds these
+    int64_t mFreezingBlockTick = -1;
+    int mNoDamageTicks = 0;
+    int mSpawnInvulnerabilityTicks = 0;
+    float mLastDamageAmount = 0.0f;
+    bool mKnockbackOverride = false;
+    bool mKnockbackOverrideUsed = false;
+    float mKnockbackHorizontal = 0.0f;
+    float mKnockbackVertical = 0.0f;
 
 protected:
     // the effects it runs are in MobEffectsComponent; it keeps the event callback and Falcon's derived state
