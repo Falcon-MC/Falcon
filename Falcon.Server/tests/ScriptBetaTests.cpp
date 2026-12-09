@@ -88,6 +88,16 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
     save();
 });
 system.afterEvents.scriptEventReceive.subscribe((event) => {
+    if (event.id !== "beta:music")
+        return;
+    const player = world.getPlayers()[0];
+    const everyone = world.playMusic("record.cat");
+    const mine = player.playMusic("record.cat", { loop: true });
+    r.music = [everyone.constructor.name, everyone.soundEventId, String(everyone.recipient), mine.recipient === player,
+        String(player.playMusic("record.cat", { fade: 2 })), String(world.queueMusic("record.cat"))].join("|");
+    save();
+});
+system.afterEvents.scriptEventReceive.subscribe((event) => {
     if (event.id !== "beta:namespaces")
         return;
     const overworld = world.getDimension("overworld");
@@ -346,6 +356,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         engine.emitScriptEvent("beta:namespaces", "");
         engine.emitScriptEvent("beta:shulker", "");
         engine.emitScriptEvent("beta:sound", "");
+        engine.emitScriptEvent("beta:music", "");
 
         // a frame two wide and three high, lit from inside by the player
         const BlockState obsidian = VanillaBlocks::fromIdentifier("minecraft:obsidian")->toBlockState();
@@ -380,6 +391,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         expect(*r, "shulker", "27|5|minecraft:diamond|true");
         expect(*r, "sound",
                "true|true|Error:Dimension::playSound: Broadcast sound currently cannot be attached to an entity.");
+        expect(*r, "music", "SoundInstance|record.cat|undefined|true|undefined|undefined");
         expect(*r, "events",
                "place:minecraft:stone:Up:0.25:1,100,2:Alex:minecraft:overworld;"
                "place:minecraft:dirt:Up:0.25:1,100,2:Alex:minecraft:overworld;"

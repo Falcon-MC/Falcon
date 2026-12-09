@@ -558,6 +558,10 @@ public:
         return mSoundDefinitionRegistry;
     }
 
+    // a track played without fade, followed as a SoundInstance under the handle its music event carries;
+    // recipient: Player.playMusic's player, null for every player
+    JSValue playMusicInstance(ServerPlayer *recipient, const std::string &track, float volume, bool loop);
+
     JSValue lootTableManager() const {
         return mLootTableManager;
     }
