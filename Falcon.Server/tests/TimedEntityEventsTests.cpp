@@ -293,13 +293,13 @@ namespace {
         cow.moveToLevel(arena.mLevel);
         auto first = cow.getLevelEntity();
         const auto &state = first.get<EntitySensorComponent>();
-        require(state.mEntityCooldowns == std::vector<int32_t>{3, 0} && state.mTargetSeen,
+        require(state.mEntityCooldowns == std::vector<int32_t>{3, 0} && state.mTargetInsideRange,
                 "attachment lost the detached sensor state");
         {
             Level destination("sensor-transfer", 1);
             destination.setWorldId(arena.mLevel.getWorldId());
             cow.moveToLevel(destination);
-            require(!first && cow.getLevelEntity().get<EntitySensorComponent>().mTargetSeen,
+            require(!first && cow.getLevelEntity().get<EntitySensorComponent>().mTargetInsideRange,
                     "transfer lost the target hysteresis state");
         }
 
