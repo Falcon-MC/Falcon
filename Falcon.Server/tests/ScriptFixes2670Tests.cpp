@@ -194,8 +194,8 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
 
         const std::unique_ptr<json::Value> r = result(owner);
         expect(*r, "nul", "3:5");
-        // a slot keeps no more than the item stacks to; the stack handed over keeps its amount
-        expect(*r, "clamp", "40:16:1");
+        // an item stack's amount is clamped to its maximum when it is set, and a slot keeps that amount
+        expect(*r, "clamp", "16:16:1");
         const std::string bounds = ", Property bounds: [-2147483648, 2147483647]";
         expect(*r, "ray",
                "PropertyOutOfBoundsError:Unsupported or out of bounds value set on Property: maxDistance, Value: "

@@ -111,7 +111,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
             jar.store(dimension().spawnEntity("minecraft:pig", { x: 5.5, y: 100, z: 5.5 }));
         r.full = fail(() => jar.store(dimension().spawnEntity("minecraft:pig", { x: 6.5, y: 100, z: 6.5 }))) + ":"
             + jar.size();
-        r.bookshelf = at(7, 7).getComponent("inventory").container.size;
+        r.bookshelf = String(at(7, 7).getComponent("inventory").container.size);
         // a removed entity leaves the storage without coming back into the world
         const pigs = () => dimension().getEntities({ type: "minecraft:pig" }).length;
         const before = pigs();
@@ -163,12 +163,12 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
     const char *const CRATE = R"({"dynamic_properties": true, "container": {"slot_count": 5, "title": "Crate"}})";
 
     std::string blockFile(const std::string &identifier, const std::string &blockEntity,
-                          const std::string &extra = std::string()) {
-        return "{\"format_version\": \"1.26.20\", \"minecraft:block\": {\"description\": {\"identifier\": \""
+                          const std::string &extra = std::string(), const std::string &format = "1.26.20") {
+        return "{\"format_version\": \"" + format + "\", \"minecraft:block\": {\"description\": {\"identifier\": \""
                + identifier + "\"}, \"components\": {\"minecraft:block_entity\": " + blockEntity + extra + "}}}";
     }
 
-    // a container needs the experiment, a slot_count from 1 to 54 and no crafting table on the block
+    // a container needs the experiment before format 1.26.20, a slot_count from 1 to 54 and no crafting table
     void checkContainerDefinitions(const std::filesystem::path &directory) {
         const std::filesystem::path packs = directory / "containers";
         writePack(packs, "containers", "");
@@ -180,6 +180,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         writeFile(blocks / "bench.json", blockFile("test:bench", R"({"container": {"slot_count": 9}})",
                                                    R"(, "minecraft:crafting_table": {"crafting_tags": ["x"]})"));
         writeFile(blocks / "plain.json", blockFile("test:plain", "{}"));
+        writeFile(blocks / "old.json", blockFile("test:old_crate", CRATE, std::string(), "1.26.10"));
         ServerNetworkHandler probe("Script block containers", "", 1);
         BehaviorPackManager manager;
         manager.discover(packs.string());
@@ -187,7 +188,9 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         registry.reset();
         registry.setUpcomingCreatorFeatures(false);
         registry.load(manager, probe.getItemDefinitions(), probe.getBlockDefinitions());
-        require(registry.findBlock("test:crate") == nullptr, "a container block loaded without the experiment");
+        require(registry.findBlock("test:crate") != nullptr, "a 1.26.20 container block needed the experiment");
+        require(registry.findBlock("test:old_crate") == nullptr,
+                "a container block older than 1.26.20 loaded without the experiment");
         const CustomBlockDefinition *plain = registry.findBlock("test:plain");
         require(plain != nullptr && plain->mBlockEntity && !plain->mDynamicProperties && plain->mContainerSlots == 0,
                 "a bare block_entity was not read");
