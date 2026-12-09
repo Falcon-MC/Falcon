@@ -42,12 +42,16 @@ public:
                         Path &path);
 
 private:
+    // costs in blocks, as the game's
     struct Node {
         int32_t mX;
         int32_t mY;
         int32_t mZ;
-        int32_t mG;
-        int32_t mH;
+        float mG;
+        float mH;
+        // the open nodes pop in this order; the node's extra cost counts twice, in its cost and here
+        float mF;
+        float mExtra;
         int32_t mParent;
         int32_t mHeapIndex;
         bool mClosed;
@@ -64,7 +68,8 @@ private:
 
     int32_t _findNode(int32_t x, int32_t y, int32_t z) const;
 
-    void _offer(int32_t x, int32_t y, int32_t z, int32_t g, int32_t parent);
+    // extra: the node's own cost, kept from the first offer; jump: this move's
+    void _offer(int32_t x, int32_t y, int32_t z, float extra, float jump, int32_t parent);
 
     void _expand(int32_t nodeIndex);
 
@@ -72,7 +77,7 @@ private:
 
     void _expandVolume(int32_t nodeIndex, bool swimming);
 
-    int32_t _heuristic(int32_t x, int32_t y, int32_t z) const;
+    float _heuristic(int32_t x, int32_t y, int32_t z) const;
 
     int64_t _distanceSquaredToTarget(int32_t x, int32_t y, int32_t z) const;
 
@@ -83,8 +88,6 @@ private:
     void _siftUp(int32_t heapIndex);
 
     void _siftDown(int32_t heapIndex);
-
-    bool _less(int32_t left, int32_t right) const;
 
     void _buildPath(int32_t endIndex, bool reachesTarget, const Vector3f &start, const Vector3f &target, Path &path);
 

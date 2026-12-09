@@ -898,6 +898,31 @@ namespace {
                 "a search dropped the nodes it reached past a thousand");
     }
 
+    void pathSearchHeadsForTheTarget(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t chunkX = 2; chunkX <= 6; ++chunkX) {
+            arena.mLevel->dropChunk(chunkX, 0);
+            arena.mLevel->insertChunk(LevelChunk(chunkX, 0)).setPopulated(true);
+        }
+        // a corridor two blocks wide ends two blocks short of the target, a lane round its end leads on
+        for (int32_t x = 0; x <= 98; ++x) {
+            arena.mLevel->setBlockState(x, 99, 1, BlockState("minecraft:stone"));
+            arena.mLevel->setBlockState(x, 99, 2, BlockState("minecraft:stone"));
+        }
+        for (int32_t x = 98; x <= 100; ++x)
+            arena.mLevel->setBlockState(x, 99, 0, BlockState("minecraft:stone"));
+        arena.mLevel->setBlockState(100, 99, 1, BlockState("minecraft:stone"));
+
+        // the game's weighted estimate pops 105 nodes, the near side of the corridor then the lane; an exact
+        // estimate pops the whole far side of the corridor first and runs out of nodes
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 1.5f));
+        Path path;
+        require(PathFinder::get().findPath(*arena.mLevel, cow, cow.getSize(), Vector3f(100.5f, 100.0f, 1.5f),
+                                           PathOptions(), PathFinder::Limits(), path)
+                        && path.reachesTarget(),
+                "a search widened around a dead end instead of heading for the target");
+    }
+
     void frogSwallowsPrey(const std::filesystem::path &directory) {
         Arena arena(directory);
         MobActor &frog = arena.spawn("minecraft:frog", Vector3f(2.5f, 100.0f, 2.5f));
@@ -1518,6 +1543,7 @@ int main() {
         mobPathsStopAtTheFollowRange(directory);
         pathSearchStopsAfterTheGamesNodeBudget(directory);
         pathSearchKeepsEveryNodeItReaches(directory);
+        pathSearchHeadsForTheTarget(directory);
         frogBreedingEnablesEggLaying(directory);
         pandaRollsForwardInTimedBounces(directory);
         frogLaysOverSourceWater(directory);
