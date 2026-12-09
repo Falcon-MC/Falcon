@@ -19,7 +19,7 @@
 #include "World/Actor/Component/ActorOwnerComponent.h"
 #include "World/Actor/Component/ActorRegistryLifetime.h"
 #include "World/Actor/Component/GoalSelectorComponent.h"
-#include "World/Actor/Component/MobMovementControlComponent.h"
+#include "World/Actor/Component/MoveControlComponent.h"
 #include "World/Actor/Mob/Component/PostMoveMobAiRequestComponent.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Component/ActorKindComponents.h"
@@ -2217,7 +2217,7 @@ void ServerNetworkHandler::_applyPostMoveMobAi(std::vector<int64_t> &expired) {
 
     mActorIndexDirty = true;
     using Request = const PostMoveMobAiRequestComponent;
-    using Controls = const MobMovementControlComponent;
+    using Controls = const MoveControlComponent;
     using RequestView = decltype(std::declval<const entt::registry &>().view<Request, const ActorOwnerComponent,
                                                                          const MobFlagComponent, Controls>());
     std::vector<RequestView> views;
@@ -2266,23 +2266,23 @@ void ServerNetworkHandler::_applyPostMoveMobAi(std::vector<int64_t> &expired) {
             current->_tickInstantDespawn(*this);
     });
     const auto runControlPhase = [&](const auto &tick) {
-        runPhase([&](const MobAiEntry &queued, MobActor &mob) {
-            // Keep the controls alive if a callback releases their registry entry.
-            const auto controls = views[queued.mLevel].get<Controls>(queued.mEntity).mControls;
-            tick(mob, *controls);
-        });
+        runPhase([&](const MobAiEntry &, MobActor &mob) { tick(mob); });
     };
-    runControlPhase([this](MobActor &mob, MobMovementControls &controls) {
-        controls.mNavigation._tick(*this, mob, controls.mMove);
+    runControlPhase([this](MobActor &mob) { mob.getNavigation()._tick(*this, mob, mob.getMoveControl()); });
+    // a mob hook inside the move (its gravity check) can send it to another world, which moves its controls: the
+    // move runs on copies, written back to the controls the mob has after it
+    runControlPhase([this](MobActor &mob) {
+        MoveControl move = mob.getMoveControl();
+        JumpControl jump = mob.getJumpControl();
+        move._tick(*this, mob, jump, mob.getNavigation().getOptions());
+        mob.getMoveControl() = move;
+        mob.getJumpControl() = jump;
     });
-    runControlPhase([this](MobActor &mob, MobMovementControls &controls) {
-        controls.mMove._tick(*this, mob, controls.mJump, controls.mNavigation.getOptions());
-    });
-    runControlPhase([this](MobActor &mob, MobMovementControls &controls) { controls.mJump.tick(*this, mob); });
-    runControlPhase([](MobActor &mob, MobMovementControls &controls) { controls.mLook.tick(mob); });
-    runControlPhase([this](MobActor &mob, MobMovementControls &controls) {
-        mob._tickBodyControl(controls.mMove, controls.mLook);
-        mob._syncMoveControl(*this, controls.mMove);
+    runControlPhase([this](MobActor &mob) { mob.getJumpControl().tick(*this, mob); });
+    runControlPhase([](MobActor &mob) { mob.getLookControl().tick(mob); });
+    runControlPhase([this](MobActor &mob) {
+        mob._tickBodyControl(mob.getMoveControl(), mob.getLookControl());
+        mob._syncMoveControl(*this, mob.getMoveControl());
     });
     for (const MobAiEntry &queued: mPostMoveMobAi) {
         const auto *mob = resolve(queued);

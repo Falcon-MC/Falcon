@@ -2,8 +2,13 @@
 
 #include "World/Actor/Component/ActorEquipmentComponent.h"
 #include "World/Actor/Component/AttackCooldownComponent.h"
+#include "World/Actor/Component/BodyControlComponent.h"
 #include "World/Actor/Component/BreathableComponent.h"
 #include "World/Actor/Component/DamageOverTimeComponent.h"
+#include "World/Actor/Component/JumpControlComponent.h"
+#include "World/Actor/Component/LookControlComponent.h"
+#include "World/Actor/Component/MoveControlComponent.h"
+#include "World/Actor/Component/NavigationComponent.h"
 #include "World/Actor/Component/SchedulerComponent.h"
 #include "World/Actor/Component/TeleportComponent.h"
 #include "World/Actor/Component/TimerComponent.h"
@@ -12,7 +17,6 @@
 #include "World/Actor/ActorDamageSource.h"
 
 #include "World/Actor/AI/Goal/GoalSelector.h"
-#include "World/Actor/Component/MobMovementControlComponent.h"
 #include "World/Actor/ActorCategory.h"
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/ActorSize.h"
@@ -38,6 +42,7 @@
 #include "World/Actor/Mob/Component/MobEconomy.h"
 #include "World/Actor/Mob/MobEquipment.h"
 #include "World/Actor/Movement/PushableByEntity.h"
+#include "World/Actor/Movement/RideControlState.h"
 #include "World/Actor/Movement/RideControlSystem.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Inventory/Container.h"
@@ -692,7 +697,7 @@ public:
     }
 
     RideControlState &getRideControl() {
-        return mMovementControls->mRideControl;
+        return mRideControl;
     }
 
 protected:
@@ -1023,7 +1028,13 @@ private:
     uint32_t mHurtCount = 0;
     uint64_t mTargetRuntimeId = 0;
     uint64_t mSyncedTargetRuntimeId = 0;
-    MobMovementControls *const mMovementControls;
+    NavigationComponent *mNavigation;
+    MoveControlComponent *mMoveControl;
+    LookControlComponent *mLookControl;
+    JumpControlComponent *mJumpControl;
+    BodyControlComponent *mBodyControl;
+    // the game has no component for it: it stays with the ride code
+    RideControlState mRideControl;
     ActorEquipmentComponent *mEquipment;
     // the saved strength of a mount's chest; the game's StrengthComponent, not moved yet
     int32_t mLoadedStrength = -1;
