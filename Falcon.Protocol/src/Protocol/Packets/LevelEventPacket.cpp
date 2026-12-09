@@ -8,7 +8,7 @@ LevelEventPacket::LevelEventPacket()
 void LevelEventPacket::write(BinaryStream &stream, const PacketCodecContext &context) const {
     stream.putVarInt(mEventId);
     stream.putVector3f(mPosition);
-    if (mEventId == Event::ParticleDestroy) {
+    if (mEventId == Event::ParticleDestroy || mEventId == Event::ParticleDestroyNoSound) {
         stream.putVarInt(context.toNetworkBlockId(mData));
     } else if (mEventId == Event::ParticlePunchBlock) {
         stream.putVarInt(context.toNetworkBlockId(mData) | (mBlockFace << 24));
