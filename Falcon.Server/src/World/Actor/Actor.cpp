@@ -3,7 +3,6 @@
 #include "World/Actor/Component/ActorOwnerComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/Component/ActorLimitedLifetimeComponent.h"
-#include "World/Actor/Component/ActorTagsComponent.h"
 #include "World/Actor/Component/BlockMovementSlowdownMultiplierComponent.h"
 #include "World/Actor/Component/DeathTickingComponent.h"
 #include "World/Actor/Component/HorizontalCollisionFlagComponent.h"
@@ -120,6 +119,7 @@ Actor::Actor(uint64_t runtimeId)
           mDataFlags(&mRegistry->get<ActorDataFlagComponent>(mEntity)),
           mAttributesComponent(&mRegistry->get<AttributesComponent>(mEntity)),
           mMobEffects(&mRegistry->get<MobEffectsComponent>(mEntity)),
+          mTags(&mRegistry->get<TagsComponent<IDType<LevelTagSetIDType>>>(mEntity)),
           mActorRotation(&mRegistry->get<ActorRotationComponent>(mEntity)),
           mHeadRotation(&mRegistry->get<ActorHeadRotationComponent>(mEntity)),
           mFallDistance(&mRegistry->get<FallDistanceComponent>(mEntity)),
@@ -210,11 +210,11 @@ Actor::StateBacking *Actor::_emplaceBaseComponents(uint64_t runtimeId) {
     registry.emplace<ActorDataFlagComponent>(mEntity);
     registry.emplace<AttributesComponent>(mEntity);
     registry.emplace<MobEffectsComponent>(mEntity);
+    registry.emplace<TagsComponent<IDType<LevelTagSetIDType>>>(mEntity);
     // facade components alias one backing to keep references valid
     registry.emplace<ActorPortalComponent>(
             mEntity, std::shared_ptr<ActorPortalComponent::State>(backing, &backing->mPortal));
     registry.emplace<ActorRideComponent>(mEntity, std::shared_ptr<ActorRideComponent::State>(backing, &backing->mRide));
-    registry.emplace<ActorTagsComponent>(mEntity, std::shared_ptr<std::vector<std::string>>(backing, &backing->mTags));
     registry.emplace<FallDistanceComponent>(mEntity);
     registry.emplace<MobHurtTimeComponent>(mEntity);
     return backing.get();
@@ -293,13 +293,13 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
         copyComponent<DeathTickingComponent>(source, mEntity, destination, entity);
         copyComponent<ActorPortalComponent>(source, mEntity, destination, entity);
         copyComponent<ActorRideComponent>(source, mEntity, destination, entity);
-        copyComponent<ActorTagsComponent>(source, mEntity, destination, entity);
         destination.emplace<StateVectorComponent>(entity, *mStateVector);
         destination.emplace<ActorRotationComponent>(entity, *mActorRotation);
         destination.emplace<ActorHeadRotationComponent>(entity, *mHeadRotation);
         destination.emplace<ActorDataFlagComponent>(entity, *mDataFlags);
         destination.emplace<AttributesComponent>(entity, *mAttributesComponent);
         destination.emplace<MobEffectsComponent>(entity, *mMobEffects);
+        destination.emplace<TagsComponent<IDType<LevelTagSetIDType>>>(entity, *mTags);
         if (mBodyRotation != nullptr)
             destination.emplace<MobBodyRotationComponent>(entity, *mBodyRotation);
         copyKinds<OnGroundFlagComponent, HorizontalCollisionFlagComponent>(source, mEntity, destination, entity);
@@ -322,6 +322,7 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
     mDataFlags = &destination.get<ActorDataFlagComponent>(entity);
     mAttributesComponent = &destination.get<AttributesComponent>(entity);
     mMobEffects = &destination.get<MobEffectsComponent>(entity);
+    mTags = &destination.get<TagsComponent<IDType<LevelTagSetIDType>>>(entity);
     mActorRotation = &destination.get<ActorRotationComponent>(entity);
     mHeadRotation = &destination.get<ActorHeadRotationComponent>(entity);
     if (mBodyRotation != nullptr)
@@ -608,12 +609,12 @@ bool Actor::addTag(const std::string &tag) {
     if (tag.empty() || hasTag(tag))
         return false;
 
-    mActorState->mTags.push_back(tag);
+    mTags->mTags.push_back(tag);
     return true;
 }
 
 bool Actor::removeTag(const std::string &tag) {
-    auto &tags = mActorState->mTags;
+    auto &tags = mTags->mTags;
     const auto found = std::find(tags.begin(), tags.end(), tag);
     if (found == tags.end())
         return false;
@@ -630,7 +631,7 @@ void Actor::saveTags(Tag &data) const {
 }
 
 void Actor::loadTags(const Tag &data) {
-    mActorState->mTags.clear();
+    mTags->mTags.clear();
 
     const Tag *tags = data.get("Tags");
     if (tags == nullptr || tags->getType() != Tag::Type::List)

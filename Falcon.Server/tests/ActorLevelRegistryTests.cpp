@@ -11,7 +11,6 @@
 #include "World/Actor/Component/MobMovementControlComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/Component/ActorPortalComponent.h"
-#include "World/Actor/Component/ActorTagsComponent.h"
 #include "World/Actor/Component/AttributesComponent.h"
 #include "World/Actor/Component/BlockMovementSlowdownMultiplierComponent.h"
 #include "World/Actor/Component/DeathTickingComponent.h"
@@ -26,6 +25,7 @@
 #include "World/Actor/Component/MobHurtTimeComponent.h"
 #include "World/Actor/Component/OnFireComponent.h"
 #include "World/Actor/Component/OnGroundFlagComponent.h"
+#include "World/Actor/Component/TagsComponent.h"
 #include "World/Actor/Component/WasHandledBySculkCatalystFlagComponent.h"
 #include "World/Actor/Mob/Component/PostMoveMobAiRequestComponent.h"
 #include "World/Actor/Misc/ExperienceOrbActor.h"
@@ -362,8 +362,8 @@ namespace {
     void tagsKeepTheirOrderAcrossTransferAndSave() {
         Level overworld("actor-tags", 1);
         Level nether("actor-tags", 1, 0, DimensionType::Nether);
+        using ActorTags = TagsComponent<IDType<LevelTagSetIDType>>;
         TestActor actor(10);
-        const auto &tags = actor.getTags();
         Tag legacy = Tag::ofCompound();
         Tag list = Tag::ofList(Tag::Type::String);
         list.addToList(Tag::ofString("first"));
@@ -372,17 +372,20 @@ namespace {
         list.addToList(Tag::ofString(""));
         legacy.put("Tags", list);
         actor.loadTags(legacy);
-        require(tags == std::vector<std::string>{"first", "second"},
+        require(actor.getTags() == std::vector<std::string>{"first", "second"}
+                        && actor.entity().get<ActorTags>().mTags == actor.getTags(),
                 "loading tags altered their order or kept duplicates");
 
         actor.moveToLevel(overworld);
         const auto source = actor.getLevelEntity();
-        require(source.get<ActorTagsComponent>().mTags.get() == &tags && actor.addTag("added"),
+        require(&source.get<ActorTags>().mTags == &actor.getTags() && actor.addTag("added"),
                 "the first registry lost the actor's tag list");
         actor.moveToLevel(nether);
-        require(!source && actor.getLevelEntity().get<ActorTagsComponent>().mTags.get() == &tags
+        const auto moved = actor.getLevelEntity();
+        require(!source && &moved.get<ActorTags>().mTags == &actor.getTags()
+                        && moved.get<ActorTags>().mTags == std::vector<std::string>{"first", "second", "added"}
                         && actor.removeTag("first") && actor.hasTag("added"),
-                "transfer replaced or lost the actor's tags");
+                "a world change lost the actor's tags or their order");
 
         Tag saved = Tag::ofCompound();
         actor.saveTags(saved);
@@ -392,8 +395,9 @@ namespace {
                 "saving the transferred tags lost their previous NBT representation");
         actor.setDimension(DimensionType::Overworld);
         actor.loadTags(Tag::ofCompound());
-        require(!actor.getLevelEntity() && &actor.getTags() == &tags && tags.empty(),
-                "a detached tag reload left stale entries or replaced the facade reference");
+        require(!actor.getLevelEntity() && actor.getTags().empty()
+                        && &actor.getTags() == &actor.entity().get<ActorTags>().mTags,
+                "a detached tag reload left stale entries");
     }
 
     void combatStateFollowsTheActor() {
@@ -519,7 +523,7 @@ namespace {
 
         actor.moveToLevel(first);
         const auto source = actor.getLevelEntity();
-        const auto &movement = source.get<ActorTagsComponent>().mTags;
+        const auto &movement = source.get<ActorPortalComponent>().mState;
         const auto &ride = source.get<ActorRideComponent>().mState;
         const std::weak_ptr<ActorRideComponent::State> lifetime = ride;
         require(!movement.owner_before(ride) && !ride.owner_before(movement)
@@ -1872,13 +1876,12 @@ namespace {
         require(outside && !actor.getLevelEntity() && outside.get<ActorOwnerComponent>().mActor == &actor
                         && outside.all_of<DimensionTypeComponent, FallDistanceComponent,
                                           StateVectorComponent, ActorRotationComponent, ActorHeadRotationComponent,
-                                          ActorTagsComponent>()
+                                          TagsComponent<IDType<LevelTagSetIDType>>>()
                         && !outside.any_of<ActorLimitedLifetimeComponent, MobBodyRotationComponent>(),
                 "an actor outside any world has no entity or the wrong components");
         const Vector3f position(1.0f, 2.0f, 3.0f);
         actor.setPosition(position);
         actor.addTag("created");
-        const std::vector<std::string> *const tagsReference = &actor.getTags();
 
         Level level("creation-level", 1);
         actor.moveToLevel(level);
@@ -1886,14 +1889,15 @@ namespace {
         require(!outside && placed && actor.entity() == placed && placed.registry() == &level.getActorRegistry(),
                 "entering a world did not move the entity into the world's registry");
         require(actor.getPosition() == position && &actor.getPosition() == &placed.get<StateVectorComponent>().mPosition
-                        && &actor.getTags() == tagsReference && actor.hasTag("created"),
+                        && &actor.getTags() == &placed.get<TagsComponent<IDType<LevelTagSetIDType>>>().mTags
+                        && actor.hasTag("created"),
                 "entering a world lost the state set before");
 
         actor.setDimension(DimensionType::Nether);
         const entt::handle left = actor.entity();
         require(!placed && !actor.getLevelEntity() && left && left.registry() == outside.registry()
                         && left.get<DimensionTypeComponent>().mDimensionType == DimensionType::Nether
-                        && actor.getPosition() == position && &actor.getTags() == tagsReference,
+                        && actor.getPosition() == position && actor.hasTag("created"),
                 "leaving the level did not keep the actor's entity outside any world");
 
         EntityProbeCow cow(51, "minecraft:cow");
