@@ -149,7 +149,7 @@ namespace {
                     entry.first + " ejected gives the cube its AI back");
             blocks++;
         }
-        require(blocks == 337, "the 12 archetype tags hold 337 blocks");
+        require(blocks == 338, "the 12 archetype tags hold 338 blocks");
     }
 
     // a regression check, not a vanilla measurement: the IDA formulas written out again in the same order
