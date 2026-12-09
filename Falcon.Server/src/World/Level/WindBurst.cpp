@@ -192,7 +192,7 @@ void WindBurst::burst(ServerNetworkHandler &owner, Level &level, const Vector3f 
         if (push <= 0.0f)
             continue;
 
-        const bool tnt = actor.getIdentifier() == "minecraft:tnt";
+        const bool tnt = actor.getTypeId() == "minecraft:tnt";
         const Vector3f direction = pushDirection(center, feet, tnt ? 0.0f : size.mHeight * MOB_EYE_RATIO);
         const Vector3f motion = actor.getMotion();
         actor.setMotion(Vector3f(motion.x + direction.x * push, motion.y + direction.y * push,
