@@ -86,11 +86,11 @@ state into it.
 - Requests (`...RequestComponent`) are added by whoever asks and removed by the system that serves them, or at the end
   of the tick as the game does for most of them (listed in [components.md](components.md#per-tick-components)).
 - `static constexpr bool in_place_delete = true;` when code keeps a pointer to the component while other entities of
-  the same storage can be destroyed (today: `AABBShapeComponent`, `ActorCollisionStateComponent`,
-  `ActorDataFlagComponent`, `ActorDefinitionIdentifierComponent`, `ActorHeadRotationComponent`,
-  `ActorRotationComponent`, `ActorUniqueIDComponent`, `AgeableComponent`, `BreedableComponent`,
-  `DimensionTypeComponent`, `MobBodyRotationComponent`, `MobBreathingComponent`, `MountTamingComponent`,
-  `RuntimeIDComponent`, `SitComponent`, `StateVectorComponent`, which the classes reach through a cached pointer).
+  the same storage can be destroyed (today: `AABBShapeComponent`, `ActorDataFlagComponent`,
+  `ActorDefinitionIdentifierComponent`, `ActorHeadRotationComponent`, `ActorRotationComponent`,
+  `ActorUniqueIDComponent`, `AgeableComponent`, `BreedableComponent`, `DimensionTypeComponent`, `FallDistanceComponent`,
+  `MobBodyRotationComponent`, `MobBreathingComponent`, `MountTamingComponent`, `RuntimeIDComponent`, `SitComponent`,
+  `StateVectorComponent`, which the classes reach through a cached pointer).
 - A component may point at shared read-only data, such as the `const EntityDefinitions::Component *mSource` of
   `DamageOverTimeComponent`; it never owns a network or session object.
 

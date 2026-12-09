@@ -5,6 +5,9 @@
 #include "World/Actor/Component/ActorEffectsComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/Component/ActorTagsComponent.h"
+#include "World/Actor/Component/BlockMovementSlowdownMultiplierComponent.h"
+#include "World/Actor/Component/HorizontalCollisionFlagComponent.h"
+#include "World/Actor/Component/OnGroundFlagComponent.h"
 #include "World/Actor/Mob/Component/PostMoveMobAiRequestComponent.h"
 #include "World/Actor/Movement/ActorMovementTickNeededComponent.h"
 #include "World/Actor/Movement/BoatMovementInputComponent.h"
@@ -90,6 +93,14 @@ namespace {
         ((source.all_of<Kinds>(from) ? (void) destination.emplace<Kinds>(to) : (void) 0), ...);
     }
 
+    template <typename Flag>
+    void setFlagComponent(entt::registry &registry, entt::entity entity, bool value) {
+        if (value)
+            registry.emplace_or_replace<Flag>(entity);
+        else
+            registry.remove<Flag>(entity);
+    }
+
     template <typename Component>
     void copyComponent(const entt::registry &source, entt::entity from, entt::registry &destination, entt::entity to) {
         if (const auto *component = source.try_get<Component>(from))
@@ -106,7 +117,7 @@ Actor::Actor(uint64_t runtimeId)
           mDataFlags(&mRegistry->get<ActorDataFlagComponent>(mEntity)),
           mActorRotation(&mRegistry->get<ActorRotationComponent>(mEntity)),
           mHeadRotation(&mRegistry->get<ActorHeadRotationComponent>(mEntity)),
-          mCollisionState(&mRegistry->get<ActorCollisionStateComponent>(mEntity)),
+          mFallDistance(&mRegistry->get<FallDistanceComponent>(mEntity)),
           mDimensionType(&mRegistry->get<DimensionTypeComponent>(mEntity)),
           mRuntimeIdComponent(&mRegistry->get<RuntimeIDComponent>(mEntity)),
           mUniqueIdComponent(&mRegistry->get<ActorUniqueIDComponent>(mEntity)) {
@@ -177,7 +188,7 @@ Actor::StateBacking *Actor::_emplaceBaseComponents(uint64_t runtimeId) {
     registry.emplace<ActorTagsComponent>(mEntity, std::shared_ptr<std::vector<std::string>>(backing, &backing->mTags));
     registry.emplace<ActorAttributesComponent>(mEntity, std::shared_ptr<ActorAttributes>(backing, &backing->mAttributes));
     registry.emplace<ActorEffectsComponent>(mEntity, std::shared_ptr<MobEffectManager>(backing, &backing->mEffects));
-    registry.emplace<ActorCollisionStateComponent>(mEntity);
+    registry.emplace<FallDistanceComponent>(mEntity);
     return backing.get();
 }
 
@@ -269,7 +280,9 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
         destination.emplace<ActorDataFlagComponent>(entity, *mDataFlags);
         if (mBodyRotation != nullptr)
             destination.emplace<MobBodyRotationComponent>(entity, *mBodyRotation);
-        destination.emplace<ActorCollisionStateComponent>(entity, *mCollisionState);
+        copyKinds<OnGroundFlagComponent, HorizontalCollisionFlagComponent>(source, mEntity, destination, entity);
+        destination.emplace<FallDistanceComponent>(entity, *mFallDistance);
+        copyComponent<BlockMovementSlowdownMultiplierComponent>(source, mEntity, destination, entity);
         destination.emplace<AABBShapeComponent>(entity, size);
         _copyComponentsTo(entt::handle(destination, entity));
     } catch (...) {
@@ -286,7 +299,7 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
     mHeadRotation = &destination.get<ActorHeadRotationComponent>(entity);
     if (mBodyRotation != nullptr)
         mBodyRotation = &destination.get<MobBodyRotationComponent>(entity);
-    mCollisionState = &destination.get<ActorCollisionStateComponent>(entity);
+    mFallDistance = &destination.get<FallDistanceComponent>(entity);
     mDimensionType = &destination.get<DimensionTypeComponent>(entity);
     mRuntimeIdComponent = &destination.get<RuntimeIDComponent>(entity);
     mUniqueIdComponent = &destination.get<ActorUniqueIDComponent>(entity);
@@ -349,6 +362,36 @@ void Actor::moveToLevel(const Level &level) {
 
 bool Actor::isIn(const Level &level) const {
     return getDimension() == level.getDimensionType() && mWorldId == level.getWorldId();
+}
+
+bool Actor::isOnGround() const {
+    return mRegistry->all_of<OnGroundFlagComponent>(mEntity);
+}
+
+void Actor::setOnGround(bool onGround) {
+    setFlagComponent<OnGroundFlagComponent>(*mRegistry, mEntity, onGround);
+}
+
+bool Actor::hasHorizontalCollision() const {
+    return mRegistry->all_of<HorizontalCollisionFlagComponent>(mEntity);
+}
+
+void Actor::setHorizontalCollision(bool collision) {
+    setFlagComponent<HorizontalCollisionFlagComponent>(*mRegistry, mEntity, collision);
+}
+
+void Actor::makeStuckInBlock(const Vector3f &multiplier) {
+    mRegistry->emplace_or_replace<BlockMovementSlowdownMultiplierComponent>(mEntity, multiplier);
+}
+
+bool Actor::takeStuckMultiplier(Vector3f &multiplier) {
+    const auto *slowdown = mRegistry->try_get<BlockMovementSlowdownMultiplierComponent>(mEntity);
+    if (slowdown == nullptr)
+        return false;
+
+    multiplier = slowdown->mMultiplier;
+    mRegistry->remove<BlockMovementSlowdownMultiplierComponent>(mEntity);
+    return true;
 }
 
 void Actor::teleport(const Vector3f &position) {
