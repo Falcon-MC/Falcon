@@ -116,8 +116,7 @@ const float Actor::EXHAUSTION_PER_UNIT = 4.0f;
 const float Actor::FALL_DAMAGE_THRESHOLD = 3.0f;
 
 Actor::Actor(uint64_t runtimeId)
-        : mRegistry(&unplacedActors()), mEntity(mRegistry->create()), mActorState(_emplaceBaseComponents(runtimeId)),
-          mStateVector(&mRegistry->get<StateVectorComponent>(mEntity)),
+        : mRegistry(&unplacedActors()), mEntity(mRegistry->create()), mStateVector(_emplaceBaseComponents(runtimeId)),
           mDataFlags(&mRegistry->get<ActorDataFlagComponent>(mEntity)),
           mAttributesComponent(&mRegistry->get<AttributesComponent>(mEntity)),
           mMobEffects(&mRegistry->get<MobEffectsComponent>(mEntity)),
@@ -126,6 +125,7 @@ Actor::Actor(uint64_t runtimeId)
           mHeadRotation(&mRegistry->get<ActorHeadRotationComponent>(mEntity)),
           mFallDistance(&mRegistry->get<FallDistanceComponent>(mEntity)),
           mHurtTimeComponent(&mRegistry->get<MobHurtTimeComponent>(mEntity)),
+          mPortalCooldown(&mRegistry->get<PortalCooldownDurationComponent>(mEntity)),
           mDimensionType(&mRegistry->get<DimensionTypeComponent>(mEntity)),
           mRuntimeIdComponent(&mRegistry->get<RuntimeIDComponent>(mEntity)),
           mUniqueIdComponent(&mRegistry->get<ActorUniqueIDComponent>(mEntity)) {
@@ -198,27 +198,24 @@ void Actor::_clearSculkCatalystDeathMarker() {
     mRegistry->remove<WasHandledBySculkCatalystFlagComponent>(mEntity);
 }
 
-Actor::StateBacking *Actor::_emplaceBaseComponents(uint64_t runtimeId) {
-    const auto backing = std::make_shared<StateBacking>();
+StateVectorComponent *Actor::_emplaceBaseComponents(uint64_t runtimeId) {
     entt::registry &registry = *mRegistry;
     registry.emplace<ActorOwnerComponent>(mEntity, this);
     registry.emplace<DimensionTypeComponent>(mEntity);
     registry.emplace<RuntimeIDComponent>(mEntity, runtimeId);
     // the runtime id until the server assigns one
     registry.emplace<ActorUniqueIDComponent>(mEntity, (int64_t) runtimeId);
-    registry.emplace<StateVectorComponent>(mEntity);
+    auto &stateVector = registry.emplace<StateVectorComponent>(mEntity);
     registry.emplace<ActorRotationComponent>(mEntity);
     registry.emplace<ActorHeadRotationComponent>(mEntity);
     registry.emplace<ActorDataFlagComponent>(mEntity);
     registry.emplace<AttributesComponent>(mEntity);
     registry.emplace<MobEffectsComponent>(mEntity);
     registry.emplace<TagsComponent<IDType<LevelTagSetIDType>>>(mEntity);
-    // facade components alias one backing to keep references valid
-    registry.emplace<ActorPortalComponent>(
-            mEntity, std::shared_ptr<ActorPortalComponent::State>(backing, &backing->mPortal));
     registry.emplace<FallDistanceComponent>(mEntity);
     registry.emplace<MobHurtTimeComponent>(mEntity);
-    return backing.get();
+    registry.emplace<PortalCooldownDurationComponent>(mEntity);
+    return &stateVector;
 }
 
 void Actor::_emplaceBodyRotationComponent() {
@@ -289,10 +286,8 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
                   ExperienceOrbFlagComponent, ProjectileFlagComponent, ThrownTridentFlagComponent,
                   FireworksRocketFlagComponent, MinecartFlagComponent, BoatFlagComponent>(source, mEntity, destination,
                                                                                          entity);
-        // the facades share the backing: copies keep every reference valid
         copyComponent<ActorLimitedLifetimeComponent>(source, mEntity, destination, entity);
         copyComponent<DeathTickingComponent>(source, mEntity, destination, entity);
-        copyComponent<ActorPortalComponent>(source, mEntity, destination, entity);
         copyComponent<PassengerComponent>(source, mEntity, destination, entity);
         copyComponent<VehicleComponent>(source, mEntity, destination, entity);
         destination.emplace<StateVectorComponent>(entity, *mStateVector);
@@ -307,6 +302,7 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
         copyKinds<OnGroundFlagComponent, HorizontalCollisionFlagComponent>(source, mEntity, destination, entity);
         destination.emplace<FallDistanceComponent>(entity, *mFallDistance);
         destination.emplace<MobHurtTimeComponent>(entity, *mHurtTimeComponent);
+        destination.emplace<PortalCooldownDurationComponent>(entity, *mPortalCooldown);
         copyKinds<IsDeadFlagComponent, WasHandledBySculkCatalystFlagComponent>(source, mEntity, destination, entity);
         copyComponent<OnFireComponent>(source, mEntity, destination, entity);
         copyComponent<BlockMovementSlowdownMultiplierComponent>(source, mEntity, destination, entity);
@@ -331,6 +327,7 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
         mBodyRotation = &destination.get<MobBodyRotationComponent>(entity);
     mFallDistance = &destination.get<FallDistanceComponent>(entity);
     mHurtTimeComponent = &destination.get<MobHurtTimeComponent>(entity);
+    mPortalCooldown = &destination.get<PortalCooldownDurationComponent>(entity);
     mDimensionType = &destination.get<DimensionTypeComponent>(entity);
     mRuntimeIdComponent = &destination.get<RuntimeIDComponent>(entity);
     mUniqueIdComponent = &destination.get<ActorUniqueIDComponent>(entity);
