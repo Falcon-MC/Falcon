@@ -19,7 +19,8 @@
 #include "World/Actor/Mob/Component/MobSensorStateComponent.h"
 #include "World/Actor/Component/AgeableComponent.h"
 #include "World/Actor/Component/BreedableComponent.h"
-#include "World/Actor/Mob/Component/MobTamingStateComponent.h"
+#include "World/Actor/Component/MountTamingComponent.h"
+#include "World/Actor/Component/SitComponent.h"
 #include "World/Actor/Mob/Component/MobEquipmentChanged.h"
 #include "World/Actor/Mob/Component/MobEquipmentComponent.h"
 #include "World/Actor/Mob/Component/MobExplode.h"
@@ -410,21 +411,21 @@ public:
     void inheritOwner(ServerNetworkHandler &owner, const MobActor &firstParent, const MobActor &secondParent);
 
     bool isTamed() const {
-        return mTamingState->mOwnerId != NO_OWNER || !mTamingState->mLegacyOwnerName.empty() || mTamingState->mOwnerless;
+        return mOwnerId != NO_OWNER || !mLegacyOwnerName.empty() || mOwnerless;
     }
 
     int64_t getOwnerId() const {
-        return mTamingState->mOwnerId;
+        return mOwnerId;
     }
 
     bool isOwnedBy(const Actor &actor) const {
-        return mTamingState->mOwnerId != NO_OWNER && actor.getUniqueId() == mTamingState->mOwnerId;
+        return mOwnerId != NO_OWNER && actor.getUniqueId() == mOwnerId;
     }
 
-    static constexpr int64_t NO_OWNER = MobTamingStateComponent::NO_OWNER;
+    static constexpr int64_t NO_OWNER = -1;
 
     bool isSitting() const {
-        return mTamingState->mSitting;
+        return mSitComponent->mSitting;
     }
 
     // a bell rang close by: it hides until its hide goal is done with it
@@ -958,7 +959,13 @@ private:
     BreedableComponent *mBreedableComponent = nullptr;
     AgeableComponent *mAgeableComponent = nullptr;
     int32_t mInteractCooldown = 0;
-    MobTamingStateComponent *mTamingState = nullptr;
+    SitComponent *mSitComponent = nullptr;
+    MountTamingComponent *mMountTamingComponent = nullptr;
+    // the game sends the owner as synched actor data, with no component
+    int64_t mOwnerId = NO_OWNER;
+    std::string mLegacyOwnerName;
+    bool mOwnerless = false;
+    int64_t mSyncedOwnerId = NO_OWNER;
     std::optional<int32_t> mColor;
     bool mHeardBell = false;
     bool mGoalsRegistered = false;

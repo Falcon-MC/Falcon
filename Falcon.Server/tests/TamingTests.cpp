@@ -8,7 +8,8 @@
 #include "World/Actor/AI/Goal/OwnerTargetGoal.h"
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
-#include "World/Actor/Mob/Component/MobTamingStateComponent.h"
+#include "World/Actor/Component/MountTamingComponent.h"
+#include "World/Actor/Component/SitComponent.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Mob/Neutral/WolfActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -378,15 +379,18 @@ namespace {
         wolf.setOwnerUniqueId(1234);
 
         entt::handle first;
-        const MobTamingStateComponent *state;
+        const SitComponent *sit;
+        const MountTamingComponent *mountTaming;
         {
             WolfActor neighbour(7453, WolfActor::IDENTIFIER);
             neighbour.moveToLevel(arena.mLevel);
             wolf.moveToLevel(arena.mLevel);
             first = wolf.getLevelEntity();
-            state = &first.get<MobTamingStateComponent>();
+            sit = &first.get<SitComponent>();
+            mountTaming = &first.get<MountTamingComponent>();
         }
-        require(&first.get<MobTamingStateComponent>() == state && wolf.isTamed(),
+        require(&first.get<SitComponent>() == sit && &first.get<MountTamingComponent>() == mountTaming
+                        && wolf.isTamed(),
                 "removing another mob relocated the tame state");
 
         {
