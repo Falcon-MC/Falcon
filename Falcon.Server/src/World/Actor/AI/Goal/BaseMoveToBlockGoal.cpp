@@ -77,10 +77,14 @@ void BaseMoveToBlockGoal::moveToTarget(MobActor &mob) {
     mob.getNavigation().moveTo(targetPoint(), mSettings.mSpeed);
 }
 
+float BaseMoveToBlockGoal::pathEndRadiusSquared() const {
+    return mSettings.mGoalRadius * mSettings.mGoalRadius;
+}
+
 bool BaseMoveToBlockGoal::canContinueToUse(ServerNetworkHandler &owner, MobActor &mob) {
-    const float radiusSquared = mSettings.mGoalRadius * mSettings.mGoalRadius;
     const Path *path = mob.getNavigation().getPath();
-    if (path != nullptr && !path->isEmpty() && squaredDistance(endBlockOf(*path), targetPoint()) > radiusSquared)
+    if (path != nullptr && !path->isEmpty()
+        && squaredDistance(endBlockOf(*path), targetPoint()) > pathEndRadiusSquared())
         return false;
     if (mGiveUpLeft != 0 || mStayTicks > MAX_STAY_TICKS || mTravelTicks > MAX_TRAVEL_TICKS)
         return false;

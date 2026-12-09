@@ -57,6 +57,11 @@ bool PathFinder::findPath(Level &level, const MobActor &mob, const Vector3f &tar
 
 bool PathFinder::findPath(Level &level, const Actor &actor, const ActorSize &size, const Vector3f &target,
                           const PathOptions &options, Path &path) {
+    return findPath(level, actor, size, target, options, Limits(), path);
+}
+
+bool PathFinder::findPath(Level &level, const Actor &actor, const ActorSize &size, const Vector3f &target,
+                          const PathOptions &options, const Limits &limits, Path &path) {
     path.clear();
     mNodes.clear();
     mHeap.clear();
@@ -82,11 +87,15 @@ bool PathFinder::findPath(Level &level, const Actor &actor, const ActorSize &siz
 
     const int32_t startX = (int32_t) std::floor(position.x);
     const int32_t startZ = (int32_t) std::floor(position.z);
+    mMaxDistanceSquared = -1;
     _offer(startX, mEvaluator.aboveLava(startX, (int32_t) std::floor(position.y), startZ), startZ, 0, -1);
     int32_t current = _heapPop();
     mNodes[current].mClosed = true;
+    // the start stays whatever its distance: the game bounds only the nodes it reaches from there
+    if (limits.mMaxDistance >= 0.0f)
+        mMaxDistanceSquared = (int64_t) (limits.mMaxDistance * limits.mMaxDistance);
 
-    int32_t budget = MAX_EXPANSIONS;
+    int32_t budget = limits.mMaxExpansions;
     bool reached = false;
     while (true) {
         const Node &node = mNodes[current];
@@ -111,10 +120,7 @@ bool PathFinder::findPath(Level &level, const Actor &actor, const ActorSize &siz
             if (!node.mClosed)
                 continue;
 
-            const int64_t dx = node.mX - mTargetX;
-            const int64_t dy = node.mY - mTargetY;
-            const int64_t dz = node.mZ - mTargetZ;
-            const int64_t distance = dx * dx + dy * dy + dz * dz;
+            const int64_t distance = _distanceSquaredToTarget(node.mX, node.mY, node.mZ);
             if (distance < nearestDistance) {
                 nearestDistance = distance;
                 end = index;
@@ -171,6 +177,8 @@ void PathFinder::_offer(int32_t x, int32_t y, int32_t z, int32_t g, int32_t pare
         return;
     }
 
+    if (mMaxDistanceSquared >= 0 && _distanceSquaredToTarget(x, y, z) >= mMaxDistanceSquared)
+        return;
     if (mNodes.size() >= INDEX_CAPACITY / 2)
         return;
 
@@ -283,6 +291,13 @@ int32_t PathFinder::_heuristic(int32_t x, int32_t y, int32_t z) const {
     const int32_t diagonal = std::min(dx, dz);
     const int32_t straight = std::max(dx, dz) - diagonal;
     return diagonal * OBLIQUE_MOVE_COST + straight * DIRECT_MOVE_COST + std::abs(mTargetY - y) * DIRECT_MOVE_COST;
+}
+
+int64_t PathFinder::_distanceSquaredToTarget(int32_t x, int32_t y, int32_t z) const {
+    const int64_t dx = x - mTargetX;
+    const int64_t dy = y - mTargetY;
+    const int64_t dz = z - mTargetZ;
+    return dx * dx + dy * dy + dz * dz;
 }
 
 void PathFinder::_heapPush(int32_t nodeIndex) {
