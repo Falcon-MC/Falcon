@@ -5,6 +5,7 @@
 #include "World/Actor/Definition/EntityFilter.h"
 #include "World/Actor/ServerActor.h"
 
+#include <utility>
 
 namespace {
     struct ParticleTypeName {
@@ -201,6 +202,13 @@ const char *ProjectileComponent::particleName(int32_t type) {
             return entry.mName;
     }
     return "";
+}
+
+void ProjectileComponent::setSettings(const ProjectileComponent &settings) {
+    ProjectileData data = std::move(mData);
+    *this = settings;
+    mData = std::move(data);
+    mSettingsRead = true;
 }
 
 bool ProjectileComponent::find(const std::string &identifier, const CustomActorDefinition *custom,

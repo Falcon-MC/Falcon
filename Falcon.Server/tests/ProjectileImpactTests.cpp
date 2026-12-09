@@ -256,7 +256,7 @@ namespace {
                 definitionProjectile(arena, "minecraft:shulker_bullet", Vector3f(40.5f, 101.0f, -33.5f));
         bullet.setOwnerUniqueId(shulker.getUniqueId());
         bullet.launchAt(arena.mOwner, shulker, cow);
-        const auto *homing = bullet.getLevelEntity().get<ProjectileStateComponent>().mState->mHoming.get();
+        const auto *homing = bullet.getHoming();
         require(homing != nullptr && homing->mTargetId == cow.getUniqueId(), "the bullet had no initial target");
         const int32_t steps = homing->mFlightSteps;
         {
@@ -266,7 +266,7 @@ namespace {
         }
         require(!bullet.getLevelEntity(), "destroying the temporary level kept the bullet attached");
         bullet.moveToLevel(level);
-        require(bullet.getLevelEntity().get<ProjectileStateComponent>().mState->mHoming.get() == homing
+        require(bullet.getHoming() == homing
                         && homing->mTargetId == cow.getUniqueId() && homing->mFlightSteps == steps,
                 "reattaching the bullet restarted its flight leg");
         const int64_t id = bullet.getUniqueId();

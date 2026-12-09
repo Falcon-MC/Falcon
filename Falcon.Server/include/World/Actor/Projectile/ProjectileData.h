@@ -4,10 +4,8 @@
 #include "Core/Math/Vector3i.h"
 #include "Core/NBT/Tag.h"
 #include "Protocol/Types/ItemStack.h"
-#include "World/Actor/Projectile/ProjectileComponent.h"
 
 #include <cstdint>
-#include <memory>
 #include <optional>
 
 struct ProjectileData {
@@ -39,26 +37,8 @@ struct ProjectileData {
     int32_t mFireworkLifetime = 0;
     int32_t mFireworkAge = 0;
     bool mFireworkAttached = false;
-};
-
-struct HomingProjectileState {
-    int64_t mTargetId = -1;
-    Vector3f mTargetDelta;
-    int32_t mFlightSteps = 0;
-    // The axis of the current leg. X is 0, Y is 1, Z is 2, and -1 means no axis.
-    int32_t mAxis = -1;
-};
-
-struct ProjectileState {
-    ProjectileData mData;
-    ProjectileComponent mConfig;
-    bool mConfigRead = false;
+    // a hit that fires a definition event leaves the projectile in place a tick, for the event to run
     bool mHeldAfterHit = false;
+    // a thrown potion's contents
     int32_t mThrownPotionId = 0;
-    std::unique_ptr<HomingProjectileState> mHoming;
-};
-
-struct ProjectileStateComponent {
-    // references to the data and settings stay valid across a level transfer
-    std::shared_ptr<ProjectileState> mState;
 };

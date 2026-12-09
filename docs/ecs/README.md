@@ -101,7 +101,7 @@ state into it.
   `ActorRotationComponent`, `ActorUniqueIDComponent`, `AgeableComponent`, `AttributesComponent`, `BreathableComponent`,
   `BreedableComponent`, `DimensionTypeComponent`, `FallDistanceComponent`, `MobBodyRotationComponent`,
   `MobEffectsComponent`, `MobHurtTimeComponent`, `MountTamingComponent`, `PortalCooldownDurationComponent`,
-  `RuntimeIDComponent`, `SitComponent`, `StateVectorComponent`,
+  `ProjectileComponent`, `RuntimeIDComponent`, `SitComponent`, `StateVectorComponent`,
   `TagsComponent<IDType<LevelTagSetIDType>>`, which the classes reach through a cached pointer).
 - A component may point at shared read-only data, such as the `const EntityDefinitions::Component *mSource` of
   `DamageOverTimeComponent`; it never owns a network or session object.
