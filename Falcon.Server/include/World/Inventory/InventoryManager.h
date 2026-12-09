@@ -21,7 +21,6 @@ class PacketSender;
 class ServerPlayer;
 class ServerNetworkHandler;
 class BlockActorStore;
-class ChestBlockActor;
 class FurnaceBlockActor;
 class Level;
 class ContainerBlockActor;
@@ -365,8 +364,6 @@ private:
     int _getWindowId(InventoryId inventory) const;
 
     int _getSize(InventoryId inventory) const;
-
-    void _animateChest(ChestBlockActor &chest, bool open);
 
     void _animateBlockContainer(const Vector3i &position, bool open, const char *openSound, const char *closeSound,
                                 int32_t openData = 2);

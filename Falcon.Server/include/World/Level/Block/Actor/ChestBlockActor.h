@@ -31,6 +31,14 @@ public:
 
     void unpair();
 
+    // the game's force close: nobody counts as looking in any more, the lid shuts and the pair splits
+    void forceClose();
+
+    void onRemoved() override;
+
+    // both halves of a double chest
+    void animateLid(ServerNetworkHandler &owner, bool open);
+
     ChestBlockActor *getPair();
 
     ChestBlockActor *getPrimary();
@@ -52,10 +60,14 @@ public:
     }
 
 private:
+    ChestBlockActor *_partner();
+
     ChestInventory mInventory;
     std::unique_ptr<DoubleChestInventory> mDoubleInventory;
     int mViewers = 0;
     bool mPaired = false;
     bool mPairLead = false;
+    // saved and sent once a pair splits: a client drops the pairing it holds only when told
+    bool mForceUnpair = false;
     Vector3i mPairPosition;
 };

@@ -1,12 +1,20 @@
 #include "World/Level/Block/Actor/ChestBlockActor.h"
 
+#include "Network/Handler/BlockActionHandler.h"
+#include "Network/ServerNetworkHandler.h"
+#include "Protocol/Packets/BlockEventPacket.h"
+#include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
+#include "World/Level/Block/Systems/RedstoneSystem.h"
 #include "World/Level/Level.h"
 
 namespace {
     const char *TAG_PAIR_X = "pairx";
     const char *TAG_PAIR_Z = "pairz";
     const char *TAG_PAIR_LEAD = "pairlead";
+    const char *TAG_FORCE_UNPAIR = "forceunpair";
+
+    const int32_t LID_EVENT_TYPE = 1;
 
     bool isPrimaryOf(const Vector3i &first, const Vector3i &second) {
         return (first.x + (second.z << 15)) <= (second.x + (first.z << 15));
@@ -20,6 +28,8 @@ Tag ChestBlockActor::saveNbt() const {
         data.putInt(TAG_PAIR_X, mPairPosition.x);
         data.putInt(TAG_PAIR_Z, mPairPosition.z);
         data.putByte(TAG_PAIR_LEAD, mPairLead ? 1 : 0);
+    } else if (mForceUnpair) {
+        data.putByte(TAG_FORCE_UNPAIR, 1);
     }
 
     return data;
@@ -30,6 +40,8 @@ Tag ChestBlockActor::getSpawnCompound() const {
     if (mPaired) {
         data.putInt(TAG_PAIR_X, mPairPosition.x);
         data.putInt(TAG_PAIR_Z, mPairPosition.z);
+    } else if (mForceUnpair) {
+        data.putByte(TAG_FORCE_UNPAIR, 1);
     }
     return data;
 }
@@ -53,20 +65,80 @@ void ChestBlockActor::pairWith(ChestBlockActor &other) {
     const bool selfPrimary = isPrimaryOf(mPosition, other.mPosition);
     mPairLead = selfPrimary;
     other.mPairLead = !selfPrimary;
+    mForceUnpair = false;
+    other.mForceUnpair = false;
 }
 
 void ChestBlockActor::unpair() {
     if (!mPaired)
         return;
 
-    ChestBlockActor *pair = getPair();
+    ChestBlockActor *pair = _partner();
     mPaired = false;
     mPairLead = false;
+    mForceUnpair = true;
 
     if (pair != nullptr) {
         pair->mPaired = false;
         pair->mPairLead = false;
+        pair->mForceUnpair = true;
     }
+}
+
+void ChestBlockActor::forceClose() {
+    if (!mPaired)
+        return;
+
+    ChestBlockActor *pair = _partner();
+    const bool wasOpen = mViewers > 0 || (pair != nullptr && pair->mViewers > 0);
+    mViewers = 0;
+    unpair();
+    if (pair == nullptr)
+        return;
+
+    pair->mViewers = 0;
+    ServerNetworkHandler *owner = mLevel == nullptr ? nullptr : mLevel->getOwner();
+    if (owner == nullptr)
+        return;
+
+    BlockActionHandler::broadcastBlockActorData(*owner, *mLevel, *pair);
+    if (!wasOpen)
+        return;
+
+    pair->animateLid(*owner, false);
+    RedstoneSystem::queueRedstoneNotification(*mLevel, pair->getPosition());
+}
+
+void ChestBlockActor::onRemoved() {
+    forceClose();
+}
+
+void ChestBlockActor::animateLid(ServerNetworkHandler &owner, bool open) {
+    if (mLevel == nullptr)
+        return;
+
+    const Vector3f center((float) mPosition.x + 0.5f, (float) mPosition.y + 0.5f, (float) mPosition.z + 0.5f);
+    BlockEventPacket event;
+    event.mBlockPosition = mPosition;
+    event.mEventType = LID_EVENT_TYPE;
+    event.mEventData = open ? 1 : 0;
+    BlockActionHandler::broadcastToViewers(owner, *mLevel, center, event);
+
+    owner.playLevelSound(*mLevel, open ? LevelSoundEvent::CHEST_OPEN : LevelSoundEvent::CHEST_CLOSED, center);
+
+    ChestBlockActor *pair = getPair();
+    if (pair == nullptr)
+        return;
+
+    const Vector3i &pairPosition = pair->getPosition();
+    BlockEventPacket pairEvent;
+    pairEvent.mBlockPosition = pairPosition;
+    pairEvent.mEventType = LID_EVENT_TYPE;
+    pairEvent.mEventData = open ? 1 : 0;
+    BlockActionHandler::broadcastToViewers(
+            owner, *mLevel,
+            Vector3f((float) pairPosition.x + 0.5f, (float) pairPosition.y + 0.5f, (float) pairPosition.z + 0.5f),
+            pairEvent);
 }
 
 ChestBlockActor *ChestBlockActor::getPair() {
@@ -74,6 +146,12 @@ ChestBlockActor *ChestBlockActor::getPair() {
         return nullptr;
 
     return mLevel->getBlockActors().find<ChestBlockActor>(mPairPosition);
+}
+
+// another chest may stand where a removed half was: only one paired back is the partner
+ChestBlockActor *ChestBlockActor::_partner() {
+    ChestBlockActor *pair = getPair();
+    return pair != nullptr && pair->mPaired && pair->mPairPosition == mPosition ? pair : nullptr;
 }
 
 void ChestBlockActor::addViewer() {

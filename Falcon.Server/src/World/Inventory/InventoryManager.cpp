@@ -1812,42 +1812,10 @@ bool InventoryManager::onClientOpenChest(const Vector3i &position) {
     RedstoneSystem::queueRedstoneNotification(mOwner->getLevelFor(*mPlayer), position);
 
     if (chest->getViewerCount() == 1)
-        _animateChest(*chest, true);
+        chest->animateLid(*mOwner, true);
 
     mOwner->getScriptEngine().onBlockContainerOpened(mOwner->getLevelFor(*mPlayer), position, *mPlayer);
     return true;
-}
-
-void InventoryManager::_animateChest(ChestBlockActor &chest, bool open) {
-    Level *level = chest.getLevel();
-    if (mOwner == nullptr || level == nullptr)
-        return;
-
-    const Vector3i &position = chest.getPosition();
-    const Vector3f center((float) position.x + 0.5f, (float) position.y + 0.5f, (float) position.z + 0.5f);
-
-    BlockEventPacket event;
-    event.mBlockPosition = position;
-    event.mEventType = CHEST_ANIMATION_EVENT_TYPE;
-    event.mEventData = open ? 1 : 0;
-    BlockActionHandler::broadcastToViewers(*mOwner, *level, center, event);
-
-    mOwner->playLevelSound(*level, open ? LevelSoundEvent::CHEST_OPEN : LevelSoundEvent::CHEST_CLOSED, center);
-
-    ChestBlockActor *pair = chest.getPair();
-    if (pair == nullptr)
-        return;
-
-    const Vector3i &pairPosition = pair->getPosition();
-
-    BlockEventPacket pairEvent;
-    pairEvent.mBlockPosition = pairPosition;
-    pairEvent.mEventType = CHEST_ANIMATION_EVENT_TYPE;
-    pairEvent.mEventData = open ? 1 : 0;
-    BlockActionHandler::broadcastToViewers(
-            *mOwner, *level,
-            Vector3f((float) pairPosition.x + 0.5f, (float) pairPosition.y + 0.5f, (float) pairPosition.z + 0.5f),
-            pairEvent);
 }
 
 void InventoryManager::_animateBlockContainer(const Vector3i &position, bool open, const char *openSound,
@@ -1904,7 +1872,7 @@ void InventoryManager::_closeBlockContainer() {
         chest->removeViewer();
         RedstoneSystem::queueRedstoneNotification(mOwner->getLevelFor(*mPlayer), mContainerPosition);
         if (wasLastViewer)
-            _animateChest(*chest, false);
+            chest->animateLid(*mOwner, false);
         return;
     }
 
