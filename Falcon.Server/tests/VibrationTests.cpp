@@ -550,12 +550,13 @@ namespace {
         require(receivedWithin(fixture, 6) == &GameEvents::PRIME_FUSE, "lighting TNT made no prime_fuse");
     }
 
-    // a 2x2 sheet: each block keeps two frosted neighbours, the melting one is the closest to the probe
+    // two blocks: one frosted neighbour lets the ice melt every tick, the melting one is the closest to the probe
     void frostedIceCracksAndMelts() {
         VibrationFixture fixture;
         const Block *frosted = VanillaBlocks::fromIdentifier(FrostedIceBlock::IDENTIFIER);
         const Vector3i ice(11, 64, 8);
-        for (const Vector3i &sheet: {ice, Vector3i(12, 64, 8), Vector3i(11, 64, 9), Vector3i(12, 64, 9)})
+        const Vector3i neighbour(12, 64, 8);
+        for (const Vector3i &sheet: {ice, neighbour})
             fixture.place(sheet, frosted->toBlockState());
         // glowstone over the sheet: light enough to melt it whatever the sky over the fixture
         fixture.place(Vector3i(ice.x, ice.y + 1, ice.z), BlockState("minecraft:glowstone"));
@@ -571,10 +572,25 @@ namespace {
         }
         frosted->onScheduledUpdate(fixture.mOwner, fixture.mLevel, ice,
                                    fixture.mLevel.getBlockState(ice.x, ice.y, ice.z));
-        require(fixture.mLevel.getBlockState(ice.x, ice.y, ice.z).mName == BlockNames::WATER,
-                "the fully cracked frosted ice did not melt");
+        require(fixture.mLevel.getBlockState(ice.x, ice.y, ice.z).mName == "minecraft:flowing_water",
+                "the fully cracked frosted ice did not melt into flowing water");
         require(receivedWithin(fixture, 5) == &GameEvents::BLOCK_DESTROY,
                 "melting from the last crack made no block_destroy");
+        require(fixture.mLevel.getBlockState(neighbour.x, neighbour.y, neighbour.z).mStates.getInt("age", 0) == 1,
+                "the melt did not crack the frosted neighbour");
+    }
+
+    // the game ignores neighbour changes: a lone block stays until its own tick
+    void frostedIceIgnoresNeighbours() {
+        VibrationFixture fixture;
+        const Block *frosted = VanillaBlocks::fromIdentifier(FrostedIceBlock::IDENTIFIER);
+        const Vector3i ice(11, 64, 8);
+        fixture.place(ice, frosted->toBlockState());
+        fixture.place(Vector3i(12, 64, 8), BlockState("minecraft:stone"));
+        fixture.mLevel.updateAround(Vector3i(12, 64, 8));
+        require(fixture.mLevel.getBlockState(ice.x, ice.y, ice.z).mName == FrostedIceBlock::IDENTIFIER,
+                "a neighbour change melted lone frosted ice");
+        require(!frosted->hasRandomTick(), "frosted ice took random ticks");
     }
 
     void strikesShotsAndBlasts() {
@@ -629,6 +645,7 @@ int main() {
         playerBreaksBlock();
         mechanisms();
         frostedIceCracksAndMelts();
+        frostedIceIgnoresNeighbours();
         strikesShotsAndBlasts();
         hurtsAndRides();
         sculkSensorActivates();
