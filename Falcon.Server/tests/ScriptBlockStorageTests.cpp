@@ -71,13 +71,18 @@ namespace {
 })JSON";
 
     const char *const SCRIPT = R"JS(
-import { world, system, BlockEntityStorageComponent, BlockEntityStorageInfo } from "@minecraft/server";
+import {
+    world, system, BlockEntityStorageComponent, BlockEntityStorageInfo, ItemBlockEntityStorageComponent, ItemStack,
+} from "@minecraft/server";
 
 const r = {};
 const save = () => world.setDynamicProperty("storage", JSON.stringify(r));
 const fail = (f) => { try { f(); return "ok"; } catch (e) { return e.name + ":" + e.message; } };
 const dimension = () => world.getDimension("overworld");
 const at = (x, z) => dimension().getBlock({ x, y: 100, z });
+const where = (x, y, z) => ({ dimension: dimension(), x, y, z });
+// made in the event handler, once the world runs
+let jarItem;
 
 system.afterEvents.scriptEventReceive.subscribe((event) => {
     if (event.id === "storage:store") {
@@ -118,6 +123,45 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         r.removed = [jar.totalSize(), other.totalSize(), fail(() => jar.remove("abc")),
             fail(() => jar.remove("12345")), fail(() => jar.remove(jar.getEntities()[0].uniqueId)), jar.size(),
             jar.totalSize(), pigs() - before].join("|");
+        save();
+    } else if (event.id === "storage:item") {
+        jarItem = new ItemStack("test:jar");
+        const storage = jarItem.getComponent("block_entity_storage");
+        r.itemComponent = [storage instanceof ItemBlockEntityStorageComponent, storage.typeId,
+            ItemBlockEntityStorageComponent.componentId, storage.size(), storage.totalSize(),
+            String(new ItemStack("minecraft:stone").getComponent("block_entity_storage")),
+            jarItem.getComponents().some((c) => c.typeId === "minecraft:block_entity_storage")].join(":");
+        const cow = dimension().spawnEntity("minecraft:cow", { x: 8.5, y: 100, z: 8.5 });
+        const id = storage.store(cow);
+        r.itemStored = [id === cow.id, storage.size(), storage.totalSize(), storage.getEntities()[0].definitionId,
+            jarItem.getComponent("block_entity_storage").size()].join(":");
+        r.itemErrors = [fail(() => storage.store(cow)), fail(() => storage.release("abc", where(1, 100, 1))),
+            fail(() => storage.release(id, where(1, 1000, 1))), fail(() => storage.release(id, where(NaN, 100, 1))),
+            fail(() => storage.release(id, where(100, 100, 100))),
+            fail(() => storage.release("12345", where(1, 100, 1))),
+            fail(() => storage.release(id, { x: 1, y: 100, z: 1 })),
+            fail(() => storage.transfer(id, at(2, 2))),
+            fail(() => storage.remove("12345"))].join("|") + ":" + storage.size();
+        r.itemId = id;
+        save();
+    } else if (event.id === "storage:item-release") {
+        const storage = jarItem.getComponent("block_entity_storage");
+        const cows = () => dimension().getEntities({ type: "minecraft:cow" }).length;
+        r.itemGone = String(cows());
+        const released = storage.release(r.itemId, where(9.25, 100, 9.75));
+        r.itemReleased = [released.typeId, released.id === r.itemId, storage.size(),
+            [released.location.x, released.location.y, released.location.z].map((v) => Math.round(v * 100) / 100)
+                .join(",")].join(":");
+        // into the empty jar, then two more on the item for the barrel
+        const other = at(3, 3).getComponent("entity_storage");
+        const moved = storage.store(dimension().spawnEntity("minecraft:cow", { x: 8.5, y: 100, z: 8.5 }));
+        storage.transfer(moved, at(3, 3));
+        r.itemTransfer = storage.size() + ":" + other.size() + ":" + (other.getEntities()[0].uniqueId === moved);
+        const removed = storage.store(dimension().spawnEntity("minecraft:cow", { x: 8.5, y: 100, z: 8.5 }));
+        storage.store(dimension().spawnEntity("minecraft:sheep", { x: 8.5, y: 100, z: 8.5 }));
+        storage.remove(removed);
+        r.itemRemoved = storage.size() + ":" + storage.getEntities()[0].definitionId;
+        at(6, 6).getComponent("inventory").container.setItem(0, jarItem);
         save();
     }
 });
@@ -337,6 +381,24 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         engine.emitScriptEvent("storage:move", "");
         ServerTickProbe::runMainThreadTasks(owner);
 
+        level.setBlock(Vector3i(6, 100, 6), BlockState("minecraft:barrel"), false);
+        level.getBlockActors().getOrCreate<BarrelBlockActor>(Vector3i(6, 100, 6));
+        engine.emitScriptEvent("storage:item", "");
+        ServerTickProbe::runMainThreadTasks(owner);
+        engine.emitScriptEvent("storage:item-release", "");
+        ServerTickProbe::runMainThreadTasks(owner);
+
+        // the item keeps its entities in the block's format, at the top of its tag
+        BlockActor *barrel = level.getBlockActors().find(Vector3i(6, 100, 6));
+        require(barrel != nullptr && barrel->getContainer() != nullptr, "the barrel has no container");
+        const ItemStack &carried = barrel->getContainer()->getContainerItem(0);
+        BlockEntityStorage onItem;
+        onItem.load(carried.mTag);
+        const std::vector<Tag> *itemBucket = onItem.bucket(MODULE_UUID);
+        require(itemBucket != nullptr && itemBucket->size() == 1 && onItem.total() == 1
+                        && (*itemBucket)[0].getString("Definition") == "minecraft:sheep",
+                "the item did not keep its sheep in the module's bucket");
+
         const std::unique_ptr<json::Value> r = result(owner);
         expect(*r, "component", "true:minecraft:entity_storage:minecraft:entity_storage:0");
         expect(*r, "stored", "true:1");
@@ -355,6 +417,18 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         expect(*r, "bookshelf", "6");
         expect(*r, "removed",
                "4|0|Error:Invalid entity ID.|Error:The entity was not found in storage.|ok|3|3|0");
+        expect(*r, "itemComponent",
+               "true:minecraft:block_entity_storage:minecraft:block_entity_storage:0:0:undefined:true");
+        expect(*r, "itemStored", "true:1:1:minecraft:cow:1");
+        expect(*r, "itemErrors",
+               "Error:The entity is already stored.|Error:Invalid entity ID.|LocationOutOfWorldBoundariesError:|"
+               "LocationOutOfWorldBoundariesError:|LocationInUnloadedChunkError:|"
+               "Error:The entity was not found in storage.|TypeError:Native type conversion failed.|"
+               "Error:The target block does not have entity storage.|Error:The entity was not found in storage.:1");
+        expect(*r, "itemGone", "0");
+        expect(*r, "itemReleased", "minecraft:cow:true:0:9.25,100,9.75");
+        expect(*r, "itemTransfer", "0:1:true");
+        expect(*r, "itemRemoved", "1:minecraft:sheep");
 
         // a pack block has no class: its block actor leaves once the block is replaced
         level.setBlock(Vector3i(3, 100, 3), BlockState("minecraft:stone"), false);
