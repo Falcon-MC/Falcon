@@ -1040,8 +1040,8 @@ void MobActor::_copyComponentsTo(entt::handle destination) const {
     const auto *aura = source.try_get<MobEffectComponent>();
     if (aura != nullptr && aura->mNextTick)
         destination.emplace<MobEffectComponent>(*aura);
-    if (const auto *teleport = source.try_get<MobTeleportStateComponent>())
-        destination.emplace<MobTeleportStateComponent>(*teleport);
+    if (const auto *teleport = source.try_get<TeleportComponent>())
+        destination.emplace<TeleportComponent>(*teleport);
     destination.emplace<ActorEquipmentComponent>(*mEquipment);
     const auto *equipmentChanged = source.try_get<OnEquipmentChangedComponent>();
     if (equipmentChanged != nullptr && equipmentChanged->mItems != nullptr)

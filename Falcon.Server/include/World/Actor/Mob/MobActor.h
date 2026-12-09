@@ -5,6 +5,7 @@
 #include "World/Actor/Component/BreathableComponent.h"
 #include "World/Actor/Component/DamageOverTimeComponent.h"
 #include "World/Actor/Component/SchedulerComponent.h"
+#include "World/Actor/Component/TeleportComponent.h"
 #include "World/Actor/Component/TimerComponent.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 

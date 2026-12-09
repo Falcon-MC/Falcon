@@ -130,12 +130,12 @@ namespace {
             auto *snowball = owner.spawnActor(level, "minecraft:snowball", Vector3f(2.5f, 61.0f, 5.5f));
             require(snowball != nullptr && cow.dodgeProjectile(owner, *snowball) && cow.getPosition().y == 61.0f,
                     "the authored projectile filter did not override the snowball exclusion");
-            require(!cow.getLevelEntity().all_of<MobTeleportStateComponent>(),
+            require(!cow.getLevelEntity().all_of<TeleportComponent>(),
                     "a projectile dodge allocated the normal random countdown");
 
             MobTeleport teleport;
             const auto countdown = [&] {
-                return cow.getLevelEntity().get<MobTeleportStateComponent>().mCountdown;
+                return cow.getLevelEntity().get<TeleportComponent>().mCountdown;
             };
             cow.setPosition(from);
             teleport.tick(owner, cow);
@@ -186,10 +186,10 @@ namespace {
             require(restored.isAlive() && restored.hasComponentGroup("timed"),
                     "the restored mob lacked health or its timed teleport group");
             const auto restoredEntity = restored.getLevelEntity();
-            require(!restoredEntity.all_of<MobTeleportStateComponent>(),
+            require(!restoredEntity.all_of<TeleportComponent>(),
                     "a transient teleport countdown persisted in NBT");
             teleport.tick(owner, restored);
-            const auto *state = restoredEntity.try_get<MobTeleportStateComponent>();
+            const auto *state = restoredEntity.try_get<TeleportComponent>();
             require(restored.getPosition().y == 61.0f && state != nullptr && state->mCountdown == 3,
                     "a loaded mob did not begin with a fresh countdown");
         }

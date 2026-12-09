@@ -2,6 +2,7 @@
 
 #include "Core/Math/Vector3i.h"
 #include "Network/ServerNetworkHandler.h"
+#include "World/Actor/Component/TeleportComponent.h"
 #include "World/Actor/Definition/EntityFilter.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
@@ -170,7 +171,7 @@ void MobTeleport::tick(ServerNetworkHandler &owner, MobActor &mob) {
     if (!teleport->mRandomTeleports)
         return;
 
-    auto &state = mob._entity().get_or_emplace<MobTeleportStateComponent>();
+    auto &state = mob._entity().get_or_emplace<TeleportComponent>();
     if (state.mCountdown > 1) {
         --state.mCountdown;
         return;
