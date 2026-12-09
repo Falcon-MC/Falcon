@@ -148,7 +148,7 @@ public:
     // dimension and world change together; inside one world only DimensionTypeComponent changes
     void moveToLevel(const Level &level);
 
-    // a world change replaces the handle; the actor's external ids stay the same
+    // null until the actor enters a world; a world change replaces the handle, the actor's external ids stay
     entt::handle getLevelEntity();
     entt::const_handle getLevelEntity() const;
 
@@ -608,15 +608,18 @@ public:
     float computeFallDamage(float distance) const;
 
 protected:
-    // Populate only the candidate so a failed attachment leaves the source intact.
-    virtual void _transferLevelEntityState(entt::handle destination) const;
+    // the actor's entity from its construction: in a world's registry, or in the one of the actors outside any
+    // world; the registry stays mutable through a const actor
+    entt::handle _entity() const;
 
-    // the level owns a mutable registry even through a const actor facade
-    entt::handle _getMutableLevelEntity() const;
+    // a world change copies the components to the destination's candidate entity: a throw leaves the source intact
+    virtual void _copyComponentsTo(entt::handle destination) const;
 
-    // release detached ownership only after the candidate becomes the current entity
-    virtual void _commitLevelEntityState() noexcept {}
-    virtual void _detachLevelEntityState() noexcept {}
+    // the candidate became the actor's entity: cached component pointers follow it
+    virtual void _bindComponents() noexcept {}
+
+    // ServerActor only: players and item actors have no limited lifetime
+    void _emplaceLifetimeComponent();
 
     ActorLifetimeComponent::State &_lifetimeState() {
         return mActorState->mLifetime;
@@ -627,9 +630,7 @@ protected:
     }
 
     const ActorSize *storedNominalSize() const {
-        if (mNominalDimensions != nullptr)
-            return &mNominalDimensions->mSize;
-        return mDetachedSize ? &*mDetachedSize : nullptr;
+        return mNominalDimensions != nullptr ? &mNominalDimensions->mSize : nullptr;
     }
 
     ActorSize nominalSizeOr(ActorSize fallback) const {
@@ -637,12 +638,7 @@ protected:
         return size != nullptr ? *size : fallback;
     }
 
-    void setNominalSize(ActorSize size) const {
-        if (mNominalDimensions != nullptr)
-            mNominalDimensions->mSize = size;
-        else
-            mDetachedSize = size;
-    }
+    void setNominalSize(ActorSize size) const;
 
     void _clearSculkCatalystDeathMarker() {
         _combatState().mHandledBySculkCatalyst = false;
@@ -664,10 +660,8 @@ protected:
     static const float FALL_DAMAGE_THRESHOLD;
     static const int FOOD_TICK_PERIOD = 80;
 
-    // set by the constructor of each kind
-    void addTypeFlag(ActorTypeFlag flag) {
-        mTypeFlags |= (uint16_t) flag;
-    }
+    // set by the constructor of each kind, with its tag component
+    void addTypeFlag(ActorTypeFlag flag);
 
     uint16_t mTypeFlags = 0;
     uint64_t mRuntimeId;
@@ -711,8 +705,11 @@ private:
         return mActorState->mPortal;
     }
 
-    void _releaseLevelEntity();
-    void _resetLevelEntity();
+    bool _isInWorld() const;
+    // a world change, or leaving every world: the components go to the other registry's new entity
+    void _moveToRegistry(entt::registry &destination, DimensionType dimension);
+    // the world's registry closes: the actor keeps its state in the registry of the actors outside any world
+    void _leaveWorld();
     // the dimension changes inside the world's registry: the entity stays, its requests do not
     void _changeDimension(DimensionType dimension);
 
@@ -730,16 +727,16 @@ private:
         MobEffectManager mEffects;
     };
 
-    std::shared_ptr<StateBacking> mDetachedActorState;
-    StateBacking *const mActorState = mDetachedActorState.get();
-    ActorCollisionStateComponent mDetachedCollisionState;
-    ActorCollisionStateComponent *mCollisionState = &mDetachedCollisionState;
-    DimensionTypeComponent mDetachedDimensionType;
-    DimensionTypeComponent *mDimensionType = &mDetachedDimensionType;
-    mutable std::optional<ActorSize> mDetachedSize;
-    AABBDimensionsComponent *mNominalDimensions = nullptr;
-    entt::registry *mActorRegistry = nullptr;
-    entt::entity mLevelEntity;
+    StateBacking *_emplaceBaseComponents();
+
+    entt::registry *mRegistry;
+    entt::entity mEntity;
+    // owned by the facade components, which alias it: references survive a world change
+    StateBacking *const mActorState;
+    ActorCollisionStateComponent *mCollisionState;
+    DimensionTypeComponent *mDimensionType;
+    // absent until a size is stored or the actor enters a world
+    mutable AABBDimensionsComponent *mNominalDimensions = nullptr;
 
 protected:
     Vector3f &mRotation = mActorState->mMetadata.mRotation;

@@ -502,9 +502,8 @@ public:
     virtual void loadNbt(const Tag &data);
 
 protected:
-    void _transferLevelEntityState(entt::handle destination) const override;
-    void _commitLevelEntityState() noexcept override;
-    void _detachLevelEntityState() noexcept override;
+    void _copyComponentsTo(entt::handle destination) const override;
+    void _bindComponents() noexcept override;
 
     ProjectileState &_projectileState() const;
 
@@ -547,12 +546,10 @@ private:
     std::unordered_map<uint64_t, MoveSent> mMovesSent;
     const CustomActorDefinition *mDefinition = nullptr;
     bool mIsProjectile = false;
-    ActorOwnerComponent mDetachedActorOwner;
-    ActorOwnerComponent *mActorOwner = &mDetachedActorOwner;
+    ActorOwnerComponent *mActorOwner;
     uint32_t mOwnerPlayerHandle = 0xFFFFFFFF;
     int32_t mExperienceValue = 0;
     int32_t mPickupDelay = 0;
-    mutable std::shared_ptr<ProjectileState> mDetachedProjectileState;
     mutable ProjectileState *mProjectileState = nullptr;
     std::string mNameTag;
     bool mPersistent = true;

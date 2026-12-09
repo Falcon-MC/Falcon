@@ -223,22 +223,14 @@ EntityProperties ServerPlayer::getNetworkProperties() const {
     return schema == nullptr ? EntityProperties() : mPropertyValues.toNetwork(*schema);
 }
 
-void ServerPlayer::_transferLevelEntityState(entt::handle destination) const {
-    const auto source = getLevelEntity();
-    destination.emplace<PlayerInventoryComponent>(
-            source ? source.get<PlayerInventoryComponent>().mInventory : mDetachedInventory);
-}
-
-void ServerPlayer::_commitLevelEntityState() noexcept {
-    mDetachedInventory.reset();
-}
-
-void ServerPlayer::_detachLevelEntityState() noexcept {
-    mDetachedInventory = getLevelEntity().get<PlayerInventoryComponent>().mInventory;
+void ServerPlayer::_copyComponentsTo(entt::handle destination) const {
+    destination.emplace<PlayerInventoryComponent>(_entity().get<PlayerInventoryComponent>());
 }
 
 ServerPlayer::ServerPlayer(const NetworkIdentifier &id, uint64_t runtimeId, PacketSender *sender)
-        : Actor(runtimeId), mId(id), mLoginState(LoginState::Connecting), mSender(sender) {
+        : Actor(runtimeId), mId(id), mLoginState(LoginState::Connecting),
+          mInventory(*_entity().emplace<PlayerInventoryComponent>(std::make_shared<PlayerInventory>()).mInventory),
+          mSender(sender) {
     addTypeFlag(ActorTypeFlag::PlayerComponent);
     getEffects().setEventCallback([this](const MobEffectInstance &effect, MobEffectEvent event) {
         if (mSender == nullptr || !mEffectsNetworkReady)

@@ -75,27 +75,18 @@ namespace {
 }
 
 ServerActor::ServerActor(uint64_t runtimeId, const std::string &identifier)
-        : Actor(runtimeId), mIdentifier(identifier) {}
+        : Actor(runtimeId), mIdentifier(identifier), mActorOwner(&_entity().emplace<ActorOwnerComponent>()) {
+    _emplaceLifetimeComponent();
+}
 
-void ServerActor::_transferLevelEntityState(entt::handle destination) const {
+void ServerActor::_copyComponentsTo(entt::handle destination) const {
     destination.emplace<ActorOwnerComponent>(*mActorOwner);
-    if (mProjectileState != nullptr) {
-        const auto source = getLevelEntity();
-        destination.emplace<ProjectileStateComponent>(
-                source ? source.get<ProjectileStateComponent>().mState : mDetachedProjectileState);
-    }
-}
-
-void ServerActor::_commitLevelEntityState() noexcept {
-    mActorOwner = &getLevelEntity().get<ActorOwnerComponent>();
-    mDetachedProjectileState.reset();
-}
-
-void ServerActor::_detachLevelEntityState() noexcept {
-    mDetachedActorOwner = *mActorOwner;
-    mActorOwner = &mDetachedActorOwner;
     if (mProjectileState != nullptr)
-        mDetachedProjectileState = getLevelEntity().get<ProjectileStateComponent>().mState;
+        destination.emplace<ProjectileStateComponent>(_entity().get<ProjectileStateComponent>());
+}
+
+void ServerActor::_bindComponents() noexcept {
+    mActorOwner = &_entity().get<ActorOwnerComponent>();
 }
 
 void ServerActor::tick(ServerNetworkHandler &owner) {
@@ -327,15 +318,8 @@ void ServerActor::kill(ServerNetworkHandler &owner, ServerPlayer *source, int32_
 }
 
 ProjectileState &ServerActor::_projectileState() const {
-    if (mProjectileState == nullptr) {
-        auto state = std::make_shared<ProjectileState>();
-        const auto entity = _getMutableLevelEntity();
-        if (entity)
-            entity.emplace<ProjectileStateComponent>(state);
-        else
-            mDetachedProjectileState = state;
-        mProjectileState = state.get();
-    }
+    if (mProjectileState == nullptr)
+        mProjectileState = _entity().emplace<ProjectileStateComponent>(std::make_shared<ProjectileState>()).mState.get();
     return *mProjectileState;
 }
 

@@ -690,9 +690,8 @@ public:
     }
 
 protected:
-    void _transferLevelEntityState(entt::handle destination) const override;
-    void _commitLevelEntityState() noexcept override;
-    void _detachLevelEntityState() noexcept override;
+    void _copyComponentsTo(entt::handle destination) const override;
+    void _bindComponents() noexcept override;
 
     virtual void registerGoals(GoalSelector &goalSelector) {
         (void) goalSelector;
@@ -960,15 +959,12 @@ private:
 
     void _syncOwner(ServerNetworkHandler &owner);
 
-    std::shared_ptr<GoalSelector> mDetachedGoalSelector;
     GoalSelector *mGoalSelector = nullptr;
     bool mTargetAcquired = false;
     bool mTargetEscaped = false;
-    MobBreedingStateComponent mDetachedBreedingState;
-    MobBreedingStateComponent *mBreedingState = &mDetachedBreedingState;
+    MobBreedingStateComponent *mBreedingState = nullptr;
     int32_t mInteractCooldown = 0;
-    MobTamingStateComponent mDetachedTamingState;
-    MobTamingStateComponent *mTamingState = &mDetachedTamingState;
+    MobTamingStateComponent *mTamingState = nullptr;
     std::optional<int32_t> mColor;
     bool mHeardBell = false;
     bool mGoalsRegistered = false;
@@ -984,12 +980,8 @@ private:
     MobActor *mTransformedFrom = nullptr;
     bool mEquipmentInherited = false;
     const json::Value *mSpellEffectsComponent = nullptr;
-    MobTimerComponent mDetachedTimer;
     const json::Value *mBreakBlocksComponent = nullptr;
     std::unordered_set<std::string> mBreakableBlocks;
-    DamageOverTimeComponent mDetachedDamageOverTime;
-    MobSchedulerComponent mDetachedScheduler;
-    MobAttackCooldownComponent mDetachedAttackCooldown;
     const json::Value *mTransformationComponent = nullptr;
     int32_t mTransformationTicks = 0;
     bool mTransformed = false;
@@ -1013,8 +1005,8 @@ private:
     BlockState mCarriedBlock;
     bool mHasCarriedBlock = false;
     bool mDespawned = false;
-    std::shared_ptr<MobDefinitionState> mDetachedDefinitionState;
-    MobDefinitionState *const mDefinitionState = mDetachedDefinitionState.get();
+    // the shared states below belong to the entity's components: references survive a world change
+    MobDefinitionState *const mDefinitionState;
     std::vector<std::string> mGoalGroups;
     std::vector<std::string> mBodyGroups;
     bool mBodySynced = false;
@@ -1027,25 +1019,19 @@ private:
     uint32_t mHurtCount = 0;
     uint64_t mTargetRuntimeId = 0;
     uint64_t mSyncedTargetRuntimeId = 0;
-    std::shared_ptr<MobMovementControls> mDetachedMovementControls;
-    MobMovementControls *const mMovementControls = mDetachedMovementControls.get();
-    MobEquipmentComponent mDetachedEquipment;
-    MobEquipment *const mEquipment = mDetachedEquipment.mEquipment.get();
+    MobMovementControls *const mMovementControls;
+    MobEquipment *const mEquipment;
     MobEconomy mEconomy;
     bool _isMountInventory() const;
     int _equippableSlotCount() const;
     MobEquipmentComponent &_equipmentState();
     const MobEquipmentComponent &_equipmentState() const;
     InventoryView mInventoryView{*this};
-    std::shared_ptr<MobEntitySpawner> mDetachedEntitySpawner;
-    std::optional<MobSensorStateComponent> mDetachedSensors;
     mutable float mRolledMovementSpeed = -1.0f;
     float mMovementModifier = 0.0f;
     mutable float mRolledJumpStrength = -1.0f;
     MobAnger mAnger;
     MobAngerLevel mAngerLevel;
-    MobEffectAuraStateComponent mDetachedEffectAura;
-    std::optional<MobTeleportStateComponent> mDetachedTeleport;
     std::optional<Vector3i> mSuspectPosition;
     int64_t mSuspectTick = 0;
     MobDweller mDweller;
@@ -1055,11 +1041,9 @@ private:
     ActorLeash mLeash;
     MobAreaAttack mAreaAttack;
     MobExplode mExplode;
-    MobEquipmentChangedComponent mDetachedEquipmentChanged;
     int32_t mCelebrationTicks = 0;
     int32_t mCelebrationSoundTicks = 0;
-    MobBreathingComponent mDetachedBreathing;
-    MobBreathingComponent *mBreathing = &mDetachedBreathing;
+    MobBreathingComponent *mBreathing = nullptr;
     bool mPanicking = false;
     bool mAvoidingMobs = false;
     int32_t mInactivityTicks = 0;

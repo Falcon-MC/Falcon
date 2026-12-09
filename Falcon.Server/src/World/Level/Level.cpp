@@ -203,19 +203,14 @@ void Level::closeActorRegistry(entt::registry &registry) {
 }
 
 void Level::_detachActors(entt::registry &registry, const DimensionType *dimension) {
-    std::vector<entt::entity> leaving;
+    std::vector<Actor *> leaving;
     const auto actors = std::as_const(registry).view<const ActorComponent, const DimensionTypeComponent>();
     for (const auto [entity, owner, type]: actors.each()) {
-        if (dimension != nullptr && type.mDimensionType != *dimension)
-            continue;
-
-        Actor &actor = *owner.mActor;
-        actor._detachLevelEntityState();
-        actor._resetLevelEntity();
-        actor.mEventBus = nullptr;
-        leaving.push_back(entity);
+        if (dimension == nullptr || type.mDimensionType == *dimension)
+            leaving.push_back(owner.mActor);
     }
-    registry.destroy(leaving.begin(), leaving.end());
+    for (Actor *actor: leaving)
+        actor->_leaveWorld();
 }
 
 void Level::_detachActors() {

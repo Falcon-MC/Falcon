@@ -336,9 +336,16 @@ bool MobActor::canStandOnPowderSnow() const {
 }
 
 MobActor::MobActor(uint64_t runtimeId, const std::string &identifier)
-        : ServerActor(runtimeId, identifier), mDetachedDefinitionState(std::make_shared<MobDefinitionState>()),
-          mDetachedMovementControls(std::make_shared<MobMovementControls>()),
-          mDetachedEquipment{std::make_shared<MobEquipment>()} {
+        : ServerActor(runtimeId, identifier),
+          mDefinitionState(
+                  _entity().emplace<MobDefinitionComponent>(std::make_shared<MobDefinitionState>()).mState.get()),
+          mMovementControls(
+                  _entity().emplace<MobMovementControlComponent>(std::make_shared<MobMovementControls>()).mControls.get()),
+          mEquipment(_entity().emplace<MobEquipmentComponent>(std::make_shared<MobEquipment>()).mEquipment.get()) {
+    const entt::handle entity = _entity();
+    mBreedingState = &entity.emplace<MobBreedingStateComponent>();
+    mTamingState = &entity.emplace<MobTamingStateComponent>();
+    mBreathing = &entity.emplace<MobBreathingComponent>();
     addTypeFlag(ActorTypeFlag::MobFlagComponent);
 }
 
@@ -504,13 +511,9 @@ void MobActor::_registerGoals(ServerNetworkHandler &owner) {
     if (mGoalSelector != nullptr) {
         mGoalSelector->rebuild(owner, *this, std::move(next));
     } else if (!next.isEmpty()) {
-        auto selector = std::make_shared<GoalSelector>(std::move(next));
-        const auto entity = getLevelEntity();
-        if (entity)
-            entity.emplace<GoalSelectorComponent>(selector);
-        else
-            mDetachedGoalSelector = selector;
-        mGoalSelector = selector.get();
+        mGoalSelector = _entity()
+                                .emplace<GoalSelectorComponent>(std::make_shared<GoalSelector>(std::move(next)))
+                                .mSelector.get();
     }
 
     mGoalsRegistered = true;
@@ -583,15 +586,11 @@ void MobActor::_tickSensors(ServerNetworkHandler &owner) {
 }
 
 MobSensorStateComponent &MobActor::_sensorState() {
-    const auto entity = getLevelEntity();
-    if (entity)
-        return entity.get_or_emplace<MobSensorStateComponent>();
-    return mDetachedSensors ? *mDetachedSensors : mDetachedSensors.emplace();
+    return _entity().get_or_emplace<MobSensorStateComponent>();
 }
 
 MobSensorStateComponent *MobActor::_findSensorState() {
-    const auto entity = getLevelEntity();
-    return entity ? entity.try_get<MobSensorStateComponent>() : (mDetachedSensors ? &*mDetachedSensors : nullptr);
+    return _entity().try_get<MobSensorStateComponent>();
 }
 
 void MobActor::_tickEntitySensor(ServerNetworkHandler &owner) {
@@ -913,12 +912,12 @@ void MobActor::_tickSpellEffects() {
 
 void MobActor::_tickTimer(ServerNetworkHandler &owner) {
     const auto *source = _component(ComponentId::Timer);
-    const auto entity = getLevelEntity();
-    auto *state = entity ? entity.try_get<MobTimerComponent>() : &mDetachedTimer;
+    const auto entity = _entity();
+    auto *state = entity.try_get<MobTimerComponent>();
     if (source == nullptr) {
         if (state != nullptr) {
             state->mSource = nullptr;
-            if (entity && !state->mLoaded)
+            if (!state->mLoaded)
                 entity.remove<MobTimerComponent>();
         }
         return;
@@ -1001,118 +1000,61 @@ void MobActor::_tickBreakBlocks(ServerNetworkHandler &owner) {
     }
 }
 
-void MobActor::_transferLevelEntityState(entt::handle destination) const {
-    ServerActor::_transferLevelEntityState(destination);
-    destination.emplace<MobBreedingStateComponent>(_breedingState());
+void MobActor::_copyComponentsTo(entt::handle destination) const {
+    ServerActor::_copyComponentsTo(destination);
+    const auto source = _entity();
+    destination.emplace<MobBreedingStateComponent>(*mBreedingState);
     destination.emplace<MobTamingStateComponent>(*mTamingState);
     destination.emplace<MobBreathingComponent>(*mBreathing);
-    const auto source = getLevelEntity();
-    destination.emplace<MobDefinitionComponent>(
-            source ? source.get<MobDefinitionComponent>().mState : mDetachedDefinitionState);
-    if (mGoalSelector != nullptr) {
-        const auto &selector = source ? source.get<GoalSelectorComponent>().mSelector : mDetachedGoalSelector;
-        destination.emplace<GoalSelectorComponent>(selector);
-    }
-    destination.emplace<MobMovementControlComponent>(
-            source ? source.get<MobMovementControlComponent>().mControls : mDetachedMovementControls);
-    const auto *sensors = source ? source.try_get<MobSensorStateComponent>()
-                                 : (mDetachedSensors ? &*mDetachedSensors : nullptr);
-    if (sensors != nullptr)
+    destination.emplace<MobDefinitionComponent>(source.get<MobDefinitionComponent>());
+    if (const auto *selector = source.try_get<GoalSelectorComponent>())
+        destination.emplace<GoalSelectorComponent>(*selector);
+    destination.emplace<MobMovementControlComponent>(source.get<MobMovementControlComponent>());
+    if (const auto *sensors = source.try_get<MobSensorStateComponent>())
         destination.emplace<MobSensorStateComponent>(*sensors);
-    const auto *state = source ? source.try_get<DamageOverTimeComponent>() : &mDetachedDamageOverTime;
+    const auto *state = source.try_get<DamageOverTimeComponent>();
     if (state != nullptr && state->mSource != nullptr)
         destination.emplace<DamageOverTimeComponent>(*state);
-    const auto *timer = source ? source.try_get<MobTimerComponent>() : &mDetachedTimer;
+    const auto *timer = source.try_get<MobTimerComponent>();
     if (timer != nullptr && (timer->mSource != nullptr || timer->mLoaded))
         destination.emplace<MobTimerComponent>(*timer);
-    const auto *scheduler = source ? source.try_get<MobSchedulerComponent>() : &mDetachedScheduler;
+    const auto *scheduler = source.try_get<MobSchedulerComponent>();
     if (scheduler != nullptr && scheduler->mSource != nullptr)
         destination.emplace<MobSchedulerComponent>(*scheduler);
-    const auto *attackCooldown = source ? source.try_get<MobAttackCooldownComponent>() : &mDetachedAttackCooldown;
+    const auto *attackCooldown = source.try_get<MobAttackCooldownComponent>();
     if (attackCooldown != nullptr && attackCooldown->mSource != nullptr)
         destination.emplace<MobAttackCooldownComponent>(*attackCooldown);
     if (const auto spawner = _findEntitySpawner())
         destination.emplace<MobEntitySpawnerComponent>(spawner);
-    const auto *aura = source ? source.try_get<MobEffectAuraStateComponent>() : &mDetachedEffectAura;
+    const auto *aura = source.try_get<MobEffectAuraStateComponent>();
     if (aura != nullptr && aura->mNextTick)
         destination.emplace<MobEffectAuraStateComponent>(*aura);
-    const auto *teleport = source ? source.try_get<MobTeleportStateComponent>()
-                                   : (mDetachedTeleport ? &*mDetachedTeleport : nullptr);
-    if (teleport != nullptr)
+    if (const auto *teleport = source.try_get<MobTeleportStateComponent>())
         destination.emplace<MobTeleportStateComponent>(*teleport);
     destination.emplace<MobEquipmentComponent>(_equipmentState());
-    const auto *equipmentChanged =
-            source ? source.try_get<MobEquipmentChangedComponent>() : &mDetachedEquipmentChanged;
+    const auto *equipmentChanged = source.try_get<MobEquipmentChangedComponent>();
     if (equipmentChanged != nullptr && equipmentChanged->mItems != nullptr)
         destination.emplace<MobEquipmentChangedComponent>(*equipmentChanged);
 }
 
-void MobActor::_commitLevelEntityState() noexcept {
-    ServerActor::_commitLevelEntityState();
-    mBreedingState = &getLevelEntity().get<MobBreedingStateComponent>();
-    mTamingState = &getLevelEntity().get<MobTamingStateComponent>();
-    mDetachedTamingState = {};
-    mDetachedEquipment = {};
-    mDetachedEquipmentChanged = {};
-    mBreathing = &getLevelEntity().get<MobBreathingComponent>();
-    mDetachedDefinitionState.reset();
-    mDetachedGoalSelector.reset();
-    mDetachedMovementControls.reset();
-    mDetachedEntitySpawner.reset();
-    mDetachedTimer = {};
-    mDetachedScheduler = {};
-    mDetachedAttackCooldown = {};
-    mDetachedSensors.reset();
-    mDetachedEffectAura = {};
-    mDetachedTeleport.reset();
-}
-
-void MobActor::_detachLevelEntityState() noexcept {
-    ServerActor::_detachLevelEntityState();
-    mDetachedTamingState = std::move(*mTamingState);
-    mTamingState = &mDetachedTamingState;
-    mDetachedBreedingState = *mBreedingState;
-    mBreedingState = &mDetachedBreedingState;
-    mDetachedBreathing = *mBreathing;
-    mBreathing = &mDetachedBreathing;
-    const auto source = getLevelEntity();
-    mDetachedDefinitionState = source.get<MobDefinitionComponent>().mState;
-    if (mGoalSelector != nullptr)
-        mDetachedGoalSelector = source.get<GoalSelectorComponent>().mSelector;
-    mDetachedMovementControls = source.get<MobMovementControlComponent>().mControls;
-    if (auto *sensors = source.try_get<MobSensorStateComponent>())
-        mDetachedSensors.emplace(std::move(*sensors));
-    mDetachedEntitySpawner = _findEntitySpawner();
-    const auto *aura = source.try_get<MobEffectAuraStateComponent>();
-    mDetachedEffectAura = aura == nullptr ? MobEffectAuraStateComponent{} : *aura;
-    const auto *teleport = source.try_get<MobTeleportStateComponent>();
-    mDetachedTeleport = teleport == nullptr ? std::nullopt : std::optional(*teleport);
-    const auto *timer = source.try_get<MobTimerComponent>();
-    mDetachedTimer = timer == nullptr ? MobTimerComponent{} : *timer;
-    const auto *scheduler = source.try_get<MobSchedulerComponent>();
-    mDetachedScheduler = scheduler == nullptr ? MobSchedulerComponent{} : *scheduler;
-    const auto *attackCooldown = source.try_get<MobAttackCooldownComponent>();
-    mDetachedAttackCooldown = attackCooldown == nullptr ? MobAttackCooldownComponent{} : *attackCooldown;
-    const auto *state = source.try_get<DamageOverTimeComponent>();
-    mDetachedDamageOverTime = state == nullptr ? DamageOverTimeComponent{} : *state;
-    mDetachedEquipment = source.get<MobEquipmentComponent>();
-    const auto *equipmentChanged = source.try_get<MobEquipmentChangedComponent>();
-    mDetachedEquipmentChanged = equipmentChanged == nullptr ? MobEquipmentChangedComponent{} : *equipmentChanged;
+void MobActor::_bindComponents() noexcept {
+    ServerActor::_bindComponents();
+    const auto entity = _entity();
+    mBreedingState = &entity.get<MobBreedingStateComponent>();
+    mTamingState = &entity.get<MobTamingStateComponent>();
+    mBreathing = &entity.get<MobBreathingComponent>();
 }
 
 void MobActor::_tickDamageOverTime(ServerNetworkHandler &owner) {
     const auto *source = _component(ComponentId::DamageOverTime);
-    const auto entity = getLevelEntity();
+    const auto entity = _entity();
     if (source == nullptr) {
-        if (!entity)
-            mDetachedDamageOverTime = {};
-        else if (entity.all_of<DamageOverTimeComponent>())
-            entity.remove<DamageOverTimeComponent>();
+        entity.remove<DamageOverTimeComponent>();
         return;
     }
 
     const auto &fields = std::get<EntityDefinitions::DamageOverTime>(source->mFields);
-    auto &state = entity ? entity.get_or_emplace<DamageOverTimeComponent>() : mDetachedDamageOverTime;
+    auto &state = entity.get_or_emplace<DamageOverTimeComponent>();
     if (state.mSource != source) {
         state.mSource = source;
         state.mHurtCountdown = hurtIntervalTicks(fields);
@@ -1129,13 +1071,11 @@ void MobActor::_tickDamageOverTime(ServerNetworkHandler &owner) {
 
 void MobActor::_tickScheduler(ServerNetworkHandler &owner) {
     const auto *source = _component(ComponentId::Scheduler);
-    const auto entity = getLevelEntity();
-    auto *state = entity ? entity.try_get<MobSchedulerComponent>() : &mDetachedScheduler;
+    const auto entity = _entity();
+    auto *state = entity.try_get<MobSchedulerComponent>();
     if (source == nullptr) {
-        if (entity && state != nullptr)
+        if (state != nullptr)
             entity.remove<MobSchedulerComponent>();
-        else if (!entity)
-            mDetachedScheduler = {};
         return;
     }
     if (state == nullptr)
@@ -1168,16 +1108,13 @@ void MobActor::_tickScheduler(ServerNetworkHandler &owner) {
 
 void MobActor::_tickAttackCooldown(ServerNetworkHandler &owner) {
     const auto *source = _component(ComponentId::AttackCooldown);
-    const auto entity = getLevelEntity();
+    const auto entity = _entity();
     if (source == nullptr) {
-        if (!entity)
-            mDetachedAttackCooldown = {};
-        else if (entity.all_of<MobAttackCooldownComponent>())
-            entity.remove<MobAttackCooldownComponent>();
+        entity.remove<MobAttackCooldownComponent>();
         return;
     }
 
-    auto &state = entity ? entity.get_or_emplace<MobAttackCooldownComponent>() : mDetachedAttackCooldown;
+    auto &state = entity.get_or_emplace<MobAttackCooldownComponent>();
     const auto &fields = std::get<EntityDefinitions::AttackCooldown>(source->mFields);
     if (state.mSource != source) {
         const float minimum = fields.mMinimumSeconds;
@@ -1474,13 +1411,11 @@ Container *MobActor::getEntityContainer() {
 }
 
 MobEquipmentComponent &MobActor::_equipmentState() {
-    const auto entity = getLevelEntity();
-    return entity ? entity.get<MobEquipmentComponent>() : mDetachedEquipment;
+    return _entity().get<MobEquipmentComponent>();
 }
 
 const MobEquipmentComponent &MobActor::_equipmentState() const {
-    const auto entity = getLevelEntity();
-    return entity ? entity.get<MobEquipmentComponent>() : mDetachedEquipment;
+    return _entity().get<MobEquipmentComponent>();
 }
 
 int MobActor::getInventoryStrength() const {
@@ -1574,20 +1509,12 @@ void MobActor::_tickTransformation(ServerNetworkHandler &owner) {
 }
 
 std::shared_ptr<MobEntitySpawner> MobActor::_findEntitySpawner() const {
-    const auto entity = getLevelEntity();
-    if (!entity)
-        return mDetachedEntitySpawner;
-
-    const auto *component = entity.try_get<MobEntitySpawnerComponent>();
+    const auto *component = _entity().try_get<MobEntitySpawnerComponent>();
     return component == nullptr ? nullptr : component->mState;
 }
 
 void MobActor::_storeEntitySpawner(const std::shared_ptr<MobEntitySpawner> &state) {
-    const auto entity = getLevelEntity();
-    if (entity)
-        entity.emplace<MobEntitySpawnerComponent>(state);
-    else
-        mDetachedEntitySpawner = state;
+    _entity().emplace_or_replace<MobEntitySpawnerComponent>(state);
 }
 
 bool MobActor::_tickInstantDespawn(ServerNetworkHandler &owner) {
@@ -3075,9 +3002,7 @@ void MobActor::removeComponentGroup(const std::string &group) {
     const json::Value *definedGroups = definition == nullptr ? nullptr : definition->get("component_groups");
     const json::Value *removed = definedGroups == nullptr ? nullptr : definedGroups->get(group);
     if (removed != nullptr && removed->get(TIMER_COMPONENT) != nullptr) {
-        const auto entity = getLevelEntity();
-        auto *timer = entity ? entity.try_get<MobTimerComponent>() : &mDetachedTimer;
-        if (timer != nullptr)
+        if (auto *timer = _entity().try_get<MobTimerComponent>())
             timer->mSource = nullptr;
     }
 }
@@ -3200,8 +3125,7 @@ Tag MobActor::saveNbt() const {
     data.putByte("Sheared", getComponent("minecraft:is_sheared") != nullptr ? 1 : 0);
     data.putInt("InLove", breeding.mLoveTicks);
     data.putInt(TAG_TEMPER, mTamingState->mTemper);
-    const auto entity = getLevelEntity();
-    const auto *timer = entity ? entity.try_get<MobTimerComponent>() : &mDetachedTimer;
+    const auto *timer = _entity().try_get<MobTimerComponent>();
     if (timer != nullptr && (timer->mSource != nullptr || timer->mLoaded)) {
         data.putLong(TAG_TIMER_STAMP, timer->mStamp);
         data.putByte(TAG_TIMER_EXECUTED, timer->mExecuted ? 1 : 0);
@@ -3242,8 +3166,8 @@ void MobActor::loadNbt(const Tag &data) {
     mAngerLevel.load(data);
 
     mSpawnEvent = data.getString(TAG_SPAWN_EVENT, mSpawnEvent);
-    const auto entity = getLevelEntity();
-    auto *timer = entity ? entity.try_get<MobTimerComponent>() : &mDetachedTimer;
+    const auto entity = _entity();
+    auto *timer = entity.try_get<MobTimerComponent>();
     const bool timerLoaded = data.contains(TAG_TIMER_STAMP);
     if (timerLoaded && timer == nullptr)
         timer = &entity.emplace<MobTimerComponent>();
