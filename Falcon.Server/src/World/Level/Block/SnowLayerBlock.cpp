@@ -71,22 +71,6 @@ namespace {
         return (isSnowLayer(support) && !isFullLayer(support)) || BlockPrecipitation::isSnowloggable(support);
     }
 
-    // the layers stacked from the block down, a snow block counting 8: the game looks `blocks` blocks further down
-    // at most
-    int snowDepth(Level &level, Vector3i position, int blocks) {
-        int depth = 0;
-        for (int block = 0; block <= blocks; ++block, --position.y) {
-            const BlockState *state = level.peekBlockPtr(position.x, position.y, position.z);
-            if (state != nullptr && isSnowLayer(*state))
-                depth += heightOf(*state) + 1;
-            else if (state != nullptr && state->mName == BlockNames::SNOW)
-                depth += SNOW_BLOCK_LAYERS;
-            else
-                break;
-        }
-        return depth;
-    }
-
     // the weather melts snow above the biome's snow_accumulation minimum where it isn't snowing, or in a warm biome
     bool meltsInWeather(Level &level, const Vector3i &position) {
         if (!level.getGameRules().getBool("doweathercycle") || RandomTickSystem::nextInt(WEATHER_MELT_CHANCE) != 0)
@@ -99,7 +83,7 @@ namespace {
             return false;
 
         const int minimum = PrecipitationSystem::getSnowAccumulationMinimum(level, position);
-        return minimum <= 0 || snowDepth(level, position, minimum + 1) > minimum;
+        return minimum <= 0 || SnowLayerBlock::getSnowDepth(level, position, minimum + 1) > minimum;
     }
 
     // true when the layer melted away: the plant it covered takes its place again
@@ -197,6 +181,20 @@ bool SnowLayerBlock::canRestOn(const BlockState &below) {
     if (VanillaBlocks::getAs<SlabBlock>(below.mName) != nullptr)
         return SlabBlock::isTopSlab(below);
     return VanillaBlocks::getAs<StairsBlock>(below.mName) != nullptr && below.mStates.getBool("upside_down_bit");
+}
+
+int SnowLayerBlock::getSnowDepth(Level &level, Vector3i position, int blocks) {
+    int depth = 0;
+    for (int block = 0; block <= blocks; ++block, --position.y) {
+        const BlockState *state = level.peekBlockPtr(position.x, position.y, position.z);
+        if (state != nullptr && isSnowLayer(*state))
+            depth += heightOf(*state) + 1;
+        else if (state != nullptr && state->mName == BlockNames::SNOW)
+            depth += SNOW_BLOCK_LAYERS;
+        else
+            break;
+    }
+    return depth;
 }
 
 bool SnowLayerBlock::matches(const std::string &identifier) {

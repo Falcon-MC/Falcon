@@ -10,8 +10,12 @@ public:
 
     static bool matches(const std::string &identifier);
 
-    // whether a layer can rest on `below`: the game checks it before placing or forming one
+    // whether a layer can rest on `below`: the game checks it before placing a layer
     static bool canRestOn(const BlockState &below);
+
+    // the layers stacked from the block down, a snow block counting 8: the game looks `blocks` blocks further down
+    // at most
+    static int getSnowDepth(Level &level, Vector3i position, int blocks);
 
     bool canBeReplaced(const BlockState &state) const override;
 
