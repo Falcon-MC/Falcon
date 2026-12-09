@@ -10,6 +10,8 @@ void ClientboundUpdateSoundDataPacket::write(BinaryStream &stream, const PacketC
         writeEveryUpdate(stream);
         return;
     }
+    // a tagged variant: its index, then each alternative's own type tag
+    stream.putUnsignedVarInt((uint32_t) mType);
     stream.putByte((unsigned char) mType);
 
     switch (mType) {
@@ -20,8 +22,8 @@ void ClientboundUpdateSoundDataPacket::write(BinaryStream &stream, const PacketC
             stream.putLFloat(mPitch.mPitch);
             break;
         case SoundDataUpdateType::Fade:
-            stream.putLFloat(mFade.mTargetVolume);
             stream.putLFloat(mFade.mDuration);
+            stream.putLFloat(mFade.mTargetVolume);
             break;
         case SoundDataUpdateType::SeekTo:
             stream.putLFloat(mSeekTo.mSeconds);
@@ -37,6 +39,7 @@ void ClientboundUpdateSoundDataPacket::read(ReadOnlyBinaryStream &stream, const 
         readEveryUpdate(stream);
         return;
     }
+    stream.getUnsignedVarInt();
     mType = (SoundDataUpdateType) stream.getByte();
 
     switch (mType) {
@@ -47,8 +50,8 @@ void ClientboundUpdateSoundDataPacket::read(ReadOnlyBinaryStream &stream, const 
             mPitch.mPitch = stream.getLFloat();
             break;
         case SoundDataUpdateType::Fade:
-            mFade.mTargetVolume = stream.getLFloat();
             mFade.mDuration = stream.getLFloat();
+            mFade.mTargetVolume = stream.getLFloat();
             break;
         case SoundDataUpdateType::SeekTo:
             mSeekTo.mSeconds = stream.getLFloat();
