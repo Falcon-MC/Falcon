@@ -8,6 +8,7 @@
 #include "Network/Handler/BlockActionHandler.h"
 #include "World/Actor/AI/Control/BodyControl.h"
 #include "World/Actor/AI/Goal/BehaviorGoals.h"
+#include "World/Actor/Component/OnEquipmentChangedComponent.h"
 #include "World/Actor/Component/GoalSelectorComponent.h"
 #include "World/Actor/Component/MobMovementControlComponent.h"
 #include "World/Actor/AI/Goal/BehaviorItems.h"
@@ -19,6 +20,7 @@
 #include "World/Actor/Definition/Molang.h"
 #include "World/Actor/Mob/Hostile/WitherActor.h"
 #include "World/Actor/Mob/MobEntitySpawner.h"
+#include "World/Actor/Component/SpawnActorComponent.h"
 #include "World/Actor/Movement/BuoyancySystem.h"
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -342,8 +344,10 @@ MobActor::MobActor(uint64_t runtimeId, const std::string &identifier)
                   _entity().emplace<MobMovementControlComponent>(std::make_shared<MobMovementControls>()).mControls.get()),
           mEquipment(&_entity().emplace<ActorEquipmentComponent>()) {
     const entt::handle entity = _entity();
-    mBreedingState = &entity.emplace<MobBreedingStateComponent>();
-    mTamingState = &entity.emplace<MobTamingStateComponent>();
+    mBreedableComponent = &entity.emplace<BreedableComponent>();
+    mAgeableComponent = &entity.emplace<AgeableComponent>();
+    mSitComponent = &entity.emplace<SitComponent>();
+    mMountTamingComponent = &entity.emplace<MountTamingComponent>();
     mBreathing = &entity.emplace<MobBreathingComponent>();
     _addKind<MobFlagComponent>();
 }
@@ -529,7 +533,7 @@ void MobActor::_setFlag(ServerNetworkHandler &owner, ActorFlag flag, bool value)
 }
 
 void MobActor::_tickLifecycle(ServerNetworkHandler &owner) {
-    int32_t &breedCooldown = _breedingState().mBreedCooldown;
+    int32_t &breedCooldown = mBreedableComponent->mBreedCooldown;
     if (breedCooldown > 0)
         --breedCooldown;
 
@@ -539,7 +543,7 @@ void MobActor::_tickLifecycle(ServerNetworkHandler &owner) {
     if (isTamed() && owner.getCurrentTick() % OWNER_SYNC_INTERVAL == 0)
         _syncOwner(owner);
 
-    int32_t &loveTicks = _breedingState().mLoveTicks;
+    int32_t &loveTicks = mBreedableComponent->mLoveTicks;
     if (loveTicks > 0 && --loveTicks == 0)
         _setFlag(owner, ActorFlag::InLove, false);
 
@@ -547,7 +551,7 @@ void MobActor::_tickLifecycle(ServerNetworkHandler &owner) {
     if (ageable == nullptr || _component(ComponentId::IsBaby) == nullptr)
         return;
 
-    int32_t &ageTicks = _breedingState().mAgeTicks;
+    int32_t &ageTicks = mAgeableComponent->mAgeTicks;
     if (++ageTicks < (int32_t) ageable->mDurationTicks)
         return;
 
@@ -1004,8 +1008,10 @@ void MobActor::_tickBreakBlocks(ServerNetworkHandler &owner) {
 void MobActor::_copyComponentsTo(entt::handle destination) const {
     ServerActor::_copyComponentsTo(destination);
     const auto source = _entity();
-    destination.emplace<MobBreedingStateComponent>(*mBreedingState);
-    destination.emplace<MobTamingStateComponent>(*mTamingState);
+    destination.emplace<BreedableComponent>(*mBreedableComponent);
+    destination.emplace<AgeableComponent>(*mAgeableComponent);
+    destination.emplace<SitComponent>(*mSitComponent);
+    destination.emplace<MountTamingComponent>(*mMountTamingComponent);
     destination.emplace<MobBreathingComponent>(*mBreathing);
     destination.emplace<MobDefinitionComponent>(source.get<MobDefinitionComponent>());
     if (const auto *selector = source.try_get<GoalSelectorComponent>())
@@ -1026,23 +1032,25 @@ void MobActor::_copyComponentsTo(entt::handle destination) const {
     if (attackCooldown != nullptr && attackCooldown->mSource != nullptr)
         destination.emplace<MobAttackCooldownComponent>(*attackCooldown);
     if (const auto spawner = _findEntitySpawner())
-        destination.emplace<MobEntitySpawnerComponent>(spawner);
+        destination.emplace<SpawnActorComponent>(spawner);
     const auto *aura = source.try_get<MobEffectAuraStateComponent>();
     if (aura != nullptr && aura->mNextTick)
         destination.emplace<MobEffectAuraStateComponent>(*aura);
     if (const auto *teleport = source.try_get<MobTeleportStateComponent>())
         destination.emplace<MobTeleportStateComponent>(*teleport);
     destination.emplace<ActorEquipmentComponent>(*mEquipment);
-    const auto *equipmentChanged = source.try_get<MobEquipmentChangedComponent>();
+    const auto *equipmentChanged = source.try_get<OnEquipmentChangedComponent>();
     if (equipmentChanged != nullptr && equipmentChanged->mItems != nullptr)
-        destination.emplace<MobEquipmentChangedComponent>(*equipmentChanged);
+        destination.emplace<OnEquipmentChangedComponent>(*equipmentChanged);
 }
 
 void MobActor::_bindComponents() noexcept {
     ServerActor::_bindComponents();
     const auto entity = _entity();
-    mBreedingState = &entity.get<MobBreedingStateComponent>();
-    mTamingState = &entity.get<MobTamingStateComponent>();
+    mBreedableComponent = &entity.get<BreedableComponent>();
+    mAgeableComponent = &entity.get<AgeableComponent>();
+    mSitComponent = &entity.get<SitComponent>();
+    mMountTamingComponent = &entity.get<MountTamingComponent>();
     mBreathing = &entity.get<MobBreathingComponent>();
     mEquipment = &entity.get<ActorEquipmentComponent>();
 }
@@ -1503,12 +1511,12 @@ void MobActor::_tickTransformation(ServerNetworkHandler &owner) {
 }
 
 std::shared_ptr<MobEntitySpawner> MobActor::_findEntitySpawner() const {
-    const auto *component = _entity().try_get<MobEntitySpawnerComponent>();
+    const auto *component = _entity().try_get<SpawnActorComponent>();
     return component == nullptr ? nullptr : component->mState;
 }
 
 void MobActor::_storeEntitySpawner(const std::shared_ptr<MobEntitySpawner> &state) {
-    _entity().emplace_or_replace<MobEntitySpawnerComponent>(state);
+    _entity().emplace_or_replace<SpawnActorComponent>(state);
 }
 
 bool MobActor::_tickInstantDespawn(ServerNetworkHandler &owner) {
@@ -1861,7 +1869,8 @@ bool MobActor::_tryFeedMount(ServerNetworkHandler &owner, const ItemStack &held,
             continue;
 
         const int32_t maximum = (int32_t) numberIn(tamemount, "max_temper", 100.0f);
-        mTamingState->mTemper = std::min(maximum, mTamingState->mTemper + (int32_t) numberIn(entry.get(), "temper_mod", 0.0f));
+        int32_t &temper = mMountTamingComponent->mTemper;
+        temper = std::min(maximum, temper + (int32_t) numberIn(entry.get(), "temper_mod", 0.0f));
         used = true;
         owner.playLevelSound(owner.getLevelFor(*this), "eat", getPosition(), getIdentifier());
         return true;
@@ -1989,13 +1998,14 @@ void MobActor::attemptMountTame(ServerNetworkHandler &owner, ServerPlayer &rider
         return;
 
     const int32_t maximum = (int32_t) numberIn(tamemount, "max_temper", 100.0f);
-    if (maximum > 0 && std::uniform_int_distribution<int32_t>(0, maximum - 1)(lifecycleRandom()) < mTamingState->mTemper) {
+    int32_t &temper = mMountTamingComponent->mTemper;
+    if (maximum > 0 && std::uniform_int_distribution<int32_t>(0, maximum - 1)(lifecycleRandom()) < temper) {
         tameTo(owner, rider, TAMEMOUNT_COMPONENT, true);
         return;
     }
 
     const int32_t modifier = (int32_t) numberIn(tamemount, "attempt_temper_mod", (float) DEFAULT_TEMPER_ATTEMPT_MOD);
-    mTamingState->mTemper = std::min(maximum, mTamingState->mTemper + modifier);
+    temper = std::min(maximum, temper + modifier);
     RideSystem::dismount(owner, rider, false);
     getRideControl().mRearingTicks = TAME_FAILED_REARING_TICKS;
     _setFlag(owner, ActorFlag::Rearing, true);
@@ -2041,14 +2051,14 @@ bool MobActor::_tryInteract(ServerNetworkHandler &owner, ServerPlayer &player) {
             if (takesItem && carried.isAir() && !held.isAir()) {
                 held.mCount = 1;
                 getEquipment().setSlot(MobEquipment::MAINHAND, std::move(held));
-                mTamingState->mOwnerId = player.getUniqueId();
-                mTamingState->mLegacyOwnerName.clear();
+                mOwnerId = player.getUniqueId();
+                mLegacyOwnerName.clear();
                 setPersistent(true);
                 player.consumeOneHeldItem();
             } else if (givesItem && !carried.isAir() && held.isAir()) {
                 getEquipment().setSlot(MobEquipment::MAINHAND, ItemStack::air());
-                mTamingState->mOwnerId = NO_OWNER;
-                mTamingState->mLegacyOwnerName.clear();
+                mOwnerId = NO_OWNER;
+                mLegacyOwnerName.clear();
                 _givePlayerItem(owner, player, std::move(carried));
                 getEquipment().dropInventory(owner, owner.getLevelFor(*this), getPosition());
             } else {
@@ -2356,8 +2366,8 @@ bool MobActor::tameTo(ServerNetworkHandler &owner, Actor &tamer, const char *com
             return false;
     }
 
-    mTamingState->mOwnerId = tamer.getUniqueId();
-    mTamingState->mLegacyOwnerName.clear();
+    mOwnerId = tamer.getUniqueId();
+    mLegacyOwnerName.clear();
     setPersistent(true);
     _setFlag(owner, ActorFlag::Tamed, true);
     _syncOwner(owner);
@@ -2374,7 +2384,7 @@ bool MobActor::tameWithoutOwner(ServerNetworkHandler &owner, const char *compone
     if (settings == nullptr || isTamed())
         return false;
 
-    mTamingState->mOwnerless = true;
+    mOwnerless = true;
     setPersistent(true);
     _setFlag(owner, ActorFlag::Tamed, true);
     if (showEffects)
@@ -2390,7 +2400,7 @@ bool MobActor::_tryFeedBaby(ServerNetworkHandler &owner, const ItemStack &held, 
         return false;
 
     used = true;
-    _breedingState().mAgeTicks += (int32_t) (ageable->mDurationTicks * DEFAULT_FEED_GROWTH);
+    mAgeableComponent->mAgeTicks += (int32_t) (ageable->mDurationTicks * DEFAULT_FEED_GROWTH);
     owner.broadcastActorEvent(*this, EntityEventType::BabyAge);
     return true;
 }
@@ -2398,14 +2408,14 @@ bool MobActor::_tryFeedBaby(ServerNetworkHandler &owner, const ItemStack &held, 
 bool MobActor::_tryStartLove(ServerNetworkHandler &owner, const ItemStack &held, bool &used) {
     const auto *breedable = getBreedable();
     if (breedable == nullptr || _component(ComponentId::IsBaby) != nullptr || isInLove()
-        || _breedingState().mBreedCooldown > 0 || !breedable->mBreedItems.contains(held))
+        || mBreedableComponent->mBreedCooldown > 0 || !breedable->mBreedItems.contains(held))
         return false;
 
     if ((breedable->mRequireTame && !isTamed()) || (breedable->mRequireFullHealth && getHealth() < getMaxHealth()))
         return false;
 
     used = true;
-    _breedingState().mLoveTicks = LOVE_TICKS;
+    mBreedableComponent->mLoveTicks = LOVE_TICKS;
     _setFlag(owner, ActorFlag::InLove, true);
     owner.broadcastActorEvent(*this, EntityEventType::InLoveHearts);
     return true;
@@ -2415,8 +2425,8 @@ bool MobActor::_trySit(ServerNetworkHandler &owner, ServerPlayer &player) {
     if (getComponent("minecraft:sittable") == nullptr || !isOwnedBy(player))
         return false;
 
-    mTamingState->mSitting = !mTamingState->mSitting;
-    _setFlag(owner, ActorFlag::Sitting, mTamingState->mSitting);
+    mSitComponent->mSitting = !mSitComponent->mSitting;
+    _setFlag(owner, ActorFlag::Sitting, mSitComponent->mSitting);
     return true;
 }
 
@@ -2534,7 +2544,7 @@ void MobActor::inheritOwner(ServerNetworkHandler &owner, const MobActor &firstPa
     if (parent.getOwnerId() == NO_OWNER || isTamed())
         return;
 
-    mTamingState->mOwnerId = parent.getOwnerId();
+    mOwnerId = parent.getOwnerId();
     setPersistent(true);
     _setFlag(owner, ActorFlag::Tamed, true);
     _syncOwner(owner);
@@ -2602,9 +2612,8 @@ void MobActor::inheritVariant(const MobActor &firstParent, const MobActor &secon
 }
 
 void MobActor::finishBreeding(ServerNetworkHandler &owner) {
-    MobBreedingStateComponent &breeding = _breedingState();
-    breeding.mLoveTicks = 0;
-    breeding.mBreedCooldown = BREED_COOLDOWN_TICKS;
+    mBreedableComponent->mLoveTicks = 0;
+    mBreedableComponent->mBreedCooldown = BREED_COOLDOWN_TICKS;
     _setFlag(owner, ActorFlag::InLove, false);
 }
 
@@ -2758,11 +2767,11 @@ void MobActor::_appendDefinitionData(EntityDataMap &metadata) const {
     if (MobEconomy::isTrader(*this))
         mEconomy.appendMetadata(metadata);
 
-    if (mTamingState->mOwnerId != NO_OWNER) {
+    if (mOwnerId != NO_OWNER) {
         EntityDataEntry entry;
         entry.mId = ActorFlags::OWNER_DATA_ID;
         entry.mFormat = EntityDataFormat::Long;
-        entry.mLongValue = mTamingState->mOwnerId;
+        entry.mLongValue = mOwnerId;
         metadata.mEntries.push_back(entry);
     }
 }
@@ -2797,25 +2806,25 @@ void MobActor::fillSpawnMetadata(EntityDataMap &metadata) const {
 }
 
 void MobActor::_syncOwner(ServerNetworkHandler &owner) {
-    if (mTamingState->mOwnerId == NO_OWNER && !mTamingState->mLegacyOwnerName.empty()) {
+    if (mOwnerId == NO_OWNER && !mLegacyOwnerName.empty()) {
         for (auto &entry: owner.getPlayers()) {
-            if (entry.second.isSpawned() && entry.second.getName() == mTamingState->mLegacyOwnerName) {
-                mTamingState->mOwnerId = entry.second.getUniqueId();
-                mTamingState->mLegacyOwnerName.clear();
+            if (entry.second.isSpawned() && entry.second.getName() == mLegacyOwnerName) {
+                mOwnerId = entry.second.getUniqueId();
+                mLegacyOwnerName.clear();
                 break;
             }
         }
     }
 
-    if (mTamingState->mOwnerId == mTamingState->mSyncedOwnerId)
+    if (mOwnerId == mSyncedOwnerId)
         return;
 
-    mTamingState->mSyncedOwnerId = mTamingState->mOwnerId;
+    mSyncedOwnerId = mOwnerId;
     EntityDataMap metadata;
     EntityDataEntry entry;
     entry.mId = ActorFlags::OWNER_DATA_ID;
     entry.mFormat = EntityDataFormat::Long;
-    entry.mLongValue = mTamingState->mOwnerId;
+    entry.mLongValue = mOwnerId;
     metadata.mEntries.push_back(entry);
     owner.sendActorMetadata(*this, metadata);
 }
@@ -3083,7 +3092,6 @@ float MobActor::getAttackDamage() const {
 
 Tag MobActor::saveNbt() const {
     Tag data = ServerActor::saveNbt();
-    const MobBreedingStateComponent &breeding = _breedingState();
 
     std::vector<Tag> definitions;
     definitions.push_back(Tag::ofString(DEFINITION_ADDED_PREFIX + getTypeId()));
@@ -3091,18 +3099,19 @@ Tag MobActor::saveNbt() const {
         definitions.push_back(Tag::ofString(DEFINITION_ADDED_PREFIX + group));
     data.put(TAG_DEFINITIONS, Tag::ofList(Tag::Type::String, std::move(definitions)));
     mAngerLevel.save(data);
-    data.putInt(TAG_AGE, breeding.mAgeTicks);
+    data.putInt(TAG_AGE, mAgeableComponent->mAgeTicks);
     // written only when set
     if (mActorVersion != 0)
         data.putInt(TAG_ACTOR_VERSION, mActorVersion);
-    data.putInt(TAG_BREED_COOLDOWN, breeding.mBreedCooldown);
-    data.putLong(TAG_OWNER, mTamingState->mOwnerId);
-    if (!mTamingState->mLegacyOwnerName.empty())
-        data.putString(TAG_TAMED_BY, mTamingState->mLegacyOwnerName);
+    data.putInt(TAG_BREED_COOLDOWN, mBreedableComponent->mBreedCooldown);
+    data.putLong(TAG_OWNER, mOwnerId);
+    if (!mLegacyOwnerName.empty())
+        data.putString(TAG_TAMED_BY, mLegacyOwnerName);
     const json::Value *idleSit = getComponent("minecraft:behavior.random_look_around_and_sit");
     const bool preservePose = idleSit != nullptr && flagIn(*idleSit, "continue_sitting_on_reload")
                               && getComponent("minecraft:sittable") == nullptr;
-    data.putByte(TAG_SITTING, (mTamingState->mSitting || (preservePose && getFlags().get(ActorFlag::Sitting))) ? 1 : 0);
+    const bool sitting = mSitComponent->mSitting || (preservePose && getFlags().get(ActorFlag::Sitting));
+    data.putByte(TAG_SITTING, sitting ? 1 : 0);
     data.putInt("Variant", getVariant());
     const auto *mark = getDefinitionVariant(ComponentId::MarkVariant);
     const auto *skin = getDefinitionVariant(ComponentId::SkinId);
@@ -3111,14 +3120,14 @@ Tag MobActor::saveNbt() const {
     data.putByte(TAG_COLOR, (int8_t) getColor());
     data.putByte("Color2", (int8_t) numberIn(getComponent("minecraft:color2"), "value", 0.0f));
     data.putByte("IsBaby", getComponent("minecraft:is_baby") != nullptr ? 1 : 0);
-    data.putByte("IsTamed", getComponent("minecraft:is_tamed") != nullptr || mTamingState->mOwnerless ? 1 : 0);
+    data.putByte("IsTamed", getComponent("minecraft:is_tamed") != nullptr || mOwnerless ? 1 : 0);
     data.putByte("Saddled", getComponent("minecraft:is_saddled") != nullptr ? 1 : 0);
     if (getComponent("minecraft:strength") != nullptr)
         data.putInt("Strength", getInventoryStrength());
     data.putByte("Chested", getComponent("minecraft:is_chested") != nullptr ? 1 : 0);
     data.putByte("Sheared", getComponent("minecraft:is_sheared") != nullptr ? 1 : 0);
-    data.putInt("InLove", breeding.mLoveTicks);
-    data.putInt(TAG_TEMPER, mTamingState->mTemper);
+    data.putInt("InLove", mBreedableComponent->mLoveTicks);
+    data.putInt(TAG_TEMPER, mMountTamingComponent->mTemper);
     const auto *timer = _entity().try_get<MobTimerComponent>();
     if (timer != nullptr && (timer->mSource != nullptr || timer->mLoaded)) {
         data.putLong(TAG_TIMER_STAMP, timer->mStamp);
@@ -3156,7 +3165,6 @@ Tag MobActor::saveNbt() const {
 
 void MobActor::loadNbt(const Tag &data) {
     ServerActor::loadNbt(data);
-    MobBreedingStateComponent &breeding = _breedingState();
     mAngerLevel.load(data);
 
     auto &spawnEvent = _definitionIdentifier().mInitEvent;
@@ -3174,20 +3182,18 @@ void MobActor::loadNbt(const Tag &data) {
         }
     }
 
-    breeding.mAgeTicks = data.getInt(TAG_AGE, 0);
+    mAgeableComponent->mAgeTicks = data.getInt(TAG_AGE, 0);
     mActorVersion = data.getInt(TAG_ACTOR_VERSION, 0);
-    breeding.mBreedCooldown = data.getInt(TAG_BREED_COOLDOWN, 0);
-    mTamingState->mOwnerId = data.getLong(TAG_OWNER, NO_OWNER);
-    mTamingState->mLegacyOwnerName = mTamingState->mOwnerId == NO_OWNER
-                                    ? data.getString(TAG_TAMED_BY, std::string()) : std::string();
+    mBreedableComponent->mBreedCooldown = data.getInt(TAG_BREED_COOLDOWN, 0);
+    mOwnerId = data.getLong(TAG_OWNER, NO_OWNER);
+    mLegacyOwnerName = mOwnerId == NO_OWNER ? data.getString(TAG_TAMED_BY, std::string()) : std::string();
     // the game keeps an ownerless tame only as IsTamed
-    mTamingState->mOwnerless = mTamingState->mOwnerId == NO_OWNER && mTamingState->mLegacyOwnerName.empty()
-                               && data.getByte("IsTamed", 0) != 0;
-    mTamingState->mSitting = data.getByte(TAG_SITTING, 0) != 0;
+    mOwnerless = mOwnerId == NO_OWNER && mLegacyOwnerName.empty() && data.getByte("IsTamed", 0) != 0;
+    mSitComponent->mSitting = data.getByte(TAG_SITTING, 0) != 0;
     if (data.contains(TAG_COLOR))
         mColor = (int32_t) data.getByte(TAG_COLOR, 0);
-    breeding.mLoveTicks = std::max(0, data.getInt("InLove", 0));
-    mTamingState->mTemper = data.getInt(TAG_TEMPER, 0);
+    mBreedableComponent->mLoveTicks = std::max(0, data.getInt("InLove", 0));
+    mMountTamingComponent->mTemper = data.getInt(TAG_TEMPER, 0);
     mLoadedStrength = data.getInt("Strength", -1);
     mTargetCaptainId = data.getLong(TAG_TARGET_CAPTAIN, 0);
     mEconomy.loadNbt(data);
@@ -3210,7 +3216,7 @@ void MobActor::loadNbt(const Tag &data) {
         mHasCarriedBlock = true;
     }
     getFlags().set(ActorFlag::Tamed, isTamed());
-    getFlags().set(ActorFlag::Sitting, mTamingState->mSitting);
+    getFlags().set(ActorFlag::Sitting, mSitComponent->mSitting);
     if (const auto spawner = _findEntitySpawner()) {
         spawner->loadNbt(data);
     } else {
@@ -3251,7 +3257,7 @@ void MobActor::loadNbt(const Tag &data) {
     const json::Value *idleSit = getComponent("minecraft:behavior.random_look_around_and_sit");
     if (idleSit != nullptr && flagIn(*idleSit, "continue_sitting_on_reload")
         && getComponent("minecraft:sittable") == nullptr)
-        mTamingState->mSitting = false;
+        mSitComponent->mSitting = false;
 }
 
 void MobActor::onDamaged(ServerNetworkHandler &owner, Actor *attacker) {
