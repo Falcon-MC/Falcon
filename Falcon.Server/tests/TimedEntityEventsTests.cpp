@@ -1,8 +1,10 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Scripting/BehaviorPackManager.h"
 #include "Server/ServerPaths.h"
+#include "World/Actor/Component/AttackCooldownComponent.h"
 #include "World/Actor/Component/MobEffectComponent.h"
-#include "World/Actor/Component/MobTimedEventsComponent.h"
+#include "World/Actor/Component/SchedulerComponent.h"
+#include "World/Actor/Component/TimerComponent.h"
 #include "World/Actor/Definition/LookedAtSensor.h"
 #include "World/Actor/Component/EntitySensorComponent.h"
 #include "World/Actor/Component/LookedAtComponent.h"
@@ -238,14 +240,14 @@ namespace {
         require(stamp == arena.mLevel.getWorldTick() + 4, "the timer did not use the fixed range minimum");
         cow.removeComponentGroup("waiting_mark");
         cow.moveToLevel(arena.mLevel);
-        require(cow.getLevelEntity().all_of<MobTimerComponent, MobSchedulerComponent>(),
+        require(cow.getLevelEntity().all_of<TimerComponent, SchedulerComponent>(),
                 "attachment did not materialize the detached states");
         {
             Level destination("timed-transfer", 1);
             destination.setWorldId(arena.mLevel.getWorldId());
             cow.moveToLevel(destination);
-            require(cow.getLevelEntity().get<MobTimerComponent>().mStamp == stamp, "transfer reset the timer");
-            require(cow.getLevelEntity().get<MobSchedulerComponent>().mScheduledEvent == 2,
+            require(cow.getLevelEntity().get<TimerComponent>().mStamp == stamp, "transfer reset the timer");
+            require(cow.getLevelEntity().get<SchedulerComponent>().mScheduledEvent == 2,
                     "transfer reset the active scheduler slot");
         }
         require(!cow.getLevelEntity(), "level teardown left a live handle");
@@ -335,7 +337,7 @@ namespace {
         arena.advance(cow, 1);
         cow.moveToLevel(arena.mLevel);
         const auto countdown = [&cow] {
-            return cow.getLevelEntity().get<MobAttackCooldownComponent>().mTicksRemaining;
+            return cow.getLevelEntity().get<AttackCooldownComponent>().mTicksRemaining;
         };
         require(countdown() == 4, "attachment did not preserve the detached countdown");
 
@@ -370,14 +372,14 @@ namespace {
         require(countdown() == 4, "removing an override did not restart the restored source");
         cow.removeComponentGroup("slow");
         arena.advance(cow, 1);
-        require(!cow.getLevelEntity().all_of<MobAttackCooldownComponent>(), "the inactive cooldown retained live state");
+        require(!cow.getLevelEntity().all_of<AttackCooldownComponent>(), "the inactive cooldown retained live state");
 
         CowActor reloaded(502, "test:cooldown");
         reloaded.loadNbt(saved);
         reloaded.setUniqueId(502);
         reloaded.moveToLevel(arena.mLevel);
         arena.advance(reloaded, 1);
-        require(reloaded.getLevelEntity().get<MobAttackCooldownComponent>().mTicksRemaining == 4,
+        require(reloaded.getLevelEntity().get<AttackCooldownComponent>().mTicksRemaining == 4,
                 "a fresh actor restored a transient cooldown from the save");
     }
 
@@ -403,7 +405,7 @@ namespace {
 
         cow.addComponentGroup("random");
         arena.advance(cow, 1);
-        const auto &random = cow.getLevelEntity().get<MobAttackCooldownComponent>();
+        const auto &random = cow.getLevelEntity().get<AttackCooldownComponent>();
         const auto &fields = std::get<EntityDefinitions::AttackCooldown>(random.mSource->mFields);
         require(fields.mMinimumSeconds == 0.2f && fields.mMaximumSeconds == 0.3f
                         && random.mTicksRemaining >= 3 && random.mTicksRemaining <= 5,
