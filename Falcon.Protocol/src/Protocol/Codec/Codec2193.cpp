@@ -19,6 +19,7 @@ namespace Codec2193 {
         capabilities.mEducationAgentCapabilities = false;
         capabilities.mSoundDataUpdateType = false;
         capabilities.mDiagnosticsOptionalFields = false;
+        capabilities.mCameraAimAssistOptionalFields = false;
         return capabilities;
     }
 
