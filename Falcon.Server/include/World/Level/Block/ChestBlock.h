@@ -9,9 +9,16 @@ class Level;
 
 class ChestBlock : public Block {
 public:
+    // the game pairs a chest only with a chest of its kind; every copper chest is one kind, at any stage, waxed or not
+    enum class Kind { Plain, Trapped, Copper };
+
     explicit ChestBlock(const Block &base);
 
     static bool matches(const std::string &identifier);
+
+    virtual Kind getKind() const {
+        return Kind::Plain;
+    }
 
     const char *getBlockActorId() const override;
 
