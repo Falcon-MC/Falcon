@@ -3192,11 +3192,9 @@ void MobActor::loadNbt(const Tag &data) {
     mActorVersion = data.getInt(TAG_ACTOR_VERSION, 0);
     mBreedableComponent->mBreedCooldown = data.getInt(TAG_BREED_COOLDOWN, 0);
     mOwnerId = data.getLong(TAG_OWNER, NO_OWNER);
-    mLegacyOwnerName = mOwnerId == NO_OWNER
-                                    ? data.getString(TAG_TAMED_BY, std::string()) : std::string();
+    mLegacyOwnerName = mOwnerId == NO_OWNER ? data.getString(TAG_TAMED_BY, std::string()) : std::string();
     // the game keeps an ownerless tame only as IsTamed
-    mOwnerless = mOwnerId == NO_OWNER && mLegacyOwnerName.empty()
-                               && data.getByte("IsTamed", 0) != 0;
+    mOwnerless = mOwnerId == NO_OWNER && mLegacyOwnerName.empty() && data.getByte("IsTamed", 0) != 0;
     mSitComponent->mSitting = data.getByte(TAG_SITTING, 0) != 0;
     if (data.contains(TAG_COLOR))
         mColor = (int32_t) data.getByte(TAG_COLOR, 0);
