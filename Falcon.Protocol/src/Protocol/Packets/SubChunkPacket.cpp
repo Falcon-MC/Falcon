@@ -4,8 +4,8 @@
 
 namespace {
 
-    // The height map is a fixed size grid, so a partially filled buffer would desync the stream
-    void writeHeightMap(BinaryStream &stream, HeightMapDataType type, const std::string &data, bool rows) {
+    // an optional 16x16 grid of signed bytes, [z][x]: a fixed size array, written without any count
+    void writeHeightMap(BinaryStream &stream, HeightMapDataType type, const std::string &data) {
         stream.putByte((unsigned char) type);
         stream.putOptionalPresent(!data.empty());
 
@@ -16,59 +16,16 @@ namespace {
             throw BinaryDataException("Height map must be exactly " +
                                       std::to_string(SubChunkData::HEIGHT_MAP_LENGTH) + " bytes");
         }
-
-        if (!rows) {
-            stream.put(data.data(), SubChunkData::HEIGHT_MAP_LENGTH);
-            return;
-        }
-
-        for (size_t offset = 0; offset < SubChunkData::HEIGHT_MAP_LENGTH;
-             offset += SubChunkData::HEIGHT_MAP_RUN_LENGTH) {
-            stream.putUnsignedVarInt((uint32_t) SubChunkData::HEIGHT_MAP_RUN_LENGTH);
-            stream.put(data.data() + offset, SubChunkData::HEIGHT_MAP_RUN_LENGTH);
-        }
+        stream.put(data.data(), SubChunkData::HEIGHT_MAP_LENGTH);
     }
 
-    struct HeightMapLayout {
-        bool optionalFlag;
-        bool runs;
-    };
-
-    constexpr HeightMapLayout HEIGHT_MAP_LAYOUTS[] = {
-            {true, true},
-            {false, false},
-            {true, false},
-            {false, true},
-    };
-
-    std::string readHeightMapBody(ReadOnlyBinaryStream &stream, bool runs) {
-        if (!runs)
-            return stream.get(SubChunkData::HEIGHT_MAP_LENGTH);
-
-        std::string data;
-        data.reserve(SubChunkData::HEIGHT_MAP_LENGTH);
-
-        for (size_t offset = 0; offset < SubChunkData::HEIGHT_MAP_LENGTH;
-             offset += SubChunkData::HEIGHT_MAP_RUN_LENGTH) {
-            const uint32_t runLength = stream.getUnsignedVarInt();
-            if (runLength != SubChunkData::HEIGHT_MAP_RUN_LENGTH) {
-                throw BinaryDataException("Height map run must be exactly " +
-                                          std::to_string(SubChunkData::HEIGHT_MAP_RUN_LENGTH) + " bytes");
-            }
-            data += stream.get(runLength);
-        }
-
-        return data;
-    }
-
-    std::string readHeightMap(ReadOnlyBinaryStream &stream, HeightMapDataType type, const HeightMapLayout &layout) {
-        const bool present = layout.optionalFlag ? stream.getOptionalPresent() : type == HeightMapDataType::HasData;
-        if (!present)
+    std::string readHeightMap(ReadOnlyBinaryStream &stream) {
+        if (!stream.getOptionalPresent())
             return {};
-        return readHeightMapBody(stream, layout.runs);
+        return stream.get(SubChunkData::HEIGHT_MAP_LENGTH);
     }
 
-    void writeSubChunk(BinaryStream &stream, const SubChunkData &subChunk, bool heightMapRows) {
+    void writeSubChunk(BinaryStream &stream, const SubChunkData &subChunk) {
         stream.putByte((unsigned char) (int8_t) subChunk.mPosition.x);
         stream.putByte((unsigned char) (int8_t) subChunk.mPosition.y);
         stream.putByte((unsigned char) (int8_t) subChunk.mPosition.z);
@@ -78,15 +35,15 @@ namespace {
         if (subChunk.mHasData)
             stream.putByteArray(subChunk.mData);
 
-        writeHeightMap(stream, subChunk.mHeightMapType, subChunk.mHeightMapData, heightMapRows);
-        writeHeightMap(stream, subChunk.mRenderHeightMapType, subChunk.mRenderHeightMapData, heightMapRows);
+        writeHeightMap(stream, subChunk.mHeightMapType, subChunk.mHeightMapData);
+        writeHeightMap(stream, subChunk.mRenderHeightMapType, subChunk.mRenderHeightMapData);
 
         stream.putOptionalPresent(subChunk.mHasBlobId);
         if (subChunk.mHasBlobId)
             stream.putLLong(subChunk.mBlobId);
     }
 
-    SubChunkData readSubChunk(ReadOnlyBinaryStream &stream, const HeightMapLayout &layout) {
+    SubChunkData readSubChunk(ReadOnlyBinaryStream &stream) {
         SubChunkData subChunk;
 
         const int8_t offsetX = (int8_t) stream.getByte();
@@ -100,10 +57,10 @@ namespace {
             subChunk.mData = stream.getByteArray();
 
         subChunk.mHeightMapType = (HeightMapDataType) stream.getByte();
-        subChunk.mHeightMapData = readHeightMap(stream, subChunk.mHeightMapType, layout);
+        subChunk.mHeightMapData = readHeightMap(stream);
 
         subChunk.mRenderHeightMapType = (HeightMapDataType) stream.getByte();
-        subChunk.mRenderHeightMapData = readHeightMap(stream, subChunk.mRenderHeightMapType, layout);
+        subChunk.mRenderHeightMapData = readHeightMap(stream);
 
         subChunk.mHasBlobId = stream.getOptionalPresent();
         if (subChunk.mHasBlobId)
@@ -126,7 +83,7 @@ void SubChunkPacket::write(BinaryStream &stream, const PacketCodecContext &conte
 
     stream.putArrayLength((uint32_t) mSubChunks.size());
     for (const SubChunkData &subChunk: mSubChunks)
-        writeSubChunk(stream, subChunk, context.getCapabilities().mSubChunkHeightMapRows);
+        writeSubChunk(stream, subChunk);
 }
 
 void SubChunkPacket::read(ReadOnlyBinaryStream &stream, const PacketCodecContext &context) {
@@ -138,24 +95,10 @@ void SubChunkPacket::read(ReadOnlyBinaryStream &stream, const PacketCodecContext
     mCenterPosition = Vector3i(centerX, centerY, centerZ);
 
     const uint32_t count = stream.getArrayLength();
-    const size_t start = stream.getOffset();
-
-    for (size_t attempt = 0; attempt < std::size(HEIGHT_MAP_LAYOUTS); attempt++) {
-        stream.setOffset(start);
-        mSubChunks.clear();
-        mSubChunks.reserve(count);
-        try {
-            for (uint32_t i = 0; i < count; i++)
-                mSubChunks.push_back(readSubChunk(stream, HEIGHT_MAP_LAYOUTS[attempt]));
-            if (stream.feof())
-                return;
-        } catch (const BinaryDataException &) {
-            if (attempt + 1 == std::size(HEIGHT_MAP_LAYOUTS))
-                throw;
-        }
-    }
-
-    throw BinaryDataException("Sub chunk height maps do not match any known layout");
+    mSubChunks.clear();
+    mSubChunks.reserve(count);
+    for (uint32_t i = 0; i < count; i++)
+        mSubChunks.push_back(readSubChunk(stream));
 }
 
 void SubChunkPacket::handle(const NetworkIdentifier &id, NetworkPacketHandler &handler) const {
