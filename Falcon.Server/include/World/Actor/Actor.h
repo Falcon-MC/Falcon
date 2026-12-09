@@ -18,6 +18,7 @@
 #include "World/Actor/Component/MobHurtTimeComponent.h"
 #include "World/Actor/Component/RuntimeIDComponent.h"
 #include "World/Actor/Component/StateVectorComponent.h"
+#include "World/Actor/Component/TagsComponent.h"
 #include "World/Actor/MobEffect.h"
 #include "World/Actor/Player/ExperienceManager.h"
 #include "Core/Math/Vector3f.h"
@@ -543,7 +544,7 @@ public:
     }
 
     const std::vector<std::string> &getTags() const {
-        return mActorState->mTags;
+        return mTags->mTags;
     }
 
     bool hasTag(const std::string &tag) const;
@@ -674,7 +675,6 @@ private:
     struct StateBacking {
         ActorPortalComponent::State mPortal;
         ActorRideComponent::State mRide;
-        std::vector<std::string> mTags;
     };
 
     StateBacking *_emplaceBaseComponents(uint64_t runtimeId);
@@ -687,6 +687,7 @@ private:
     ActorDataFlagComponent *mDataFlags;
     AttributesComponent *mAttributesComponent;
     MobEffectsComponent *mMobEffects;
+    TagsComponent<IDType<LevelTagSetIDType>> *mTags;
     ActorRotationComponent *mActorRotation;
     ActorHeadRotationComponent *mHeadRotation;
     // absent on the actors without a body
