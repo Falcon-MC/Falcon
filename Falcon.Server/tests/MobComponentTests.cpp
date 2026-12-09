@@ -9,6 +9,7 @@
 #include "World/Actor/AI/Goal/FindUnderwaterTreasureGoal.h"
 #include "World/Actor/AI/Goal/GiveItemsGoal.h"
 #include "World/Actor/AI/Goal/LayEggGoal.h"
+#include "World/Actor/AI/Goal/MoveToLandGoal.h"
 #include "World/Actor/AI/Goal/NapGoal.h"
 #include "World/Actor/AI/Goal/PickupItemsGoal.h"
 #include "World/Actor/AI/Goal/PlayDeadGoal.h"
@@ -24,6 +25,7 @@
 #include "World/Actor/AI/Goal/SwimUpForBreathGoal.h"
 #include "World/Actor/AI/Goal/SwimWithEntityGoal.h"
 #include "World/Actor/AI/Goal/TimerFlagGoal.h"
+#include "World/Actor/AI/Navigation/PathFinder.h"
 #include "World/Actor/Component/GoalSelectorComponent.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/EntityFilter.h"
@@ -663,6 +665,86 @@ namespace {
                 "the frog did not navigate toward the surface");
     }
 
+    void frogMovesOnlyToLandItCanReach(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        // a pond walled up to y 103, dry stone past its east wall
+        for (int32_t x = -1; x <= 7; ++x) {
+            for (int32_t z = -1; z <= 5; ++z) {
+                arena.mLevel->setBlockState(x, 96, z, BlockState("minecraft:stone"));
+                const bool wall = x == -1 || x == 4 || z == -1 || z == 5;
+                for (int32_t y = 97; y <= 103; ++y) {
+                    if (x > 4 ? y <= 99 : wall)
+                        arena.mLevel->setBlockState(x, y, z, BlockState("minecraft:stone"));
+                    else if (y <= 99)
+                        arena.mLevel->setBlockState(x, y, z, BlockState("minecraft:water"));
+                }
+            }
+        }
+
+        MobActor &frog = arena.spawn("minecraft:frog", Vector3f(1.5f, 98.0f, 2.5f));
+        frog.startDefinition(arena.mOwner);
+        frog.getNavigation().setOptions(PathOptions::read(frog));
+        BaseMoveToBlockGoal::Settings move;
+        move.mSpeed = frog.getMovementSpeed();
+        move.mSearchRange = 6;
+        move.mSearchHeight = 2;
+        move.mGoalRadius = 0.5f;
+        MoveToLandGoal walled(move);
+        require(!walled.canUse(arena.mOwner, frog), "the frog picked land behind a wall it cannot cross");
+
+        for (int32_t z = 0; z <= 4; ++z) {
+            for (int32_t y = 100; y <= 103; ++y)
+                arena.mLevel->setBlockState(4, y, z, BlockState("minecraft:air"));
+        }
+        MoveToLandGoal open(move);
+        require(open.canUse(arena.mOwner, frog), "the frog did not pick the shore it can climb onto");
+        open.start(arena.mOwner, frog);
+        PathFinder::tryReserveSearch(-1);
+        frog.getNavigation().tick(arena.mOwner, frog);
+        const Path *path = frog.getNavigation().getPath();
+        require(path != nullptr && !path->isEmpty() && path->last().x > 5.0f,
+                "the frog did not aim past the edge of the land");
+        require(open.canContinueToUse(arena.mOwner, frog),
+                "the frog dropped the walk at once with a goal radius under the two blocks it aims past the land");
+
+        // random samples over 17 layers: unsnapped, one in 17 would land on the shore's height
+        move.mSearchCount = 80;
+        move.mSearchHeight = 8;
+        MoveToLandGoal sampled(move);
+        require(sampled.canUse(arena.mOwner, frog), "the frog's sampled positions missed the shore");
+    }
+
+    void pathSearchKeepsItsLimits(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 0; x <= 24; ++x) {
+            for (int32_t z = 1; z <= 3; ++z)
+                arena.mLevel->setBlockState(x, 99, z, BlockState("minecraft:stone"));
+        }
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(1.5f, 100.0f, 2.5f));
+        const Vector3f target(21.5f, 100.0f, 2.5f);
+        PathFinder &finder = PathFinder::get();
+        Path path;
+        PathFinder::Limits limits;
+        require(finder.findPath(*arena.mLevel, cow, cow.getSize(), target, PathOptions(), limits, path)
+                        && path.reachesTarget(),
+                "a search with the default limits did not cross 20 blocks of open ground");
+
+        // the start is 20 blocks off: its nearest neighbours 19
+        limits.mMaxDistance = 19.0f;
+        require(!finder.findPath(*arena.mLevel, cow, cow.getSize(), target, PathOptions(), limits, path),
+                "a search kept nodes at its distance bound from the target");
+        limits.mMaxDistance = 19.5f;
+        require(finder.findPath(*arena.mLevel, cow, cow.getSize(), target, PathOptions(), limits, path)
+                        && path.reachesTarget(),
+                "a search dropped nodes inside its distance bound");
+
+        limits.mMaxDistance = -1.0f;
+        limits.mMaxExpansions = 5;
+        require(finder.findPath(*arena.mLevel, cow, cow.getSize(), target, PathOptions(), limits, path)
+                        && !path.reachesTarget(),
+                "a search ran past its node budget");
+    }
+
     void frogSwallowsPrey(const std::filesystem::path &directory) {
         Arena arena(directory);
         MobActor &frog = arena.spawn("minecraft:frog", Vector3f(2.5f, 100.0f, 2.5f));
@@ -1277,6 +1359,8 @@ int main() {
         aquaticGoalsRunThroughTheRegistry(directory);
         turtleLaysOnSand(directory);
         breedingMobsCanReachEggSitesFromUnderwater(directory);
+        frogMovesOnlyToLandItCanReach(directory);
+        pathSearchKeepsItsLimits(directory);
         frogBreedingEnablesEggLaying(directory);
         pandaRollsForwardInTimedBounces(directory);
         frogLaysOverSourceWater(directory);

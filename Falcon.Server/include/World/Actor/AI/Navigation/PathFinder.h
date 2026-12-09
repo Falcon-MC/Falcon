@@ -15,7 +15,17 @@ class Path;
 class PathFinder {
 public:
     static constexpr int32_t MAX_EXPANSIONS = 100;
+    // the game's own budget, 140 nodes with the start; a search expands its start on top of its budget
+    static constexpr int32_t GAME_MAX_EXPANSIONS = 139;
     static constexpr int32_t MAX_SEARCHES_PER_TICK = 4;
+
+    // one search's bounds; the defaults are every walk's
+    struct Limits {
+        int32_t mMaxExpansions = MAX_EXPANSIONS;
+        // nodes this far from the target or farther are dropped, as the game drops them at the follow range;
+        // negative leaves the distance free
+        float mMaxDistance = -1.0f;
+    };
 
     static PathFinder &get();
 
@@ -26,6 +36,9 @@ public:
     // any actor of the given size, a gametest simulated player among them
     bool findPath(Level &level, const Actor &actor, const ActorSize &size, const Vector3f &target,
                   const PathOptions &options, Path &path);
+
+    bool findPath(Level &level, const Actor &actor, const ActorSize &size, const Vector3f &target,
+                  const PathOptions &options, const Limits &limits, Path &path);
 
     // one ray test: callers try it before spending a per-tick search slot
     bool findDirectPath(Level &level, const MobActor &mob, const Vector3f &target, const PathOptions &options,
@@ -58,6 +71,8 @@ private:
 
     int32_t _heuristic(int32_t x, int32_t y, int32_t z) const;
 
+    int64_t _distanceSquaredToTarget(int32_t x, int32_t y, int32_t z) const;
+
     void _heapPush(int32_t nodeIndex);
 
     int32_t _heapPop();
@@ -81,4 +96,6 @@ private:
     int32_t mTargetX = 0;
     int32_t mTargetY = 0;
     int32_t mTargetZ = 0;
+    // -1: no bound
+    int64_t mMaxDistanceSquared = -1;
 };

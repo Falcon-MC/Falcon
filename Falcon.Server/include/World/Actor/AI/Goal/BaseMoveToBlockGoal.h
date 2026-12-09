@@ -42,6 +42,10 @@ protected:
 
     bool findTarget(ServerNetworkHandler &owner, MobActor &mob);
 
+    const Settings &getSettings() const {
+        return mSettings;
+    }
+
     bool isReached() const {
         return mReached;
     }
@@ -57,10 +61,13 @@ protected:
     // the point walked to: the block above the target, at its low corner
     Vector3f targetPoint() const;
 
-    void moveToTarget(MobActor &mob);
+    virtual void moveToTarget(MobActor &mob);
 
     // a path to the block above ends within the goal radius of it
-    bool canReach(ServerNetworkHandler &owner, MobActor &mob, const Vector3i &position) const;
+    virtual bool canReach(ServerNetworkHandler &owner, MobActor &mob, const Vector3i &position) const;
+
+    // how far from the target point the walk's path may end before the goal drops the walk
+    virtual float pathEndRadiusSquared() const;
 
 private:
     bool _tryCandidate(ServerNetworkHandler &owner, MobActor &mob, const Vector3i &origin, const Vector3i &position,

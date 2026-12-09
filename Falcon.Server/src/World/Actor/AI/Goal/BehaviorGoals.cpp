@@ -61,6 +61,7 @@
 #include "World/Actor/AI/Goal/MoveIndoorsGoal.h"
 #include "World/Actor/AI/Goal/MoveToBlockGoal.h"
 #include "World/Actor/AI/Goal/MoveToRandomBlockGoal.h"
+#include "World/Actor/AI/Goal/MoveToLandGoal.h"
 #include "World/Actor/AI/Goal/MoveToLiquidGoal.h"
 #include "World/Actor/AI/Goal/MoveToVillageGoal.h"
 #include "World/Actor/AI/Goal/MoveThroughVillageGoal.h"
@@ -310,6 +311,12 @@ namespace {
     const float BOOKSHELF_DEFAULT_COUNT = 10.0f;
     const float BOOKSHELF_DEFAULT_HEIGHT = 1.0f;
     const int32_t BOOKSHELF_GIVE_UP_TICKS = 160;
+    // the move_to_land definition defaults
+    const float LAND_DEFAULT_HEIGHT = 1.0f;
+    const float LAND_DEFAULT_COUNT = 10.0f;
+    const float LAND_DEFAULT_GOAL_RADIUS = 0.5f;
+    // the definition's 8 s wait after a stuck walk
+    const int32_t LAND_GIVE_UP_TICKS = 160;
     // the trade_interest definition defaults
     const float TRADE_INTEREST_DEFAULT_SECONDS = 45.0f;
     const float TRADE_INTEREST_DEFAULT_REMOVE_SECONDS = 1.0f;
@@ -1518,11 +1525,21 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         return std::make_unique<SwimIdleGoal>(secondsToTicks(numberOf(component, "idle_time", SWIM_IDLE_DEFAULT_TIME)),
                                               numberOf(component, "success_rate", SWIM_IDLE_DEFAULT_RATE));
 
-    if (behavior == "move_to_water" || behavior == "move_to_land")
+    if (behavior == "move_to_water")
         return std::make_unique<MoveToWaterGoal>(speed, (int32_t) numberOf(component, "search_range", 0.0f),
                                                  (int32_t) numberOf(component, "search_height", 0.0f),
-                                                 numberOf(component, "goal_radius", PICKUP_DEFAULT_GOAL_RADIUS),
-                                                 behavior == "move_to_water");
+                                                 numberOf(component, "goal_radius", PICKUP_DEFAULT_GOAL_RADIUS));
+
+    if (behavior == "move_to_land") {
+        BaseMoveToBlockGoal::Settings settings;
+        settings.mSpeed = speed;
+        settings.mSearchRange = (int32_t) numberOf(component, "search_range", 0.0f);
+        settings.mSearchHeight = (int32_t) numberOf(component, "search_height", LAND_DEFAULT_HEIGHT);
+        settings.mSearchCount = (int32_t) numberOf(component, "search_count", LAND_DEFAULT_COUNT);
+        settings.mGoalRadius = numberOf(component, "goal_radius", LAND_DEFAULT_GOAL_RADIUS);
+        settings.mGiveUpTicks = LAND_GIVE_UP_TICKS;
+        return std::make_unique<MoveToLandGoal>(settings);
+    }
 
     if (behavior == "move_to_liquid") {
         // the game's own search scans the box nearest first: search_count stays unused
