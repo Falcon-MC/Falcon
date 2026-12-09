@@ -2,16 +2,10 @@
 
 #include "Core/Math/Vector3f.h"
 
-#include <memory>
+struct StateVectorComponent {
+    static constexpr bool in_place_delete = true;
 
-namespace ActorComponents {
-    struct StateVectorComponent {
-        struct State {
-            Vector3f mPosition;
-            Vector3f mMotion;
-        };
-
-        // facade references can outlive a registry transfer
-        std::shared_ptr<State> mState;
-    };
-}
+    Vector3f mPosition;
+    // the motion: what the next move adds to the position
+    Vector3f mPositionDelta;
+};

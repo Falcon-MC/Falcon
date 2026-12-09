@@ -1345,9 +1345,11 @@ void ServerNetworkHandler::changeActorLevel(Actor &actor, Level &destination, co
     if (mob != nullptr && mob->getComponent("minecraft:dimension_bound") != nullptr)
         return;
 
+    // a copy: the caller can pass the actor's own position, which a world change moves
+    const Vector3f arrival = position;
     broadcastActorRemove(*traveller);
     traveller->moveToLevel(destination);
-    traveller->setPosition(position);
+    traveller->setPosition(arrival);
     traveller->setMotion(Vector3f(0.0f, 0.0f, 0.0f));
     traveller->resetFallDistance();
     detachActorIfUnloaded(*traveller, destination);

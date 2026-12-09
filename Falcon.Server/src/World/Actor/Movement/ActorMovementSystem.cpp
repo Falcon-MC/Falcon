@@ -53,7 +53,7 @@ void ActorMovementSystem::_travel(ServerNetworkHandler &owner, ServerActor &acto
     const BuoyancyContact buoyancy = BuoyancySystem::contact(level, position, physics.mBuoyancy);
     // legacy push callbacks can run before collision commits the move
     Vector3f motion = PreMoveTravelVelocitySystem::apply(owner, actor, physics, feet, eyesInWater, buoyancy.floats(),
-                                                         actor._movementState().mMotion);
+                                                         actor._movementState().mPositionDelta);
 
     const bool climbing = _isClimbing(level, actor, physics);
     if (climbing) {
@@ -100,7 +100,7 @@ void ActorMovementSystem::_travel(ServerNetworkHandler &owner, ServerActor &acto
     PostMoveTravelVelocitySystem::_resetCollisionMotion(actor, motion, result);
     actor.setHorizontalCollision(result.mCollidedX || result.mCollidedZ);
     if (restitution.x != 0.0f || restitution.y != 0.0f || restitution.z != 0.0f) {
-        Vector3f &current = actor._movementState().mMotion;
+        Vector3f &current = actor._movementState().mPositionDelta;
         current = Vector3f(current.x + restitution.x, current.y + restitution.y, current.z + restitution.z);
     }
     const float landingFallDistance =
@@ -108,7 +108,7 @@ void ActorMovementSystem::_travel(ServerNetworkHandler &owner, ServerActor &acto
 
     if (physics.mGravityAfterMove && !isStuck) {
         auto &state = actor._movementState();
-        Vector3f after = state.mMotion;
+        Vector3f after = state.mPositionDelta;
         if (buoyancy.floats()) {
             if (physics.mBuoyancy.mApplyGravity)
                 after.y -= physics.mGravity;
@@ -118,7 +118,7 @@ void ActorMovementSystem::_travel(ServerNetworkHandler &owner, ServerActor &acto
         } else {
             PreMoveTravelVelocitySystem::applyVerticalAfterMove(after, physics, feet, gravity);
         }
-        state.mMotion = after;
+        state.mPositionDelta = after;
     }
 
     if (physics.mDefinitionFriction && !isStuck && !feet.water && !feet.lava)
@@ -126,14 +126,14 @@ void ActorMovementSystem::_travel(ServerNetworkHandler &owner, ServerActor &acto
 
     if (worldStep && physics.mBuoyancy.mEnabled)
         actor.setBuoyancyTimer(BuoyancySystem::advanceTimer(actor.getBuoyancyTimer(), physics.mBuoyancy,
-                                                            actor._movementState().mMotion, _random()));
+                                                            actor._movementState().mPositionDelta, _random()));
 
     if (isStuck) {
-        actor._movementState().mMotion = Vector3f(0.0f, 0.0f, 0.0f);
+        actor._movementState().mPositionDelta = Vector3f(0.0f, 0.0f, 0.0f);
     } else {
         const float speedFactor = _speedFactorBelow(level, actor);
         if (speedFactor != 1.0f) {
-            Vector3f &velocity = actor._movementState().mMotion;
+            Vector3f &velocity = actor._movementState().mPositionDelta;
             velocity.x *= speedFactor;
             velocity.z *= speedFactor;
         }
@@ -172,7 +172,7 @@ void ActorMovementSystem::_applyMovementFriction(Level &level, ServerActor &acto
     }
 
     MobMovementFrictionSystem::apply(
-            actor._movementState().mMotion,
+            actor._movementState().mPositionDelta,
             MobMovementFrictionSystem::factor(friction, physics.mFrictionModifier, physics.mAirDragModifier),
             physics.mUniformAirDrag);
 }

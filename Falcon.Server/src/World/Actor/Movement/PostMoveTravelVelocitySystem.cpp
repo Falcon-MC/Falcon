@@ -26,7 +26,7 @@ void PostMoveTravelVelocitySystem::_resetCollisionMotion(ServerActor &actor, Vec
         motion.z = 0.0f;
     if (result.mCollidedY)
         motion.y = 0.0f;
-    actor._movementState().mMotion = motion;
+    actor._movementState().mPositionDelta = motion;
     actor.setOnGround(result.mOnGround);
 }
 
