@@ -11,6 +11,9 @@
 #include "Network/ServerNetworkHandler.h"
 #include "World/Actor/Movement/MovementConstants.h"
 
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
+
 #include <cmath>
 #include <unordered_map>
 
