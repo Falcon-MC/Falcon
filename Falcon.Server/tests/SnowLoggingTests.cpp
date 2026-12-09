@@ -21,6 +21,7 @@
 #include "World/Level/LightSystem.h"
 #include "World/Level/World.h"
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -243,6 +244,74 @@ namespace {
                 "the covered poppy stayed when its layer fell");
     }
 
+    // falling snow piles up to the biome's snow_accumulation maximum, on the weather's own supports
+    void checkAccumulation(ServerNetworkHandler &owner, Level &level) {
+        level.dropChunk(3, 0);
+        LevelChunk &taiga = level.insertChunk(LevelChunk(3, 0));
+        taiga.setPopulated(true);
+        taiga.setBiome((uint32_t) BiomeIds::COLD_TAIGA);
+        require(PrecipitationSystem::getSnowAccumulationMaximum(level, Vector3i(48, 100, 0)) == 4,
+                "cold taiga snow does not pile up to 4 layers");
+
+        const auto supports = [&](const char *name) {
+            level.setBlockState(48, 99, 15, BlockState(name));
+            int layers = 0;
+            return PrecipitationSystem::snowLayersAfter(level, Vector3i(48, 100, 15), layers) && layers == 1;
+        };
+        for (const char *name: {"minecraft:stone", "minecraft:ice", "minecraft:oak_leaves", "minecraft:grass_block"})
+            require(supports(name), std::string("falling snow refused ") + name);
+        for (const char *name: {"minecraft:glass", "minecraft:oak_fence", "minecraft:oak_slab"})
+            require(!supports(name), std::string("falling snow settled on ") + name);
+        level.setBlockState(48, 99, 15, BlockState("minecraft:air"));
+
+        const Vector3i layer(50, 100, 15);
+        level.setBlockState(layer.x, layer.y - 1, layer.z, BlockState("minecraft:stone"));
+        level.setBlockState(layer.x, layer.y, layer.z, snowLayer(2));
+        int layers = 0;
+        require(PrecipitationSystem::snowLayersAfter(level, layer, layers) && layers == 4,
+                "falling snow did not grow 3 layers to 4");
+        level.setBlockState(layer.x, layer.y, layer.z, snowLayer(3));
+        require(!PrecipitationSystem::snowLayersAfter(level, layer, layers), "falling snow grew past the maximum");
+
+        level.setBlockState(layer.x, layer.y, layer.z, snowLayer(0));
+        level.setBlockState(layer.x + 1, layer.y, layer.z, BlockState("minecraft:glowstone"));
+        LightSystem::computeBlockLight(taiga);
+        require(!PrecipitationSystem::snowLayersAfter(level, layer, layers), "falling snow grew under light 14");
+        level.setBlockState(layer.x, layer.y, layer.z, BlockState("minecraft:air"));
+        level.setBlockState(layer.x + 1, layer.y, layer.z, BlockState("minecraft:air"));
+        LightSystem::computeBlockLight(taiga);
+
+        // a stone floor under the rain: snow piles up to 4 layers and no further
+        for (int32_t x = 48; x < 64; ++x) {
+            for (int32_t z = 0; z < 15; ++z)
+                level.setBlockState(x, 99, z, BlockState("minecraft:stone"));
+        }
+        level.setActiveColumns({BlockTickingQueue::column(3, 0)});
+        level.setRainingState(true);
+        level.getGameRules().setFromString("doweathercycle", "false");
+        for (int32_t tick = 0; tick < 2000; ++tick)
+            PrecipitationSystem::tick(owner, level);
+        for (int32_t x = 48; x < 64; ++x) {
+            for (int32_t z = 0; z < 15; ++z)
+                require(level.getBlockState(x, 100, z).mName == "minecraft:air", "snow fell without the weather cycle");
+        }
+
+        level.getGameRules().setFromString("doweathercycle", "true");
+        for (int32_t tick = 0; tick < 40000; ++tick)
+            PrecipitationSystem::tick(owner, level);
+        int32_t tallest = -1;
+        for (int32_t x = 48; x < 64; ++x) {
+            for (int32_t z = 0; z < 15; ++z) {
+                const BlockState snow = level.getBlockState(x, 100, z);
+                if (snow.mName == "minecraft:snow_layer")
+                    tallest = std::max(tallest, snow.mStates.getInt("height", 0));
+                require(level.getBlockState(x, 101, z).mName == "minecraft:air", "snow piled up past its block");
+            }
+        }
+        require(tallest == 3, "the tallest cold taiga snow reached height " + std::to_string(tallest));
+        level.setRainingState(false);
+    }
+
     void run(const std::filesystem::path &directory) {
         ServerNetworkHandler owner("Snow logging", "", 1);
         const auto properties = directory / "test.properties";
@@ -336,6 +405,7 @@ namespace {
         checkLightMelting(owner, level);
         checkWeatherMelting(owner, level);
         checkLanding(owner, level);
+        checkAccumulation(owner, level);
     }
 }
 

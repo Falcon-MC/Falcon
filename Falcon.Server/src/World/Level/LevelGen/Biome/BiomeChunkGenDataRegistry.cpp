@@ -559,6 +559,8 @@ void BiomeChunkGenDataRegistry::loadPacks(const std::vector<BehaviorPack> &packs
             const auto &snow = member(*climate, "snow_accumulation");
             if (snow.isArray() && !snow.mArray.empty())
                 attributes.mSnowAccumulationMin = (float) std::clamp(snow.mArray[0]->number(0.0), 0.0, 100.0);
+            if (snow.isArray() && snow.mArray.size() >= 2)
+                attributes.mSnowAccumulationMax = (float) std::clamp(snow.mArray[1]->number(0.0), 0.0, 100.0);
         }
         const auto &tags = member(member(components, "minecraft:tags"), "tags");
         if (!tags.isArray() && !custom) {
