@@ -1622,6 +1622,21 @@ void CustomContentRegistry::_loadPackBlocks(const std::string &packPath, ItemDef
                     definition.mCanOccludeVibrations = occlude->boolean(false);
             }
 
+            const json::Value *climbable = components->get("minecraft:climbable");
+            if (climbable != nullptr) {
+                // the document fails without the experiment
+                if (!mUpcomingCreatorFeatures) {
+                    LOG_ERROR(LogAreaID::Script,
+                              "To use 'minecraft:climbable', experimental creator features are required");
+                    continue;
+                }
+                const json::Value *climb = climbable->isObject() ? climbable->get("can_climb") : nullptr;
+                definition.mCanClimb = climb != nullptr && climb->boolean(false);
+                const json::Value *hold =
+                        climbable->isObject() ? climbable->get("can_hold_position_while_sneaking") : nullptr;
+                definition.mCanHoldPositionWhileSneaking = hold != nullptr && hold->boolean(false);
+            }
+
             applyBlockComponents(*components, definition);
             const json::Value *placement = components->get("minecraft:placement_filter");
             if (placement != nullptr && placement->isObject())

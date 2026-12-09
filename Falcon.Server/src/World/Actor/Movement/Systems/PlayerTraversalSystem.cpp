@@ -2,9 +2,12 @@
 #include "World/Actor/Movement/PlayerMovementContext.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/Block.h"
+#include "World/Level/Level.h"
+#include "Scripting/Content/CustomContentRegistry.h"
 #include "World/Inventory/PlayerInventory.h"
 
 #include <algorithm>
+#include <cmath>
 
 using namespace MovementPhysics;
 
@@ -41,12 +44,24 @@ void PlayerTraversalSystem::tick(PlayerMovementContext &context) {
             state.velocity.y = POWDER_SNOW_ASCEND_SPEED;
     }
 
-    if (!abilities.flying && !abilities.gliding && inside != nullptr && inside->isClimbable()
-        && traversal == BlockTraversal::None) {
-        state.velocity.y = std::max(state.velocity.y, -CLIMB_SPEED);
-        if (input.jumpHeld)
-            state.velocity.y = CLIMB_SPEED;
-        if (context.pose.mSneaking && state.velocity.y < 0.0f)
+    // a pack block's minecraft:climbable sets climbing and holding still while sneaking apart
+    bool climbs = inside != nullptr && inside->isClimbable();
+    bool holds = climbs;
+    const BlockState *insideState =
+            context.level.peekBlockPtr((int32_t) std::floor(state.start.x), (int32_t) std::floor(state.start.y),
+                                       (int32_t) std::floor(state.start.z));
+    if (const CustomBlockDefinition *custom =
+                insideState == nullptr ? nullptr : CustomContentRegistry::getInstance().findBlock(insideState->mName)) {
+        climbs = custom->mCanClimb;
+        holds = custom->mCanHoldPositionWhileSneaking;
+    }
+    if (!abilities.flying && !abilities.gliding && (climbs || holds) && traversal == BlockTraversal::None) {
+        if (climbs) {
+            state.velocity.y = std::max(state.velocity.y, -CLIMB_SPEED);
+            if (input.jumpHeld)
+                state.velocity.y = CLIMB_SPEED;
+        }
+        if (holds && context.pose.mSneaking && state.velocity.y < 0.0f)
             state.velocity.y = 0.0f;
     }
 }

@@ -22,6 +22,11 @@ public:
 
     static std::unique_ptr<BlockActor> createBlockActor(const std::string &identifier);
 
+    // a script's change of the framed item and its rotation; drop: the item it held falls into the world first.
+    // The map state and the clients follow; false without a frame there
+    static bool setFramed(ServerNetworkHandler &owner, Level &level, const Vector3i &position, ItemStack item,
+                          int rotation, bool drop);
+
     bool canPlaceAt(Level &level, const Vector3i &position, int blockFace) const override;
 
     bool canSurvive(Level &level, const Vector3i &position, const BlockState &state) const override;
