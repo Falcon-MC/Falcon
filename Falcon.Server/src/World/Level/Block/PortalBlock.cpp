@@ -210,7 +210,7 @@ void PortalBlock::onActorInside(ServerNetworkHandler &owner, Actor &actor, const
 
     actor.setPortalTicks(0);
     actor.setPortalCooldown(PORTAL_COOLDOWN_TICKS);
-    owner.changeActorLevel(actor, destination, arrival);
+    owner.changeActorLevel(actor, destination, arrival, DimensionChangeCause::Portal);
 }
 
 void PortalBlock::spawnPortal(Level &level, const Vector3i &position, ServerNetworkHandler *owner) {

@@ -2568,7 +2568,8 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         engine.onEntitySneak(player, false);
         engine.onPlayerInteractWithEntity(player, *cow, player.getInventory().getItemInHand());
         engine.onPlayerDimensionChange(player, world.getOverworld(), player.getPosition(),
-                                       world.getLevel(DimensionType::Nether), player.getPosition());
+                                       world.getLevel(DimensionType::Nether), player.getPosition(),
+                                       DimensionChangeCause::Unknown);
         MobEffectInstance speed;
         speed.mId = MobEffectId::Speed;
         speed.mDuration = 400;

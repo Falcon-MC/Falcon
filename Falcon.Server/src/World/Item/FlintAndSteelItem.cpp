@@ -41,7 +41,7 @@ bool FlintAndSteelItem::onUseOnBlock(ServerNetworkHandler &owner, ServerPlayer &
     const bool ignitable = canIgniteAgainst(level, blockPosition, placement);
 
     if (ignitable)
-        FireSystem::ignite(owner, level, placement, isObsidian(level, blockPosition));
+        FireSystem::ignite(owner, level, placement, isObsidian(level, blockPosition), &player);
 
     owner.damagePlayerHeldItem(player, 1);
     owner.playLevelSound(level, LevelSoundEvent::FIRE_IGNITE, centerOf(placement));
