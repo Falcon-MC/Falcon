@@ -76,6 +76,18 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
     save();
 });
 system.afterEvents.scriptEventReceive.subscribe((event) => {
+    if (event.id !== "beta:sound")
+        return;
+    const fail = (f) => { try { f(); return "ok"; } catch (e) { return e.name + ":" + e.message; } };
+    const overworld = world.getDimension("overworld");
+    const player = world.getPlayers()[0];
+    const attached = overworld.playSound("random.orb", player);
+    const fixed = overworld.playSound("random.orb", { x: 0, y: 100, z: 0 });
+    r.sound = [attached.attachedEntity === player, fixed.attachedEntity === undefined,
+        fail(() => overworld.playSound("random.orb", player, { isBroadcast: true }))].join("|");
+    save();
+});
+system.afterEvents.scriptEventReceive.subscribe((event) => {
     if (event.id !== "beta:namespaces")
         return;
     const overworld = world.getDimension("overworld");
@@ -333,6 +345,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         level.setBlock(Vector3i(0, 99, 0), stone, false);
         engine.emitScriptEvent("beta:namespaces", "");
         engine.emitScriptEvent("beta:shulker", "");
+        engine.emitScriptEvent("beta:sound", "");
 
         // a frame two wide and three high, lit from inside by the player
         const BlockState obsidian = VanillaBlocks::fromIdentifier("minecraft:obsidian")->toBlockState();
@@ -365,6 +378,8 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
                "undefined|minecraft:stone|InvalidArgumentError:maxDistance must be greater than or equal to zero|0|"
                "undefined");
         expect(*r, "shulker", "27|5|minecraft:diamond|true");
+        expect(*r, "sound",
+               "true|true|Error:Dimension::playSound: Broadcast sound currently cannot be attached to an entity.");
         expect(*r, "events",
                "place:minecraft:stone:Up:0.25:1,100,2:Alex:minecraft:overworld;"
                "place:minecraft:dirt:Up:0.25:1,100,2:Alex:minecraft:overworld;"

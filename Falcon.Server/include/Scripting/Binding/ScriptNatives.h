@@ -242,6 +242,8 @@ struct ScriptSoundState {
     // player handles the sound was sent to; mRecipient only when Player.playSound played it
     std::vector<uint32_t> mListeners;
     uint32_t mRecipient = 0;
+    // the entity the sound follows, null when it stays where it was played
+    std::shared_ptr<ScriptEntityRef> mAttached;
     bool mHasDuration = false;
     // the definition's units: milliseconds for real_time, ticks for game_time
     int64_t mDurationUnits = 0;

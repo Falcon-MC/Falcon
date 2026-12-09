@@ -94,6 +94,15 @@ namespace {
         return player == nullptr ? JS_UNDEFINED : api->makePlayer(*player);
     }
 
+    JSValue soundGetAttachedEntity(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
+        const ScriptSoundState *state = soundOf(ctx, thisVal);
+        if (state == nullptr)
+            return typeError(ctx);
+        ScriptApi *api = ScriptApi::fromContext(ctx);
+        Actor *actor = state->mAttached == nullptr ? nullptr : api->resolveEntity(*state->mAttached);
+        return actor == nullptr ? JS_UNDEFINED : api->makeEntity(*actor);
+    }
+
     JSValue soundGetDurationInfo(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
         ScriptApi *api = ScriptApi::fromContext(ctx);
         const ScriptSoundRef *ref = api->native<ScriptSoundRef>(thisVal);
@@ -407,7 +416,8 @@ JSValue ScriptApi::readSoundOptions(JSValueConst options, ScriptSoundOptions &re
 }
 
 JSValue ScriptApi::playSound(Level &level, ServerPlayer *recipient, const std::string &eventId,
-                             const Vector3f &position, const ScriptSoundOptions &options) {
+                             const Vector3f &position, const ScriptSoundOptions &options,
+                             const ScriptEntityRef *attached) {
     std::shared_ptr<ScriptSoundState> state = std::make_shared<ScriptSoundState>();
     state->mHandle = nextSoundHandle();
     state->mEventId = eventId;
@@ -433,6 +443,13 @@ JSValue ScriptApi::playSound(Level &level, ServerPlayer *recipient, const std::s
     packet.mBypassListenerRangeCheck = options.mBroadcast;
     packet.mHasServerSoundHandle = true;
     packet.mServerSoundHandle = state->mHandle;
+    if (attached != nullptr) {
+        if (Actor *actor = resolveEntity(*attached)) {
+            state->mAttached = std::make_shared<ScriptEntityRef>(*attached);
+            packet.mHasAttachedActor = true;
+            packet.mAttachedActorRuntimeId = actor->getRuntimeId();
+        }
+    }
 
     std::vector<NetworkIdentifier> viewers;
     if (recipient != nullptr) {
@@ -577,6 +594,7 @@ void ScriptApi::_bindSounds() {
     property(instance, "SoundInstance", "id", soundGetId);
     property(instance, "SoundInstance", "soundEventId", soundGetEventId);
     property(instance, "SoundInstance", "recipient", soundGetRecipient);
+    property(instance, "SoundInstance", "attachedEntity", soundGetAttachedEntity);
     property(instance, "SoundInstance", "durationInfo", soundGetDurationInfo);
     method(instance, "SoundInstance", "stop", soundStop, 0);
     method(instance, "SoundInstance", "pause", soundPause, 0);
