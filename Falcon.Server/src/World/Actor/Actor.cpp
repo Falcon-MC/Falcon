@@ -227,10 +227,10 @@ entt::handle Actor::_entity() const {
 }
 
 void Actor::setNominalSize(ActorSize size) const {
-    if (mNominalDimensions != nullptr)
-        mNominalDimensions->mSize = size;
+    if (mShape != nullptr)
+        mShape->mSize = size;
     else
-        mNominalDimensions = &mRegistry->emplace<AABBDimensionsComponent>(mEntity, size);
+        mShape = &mRegistry->emplace<AABBShapeComponent>(mEntity, size);
 }
 
 bool Actor::_isInWorld() const {
@@ -270,7 +270,7 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
         if (mBodyRotation != nullptr)
             destination.emplace<MobBodyRotationComponent>(entity, *mBodyRotation);
         destination.emplace<ActorCollisionStateComponent>(entity, *mCollisionState);
-        destination.emplace<AABBDimensionsComponent>(entity, size);
+        destination.emplace<AABBShapeComponent>(entity, size);
         _copyComponentsTo(entt::handle(destination, entity));
     } catch (...) {
         destination.destroy(entity);
@@ -290,7 +290,7 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
     mDimensionType = &destination.get<DimensionTypeComponent>(entity);
     mRuntimeIdComponent = &destination.get<RuntimeIDComponent>(entity);
     mUniqueIdComponent = &destination.get<ActorUniqueIDComponent>(entity);
-    mNominalDimensions = &destination.get<AABBDimensionsComponent>(entity);
+    mShape = &destination.get<AABBShapeComponent>(entity);
     _bindComponents();
 }
 
