@@ -4,17 +4,22 @@
 #include "World/Level/Block/Systems/CommandBlockSystem.h"
 #include "World/Level/Block/Systems/FireSystem.h"
 
+#include <entt/entity/registry.hpp>
+
 #include <exception>
 
 World::World(uint32_t id, const std::string &name, int viewDistance, int64_t seed)
-        : mId(id), mOverworld(new Level(name, viewDistance, seed, DimensionType::Overworld)),
-          mNether(new Level(name, viewDistance, seed, DimensionType::Nether)),
-          mTheEnd(new Level(name, viewDistance, seed, DimensionType::TheEnd)), mDragonFight(new EndDragonFight(seed)) {
+        : mId(id), mActorRegistry(Level::createActorRegistry()),
+          mOverworld(new Level(name, viewDistance, seed, DimensionType::Overworld, *mActorRegistry)),
+          mNether(new Level(name, viewDistance, seed, DimensionType::Nether, *mActorRegistry)),
+          mTheEnd(new Level(name, viewDistance, seed, DimensionType::TheEnd, *mActorRegistry)),
+          mDragonFight(new EndDragonFight(seed)) {
     for (Level *level: getLevels())
         level->setWorldId(id);
 }
 
 World::~World() {
+    Level::closeActorRegistry(*mActorRegistry);
     for (Level *level: getLevels()) {
         FireSystem::forgetLevel(*level);
         CommandBlockSystem::forgetLevel(*level);
@@ -32,9 +37,9 @@ bool World::open(const std::string &worldsDirectory, size_t workerThreads, const
     const std::string &name = mOverworld->getName();
     const int viewDistance = mOverworld->getViewDistance();
     if (mNether->getSeed() != mOverworld->getSeed())
-        mNether.reset(new Level(name, viewDistance, mOverworld->getSeed(), DimensionType::Nether));
+        mNether.reset(new Level(name, viewDistance, mOverworld->getSeed(), DimensionType::Nether, *mActorRegistry));
     if (mTheEnd->getSeed() != mOverworld->getSeed())
-        mTheEnd.reset(new Level(name, viewDistance, mOverworld->getSeed(), DimensionType::TheEnd));
+        mTheEnd.reset(new Level(name, viewDistance, mOverworld->getSeed(), DimensionType::TheEnd, *mActorRegistry));
     mNether->setWorldId(mId);
     mTheEnd->setWorldId(mId);
     mNether->shareGameRulesWith(*mOverworld);
@@ -135,7 +140,8 @@ Level &World::addCustomLevel(DimensionType dimension) {
     if (slot != nullptr)
         return *slot;
 
-    slot.reset(new Level(mOverworld->getName(), mOverworld->getViewDistance(), mOverworld->getSeed(), dimension));
+    slot.reset(new Level(mOverworld->getName(), mOverworld->getViewDistance(), mOverworld->getSeed(), dimension,
+                         *mActorRegistry));
     slot->setWorldId(mId);
     slot->shareGameRulesWith(*mOverworld);
     if (mOverworld->isStorageOpen())

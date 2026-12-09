@@ -2135,7 +2135,7 @@ bool ServerNetworkHandler::_queuePostMoveMobPush(ServerActor &actor) {
         || !static_cast<const MobActor &>(actor).getPushPresets().mPresets.empty())
         return false;
 
-    mPostMoveMobPushes.push_back({actor.getUniqueId(), entity.registry(), entity.entity()});
+    mPostMoveMobPushes.push_back({actor.getUniqueId(), entity.registry(), entity.entity(), actor.getDimension()});
     return true;
 }
 
@@ -2146,7 +2146,7 @@ MobActor *ServerNetworkHandler::_resolvePostMoveMob(const ActorTickMembership &q
 
     const auto entity = actor->getLevelEntity();
     if (entity.registry() != queued.mRegistry || entity.entity() != queued.mEntity
-        || !entity.all_of<MobFlagComponent>())
+        || actor->getDimension() != queued.mDimension || !entity.all_of<MobFlagComponent>())
         return nullptr;
 
     return static_cast<MobActor *>(actor);
@@ -2179,6 +2179,7 @@ void ServerNetworkHandler::_applyPostMovePlayerPushes() {
             return nullptr;
         const auto entity = player->getLevelEntity();
         return entity.registry() == queued.mActor.mRegistry && entity.entity() == queued.mActor.mEntity && entity
+                               && player->getDimension() == queued.mActor.mDimension
                        ? player : nullptr;
     };
     for (const auto &queued: mPostMovePlayerPushes) {

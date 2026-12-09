@@ -20,14 +20,18 @@ Measure every step against `dev` with the benchmark at the end of this page.
 
 ## What is there today
 
-- **One `entt::registry` per `Level`**, and a Falcon `Level` is one dimension of a `World`
-  (`Level::getActorRegistry()`, created in the `Level` constructor with a `std::shared_ptr<ActorRegistryLifetime>` in
-  its context so queued work can tell the registry is gone).
-- **The entity is created when the actor enters a level.** `Actor::moveToLevel` creates it and emplaces the base
+- **One `entt::registry` per `World`**, shared by its levels (a Falcon `Level` is one dimension of a `World`), with a
+  `std::shared_ptr<ActorRegistryLifetime>` in its context so queued work can tell the registry is gone
+  (`Level::createActorRegistry`, `Level::getActorRegistry()`). Every actor entity has a `DimensionTypeComponent`; code
+  that asks whether two actors share a dimension compares it (`Actor::sharesLevelWith`), not the registries. A
+  standalone `Level`, as the tests build, owns its own registry.
+- **The entity is created when the actor enters a world.** `Actor::moveToLevel` creates it and emplaces the base
   components; `ServerActor`, `MobActor`, `ServerPlayer` and `FishingHookActor` add theirs in
-  `_transferLevelEntityState`, then take pointers to them in `_commitLevelEntityState`. Leaving a level copies the
-  values back in `_detachLevelEntityState` and destroys the entity (`_releaseLevelEntity`). Until it enters a level,
-  an actor keeps everything in `mDetached*` members.
+  `_transferLevelEntityState`, then take pointers to them in `_commitLevelEntityState`. A dimension change inside the
+  world replaces `DimensionTypeComponent` and drops the per-tick requests; a world change copies the components to the
+  other registry. Leaving copies the values back in `_detachLevelEntityState` and destroys the entity
+  (`_releaseLevelEntity`); closing a world does that for the actors still in it. Until it enters a world, an actor
+  keeps everything in `mDetached*` members.
 - **Most components are facades.** `Actor` owns a `StateBacking`; `StateVectorComponent`, `ActorMetadataComponent`,
   `ActorCombatComponent` and the others hold a `std::shared_ptr<State>` aliasing a part of it, so a reference a
   caller holds survives a transfer to another level. The accessors (`getPosition`, `getFlags`, `getEffects`...) read
@@ -38,7 +42,7 @@ Measure every step against `dev` with the benchmark at the end of this page.
 - **Few systems use views.** `ServerNetworkHandler::_applyPostMoveMobAi` walks a view of
   `PostMoveMobAiRequestComponent, ActorComponent, MobFlagComponent, MobMovementControlComponent` and re-checks
   `view.contains(entity)` before each step; `ActorPushSystem` reads `storage<MobFlagComponent>()`; `Level` walks
-  `view<ActorComponent>()` to detach actors. Everything else is the per-actor loop of
+  `view<ActorComponent, DimensionTypeComponent>()` to detach actors. Everything else is the per-actor loop of
   `ServerNetworkHandler::tickActors` and `_tickPlayer`, calling methods.
 - **A second, private registry** runs the player movement simulation: `PlayerMovementRegistry` keeps
   `StateVectorComponent`, `MoveInputComponent`, `PlayerTravelComponent` and others in `std::unordered_map` pools. They

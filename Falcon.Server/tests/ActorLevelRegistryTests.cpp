@@ -15,12 +15,16 @@
 #include "World/Actor/Component/ActorTagsComponent.h"
 #include "World/Actor/Component/ActorOwnerComponent.h"
 #include "World/Actor/Component/ActorRideComponent.h"
+#include "World/Actor/Component/DimensionTypeComponent.h"
+#include "World/Actor/Mob/Component/PostMoveMobAiRequestComponent.h"
 #include "World/Actor/Misc/ExperienceOrbActor.h"
 #include "World/Actor/Misc/PaintingActor.h"
 #include "World/Actor/Mob/Hostile/SlimeActor.h"
 #include "World/Actor/Mob/Passive/CowActor.h"
 #include "World/Actor/Movement/ActorMovementSystem.h"
+#include "World/Actor/Movement/ActorMovementTickNeededComponent.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
+#include "World/Actor/Movement/BoatMovementInputComponent.h"
 #include "World/Actor/Movement/PlayerPushRequestComponent.h"
 #include "World/Actor/Movement/PostMoveTravelVelocitySystem.h"
 
@@ -1563,7 +1567,8 @@ namespace {
         }
     }
 
-    void managedMoveControlSurvivesItsOwnTransfer() {
+    // in its world the mob keeps its entity; to another world its components move to a new one
+    void managedMoveControlSurvivesItsOwnTransfer(bool otherWorld) {
         std::vector<MobPhase> phases;
         ServerNetworkHandler owner("control-transfer", "", 1);
         World &world = owner.getWorlds().getDefault();
@@ -1573,7 +1578,8 @@ namespace {
         auto &mob = static_cast<AiOrderMob &>(ActorLevelRegistryProbe::addActor(owner, std::move(actor)));
         const auto initial = mob.getLevelEntity();
         const auto *const controls = initial.get<MobMovementControlComponent>().mControls.get();
-        Level &destination = world.getLevel(DimensionType::Nether);
+        Level &destination = otherWorld ? owner.getWorlds().add("control-transfer-other", 1, 0).getOverworld()
+                                        : world.getLevel(DimensionType::Nether);
         bool inControlPhase = false;
         mob.mOnGoal = [&](ServerNetworkHandler &, MobActor &) { inControlPhase = true; };
         mob.mOnGravityCheck = [&] {
@@ -1585,7 +1591,8 @@ namespace {
 
         owner.tickActors();
 
-        require(!initial && mob.getLevelEntity().registry() == &destination.getActorRegistry()
+        require((otherWorld ? !initial : mob.getLevelEntity() == initial) && mob.isIn(destination)
+                        && mob.getLevelEntity().registry() == &destination.getActorRegistry()
                         && mob.getLevelEntity().get<MobMovementControlComponent>().mControls.get() == controls,
                 "move control lost its state during a synchronous level transfer");
         require(mob.getMoveControl().isMoving() && mob.getMotion().x > 0.0f,
@@ -1780,6 +1787,59 @@ namespace {
                         && &incoming.getPosition() == positionReference,
                 "destroying the level lost or invalidated the actor's position");
     }
+
+    void worldDimensionsShareOneRegistry() {
+        TestActor actor(40);
+        TestActor neighbour(41);
+        {
+            World world(9, "registry-world", 1, 0);
+            Level &overworld = world.getOverworld();
+            Level &nether = world.getLevel(DimensionType::Nether);
+            require(&overworld.getActorRegistry() == &nether.getActorRegistry()
+                            && &overworld.getActorRegistry() == &world.getLevel(DimensionType::TheEnd).getActorRegistry(),
+                    "a world's dimensions do not share one registry");
+
+            neighbour.moveToLevel(overworld);
+            actor.setUniqueId(42);
+            actor.moveToLevel(overworld);
+            const entt::handle entity = actor.getLevelEntity();
+            require(entity && entity.get<DimensionTypeComponent>().mDimensionType == DimensionType::Overworld
+                            && actor.getWorldId() == 9,
+                    "an actor entering a world level has no dimension component");
+            const Vector3f position(4.0f, 70.0f, -2.0f);
+            actor.setPosition(position);
+            const Vector3f *const positionReference = &actor.getPosition();
+            const Vector3f stuck(0.25f, 0.5f, 0.25f);
+            actor.makeStuckInBlock(stuck);
+            entity.emplace<PostMoveMobAiRequestComponent>(uint64_t{3});
+            entity.emplace<PlayerPushRequestComponent>(int64_t{5}, position);
+            entity.emplace<ActorMovementTickNeededComponent>();
+            entity.emplace<BoatMovementInputComponent>(int64_t{42});
+
+            actor.moveToLevel(nether);
+            require(actor.getLevelEntity() == entity, "a dimension change inside a world replaced the entity");
+            require(entity.get<DimensionTypeComponent>().mDimensionType == DimensionType::Nether
+                            && actor.getDimension() == DimensionType::Nether && actor.isIn(nether)
+                            && !actor.isIn(overworld) && !actor.sharesLevelWith(neighbour),
+                    "the dimension component did not follow the level");
+            require(!entity.any_of<PostMoveMobAiRequestComponent, PlayerPushRequestComponent,
+                                   ActorMovementTickNeededComponent, BoatMovementInputComponent>(),
+                    "requests queued in the old dimension survived the change");
+            Vector3f taken;
+            require(&actor.getPosition() == positionReference && actor.getPosition() == position
+                            && actor.getUniqueId() == 42 && actor.takeStuckMultiplier(taken) && taken == stuck,
+                    "a dimension change inside a world lost the actor's state");
+
+            actor.moveToLevel(overworld);
+            require(actor.getLevelEntity() == entity && actor.sharesLevelWith(neighbour),
+                    "returning to the overworld left the actor apart from its neighbour");
+            actor.moveToLevel(world.getLevel(DimensionType::TheEnd));
+        }
+        require(!actor.getLevelEntity() && !neighbour.getLevelEntity(), "closing a world left its actors an entity");
+        require(actor.getDimension() == DimensionType::TheEnd && actor.getPosition() == Vector3f(4.0f, 70.0f, -2.0f)
+                        && actor.getEventBus() == nullptr && neighbour.getDimension() == DimensionType::Overworld,
+                "closing a world lost its actors' state");
+    }
 }
 
 int main() {
@@ -1827,12 +1887,14 @@ int main() {
         physicsTickKeepsItsIdSnapshot();
         movementControlsFollowTheActor();
         managedMobAiRunsAfterMovementAndPush();
-        managedMoveControlSurvivesItsOwnTransfer();
+        managedMoveControlSurvivesItsOwnTransfer(false);
+        managedMoveControlSurvivesItsOwnTransfer(true);
         managedMobWithoutGoalsStillRunsTargetSyncAndControls();
         mobAiRequestsRecheckOwnershipAndRegistry();
         directMobAiKeepsItsInlineOrder();
         ownerFollowsTheActor();
         registryFollowsTheLevel();
+        worldDimensionsShareOneRegistry();
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
         result = 1;
