@@ -86,7 +86,7 @@ state into it.
 - Requests (`...RequestComponent`) are added by whoever asks and removed by the system that serves them, or at the end
   of the tick as the game does for most of them (listed in [components.md](components.md#per-tick-components)).
 - `static constexpr bool in_place_delete = true;` when code keeps a pointer to the component while other entities of
-  the same storage can be destroyed (today: `AABBDimensionsComponent`, `ActorCollisionStateComponent`,
+  the same storage can be destroyed (today: `AABBShapeComponent`, `ActorCollisionStateComponent`,
   `ActorDataFlagComponent`, `ActorDefinitionIdentifierComponent`, `ActorHeadRotationComponent`,
   `ActorRotationComponent`, `ActorUniqueIDComponent`, `DimensionTypeComponent`, `MobBodyRotationComponent`,
   `MobBreathingComponent`, `MobBreedingStateComponent`, `MobTamingStateComponent`, `RuntimeIDComponent`,
