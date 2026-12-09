@@ -438,9 +438,10 @@ Tag ServerActor::saveNbt() const {
     data.putLong(FalconDataVersion::TAG, FalconDataVersion::CURRENT);
     const Vector3f &position = getPosition();
     data.put("Pos", floatList3(position.x, position.y, position.z));
+    const Vector3f angles = getRotation();
     Tag rotation = Tag::ofList(Tag::Type::Float);
-    rotation.addToList(Tag::ofFloat(mRotation.y));
-    rotation.addToList(Tag::ofFloat(mRotation.x));
+    rotation.addToList(Tag::ofFloat(angles.y));
+    rotation.addToList(Tag::ofFloat(angles.x));
     data.put("Rotation", rotation);
     const Vector3f &motion = getMotion();
     data.put("Motion", floatList3(motion.x, motion.y, motion.z));
@@ -488,11 +489,11 @@ void ServerActor::loadNbt(const Tag &data) {
                          listValue(data, "Pos", 2, position.z)));
 
     if (data.contains(FalconDataVersion::TAG) && !data.contains("Attributes")) {
-        mRotation = Vector3f(listValue(data, "Rotation", 0, 0.0f), listValue(data, "Rotation", 1, 0.0f),
-                             listValue(data, "Rotation", 2, 0.0f));
+        setRotation(Vector3f(listValue(data, "Rotation", 0, 0.0f), listValue(data, "Rotation", 1, 0.0f),
+                             listValue(data, "Rotation", 2, 0.0f)));
     } else {
         const float yaw = listValue(data, "Rotation", 0, 0.0f);
-        mRotation = Vector3f(listValue(data, "Rotation", 1, 0.0f), yaw, yaw);
+        setRotation(Vector3f(listValue(data, "Rotation", 1, 0.0f), yaw, yaw));
     }
 
     setMotion(Vector3f(listValue(data, "Motion", 0, 0.0f), listValue(data, "Motion", 1, 0.0f),

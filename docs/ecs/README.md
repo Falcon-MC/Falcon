@@ -34,9 +34,11 @@ Measure every step against `dev` with the benchmark at the end of this page.
   (`_copyComponentsTo`), then the classes take their pointers again (`_bindComponents`).
 - **Values and facades.** `StateVectorComponent` holds the position and the motion as values; `getPosition`,
   `getMotion` and their setters read it through a cached pointer, so a reference to them is good until the actor's
-  next world change. The components not moved yet are facades: `ActorMetadataComponent`, `ActorCombatComponent` and
-  the others hold a `std::shared_ptr<State>` aliasing a part of a `StateBacking` they share, so a reference a caller
-  holds survives a world change. Their accessors (`getFlags`, `getEffects`...) read the backing, not the registry.
+  next world change. The rotation is in `ActorRotationComponent` (pitch and yaw), `ActorHeadRotationComponent` and,
+  on mobs, `MobBodyRotationComponent`; `getRotation` builds the vector from them and returns a copy. The components
+  not moved yet are facades: `ActorMetadataComponent`, `ActorCombatComponent` and the others hold a
+  `std::shared_ptr<State>` aliasing a part of a `StateBacking` they share, so a reference a caller holds survives a
+  world change. Their accessors (`getFlags`, `getEffects`...) read the backing, not the registry.
 - **Kinds are empty tag components** (`ActorKindComponents.h`: `PlayerComponent`, `MobFlagComponent`,
   `ProjectileFlagComponent`, ...), emplaced by each class's constructor (`_addKind`) and read with `Actor::hasKind`.
   Kinds the game has no tag for (an arrow, a thrown projectile) are asked of the class.
@@ -83,8 +85,9 @@ state into it.
   of the tick as the game does for most of them (listed in [components.md](components.md#per-tick-components)).
 - `static constexpr bool in_place_delete = true;` when code keeps a pointer to the component while other entities of
   the same storage can be destroyed (today: `AABBDimensionsComponent`, `ActorCollisionStateComponent`,
-  `ActorDefinitionIdentifierComponent`, `ActorUniqueIDComponent`, `AgeableComponent`, `BreedableComponent`,
-  `DimensionTypeComponent`, `MobBreathingComponent`, `MountTamingComponent`, `RuntimeIDComponent`, `SitComponent`,
+  `ActorDefinitionIdentifierComponent`, `ActorHeadRotationComponent`, `ActorRotationComponent`,
+  `ActorUniqueIDComponent`, `AgeableComponent`, `BreedableComponent`, `DimensionTypeComponent`,
+  `MobBodyRotationComponent`, `MobBreathingComponent`, `MountTamingComponent`, `RuntimeIDComponent`, `SitComponent`,
   `StateVectorComponent`, which the classes reach through a cached pointer).
 - A component may point at shared read-only data, such as the `const EntityDefinitions::Component *mSource` of
   `DamageOverTimeComponent`; it never owns a network or session object.
