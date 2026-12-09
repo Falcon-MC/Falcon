@@ -193,15 +193,17 @@ namespace {
         // the once-a-second end check: disc 11 (71 s) ends at 72 s, disc 13 (178 s) at 179 s
         for (int tick = 0; tick < 72 * 20; ++tick)
             jukebox.tick(server);
+        // the finished disc takes the slot of the one it is swapped with: the discs move, the order heard does not
         require(jukebox.isPlaying() && holds(jukebox.getRecord(), "minecraft:music_disc_13")
                         && jukebox.getPlaylistPosition() == 5
-                        && holds(chest.getContainerItem(2), "minecraft:music_disc_11")
+                        && holds(chest.getContainerItem(5), "minecraft:music_disc_11")
+                        && chest.getContainerItem(2).isAir()
                         && holds(chest.getContainerItem(1), "minecraft:diamond"),
                 "a finished disc was not swapped for the next one");
 
         for (int tick = 0; tick < 179 * 20; ++tick)
             jukebox.tick(server);
-        require(holds(jukebox.getRecord(), "minecraft:music_disc_11") && jukebox.getPlaylistPosition() == 2
+        require(holds(jukebox.getRecord(), "minecraft:music_disc_11") && jukebox.getPlaylistPosition() == 5
                         && holds(chest.getContainerItem(5), "minecraft:music_disc_13"),
                 "the playlist did not loop back to the first disc");
 
