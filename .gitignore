@@ -13,6 +13,8 @@
 !/COPYING
 !/build.bat
 !/build.sh
+!/docs
+!/docs/**
 !/Falcon.Network
 !/Falcon.Network/**
 !/Falcon.Protocol
