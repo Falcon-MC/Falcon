@@ -1,5 +1,6 @@
 #pragma once
 
+#include "World/Actor/Component/ActorEquipmentComponent.h"
 #include "World/Actor/Component/DamageOverTimeComponent.h"
 #include "World/Actor/Component/MobTimedEventsComponent.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
@@ -23,7 +24,6 @@
 #include "World/Actor/Component/MountTamingComponent.h"
 #include "World/Actor/Component/SitComponent.h"
 #include "World/Actor/Mob/Component/MobEquipmentChanged.h"
-#include "World/Actor/Mob/Component/MobEquipmentComponent.h"
 #include "World/Actor/Mob/Component/MobExplode.h"
 #include "World/Actor/ActorLeash.h"
 #include "World/Actor/Mob/Component/MobAnger.h"
@@ -216,11 +216,11 @@ public:
     }
 
     void hurtArmor(ServerNetworkHandler &owner, float amount, const ActorDamageSource &source) override {
-        getEquipment().hurtArmor(owner, *this, amount, source);
+        MobEquipment::hurtArmor(owner, *this, amount, source);
     }
 
     bool absorbWithArmorSlot(ServerNetworkHandler &owner, float amount, const ActorDamageSource &source) override {
-        return getEquipment().absorbHit(owner, *this, amount, source);
+        return MobEquipment::absorbHit(owner, *this, amount, source);
     }
 
     bool ignoresMovementSlowdown(const std::string &blockName) const override;
@@ -539,11 +539,11 @@ public:
     void useSpawnEquipment(ServerNetworkHandler &owner, const std::string &table, float dropChance);
 
     MobEquipment &getEquipment() {
-        return *mEquipment;
+        return mEquipment->mEquipment;
     }
 
     const MobEquipment &getEquipment() const {
-        return *mEquipment;
+        return mEquipment->mEquipment;
     }
 
     ActorLeash &getLeash() {
@@ -1021,12 +1021,12 @@ private:
     uint64_t mTargetRuntimeId = 0;
     uint64_t mSyncedTargetRuntimeId = 0;
     MobMovementControls *const mMovementControls;
-    MobEquipment *const mEquipment;
+    ActorEquipmentComponent *mEquipment;
+    // the saved strength of a mount's chest; the game's StrengthComponent, not moved yet
+    int32_t mLoadedStrength = -1;
     MobEconomy mEconomy;
     bool _isMountInventory() const;
     int _equippableSlotCount() const;
-    MobEquipmentComponent &_equipmentState();
-    const MobEquipmentComponent &_equipmentState() const;
     InventoryView mInventoryView{*this};
     mutable float mRolledMovementSpeed = -1.0f;
     float mMovementModifier = 0.0f;

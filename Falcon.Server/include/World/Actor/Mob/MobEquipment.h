@@ -76,10 +76,11 @@ public:
     float absorbDamage(float amount, const ActorDamageSource &source) const;
 
     // a quarter of the hit, at least one point, off every worn armor piece
-    void hurtArmor(ServerNetworkHandler &owner, const MobActor &mob, float amount, const ActorDamageSource &source);
+    // static: item events can move the mob to another world, which moves its equipment
+    static void hurtArmor(ServerNetworkHandler &owner, MobActor &mob, float amount, const ActorDamageSource &source);
 
     // minecraft:damage_absorption over the armor and body slots: true when a worn item took the whole hit
-    bool absorbHit(ServerNetworkHandler &owner, const MobActor &mob, float amount, const ActorDamageSource &source);
+    static bool absorbHit(ServerNetworkHandler &owner, MobActor &mob, float amount, const ActorDamageSource &source);
 
     // the durability one item of a slot gets back; false when the slot holds nothing damaged
     bool repairSlot(int slot, int32_t amount);

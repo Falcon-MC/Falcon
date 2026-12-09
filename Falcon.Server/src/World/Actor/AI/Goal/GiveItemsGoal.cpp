@@ -90,7 +90,8 @@ void GiveItemsGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     ItemStack items = equipment.getInventoryItem(slot);
     equipment.setInventoryItem(slot, ItemStack::air());
     if (owner.dropItem(owner.getLevelFor(mob), release, items, motion, ItemActorHandler::DROP_PICKUP_DELAY) == nullptr) {
-        equipment.setInventoryItem(slot, std::move(items));
+        // the spawn events can move the mob to another world, which moves its equipment
+        mob.getEquipment().setInventoryItem(slot, std::move(items));
         return;
     }
     mob.playDefinitionSound(owner, mSound);

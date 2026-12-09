@@ -48,6 +48,24 @@ namespace {
     const float LOOTING_DROP_BONUS = 0.01f;
     const int32_t DAMAGE_SPREAD_MARGIN = 3;
 
+    // drop events can move the mob to another world, which moves its equipment: the items leave the slots first
+    template <typename Slots>
+    void takeItems(Slots &slots, std::vector<ItemStack> &taken) {
+        for (ItemStack &slot: slots) {
+            ItemStack item = std::move(slot);
+            slot = ItemStack::air();
+            if (!item.isAir())
+                taken.push_back(std::move(item));
+        }
+    }
+
+    void dropItems(ServerNetworkHandler &owner, Level &level, const Vector3f &position,
+                   const std::vector<ItemStack> &items) {
+        for (const ItemStack &item: items)
+            owner.dropItem(level, position, item, ItemActorHandler::randomDropMotion(),
+                           ItemActorHandler::DROP_PICKUP_DELAY);
+    }
+
     std::mt19937 &equipmentRandom() {
         static std::mt19937 generator(std::random_device{}());
         return generator;
@@ -275,6 +293,8 @@ void MobEquipment::_damageForDrop(ItemStack &item) {
 
 void MobEquipment::dropOnDeath(ServerNetworkHandler &owner, Level &level, const MobActor &mob, bool killedByPlayer,
                                int32_t lootingLevel) {
+    const Vector3f position = mob.getPosition();
+    std::vector<ItemStack> drops;
     for (int slot = 0; slot < SLOT_COUNT; ++slot) {
         ItemStack item = std::move(mSlots[(size_t) slot]);
         mSlots[(size_t) slot] = ItemStack::air();
@@ -295,45 +315,28 @@ void MobEquipment::dropOnDeath(ServerNetworkHandler &owner, Level &level, const 
         if (!guaranteed)
             _damageForDrop(item);
 
-        owner.dropItem(level, mob.getPosition(), item, ItemActorHandler::randomDropMotion(),
-                       ItemActorHandler::DROP_PICKUP_DELAY);
+        drops.push_back(std::move(item));
     }
 
     // a private inventory (villager_v2) stays with the body; flag parsed by
     const json::Value *inventory = mob.getComponent("minecraft:inventory");
     const json::Value *hidden = inventory == nullptr ? nullptr : inventory->get("private");
-    if (hidden != nullptr && hidden->boolean(false))
-        return;
-
-    for (ItemStack &slot: mInventory) {
-        ItemStack item = std::move(slot);
-        slot = ItemStack::air();
-        if (!item.isAir())
-            owner.dropItem(level, mob.getPosition(), item, ItemActorHandler::randomDropMotion(),
-                           ItemActorHandler::DROP_PICKUP_DELAY);
-    }
+    if (hidden == nullptr || !hidden->boolean(false))
+        takeItems(mInventory, drops);
+    dropItems(owner, level, position, drops);
 }
 
 void MobEquipment::dropAll(ServerNetworkHandler &owner, Level &level, Vector3f position) {
-    for (ItemStack &slot: mSlots) {
-        ItemStack item = std::move(slot);
-        slot = ItemStack::air();
-        if (!item.isAir())
-            owner.dropItem(level, position, item, ItemActorHandler::randomDropMotion(),
-                           ItemActorHandler::DROP_PICKUP_DELAY);
-    }
-
-    dropInventory(owner, level, position);
+    std::vector<ItemStack> drops;
+    takeItems(mSlots, drops);
+    takeItems(mInventory, drops);
+    dropItems(owner, level, position, drops);
 }
 
 void MobEquipment::dropInventory(ServerNetworkHandler &owner, Level &level, Vector3f position) {
-    for (ItemStack &slot: mInventory) {
-        ItemStack item = std::move(slot);
-        slot = ItemStack::air();
-        if (!item.isAir())
-            owner.dropItem(level, position, item, ItemActorHandler::randomDropMotion(),
-                           ItemActorHandler::DROP_PICKUP_DELAY);
-    }
+    std::vector<ItemStack> drops;
+    takeItems(mInventory, drops);
+    dropItems(owner, level, position, drops);
 }
 
 bool MobEquipment::dropSlot(ServerNetworkHandler &owner, Level &level, const Vector3f &position,
@@ -367,7 +370,7 @@ bool MobEquipment::_wearsOnHit(const ItemStack &item) {
     return data != nullptr && data->mArmorSlot != ArmorSlot::None;
 }
 
-void MobEquipment::hurtArmor(ServerNetworkHandler &owner, const MobActor &mob, float amount,
+void MobEquipment::hurtArmor(ServerNetworkHandler &owner, MobActor &mob, float amount,
                              const ActorDamageSource &source) {
     if (!ArmorProtection::isReducedByArmor(source.mDeathMessageKey))
         return;
@@ -375,41 +378,49 @@ void MobEquipment::hurtArmor(ServerNetworkHandler &owner, const MobActor &mob, f
     const int32_t wear = std::max(1, (int32_t) amount / 4);
     bool changed = false;
     for (int slot = HEAD; slot <= BODY; ++slot) {
-        ItemStack &item = mSlots[(size_t) slot];
-        if (!_wearsOnHit(item))
+        if (!_wearsOnHit(mob.getEquipment().mSlots[(size_t) slot]))
             continue;
 
+        ItemStack item = mob.getEquipment().mSlots[(size_t) slot];
         const BodyArmorData *body = BodyArmor::find(item);
         const char *breakSound = body != nullptr && body->mBreakSound != nullptr ? body->mBreakSound
                                                                                  : LevelSoundEvent::BREAK;
-        if (!ItemDurability::apply(nullptr, item, wear, true, &owner.getEventBus()))
+        const bool worn = ItemDurability::apply(nullptr, item, wear, true, &owner.getEventBus());
+        mob.getEquipment().mSlots[(size_t) slot] = std::move(item);
+        if (!worn)
             continue;
 
         changed = true;
-        if (item.isAir())
+        if (mob.getEquipment().mSlots[(size_t) slot].isAir())
             owner.playLevelSound(owner.getLevelFor(mob), breakSound, mob.getPosition(), mob.getIdentifier());
     }
 
     if (changed)
-        broadcast(owner, mob);
+        mob.getEquipment().broadcast(owner, mob);
 }
 
-bool MobEquipment::absorbHit(ServerNetworkHandler &owner, const MobActor &mob, float amount,
+bool MobEquipment::absorbHit(ServerNetworkHandler &owner, MobActor &mob, float amount,
                              const ActorDamageSource &source) {
+    const MobEquipment &equipment = mob.getEquipment();
     const std::array<const ItemStack *, DamageAbsorption::SLOT_COUNT> slots = {
-            &mSlots[HEAD], &mSlots[CHEST], &mSlots[LEGS], &mSlots[FEET], &mSlots[BODY]};
+            &equipment.mSlots[HEAD], &equipment.mSlots[CHEST], &equipment.mSlots[LEGS], &equipment.mSlots[FEET],
+            &equipment.mSlots[BODY]};
     const int slot = DamageAbsorption::findSlot(slots, source);
     if (slot < 0)
         return false;
 
     // absorbed whether or not Unbreaking spares the item
-    ItemStack &item = mSlots[(size_t) (HEAD + slot)];
-    if (!ItemDurability::apply(nullptr, item, DamageAbsorption::wearOf(amount), true, &owner.getEventBus()))
+    const size_t index = (size_t) (HEAD + slot);
+    ItemStack item = equipment.mSlots[index];
+    const bool worn = ItemDurability::apply(nullptr, item, DamageAbsorption::wearOf(amount), true,
+                                            &owner.getEventBus());
+    mob.getEquipment().mSlots[index] = std::move(item);
+    if (!worn)
         return true;
 
-    if (item.isAir())
+    if (mob.getEquipment().mSlots[index].isAir())
         owner.playLevelSound(owner.getLevelFor(mob), LevelSoundEvent::BREAK, mob.getPosition(), mob.getIdentifier());
-    broadcast(owner, mob);
+    mob.getEquipment().broadcast(owner, mob);
     return true;
 }
 

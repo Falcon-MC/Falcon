@@ -1909,19 +1909,23 @@ namespace {
         require(!cow.getLevelEntity()
                         && created.all_of<MobFlagComponent, ActorOwnerComponent, BreedableComponent, AgeableComponent,
                                           SitComponent, MountTamingComponent, MobBreathingComponent,
-                                          MobDefinitionComponent, MobMovementControlComponent, MobEquipmentComponent,
+                                          MobDefinitionComponent, MobMovementControlComponent, ActorEquipmentComponent,
                                           MobBodyRotationComponent>(),
                 "a new mob lacks its class components");
         cow.setAirSupply(7);
-        require(created.get<MobBreathingComponent>().mAirSupply == 7, "a mob outside any world wrote no component");
+        cow.getEquipment().ensureInventorySize(3);
+        require(created.get<MobBreathingComponent>().mAirSupply == 7
+                        && created.get<ActorEquipmentComponent>().mEquipment.getInventorySize() == 3,
+                "a mob outside any world wrote no component");
         const Vector3f facing(5.0f, 90.0f, 120.0f);
         cow.setRotation(facing);
         require(created.get<MobBodyRotationComponent>().mBodyRot == facing.y && cow.getBodyRotation() == facing.y,
                 "a mob's body did not turn with its yaw");
-        const auto *const equipment = &cow.getEquipment();
         cow.moveToLevel(level);
-        require(!created && cow.getAirSupply() == 7 && &cow.getEquipment() == equipment
-                        && cow.getLevelEntity().get<MobBreathingComponent>().mAirSupply == 7,
+        const entt::handle mob = cow.getLevelEntity();
+        require(!created && cow.getAirSupply() == 7 && cow.getEquipment().getInventorySize() == 3
+                        && &cow.getEquipment() == &mob.get<ActorEquipmentComponent>().mEquipment
+                        && mob.get<MobBreathingComponent>().mAirSupply == 7,
                 "entering a world lost the mob's components");
         require(cow.getRotation() == facing
                         && cow.getLevelEntity().get<MobBodyRotationComponent>().mBodyRot == facing.y,
