@@ -77,9 +77,15 @@ namespace {
         require(!SnowLayerBlock::canRestOn(snowLayer(3)), "snow rested on a layer that isn't full");
     }
 
-    void neighbourChanged(ServerNetworkHandler &owner, Level &level, const Vector3i &position) {
+    // the tick a change under the layer queues
+    void tickLayer(ServerNetworkHandler &owner, Level &level, const Vector3i &position) {
         const BlockState state = level.getBlockState(position.x, position.y, position.z);
-        VanillaBlocks::fromIdentifier(state.mName)->onNeighbourChanged(owner, level, position, state);
+        const Block *block = VanillaBlocks::fromIdentifier(state.mName);
+        const Vector3i below(position.x, position.y - 1, position.z);
+        const Vector3i side(position.x + 1, position.y, position.z);
+        require(block->watchesNeighbour(position, state, &below), "a layer ignored the block under it");
+        require(!block->watchesNeighbour(position, state, &side), "a layer heard a side neighbour");
+        block->onScheduledUpdate(owner, level, position, state);
     }
 
     void checkLostSupport(ServerNetworkHandler &owner, Level &level) {
@@ -88,7 +94,7 @@ namespace {
         level.setBlockState(hanging.x, hanging.y, hanging.z, snowLayer(2));
         level.setBlockState(hanging.x, hanging.y - 1, hanging.z, BlockState("minecraft:air"));
         level.setBlockState(hanging.x, hanging.y - 2, hanging.z, BlockState("minecraft:stone"));
-        neighbourChanged(owner, level, hanging);
+        tickLayer(owner, level, hanging);
         require(level.getBlockState(hanging.x, hanging.y, hanging.z).mName == "minecraft:air",
                 "a layer over air did not fall");
 
@@ -96,7 +102,7 @@ namespace {
         const Vector3i onLeaves(13, 101, 12);
         level.setBlockState(onLeaves.x, onLeaves.y - 1, onLeaves.z, BlockState("minecraft:oak_leaves"));
         level.setBlockState(onLeaves.x, onLeaves.y, onLeaves.z, snowLayer(0));
-        neighbourChanged(owner, level, onLeaves);
+        tickLayer(owner, level, onLeaves);
         require(level.getBlockState(onLeaves.x, onLeaves.y, onLeaves.z).mName == "minecraft:snow_layer",
                 "a layer on leaves moved");
 
@@ -104,7 +110,7 @@ namespace {
         const Vector3i onFence(14, 101, 12);
         level.setBlockState(onFence.x, onFence.y - 1, onFence.z, BlockState("minecraft:oak_fence"));
         level.setBlockState(onFence.x, onFence.y, onFence.z, snowLayer(0));
-        neighbourChanged(owner, level, onFence);
+        tickLayer(owner, level, onFence);
         require(level.getBlockState(onFence.x, onFence.y, onFence.z).mName == "minecraft:air",
                 "a layer on a fence stayed");
     }

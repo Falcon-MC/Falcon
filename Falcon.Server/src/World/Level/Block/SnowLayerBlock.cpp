@@ -121,8 +121,29 @@ bool SnowLayerBlock::canPlaceAt(Level &level, const Vector3i &position, int bloc
     return canRestOn(belowOf(level, position));
 }
 
+bool SnowLayerBlock::watchesNeighbour(const Vector3i &position, const BlockState &state,
+                                      const Vector3i *changed) const {
+    (void) state;
+    return changed != nullptr && changed->x == position.x && changed->z == position.z && changed->y < position.y;
+}
+
 void SnowLayerBlock::onNeighbourChanged(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                         const BlockState &state) const {
+    (void) owner;
+    (void) state;
+    level.scheduleUpdate(position, 1);
+}
+
+// worlds from 1.21.10 on check a new layer 2 ticks after it is set
+void SnowLayerBlock::onPlacedInLevel(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                     const BlockState &state) const {
+    (void) owner;
+    (void) state;
+    level.scheduleUpdate(position, 2);
+}
+
+void SnowLayerBlock::onScheduledUpdate(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                       const BlockState &state) const {
     const Vector3i below(position.x, position.y - 1, position.z);
     const BlockState *support = level.peekBlockPtr(below.x, below.y, below.z);
     if (support == nullptr)
@@ -169,7 +190,7 @@ void SnowLayerBlock::onRandomTick(ServerNetworkHandler &owner, Level &level, con
         return;
     }
 
-    // a layer that didn't melt checks its support, as after a neighbour change
+    // a layer that didn't melt checks whether it must fall
     const BlockState *support = level.peekBlockPtr(position.x, position.y - 1, position.z);
     if (support != nullptr)
         fallIfUnsupported(owner, level, position, state, *support);
