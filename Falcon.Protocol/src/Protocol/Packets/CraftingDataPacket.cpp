@@ -3,77 +3,88 @@
 #include "Core/NBT/NbtIo.h"
 #include "Protocol/NetworkPacketHandler.h"
 
+#include <algorithm>
+
 CraftingDataPacket::CraftingDataPacket() = default;
 
 namespace {
     const std::string EMPTY_ITEM_EXTRA_DATA(10, '\0');
     const std::string EMPTY_SHIELD_EXTRA_DATA(18, '\0');
-    const std::string DESCRIPTOR_NAME = "name";
-    const std::string DESCRIPTOR_MOLANG = "molang";
-    const std::string DESCRIPTOR_ITEM_TAG = "item_tag";
-    const int32_t WILDCARD_AUX_VALUE = 0x7fff;
     const uint16_t NBT_VERSIONED_MARKER = 0xffff;
 
-    void writeIngredient(BinaryStream &stream, const RecipeIngredientEntry &ingredient) {
-        if (!ingredient.mHasItem) {
-            stream.putUnsignedVarInt(0);
-            stream.putVarInt(WILDCARD_AUX_VALUE);
-            stream.putVarInt(ingredient.mCount);
-            return;
-        }
+    // item descriptor variant: its index, then the same value again as the descriptor's own type byte
+    enum DescriptorType : uint8_t { DescriptorEmpty = 0, DescriptorItemName = 1, DescriptorMolang = 2, DescriptorItemTag = 3 };
 
-        stream.putUnsignedVarInt(1);
-
+    uint8_t descriptorType(const RecipeIngredientEntry &ingredient) {
+        if (!ingredient.mHasItem)
+            return DescriptorEmpty;
         switch (ingredient.mType) {
             case RecipeIngredientType::Molang:
-                stream.putString(DESCRIPTOR_MOLANG);
-                stream.putString(ingredient.mMolangExpression);
-                stream.putLShort((uint16_t) ingredient.mMolangVersion);
-                break;
+                return DescriptorMolang;
             case RecipeIngredientType::ItemTag:
-                stream.putString(DESCRIPTOR_ITEM_TAG);
-                stream.putString(ingredient.mItemTag);
-                stream.putVarInt(WILDCARD_AUX_VALUE);
-                break;
+                return DescriptorItemTag;
             default:
-                stream.putString(DESCRIPTOR_NAME);
+                return DescriptorItemName;
+        }
+    }
+
+    void writeIngredient(BinaryStream &stream, const RecipeIngredientEntry &ingredient) {
+        const uint8_t type = descriptorType(ingredient);
+        stream.putUnsignedVarInt(type);
+        stream.putByte(type);
+
+        switch (type) {
+            case DescriptorItemName:
                 stream.putString(ingredient.mItemId);
                 stream.putVarInt(ingredient.mAuxValue);
                 break;
+            case DescriptorMolang:
+                stream.putString(ingredient.mMolangExpression);
+                stream.putLShort((uint16_t) ingredient.mMolangVersion);
+                break;
+            case DescriptorItemTag:
+                stream.putString(ingredient.mItemTag);
+                break;
+            default:
+                break;
         }
 
-        stream.putVarInt(ingredient.mCount);
+        // the game's schema bounds the stack size to 1..65535: an empty slot still says 1
+        stream.putLShort((uint16_t) std::clamp(ingredient.mCount, 1, 0xffff));
     }
 
     RecipeIngredientEntry readIngredient(ReadOnlyBinaryStream &stream) {
         RecipeIngredientEntry ingredient;
 
-        if (stream.getUnsignedVarInt() == 0) {
-            stream.getVarInt();
-            ingredient.mCount = stream.getVarInt();
-            return ingredient;
+        const uint32_t type = stream.getUnsignedVarInt();
+        if (stream.getByte() != type)
+            throw BinaryDataException("Item descriptor type does not match its variant");
+
+        switch (type) {
+            case DescriptorEmpty:
+                break;
+            case DescriptorItemName:
+                ingredient.mHasItem = true;
+                ingredient.mType = RecipeIngredientType::Name;
+                ingredient.mItemId = stream.getString();
+                ingredient.mAuxValue = stream.getVarInt();
+                break;
+            case DescriptorMolang:
+                ingredient.mHasItem = true;
+                ingredient.mType = RecipeIngredientType::Molang;
+                ingredient.mMolangExpression = stream.getString();
+                ingredient.mMolangVersion = stream.getSignedLShort();
+                break;
+            case DescriptorItemTag:
+                ingredient.mHasItem = true;
+                ingredient.mType = RecipeIngredientType::ItemTag;
+                ingredient.mItemTag = stream.getString();
+                break;
+            default:
+                throw BinaryDataException("Unknown item descriptor type " + std::to_string(type));
         }
 
-        ingredient.mHasItem = true;
-
-        const std::string type = stream.getString();
-        if (type == DESCRIPTOR_NAME) {
-            ingredient.mType = RecipeIngredientType::Name;
-            ingredient.mItemId = stream.getString();
-            ingredient.mAuxValue = stream.getVarInt();
-        } else if (type == DESCRIPTOR_MOLANG) {
-            ingredient.mType = RecipeIngredientType::Molang;
-            ingredient.mMolangExpression = stream.getString();
-            ingredient.mMolangVersion = stream.getSignedLShort();
-        } else if (type == DESCRIPTOR_ITEM_TAG) {
-            ingredient.mType = RecipeIngredientType::ItemTag;
-            ingredient.mItemTag = stream.getString();
-            stream.getVarInt();
-        } else {
-            throw BinaryDataException("Unknown item descriptor type \"" + type + "\"");
-        }
-
-        ingredient.mCount = stream.getVarInt();
+        ingredient.mCount = stream.getLShort();
         return ingredient;
     }
 
