@@ -540,6 +540,12 @@ if(FALCON_BUILD_EMBEDDED_TESTS)
     falcon_add_test(entity-filter-parity FalconEntityFilterParityTests tests/EntityFilterParityTests.cpp TIMEOUT 300)
     falcon_add_test(respawn-spawn-event FalconRespawnSpawnEventTests tests/PlayerRespawnSpawnEventTests.cpp)
     target_sources(FalconEntityFilterParityTests PRIVATE tests/JsonEntityFilter.cpp)
+    # times the actor tick for the ecs migration: run by hand, not a ctest test, so ci time stays the same
+    add_executable(FalconActorTickBench tests/ActorTickBench.cpp)
+    target_link_libraries(FalconActorTickBench PRIVATE FalconTestCore)
+    if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        target_link_options(FalconActorTickBench PRIVATE -static -fuse-ld=lld)
+    endif()
 endif()
 
 option(FALCON_BUILD_WORLDGEN_PARITY "Build the tool comparing generated terrain with a world saved by BDS" OFF)

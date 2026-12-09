@@ -1,0 +1,1077 @@
+# The game's components and Falcon
+
+The server simulation components of Bedrock Dedicated Server 26.70: what each holds, what holds it in Falcon today,
+and which step of the migration moves it. Read [README.md](README.md) first: it says how a component is written and
+how a field moves.
+
+Sources:
+
+- the type names the BDS 26.70 Linux binary registers with EnTT, 12,758 of them, filtered to the server simulation
+  components ([The filter](#the-filter));
+- the Windows client 26.70: where each component's type name is used, the components each system's view declares,
+  and the order the server registers its systems in ([The game's system order](#the-games-system-order));
+- the entity definition files (`minecraft:` JSON components) and Falcon's code as of this commit.
+
+What a component holds is confirmed only where the **Holds** column says **[C]** or **[J]**. The client gives
+component names, the views that use them and the order of the systems; it does not give field layouts here, so a
+field list for an **[N]** component is a reading of its name and of what Falcon does today. Check the client before
+copying fields from an **[N]** line.
+
+## Counts
+
+651 components: the 639 of the first filter and 12 it missed. 332 of them match state Falcon has today and are detailed
+below; the others are one line each.
+
+| Phase | same name | same name, outside EnTT | rename, split or replace | to create | not needed | out of scope | later | Total | Detailed |
+|---|---|---|---|---|---|---|---|---|---|
+| Socle | 10 | 0 | 33 | 51 | 0 | 0 | 0 | 94 | 78 |
+| Movement and physics | 0 | 9 | 3 | 130 | 0 | 0 | 0 | 142 | 84 |
+| Player | 0 | 0 | 0 | 45 | 0 | 0 | 0 | 45 | 33 |
+| Combat, effects, AI, projectiles and vehicles | 1 | 0 | 25 | 213 | 0 | 0 | 0 | 239 | 128 |
+| Not on the list | 0 | 0 | 0 | 0 | 72 | 44 | 15 | 131 | 9 |
+| **Total** | 11 | 9 | 61 | 439 | 72 | 44 | 15 | **651** | **332** |
+
+## What changes the plan
+
+1. **Two of Falcon's "same name" components mean something else in the game.**
+   - The game's `ActorOwnerComponent` is the entity's link to its actor object, the job of Falcon's `ActorComponent`
+     (`Actor *mActor`). It is used in about 140 places in the client, most of them system views.
+   - Falcon's `ActorOwnerComponent` holds the unique id of a projectile's shooter. The game has no component for it:
+     a projectile's or a tamed mob's owner is part of the synched actor data.
+   - The game's own `ActorComponent` is read in six places only, next to its level tick tracking.
+   - So the socle renames `ActorComponent` to `ActorOwnerComponent`, and the owner id goes back into `ServerActor`
+     until `SynchedActorDataComponent` exists. Eleven of Falcon's components keep their name, not thirteen.
+2. **One registry for every dimension.** The game puts `DimensionTypeComponent` on its actors: about 60 of its
+   views list it next to `StateVectorComponent`, some next to `ActorOwnerComponent` or `MobFlagComponent`. Tagging
+   actors with their dimension only makes sense in one registry for all dimensions (inferred, not seen directly).
+   Falcon has one registry per `Level`, and a Falcon `Level` is a dimension: every dimension change copies the
+   components into another registry (`_transferLevelEntityState`), and code compares registries to tell whether two
+   actors share a dimension (`ActorPushSystem`, `ServerNetworkHandler::_resolvePostMoveMob`). The socle moves the
+   registry to `World` first; the rest is simpler after it.
+3. **Falcon has a second ECS for the player movement.** `PlayerMovementRegistry` keeps ten structs in
+   `std::unordered_map` pools, outside EnTT. Six carry game names (`StateVectorComponent`, `MoveInputComponent`,
+   `MovementAbilitiesComponent`, `AutoClimbTravelFlagComponent`, `WaterTravelFlagComponent`,
+   `LiquidTravelFlagComponent`), and their `StateVectorComponent` is not the actor's one. Four have no game name
+   (`PlayerTravelComponent`, `PlayerPredictionComponent`, `PlayerLiquidContactComponent`, `PlayerPoseComponent`), nor
+   has `MovementTraceComponent`, a member of `PlayerMovementValidator`. The movement work folds them into the actor
+   registry under game names, or makes them plain structs of the simulation without the `Component` suffix.
+4. **A fifth of the list is not for the actor work.** 44 item components (`...ItemComponent`), 53 client or
+   presentation components, 15 level or dimension components and 19 others (Education, the game's own adapters) are
+   listed for completeness only, under [Not on the list](#not-on-the-list).
+5. **The game ticks by pass, Falcon by actor.** The game moves every actor (players and mobs) in one movement pass,
+   then runs the goals and the controls, then one pass per component. Falcon ticks each player (`_tickPlayer`), then
+   each actor in turn (`tickActors`) with the mob AI queued after its move. Matching the game's order changes
+   behaviour (who moves first, when a timer fires): each such change is a gameplay change and is tested as one.
+6. **Most of the player's state is not simulation.** `Actor` has 27 data members plus the 9 of its
+   `StateBacking`, `ServerActor` 28, `MobActor` 95, `ServerPlayer` 158 (185 with the structs it holds by value). Of
+   the player's 185, 48 are movement and 13 combat; the other 124 are session, inventory, interface and network
+   state, most of which stays out of components.
+
+## The socle
+
+The base work, in dependency order. Each step builds and passes the tests on its own, and is measured with
+`FalconActorTickBench`. "Direct uses" are the files that name the Falcon component today; "accessors" are the calls
+that keep their signature and change body.
+
+### Step 1: the registry
+
+1. **Move the registry to `World`.** One `entt::registry` per world, shared by its levels, with
+   `ActorRegistryLifetime` in its context as today.
+   - Emplace `DimensionTypeComponent` (the `DimensionType`) on every actor entity. `Actor::moveToLevel` inside the
+     same world only replaces it. `mWorldId` stays a member (multiple worlds are Falcon's own).
+   - Code that compares registries to mean "same dimension" compares `DimensionTypeComponent` instead:
+     `ActorPushSystem.cpp` (`sharesLevel`, `resolveContact`), `ServerNetworkHandler::_resolvePostMoveMob`,
+     `_applyPostMovePlayerPushes`, `_queuePostMoveMobAi` and `MobAiLevel` in `ServerNetworkHandlerActors.cpp`.
+   - Files: `Level.h`, `Level.cpp` (`mActorRegistry`, `getActorRegistry`, `_detachActors`, `operator=`), `World.h`,
+     `World.cpp`, `Actor.cpp` (`moveToLevel`, `setDimension`, `_releaseLevelEntity`, `_resetLevelEntity`),
+     `ServerNetworkHandler.h` (`ActorTickMembership`, `MobAiLevel`), `tests/ActorLevelRegistryTests.cpp`.
+2. **Give every actor its entity from its creation** if the world is known then; otherwise keep the detached copies
+   for the window between `ActorClassRegistry::create` and the first `moveToLevel` only (loading, spawning).
+   `loadNbt` runs in that window.
+3. **`ActorComponent` becomes `ActorOwnerComponent`** (the game's: the entity's actor), and Falcon's
+   `ActorOwnerComponent` (`int64_t mUniqueId`) leaves the registry for a `ServerActor` member.
+   - Direct uses: `Actor.cpp`, `Level.cpp`, `ServerNetworkHandlerActors.cpp` (the post-move AI view);
+     `ServerActor.h`, `ServerActor.cpp` (`mDetachedActorOwner`, `mActorOwner`); `tests/ActorLevelRegistryTests.cpp`.
+   - Accessors kept: `ServerActor::getOwnerUniqueId` and its setter (14 files; most in
+     `ServerNetworkHandlerActors.cpp`, `VibrationListener.cpp`, `WitherActor.cpp`, `ScriptEntityComponents.cpp`).
+4. **Identity**: `ActorUniqueIDComponent` (`Actor::mUniqueId`), `RuntimeIDComponent` (`mRuntimeId`),
+   `ActorDefinitionIdentifierComponent` (`ServerActor::mIdentifier`, `MobActor::mSpawnEvent`). Values set once,
+   written by `setUniqueId` for the unique id; the accessors stay. `ActorTypeComponent` (the game's numeric actor
+   type) waits: Falcon has no numeric type, `ServerActor::getTypeId` returns the identifier.
+5. **Kind flags.** Keep `PlayerComponent`, `MobFlagComponent`, `ItemActorFlagComponent`, `PaintingFlagComponent`,
+   `ExperienceOrbFlagComponent`, `FireworksRocketFlagComponent`, `MinecartFlagComponent`, `BoatFlagComponent`.
+   - `ProjectileActorFlagComponent`, `ThrownProjectileActorFlagComponent` and `ArrowFlagComponent` become
+     `ProjectileFlagComponent`; a thrown trident also gets `ThrownTridentFlagComponent`. Where Falcon told thrown and
+     shot projectiles apart with a flag, ask the class (a virtual method) or `ProjectileComponent`.
+   - Drop the `ActorTypeFlag` bits once every actor has its entity from creation.
+   - Direct uses: `ActorKindComponents.h`, `Actor.h`, `Actor.cpp`, `ServerNetworkHandlerActors.cpp`
+     (`hasActorKind`), `ProjectileActor.h`, `ExperienceOrbActor.h`, `PaintingActor.cpp`, `ItemActor.cpp`,
+     `BoatActor.cpp`, `MinecartActor.cpp`, `ServerPlayer.cpp`, `ActorPushSystem.cpp`, `RideControlSystem.cpp`,
+     `EntityFilter.cpp`, `SwimWithEntityGoal.cpp`, `LiquidBlocksFetch.cpp`, `ServerNetworkHandlerPlayerTick.cpp`.
+
+### Step 2: values instead of facades
+
+One component at a time, in this order: each one is read by the ones after it.
+
+| # | Game component(s) | Falcon members it replaces | Direct uses | Accessors kept (files calling them) |
+|---|---|---|---|---|
+| 1 | `StateVectorComponent` (position, previous position, position delta) | `ActorComponents::StateVectorComponent::State::mPosition`, `mMotion` | `Actor.h`, `Actor.cpp`, `ActorPushSystem.cpp`; friends `ActorMovementSystem` and `PostMoveTravelVelocitySystem` reach `_movementState()` | `getPosition`, `setPosition`, `getMotion`, `setMotion`, `teleport`: writers in 80 files, most in `ServerNetworkHandlerActors.cpp`, `RideControlSystem.cpp`, `ItemActorHandler.cpp`, `ServerNetworkHandlerStorage.cpp`, `RideSystem.cpp`, `Explosion.cpp`, `MoveControl.cpp`; readers almost everywhere |
+| 2 | `ActorRotationComponent`, `ActorHeadRotationComponent`, `MobBodyRotationComponent` | `ActorMetadataComponent::State::mRotation` (x pitch, y yaw, z head yaw) | `Actor.h`, `Actor.cpp` | `getRotation`, `setRotation`: 86 files, writers in 34 (`RideControlSystem.cpp`, `ItemFrameBlock.cpp`, `SimulatedPlayerController.cpp`, `ServerNetworkHandlerActors.cpp`, `PluginApiEntities.cpp`) |
+| 3 | `ActorDataFlagComponent` | `ActorMetadataComponent::State::mFlags` (`ActorFlags`); `ActorMetadataComponent` is then gone | `Actor.h`, `Actor.cpp` | `getFlags`: 96 files, writers in 43 (`MobEffect.cpp`, `ServerNetworkHandlerItemUse.cpp`, `SnackGoal.cpp`, `RideSystem.cpp`) |
+| 4 | `AABBShapeComponent` | `AABBDimensionsComponent::mSize`; the box `ServerActor::getBoundingBox` builds; `ServerActor::mCollisionScale`, `MobActor::mScale`, `ServerPlayer::mScale` feed it | `Actor.h`, `Actor.cpp` | `getSize`, `getBoundingBox`, `getCollisionScale`: 79 files (`WardenGoals.cpp`, `ActorPushSystem.cpp`, `ServerPlayer.cpp`, `MobAnger.cpp`, `GameTestRunner.cpp`) |
+| 5 | `OnGroundFlagComponent`, `HorizontalCollisionFlagComponent`, `FallDistanceComponent`, `BlockMovementSlowdownMultiplierComponent` | `ActorCollisionStateComponent`: `mOnGround`, `mHorizontalCollision`, `mFallDistance` (`mHighestPosition` is how Falcon computes it), `mStuckMultiplier` and `mStuck` (present or not) | `Actor.h`, `Actor.cpp` | `isOnGround`, `setOnGround`, `hasHorizontalCollision`, `setHorizontalCollision`, `makeStuckInBlock`, `takeStuckMultiplier`, the fall distance methods: 52 files (`PostMoveTravelVelocitySystem.cpp`, `MovementHandler.cpp`, `ActorMovementSystem.cpp`, `RideControlSystem.cpp`, `ItemActorHandler.cpp`) |
+| 6 | `AttributesComponent` | `ActorAttributesComponent::mAttributes` (`ActorAttributes`) | `Actor.cpp` | `getAttributes` and the health, food and experience methods built on it: 27 files for the first five (`MobEffect.cpp`, `ServerNetworkHandlerActors.cpp`, `PluginApiEffects.cpp`, `ServerNetworkHandlerStorage.cpp`, `ServerNetworkHandlerHealth.cpp`) |
+| 7 | `MobEffectsComponent` | `ActorEffectsComponent::mEffects` (`MobEffectManager`) | `Actor.cpp` | `getEffects`, `addEffect`, `removeEffect`, `hasEffect`, `getEffect`, `tickEffects`, `refreshVisibleEffects`: 48 files (`PluginApiEffects.cpp`, `ScriptEntityBinding.cpp`, `ServerNetworkHandlerActors.cpp`, `TrialSpawnerBlockActor.cpp`, `TotemItem.cpp`) |
+| 8 | `ActorEquipmentComponent` | `MobEquipmentComponent::mEquipment` (`MobEquipment`, `mLoadedStrength` goes to `StrengthComponent` later); players: `PlayerInventory::mArmor`, `mOffhand` | `MobActor.h`, `MobActor.cpp` | `MobActor::getEquipment`: 30 files (`MobShareables.cpp`, `ReplaceItemCommand.cpp`, `ShareItemsGoal.cpp`, `CrossbowItem.cpp`, `DrinkPotionGoal.cpp`); player armor and offhand accessors: 35 files (`ServerPlayer.cpp`, `ServerNetworkHandlerHealth.cpp`, `ServerNetworkHandlerInventory.cpp`, `InventoryHandler.cpp`, `EntityFilter.cpp`). The players' containers move in the player phase |
+| 9 | `BreathableComponent` | `MobBreathingComponent::mAirSupply`, the definition's `Breathable` fields; players: `ServerPlayer::mAirSupply` | `MobActor.h`, `MobActor.cpp` | `getAirSupply`, `setAirSupply`, `getMaxAirSupply`: `MovementHandler.cpp`, `ScriptEntityComponents.cpp`, `SwimUpForBreathGoal.cpp`, `ServerNetworkHandler.cpp` |
+| 10 | `OnFireComponent`, `IsDeadFlagComponent`, `WasHandledBySculkCatalystFlagComponent`, `MobHurtTimeComponent` | `ActorCombatComponent::State`: `mFireTicks`, `mIsDead`, `mHandledBySculkCatalyst`, `mAttackTime` (assumed to be the hurt time). `mFreezingBlockTick` waits for `InsideBlockWithPosAndBlockComponent<PowderSnowBlockFlag>` (movement). `mNoDamageTicks`, `mSpawnInvulnerabilityTicks`, `mLastDamageAmount` and the knockback override have no component found: back into `Actor` | `Actor.h`, `Actor.cpp` | fire methods: 22 files (`FireSystem.cpp`, `ServerNetworkHandlerPlayerTick.cpp`, `WaterMoveSystem.cpp`, `ServerNetworkHandlerWeather.cpp`, `CauldronBlock.cpp`); `isDead`, `setDead`: 63 files (`ServerNetworkHandlerHealth.cpp`, `ServerPlayer.cpp`, `ServerNetworkHandlerActors.cpp`); hurt timers: 7 files (`ServerNetworkHandlerHealth.cpp`, `ServerPlayer.cpp`) |
+| 11 | `ActorLimitedLifetimeComponent`, `DeathTickingComponent` | `ActorLifetimeComponent::State::mLimitedLifeTicks`, `mDeathTicks`; `mLifetimeTicks` (the actor's age) has no component found: back into `Actor` | `Actor.h`, `Actor.cpp` | lifetime methods: `ServerNetworkHandlerActors.cpp`, `EndDragonFight.cpp`, `Molang.cpp`, `SummonEntityGoal.cpp` |
+| 12 | `TagsComponent<IDType<LevelTagSetIDType>>` | `ActorTagsComponent::mTags` (the game keeps an id into a tag set the level shares; Falcon may keep its strings inside the component until a shared set exists) | `Actor.cpp` | `getTags`, `hasTag`, `addTag`, `removeTag`: `ScriptEntityBinding.cpp`, `PluginApiActors.cpp`, `TagCommand.cpp`, `ScriptPoiBinding.cpp`, `PluginApiEntities.cpp` |
+| 13 | `PassengerComponent`, `VehicleComponent` | `ActorRideComponent::State::mVehicleId`, `mPassengers` | `Actor.h`, `Actor.cpp` | ride methods: 45 files (`RideSystem.cpp`, `ServerNetworkHandlerPlayerTick.cpp`, `BoatActor.cpp`, `ActorPushSystem.cpp`, `EntityFilter.cpp`) |
+| 14 | `PortalCooldownDurationComponent` [N], `DimensionTransitionComponent` [N] | `ActorPortalComponent::State::mCooldown`; `mSearch`, `mLastContactTick`, `mContactTicks` back into `Actor` until the dimension work, as the two names say too little | `Actor.h`, `Actor.cpp` | portal methods: `PortalBlock.cpp`, `EndPortalBlock.cpp`, `BlockContactSystem.cpp`, `InventoryManager.cpp` |
+| 15 | `ProjectileComponent`, `ProjectileFlagComponent` | `ProjectileStateComponent::mState` (`ProjectileState`: `ProjectileData`, Falcon's settings struct `ProjectileComponent`, which the game component replaces, and `HomingProjectileState`, which stays in the shulker bullet's class); `ServerActor::mIsProjectile` | `ServerActor.h`, `ServerActor.cpp` | `getProjectileData`, `getProjectileComponent`, `isProjectile`: 31 files, 34 calls in `ServerNetworkHandlerActors.cpp`, then `FireworkRocketItem.cpp`, `MobShooter.cpp`, `VibrationListener.cpp`, `TridentItem.cpp` |
+| 16 | `TimerComponent`, `SchedulerComponent`, `AttackCooldownComponent`, `DamageOverTimeComponent` (same name) | `MobTimerComponent`, `MobSchedulerComponent`, `MobAttackCooldownComponent` and their `mDetached*` copies | `MobTimedEventsComponent.h`, `MobActor.h`, `MobActor.cpp` | none outside `MobActor`: `tests/TimedEntityEventsTests.cpp`, `tests/DamageOverTimeTests.cpp` cover them |
+| 17 | `TeleportComponent`; `TeleportToRequestComponent`, `ActorSetPositionRequestComponent` when the teleport pass moves | `MobTeleportStateComponent::mCountdown` and `MobActor::mDetachedTeleport` | `MobTeleport.h`, `MobTeleport.cpp`, `MobActor.h`, `MobActor.cpp` | `teleport`: 21 files (`EndGatewayBlockActor.cpp`, `RideSystem.cpp`, `SleepGoal.cpp`, `TeleportCommand.cpp`, `SpreadPlayersCommand.cpp`); `tests/EndermanTeleportTests.cpp` |
+| 18 | `NavigationComponent`, `MoveControlComponent`, `LookControlComponent`, `JumpControlComponent`, `BodyControlComponent`; `GoalSelectorComponent` stays | `MobMovementControlComponent::mControls` (`MobMovementControls`: `mNavigation`, `mMove`, `mLook`, `mJump`; `mRideControl` has no game component and stays with the ride code) | `MobActor.h`, `MobActor.cpp`, `ServerNetworkHandlerActors.cpp` (the post-move AI view) | the control getters of `MobActor`, used by the goals under `World/Actor/AI` |
+
+### Step 3: the other renames
+
+Data and code stay as they are; only the name and the split change. Their logic moves in the domain phases.
+
+| Falcon component | Game component(s) | Note |
+|---|---|---|
+| `MobBreedingStateComponent` | `BreedableComponent` (`mLoveTicks`, `mBreedCooldown`), `AgeableComponent` (`mAgeTicks`) | |
+| `MobTamingStateComponent` | `TameableComponent`, `SitComponent` (`mSitting`), `MountTamingComponent` (`mTemper`) | the owner id (`mOwnerId`, `mSyncedOwnerId`, `mOwnerless`, `mLegacyOwnerName`) goes to `MobActor` until `SynchedActorDataComponent` |
+| `MobSensorStateComponent` | `EntitySensorComponent`, `LookedAtComponent` (`mLookedAt`) | |
+| `MobEffectAuraStateComponent` | `MobEffectComponent` | `minecraft:mob_effect` |
+| `MobEntitySpawnerComponent` | `SpawnActorComponent` | `minecraft:spawn_entity` |
+| `MobEquipmentChangedComponent` | `OnEquipmentChangedComponent` | |
+| `PlayerPushRequestComponent` | `PushActorsRequestComponent` | |
+| `BoatMovementInputComponent` | `VehicleInputIntentComponent` (rider, received, feet, yaw, client tick), `BoatPaddleComponent` (`mPaddles`) | the game clears `VehicleInputIntentComponent` at the end of the tick |
+| `FishingHookStateComponent` | `FishingHookFlagComponent` | the hook's state goes back into `FishingHookActor` |
+| `MobDefinitionComponent` | none; `AmbientSoundServerComponent` for `MobDefinitionState::mAmbientSounds` | the definition state goes back into `MobActor` |
+| `PlayerInventoryComponent` | none | the inventory goes back into `ServerPlayer` |
+| `PostMoveMobAiRequestComponent` | none | goes when the goals and controls run as passes in the game's order |
+
+All 34 Falcon components without a game name are in steps 2 and 3: `AABBDimensionsComponent`,
+`ActorAttributesComponent`, `ActorCollisionStateComponent`, `ActorCombatComponent`,
+`ActorComponents::StateVectorComponent`, `ActorEffectsComponent`, `ActorLifetimeComponent`, `ActorMetadataComponent`,
+`ActorPortalComponent`, `ActorRideComponent`, `ActorTagsComponent`, `ArrowFlagComponent`,
+`BoatMovementInputComponent`, `FishingHookStateComponent`, `MobAttackCooldownComponent`, `MobBreathingComponent`,
+`MobBreedingStateComponent`, `MobDefinitionComponent`, `MobEffectAuraStateComponent`, `MobEntitySpawnerComponent`,
+`MobEquipmentChangedComponent`, `MobEquipmentComponent`, `MobMovementControlComponent`, `MobSchedulerComponent`,
+`MobSensorStateComponent`, `MobTamingStateComponent`, `MobTeleportStateComponent`, `MobTimerComponent`,
+`PlayerInventoryComponent`, `PlayerPushRequestComponent`, `PostMoveMobAiRequestComponent`,
+`ProjectileActorFlagComponent`, `ProjectileStateComponent`, `ThrownProjectileActorFlagComponent`. With
+`ActorComponent` and `ActorOwnerComponent` (step 1) that is 36 changes; 11 components stay as they are.
+
+## The game's system order
+
+The server registers its systems in one list, with the movement tick nested in it; the order below is that list.
+It is assumed to be the order they tick in. Each entry is what the pass does, with the components it is about.
+
+1. **Before the movement**: level chunk ticking; armor moved to the body slot (`NeedsUpgradeToBodySlotFlagComponent`);
+   the player movement rate and the throttled player tick; abilities (`AbilitiesComponent`).
+2. **The movement tick**, for actors with `ActorMovementTickNeededComponent`:
+   1. actors outside valid chunks are left out; ticks spent in unloaded chunks (`UnloadedChunkTimerComponent`);
+      player teleport protection; components refreshed; the per-tick components reset; swim amount
+      (`SwimAmountComponent`);
+   2. passengers: those without a seat are removed, rider exit events, removals (`RemovePassengersComponent`,
+      `PendingRemovePassengersComponent`), link packets;
+   3. teleports asked with `TeleportToRequestComponent`;
+   4. the normal tick, unless skipped (`SkipNormalTickComponent`, `PermanentSkipNormalTickComponent`):
+      - vehicle input switch, teleport interpolation reset, cushioned landings (`CushionSurvivalComponent`),
+        players flagged for collision, previous walk distance (`WalkDistComponent`);
+      - water state (`UpdateWaterStateRequestComponent`): liquids, in lava, in water, under water
+        (`WasInLavaFlagComponent`, `WasInWaterFlagComponent`, `ActorHeadInWaterFlagComponent`), splashes, lava resets
+        the fall distance, standing in a cauldron;
+      - previous rotation (`ActorRotationComponent`), minecart snap to the rail and position before the rail move;
+      - **the move with collision**: the block slowdown (`BlockMovementSlowdownMultiplierComponent`), collision
+        shapes for rewinds, the collision move (`AABBShapeComponent`, `StateVectorComponent`), sneaking at edges
+        (`SneakingComponent`), pushing out of blocks (`DepenetrationComponent`), step up (`MaxAutoStepComponent`),
+        finishing the move, walk distance, fall damage check and validation (`FallDistanceComponent`,
+        `FallDamageResultComponent`), the player's post move;
+      - minecart after the rail, interpolation, soul speed, ladders reset the fall distance;
+      - **the AI step**:
+        - the witch's pre-AI state;
+        - **player input**: the queued inputs (`ServerPlayerMovementComponent`, `ServerPlayerCurrentMovementComponent`),
+          client prediction checks, player actions (`PlayerActionComponent`), abilities for the input, the player's
+          box state, the move input (`MoveInputComponent`), riding jump power reset (`JumpRidingScaleComponent`), the
+          move vector, sprint, swim, fly, glide, scaffolding and sneak triggers (`SneakingComponent`), item use
+          slowdown, attributes, the fly permission (`PermissionFlyFlagComponent`), friction resets
+          (`FrictionModifierOverrideComponent`), vertical fly speed, rotation and velocity, jump input, horizontal pose
+          (`IsHorizontalPoseFlagComponent`), offsets (`VanillaOffsetComponent`), the previous input, the players' fall
+          distance reset;
+        - immobile mobs (`MobIsImmobileFlagComponent`), the AI update, after the AI, end of jump, travel filter
+          (`SkipMobTravelComponent`) and intent, no-jump delay (`JumpTicksComponent`), mob jump (`MobJumpComponent`,
+          `JumpFromGroundRequestComponent`), the player's position before the travel (`PlayerPreMobTravelComponent`),
+          suffocation and its damage (`MobIsSuffocatingFlagComponent`);
+        - **the legacy actor tick**: what is still in the actor object;
+        - breath sounds; travel filters; vehicle air control and vertical move; boat move control
+          (`BoatMovementComponent`, `BoatPaddleComponent`); the travel type (`GroundTravelFlagComponent`,
+          `WaterTravelFlagComponent`, `LavaTravelFlagComponent`, `AirTravelFlagComponent`,
+          `GlidingTravelFlagComponent`, `LevitateTravelFlagComponent`, `AutoClimbTravelFlagComponent`); the travel
+          move (`MoveRequestComponent`); **the move with collision** again; no fall damage after an impulse
+          (`PostImpulseFallDamagePreventionComponent`); gliding collision damage; movement stats; **pushing**
+          (`PushActorsRequestComponent`); player speed reset; the post-AI-step tick;
+      - frost walker, the post normal tick, bounces (`BounceComponent`), position mode reset, pushing;
+   5. passengers placed (`PassengersToPositionComponent`, `PositionPassengerRequestComponent`), seats, rotation lock
+      of block passengers;
+   6. food exhaustion (`ExhaustionComponent`), blocks the actor is inside (`InsideBlockComponent` and the
+      `InsideBlockWith...` components), slowdown cleanup, sleep counter (`SleepCounterComponent`), the final player
+      movement, vehicles reset the fall distance.
+3. **After the movement**: server camera; server animation; chunks saved around players; loot; line of sight
+   (`VisibilityCacheComponent`); **goals** (`GoalSelectorComponent`); flocking; **freezing** (`FreezingComponent`);
+   **navigation, move, jump and look controls** (`NavigationComponent`, `MoveControlComponent`,
+   `JumpControlComponent`, `LookControlComponent`); trade; dwellers; environment sensor; raid queue; burning in
+   daylight (`BurnsInDaylightComponent`); **body control** (`BodyControlComponent`); raid boss; **age**
+   (`AgeableComponent`); **attack cooldown** (`AttackCooldownComponent`); dash; **breeding** (`BreedableComponent`);
+   bribes; **explosions** (`ExplodeComponent`); **anger** (`AngryComponent`); **breathing** (`BreathableComponent`);
+   **damage over time** (`DamageOverTimeComponent`); **projectiles** (`ProjectileComponent`); **teleport**
+   (`TeleportComponent`); mount taming; drying out; peek; boost; transformation; trail; target nearby; look-at;
+   hopper minecarts; rail activators; the Education agent; **entity spawning** (`SpawnActorComponent`); dance;
+   balloons; insomnia; **scheduler** (`SchedulerComponent`); time markers; behaviours; block breaking; door
+   annotations; out of the world; **despawn** (`DespawnComponent`); hurt on condition; interact; **area attack**
+   (`AreaAttackComponent`); **effect aura** (`MobEffectComponent`); effects on death; **entity sensor**
+   (`EntitySensorComponent`); group size; celebrate hunt; inside-block notifier; home; **limited lifetime**
+   (`ActorLimitedLifetimeComponent`); combat regeneration; **fire** (`OnFireComponent`); NPC; player movement
+   correction; vibration listener; anger level; heartbeat; movement game events; recipe unlocking; motion sync to
+   clients; moving flag; position delta after the tick (`PostTickPositionDeltaComponent`); previous position; out of
+   the world; block break sensor; crop growing; chunk moves (`ActorChunkMoveFlagComponent`); sound events; experience
+   orbs (`SpawnExperienceOrbRequestQueueComponent`); event requests; player actions cleared; dispatcher; input
+   permission events; aim assist; vehicle input cleared (`VehicleInputIntentComponent`).
+
+Not in that list, so not placed: the effects tick (its requests are `TickMobEffectsSystem::...` components), timers
+(`TimerComponent`) and attributes; they are assumed to run in the legacy actor tick until found.
+
+Falcon today, for comparison: every player first (`_tickPlayer`: input and movement, combat timers, fire, effects),
+then each actor in turn (`tickActors`: lifetime, death, suffocation, block contact, freezing, effects, then the
+projectile move or the actor's own `tick`: fire, sunlight, movement), the mob goals and controls queued after each
+mob's move (`_applyPostMoveMobAi`).
+
+### Per-tick components
+
+The game removes these from every entity at a fixed point of each tick; a pass adds them and the passes after it read
+them. Falcon does the same with a `remove` or `clear` in the pass that owns them.
+
+`ActorChunkMoveFlagComponent`, `ActorDiedComponent`, `ActorMovementTickNeededComponent`,
+`InterpolateMovementNeededComponent`, `ActorTickedComponent`, `AutoStepRequestFlagComponent`,
+`BlockMovementSlowdownAppliedComponent`, `BuoyancyFloatRequestComponent`, `EmitParticleRequestComponent`,
+`ExecuteEventOnBlockRequestComponent`, `FallDamageResultComponent`, `FrictionModifierOverrideComponent`,
+`HorseWasOnGroundPreTravelComponent`, `MinecartPreNormalTickBlockPosComponent`,
+`SlimeWasOnGroundPreNormalTickComponent`, `WitherBossPreAIStepResultComponent`, `IgnoresEntityInsideFlagComponent`,
+`InsideBubbleColumnBlockComponent`, the seven `InsideBlockWithPos...` components, `InsideOnewayBlockComponent`,
+`InsideSlowingSweetBerryBushBlockComponent`, `ItemUseSlowdownModifierComponent`, `JumpFromGroundRequestComponent`,
+`LocalPlayerJumpRequestComponent`, `LavaSlimeJumpRequestComponent`, `SquidJumpRequestComponent`,
+`OtherJumpRequestComponent`, `MobIsImmobileFlagComponent`, `MoveRequestComponent`,
+`MoveTowardsClosestSpaceFlagComponent`, `MovedOnSpawnComponent`, `PlayerInputRequestComponent`,
+`PositionPassengerRequestComponent`, `PostGameEventRequestComponent`, `ResetTargetRequestComponent`,
+`RewindCollisionShapesComponent`, `ServerPlayerCurrentMovementComponent`, `SkipAiStepComponent`,
+`SkipNormalTickComponent`, `SkipMobTravelComponent`, `SetHomePositionRequestComponent`,
+`ShouldPlayMovementSoundComponent`, `ShouldPlayStepSoundComponent`, `SnapOnRailComponent`,
+`StandOnSpeedAlteringBlockFlagComponent`, `StandOnOtherBlockFlagComponent`, `TriggerJumpRequestComponent`,
+`PowerJumpFlagComponent`, `DashJumpFlagComponent`, `UpdateWaterStateRequestComponent`,
+`PostSplashGameEventRequestComponent`, `WaterSplashEffectRequestComponent`, `VehicleInputIntentComponent`.
+
+## Falcon state with no game component
+
+It stays in the classes, or leaves the registry.
+
+- Falcon's `ActorOwnerComponent` (a projectile's shooter) and `MobTamingStateComponent`'s owner fields: synched actor
+  data in the game.
+- `PlayerInventoryComponent`: the inventory stays a `ServerPlayer` member.
+- `FishingHookStateComponent`: back into `FishingHookActor`; the game has only `FishingHookFlagComponent`.
+- `MobDefinitionComponent`: the definition state (component groups, active components) stays in `MobActor`.
+- `PostMoveMobAiRequestComponent`: Falcon's scheduling, gone once the passes follow the game's order.
+- `ArrowFlagComponent`, `ThrownProjectileActorFlagComponent`: `ProjectileFlagComponent` and the classes.
+- In `ActorCombatComponent`: `mNoDamageTicks`, `mSpawnInvulnerabilityTicks`, `mLastDamageAmount`, the four knockback
+  override fields (a plugin feature).
+- In `ActorLifetimeComponent`: `mLifetimeTicks`. In `ActorPortalComponent`: `mSearch`, `mLastContactTick`,
+  `mContactTicks` until the dimension work names them. In `ActorCollisionStateComponent`: `mHighestPosition`.
+- `MobMovementControls::mRideControl` (`RideControlState`): the ride code.
+- The movement pipeline's `PlayerTravelComponent`, `PlayerPredictionComponent`, `PlayerLiquidContactComponent`,
+  `PlayerPoseComponent`, `MovementTraceComponent`: split into game components where the game has them
+  (`SneakingComponent`, `IsHorizontalPoseFlagComponent`, `StandOnSpeedAlteringBlockFlagComponent`,
+  `FrictionModifierOverrideComponent`), the rest stays local to the simulation under a name without `Component`.
+- Network and session bookkeeping: `ServerActor::mSyncedPosition`, `mSyncedRotation`, `mMovesSent`; the player's
+  login, chunk, pack, acknowledgement and packet cache members; plugin-drawn actors (`isDrawnByPlugin`).
+
+## The filter
+
+The first filter took 639 of the 12,758 names. Checked against the full list:
+
+- **Added (12)**: the templated components the filter dropped (`TagsComponent<IDType<LevelTagSetIDType>>`, six
+  `InsideBlockWithPosAndBlockComponent<...>` and `InsideBlockWithPosComponent<WaterlilyBlockFlag>`), and four server
+  components dropped by their name: `ClientAcceptanceThresholdsComponent` (server movement acceptance, Falcon has
+  it), `ClientInputLockComponent` (`/inputpermission`), `AmbientSoundServerComponent` (mob ambient sounds, Falcon has
+  them), `VillagerV2FlagComponent`.
+- **Kept on the list but not actor state**: the item components, the client and presentation components, and the
+  level and dimension components; each has a line under [Not on the list](#not-on-the-list).
+- **Left out, as the first filter did**: the server camera (`ServerCamera...`), loading screens, sounds other than the
+  ambient sound timer, particles, the script input queue, the tripod camera, Editor, script and `SharedTypes` types.
+
+## The map
+
+Evidence in the **Holds** column: **[C]** seen in the client (the component's uses, a system's view of it, or its
+removal at the end of the tick); **[J]** the component of the `minecraft:` entity JSON component of that name, whose
+fields the definition files show and Falcon reads today; **[N]** from the name only, to check in the client before
+relying on its fields.
+
+**Status**: *same name* (Falcon has it under that name), *rename from*, *split from* (part of a Falcon component),
+*replace* (state in a class or a non-game component goes there), *to create*, *not needed* (with the reason), *out of
+scope* (item components), *later, level entity* (level or dimension state, after the actors).
+
+### Socle
+
+Matches Falcon state:
+
+| Component | Domain | Holds | In Falcon today | Status |
+|---|---|---|---|---|
+| `BodyControlComponent` | ai | turns the body towards the head and the move [N] | `MobActor::_tickBodyControl` (`MobMovementControls` has no body member) | split from `MobMovementControlComponent` |
+| `GoalSelectorComponent` | ai | the goals [C] | `GoalSelectorComponent::mSelector` | same name |
+| `JumpControlComponent` | ai | the mob's jump control [N] | `MobMovementControls::mJump` (`JumpControl`) | split from `MobMovementControlComponent` |
+| `LookControlComponent` | ai | the mob's look control [N] | `MobMovementControls::mLook` (`LookControl`) | split from `MobMovementControlComponent` |
+| `MoveControlComponent` | ai | the mob's move control [N] | `MobMovementControls::mMove` (`MoveControl`) | split from `MobMovementControlComponent` |
+| `NavigationComponent` | ai | `minecraft:navigation.*` [J] | `MobMovementControls::mNavigation` (`PathNavigation`) | split from `MobMovementControlComponent` |
+| `AttributeRequestComponent` | attributes | request: change an attribute [N] | direct `ActorAttributes` writes | to create |
+| `AttributesComponent` | attributes | the attribute map [N] | `ActorAttributesComponent::mAttributes` (`ActorAttributes`), `Actor::getAttributes` | rename from `ActorAttributesComponent` |
+| `BreathableComponent` | breathing | `minecraft:breathable` settings and the air supply [J] | `MobBreathingComponent::mAirSupply`, the definition's Breathable fields; players: `ServerPlayer::mAirSupply` | rename from `MobBreathingComponent` |
+| `AABBRelativeSizeUpdateComponent` | collision | request: a size change relative to the current box (scale, baby) [N] | `MobActor::mScale`, `ServerActor::mCollisionScale`, `ServerPlayer::mScale` | to create |
+| `AABBShapeComponent` | collision | the collision box and its width and height [C: read with `StateVectorComponent` by the move] | `AABBDimensionsComponent::mSize` (`ActorSize`); the box is built by `ServerActor::getBoundingBox` | rename from AABBDimensionsComponent |
+| `AbsoluteSizeUpdateComponent` | collision | request: set an absolute size [N] | size setters of `ServerActor` and `ServerPlayer` | to create |
+| `BlockMovementSlowdownMultiplierComponent` | collision | the speed multiplier a cobweb, berry bush or powder snow sets for the next move [N] | `ActorCollisionStateComponent::mStuckMultiplier` and `mStuck` | split from `ActorCollisionStateComponent` |
+| `CollisionBoxComponent` | collision | `minecraft:collision_box`: width and height from the definition [J] | the definition's `CollisionBox` field, `MobActor::mDefinitionSizeFallback` | to create |
+| `FallDistanceComponent` | collision | the fall distance [N] | `ActorCollisionStateComponent::mFallDistance` and `mHighestPosition` | split from `ActorCollisionStateComponent` |
+| `HorizontalCollisionFlagComponent` | collision | hit something sideways [N] | `ActorCollisionStateComponent::mHorizontalCollision` | split from `ActorCollisionStateComponent` |
+| `OnGroundFlagComponent` | collision | flag: on the ground [N] | `ActorCollisionStateComponent::mOnGround` | split from `ActorCollisionStateComponent` |
+| `IsDeadFlagComponent` | combat | flag: dead [N] | `ActorCombatComponent::State::mIsDead` | split from `ActorCombatComponent` |
+| `OnFireComponent` | combat | the fire countdown [C: its own pass, cleared by powder snow] | `ActorCombatComponent::State::mFireTicks` and the `OnFire` flag | split from `ActorCombatComponent` |
+| `WasHandledBySculkCatalystFlagComponent` | combat | flag: a sculk catalyst took this death [N] | `ActorCombatComponent::State::mHandledBySculkCatalyst` | split from `ActorCombatComponent` |
+| `MobEffectsComponent` | effects | the active effects [N] | `ActorEffectsComponent::mEffects` (`MobEffectManager`), `Actor::getEffects` | rename from `ActorEffectsComponent` |
+| `ActorEquipmentComponent` | equipment | the hand and armor containers [N] | `MobEquipmentComponent::mEquipment` (`MobEquipment`); players: `PlayerInventory::mArmor` and `mOffhand` | rename from `MobEquipmentComponent` |
+| `ActorAddedFlagComponent` | identity | flag: added to the level this tick [N] | spawn path of `ServerNetworkHandler::spawnActor` | to create |
+| `ActorDefinitionIdentifierComponent` | identity | the identifier with its namespace and initial event [N] | `ServerActor::mIdentifier`, `MobActor::mSpawnEvent` | to create |
+| `ActorIsBeingDestroyedFlagComponent` | identity | flag: removal in progress [N] | the expired list of `tickActors` | to create |
+| `ActorIsFirstTickFlagComponent` | identity | first tick after the spawn [N] | `getLifetimeTicks` checks in the projectile pass of `tickActors` | to create |
+| `ActorOwnerComponent` | identity | the entity's Actor object, owned by the entity [C: used in about 140 places, most of them system views] | `ActorComponent::mActor`; Falcon's own `ActorOwnerComponent` (an owner unique id) leaves the registry | rename from `ActorComponent` |
+| `ActorRemovedFlagComponent` | identity | flag: removed from the level [N] | expired handling of `tickActors` | to create |
+| `ActorTickNeededComponent` | identity | flag: the actor ticks this tick [N] | every actor of `ServerNetworkHandler::mActors` ticks | to create |
+| `ActorTickedComponent` | identity | per tick: the actor ticked; removed at the end of the tick [C] | none | to create |
+| `ActorUniqueIDComponent` | identity | the unique id [N] | `Actor::mUniqueId` | to create |
+| `DynamicPropertiesComponent` | identity | script dynamic properties [N] | `ServerActor::mDynamicProperties` | to create |
+| `EntityNeedsInitializeFlagComponent` | identity | flag: first initialization pending [N] | `MobActor::mDefinitionStarted`, `mBorn` | to create |
+| `EntityStorageKeyComponent` | identity | the key the actor is saved under [N] | `ServerNetworkHandler::saveActorsForChunk` | to create |
+| `PropertyComponent` | identity | the actor properties [N] | `ServerActor::mPropertyValues` | to create |
+| `RuntimeIDComponent` | identity | the runtime id [N] | `Actor::mRuntimeId` | to create |
+| `TagsComponent<IDType<LevelTagSetIDType>>` | identity | the actor's tags, as an id in a tag set the level shares [N] | `ActorTagsComponent::mTags` (strings), `Actor::getTags` | rename from `ActorTagsComponent` |
+| `BoatFlagComponent` | kind | flag: boat [N] | `BoatFlagComponent` | same name |
+| `ExperienceOrbFlagComponent` | kind | flag: experience orb [N] | `ExperienceOrbFlagComponent` | same name |
+| `FireworksRocketFlagComponent` | kind | flag: firework rocket [N] | `FireworksRocketFlagComponent` | same name |
+| `FishingHookFlagComponent` | kind | flag: fishing hook [N] | `FishingHookStateComponent`: its state goes back into `FishingHookActor` | replace `FishingHookStateComponent` |
+| `ItemActorFlagComponent` | kind | flag: item actor [N] | `ItemActorFlagComponent` | same name |
+| `MinecartFlagComponent` | kind | flag: minecart [N] | `MinecartFlagComponent` | same name |
+| `MobFlagComponent` | kind | flag: mob [N] | `MobFlagComponent` | same name |
+| `PaintingFlagComponent` | kind | flag: painting [N] | `PaintingFlagComponent` | same name |
+| `PlayerComponent` | kind | flag: player [N] | `PlayerComponent` | same name |
+| `ProjectileFlagComponent` | kind | flag: projectile [N] | `ProjectileActorFlagComponent`, `ThrownProjectileActorFlagComponent`, `ArrowFlagComponent`, `ServerActor::mIsProjectile` | rename from `ProjectileActorFlagComponent` |
+| `ActorLimitedLifetimeComponent` | lifetime | ticks of limited life left; its own pass removes the actor at zero [C: a pass of its own] | `ActorLifetimeComponent::State::mLimitedLifeTicks` | split from `ActorLifetimeComponent` |
+| `DeathTickingComponent` | lifetime | ticks since death [N] | `ActorLifetimeComponent::State::mDeathTicks` | split from `ActorLifetimeComponent` |
+| `ActorDataBoundingBoxComponent` | network | the box width and height sent as actor data [N] | built from `getSize` when actor data is sent | to create |
+| `ActorDataDirtyFlagsComponent` | network | the actor data items changed since the last send [N] | none: `ServerNetworkHandler::syncActorFlags` and `_sendEntityData` send the whole set | to create |
+| `ActorDataFlagComponent` | network | the actor data flags [N] | `ActorMetadataComponent::State::mFlags` (`ActorFlags`), `Actor::getFlags` | split from `ActorMetadataComponent` |
+| `AutonomousActorComponent` | network | sent to clients beyond the actor range [N] | `Actor::isAutonomous` | to create |
+| `ConditionalBandwidthOptimizationComponent` | network | `minecraft:conditional_bandwidth_optimization`: how often moves are sent [J] | `BandwidthOptimization.h`, `ServerActor::mSyncedPosition` and `mMovesSent` | to create |
+| `ForceSendMotionPacketComponent` | network | request: send the motion now [N] | `ServerNetworkHandler::broadcastActorMove` (teleported) | to create |
+| `SynchedActorDataComponent` | network | the synched actor data items [C: in actor views] | built on demand when actor data is sent | to create |
+| `ProjectileComponent` | projectile | `minecraft:projectile`: its settings and flight state [J] | `ProjectileStateComponent` (`ProjectileState`: `ProjectileData`, Falcon's `ProjectileComponent` settings, homing) | rename from `ProjectileStateComponent` |
+| `ActorHeadRotationComponent` | transform | head yaw and its previous value [N] | `ActorMetadataComponent::State::mRotation.z` | split from `ActorMetadataComponent` |
+| `ActorRotationComponent` | transform | pitch and yaw and their previous values [C: in the views of moving actors] | `ActorMetadataComponent::State::mRotation` (x, y) | split from `ActorMetadataComponent` |
+| `ActorSetPositionRequestComponent` | transform | request: set the position at the next step [C: a firework attached to a glider uses it] | direct `setPosition` calls, `Actor::teleport` | to create |
+| `HasTeleportedFlagComponent` | transform | flag: teleported this tick [N] | `ServerNetworkHandler::broadcastActorMove` (teleported) | to create |
+| `MobBodyRotationComponent` | transform | body yaw and its previous value [N] | `ActorMetadataComponent::State::mRotation.y` for mobs | to create |
+| `OffsetsComponent` | transform | eye height and other offsets [N] | eye height getters of `ServerActor` and `ServerPlayer` | to create |
+| `StateVectorComponent` | transform | position, previous position and position delta [C: in every movement view] | `ActorComponents::StateVectorComponent::State` (`mPosition`, `mMotion`); the pipeline's own `StateVectorComponent` is another struct | rename from `ActorComponents::StateVectorComponent` |
+| `TeleportToRequestComponent` | transform | request: teleport [N] | `Actor::teleport` callers | to create |
+| `ActorMovementTickNeededComponent` | travel | flag: takes part in this tick's movement; removed at the end of the tick [C] | emplaced on a driven mount in `ServerNetworkHandlerPlayerTick.cpp` | same name |
+| `BoatPaddleComponent` | vehicle | paddle state: pressed, analog force [N] | `BoatMovementInputComponent::mPaddles` | split from `BoatMovementInputComponent` |
+| `PassengerComponent` | vehicle | the vehicle ridden [N] | `ActorRideComponent::State::mVehicleId` | split from `ActorRideComponent` |
+| `VehicleComponent` | vehicle | the passengers [N] | `ActorRideComponent::State::mPassengers` | split from `ActorRideComponent` |
+| `VehicleInputIntentComponent` | vehicle | the rider's input; removed at the end of the tick [C] | `BoatMovementInputComponent` (`mRiderId`, `mReceived`, `mFeetPosition`, `mYaw`, `mClientTick`) | split from `BoatMovementInputComponent` |
+| `ActorChunkMoveFlagComponent` | world | per tick: crossed into another chunk; removed at the end of the tick [C] | `ServerNetworkHandler::mActorIndexDirty` and the actor chunk index | to create |
+| `BlockSourceComponent` | world | the block access of the entity's dimension [N] | `ServerNetworkHandler::getLevelFor` | to create |
+| `ChunkPositionComponent` | world | the chunk the actor is in [N] | actor chunk index of `ServerNetworkHandlerActors.cpp` | to create |
+| `DimensionTransitionComponent` | world | a dimension change in progress [N] | `ActorPortalComponent::State::mSearch`, `ServerNetworkHandlerDimensions.cpp` | to create |
+| `DimensionTypeComponent` | world | the dimension the entity is in [C: in the actor views, next to `StateVectorComponent`] | `Actor::mDimension` (and `mWorldId`, Falcon only) | to create |
+| `LocalConstBlockSourceFactoryComponent` | world | read-only block access for systems [C: in system views] | `ServerNetworkHandler::getLevelFor` | to create |
+| `LocalSpatialEntityFetcherFactoryComponent` | world | spatial actor queries for systems [C: in system views] | `forEachPlayerNear` and the actor chunk index | to create |
+| `PortalCooldownDurationComponent` | world | the portal cooldown [N] | `ActorPortalComponent::State::mCooldown` | split from `ActorPortalComponent` |
+
+Nothing in Falcon yet:
+
+- **collision**
+  - `CustomSizeUpdateComponent`: request: a custom size [N]. To create.
+  - `NeverChangesSizeFlagComponent`: flag: the size never changes [N]. To create.
+  - `ShouldUpdateBoundingBoxRequestComponent`: request: rebuild the box [N]. To create.
+
+- **identity**
+  - `ActorTypeComponent`: the numeric actor type with its category bits [N]. To create.
+  - `PreviousDefinitionsComponent`: definitions before a change [N]. To create.
+
+- **network**
+  - `SetMovingFlagRequestComponent`: request: set the moving flag [N]. To create.
+
+- **transform**
+  - `InvalidChunkFoundWhileTeleportingFlagComponent`: flag: a teleport met an unloaded chunk [N]. To create.
+  - `IsBeingTeleportedFlagComponent`: flag: teleport in progress [N]. To create.
+  - `MobRotationComponent`: rotation of a mob [N]. To create.
+  - `MovedOnSpawnComponent`: per tick: moved by its spawn; removed at the end of the tick [C]. To create.
+  - `NeedSetPreviousPositionFlagComponent`: flag: the previous position must be set [N]. To create.
+  - `PostTickPositionDeltaComponent`: the position delta at the end of the tick [N]. To create.
+  - `PrevPosRotSetThisTickFlagComponent`: flag: previous position and rotation set this tick [N]. To create.
+
+- **world**
+  - `DimensionBoundComponent`: the actor stays in its dimension [N]. To create.
+  - `GlobalActorComponent`: a global actor such as lightning [N]. To create.
+  - `UnloadedChunkTimerComponent`: ticks spent in an unloaded chunk [N]. To create.
+
+### Movement and physics
+
+Matches Falcon state:
+
+| Component | Domain | Holds | In Falcon today | Status |
+|---|---|---|---|---|
+| `ActorInWallDetectionComponent` | collision | settings of the inside-a-wall check [N] | `ServerNetworkHandler::_isEyeInsideSolidBlock` in `tickActors` | to create |
+| `BlockCollisionEvaluationQueueComponent` | collision | blocks left to test for contact [N] | `BlockContactSystem` | to create |
+| `BlockCollisionsSystem::BlockCollisionResolutionVectorComponent` | collision | results of the block collisions of a move [N] | `BlockCollisionEngine` | to create |
+| `BlockMovementSlowdownAppliedComponent` | collision | per tick: a block slowed the move; removed at the end of the tick [C] | `ActorCollisionStateComponent::mStuck`, consumed by `Actor::takeStuckMultiplier` | to create |
+| `BlockMovementSlowdownImmunityComponent` | collision | `minecraft:block_movement_slowdown_immunity` [J] | `Actor::ignoresMovementSlowdown`, `MobActor::mSlowdownImmuneBlocks` | to create |
+| `CollidableMobFlagComponent` | collision | flag: other actors collide with it (boats, shulkers) [N] | `ActorPushSystem` | to create |
+| `CollidableMobNearFlagComponent` | collision | flag: a collidable mob is near [N] | `ActorPushSystem` | to create |
+| `CollisionFlagComponent` | collision | has collision [N] | `PhysicsComponent::mHasCollision` | to create |
+| `InsideBlockComponent` | collision | the blocks the actor is inside [N] | `BlockContactSystem` | to create |
+| `InsideBlockWithPosAndBlockComponent<CactusBlockFlag>` | collision | per tick: inside a cactus; removed at the end of the tick [C] | `BlockContactSystem` | to create |
+| `InsideBlockWithPosAndBlockComponent<EndPortalBlockFlag>` | collision | per tick: inside an end portal; removed at the end of the tick [C] | `EndPortalBlock` | to create |
+| `InsideBlockWithPosAndBlockComponent<HoneyBlockFlag>` | collision | per tick: against honey; removed at the end of the tick [C] | `BlockContactSystem` | to create |
+| `InsideBlockWithPosAndBlockComponent<PowderSnowBlockFlag>` | collision | per tick: inside powder snow; removed at the end of the tick [C] | `ActorCombatComponent::State::mFreezingBlockTick` | split from `ActorCombatComponent` |
+| `InsideBlockWithPosAndBlockComponent<SweetBerryBushBlockFlag>` | collision | per tick: inside a berry bush; removed at the end of the tick [C] | `BlockContactSystem` | to create |
+| `InsideBlockWithPosAndBlockComponent<WebBlockFlag>` | collision | per tick: inside a cobweb; removed at the end of the tick [C] | `BlockContactSystem`, `Actor::makeStuckInBlock` | to create |
+| `InsideGenericBlockComponent` | collision | inside another block with an inside rule [N] | `BlockContactSystem` | to create |
+| `InsideSlowingSweetBerryBushBlockComponent` | collision | per tick: slowed by a berry bush; removed at the end of the tick [C] | `BlockContactSystem` | to create |
+| `PushActorsRequestComponent` | collision | request: push the actors around [N] | `PlayerPushRequestComponent` (`mTick`, `mPosition`) | rename from `PlayerPushRequestComponent` |
+| `PushableByBlockComponent` | collision | pushed by pistons [N] | `PhysicsComponent::mPushable` | to create |
+| `PushableByEntityComponent` | collision | `minecraft:pushable` [J] | `PushableByEntity.h`, `MobActor::getPushPresets` | to create |
+| `PushedByComponent` | collision | what pushed it [N] | `ActorPushSystem` | to create |
+| `WasOnGroundFlagComponent` | collision | flag: was on the ground [N] | `ServerPlayer::mTicksSinceInAir` | to create |
+| `FallDamageResultComponent` | combat | per tick: fall damage computed by the move; removed at the end of the tick [C] | `Actor::computeFallDamage` | to create |
+| `MobIsSuffocatingFlagComponent` | combat | flag: suffocating in a block [N] | `ServerNetworkHandler::_isEyeInsideSolidBlock` | to create |
+| `PostImpulseFallDamagePreventionComponent` | combat | no fall damage after an impulse [N] | `ServerPlayer::mWindImpulseHeight` | to create |
+| `AntiCheatRewindFlagComponent` | input | flag: the server rewinds this player's movement [N] | `PlayerMovementValidator` | to create |
+| `ClientAcceptanceThresholdsComponent` | input | how far the server accepts the client's position [N] | Movement/Components/`ClientAcceptanceThresholdsComponent.h` (`mBudget`, `mCooldown`) | same name, not in the registry |
+| `MoveInputComponent` | input | the move vector and keys of the input [N] | `PlayerMovementRegistry` pool, `ServerPlayer::mInputState` | same name, not in the registry |
+| `MovementAbilitiesComponent` | input | the abilities the move reads [N] | `PlayerMovementRegistry` pool | same name, not in the registry |
+| `PlayerInputRequestComponent` | input | per tick: an input to play; removed at the end of the tick [C] | `ServerPlayerMovementComponent::takeNext` | to create |
+| `PlayerMovementSettingsComponent` | input | server-authoritative movement settings [N] | `PropertiesSettings` movement settings | to create |
+| `ReplayStateComponent` | input | movement replay of server-authoritative movement [N] | `PlayerMovementValidator` | to create |
+| `ReplayStateTrackerComponent` | input | tracks the replay state [N] | `PlayerMovementValidator` | to create |
+| `ServerCatchupMovementTrackerComponent` | input | movement catch-up after a slow tick [N] | `ServerNetworkHandler::mPlayerMovementCatchup` | to create |
+| `ServerPlayerCurrentMovementComponent` | input | per tick: the input played this tick; removed at the end of the tick [C] | `ServerPlayerMovementComponent::takeNext` | to create |
+| `ServerPlayerMovementComponent` | input | the player's input timeline [N] | `ServerPlayer::mMovementInputs` (class `ServerPlayerMovementComponent`) | same name, not in the registry |
+| `SneakingComponent` | input | sneaking [N] | `PlayerPoseComponent::mSneaking`, `ActorFlag::Sneaking` | to create |
+| `ActorHeadInWaterFlagComponent` | travel | the eyes are under water this tick [N] | eye-in-water checks of `MovementHandler` and `MobActor` breathing | to create |
+| `ActorHeadWasInWaterFlagComponent` | travel | the eyes were under water last tick [N] | breathing code of `MobActor` and `ServerPlayer` | to create |
+| `ActorIsImmobileFlagComponent` | travel | the actor cannot move [N] | `isImmobile` checks of `MobActor` | to create |
+| `AirSpeedComponent` | travel | flying speed in the air [N] | the flying speed of the abilities | to create |
+| `ApplyGravityComponent` | travel | gravity applies [N] | `PhysicsComponent::mHasGravity` (Falcon's, built by `getPhysics`) | to create |
+| `ApplyRestitutionComponent` | travel | bounces off blocks [N] | `RestitutionSystem` | to create |
+| `AutoClimbTravelFlagComponent` | travel | climbing a ladder or scaffolding this tick [N] | `PlayerMovementRegistry` pool (`scaffoldDescend`, climbing) | same name, not in the registry |
+| `AutoStepRequestFlagComponent` | travel | per tick: a step up is asked; removed at the end of the tick [C] | step logic of `BlockCollisionEngine` | to create |
+| `BlockClimberComponent` | travel | `minecraft:block_climber` [J] | `PhysicsComponent::mBlockClimber` | to create |
+| `BounceComponent` | travel | bounce on slime and beds [N] | bounciness of `PhysicsComponent` | to create |
+| `BuoyancyComponent` | travel | `minecraft:buoyant` [J] | `PhysicsComponent::mBuoyancy`, `ServerActor::mBuoyancyTimer` | to create |
+| `BuoyancyFloatRequestComponent` | travel | per tick: float request; removed at the end of the tick [C] | `BuoyancySystem` | to create |
+| `CanClimbComponent` | travel | `minecraft:can_climb` [J] | `PhysicsComponent::mClimbsLadders` | to create |
+| `CanStandOnPowderSnowComponent` | travel | walks on powder snow [N] | `Actor::canStandOnPowderSnow` | to create |
+| `CanStandOnPowderSnowFromEquipmentComponent` | travel | walks on powder snow thanks to leather boots [N] | `Actor::canStandOnPowderSnow` overrides | to create |
+| `CurrentlyStandingOnBlockComponent` | travel | the block under the feet [N] | `ServerPlayer::mSupportingBlock`, `mHasSupportingBlock` | to create |
+| `DiscardFrictionFlagComponent` | travel | flag: no friction [N] | `ServerActor::mDiscardsFriction` | to create |
+| `ElytraFlightTimeTicksComponent` | travel | ticks of elytra flight [N] | `ElytraItem::tickGliding` | to create |
+| `FrictionModifierOverrideComponent` | travel | per tick: friction override; removed at the end of the tick [C] | `PhysicsComponent::mFrictionModifier` | to create |
+| `GlidingTravelFlagComponent` | travel | flag: gliding travel this tick [N] | `GlideMoveSystem` | to create |
+| `GroundTravelFlagComponent` | travel | flag: ground travel this tick [N] | `GroundTravelSystem` | to create |
+| `ImmuneToLavaDragComponent` | travel | no lava drag [N] | `PhysicsComponent::mWalksInLava` | to create |
+| `InsideBubbleColumnBlockComponent` | travel | per tick: in a bubble column; removed at the end of the tick [C] | `BubbleColumnMovementSystem` | to create |
+| `IsHorizontalPoseFlagComponent` | travel | flag: swimming or crawling pose [N] | `PlayerPoseComponent::mCrawling`, `UpdateHorizontalPoseSystem` | to create |
+| `JumpTicksComponent` | travel | delay before the next jump [N] | `ServerPlayer::mJumpDelay`, the pipeline's `StateVectorComponent::jumpDelay` | to create |
+| `LavaTravelFlagComponent` | travel | flag: lava travel this tick [N] | the pipeline's `LiquidTravelFlagComponent::lava` | split from `LiquidTravelFlagComponent` |
+| `LiquidTravelFlagComponent` | travel | flag: liquid travel this tick [N] | `PlayerMovementRegistry` pool (its lava bit is `LavaTravelFlagComponent`) | same name, not in the registry |
+| `MaxAutoStepComponent` | travel | step height [N] | `PhysicsComponent::mStepHeight` | to create |
+| `MobIsJumpingFlagComponent` | travel | flag: jumping [N] | `JumpControl` | to create |
+| `MobJumpComponent` | travel | jump state of a mob [N] | `JumpControl`, `MobActor::mRolledJumpStrength` | to create |
+| `MobTravelComponent` | travel | travel inputs of a mob [N] | `ActorMovementSystem` | to create |
+| `MoveRequestComponent` | travel | per tick: the move asked this tick; removed at the end of the tick [C] | `ActorMovementSystem` | to create |
+| `MoveTowardsClosestSpaceFlagComponent` | travel | per tick: pushed to the closest free space; removed at the end of the tick [C] | `MoveTowardsClosestSpaceSystem` | to create |
+| `MovementAttributesComponent` | travel | movement speeds taken from the attributes [N] | `MobActor::mRolledMovementSpeed` | to create |
+| `MovementEffectsComponent` | travel | effects on movement (speed, slowness, levitation) [N] | `MobEffectManager::movementSpeedMultiplier` | to create |
+| `MovementSpeedComponent` | travel | the movement speed [N] | `MobActor::mMovementModifier` | to create |
+| `PhysicsComponent` | travel | `minecraft:physics`: gravity and collision [J] | Falcon's `PhysicsComponent`, built on each call by `getPhysics` with more fields | same name, not in the registry |
+| `PlayerFlyingTravelComponent` | travel | flying travel of a player [N] | `PlayerFlightSystem` | to create |
+| `SkipNormalTickComponent` | travel | per tick: skip the normal tick; removed at the end of the tick [C] | `ServerActor::isDrawnByPlugin` (plugin-drawn actors skip it) | to create |
+| `StandOnSpeedAlteringBlockFlagComponent` | travel | per tick: standing on a block that changes speed; removed at the end of the tick [C] | `PlayerTravelComponent::standsOnSlowingBlock` | to create |
+| `SwiftSneakEnchantComponent` | travel | swift sneak [N] | `ServerPlayer::mSlowdownTicks` | to create |
+| `SwimAmountComponent` | travel | the swim pose amount [N] | `ServerPlayer::mSwimAmount` (`SwimAmountComponent`) | same name, not in the registry |
+| `UpdateWaterStateRequestComponent` | travel | per tick: update the water state; removed at the end of the tick [C] | `MovementHandler::tickFluidEffects` | to create |
+| `WallClimbingComponent` | travel | climbs walls (spiders) [N] | `PhysicsComponent::mClimbsWalls` | to create |
+| `WaterMovementComponent` | travel | movement in water [N] | `WaterTravelSystem` | to create |
+| `WaterTravelFlagComponent` | travel | flag: water travel this tick [N] | `PlayerMovementRegistry` pool (an `active` bool where the game has an empty flag) | same name, not in the registry |
+| `GameEventMovementTrackingComponent` | world | movement game events [N] | `Actor::mMovementGameEventState` | to create |
+
+Nothing in Falcon yet:
+
+- **collision**
+  - `AxisAlignedComponent`: keeps the box axis aligned [N]. To create.
+  - `CustomDepenetrationMagnitudeComponent`: how hard the actor is pushed out of blocks [N]. To create.
+  - `DepenetrationComponent`: pushing out of blocks [N]. To create.
+  - `IgnoresEntityInsideFlagComponent`: per tick: block contact ignored; removed at the end of the tick [C]. To create.
+  - `InsideBlockWithPosComponent<WaterlilyBlockFlag>`: per tick: on a lily pad; removed at the end of the tick [C]. To create.
+  - `InsideOnewayBlockComponent`: per tick: inside a one-way block; removed at the end of the tick [C]. To create.
+  - `IsSolidMobComponent`: other actors stand on it [N]. To create.
+  - `IsSolidMobNearbyComponent`: a solid mob is near [N]. To create.
+  - `RewindCollisionShapesComponent`: per tick: collision shapes for a rewind; removed at the end of the tick [C]. To create.
+  - `VerticalCollisionFlagComponent`: hit something vertically [N]. To create.
+
+- **combat**
+  - `CurrentlyImmuneToFallDamageComponent`: no fall damage right now [N]. To create.
+  - `CushionSurvivalComponent`: a landing that a cushioning block softened [N]. To create.
+  - `GlidingCollisionDamageComponent`: damage from hitting a wall while gliding [N]. To create.
+
+- **input**
+  - `ReplayStateLenderFlagComponent`: flag: lends its replay state [N]. To create.
+  - `VerticalMovementActionComponent`: vertical movement action [N]. To create.
+
+- **player**
+  - `ItemInUseTicksDuringMovementComponent`: use ticks that slow the move [N]. To create.
+
+- **transform**
+  - `EntityRotationAlwaysFollowsHeadComponent`: the body follows the head [N]. To create.
+  - `VanillaOffsetComponent`: offset between the feet and the position [N]. To create.
+
+- **travel**
+  - `AirTravelFlagComponent`: flag: air travel this tick [N]. To create.
+  - `BounceGravityCorrectionComponent`: gravity correction after a bounce [N]. To create.
+  - `CanAlwaysAutoStepFlagComponent`: flag: always steps up [N]. To create.
+  - `CanStandOnBrittleIceComponent`: does not break brittle ice [N]. To create.
+  - `ClimbingLadderBlockComponent`: the ladder being climbed [N]. To create.
+  - `FallFlyTicksComponent`: ticks of gliding [N]. To create.
+  - `FlopVelocityFactorComponent`: a fish flopping on land [N]. To create.
+  - `HasAutoSteppedComponent`: stepped up this move [N]. To create.
+  - `IsNearDolphinsFlagComponent`: flag: near dolphins [N]. To create.
+  - `ItemUseSlowdownModifierComponent`: per tick: slowdown while using an item; removed at the end of the tick [C]. To create.
+  - `JumpFromGroundRequestComponent`: per tick: jump from the ground; removed at the end of the tick [C]. To create.
+  - `LavaSlimeJumpRequestComponent`: per tick: magma cube jump; removed at the end of the tick [C]. To create.
+  - `LevitateTravelFlagComponent`: flag: levitating travel this tick [N]. To create.
+  - `MobAllowStandSlidingFlagComponent`: flag: may slide while standing [N]. To create.
+  - `MobIsImmobileFlagComponent`: per tick: immobile; removed at the end of the tick [C]. To create.
+  - `OtherJumpRequestComponent`: per tick: other jumps; removed at the end of the tick [C]. To create.
+  - `PermanentSkipMobAiStepComponent`: never runs the AI step [N]. To create.
+  - `PermanentSkipMobTravelComponent`: never runs the mob travel [N]. To create.
+  - `PermanentSkipNormalTickComponent`: never runs the normal tick [N]. To create.
+  - `PlayerPreMobTravelComponent`: player state before the mob travel [N]. To create.
+  - `ScanForDolphinFlagComponent`: flag: looks for dolphins [N]. To create.
+  - `ScanForDolphinTimerComponent`: timer of the dolphin scan [N]. To create.
+  - `SkipAiStepComponent`: per tick: skip the AI step; removed at the end of the tick [C]. To create.
+  - `SkipMobTravelComponent`: per tick: skip the mob travel; removed at the end of the tick [C]. To create.
+  - `SlimeWasOnGroundPreNormalTickComponent`: per tick: slime on the ground before the tick; removed at the end of the tick [C]. To create.
+  - `SoulSpeedEnchantFlagComponent`: flag: soul speed [N]. To create.
+  - `SquidJumpRequestComponent`: per tick: squid jump; removed at the end of the tick [C]. To create.
+  - `StandOnOtherBlockFlagComponent`: per tick: standing on another block; removed at the end of the tick [C]. To create.
+  - `StopMovementRequestComponent`: request: stop moving [N]. To create.
+  - `SwimSpeedMultiplierComponent`: swim speed multiplier [N]. To create.
+  - `TriggerJumpRequestComponent`: per tick: trigger a jump; removed at the end of the tick [C]. To create.
+  - `UsesMobTravelComponent`: uses the mob travel [N]. To create.
+  - `VariableMaxAutoStepComponent`: step height that changes [N]. To create.
+  - `WalkDistComponent`: distance walked [N]. To create.
+  - `WasInLavaFlagComponent`: flag: was in lava [N]. To create.
+  - `WasInWaterFlagComponent`: flag: was in water [N]. To create.
+  - `WaterSplashEffectRequestComponent`: per tick: splash effect; removed at the end of the tick [C]. To create.
+  - `WaterWalkSpeedEnchantComponent`: depth strider [N]. To create.
+
+- **world**
+  - `BlockPosTrackerComponent`: the block position last seen [N]. To create.
+  - `PostSplashGameEventRequestComponent`: per tick: splash game event; removed at the end of the tick [C]. To create.
+
+### Player
+
+Matches Falcon state:
+
+| Component | Domain | Holds | In Falcon today | Status |
+|---|---|---|---|---|
+| `RiptideTridentSpinAttackComponent` | combat | the riptide spin attack [N] | `ServerPlayer::mSpinAttackTicks` | to create |
+| `ShieldFlickerComponent` | combat | shield flicker [N] | `ServerPlayer` shield members | to create |
+| `SpinAttackResultsComponent` | combat | results of a spin attack [N] | `ServerPlayer::tickSpinAttack` | to create |
+| `ClientInputLockComponent` | input | inputs locked by /inputpermission [N] | `ServerPlayer` input permissions | to create |
+| `ControlSchemeComponent` | input | the player's control scheme [N] | `ServerPlayer::mControlScheme` | to create |
+| `PlayerActionComponent` | input | the player actions of this tick [N] | `PlayerAction` packet handling | to create |
+| `PlayerInputModeComponent` | input | the input mode [N] | `ServerPlayer::mInputState.mInputMode` | to create |
+| `ServerPlayerComponent` | kind | flag: server player [N] | `ServerPlayer` class | to create |
+| `SimulatedPlayerFlagComponent` | kind | flag: gametest simulated player [N] | `ServerPlayer::isSimulated` (`mSimulated`) | to create |
+| `ServerPlayerMovementSyncComponent` | network | movement sync state [N] | `ServerPlayer` pending move members | to create |
+| `AbilitiesComponent` | player | the player's abilities and their layers (fly, build, mine, operator) [N] | `ServerPlayer` abilities and permission members, `ServerPlayer::mFlying` | to create |
+| `AbilitiesDirtyComponent` | player | flag: abilities changed and must be sent [N] | abilities packets sent on change by `ServerNetworkHandler` | to create |
+| `AbilitiesRequestComponent` | player | request: the client asked for an ability change [N] | `RequestAbility` handling, `ServerPlayer::setFlying` | to create |
+| `ActorGameTypeComponent` | player | a game mode set on the actor [N] | `ServerPlayer::getGameType` and `setGameType` | to create |
+| `ActorItemCooldownsComponent` | player | item cooldowns by category [N] | `ServerPlayer::tickItemCooldowns` and its cooldown map | to create |
+| `ArmorFlyEnabledFlagComponent` | player | flag: the armor allows gliding [N] | `ElytraItem::tickGliding` | to create |
+| `ArmorVisibilityChangeRequestComponent` | player | request: show or hide armor [N] | `InventoryHandler::tickHiddenArmor`, `ServerPlayer::mArmorRevealEndTick` | to create |
+| `ExhaustionComponent` | player | food exhaustion [N] | `Actor::getExhaustion`, exhaust (attribute) | to create |
+| `FogCommandComponent` | player | the /fog stack [N] | `ServerPlayer` fog entries (`FogEntry`) | to create |
+| `GainedRaidOmenAtPositionComponent` | player | where the raid omen was gained [N] | `ServerPlayer::mRaidState` | to create |
+| `IsShowingCreditsFlagComponent` | player | flag: watching the end credits [N] | `ServerPlayer::isWatchingEndCredits` | to create |
+| `ItemInUseComponent` | player | the item being used [N] | `ServerNetworkHandler::startItemUse` and `stopItemUse` | to create |
+| `LoadingStateComponent` | player | loading state of the player [N] | `ServerPlayer::mLoginState` | to create |
+| `PermissionFlyFlagComponent` | player | flag: may fly by permission [N] | `ServerPlayer` abilities | to create |
+| `PlayerChangeDimensionRequestComponent` | player | request: change dimension [N] | `ServerNetworkHandlerDimensions.cpp` | to create |
+| `PlayerDestroyProgressCacheComponent` | player | block breaking progress [N] | `ServerPlayer` breaking members, `BlockActionHandler` | to create |
+| `PlayerIsSleepingFlagComponent` | player | flag: sleeping [N] | `ServerPlayer` sleeping members | to create |
+| `ServerPlayerInitialLoadingComponent` | player | loading after the login [N] | `ServerPlayer::mLoginState` | to create |
+| `ServerPlayerTeleportingFlagComponent` | player | flag: teleport not acknowledged yet [N] | `ServerPlayer::mAwaitingTeleport` | to create |
+| `SleepCounterComponent` | player | sleep ticks [N] | `ServerPlayer` sleeping members | to create |
+| `UnlockedRecipesServerComponent` | player | unlocked recipes [N] | `RecipeUnlockSystem` | to create |
+| `UserEntityIdentifierComponent` | player | the player's identity [N] | `ServerPlayer` uuid and xuid | to create |
+| `WardenSpawnTrackerComponent` | player | warden threat level [N] | `ServerPlayer::mWardenSpawnTracker` | to create |
+
+Nothing in Falcon yet:
+
+- **input**
+  - `ControlSchemeSetByCommandComponent`: flag: a command set the control scheme [N]. To create.
+  - `PlayerInteractionModelComponent`: the interaction model [N]. To create.
+
+- **network**
+  - `PlayerPositionModeComponent`: how the next position is sent [N]. To create.
+
+- **player**
+  - `BrushEffectsCooldownComponent`: cooldown of brushing effects [N]. To create.
+  - `ItemStackNetManagerEnabledComponent`: server-authoritative inventory on [N]. To create.
+  - `PlayerDimensionTransferSaveSuspensionComponent`: saves held during a dimension change [N]. To create.
+  - `PlayerSaveSuspensionComponent`: saves held [N]. To create.
+  - `ServerPlayerInteractComponent`: interaction state [N]. To create.
+  - `ServerPlayerInventoryTransactionComponent`: queued inventory transactions [N]. To create.
+  - `ShouldAwardWhoNeedsRocketsAchievementFlagComponent`: flag: achievement pending [N]. To create.
+  - `ShouldStopEmotingRequestComponent`: request: stop the emote [N]. To create.
+  - `SkipPlayerTickSystemFlagComponent`: flag: skip the player tick [N]. To create.
+
+### Combat, effects, AI, projectiles and vehicles
+
+Matches Falcon state:
+
+| Component | Domain | Holds | In Falcon today | Status |
+|---|---|---|---|---|
+| `AdmireItemComponent` | ai | `minecraft:admire_item` [J] | `MobActor::mAdmiration` (`MobAdmiration`) | replace `MobAdmiration` |
+| `AgeableComponent` | ai | `minecraft:ageable`: age and growth [J] | `MobBreedingStateComponent::mAgeTicks` | split from `MobBreedingStateComponent` |
+| `AmbientSoundServerComponent` | ai | when the next ambient sound plays [N] | `MobDefinitionState::mAmbientSounds` (`MobAmbientSounds`) | to create |
+| `AngerLevelComponent` | ai | `minecraft:anger_level` [J] | `MobActor::mAngerLevel` (`MobAngerLevel`) | replace `MobAngerLevel` |
+| `AngryComponent` | ai | `minecraft:angry` [J] | `MobActor::mAnger` (`MobAnger`) | replace `MobAnger` |
+| `BarterComponent` | ai | `minecraft:barter` [J] | piglin bartering | to create |
+| `BreakBlocksComponent` | ai | `minecraft:break_blocks` [J] | `MobActor::mBreakableBlocks` | to create |
+| `BreakDoorAnnotationComponent` | ai | `minecraft:annotation.break_door` [J] | door goals | to create |
+| `BreedableComponent` | ai | `minecraft:breedable`: love and cooldown [J] | `MobBreedingStateComponent::mLoveTicks`, `mBreedCooldown` | split from `MobBreedingStateComponent` |
+| `CelebrateHuntComponent` | ai | `minecraft:celebrate_hunt` [J] | `MobActor::mCelebrationTicks`, `mCelebrationSoundTicks` | to create |
+| `DespawnComponent` | ai | `minecraft:despawn` [J] | `ServerActor::mFarFromPlayerTicks`, `MobActor::mInactivityTicks` | to create |
+| `DwellerComponent` | ai | `minecraft:dweller` [J] | `MobActor::mDweller` (`MobDweller`) | replace `MobDweller` |
+| `EconomyTradeableComponent` | ai | `minecraft:economy_trade_table` [J] | `MobActor::mEconomy` (`MobEconomy`) | replace `MobEconomy` |
+| `EntitySensorComponent` | ai | `minecraft:entity_sensor` [J] | `MobSensorStateComponent::mEntityCooldowns`, `mTargetOutsideRange`, `mTargetSeenInsideRange` | rename from `MobSensorStateComponent` |
+| `EnvironmentSensorComponent` | ai | `minecraft:environment_sensor` [J] | environment sensor of `MobActor` | to create |
+| `EquipItemComponent` | ai | `minecraft:equip_item` [J] | `PickupItemsGoal` and equipment code | to create |
+| `ExecuteEntityEventRequestComponent` | ai | request: run an entity event [N] | event triggers of `MobActor` | to create |
+| `HeartbeatServerComponent` | ai | `minecraft:heartbeat` [J] | the definition's Heartbeat field | to create |
+| `HomeComponent` | ai | `minecraft:home` [J] | `MobActor::mHomePosition`, `mHasHome` | to create |
+| `InstantDespawnComponent` | ai | `minecraft:instant_despawn` [J] | `MobActor::_tickInstantDespawn` | to create |
+| `InteractComponent` | ai | `minecraft:interact` [J] | `MobActor` interactions, `MobActor::mInteractCooldown` | to create |
+| `IsPanickingFlagComponent` | ai | flag: panicking [N] | `MobActor::mPanicking` | to create |
+| `LegacyTradeableComponent` | ai | `minecraft:trade_table` [J] | trade code (Trade) | to create |
+| `LookedAtComponent` | ai | `minecraft:looked_at` [J] | `MobSensorStateComponent::mLookedAt` | split from `MobSensorStateComponent` |
+| `NoActionTimeComponent` | ai | ticks without action [N] | `MobActor::mInactivityTicks` | to create |
+| `NpcComponent` | ai | `minecraft:npc` [J] | NPC dialogue code | to create |
+| `OpenDoorAnnotationComponent` | ai | `minecraft:annotation.open_door` [J] | door goals | to create |
+| `PersistentComponent` | ai | `minecraft:persistent` [J] | `ServerActor::mPersistent` | to create |
+| `RaidBossComponent` | ai | the raid boss bar [N] | raids | to create |
+| `RaidTriggerComponent` | ai | `minecraft:raid_trigger` [J] | `ServerPlayer::mRaidState` | to create |
+| `RemoveInPeacefulFlagComponent` | ai | flag: removed in peaceful [N] | `MobActor::shouldRemoveInPeaceful` | to create |
+| `SchedulerComponent` | ai | `minecraft:scheduler` [J] | `MobSchedulerComponent` (`mSource`, `mScheduledEvent`) | rename from `MobSchedulerComponent` |
+| `SetHomePositionRequestComponent` | ai | per tick: set the home; removed at the end of the tick [C] | `MobActor::mHomePosition` | to create |
+| `ShareableComponent` | ai | `minecraft:shareables` [J] | `MobShareables` (stateless, reads the definition) | to create |
+| `SitComponent` | ai | `minecraft:sittable` [J] | `MobTamingStateComponent::mSitting` | split from `MobTamingStateComponent` |
+| `SneezeComponent` | ai | panda sneeze [N] | `SneezeGoal` | to create |
+| `SpawnActorComponent` | ai | `minecraft:spawn_entity` [J] | `MobEntitySpawnerComponent` (`MobEntitySpawner`) | rename from `MobEntitySpawnerComponent` |
+| `SphericalLookControlComponent` | ai | look control of flying mobs [N] | `LookControl` | to create |
+| `SuspectTrackingComponent` | ai | warden suspects [N] | `MobActor::mSuspectPosition`, `mSuspectTick` | to create |
+| `TameableComponent` | ai | `minecraft:tameable` [J] | `MobTamingStateComponent` (the owner id goes to synched actor data) | split from `MobTamingStateComponent` |
+| `TargetNearbyComponent` | ai | `minecraft:target_nearby_sensor` [J] | the definition's `TargetNearbySensor` field, `MobActor::mTargetAcquired`, `mTargetEscaped` | to create |
+| `TeleportComponent` | ai | `minecraft:teleport` [J] | `MobTeleportStateComponent` | rename from `MobTeleportStateComponent` |
+| `TimerComponent` | ai | `minecraft:timer` [J] | `MobTimerComponent` (`mSource`, `mStamp`, `mExecuted`, `mLoaded`) | rename from `MobTimerComponent` |
+| `TradeResupplyComponent` | ai | trade resupply [N] | `MobEconomy` | to create |
+| `TrailComponent` | ai | `minecraft:trail` [J] | `MobActor::mTrail` (`MobTrail`) | replace `MobTrail` |
+| `TransformationComponent` | ai | `minecraft:transformation` [J] | `MobActor::mTransformationTicks`, `mTransformed` | to create |
+| `VisibilityCacheComponent` | ai | line of sight cache [N] | `MobActor::mSightCache` | to create |
+| `WitherBossPreAIStepResultComponent` | ai | per tick: wither state before the AI step; removed at the end of the tick [C] | `WitherActor` | to create |
+| `ScaleByAgeComponent` | collision | `minecraft:scale_by_age` [J] | `MobActor::mScale` | to create |
+| `SubBBsComponent` | collision | extra boxes (ender dragon parts) [N] | `EnderDragon` | to create |
+| `ActorDiedComponent` | combat | per tick: died this tick; removed at the end of the tick [C] | death handling in `ServerNetworkHandlerHealth.cpp` | to create |
+| `ActorIsKnockedBackOnDeathFlagComponent` | combat | knockback still applies on death [N] | `Actor::knockBack` on the death path | to create |
+| `ApplyKnockbackRulesComponent` | combat | knockback powers of `minecraft:knockback_roar` style attacks [N] | `Actor::knockBack` with horizontal, vertical, cap and slowdown | to create |
+| `AreaAttackComponent` | combat | `minecraft:area_attack` [J] | `MobActor::mAreaAttack` (`MobAreaAttack`) | replace `MobAreaAttack` |
+| `AttackCooldownComponent` | combat | `minecraft:attack_cooldown` [J] | `MobAttackCooldownComponent` (`mSource`, `mTicksRemaining`) | rename from `MobAttackCooldownComponent` |
+| `BossComponent` | combat | `minecraft:boss`: the boss bar [J] | boss bars of `WitherActor` and `EnderDragon`, `ServerPlayer::getBossBars` | to create |
+| `BurnsInDaylightComponent` | combat | `minecraft:burns_in_daylight` [J] | `SunlightBurn::tick` | to create |
+| `DamageOverTimeComponent` | combat | `minecraft:damage_over_time` [J] | `DamageOverTimeComponent` (`mSource`, `mHurtCountdown`) | same name |
+| `DamageSensorComponent` | combat | `minecraft:damage_sensor` [J] | damage sensor triggers of the definitions | to create |
+| `DealKineticDamageComponent` | combat | damage dealt by a charged kinetic weapon [N] | `UseKineticWeaponGoal` | to create |
+| `ExperienceRewardComponent` | combat | `minecraft:experience_reward` [J] | `ServerActor::takeDeathExperience` and its overrides | to create |
+| `ExplodeComponent` | combat | `minecraft:explode` [J] | `MobActor::mExplode` (`MobExplode`) | replace `MobExplode` |
+| `FreezingComponent` | combat | freezing progress [N] | `FreezingSystem` | to create |
+| `FreezingImmuneComponent` | combat | cannot freeze [N] | `Actor::canFreeze` | to create |
+| `FreezingImmuneFromEquipmentComponent` | combat | cannot freeze thanks to leather armor [N] | `FreezingSystem` | to create |
+| `FreezingVulnerableComponent` | combat | can freeze [N] | `Actor::canFreeze` overrides | to create |
+| `HurtOnConditionComponent` | combat | `minecraft:hurt_on_condition` [J] | the definition's `HurtOnCondition` field | to create |
+| `IllagerBeastBlockedComponent` | combat | the ravager was blocked [N] | ravager | to create |
+| `IsOnHotBlockFlagComponent` | combat | flag: on a magma block [N] | `BlockContactSystem` | to create |
+| `MobHurtTimeComponent` | combat | the hurt time after a hit [N] | `ActorCombatComponent::State::mAttackTime` (assumed: the 10-tick window after a hit) | split from `ActorCombatComponent` |
+| `ShooterComponent` | combat | `minecraft:shooter` [J] | `MobShooter` (stateless, reads the definition) | to create |
+| `SwellComponent` | combat | creeper swell [N] | creeper fuse (`MobExplode`) | to create |
+| `TickDeathNeededComponent` | combat | flag: the death must tick [N] | the dead branch of `tickActors` | to create |
+| `MobEffectComponent` | effects | `minecraft:mob_effect`: an effect given to actors near [J] | `MobEffectAuraStateComponent` | rename from `MobEffectAuraStateComponent` |
+| `MobEffectImmunityComponent` | effects | `minecraft:mob_effect_immunity` [J] | `Actor::canBeAffected` overrides | to create |
+| `TickMobEffectsSystem::RemoveMobEffectsRequestComponent` | effects | request: remove effects [N] | `Actor::removeEffect` callers | to create |
+| `TickMobEffectsSystem::UpdateMobEffectAttributesRequestComponent` | effects | request: update the attributes the effects change [N] | `MobEffectManager::consumeAttributesDirty` | to create |
+| `EntityArmorEquipmentSlotMappingComponent` | equipment | how armor slots map to equipment slots (body slot) [N] | `MobActor::_isBodySlot` | to create |
+| `OnEquipmentChangedComponent` | equipment | `minecraft:on_equipment_changed`: the event when equipment changes [J] | `MobEquipmentChangedComponent::mItems` | rename from `MobEquipmentChangedComponent` |
+| `SlotDropChancesComponent` | equipment | equipment drop chances [N] | `MobEquipment` drop chances | to create |
+| `NameableComponent` | identity | `minecraft:nameable` [J] | `ServerActor::mNameTag` | to create |
+| `ContainerComponent` | inventory | `minecraft:inventory` [J] | mob inventories (chested mounts, `MountInventory`) | to create |
+| `ArmorStandPoseIndexComponent` | kind | the armor stand pose [N] | `ArmorStand` actor class | to create |
+| `HangingActorFlagComponent` | kind | flag: hanging actor [N] | `PaintingActor` | to create |
+| `MonsterFlagComponent` | kind | flag: monster [N] | `ActorCategory` | to create |
+| `VillagerV2FlagComponent` | kind | flag: villager [N] | villager classes | to create |
+| `CommandBlockComponent` | other | the command block of a command block minecart [N] | `CommandBlockMinecart` actor class | to create |
+| `HopperComponent` | other | the hopper of a hopper minecart [N] | hopper minecart class | to create |
+| `ActorDataControllingSeatIndexComponent` | vehicle | the seat that steers, sent as actor data [N] | `RideSystem` seat logic | to create |
+| `ActorDataHorseFlagComponent` | vehicle | horse flags sent as actor data [N] | horse state of `MobActor` (tamed, saddled, chested) | to create |
+| `ActorDataHorseTypeComponent` | vehicle | horse variant sent as actor data [N] | definition variants of `MobActor` | to create |
+| `ActorDataJumpDurationComponent` | vehicle | a mount's jump duration sent as actor data [N] | mount jump in `RideControlSystem` | to create |
+| `ActorDataSeatOffsetComponent` | vehicle | seat offset sent as actor data [N] | `RideSystem` seat positions | to create |
+| `ActorLinkQueueComponent` | vehicle | rider links to restore after a load [N] | `ServerActor::mPendingPassengers` | to create |
+| `AddRiderComponent` | vehicle | `minecraft:addrider` [J] | `MobActor::mAddRider` (`MobAddRider`) | replace `MobAddRider` |
+| `AddToLeashedEntitiesRequestComponent` | vehicle | request: join a leash holder's list [N] | `ActorLeash` (`MobActor::mLeash`) | to create |
+| `AdultRidingHeightOffsetComponent` | vehicle | riding height offset of adults [N] | `RideSystem` offsets | to create |
+| `BoatMovementComponent` | vehicle | boat movement state [N] | `BoatMovementInputComponent`, `BoatActor` members | split from `BoatMovementInputComponent` |
+| `CuttableLeashComponent` | vehicle | the leash can be cut [N] | `ActorLeash` | to create |
+| `DashActionComponent` | vehicle | `minecraft:dash_action` [J] | the definition's `DashAction` field | to create |
+| `EjectedByActivatorRailFlagComponent` | vehicle | flag: thrown out by an activator rail [N] | minecart classes | to create |
+| `EquippableComponent` | vehicle | `minecraft:equippable`: saddle and armor slots [J] | the definition's Equippable field, `MountInventory` | to create |
+| `JumpPendingScaleComponent` | vehicle | a mount's charged jump [N] | `RideControlSystem` | to create |
+| `JumpRidingScaleComponent` | vehicle | a mount's jump power [N] | `RideControlSystem` | to create |
+| `LeashableComponent` | vehicle | `minecraft:leashable` [J] | `MobActor::mLeash` (`ActorLeash`) | to create |
+| `LeashableToComponent` | vehicle | what it can be leashed to [N] | `ActorLeash` | to create |
+| `LeashedEntitiesComponent` | vehicle | the actors this one holds on a leash [N] | `ActorLeash` | to create |
+| `MobOnPlayerJumpRequestComponent` | vehicle | request: the rider jumped [N] | `RideControlSystem` | to create |
+| `MountTamingComponent` | vehicle | `minecraft:tamemount` [J] | `MobTamingStateComponent::mTemper` | split from `MobTamingStateComponent` |
+| `OutOfControlComponent` | vehicle | a boat out of control [N] | `BoatActor` | to create |
+| `PassengerYRotLimitComponent` | vehicle | yaw limit of a passenger [N] | `RideSystem` | to create |
+| `PassengersToPositionComponent` | vehicle | passengers to place this tick [N] | `RideSystem` | to create |
+| `PositionPassengerRequestComponent` | vehicle | per tick: place the passengers; removed at the end of the tick [C] | `RideSystem` | to create |
+| `PreviousLeashHolderComponent` | vehicle | the last leash holder [N] | `ActorLeash` | to create |
+| `RailActivatorComponent` | vehicle | `minecraft:rail_sensor` [J] | minecart classes | to create |
+| `RailMovementComponent` | vehicle | `minecraft:rail_movement` [J] | minecart classes | to create |
+| `RemoveAllPassengersRequestComponent` | vehicle | request: drop every passenger [N] | `RideSystem` | to create |
+| `RemoveFromLeashedEntitiesRequestComponent` | vehicle | request: leave a leash holder's list [N] | `ActorLeash` | to create |
+| `RemovePassengersComponent` | vehicle | passengers to remove [N] | `RideSystem` | to create |
+| `RideableComponent` | vehicle | `minecraft:rideable` [J] | the definition's Rideable field, `RideSystem` | to create |
+| `RidingHeightComponent` | vehicle | riding height [N] | `RideSystem` | to create |
+| `SnapOnRailComponent` | vehicle | per tick: snap to the rail; removed at the end of the tick [C] | minecart classes | to create |
+| `StopRidingRequestComponent` | vehicle | request: dismount [N] | `RideSystem` | to create |
+| `StrengthComponent` | vehicle | `minecraft:strength` [J] | the definition's Strength field, `MobEquipmentComponent::mLoadedStrength` | to create |
+| `UnleashRequestComponent` | vehicle | request: unleash [N] | `ActorLeash` | to create |
+| `GameEventListenerComponent` | world | listens to game events (sculk) [N] | `VibrationListener` | to create |
+| `VibrationDataComponent` | world | vibration data [N] | `VibrationListener` | to create |
+| `VibrationListenerComponent` | world | `minecraft:vibration_listener` [J] | `VibrationListener` | to create |
+
+Nothing in Falcon yet:
+
+- **ai**
+  - `BehaviorComponent`: `minecraft:behavior` trees [N]. To create.
+  - `BlockBreakSensorComponent`: `minecraft:block_sensor` [J]. To create.
+  - `BribeableComponent`: `minecraft:bribeable` [J]. To create.
+  - `BucketableComponent`: can be caught in a bucket [N]. To create.
+  - `CanJoinRaidComponent`: can join a raid [N]. To create.
+  - `CanSeeInvisibleFlagComponent`: flag: sees invisible actors [N]. To create.
+  - `DanceComponent`: dancing to a jukebox [N]. To create.
+  - `DryingOutTimerComponent`: `minecraft:drying_out_timer` [J]. To create.
+  - `ExecuteEventOnBlockRequestComponent`: per tick: run a block's event; removed at the end of the tick [C]. To create.
+  - `FireEventCaravanChangedRequestComponent`: request: caravan changed event [N]. To create.
+  - `FlockingComponent`: `minecraft:flocking` [J]. To create.
+  - `GeneticsComponent`: `minecraft:genetics` [J]. To create.
+  - `GiveableComponent`: `minecraft:giveable` [J]. To create.
+  - `GroupSizeComponent`: `minecraft:group_size` [J]. To create.
+  - `GrowsCropComponent`: `minecraft:grows_crop` [J]. To create.
+  - `HideComponent`: hiding (villagers at a raid) [N]. To create.
+  - `InsideBlockNotifierComponent`: `minecraft:inside_block_notifier` [J]. To create.
+  - `InsomniaComponent`: `minecraft:insomnia` [J]. To create.
+  - `InteractPreventDefaultFlagComponent`: flag: an interaction replaces the default one [N]. To create.
+  - `IsChasingDuringPlayFlagComponent`: flag: chasing while playing [N]. To create.
+  - `JoinRaidQueuedFlagComponent`: flag: queued to join a raid [N]. To create.
+  - `ManagedWanderingTraderComponent`: the wandering trader the level manages [N]. To create.
+  - `MingleComponent`: villagers mingling [N]. To create.
+  - `OfferFlowerTickComponent`: iron golem flower offering [N]. To create.
+  - `OnUseItemComponent`: reacts to an item used on it [N]. To create.
+  - `PeekComponent`: `minecraft:peek` [J]. To create.
+  - `PersistSitComponent`: keeps sitting [N]. To create.
+  - `PreferredPathComponent`: `minecraft:preferred_path` [J]. To create.
+  - `ResetTargetRequestComponent`: per tick: drop the target; removed at the end of the tick [C]. To create.
+  - `RollCounterComponent`: roll counter (panda) [N]. To create.
+  - `ShulkerPeekAmountComponent`: shulker peek [N]. To create.
+  - `SpawnEggInteractComponent`: spawn egg used on it [N]. To create.
+  - `TimeMarkerSensorComponent`: time marker sensor [N]. To create.
+  - `TrustComponent`: trusts players [N]. To create.
+  - `TrustingComponent`: `minecraft:trusting` [J]. To create.
+
+- **breathing**
+  - `PreviousBreathTickComponent`: the last breath tick [N]. To create.
+
+- **combat**
+  - `CombatRegenerationComponent`: `minecraft:combat_regeneration` [J]. To create.
+  - `DamageNearbyMobsComponent`: damages mobs that touch it [N]. To create.
+  - `HealableComponent`: `minecraft:healable` [J]. To create.
+  - `HitboxComponent`: hitboxes [N]. To create.
+  - `HumanoidMonsterAttackStateComponent`: attack state of humanoid monsters [N]. To create.
+  - `IgnoreCannotBeAttackedComponent`: attacks even what cannot be attacked [N]. To create.
+  - `SpawnExperienceOrbRequestQueueComponent`: experience orbs to spawn [N]. To create.
+  - `SpawnOnDeathComponent`: spawns something on death [N]. To create.
+
+- **equipment**
+  - `LegacyActorArmorListenerContainerOwnerComponent`: listens to armor changes [N]. To create.
+  - `NeedsUpgradeToBodySlotFlagComponent`: flag: armor saved before the body slot must move to it [N]. To create.
+  - `SkipBodySlotUpgradeFlagComponent`: flag: no body slot upgrade [N]. To create.
+
+- **kind**
+  - `BatFlagComponent`: flag: bat; Falcon has the class [N]. To create.
+  - `BeeFlagComponent`: flag: bee; Falcon has the class [N]. To create.
+  - `BlazeFlagComponent`: flag: blaze; Falcon has the class [N]. To create.
+  - `BreaksFallingBlocksFlagComponent`: flag: breaks falling blocks [N]. To create.
+  - `CamelFlagComponent`: flag: camel; Falcon has the class [N]. To create.
+  - `ChickenFlagComponent`: flag: chicken; Falcon has the class [N]. To create.
+  - `DolphinFlagComponent`: flag: dolphin; Falcon has the class [N]. To create.
+  - `EnderDragonFlagComponent`: flag: ender dragon; Falcon has the class [N]. To create.
+  - `EnderManFlagComponent`: flag: enderman; Falcon has the class [N]. To create.
+  - `EyeOfEnderFlagComponent`: flag: eye of ender; Falcon has the class [N]. To create.
+  - `FallingBlockFlagComponent`: flag: falling block; Falcon has the class [N]. To create.
+  - `FishFlagComponent`: flag: fish; Falcon has the class [N]. To create.
+  - `GuardianFlagComponent`: flag: guardian; Falcon has the class [N]. To create.
+  - `HorseFlagComponent`: flag: horse; Falcon has the class [N]. To create.
+  - `IllagerBeastFlagComponent`: flag: ravager; Falcon has the class [N]. To create.
+  - `IsFishableFlagComponent`: flag: is fishable [N]. To create.
+  - `LavaSlimeFlagComponent`: flag: magma cube; Falcon has the class [N]. To create.
+  - `LeashKnotFlagComponent`: flag: leash knot; Falcon has the class [N]. To create.
+  - `PandaFlagComponent`: flag: panda; Falcon has the class [N]. To create.
+  - `ParrotFlagComponent`: flag: parrot; Falcon has the class [N]. To create.
+  - `PolarBearFlagComponent`: flag: polar bear; Falcon has the class [N]. To create.
+  - `PrimedTntFlagComponent`: flag: primed TNT [N]. To create.
+  - `SheepFlagComponent`: flag: sheep; Falcon has the class [N]. To create.
+  - `ShulkerBulletFlagComponent`: flag: shulker bullet; Falcon has the class [N]. To create.
+  - `ShulkerFlagComponent`: flag: shulker; Falcon has the class [N]. To create.
+  - `SlimeFlagComponent`: flag: slime; Falcon has the class [N]. To create.
+  - `SquidFlagComponent`: flag: squid; Falcon has the class [N]. To create.
+  - `ThrownTridentFlagComponent`: flag: thrown trident; Falcon has the class [N]. To create.
+  - `TropicalFishFlagComponent`: flag: tropical fish; Falcon has the class [N]. To create.
+  - `VexFlagComponent`: flag: vex; Falcon has the class [N]. To create.
+  - `WaterAnimalFlagComponent`: flag: water animal; Falcon has the class [N]. To create.
+  - `WitchFlagComponent`: flag: witch; Falcon has the class [N]. To create.
+  - `WitherBossFlagComponent`: flag: wither; Falcon has the class [N]. To create.
+  - `WitherSkullFlagComponent`: flag: wither skull; Falcon has the class [N]. To create.
+  - `WolfFlagComponent`: flag: wolf; Falcon has the class [N]. To create.
+
+- **travel**
+  - `WingFlapDataComponent`: wing flaps (chickens, parrots) [N]. To create.
+  - `WingFlapVerticalDragComponent`: vertical drag of wing flaps [N]. To create.
+
+- **vehicle**
+  - `BoostableComponent`: `minecraft:boostable` [J]. To create.
+  - `CanBeHijackedByPassengerComponent`: a passenger can take the controls [N]. To create.
+  - `CanVehicleSprintFlagComponent`: flag: the vehicle can sprint [N]. To create.
+  - `DashCooldownTimerComponent`: cooldown of the camel dash [N]. To create.
+  - `DashJumpFlagComponent`: per tick: a camel dash jump; removed at the end of the tick [C]. To create.
+  - `DismountModeLookDirectionComponent`: dismount where the rider looks [N]. To create.
+  - `DismountModeOnTopCenterComponent`: dismount on top of the vehicle [N]. To create.
+  - `DoesServerAuthOnlyDismountFlagComponent`: flag: only the server dismounts [N]. To create.
+  - `ExitFromPassengerFlagComponent`: flag: leaving a vehicle [N]. To create.
+  - `HijackMountNavigationComponent`: a rider steers the mount's navigation [N]. To create.
+  - `HorseLandedOnGroundFlagComponent`: flag: the horse landed [N]. To create.
+  - `HorseStandCounterComponent`: rearing counter [N]. To create.
+  - `HorseWasOnGroundPreTravelComponent`: per tick: on the ground before the travel; removed at the end of the tick [C]. To create.
+  - `KeepRidingEvenIfTooLargeForVehicleFlagComponent`: flag: stays mounted when too large [N]. To create.
+  - `MinecartPreNormalTickBlockPosComponent`: per tick: block position before the normal tick; removed at the end of the tick [C]. To create.
+  - `PassengerOfBlockChangedComponent`: the block sat on changed [N]. To create.
+  - `PassengerOfBlockComponent`: sitting on a block [N]. To create.
+  - `PassengersChangedFlagComponent`: flag: passengers changed [N]. To create.
+  - `PendingRemovePassengersComponent`: passengers to remove [N]. To create.
+  - `PowerJumpFlagComponent`: per tick: a charged jump; removed at the end of the tick [C]. To create.
+  - `RidingPrevIDComponent`: the vehicle ridden before [N]. To create.
+  - `SwitchingVehiclesFlagComponent`: flag: switching vehicles [N]. To create.
+  - `UnderWaterMountBreathingComponent`: a mount breathing under water [N]. To create.
+  - `WasStopRidingServerInitiatedFlagComponent`: flag: the server ended the ride [N]. To create.
+
+- **world**
+  - `PlaceFeatureRequestComponent`: request: place a feature [N]. To create.
+  - `PostGameEventRequestComponent`: per tick: a game event to post; removed at the end of the tick [C]. To create.
+  - `VibrationDamperComponent`: dampens vibrations (wool) [N]. To create.
+
+### Not on the list
+
+Matches Falcon state:
+
+| Component | Domain | Holds | In Falcon today | Status |
+|---|---|---|---|---|
+| `ActorComponent` | identity | read in six places only, next to the level tick tracking [C] | Falcon's `ActorComponent` holds the Actor pointer: that is the game's `ActorOwnerComponent` | not needed |
+| `BaseGameVersionComponent` | world | the world's base game version [N] | `Level::mBaseGameVersion` | later, level entity |
+| `CurrentTickComponent` | world | the level tick [C: read with the level tick tracking] | `ServerNetworkHandler::mCurrentTick` | later, level entity |
+| `EventingDispatcherComponent` | world | dispatches gameplay events [N] | `EventBus` | later, level entity |
+| `EventingRequestQueueComponent` | world | queued gameplay events [N] | `EventBus` | later, level entity |
+| `GlobalPauseComponent` | world | the level is paused [N] | `ServerNetworkHandler::isSimulationPaused` | later, level entity |
+| `PoiManagerComponent` | world | points of interest [N] | Level POI manager | later, level entity |
+| `TickWorldComponent` | world | world ticking [N] | ticking areas | later, level entity |
+| `VillageManagerComponent` | world | villages [N] | Level village manager | later, level entity |
+
+Nothing in Falcon yet:
+
+- **client**
+  - `ActorLocalPlayerEntityMovedFlagComponent`: state of the local client player [N]. Not needed.
+  - `AgentVariableIndexComponent`: a Molang variable slot for the render controllers [N]. Not needed.
+  - `ArmorStandVariableIndexComponent`: a Molang variable slot for the render controllers [N]. Not needed.
+  - `AttackAnimationComponent`: presentation: animation, interpolation, render or client telemetry [N]. Not needed.
+  - `AudioEmitterComponent`: presentation: animation, interpolation, render or client telemetry [N]. Not needed.
+  - `CatVariableIndexComponent`: a Molang variable slot for the render controllers [N]. Not needed.
+  - `ChickenVariableIndexComponent`: a Molang variable slot for the render controllers [N]. Not needed.
+  - `ControlledByLocalInstanceComponent`: state of the local client player [N]. Not needed.
+  - `DisplayObjectMessageRequestComponent`: presentation: animation, interpolation, render or client telemetry [N]. Not needed.
+  - `EatAnimationComponent`: presentation: animation, interpolation, render or client telemetry [N]. Not needed.
+  - `EmotePlayedTelemetryDataComponent`: presentation: animation, interpolation, render or client telemetry [N]. Not needed.
+  - `FishAnimationComponent`: presentation: animation, interpolation, render or client telemetry [N]. Not needed.
+  - `FishVariableIndexComponent`: a Molang variable slot for the render controllers [N]. Not needed.
+  - `GetAttachPositionViewsComponent`: presentation: animation, interpolation, render or client telemetry [N]. Not needed.
+  - `GhastVariableIndexComponent`: a Molang variable slot for the render controllers [N]. Not needed.
+  - `GoatVariableIndexComponent`: a Molang variable slot for the render controllers [N]. Not needed.
+  - `HorseAnimationComponent`: presentation: animation, interpolation, render or client telemetry [N]. Not needed.
+  - `HorseVariableIndexComponent`: a Molang variable slot for the render controllers [N]. Not needed.
+  - `InterpolateMovementNeededComponent`: presentation: animation, interpolation, render or client telemetry [N]. Not needed.
+  - `IronGolemVariableIndexComponent`: a Molang variable slot for the render controllers [N]. Not needed.
+  - `LegacyMolangVariableComponent`: presentation: animation, interpolation, render or client telemetry [N]. Not needed.
+  - `LieDownAnimationComponent`: presentation: animation, interpolation, render or client telemetry [N]. Not needed.
+  - `LlamaVariableIndexComponent`: a Molang variable slot for the render controllers [N]. Not needed.
+  - `LocalMoveVelocityComponent`: state of the local client player [N]. Not needed.
+  - `LocalPlayerComponent`: state of the local client player [N]. Not needed.
+  - `LocalPlayerJumpRequestComponent`: state of the local client player [N]. Not needed.
+  - `LocalPlayerPrePlayerTravelComponent`: state of the local client player [N]. Not needed.
+  - `LodestoneCompassComponent`: presentation: animation, interpolation, render or client telemetry [N]. Not needed.
+  - `MobAnimationComponent`: presentation: animation, interpolation, render or client telemetry [N]. Not needed.
+  - `MobVariableIndexComponent`: a Molang variable slot for the render controllers [N]. Not needed.
+  - `MobWalkAnimationComponent`: presentation: animation, interpolation, render or client telemetry [N]. Not needed.
+  - `MovementInterpolatorComponent`: presentation: animation, interpolation, render or client telemetry [N]. Not needed.
+  - `OcelotVariableIndexComponent`: a Molang variable slot for the render controllers [N]. Not needed.
+  - `OverlayAlphaComponent`: presentation: animation, interpolation, render or client telemetry [N]. Not needed.
+  - `PillagerPiglinVariableIndexComponent`: a Molang variable slot for the render controllers [N]. Not needed.
+  - `PlayerBobComponent`: presentation: animation, interpolation, render or client telemetry [N]. Not needed.
+  - `PredictedMovementComponent`: presentation: animation, interpolation, render or client telemetry [N]. Not needed.
+  - `ProfanityFilterComponent`: presentation: animation, interpolation, render or client telemetry [N]. Not needed.
+  - `PufferfishVariableIndexComponent`: a Molang variable slot for the render controllers [N]. Not needed.
+  - `QueuedMovementInterpolationComponent`: presentation: animation, interpolation, render or client telemetry [N]. Not needed.
+  - `RabbitVariableIndexComponent`: a Molang variable slot for the render controllers [N]. Not needed.
+  - `RaiseArmAnimationComponent`: presentation: animation, interpolation, render or client telemetry [N]. Not needed.
+  - `RecalculateControlledByLocalInstanceRequestComponent`: state of the local client player [N]. Not needed.
+  - `RelativeShadowOffsetComponent`: presentation: animation, interpolation, render or client telemetry [N]. Not needed.
+  - `ShulkerVariableIndexComponent`: a Molang variable slot for the render controllers [N]. Not needed.
+  - `SkipRedFlashComponent`: presentation: animation, interpolation, render or client telemetry [N]. Not needed.
+  - `SquidVariableIndexComponent`: a Molang variable slot for the render controllers [N]. Not needed.
+  - `StandAnimationComponent`: presentation: animation, interpolation, render or client telemetry [N]. Not needed.
+  - `TintColorComponent`: presentation: animation, interpolation, render or client telemetry [N]. Not needed.
+  - `TropicalFishVariableIndexComponent`: a Molang variable slot for the render controllers [N]. Not needed.
+  - `VillagerVariableIndexComponent`: a Molang variable slot for the render controllers [N]. Not needed.
+  - `WasControlledByLocalInstanceComponent`: state of the local client player [N]. Not needed.
+  - `WitchVariableIndexComponent`: a Molang variable slot for the render controllers [N]. Not needed.
+
+- **education**
+  - `AgentCommandComponent`: commands of the Code Builder agent [N]. Not needed.
+  - `AgentFlagComponent`: flag: Code Builder agent [N]. Not needed.
+  - `BalloonComponent`: a balloon tied to the actor (Education) [N]. Not needed.
+  - `BalloonableComponent`: can take a balloon (Education) [N]. Not needed.
+  - `CodebuilderComponent`: Code Builder [N]. Not needed.
+
+- **item**
+  - `AllowOffHandItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `ArmorItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `BundleInteractionItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `CanDestroyInCreativeItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `CompostableItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `CooldownItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `DamageItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `DiggerItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `DisplayNameItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `DurabilityItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `DyeableItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `EnchantableItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `EntityPlacerItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `FireResistantItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `FoodItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `FuelItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `GlintItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `HandEquippedItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `HoverTextColorItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `IconItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `InteractButtonItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `ItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `KineticWeaponItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `LiquidClippedItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `MaxStackSizeItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `PiercingWeaponItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `PlanterItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `ProjectileItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `RarityItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `RecordItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `RepairableItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `ShooterItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `ShouldDespawnItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `StackedByDataItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `StorageItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `StorageWeightLimitItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `StorageWeightModifierItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `SwingDurationItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `TagsItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `ThrowableItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `UseAnimationItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `UseModifiersItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `WeaponItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+  - `WearableItemComponent`: a component of an item definition, not of an actor [N]. Out of scope.
+
+- **network**
+  - `NetEventCallbackComponent`: network event callbacks [N]. Not needed.
+  - `SendPacketsComponent`: packets to send [N]. Not needed.
+  - `ServerSideForceSendAllPlayersSpatialActorNetworkDataComponent`: forces the spatial data to every player [N]. Not needed.
+
+- **other**
+  - `DisplayEntityComponent`: a displayed entity [N]. Not needed.
+  - `ExternalDataComponent`: external data attached to the actor [N]. Not needed.
+  - `OverflowTickComponent`: tick overflow bookkeeping [N]. Not needed.
+  - `PickComponent`: pick behaviour [N]. Not needed.
+  - `ShouldBeSimulatedComponent`: simulation filter [N]. Not needed.
+  - `TransientComponent`: not saved [N]. Not needed.
+  - `VariableTickRateComponent`: variable tick rate [N]. Not needed.
+
+- **world**
+  - `DimensionStateComponent`: state of a dimension entity [N]. Later, dimension entity.
+  - `FiredWorldClockTimeMarkersComponent`: time markers already fired [N]. Later, level entity.
+  - `LevelComponent`: the level [N]. Later, level entity.
+  - `LoadedChunksComponent`: the loaded chunks [N]. Later, level entity.
+  - `RandomComponent`: a random source [N]. Later, level entity.
+  - `RandomReferenceComponent`: a shared random source [N]. Later, level entity.
+  - `SaveSurroundingChunksComponent`: chunks saved around [N]. Later, level entity.
+  - `VanillaSystems::ActorAdapterComponent`: the game's adapter to its actor object [N]. Not needed.
+  - `VanillaSystems::BlockSourceFactoryAdapterComponent`: the game's adapter to block access [N]. Not needed.
+  - `VanillaSystems::VanillaSystemsEventingComponent`: the game's event adapter [N]. Not needed.
+
