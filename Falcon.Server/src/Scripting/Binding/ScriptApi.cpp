@@ -570,6 +570,7 @@ namespace {
                                         "StructureSaveMode",
                                         "DyeColor",
                                         "TintMethod",
+                                        "ItemFrameRotation",
                                         "MovementType",
                                         "StickyType",
                                         "CloneMode",
