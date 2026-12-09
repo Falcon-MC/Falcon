@@ -229,7 +229,9 @@ bool ServerActor::hurt(ServerNetworkHandler &owner, float amount, const ActorDam
         mob->setLastHurtSource(damageSource);
     onDamaged(owner, attacker);
 
-    if (attacker != nullptr && getHealth() > 0.0f && catchFireFrom(*attacker, owner.getProperties().getDifficulty()))
+    // a burning mob's own hit, never its projectile: the projectile burns its target only by its own fire
+    if (attacker != nullptr && !damageSource.mProjectile && getHealth() > 0.0f
+        && catchFireFrom(*attacker, owner.getProperties().getDifficulty()))
         owner.syncActorFlags(*this);
 
     if (getHealth() > 0.0f)

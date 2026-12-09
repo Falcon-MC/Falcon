@@ -156,6 +156,24 @@ namespace {
         return *actor;
     }
 
+    // a burning mob sets what it hits alight with its own hit only: its arrow leaves a mob as it was
+    void burningShooter(const std::filesystem::path &directory) {
+        Arena arena(directory, "hard");
+        MobActor &skeleton = arena.spawn("minecraft:skeleton", Vector3f(0.5f, 100.0f, 0.5f));
+        skeleton.setFireTicks(200);
+        MobActor &pig = arena.spawn("minecraft:pig", Vector3f(2.5f, 100.0f, 0.5f));
+        ServerActor &arrow = projectile(arena, "minecraft:arrow", &skeleton);
+        arena.mOwner.damageActor(pig, 2.0f,
+                                 arena.mOwner.projectileHitSource(arrow, pig, "death.attack.arrow", pig.getPosition()));
+        require(!pig.isOnFire(), "a burning skeleton's arrow set a pig alight");
+
+        MobActor &zombie = arena.spawn("minecraft:zombie", Vector3f(4.5f, 100.0f, 0.5f));
+        zombie.setFireTicks(200);
+        MobActor &villager = arena.spawn("minecraft:villager_v2", Vector3f(5.5f, 100.0f, 0.5f));
+        MobAttack::hit(arena.mOwner, zombie, villager, zombie.getAttackDamage());
+        require(villager.isOnFire(), "a burning zombie's hit did not set a villager alight");
+    }
+
     // impact_damage scale_damage_with_difficulty: on by default from format 1.26.70, a mob's shot only
     void projectileScaling(const std::filesystem::path &directory) {
         const auto packRoot = directory / "projectile-pack";
@@ -226,6 +244,7 @@ int main() {
         zombieHits(directory);
         unscaledSources(directory);
         projectileScaling(directory);
+        burningShooter(directory);
         std::cout << "difficulty damage checks passed\n";
     } catch (const std::exception &error) {
         std::cout << error.what() << '\n';
