@@ -568,7 +568,7 @@ namespace {
 
         RejectDimensions probe;
         const entt::scoped_connection listener{
-            second.getActorRegistry().on_construct<AABBDimensionsComponent>().connect<&RejectDimensions::reject>(probe)};
+            second.getActorRegistry().on_construct<AABBShapeComponent>().connect<&RejectDimensions::reject>(probe)};
         bool failed = false;
         try {
             actor.moveToLevel(second);
@@ -646,7 +646,7 @@ namespace {
             {
                 RejectDimensions reject;
                 const entt::scoped_connection listener{
-                    temporary.getActorRegistry().on_construct<AABBDimensionsComponent>()
+                    temporary.getActorRegistry().on_construct<AABBShapeComponent>()
                             .connect<&RejectDimensions::reject>(reject)};
                 bool failed = false;
                 try {
@@ -702,10 +702,10 @@ namespace {
 
         slime.moveToLevel(first);
         const entt::handle original = slime.getLevelEntity();
-        require(original.get<AABBDimensionsComponent>().mSize.mWidth == small.mWidth,
+        require(original.get<AABBShapeComponent>().mSize.mWidth == small.mWidth,
                 "attachment did not seed the dimensions");
         slime.setSizeVariant(SlimeActor::LARGE_SIZE);
-        require(original.get<AABBDimensionsComponent>().mSize.mHeight == large.mHeight,
+        require(original.get<AABBShapeComponent>().mSize.mHeight == large.mHeight,
                 "changing a slime variant did not update the component");
         slime.setPosition(Vector3f(0.0f, 0.0f, 0.0f));
         slime.setCollisionScale(0.5f);
@@ -714,8 +714,8 @@ namespace {
                 "collision scale changed the nominal dimensions");
 
         slime.moveToLevel(second);
-        require(!first.getActorRegistry().all_of<AABBDimensionsComponent>(original.entity())
-                        && slime.getLevelEntity().get<AABBDimensionsComponent>().mSize.mWidth == large.mWidth,
+        require(!first.getActorRegistry().all_of<AABBShapeComponent>(original.entity())
+                        && slime.getLevelEntity().get<AABBShapeComponent>().mSize.mWidth == large.mWidth,
                 "the dimensions did not transfer to the destination");
         slime.setDimension(DimensionType::Overworld);
         require(!slime.getLevelEntity() && slime.getSize().mWidth == large.mWidth,
@@ -723,7 +723,7 @@ namespace {
 
         SizedActor projectile(16, "test:sized", {0.25f, 0.5f}, true);
         projectile.moveToLevel(first);
-        projectile.getLevelEntity().get<AABBDimensionsComponent>().mSize = {0.5f, 0.75f};
+        projectile.getLevelEntity().get<AABBShapeComponent>().mSize = {0.5f, 0.75f};
         projectile.moveToLevel(second);
         require(projectile.getSize().mHeight == 0.75f, "the facade ignored the transferred component value");
     }
@@ -737,7 +737,7 @@ namespace {
         data.putString("Motif", "Fighters");
         data.putByte("Direction", 1);
         painting.loadNbt(data);
-        const ActorSize size = painting.getLevelEntity().get<AABBDimensionsComponent>().mSize;
+        const ActorSize size = painting.getLevelEntity().get<AABBShapeComponent>().mSize;
         require(size.mWidth == 4.0f && size.mHeight == 2.0f, "loading a motive did not update its nominal size");
         const AxisAlignedBB box = painting.getPaintingBounds();
         require(box.mMaxX - box.mMinX == 0.0625f && box.mMaxZ - box.mMinZ == 3.9375f,

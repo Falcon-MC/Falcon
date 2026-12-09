@@ -90,7 +90,7 @@ namespace {
     void checkDimensions() {
         Fixture fixture;
         MobActor &mob = fixture.cube(Vector3f(0.5f, 64.0f, 0.5f));
-        const auto &dimensions = mob.getLevelEntity().get<AABBDimensionsComponent>();
+        const auto &dimensions = mob.getLevelEntity().get<AABBShapeComponent>();
         require(dimensions.mSize.mWidth == 0.98f && dimensions.mSize.mHeight == 0.98f,
                 "the medium cube starts with its definition dimensions");
 

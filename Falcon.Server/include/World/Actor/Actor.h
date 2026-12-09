@@ -2,7 +2,7 @@
 
 #include "World/Actor/ActorAttributes.h"
 #include "World/Actor/ActorFlags.h"
-#include "World/Actor/Component/AABBDimensionsComponent.h"
+#include "World/Actor/Component/AABBShapeComponent.h"
 #include "World/Actor/Component/ActorCollisionStateComponent.h"
 #include "World/Actor/Component/ActorCombatComponent.h"
 #include "World/Actor/Component/ActorDataFlagComponent.h"
@@ -635,7 +635,7 @@ protected:
     }
 
     const ActorSize *storedNominalSize() const {
-        return mNominalDimensions != nullptr ? &mNominalDimensions->mSize : nullptr;
+        return mShape != nullptr ? &mShape->mSize : nullptr;
     }
 
     ActorSize nominalSizeOr(ActorSize fallback) const {
@@ -745,7 +745,7 @@ private:
     RuntimeIDComponent *mRuntimeIdComponent;
     ActorUniqueIDComponent *mUniqueIdComponent;
     // absent until a size is stored or the actor enters a world
-    mutable AABBDimensionsComponent *mNominalDimensions = nullptr;
+    mutable AABBShapeComponent *mShape = nullptr;
 
 protected:
     ActorAttributes &mAttributes = mActorState->mAttributes;
