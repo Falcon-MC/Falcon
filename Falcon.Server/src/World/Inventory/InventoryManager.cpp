@@ -35,6 +35,8 @@
 #include "Protocol/Packets/ClientboundStonecutterSetRecipePacket.h"
 #include "Protocol/Packets/ContainerOpenPacket.h"
 #include "Protocol/Packets/UpdateTradePacket.h"
+#include "Protocol/Packets/VirtualContainerClosePacket.h"
+#include "Protocol/Packets/VirtualContainerOpenPacket.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "Protocol/Packets/ContainerSetDataPacket.h"
 #include "Protocol/Packets/UpdateBlockPacket.h"
@@ -974,7 +976,8 @@ void InventoryManager::onCurrentWindowRemove() {
 bool InventoryManager::_hasOpenWindow() const {
     return mMainInventoryWindowId != CONTAINER_ID_NONE || mCraftingTableWindowId != CONTAINER_ID_NONE
            || mFurnaceWindowId != CONTAINER_ID_NONE || mAnvilWindowId != CONTAINER_ID_NONE
-           || mContainerWindowId != CONTAINER_ID_NONE || mTradeWindowId != CONTAINER_ID_NONE || mHasPendingCloseWindow;
+           || mContainerWindowId != CONTAINER_ID_NONE || mTradeWindowId != CONTAINER_ID_NONE || mHasPendingCloseWindow
+           || mVirtualContainer != nullptr;
 }
 
 void InventoryManager::_returnCraftingTableItems() {
@@ -1011,6 +1014,8 @@ bool InventoryManager::_allowPluginOpen(const Vector3i &position) {
 
 void InventoryManager::closeAllWindows() {
     dispatchPluginClose();
+    if (mVirtualContainer != nullptr)
+        _finishVirtualContainer(VirtualContainerCloseReason::PlayerLeft);
     mHasPendingOpenMainInventory = false;
     mHasPendingCloseWindow = false;
     mPendingCloseWindowId = CONTAINER_ID_NONE;
@@ -1453,6 +1458,8 @@ void InventoryManager::refreshOpenContainer(const Vector3i &position) {
 }
 
 Container *InventoryManager::getContainer() {
+    if (mVirtualContainer != nullptr)
+        return mVirtualClosing ? nullptr : mVirtualContainer.get();
     if (mPluginWindow != nullptr)
         return isContainerOpen() ? mPluginWindow.get() : nullptr;
     // the window names a position or an actor of the world it was opened in
@@ -1641,6 +1648,94 @@ Container *InventoryManager::getPluginWindow(int windowId) {
 void InventoryManager::refreshPluginWindow() {
     if (mPluginWindow != nullptr && isContainerOpen())
         _sendContentPackets(mContainerWindowId, *mPluginWindow);
+}
+
+VirtualContainerOpenResult InventoryManager::openVirtualContainer(
+        std::shared_ptr<VirtualContainer> container, std::function<void(VirtualContainerCloseReason)> onClosed) {
+    if (container == nullptr || mPlayer == nullptr || mSender == nullptr
+        || mPlayer->getLoginState() != ServerPlayer::LoginState::Spawned || !mPlayer->hasSpawnChunksReady())
+        return VirtualContainerOpenResult::PlayerNotReady;
+    if (!mPlayer->isAlive() || mPlayer->isDead())
+        return VirtualContainerOpenResult::PlayerDead;
+    if (mPlayer->isSleeping())
+        return VirtualContainerOpenResult::PlayerSleeping;
+    if (mPlayer->isSpectator())
+        return VirtualContainerOpenResult::PlayerSpectating;
+    if (mPlayer->isAwaitingDimensionAck() || mPlayer->getPortalTicks() > 0)
+        return VirtualContainerOpenResult::PlayerNotReady;
+    if (mVirtualClosing || mHasPendingCloseWindow)
+        return VirtualContainerOpenResult::PreviousScreenClosing;
+    if (mVirtualContainer != nullptr || _hasOpenWindow())
+        return VirtualContainerOpenResult::ContainerScreenOpen;
+
+    mVirtualWindowId = _getNewWindowId();
+    ++mVirtualSessionId;
+    mVirtualContainer = std::move(container);
+    mVirtualClosed = std::move(onClosed);
+
+    // the screen and its contents come in one packet, no ContainerOpenPacket
+    VirtualContainerOpenPacket open;
+    open.mContainerId = (uint8_t) mVirtualWindowId;
+    open.mSessionId = mVirtualSessionId;
+    open.mTitle = mVirtualContainer->getTitle();
+    open.mSlots.reserve((size_t) mVirtualContainer->getContainerSize());
+    for (int slot = 0; slot < mVirtualContainer->getContainerSize(); ++slot)
+        open.mSlots.push_back(mVirtualContainer->getContainerItem(slot));
+    mSender->sendPacketTo(mPlayer->getNetworkIdentifier(), open);
+    return VirtualContainerOpenResult::Opened;
+}
+
+// the screen takes no more requests from here on; the close event waits for the client
+bool InventoryManager::closeVirtualContainer(VirtualContainerCloseReason reason) {
+    if (mVirtualContainer == nullptr || mVirtualClosing || mPlayer == nullptr || mSender == nullptr)
+        return false;
+    mVirtualClosing = true;
+    mVirtualCloseReason = reason;
+    // a simulated player has no screen to wait for
+    if (mPlayer->isSimulated()) {
+        _finishVirtualContainer(reason);
+        return true;
+    }
+    VirtualContainerClosePacket close;
+    close.mSessionId = mVirtualSessionId;
+    close.mKind = VirtualContainerCloseKind::Request;
+    close.mCause = VirtualContainerCloseCause::ServerRequested;
+    mSender->sendPacketTo(mPlayer->getNetworkIdentifier(), close);
+    return true;
+}
+
+// a closure the server asked for keeps its reason; otherwise a busy or unready client is UserBusy
+void InventoryManager::onClientCloseVirtualContainer(uint64_t sessionId, VirtualContainerCloseCause cause) {
+    if (mVirtualContainer == nullptr || sessionId != mVirtualSessionId)
+        return;
+    if (mVirtualClosing)
+        _finishVirtualContainer(mVirtualCloseReason);
+    else if (cause == VirtualContainerCloseCause::UserBusy || cause == VirtualContainerCloseCause::ClientNotReady)
+        _finishVirtualContainer(VirtualContainerCloseReason::UserBusy);
+    else
+        _finishVirtualContainer(VirtualContainerCloseReason::PlayerClosed);
+}
+
+void InventoryManager::refreshVirtualContainer() {
+    if (mVirtualContainer == nullptr || mVirtualClosing || mPlayer == nullptr || mSender == nullptr)
+        return;
+    InventoryContentPacket content;
+    content.mContainerId = mVirtualWindowId;
+    for (int slot = 0; slot < mVirtualContainer->getContainerSize(); ++slot)
+        content.mContents.push_back(mVirtualContainer->getContainerItem(slot));
+    content.mContainerNameData.mContainer = ContainerSlotType::VirtualContainer;
+    content.mStorageItem = ItemStack::air();
+    mSender->sendPacketTo(mPlayer->getNetworkIdentifier(), content);
+}
+
+void InventoryManager::_finishVirtualContainer(VirtualContainerCloseReason reason) {
+    const auto onClosed = std::move(mVirtualClosed);
+    mVirtualClosed = nullptr;
+    mVirtualContainer.reset();
+    mVirtualWindowId = CONTAINER_ID_NONE;
+    mVirtualClosing = false;
+    if (onClosed)
+        onClosed(reason);
 }
 
 void InventoryManager::refreshEntityContainer(int64_t actorId) {
@@ -1937,6 +2032,12 @@ void InventoryManager::onClientRemoveWindow(int windowId) {
 
     if (windowId == CONTAINER_ID_NONE) {
         windowId = mLastInventoryNetworkId;
+    }
+
+    // a client closing its virtual container screen through ContainerClose: no echo, the virtual close is the reply
+    if (mVirtualContainer != nullptr && windowId == mVirtualWindowId) {
+        _finishVirtualContainer(mVirtualClosing ? mVirtualCloseReason : VirtualContainerCloseReason::PlayerClosed);
+        return;
     }
 
     if (windowId == mMainInventoryWindowId) {

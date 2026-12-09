@@ -1186,6 +1186,24 @@ void ServerNetworkHandler::refreshEntityContainerViewers(int64_t actorId, const 
     }
 }
 
+void ServerNetworkHandler::refreshVirtualContainerViewers(const VirtualContainer &container,
+                                                          const ServerPlayer *except) {
+    for (auto &entry: mPlayers) {
+        ServerPlayer &player = entry.second;
+        if (&player != except && player.getInventoryManager().getVirtualContainer() == &container)
+            player.getInventoryManager().refreshVirtualContainer();
+    }
+}
+
+std::vector<ServerPlayer *> ServerNetworkHandler::getVirtualContainerViewers(const VirtualContainer &container) {
+    std::vector<ServerPlayer *> viewers;
+    for (auto &entry: mPlayers) {
+        if (entry.second.getInventoryManager().getVirtualContainer() == &container)
+            viewers.push_back(&entry.second);
+    }
+    return viewers;
+}
+
 void ServerNetworkHandler::broadcastActorSpawn(ServerActor &actor) {
     for (auto &entry: mPlayers) {
         ServerPlayer &player = entry.second;

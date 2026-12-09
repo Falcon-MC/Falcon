@@ -287,6 +287,7 @@ void ServerNetworkHandler::killPlayer(ServerPlayer &player, const std::string &d
         mScriptEngine.onEntityDie(player, ActorDamageSource::environment(deathMessageKey, player.getName()));
 
     player.getInventoryManager().onCurrentWindowRemove();
+    player.getInventoryManager().closeVirtualContainer(VirtualContainerCloseReason::PlayerDied);
 
     if (mFatalSource != nullptr && WitherActor::isWitherDamage(*this, *mFatalSource))
         WitherActor::leaveWitherRose(*this, player);
