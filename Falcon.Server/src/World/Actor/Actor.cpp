@@ -2,8 +2,10 @@
 
 #include "World/Actor/Component/ActorOwnerComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
+#include "World/Actor/Component/ActorLimitedLifetimeComponent.h"
 #include "World/Actor/Component/ActorTagsComponent.h"
 #include "World/Actor/Component/BlockMovementSlowdownMultiplierComponent.h"
+#include "World/Actor/Component/DeathTickingComponent.h"
 #include "World/Actor/Component/HorizontalCollisionFlagComponent.h"
 #include "World/Actor/Component/IsDeadFlagComponent.h"
 #include "World/Actor/Component/OnFireComponent.h"
@@ -218,12 +220,6 @@ Actor::StateBacking *Actor::_emplaceBaseComponents(uint64_t runtimeId) {
     return backing.get();
 }
 
-void Actor::_emplaceLifetimeComponent() {
-    const auto &backing = mRegistry->get<ActorPortalComponent>(mEntity).mState;
-    mRegistry->emplace<ActorLifetimeComponent>(
-            mEntity, std::shared_ptr<ActorLifetimeComponent::State>(backing, &mActorState->mLifetime));
-}
-
 void Actor::_emplaceBodyRotationComponent() {
     mBodyRotation = &mRegistry->emplace<MobBodyRotationComponent>(mEntity, getRotation().y);
 }
@@ -293,7 +289,8 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
                   FireworksRocketFlagComponent, MinecartFlagComponent, BoatFlagComponent>(source, mEntity, destination,
                                                                                          entity);
         // the facades share the backing: copies keep every reference valid
-        copyComponent<ActorLifetimeComponent>(source, mEntity, destination, entity);
+        copyComponent<ActorLimitedLifetimeComponent>(source, mEntity, destination, entity);
+        copyComponent<DeathTickingComponent>(source, mEntity, destination, entity);
         copyComponent<ActorPortalComponent>(source, mEntity, destination, entity);
         copyComponent<ActorRideComponent>(source, mEntity, destination, entity);
         copyComponent<ActorTagsComponent>(source, mEntity, destination, entity);
