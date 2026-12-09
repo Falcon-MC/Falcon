@@ -18,6 +18,8 @@
 
 #include <quickjs.h>
 
+class VirtualContainer;
+
 // live handles of one pack by class name, as collectPluginStats reports them
 using ScriptHandleCounts = std::unordered_map<std::string, int64_t>;
 
@@ -92,7 +94,7 @@ struct ScriptItemRef : ScriptNative {
 
 // an entity's container, one of its slots, or the storage of an item; read on every access
 struct ScriptContainerRef : ScriptEntityPart {
-    enum class Kind { Inventory, Ender, Equipment, Cursor, Item, Block };
+    enum class Kind { Inventory, Ender, Equipment, Cursor, Item, Block, Virtual };
 
     Kind mKind = Kind::Inventory;
     // Kind::Item: the bundle the container lives in
@@ -108,6 +110,8 @@ struct ScriptContainerRef : ScriptEntityPart {
     int32_t mX = 0;
     int32_t mY = 0;
     int32_t mZ = 0;
+    // Kind::Virtual: the script's container, alive while a script or a screen holds it
+    std::shared_ptr<VirtualContainer> mVirtual;
 };
 
 struct ScriptBlockRef : ScriptNative {

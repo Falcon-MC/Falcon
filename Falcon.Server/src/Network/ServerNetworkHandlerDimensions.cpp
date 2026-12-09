@@ -332,8 +332,9 @@ void ServerNetworkHandler::changePlayerLevel(ServerPlayer &player, Level &destin
     const Vector3f fromLocation = player.getPosition();
     previous.unregisterAllChunkLoaders(player.getRuntimeId());
 
-    // an open window names a block or an actor of the world being left
+    // an open window names a block or an actor of the world being left; a virtual container screen closes too
     player.getInventoryManager().onCurrentWindowRemove();
+    player.getInventoryManager().closeVirtualContainer(VirtualContainerCloseReason::ServerClosed);
 
     player.setWatchingEndCredits(false);
     BlockActionHandler::invalidateViewerBatch();

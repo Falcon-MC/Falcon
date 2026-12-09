@@ -3,6 +3,7 @@
 #include "Core/Math/Vector3i.h"
 #include "World/Inventory/CartographyRecipes.h"
 #include "World/Inventory/Container.h"
+#include "World/Inventory/VirtualContainer.h"
 #include "Protocol/Types/ContainerType.h"
 #include "Protocol/Types/ItemStack.h"
 
@@ -27,6 +28,7 @@ class ContainerBlockActor;
 class ServerActor;
 class UpdateTradePacket;
 enum class FurnaceKind : uint8_t;
+enum class VirtualContainerCloseCause : uint8_t;
 
 class InventoryManager {
 public:
@@ -206,6 +208,30 @@ public:
     int openPluginWindow(std::shared_ptr<Container> container, ContainerType type, const Vector3i &position,
                          int64_t actorId, std::function<void(int)> onClosed);
 
+    // a chest style screen onto a script's virtual container, refused as the game refuses it; onClosed runs once
+    // the screen is gone, after the client closed it unless the player left
+    VirtualContainerOpenResult openVirtualContainer(std::shared_ptr<VirtualContainer> container,
+                                                   std::function<void(VirtualContainerCloseReason)> onClosed);
+
+    // asks the client to close the virtual container screen; false without one, or while it is already closing
+    bool closeVirtualContainer(VirtualContainerCloseReason reason);
+
+    // the client closed the screen of that session, by itself or as the server asked
+    void onClientCloseVirtualContainer(uint64_t sessionId, VirtualContainerCloseCause cause);
+
+    // the virtual container whose screen is open or closing, null without one
+    VirtualContainer *getVirtualContainer() const {
+        return mVirtualContainer.get();
+    }
+
+    // the open screen's container, kept alive while a request runs through it; null while it closes
+    std::shared_ptr<VirtualContainer> getOpenVirtualContainer() const {
+        return mVirtualClosing ? nullptr : mVirtualContainer;
+    }
+
+    // the screen shows the contents again after something other than this player changed them
+    void refreshVirtualContainer();
+
     // the plugin window with that id, nullptr once it closed
     Container *getPluginWindow(int windowId);
 
@@ -322,6 +348,8 @@ public:
     }
 
 private:
+    void _finishVirtualContainer(VirtualContainerCloseReason reason);
+
     int _getNewWindowId();
 
     bool _allowPluginOpen(const Vector3i &position);
@@ -419,6 +447,13 @@ private:
     bool mHasPendingOpenMainInventory;
     bool mPluginOpen = false;
     Vector3i mPluginOpenPosition;
+    std::shared_ptr<VirtualContainer> mVirtualContainer;
+    std::function<void(VirtualContainerCloseReason)> mVirtualClosed;
+    int mVirtualWindowId = CONTAINER_ID_NONE;
+    // the game numbers the screens it opens for a player from 1
+    uint64_t mVirtualSessionId = 0;
+    bool mVirtualClosing = false;
+    VirtualContainerCloseReason mVirtualCloseReason = VirtualContainerCloseReason::ServerClosed;
     int64_t mRequestBudgetTick = -1;
     int mRequestsThisTick = 0;
 };

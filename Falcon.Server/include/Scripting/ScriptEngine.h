@@ -53,6 +53,8 @@ struct ScriptEventOrigin {
 
 // one runtime shared by every pack, one context per pack: packs never see each other's globals or handlers
 enum class DimensionChangeCause : uint8_t;
+class VirtualContainer;
+enum class VirtualContainerCloseReason : uint8_t;
 
 class ScriptEngine {
 public:
@@ -269,6 +271,14 @@ public:
 
     // a nether portal lit by the fire at position; player null when nobody lit it
     void onPortalActivate(const Level &level, const Vector3i &position, ServerPlayer *player);
+
+    // a slot the player changed through a virtual container screen; only the scripts owning the container hear it
+    void onVirtualContainerItemChange(ServerPlayer &player, const std::shared_ptr<VirtualContainer> &container,
+                                      int slot, const ItemStack &before, const ItemStack &after);
+
+    // a player's virtual container screen is gone
+    void onVirtualContainerClose(ServerPlayer &player, const std::shared_ptr<VirtualContainer> &container,
+                                 VirtualContainerCloseReason reason);
 
     void onPlayerEmote(ServerPlayer &player, const std::string &personaPieceId);
 

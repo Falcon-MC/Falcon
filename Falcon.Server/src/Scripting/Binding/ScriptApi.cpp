@@ -535,6 +535,8 @@ namespace {
                                         "CameraShakeType",
                                         "EntityAttachPoint",
                                         "WaypointTexture",
+                                        "VirtualContainerCloseReason",
+                                        "VirtualContainerOpenErrorReason",
                                         "LocatorBarErrorReason",
                                         "WeatherType",
                                         "ScriptEventSource",
@@ -718,6 +720,8 @@ ScriptApi::~ScriptApi() {
     }
     for (QueuedCommand &command: mQueuedCommands)
         _freeQueuedCommand(command);
+    for (auto &entry: mVirtualContainerObjects)
+        JS_FreeValue(mContext, entry.second);
     for (auto &entry: mClasses) {
         JS_FreeValue(mContext, entry.second.mConstructor);
         JS_FreeValue(mContext, entry.second.mPrototype);
@@ -743,7 +747,8 @@ ScriptApi::~ScriptApi() {
                          mCommandRegistry,
                          mLootTableManager,
                          mSoundDefinitionRegistry,
-                         mPrimitiveShapes})
+                         mPrimitiveShapes,
+                         mVirtualContainerManager})
         JS_FreeValue(mContext, value);
 }
 
@@ -1324,7 +1329,9 @@ bool ScriptApi::keepsSubscribeOptions(const std::string &key) {
            || key == "before.entityItemPickup" || key == "after.entityContainerOpened"
            || key == "after.entityContainerClosed" || key == "after.blockContainerOpened"
            || key == "after.blockContainerClosed" || key == "after.playerStartBreakingBlock"
-           || key == "after.playerCancelBreakingBlock" || key == "after.entityItemDrop" || _readsEventOptions(key);
+           || key == "after.playerCancelBreakingBlock" || key == "after.entityItemDrop"
+           || key == "after.virtualContainerItemChange" || key == "after.virtualContainerClose"
+           || _readsEventOptions(key);
 }
 
 void ScriptApi::keepSubscribeOptions(JSValueConst callback, JSValueConst options) {
@@ -1627,6 +1634,15 @@ void ScriptApi::watchdogTerminate(const char *reason) {
 
 void ScriptApi::shutdown() {
     emit("system.before.shutdown", makeEvent("SystemBeforeEvents.shutdown"));
+    // the screens of this pack's virtual containers close without events
+    for (auto &entry: mHost.getPlayers()) {
+        InventoryManager &manager = entry.second.getInventoryManager();
+        VirtualContainer *container = manager.getVirtualContainer();
+        if (container == nullptr || container->getOwner() != this)
+            continue;
+        container->clearOwner();
+        manager.closeVirtualContainer(VirtualContainerCloseReason::ServerClosed);
+    }
     std::vector<uint32_t> pending;
     for (const auto &entry: mFormResolvers)
         pending.push_back(entry.first);

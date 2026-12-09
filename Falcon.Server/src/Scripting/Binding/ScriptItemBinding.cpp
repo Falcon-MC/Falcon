@@ -1,5 +1,6 @@
 #include "Scripting/Binding/ScriptApi.h"
 #include "Scripting/Binding/ScriptBlockActions.h"
+#include "World/Inventory/VirtualContainer.h"
 
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/MobActor.h"
@@ -575,9 +576,26 @@ namespace {
         return view;
     }
 
+    // every screen showing it follows a change a script makes
+    ScriptContainerView virtualContainer(ScriptApi &api, const std::shared_ptr<VirtualContainer> &container) {
+        ScriptContainerView view;
+        if (container == nullptr)
+            return view;
+        ServerNetworkHandler &host = api.host();
+        view.mSize = container->getContainerSize();
+        view.mGet = [container](int slot) -> const ItemStack & { return container->getContainerItem(slot); };
+        view.mSet = [&host, container](int slot, ItemStack item) {
+            container->setContainerItem(slot, std::move(item));
+            host.refreshVirtualContainerViewers(*container);
+        };
+        return view;
+    }
+
     ScriptContainerView containerOf(ScriptApi &api, const ScriptContainerRef &ref) {
         if (ref.mKind == ScriptContainerRef::Kind::Item)
             return itemContainer(api, ref.mItem);
+        if (ref.mKind == ScriptContainerRef::Kind::Virtual)
+            return virtualContainer(api, ref.mVirtual);
         if (ref.mKind == ScriptContainerRef::Kind::Block)
             return blockContainer(api, ref);
         Actor *actor = api.resolveEntity(ref.mEntity);

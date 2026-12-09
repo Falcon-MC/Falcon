@@ -80,6 +80,7 @@ class Item;
 class NetherNetInstance;
 class PluginManager;
 class PlayerMovementRegistry;
+class VirtualContainer;
 struct KnockbackPreset;
 struct ActorRegistryLifetime;
 
@@ -530,6 +531,11 @@ public:
     void refreshContainerViewers(const Vector3i &position, const ServerPlayer *except = nullptr);
 
     void refreshEntityContainerViewers(int64_t actorId, const ServerPlayer *except = nullptr);
+
+    void refreshVirtualContainerViewers(const VirtualContainer &container, const ServerPlayer *except = nullptr);
+
+    // the players whose screen shows the virtual container, closing ones included
+    std::vector<ServerPlayer *> getVirtualContainerViewers(const VirtualContainer &container);
 
     void sendActorsTo(ServerPlayer &player);
 
@@ -1229,6 +1235,8 @@ private:
     void handle(const NetworkIdentifier &id, const InventoryTransactionPacket &packet) override;
 
     void handle(const NetworkIdentifier &id, const ContainerClosePacket &packet) override;
+
+    void handle(const NetworkIdentifier &id, const VirtualContainerClosePacket &packet) override;
 
     void handle(const NetworkIdentifier &id, const InteractPacket &packet) override;
 

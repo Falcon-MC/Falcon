@@ -420,6 +420,30 @@ void InventoryHandler::handleOpenInventory(ServerNetworkHandler &owner, ServerPl
     player.getInventoryManager().syncCraftingPreview(owner.getRecipeOutputs(), owner.getRecipeSourceIndices());
 }
 
+namespace {
+    bool sameStack(const ItemStack &left, const ItemStack &right) {
+        return left.mDefinition == right.mDefinition && left.mCount == right.mCount
+               && left.mDamage == right.mDamage && left.mTag == right.mTag;
+    }
+
+    // after the request: each slot it changed is an event for the container's scripts, then the other viewers'
+    // screens follow
+    void emitVirtualContainerChanges(ServerNetworkHandler &owner, ServerPlayer &player,
+                                     const std::shared_ptr<VirtualContainer> &container,
+                                     const std::vector<ItemStack> &before) {
+        bool changed = false;
+        for (int slot = 0; slot < container->getContainerSize() && (size_t) slot < before.size(); ++slot) {
+            const ItemStack after = container->getContainerItem(slot);
+            if (sameStack(after, before[(size_t) slot]))
+                continue;
+            changed = true;
+            owner.getScriptEngine().onVirtualContainerItemChange(player, container, slot, before[(size_t) slot], after);
+        }
+        if (changed)
+            owner.refreshVirtualContainerViewers(*container, &player);
+    }
+}
+
 void InventoryHandler::handleItemStackRequest(ServerNetworkHandler &owner, const NetworkIdentifier &id,
                                               ServerPlayer &player, const ItemStackRequestPacket &packet) {
     PlayerInventory &inventory = player.getInventory();
@@ -439,6 +463,13 @@ void InventoryHandler::handleItemStackRequest(ServerNetworkHandler &owner, const
     Container *openContainer = player.getInventoryManager().getContainer();
     if (openContainer != nullptr && BundleInventory::prepareBundleIds(*openContainer))
         preparedBundles = true;
+    // what the player changes through a virtual container screen becomes one event per slot
+    const std::shared_ptr<VirtualContainer> virtualContainer = player.getInventoryManager().getOpenVirtualContainer();
+    std::vector<ItemStack> virtualBefore;
+    if (virtualContainer != nullptr) {
+        for (int slot = 0; slot < virtualContainer->getContainerSize(); ++slot)
+            virtualBefore.push_back(virtualContainer->getContainerItem(slot));
+    }
 
     if (preparedBundles) {
         for (int slot: preparedSlots)
@@ -788,6 +819,8 @@ void InventoryHandler::handleItemStackRequest(ServerNetworkHandler &owner, const
         owner.refreshEntityContainerViewers(player.getInventoryManager().getContainerActorId(), &player);
     else if (player.getInventoryManager().isContainerOpen())
         owner.refreshContainerViewers(player.getInventoryManager().getContainerPosition(), &player);
+    if (virtualContainer != nullptr)
+        emitVirtualContainerChanges(owner, player, virtualContainer, virtualBefore);
 
     if (response.mEntries.empty())
         return;
@@ -803,6 +836,7 @@ void InventoryHandler::handleItemStackRequest(ServerNetworkHandler &owner, const
     if (!leftContainer && (needsResync || renumberedBundles)) {
         manager.refreshOpenContainer(manager.getContainerPosition());
         manager.refreshEntityContainer(manager.getContainerActorId());
+        manager.refreshVirtualContainer();
     }
     if (renumberedBundles)
         manager.syncBundles();

@@ -170,6 +170,7 @@ void ScriptApi::install() {
     _bindMolang();
     _bindFog();
     _bindAimAssist();
+    _bindVirtualContainers();
     _bindCommands();
     _installBootstraps();
     _defineEnums();
