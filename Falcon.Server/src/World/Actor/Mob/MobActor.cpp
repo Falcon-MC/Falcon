@@ -9,7 +9,6 @@
 #include "World/Actor/AI/Control/BodyControl.h"
 #include "World/Actor/AI/Goal/BehaviorGoals.h"
 #include "World/Actor/Component/GoalSelectorComponent.h"
-#include "World/Actor/Component/MobMovementControlComponent.h"
 #include "World/Actor/AI/Goal/BehaviorItems.h"
 #include "World/Actor/DamageCause.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
@@ -338,8 +337,11 @@ MobActor::MobActor(uint64_t runtimeId, const std::string &identifier)
         : ServerActor(runtimeId, identifier),
           mDefinitionState(
                   _entity().emplace<MobDefinitionComponent>(std::make_shared<MobDefinitionState>()).mState.get()),
-          mMovementControls(
-                  _entity().emplace<MobMovementControlComponent>(std::make_shared<MobMovementControls>()).mControls.get()),
+          mNavigation(&_entity().emplace<NavigationComponent>()),
+          mMoveControl(&_entity().emplace<MoveControlComponent>()),
+          mLookControl(&_entity().emplace<LookControlComponent>()),
+          mJumpControl(&_entity().emplace<JumpControlComponent>()),
+          mBodyControl(&_entity().emplace<BodyControlComponent>()),
           mEquipment(&_entity().emplace<ActorEquipmentComponent>()) {
     const entt::handle entity = _entity();
     mBreedingState = &entity.emplace<MobBreedingStateComponent>();
@@ -465,23 +467,23 @@ void MobActor::tickDeath(ServerNetworkHandler &owner) {
 }
 
 MoveControl &MobActor::getMoveControl() {
-    return mMovementControls->mMove;
+    return mMoveControl->mMoveControl;
 }
 
 LookControl &MobActor::getLookControl() {
-    return mMovementControls->mLook;
+    return mLookControl->mLookControl;
 }
 
 JumpControl &MobActor::getJumpControl() {
-    return mMovementControls->mJump;
+    return mJumpControl->mJumpControl;
 }
 
 PathNavigation &MobActor::getNavigation() {
-    return mMovementControls->mNavigation;
+    return mNavigation->mNavigation;
 }
 
 const PathNavigation &MobActor::getNavigation() const {
-    return mMovementControls->mNavigation;
+    return mNavigation->mNavigation;
 }
 
 void MobActor::removeBehaviors(ServerNetworkHandler &owner) {
@@ -1010,7 +1012,11 @@ void MobActor::_copyComponentsTo(entt::handle destination) const {
     destination.emplace<MobDefinitionComponent>(source.get<MobDefinitionComponent>());
     if (const auto *selector = source.try_get<GoalSelectorComponent>())
         destination.emplace<GoalSelectorComponent>(*selector);
-    destination.emplace<MobMovementControlComponent>(source.get<MobMovementControlComponent>());
+    destination.emplace<NavigationComponent>(*mNavigation);
+    destination.emplace<MoveControlComponent>(*mMoveControl);
+    destination.emplace<LookControlComponent>(*mLookControl);
+    destination.emplace<JumpControlComponent>(*mJumpControl);
+    destination.emplace<BodyControlComponent>(*mBodyControl);
     if (const auto *sensors = source.try_get<MobSensorStateComponent>())
         destination.emplace<MobSensorStateComponent>(*sensors);
     const auto *state = source.try_get<DamageOverTimeComponent>();
@@ -1045,6 +1051,11 @@ void MobActor::_bindComponents() noexcept {
     mTamingState = &entity.get<MobTamingStateComponent>();
     mBreathing = &entity.get<BreathableComponent>();
     mEquipment = &entity.get<ActorEquipmentComponent>();
+    mNavigation = &entity.get<NavigationComponent>();
+    mMoveControl = &entity.get<MoveControlComponent>();
+    mLookControl = &entity.get<LookControlComponent>();
+    mJumpControl = &entity.get<JumpControlComponent>();
+    mBodyControl = &entity.get<BodyControlComponent>();
 }
 
 void MobActor::_tickDamageOverTime(ServerNetworkHandler &owner) {
@@ -3365,7 +3376,7 @@ void MobActor::tickControls(ServerNetworkHandler &owner) {
 
 void MobActor::_tickBodyControl(const MoveControl &moveControl, const LookControl &lookControl) {
     if (!getFlags().get(ActorFlag::BodyRotationBlocked))
-        BodyControl{}.tick(*this, moveControl, lookControl);
+        mBodyControl->mBodyControl.tick(*this, moveControl, lookControl);
 }
 
 void MobActor::_syncMoveControl(ServerNetworkHandler &owner, const MoveControl &moveControl) {

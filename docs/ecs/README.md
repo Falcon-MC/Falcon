@@ -46,7 +46,7 @@ Measure every step against `dev` with the benchmark at the end of this page.
 - **`ActorOwnerComponent` links the entity to its actor** (`Actor *mActor`), as the game's does; the shooter or owner
   of a projectile is `ServerActor::getOwnerUniqueId`, a member, as the game keeps it in synched actor data.
 - **Few systems use views.** `ServerNetworkHandler::_applyPostMoveMobAi` walks a view of
-  `PostMoveMobAiRequestComponent, ActorOwnerComponent, MobFlagComponent, MobMovementControlComponent` and re-checks
+  `PostMoveMobAiRequestComponent, ActorOwnerComponent, MobFlagComponent, MoveControlComponent` and re-checks
   `view.contains(entity)` before each step; `ActorPushSystem` reads `storage<MobFlagComponent>()`; `Level` walks
   `view<ActorOwnerComponent, DimensionTypeComponent>()` to detach actors. Everything else is the per-actor loop of
   `ServerNetworkHandler::tickActors` and `_tickPlayer`, calling methods.
@@ -83,9 +83,11 @@ state into it.
   of the tick as the game does for most of them (listed in [components.md](components.md#per-tick-components)).
 - `static constexpr bool in_place_delete = true;` when code keeps a pointer to the component while other entities of
   the same storage can be destroyed (today: `AABBDimensionsComponent`, `ActorCollisionStateComponent`,
-  `ActorDefinitionIdentifierComponent`, `ActorEquipmentComponent`, `ActorUniqueIDComponent`, `BreathableComponent`,
-  `DimensionTypeComponent`, `MobBreedingStateComponent`, `MobTamingStateComponent`, `ProjectileComponent`,
-  `RuntimeIDComponent`, `StateVectorComponent`, which the classes reach through a cached pointer).
+  `ActorDefinitionIdentifierComponent`, `ActorEquipmentComponent`, `ActorUniqueIDComponent`, `BodyControlComponent`,
+  `BreathableComponent`, `DimensionTypeComponent`, `JumpControlComponent`, `LookControlComponent`,
+  `MobBreedingStateComponent`, `MobTamingStateComponent`, `MoveControlComponent`, `NavigationComponent`,
+  `ProjectileComponent`, `RuntimeIDComponent`, `StateVectorComponent`, which the classes reach through a cached
+  pointer).
 - A component may point at shared read-only data, such as the `const EntityDefinitions::Component *mSource` of
   `DamageOverTimeComponent`; it never owns a network or session object.
 

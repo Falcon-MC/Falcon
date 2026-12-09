@@ -9,7 +9,6 @@
 #include "World/Actor/Component/ActorLifetimeComponent.h"
 #include "World/Actor/Component/ActorEffectsComponent.h"
 #include "World/Actor/Component/GoalSelectorComponent.h"
-#include "World/Actor/Component/MobMovementControlComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/Component/ActorMetadataComponent.h"
 #include "World/Actor/Component/ActorPortalComponent.h"
@@ -1371,6 +1370,10 @@ namespace {
 
             bool mRejectTransfer = false;
 
+            entt::handle entity() const {
+                return _entity();
+            }
+
         protected:
             void _copyComponentsTo(entt::handle destination) const override {
                 SlimeActor::_copyComponentsTo(destination);
@@ -1380,13 +1383,8 @@ namespace {
         };
 
         Level first("control-first", 1);
-        std::weak_ptr<MobMovementControls> controls;
         {
             TransferProbeSlime mob(63, SlimeActor::IDENTIFIER);
-            auto &navigation = mob.getNavigation();
-            auto &move = mob.getMoveControl();
-            auto &look = mob.getLookControl();
-            auto &jump = mob.getJumpControl();
             auto &ride = mob.getRideControl();
             ride.mInput.mReceived = true;
             ride.mInput.mForward = 0.5f;
@@ -1395,32 +1393,32 @@ namespace {
             ride.mBoostTicks = 8;
             ride.mBoostMultiplier = 1.5f;
             const Vector3f target(16.0f, 64.0f, 8.0f);
-            navigation.moveTo(target, 0.25f);
-            move.setWantedPosition(target, 0.25f);
-            look.setLookAt(target);
-            jump.jump(1.0f);
+            mob.getNavigation().moveTo(target, 0.25f);
+            mob.getMoveControl().setWantedPosition(target, 0.25f);
+            mob.getLookControl().setLookAt(target);
+            mob.getJumpControl().jump(1.0f);
 
+            // the controls are values on the entity: the accessors follow it, the ride control stays in the mob
             const auto verify = [&] {
-                require(&mob.getNavigation() == &navigation && &std::as_const(mob).getNavigation() == &navigation
-                                && &mob.getMoveControl() == &move && &mob.getLookControl() == &look
-                                && &mob.getJumpControl() == &jump && &mob.getRideControl() == &ride,
-                        "membership changed a mob control reference");
+                const entt::handle entity = mob.entity();
+                require(&mob.getNavigation() == &entity.get<NavigationComponent>().mNavigation
+                                && &std::as_const(mob).getNavigation() == &entity.get<NavigationComponent>().mNavigation
+                                && &mob.getMoveControl() == &entity.get<MoveControlComponent>().mMoveControl
+                                && &mob.getLookControl() == &entity.get<LookControlComponent>().mLookControl
+                                && &mob.getJumpControl() == &entity.get<JumpControlComponent>().mJumpControl
+                                && entity.all_of<BodyControlComponent>() && &mob.getRideControl() == &ride,
+                        "a mob control accessor did not read the entity's component");
                 require(ride.mInput.mReceived && ride.mInput.mForward == 0.5f && ride.mDashChargeTicks == 3
                                 && ride.mDashCooldownEndTick == 42 && ride.mBoostTicks == 8,
                         "membership changed a staged ride input or timer");
-                require(!navigation.isDone() && move.hasWanted() && move.getWantedPosition() == target
-                                && look.hasLookAt(),
+                const MoveControl &move = mob.getMoveControl();
+                require(!mob.getNavigation().isDone() && move.hasWanted() && move.getWantedPosition() == target
+                                && mob.getLookControl().hasLookAt(),
                         "membership discarded a pending movement or look request");
             };
 
             mob.moveToLevel(first);
             const auto initial = mob.getLevelEntity();
-            const auto &registered = initial.get<MobMovementControlComponent>().mControls;
-            controls = registered;
-            require(registered != nullptr && &registered->mNavigation == &navigation && &registered->mMove == &move
-                            && &registered->mLook == &look && &registered->mJump == &jump
-                            && &registered->mRideControl == &ride,
-                    "the mob facade did not use the movement control component");
             verify();
 
             {
@@ -1437,17 +1435,15 @@ namespace {
 
                 mob.mRejectTransfer = false;
                 mob.moveToLevel(second);
-                const auto moved = mob.getLevelEntity();
-                require(!initial && moved.get<MobMovementControlComponent>().mControls == controls.lock(),
-                        "the transfer lost the movement control component");
+                require(!initial && mob.getLevelEntity().all_of<NavigationComponent, MoveControlComponent,
+                                                                LookControlComponent, JumpControlComponent>(),
+                        "the transfer lost the movement control components");
                 verify();
             }
             require(!mob.getLevelEntity(), "level teardown left the mob attached");
             verify();
 
             mob.moveToLevel(first);
-            require(mob.getLevelEntity().get<MobMovementControlComponent>().mControls == controls.lock(),
-                    "reattachment did not restore the movement control component");
             verify();
 
             SlimeActor restored(64, SlimeActor::IDENTIFIER);
@@ -1462,7 +1458,6 @@ namespace {
                             && ride.mDashCooldownEndTick == 42 && ride.mBoostTicks == 8 && ride.mBoostMultiplier == 1.5f,
                     "reset changed the control reference or failed to preserve the dash cooldown and boost");
         }
-        require(controls.expired(), "the movement controls survived actor destruction");
     }
 
     enum class MobPhase { Movement, Push, Goals };
@@ -1590,7 +1585,6 @@ namespace {
         actor->moveToLevel(world.getOverworld());
         auto &mob = static_cast<AiOrderMob &>(ActorLevelRegistryProbe::addActor(owner, std::move(actor)));
         const auto initial = mob.getLevelEntity();
-        const auto *const controls = initial.get<MobMovementControlComponent>().mControls.get();
         Level &destination = otherWorld ? owner.getWorlds().add("control-transfer-other", 1, 0).getOverworld()
                                         : world.getLevel(DimensionType::Nether);
         bool inControlPhase = false;
@@ -1606,8 +1600,8 @@ namespace {
 
         require((otherWorld ? !initial : mob.getLevelEntity() == initial) && mob.isIn(destination)
                         && mob.getLevelEntity().registry() == &destination.getActorRegistry()
-                        && mob.getLevelEntity().get<MobMovementControlComponent>().mControls.get() == controls,
-                "move control lost its state during a synchronous level transfer");
+                        && &mob.getMoveControl() == &mob.getLevelEntity().get<MoveControlComponent>().mMoveControl,
+                "move control lost its component during a synchronous level transfer");
         require(mob.getMoveControl().isMoving() && mob.getMotion().x > 0.0f,
                 "transfer interrupted the in-progress move control");
         require(mob.getMotion().y == 0.0f && !mob.getFlags().get(ActorFlag::Moving),
@@ -1842,7 +1836,8 @@ namespace {
         require(!cow.getLevelEntity()
                         && created.all_of<MobFlagComponent, ActorOwnerComponent, ActorLifetimeComponent,
                                           MobBreedingStateComponent, MobTamingStateComponent, BreathableComponent,
-                                          MobDefinitionComponent, MobMovementControlComponent,
+                                          MobDefinitionComponent, NavigationComponent, MoveControlComponent,
+                                          LookControlComponent, JumpControlComponent, BodyControlComponent,
                                           ActorEquipmentComponent>(),
                 "a new mob lacks its class components");
         cow.setAirSupply(7);
