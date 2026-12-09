@@ -14,4 +14,10 @@ public:
     bool queuedTickRequiresNeighbours() const override {
         return false;
     }
+
+    // not solid, yet the game pushes items out of it like out of a solid block
+    bool pushesItemsOut(const BlockState &state) const override {
+        (void) state;
+        return true;
+    }
 };

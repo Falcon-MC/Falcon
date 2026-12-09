@@ -16,6 +16,12 @@ public:
         return true;
     }
 
+    // not solid, yet the game pushes items out of it like out of a solid block
+    bool pushesItemsOut(const BlockState &state) const override {
+        (void) state;
+        return true;
+    }
+
     void onScheduledUpdate(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                            const BlockState &state) const override;
 
