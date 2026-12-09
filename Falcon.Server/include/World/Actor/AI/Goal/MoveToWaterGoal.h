@@ -7,7 +7,7 @@
 
 class MoveToWaterGoal : public Goal {
 public:
-    MoveToWaterGoal(float speed, int32_t searchRange, int32_t searchHeight, float goalRadius, bool towardsWater);
+    MoveToWaterGoal(float speed, int32_t searchRange, int32_t searchHeight, float goalRadius);
 
     bool canUse(ServerNetworkHandler &owner, MobActor &mob) override;
 
@@ -26,6 +26,5 @@ private:
     int32_t mSearchRange;
     int32_t mSearchHeight;
     float mGoalRadius;
-    bool mTowardsWater;
     Vector3f mTarget;
 };
