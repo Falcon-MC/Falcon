@@ -6,6 +6,7 @@
 #include <string>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 class Actor;
 
@@ -254,6 +255,8 @@ private:
     float mMovementSpeedBonus = 0.0f;
     int32_t mFreezingTicks = 0;
     int32_t mFreezingDamageTicks = 0;
+    // the keys one tick walks; kept for its capacity: no allocation per tick
+    std::vector<int32_t> mTickKeys;
 };
 
 using MobEffectSystem = MobEffectManager;
