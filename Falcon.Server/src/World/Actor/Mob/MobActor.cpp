@@ -21,6 +21,7 @@
 #include "World/Actor/Mob/Hostile/WitherActor.h"
 #include "World/Actor/Mob/MobEntitySpawner.h"
 #include "World/Actor/Component/SpawnActorComponent.h"
+#include "World/Actor/Component/MobEffectComponent.h"
 #include "World/Actor/Movement/BuoyancySystem.h"
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -1029,9 +1030,9 @@ void MobActor::_copyComponentsTo(entt::handle destination) const {
         destination.emplace<MobAttackCooldownComponent>(*attackCooldown);
     if (const auto spawner = _findEntitySpawner())
         destination.emplace<SpawnActorComponent>(spawner);
-    const auto *aura = source.try_get<MobEffectAuraStateComponent>();
+    const auto *aura = source.try_get<MobEffectComponent>();
     if (aura != nullptr && aura->mNextTick)
-        destination.emplace<MobEffectAuraStateComponent>(*aura);
+        destination.emplace<MobEffectComponent>(*aura);
     if (const auto *teleport = source.try_get<MobTeleportStateComponent>())
         destination.emplace<MobTeleportStateComponent>(*teleport);
     destination.emplace<MobEquipmentComponent>(_equipmentState());
