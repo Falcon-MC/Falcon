@@ -10,6 +10,10 @@ public:
 
     static bool matches(const std::string &identifier);
 
+    Kind getKind() const override {
+        return Kind::Trapped;
+    }
+
     bool isSignalSource() const override;
 
     // the game seats pets on the plain chest only
