@@ -4,6 +4,8 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/ItemCodec.h"
 #include "Protocol/Packets/BlockPickRequestPacket.h"
+#include "Protocol/Packets/LevelEventPacket.h"
+#include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Protocol/Types/ItemUseTransaction.h"
 #include "World/Actor/ActorAttributes.h"
 #include "World/Actor/Mob/Hostile/StrayActor.h"
@@ -32,7 +34,9 @@
 #include <memory>
 #include <random>
 #include <stdexcept>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace {
     void require(bool condition, const char *message) {
@@ -223,7 +227,6 @@ namespace {
         const std::vector<int64_t> columns{BlockTickingQueue::column(0, 0)};
         level.getGameRules().setFromString("randomtickspeed", "0");
         ticks.tick(1, columns);
-        ticks.queueTick(cover, VanillaBlocks::fromIdentifier(BlockNames::STONE), 300);
 
         PigActor pig(4001, "minecraft:pig");
         pig.getAttributes() = ActorAttributes::createActorDefaults();
@@ -242,12 +245,15 @@ namespace {
         player.setPosition(onIce);
         player.setOnGround(true);
         BlockContactSystem::tick(owner, player);
+        require(age() == 0, "a player cracked ice with mob griefing off");
+
+        level.getGameRules().setFromString("mobgriefing", "true");
+        BlockContactSystem::tick(owner, player);
         require(age() == 1, "the player's first footstep did not crack the ice");
         require(ticks.savePendingTicks(chunk), "the first crack did not save its cooldown");
         ticks.dropPendingTicks(0, 0);
         ticks.loadPendingTicks(chunk);
 
-        level.getGameRules().setFromString("mobgriefing", "true");
         BlockContactSystem::tick(owner, pig);
         require(age() == 1, "a second entity shortened the cooldown");
         for (int64_t tick = 2; tick < 25; ++tick) {
@@ -285,6 +291,178 @@ namespace {
         require(level.getBlockState(cover.x, cover.y, cover.z).mName == BlockNames::AIR,
                 "remaining on fully cracked ice did not break it");
     }
+
+    struct IceEffects {
+        std::vector<LevelEventPacket> mEvents;
+        std::vector<LevelSoundEventPacket> mSounds;
+    };
+
+    // the level events and sounds the viewers are sent while `action` runs
+    template<typename Action>
+    IceEffects effectsOf(ServerNetworkHandler &owner, Action action) {
+        IceEffects effects;
+        owner.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &, std::string &bytes) {
+            ReadOnlyBinaryStream header(bytes);
+            unsigned char sender = 0, receiver = 0;
+            const MinecraftPacketIds packetId = Packet::peekId(header, sender, receiver);
+            ReadOnlyBinaryStream body(bytes);
+            if (packetId == MinecraftPacketIds::LevelEvent) {
+                LevelEventPacket packet;
+                packet.readHeader(body);
+                packet.read(body, owner.getCodecContext());
+                effects.mEvents.push_back(packet);
+            } else if (packetId == MinecraftPacketIds::LevelSoundEvent) {
+                LevelSoundEventPacket packet;
+                packet.readHeader(body);
+                packet.read(body, owner.getCodecContext());
+                effects.mSounds.push_back(std::move(packet));
+            }
+            return false;
+        });
+        action();
+        owner.getNetworkHandler().setOutboundFilter(nullptr);
+        return effects;
+    }
+
+    BlockState brittleIceAged(int32_t age) {
+        const BlockState fresh = VanillaBlocks::BRITTLE_ICE().toBlockState();
+        Tag states = fresh.mStates;
+        states.putInt("age", age);
+        return BlockState(fresh.mName, states);
+    }
+
+    struct IceArena {
+        ServerNetworkHandler mOwner;
+        Level &mLevel = mOwner.getWorlds().getDefault().getOverworld();
+        LiquidPhysicsSystem &mTicks = mLevel.getLiquidPhysics();
+        const std::vector<int64_t> mColumns{BlockTickingQueue::column(0, 0)};
+        ServerPlayer *mPlayer = nullptr;
+        int64_t mTick = 1;
+
+        explicit IceArena(const char *name) : mOwner(name, "", 1) {
+            mLevel.setOwner(&mOwner);
+            mLevel.dropChunk(0, 0);
+            mLevel.insertChunk(LevelChunk(0, 0));
+            mLevel.getGameRules().setFromString("randomtickspeed", "0");
+            mTicks.tick(mTick, mColumns);
+
+            const NetworkIdentifier id("ice-walker", 4101);
+            mPlayer = &mOwner.getPlayers().try_emplace(id, id, 4101).first->second;
+            mPlayer->moveToLevel(mLevel);
+            mPlayer->setLoginState(ServerPlayer::LoginState::Spawned);
+            mPlayer->rememberSentChunk(BlockTickingQueue::column(0, 0));
+            mPlayer->setOnGround(true);
+        }
+
+        BlockState at(const Vector3i &position) {
+            return mLevel.getBlockState(position.x, position.y, position.z);
+        }
+
+        IceEffects stepOn(const Vector3i &position) {
+            mPlayer->setPosition(Vector3f((float) position.x + 0.5f, (float) position.y + 1.0f,
+                                          (float) position.z + 0.5f));
+            return effectsOf(mOwner, [this] { BlockContactSystem::tick(mOwner, *mPlayer); });
+        }
+
+        void waitCooldown() {
+            for (int32_t tick = 0; tick < 24; ++tick)
+                mTicks.tick(++mTick, mColumns);
+        }
+    };
+
+    // the first stage and the break show the block's particles without sound; one sound per step, from the corner
+    void crackEffectsMatchTheGame() {
+        IceArena arena("Brittle ice effects");
+        const int32_t uncracked = VanillaBlocks::BRITTLE_ICE().getNetworkHash();
+
+        const Vector3i held(4, 24, 4);
+        arena.mLevel.setBlock(held, VanillaBlocks::BRITTLE_ICE().toBlockState(), false);
+        arena.mTicks.queueTick(held, VanillaBlocks::fromIdentifier(BlockNames::STONE), 300);
+        const IceEffects heldBack = arena.stepOn(held);
+        require(arena.at(held).mStates.getInt("age", -1) == 0, "a tick queued for another block let fresh ice crack");
+        require(heldBack.mEvents.empty() && heldBack.mSounds.empty(), "ice held back by a queued tick made effects");
+
+        const Vector3i cover(8, 24, 8);
+        arena.mLevel.setBlock(cover, VanillaBlocks::BRITTLE_ICE().toBlockState(), false);
+        const Vector3f center(8.5f, 24.5f, 8.5f);
+        const Vector3f corner(8.0f, 24.0f, 8.0f);
+        for (int32_t stage = 0; stage <= 3; ++stage) {
+            const IceEffects effects = arena.stepOn(cover);
+            const bool breaks = stage == 3;
+            require(effects.mSounds.size() == 1, "a crack did not play exactly one sound");
+            const LevelSoundEventPacket &sound = effects.mSounds.front();
+            require(sound.mSound == (breaks ? LevelSoundEvent::BREAK : LevelSoundEvent::CRACK),
+                    "a crack played the wrong sound");
+            require(sound.mPosition == corner && sound.mExtraData == uncracked,
+                    "a crack sound was not played at the corner with the uncracked block");
+
+            const bool particles = stage == 0 || breaks;
+            require(effects.mEvents.size() == (particles ? 1u : 0u), "a crack sent the wrong level events");
+            if (particles) {
+                const LevelEventPacket &event = effects.mEvents.front();
+                require(event.mEventId == 2021 && event.mPosition == center && event.mData == uncracked,
+                        "the first crack or the break did not show the uncracked block's particles silently");
+            }
+            if (breaks) {
+                require(arena.at(cover).mName == BlockNames::AIR, "the last step did not break the ice");
+                break;
+            }
+            require(arena.at(cover) == brittleIceAged(stage + 1), "a step did not advance the crack by one stage");
+            arena.waitCooldown();
+        }
+
+        // the break queues the cooldown too: ice set back in place waits for it
+        arena.mLevel.setBlock(cover, VanillaBlocks::BRITTLE_ICE().toBlockState(), false);
+        const IceEffects early = arena.stepOn(cover);
+        require(arena.at(cover) == brittleIceAged(0) && early.mSounds.empty(),
+                "ice set back after a break cracked before the cooldown ran out");
+        arena.waitCooldown();
+        arena.stepOn(cover);
+        require(arena.at(cover) == brittleIceAged(1), "ice set back after a break never cracked again");
+    }
+
+    // only the block broken underfoot passes the break on: each brittle neighbour cracks or breaks once
+    void breakSpreadsToBrittleNeighbours() {
+        IceArena arena("Brittle ice neighbours");
+        const int32_t uncracked = VanillaBlocks::BRITTLE_ICE().getNetworkHash();
+        const Vector3i source(8, 24, 8);
+        const Vector3i below(8, 23, 8);
+        const Vector3i north(8, 24, 7);
+        const Vector3i south(8, 24, 9);
+        const Vector3i west(7, 24, 8);
+        const Vector3i east(9, 24, 8);
+        const Vector3i beyond(8, 24, 6);
+        const BlockState frosted = VanillaBlocks::FROSTED_ICE().toBlockState();
+        arena.mLevel.setBlock(source, brittleIceAged(3), false);
+        arena.mLevel.setBlock(below, brittleIceAged(0), false);
+        arena.mLevel.setBlock(north, brittleIceAged(3), false);
+        arena.mLevel.setBlock(south, brittleIceAged(2), false);
+        arena.mLevel.setBlock(west, frosted, false);
+        arena.mLevel.setBlock(east, brittleIceAged(1), false);
+        arena.mLevel.setBlock(beyond, brittleIceAged(3), false);
+
+        const IceEffects effects = arena.stepOn(source);
+        require(arena.at(source).mName == BlockNames::AIR, "fully cracked ice did not break underfoot");
+        require(arena.at(below) == brittleIceAged(1), "the fresh neighbour did not crack");
+        require(arena.at(north).mName == BlockNames::AIR, "the fully cracked neighbour did not break");
+        require(arena.at(south) == brittleIceAged(3) && arena.at(east) == brittleIceAged(2),
+                "the cracked neighbours did not advance one stage");
+        require(arena.at(west) == frosted, "the break cracked frosted ice");
+        require(arena.at(beyond) == brittleIceAged(3), "a broken neighbour passed the break on");
+        require(!arena.mTicks.hasTickAt(below) && !arena.mTicks.hasTickAt(north) && arena.mTicks.hasTickAt(source),
+                "the cooldown was not queued for the stepped block alone");
+
+        const Vector3f expected[] = {Vector3f(8.5f, 23.5f, 8.5f), Vector3f(8.5f, 24.5f, 7.5f),
+                                     Vector3f(8.5f, 24.5f, 8.5f)};
+        require(effects.mEvents.size() == 3, "the break did not show particles over the fresh and broken blocks only");
+        for (size_t index = 0; index < 3; ++index) {
+            const LevelEventPacket &event = effects.mEvents[index];
+            require(event.mEventId == 2021 && event.mPosition == expected[index] && event.mData == uncracked,
+                    "the break showed the wrong particles or in the wrong order");
+        }
+        require(effects.mSounds.size() == 1 && effects.mSounds.front().mSound == LevelSoundEvent::BREAK,
+                "the break did not play its sound exactly once");
+    }
 }
 
 int main() {
@@ -298,6 +476,8 @@ int main() {
         brittleIceFiltersSkylight();
         brittleIceItemSurvivesPickupAndPlacement();
         footContactCracksBrittleIce();
+        crackEffectsMatchTheGame();
+        breakSpreadsToBrittleNeighbours();
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
         return 1;
