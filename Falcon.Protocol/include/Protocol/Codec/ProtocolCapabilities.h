@@ -19,7 +19,6 @@ struct ProtocolCapabilities {
     bool mAttributeNoiseAlignment = true;
     bool mMoveDeltaTicks = true;
     bool mPlaySoundRangeAndPosition = true;
-    bool mSubChunkHeightMapRows = true;
     bool mDiagnosticsActorPosition = true;
 
     bool mAttributePayloads = true;
