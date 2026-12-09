@@ -1236,8 +1236,12 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         return std::make_unique<TakeBlockGoal>(std::move(settings));
     }
 
-    if (behavior == "swell")
-        return std::make_unique<SwellGoal>();
+    if (behavior == "swell") {
+        SwellGoal::Settings settings;
+        settings.mStartDistance = numberOf(component, "start_distance", settings.mStartDistance);
+        settings.mStopDistance = numberOf(component, "stop_distance", settings.mStopDistance);
+        return std::make_unique<SwellGoal>(settings);
+    }
 
     if (behavior == "random_look_around")
         return std::make_unique<RandomLookAroundGoal>();

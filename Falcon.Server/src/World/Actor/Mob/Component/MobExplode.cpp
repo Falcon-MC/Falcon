@@ -99,11 +99,8 @@ void MobExplode::_explode(ServerNetworkHandler &owner, MobActor &mob, const json
                           || level.getGameRules().getBool("mobgriefing");
     // allow_underwater off: under water the blast leaves the blocks
     const bool underwater = LiquidBlocksFetch::at(level, mob.getPosition()).water;
-    if (flagIn(component, "breaks_blocks", true) && griefing
-        && (!underwater || flagIn(component, "allow_underwater", false)))
-        explosion.explode();
-    else
-        explosion.explodeWithoutBlocks();
-
+    mob.detonate(owner, explosion,
+                 flagIn(component, "breaks_blocks", true) && griefing
+                         && (!underwater || flagIn(component, "allow_underwater", false)));
     mob.despawn();
 }
