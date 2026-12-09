@@ -185,7 +185,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         r.mapColor = rgba(stoneBlock.getMapColor()) + "|" + rgba(overworld.getBlock({ x: 1, y: 110, z: 1 }).getMapColor());
         world.broadcastClientMessage("test:id", "hello");
         const carried = world.getLootTableManager().getLootTable("test/carry").pools[0].entries[0].functions;
-        r.carry = carried.map((f) => f.constructor.name + ":" + f.dynamicProperties).join(",");
+        r.carry = carried.map((f) => f.constructor.name + ":" + f.dynamicProperties + ":" + f.entityStorage).join(",");
         const banners = world.getLootTableManager().getLootTable("test/banner").pools[0].entries[0].functions;
         r.banner = banners.map((f) => f.type + ":" + f.baseColor + ":" +
             f.patterns.map((p) => p.constructor.name + "=" + p.pattern + "/" + p.color).join(";")).join(",");
@@ -266,8 +266,9 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         writePack(packs, "beta", BETA);
         writeFile(packs / "beta" / "loot_tables" / "test" / "carry.json",
                   "{\"pools\": [{\"rolls\": 1, \"entries\": [{\"type\": \"item\", \"name\": \"minecraft:chest\","
-                  " \"functions\": [{\"function\": \"carry_over_block_entity_data\", \"dynamic_properties\": true},"
-                  " {\"function\": \"carry_over_block_entity_data\", \"dynamic_properties\": 1}]}]}]}");
+                  " \"functions\": [{\"function\": \"carry_over_block_entity_data\", \"dynamic_properties\": true,"
+                  " \"entity_storage\": true}, {\"function\": \"carry_over_block_entity_data\","
+                  " \"dynamic_properties\": 1, \"entity_storage\": \"yes\"}]}]}]}");
         writeFile(packs / "beta" / "loot_tables" / "test" / "banner.json",
                   "{\"pools\": [{\"rolls\": 1, \"entries\": [{\"type\": \"item\", \"name\": \"minecraft:banner\","
                   " \"functions\": [{\"function\": \"set_banner_details\", \"type\": 0, \"base_color\": \"LIGHT_BLUE\","
@@ -423,7 +424,8 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         expect(*r, "structures",
                "[\"minecraft:swamp_hut\"]|[]|LocationOutOfWorldBoundariesError|LocationInUnloadedChunkError");
         expect(*r, "mapColor", "112,112,112,255|0,0,0,0");
-        expect(*r, "carry", "CarryOverBlockEntityDataFunction:true,CarryOverBlockEntityDataFunction:false");
+        expect(*r, "carry",
+               "CarryOverBlockEntityDataFunction:true:true,CarryOverBlockEntityDataFunction:false:false");
         expect(*r, "banner",
                "0:lightBlue:BannerPattern=creeper/red;BannerPattern=cross/white;BannerPattern=skull/blue;"
                "BannerPattern=flow/white;BannerPattern=globe/white;BannerPattern=base/white,1:white:,0:silver:"

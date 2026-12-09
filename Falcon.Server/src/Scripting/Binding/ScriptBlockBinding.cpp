@@ -3,6 +3,7 @@
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Scripting/Binding/ScriptEntityStorage.h"
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -1943,22 +1944,6 @@ namespace {
         return JS_UNDEFINED;
     }
 
-    JSValue storageError(const BlockAt &at, BlockEntityStorage::Result result) {
-        return at.mApi->throwError("Error", BlockEntityStorage::message(result));
-    }
-
-    // a stored id that does not read as a whole number is -1, refused as invalid
-    int64_t parseStoredId(const std::string &text) {
-        if (text.empty())
-            return -1;
-        errno = 0;
-        char *end = nullptr;
-        const long long value = std::strtoll(text.c_str(), &end, 10);
-        if (errno != 0 || end == nullptr || *end != '\0')
-            return -1;
-        return (int64_t) value;
-    }
-
     // the stored identifier drops the spawn event a pack can append to it
     std::string canonicalIdentifier(const char *identifier) {
         const std::string text = identifier == nullptr ? std::string() : identifier;
@@ -1972,19 +1957,7 @@ namespace {
         JSValue refused = storageTarget(at, storage);
         if (JS_IsException(refused))
             return refused;
-        JSValue list = JS_NewArray(ctx);
-        const std::vector<Tag> *entities = storage->bucket(at.mApi->scriptModuleUuid());
-        if (entities == nullptr)
-            return list;
-        uint32_t index = 0;
-        // UniqueID and Definition of every entity of this module's bucket
-        for (const Tag &entity: *entities) {
-            ScriptEntityStorageInfo *info = new ScriptEntityStorageInfo();
-            info->mUniqueId = std::to_string(BlockEntityStorage::uniqueIdOf(entity));
-            info->mDefinitionId = entity.getString("Definition");
-            JS_SetPropertyUint32(ctx, list, index++, at.mApi->makeInstance("BlockEntityStorageInfo", info));
-        }
-        return list;
+        return ScriptEntityStorage::entities(*at.mApi, *storage);
     }
 
     JSValue storageSize(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
@@ -1993,8 +1966,7 @@ namespace {
         JSValue refused = storageTarget(at, storage);
         if (JS_IsException(refused))
             return refused;
-        const std::vector<Tag> *entities = storage->bucket(at.mApi->scriptModuleUuid());
-        return JS_NewInt32(ctx, entities == nullptr ? 0 : (int32_t) entities->size());
+        return JS_NewInt32(ctx, ScriptEntityStorage::size(*at.mApi, *storage));
     }
 
     // every module's buckets together, the count the capacity is checked against
@@ -2016,16 +1988,9 @@ namespace {
         JSValue refused = storageTarget(at, storage);
         if (JS_IsException(refused))
             return refused;
-        const int64_t uniqueId = parseStoredId(toString(ctx, argv[0]));
-        if (uniqueId == -1)
-            return storageError(at, BlockEntityStorage::Result::InvalidId);
-        Tag removed;
-        if (!storage->take(at.mApi->scriptModuleUuid(), uniqueId, removed))
-            return storageError(at, BlockEntityStorage::Result::NotFound);
-        return JS_UNDEFINED;
+        return ScriptEntityStorage::remove(*at.mApi, *storage, toString(ctx, argv[0]));
     }
 
-    // the actor's save plus UniqueID and Definition, then the actor leaves the world
     JSValue storageStore(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
         const BlockAt at = blockAt(ctx, thisVal);
         Actor *actor = argc >= 1 ? at.mApi->resolveEntity(argv[0]) : nullptr;
@@ -2035,35 +2000,10 @@ namespace {
         JSValue refused = storageTarget(at, storage);
         if (JS_IsException(refused))
             return refused;
-        MobActor *mob = dynamic_cast<MobActor *>(actor);
-        if (actor->isPlayer() || mob == nullptr)
-            return storageError(at, BlockEntityStorage::Result::NotStorable);
-        if (storage->total() >= BlockEntityStorage::CAPACITY)
-            return storageError(at, BlockEntityStorage::Result::Full);
-        const int64_t uniqueId = mob->getUniqueId();
-        if (uniqueId == -1)
-            return storageError(at, BlockEntityStorage::Result::InvalidId);
-        // a mob stored elsewhere this tick is still in the world until its removal runs
-        std::unordered_set<int64_t> &leaving = at.mApi->host().getScriptEngine().storedActors();
-        if (storage->contains(uniqueId) || leaving.count(uniqueId) != 0)
-            return storageError(at, BlockEntityStorage::Result::AlreadyStored);
-        if (mob->isRiding() || !mob->getPassengers().empty())
-            return storageError(at, BlockEntityStorage::Result::Riding);
-        Tag saved = mob->saveNbt();
-        saved.putLong("UniqueID", uniqueId);
-        saved.putString("Definition", canonicalIdentifier(mob->getIdentifier()));
-        // removed like Entity.remove, once the script returns
-        ServerNetworkHandler &host = at.mApi->host();
-        leaving.insert(uniqueId);
-        host.postToMainThread([&host, uniqueId] {
-            host.removeActor(uniqueId);
-            host.getScriptEngine().storedActors().erase(uniqueId);
-        });
-        storage->add(at.mApi->scriptModuleUuid(), std::move(saved));
-        return string(ctx, std::to_string(uniqueId));
+        return ScriptEntityStorage::store(*at.mApi, *storage, *actor);
     }
 
-    // the saved actor spawns where it was stored, then leaves the bucket
+    // the saved actor spawns where it was stored
     JSValue storageRelease(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
         const BlockAt at = blockAt(ctx, thisVal);
         if (argc < 1 || !JS_IsString(argv[0]))
@@ -2072,35 +2012,21 @@ namespace {
         JSValue refused = storageTarget(at, storage);
         if (JS_IsException(refused))
             return refused;
-        const int64_t uniqueId = parseStoredId(toString(ctx, argv[0]));
+        const int64_t uniqueId = ScriptEntityStorage::parseId(toString(ctx, argv[0]));
         if (uniqueId == -1)
-            return storageError(at, BlockEntityStorage::Result::InvalidId);
-        const std::string bucket = at.mApi->scriptModuleUuid();
-        const std::vector<Tag> *entities = storage->bucket(bucket);
-        const Tag *stored = nullptr;
-        for (size_t i = 0; entities != nullptr && i < entities->size(); ++i) {
-            if (BlockEntityStorage::uniqueIdOf((*entities)[i]) == uniqueId)
-                stored = &(*entities)[i];
-        }
-        if (stored == nullptr)
-            return storageError(at, BlockEntityStorage::Result::NotFound);
-        const Tag saved = *stored;
-        const std::string identifier = canonicalIdentifier(saved.getString("identifier").c_str());
-        if (identifier.empty())
-            return storageError(at, BlockEntityStorage::Result::DeserializeFailed);
-        // out of the bucket before the spawn: its after event runs script that can release it again or break the
-        // block
-        Tag taken;
-        storage->take(bucket, uniqueId, taken);
+            return ScriptEntityStorage::error(*at.mApi, BlockEntityStorage::Result::InvalidId);
         const Vector3f center((float) at.mPosition.x + 0.5f, (float) at.mPosition.y, (float) at.mPosition.z + 0.5f);
-        ServerActor *released = StoredActor::restore(at.mApi->host(), *at.mLevel, identifier, saved, center);
-        if (released == nullptr) {
-            BlockActor *holder = at.mLevel->getBlockActors().find(at.mPosition);
-            if (BlockEntityStorage *live = holder == nullptr ? nullptr : holder->getEntityStorage())
-                live->add(bucket, std::move(taken));
-            return storageError(at, BlockEntityStorage::Result::SpawnFailed);
-        }
-        return at.mApi->makeEntity(*released);
+        Level &level = *at.mLevel;
+        const Vector3i position = at.mPosition;
+        const std::string bucket = at.mApi->scriptModuleUuid();
+        // the spawn's after event runs script that can break the block: the save goes back to the storage still there
+        return ScriptEntityStorage::release(*at.mApi, *storage, uniqueId, level, center,
+                                            [&level, position, bucket](Tag saved) {
+                                                BlockActor *holder = level.getBlockActors().find(position);
+                                                if (BlockEntityStorage *live =
+                                                            holder == nullptr ? nullptr : holder->getEntityStorage())
+                                                    live->add(bucket, std::move(saved));
+                                            });
     }
 
     // into the target's bucket of the same module, without passing through the world
@@ -2113,9 +2039,9 @@ namespace {
         JSValue refused = storageTarget(at, storage);
         if (JS_IsException(refused))
             return refused;
-        const int64_t uniqueId = parseStoredId(toString(ctx, argv[0]));
+        const int64_t uniqueId = ScriptEntityStorage::parseId(toString(ctx, argv[0]));
         if (uniqueId == -1)
-            return storageError(at, BlockEntityStorage::Result::InvalidId);
+            return ScriptEntityStorage::error(*at.mApi, BlockEntityStorage::Result::InvalidId);
         Level &targetLevel = at.mApi->resolveLevel(target->mWorldId, target->mDimension);
         const Vector3i targetPosition(target->mX, target->mY, target->mZ);
         // the wrapper answers 10 for a target it cannot use, another dimension among them
@@ -2124,24 +2050,10 @@ namespace {
             && targetLevel.peekChunkPtr(targetPosition.x >> 4, targetPosition.z >> 4) != nullptr)
             destination = entityStorageAt(targetLevel, targetPosition);
         if (destination == nullptr)
-            return storageError(at, BlockEntityStorage::Result::NoTargetStorage);
+            return ScriptEntityStorage::error(*at.mApi, BlockEntityStorage::Result::NoTargetStorage);
         if (destination == storage)
-            return storageError(at, BlockEntityStorage::Result::SameStorage);
-        const std::string bucket = at.mApi->scriptModuleUuid();
-        const std::vector<Tag> *entities = storage->bucket(bucket);
-        bool found = false;
-        for (size_t i = 0; entities != nullptr && i < entities->size(); ++i)
-            found = found || BlockEntityStorage::uniqueIdOf((*entities)[i]) == uniqueId;
-        if (!found)
-            return storageError(at, BlockEntityStorage::Result::NotFound);
-        if (destination->total() >= BlockEntityStorage::CAPACITY)
-            return storageError(at, BlockEntityStorage::Result::Full);
-        if (destination->contains(uniqueId))
-            return storageError(at, BlockEntityStorage::Result::AlreadyStored);
-        Tag moved;
-        storage->take(bucket, uniqueId, moved);
-        destination->add(bucket, std::move(moved));
-        return JS_UNDEFINED;
+            return ScriptEntityStorage::error(*at.mApi, BlockEntityStorage::Result::SameStorage);
+        return ScriptEntityStorage::transfer(*at.mApi, *storage, uniqueId, *destination);
     }
 
     const ScriptEntityStorageInfo *storageInfoOf(JSContext *ctx, JSValueConst thisVal) {
@@ -2154,6 +2066,142 @@ namespace {
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
         return string(ctx, magic == 0 ? info->mDefinitionId : info->mUniqueId);
     }
+}
+
+JSValue ScriptEntityStorage::error(ScriptApi &api, BlockEntityStorage::Result result) {
+    return api.throwError("Error", BlockEntityStorage::message(result));
+}
+
+int64_t ScriptEntityStorage::parseId(const std::string &text) {
+    if (text.empty())
+        return -1;
+    errno = 0;
+    char *end = nullptr;
+    const long long value = std::strtoll(text.c_str(), &end, 10);
+    if (errno != 0 || end == nullptr || *end != '\0')
+        return -1;
+    return (int64_t) value;
+}
+
+bool ScriptEntityStorage::holds(ScriptApi &api, const BlockEntityStorage &storage, int64_t uniqueId) {
+    const std::vector<Tag> *entities = storage.bucket(api.scriptModuleUuid());
+    for (size_t i = 0; entities != nullptr && i < entities->size(); ++i) {
+        if (BlockEntityStorage::uniqueIdOf((*entities)[i]) == uniqueId)
+            return true;
+    }
+    return false;
+}
+
+JSValue ScriptEntityStorage::entities(ScriptApi &api, const BlockEntityStorage &storage) {
+    JSContext *ctx = api.context();
+    JSValue list = JS_NewArray(ctx);
+    const std::vector<Tag> *entities = storage.bucket(api.scriptModuleUuid());
+    if (entities == nullptr)
+        return list;
+    uint32_t index = 0;
+    // UniqueID and Definition of every entity of this module's bucket
+    for (const Tag &entity: *entities) {
+        ScriptEntityStorageInfo *info = new ScriptEntityStorageInfo();
+        info->mUniqueId = std::to_string(BlockEntityStorage::uniqueIdOf(entity));
+        info->mDefinitionId = entity.getString("Definition");
+        JS_SetPropertyUint32(ctx, list, index++, api.makeInstance("BlockEntityStorageInfo", info));
+    }
+    return list;
+}
+
+int32_t ScriptEntityStorage::size(ScriptApi &api, const BlockEntityStorage &storage) {
+    const std::vector<Tag> *entities = storage.bucket(api.scriptModuleUuid());
+    return entities == nullptr ? 0 : (int32_t) entities->size();
+}
+
+BlockEntityStorage *ScriptEntityStorage::blockStorage(Level &level, const Vector3i &position) {
+    return entityStorageAt(level, position);
+}
+
+JSValue ScriptEntityStorage::remove(ScriptApi &api, BlockEntityStorage &storage, const std::string &id) {
+    const int64_t uniqueId = parseId(id);
+    if (uniqueId == -1)
+        return error(api, BlockEntityStorage::Result::InvalidId);
+    Tag removed;
+    if (!storage.take(api.scriptModuleUuid(), uniqueId, removed))
+        return error(api, BlockEntityStorage::Result::NotFound);
+    return JS_UNDEFINED;
+}
+
+JSValue ScriptEntityStorage::store(ScriptApi &api, BlockEntityStorage &storage, Actor &actor) {
+    MobActor *mob = dynamic_cast<MobActor *>(&actor);
+    if (actor.isPlayer() || mob == nullptr)
+        return error(api, BlockEntityStorage::Result::NotStorable);
+    if (storage.total() >= BlockEntityStorage::CAPACITY)
+        return error(api, BlockEntityStorage::Result::Full);
+    const int64_t uniqueId = mob->getUniqueId();
+    if (uniqueId == -1)
+        return error(api, BlockEntityStorage::Result::InvalidId);
+    // a mob stored elsewhere this tick is still in the world until its removal runs
+    std::unordered_set<int64_t> &leaving = api.host().getScriptEngine().storedActors();
+    if (storage.contains(uniqueId) || leaving.count(uniqueId) != 0)
+        return error(api, BlockEntityStorage::Result::AlreadyStored);
+    if (mob->isRiding() || !mob->getPassengers().empty())
+        return error(api, BlockEntityStorage::Result::Riding);
+    Tag saved = mob->saveNbt();
+    saved.putLong("UniqueID", uniqueId);
+    saved.putString("Definition", canonicalIdentifier(mob->getIdentifier()));
+    // removed like Entity.remove, once the script returns
+    ServerNetworkHandler &host = api.host();
+    leaving.insert(uniqueId);
+    host.postToMainThread([&host, uniqueId] {
+        host.removeActor(uniqueId);
+        host.getScriptEngine().storedActors().erase(uniqueId);
+    });
+    storage.add(api.scriptModuleUuid(), std::move(saved));
+    return string(api.context(), std::to_string(uniqueId));
+}
+
+JSValue ScriptEntityStorage::release(ScriptApi &api, BlockEntityStorage &storage, int64_t uniqueId, Level &level,
+                                     const Vector3f &position, const std::function<void(Tag)> &putBack,
+                                     bool atPosition) {
+    const std::string bucket = api.scriptModuleUuid();
+    const std::vector<Tag> *entities = storage.bucket(bucket);
+    const Tag *stored = nullptr;
+    for (size_t i = 0; entities != nullptr && i < entities->size(); ++i) {
+        if (BlockEntityStorage::uniqueIdOf((*entities)[i]) == uniqueId)
+            stored = &(*entities)[i];
+    }
+    if (stored == nullptr)
+        return error(api, BlockEntityStorage::Result::NotFound);
+    const Tag saved = *stored;
+    const std::string identifier = canonicalIdentifier(saved.getString("identifier").c_str());
+    if (identifier.empty())
+        return error(api, BlockEntityStorage::Result::DeserializeFailed);
+    // out of the bucket before the spawn: its after event runs script that can reach the storage again
+    Tag taken;
+    storage.take(bucket, uniqueId, taken);
+    // the save's own position wins over the spawn point unless the release names a location
+    ServerActor *released = StoredActor::restore(api.host(), level, identifier, saved, position,
+                                                 [&position, atPosition](ServerActor &spawned) {
+                                                     if (atPosition)
+                                                         spawned.setPosition(position);
+                                                 });
+    if (released == nullptr) {
+        putBack(std::move(taken));
+        return error(api, BlockEntityStorage::Result::SpawnFailed);
+    }
+    return api.makeEntity(*released);
+}
+
+JSValue ScriptEntityStorage::transfer(ScriptApi &api, BlockEntityStorage &storage, int64_t uniqueId,
+                                      BlockEntityStorage &destination) {
+    if (!holds(api, storage, uniqueId))
+        return error(api, BlockEntityStorage::Result::NotFound);
+    if (destination.total() >= BlockEntityStorage::CAPACITY)
+        return error(api, BlockEntityStorage::Result::Full);
+    if (destination.contains(uniqueId))
+        return error(api, BlockEntityStorage::Result::AlreadyStored);
+    const std::string bucket = api.scriptModuleUuid();
+    Tag moved;
+    storage.take(bucket, uniqueId, moved);
+    destination.add(bucket, std::move(moved));
+    return JS_UNDEFINED;
 }
 
 namespace ScriptBlockData {

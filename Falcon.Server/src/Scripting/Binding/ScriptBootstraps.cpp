@@ -1607,9 +1607,9 @@ namespace {
         set_name: ["SetItemNameFunction", (j) => ({ name: String(j.name ?? "") })],
         set_actor_id: ["SetSpawnEggFunction", (j) => ({ id: String(j.id ?? "") })],
         fill_container: ["FillContainerFunction", (j) => ({ lootTable: String(j.loot_table ?? "") })],
-        // a dynamic_properties that is not a bool reads as false
+        // a dynamic_properties or entity_storage that is not a bool reads as false
         carry_over_block_entity_data: ["CarryOverBlockEntityDataFunction",
-            (j) => ({ dynamicProperties: j.dynamic_properties === true })],
+            (j) => ({ dynamicProperties: j.dynamic_properties === true, entityStorage: j.entity_storage === true })],
     };
     for (const spec of Object.values(CONDITIONS))
         add(spec[0], LootItemCondition, Object.keys(spec[1]({})));

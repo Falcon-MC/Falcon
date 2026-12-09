@@ -1696,6 +1696,11 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
     if (blockActor != nullptr) {
         if (!snowloggingTarget)
             BlockPickItem::restoreBlockData(*blockActor, placedWithItem, owner.getCodecContext());
+        // the entities the item carries stay stored in the placed block, when it has entity storage
+        BlockEntityStorage *storage = blockActor->getEntityStorage();
+        if (!snowloggingTarget && storage != nullptr && placedWithItem.mTag.isCompound()
+            && placedWithItem.mTag.contains("BlockEntityStorage"))
+            storage->load(placedWithItem.mTag);
 
         BlockActorDataPacket data;
         data.mBlockPosition = target;
