@@ -10,6 +10,8 @@
 #include "World/Actor/Component/OnFireComponent.h"
 #include "World/Actor/Component/WasHandledBySculkCatalystFlagComponent.h"
 #include "World/Actor/Component/OnGroundFlagComponent.h"
+#include "World/Actor/Component/PassengerComponent.h"
+#include "World/Actor/Component/VehicleComponent.h"
 #include "World/Actor/Mob/Component/PostMoveMobAiRequestComponent.h"
 #include "World/Actor/Movement/ActorMovementTickNeededComponent.h"
 #include "World/Actor/Movement/BoatMovementInputComponent.h"
@@ -214,7 +216,6 @@ Actor::StateBacking *Actor::_emplaceBaseComponents(uint64_t runtimeId) {
     // facade components alias one backing to keep references valid
     registry.emplace<ActorPortalComponent>(
             mEntity, std::shared_ptr<ActorPortalComponent::State>(backing, &backing->mPortal));
-    registry.emplace<ActorRideComponent>(mEntity, std::shared_ptr<ActorRideComponent::State>(backing, &backing->mRide));
     registry.emplace<FallDistanceComponent>(mEntity);
     registry.emplace<MobHurtTimeComponent>(mEntity);
     return backing.get();
@@ -292,7 +293,8 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
         copyComponent<ActorLimitedLifetimeComponent>(source, mEntity, destination, entity);
         copyComponent<DeathTickingComponent>(source, mEntity, destination, entity);
         copyComponent<ActorPortalComponent>(source, mEntity, destination, entity);
-        copyComponent<ActorRideComponent>(source, mEntity, destination, entity);
+        copyComponent<PassengerComponent>(source, mEntity, destination, entity);
+        copyComponent<VehicleComponent>(source, mEntity, destination, entity);
         destination.emplace<StateVectorComponent>(entity, *mStateVector);
         destination.emplace<ActorRotationComponent>(entity, *mActorRotation);
         destination.emplace<ActorHeadRotationComponent>(entity, *mHeadRotation);
@@ -368,12 +370,46 @@ entt::const_handle Actor::getLevelEntity() const {
     return _isInWorld() ? entt::const_handle(*mRegistry, mEntity) : entt::const_handle();
 }
 
+int64_t Actor::getVehicleId() const {
+    const auto *passenger = mRegistry->try_get<PassengerComponent>(mEntity);
+    return passenger != nullptr ? passenger->mVehicleId : 0;
+}
+
+const std::vector<int64_t> &Actor::getPassengers() const {
+    static const std::vector<int64_t> NONE;
+    const auto *vehicle = mRegistry->try_get<VehicleComponent>(mEntity);
+    return vehicle != nullptr ? vehicle->mPassengers : NONE;
+}
+
 void Actor::_setVehicleId(int64_t vehicleId) {
-    if (getVehicleId() != vehicleId) {
-        if (const auto entity = getLevelEntity())
-            entity.remove<PushActorsRequestComponent>();
-        mActorState->mRide.mVehicleId = vehicleId;
-    }
+    if (getVehicleId() == vehicleId)
+        return;
+
+    if (const auto entity = getLevelEntity())
+        entity.remove<PushActorsRequestComponent>();
+    if (vehicleId != 0)
+        mRegistry->emplace_or_replace<PassengerComponent>(mEntity, vehicleId);
+    else
+        mRegistry->remove<PassengerComponent>(mEntity);
+}
+
+void Actor::_addPassenger(int64_t passengerId) {
+    mRegistry->get_or_emplace<VehicleComponent>(mEntity).mPassengers.push_back(passengerId);
+}
+
+void Actor::_removePassenger(int64_t passengerId) {
+    auto *vehicle = mRegistry->try_get<VehicleComponent>(mEntity);
+    if (vehicle == nullptr)
+        return;
+
+    auto &passengers = vehicle->mPassengers;
+    passengers.erase(std::remove(passengers.begin(), passengers.end(), passengerId), passengers.end());
+    if (passengers.empty())
+        mRegistry->remove<VehicleComponent>(mEntity);
+}
+
+void Actor::_clearPassengers() {
+    mRegistry->remove<VehicleComponent>(mEntity);
 }
 
 void Actor::moveToLevel(const Level &level) {

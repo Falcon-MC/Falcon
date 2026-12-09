@@ -7,7 +7,6 @@
 #include "World/Actor/Component/ActorHeadRotationComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/Component/ActorPortalComponent.h"
-#include "World/Actor/Component/ActorRideComponent.h"
 #include "World/Actor/Component/ActorRotationComponent.h"
 #include "World/Actor/Component/ActorUniqueIDComponent.h"
 #include "World/Actor/Component/AttributesComponent.h"
@@ -210,17 +209,15 @@ public:
         mStateVector->mPositionDelta = motion;
     }
 
-    int64_t getVehicleId() const {
-        return mActorState->mRide.mVehicleId;
-    }
+    // 0 when not riding
+    int64_t getVehicleId() const;
 
     bool isRiding() const {
         return getVehicleId() != 0;
     }
 
-    const std::vector<int64_t> &getPassengers() const {
-        return mActorState->mRide.mPassengers;
-    }
+    // good until any actor's ride links change or this actor changes world: the storage moves on removal
+    const std::vector<int64_t> &getPassengers() const;
 
     bool hasPassengers() const {
         return !getPassengers().empty();
@@ -228,18 +225,11 @@ public:
 
     void _setVehicleId(int64_t vehicleId);
 
-    void _addPassenger(int64_t passengerId) {
-        mActorState->mRide.mPassengers.push_back(passengerId);
-    }
+    void _addPassenger(int64_t passengerId);
 
-    void _removePassenger(int64_t passengerId) {
-        auto &passengers = mActorState->mRide.mPassengers;
-        passengers.erase(std::remove(passengers.begin(), passengers.end(), passengerId), passengers.end());
-    }
+    void _removePassenger(int64_t passengerId);
 
-    void _clearPassengers() {
-        mActorState->mRide.mPassengers.clear();
-    }
+    void _clearPassengers();
 
     ActorFlags &getFlags() {
         return mDataFlags->mFlags;
@@ -674,7 +664,6 @@ private:
 
     struct StateBacking {
         ActorPortalComponent::State mPortal;
-        ActorRideComponent::State mRide;
     };
 
     StateBacking *_emplaceBaseComponents(uint64_t runtimeId);
