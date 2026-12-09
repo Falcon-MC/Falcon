@@ -15,7 +15,7 @@
 #include "World/Actor/Mob/Component/PostMoveMobAiRequestComponent.h"
 #include "World/Actor/Movement/ActorMovementTickNeededComponent.h"
 #include "World/Actor/Movement/BoatMovementInputComponent.h"
-#include "World/Actor/Movement/PlayerPushRequestComponent.h"
+#include "World/Actor/Component/PushActorsRequestComponent.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Item/EnchantmentData.h"
@@ -357,7 +357,7 @@ void Actor::setDimension(DimensionType dimension) {
 void Actor::_changeDimension(DimensionType dimension) {
     const entt::handle entity = _entity();
     // requests queued in the old dimension go, as they do when the actor changes registry
-    entity.remove<PostMoveMobAiRequestComponent, PlayerPushRequestComponent, BoatMovementInputComponent,
+    entity.remove<PostMoveMobAiRequestComponent, PushActorsRequestComponent, BoatMovementInputComponent,
                   ActorMovementTickNeededComponent>();
     entity.replace<DimensionTypeComponent>(dimension);
 }
@@ -386,7 +386,7 @@ void Actor::_setVehicleId(int64_t vehicleId) {
         return;
 
     if (const auto entity = getLevelEntity())
-        entity.remove<PlayerPushRequestComponent>();
+        entity.remove<PushActorsRequestComponent>();
     if (vehicleId != 0)
         mRegistry->emplace_or_replace<PassengerComponent>(mEntity, vehicleId);
     else

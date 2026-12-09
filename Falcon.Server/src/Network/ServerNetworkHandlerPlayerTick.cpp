@@ -11,7 +11,7 @@
 #include "World/Actor/Movement/RideControlSystem.h"
 #include "World/Actor/Vehicle/BoatActor.h"
 #include "World/Actor/Vehicle/MinecartActor.h"
-#include "World/Actor/Movement/PlayerPushRequestComponent.h"
+#include "World/Actor/Component/PushActorsRequestComponent.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/Systems/BlockContactSystem.h"
 #include "World/Level/Block/Systems/FurnaceSystem.h"
@@ -142,7 +142,7 @@ ServerNetworkHandler::PlayerMovementInputResult ServerNetworkHandler::_consumePl
 
         if (committed && entity && entity == player.getLevelEntity() && dimension == player.getDimension()
             && position == player.getPosition() && !wasRiding && !player.isRiding() && !player.isSpectator()) {
-            entity.emplace_or_replace<PlayerPushRequestComponent>(mCurrentTick, position);
+            entity.emplace_or_replace<PushActorsRequestComponent>(mCurrentTick, position);
             mPostMovePlayerPushes.push_back({player.getNetworkIdentifier(),
                                             {player.getUniqueId(), entity.registry(), entity.entity(), dimension}});
         }
@@ -293,7 +293,7 @@ void ServerNetworkHandler::_tickPlayer(ServerPlayer &player) {
 
     if (_applyPendingPlayerMove(player)) {
         if (const auto entity = player.getLevelEntity())
-            entity.remove<PlayerPushRequestComponent>();
+            entity.remove<PushActorsRequestComponent>();
     }
 
     if (inputs.credits() != 0 && inputs.pendingCount() != 0
