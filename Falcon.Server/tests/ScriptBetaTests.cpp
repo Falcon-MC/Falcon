@@ -50,7 +50,7 @@ namespace {
     }
 
     const char *const BETA = R"JS(
-import { world, system, BlockBoundingBoxUtils, BlockVolume, ListBlockVolume, PoiBlockOccupancyFilter,
+import { world, system, BlockBoundingBoxUtils, BlockVolume, ItemStack, ListBlockVolume, PoiBlockOccupancyFilter,
     WatchdogTerminateReason } from "@minecraft/server";
 
 const r = {};
