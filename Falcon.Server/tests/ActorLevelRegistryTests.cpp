@@ -4,6 +4,7 @@
 #include "World/Actor/Actor.h"
 #include "World/Actor/Component/ActorAttributesComponent.h"
 #include "World/Actor/Component/ActorCombatComponent.h"
+#include "World/Actor/Component/ActorDefinitionIdentifierComponent.h"
 #include "World/Actor/Component/ActorOwnerComponent.h"
 #include "World/Actor/Component/ActorLifetimeComponent.h"
 #include "World/Actor/Component/ActorEffectsComponent.h"
@@ -1904,6 +1905,38 @@ namespace {
                         && actor.getEventBus() == nullptr && neighbour.getDimension() == DimensionType::Overworld,
                 "closing a world lost its actors' state");
     }
+
+    void identityFollowsTheActor() {
+        Level first("identity-first", 1);
+        Level second("identity-second", 1, 0, DimensionType::Nether);
+        EntityProbeCow cow(61, "minecraft:cow");
+        const entt::handle created = cow.entity();
+        require(created.get<RuntimeIDComponent>().mRuntimeId == 61
+                        && created.get<ActorUniqueIDComponent>().mActorUniqueId == 61 && !cow.hasAssignedUniqueId()
+                        && created.get<ActorDefinitionIdentifierComponent>().mIdentifier == "minecraft:cow"
+                        && created.get<ActorDefinitionIdentifierComponent>().mInitEvent.empty(),
+                "a new actor's identity components were not set at its construction");
+        cow.setUniqueId(-77);
+        cow.setSpawnEvent("minecraft:entity_born");
+        require(cow.hasAssignedUniqueId() && created.get<ActorUniqueIDComponent>().mActorUniqueId == -77
+                        && created.get<ActorDefinitionIdentifierComponent>().mInitEvent == "minecraft:entity_born",
+                "the identity accessors did not write the components");
+
+        cow.moveToLevel(first);
+        cow.moveToLevel(second);
+        const entt::handle placed = cow.getLevelEntity();
+        require(cow.getRuntimeId() == 61 && cow.getUniqueId() == -77 && std::string(cow.getIdentifier()) == "minecraft:cow"
+                        && cow.getTypeId() == "minecraft:cow" && cow.getSpawnEvent() == "minecraft:entity_born"
+                        && placed.get<RuntimeIDComponent>().mRuntimeId == 61
+                        && placed.get<ActorUniqueIDComponent>().mActorUniqueId == -77
+                        && placed.get<ActorDefinitionIdentifierComponent>().mIdentifier == "minecraft:cow",
+                "a world change lost the actor's identity");
+
+        TestActor plain(62);
+        require(plain.entity().get<RuntimeIDComponent>().mRuntimeId == 62 && plain.getUniqueId() == 62
+                        && !plain.entity().all_of<ActorDefinitionIdentifierComponent>(),
+                "an actor without a definition identifier got one, or lost its ids");
+    }
 }
 
 int main() {
@@ -1960,6 +1993,7 @@ int main() {
         registryFollowsTheLevel();
         worldDimensionsShareOneRegistry();
         entityExistsFromCreation();
+        identityFollowsTheActor();
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
         result = 1;

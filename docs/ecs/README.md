@@ -39,6 +39,9 @@ Measure every step against `dev` with the benchmark at the end of this page.
 - **Kinds are empty tag components** (`ActorKindComponents.h`: `PlayerComponent`, `MobFlagComponent`,
   `ProjectileFlagComponent`, ...), emplaced by each class's constructor (`_addKind`) and read with `Actor::hasKind`.
   Kinds the game has no tag for (an arrow, a thrown projectile) are asked of the class.
+- **Identity is in components**: `RuntimeIDComponent`, `ActorUniqueIDComponent` and, on server actors,
+  `ActorDefinitionIdentifierComponent` (the identifier and the mob's spawn event). `getRuntimeId`, `getUniqueId`,
+  `getIdentifier`, `getTypeId` and `getSpawnEvent` read them through cached pointers.
 - **`ActorOwnerComponent` links the entity to its actor** (`Actor *mActor`), as the game's does; the shooter or owner
   of a projectile is `ServerActor::getOwnerUniqueId`, a member, as the game keeps it in synched actor data.
 - **Few systems use views.** `ServerNetworkHandler::_applyPostMoveMobAi` walks a view of
@@ -78,8 +81,9 @@ state into it.
   of the tick as the game does for most of them (listed in [components.md](components.md#per-tick-components)).
 - `static constexpr bool in_place_delete = true;` when code keeps a pointer to the component while other entities of
   the same storage can be destroyed (today: `AABBDimensionsComponent`, `ActorCollisionStateComponent`,
-  `DimensionTypeComponent`, `MobBreathingComponent`, `MobBreedingStateComponent`, `MobTamingStateComponent`, which
-  the classes reach through a cached pointer).
+  `ActorDefinitionIdentifierComponent`, `ActorUniqueIDComponent`, `DimensionTypeComponent`, `MobBreathingComponent`,
+  `MobBreedingStateComponent`, `MobTamingStateComponent`, `RuntimeIDComponent`, which the classes reach through a
+  cached pointer).
 - A component may point at shared read-only data, such as the `const EntityDefinitions::Component *mSource` of
   `DamageOverTimeComponent`; it never owns a network or session object.
 

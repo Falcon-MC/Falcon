@@ -101,10 +101,11 @@ const float Actor::EXHAUSTION_PER_UNIT = 4.0f;
 const float Actor::FALL_DAMAGE_THRESHOLD = 3.0f;
 
 Actor::Actor(uint64_t runtimeId)
-        : mRuntimeId(runtimeId), mUniqueId((int64_t) runtimeId), mRegistry(&unplacedActors()),
-          mEntity(mRegistry->create()), mActorState(_emplaceBaseComponents()),
+        : mRegistry(&unplacedActors()), mEntity(mRegistry->create()), mActorState(_emplaceBaseComponents(runtimeId)),
           mCollisionState(&mRegistry->get<ActorCollisionStateComponent>(mEntity)),
-          mDimensionType(&mRegistry->get<DimensionTypeComponent>(mEntity)) {
+          mDimensionType(&mRegistry->get<DimensionTypeComponent>(mEntity)),
+          mRuntimeIdComponent(&mRegistry->get<RuntimeIDComponent>(mEntity)),
+          mUniqueIdComponent(&mRegistry->get<ActorUniqueIDComponent>(mEntity)) {
     liveActors().add(this);
 }
 
@@ -151,11 +152,14 @@ bool Actor::tickFire() {
     return fireTicks % 20 == 0;
 }
 
-Actor::StateBacking *Actor::_emplaceBaseComponents() {
+Actor::StateBacking *Actor::_emplaceBaseComponents(uint64_t runtimeId) {
     const auto backing = std::make_shared<StateBacking>(*this);
     entt::registry &registry = *mRegistry;
     registry.emplace<ActorOwnerComponent>(mEntity, this);
     registry.emplace<DimensionTypeComponent>(mEntity);
+    registry.emplace<RuntimeIDComponent>(mEntity, runtimeId);
+    // the runtime id until the server assigns one
+    registry.emplace<ActorUniqueIDComponent>(mEntity, (int64_t) runtimeId);
     using StateVector = ActorComponents::StateVectorComponent;
     // facade components alias one backing to keep references valid
     registry.emplace<StateVector>(mEntity, std::shared_ptr<StateVector::State>(backing, &backing->mMovement));
@@ -237,6 +241,8 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
     try {
         destination.emplace<ActorOwnerComponent>(entity, this);
         destination.emplace<DimensionTypeComponent>(entity, dimension);
+        destination.emplace<RuntimeIDComponent>(entity, *mRuntimeIdComponent);
+        destination.emplace<ActorUniqueIDComponent>(entity, *mUniqueIdComponent);
         copyKinds<PlayerComponent, ItemActorFlagComponent, MobFlagComponent, PaintingFlagComponent,
                   ExperienceOrbFlagComponent, ProjectileFlagComponent, ThrownTridentFlagComponent,
                   FireworksRocketFlagComponent, MinecartFlagComponent, BoatFlagComponent>(source, mEntity, destination,
@@ -264,6 +270,8 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
     mEntity = entity;
     mCollisionState = &destination.get<ActorCollisionStateComponent>(entity);
     mDimensionType = &destination.get<DimensionTypeComponent>(entity);
+    mRuntimeIdComponent = &destination.get<RuntimeIDComponent>(entity);
+    mUniqueIdComponent = &destination.get<ActorUniqueIDComponent>(entity);
     mNominalDimensions = &destination.get<AABBDimensionsComponent>(entity);
     _bindComponents();
 }

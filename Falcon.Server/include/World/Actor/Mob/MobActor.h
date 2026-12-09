@@ -293,11 +293,11 @@ public:
     }
 
     void setSpawnEvent(const std::string &event) {
-        mSpawnEvent = event;
+        _definitionIdentifier().mInitEvent = event;
     }
 
     const std::string &getSpawnEvent() const {
-        return mSpawnEvent;
+        return _definitionIdentifier().mInitEvent;
     }
 
     void setHomePosition(const Vector3f &position) {
@@ -975,7 +975,6 @@ private:
     bool mDefinitionStarted = false;
     bool mBorn = false;
     int32_t mActorVersion = 0;
-    std::string mSpawnEvent;
     // the mob a transformation replaces, until the new one's first event ran
     MobActor *mTransformedFrom = nullptr;
     bool mEquipmentInherited = false;

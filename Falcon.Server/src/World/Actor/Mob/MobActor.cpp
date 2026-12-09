@@ -359,10 +359,12 @@ void MobActor::startDefinition(ServerNetworkHandler &owner) {
         if (components != nullptr)
             mAddRider.queue(components->get(ADD_RIDER_COMPONENT));
         // a transformation names the mob it came from as the other of its event
-        if (mSpawnEvent.empty() && mTransformedFrom != nullptr)
+        // a copy: the event can move the mob to another world's registry
+        const std::string spawnEvent = getSpawnEvent();
+        if (spawnEvent.empty() && mTransformedFrom != nullptr)
             fireEvent(owner, TRANSFORMED_EVENT, mTransformedFrom);
         else
-            fireEvent(owner, !mSpawnEvent.empty() ? mSpawnEvent : mBorn ? BORN_EVENT : SPAWNED_EVENT);
+            fireEvent(owner, !spawnEvent.empty() ? spawnEvent : mBorn ? BORN_EVENT : SPAWNED_EVENT);
         mTransformedFrom = nullptr;
         if (!mEquipmentInherited)
             getEquipment().equipFromTable(owner, *this);
@@ -1598,7 +1600,7 @@ void MobActor::_transform(ServerNetworkHandler &owner, const json::Value &transf
         if (mob == nullptr)
             return;
 
-        mob->mSpawnEvent = spawnEvent;
+        mob->setSpawnEvent(spawnEvent);
         mob->mTransformedFrom = this;
         if (preserveEquipment) {
             mob->getEquipment() = getEquipment();
@@ -3165,7 +3167,8 @@ void MobActor::loadNbt(const Tag &data) {
     MobBreedingStateComponent &breeding = _breedingState();
     mAngerLevel.load(data);
 
-    mSpawnEvent = data.getString(TAG_SPAWN_EVENT, mSpawnEvent);
+    auto &spawnEvent = _definitionIdentifier().mInitEvent;
+    spawnEvent = data.getString(TAG_SPAWN_EVENT, spawnEvent);
     const auto entity = _entity();
     auto *timer = entity.try_get<MobTimerComponent>();
     const bool timerLoaded = data.contains(TAG_TIMER_STAMP);
