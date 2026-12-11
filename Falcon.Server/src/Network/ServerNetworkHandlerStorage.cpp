@@ -129,15 +129,28 @@ void ServerNetworkHandler::loadActorsForChunk(Level &level, int32_t chunkX, int3
 }
 
 void ServerNetworkHandler::spawnStoredActors(Level &level, const std::vector<Tag> &entities) {
+    std::unordered_set<int64_t> itemIds;
+    size_t consecutiveItems = 0;
     for (const Tag &tag: entities) {
         const std::string identifier = tag.getString("identifier", std::string());
         if (identifier.empty())
             continue;
 
         if (identifier == ItemActor::IDENTIFIER) {
-            ItemActorHandler::restoreItem(*this, level, tag);
+            // only long runs repay the index, and a send hook can change the list between items
+            constexpr size_t indexAfter = 32;
+            if (!mNetworkHandler || mNetworkHandler->hasSendHook() || mNetworkHandler->hasOutboundFilter())
+                consecutiveItems = 0;
+            else if (++consecutiveItems == indexAfter) {
+                itemIds.clear();
+                itemIds.reserve(mItemEntities.size());
+                for (const auto &item: mItemEntities)
+                    itemIds.insert(item->getUniqueId());
+            }
+            ItemActorHandler::restoreItem(*this, level, tag, consecutiveItems >= indexAfter ? &itemIds : nullptr);
             continue;
         }
+        consecutiveItems = 0;
 
         const auto loaded = tag.contains("UniqueID") ? mActors.find(tag.getLong("UniqueID")) : mActors.end();
         if (loaded != mActors.end() && loaded->second->isIn(level))
