@@ -156,10 +156,33 @@ namespace {
         bool mChunkPopulated;
     };
 
-    // rebuilt once a tick for the visibility pass; column buckets keep their storage
-    thread_local std::unordered_map<int64_t, std::vector<ItemActor *>> itemsByColumn;
-    thread_local std::unordered_map<uint64_t, IndexedItem> itemsById;
+    thread_local std::vector<IndexedItem> indexedItems;
     thread_local std::vector<IndexedItem> changedItems;
+    thread_local std::unordered_map<int64_t, std::vector<const ItemActor *>> itemsByColumn;
+    thread_local std::unordered_map<uint64_t, IndexedItem> itemsById;
+    thread_local bool viewerIndexReady = false;
+
+    // stationary viewers only consume changes: build the full lookup once on the first refresh
+    void ensureViewerIndex() {
+        if (viewerIndexReady)
+            return;
+
+        for (auto it = itemsByColumn.begin(); it != itemsByColumn.end();) {
+            if (it->second.empty()) {
+                it = itemsByColumn.erase(it);
+                continue;
+            }
+            it->second.clear();
+            ++it;
+        }
+        itemsById.clear();
+        itemsById.reserve(indexedItems.size());
+        for (const IndexedItem &item: indexedItems) {
+            itemsByColumn[item.mColumn].push_back(item.mActor);
+            itemsById.emplace(item.mActor->getRuntimeId(), item);
+        }
+        viewerIndexReady = true;
+    }
 
     bool canSeeIndexedItem(ServerPlayer &player, const IndexedItem &item) {
         return item.mChunkPopulated && player.isSpawned() && player.sharesLevelWith(*item.mActor)
@@ -824,18 +847,10 @@ void ItemActorHandler::sendItemActorsTo(ServerNetworkHandler &owner, ServerPlaye
 }
 
 void ItemActorHandler::indexForViewers(ServerNetworkHandler &owner) {
-    for (auto it = itemsByColumn.begin(); it != itemsByColumn.end();) {
-        if (it->second.empty()) {
-            it = itemsByColumn.erase(it);
-            continue;
-        }
-        it->second.clear();
-        ++it;
-    }
-
-    itemsById.clear();
+    viewerIndexReady = false;
+    indexedItems.clear();
+    indexedItems.reserve(owner.getItemEntities().size());
     changedItems.clear();
-    itemsById.reserve(owner.getItemEntities().size());
     for (const std::unique_ptr<ItemActor> &actor: owner.getItemEntities()) {
         if (actor->isRemoved())
             continue;
@@ -844,10 +859,9 @@ void ItemActorHandler::indexForViewers(ServerNetworkHandler &owner) {
         const int32_t chunkX = (int32_t) std::floor(position.x) >> 4;
         const int32_t chunkZ = (int32_t) std::floor(position.z) >> 4;
         const int64_t column = ChunkStreamHandler::packChunk(chunkX, chunkZ);
-        itemsByColumn[column].push_back(actor.get());
         const bool populated = owner.getLevelFor(*actor).isChunkPopulated(chunkX, chunkZ);
         const IndexedItem indexed{actor.get(), column, populated};
-        itemsById.emplace(actor->getRuntimeId(), indexed);
+        indexedItems.push_back(indexed);
         const uint32_t world = actor->getWorldId();
         const DimensionType dimension = actor->getDimension();
         if (!actor->mVisibilityIndexed || actor->mLastVisibilityColumn != column || actor->mLastVisibilityWorld != world
@@ -860,6 +874,11 @@ void ItemActorHandler::indexForViewers(ServerNetworkHandler &owner) {
             actor->mLastVisibilityPopulated = populated;
         }
     }
+
+    // a send callback can change the item list before the first viewer lookup
+    const auto &network = owner.getNetworkHandler();
+    if (network.hasSendHook() || network.hasOutboundFilter() || (indexedItems.empty() && !itemsById.empty()))
+        ensureViewerIndex();
 }
 
 bool ItemActorHandler::viewerNeedsRefresh(ServerNetworkHandler &owner, ServerPlayer &player) {
@@ -910,6 +929,7 @@ void ItemActorHandler::updateChangedItemsForViewer(ServerNetworkHandler &owner, 
 }
 
 void ItemActorHandler::hideIfOutOfView(ServerNetworkHandler &owner, ServerPlayer &player, uint64_t runtimeId) {
+    ensureViewerIndex();
     const auto found = itemsById.find(runtimeId);
     if (found == itemsById.end())
         return;
@@ -929,6 +949,7 @@ void ItemActorHandler::hideIfOutOfView(ServerNetworkHandler &owner, ServerPlayer
 void ItemActorHandler::showColumnTo(ServerNetworkHandler &owner, ServerPlayer &player, int32_t chunkX,
                                     int32_t chunkZ) {
     const int64_t column = ChunkStreamHandler::packChunk(chunkX, chunkZ);
+    ensureViewerIndex();
     const auto bucket = itemsByColumn.find(column);
     if (bucket == itemsByColumn.end())
         return;
