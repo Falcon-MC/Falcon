@@ -145,7 +145,12 @@ void ServerNetworkHandler::_tickOverworld(World &world) {
 }
 
 void ServerNetworkHandler::_broadcastFluidChanges(Level &level) {
-    for (const Level::FluidChange &change: level.consumeFluidChanges()) {
+    const auto changes = level.consumeFluidChanges();
+    if (changes.empty())
+        return;
+
+    const BlockActionHandler::ViewerBatch viewerBatch(*this);
+    for (const Level::FluidChange &change: changes) {
         UpdateBlockPacket update;
         update.mBlockPosition = change.position;
         update.mRuntimeId = change.runtimeId;
