@@ -5,6 +5,7 @@
 #include "Core/NBT/Tag.h"
 
 #include <cstdint>
+#include <unordered_set>
 #include <vector>
 
 class Actor;
@@ -50,7 +51,8 @@ public:
 
     static void tickItemActors(ServerNetworkHandler &owner);
 
-    static ItemActor *restoreItem(ServerNetworkHandler &owner, Level &level, const Tag &data);
+    static ItemActor *restoreItem(ServerNetworkHandler &owner, Level &level, const Tag &data,
+                                  std::unordered_set<int64_t> *loadedIds = nullptr);
 
     static void saveItemsInChunk(ServerNetworkHandler &owner, Level &level, int32_t chunkX, int32_t chunkZ,
                                  std::vector<Tag> &out);

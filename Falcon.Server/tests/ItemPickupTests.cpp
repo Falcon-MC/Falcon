@@ -12,6 +12,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace {
     void require(bool condition, const std::string &message) {
@@ -72,6 +73,29 @@ namespace {
                 "partial pickup duplicated or lost items");
     }
 
+    void restoredItemsKeepUniqueIds() {
+        ServerNetworkHandler owner("Item restoration", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+        std::vector<Tag> saved;
+        const ItemStack stack = owner.createItemStack("minecraft:diamond", 1);
+        for (int i = 0; i < 64; ++i) {
+            const auto *item = owner.dropItem(level, Vector3f(1, 100, 1), stack, Vector3f(), 0);
+            require(item != nullptr, "could not create the saved item");
+            saved.push_back(item->saveNbt());
+        }
+
+        auto &items = owner.getItemEntities();
+        items.resize(1);
+        saved.push_back(saved.front());
+        saved.push_back(saved[20]);
+        saved.push_back(saved[63]);
+        owner.spawnStoredActors(level, saved);
+        require(items.size() == 64, "restoring items lost a stack or admitted a duplicate");
+        for (size_t i = 0; i < items.size(); ++i)
+            require(items[i]->getUniqueId() == saved[i].getLong("UniqueID"), "restored item order changed");
+    }
+
     void contestedPickupKeepsPlayerOrderAcrossChunks() {
         ServerNetworkHandler owner("Contested item pickup", "", 2);
         Level &level = owner.getWorlds().getDefault().getOverworld();
@@ -102,6 +126,7 @@ namespace {
 int main() {
     try {
         partiallyFullInventoryPicksUpAvailableItems();
+        restoredItemsKeepUniqueIds();
         contestedPickupKeepsPlayerOrderAcrossChunks();
         std::cout << "item pickup regressions passed\n";
         return 0;
