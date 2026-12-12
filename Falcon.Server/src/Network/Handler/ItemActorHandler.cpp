@@ -1056,15 +1056,21 @@ void ItemActorHandler::tickItemActors(ServerNetworkHandler &owner) {
     mergeItemActors(owner);
 }
 
-ItemActor *ItemActorHandler::restoreItem(ServerNetworkHandler &owner, Level &level, const Tag &data) {
+ItemActor *ItemActorHandler::restoreItem(ServerNetworkHandler &owner, Level &level, const Tag &data,
+                                         std::unordered_set<int64_t> *loadedIds) {
     std::unique_ptr<ItemActor> actor(new ItemActor(owner.allocateRuntimeId(), ItemStack::air()));
     actor->loadNbt(data, owner.getCodecContext());
     if (actor->getItem().isAir() || actor->getItem().mCount <= 0)
         return nullptr;
 
-    for (const std::unique_ptr<ItemActor> &existing: owner.getItemEntities()) {
-        if (existing->getUniqueId() == actor->getUniqueId())
+    if (loadedIds != nullptr) {
+        if (loadedIds->contains(actor->getUniqueId()))
             return nullptr;
+    } else {
+        for (const auto &existing: owner.getItemEntities()) {
+            if (existing->getUniqueId() == actor->getUniqueId())
+                return nullptr;
+        }
     }
 
     if (!actor->hasAssignedUniqueId())
@@ -1077,6 +1083,8 @@ ItemActor *ItemActorHandler::restoreItem(ServerNetworkHandler &owner, Level &lev
     ItemActor *result = actor.get();
     owner.getItemEntities().push_back(std::move(actor));
 
+    if (loadedIds != nullptr)
+        loadedIds->insert(result->getUniqueId());
     broadcastItemActorSpawn(owner, *result);
     return result;
 }
