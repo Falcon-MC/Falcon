@@ -5,6 +5,7 @@
 #include "World/Level/Dimension/Dimension.h"
 #include "World/Level/Chunk/SubChunk.h"
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -111,6 +112,9 @@ public:
     void setBlock(int x, int32_t y, int z, const BlockState &state);
 
     void setBlock(int x, int32_t y, int z, int layer, const BlockState &state);
+
+    // one vertical half-section in ascending order, null entries leave the block alone
+    void setBlockColumn(int x, int32_t y, int z, const std::array<const BlockState *, 8> &states);
 
     void fillBlockLayer(int32_t y, const BlockState &state);
 

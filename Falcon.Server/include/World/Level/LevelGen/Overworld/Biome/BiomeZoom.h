@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -10,8 +11,8 @@ public:
     BiomeZoom(uint32_t seed, int32_t originX, int32_t originY, int32_t originZ, int32_t countX, int32_t countY,
               int32_t countZ);
 
-    // index of the sample whose jittered position is closest to the block
-    int32_t nearestSample(int32_t x, int32_t y, int32_t z) const;
+    // one vertical cell, starting at an eight-block boundary
+    std::array<int32_t, 8> nearestSamples(int32_t x, int32_t y, int32_t z) const;
 
     int32_t sampleIndex(int32_t indexX, int32_t indexY, int32_t indexZ) const {
         return (indexX * mCountZ + indexZ) * mCountY + indexY;

@@ -675,6 +675,11 @@ public:
         mTerrainCache = cache;
     }
 
+    // only while placing structures on a worker's scratch level
+    void setStructureCentre(const LevelChunk *centre) {
+        mStructureCentre = centre;
+    }
+
     size_t processGeneratedChanges();
 
     std::vector<int64_t> consumeRepopulatedChunks();
@@ -762,6 +767,7 @@ private:
     uint32_t mWorldId = 0;
     std::shared_ptr<ChunkGenerator> mGenerator;
     TerrainCache *mTerrainCache = nullptr;
+    const LevelChunk *mStructureCentre = nullptr;
     LevelStorage mStorage;
     LiquidPhysicsSystem mLiquidPhysics;
     NamedTickQueue mNamedTicks;
