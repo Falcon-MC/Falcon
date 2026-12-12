@@ -225,6 +225,7 @@ bool ServerNetworkHandler::saveActorsForChunk(Level &level, int32_t chunkX, int3
             culled.push_back(entry.first);
     }
 
+    const size_t actorCount = entities.size();
     ItemActorHandler::saveItemsInChunk(*this, level, chunkX, chunkZ, entities);
     if (!cull)
         return level.saveEntities(chunkX, chunkZ, entities);
@@ -243,7 +244,9 @@ bool ServerNetworkHandler::saveActorsForChunk(Level &level, int32_t chunkX, int3
         throw;
     }
 
-    ItemActorHandler::unloadItemsInChunk(*this, level, chunkX, chunkZ);
+    // the save and unload passes use the same item predicate
+    if (entities.size() != actorCount)
+        ItemActorHandler::unloadItemsInChunk(*this, level, chunkX, chunkZ);
     level.getBlockActors().unloadChunk(chunkX, chunkZ);
     for (const int64_t uniqueId: culled) {
         auto it = mActors.find(uniqueId);
