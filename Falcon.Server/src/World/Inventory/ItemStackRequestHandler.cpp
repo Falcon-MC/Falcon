@@ -2017,8 +2017,14 @@ ItemStackResponseEntry ItemStackRequestHandler::execute(
     context.mObserveEnchant = eventPlayer != nullptr && eventBus != nullptr
                               && eventBus->before().mItemEnchant.hasSubscribers();
 
-
-    if (openContainer != nullptr) {
+    // moving stacks between player slots never reads or commits the open window
+    const auto withinInventory = [](const ItemStackRequestAction &action) {
+        return (action.mType == ItemStackRequestActionType::Take || action.mType == ItemStackRequestActionType::Place
+                || action.mType == ItemStackRequestActionType::Swap)
+               && isInventorySlot(action.mSource.mContainerName.mContainer)
+               && isInventorySlot(action.mDestination.mContainerName.mContainer);
+    };
+    if (openContainer != nullptr && !std::all_of(request.mActions.begin(), request.mActions.end(), withinInventory)) {
         const int containerSize = openContainer->getContainerSize();
         context.mContainerSlots.reserve((size_t) containerSize);
         for (int slot = 0; slot < containerSize; ++slot)
