@@ -3,6 +3,7 @@
 #include "Core/Math/Vector3f.h"
 
 #include <algorithm>
+#include <cmath>
 
 struct AxisAlignedBB {
     float mMinX = 0.0f;
@@ -20,6 +21,17 @@ struct AxisAlignedBB {
 
     bool isEmpty() const {
         return mMinX >= mMaxX || mMinY >= mMaxY || mMinZ >= mMaxZ;
+    }
+
+    // the gap between the two boxes, 0 when they touch or overlap: how the game measures actor to actor ranges
+    float distanceTo(const AxisAlignedBB &other) const {
+        const auto gap = [](float minA, float maxA, float minB, float maxB) {
+            return minA > maxB ? minA - maxB : minB > maxA ? minB - maxA : 0.0f;
+        };
+        const float x = gap(mMinX, mMaxX, other.mMinX, other.mMaxX);
+        const float y = gap(mMinY, mMaxY, other.mMinY, other.mMaxY);
+        const float z = gap(mMinZ, mMaxZ, other.mMinZ, other.mMaxZ);
+        return std::sqrt(x * x + y * y + z * z);
     }
 
     AxisAlignedBB offset(float x, float y, float z) const {

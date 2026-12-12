@@ -15,6 +15,7 @@ enum class PlayerInputMode {
     Touch,
     Gamepad,
     MotionController,
+    GamepadAndMouse,
 };
 
 enum class PlayerClientPlayMode {
@@ -101,12 +102,15 @@ enum class PlayerAuthInputData {
     SneakReleasedRaw,
     SneakPressedRaw,
     SneakCurrentRaw,
-    InternalUpdate,
+    SwapOffhand,
 };
 
 class PlayerAuthInputPacket : public Packet {
 public:
     static const MinecraftPacketIds ID = MinecraftPacketIds::PlayerAuthInput;
+
+    // the game defines fewer than a hundred flags, and every check walks the list
+    static const uint32_t MAX_INPUT_FLAGS = 256;
 
     PlayerAuthInputPacket();
 

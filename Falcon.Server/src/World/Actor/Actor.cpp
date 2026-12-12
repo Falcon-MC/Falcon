@@ -1,11 +1,21 @@
 #include "World/Actor/Actor.h"
 
-#include "World/Actor/Component/ActorAttributesComponent.h"
-#include "World/Actor/Component/ActorComponent.h"
-#include "World/Actor/Component/ActorEffectsComponent.h"
+#include "World/Actor/Component/ActorOwnerComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
-#include "World/Actor/Component/ActorTagsComponent.h"
-#include "World/Actor/Movement/PlayerPushRequestComponent.h"
+#include "World/Actor/Component/ActorLimitedLifetimeComponent.h"
+#include "World/Actor/Component/BlockMovementSlowdownMultiplierComponent.h"
+#include "World/Actor/Component/DeathTickingComponent.h"
+#include "World/Actor/Component/HorizontalCollisionFlagComponent.h"
+#include "World/Actor/Component/IsDeadFlagComponent.h"
+#include "World/Actor/Component/OnFireComponent.h"
+#include "World/Actor/Component/WasHandledBySculkCatalystFlagComponent.h"
+#include "World/Actor/Component/OnGroundFlagComponent.h"
+#include "World/Actor/Component/PassengerComponent.h"
+#include "World/Actor/Component/VehicleComponent.h"
+#include "World/Actor/Mob/Component/PostMoveMobAiRequestComponent.h"
+#include "World/Actor/Movement/ActorMovementTickNeededComponent.h"
+#include "World/Actor/Movement/BoatMovementInputComponent.h"
+#include "World/Actor/Component/PushActorsRequestComponent.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Item/EnchantmentData.h"
@@ -75,21 +85,56 @@ namespace {
         static auto *actors = new LiveSet<Actor>();
         return *actors;
     }
+
+    // the actors outside any world: created, loading, prototypes; never freed for the same reason
+    entt::registry &unplacedActors() {
+        static entt::registry *registry = Level::createActorRegistry().release();
+        return *registry;
+    }
+
+    template <typename... Kinds>
+    void copyKinds(const entt::registry &source, entt::entity from, entt::registry &destination, entt::entity to) {
+        ((source.all_of<Kinds>(from) ? (void) destination.emplace<Kinds>(to) : (void) 0), ...);
+    }
+
+    template <typename Flag>
+    void setFlagComponent(entt::registry &registry, entt::entity entity, bool value) {
+        if (value)
+            registry.emplace_or_replace<Flag>(entity);
+        else
+            registry.remove<Flag>(entity);
+    }
+
+    template <typename Component>
+    void copyComponent(const entt::registry &source, entt::entity from, entt::registry &destination, entt::entity to) {
+        if (const auto *component = source.try_get<Component>(from))
+            destination.emplace<Component>(to, *component);
+    }
 }
 
 const float Actor::EXHAUSTION_PER_UNIT = 4.0f;
 const float Actor::FALL_DAMAGE_THRESHOLD = 3.0f;
 
 Actor::Actor(uint64_t runtimeId)
-        : mRuntimeId(runtimeId), mUniqueId((int64_t) runtimeId),
-          mDetachedActorState(std::make_shared<StateBacking>(*this)),
-          mLevelEntity(entt::null) {
+        : mRegistry(&unplacedActors()), mEntity(mRegistry->create()), mStateVector(_emplaceBaseComponents(runtimeId)),
+          mDataFlags(&mRegistry->get<ActorDataFlagComponent>(mEntity)),
+          mAttributesComponent(&mRegistry->get<AttributesComponent>(mEntity)),
+          mMobEffects(&mRegistry->get<MobEffectsComponent>(mEntity)),
+          mTags(&mRegistry->get<TagsComponent<IDType<LevelTagSetIDType>>>(mEntity)),
+          mActorRotation(&mRegistry->get<ActorRotationComponent>(mEntity)),
+          mHeadRotation(&mRegistry->get<ActorHeadRotationComponent>(mEntity)),
+          mFallDistance(&mRegistry->get<FallDistanceComponent>(mEntity)),
+          mHurtTimeComponent(&mRegistry->get<MobHurtTimeComponent>(mEntity)),
+          mPortalCooldown(&mRegistry->get<PortalCooldownDurationComponent>(mEntity)),
+          mDimensionType(&mRegistry->get<DimensionTypeComponent>(mEntity)),
+          mRuntimeIdComponent(&mRegistry->get<RuntimeIDComponent>(mEntity)),
+          mUniqueIdComponent(&mRegistry->get<ActorUniqueIDComponent>(mEntity)) {
     liveActors().add(this);
 }
 
 Actor::~Actor() {
     liveActors().remove(this);
-    _releaseLevelEntity();
+    mRegistry->destroy(mEntity);
 }
 
 bool Actor::exists(const Actor *actor) {
@@ -98,174 +143,317 @@ bool Actor::exists(const Actor *actor) {
 
 void Actor::setOnFire(bool onFire) {
     if (onFire)
-        setFireTicks(std::max(_combatState().mFireTicks, 160));
+        setFireTicks(std::max(getFireTicks(), 160));
     else
         extinguish();
 }
 
 void Actor::setFireTicks(int fireTicks) {
-    _combatState().mFireTicks = std::max(0, std::min(fireTicks, 32767));
-    mFlags.set(ActorFlag::OnFire, _combatState().mFireTicks > 0);
+    const int ticks = std::max(0, std::min(fireTicks, 32767));
+    if (ticks > 0)
+        mRegistry->emplace_or_replace<OnFireComponent>(mEntity, ticks);
+    else
+        mRegistry->remove<OnFireComponent>(mEntity);
+    getFlags().set(ActorFlag::OnFire, ticks > 0);
 }
 
 void Actor::extinguish() {
-    _combatState().mFireTicks = 0;
-    mFlags.set(ActorFlag::OnFire, false);
+    mRegistry->remove<OnFireComponent>(mEntity);
+    getFlags().set(ActorFlag::OnFire, false);
+}
+
+int Actor::getFireTicks() const {
+    const auto *fire = mRegistry->try_get<OnFireComponent>(mEntity);
+    return fire != nullptr ? fire->mFireTicks : 0;
 }
 
 bool Actor::tickFire() {
-    auto &fireTicks = _combatState().mFireTicks;
-    if (fireTicks <= 0) {
-        mFlags.set(ActorFlag::OnFire, false);
+    auto *fire = mRegistry->try_get<OnFireComponent>(mEntity);
+    if (fire == nullptr || --fire->mFireTicks <= 0) {
+        extinguish();
         return false;
     }
 
-    --fireTicks;
-    if (fireTicks <= 0) {
-        mFlags.set(ActorFlag::OnFire, false);
-        return false;
+    getFlags().set(ActorFlag::OnFire, true);
+    return fire->mFireTicks % 20 == 0;
+}
+
+bool Actor::isDead() const {
+    return mRegistry->all_of<IsDeadFlagComponent>(mEntity);
+}
+
+void Actor::setDead(bool isDead) {
+    setFlagComponent<IsDeadFlagComponent>(*mRegistry, mEntity, isDead);
+}
+
+bool Actor::isHandledBySculkCatalyst() const {
+    return mRegistry->all_of<WasHandledBySculkCatalystFlagComponent>(mEntity);
+}
+
+void Actor::setHandledBySculkCatalyst() {
+    mRegistry->emplace_or_replace<WasHandledBySculkCatalystFlagComponent>(mEntity);
+}
+
+void Actor::_clearSculkCatalystDeathMarker() {
+    mRegistry->remove<WasHandledBySculkCatalystFlagComponent>(mEntity);
+}
+
+StateVectorComponent *Actor::_emplaceBaseComponents(uint64_t runtimeId) {
+    entt::registry &registry = *mRegistry;
+    registry.emplace<ActorOwnerComponent>(mEntity, this);
+    registry.emplace<DimensionTypeComponent>(mEntity);
+    registry.emplace<RuntimeIDComponent>(mEntity, runtimeId);
+    // the runtime id until the server assigns one
+    registry.emplace<ActorUniqueIDComponent>(mEntity, (int64_t) runtimeId);
+    auto &stateVector = registry.emplace<StateVectorComponent>(mEntity);
+    registry.emplace<ActorRotationComponent>(mEntity);
+    registry.emplace<ActorHeadRotationComponent>(mEntity);
+    registry.emplace<ActorDataFlagComponent>(mEntity);
+    registry.emplace<AttributesComponent>(mEntity);
+    registry.emplace<MobEffectsComponent>(mEntity);
+    registry.emplace<TagsComponent<IDType<LevelTagSetIDType>>>(mEntity);
+    registry.emplace<FallDistanceComponent>(mEntity);
+    registry.emplace<MobHurtTimeComponent>(mEntity);
+    registry.emplace<PortalCooldownDurationComponent>(mEntity);
+    return &stateVector;
+}
+
+void Actor::_emplaceBodyRotationComponent() {
+    mBodyRotation = &mRegistry->emplace<MobBodyRotationComponent>(mEntity, getRotation().y);
+}
+
+template <typename Kind>
+bool Actor::hasKind() const {
+    return mRegistry->all_of<Kind>(mEntity);
+}
+
+template <typename Kind>
+void Actor::_addKind() {
+    mRegistry->emplace_or_replace<Kind>(mEntity);
+}
+
+template bool Actor::hasKind<PlayerComponent>() const;
+template bool Actor::hasKind<ItemActorFlagComponent>() const;
+template bool Actor::hasKind<MobFlagComponent>() const;
+template bool Actor::hasKind<PaintingFlagComponent>() const;
+template bool Actor::hasKind<ExperienceOrbFlagComponent>() const;
+template bool Actor::hasKind<ProjectileFlagComponent>() const;
+template bool Actor::hasKind<ThrownTridentFlagComponent>() const;
+template bool Actor::hasKind<FireworksRocketFlagComponent>() const;
+template bool Actor::hasKind<MinecartFlagComponent>() const;
+template bool Actor::hasKind<BoatFlagComponent>() const;
+template void Actor::_addKind<PlayerComponent>();
+template void Actor::_addKind<ItemActorFlagComponent>();
+template void Actor::_addKind<MobFlagComponent>();
+template void Actor::_addKind<PaintingFlagComponent>();
+template void Actor::_addKind<ExperienceOrbFlagComponent>();
+template void Actor::_addKind<ProjectileFlagComponent>();
+template void Actor::_addKind<ThrownTridentFlagComponent>();
+template void Actor::_addKind<FireworksRocketFlagComponent>();
+template void Actor::_addKind<MinecartFlagComponent>();
+template void Actor::_addKind<BoatFlagComponent>();
+
+entt::handle Actor::_entity() const {
+    return entt::handle(*mRegistry, mEntity);
+}
+
+void Actor::setNominalSize(ActorSize size) const {
+    if (mShape != nullptr)
+        mShape->mSize = size;
+    else
+        mShape = &mRegistry->emplace<AABBShapeComponent>(mEntity, size);
+}
+
+bool Actor::_isInWorld() const {
+    return mRegistry != &unplacedActors();
+}
+
+void Actor::_copyComponentsTo(entt::handle) const {}
+
+void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension) {
+    const auto *serverActor = dynamic_cast<const ServerActor *>(this);
+    const ActorSize size = serverActor != nullptr
+                                   ? serverActor->getSize()
+                                   : nominalSizeOr({ServerActor::DEFAULT_WIDTH, ServerActor::DEFAULT_HEIGHT});
+    const entt::registry &source = *mRegistry;
+    const entt::entity entity = destination.create();
+    try {
+        destination.emplace<ActorOwnerComponent>(entity, this);
+        destination.emplace<DimensionTypeComponent>(entity, dimension);
+        destination.emplace<RuntimeIDComponent>(entity, *mRuntimeIdComponent);
+        destination.emplace<ActorUniqueIDComponent>(entity, *mUniqueIdComponent);
+        copyKinds<PlayerComponent, ItemActorFlagComponent, MobFlagComponent, PaintingFlagComponent,
+                  ExperienceOrbFlagComponent, ProjectileFlagComponent, ThrownTridentFlagComponent,
+                  FireworksRocketFlagComponent, MinecartFlagComponent, BoatFlagComponent>(source, mEntity, destination,
+                                                                                         entity);
+        copyComponent<ActorLimitedLifetimeComponent>(source, mEntity, destination, entity);
+        copyComponent<DeathTickingComponent>(source, mEntity, destination, entity);
+        copyComponent<PassengerComponent>(source, mEntity, destination, entity);
+        copyComponent<VehicleComponent>(source, mEntity, destination, entity);
+        destination.emplace<StateVectorComponent>(entity, *mStateVector);
+        destination.emplace<ActorRotationComponent>(entity, *mActorRotation);
+        destination.emplace<ActorHeadRotationComponent>(entity, *mHeadRotation);
+        destination.emplace<ActorDataFlagComponent>(entity, *mDataFlags);
+        destination.emplace<AttributesComponent>(entity, *mAttributesComponent);
+        destination.emplace<MobEffectsComponent>(entity, *mMobEffects);
+        destination.emplace<TagsComponent<IDType<LevelTagSetIDType>>>(entity, *mTags);
+        if (mBodyRotation != nullptr)
+            destination.emplace<MobBodyRotationComponent>(entity, *mBodyRotation);
+        copyKinds<OnGroundFlagComponent, HorizontalCollisionFlagComponent>(source, mEntity, destination, entity);
+        destination.emplace<FallDistanceComponent>(entity, *mFallDistance);
+        destination.emplace<MobHurtTimeComponent>(entity, *mHurtTimeComponent);
+        destination.emplace<PortalCooldownDurationComponent>(entity, *mPortalCooldown);
+        copyKinds<IsDeadFlagComponent, WasHandledBySculkCatalystFlagComponent>(source, mEntity, destination, entity);
+        copyComponent<OnFireComponent>(source, mEntity, destination, entity);
+        copyComponent<BlockMovementSlowdownMultiplierComponent>(source, mEntity, destination, entity);
+        destination.emplace<AABBShapeComponent>(entity, size);
+        _copyComponentsTo(entt::handle(destination, entity));
+    } catch (...) {
+        destination.destroy(entity);
+        throw;
     }
 
-    mFlags.set(ActorFlag::OnFire, true);
-    return fireTicks % 20 == 0;
+    mRegistry->destroy(mEntity);
+    mRegistry = &destination;
+    mEntity = entity;
+    mStateVector = &destination.get<StateVectorComponent>(entity);
+    mDataFlags = &destination.get<ActorDataFlagComponent>(entity);
+    mAttributesComponent = &destination.get<AttributesComponent>(entity);
+    mMobEffects = &destination.get<MobEffectsComponent>(entity);
+    mTags = &destination.get<TagsComponent<IDType<LevelTagSetIDType>>>(entity);
+    mActorRotation = &destination.get<ActorRotationComponent>(entity);
+    mHeadRotation = &destination.get<ActorHeadRotationComponent>(entity);
+    if (mBodyRotation != nullptr)
+        mBodyRotation = &destination.get<MobBodyRotationComponent>(entity);
+    mFallDistance = &destination.get<FallDistanceComponent>(entity);
+    mHurtTimeComponent = &destination.get<MobHurtTimeComponent>(entity);
+    mPortalCooldown = &destination.get<PortalCooldownDurationComponent>(entity);
+    mDimensionType = &destination.get<DimensionTypeComponent>(entity);
+    mRuntimeIdComponent = &destination.get<RuntimeIDComponent>(entity);
+    mUniqueIdComponent = &destination.get<ActorUniqueIDComponent>(entity);
+    mShape = &destination.get<AABBShapeComponent>(entity);
+    _bindComponents();
 }
 
-void Actor::_releaseLevelEntity() {
-    if (mActorRegistry == nullptr)
-        return;
-
-    entt::registry &registry = *mActorRegistry;
-    const entt::entity entity = mLevelEntity;
-    _resetLevelEntity();
-    registry.destroy(entity);
+void Actor::_leaveWorld() {
+    _moveToRegistry(unplacedActors(), getDimension());
+    mEventBus = nullptr;
 }
-
-void Actor::_resetLevelEntity() {
-    const auto &movement = mActorRegistry->get<ActorComponents::StateVectorComponent>(mLevelEntity).mState;
-    mDetachedActorState = std::shared_ptr<StateBacking>(movement, mActorState);
-    mDetachedCollisionState = *mCollisionState;
-    mCollisionState = &mDetachedCollisionState;
-    mDetachedSize = mNominalDimensions->mSize;
-    mNominalDimensions = nullptr;
-    mActorRegistry = nullptr;
-    mLevelEntity = entt::null;
-}
-
-void Actor::_transferLevelEntityState(entt::handle) const {}
 
 void Actor::setDimension(DimensionType dimension) {
-    if (mDimension != dimension && mActorRegistry != nullptr) {
-        _detachLevelEntityState();
-        _releaseLevelEntity();
-    }
-    mDimension = dimension;
+    if (getDimension() == dimension)
+        return;
+
+    // leaving the level: the actor is in no level until moved into one
+    if (_isInWorld())
+        _moveToRegistry(unplacedActors(), dimension);
+    else
+        mRegistry->replace<DimensionTypeComponent>(mEntity, dimension);
+}
+
+void Actor::_changeDimension(DimensionType dimension) {
+    const entt::handle entity = _entity();
+    // requests queued in the old dimension go, as they do when the actor changes registry
+    entity.remove<PostMoveMobAiRequestComponent, PushActorsRequestComponent, BoatMovementInputComponent,
+                  ActorMovementTickNeededComponent>();
+    entity.replace<DimensionTypeComponent>(dimension);
 }
 
 entt::handle Actor::getLevelEntity() {
-    return _getMutableLevelEntity();
-}
-
-entt::handle Actor::_getMutableLevelEntity() const {
-    if (mActorRegistry == nullptr)
-        return {};
-    return entt::handle(*mActorRegistry, mLevelEntity);
+    return _isInWorld() ? _entity() : entt::handle();
 }
 
 entt::const_handle Actor::getLevelEntity() const {
-    if (mActorRegistry == nullptr)
-        return {};
-    return entt::const_handle(*mActorRegistry, mLevelEntity);
+    return _isInWorld() ? entt::const_handle(*mRegistry, mEntity) : entt::const_handle();
+}
+
+int64_t Actor::getVehicleId() const {
+    const auto *passenger = mRegistry->try_get<PassengerComponent>(mEntity);
+    return passenger != nullptr ? passenger->mVehicleId : 0;
+}
+
+const std::vector<int64_t> &Actor::getPassengers() const {
+    static const std::vector<int64_t> NONE;
+    const auto *vehicle = mRegistry->try_get<VehicleComponent>(mEntity);
+    return vehicle != nullptr ? vehicle->mPassengers : NONE;
 }
 
 void Actor::_setVehicleId(int64_t vehicleId) {
-    if (getVehicleId() != vehicleId) {
-        if (const auto entity = getLevelEntity())
-            entity.remove<PlayerPushRequestComponent>();
-        mActorState->mRide.mVehicleId = vehicleId;
-    }
+    if (getVehicleId() == vehicleId)
+        return;
+
+    if (const auto entity = getLevelEntity())
+        entity.remove<PushActorsRequestComponent>();
+    if (vehicleId != 0)
+        mRegistry->emplace_or_replace<PassengerComponent>(mEntity, vehicleId);
+    else
+        mRegistry->remove<PassengerComponent>(mEntity);
+}
+
+void Actor::_addPassenger(int64_t passengerId) {
+    mRegistry->get_or_emplace<VehicleComponent>(mEntity).mPassengers.push_back(passengerId);
+}
+
+void Actor::_removePassenger(int64_t passengerId) {
+    auto *vehicle = mRegistry->try_get<VehicleComponent>(mEntity);
+    if (vehicle == nullptr)
+        return;
+
+    auto &passengers = vehicle->mPassengers;
+    passengers.erase(std::remove(passengers.begin(), passengers.end(), passengerId), passengers.end());
+    if (passengers.empty())
+        mRegistry->remove<VehicleComponent>(mEntity);
+}
+
+void Actor::_clearPassengers() {
+    mRegistry->remove<VehicleComponent>(mEntity);
 }
 
 void Actor::moveToLevel(const Level &level) {
     entt::registry &destination = *level.mActorRegistry;
-    if (mActorRegistry != &destination) {
-        const auto *serverActor = dynamic_cast<const ServerActor *>(this);
-        const ActorSize size = serverActor != nullptr
-                                       ? serverActor->getSize()
-                                       : nominalSizeOr({ServerActor::DEFAULT_WIDTH, ServerActor::DEFAULT_HEIGHT});
-        const entt::entity entity = destination.create();
-        ActorCollisionStateComponent *collision;
-        AABBDimensionsComponent *dimensions;
-        try {
-            destination.emplace<ActorComponent>(entity, this);
-            if (hasTypeFlag(ActorTypeFlag::PlayerComponent))
-                destination.emplace<PlayerComponent>(entity);
-            if (hasTypeFlag(ActorTypeFlag::ItemActorFlagComponent))
-                destination.emplace<ItemActorFlagComponent>(entity);
-            if (hasTypeFlag(ActorTypeFlag::MobFlagComponent))
-                destination.emplace<MobFlagComponent>(entity);
-            if (hasTypeFlag(ActorTypeFlag::PaintingFlagComponent))
-                destination.emplace<PaintingFlagComponent>(entity);
-            if (hasTypeFlag(ActorTypeFlag::ExperienceOrbFlagComponent))
-                destination.emplace<ExperienceOrbFlagComponent>(entity);
-            if (hasTypeFlag(ActorTypeFlag::ProjectileActorFlagComponent))
-                destination.emplace<ProjectileActorFlagComponent>(entity);
-            if (hasTypeFlag(ActorTypeFlag::ThrownProjectileActorFlagComponent))
-                destination.emplace<ThrownProjectileActorFlagComponent>(entity);
-            if (hasTypeFlag(ActorTypeFlag::ArrowFlagComponent))
-                destination.emplace<ArrowFlagComponent>(entity);
-            if (hasTypeFlag(ActorTypeFlag::FireworksRocketFlagComponent))
-                destination.emplace<FireworksRocketFlagComponent>(entity);
-            if (hasTypeFlag(ActorTypeFlag::MinecartFlagComponent))
-                destination.emplace<MinecartFlagComponent>(entity);
-            if (hasTypeFlag(ActorTypeFlag::BoatFlagComponent))
-                destination.emplace<BoatFlagComponent>(entity);
-            using StateVector = ActorComponents::StateVectorComponent;
-            const auto movement = mActorRegistry == nullptr
-                                          ? std::shared_ptr<StateVector::State>(mDetachedActorState, &mActorState->mMovement)
-                                          : mActorRegistry->get<StateVector>(mLevelEntity).mState;
-            // facade components alias one backing to keep references valid
-            destination.emplace<StateVector>(entity, movement);
-            destination.emplace<ActorMetadataComponent>(
-                    entity, std::shared_ptr<ActorMetadataComponent::State>(movement, &mActorState->mMetadata));
-            destination.emplace<ActorCombatComponent>(
-                    entity, std::shared_ptr<ActorCombatComponent::State>(movement, &mActorState->mCombat));
-            if (serverActor != nullptr)
-                destination.emplace<ActorLifetimeComponent>(
-                        entity, std::shared_ptr<ActorLifetimeComponent::State>(movement, &mActorState->mLifetime));
-            destination.emplace<ActorPortalComponent>(
-                    entity, std::shared_ptr<ActorPortalComponent::State>(movement, &mActorState->mPortal));
-            destination.emplace<ActorRideComponent>(
-                    entity, std::shared_ptr<ActorRideComponent::State>(movement, &mActorState->mRide));
-            destination.emplace<ActorTagsComponent>(
-                    entity, std::shared_ptr<std::vector<std::string>>(movement, &mActorState->mTags));
-            destination.emplace<ActorAttributesComponent>(
-                    entity, std::shared_ptr<ActorAttributes>(movement, &mAttributes));
-            destination.emplace<ActorEffectsComponent>(entity, std::shared_ptr<MobEffectManager>(movement, &mEffects));
-            collision = &destination.emplace<ActorCollisionStateComponent>(entity, *mCollisionState);
-            dimensions = &destination.emplace<AABBDimensionsComponent>(entity, size);
-            _transferLevelEntityState(entt::handle(destination, entity));
-        } catch (...) {
-            destination.destroy(entity);
-            throw;
-        }
+    if (mRegistry != &destination)
+        _moveToRegistry(destination, level.getDimensionType());
+    else if (getDimension() != level.getDimensionType())
+        _changeDimension(level.getDimensionType());
 
-        _releaseLevelEntity();
-        mActorRegistry = &destination;
-        mLevelEntity = entity;
-        mDetachedActorState.reset();
-        mCollisionState = collision;
-        mNominalDimensions = dimensions;
-        _commitLevelEntityState();
-    }
-
-    mDimension = level.getDimensionType();
     mWorldId = level.getWorldId();
     ServerNetworkHandler *owner = level.getOwner();
     mEventBus = owner != nullptr ? &owner->getEventBus() : nullptr;
 }
 
+
 bool Actor::isIn(const Level &level) const {
-    return mDimension == level.getDimensionType() && mWorldId == level.getWorldId();
+    return getDimension() == level.getDimensionType() && mWorldId == level.getWorldId();
+}
+
+bool Actor::isOnGround() const {
+    return mRegistry->all_of<OnGroundFlagComponent>(mEntity);
+}
+
+void Actor::setOnGround(bool onGround) {
+    setFlagComponent<OnGroundFlagComponent>(*mRegistry, mEntity, onGround);
+}
+
+bool Actor::hasHorizontalCollision() const {
+    return mRegistry->all_of<HorizontalCollisionFlagComponent>(mEntity);
+}
+
+void Actor::setHorizontalCollision(bool collision) {
+    setFlagComponent<HorizontalCollisionFlagComponent>(*mRegistry, mEntity, collision);
+}
+
+void Actor::makeStuckInBlock(const Vector3f &multiplier) {
+    mRegistry->emplace_or_replace<BlockMovementSlowdownMultiplierComponent>(mEntity, multiplier);
+}
+
+bool Actor::takeStuckMultiplier(Vector3f &multiplier) {
+    const auto *slowdown = mRegistry->try_get<BlockMovementSlowdownMultiplierComponent>(mEntity);
+    if (slowdown == nullptr)
+        return false;
+
+    multiplier = slowdown->mMultiplier;
+    mRegistry->remove<BlockMovementSlowdownMultiplierComponent>(mEntity);
+    return true;
 }
 
 void Actor::teleport(const Vector3f &position) {
@@ -299,21 +487,21 @@ void Actor::addXpLevels(int amount) {
 }
 
 float Actor::getHealth() const {
-    return mAttributes.get(ATTRIBUTE_HEALTH);
+    return getAttributes().get(ATTRIBUTE_HEALTH);
 }
 
 void Actor::setHealth(float health) {
     const float previous = getHealth();
-    mAttributes.setClamped(ATTRIBUTE_HEALTH, health);
+    getAttributes().setClamped(ATTRIBUTE_HEALTH, health);
     _healthChanged(previous);
 }
 
 float Actor::getMaxHealth() const {
-    return mAttributes.getMaximum(ATTRIBUTE_HEALTH);
+    return getAttributes().getMaximum(ATTRIBUTE_HEALTH);
 }
 
 void Actor::setMaxHealth(float maxHealth) {
-    mAttributes.setBaseMaximum(ATTRIBUTE_HEALTH, maxHealth);
+    getAttributes().setBaseMaximum(ATTRIBUTE_HEALTH, maxHealth);
 }
 
 bool Actor::catchFireFrom(const Actor &attacker, Difficulty difficulty) {
@@ -321,7 +509,7 @@ bool Actor::catchFireFrom(const Actor &attacker, Difficulty difficulty) {
         return false;
 
     const int fireTicks = 2 * (int) difficulty * 20;
-    if (fireTicks <= _combatState().mFireTicks)
+    if (fireTicks <= getFireTicks())
         return false;
 
     setFireTicks(fireTicks);
@@ -343,21 +531,19 @@ void Actor::tickCombat(int tickDiff) {
         return;
 
     clearKnockbackOverride();
-    auto &combat = _combatState();
-    combat.mNoDamageTicks = std::max(0, combat.mNoDamageTicks - tickDiff);
-    combat.mAttackTime = std::max(0, combat.mAttackTime - tickDiff);
-    if (combat.mNoDamageTicks == 0)
-        combat.mLastDamageAmount = 0.0f;
+    mNoDamageTicks = std::max(0, mNoDamageTicks - tickDiff);
+    mHurtTimeComponent->mHurtTime = std::max(0, mHurtTimeComponent->mHurtTime - tickDiff);
+    if (mNoDamageTicks == 0)
+        mLastDamageAmount = 0.0f;
 }
 
 void Actor::knockBack(float x, float z, float force, float verticalLimit) {
-    auto &combat = _combatState();
-    if (combat.mKnockbackOverride) {
-        if (combat.mKnockbackOverrideUsed)
+    if (mKnockbackOverride) {
+        if (mKnockbackOverrideUsed)
             return;
-        combat.mKnockbackOverrideUsed = true;
-        force = combat.mKnockbackHorizontal;
-        verticalLimit = combat.mKnockbackVertical;
+        mKnockbackOverrideUsed = true;
+        force = mKnockbackHorizontal;
+        verticalLimit = mKnockbackVertical;
     }
     const float length = std::sqrt(x * x + z * z);
     if (length <= 0.0f || force <= 0.0f)
@@ -404,19 +590,19 @@ void Actor::knockBack(float x, float z, float horizontalPower, float verticalPow
 }
 
 float Actor::getFood() const {
-    return mAttributes.get(ATTRIBUTE_HUNGER);
+    return getAttributes().get(ATTRIBUTE_HUNGER);
 }
 
 float Actor::getMaxFood() const {
-    return mAttributes.getMaximum(ATTRIBUTE_HUNGER);
+    return getAttributes().getMaximum(ATTRIBUTE_HUNGER);
 }
 
 void Actor::setFood(float food) {
-    mAttributes.setClamped(ATTRIBUTE_HUNGER, food);
+    getAttributes().setClamped(ATTRIBUTE_HUNGER, food);
 }
 
 void Actor::addFood(float amount) {
-    setFood(mAttributes.get(ATTRIBUTE_HUNGER) + amount);
+    setFood(getAttributes().get(ATTRIBUTE_HUNGER) + amount);
 }
 
 bool Actor::isHungry() const {
@@ -428,23 +614,23 @@ bool Actor::canEat() const {
 }
 
 float Actor::getSaturation() const {
-    return mAttributes.get(ATTRIBUTE_SATURATION);
+    return getAttributes().get(ATTRIBUTE_SATURATION);
 }
 
 void Actor::setSaturation(float saturation) {
-    mAttributes.setClamped(ATTRIBUTE_SATURATION, saturation);
+    getAttributes().setClamped(ATTRIBUTE_SATURATION, saturation);
 }
 
 void Actor::addSaturation(float amount) {
-    setSaturation(mAttributes.get(ATTRIBUTE_SATURATION) + amount);
+    setSaturation(getAttributes().get(ATTRIBUTE_SATURATION) + amount);
 }
 
 float Actor::getExhaustion() const {
-    return mAttributes.get(ATTRIBUTE_EXHAUSTION);
+    return getAttributes().get(ATTRIBUTE_EXHAUSTION);
 }
 
 void Actor::setExhaustion(float exhaustion) {
-    mAttributes.setClamped(ATTRIBUTE_EXHAUSTION, exhaustion);
+    getAttributes().setClamped(ATTRIBUTE_EXHAUSTION, exhaustion);
 }
 
 bool Actor::hasTag(const std::string &tag) const {
@@ -456,12 +642,12 @@ bool Actor::addTag(const std::string &tag) {
     if (tag.empty() || hasTag(tag))
         return false;
 
-    mActorState->mTags.push_back(tag);
+    mTags->mTags.push_back(tag);
     return true;
 }
 
 bool Actor::removeTag(const std::string &tag) {
-    auto &tags = mActorState->mTags;
+    auto &tags = mTags->mTags;
     const auto found = std::find(tags.begin(), tags.end(), tag);
     if (found == tags.end())
         return false;
@@ -478,7 +664,7 @@ void Actor::saveTags(Tag &data) const {
 }
 
 void Actor::loadTags(const Tag &data) {
-    mActorState->mTags.clear();
+    mTags->mTags.clear();
 
     const Tag *tags = data.get("Tags");
     if (tags == nullptr || tags->getType() != Tag::Type::List)
@@ -610,9 +796,9 @@ void Actor::consumeFood(int nutrition, float saturation) {
 }
 
 void Actor::resetHunger() {
-    mAttributes.setClamped(ATTRIBUTE_HUNGER, getMaxFood());
-    mAttributes.setClamped(ATTRIBUTE_SATURATION, mAttributes.getMaximum(ATTRIBUTE_SATURATION));
-    mAttributes.setClamped(ATTRIBUTE_EXHAUSTION, 0.0f);
+    getAttributes().setClamped(ATTRIBUTE_HUNGER, getMaxFood());
+    getAttributes().setClamped(ATTRIBUTE_SATURATION, getAttributes().getMaximum(ATTRIBUTE_SATURATION));
+    getAttributes().setClamped(ATTRIBUTE_EXHAUSTION, 0.0f);
     mFoodTickTimer = 0;
     mPendingStarveDamage = false;
 }
@@ -666,42 +852,41 @@ bool Actor::tickHunger(int tickDiff, int difficulty, bool naturalRegeneration) {
     }
 
     if (!canSprint())
-        mFlags.set(ActorFlag::Sprinting, false);
+        getFlags().set(ActorFlag::Sprinting, false);
 
     return getFood() != previousFood || getSaturation() != previousSaturation || getExhaustion() != previousExhaustion
            || getHealth() != previousHealth;
 }
 
 void Actor::kill() {
-    _combatState().mIsDead = true;
+    setDead(true);
     mEffects.clear();
     // a respawn starts thawed
     mEffects.resetFreezing();
     extinguish();
     const float previous = getHealth();
-    mAttributes.set(ATTRIBUTE_HEALTH, 0.0f);
+    getAttributes().set(ATTRIBUTE_HEALTH, 0.0f);
     _healthChanged(previous);
     setMotion(Vector3f(0.0f, 0.0f, 0.0f));
     resetFallDistance();
-    auto &combat = _combatState();
-    combat.mNoDamageTicks = 0;
-    combat.mAttackTime = 0;
-    combat.mLastDamageAmount = 0.0f;
+    mNoDamageTicks = 0;
+    mHurtTimeComponent->mHurtTime = 0;
+    mLastDamageAmount = 0.0f;
 }
 
 float Actor::reduceHealth(float amount) {
     if (amount <= 0.0f || !isAlive())
         return getHealth();
 
-    const float absorption = mAttributes.get("minecraft:absorption");
+    const float absorption = getAttributes().get("minecraft:absorption");
     if (absorption > 0.0f) {
         const float absorbed = std::min(absorption, amount);
-        mAttributes.setClamped("minecraft:absorption", absorption - absorbed);
+        getAttributes().setClamped("minecraft:absorption", absorption - absorbed);
         amount -= absorbed;
     }
 
     const float previous = getHealth();
-    mAttributes.setClamped(ATTRIBUTE_HEALTH, previous - amount);
+    getAttributes().setClamped(ATTRIBUTE_HEALTH, previous - amount);
     _healthChanged(previous);
     return getHealth();
 }
@@ -725,7 +910,7 @@ float Actor::heal(float amount, HealCause cause) {
             return getHealth();
     }
     const float previous = getHealth();
-    mAttributes.setClamped(ATTRIBUTE_HEALTH, previous + amount);
+    getAttributes().setClamped(ATTRIBUTE_HEALTH, previous + amount);
     _healthChanged(previous);
     if (sHealListener && getHealth() > previous)
         sHealListener(*this, getHealth() - previous, cause);

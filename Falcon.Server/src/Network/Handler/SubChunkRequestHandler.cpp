@@ -16,6 +16,8 @@
 #include <set>
 #include <string>
 #include <tuple>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -79,7 +81,13 @@ void SubChunkRequestHandler::handleRequest(ServerNetworkHandler &owner, ServerPl
     std::vector<SubChunkData> entries;
     entries.reserve(packet.mPositionOffsets.size());
     std::set<std::tuple<int32_t, int32_t, int32_t>> seen;
+    // a column asked section by section reads its stored block actors once
+    std::unordered_map<int64_t, std::vector<Tag>> storedBlockActors;
 
+    const auto *blockIds = owner.getCodecContext(id).getBlockNetworkIds();
+    const LevelChunk *previous = nullptr;
+    int32_t lowest = 0;
+    int32_t highest = 0;
     for (const Vector3i &offset: packet.mPositionOffsets) {
         if (!seen.emplace(offset.x, offset.y, offset.z).second)
             continue;
@@ -91,7 +99,7 @@ void SubChunkRequestHandler::handleRequest(ServerNetworkHandler &owner, ServerPl
             entry.mResult = SubChunkRequestResult::InvalidDimension;
             entry.mHeightMapType = HeightMapDataType::NoData;
             entry.mRenderHeightMapType = entry.mHeightMapType;
-            entries.push_back(entry);
+            entries.push_back(std::move(entry));
             continue;
         }
 
@@ -106,7 +114,7 @@ void SubChunkRequestHandler::handleRequest(ServerNetworkHandler &owner, ServerPl
             entry.mResult = SubChunkRequestResult::IndexOutOfBounds;
             entry.mHeightMapType = HeightMapDataType::NoData;
             entry.mRenderHeightMapType = entry.mHeightMapType;
-            entries.push_back(entry);
+            entries.push_back(std::move(entry));
             continue;
         }
 
@@ -120,7 +128,7 @@ void SubChunkRequestHandler::handleRequest(ServerNetworkHandler &owner, ServerPl
             entry.mResult = SubChunkRequestResult::ChunkNotFound;
             entry.mHeightMapType = HeightMapDataType::NoData;
             entry.mRenderHeightMapType = entry.mHeightMapType;
-            entries.push_back(entry);
+            entries.push_back(std::move(entry));
             continue;
         }
 
@@ -129,36 +137,51 @@ void SubChunkRequestHandler::handleRequest(ServerNetworkHandler &owner, ServerPl
             entry.mResult = SubChunkRequestResult::ChunkNotFound;
             entry.mHeightMapType = HeightMapDataType::NoData;
             entry.mRenderHeightMapType = entry.mHeightMapType;
-            entries.push_back(entry);
+            entries.push_back(std::move(entry));
             continue;
         }
 
         const int32_t baseY = LevelChunk::MIN_Y + index * 16;
-        entry.mHeightMapData = buildHeightMap(chunk->getTopBlockHeights(), baseY, entry.mHeightMapType);
+        // consecutive sections of a column share the surface, usually entirely above or below them
+        const auto &tops = chunk->getTopBlockHeights();
+        if (previous != chunk) {
+            previous = chunk;
+            const auto bounds = std::minmax_element(tops.begin(), tops.end());
+            lowest = *bounds.first;
+            highest = *bounds.second;
+        }
+        if (highest < baseY)
+            entry.mHeightMapType = HeightMapDataType::TooLow;
+        else if (lowest >= baseY + 16)
+            entry.mHeightMapType = HeightMapDataType::TooHigh;
+        else
+            entry.mHeightMapData = buildHeightMap(tops, baseY, entry.mHeightMapType);
         entry.mRenderHeightMapType = entry.mHeightMapType;
         entry.mRenderHeightMapData = entry.mHeightMapData;
 
         if (chunk->getSubChunk(index).isEmpty()) {
             entry.mResult = SubChunkRequestResult::SuccessAllAir;
-            entries.push_back(entry);
+            entries.push_back(std::move(entry));
             continue;
         }
 
         BlockActorStore &blockActors = level.getBlockActors();
         std::string blockEntities;
-        if (blockActors.isChunkLoaded(chunkX, chunkZ))
+        if (blockActors.isChunkLoaded(chunkX, chunkZ)) {
             blockEntities = blockActors.encodeSubChunkNetwork(chunkX, subChunkY, chunkZ);
-        else
-            blockEntities = BlockActorStore::encodeNetworkForSection(level.loadBlockEntities(chunkX, chunkZ),
-                                                                     subChunkY);
+        } else {
+            const auto stored = storedBlockActors.try_emplace(ChunkStreamHandler::packChunk(chunkX, chunkZ));
+            if (stored.second)
+                stored.first->second = level.loadBlockEntities(chunkX, chunkZ);
+            blockEntities = BlockActorStore::encodeNetworkForSection(stored.first->second, subChunkY);
+        }
 
         entry.mResult = SubChunkRequestResult::Success;
         entry.mHasData = true;
-        const BlockNetworkIdMap *blockIds = owner.getCodecContext(id).getBlockNetworkIds();
         entry.mData = (blockIds == nullptr ? chunk->encodeSubChunkNetwork(index)
                                            : chunk->encodeSubChunkNetwork(index, *blockIds))
                       + blockEntities;
-        entries.push_back(entry);
+        entries.push_back(std::move(entry));
     }
 
     // large requests split over several packets to bound each one

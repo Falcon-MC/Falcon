@@ -38,6 +38,7 @@ class ServerPlayer;
 class ServerActor;
 class CommandOrigin;
 class ScriptCustomCommand;
+class VirtualContainer;
 
 // what the running script may touch: early execution before startup ends, restricted inside before events
 enum class ScriptPrivilege { Normal, Early, Restricted };
@@ -147,6 +148,10 @@ public:
 
     bool isStable1() const {
         return mTrack == ScriptApiTrack::Stable1;
+    }
+
+    bool isBeta() const {
+        return mTrack == ScriptApiTrack::Beta;
     }
 
     ScriptPrivilege privilege() const {
@@ -544,13 +549,18 @@ public:
     // WorldSoundOptions, or PlayerSoundOptions without isBroadcast; an exception value when refused, undefined otherwise
     JSValue readSoundOptions(JSValueConst options, ScriptSoundOptions &read, bool world);
 
-    // the SoundInstance; recipient: Player.playSound's player, null for every player in the level
+    // the SoundInstance; recipient: Player.playSound's player, null for every player in the level; attached: the
+    // entity the sound follows, null for a sound that stays where it is
     JSValue playSound(Level &level, ServerPlayer *recipient, const std::string &eventId, const Vector3f &position,
-                      const ScriptSoundOptions &options);
+                      const ScriptSoundOptions &options, const ScriptEntityRef *attached = nullptr);
 
     JSValue soundDefinitionRegistry() const {
         return mSoundDefinitionRegistry;
     }
+
+    // a track played without fade, followed as a SoundInstance under the handle its music event carries;
+    // recipient: Player.playMusic's player, null for every player
+    JSValue playMusicInstance(ServerPlayer *recipient, const std::string &track, float volume, bool loop);
 
     JSValue lootTableManager() const {
         return mLootTableManager;
@@ -559,6 +569,21 @@ public:
     JSValue primitiveShapesManager() const {
         return mPrimitiveShapes;
     }
+
+    JSValue virtualContainerManager() const {
+        return mVirtualContainerManager;
+    }
+
+    // the VirtualContainer object the pack opened the container with, so its events hand out that same object
+    JSValue virtualContainerObject(const std::shared_ptr<VirtualContainer> &container);
+
+    void rememberVirtualContainer(const VirtualContainer *container, JSValueConst object);
+
+    // no screen shows it any more: the object is the pack's alone to keep
+    void forgetVirtualContainer(const VirtualContainer *container);
+
+    // VirtualContainerEventOptions: containers names it, or the options name none
+    bool acceptsVirtualContainer(JSValueConst options, const VirtualContainer &container);
 
     void emitProjectileHitBlock(ServerActor &projectile, int32_t x, int32_t y, int32_t z, const Vector3f &from,
                                 const Vector3f &to);
@@ -774,6 +799,8 @@ private:
 
     void _bindAimAssist();
 
+    void _bindVirtualContainers();
+
     void _runQueuedCommands();
 
     void _freeQueuedCommand(QueuedCommand &command);
@@ -891,6 +918,8 @@ private:
     JSValue mLootTableManager = JS_UNDEFINED;
     JSValue mSoundDefinitionRegistry = JS_UNDEFINED;
     JSValue mPrimitiveShapes = JS_UNDEFINED;
+    JSValue mVirtualContainerManager = JS_UNDEFINED;
+    std::unordered_map<const VirtualContainer *, JSValue> mVirtualContainerObjects;
     std::vector<std::shared_ptr<ScriptSoundState>> mTrackedSounds;
 
     std::unordered_map<std::string, std::vector<JSValue>> mSubscribers;

@@ -6,6 +6,8 @@
 #include "Server/ServerPaths.h"
 #include "World/Actor/ActorAttributes.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Level/Block/Actor/BlockActorStore.h"
+#include "World/Level/Block/Actor/ItemFrameBlockActor.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/BlockTickingQueue.h"
 #include "World/Level/Level.h"
@@ -73,19 +75,52 @@ namespace {
   }
 })JSON";
 
+    // from format 1.26.60 the component needs no experiment
+    const char *const RELEASED_WATCHER_BLOCK = R"JSON({
+  "format_version": "1.26.60",
+  "minecraft:block": {
+    "description": { "identifier": "test:released_watcher" },
+    "components": { "minecraft:neighbor_change": { "neighbor_directions": ["down"] } }
+  }
+})JSON";
+
     const char *const SCRIPT = R"JS(
-import { world, system, BlockComponentNamedTickEvent, BlockComponentNeighborChangedAfterEvent }
-    from "@minecraft/server";
+import { world, system, ItemStack, BlockComponentNamedTickEvent, BlockComponentNeighborChangedAfterEvent,
+    BlockItemFrameComponent, ItemFrameRotation } from "@minecraft/server";
 
 const r = {};
 const save = () => world.setDynamicProperty("blockbeta", JSON.stringify(r));
 const fail = (f) => { try { f(); return "ok"; } catch (e) { return e.name + ":" + e.message; } };
 
+system.afterEvents.scriptEventReceive.subscribe((event) => {
+    if (event.id !== "components:frame")
+        return;
+    const dimension = world.getDimension("overworld");
+    const frame = dimension.getBlock({ x: 6, y: 100, z: 6 }).getComponent("minecraft:item_frame");
+    frame.setFramedItem(new ItemStack("diamond", 5));
+    frame.setRotation(ItemFrameRotation.Clockwise90);
+    const held = frame.getFramedItem();
+    r.frame = [frame instanceof BlockItemFrameComponent, held.typeId, held.amount, frame.getRotation(),
+        BlockItemFrameComponent.componentId].join("|");
+    frame.setFramedItem(undefined);
+    r.frameCleared = String(frame.getFramedItem()) + "|" + frame.getRotation();
+    frame.setFramedItem(new ItemStack("apple"));
+    frame.dropFramedItem();
+    r.frameDropped = String(frame.getFramedItem()) + "|" + frame.getRotation();
+    const climb = (x, z) => {
+        const c = dimension.getBlock({ x, y: 100, z }).getComponent("climbable");
+        return c.canClimb + "/" + c.canHoldPositionWhileSneaking;
+    };
+    r.climb = [climb(7, 7), climb(8, 8), climb(9, 9),
+        String(dimension.getBlock({ x: 1, y: 100, z: 1 }).getComponent("item_frame"))].join("|");
+    save();
+});
+
 system.beforeEvents.startup.subscribe((event) => {
     event.blockComponentRegistry.registerCustomComponent("test:named", {
         onNamedTick(e) {
-            r.fired = (r.fired || "") + (system.currentTick - r.start) + ":" + e.isName("ping") + ":"
-                + e.isName("pong") + ":" + e.block.typeId + ":" + (e instanceof BlockComponentNamedTickEvent) + ";";
+            r.fired = (r.fired || "") + (system.currentTick - r.start) + ":" + e.name + ":" + e.isMine() + ":"
+                + e.block.typeId + ":" + (e instanceof BlockComponentNamedTickEvent) + ";";
             save();
         },
     });
@@ -116,8 +151,10 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         fail(() => block.scheduleNamedTick("ok", 0)), fail(() => block.scheduleNamedTick("gone", 2)),
         fail(() => block.scheduleNamedTick("gone", 2)), fail(() => block.scheduleNamedTick("full", 2)),
         fail(() => block.scheduleNamedTick(1, 2))].join("|");
-    block.removeScheduledNamedTick("gone");
-    r.removed = block.hasScheduledNamedTick("gone");
+    const ticks = () => block.getAllScheduledNamedTicks().map((t) => t.eventName + "@" + t.tickDelay).join(",");
+    r.listed = block.getScheduledNamedTickCount() + ":" + ticks();
+    block.removeScheduledNamedTicks("gone");
+    r.removed = block.hasScheduledNamedTick("gone") + ":" + block.getScheduledNamedTickCount() + ":" + ticks();
     save();
 });
 )JS";
@@ -164,6 +201,14 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         });
         require(order == "b@12:pack:17,-60,33;", "the restored events did not shift to the new clock: " + order);
         require(restored.has(at, "pack", "a") && !restored.has(at, "other", "a"), "the namespace was not kept");
+
+        // the count takes every pack's events, the list only the asking pack's, never under one tick away
+        require(restored.schedule(at, "test:timer", "other", "c", 12, 20) == NamedTickQueue::Result::Scheduled,
+                "an event of a second namespace was refused");
+        const auto listed = restored.list(at, "pack", 15);
+        require(restored.count(at) == 2 && listed.size() == 1 && listed[0].first == "a" && listed[0].second == 2,
+                "the count or the list of the restored events is wrong");
+        require(restored.list(at, "pack", 40)[0].second == 1, "an overdue event lists under one tick");
         require(NamedTickQueue::hashNamespace("") == 0x811C9DC5u && NamedTickQueue::hashNamespace("a") == 0xE40C292Cu,
                 "the namespace hash is not 32-bit FNV-1a");
     }
@@ -181,17 +226,20 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         return player;
     }
 
-    // without upcoming_creator_features the game rejects a block using minecraft:neighbor_change
+    // before format 1.26.60 the game rejects a block using minecraft:neighbor_change without the experiment
     void checkNeighborChangeNeedsExperiment(const std::filesystem::path &directory) {
         const std::filesystem::path packs = directory / "gated";
         writePack(packs, "gated", "");
         writeFile(packs / "gated" / "blocks" / "watcher.json", WATCHER_BLOCK);
+        writeFile(packs / "gated" / "blocks" / "released_watcher.json", RELEASED_WATCHER_BLOCK);
         ServerNetworkHandler probe("Script block beta gate", "", 1);
         BehaviorPackManager manager;
         manager.discover(packs.string());
         CustomContentRegistry &registry = CustomContentRegistry::getInstance();
         registry.load(manager, probe.getItemDefinitions(), probe.getBlockDefinitions());
         require(registry.findBlock("test:watcher") == nullptr, "a neighbor_change block loaded without the experiment");
+        require(registry.neighborDirectionsOf("test:released_watcher") == (1 << 0),
+                "a 1.26.60 neighbor_change block needed the experiment or lost its directions");
         registry.reset();
         registry.setUpcomingCreatorFeatures(true);
         registry.load(manager, probe.getItemDefinitions(), probe.getBlockDefinitions());
@@ -208,6 +256,10 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         writePack(packs, "blockbeta", SCRIPT);
         writeFile(packs / "blockbeta" / "blocks" / "timer.json", TIMER_BLOCK);
         writeFile(packs / "blockbeta" / "blocks" / "watcher.json", WATCHER_BLOCK);
+        // holding still while sneaking, without climbing
+        writeFile(packs / "blockbeta" / "blocks" / "climb.json",
+                  R"({"format_version": "1.26.70", "minecraft:block": {"description": {"identifier": "test:climb"},)"
+                  R"( "components": {"minecraft:climbable": {"can_hold_position_while_sneaking": true}}}})");
         CustomContentRegistry::getInstance().setUpcomingCreatorFeatures(true);
 
         ServerNetworkHandler owner("Script block beta", "", 1);
@@ -228,6 +280,11 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         level.setActiveColumns({BlockTickingQueue::column(0, 0)});
         ServerPlayer &player = addPlayer(owner, level, "Alex", Vector3f(0.5f, 100.0f, 0.5f));
         level.setBlock(Vector3i(1, 100, 1), BlockState("test:timer"), false);
+        level.setBlock(Vector3i(6, 100, 6), BlockState("minecraft:frame"), false);
+        level.getBlockActors().getOrCreate<ItemFrameBlockActor>(Vector3i(6, 100, 6));
+        level.setBlock(Vector3i(7, 100, 7), BlockState("test:climb"), false);
+        level.setBlock(Vector3i(8, 100, 8), BlockState("minecraft:ladder"), false);
+        level.setBlock(Vector3i(9, 100, 9), BlockState("minecraft:stone"), false);
         engine.tick(0);
         engine.onEntityHitBlock(player, Vector3i(1, 100, 1), 1);
 
@@ -256,9 +313,20 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
                "Error:The scheduled event name is invalid.|Error:The scheduled event name is invalid.|"
                "ArgumentOutOfBoundsError:|ok|ok|Error:A block cannot have more than four scheduled events.|"
                "TypeError:Native type conversion failed.");
-        expect(*r, "removed", "false");
+        // both "gone" events leave at once; the fifth one was refused
+        expect(*r, "listed", "4:gone@2,gone@2,ping@3,pong@5");
+        expect(*r, "removed", "false:2:ping@3,pong@5");
         expect(*r, "hit", "test:timer:test:timer:Up");
-        expect(*r, "fired", "3:true:false:test:timer:true;5:false:true:test:timer:true;");
+
+        const size_t itemsBefore = owner.getItemEntities().size();
+        engine.emitScriptEvent("components:frame", "");
+        const std::unique_ptr<json::Value> components = result(owner);
+        expect(*components, "frame", "true|minecraft:diamond|1|Clockwise90|minecraft:item_frame");
+        expect(*components, "frameCleared", "undefined|Clockwise90");
+        expect(*components, "frameDropped", "undefined|None");
+        require(owner.getItemEntities().size() == itemsBefore + 1, "dropFramedItem did not drop the apple");
+        expect(*components, "climb", "false/true|true/true|false/false|undefined");
+        expect(*r, "fired", "3:ping:true:test:timer:true;5:pong:true:test:timer:true;");
     }
 }
 

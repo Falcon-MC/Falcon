@@ -19,8 +19,14 @@ using namespace PlacementHelpers;
 namespace {
     const char *STABILITY_CHECK = "stability_check";
     const char *STABILITY = "stability";
+    const char *BOTTOM = "bottom";
     const int UNSTABLE_STABILITY = 7;
     const float SUPPORT_EPSILON = 0.000001f;
+
+    // the game draws the bottom frame over a block that neither supports it nor is scaffolding
+    bool showsBottom(const BlockState &below, const std::string &identifier) {
+        return below.mName != identifier && !DecorationSupport::isSolid(below);
+    }
 }
 
 bool ScaffoldingBlock::matches(const std::string &identifier) {
@@ -64,14 +70,14 @@ bool ScaffoldingBlock::canPlaceAt(Level &level, const Vector3i &position, int bl
 void ScaffoldingBlock::onPlacing(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                  BlockState &state) const {
     (void) owner;
-    (void) level;
-    (void) position;
 
     if (!state.mStates.contains(STABILITY_CHECK))
         return;
 
     Tag states = state.mStates;
     states.putByte(STABILITY_CHECK, 1);
+    if (states.contains(BOTTOM))
+        states.putByte(BOTTOM, showsBottom(belowOf(level, position), state.mName) ? 1 : 0);
     state = BlockState(state.mName, states);
 }
 
@@ -82,14 +88,26 @@ void ScaffoldingBlock::onNeighbourChanged(ServerNetworkHandler &owner, Level &le
     if (!state.mStates.contains(STABILITY))
         return;
 
-    if (DecorationSupport::isSolid(belowOf(level, position))) {
-        if (state.mStates.getInt(STABILITY, 0) == 0 && state.mStates.getByte(STABILITY_CHECK, 0) == 0)
+    const BlockState below = belowOf(level, position);
+    const bool hasBottom = state.mStates.contains(BOTTOM);
+    const bool bottom = showsBottom(below, state.mName);
+    const bool bottomChanged = hasBottom && (state.mStates.getByte(BOTTOM, 0) != 0) != bottom;
+    const auto store = [&](int stability) {
+        Tag states = state.mStates;
+        states.putInt(STABILITY, stability);
+        states.putByte(STABILITY_CHECK, 0);
+        if (hasBottom)
+            states.putByte(BOTTOM, bottom ? 1 : 0);
+        level.setBlock(position, BlockState(state.mName, states),
+                       bottomChanged && level.derivedStatesUpdateNeighbours());
+    };
+
+    if (DecorationSupport::isSolid(below)) {
+        if (state.mStates.getInt(STABILITY, 0) == 0 && state.mStates.getByte(STABILITY_CHECK, 0) == 0
+            && !bottomChanged)
             return;
 
-        Tag states = state.mStates;
-        states.putInt(STABILITY, 0);
-        states.putByte(STABILITY_CHECK, 0);
-        level.setBlock(position, BlockState(state.mName, states), false);
+        store(0);
         return;
     }
 
@@ -114,13 +132,11 @@ void ScaffoldingBlock::onNeighbourChanged(ServerNetworkHandler &owner, Level &le
         return;
     }
 
-    if (state.mStates.getInt(STABILITY, 0) == stability && state.mStates.getByte(STABILITY_CHECK, 0) == 0)
+    if (state.mStates.getInt(STABILITY, 0) == stability && state.mStates.getByte(STABILITY_CHECK, 0) == 0
+        && !bottomChanged)
         return;
 
-    Tag states = state.mStates;
-    states.putInt(STABILITY, stability);
-    states.putByte(STABILITY_CHECK, 0);
-    level.setBlock(position, BlockState(state.mName, states), false);
+    store(stability);
 }
 
 bool ScaffoldingBlock::getMoverCollisionShapes(const BlockState &state, const Vector3i &position,

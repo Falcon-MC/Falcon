@@ -13,11 +13,12 @@ namespace ScriptRayQueries {
     // a BlockFilter: include and exclude types, tags and permutations
     bool blockPassesFilter(JSContext *ctx, const BlockState &state, JSValueConst filter);
 
-    // a BlockRaycastHit, undefined without a hit
+    // a BlockRaycastHit, undefined without a hit; an exception for a maxDistance outside the int range
+    // search: BlockSearchOptions of getBlockAbove and getBlockBelow, which ignore usePreciseRaycast
     JSValue blockFromRay(JSContext *ctx, Level &level, const Vector3f &origin, const Vector3f &direction,
-                         JSValueConst options);
+                         JSValueConst options, bool search = false);
 
-    // EntityRaycastHit[] nearest first; except: the entity casting it
+    // EntityRaycastHit[] nearest first, or the maxDistance exception; except: the entity casting it
     JSValue entitiesFromRay(JSContext *ctx, Level &level, const Vector3f &origin, const Vector3f &direction,
                             JSValueConst options, const Actor *except);
 }

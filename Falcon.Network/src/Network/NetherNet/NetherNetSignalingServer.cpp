@@ -60,6 +60,8 @@ namespace nethernet {
     namespace {
 
         thread_local std::string gRequestHeaders;
+        // the peer of the socket this thread serves
+        thread_local std::string gRequestAddress;
 
         // clears the headers of the request when its handling ends, whichever way it ends
         struct RequestHeadersScope {
@@ -653,6 +655,7 @@ namespace nethernet {
             }
 
             std::thread([this, client, address]() {
+                gRequestAddress = address;
                 _handleClient((long long) client);
                 FALCON_SIGNALING_CLOSE_SOCKET(client);
                 _releaseSlot(address);
@@ -788,6 +791,10 @@ namespace nethernet {
         return gRequestHeaders;
     }
 
+    const std::string &SignalingServer::currentRequestAddress() {
+        return gRequestAddress;
+    }
+
     std::vector<std::string> SignalingServer::currentRequestHostAddresses() {
         static const size_t MAX_ADDRESSES = 4;
         std::vector<std::string> addresses;
@@ -819,12 +826,27 @@ namespace nethernet {
         if (host.empty())
             return addresses;
 
+        // the header is the client's to write: only what can be a host name or an address reaches the resolver
+        static const size_t MAX_HOST_LENGTH = 253;
+        if (host.size() > MAX_HOST_LENGTH)
+            return addresses;
+        for (const char c: host) {
+            if (!isalnum((unsigned char) c) && c != '.' && c != '-' && c != '_' && c != ':')
+                return addresses;
+        }
+
         addrinfo hints{};
         hints.ai_family = AF_UNSPEC;
         hints.ai_socktype = SOCK_DGRAM;
+        // an address is read as it is, without a lookup
+        hints.ai_flags = AI_NUMERICHOST;
         addrinfo *results = nullptr;
-        if (getaddrinfo(host.c_str(), nullptr, &hints, &results) != 0 || results == nullptr)
-            return addresses;
+        if (getaddrinfo(host.c_str(), nullptr, &hints, &results) != 0 || results == nullptr) {
+            hints.ai_flags = 0;
+            results = nullptr;
+            if (getaddrinfo(host.c_str(), nullptr, &hints, &results) != 0 || results == nullptr)
+                return addresses;
+        }
 
         for (addrinfo *entry = results; entry != nullptr && addresses.size() < MAX_ADDRESSES; entry = entry->ai_next) {
             char text[INET6_ADDRSTRLEN] = {};

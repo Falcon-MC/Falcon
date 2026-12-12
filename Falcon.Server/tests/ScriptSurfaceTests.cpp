@@ -130,7 +130,7 @@ console.warn("surface:" + JSON.stringify(missing));
         std::vector<ScriptModuleVersion> all;
         for (int minor = 0; minor <= 19; ++minor)
             all.push_back({"@minecraft/server", "1." + std::to_string(minor) + ".0", ScriptApiTrack::Stable1, minor});
-        for (int minor = 0; minor <= 11; ++minor)
+        for (int minor = 0; minor <= 12; ++minor)
             all.push_back({"@minecraft/server", "2." + std::to_string(minor) + ".0", ScriptApiTrack::Stable2, minor});
         return all;
     }
@@ -157,6 +157,8 @@ console.warn("surface:" + JSON.stringify(missing));
         auto report = std::make_shared<ReportEndPoint>();
         BedrockLog::addEndPoint(report);
         ServerNetworkHandler owner("Script surface", "", 1);
+        // Dimension.poiManager only exists under the Poi experiment
+        owner.getLevel().setExperiments({"epoi"});
         ScriptEngine &engine = owner.getScriptEngine();
         engine.bindHost(owner);
         BehaviorPackManager manager;

@@ -4,7 +4,13 @@
 #include "World/Level/LevelGen/ChunkGenerator.h"
 #include "World/Level/LevelGen/DimensionFactory.h"
 #include "World/Level/LevelGen/GeneratorChunkSource.h"
+#include "World/Level/LevelGen/Overworld/OverworldGenerator.h"
+#include "World/Level/LevelGen/Overworld/OverworldGeneratorConstants.h"
+#include "World/Level/LevelGen/Overworld/OverworldNoiseHolder.h"
+#include "World/Level/LevelGen/Overworld/Terrain/OverworldAquifer.h"
+#include "World/Level/LevelGen/Overworld/Terrain/OverworldClimate.h"
 
+#include <array>
 #include <cstdint>
 #include <iostream>
 #include <stdexcept>
@@ -22,6 +28,96 @@ namespace {
 
     uint64_t mix(uint64_t hash, uint64_t value) {
         return hash ^ (value + 0x9e3779b97f4a7c15ull + (hash << 6) + (hash >> 2));
+    }
+
+    void paletteGrowth() {
+        PaletteIndices indices;
+        indices.assign(SubChunk::BLOCK_COUNT, 0);
+        std::vector<uint16_t> expected(SubChunk::BLOCK_COUNT, 0);
+        for (uint32_t bits: {1u, 2u, 4u, 8u, 16u}) {
+            const uint32_t mask = (1u << bits) - 1;
+            indices.set(0, (uint16_t) mask);
+            expected[0] = (uint16_t) mask;
+            for (size_t i = 0; i < expected.size(); ++i) {
+                require(indices[i] == expected[i], "Growing the palette changed a previous block");
+                expected[i] = (uint16_t) ((i * 43 + i / 7) & mask);
+                indices.set(i, expected[i]);
+            }
+        }
+    }
+
+    void terrainColumnWrites() {
+        const BlockState stone("minecraft:stone");
+        const BlockState dirt("minecraft:dirt");
+        const BlockState air("minecraft:air");
+        const std::array<const BlockState *, 8> states = {&air, &stone, &stone, nullptr, &dirt, &dirt, &stone, &air};
+        LevelChunk single(0, 0);
+        LevelChunk batch(0, 0);
+        for (int y: {-64, -56, -8, 0, 8, 13, 312}) {
+            single.setBlock(3, y + 3, 5, dirt);
+            batch.setBlock(3, y + 3, 5, dirt);
+            for (int i = 0; i < 8; ++i) {
+                if (states[i] != nullptr)
+                    single.setBlock(3, y + i, 5, *states[i]);
+            }
+            batch.setBlockColumn(3, y, 5, states);
+            require(single.encodeNetwork() == batch.encodeNetwork(), "Column writes changed the network palette");
+            require(single.getNetworkRevision() == batch.getNetworkRevision(), "Column writes changed the revision");
+        }
+
+        std::vector<ChunkWrite> writes;
+        batch.setWriteLog(&writes);
+        batch.setBlockColumn(1, 0, 0, states);
+        batch.setWriteLog(nullptr);
+        require(writes.size() == 7 && writes[3].mIndex == (uint32_t) (1 | (4 - LevelChunk::MIN_Y) << 8),
+                "Column writes changed the decoration log");
+    }
+
+    void aquiferCellTransitions() {
+        const OverworldNoiseHolder noise(SEED);
+        const OverworldAquiferNoises sources(noise.getNoiseFactory());
+        const OverworldClimate climate(noise.getNoiseFactory());
+        OverworldAquifer shared(sources, climate, OverworldGeneratorConstants::SEA_LEVEL);
+        for (int x: {-12, -11, -10, 4, 5, 6, -11}) {
+            for (int z: {4, 5, 6, -12, -11, -10}) {
+                for (int y: {-54, -50, -49, -48, -14, -13, -12, -2, -1, 0, 10, 11, 12}) {
+                    OverworldAquifer fresh(sources, climate, OverworldGeneratorConstants::SEA_LEVEL);
+                    const auto expected = fresh.compute(x, y, z);
+                    const auto actual = shared.compute(x, y, z);
+                    require(actual.mFluidLevel == expected.mFluidLevel && actual.mLava == expected.mLava
+                                    && actual.mDensity == expected.mDensity,
+                            "Reusing aquifer candidates changed the fluid or density");
+                }
+            }
+        }
+    }
+
+    class EagerOverworld final : public OverworldGenerator {
+    public:
+        using OverworldGenerator::OverworldGenerator;
+
+        bool canDeferStructureNeighbours() const override {
+            return false;
+        }
+    };
+
+    void structureNeighbours() {
+        const OverworldGenerator deferred(SEED);
+        const EagerOverworld eager(SEED);
+        TerrainCache first(deferred);
+        TerrainCache second(eager);
+        GeneratorChunkSource a(SEED, DimensionType::Overworld, first);
+        GeneratorChunkSource b(SEED, DimensionType::Overworld, second);
+        for (int x = -2; x <= 2; ++x) {
+            std::vector<Tag> actorsA, actorsB, entitiesA, entitiesB;
+            const LevelChunk chunkA = a.generate(x, -1, actorsA, entitiesA);
+            const LevelChunk chunkB = b.generate(x, -1, actorsB, entitiesB);
+            require(chunkA.encodeNetwork() == chunkB.encodeNetwork() && actorsA == actorsB && entitiesA == entitiesB
+                            && chunkA.getStructureBounds().save() == chunkB.getStructureBounds().save()
+                            && chunkA.getPendingTicks() == chunkB.getPendingTicks(),
+                    "Deferring structure neighbours changed a generated chunk");
+        }
+        require(first.getTerrainGenerations() < second.getTerrainGenerations(), "Unused neighbours were generated");
     }
 
     // every block of the area, each chunk with every decoration reaching it
@@ -69,6 +165,10 @@ int main() {
     try {
         BlockPaletteRegistry::getInstance().initialize();
         BiomeChunkGenDataRegistry::initialize();
+        paletteGrowth();
+        terrainColumnWrites();
+        aquiferCellTransitions();
+        structureNeighbours();
         cachesKeepTheWorld();
         std::cout << "generation cache checks passed\n";
     } catch (const std::exception &error) {

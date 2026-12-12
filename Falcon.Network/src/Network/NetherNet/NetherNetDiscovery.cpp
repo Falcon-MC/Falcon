@@ -5,6 +5,7 @@
 #include <ws2tcpip.h>
 #else
 
+#include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/select.h>
@@ -17,6 +18,7 @@
 #include "Core/Json/Json.h"
 #include "Core/Utility/BinaryStream.h"
 #include "Core/Utility/ReadOnlyBinaryStream.h"
+#include "Network/NetherNet/NetherNetLanPackets.h"
 #include "Network/NetherNet/NetherNetSignal.h"
 
 #include <cstring>
@@ -44,12 +46,7 @@ namespace nethernet {
         const uint16_t DISCOVERY_PORT = 7551;
         const uint64_t APPLICATION_ID = 0xdeadbeefull;
         const size_t CHECKSUM_LENGTH = 32;
-        const size_t HEADER_PADDING = 8;
-        const size_t MAX_LAN_SIGNAL_LENGTH = 1140;
-
-        const uint16_t PACKET_REQUEST = 0x00;
-        const uint16_t PACKET_RESPONSE = 0x01;
-        const uint16_t PACKET_MESSAGE = 0x02;
+        const size_t MAX_LAN_SIGNAL_LENGTH = lan::MAX_MESSAGE_LENGTH;
 
         std::string toHex(const std::string &data) {
             static const char digits[] = "0123456789abcdef";
@@ -228,46 +225,60 @@ namespace nethernet {
 
     namespace {
 
-        std::string marshal(uint16_t packetId, uint64_t senderId, const std::string &payloadBytes) {
-            BinaryStream body;
-            body.putLShort(packetId);
-            body.putLLong(senderId);
-            body.put(std::string(HEADER_PADDING, '\0'));
-            body.put(payloadBytes);
-
-            const std::string buffer = body.getBuffer();
-
-            BinaryStream framed;
-            framed.putLShort((uint16_t) (buffer.size() + 2));
-            framed.put(buffer);
-
-            const std::string payload = framed.getBuffer();
-            return DiscoveryCrypto::checksum(payload) + DiscoveryCrypto::encrypt(payload);
+        std::string seal(const std::string &frame) {
+            return DiscoveryCrypto::checksum(frame) + DiscoveryCrypto::encrypt(frame);
         }
 
-        bool unmarshal(const std::string &bytes, uint16_t &packetId, uint64_t &senderId, std::string &payloadOut) {
+        // the frame inside a datagram, with its header read; false for one that doesn't check out
+        bool open(const std::string &bytes, std::string &frame, lan::Header &header) {
             if (bytes.size() < CHECKSUM_LENGTH)
                 return false;
 
-            std::string payload;
-            if (!DiscoveryCrypto::decrypt(bytes.substr(CHECKSUM_LENGTH), payload))
+            if (!DiscoveryCrypto::decrypt(bytes.substr(CHECKSUM_LENGTH), frame))
                 return false;
 
-            if (DiscoveryCrypto::checksum(payload) != bytes.substr(0, CHECKSUM_LENGTH))
+            if (DiscoveryCrypto::checksum(frame) != bytes.substr(0, CHECKSUM_LENGTH))
                 return false;
 
-            try {
-                ReadOnlyBinaryStream stream(payload);
-                stream.getLShort();
-                packetId = stream.getLShort();
-                senderId = stream.getLLong();
-                stream.get(HEADER_PADDING);
-                payloadOut = stream.getRemaining();
-            } catch (const std::exception &) {
-                return false;
+            // the game drops a version it doesn't know
+            return lan::readHeader(frame, header) && header.mVersion <= lan::MAX_VERSION;
+        }
+
+        bool sendFrame(long long socket, const std::string &frame, const std::string &address) {
+            const std::string datagram = seal(frame);
+            return sendto((FalconDiscoverySocket) socket, datagram.data(), (int) datagram.size(), 0,
+                          (const struct sockaddr *) address.data(), (socklen_t) address.size())
+                   == (long long) datagram.size();
+        }
+
+        // how long the socket may wait: until the next repeat of a reliable signal, a quarter second at most
+        struct timeval waitFor(const ReliableSignals &reliable) {
+            auto wait = std::chrono::microseconds(250000);
+            ReliableSignals::Clock::time_point next;
+            if (reliable.nextRepeat(next)) {
+                const auto until = std::chrono::duration_cast<std::chrono::microseconds>(
+                        next - ReliableSignals::Clock::now());
+                wait = std::max(std::chrono::microseconds(1000), std::min(wait, until));
             }
+            struct timeval timeout;
+            timeout.tv_sec = 0;
+            timeout.tv_usec = (long) wait.count();
+            return timeout;
+        }
 
-            return true;
+        void repeat(long long socket, ReliableSignals &reliable) {
+            for (const ReliableSignals::Repeat &signal: reliable.due(ReliableSignals::Clock::now()))
+                sendFrame(socket, signal.mFrame, signal.mAddress);
+        }
+
+        std::string senderAddress(const void *from) {
+            const struct sockaddr *address = (const struct sockaddr *) from;
+            char text[INET6_ADDRSTRLEN] = {0};
+            if (address->sa_family == AF_INET)
+                inet_ntop(AF_INET, &((const struct sockaddr_in *) from)->sin_addr, text, sizeof(text));
+            else if (address->sa_family == AF_INET6)
+                inet_ntop(AF_INET6, &((const struct sockaddr_in6 *) from)->sin6_addr, text, sizeof(text));
+            return text;
         }
 
     }
@@ -344,15 +355,14 @@ namespace nethernet {
         std::vector<char> buffer(65535);
 
         while (mRunning.load()) {
-            struct timeval timeout;
-            timeout.tv_sec = 0;
-            timeout.tv_usec = 250000;
+            struct timeval timeout = waitFor(mReliable);
 
             fd_set readable;
             FD_ZERO(&readable);
             FD_SET((FalconDiscoverySocket) mSocket, &readable);
 
             const int ready = select((int) mSocket + 1, &readable, nullptr, nullptr, &timeout);
+            repeat(mSocket, mReliable);
             if (ready <= 0)
                 continue;
 
@@ -389,30 +399,42 @@ namespace nethernet {
     }
 
     void DiscoveryListener::_handleDatagram(const std::string &buffer, const void *from, unsigned int fromLength) {
-        uint16_t packetId = 0;
-        uint64_t senderId = 0;
-        std::string payload;
-
-        if (!unmarshal(buffer, packetId, senderId, payload))
+        std::string frame;
+        lan::Header header;
+        if (!open(buffer, frame, header) || header.mSenderId == mNetworkId)
             return;
 
-        if (senderId == mNetworkId)
-            return;
-
-        if (packetId == PACKET_REQUEST) {
-            _sendResponse(from, fromLength);
+        const std::string address((const char *) from, fromLength);
+        if (header.mPacketId == lan::PACKET_RELIABLE || header.mPacketId == lan::PACKET_ACKNOWLEDGEMENT) {
+            std::string acknowledgement;
+            uint64_t recipientId = 0;
+            std::string data;
+            const bool fresh = mReliable.receive(frame, address, ReliableSignals::Clock::now(), acknowledgement,
+                                                 recipientId, data);
+            if (!acknowledgement.empty())
+                sendFrame(mSocket, acknowledgement, address);
+            if (fresh)
+                _handleSignal(header.mSenderId, header.mVersion, recipientId, data, from, fromLength);
             return;
         }
 
-        if (packetId != PACKET_MESSAGE)
+        if (header.mPacketId == lan::PACKET_REQUEST) {
+            _sendResponse(header.mVersion, from, fromLength);
+            return;
+        }
+
+        if (header.mPacketId != lan::PACKET_MESSAGE)
             return;
 
-        try {
-            uint64_t recipientId = 0;
-            std::string data;
-            if (!readLanMessage(payload, recipientId, data))
-                return;
+        uint64_t recipientId = 0;
+        std::string data;
+        if (readLanMessage(frame.substr(lan::HEADER_LENGTH), recipientId, data))
+            _handleSignal(header.mSenderId, header.mVersion, recipientId, data, from, fromLength);
+    }
 
+    void DiscoveryListener::_handleSignal(uint64_t senderId, uint64_t version, uint64_t recipientId,
+                                          const std::string &data, const void *from, unsigned int fromLength) {
+        try {
             if (recipientId != mNetworkId || data.empty() || data == "Ping")
                 return;
 
@@ -431,34 +453,39 @@ namespace nethernet {
             const size_t answerBudget = MAX_LAN_SIGNAL_LENGTH - response.toString().size();
             int errorCode = 0;
             if (!mOfferHandler(signal.mNetworkID, signal.mData, response.mData, errorCode, isLocalAddress(from),
-                               answerBudget))
+                               answerBudget, senderAddress(from)))
                 return;
 
-            _sendMessage(senderId, response.toString(), from, fromLength);
+            _sendMessage(senderId, version, response.toString(), from, fromLength);
         } catch (const std::exception &) {
         }
     }
 
-    void DiscoveryListener::_sendResponse(const void *from, unsigned int fromLength) {
+    // a client before 26.70 knows neither the version nor the reliable packets: each peer gets its own version back
+    void DiscoveryListener::_sendResponse(uint64_t version, const void *from, unsigned int fromLength) {
         BinaryStream payload;
         const std::string application = mServerData().encode();
         const std::string hex = toHex(application);
         putLengthPrefixedBytes(payload, hex);
 
-        const std::string datagram = marshal(PACKET_RESPONSE, mNetworkId, payload.getBuffer());
-        sendto((FalconDiscoverySocket) mSocket, datagram.data(), (int) datagram.size(), 0,
-               (const struct sockaddr *) from, (socklen_t) fromLength);
+        sendFrame(mSocket, lan::frame(lan::PACKET_RESPONSE, mNetworkId, version, payload.getBuffer()),
+                  std::string((const char *) from, fromLength));
     }
 
-    void DiscoveryListener::_sendMessage(uint64_t recipientId, const std::string &signalData,
+    void DiscoveryListener::_sendMessage(uint64_t recipientId, uint64_t version, const std::string &signalData,
                                          const void *from, unsigned int fromLength) {
-        BinaryStream payload;
-        payload.putLLong(recipientId);
-        putLengthPrefixedBytes(payload, signalData);
+        const std::string address((const char *) from, fromLength);
+        if (version < lan::VERSION) {
+            sendFrame(mSocket, lan::messageFrame(mNetworkId, version, recipientId, signalData), address);
+            return;
+        }
 
-        const std::string datagram = marshal(PACKET_MESSAGE, mNetworkId, payload.getBuffer());
-        sendto((FalconDiscoverySocket) mSocket, datagram.data(), (int) datagram.size(), 0,
-               (const struct sockaddr *) from, (socklen_t) fromLength);
+        std::string frame;
+        if (!mReliable.send(mNetworkId, recipientId, signalData, address, ReliableSignals::Clock::now(), frame)) {
+            LOG_WARN(LogAreaID::Network, "Too many LAN signals wait for an acknowledgement, dropping an answer");
+            return;
+        }
+        sendFrame(mSocket, frame, address);
     }
 
     namespace {
@@ -639,6 +666,7 @@ namespace nethernet {
         }
 
         std::string address;
+        uint64_t version = 0;
 
         {
             std::lock_guard<std::mutex> lock(mAddressMutex);
@@ -650,17 +678,20 @@ namespace nethernet {
             }
 
             address = it->second.mAddress;
+            version = it->second.mVersion;
         }
 
-        BinaryStream payload;
-        payload.putLLong(recipientId);
-        putLengthPrefixedBytes(payload, signal.toString());
+        // a 26.70 host takes the signal reliably; an older one only knows the plain message
+        std::string frame;
+        if (version < lan::VERSION) {
+            frame = lan::messageFrame(mNetworkId, version, recipientId, signal.toString());
+        } else if (!mReliable.send(mNetworkId, recipientId, signal.toString(), address,
+                                   ReliableSignals::Clock::now(), frame)) {
+            outError = "too many LAN discovery messages wait for an acknowledgement";
+            return false;
+        }
 
-        const std::string datagram = marshal(PACKET_MESSAGE, mNetworkId, payload.getBuffer());
-        const long long sent = sendto((FalconDiscoverySocket) mSocket, datagram.data(), (int) datagram.size(), 0,
-                                      (const struct sockaddr *) address.data(), (socklen_t) address.size());
-
-        if (sent != (long long) datagram.size()) {
+        if (!sendFrame(mSocket, frame, address)) {
             outError = "could not send the LAN discovery message";
             return false;
         }
@@ -675,9 +706,8 @@ namespace nethernet {
         address.sin_addr.s_addr = htonl(INADDR_BROADCAST);
         address.sin_port = htons(DISCOVERY_PORT);
 
-        const std::string datagram = marshal(PACKET_REQUEST, mNetworkId, std::string());
-        sendto((FalconDiscoverySocket) mSocket, datagram.data(), (int) datagram.size(), 0,
-               (const struct sockaddr *) &address, (socklen_t) sizeof(address));
+        sendFrame(mSocket, lan::frame(lan::PACKET_REQUEST, mNetworkId, lan::VERSION, std::string()),
+                  std::string((const char *) &address, sizeof(address)));
     }
 
     void DiscoveryDialer::_run() {
@@ -704,15 +734,14 @@ namespace nethernet {
                 _broadcastRequest();
             }
 
-            struct timeval timeout;
-            timeout.tv_sec = 0;
-            timeout.tv_usec = 250000;
+            struct timeval timeout = waitFor(mReliable);
 
             fd_set readable;
             FD_ZERO(&readable);
             FD_SET((FalconDiscoverySocket) mSocket, &readable);
 
             const int ready = select((int) mSocket + 1, &readable, nullptr, nullptr, &timeout);
+            repeat(mSocket, mReliable);
             if (ready <= 0)
                 continue;
 
@@ -730,27 +759,24 @@ namespace nethernet {
     }
 
     void DiscoveryDialer::_handleDatagram(const std::string &buffer, const void *from, unsigned int fromLength) {
-        uint16_t packetId = 0;
-        uint64_t senderId = 0;
-        std::string payload;
-
-        if (!unmarshal(buffer, packetId, senderId, payload))
+        std::string frame;
+        lan::Header header;
+        if (!open(buffer, frame, header) || header.mSenderId == mNetworkId)
             return;
 
-        if (senderId == mNetworkId)
-            return;
-
+        const std::string address((const char *) from, fromLength);
         {
             std::lock_guard<std::mutex> lock(mAddressMutex);
 
-            Address &address = mAddresses[senderId];
-            address.mAddress.assign((const char *) from, fromLength);
-            address.mLastSeen = std::chrono::steady_clock::now();
+            Address &known = mAddresses[header.mSenderId];
+            known.mAddress = address;
+            known.mVersion = header.mVersion;
+            known.mLastSeen = std::chrono::steady_clock::now();
         }
 
         try {
-            if (packetId == PACKET_RESPONSE) {
-                ReadOnlyBinaryStream stream(payload);
+            if (header.mPacketId == lan::PACKET_RESPONSE) {
+                ReadOnlyBinaryStream stream(frame.substr(lan::HEADER_LENGTH));
                 const std::string hex = getLengthPrefixedBytes(stream);
 
                 std::string application;
@@ -758,17 +784,24 @@ namespace nethernet {
                     return;
 
                 std::lock_guard<std::mutex> lock(mAddressMutex);
-                mResponses[senderId] = std::move(application);
+                mResponses[header.mSenderId] = std::move(application);
                 return;
             }
 
-            if (packetId != PACKET_MESSAGE)
-                return;
-
             uint64_t recipientId = 0;
             std::string data;
-            if (!readLanMessage(payload, recipientId, data))
+            if (header.mPacketId == lan::PACKET_RELIABLE || header.mPacketId == lan::PACKET_ACKNOWLEDGEMENT) {
+                std::string acknowledgement;
+                const bool fresh = mReliable.receive(frame, address, ReliableSignals::Clock::now(), acknowledgement,
+                                                     recipientId, data);
+                if (!acknowledgement.empty())
+                    sendFrame(mSocket, acknowledgement, address);
+                if (!fresh)
+                    return;
+            } else if (header.mPacketId != lan::PACKET_MESSAGE
+                       || !readLanMessage(frame.substr(lan::HEADER_LENGTH), recipientId, data)) {
                 return;
+            }
 
             if (recipientId != mNetworkId || data.empty() || data == "Ping")
                 return;
@@ -777,7 +810,7 @@ namespace nethernet {
             if (!signal.parse(data))
                 return;
 
-            signal.mNetworkID = std::to_string(senderId);
+            signal.mNetworkID = std::to_string(header.mSenderId);
             _dispatch(signal);
         } catch (const std::exception &) {
         }

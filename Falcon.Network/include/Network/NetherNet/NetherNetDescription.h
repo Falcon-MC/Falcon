@@ -30,6 +30,7 @@ namespace nethernet {
 
     class Description {
     public:
+        // empty unless the fingerprint is the one the transport holds the peer certificate to
         static std::vector<Fingerprint> parseFingerprints(const std::string &sdp);
 
         static bool parseIdentity(const std::string &sdp, IdentityData &out, std::string &failure);

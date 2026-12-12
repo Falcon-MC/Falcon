@@ -522,6 +522,7 @@ namespace {
                                         "InputPermissionCategory",
                                         "Direction",
                                         "PlayerInventoryType",
+                                        "PlayerDimensionChangeSource",
                                         "EntityComponentTypes",
                                         "ItemComponentTypes",
                                         "BlockComponentTypes",
@@ -534,6 +535,8 @@ namespace {
                                         "CameraShakeType",
                                         "EntityAttachPoint",
                                         "WaypointTexture",
+                                        "VirtualContainerCloseReason",
+                                        "VirtualContainerOpenErrorReason",
                                         "LocatorBarErrorReason",
                                         "WeatherType",
                                         "ScriptEventSource",
@@ -567,6 +570,7 @@ namespace {
                                         "StructureSaveMode",
                                         "DyeColor",
                                         "TintMethod",
+                                        "ItemFrameRotation",
                                         "MovementType",
                                         "StickyType",
                                         "CloneMode",
@@ -596,6 +600,7 @@ namespace {
                                                     "ItemComponentConsumeEvent",
                                                     "ItemComponentHitEntityEvent",
                                                     "ItemComponentMineBlockEvent",
+                                                    "ItemComponentReleaseUseEvent",
                                                     "ItemComponentUseEvent",
                                                     "ItemComponentUseOnEvent"};
 
@@ -609,7 +614,8 @@ namespace {
             {"ItemFoodComponent", "minecraft:food"},
             {"ItemInventoryComponent", "minecraft:inventory"},
             {"ItemPotionComponent", "minecraft:potion"},
-            {"ItemBlockDynamicPropertiesComponent", "minecraft:block_actor_dynamic_properties"},
+            {"ItemBlockDynamicPropertiesComponent", "minecraft:block_dynamic_properties"},
+            {"ItemBlockEntityStorageComponent", "minecraft:block_entity_storage"},
             {"EntityInventoryComponent", "minecraft:inventory"},
             {"EntityEquippableComponent", "minecraft:equippable"},
             {"EntityEnderInventoryComponent", "minecraft:ender_inventory"},
@@ -631,7 +637,7 @@ namespace {
         if (found != nullptr)
             return *found;
 
-        // every server version depends on common ^1.x: an unpinned common is the newest 1.x of 1.26.60, 1.3
+        // every server version depends on common ^1.x: an unpinned common is the newest 1.x of 1.26.70, 1.3
         ScriptModuleVersion fallback;
         if (std::strcmp(name, "@minecraft/common") == 0) {
             fallback.mTrack = ScriptApiTrack::Stable1;
@@ -716,6 +722,8 @@ ScriptApi::~ScriptApi() {
     }
     for (QueuedCommand &command: mQueuedCommands)
         _freeQueuedCommand(command);
+    for (auto &entry: mVirtualContainerObjects)
+        JS_FreeValue(mContext, entry.second);
     for (auto &entry: mClasses) {
         JS_FreeValue(mContext, entry.second.mConstructor);
         JS_FreeValue(mContext, entry.second.mPrototype);
@@ -741,7 +749,8 @@ ScriptApi::~ScriptApi() {
                          mCommandRegistry,
                          mLootTableManager,
                          mSoundDefinitionRegistry,
-                         mPrimitiveShapes})
+                         mPrimitiveShapes,
+                         mVirtualContainerManager})
         JS_FreeValue(mContext, value);
 }
 
@@ -1322,7 +1331,9 @@ bool ScriptApi::keepsSubscribeOptions(const std::string &key) {
            || key == "before.entityItemPickup" || key == "after.entityContainerOpened"
            || key == "after.entityContainerClosed" || key == "after.blockContainerOpened"
            || key == "after.blockContainerClosed" || key == "after.playerStartBreakingBlock"
-           || key == "after.playerCancelBreakingBlock" || key == "after.entityItemDrop" || _readsEventOptions(key);
+           || key == "after.playerCancelBreakingBlock" || key == "after.entityItemDrop"
+           || key == "after.virtualContainerItemChange" || key == "after.virtualContainerClose"
+           || _readsEventOptions(key);
 }
 
 void ScriptApi::keepSubscribeOptions(JSValueConst callback, JSValueConst options) {
@@ -1625,6 +1636,15 @@ void ScriptApi::watchdogTerminate(const char *reason) {
 
 void ScriptApi::shutdown() {
     emit("system.before.shutdown", makeEvent("SystemBeforeEvents.shutdown"));
+    // the screens of this pack's virtual containers close without events
+    for (auto &entry: mHost.getPlayers()) {
+        InventoryManager &manager = entry.second.getInventoryManager();
+        VirtualContainer *container = manager.getVirtualContainer();
+        if (container == nullptr || container->getOwner() != this)
+            continue;
+        container->clearOwner();
+        manager.closeVirtualContainer(VirtualContainerCloseReason::ServerClosed);
+    }
     std::vector<uint32_t> pending;
     for (const auto &entry: mFormResolvers)
         pending.push_back(entry.first);

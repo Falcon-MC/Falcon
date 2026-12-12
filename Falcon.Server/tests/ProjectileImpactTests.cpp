@@ -3,6 +3,7 @@
 #include "Server/ServerPaths.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Misc/EvocationFangActor.h"
+#include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/MobEffect.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/Projectile/ProjectileActor.h"
@@ -138,6 +139,25 @@ namespace {
         require(dirt < 12, "the ghast fireball's explosion broke nothing");
     }
 
+    // a thrown trident has its own death message, still a projectile hit; an arrow keeps the arrow message
+    void tridentDeathMessage(Arena &arena) {
+        auto *cow = dynamic_cast<MobActor *>(&arena.spawn("minecraft:cow", Vector3f(80.5f, 100.0f, 6.5f)));
+        require(cow != nullptr, "the cow is no mob");
+        ServerActor &trident = arena.spawn("minecraft:thrown_trident", Vector3f(80.5f, 100.4f, 5.5f));
+        require(dynamic_cast<ThrownTridentActor *>(&trident) != nullptr, "no thrown trident class");
+        arena.mOwner.onArrowProjectileHitTarget(trident, Vector3f(80.5f, 100.4f, 6.2f), *cow);
+        require(cow->getLastHurtSource().mDeathMessageKey == "death.attack.trident",
+                "a trident hit gave " + cow->getLastHurtSource().mDeathMessageKey);
+        require(cow->getLastHurtSource().mCause == "projectile", "a trident hit lost the projectile cause");
+
+        auto *other = dynamic_cast<MobActor *>(&arena.spawn("minecraft:cow", Vector3f(84.5f, 100.0f, 6.5f)));
+        ServerActor &arrow = arena.spawn("minecraft:arrow", Vector3f(84.5f, 100.4f, 5.5f));
+        arrow.setMotion(Vector3f(0.0f, 0.0f, 3.0f));
+        arena.mOwner.onArrowProjectileHitTarget(arrow, Vector3f(84.5f, 100.4f, 6.2f), *other);
+        require(other->getLastHurtSource().mDeathMessageKey == "death.attack.arrow",
+                "an arrow hit gave " + other->getLastHurtSource().mDeathMessageKey);
+    }
+
     void llamaSpit(Arena &arena) {
         ServerActor *cow = nullptr;
         const float dealt = hitCow(arena, "minecraft:llama_spit", 20.5f, cow, 101.4f);
@@ -155,6 +175,27 @@ namespace {
         ServerActor *cow = nullptr;
         const float dealt = hitCow(arena, "minecraft:breeze_wind_charge_projectile", -30.5f, cow);
         require(dealt == 1.0f, "a breeze wind charge did not deal 1, dealt " + std::to_string(dealt));
+    }
+
+    // power_multiplier 1.3 by the speed, rounded up: 2 at its launch speed, 1 once it slowed under 10/13
+    void iceBall(Arena &arena) {
+        ServerActor *cow = nullptr;
+        const float slow = hitCow(arena, "minecraft:ice_ball", 40.5f, cow, 101.4f);
+        require(slow == 1.0f, "a slow ice ball did not deal 1, dealt " + std::to_string(slow));
+
+        ServerActor &fast = arena.spawn("minecraft:cow", Vector3f(-40.5f, 100.0f, 6.5f));
+        const float before = fast.getHealth();
+        ServerActor &ball = launch(arena, "minecraft:ice_ball", Vector3f(-40.5f, 100.4f, 5.0f));
+        ball.setMotion(Vector3f(0.0f, 0.0f, 1.5f));
+        const int64_t id = ball.getUniqueId();
+        const Vector3f standing = fast.getPosition();
+        for (int32_t tick = 0; tick < 5 && arena.alive(id); ++tick) {
+            fast.setMotion(Vector3f(0.0f, 0.0f, 0.0f));
+            fast.setPosition(standing);
+            arena.mOwner.tickActors();
+        }
+        require(before - fast.getHealth() == 2.0f,
+                "an ice ball at launch speed did not deal 2, dealt " + std::to_string(before - fast.getHealth()));
     }
 
     void evocationFangs(Arena &arena) {
@@ -215,7 +256,7 @@ namespace {
                 definitionProjectile(arena, "minecraft:shulker_bullet", Vector3f(40.5f, 101.0f, -33.5f));
         bullet.setOwnerUniqueId(shulker.getUniqueId());
         bullet.launchAt(arena.mOwner, shulker, cow);
-        const auto *homing = bullet.getLevelEntity().get<ProjectileStateComponent>().mState->mHoming.get();
+        const auto *homing = bullet.getHoming();
         require(homing != nullptr && homing->mTargetId == cow.getUniqueId(), "the bullet had no initial target");
         const int32_t steps = homing->mFlightSteps;
         {
@@ -225,7 +266,7 @@ namespace {
         }
         require(!bullet.getLevelEntity(), "destroying the temporary level kept the bullet attached");
         bullet.moveToLevel(level);
-        require(bullet.getLevelEntity().get<ProjectileStateComponent>().mState->mHoming.get() == homing
+        require(bullet.getHoming() == homing
                         && homing->mTargetId == cow.getUniqueId() && homing->mFlightSteps == steps,
                 "reattaching the bullet restarted its flight leg");
         const int64_t id = bullet.getUniqueId();
@@ -354,8 +395,10 @@ int main() {
         smallFireball(arena);
         ghastFireball(arena);
         llamaSpit(arena);
+        tridentDeathMessage(arena);
         shulkerBullet(arena);
         breezeWindCharge(arena);
+        iceBall(arena);
         evocationFangs(arena);
         shulkerHoming(arena);
         shulkerTargetLost(arena);

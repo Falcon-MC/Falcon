@@ -297,22 +297,24 @@ namespace {
 
     void writeReplacement(BinaryStream &stream, const BiomeReplacementData &replacement) {
         stream.putLShort((uint16_t) replacement.mBiome);
-        stream.putVarInt(replacement.mDimension);
+        stream.putLShort((uint16_t) replacement.mDimension);
         stream.putArrayLength((uint32_t) replacement.mTargetBiomes.size());
         for (int16_t target: replacement.mTargetBiomes)
             stream.putLShort((uint16_t) target);
         stream.putLFloat(replacement.mAmount);
+        stream.putLFloat(replacement.mNoiseFrequencyScale);
         stream.putLInt(replacement.mReplacementIndex);
     }
 
     BiomeReplacementData readReplacement(ReadOnlyBinaryStream &stream) {
         BiomeReplacementData replacement;
         replacement.mBiome = stream.getSignedLShort();
-        replacement.mDimension = stream.getVarInt();
+        replacement.mDimension = stream.getSignedLShort();
         const uint32_t count = stream.getArrayLength();
         for (uint32_t i = 0; i < count; i++)
             replacement.mTargetBiomes.push_back(stream.getSignedLShort());
         replacement.mAmount = stream.getLFloat();
+        replacement.mNoiseFrequencyScale = stream.getLFloat();
         replacement.mReplacementIndex = stream.getLInt();
         return replacement;
     }

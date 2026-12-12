@@ -831,18 +831,33 @@ namespace {
         return JS_UNDEFINED;
     }
 
+    // the beta also takes an entity as the location: the sound follows it, and is never broadcast
     JSValue dimensionPlaySound(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
         ScriptApi *api = ScriptApi::fromContext(ctx);
+        const ScriptEntityRef *entity = argc >= 2 && api->isBeta() ? api->native<ScriptEntityRef>(argv[1]) : nullptr;
         double x = 0.0, y = 0.0, z = 0.0;
-        if (argc < 2 || !readVector3(ctx, argv[1], x, y, z))
+        if (argc < 2 || (entity == nullptr && !readVector3(ctx, argv[1], x, y, z)))
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
 
         ScriptSoundOptions options;
         JSValue refused = api->readSoundOptions(argc >= 3 ? argv[2] : JS_UNDEFINED, options, true);
         if (JS_IsException(refused))
             return refused;
+        if (entity != nullptr) {
+            if (options.mBroadcast)
+                return api->throwError("Error",
+                                       "Dimension::playSound: Broadcast sound currently cannot be attached to an "
+                                       "entity.");
+            Actor *actor = api->resolveEntity(*entity);
+            if (actor == nullptr)
+                return api->throwError("Error", "Dimension::playSound: Failed to get entity for sound location.");
+            const Vector3f &at = actor->getPosition();
+            x = at.x;
+            y = at.y;
+            z = at.z;
+        }
         return api->playSound(api->levelOf(thisVal), nullptr, toString(ctx, argv[0]),
-                              Vector3f((float) x, (float) y, (float) z), options);
+                              Vector3f((float) x, (float) y, (float) z), options, entity);
     }
 
     JSValue dimensionGetEntities(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {

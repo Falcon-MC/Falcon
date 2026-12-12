@@ -1,10 +1,12 @@
 #include "World/Level/Level.h"
 
-#include "World/Actor/Component/ActorComponent.h"
+#include "World/Actor/Component/ActorOwnerComponent.h"
 #include "World/Actor/Component/ActorRegistryLifetime.h"
+#include "World/Actor/Component/DimensionTypeComponent.h"
 #include "World/Level/Biome/BiomeRegistry.h"
 #include "World/Level/LevelGen/Biome/BiomeIds.h"
 #include "World/Level/LevelGen/DimensionFactory.h"
+#include "World/Level/LevelGen/GeneratorChunkSource.h"
 #include "World/Level/LevelGen/Overworld/Biome/ClimateAttributes.h"
 #include "World/Level/Particle/Particle.h"
 #include "World/Level/LightSystem.h"
@@ -166,29 +168,54 @@ bool Level::exists(const Level *level) {
 }
 
 Level::Level(const std::string &name, int viewDistance, int64_t seed, DimensionType dimension)
+        : Level(name, viewDistance, seed, dimension, createActorRegistry(), nullptr) {}
+
+Level::Level(const std::string &name, int viewDistance, int64_t seed, DimensionType dimension,
+             entt::registry &actorRegistry)
+        : Level(name, viewDistance, seed, dimension, nullptr, &actorRegistry) {}
+
+Level::Level(const std::string &name, int viewDistance, int64_t seed, DimensionType dimension,
+             std::unique_ptr<entt::registry> ownedActorRegistry, entt::registry *actorRegistry)
         : mName(name), mViewDistance(viewDistance), mSeed(seed), mDimension(dimension),
           mGenerator(DimensionFactory::createGenerator(dimension, seed)), mLiquidPhysics(*this),
-          mActorRegistry(std::make_unique<entt::registry>()) {
-    mActorRegistry->ctx().emplace<std::shared_ptr<ActorRegistryLifetime>>(std::make_shared<ActorRegistryLifetime>());
+          mOwnedActorRegistry(std::move(ownedActorRegistry)),
+          mActorRegistry(actorRegistry != nullptr ? actorRegistry : mOwnedActorRegistry.get()) {
     liveLevels().add(this);
 }
 
 Level::~Level() {
     liveLevels().remove(this);
-    mActorRegistry->ctx().get<std::shared_ptr<ActorRegistryLifetime>>().reset();
-    _detachActors();
+    if (mOwnedActorRegistry != nullptr)
+        closeActorRegistry(*mOwnedActorRegistry);
+    else
+        _detachActors();
     RedstoneSystem::forgetLevel(*this);
 }
 
-void Level::_detachActors() {
-    const auto actors = std::as_const(*mActorRegistry).view<const ActorComponent>();
-    for (const entt::entity entity: actors) {
-        Actor &actor = *actors.get<const ActorComponent>(entity).mActor;
-        actor._detachLevelEntityState();
-        actor._resetLevelEntity();
-        actor.mEventBus = nullptr;
+std::unique_ptr<entt::registry> Level::createActorRegistry() {
+    auto registry = std::make_unique<entt::registry>();
+    registry->ctx().emplace<std::shared_ptr<ActorRegistryLifetime>>(std::make_shared<ActorRegistryLifetime>());
+    return registry;
+}
+
+void Level::closeActorRegistry(entt::registry &registry) {
+    registry.ctx().get<std::shared_ptr<ActorRegistryLifetime>>().reset();
+    _detachActors(registry, nullptr);
+}
+
+void Level::_detachActors(entt::registry &registry, const DimensionType *dimension) {
+    std::vector<Actor *> leaving;
+    const auto actors = std::as_const(registry).view<const ActorOwnerComponent, const DimensionTypeComponent>();
+    for (const auto [entity, owner, type]: actors.each()) {
+        if (dimension == nullptr || type.mDimensionType == *dimension)
+            leaving.push_back(owner.mActor);
     }
-    mActorRegistry->clear();
+    for (Actor *actor: leaving)
+        actor->_leaveWorld();
+}
+
+void Level::_detachActors() {
+    _detachActors(*mActorRegistry, mOwnedActorRegistry != nullptr ? nullptr : &mDimension);
 }
 
 void Level::decorate(LevelChunk &chunk, std::vector<GeneratedBlockChange> *overflow) {
@@ -200,6 +227,7 @@ Level &Level::operator=(Level &&other) noexcept {
     if (this == &other)
         return *this;
 
+    const DimensionType previousDimension = mDimension;
     RedstoneSystem::moveLevelState(other, *this);
 
     _finishPendingChangeWrite(true);
@@ -252,6 +280,7 @@ Level &Level::operator=(Level &&other) noexcept {
     mNamedTicks = std::move(other.mNamedTicks);
     mNeighborChanges = std::move(other.mNeighborChanges);
     mExperiments = std::move(other.mExperiments);
+    mBaseGameVersion = other.mBaseGameVersion;
     mVillageManager = std::move(other.mVillageManager);
     mPoiManager = std::move(other.mPoiManager);
     mGameRules = std::move(other.mGameRules);
@@ -259,11 +288,19 @@ Level &Level::operator=(Level &&other) noexcept {
     mPacketBroadcaster = std::move(other.mPacketBroadcaster);
     mBlockLightQueue = std::move(other.mBlockLightQueue);
     mBlockActors.moveStateFrom(std::move(other.mBlockActors));
-    _detachActors();
-    mActorRegistry.swap(other.mActorRegistry);
-    const auto actors = std::as_const(*mActorRegistry).view<const ActorComponent>();
-    for (const entt::entity entity: actors)
-        actors.get<const ActorComponent>(entity).mActor->moveToLevel(*this);
+    _detachActors(*mActorRegistry, mOwnedActorRegistry != nullptr ? nullptr : &previousDimension);
+    mOwnedActorRegistry.swap(other.mOwnedActorRegistry);
+    std::swap(mActorRegistry, other.mActorRegistry);
+    // the moved-from level must not close a world's registry it no longer belongs to
+    if (other.mOwnedActorRegistry == nullptr) {
+        other.mOwnedActorRegistry = createActorRegistry();
+        other.mActorRegistry = other.mOwnedActorRegistry.get();
+    }
+    const auto actors = std::as_const(*mActorRegistry).view<const ActorOwnerComponent, const DimensionTypeComponent>();
+    for (const auto [entity, owner, type]: actors.each()) {
+        if (mOwnedActorRegistry != nullptr || type.mDimensionType == mDimension)
+            owner.mActor->moveToLevel(*this);
+    }
     return *this;
 }
 
@@ -302,6 +339,7 @@ bool Level::openStorage(const std::string &worldsDirectory) {
 
             mWorldStartCount = (uint32_t) levelDat.getLong("worldStartCount", DEFAULT_WORLD_START_COUNT);
             mExperiments = readExperiments(levelDat);
+            mBaseGameVersion = BaseGameVersion::parse(levelDat.getString("baseGameVersion"));
             mBonusChestEnabled = levelDat.getByte("bonusChestEnabled", 0) != 0;
             mBonusChestSpawned = levelDat.getByte("bonusChestSpawned", 0) != 0;
             mEducationFeaturesEnabled = levelDat.getByte("educationFeaturesEnabled", 0) != 0;
@@ -1449,8 +1487,15 @@ LevelChunk *Level::peekChunkPtr(int32_t chunkX, int32_t chunkZ) {
         return memo.mChunk;
 
     auto it = mChunks.find(key);
-    if (it == mChunks.end())
-        return nullptr;
+    if (it == mChunks.end()) {
+        // a structure's neighbour is bare terrain, private to this placement and discarded with it
+        if (mStructureCentre == nullptr || mTerrainCache == nullptr
+            || std::abs((int64_t) chunkX - mStructureCentre->getX()) > 1
+            || std::abs((int64_t) chunkZ - mStructureCentre->getZ()) > 1)
+            return nullptr;
+
+        it = mChunks.emplace(key, mTerrainCache->terrain(chunkX, chunkZ)).first;
+    }
 
     // only a chunk found is remembered: one that is missing may load at any time
     memo.mLevel = this;

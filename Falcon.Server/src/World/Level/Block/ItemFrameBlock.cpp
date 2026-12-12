@@ -233,6 +233,28 @@ void ItemFrameBlock::onBroken(ServerNetworkHandler &owner, Level &level, const V
     owner.broadcastLevelEvent(level, LevelEventPacket::SoundItemFrameBreak, centerOf(position), 0);
 }
 
+bool ItemFrameBlock::setFramed(ServerNetworkHandler &owner, Level &level, const Vector3i &position, ItemStack item,
+                               int rotation, bool drop) {
+    ItemFrameBlockActor *frame = level.getBlockActors().find<ItemFrameBlockActor>(position);
+    if (frame == nullptr)
+        return false;
+    if (drop && !frame->isEmpty()) {
+        const Vector3f dropPosition((float) position.x + 0.5f, (float) position.y + 0.25f,
+                                    (float) position.z + 0.5f);
+        owner.dropItem(level, dropPosition, frame->getItem(), ItemActorHandler::randomDropMotion(),
+                       ItemActorHandler::DROP_PICKUP_DELAY);
+    }
+    if (!item.isAir())
+        item.mCount = 1;
+    MapHandler::onFrameItemChanged(owner, level, position, frame->getItem(), item);
+    const bool filledMap = isFilledMap(item);
+    frame->setItem(std::move(item));
+    frame->setRotation(rotation);
+    setStoringMap(owner, level, position, level.getBlockState(position.x, position.y, position.z), filledMap);
+    BlockActionHandler::broadcastBlockActorData(owner, level, *frame);
+    return true;
+}
+
 const char *ItemFrameBlock::getBlockActorId() const {
     return isGlow(getIdentifier()) ? GlowItemFrameBlockActor::BLOCK_ACTOR_ID : ItemFrameBlockActor::BLOCK_ACTOR_ID;
 }

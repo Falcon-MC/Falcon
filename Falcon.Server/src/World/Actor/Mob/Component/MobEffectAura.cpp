@@ -1,6 +1,7 @@
 #include "World/Actor/Mob/Component/MobEffectAura.h"
 
 #include "Network/ServerNetworkHandler.h"
+#include "World/Actor/Component/MobEffectComponent.h"
 #include "World/Actor/Definition/EntityFilter.h"
 #include "World/Actor/MobEffect.h"
 #include "World/Actor/Mob/MobActor.h"
@@ -28,8 +29,7 @@ void MobEffectAura::tick(ServerNetworkHandler &owner, MobActor &mob) {
         return;
 
     if (aura->mCooldown != 0) {
-        const auto entity = mob.getLevelEntity();
-        auto &state = entity ? entity.get_or_emplace<MobEffectAuraStateComponent>() : mob.mDetachedEffectAura;
+        auto &state = mob._entity().get_or_emplace<MobEffectComponent>();
         const int64_t now = owner.getCurrentTick();
         if (state.mNextTick && now <= *state.mNextTick)
             return;

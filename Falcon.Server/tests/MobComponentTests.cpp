@@ -9,6 +9,7 @@
 #include "World/Actor/AI/Goal/FindUnderwaterTreasureGoal.h"
 #include "World/Actor/AI/Goal/GiveItemsGoal.h"
 #include "World/Actor/AI/Goal/LayEggGoal.h"
+#include "World/Actor/AI/Goal/MoveToLandGoal.h"
 #include "World/Actor/AI/Goal/NapGoal.h"
 #include "World/Actor/AI/Goal/PickupItemsGoal.h"
 #include "World/Actor/AI/Goal/PlayDeadGoal.h"
@@ -24,7 +25,9 @@
 #include "World/Actor/AI/Goal/SwimUpForBreathGoal.h"
 #include "World/Actor/AI/Goal/SwimWithEntityGoal.h"
 #include "World/Actor/AI/Goal/TimerFlagGoal.h"
+#include "World/Actor/AI/Navigation/PathFinder.h"
 #include "World/Actor/Component/GoalSelectorComponent.h"
+#include "World/Actor/Component/SpawnActorComponent.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/EntityFilter.h"
 #include "World/Actor/Definition/KnockbackRules.h"
@@ -32,7 +35,6 @@
 #include "World/Actor/Mob/Hostile/AbstractSlimeActor.h"
 #include "World/Actor/Mob/Component/MobShareables.h"
 #include "World/Actor/Mob/MobActor.h"
-#include "World/Actor/Mob/MobEntitySpawner.h"
 #include "World/Actor/Mob/Neutral/DolphinActor.h"
 #include "World/Actor/Mob/Passive/AllayActor.h"
 #include "World/Actor/Mob/Passive/FoxActor.h"
@@ -622,6 +624,46 @@ namespace {
                 "the panda retained an eating flag or skipped the snack cooldown");
     }
 
+    // walks to a block the test picks, searches nothing
+    class FixedTargetGoal final : public BaseMoveToBlockGoal {
+    public:
+        FixedTargetGoal(Settings settings, const Vector3i &target) : BaseMoveToBlockGoal(settings) {
+            setTarget(target);
+        }
+
+    protected:
+        bool isValidTarget(ServerNetworkHandler &owner, MobActor &mob, const Vector3i &position) override {
+            (void) owner;
+            (void) mob;
+            return position == getTarget();
+        }
+    };
+
+    void moveToBlockRepathsEveryHundredTicks(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 0; x <= 10; ++x) {
+            for (int32_t z = 0; z <= 2; ++z)
+                arena.mLevel->setBlockState(x, 99, z, BlockState("minecraft:stone"));
+        }
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 1.5f));
+        cow.getNavigation().setOptions(PathOptions());
+        BaseMoveToBlockGoal::Settings move;
+        move.mSpeed = 1.0f;
+        move.mGoalRadius = 0.5f;
+        FixedTargetGoal goal(move, Vector3i(8, 99, 1));
+        goal.start(arena.mOwner, cow);
+        PathFinder::tryReserveSearch(-1);
+        cow.getNavigation().tick(arena.mOwner, cow);
+        require(cow.getNavigation().getPath() != nullptr, "the walk found no path to its block");
+
+        // the cow stands still and its path never runs out: only the goal's own repath replaces it
+        for (int32_t tick = 1; tick < 100; ++tick)
+            goal.tick(arena.mOwner, cow);
+        require(cow.getNavigation().getPath() != nullptr, "the walk repathed before its 100th travel tick");
+        goal.tick(arena.mOwner, cow);
+        require(cow.getNavigation().getPath() == nullptr, "the walk did not repath on its 100th travel tick");
+    }
+
     void breedingMobsCanReachEggSitesFromUnderwater(const std::filesystem::path &directory) {
         Arena arena(directory);
         for (int32_t x = 0; x < 8; ++x) {
@@ -661,6 +703,224 @@ namespace {
         const Path *surfacePath = frog.getNavigation().getPath();
         require(surfacePath != nullptr && !surfacePath->isEmpty() && surfacePath->last().y >= 99.0f,
                 "the frog did not navigate toward the surface");
+    }
+
+    // every sampled block the search tests, none a target
+    class SampleCountingGoal final : public BaseMoveToBlockGoal {
+    public:
+        explicit SampleCountingGoal(Settings settings) : BaseMoveToBlockGoal(settings) {}
+
+        int32_t mSamples = 0;
+
+    protected:
+        bool isValidTarget(ServerNetworkHandler &owner, MobActor &mob, const Vector3i &position) override {
+            (void) owner;
+            (void) mob;
+            (void) position;
+            ++mSamples;
+            return false;
+        }
+    };
+
+    void moveToBlockRollsEachSampleOnce(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        // ground in five of the nine columns across the range: a roll over the other four finds none
+        for (int32_t x = 0; x <= 4; ++x) {
+            for (int32_t z = -4; z <= 4; ++z)
+                arena.mLevel->setBlockState(x, 99, z, BlockState("minecraft:stone"));
+        }
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 0.5f));
+        BaseMoveToBlockGoal::Settings move;
+        move.mSearchRange = 4;
+        move.mSearchHeight = 2;
+        move.mSearchCount = 200;
+        SampleCountingGoal goal(move);
+        require(!goal.canUse(arena.mOwner, cow), "the counting goal found a target");
+        // one roll each: about 111 samples land on ground; ten rolls each would land nearly all 200
+        require(goal.mSamples > 60 && goal.mSamples < 160,
+                ("a sample rolled more than once, " + std::to_string(goal.mSamples) + " of 200 found ground").c_str());
+    }
+
+    void frogMovesOnlyToLandItCanReach(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        // a pond walled up to y 103, dry stone past its east wall
+        for (int32_t x = -1; x <= 7; ++x) {
+            for (int32_t z = -1; z <= 5; ++z) {
+                arena.mLevel->setBlockState(x, 96, z, BlockState("minecraft:stone"));
+                const bool wall = x == -1 || x == 4 || z == -1 || z == 5;
+                for (int32_t y = 97; y <= 103; ++y) {
+                    if (x > 4 ? y <= 99 : wall)
+                        arena.mLevel->setBlockState(x, y, z, BlockState("minecraft:stone"));
+                    else if (y <= 99)
+                        arena.mLevel->setBlockState(x, y, z, BlockState("minecraft:water"));
+                }
+            }
+        }
+
+        MobActor &frog = arena.spawn("minecraft:frog", Vector3f(1.5f, 98.0f, 2.5f));
+        frog.startDefinition(arena.mOwner);
+        frog.getNavigation().setOptions(PathOptions::read(frog));
+        BaseMoveToBlockGoal::Settings move;
+        move.mSpeed = frog.getMovementSpeed();
+        move.mSearchRange = 6;
+        move.mSearchHeight = 2;
+        move.mGoalRadius = 0.5f;
+        MoveToLandGoal walled(move);
+        require(!walled.canUse(arena.mOwner, frog), "the frog picked land behind a wall it cannot cross");
+
+        for (int32_t z = 0; z <= 4; ++z) {
+            for (int32_t y = 100; y <= 103; ++y)
+                arena.mLevel->setBlockState(4, y, z, BlockState("minecraft:air"));
+        }
+        MoveToLandGoal open(move);
+        require(open.canUse(arena.mOwner, frog), "the frog did not pick the shore it can climb onto");
+        open.start(arena.mOwner, frog);
+        PathFinder::tryReserveSearch(-1);
+        frog.getNavigation().tick(arena.mOwner, frog);
+        const Path *path = frog.getNavigation().getPath();
+        require(path != nullptr && !path->isEmpty() && path->last().x > 5.0f,
+                "the frog did not aim past the edge of the land");
+        require(open.canContinueToUse(arena.mOwner, frog),
+                "the frog dropped the walk at once with a goal radius under the two blocks it aims past the land");
+
+        // random samples over 17 layers: unsnapped, one in 17 would land on the shore's height
+        move.mSearchCount = 80;
+        move.mSearchHeight = 8;
+        MoveToLandGoal sampled(move);
+        require(sampled.canUse(arena.mOwner, frog), "the frog's sampled positions missed the shore");
+    }
+
+    void pathSearchKeepsItsLimits(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 0; x <= 24; ++x) {
+            for (int32_t z = 1; z <= 3; ++z)
+                arena.mLevel->setBlockState(x, 99, z, BlockState("minecraft:stone"));
+        }
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(1.5f, 100.0f, 2.5f));
+        const Vector3f target(21.5f, 100.0f, 2.5f);
+        PathFinder &finder = PathFinder::get();
+        Path path;
+        PathFinder::Limits limits;
+        require(finder.findPath(*arena.mLevel, cow, cow.getSize(), target, PathOptions(), limits, path)
+                        && path.reachesTarget(),
+                "a search with the default limits did not cross 20 blocks of open ground");
+
+        // the start is 20 blocks off: its nearest neighbours 19
+        limits.mMaxDistance = 19.0f;
+        require(!finder.findPath(*arena.mLevel, cow, cow.getSize(), target, PathOptions(), limits, path),
+                "a search kept nodes at its distance bound from the target");
+        limits.mMaxDistance = 19.5f;
+        require(finder.findPath(*arena.mLevel, cow, cow.getSize(), target, PathOptions(), limits, path)
+                        && path.reachesTarget(),
+                "a search dropped nodes inside its distance bound");
+
+        limits.mMaxDistance = -1.0f;
+        limits.mMaxExpansions = 5;
+        require(finder.findPath(*arena.mLevel, cow, cow.getSize(), target, PathOptions(), limits, path)
+                        && !path.reachesTarget(),
+                "a search ran past its node budget");
+    }
+
+    void mobPathsStopAtTheFollowRange(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 0; x <= 24; ++x) {
+            for (int32_t z = 1; z <= 3; ++z)
+                arena.mLevel->setBlockState(x, 99, z, BlockState("minecraft:stone"));
+        }
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(1.5f, 100.0f, 2.5f));
+        const float range = cow.getFollowRange();
+        require(range >= 2.0f && range <= 22.0f && closeTo(range, std::floor(range)),
+                "the cow's follow range does not fit the test floor");
+
+        // the start's nearest neighbour is a block closer than the target: at the follow range it is dropped
+        const Vector3f inside(2.5f + range - 1.0f, 100.0f, 2.5f);
+        const Vector3f outside(2.5f + range, 100.0f, 2.5f);
+        PathFinder &finder = PathFinder::get();
+        Path path;
+        require(finder.findPath(*arena.mLevel, cow, inside, PathOptions(), path) && path.reachesTarget(),
+                "a mob's path did not reach a target inside its follow range");
+        require(!finder.findPath(*arena.mLevel, cow, outside, PathOptions(), path),
+                "a mob's path kept nodes at its follow range from the target");
+
+        cow.getNavigation().setOptions(PathOptions());
+        cow.getNavigation().moveTo(outside, 1.0f);
+        PathFinder::tryReserveSearch(-1);
+        cow.getNavigation().tick(arena.mOwner, cow);
+        require(cow.getNavigation().isDone(), "the navigation walked towards a target past the follow range");
+    }
+
+    void pathSearchStopsAfterTheGamesNodeBudget(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t chunkX = 2; chunkX <= 9; ++chunkX) {
+            arena.mLevel->dropChunk(chunkX, 0);
+            arena.mLevel->insertChunk(LevelChunk(chunkX, 0)).setPopulated(true);
+        }
+        // a strip one block wide over the void: each node pops the next one along, the start first
+        for (int32_t x = 0; x <= 145; ++x)
+            arena.mLevel->setBlockState(x, 99, 2, BlockState("minecraft:stone"));
+
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 2.5f));
+        PathFinder &finder = PathFinder::get();
+        Path path;
+        const PathFinder::Limits limits;
+        require(finder.findPath(*arena.mLevel, cow, cow.getSize(), Vector3f(139.5f, 100.0f, 2.5f), PathOptions(),
+                                limits, path)
+                        && path.reachesTarget(),
+                "a search did not reach the 140th node it pops");
+        require(finder.findPath(*arena.mLevel, cow, cow.getSize(), Vector3f(140.5f, 100.0f, 2.5f), PathOptions(),
+                                limits, path)
+                        && !path.reachesTarget(),
+                "a search popped more than the game's 140 nodes");
+    }
+
+    void pathSearchKeepsEveryNodeItReaches(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t chunkX = 2; chunkX <= 8; ++chunkX) {
+            arena.mLevel->dropChunk(chunkX, 0);
+            arena.mLevel->insertChunk(LevelChunk(chunkX, 0)).setPopulated(true);
+        }
+        // a water tube three blocks across: each step down its middle opens nine new nodes, 130 steps over a
+        // thousand
+        for (int32_t x = -1; x <= 135; ++x) {
+            for (int32_t y = 99; y <= 101; ++y) {
+                for (int32_t z = 1; z <= 3; ++z)
+                    arena.mLevel->setBlockState(x, y, z, BlockState("minecraft:water"));
+            }
+        }
+
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 2.5f));
+        PathOptions swim;
+        swim.mMode = NavigationMode::Swim;
+        Path path;
+        require(PathFinder::get().findPath(*arena.mLevel, cow, ActorSize{0.5f, 0.5f}, Vector3f(130.5f, 100.0f, 2.5f),
+                                           swim, PathFinder::Limits(), path)
+                        && path.reachesTarget(),
+                "a search dropped the nodes it reached past a thousand");
+    }
+
+    void pathSearchHeadsForTheTarget(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t chunkX = 2; chunkX <= 6; ++chunkX) {
+            arena.mLevel->dropChunk(chunkX, 0);
+            arena.mLevel->insertChunk(LevelChunk(chunkX, 0)).setPopulated(true);
+        }
+        // a corridor two blocks wide ends two blocks short of the target, a lane round its end leads on
+        for (int32_t x = 0; x <= 98; ++x) {
+            arena.mLevel->setBlockState(x, 99, 1, BlockState("minecraft:stone"));
+            arena.mLevel->setBlockState(x, 99, 2, BlockState("minecraft:stone"));
+        }
+        for (int32_t x = 98; x <= 100; ++x)
+            arena.mLevel->setBlockState(x, 99, 0, BlockState("minecraft:stone"));
+        arena.mLevel->setBlockState(100, 99, 1, BlockState("minecraft:stone"));
+
+        // the game's weighted estimate pops 105 nodes, the near side of the corridor then the lane; an exact
+        // estimate pops the whole far side of the corridor first and runs out of nodes
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 1.5f));
+        Path path;
+        require(PathFinder::get().findPath(*arena.mLevel, cow, cow.getSize(), Vector3f(100.5f, 100.0f, 1.5f),
+                                           PathOptions(), PathFinder::Limits(), path)
+                        && path.reachesTarget(),
+                "a search widened around a dead end instead of heading for the target");
     }
 
     void frogSwallowsPrey(const std::filesystem::path &directory) {
@@ -1139,7 +1399,7 @@ namespace {
             cow.setPosition(Vector3f(2.5f, 100.0f, 2.5f));
             cow.moveToLevel(level);
             cow.tick(owner);
-            require(!cow.getLevelEntity().all_of<MobEntitySpawnerComponent>(),
+            require(!cow.getLevelEntity().all_of<SpawnActorComponent>(),
                     "a mob without an active spawner allocated countdown state");
             cow.setDimension(DimensionType::Nether);
             cow.setDimension(DimensionType::Overworld);
@@ -1168,14 +1428,14 @@ namespace {
                         "the first tick discarded the saved countdowns");
             }
 
-            const auto state = cow.getLevelEntity().get<MobEntitySpawnerComponent>().mState;
+            const auto state = cow.getLevelEntity().get<SpawnActorComponent>().mState;
             {
                 Level temporary("entity-spawner-transfer", 1);
                 temporary.setWorldId(level.getWorldId());
                 cow.moveToLevel(temporary);
                 ServerTickProbe::advance(owner);
                 cow.tick(owner);
-                require(cow.getLevelEntity().get<MobEntitySpawnerComponent>().mState == state
+                require(cow.getLevelEntity().get<SpawnActorComponent>().mState == state
                                 && timers(cow) == std::vector<int32_t>{1, 0, 0},
                         "a level transfer restarted or relocated the live countdowns");
             }
@@ -1195,7 +1455,7 @@ namespace {
             cow.tick(owner);
             spawnSignal.unsubscribe(subscription);
             require(cow.getLevelEntity().registry() == &destination.getActorRegistry()
-                            && cow.getLevelEntity().get<MobEntitySpawnerComponent>().mState == state
+                            && cow.getLevelEntity().get<SpawnActorComponent>().mState == state
                             && timers(cow) == std::vector<int32_t>{-1, -1, -1},
                     "a spawn callback changed the destination countdown or single-use state");
             int32_t children = 0;
@@ -1276,10 +1536,18 @@ int main() {
         frogSwallowsPrey(directory);
         aquaticGoalsRunThroughTheRegistry(directory);
         turtleLaysOnSand(directory);
+        moveToBlockRollsEachSampleOnce(directory);
         breedingMobsCanReachEggSitesFromUnderwater(directory);
+        frogMovesOnlyToLandItCanReach(directory);
+        pathSearchKeepsItsLimits(directory);
+        mobPathsStopAtTheFollowRange(directory);
+        pathSearchStopsAfterTheGamesNodeBudget(directory);
+        pathSearchKeepsEveryNodeItReaches(directory);
+        pathSearchHeadsForTheTarget(directory);
         frogBreedingEnablesEggLaying(directory);
         pandaRollsForwardInTimedBounces(directory);
         frogLaysOverSourceWater(directory);
+        moveToBlockRepathsEveryHundredTicks(directory);
         lazyPandaRestingPoses(directory);
         frogspawnHatches(directory);
         effectImmunity(directory);

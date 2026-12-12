@@ -9,7 +9,7 @@ public:
 
     ProjectileActor(uint64_t runtimeId, const std::string &identifier, const ActorSize &size)
             : SizedActor(runtimeId, identifier, size, true) {
-        addTypeFlag(ActorTypeFlag::ProjectileActorFlagComponent);
+        _addKind<ProjectileFlagComponent>();
     }
 
     virtual float getGravity() const {
@@ -57,9 +57,7 @@ protected:
 class ThrownProjectileActor : public ProjectileActor {
 public:
     ThrownProjectileActor(uint64_t runtimeId, const std::string &identifier, const ActorSize &size)
-            : ProjectileActor(runtimeId, identifier, size) {
-        addTypeFlag(ActorTypeFlag::ThrownProjectileActorFlagComponent);
-    }
+            : ProjectileActor(runtimeId, identifier, size) {}
 
     float getGravity() const override {
         return 0.03f;
@@ -85,8 +83,8 @@ public:
 
     // a hit that fires a definition event leaves the projectile in place a tick, for the event to run
     bool isHeldAfterHit() const {
-        const auto *state = _findProjectileState();
-        return state != nullptr && state->mHeldAfterHit;
+        const auto *projectile = _findProjectileComponent();
+        return projectile != nullptr && projectile->mData.mHeldAfterHit;
     }
 
     // the tick after a held hit; the projectile is removed after it
@@ -96,10 +94,18 @@ public:
 
 protected:
     void holdAfterHit(const Vector3f &hitPosition) {
-        _projectileState().mHeldAfterHit = true;
+        getProjectileData().mHeldAfterHit = true;
         setPosition(hitPosition);
         setMotion(Vector3f(0.0f, 0.0f, 0.0f));
     }
+};
+
+struct HomingProjectileState {
+    int64_t mTargetId = -1;
+    Vector3f mTargetDelta;
+    int32_t mFlightSteps = 0;
+    // The axis of the current leg. X is 0, Y is 1, Z is 2, and -1 means no axis.
+    int32_t mAxis = -1;
 };
 
 // minecraft:projectile on_hit, read from the entity's definition: impact_damage, catch_fire, mob_effect,
@@ -124,6 +130,11 @@ public:
 
     void reflect(Actor &attacker, const Vector3f &direction) override;
 
+    // null until launchAt aimed it
+    const HomingProjectileState *getHoming() const {
+        return mHoming.get();
+    }
+
 protected:
     // what the hit does to the actor or player struck, before anything that removes the projectile
     void _hitTarget(ServerNetworkHandler &owner, const Vector3f &hitPosition, Actor &target);
@@ -137,6 +148,8 @@ private:
 
     // the next leg of the flight: one block along an open axis toward the target, never along `axis`
     void _chooseDirection(ServerNetworkHandler &owner, HomingProjectileState &homing, int32_t axis);
+
+    std::unique_ptr<HomingProjectileState> mHoming;
 };
 
 class SnowballActor final : public ThrownProjectileActor {
@@ -163,6 +176,9 @@ protected:
         component.mPower = 1.0f;
         return component;
     }
+
+private:
+    float _impactDamage() const;
 };
 
 class EggActor final : public ThrownProjectileActor {
@@ -194,7 +210,7 @@ public:
     bool onHitActor(ServerNetworkHandler &owner, const Vector3f &hitPosition, ServerActor &hitActor) override;
 
 private:
-    void _burst(ServerNetworkHandler &owner, const Vector3f &center);
+    void _burst(ServerNetworkHandler &owner, Vector3f center);
 };
 
 class ExperienceBottleActor final : public ThrownProjectileActor {
@@ -209,12 +225,12 @@ public:
     using ThrownProjectileActor::ThrownProjectileActor;
 
     int32_t getPotionId() const {
-        const auto *state = _findProjectileState();
-        return state == nullptr ? 0 : state->mThrownPotionId;
+        const auto *projectile = _findProjectileComponent();
+        return projectile == nullptr ? 0 : projectile->mData.mThrownPotionId;
     }
 
     void setPotionId(int32_t potionId) {
-        _projectileState().mThrownPotionId = potionId;
+        getProjectileData().mThrownPotionId = potionId;
     }
 };
 
@@ -254,7 +270,7 @@ public:
     bool onHitActor(ServerNetworkHandler &owner, const Vector3f &hitPosition, ServerActor &hitActor) override;
 
 private:
-    void _burst(ServerNetworkHandler &owner, const Vector3f &hitPosition);
+    void _burst(ServerNetworkHandler &owner, Vector3f hitPosition);
 };
 
 // wither_skull.json, wither_skull_dangerous.json: on_hit gives the actor hit its mob_effect, then the
@@ -287,9 +303,7 @@ private:
 class ArrowActor : public ProjectileActor {
 public:
     ArrowActor(uint64_t runtimeId, const std::string &identifier, const ActorSize &size)
-            : ProjectileActor(runtimeId, identifier, size) {
-        addTypeFlag(ActorTypeFlag::ArrowFlagComponent);
-    }
+            : ProjectileActor(runtimeId, identifier, size) {}
 
     float getInertia() const override {
         return 0.99f;
@@ -298,14 +312,17 @@ public:
 
 class ThrownTridentActor final : public ArrowActor {
 public:
-    using ArrowActor::ArrowActor;
+    ThrownTridentActor(uint64_t runtimeId, const std::string &identifier, const ActorSize &size)
+            : ArrowActor(runtimeId, identifier, size) {
+        _addKind<ThrownTridentFlagComponent>();
+    }
 };
 
 class FireworksRocketActor : public ProjectileActor {
 public:
     FireworksRocketActor(uint64_t runtimeId, const std::string &identifier, const ActorSize &size)
             : ProjectileActor(runtimeId, identifier, size) {
-        addTypeFlag(ActorTypeFlag::FireworksRocketFlagComponent);
+        _addKind<FireworksRocketFlagComponent>();
     }
 
     // not a projectile to the game: the default snow shape

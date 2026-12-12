@@ -10107,10 +10107,10 @@
     },
     {
       "old": "Falcon.Server/include/World/Actor/Movement/Components/StateVectorComponent.h",
-      "path": "Falcon.Server/include/World/Actor/Movement/Components/StateVectorComponent.h",
+      "path": "Falcon.Server/include/World/Actor/Movement/Components/SimulatedStateVector.h",
       "sha256": "ed409a72dabfcd7e248f74211c1483e4545d95ddbddc068cddf78749ba813953",
       "classes": [
-        "StateVectorComponent"
+        "SimulatedStateVector"
       ]
     },
     {

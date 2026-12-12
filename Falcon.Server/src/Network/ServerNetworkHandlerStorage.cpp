@@ -8,6 +8,7 @@
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "Core/Debug/BedrockLog.h"
 #include "World/Level/Level.h"
+#include "Network/Handler/ChunkStreamHandler.h"
 #include "Network/Handler/ItemActorHandler.h"
 #include "World/Level/Block/Systems/PistonSystem.h"
 #include "Scripting/Content/CustomContentRegistry.h"
@@ -23,14 +24,17 @@
 #include <vector>
 
 namespace {
-    // packed (x << 32) | z; false when not saved with `level`; both the chunk and level-wide saves sort by it
+    int64_t actorColumn(const Actor &actor) {
+        const Vector3f &position = actor.getPosition();
+        return ChunkStreamHandler::packChunk((int32_t) std::floor(position.x) >> 4,
+                                             (int32_t) std::floor(position.z) >> 4);
+    }
+
     bool savedActorColumn(const ServerActor &actor, const Level &level, int64_t &column) {
         if (!actor.shouldSave() || !actor.isIn(level))
             return false;
 
-        const Vector3f position = actor.getPosition();
-        column = ((int64_t) ((int32_t) std::floor(position.x) >> 4) << 32)
-                 | (uint32_t) ((int32_t) std::floor(position.z) >> 4);
+        column = actorColumn(actor);
         return true;
     }
 }
@@ -129,15 +133,28 @@ void ServerNetworkHandler::loadActorsForChunk(Level &level, int32_t chunkX, int3
 }
 
 void ServerNetworkHandler::spawnStoredActors(Level &level, const std::vector<Tag> &entities) {
+    std::unordered_set<int64_t> itemIds;
+    size_t consecutiveItems = 0;
     for (const Tag &tag: entities) {
         const std::string identifier = tag.getString("identifier", std::string());
         if (identifier.empty())
             continue;
 
         if (identifier == ItemActor::IDENTIFIER) {
-            ItemActorHandler::restoreItem(*this, level, tag);
+            // only long runs repay the index, and a send hook can change the list between items
+            constexpr size_t indexAfter = 32;
+            if (!mNetworkHandler || mNetworkHandler->hasSendHook() || mNetworkHandler->hasOutboundFilter())
+                consecutiveItems = 0;
+            else if (++consecutiveItems == indexAfter) {
+                itemIds.clear();
+                itemIds.reserve(mItemEntities.size());
+                for (const auto &item: mItemEntities)
+                    itemIds.insert(item->getUniqueId());
+            }
+            ItemActorHandler::restoreItem(*this, level, tag, consecutiveItems >= indexAfter ? &itemIds : nullptr);
             continue;
         }
+        consecutiveItems = 0;
 
         const auto loaded = tag.contains("UniqueID") ? mActors.find(tag.getLong("UniqueID")) : mActors.end();
         if (loaded != mActors.end() && loaded->second->isIn(level))
@@ -225,6 +242,7 @@ bool ServerNetworkHandler::saveActorsForChunk(Level &level, int32_t chunkX, int3
             culled.push_back(entry.first);
     }
 
+    const size_t actorCount = entities.size();
     ItemActorHandler::saveItemsInChunk(*this, level, chunkX, chunkZ, entities);
     if (!cull)
         return level.saveEntities(chunkX, chunkZ, entities);
@@ -243,7 +261,9 @@ bool ServerNetworkHandler::saveActorsForChunk(Level &level, int32_t chunkX, int3
         throw;
     }
 
-    ItemActorHandler::unloadItemsInChunk(*this, level, chunkX, chunkZ);
+    // the save and unload passes use the same item predicate
+    if (entities.size() != actorCount)
+        ItemActorHandler::unloadItemsInChunk(*this, level, chunkX, chunkZ);
     level.getBlockActors().unloadChunk(chunkX, chunkZ);
     for (const int64_t uniqueId: culled) {
         auto it = mActors.find(uniqueId);
@@ -276,13 +296,26 @@ bool ServerNetworkHandler::saveAllActors() {
         PistonSystem::finishMoves(*this, *level);
         const std::unordered_set<int64_t> &columns = getWorldOf(*level).getActorLoadedChunks(level->getDimensionType());
 
-        // one pass, in saveActorsForChunk() order; asking each loaded chunk walks every actor once per chunk
-        std::unordered_map<int64_t, std::vector<Tag>> byChunk;
+        // keep item NBT live for only one column, after the regular actors as in saveActorsForChunk
+        struct SavedColumn {
+            std::vector<Tag> mActors;
+            std::vector<const ItemActor *> mItems;
+        };
+        std::unordered_map<int64_t, SavedColumn> byChunk;
         for (auto &entry: mActors) {
             ServerActor &actor = *entry.second;
             int64_t column = 0;
             if (savedActorColumn(actor, *level, column) && columns.count(column) != 0)
-                byChunk[column].push_back(actor.saveNbt());
+                byChunk[column].mActors.push_back(actor.saveNbt());
+        }
+        if (!columns.empty()) {
+            for (const auto &item: mItemEntities) {
+                if (item->isRemoved() || !item->isIn(*level))
+                    continue;
+                const int64_t column = actorColumn(*item);
+                if (columns.contains(column))
+                    byChunk[column].mItems.push_back(item.get());
+            }
         }
 
         // two writes per loaded column, thousands with many players: a write slowdown sleeps a millisecond on each
@@ -297,10 +330,12 @@ bool ServerNetworkHandler::saveAllActors() {
 
                 std::vector<Tag> entities;
                 const auto found = byChunk.find(column);
-                if (found != byChunk.end())
-                    entities = std::move(found->second);
-
-                ItemActorHandler::saveItemsInChunk(*this, *level, chunkX, chunkZ, entities);
+                if (found != byChunk.end()) {
+                    entities = std::move(found->second.mActors);
+                    entities.reserve(entities.size() + found->second.mItems.size());
+                    for (const ItemActor *item: found->second.mItems)
+                        entities.push_back(item->saveNbt());
+                }
                 level->saveEntities(chunkX, chunkZ, entities);
                 saveBlockActorsForChunk(*level, chunkX, chunkZ, false);
             }
@@ -330,9 +365,7 @@ bool ServerNetworkHandler::saveStrayActors(Level &level, const std::unordered_se
         if (item->isRemoved() || !item->isIn(level))
             continue;
 
-        const Vector3f &position = item->getPosition();
-        const int64_t column = ((int64_t) ((int32_t) std::floor(position.x) >> 4) << 32)
-                               | (uint32_t) ((int32_t) std::floor(position.z) >> 4);
+        const int64_t column = actorColumn(*item);
         if (loadedColumns.count(column) == 0)
             byChunk[column].push_back(item->saveNbt());
     }
@@ -445,8 +478,18 @@ bool ServerNetworkHandler::syncActorPersistence(Level &level, const std::vector<
     for (const int64_t column: unloaded) {
         const int32_t chunkX = (int32_t) (column >> 32);
         const int32_t chunkZ = (int32_t) (column & 0xffffffff);
-        if (saveActorsForChunk(level, chunkX, chunkZ, true))
-            loadedChunks.erase(column);
+        if (!saveActorsForChunk(level, chunkX, chunkZ, true))
+            continue;
+        loadedChunks.erase(column);
+
+        // the column's containers are on disk now: so are the players who moved items in or out of them, or a crash
+        // before the next save would bring back one side only
+        for (auto &entry: mPlayers) {
+            ServerPlayer &player = entry.second;
+            if (player.getInventoryManager().forgetTouchedColumn(level, column) && player.isSpawned()
+                && !player.getName().empty() && !player.isSimulated())
+                _savePlayerData(player);
+        }
     }
     if (!unloaded.empty())
         saveStrayActors(level, loadedChunks);

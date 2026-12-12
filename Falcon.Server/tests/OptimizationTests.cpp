@@ -8,7 +8,9 @@
 #include "Core/Debug/ContentLogEndPoint.h"
 #include "Protocol/Packets/CommandRequestPacket.h"
 #include "Protocol/Packets/SetActorMotionPacket.h"
+#include "World/Actor/Misc/ItemActor.h"
 #include "World/Level/Block/BlockLightProperties.h"
+#include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/Systems/LiquidBlocksFetch.h"
 #include "World/Level/BlockTickingQueue.h"
 #include "World/Level/Chunk/SubChunk.h"
@@ -153,6 +155,30 @@ namespace {
     }
 
     // fails its first chunk, like a generator bug surfacing on a worker
+    class TickProbe final : public BlockActor {
+    public:
+        const char *getBlockActorId() const override {
+            return "TickProbe";
+        }
+
+        Tag saveNbt() const override {
+            return {};
+        }
+
+        void loadNbt(const Tag &, const PacketCodecContext &) override {}
+
+        bool tick(ServerNetworkHandler &) override {
+            ++mTicks;
+            if (mAction)
+                mAction();
+            return mKeep;
+        }
+
+        std::function<void()> mAction;
+        int mTicks = 0;
+        bool mKeep = true;
+    };
+
     class ThrowOnceGenerator : public ChunkGenerator {
     public:
         DimensionType getDimensionType() const override {
@@ -574,6 +600,35 @@ int main() {
         require(cow != nullptr, "Could not spawn fixture cow");
         cow->setNameTag("Bob, Junior");
 
+        check("block actors replaced during a tick", [&]() {
+            BlockActorStore store(level);
+            for (int x = 0; x < 3; ++x)
+                store.getOrCreate<TickProbe>(Vector3i(x, 100, 0));
+            store.tick(handler);
+            const auto order = store.findAll<TickProbe>();
+            const Vector3i replaced = order[1]->getPosition();
+            const Vector3i removed = order[2]->getPosition();
+            const Vector3i added(4, 100, 0);
+            std::unique_ptr<BlockActor> old;
+            order[0]->mAction = [&]() {
+                old = store.take(replaced);
+                store.getOrCreate<TickProbe>(replaced);
+                store.remove(removed);
+                store.getOrCreate<TickProbe>(added);
+            };
+            store.tick(handler);
+            require(old && order[1]->mTicks == 1, "The detached actor ticked again");
+            require(store.find<TickProbe>(replaced)->mTicks == 1, "The replacement missed its tick");
+            require(!store.find(removed) && store.find<TickProbe>(added)->mTicks == 0,
+                    "The tick visited a newly added position or restored a removed one");
+            order[0]->mAction = {};
+            order[0]->mKeep = false;
+            store.tick(handler);
+            store.tick(handler);
+            require(store.findAll<TickProbe>().size() == 2 && store.find<TickProbe>(replaced)->mTicks == 3
+                            && store.find<TickProbe>(added)->mTicks == 2,
+                    "The next tick used stale actors");
+        });
         check("shared selector count", [&]() {
             const auto players = handler.resolveTargets(origin, "@e[c=1]");
             const auto actors = handler.resolveActorTargets(origin, "@e[c=1]");
@@ -1059,6 +1114,39 @@ int main() {
             require(!LevelPersistenceProbe::hasPendingSave(level, 0, 0), "Save returned with pending writes");
             require(LevelPersistenceProbe::savedBlock(level, 15, 147, 15, "minecraft:diamond_block"),
                     "Save completed before generation backlog reached storage");
+        });
+        check("full saves keep dropped items in column order after actors", [&]() {
+            auto &loaded = handler.getWorldOf(level).getActorLoadedChunks(level.getDimensionType());
+            const int64_t west = ChunkStreamHandler::packChunk(-2, -1);
+            const int64_t east = ChunkStreamHandler::packChunk(-1, -1);
+            loaded.insert(west);
+            loaded.insert(east);
+            const Vector3f position(-16.5f, 100.0f, -0.5f);
+            ServerActor *pig = handler.spawnActor(level, "minecraft:pig", position);
+            const auto stack = handler.createItemStack("minecraft:stone", 3);
+            auto &items = handler.getItemEntities();
+            const size_t initial = items.size();
+            ItemActor *first = handler.dropItem(level, position, stack, Vector3f(), 0);
+            ItemActor *second = handler.dropItem(level, position, stack, Vector3f(), 0);
+            require(pig && first && second, "Could not create save fixtures");
+            require(handler.saveAllActors(), "Could not save mixed actors");
+            const auto mixed = level.loadEntities(-2, -1);
+            require(mixed.size() == 3 && mixed[0].getLong("UniqueID", 0) == pig->getUniqueId()
+                            && mixed[1].getLong("UniqueID", 0) == first->getUniqueId()
+                            && mixed[2].getLong("UniqueID", 0) == second->getUniqueId(),
+                    "A full save changed actor or item order");
+
+            handler.removeActor(pig->getUniqueId());
+            first->setPosition(Vector3f(-16.0f, 100.0f, -0.5f));
+            second->setRemoved(true);
+            require(handler.saveAllActors(), "Could not save moved items");
+            const auto moved = level.loadEntities(-1, -1);
+            require(level.loadEntities(-2, -1).empty() && moved.size() == 1
+                            && moved.front().getLong("UniqueID", 0) == first->getUniqueId(),
+                    "A removed or moved item remained in its previous column");
+            items.resize(initial);
+            loaded.erase(west);
+            loaded.erase(east);
         });
         check("an actor outside the loaded columns is saved where it stands", [&]() {
             const int64_t column = ((int64_t) 40 << 32) | (uint32_t) 40;

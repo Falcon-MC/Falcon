@@ -192,8 +192,8 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("blocked", 
         writePack(packs, "refuser", REFUSER_UUID, std::string(SERVER_BETA) + ", " + ADMIN_BETA, REFUSER);
         writePack(packs, "blocked", "0000000a-0000-4000-9000-000000000003",
                   std::string(SERVER_BETA)
-                          + ", {\"module_name\": \"@minecraft/server-graphics\", \"version\": "
-                            "\"1.0.0\"}",
+                          + ", {\"module_name\": \"@minecraft/server-ui\", \"version\": "
+                            "\"2.4.0\"}",
                   BLOCKED);
         writeFile(directory / "config" / "default" / "permissions.json",
                   R"({"allowed_modules": ["@minecraft/server", "@minecraft/server-admin"]})");
@@ -324,6 +324,10 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("blocked", 
         require(!configs.get("anything").allowsModule("@minecraft/server-net")
                         && configs.get("anything").allowsModule("@minecraft/server-admin"),
                 "the default permissions.json does not hold the default module list");
+        // the game takes these two whatever the list says
+        require(configs.get("anything").allowsModule("@minecraft/common")
+                        && configs.get("anything").allowsModule("@minecraft/server-graphics"),
+                "the default permissions refused @minecraft/common or @minecraft/server-graphics");
     }
 }
 

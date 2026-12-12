@@ -34,6 +34,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <unordered_map>
@@ -207,6 +208,25 @@ namespace {
         JS_FreeValue(ctx, excludeTypes);
         if (typeExcluded)
             return false;
+
+        // the beta also filters by the type's namespace; an empty namespaces list asks for nothing
+        if (target.mApi->isBeta()) {
+            const std::string space = typeId.substr(0, typeId.find(':'));
+            JSValue excludeNamespaces = JS_GetPropertyStr(ctx, options, "excludeNamespaces");
+            const bool namespaceExcluded = arrayContainsString(ctx, excludeNamespaces, space);
+            JS_FreeValue(ctx, excludeNamespaces);
+            JSValue namespaces = JS_GetPropertyStr(ctx, options, "namespaces");
+            uint32_t wanted = 0;
+            if (JS_IsArray(namespaces)) {
+                JSValue lengthValue = JS_GetPropertyStr(ctx, namespaces, "length");
+                JS_ToUint32(ctx, &wanted, lengthValue);
+                JS_FreeValue(ctx, lengthValue);
+            }
+            const bool namespaceMissing = wanted > 0 && !arrayContainsString(ctx, namespaces, space);
+            JS_FreeValue(ctx, namespaces);
+            if (namespaceExcluded || namespaceMissing)
+                return false;
+        }
 
         const std::vector<std::string> families = familiesOf(target);
         JSValue excludeFamilies = JS_GetPropertyStr(ctx, options, "excludeFamilies");
@@ -405,7 +425,7 @@ namespace {
         return matches;
     }
 
-    // one entry of the list matches: a type, a tag or a permutation
+    // one entry of the list matches: a type, a tag, a permutation or a namespace
     bool listMatches(JSContext *ctx, const BlockState &state, JSValueConst list, int kind) {
         uint32_t length = 0;
         JSValue lengthValue = JS_GetPropertyStr(ctx, list, "length");
@@ -421,6 +441,8 @@ namespace {
                 found = name == state.mName;
             } else if (kind == 1) {
                 found = BlockTags::has(state, toString(ctx, entry));
+            } else if (kind == 3) {
+                found = toString(ctx, entry) == state.mName.substr(0, state.mName.find(':'));
             } else {
                 found = stateMatches(ctx, state, entry);
             }
@@ -433,10 +455,14 @@ namespace {
     bool blockStatePassesFilter(JSContext *ctx, const BlockState &state, JSValueConst filter) {
         if (!JS_IsObject(filter))
             return true;
-        static const char *const EXCLUDES[] = {"excludeTypes", "excludeTags", "excludePermutations"};
-        static const char *const INCLUDES[] = {"includeTypes", "includeTags", "includePermutations"};
+        static const char *const EXCLUDES[] = {"excludeTypes", "excludeTags", "excludePermutations",
+                                               "excludeNamespaces"};
+        static const char *const INCLUDES[] = {"includeTypes", "includeTags", "includePermutations",
+                                               "includeNamespaces"};
+        // the namespace lists are beta only
+        const int kinds = ScriptApi::fromContext(ctx)->isBeta() ? 4 : 3;
         bool rejected = false, anyInclude = false, included = false;
-        for (int kind = 0; kind < 3; ++kind) {
+        for (int kind = 0; kind < kinds; ++kind) {
             JSValue exclude = JS_GetPropertyStr(ctx, filter, EXCLUDES[kind]);
             if (!rejected && JS_IsArray(exclude))
                 rejected = listMatches(ctx, state, exclude, kind);
@@ -610,19 +636,53 @@ namespace {
         return flag;
     }
 
-    // false when maxDistance allows no ray
-    bool readRayDistance(JSContext *ctx, JSValueConst options, float &distance) {
+    // BlockSearchOptions never take usePreciseRaycast
+    enum class RayKind { Block, Entity, Search };
+
+    // 1 for a ray, 0 when maxDistance allows none, -1 with the exception thrown
+    int readRayDistance(JSContext *ctx, JSValueConst options, float &distance, RayKind kind) {
         double requested = 0.0;
         const bool present = JS_IsObject(options) && readNumber(ctx, options, "maxDistance", requested);
-        return ScriptRaycast::clampDistance(present, requested, distance);
+        // the option is an int: a value it cannot hold throws before the fraction is dropped
+        if (present && (requested < INT32_MIN || requested > INT32_MAX)) {
+            char value[32];
+            if (std::isfinite(requested) && std::fabs(requested) < 1e15)
+                std::snprintf(value, sizeof(value), "%.0f", requested);
+            else
+                std::snprintf(value, sizeof(value), "%g", requested);
+            JSValue fields = JS_NewObject(ctx);
+            JS_SetPropertyStr(ctx, fields, "minValue", JS_NewFloat64(ctx, INT32_MIN));
+            JS_SetPropertyStr(ctx, fields, "maxValue", JS_NewFloat64(ctx, INT32_MAX));
+            JS_SetPropertyStr(ctx, fields, "value", JS_NewFloat64(ctx, requested));
+            ScriptApi::fromContext(ctx)->throwError("PropertyOutOfBoundsError",
+                                                    std::string("Unsupported or out of bounds value set on Property: "
+                                                                "maxDistance, Value: ")
+                                                            + value + ", Property bounds: [-2147483648, 2147483647]",
+                                                    fields);
+            return -1;
+        }
+        // the beta's precise ray keeps the fraction; an entity ray refuses a negative distance
+        if (kind != RayKind::Search && ScriptApi::fromContext(ctx)->isBeta()
+            && readFlag(ctx, options, "usePreciseRaycast")) {
+            if (kind == RayKind::Entity && present && requested < 0.0) {
+                ScriptApi::fromContext(ctx)->throwError("InvalidArgumentError",
+                                                        "maxDistance must be greater than or equal to zero");
+                return -1;
+            }
+            distance = present ? (float) std::min(requested, (double) ScriptRaycast::MAX_DISTANCE)
+                               : (float) ScriptRaycast::DEFAULT_DISTANCE;
+            return distance > 0.0f ? 1 : 0;
+        }
+        return ScriptRaycast::clampDistance(present, requested, distance) ? 1 : 0;
     }
 
     JSValue entityGetBlockFromViewDirection(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
         const EntityTarget target = entityOf(ctx, thisVal);
         JSValueConst options = argc >= 1 ? argv[0] : JS_UNDEFINED;
         ScriptRaycast::BlockOptions ray;
-        if (!readRayDistance(ctx, options, ray.mMaxDistance))
-            return JS_UNDEFINED;
+        const int cast = readRayDistance(ctx, options, ray.mMaxDistance, RayKind::Block);
+        if (cast <= 0)
+            return cast < 0 ? JS_EXCEPTION : JS_UNDEFINED;
         ray.mIncludeLiquids = readFlag(ctx, options, "includeLiquidBlocks");
         ray.mIncludePassable = readFlag(ctx, options, "includePassableBlocks");
         ray.mAccepts = [ctx, options](const BlockState &state) { return blockStatePassesFilter(ctx, state, options); };
@@ -644,9 +704,12 @@ namespace {
     JSValue entityGetEntitiesFromViewDirection(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
         const EntityTarget target = entityOf(ctx, thisVal);
         JSValueConst options = argc >= 1 ? argv[0] : JS_UNDEFINED;
-        JSValue array = JS_NewArray(ctx);
         float distance = 0.0f;
-        if (!readRayDistance(ctx, options, distance))
+        const int cast = readRayDistance(ctx, options, distance, RayKind::Entity);
+        if (cast < 0)
+            return JS_EXCEPTION;
+        JSValue array = JS_NewArray(ctx);
+        if (cast == 0)
             return array;
 
         ServerNetworkHandler &host = target.mApi->host();
@@ -1069,9 +1132,10 @@ namespace {
         if (!readDamageSource(ctx, *target.mApi, *target.mActor, argc >= 2 ? argv[1] : JS_UNDEFINED, source))
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
 
-        if (target.mPlayer != nullptr)
-            return JS_NewBool(ctx,
-                              target.mApi->host().hurt(*target.mPlayer, (float) amount, source) == DamageResult::Dealt);
+        if (target.mPlayer != nullptr) {
+            const DamageResult result = target.mApi->host().hurt(*target.mPlayer, (float) amount, source);
+            return JS_NewBool(ctx, result == DamageResult::Dealt || result == DamageResult::Absorbed);
+        }
         if (target.mServerActor != nullptr)
             return JS_NewBool(ctx, target.mServerActor->hurt(target.mApi->host(), (float) amount, source));
         return JS_FALSE;
@@ -1726,7 +1790,9 @@ namespace {
         return player;
     }
 
-    const char *const INPUT_MODES[] = {nullptr, "KeyboardAndMouse", "Touch", "Gamepad", "MotionController"};
+    // by the wire value of the input mode
+    const char *const INPUT_MODES[] = {nullptr, "KeyboardAndMouse", "Touch", "Gamepad", "MotionController",
+                                       "GamepadAndMouse"};
 
     JSValue inputGetTouchOnlyHotbar(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
         ServerPlayer *player = inputOwner(ctx, thisVal);
@@ -1971,7 +2037,7 @@ namespace {
         if (player == nullptr)
             return JS_EXCEPTION;
         const int32_t mode = player->getInputState().mInputMode;
-        return JS_NewString(ctx, mode >= 1 && mode <= 4 ? INPUT_MODES[mode] : "KeyboardAndMouse");
+        return JS_NewString(ctx, mode >= 1 && mode <= 5 ? INPUT_MODES[mode] : "KeyboardAndMouse");
     }
 
     JSValue inputGetButtonState(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
@@ -3200,11 +3266,12 @@ bool ScriptRayQueries::blockPassesFilter(JSContext *ctx, const BlockState &state
 }
 
 JSValue ScriptRayQueries::blockFromRay(JSContext *ctx, Level &level, const Vector3f &origin, const Vector3f &direction,
-                                       JSValueConst options) {
+                                       JSValueConst options, bool search) {
     ScriptApi *api = ScriptApi::fromContext(ctx);
     ScriptRaycast::BlockOptions ray;
-    if (!readRayDistance(ctx, options, ray.mMaxDistance))
-        return JS_UNDEFINED;
+    const int cast = readRayDistance(ctx, options, ray.mMaxDistance, search ? RayKind::Search : RayKind::Block);
+    if (cast <= 0)
+        return cast < 0 ? JS_EXCEPTION : JS_UNDEFINED;
     ray.mIncludeLiquids = readFlag(ctx, options, "includeLiquidBlocks");
     ray.mIncludePassable = readFlag(ctx, options, "includePassableBlocks");
     ray.mAccepts = [ctx, options](const BlockState &state) { return blockStatePassesFilter(ctx, state, options); };
@@ -3224,9 +3291,12 @@ JSValue ScriptRayQueries::blockFromRay(JSContext *ctx, Level &level, const Vecto
 JSValue ScriptRayQueries::entitiesFromRay(JSContext *ctx, Level &level, const Vector3f &origin,
                                           const Vector3f &direction, JSValueConst options, const Actor *except) {
     ScriptApi *api = ScriptApi::fromContext(ctx);
-    JSValue array = JS_NewArray(ctx);
     float distance = 0.0f;
-    if (!readRayDistance(ctx, options, distance))
+    const int cast = readRayDistance(ctx, options, distance, RayKind::Entity);
+    if (cast < 0)
+        return JS_EXCEPTION;
+    JSValue array = JS_NewArray(ctx);
+    if (cast == 0)
         return array;
 
     ServerNetworkHandler &host = api->host();

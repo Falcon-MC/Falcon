@@ -5,7 +5,7 @@ void PlayerMovementRegistry::prepare(Entity entity, const PlayerAuthInputPacket 
     auto reset = [entity](auto &pool) { pool.components.try_emplace(entity); };
     std::apply([&](auto &...pool) { (reset(pool), ...); }, mPools);
 
-    get<StateVectorComponent>(entity) = {};
+    get<SimulatedStateVector>(entity) = {};
     MoveInputComponent &input = get<MoveInputComponent>(entity);
     input = {};
     input.packet = &packet;

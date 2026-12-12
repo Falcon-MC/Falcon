@@ -8,13 +8,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <cstdlib>
 
 namespace {
-    const int32_t DIRECT_MOVE_COST = NodeEvaluator::BLOCK_COST;
-    const int32_t OBLIQUE_MOVE_COST = 14;
     const int32_t MAX_SMOOTH_LOOKAHEAD = 8;
     const float BLOCK_CENTER = 0.5f;
+    // the game weighs its straight-line estimate: the search heads for the target before it widens
+    const float HEURISTIC_WEIGHT = 1.5f;
 
     const int32_t ORTHOGONAL_X[] = {1, 0, -1, 0};
     const int32_t ORTHOGONAL_Z[] = {0, 1, 0, -1};
@@ -26,6 +25,11 @@ namespace {
     uint32_t hashPosition(int64_t key) {
         uint64_t value = (uint64_t) key * 0x9E3779B97F4A7C15ull;
         return (uint32_t) (value >> 32);
+    }
+
+    // the evaluator counts in tenths of a block
+    float blocksOf(int32_t cost) {
+        return (float) cost / (float) NodeEvaluator::BLOCK_COST;
     }
 }
 
@@ -52,17 +56,19 @@ bool PathFinder::tryReserveSearch(int64_t tick) {
 
 bool PathFinder::findPath(Level &level, const MobActor &mob, const Vector3f &target, const PathOptions &options,
                           Path &path) {
-    return findPath(level, mob, mob.getSize(), target, options, path);
+    Limits limits;
+    limits.mMaxDistance = mob.getFollowRange();
+    return findPath(level, mob, mob.getSize(), target, options, limits, path);
 }
 
 bool PathFinder::findPath(Level &level, const Actor &actor, const ActorSize &size, const Vector3f &target,
-                          const PathOptions &options, Path &path) {
+                          const PathOptions &options, const Limits &limits, Path &path) {
     path.clear();
     mNodes.clear();
     mHeap.clear();
-    if (mNodes.capacity() < INDEX_CAPACITY / 2) {
-        mNodes.reserve(INDEX_CAPACITY / 2);
-        mHeap.reserve(INDEX_CAPACITY / 2);
+    if (mNodes.capacity() < MAX_NODES) {
+        mNodes.reserve(MAX_NODES);
+        mHeap.reserve(MAX_NODES);
     }
 
     mStamp++;
@@ -82,11 +88,17 @@ bool PathFinder::findPath(Level &level, const Actor &actor, const ActorSize &siz
 
     const int32_t startX = (int32_t) std::floor(position.x);
     const int32_t startZ = (int32_t) std::floor(position.z);
-    _offer(startX, mEvaluator.aboveLava(startX, (int32_t) std::floor(position.y), startZ), startZ, 0, -1);
+    mMaxDistanceSquared = -1;
+    _offer(startX, mEvaluator.aboveLava(startX, (int32_t) std::floor(position.y), startZ), startZ, 0.0f, 0.0f, -1);
     int32_t current = _heapPop();
     mNodes[current].mClosed = true;
+    // the start stays whatever its distance: the game bounds only the nodes it reaches from there
+    if (limits.mMaxDistance >= 0.0f)
+        mMaxDistanceSquared = (int64_t) (limits.mMaxDistance * limits.mMaxDistance);
 
-    int32_t budget = MAX_EXPANSIONS;
+    int32_t budget = limits.mMaxExpansions;
+    // a partial path ends on the popped node nearest the target, the first of equals
+    int32_t nearest = current;
     bool reached = false;
     while (true) {
         const Node &node = mNodes[current];
@@ -94,6 +106,8 @@ bool PathFinder::findPath(Level &level, const Actor &actor, const ActorSize &siz
             reached = true;
             break;
         }
+        if (node.mH < mNodes[nearest].mH)
+            nearest = current;
 
         _expand(current);
         if (mHeap.empty() || budget-- <= 0)
@@ -103,26 +117,7 @@ bool PathFinder::findPath(Level &level, const Actor &actor, const ActorSize &siz
         mNodes[current].mClosed = true;
     }
 
-    int32_t end = current;
-    if (!reached) {
-        int64_t nearestDistance = INT64_MAX;
-        for (int32_t index = 0; index < (int32_t) mNodes.size(); ++index) {
-            const Node &node = mNodes[index];
-            if (!node.mClosed)
-                continue;
-
-            const int64_t dx = node.mX - mTargetX;
-            const int64_t dy = node.mY - mTargetY;
-            const int64_t dz = node.mZ - mTargetZ;
-            const int64_t distance = dx * dx + dy * dy + dz * dz;
-            if (distance < nearestDistance) {
-                nearestDistance = distance;
-                end = index;
-            }
-        }
-    }
-
-    _buildPath(end, reached, position, target, path);
+    _buildPath(reached ? current : nearest, reached, position, target, path);
     return !path.isEmpty();
 }
 
@@ -158,24 +153,47 @@ int32_t PathFinder::_findNode(int32_t x, int32_t y, int32_t z) const {
     return -1;
 }
 
-void PathFinder::_offer(int32_t x, int32_t y, int32_t z, int32_t g, int32_t parent) {
+void PathFinder::_offer(int32_t x, int32_t y, int32_t z, float extra, float jump, int32_t parent) {
+    // a move costs its straight-line length, a drop or a climb included
+    float step = 0.0f;
+    float base = 0.0f;
+    if (parent >= 0) {
+        const Node &from = mNodes[parent];
+        const int32_t dx = x - from.mX;
+        const int32_t dy = y - from.mY;
+        const int32_t dz = z - from.mZ;
+        const int32_t squared = dx * dx + dy * dy + dz * dz;
+        step = squared == 1 ? 1.0f : std::sqrt((float) squared);
+        base = from.mG;
+    }
+
     const int32_t existing = _findNode(x, y, z);
     if (existing >= 0) {
         Node &node = mNodes[existing];
-        if (node.mClosed || g >= node.mG)
+        if (node.mClosed)
+            return;
+
+        const float g = base + step + node.mExtra + jump;
+        if (g >= node.mG)
             return;
 
         node.mG = g;
+        node.mF = node.mExtra + node.mH + g;
         node.mParent = parent;
         _siftUp(node.mHeapIndex);
         return;
     }
 
-    if (mNodes.size() >= INDEX_CAPACITY / 2)
+    if (mMaxDistanceSquared >= 0 && _distanceSquaredToTarget(x, y, z) >= mMaxDistanceSquared)
+        return;
+    // only a budget above the game's gets here
+    if (mNodes.size() >= MAX_NODES)
         return;
 
     const int32_t index = (int32_t) mNodes.size();
-    mNodes.push_back({x, y, z, g, _heuristic(x, y, z), parent, NOT_IN_HEAP, false});
+    const float g = parent >= 0 ? base + step + extra + jump : 0.0f;
+    const float h = _heuristic(x, y, z);
+    mNodes.push_back({x, y, z, g, h, extra + h + g, extra, parent, NOT_IN_HEAP, false});
 
     const int64_t key = packPosition(x, y, z);
     uint32_t slot = hashPosition(key) & (INDEX_CAPACITY - 1);
@@ -208,15 +226,16 @@ void PathFinder::_expandGround(int32_t nodeIndex) {
 
     const int32_t selfOffset = mEvaluator.availableOffset(node.mX, node.mY, node.mZ);
     if (selfOffset != NodeEvaluator::NO_OFFSET && selfOffset != 0)
-        _offer(node.mX, node.mY + selfOffset, node.mZ, node.mG, nodeIndex);
+        _offer(node.mX, node.mY + selfOffset, node.mZ, 0.0f, 0.0f, nodeIndex);
 
     if (mEvaluator.getOptions().mMode == NavigationMode::Climb) {
         if (mEvaluator.canClimb(node.mX, node.mY + 1, node.mZ))
-            _offer(node.mX, node.mY + 1, node.mZ, node.mG + DIRECT_MOVE_COST, nodeIndex);
+            _offer(node.mX, node.mY + 1, node.mZ, 0.0f, 0.0f, nodeIndex);
         if (mEvaluator.canClimb(node.mX, node.mY - 1, node.mZ))
-            _offer(node.mX, node.mY - 1, node.mZ, node.mG + DIRECT_MOVE_COST, nodeIndex);
+            _offer(node.mX, node.mY - 1, node.mZ, 0.0f, 0.0f, nodeIndex);
     }
 
+    const float jump = blocksOf(mEvaluator.jumpCost());
     bool open[4];
     for (int32_t direction = 0; direction < 4; ++direction) {
         const int32_t x = node.mX + ORTHOGONAL_X[direction];
@@ -227,8 +246,7 @@ void PathFinder::_expandGround(int32_t nodeIndex) {
             continue;
 
         const int32_t y = node.mY + offset;
-        const int32_t jump = offset > 0 ? mEvaluator.jumpCost() : 0;
-        _offer(x, y, z, node.mG + DIRECT_MOVE_COST + mEvaluator.extraCost(x, y, z) + jump, nodeIndex);
+        _offer(x, y, z, blocksOf(mEvaluator.extraCost(x, y, z)), offset > 0 ? jump : 0.0f, nodeIndex);
     }
 
     for (int32_t direction = 0; direction < 4; ++direction) {
@@ -243,7 +261,7 @@ void PathFinder::_expandGround(int32_t nodeIndex) {
             continue;
 
         const int32_t y = node.mY + offset;
-        _offer(x, y, z, node.mG + OBLIQUE_MOVE_COST + mEvaluator.extraCost(x, y, z), nodeIndex);
+        _offer(x, y, z, blocksOf(mEvaluator.extraCost(x, y, z)), 0.0f, nodeIndex);
     }
 }
 
@@ -270,19 +288,24 @@ void PathFinder::_expandVolume(int32_t nodeIndex, bool swimming) {
                         || (dz != 0 && !mEvaluator.isOpen(node.mX, node.mY, node.mZ + dz, swimming))))
                     continue;
 
-                const int32_t cost = axes == 1 ? DIRECT_MOVE_COST : OBLIQUE_MOVE_COST;
-                _offer(x, y, z, node.mG + cost + mEvaluator.extraCost(x, y, z), nodeIndex);
+                _offer(x, y, z, blocksOf(mEvaluator.extraCost(x, y, z)), 0.0f, nodeIndex);
             }
         }
     }
 }
 
-int32_t PathFinder::_heuristic(int32_t x, int32_t y, int32_t z) const {
-    const int32_t dx = std::abs(mTargetX - x);
-    const int32_t dz = std::abs(mTargetZ - z);
-    const int32_t diagonal = std::min(dx, dz);
-    const int32_t straight = std::max(dx, dz) - diagonal;
-    return diagonal * OBLIQUE_MOVE_COST + straight * DIRECT_MOVE_COST + std::abs(mTargetY - y) * DIRECT_MOVE_COST;
+float PathFinder::_heuristic(int32_t x, int32_t y, int32_t z) const {
+    const float dx = (float) (mTargetX - x);
+    const float dy = (float) (mTargetY - y);
+    const float dz = (float) (mTargetZ - z);
+    return std::sqrt(dx * dx + dy * dy + dz * dz) * HEURISTIC_WEIGHT;
+}
+
+int64_t PathFinder::_distanceSquaredToTarget(int32_t x, int32_t y, int32_t z) const {
+    const int64_t dx = x - mTargetX;
+    const int64_t dy = y - mTargetY;
+    const int64_t dz = z - mTargetZ;
+    return dx * dx + dy * dy + dz * dz;
 }
 
 void PathFinder::_heapPush(int32_t nodeIndex) {
@@ -305,46 +328,44 @@ int32_t PathFinder::_heapPop() {
     return top;
 }
 
+// the game's heap orders by f alone: a node never passes a parent of equal f
 void PathFinder::_siftUp(int32_t heapIndex) {
+    const int32_t moved = mHeap[heapIndex];
+    const float f = mNodes[moved].mF;
     while (heapIndex > 0) {
         const int32_t parent = (heapIndex - 1) / 2;
-        if (!_less(mHeap[heapIndex], mHeap[parent]))
-            return;
+        if (mNodes[mHeap[parent]].mF <= f)
+            break;
 
-        std::swap(mHeap[heapIndex], mHeap[parent]);
+        mHeap[heapIndex] = mHeap[parent];
         mNodes[mHeap[heapIndex]].mHeapIndex = heapIndex;
-        mNodes[mHeap[parent]].mHeapIndex = parent;
         heapIndex = parent;
     }
+    mHeap[heapIndex] = moved;
+    mNodes[moved].mHeapIndex = heapIndex;
 }
 
+// two children of equal f: the game takes the right one
 void PathFinder::_siftDown(int32_t heapIndex) {
+    const int32_t moved = mHeap[heapIndex];
+    const float f = mNodes[moved].mF;
     const int32_t size = (int32_t) mHeap.size();
     while (true) {
         const int32_t left = heapIndex * 2 + 1;
+        if (left >= size)
+            break;
+
         const int32_t right = left + 1;
-        int32_t smallest = heapIndex;
+        const int32_t child = right < size && mNodes[mHeap[right]].mF <= mNodes[mHeap[left]].mF ? right : left;
+        if (mNodes[mHeap[child]].mF >= f)
+            break;
 
-        if (left < size && _less(mHeap[left], mHeap[smallest]))
-            smallest = left;
-        if (right < size && _less(mHeap[right], mHeap[smallest]))
-            smallest = right;
-        if (smallest == heapIndex)
-            return;
-
-        std::swap(mHeap[heapIndex], mHeap[smallest]);
+        mHeap[heapIndex] = mHeap[child];
         mNodes[mHeap[heapIndex]].mHeapIndex = heapIndex;
-        mNodes[mHeap[smallest]].mHeapIndex = smallest;
-        heapIndex = smallest;
+        heapIndex = child;
     }
-}
-
-bool PathFinder::_less(int32_t left, int32_t right) const {
-    const Node &a = mNodes[left];
-    const Node &b = mNodes[right];
-    const int32_t fa = a.mG + a.mH;
-    const int32_t fb = b.mG + b.mH;
-    return fa != fb ? fa < fb : a.mH < b.mH;
+    mHeap[heapIndex] = moved;
+    mNodes[moved].mHeapIndex = heapIndex;
 }
 
 void PathFinder::_buildPath(int32_t endIndex, bool reachesTarget, const Vector3f &start, const Vector3f &target,

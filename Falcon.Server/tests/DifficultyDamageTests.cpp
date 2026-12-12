@@ -1,4 +1,5 @@
 #include "Network/ServerNetworkHandler.h"
+#include "Scripting/BehaviorPackManager.h"
 #include "Server/PropertiesSettings.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/AI/Goal/MobAttack.h"
@@ -118,8 +119,8 @@ namespace {
         ServerPlayer &player = arena.player(9001);
         ServerPlayer &other = arena.player(9002);
 
-        require(arena.hitBy(player, skeleton, 3.0f, true) == 3.0f, "a mob's projectile was scaled");
-        require(arena.hitBy(player, evoker, 6.0f, false) == 6.0f, "evoker fangs were scaled");
+        require(arena.hitBy(player, skeleton, 3.0f, true) == 3.0f, "a projectile without scaling was scaled");
+        require(arena.hitBy(player, evoker, 6.0f, false) == 9.0f, "evoker fangs were not scaled");
         require(arena.hitBy(player, other, 3.0f, false) == 3.0f, "a player's hit was scaled");
 
         // the game scales in the player's hurt only: a mob hitting a mob keeps its damage
@@ -135,6 +136,96 @@ namespace {
         const float healthy = villager.getHealth();
         MobAttack::hit(arena.mOwner, zombie, villager, zombie.getAttackDamage());
         require(healthy - villager.getHealth() == 3.0f, "zombie hit on a villager was zeroed on peaceful");
+    }
+
+    float shotBy(Arena &arena, ServerPlayer &player, ServerActor &projectile, float damage) {
+        player.setHealth(20.0f);
+        player.setNoDamageTicks(0);
+        arena.mOwner.hurt(player, damage,
+                          arena.mOwner.projectileHitSource(projectile, player, "death.attack.arrow",
+                                                           projectile.getPosition()));
+        return 20.0f - player.getHealth();
+    }
+
+    ServerActor &projectile(Arena &arena, const char *identifier, const Actor *shooter) {
+        ServerActor *actor = arena.mOwner.spawnActor(*arena.mLevel, identifier, Vector3f(1.5f, 101.0f, 2.5f));
+        require(actor != nullptr, std::string(identifier) + " did not spawn");
+        actor->setProjectile(true);
+        if (shooter != nullptr)
+            actor->setOwnerUniqueId(shooter->getUniqueId());
+        return *actor;
+    }
+
+    // a burning mob sets what it hits alight with its own hit only: its arrow leaves a mob as it was
+    void burningShooter(const std::filesystem::path &directory) {
+        Arena arena(directory, "hard");
+        MobActor &skeleton = arena.spawn("minecraft:skeleton", Vector3f(0.5f, 100.0f, 0.5f));
+        skeleton.setFireTicks(200);
+        MobActor &pig = arena.spawn("minecraft:pig", Vector3f(2.5f, 100.0f, 0.5f));
+        ServerActor &arrow = projectile(arena, "minecraft:arrow", &skeleton);
+        arena.mOwner.damageActor(pig, 2.0f,
+                                 arena.mOwner.projectileHitSource(arrow, pig, "death.attack.arrow", pig.getPosition()));
+        require(!pig.isOnFire(), "a burning skeleton's arrow set a pig alight");
+
+        MobActor &zombie = arena.spawn("minecraft:zombie", Vector3f(4.5f, 100.0f, 0.5f));
+        zombie.setFireTicks(200);
+        MobActor &villager = arena.spawn("minecraft:villager_v2", Vector3f(5.5f, 100.0f, 0.5f));
+        MobAttack::hit(arena.mOwner, zombie, villager, zombie.getAttackDamage());
+        require(villager.isOnFire(), "a burning zombie's hit did not set a villager alight");
+    }
+
+    // impact_damage scale_damage_with_difficulty: on by default from format 1.26.70, a mob's shot only
+    void projectileScaling(const std::filesystem::path &directory) {
+        const auto packRoot = directory / "projectile-pack";
+        std::filesystem::create_directories(packRoot / "entities");
+        const auto write = [&](const char *file, const char *format, const char *identifier, const char *impact) {
+            std::ofstream(packRoot / "entities" / file)
+                    << R"({"format_version":")" << format << R"(","minecraft:entity":{"description":{"identifier":")"
+                    << identifier << R"("},"components":{"minecraft:projectile":{"on_hit":{"impact_damage":)" << impact
+                    << "}}}}}";
+        };
+        write("older.json", "1.26.60", "test:older_shot",
+              R"({"damage":3,"scale_damage_with_difficulty":true,"death_message_override":"death.attack.older"})");
+        write("unscaled.json", "1.26.70", "test:unscaled_shot",
+              R"({"damage":3,"scale_damage_with_difficulty":false,"death_message_override":"death.attack.custom"})");
+        // the arena's server loads its own packs: these come after it
+        Arena arena(directory, "hard");
+        BehaviorPack pack;
+        pack.mPath = packRoot.string();
+        EntityDefinitions::loadPacks({pack});
+        MobActor &skeleton = arena.spawn("minecraft:skeleton", Vector3f(0.5f, 100.0f, 0.5f));
+        ServerPlayer &player = arena.player(9101);
+        ServerPlayer &archer = arena.player(9102);
+
+        ServerActor &arrow = projectile(arena, "minecraft:arrow", &skeleton);
+        require(shotBy(arena, player, arrow, 4.0f) == 6.0f, "a skeleton's arrow was not scaled on hard");
+        ServerActor &playerArrow = projectile(arena, "minecraft:arrow", &archer);
+        require(shotBy(arena, player, playerArrow, 4.0f) == 4.0f, "a player's arrow was scaled");
+        ServerActor &older = projectile(arena, "test:older_shot", &skeleton);
+        require(shotBy(arena, player, older, 4.0f) == 4.0f, "a projectile older than 1.26.70 was scaled");
+        ServerActor &unscaled = projectile(arena, "test:unscaled_shot", &skeleton);
+        require(shotBy(arena, player, unscaled, 4.0f) == 4.0f, "scale_damage_with_difficulty false was scaled");
+
+        arena.mOwner.changeDifficulty(Difficulty::Easy);
+        require(shotBy(arena, player, arrow, 4.0f) == 3.0f, "a skeleton's arrow was not scaled on easy");
+
+        // death_message_override, with the owner or else the projectile in the message
+        const ActorDamageSource custom = arena.mOwner.projectileHitSource(unscaled, player, "death.attack.arrow",
+                                                                          unscaled.getPosition());
+        require(custom.mDeathMessageKey == "death.attack.custom", "death_message_override was not used");
+        require(custom.mDeathMessageParameters.size() == 2 && custom.mDeathMessageParameters[1] == skeleton.getName(),
+                "the death message did not name the owner");
+        const ActorDamageSource ignored = arena.mOwner.projectileHitSource(older, player, "death.attack.arrow",
+                                                                           older.getPosition());
+        require(ignored.mDeathMessageKey == "death.attack.arrow",
+                "a definition older than 1.26.70 overrode the message");
+        ServerActor &snowball = projectile(arena, "minecraft:snowball", nullptr);
+        const ActorDamageSource thrown = arena.mOwner.projectileHitSource(snowball, player, "death.attack.arrow",
+                                                                          snowball.getPosition());
+        require(thrown.mDeathMessageKey == "death.attack.thrown"
+                        && thrown.mDeathMessageParameters[1] == snowball.getName(),
+                "an ownerless snowball did not name itself in its thrown death message");
+        EntityDefinitions::loadPacks({});
     }
 }
 
@@ -152,6 +243,8 @@ int main() {
         formula();
         zombieHits(directory);
         unscaledSources(directory);
+        projectileScaling(directory);
+        burningShooter(directory);
         std::cout << "difficulty damage checks passed\n";
     } catch (const std::exception &error) {
         std::cout << error.what() << '\n';

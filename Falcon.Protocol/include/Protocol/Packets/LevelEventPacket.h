@@ -21,6 +21,8 @@ public:
         BlockUpdateBreak = 3602,
         ParticleDestroy = 2001,
         ParticleSplash = 2002,
+        // the destroy particles without the break sound: the data is a block too
+        ParticleDestroyNoSound = 2021,
         ParticleExplode = 2025,
         ParticleSmashAttackGroundDust = 9815,
         StartRain = 3001,

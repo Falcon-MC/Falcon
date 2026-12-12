@@ -1,5 +1,4 @@
 #include "World/Actor/Mob/MobActor.h"
-#include "World/Actor/Mob/Component/MobEquipmentComponent.h"
 #include "Protocol/Packets/UpdateTradePacket.h"
 #include "World/Actor/Misc/BalloonActor.h"
 #include "World/Actor/Movement/MovementConstants.h"
@@ -9,8 +8,8 @@
 #include "Network/Handler/BlockActionHandler.h"
 #include "World/Actor/AI/Control/BodyControl.h"
 #include "World/Actor/AI/Goal/BehaviorGoals.h"
+#include "World/Actor/Component/OnEquipmentChangedComponent.h"
 #include "World/Actor/Component/GoalSelectorComponent.h"
-#include "World/Actor/Component/MobMovementControlComponent.h"
 #include "World/Actor/AI/Goal/BehaviorItems.h"
 #include "World/Actor/DamageCause.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
@@ -20,6 +19,8 @@
 #include "World/Actor/Definition/Molang.h"
 #include "World/Actor/Mob/Hostile/WitherActor.h"
 #include "World/Actor/Mob/MobEntitySpawner.h"
+#include "World/Actor/Component/SpawnActorComponent.h"
+#include "World/Actor/Component/MobEffectComponent.h"
 #include "World/Actor/Movement/BuoyancySystem.h"
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -336,10 +337,23 @@ bool MobActor::canStandOnPowderSnow() const {
 }
 
 MobActor::MobActor(uint64_t runtimeId, const std::string &identifier)
-        : ServerActor(runtimeId, identifier), mDetachedDefinitionState(std::make_shared<MobDefinitionState>()),
-          mDetachedMovementControls(std::make_shared<MobMovementControls>()),
-          mDetachedEquipment{std::make_shared<MobEquipment>()} {
-    addTypeFlag(ActorTypeFlag::MobFlagComponent);
+        : ServerActor(runtimeId, identifier),
+          mDefinitionState(
+                  _entity().emplace<MobDefinitionComponent>(std::make_shared<MobDefinitionState>()).mState.get()),
+          mNavigation(&_entity().emplace<NavigationComponent>()),
+          mMoveControl(&_entity().emplace<MoveControlComponent>()),
+          mLookControl(&_entity().emplace<LookControlComponent>()),
+          mJumpControl(&_entity().emplace<JumpControlComponent>()),
+          mBodyControl(&_entity().emplace<BodyControlComponent>()),
+          mEquipment(&_entity().emplace<ActorEquipmentComponent>()) {
+    const entt::handle entity = _entity();
+    mBreedableComponent = &entity.emplace<BreedableComponent>();
+    mAgeableComponent = &entity.emplace<AgeableComponent>();
+    mSitComponent = &entity.emplace<SitComponent>();
+    mMountTamingComponent = &entity.emplace<MountTamingComponent>();
+    mBreathing = &entity.emplace<BreathableComponent>();
+    _emplaceBodyRotationComponent();
+    _addKind<MobFlagComponent>();
 }
 
 void MobActor::startDefinition(ServerNetworkHandler &owner) {
@@ -352,10 +366,12 @@ void MobActor::startDefinition(ServerNetworkHandler &owner) {
         if (components != nullptr)
             mAddRider.queue(components->get(ADD_RIDER_COMPONENT));
         // a transformation names the mob it came from as the other of its event
-        if (mSpawnEvent.empty() && mTransformedFrom != nullptr)
+        // a copy: the event can move the mob to another world's registry
+        const std::string spawnEvent = getSpawnEvent();
+        if (spawnEvent.empty() && mTransformedFrom != nullptr)
             fireEvent(owner, TRANSFORMED_EVENT, mTransformedFrom);
         else
-            fireEvent(owner, !mSpawnEvent.empty() ? mSpawnEvent : mBorn ? BORN_EVENT : SPAWNED_EVENT);
+            fireEvent(owner, !spawnEvent.empty() ? spawnEvent : mBorn ? BORN_EVENT : SPAWNED_EVENT);
         mTransformedFrom = nullptr;
         if (!mEquipmentInherited)
             getEquipment().equipFromTable(owner, *this);
@@ -398,7 +414,7 @@ void MobActor::tick(ServerNetworkHandler &owner) {
     MobEquipmentChanged::tick(owner, *this);
     if (aiEnabled && !hasOwnAreaAttack())
         mAreaAttack.tick(owner, *this);
-    if (!hasOwnExplosion() && !mExplode.tick(owner, *this))
+    if (!mExplode.tick(owner, *this))
         return;
     _tickSpellEffects();
     _tickTimer(owner);
@@ -422,6 +438,7 @@ void MobActor::tick(ServerNetworkHandler &owner) {
 
     if (RideControlSystem::tick(owner, *this)) {
         ServerActor::tick(owner);
+        mTrail.tick(owner, *this);
         MovementGameEvents::track(owner, *this);
         RideSystem::syncPassengerPositions(owner, *this);
         return;
@@ -445,6 +462,7 @@ void MobActor::tick(ServerNetworkHandler &owner) {
         tickControls(owner);
     }
     ServerActor::tick(owner);
+    mTrail.tick(owner, *this);
     MovementGameEvents::track(owner, *this);
     RideSystem::syncPassengerPositions(owner, *this);
 }
@@ -455,23 +473,23 @@ void MobActor::tickDeath(ServerNetworkHandler &owner) {
 }
 
 MoveControl &MobActor::getMoveControl() {
-    return mMovementControls->mMove;
+    return mMoveControl->mMoveControl;
 }
 
 LookControl &MobActor::getLookControl() {
-    return mMovementControls->mLook;
+    return mLookControl->mLookControl;
 }
 
 JumpControl &MobActor::getJumpControl() {
-    return mMovementControls->mJump;
+    return mJumpControl->mJumpControl;
 }
 
 PathNavigation &MobActor::getNavigation() {
-    return mMovementControls->mNavigation;
+    return mNavigation->mNavigation;
 }
 
 const PathNavigation &MobActor::getNavigation() const {
-    return mMovementControls->mNavigation;
+    return mNavigation->mNavigation;
 }
 
 void MobActor::removeBehaviors(ServerNetworkHandler &owner) {
@@ -502,13 +520,9 @@ void MobActor::_registerGoals(ServerNetworkHandler &owner) {
     if (mGoalSelector != nullptr) {
         mGoalSelector->rebuild(owner, *this, std::move(next));
     } else if (!next.isEmpty()) {
-        auto selector = std::make_shared<GoalSelector>(std::move(next));
-        const auto entity = getLevelEntity();
-        if (entity)
-            entity.emplace<GoalSelectorComponent>(selector);
-        else
-            mDetachedGoalSelector = selector;
-        mGoalSelector = selector.get();
+        mGoalSelector = _entity()
+                                .emplace<GoalSelectorComponent>(std::make_shared<GoalSelector>(std::move(next)))
+                                .mSelector.get();
     }
 
     mGoalsRegistered = true;
@@ -523,7 +537,7 @@ void MobActor::_setFlag(ServerNetworkHandler &owner, ActorFlag flag, bool value)
 }
 
 void MobActor::_tickLifecycle(ServerNetworkHandler &owner) {
-    int32_t &breedCooldown = _breedingState().mBreedCooldown;
+    int32_t &breedCooldown = mBreedableComponent->mBreedCooldown;
     if (breedCooldown > 0)
         --breedCooldown;
 
@@ -533,7 +547,7 @@ void MobActor::_tickLifecycle(ServerNetworkHandler &owner) {
     if (isTamed() && owner.getCurrentTick() % OWNER_SYNC_INTERVAL == 0)
         _syncOwner(owner);
 
-    int32_t &loveTicks = _breedingState().mLoveTicks;
+    int32_t &loveTicks = mBreedableComponent->mLoveTicks;
     if (loveTicks > 0 && --loveTicks == 0)
         _setFlag(owner, ActorFlag::InLove, false);
 
@@ -541,7 +555,7 @@ void MobActor::_tickLifecycle(ServerNetworkHandler &owner) {
     if (ageable == nullptr || _component(ComponentId::IsBaby) == nullptr)
         return;
 
-    int32_t &ageTicks = _breedingState().mAgeTicks;
+    int32_t &ageTicks = mAgeableComponent->mAgeTicks;
     if (++ageTicks < (int32_t) ageable->mDurationTicks)
         return;
 
@@ -580,30 +594,26 @@ void MobActor::_tickSensors(ServerNetworkHandler &owner) {
     }
 }
 
-MobSensorStateComponent &MobActor::_sensorState() {
-    const auto entity = getLevelEntity();
-    if (entity)
-        return entity.get_or_emplace<MobSensorStateComponent>();
-    return mDetachedSensors ? *mDetachedSensors : mDetachedSensors.emplace();
+EntitySensorComponent &MobActor::_entitySensor() {
+    return _entity().get_or_emplace<EntitySensorComponent>();
 }
 
-MobSensorStateComponent *MobActor::_findSensorState() {
-    const auto entity = getLevelEntity();
-    return entity ? entity.try_get<MobSensorStateComponent>() : (mDetachedSensors ? &*mDetachedSensors : nullptr);
+EntitySensorComponent *MobActor::_findEntitySensor() {
+    return _entity().try_get<EntitySensorComponent>();
 }
 
 void MobActor::_tickEntitySensor(ServerNetworkHandler &owner) {
     const auto *sensor = _fields<EntityDefinitions::EntitySensor>(ComponentId::EntitySensor);
     if (sensor == nullptr || sensor->mSubsensors.empty()) {
-        if (auto *state = _findSensorState())
+        if (auto *state = _findEntitySensor())
             state->mEntityCooldowns.clear();
         return;
     }
 
-    _sensorState().mEntityCooldowns.resize(sensor->mSubsensors.size(), 0);
+    _entitySensor().mEntityCooldowns.resize(sensor->mSubsensors.size(), 0);
     for (size_t index = 0; index < sensor->mSubsensors.size(); ++index) {
         // an event can transfer the mob: look up the cooldown slot again after every callback
-        int32_t &cooldown = _sensorState().mEntityCooldowns[index];
+        int32_t &cooldown = _entitySensor().mEntityCooldowns[index];
         if (cooldown > 0) {
             --cooldown;
             continue;
@@ -665,40 +675,52 @@ int32_t MobActor::_countSensedEntities(ServerNetworkHandler &owner, const Entity
     return count;
 }
 
-// minecraft:target_nearby_sensor events on transitions only: entering inside range, leaving past outside range,
-// losing sight while inside; the gap between ranges is hysteresis: no toggling on the boundary
+// minecraft:target_nearby_sensor, as the game runs it: the range is the gap between the two collision boxes, and
+// the events fire on transitions only, from what the sensor saw on its previous tick:
+// - on_inside_range: the target came closer than inside_range, or came back into sight there;
+// - on_outside_range: it went farther than outside_range;
+// - on_vision_lost_inside_range: it was in sight and no longer is, anywhere up to outside_range
 void MobActor::_tickTargetNearbySensor(ServerNetworkHandler &owner) {
     const auto *sensor = _fields<EntityDefinitions::TargetNearbySensor>(ComponentId::TargetNearbySensor);
     const Actor *target = sensor == nullptr ? nullptr : getTarget(owner);
     if (target == nullptr) {
-        if (auto *state = _findSensorState()) {
+        if (auto *state = _findEntitySensor()) {
+            state->mTargetInsideRange = false;
             state->mTargetOutsideRange = false;
-            state->mTargetSeenInsideRange = false;
+            state->mTargetSeen = false;
         }
         return;
     }
 
-    auto &state = _sensorState();
-    const float distanceSquared = distanceSquaredTo(*target);
-    const bool visible = !sensor->mMustSee || canSee(owner, *target);
-
-    if (distanceSquared <= sensor->mInsideRangeSquared) {
-        state.mTargetOutsideRange = false;
-        if (visible && !state.mTargetSeenInsideRange) {
-            state.mTargetSeenInsideRange = true;
-            EntityEvents::fireTrigger(owner, *this, sensor->mOnInsideRange, getTarget(owner));
-        } else if (!visible && state.mTargetSeenInsideRange) {
-            state.mTargetSeenInsideRange = false;
-            EntityEvents::fireTrigger(owner, *this, sensor->mOnVisionLostInsideRange, getTarget(owner));
-        }
-        return;
+    auto &state = _entitySensor();
+    const float gap = boxDistanceTo(*target);
+    const float gapSquared = gap * gap;
+    const bool inside = gapSquared < sensor->mInsideRangeSquared;
+    const bool outside = gapSquared > sensor->mOutsideRangeSquared;
+    bool entered = false;
+    bool lostSight = false;
+    bool seen = false;
+    if (sensor->mMustSee) {
+        seen = canSee(owner, *target);
+        if (inside && seen)
+            entered = !state.mTargetInsideRange || !state.mTargetSeen;
+        else if (!seen && !outside)
+            lostSight = state.mTargetSeen;
+    } else {
+        entered = inside && !state.mTargetInsideRange;
     }
+    const bool left = outside && !state.mTargetOutsideRange;
+    state.mTargetInsideRange = inside;
+    state.mTargetOutsideRange = outside;
+    state.mTargetSeen = seen;
 
-    if (distanceSquared > sensor->mOutsideRangeSquared && !state.mTargetOutsideRange) {
-        state.mTargetOutsideRange = true;
-        state.mTargetSeenInsideRange = false;
+    // one transition at most: entering needs inside, leaving outside, and losing sight not outside
+    if (entered)
+        EntityEvents::fireTrigger(owner, *this, sensor->mOnInsideRange, getTarget(owner));
+    else if (left)
         EntityEvents::fireTrigger(owner, *this, sensor->mOnOutsideRange, getTarget(owner));
-    }
+    else if (lostSight)
+        EntityEvents::fireTrigger(owner, *this, sensor->mOnVisionLostInsideRange, getTarget(owner));
 }
 
 void MobActor::_tickHurtOnCondition(ServerNetworkHandler &owner) {
@@ -911,18 +933,18 @@ void MobActor::_tickSpellEffects() {
 
 void MobActor::_tickTimer(ServerNetworkHandler &owner) {
     const auto *source = _component(ComponentId::Timer);
-    const auto entity = getLevelEntity();
-    auto *state = entity ? entity.try_get<MobTimerComponent>() : &mDetachedTimer;
+    const auto entity = _entity();
+    auto *state = entity.try_get<TimerComponent>();
     if (source == nullptr) {
         if (state != nullptr) {
             state->mSource = nullptr;
-            if (entity && !state->mLoaded)
-                entity.remove<MobTimerComponent>();
+            if (!state->mLoaded)
+                entity.remove<TimerComponent>();
         }
         return;
     }
     if (state == nullptr)
-        state = &entity.emplace<MobTimerComponent>();
+        state = &entity.emplace<TimerComponent>();
 
     const auto &timer = *std::get<std::shared_ptr<const EntityDefinitions::Timer>>(source->mFields);
     if (source != state->mSource) {
@@ -999,118 +1021,77 @@ void MobActor::_tickBreakBlocks(ServerNetworkHandler &owner) {
     }
 }
 
-void MobActor::_transferLevelEntityState(entt::handle destination) const {
-    ServerActor::_transferLevelEntityState(destination);
-    destination.emplace<MobBreedingStateComponent>(_breedingState());
-    destination.emplace<MobTamingStateComponent>(*mTamingState);
-    destination.emplace<MobBreathingComponent>(*mBreathing);
-    const auto source = getLevelEntity();
-    destination.emplace<MobDefinitionComponent>(
-            source ? source.get<MobDefinitionComponent>().mState : mDetachedDefinitionState);
-    if (mGoalSelector != nullptr) {
-        const auto &selector = source ? source.get<GoalSelectorComponent>().mSelector : mDetachedGoalSelector;
-        destination.emplace<GoalSelectorComponent>(selector);
-    }
-    destination.emplace<MobMovementControlComponent>(
-            source ? source.get<MobMovementControlComponent>().mControls : mDetachedMovementControls);
-    const auto *sensors = source ? source.try_get<MobSensorStateComponent>()
-                                 : (mDetachedSensors ? &*mDetachedSensors : nullptr);
-    if (sensors != nullptr)
-        destination.emplace<MobSensorStateComponent>(*sensors);
-    const auto *state = source ? source.try_get<DamageOverTimeComponent>() : &mDetachedDamageOverTime;
+void MobActor::_copyComponentsTo(entt::handle destination) const {
+    ServerActor::_copyComponentsTo(destination);
+    const auto source = _entity();
+    destination.emplace<BreedableComponent>(*mBreedableComponent);
+    destination.emplace<AgeableComponent>(*mAgeableComponent);
+    destination.emplace<SitComponent>(*mSitComponent);
+    destination.emplace<MountTamingComponent>(*mMountTamingComponent);
+    destination.emplace<BreathableComponent>(*mBreathing);
+    destination.emplace<MobDefinitionComponent>(source.get<MobDefinitionComponent>());
+    if (const auto *selector = source.try_get<GoalSelectorComponent>())
+        destination.emplace<GoalSelectorComponent>(*selector);
+    destination.emplace<NavigationComponent>(*mNavigation);
+    destination.emplace<MoveControlComponent>(*mMoveControl);
+    destination.emplace<LookControlComponent>(*mLookControl);
+    destination.emplace<JumpControlComponent>(*mJumpControl);
+    destination.emplace<BodyControlComponent>(*mBodyControl);
+    if (const auto *sensor = source.try_get<EntitySensorComponent>())
+        destination.emplace<EntitySensorComponent>(*sensor);
+    if (const auto *lookedAt = source.try_get<LookedAtComponent>())
+        destination.emplace<LookedAtComponent>(*lookedAt);
+    const auto *state = source.try_get<DamageOverTimeComponent>();
     if (state != nullptr && state->mSource != nullptr)
         destination.emplace<DamageOverTimeComponent>(*state);
-    const auto *timer = source ? source.try_get<MobTimerComponent>() : &mDetachedTimer;
+    const auto *timer = source.try_get<TimerComponent>();
     if (timer != nullptr && (timer->mSource != nullptr || timer->mLoaded))
-        destination.emplace<MobTimerComponent>(*timer);
-    const auto *scheduler = source ? source.try_get<MobSchedulerComponent>() : &mDetachedScheduler;
+        destination.emplace<TimerComponent>(*timer);
+    const auto *scheduler = source.try_get<SchedulerComponent>();
     if (scheduler != nullptr && scheduler->mSource != nullptr)
-        destination.emplace<MobSchedulerComponent>(*scheduler);
-    const auto *attackCooldown = source ? source.try_get<MobAttackCooldownComponent>() : &mDetachedAttackCooldown;
+        destination.emplace<SchedulerComponent>(*scheduler);
+    const auto *attackCooldown = source.try_get<AttackCooldownComponent>();
     if (attackCooldown != nullptr && attackCooldown->mSource != nullptr)
-        destination.emplace<MobAttackCooldownComponent>(*attackCooldown);
+        destination.emplace<AttackCooldownComponent>(*attackCooldown);
     if (const auto spawner = _findEntitySpawner())
-        destination.emplace<MobEntitySpawnerComponent>(spawner);
-    const auto *aura = source ? source.try_get<MobEffectAuraStateComponent>() : &mDetachedEffectAura;
+        destination.emplace<SpawnActorComponent>(spawner);
+    const auto *aura = source.try_get<MobEffectComponent>();
     if (aura != nullptr && aura->mNextTick)
-        destination.emplace<MobEffectAuraStateComponent>(*aura);
-    const auto *teleport = source ? source.try_get<MobTeleportStateComponent>()
-                                   : (mDetachedTeleport ? &*mDetachedTeleport : nullptr);
-    if (teleport != nullptr)
-        destination.emplace<MobTeleportStateComponent>(*teleport);
-    destination.emplace<MobEquipmentComponent>(_equipmentState());
-    const auto *equipmentChanged =
-            source ? source.try_get<MobEquipmentChangedComponent>() : &mDetachedEquipmentChanged;
+        destination.emplace<MobEffectComponent>(*aura);
+    if (const auto *teleport = source.try_get<TeleportComponent>())
+        destination.emplace<TeleportComponent>(*teleport);
+    destination.emplace<ActorEquipmentComponent>(*mEquipment);
+    const auto *equipmentChanged = source.try_get<OnEquipmentChangedComponent>();
     if (equipmentChanged != nullptr && equipmentChanged->mItems != nullptr)
-        destination.emplace<MobEquipmentChangedComponent>(*equipmentChanged);
+        destination.emplace<OnEquipmentChangedComponent>(*equipmentChanged);
 }
 
-void MobActor::_commitLevelEntityState() noexcept {
-    ServerActor::_commitLevelEntityState();
-    mBreedingState = &getLevelEntity().get<MobBreedingStateComponent>();
-    mTamingState = &getLevelEntity().get<MobTamingStateComponent>();
-    mDetachedTamingState = {};
-    mDetachedEquipment = {};
-    mDetachedEquipmentChanged = {};
-    mBreathing = &getLevelEntity().get<MobBreathingComponent>();
-    mDetachedDefinitionState.reset();
-    mDetachedGoalSelector.reset();
-    mDetachedMovementControls.reset();
-    mDetachedEntitySpawner.reset();
-    mDetachedTimer = {};
-    mDetachedScheduler = {};
-    mDetachedAttackCooldown = {};
-    mDetachedSensors.reset();
-    mDetachedEffectAura = {};
-    mDetachedTeleport.reset();
-}
-
-void MobActor::_detachLevelEntityState() noexcept {
-    ServerActor::_detachLevelEntityState();
-    mDetachedTamingState = std::move(*mTamingState);
-    mTamingState = &mDetachedTamingState;
-    mDetachedBreedingState = *mBreedingState;
-    mBreedingState = &mDetachedBreedingState;
-    mDetachedBreathing = *mBreathing;
-    mBreathing = &mDetachedBreathing;
-    const auto source = getLevelEntity();
-    mDetachedDefinitionState = source.get<MobDefinitionComponent>().mState;
-    if (mGoalSelector != nullptr)
-        mDetachedGoalSelector = source.get<GoalSelectorComponent>().mSelector;
-    mDetachedMovementControls = source.get<MobMovementControlComponent>().mControls;
-    if (auto *sensors = source.try_get<MobSensorStateComponent>())
-        mDetachedSensors.emplace(std::move(*sensors));
-    mDetachedEntitySpawner = _findEntitySpawner();
-    const auto *aura = source.try_get<MobEffectAuraStateComponent>();
-    mDetachedEffectAura = aura == nullptr ? MobEffectAuraStateComponent{} : *aura;
-    const auto *teleport = source.try_get<MobTeleportStateComponent>();
-    mDetachedTeleport = teleport == nullptr ? std::nullopt : std::optional(*teleport);
-    const auto *timer = source.try_get<MobTimerComponent>();
-    mDetachedTimer = timer == nullptr ? MobTimerComponent{} : *timer;
-    const auto *scheduler = source.try_get<MobSchedulerComponent>();
-    mDetachedScheduler = scheduler == nullptr ? MobSchedulerComponent{} : *scheduler;
-    const auto *attackCooldown = source.try_get<MobAttackCooldownComponent>();
-    mDetachedAttackCooldown = attackCooldown == nullptr ? MobAttackCooldownComponent{} : *attackCooldown;
-    const auto *state = source.try_get<DamageOverTimeComponent>();
-    mDetachedDamageOverTime = state == nullptr ? DamageOverTimeComponent{} : *state;
-    mDetachedEquipment = source.get<MobEquipmentComponent>();
-    const auto *equipmentChanged = source.try_get<MobEquipmentChangedComponent>();
-    mDetachedEquipmentChanged = equipmentChanged == nullptr ? MobEquipmentChangedComponent{} : *equipmentChanged;
+void MobActor::_bindComponents() noexcept {
+    ServerActor::_bindComponents();
+    const auto entity = _entity();
+    mBreedableComponent = &entity.get<BreedableComponent>();
+    mAgeableComponent = &entity.get<AgeableComponent>();
+    mSitComponent = &entity.get<SitComponent>();
+    mMountTamingComponent = &entity.get<MountTamingComponent>();
+    mBreathing = &entity.get<BreathableComponent>();
+    mEquipment = &entity.get<ActorEquipmentComponent>();
+    mNavigation = &entity.get<NavigationComponent>();
+    mMoveControl = &entity.get<MoveControlComponent>();
+    mLookControl = &entity.get<LookControlComponent>();
+    mJumpControl = &entity.get<JumpControlComponent>();
+    mBodyControl = &entity.get<BodyControlComponent>();
 }
 
 void MobActor::_tickDamageOverTime(ServerNetworkHandler &owner) {
     const auto *source = _component(ComponentId::DamageOverTime);
-    const auto entity = getLevelEntity();
+    const auto entity = _entity();
     if (source == nullptr) {
-        if (!entity)
-            mDetachedDamageOverTime = {};
-        else if (entity.all_of<DamageOverTimeComponent>())
-            entity.remove<DamageOverTimeComponent>();
+        entity.remove<DamageOverTimeComponent>();
         return;
     }
 
     const auto &fields = std::get<EntityDefinitions::DamageOverTime>(source->mFields);
-    auto &state = entity ? entity.get_or_emplace<DamageOverTimeComponent>() : mDetachedDamageOverTime;
+    auto &state = entity.get_or_emplace<DamageOverTimeComponent>();
     if (state.mSource != source) {
         state.mSource = source;
         state.mHurtCountdown = hurtIntervalTicks(fields);
@@ -1127,19 +1108,17 @@ void MobActor::_tickDamageOverTime(ServerNetworkHandler &owner) {
 
 void MobActor::_tickScheduler(ServerNetworkHandler &owner) {
     const auto *source = _component(ComponentId::Scheduler);
-    const auto entity = getLevelEntity();
-    auto *state = entity ? entity.try_get<MobSchedulerComponent>() : &mDetachedScheduler;
+    const auto entity = _entity();
+    auto *state = entity.try_get<SchedulerComponent>();
     if (source == nullptr) {
-        if (entity && state != nullptr)
-            entity.remove<MobSchedulerComponent>();
-        else if (!entity)
-            mDetachedScheduler = {};
+        if (state != nullptr)
+            entity.remove<SchedulerComponent>();
         return;
     }
     if (state == nullptr)
-        state = &entity.emplace<MobSchedulerComponent>();
+        state = &entity.emplace<SchedulerComponent>();
     if (source != state->mSource)
-        *state = MobSchedulerComponent{source};
+        *state = SchedulerComponent{source};
 
     const auto &events = std::get<EntityDefinitions::Scheduler>(source->mFields);
     const auto holds = [this, &owner](const EntityDefinitions::ScheduledEvent &entry) {
@@ -1166,16 +1145,13 @@ void MobActor::_tickScheduler(ServerNetworkHandler &owner) {
 
 void MobActor::_tickAttackCooldown(ServerNetworkHandler &owner) {
     const auto *source = _component(ComponentId::AttackCooldown);
-    const auto entity = getLevelEntity();
+    const auto entity = _entity();
     if (source == nullptr) {
-        if (!entity)
-            mDetachedAttackCooldown = {};
-        else if (entity.all_of<MobAttackCooldownComponent>())
-            entity.remove<MobAttackCooldownComponent>();
+        entity.remove<AttackCooldownComponent>();
         return;
     }
 
-    auto &state = entity ? entity.get_or_emplace<MobAttackCooldownComponent>() : mDetachedAttackCooldown;
+    auto &state = entity.get_or_emplace<AttackCooldownComponent>();
     const auto &fields = std::get<EntityDefinitions::AttackCooldown>(source->mFields);
     if (state.mSource != source) {
         const float minimum = fields.mMinimumSeconds;
@@ -1191,7 +1167,7 @@ void MobActor::_tickAttackCooldown(ServerNetworkHandler &owner) {
 
 int32_t MobActor::getAirSupply() const {
     const int32_t supply = mBreathing->mAirSupply;
-    return supply == MobBreathingComponent::UNSET_AIR_SUPPLY ? getMaxAirSupply() : supply;
+    return supply == BreathableComponent::UNSET_AIR_SUPPLY ? getMaxAirSupply() : supply;
 }
 
 void MobActor::setAirSupply(int32_t ticks) {
@@ -1212,7 +1188,7 @@ void MobActor::_tickBreathing(ServerNetworkHandler &owner) {
 
     const auto &breathable = std::get<EntityDefinitions::Breathable>(source->mFields);
     const int32_t totalSupply = breathable.mTotalSupplyTicks;
-    if (mBreathing->mAirSupply == MobBreathingComponent::UNSET_AIR_SUPPLY || mBreathing->mAirSupply > totalSupply)
+    if (mBreathing->mAirSupply == BreathableComponent::UNSET_AIR_SUPPLY || mBreathing->mAirSupply > totalSupply)
         mBreathing->mAirSupply = totalSupply;
 
     Level &level = owner.getLevelFor(*this);
@@ -1471,20 +1447,10 @@ Container *MobActor::getEntityContainer() {
     return &mInventoryView;
 }
 
-MobEquipmentComponent &MobActor::_equipmentState() {
-    const auto entity = getLevelEntity();
-    return entity ? entity.get<MobEquipmentComponent>() : mDetachedEquipment;
-}
-
-const MobEquipmentComponent &MobActor::_equipmentState() const {
-    const auto entity = getLevelEntity();
-    return entity ? entity.get<MobEquipmentComponent>() : mDetachedEquipment;
-}
-
 int MobActor::getInventoryStrength() const {
     const auto *strength = _fields<EntityDefinitions::Strength>(ComponentId::Strength);
     const int maximum = strength == nullptr ? 5 : std::clamp((int) strength->mMaximum, 0, 255);
-    const int32_t loaded = _equipmentState().mLoadedStrength;
+    const int32_t loaded = mLoadedStrength;
     if (loaded >= 0)
         return std::min(loaded, maximum);
     const int value = strength == nullptr ? 0 : (int) strength->mValue;
@@ -1555,7 +1521,7 @@ void MobActor::_tickTransformation(ServerNetworkHandler &owner) {
         mTransformationTicks = transformationTicks(*transformation);
         const json::Value *sound = transformation->get("begin_transform_sound");
         if (sound != nullptr)
-            playDefinitionSound(owner, sound->string());
+            playDefinitionSounds(owner, *sound);
     }
 
     if (transformation == nullptr)
@@ -1572,20 +1538,12 @@ void MobActor::_tickTransformation(ServerNetworkHandler &owner) {
 }
 
 std::shared_ptr<MobEntitySpawner> MobActor::_findEntitySpawner() const {
-    const auto entity = getLevelEntity();
-    if (!entity)
-        return mDetachedEntitySpawner;
-
-    const auto *component = entity.try_get<MobEntitySpawnerComponent>();
+    const auto *component = _entity().try_get<SpawnActorComponent>();
     return component == nullptr ? nullptr : component->mState;
 }
 
 void MobActor::_storeEntitySpawner(const std::shared_ptr<MobEntitySpawner> &state) {
-    const auto entity = getLevelEntity();
-    if (entity)
-        entity.emplace<MobEntitySpawnerComponent>(state);
-    else
-        mDetachedEntitySpawner = state;
+    _entity().emplace_or_replace<SpawnActorComponent>(state);
 }
 
 bool MobActor::_tickInstantDespawn(ServerNetworkHandler &owner) {
@@ -1669,7 +1627,7 @@ void MobActor::_transform(ServerNetworkHandler &owner, const json::Value &transf
         if (mob == nullptr)
             return;
 
-        mob->mSpawnEvent = spawnEvent;
+        mob->setSpawnEvent(spawnEvent);
         mob->mTransformedFrom = this;
         if (preserveEquipment) {
             mob->getEquipment() = getEquipment();
@@ -1702,7 +1660,7 @@ void MobActor::_transform(ServerNetworkHandler &owner, const json::Value &transf
 
     const json::Value *sound = transformation.get("transformation_sound");
     if (sound != nullptr)
-        playDefinitionSound(owner, sound->string());
+        playDefinitionSounds(owner, *sound);
 
     mTransformed = true;
 }
@@ -1757,6 +1715,16 @@ void MobActor::playDefinitionSound(ServerNetworkHandler &owner, const std::strin
         owner.playNamedSound(level, sound, getPosition(), 1.0f, 1.0f);
     else
         owner.playLevelSound(level, sound, getPosition(), getIdentifier());
+}
+
+// one sound or a list of them, each played
+void MobActor::playDefinitionSounds(ServerNetworkHandler &owner, const json::Value &sounds) {
+    if (!sounds.isArray()) {
+        playDefinitionSound(owner, sounds.string());
+        return;
+    }
+    for (const std::unique_ptr<json::Value> &entry: sounds.mArray)
+        playDefinitionSound(owner, entry->string());
 }
 
 bool MobActor::onInteract(ServerNetworkHandler &owner, ServerPlayer &player) {
@@ -1928,7 +1896,8 @@ bool MobActor::_tryFeedMount(ServerNetworkHandler &owner, const ItemStack &held,
             continue;
 
         const int32_t maximum = (int32_t) numberIn(tamemount, "max_temper", 100.0f);
-        mTamingState->mTemper = std::min(maximum, mTamingState->mTemper + (int32_t) numberIn(entry.get(), "temper_mod", 0.0f));
+        int32_t &temper = mMountTamingComponent->mTemper;
+        temper = std::min(maximum, temper + (int32_t) numberIn(entry.get(), "temper_mod", 0.0f));
         used = true;
         owner.playLevelSound(owner.getLevelFor(*this), "eat", getPosition(), getIdentifier());
         return true;
@@ -2056,13 +2025,14 @@ void MobActor::attemptMountTame(ServerNetworkHandler &owner, ServerPlayer &rider
         return;
 
     const int32_t maximum = (int32_t) numberIn(tamemount, "max_temper", 100.0f);
-    if (maximum > 0 && std::uniform_int_distribution<int32_t>(0, maximum - 1)(lifecycleRandom()) < mTamingState->mTemper) {
+    int32_t &temper = mMountTamingComponent->mTemper;
+    if (maximum > 0 && std::uniform_int_distribution<int32_t>(0, maximum - 1)(lifecycleRandom()) < temper) {
         tameTo(owner, rider, TAMEMOUNT_COMPONENT, true);
         return;
     }
 
     const int32_t modifier = (int32_t) numberIn(tamemount, "attempt_temper_mod", (float) DEFAULT_TEMPER_ATTEMPT_MOD);
-    mTamingState->mTemper = std::min(maximum, mTamingState->mTemper + modifier);
+    temper = std::min(maximum, temper + modifier);
     RideSystem::dismount(owner, rider, false);
     getRideControl().mRearingTicks = TAME_FAILED_REARING_TICKS;
     _setFlag(owner, ActorFlag::Rearing, true);
@@ -2104,24 +2074,24 @@ bool MobActor::_tryInteract(ServerNetworkHandler &owner, ServerPlayer &player) {
         const bool givesItem = flagIn(*interaction, "give_item");
         if (takesItem || givesItem) {
             ItemStack held = player.getInventory().getItemInHand();
-            ItemStack carried = mEquipment->getSlot(MobEquipment::MAINHAND);
+            ItemStack carried = getEquipment().getSlot(MobEquipment::MAINHAND);
             if (takesItem && carried.isAir() && !held.isAir()) {
                 held.mCount = 1;
-                mEquipment->setSlot(MobEquipment::MAINHAND, std::move(held));
-                mTamingState->mOwnerId = player.getUniqueId();
-                mTamingState->mLegacyOwnerName.clear();
+                getEquipment().setSlot(MobEquipment::MAINHAND, std::move(held));
+                mOwnerId = player.getUniqueId();
+                mLegacyOwnerName.clear();
                 setPersistent(true);
                 player.consumeOneHeldItem();
             } else if (givesItem && !carried.isAir() && held.isAir()) {
-                mEquipment->setSlot(MobEquipment::MAINHAND, ItemStack::air());
-                mTamingState->mOwnerId = NO_OWNER;
-                mTamingState->mLegacyOwnerName.clear();
+                getEquipment().setSlot(MobEquipment::MAINHAND, ItemStack::air());
+                mOwnerId = NO_OWNER;
+                mLegacyOwnerName.clear();
                 _givePlayerItem(owner, player, std::move(carried));
-                mEquipment->dropInventory(owner, owner.getLevelFor(*this), getPosition());
+                getEquipment().dropInventory(owner, owner.getLevelFor(*this), getPosition());
             } else {
                 continue;
             }
-            mEquipment->broadcast(owner, *this);
+            getEquipment().broadcast(owner, *this);
             _syncOwner(owner);
         }
 
@@ -2423,8 +2393,8 @@ bool MobActor::tameTo(ServerNetworkHandler &owner, Actor &tamer, const char *com
             return false;
     }
 
-    mTamingState->mOwnerId = tamer.getUniqueId();
-    mTamingState->mLegacyOwnerName.clear();
+    mOwnerId = tamer.getUniqueId();
+    mLegacyOwnerName.clear();
     setPersistent(true);
     _setFlag(owner, ActorFlag::Tamed, true);
     _syncOwner(owner);
@@ -2441,7 +2411,7 @@ bool MobActor::tameWithoutOwner(ServerNetworkHandler &owner, const char *compone
     if (settings == nullptr || isTamed())
         return false;
 
-    mTamingState->mOwnerless = true;
+    mOwnerless = true;
     setPersistent(true);
     _setFlag(owner, ActorFlag::Tamed, true);
     if (showEffects)
@@ -2457,7 +2427,7 @@ bool MobActor::_tryFeedBaby(ServerNetworkHandler &owner, const ItemStack &held, 
         return false;
 
     used = true;
-    _breedingState().mAgeTicks += (int32_t) (ageable->mDurationTicks * DEFAULT_FEED_GROWTH);
+    mAgeableComponent->mAgeTicks += (int32_t) (ageable->mDurationTicks * DEFAULT_FEED_GROWTH);
     owner.broadcastActorEvent(*this, EntityEventType::BabyAge);
     return true;
 }
@@ -2465,14 +2435,14 @@ bool MobActor::_tryFeedBaby(ServerNetworkHandler &owner, const ItemStack &held, 
 bool MobActor::_tryStartLove(ServerNetworkHandler &owner, const ItemStack &held, bool &used) {
     const auto *breedable = getBreedable();
     if (breedable == nullptr || _component(ComponentId::IsBaby) != nullptr || isInLove()
-        || _breedingState().mBreedCooldown > 0 || !breedable->mBreedItems.contains(held))
+        || mBreedableComponent->mBreedCooldown > 0 || !breedable->mBreedItems.contains(held))
         return false;
 
     if ((breedable->mRequireTame && !isTamed()) || (breedable->mRequireFullHealth && getHealth() < getMaxHealth()))
         return false;
 
     used = true;
-    _breedingState().mLoveTicks = LOVE_TICKS;
+    mBreedableComponent->mLoveTicks = LOVE_TICKS;
     _setFlag(owner, ActorFlag::InLove, true);
     owner.broadcastActorEvent(*this, EntityEventType::InLoveHearts);
     return true;
@@ -2482,8 +2452,8 @@ bool MobActor::_trySit(ServerNetworkHandler &owner, ServerPlayer &player) {
     if (getComponent("minecraft:sittable") == nullptr || !isOwnedBy(player))
         return false;
 
-    mTamingState->mSitting = !mTamingState->mSitting;
-    _setFlag(owner, ActorFlag::Sitting, mTamingState->mSitting);
+    mSitComponent->mSitting = !mSitComponent->mSitting;
+    _setFlag(owner, ActorFlag::Sitting, mSitComponent->mSitting);
     return true;
 }
 
@@ -2601,7 +2571,7 @@ void MobActor::inheritOwner(ServerNetworkHandler &owner, const MobActor &firstPa
     if (parent.getOwnerId() == NO_OWNER || isTamed())
         return;
 
-    mTamingState->mOwnerId = parent.getOwnerId();
+    mOwnerId = parent.getOwnerId();
     setPersistent(true);
     _setFlag(owner, ActorFlag::Tamed, true);
     _syncOwner(owner);
@@ -2669,9 +2639,8 @@ void MobActor::inheritVariant(const MobActor &firstParent, const MobActor &secon
 }
 
 void MobActor::finishBreeding(ServerNetworkHandler &owner) {
-    MobBreedingStateComponent &breeding = _breedingState();
-    breeding.mLoveTicks = 0;
-    breeding.mBreedCooldown = BREED_COOLDOWN_TICKS;
+    mBreedableComponent->mLoveTicks = 0;
+    mBreedableComponent->mBreedCooldown = BREED_COOLDOWN_TICKS;
     _setFlag(owner, ActorFlag::InLove, false);
 }
 
@@ -2825,11 +2794,11 @@ void MobActor::_appendDefinitionData(EntityDataMap &metadata) const {
     if (MobEconomy::isTrader(*this))
         mEconomy.appendMetadata(metadata);
 
-    if (mTamingState->mOwnerId != NO_OWNER) {
+    if (mOwnerId != NO_OWNER) {
         EntityDataEntry entry;
         entry.mId = ActorFlags::OWNER_DATA_ID;
         entry.mFormat = EntityDataFormat::Long;
-        entry.mLongValue = mTamingState->mOwnerId;
+        entry.mLongValue = mOwnerId;
         metadata.mEntries.push_back(entry);
     }
 }
@@ -2864,25 +2833,25 @@ void MobActor::fillSpawnMetadata(EntityDataMap &metadata) const {
 }
 
 void MobActor::_syncOwner(ServerNetworkHandler &owner) {
-    if (mTamingState->mOwnerId == NO_OWNER && !mTamingState->mLegacyOwnerName.empty()) {
+    if (mOwnerId == NO_OWNER && !mLegacyOwnerName.empty()) {
         for (auto &entry: owner.getPlayers()) {
-            if (entry.second.isSpawned() && entry.second.getName() == mTamingState->mLegacyOwnerName) {
-                mTamingState->mOwnerId = entry.second.getUniqueId();
-                mTamingState->mLegacyOwnerName.clear();
+            if (entry.second.isSpawned() && entry.second.getName() == mLegacyOwnerName) {
+                mOwnerId = entry.second.getUniqueId();
+                mLegacyOwnerName.clear();
                 break;
             }
         }
     }
 
-    if (mTamingState->mOwnerId == mTamingState->mSyncedOwnerId)
+    if (mOwnerId == mSyncedOwnerId)
         return;
 
-    mTamingState->mSyncedOwnerId = mTamingState->mOwnerId;
+    mSyncedOwnerId = mOwnerId;
     EntityDataMap metadata;
     EntityDataEntry entry;
     entry.mId = ActorFlags::OWNER_DATA_ID;
     entry.mFormat = EntityDataFormat::Long;
-    entry.mLongValue = mTamingState->mOwnerId;
+    entry.mLongValue = mOwnerId;
     metadata.mEntries.push_back(entry);
     owner.sendActorMetadata(*this, metadata);
 }
@@ -3038,7 +3007,7 @@ void MobActor::addComponentGroup(const std::string &group) {
     const json::Value *groups = definition == nullptr ? nullptr : definition->get("component_groups");
     const json::Value *added = groups == nullptr ? nullptr : groups->get(group);
     if (added != nullptr && added->get("minecraft:strength") != nullptr)
-        _equipmentState().mLoadedStrength = -1;
+        mLoadedStrength = -1;
     // only an added group sets the color: one loaded back keeps the saved, maybe dyed, color
     if (const json::Value *color = added == nullptr ? nullptr : added->get(COLOR_COMPONENT))
         mColor = (int32_t) numberIn(color, "value", 0.0f);
@@ -3063,9 +3032,7 @@ void MobActor::removeComponentGroup(const std::string &group) {
     const json::Value *definedGroups = definition == nullptr ? nullptr : definition->get("component_groups");
     const json::Value *removed = definedGroups == nullptr ? nullptr : definedGroups->get(group);
     if (removed != nullptr && removed->get(TIMER_COMPONENT) != nullptr) {
-        const auto entity = getLevelEntity();
-        auto *timer = entity ? entity.try_get<MobTimerComponent>() : &mDetachedTimer;
-        if (timer != nullptr)
+        if (auto *timer = _entity().try_get<TimerComponent>())
             timer->mSource = nullptr;
     }
 }
@@ -3152,7 +3119,6 @@ float MobActor::getAttackDamage() const {
 
 Tag MobActor::saveNbt() const {
     Tag data = ServerActor::saveNbt();
-    const MobBreedingStateComponent &breeding = _breedingState();
 
     std::vector<Tag> definitions;
     definitions.push_back(Tag::ofString(DEFINITION_ADDED_PREFIX + getTypeId()));
@@ -3160,18 +3126,19 @@ Tag MobActor::saveNbt() const {
         definitions.push_back(Tag::ofString(DEFINITION_ADDED_PREFIX + group));
     data.put(TAG_DEFINITIONS, Tag::ofList(Tag::Type::String, std::move(definitions)));
     mAngerLevel.save(data);
-    data.putInt(TAG_AGE, breeding.mAgeTicks);
+    data.putInt(TAG_AGE, mAgeableComponent->mAgeTicks);
     // written only when set
     if (mActorVersion != 0)
         data.putInt(TAG_ACTOR_VERSION, mActorVersion);
-    data.putInt(TAG_BREED_COOLDOWN, breeding.mBreedCooldown);
-    data.putLong(TAG_OWNER, mTamingState->mOwnerId);
-    if (!mTamingState->mLegacyOwnerName.empty())
-        data.putString(TAG_TAMED_BY, mTamingState->mLegacyOwnerName);
+    data.putInt(TAG_BREED_COOLDOWN, mBreedableComponent->mBreedCooldown);
+    data.putLong(TAG_OWNER, mOwnerId);
+    if (!mLegacyOwnerName.empty())
+        data.putString(TAG_TAMED_BY, mLegacyOwnerName);
     const json::Value *idleSit = getComponent("minecraft:behavior.random_look_around_and_sit");
     const bool preservePose = idleSit != nullptr && flagIn(*idleSit, "continue_sitting_on_reload")
                               && getComponent("minecraft:sittable") == nullptr;
-    data.putByte(TAG_SITTING, (mTamingState->mSitting || (preservePose && getFlags().get(ActorFlag::Sitting))) ? 1 : 0);
+    const bool sitting = mSitComponent->mSitting || (preservePose && getFlags().get(ActorFlag::Sitting));
+    data.putByte(TAG_SITTING, sitting ? 1 : 0);
     data.putInt("Variant", getVariant());
     const auto *mark = getDefinitionVariant(ComponentId::MarkVariant);
     const auto *skin = getDefinitionVariant(ComponentId::SkinId);
@@ -3180,23 +3147,22 @@ Tag MobActor::saveNbt() const {
     data.putByte(TAG_COLOR, (int8_t) getColor());
     data.putByte("Color2", (int8_t) numberIn(getComponent("minecraft:color2"), "value", 0.0f));
     data.putByte("IsBaby", getComponent("minecraft:is_baby") != nullptr ? 1 : 0);
-    data.putByte("IsTamed", getComponent("minecraft:is_tamed") != nullptr || mTamingState->mOwnerless ? 1 : 0);
+    data.putByte("IsTamed", getComponent("minecraft:is_tamed") != nullptr || mOwnerless ? 1 : 0);
     data.putByte("Saddled", getComponent("minecraft:is_saddled") != nullptr ? 1 : 0);
     if (getComponent("minecraft:strength") != nullptr)
         data.putInt("Strength", getInventoryStrength());
     data.putByte("Chested", getComponent("minecraft:is_chested") != nullptr ? 1 : 0);
     data.putByte("Sheared", getComponent("minecraft:is_sheared") != nullptr ? 1 : 0);
-    data.putInt("InLove", breeding.mLoveTicks);
-    data.putInt(TAG_TEMPER, mTamingState->mTemper);
-    const auto entity = getLevelEntity();
-    const auto *timer = entity ? entity.try_get<MobTimerComponent>() : &mDetachedTimer;
+    data.putInt("InLove", mBreedableComponent->mLoveTicks);
+    data.putInt(TAG_TEMPER, mMountTamingComponent->mTemper);
+    const auto *timer = _entity().try_get<TimerComponent>();
     if (timer != nullptr && (timer->mSource != nullptr || timer->mLoaded)) {
         data.putLong(TAG_TIMER_STAMP, timer->mStamp);
         data.putByte(TAG_TIMER_EXECUTED, timer->mExecuted ? 1 : 0);
     }
     if (mTargetCaptainId != 0)
         data.putLong(TAG_TARGET_CAPTAIN, mTargetCaptainId);
-    if (mBreathing->mAirSupply != MobBreathingComponent::UNSET_AIR_SUPPLY)
+    if (mBreathing->mAirSupply != BreathableComponent::UNSET_AIR_SUPPLY)
         data.putShort(TAG_AIR, (int16_t) std::clamp(mBreathing->mAirSupply, -32768, 32767));
     if (mRolledMovementSpeed >= 0.0f)
         data.putFloat(TAG_MOVEMENT_SPEED, mRolledMovementSpeed);
@@ -3226,15 +3192,15 @@ Tag MobActor::saveNbt() const {
 
 void MobActor::loadNbt(const Tag &data) {
     ServerActor::loadNbt(data);
-    MobBreedingStateComponent &breeding = _breedingState();
     mAngerLevel.load(data);
 
-    mSpawnEvent = data.getString(TAG_SPAWN_EVENT, mSpawnEvent);
-    const auto entity = getLevelEntity();
-    auto *timer = entity ? entity.try_get<MobTimerComponent>() : &mDetachedTimer;
+    auto &spawnEvent = _definitionIdentifier().mInitEvent;
+    spawnEvent = data.getString(TAG_SPAWN_EVENT, spawnEvent);
+    const auto entity = _entity();
+    auto *timer = entity.try_get<TimerComponent>();
     const bool timerLoaded = data.contains(TAG_TIMER_STAMP);
     if (timerLoaded && timer == nullptr)
-        timer = &entity.emplace<MobTimerComponent>();
+        timer = &entity.emplace<TimerComponent>();
     if (timer != nullptr) {
         timer->mLoaded = timerLoaded;
         if (timerLoaded) {
@@ -3243,21 +3209,19 @@ void MobActor::loadNbt(const Tag &data) {
         }
     }
 
-    breeding.mAgeTicks = data.getInt(TAG_AGE, 0);
+    mAgeableComponent->mAgeTicks = data.getInt(TAG_AGE, 0);
     mActorVersion = data.getInt(TAG_ACTOR_VERSION, 0);
-    breeding.mBreedCooldown = data.getInt(TAG_BREED_COOLDOWN, 0);
-    mTamingState->mOwnerId = data.getLong(TAG_OWNER, NO_OWNER);
-    mTamingState->mLegacyOwnerName = mTamingState->mOwnerId == NO_OWNER
-                                    ? data.getString(TAG_TAMED_BY, std::string()) : std::string();
+    mBreedableComponent->mBreedCooldown = data.getInt(TAG_BREED_COOLDOWN, 0);
+    mOwnerId = data.getLong(TAG_OWNER, NO_OWNER);
+    mLegacyOwnerName = mOwnerId == NO_OWNER ? data.getString(TAG_TAMED_BY, std::string()) : std::string();
     // the game keeps an ownerless tame only as IsTamed
-    mTamingState->mOwnerless = mTamingState->mOwnerId == NO_OWNER && mTamingState->mLegacyOwnerName.empty()
-                               && data.getByte("IsTamed", 0) != 0;
-    mTamingState->mSitting = data.getByte(TAG_SITTING, 0) != 0;
+    mOwnerless = mOwnerId == NO_OWNER && mLegacyOwnerName.empty() && data.getByte("IsTamed", 0) != 0;
+    mSitComponent->mSitting = data.getByte(TAG_SITTING, 0) != 0;
     if (data.contains(TAG_COLOR))
         mColor = (int32_t) data.getByte(TAG_COLOR, 0);
-    breeding.mLoveTicks = std::max(0, data.getInt("InLove", 0));
-    mTamingState->mTemper = data.getInt(TAG_TEMPER, 0);
-    _equipmentState().mLoadedStrength = data.getInt("Strength", -1);
+    mBreedableComponent->mLoveTicks = std::max(0, data.getInt("InLove", 0));
+    mMountTamingComponent->mTemper = data.getInt(TAG_TEMPER, 0);
+    mLoadedStrength = data.getInt("Strength", -1);
     mTargetCaptainId = data.getLong(TAG_TARGET_CAPTAIN, 0);
     mEconomy.loadNbt(data);
     mDweller.loadNbt(data);
@@ -3279,7 +3243,7 @@ void MobActor::loadNbt(const Tag &data) {
         mHasCarriedBlock = true;
     }
     getFlags().set(ActorFlag::Tamed, isTamed());
-    getFlags().set(ActorFlag::Sitting, mTamingState->mSitting);
+    getFlags().set(ActorFlag::Sitting, mSitComponent->mSitting);
     if (const auto spawner = _findEntitySpawner()) {
         spawner->loadNbt(data);
     } else {
@@ -3320,7 +3284,7 @@ void MobActor::loadNbt(const Tag &data) {
     const json::Value *idleSit = getComponent("minecraft:behavior.random_look_around_and_sit");
     if (idleSit != nullptr && flagIn(*idleSit, "continue_sitting_on_reload")
         && getComponent("minecraft:sittable") == nullptr)
-        mTamingState->mSitting = false;
+        mSitComponent->mSitting = false;
 }
 
 void MobActor::onDamaged(ServerNetworkHandler &owner, Actor *attacker) {
@@ -3406,6 +3370,18 @@ Actor *MobActor::findActor(ServerNetworkHandler &owner, uint64_t runtimeId) {
     return owner.getActorByRuntimeId(runtimeId);
 }
 
+float MobActor::boxDistanceTo(const Actor &other) const {
+    return ActorPushSystem::boundingBoxOf(*this).distanceTo(ActorPushSystem::boundingBoxOf(other));
+}
+
+void MobActor::detonate(ServerNetworkHandler &owner, Explosion &explosion, bool breaksBlocks) {
+    (void) owner;
+    if (breaksBlocks)
+        explosion.explode();
+    else
+        explosion.explodeWithoutBlocks();
+}
+
 float MobActor::distanceSquaredTo(const Actor &other) const {
     const Vector3f position = getPosition();
     const Vector3f otherPosition = other.getPosition();
@@ -3434,7 +3410,7 @@ void MobActor::tickControls(ServerNetworkHandler &owner) {
 
 void MobActor::_tickBodyControl(const MoveControl &moveControl, const LookControl &lookControl) {
     if (!getFlags().get(ActorFlag::BodyRotationBlocked))
-        BodyControl{}.tick(*this, moveControl, lookControl);
+        mBodyControl->mBodyControl.tick(*this, moveControl, lookControl);
 }
 
 void MobActor::_syncMoveControl(ServerNetworkHandler &owner, const MoveControl &moveControl) {

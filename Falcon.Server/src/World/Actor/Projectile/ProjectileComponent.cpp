@@ -5,6 +5,7 @@
 #include "World/Actor/Definition/EntityFilter.h"
 #include "World/Actor/ServerActor.h"
 
+#include <utility>
 
 namespace {
     struct ParticleTypeName {
@@ -137,7 +138,7 @@ namespace {
     }
 }
 
-ProjectileComponent ProjectileComponent::read(const json::Value &component) {
+ProjectileComponent ProjectileComponent::read(const json::Value &component, bool currentFormat) {
     ProjectileComponent projectile;
     readNumber(component, "gravity", nullptr, projectile.mGravity);
     readNumber(component, "inertia", nullptr, projectile.mInertia);
@@ -174,6 +175,14 @@ ProjectileComponent ProjectileComponent::read(const json::Value &component) {
         projectile.mShouldBounce = Bounce::IfInvulnerable;
     else if (bounce == "if_no_damage_dealt")
         projectile.mShouldBounce = Bounce::IfNoDamageDealt;
+
+    const json::Value *onHit = component.get("on_hit");
+    const json::Value *impact = onHit == nullptr ? nullptr : onHit->get("impact_damage");
+    if (currentFormat && impact != nullptr) {
+        projectile.mScalesWithDifficulty = true;
+        readFlag(*impact, "scale_damage_with_difficulty", nullptr, projectile.mScalesWithDifficulty);
+        readText(*impact, "death_message_override", nullptr, projectile.mDeathMessageOverride);
+    }
     return projectile;
 }
 
@@ -195,6 +204,13 @@ const char *ProjectileComponent::particleName(int32_t type) {
     return "";
 }
 
+void ProjectileComponent::setSettings(const ProjectileComponent &settings) {
+    ProjectileData data = std::move(mData);
+    *this = settings;
+    mData = std::move(data);
+    mSettingsRead = true;
+}
+
 bool ProjectileComponent::find(const std::string &identifier, const CustomActorDefinition *custom,
                                ProjectileComponent &out) {
     if (custom != nullptr && custom->mHasProjectileComponent) {
@@ -206,7 +222,7 @@ bool ProjectileComponent::find(const std::string &identifier, const CustomActorD
     const json::Value *component = components == nullptr ? nullptr : components->get("minecraft:projectile");
     if (component == nullptr)
         return false;
-    out = read(*component);
+    out = read(*component, !EntityDefinitions::predatesFormat(definition, IMPACT_DAMAGE_FORMAT));
     return true;
 }
 
@@ -247,6 +263,6 @@ bool ProjectileComponent::findSpawned(ServerNetworkHandler &owner, const ServerA
     const json::Value *component = group == nullptr ? nullptr : group->get("minecraft:projectile");
     if (component == nullptr)
         return find(identifier, custom, out);
-    out = read(*component);
+    out = read(*component, !EntityDefinitions::predatesFormat(definition, IMPACT_DAMAGE_FORMAT));
     return true;
 }

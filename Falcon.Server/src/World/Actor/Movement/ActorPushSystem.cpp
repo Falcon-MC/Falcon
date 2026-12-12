@@ -5,7 +5,7 @@
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Misc/PaintingActor.h"
 #include "World/Actor/Movement/PushableByEntity.h"
-#include "World/Actor/Movement/PlayerPushRequestComponent.h"
+#include "World/Actor/Component/PushActorsRequestComponent.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "Network/ServerNetworkHandler.h"
@@ -53,13 +53,15 @@ namespace {
         return boxAround(feet, size.mWidth * scale, size.mHeight * scale);
     }
     ServerActor *resolveContact(ServerNetworkHandler &owner, int64_t uniqueId, const entt::registry *registry,
-                                entt::entity expected) {
+                                entt::entity expected, DimensionType dimension) {
         auto *actor = owner.getActor(uniqueId);
         if (actor == nullptr || !actor->isAlive() || actor->isExpired())
             return nullptr;
 
         const auto entity = actor->getLevelEntity();
-        return entity.registry() == registry && entity.entity() == expected && entity ? actor : nullptr;
+        return entity.registry() == registry && entity.entity() == expected && entity
+                               && actor->getDimension() == dimension
+                       ? actor : nullptr;
     }
 
     void addHorizontalPush(Actor &actor, float x, float z) {
@@ -90,6 +92,7 @@ namespace {
 
         const auto initiatingEntity = initiator.getLevelEntity();
         const auto receivingEntity = receiver.getLevelEntity();
+        const DimensionType dimension = initiator.getDimension();
         const int64_t initiatingId = initiator.getUniqueId();
         const int64_t receivingId = receiver.getUniqueId();
         addHorizontalPush(receiver, -push->x, -push->z);
@@ -98,11 +101,12 @@ namespace {
         // either actor can leave the level during the receiving actor's callback
         const auto resolveInitiator = [&] {
             return static_cast<MobActor *>(resolveContact(owner, initiatingId, initiatingEntity.registry(),
-                                                         initiatingEntity.entity()));
+                                                         initiatingEntity.entity(), dimension));
         };
         auto *mob = resolveInitiator();
         if (mob == nullptr
-            || resolveContact(owner, receivingId, receivingEntity.registry(), receivingEntity.entity()) == nullptr
+            || resolveContact(owner, receivingId, receivingEntity.registry(), receivingEntity.entity(), dimension)
+                       == nullptr
             || mob->isRiding() || !mob->isPushable() || !usesDefaultMobPush(*mob))
             return mob;
 
@@ -118,12 +122,12 @@ struct ActorPushSystem::Contact {
 };
 
 AxisAlignedBB ActorPushSystem::boundingBoxOf(const ServerActor &actor) {
-    return serverActorBounds(actor, actor.hasTypeFlag(ActorTypeFlag::PaintingFlagComponent), actor.getPosition());
+    return serverActorBounds(actor, actor.hasKind<PaintingFlagComponent>(), actor.getPosition());
 }
 
 AxisAlignedBB ActorPushSystem::boundingBoxOf(const Actor &actor) {
     // players and item actors are the only actors that are not server actors
-    if (actor.hasTypeFlag(ActorTypeFlag::PlayerComponent) || actor.hasTypeFlag(ActorTypeFlag::ItemActorFlagComponent))
+    if (actor.hasKind<PlayerComponent>() || actor.hasKind<ItemActorFlagComponent>())
         return boxAround(actor.getPosition(), PLAYER_WIDTH, PLAYER_HEIGHT);
 
     return boundingBoxOf(static_cast<const ServerActor &>(actor));
@@ -139,6 +143,7 @@ void ActorPushSystem::applyAfterMove(ServerNetworkHandler &owner, MobActor &acto
         return;
 
     const int64_t uniqueId = actor.getUniqueId();
+    const DimensionType dimension = actor.getDimension();
     std::vector<Contact> contacts;
     // a committed box takes no predicted displacement; the impulse feeds the next move
     const Vector3f push = _computePush(owner, actor, Vector3f(0.0f, 0.0f, 0.0f), &contacts);
@@ -149,8 +154,10 @@ void ActorPushSystem::applyAfterMove(ServerNetworkHandler &owner, MobActor &acto
     for (const Contact &contact: contacts) {
         if (contact.mEntity == entt::null) {
             initiator->onPushedBy(owner, contact.mUniqueId);
-            initiator = static_cast<MobActor *>(resolveContact(owner, uniqueId, entity.registry(), entity.entity()));
-        } else if (auto *other = resolveContact(owner, contact.mUniqueId, entity.registry(), contact.mEntity)) {
+            initiator = static_cast<MobActor *>(
+                    resolveContact(owner, uniqueId, entity.registry(), entity.entity(), dimension));
+        } else if (auto *other = resolveContact(owner, contact.mUniqueId, entity.registry(), contact.mEntity,
+                                                dimension)) {
             // each mob request owns its own pair call, including the reverse of an earlier request
             initiator = applyDefaultPair(owner, *initiator, static_cast<MobActor &>(*other));
         }
@@ -166,7 +173,7 @@ bool ActorPushSystem::hasPlayerPushRequest(const ServerNetworkHandler &owner, co
         || player.isAwaitingDimensionAck() || player.isAwaitingTeleport())
         return false;
 
-    const auto *request = entity.try_get<PlayerPushRequestComponent>();
+    const auto *request = entity.try_get<PushActorsRequestComponent>();
     return request != nullptr && request->mTick == owner.getCurrentTick() && request->mPosition == player.getPosition();
 }
 
@@ -181,8 +188,8 @@ void ActorPushSystem::applyAfterPlayerMove(ServerNetworkHandler &owner, ServerPl
                                                       + PUSH_SEARCH_MARGIN);
     owner.forEachActorNear(position, radius, [&](ServerActor &other) {
         const auto candidate = other.getLevelEntity();
-        if (!candidate || candidate.registry() != entity.registry() || !candidate.all_of<MobFlagComponent>()
-            || !other.isAlive() || other.isExpired())
+        if (!candidate || candidate.registry() != entity.registry() || !other.sharesLevelWith(player)
+            || !candidate.all_of<MobFlagComponent>() || !other.isAlive() || other.isExpired())
             return;
 
         auto &mob = static_cast<MobActor &>(other);
@@ -209,10 +216,10 @@ Vector3f ActorPushSystem::_computePush(ServerNetworkHandler &owner, ServerActor 
     const auto *paintings = registry == nullptr ? nullptr : registry->storage<PaintingFlagComponent>();
     const auto *mobs = registry == nullptr ? nullptr : registry->storage<MobFlagComponent>();
     const Vector3f position = actor.getPosition();
-    const bool isPainting = registry == nullptr ? actor.hasTypeFlag(ActorTypeFlag::PaintingFlagComponent)
+    const bool isPainting = registry == nullptr ? actor.hasKind<PaintingFlagComponent>()
                                                  : paintings != nullptr && paintings->contains(entity.entity());
     const AxisAlignedBB self = serverActorBounds(actor, isPainting, position).offset(offset.x, offset.y, offset.z);
-    const bool isMob = registry == nullptr ? actor.hasTypeFlag(ActorTypeFlag::MobFlagComponent)
+    const bool isMob = registry == nullptr ? actor.hasKind<MobFlagComponent>()
                                             : mobs != nullptr && mobs->contains(entity.entity());
     const MobActor *mob = isMob ? &static_cast<const MobActor &>(actor) : nullptr;
     // detached actors still use logical level ids
@@ -299,7 +306,7 @@ Vector3f ActorPushSystem::_computePush(ServerNetworkHandler &owner, ServerActor 
 
         const bool painting = registry != nullptr && candidate.registry() == registry
                                       ? paintings != nullptr && paintings->contains(candidate.entity())
-                                      : other.hasTypeFlag(ActorTypeFlag::PaintingFlagComponent);
+                                      : other.hasKind<PaintingFlagComponent>();
         // the actor's cached movement state points at the live registry payload
         const Vector3f &otherPosition = other.getPosition();
         const AxisAlignedBB box = serverActorBounds(other, painting, otherPosition);

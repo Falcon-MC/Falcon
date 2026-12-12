@@ -4,7 +4,11 @@
 #include "Network/ConnectionRequest.h"
 #include "Network/NetherNet/NetherNetIdentity.h"
 
+#include <rtc/description.hpp>
+
+#include <exception>
 #include <memory>
+#include <optional>
 
 namespace nethernet {
 
@@ -107,6 +111,21 @@ namespace nethernet {
             return out;
         }
 
+        // the transport reads the description itself and checks the peer certificate against the
+        // fingerprint it kept: one read here from another line would vouch for a certificate nobody shows
+        bool isEnforcedFingerprint(const std::string &sdp, const Fingerprint &fingerprint) {
+            try {
+                const std::optional<rtc::CertificateFingerprint> enforced =
+                        rtc::Description(sdp, rtc::Description::Type::Unspec).fingerprint();
+                return enforced.has_value()
+                       && toLower(fingerprint.mAlgorithm)
+                          == rtc::CertificateFingerprint::AlgorithmIdentifier(enforced.value().algorithm)
+                       && toLower(fingerprint.mValue) == toLower(enforced.value().value);
+            } catch (const std::exception &) {
+                return false;
+            }
+        }
+
     }
 
     bool IdentityData::isValid() const {
@@ -199,6 +218,9 @@ namespace nethernet {
             result.push_back(mediaLevel.front());
         else if (!sessionLevel.empty())
             result.push_back(sessionLevel.front());
+
+        if (!result.empty() && !isEnforcedFingerprint(sdp, result.front()))
+            result.clear();
 
         return result;
     }

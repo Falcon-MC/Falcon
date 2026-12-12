@@ -110,6 +110,8 @@ data files live in their own repositories under [Falcon-MC](https://github.com/F
 - **Behaviour belongs to classes.** A block, item or actor with behaviour gets its own class, registered in
   its registry, and overrides virtual methods. Systems must not decide what something is by comparing
   identifier strings.
+- **Actor components follow the game's.** Actor state is moving into EnTT components. A component is only
+  added when the game has the same one, and it takes the game's exact type name.
 - **Thread ownership.** Game state belongs to the main thread. Chunk workers and the network thread only
   exchange data through queues.
 - **No dead code** and no leftover debug logging.
@@ -171,6 +173,8 @@ AI tools are allowed. Hiding them, or submitting their output unread, is not.
 ---
 
 ## 🤝 Conduct
+
+Everyone taking part in Falcon follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 - Be kind, patient and constructive, especially with newcomers.
 - Critique code, not people.

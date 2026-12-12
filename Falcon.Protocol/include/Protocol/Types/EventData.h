@@ -39,19 +39,13 @@ enum class EventDataType : int32_t {
     ItemUsedEvent,
 };
 
-enum class AgentResult : int32_t {
-    ActionFail,
-    ActionSuccess,
-    QueryResultFalse,
-    QueryResultTrue,
-};
-
 class EventData {
 public:
     EventDataType mType = EventDataType::AchievementAwarded;
 
     int32_t mAchievementId = 0;
 
+    int64_t mInteractedActorId = 0;
     int32_t mInteractionType = 0;
     int32_t mLegacyActorTypeId = 0;
     int32_t mActorVariant = 0;
@@ -63,6 +57,7 @@ public:
 
     int64_t mKillerUniqueActorId = 0;
     int64_t mVictimUniqueActorId = 0;
+    int32_t mInstigatorChildActorType = 0;
     int32_t mActorDamageCause = 0;
     int32_t mVillagerTradeTier = 0;
     std::string mVillagerDisplayName;
@@ -72,30 +67,15 @@ public:
     int32_t mFillLevel = 0;
 
     int32_t mAttackerActorId = 0;
+    int32_t mInstigatorMobVariant = 0;
+    bool mDiedInRaid = false;
 
     int64_t mBossUniqueActorId = 0;
     int32_t mPlayerPartySize = 0;
     int32_t mBossActorType = 0;
 
-    AgentResult mAgentResult = AgentResult::ActionFail;
-    int32_t mAgentDataValue = 0;
-    std::string mAgentCommand;
-    std::string mAgentDataKey;
-    std::string mAgentOutput;
-
-    int32_t mPatternItemId = 0;
-    int32_t mPatternAuxValue = 0;
-    int32_t mPatternsSize = 0;
-    int32_t mPatternIndex = 0;
-    int32_t mPatternColor = 0;
-
     std::string mSlashCommandName;
     int32_t mSlashSuccessCount = 0;
     int32_t mSlashErrorCount = 0;
     std::vector<std::string> mSlashOutputMessages;
-
-    int32_t mFishPattern = 0;
-    int32_t mFishPreset = 0;
-    int32_t mFishBucketedActorType = 0;
-    bool mFishReleaseEvent = false;
 };

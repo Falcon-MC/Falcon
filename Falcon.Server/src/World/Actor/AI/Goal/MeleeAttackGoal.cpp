@@ -94,7 +94,7 @@ void MeleeAttackGoal::_attack(ServerNetworkHandler &owner, MobActor &mob, Actor 
             mob.onAttackBlocked(owner, *player);
             return;
         }
-        landed = result == DamageResult::Dealt;
+        landed = result == DamageResult::Dealt || result == DamageResult::Absorbed;
     } else if (ServerActor *actor = dynamic_cast<ServerActor *>(&target)) {
         landed = owner.damageActor(*actor, damage, &mob);
     }

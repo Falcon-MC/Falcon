@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Core/Math/Vector3f.h"
+#include "World/Actor/Definition/EntityDefinitions.h"
 
 #include <cstdint>
 
@@ -20,10 +21,6 @@ public:
     bool randomTeleport(ServerNetworkHandler &owner, MobActor &mob);
 
 private:
-    bool _teleportTowards(ServerNetworkHandler &owner, MobActor &mob, const Vector3f &target);
-};
-
-struct MobTeleportStateComponent {
-    // ticks to the next random teleport; 0 at spawn, so the first one comes at once
-    int32_t mCountdown = 0;
+    bool _teleportTowards(ServerNetworkHandler &owner, MobActor &mob, const EntityDefinitions::Teleport &teleport,
+                          const Vector3f &target);
 };

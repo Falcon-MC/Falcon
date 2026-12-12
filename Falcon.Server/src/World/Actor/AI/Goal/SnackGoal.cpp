@@ -90,8 +90,8 @@ void SnackGoal::start(ServerNetworkHandler &, MobActor &) {
 }
 
 void SnackGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
-    MobEquipment &equipment = mob.getEquipment();
-    ItemStack held = equipment.getSlot(MobEquipment::MAINHAND);
+    // pickup events can move the mob to another world, which moves its equipment: read it at each use
+    ItemStack held = mob.getEquipment().getSlot(MobEquipment::MAINHAND);
     if (held.isAir()) {
         ItemActor *item = _currentItem(owner, mob);
         if (item == nullptr)
@@ -113,8 +113,8 @@ void SnackGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
             mFinished = true;
             return;
         }
-        equipment.setSlot(MobEquipment::MAINHAND, held);
-        equipment.broadcast(owner, mob);
+        mob.getEquipment().setSlot(MobEquipment::MAINHAND, held);
+        mob.getEquipment().broadcast(owner, mob);
         if (--item->getItem().mCount <= 0)
             ItemActorHandler::collect(owner, *item, mob);
         else
@@ -135,8 +135,8 @@ void SnackGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
         _syncEatingCounter(owner, mob);
     }
     if (mEatingTicks >= MIN_EATING_TICKS && roll(mStopChance)) {
-        equipment.setSlot(MobEquipment::MAINHAND, --held.mCount > 0 ? held : ItemStack::air());
-        equipment.broadcast(owner, mob);
+        mob.getEquipment().setSlot(MobEquipment::MAINHAND, --held.mCount > 0 ? held : ItemStack::air());
+        mob.getEquipment().broadcast(owner, mob);
         mFinished = true;
     }
 }

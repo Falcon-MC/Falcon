@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Network/NetherNet/NetherNetLanPackets.h"
 #include "Network/NetherNet/NetherNetSignaling.h"
 
 #include <atomic>
@@ -52,9 +53,10 @@ namespace nethernet {
 
     class DiscoveryListener {
     public:
-        // localSender: the datagram came from a loopback or private address
+        // localSender: the datagram came from a loopback or private address; sender: that address, without its port
         typedef std::function<bool(const std::string &networkID, const std::string &offer, std::string &answer,
-                                   int &errorCode, bool localSender, size_t answerBudget)> OfferHandler;
+                                   int &errorCode, bool localSender, size_t answerBudget,
+                                   const std::string &sender)> OfferHandler;
         typedef std::function<ServerData()> ServerDataProvider;
 
         DiscoveryListener();
@@ -76,9 +78,13 @@ namespace nethernet {
 
         void _handleDatagram(const std::string &buffer, const void *from, unsigned int fromLength);
 
-        void _sendResponse(const void *from, unsigned int fromLength);
+        // an offer from a message, plain or reliable, sent with the version of its packet
+        void _handleSignal(uint64_t senderId, uint64_t version, uint64_t recipientId, const std::string &data,
+                           const void *from, unsigned int fromLength);
 
-        void _sendMessage(uint64_t recipientId, const std::string &signalData, const void *from,
+        void _sendResponse(uint64_t version, const void *from, unsigned int fromLength);
+
+        void _sendMessage(uint64_t recipientId, uint64_t version, const std::string &signalData, const void *from,
                           unsigned int fromLength);
 
         std::thread mThread;
@@ -87,6 +93,7 @@ namespace nethernet {
         uint64_t mNetworkId;
         ServerDataProvider mServerData;
         OfferHandler mOfferHandler;
+        ReliableSignals mReliable;
     };
 
     class DiscoveryDialer : public Signaling {
@@ -112,6 +119,8 @@ namespace nethernet {
     private:
         struct Address {
             std::string mAddress;
+            // the version of the host's last packet: 1 from 26.70 on, which takes reliable signals
+            uint64_t mVersion = 0;
             std::chrono::steady_clock::time_point mLastSeen;
         };
 
@@ -129,6 +138,7 @@ namespace nethernet {
         mutable std::mutex mAddressMutex;
         std::map<uint64_t, Address> mAddresses;
         std::map<uint64_t, std::string> mResponses;
+        ReliableSignals mReliable;
     };
 
 }

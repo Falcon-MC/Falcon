@@ -9,7 +9,9 @@
 
 class Actor;
 
-enum class DamageResult { Ignored, Blocked, Dealt };
+// Absorbed: a worn minecraft:damage_absorption item took the whole hit; it lands like a dealt one, health and
+// armor untouched
+enum class DamageResult { Ignored, Blocked, Dealt, Absorbed };
 
 class ActorDamageSource {
 public:
@@ -76,6 +78,12 @@ public:
         return *this;
     }
 
+    // a projectile hurting by the difficulty as its mob's own hit does: impact_damage scale_damage_with_difficulty
+    ActorDamageSource &scalingWithDifficulty(bool scales) {
+        mScalesWithDifficulty = scales;
+        return *this;
+    }
+
     std::string mDeathMessageKey;
     std::string mCause;
     std::vector<std::string> mDeathMessageParameters;
@@ -87,5 +95,6 @@ public:
     bool mApplyArmor = true;
     bool mRespectCooldown = true;
     bool mDisablesShield = false;
+    bool mScalesWithDifficulty = false;
     float mArmorEfficiency = 1.0f;
 };

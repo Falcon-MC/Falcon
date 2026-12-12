@@ -1,9 +1,11 @@
 #include "World/Level/Block/FrostedIceBlock.h"
 
+#include "Core/Math/VectorMath.h"
 #include "World/Level/Block/BlockClassRegistry.h"
-#include "World/Level/Block/WaterBlock.h"
 #include "World/Level/Block/Systems/RandomTickSystem.h"
+#include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Level.h"
+#include "World/Level/Vibration/GameEvent.h"
 
 #include <cstdlib>
 
@@ -11,11 +13,16 @@ FALCON_REGISTER_BLOCK(FrostedIceBlock, 135);
 
 namespace {
     const int MAX_AGE = 3;
+    // the ice melts in light above 11 minus its age
     const int MELT_LIGHT_LEVEL = 11;
     const int MIN_MELT_DELAY = 20;
     const int MAX_MELT_DELAY = 40;
+    // with this many frosted neighbours or more, the ice melts 1 time in 3
+    const int CROWDED_NEIGHBOURS = 2;
+    const char *AGE = "age";
 
-    const Vector3i NEIGHBOUR_OFFSETS[] = {Vector3i(0, -1, 0), Vector3i(0, 1, 0),  Vector3i(0, 0, -1),
+    // up, down, north, south, west, east: the order the game melts the neighbours in
+    const Vector3i NEIGHBOUR_OFFSETS[] = {Vector3i(0, 1, 0),  Vector3i(0, -1, 0), Vector3i(0, 0, -1),
                                           Vector3i(0, 0, 1),  Vector3i(-1, 0, 0), Vector3i(1, 0, 0)};
 
     Vector3i offset(const Vector3i &position, const Vector3i &delta) {
@@ -31,26 +38,23 @@ int32_t FrostedIceBlock::nextMeltDelay() {
     return MIN_MELT_DELAY + std::rand() % (MAX_MELT_DELAY - MIN_MELT_DELAY);
 }
 
+// the ice has no random tick and ignores its neighbours: this tick is all of its melting
 void FrostedIceBlock::onScheduledUpdate(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                         const BlockState &state) const {
     (void) owner;
 
-    if (RandomTickSystem::getFullLight(level, position) > MELT_LIGHT_LEVEL
-        && (std::rand() % 3 == 0 || countFrostedNeighbours(level, position) < 4)) {
+    if (shouldMelt(level, position, state))
         slightlyMelt(level, position, state, true);
-        return;
-    }
 
-    level.scheduleUpdate(position, nextMeltDelay());
+    if (matches(level.getBlockState(position.x, position.y, position.z).mName))
+        level.scheduleUpdate(position, nextMeltDelay());
 }
 
-void FrostedIceBlock::onNeighbourChanged(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
-                                         const BlockState &state) const {
+void FrostedIceBlock::onPlacedInLevel(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                      const BlockState &state) const {
     (void) owner;
     (void) state;
-
-    if (countFrostedNeighbours(level, position) < 2)
-        level.setBlock(position, WaterBlock::source(), true);
+    level.scheduleUpdate(position, nextMeltDelay());
 }
 
 int FrostedIceBlock::countFrostedNeighbours(Level &level, const Vector3i &position) {
@@ -58,31 +62,49 @@ int FrostedIceBlock::countFrostedNeighbours(Level &level, const Vector3i &positi
 
     for (const Vector3i &delta: NEIGHBOUR_OFFSETS) {
         const Vector3i side = offset(position, delta);
-        if (matches(level.getBlockState(side.x, side.y, side.z).mName) && ++neighbours >= 4)
+        if (matches(level.getBlockState(side.x, side.y, side.z).mName) && ++neighbours >= CROWDED_NEIGHBOURS)
             return neighbours;
     }
 
     return neighbours;
 }
 
+bool FrostedIceBlock::shouldMelt(Level &level, const Vector3i &position, const BlockState &state) {
+    if (!state.mStates.contains(AGE))
+        return false;
+
+    if (std::rand() % 3 != 0 && countFrostedNeighbours(level, position) >= CROWDED_NEIGHBOURS)
+        return false;
+
+    return RandomTickSystem::getFullLight(level, position) > MELT_LIGHT_LEVEL - state.mStates.getInt(AGE, 0);
+}
+
 void FrostedIceBlock::slightlyMelt(Level &level, const Vector3i &position, const BlockState &state, bool source) {
-    const int age = state.mStates.getInt("age", 0);
+    const int age = state.mStates.getInt(AGE, 0);
+    const Vector3f center = VectorMath::centerOf(position);
     if (age < MAX_AGE) {
         Tag states = state.mStates;
-        states.putInt("age", age + 1);
-        level.setBlock(position, BlockState(IDENTIFIER, states), true);
-        level.scheduleUpdate(position, nextMeltDelay());
+        states.putInt(AGE, age + 1);
+        const BlockState cracked(IDENTIFIER, states);
+        level.setBlock(position, cracked, true);
+        level.postGameEvent(GameEvents::BLOCK_CHANGE, center, nullptr, &cracked);
         return;
     }
 
-    level.setBlock(position, WaterBlock::source(), true);
+    const BlockState melted = state;
+    // the game melts frosted ice into flowing water, not still water
+    level.setBlock(position, VanillaBlocks::FLOWING_WATER().toBlockState(), true);
+    level.postGameEvent(GameEvents::BLOCK_DESTROY, center, nullptr, &melted);
     if (!source)
         return;
 
     for (const Vector3i &delta: NEIGHBOUR_OFFSETS) {
         const Vector3i side = offset(position, delta);
         const BlockState neighbour = level.getBlockState(side.x, side.y, side.z);
-        if (matches(neighbour.mName))
-            slightlyMelt(level, side, neighbour, false);
+        if (!matches(neighbour.mName))
+            continue;
+
+        // the game puffs particles over a neighbour only for ice that melts into air: frosted ice melts into water
+        slightlyMelt(level, side, neighbour, false);
     }
 }

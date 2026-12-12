@@ -18,6 +18,8 @@
 
 #include <quickjs.h>
 
+class VirtualContainer;
+
 // live handles of one pack by class name, as collectPluginStats reports them
 using ScriptHandleCounts = std::unordered_map<std::string, int64_t>;
 
@@ -92,7 +94,7 @@ struct ScriptItemRef : ScriptNative {
 
 // an entity's container, one of its slots, or the storage of an item; read on every access
 struct ScriptContainerRef : ScriptEntityPart {
-    enum class Kind { Inventory, Ender, Equipment, Cursor, Item, Block };
+    enum class Kind { Inventory, Ender, Equipment, Cursor, Item, Block, Virtual };
 
     Kind mKind = Kind::Inventory;
     // Kind::Item: the bundle the container lives in
@@ -108,6 +110,8 @@ struct ScriptContainerRef : ScriptEntityPart {
     int32_t mX = 0;
     int32_t mY = 0;
     int32_t mZ = 0;
+    // Kind::Virtual: the script's container, alive while a script or a screen holds it
+    std::shared_ptr<VirtualContainer> mVirtual;
 };
 
 struct ScriptBlockRef : ScriptNative {
@@ -131,7 +135,7 @@ struct ScriptBlockPart : ScriptNative {
     std::string mComponentId;
 };
 
-// a BlockComponentNamedTickEvent: the name and namespace isName compares
+// a BlockComponentNamedTickEvent: its name and the namespace isMine compares
 struct ScriptNamedTickEvent : ScriptNative {
     std::string mNamespace;
     std::string mEventName;
@@ -238,6 +242,8 @@ struct ScriptSoundState {
     // player handles the sound was sent to; mRecipient only when Player.playSound played it
     std::vector<uint32_t> mListeners;
     uint32_t mRecipient = 0;
+    // the entity the sound follows, null when it stays where it was played
+    std::shared_ptr<ScriptEntityRef> mAttached;
     bool mHasDuration = false;
     // the definition's units: milliseconds for real_time, ticks for game_time
     int64_t mDurationUnits = 0;

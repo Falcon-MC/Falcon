@@ -45,6 +45,10 @@ public:
     virtual void onRemoved() {
     }
 
+    // a piston lifts the block to move it: the same actor comes back where the block lands
+    virtual void onPistonMove() {
+    }
+
     virtual bool tick(ServerNetworkHandler &owner) {
         (void) owner;
         return true;

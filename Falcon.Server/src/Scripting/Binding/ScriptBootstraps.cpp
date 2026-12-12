@@ -1063,18 +1063,22 @@ namespace {
         #title;
         #elements = [];
         #closeButton = false;
+        #topCloseButton;
         constructor(player, title, options) {
             if (!native.isPlayer(player)) throw invalidPlayer(player, "constructor");
             if (typeof title !== "string" && !isRawMessage(title)) throw conversion();
-            optionBag(options);
+            this.#topCloseButton = optionBag(options).topCloseButtonVisible;
             this.#title = title;
             this.#screen = new Screen(player, "minecraft:custom_form", "custom_form_data_", (reader, writable) => {
                 const layout = this.#elements.map((build, index) => build(reader, "layout[" + index + "]", writable));
                 writable("closeButton.onClick", () => {});
+                // 26.70 forms name their style; the corner close button shows unless the options hide it
                 return {
                     title: reader.text(this.#title),
-                    closeButton: { button_visible: true, label: "Close", onClick: 0, visible: this.#closeButton },
+                    style_id: "modalForm",
+                    top_close_button_visible: reader.flag(this.#topCloseButton, true),
                     layout: list(layout),
+                    closeButton: { button_visible: true, label: "Close", onClick: 0, visible: this.#closeButton },
                 };
             });
         }
@@ -1603,9 +1607,9 @@ namespace {
         set_name: ["SetItemNameFunction", (j) => ({ name: String(j.name ?? "") })],
         set_actor_id: ["SetSpawnEggFunction", (j) => ({ id: String(j.id ?? "") })],
         fill_container: ["FillContainerFunction", (j) => ({ lootTable: String(j.loot_table ?? "") })],
-        // a dynamic_properties that is not a bool reads as false
+        // a dynamic_properties or entity_storage that is not a bool reads as false
         carry_over_block_entity_data: ["CarryOverBlockEntityDataFunction",
-            (j) => ({ dynamicProperties: j.dynamic_properties === true })],
+            (j) => ({ dynamicProperties: j.dynamic_properties === true, entityStorage: j.entity_storage === true })],
     };
     for (const spec of Object.values(CONDITIONS))
         add(spec[0], LootItemCondition, Object.keys(spec[1]({})));

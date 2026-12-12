@@ -18,6 +18,9 @@ public:
         int32_t mSearchHeight = 0;
         // random ground positions tried; 0 scans the box ring by ring from the mob
         int32_t mSearchCount = 0;
+        // rolls behind each of those positions: the game's move-to-block goals roll once, a roll with no ground in
+        // its column is a position lost
+        int32_t mSampleRolls = 1;
         float mGoalRadius = 0.0f;
         // a stuck walk ends the goal and holds it off for these ticks; 0 only repaths
         int32_t mGiveUpTicks = 0;
@@ -42,6 +45,10 @@ protected:
 
     bool findTarget(ServerNetworkHandler &owner, MobActor &mob);
 
+    const Settings &getSettings() const {
+        return mSettings;
+    }
+
     bool isReached() const {
         return mReached;
     }
@@ -57,10 +64,13 @@ protected:
     // the point walked to: the block above the target, at its low corner
     Vector3f targetPoint() const;
 
-    void moveToTarget(MobActor &mob);
+    virtual void moveToTarget(MobActor &mob);
 
     // a path to the block above ends within the goal radius of it
-    bool canReach(ServerNetworkHandler &owner, MobActor &mob, const Vector3i &position) const;
+    virtual bool canReach(ServerNetworkHandler &owner, MobActor &mob, const Vector3i &position) const;
+
+    // how far from the target point the walk's path may end before the goal drops the walk
+    virtual float pathEndRadiusSquared() const;
 
 private:
     bool _tryCandidate(ServerNetworkHandler &owner, MobActor &mob, const Vector3i &origin, const Vector3i &position,

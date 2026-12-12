@@ -1,4 +1,5 @@
 #include "Network/ServerNetworkHandler.h"
+#include "Network/Handler/InventoryHandler.h"
 
 #include "World/Level/Vibration/GameEvent.h"
 #include "World/Actor/Mob/Hostile/WitherActor.h"
@@ -15,7 +16,10 @@
 #include "Core/Debug/BedrockLog.h"
 #include "Core/Event/GameEvents.h"
 #include "Core/Math/MathConstants.h"
+#include "World/Inventory/InventoryManager.h"
+#include "World/Item/DamageAbsorption.h"
 #include "World/Item/ItemData.h"
+#include "World/Item/ItemDurability.h"
 #include "World/Item/ItemEnchantments.h"
 #include "World/Item/ItemProperties.h"
 #include "World/Item/TotemItem.h"
@@ -24,6 +28,7 @@
 #include "Network/Handler/ItemActorHandler.h"
 #include "Protocol/Packets/ActorEventPacket.h"
 #include "Protocol/Packets/DeathInfoPacket.h"
+#include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Protocol/Packets/MovePlayerPacket.h"
 #include "Protocol/Packets/RespawnPacket.h"
 #include "Protocol/Packets/SetHealthPacket.h"
@@ -31,6 +36,7 @@
 #include "World/Actor/Movement/MovementConstants.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <optional>
@@ -61,6 +67,36 @@ namespace {
             return !rules.getBool("freezedamage");
 
         return false;
+    }
+
+    // the body slot counts too: a player gets one from commands
+    bool absorbWithArmorSlot(ServerNetworkHandler &owner, ServerPlayer &player, float amount,
+                             const ActorDamageSource &source) {
+        PlayerInventory &inventory = player.getInventory();
+        const std::array<const ItemStack *, DamageAbsorption::SLOT_COUNT> slots = {
+                &inventory.getArmor(PlayerInventory::ARMOR_HEAD), &inventory.getArmor(PlayerInventory::ARMOR_TORSO),
+                &inventory.getArmor(PlayerInventory::ARMOR_LEGS), &inventory.getArmor(PlayerInventory::ARMOR_FEET),
+                &inventory.getBodyArmor()};
+        const int slot = DamageAbsorption::findSlot(slots, source);
+        if (slot < 0)
+            return false;
+
+        // absorbed whether or not Unbreaking spares the item
+        ItemStack item = *slots[(size_t) slot];
+        if (!ItemDurability::apply(&player, item, DamageAbsorption::wearOf(amount)))
+            return true;
+
+        if (item.isAir())
+            owner.playLevelSound(owner.getLevelFor(player), LevelSoundEvent::BREAK, player.getPosition(),
+                                 "minecraft:player");
+        if (slot < PlayerInventory::ARMOR_SIZE) {
+            inventory.setArmor(slot, std::move(item));
+            player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Armor, slot);
+        } else {
+            inventory.setBodyArmor(std::move(item));
+        }
+        InventoryHandler::sendArmorContent(owner, player);
+        return true;
     }
 }
 
@@ -162,9 +198,10 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
     if (isDamageDisabledByGameRule(getWorldFor(player).getOverworld().getGameRules(), key))
         return DamageResult::Ignored;
 
-    // a mob's own hit, not its projectile: the game scales it before the invulnerability window and armor
+    // a mob's own hit, its evoker fangs, or its projectile when that scales: the game scales it before the
+    // invulnerability window and armor
     const MobActor *mobAttacker = dynamic_cast<const MobActor *>(source.mAttacker);
-    if (mobAttacker != nullptr && !source.mProjectile && mobAttacker->scalesDamageWithDifficulty()) {
+    if (mobAttacker != nullptr && (!source.mProjectile || source.mScalesWithDifficulty)) {
         // peaceful scales it to 0: the hit still lands, with its knockback and hurt animation
         amount = DamageCause::scaleForDifficulty(amount, mProperties.getDifficulty());
     }
@@ -226,6 +263,13 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
         player.setLastDamageAmount(rawAmount);
     }
 
+    // a worn minecraft:damage_absorption item takes what is left of the hit, all of it: before armor and
+    // effects, whatever the cause bypasses
+    if (amount > 0.0f && absorbWithArmorSlot(*this, player, amount, source)) {
+        _broadcastEntityEvent(player, (uint8_t) EntityEventType::HurtAnimation);
+        return DamageResult::Absorbed;
+    }
+
     if (source.mApplyArmor) {
         const std::vector<ItemStack> &armor = player.getInventory().getArmorContents();
         amount = ArmorProtection::apply(armor.data(), armor.size(), amount, key, source.mArmorEfficiency);
@@ -239,6 +283,7 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
         return DamageResult::Dealt;
 
     const float health = player.reduceHealth(amount);
+    InventoryHandler::revealHiddenArmor(*this, player);
 
     EntityHurtAfterEvent hurtEvent(player, amount, key);
     mEventBus.after().mEntityHurt.emit(hurtEvent);
@@ -251,7 +296,9 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
         return DamageResult::Dealt;
     }
 
-    if (source.mAttacker != nullptr && player.catchFireFrom(*source.mAttacker, mProperties.getDifficulty()))
+    // a burning mob's own hit, never its projectile
+    if (source.mAttacker != nullptr && !source.mProjectile
+        && player.catchFireFrom(*source.mAttacker, mProperties.getDifficulty()))
         _sendEntityData(player);
 
     _sendHealth(player);
@@ -282,6 +329,7 @@ void ServerNetworkHandler::killPlayer(ServerPlayer &player, const std::string &d
         mScriptEngine.onEntityDie(player, ActorDamageSource::environment(deathMessageKey, player.getName()));
 
     player.getInventoryManager().onCurrentWindowRemove();
+    player.getInventoryManager().closeVirtualContainer(VirtualContainerCloseReason::PlayerDied);
 
     if (mFatalSource != nullptr && WitherActor::isWitherDamage(*this, *mFatalSource))
         WitherActor::leaveWitherRose(*this, player);
@@ -613,7 +661,7 @@ void ServerNetworkHandler::_respawnPlayer(ServerPlayer &player) {
     }
 
     if (player.getDimension() != destination->getDimensionType())
-        changePlayerLevel(player, *destination, spawn);
+        changePlayerLevel(player, *destination, spawn, DimensionChangeCause::PlayerRespawn);
 
     player.setDead(false);
     player.grantSpawnInvulnerability();

@@ -1,5 +1,6 @@
 #include "World/Level/BlockTickingQueue.h"
 
+#include "World/Level/Block/Block.h"
 #include "World/Level/Chunk/LevelChunk.h"
 
 #include <utility>
@@ -30,6 +31,10 @@ bool BlockTickingQueue::_isBefore(int64_t left, int64_t right) {
     if (leftZ != rightZ)
         return leftZ < rightZ;
     return (int32_t) (left >> 32) < (int32_t) (right >> 32);
+}
+
+bool BlockTickingQueue::_requiresNeighbours(const Block *block) {
+    return block == nullptr || block->queuedTickRequiresNeighbours();
 }
 
 BlockTickingQueue::Queue &BlockTickingQueue::_queueAt(int32_t x, int32_t z) {
@@ -133,12 +138,13 @@ bool BlockTickingQueue::isPending(const Vector3i &position, const Block *block, 
     return mPending.find(key) != mPending.end();
 }
 
-bool BlockTickingQueue::hasTickAt(const Vector3i &position) const {
+bool BlockTickingQueue::hasTickAt(const Vector3i &position, const Block *block) const {
     auto found = mQueues.find(column(position.x >> 4, position.z >> 4));
     if (found == mQueues.end())
         return false;
     for (const Entry &entry: found->second.heap) {
-        if (entry.x == position.x && entry.y == position.y && entry.z == position.z)
+        if (entry.x == position.x && entry.y == position.y && entry.z == position.z
+            && (block == nullptr || entry.block == block))
             return true;
     }
     return false;

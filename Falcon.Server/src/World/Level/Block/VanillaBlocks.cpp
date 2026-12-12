@@ -500,6 +500,10 @@ Block VanillaBlocks::ICICLE() {
     return buildFromTypeId(BlockTypeIds::ICICLE);
 }
 
+Block VanillaBlocks::BRITTLE_ICE() {
+    return buildFromTypeId(BlockTypeIds::BRITTLE_ICE);
+}
+
 Block VanillaBlocks::END_BRICKS() {
     return buildFromTypeId(BlockTypeIds::END_BRICKS);
 }

@@ -43,6 +43,9 @@ namespace nethernet {
         // of an offer handler: an offer that came another way has none
         static const std::string &currentRequestHeaders();
 
+        // the address that join request came from, empty outside of an offer handler
+        static const std::string &currentRequestAddress();
+
         // the addresses the Host header of that request names, resolved: where the client reached the server
         // from its side of any NAT. Empty outside of an HTTP offer or when nothing resolves
         static std::vector<std::string> currentRequestHostAddresses();
@@ -83,7 +86,8 @@ namespace nethernet {
 
         void _destroySslContext();
 
-        static const int MAX_CONCURRENT_CLIENTS = 64;
+        // each address may hold MAX_CLIENTS_PER_ADDRESS of them: a few addresses must not take them all
+        static const int MAX_CONCURRENT_CLIENTS = 256;
 
         // a household or a shared NAT joins through a handful of sockets at once, never more
         static const int MAX_CLIENTS_PER_ADDRESS = 8;

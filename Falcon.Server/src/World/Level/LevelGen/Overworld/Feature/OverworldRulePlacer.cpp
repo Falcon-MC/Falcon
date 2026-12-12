@@ -38,6 +38,7 @@
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/BlockPileFeature.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/CactusFeature.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/DecorationSupport.h"
+#include "World/Level/LevelGen/Overworld/Feature/Decoration/IceCrevasseFeature.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/SculkPatchFeature.h"
 #include "World/Level/LevelGen/Overworld/Feature/FeatureRandom.h"
 #include "World/Level/LevelGen/Overworld/Feature/OverworldTreePlacer.h"
@@ -2436,6 +2437,9 @@ OverworldRulePlacer::Feature OverworldRulePlacer::_find(const BiomeFeatureEntry 
                                                     true,
                                                     true,
                                                     {"minecraft:sulfur"}};
+    static const SnapDefinition ICE_CREVASSE_SNAP = {"minecraft:ice_crevasse_snap_to_floor_feature",
+                                                     function(&IceCrevasseFeature::place),
+                                                     8, 1, true, false, false, true, {}};
     // BDS 1.26.61 behavior packs and definitions/features: roofed_tree_feature, roofed_tree_with_vines_feature and
     // the dark forest's random_roofed_forest_feature
     static const Tree::Acacia ROOFED = {2, 6, {3, 2}, 3,    {0, 4}, {0, 3}, {0, 0}, false, {2, 5}, {1, 1},
@@ -2653,6 +2657,8 @@ OverworldRulePlacer::Feature OverworldRulePlacer::_find(const BiomeFeatureEntry 
         feature.mPlaced.mLargeDripstone = entry.mFeature == "minecraft:large_dripstone_feature";
         if (entry.mFeature == SULFUR_POOL_SNAP.mIdentifier)
             feature.mPlaced.mSnap = &SULFUR_POOL_SNAP;
+        if (entry.mFeature == ICE_CREVASSE_SNAP.mIdentifier)
+            feature.mPlaced.mSnap = &ICE_CREVASSE_SNAP;
         for (const NetherPlaced &nether: NETHER_FEATURES) {
             if (entry.mFeature == nether.mIdentifier)
                 feature.mPlaced.mFunction = nether.mFunction;
@@ -4007,7 +4013,8 @@ namespace {
         const float flatZ = vertical ? 0.0f : directionZ / horizontal;
         const float waveStep = PI * inverse;
 
-        std::vector<Sphere> spheres((size_t) ore.mCount);
+        thread_local std::vector<Sphere> spheres;
+        spheres.resize((size_t) ore.mCount);
         for (int32_t i = 0; i < ore.mCount; i++) {
             const float step = static_cast<float>(i);
             Sphere &sphere = spheres[(size_t) i];
@@ -4022,7 +4029,8 @@ namespace {
         }
 
         // spheres inside a later, larger one are dropped
-        std::vector<const Sphere *> kept;
+        thread_local std::vector<const Sphere *> kept;
+        kept.clear();
         float maxRadiusSquared = 0.0f;
         for (size_t i = 0; i < spheres.size(); i++) {
             const Sphere &sphere = spheres[i];

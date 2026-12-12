@@ -16,17 +16,17 @@
 #include "World/Actor/DynamicPropertyStore.h"
 #include "World/Actor/ActorClassRegistry.h"
 #include "World/Actor/AI/Goal/GoalSelector.h"
-#include "World/Actor/Component/ActorComponent.h"
+#include "World/Actor/Component/ActorOwnerComponent.h"
 #include "World/Actor/Component/ActorRegistryLifetime.h"
 #include "World/Actor/Component/GoalSelectorComponent.h"
-#include "World/Actor/Component/MobMovementControlComponent.h"
+#include "World/Actor/Component/MoveControlComponent.h"
 #include "World/Actor/Mob/Component/PostMoveMobAiRequestComponent.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/Mob/Component/MobShooter.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Actor/Movement/BandwidthOptimization.h"
-#include "World/Actor/Movement/PlayerPushRequestComponent.h"
+#include "World/Actor/Component/PushActorsRequestComponent.h"
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Misc/PaintingActor.h"
@@ -117,6 +117,9 @@ namespace {
     const float ARROW_KNOCKBACK = 0.3f;
     const float PUNCH_KNOCKBACK_PER_LEVEL = 0.5f;
     const float IMPALING_DAMAGE_PER_LEVEL = 2.5f;
+    const char *const ARROW_DEATH_KEY = "death.attack.arrow";
+    // the game's message for a thrown trident, the thrower's name as its second parameter
+    const char *const TRIDENT_DEATH_KEY = "death.attack.trident";
     const float TRIDENT_RETURN_SPEED = 0.6f;
     const float TRIDENT_RETURN_REACH = 1.5f;
     const float FIREWORK_HORIZONTAL_ACCELERATION = 1.15f;
@@ -154,7 +157,7 @@ namespace {
     }
 }
 
-ServerActor *ServerNetworkHandler::spawnActor(Level &level, const std::string &identifier, const Vector3f &position,
+ServerActor *ServerNetworkHandler::spawnActor(Level &level, const std::string &identifier, Vector3f position,
                                               const std::function<void(ServerActor &)> &configure,
                                               const std::string &spawnEvent) {
     // taken first: configure may spawn another actor
@@ -225,7 +228,7 @@ ServerActor *ServerNetworkHandler::spawnActor(Level &level, const std::string &i
     return result;
 }
 
-ServerActor *ServerNetworkHandler::spawnBabyActor(Level &level, const std::string &identifier, const Vector3f &position,
+ServerActor *ServerNetworkHandler::spawnBabyActor(Level &level, const std::string &identifier, Vector3f position,
                                                   float scale) {
     mSpawnCause = "Born";
     ServerActor *baby = spawnActor(level, identifier, position);
@@ -259,7 +262,7 @@ ServerActor *ServerNetworkHandler::spawnBabyActor(Level &level, const std::strin
     return baby;
 }
 
-FallingBlock *ServerNetworkHandler::spawnFallingBlock(Level &level, const BlockState &state, const Vector3f &position) {
+FallingBlock *ServerNetworkHandler::spawnFallingBlock(Level &level, const BlockState &state, Vector3f position) {
     const uint64_t runtimeId = allocateRuntimeId();
 
     std::unique_ptr<FallingBlock> actor(new FallingBlock(runtimeId, state));
@@ -276,7 +279,7 @@ FallingBlock *ServerNetworkHandler::spawnFallingBlock(Level &level, const BlockS
     return result;
 }
 
-PrimedTntActor *ServerNetworkHandler::spawnPrimedTnt(Level &level, const Vector3f &position, const Vector3f &motion,
+PrimedTntActor *ServerNetworkHandler::spawnPrimedTnt(Level &level, Vector3f position, Vector3f motion,
                                                      int32_t fuse, bool allowUnderwater) {
     const uint64_t runtimeId = allocateRuntimeId();
 
@@ -295,7 +298,7 @@ PrimedTntActor *ServerNetworkHandler::spawnPrimedTnt(Level &level, const Vector3
     return result;
 }
 
-void ServerNetworkHandler::spawnExperienceOrbs(Level &level, const Vector3f &position, int amount) {
+void ServerNetworkHandler::spawnExperienceOrbs(Level &level, Vector3f position, int amount) {
     if (amount <= 0)
         return;
     if (mDropCapture != nullptr) {
@@ -497,7 +500,7 @@ ServerActor *ServerNetworkHandler::spawnProjectile(ServerPlayer &player, const s
         ProjectileComponent component;
         const bool defined = ProjectileComponent::findSpawned(*this, actor, player, component);
         if (defined)
-            actor.getProjectileComponent() = component;
+            actor.getProjectileComponent().setSettings(component);
         else
             component = actor.getProjectileComponent();
         // no minecraft:projectile and no projectile class: nothing gives it a power, it stays put
@@ -597,7 +600,7 @@ bool ServerNetworkHandler::allowProjectileLaunch(ServerActor &projectile, Actor 
     return true;
 }
 
-bool ServerNetworkHandler::onThrownProjectileHit(ServerActor &projectile, const Vector3f &hitPosition,
+bool ServerNetworkHandler::onThrownProjectileHit(ServerActor &projectile, Vector3f hitPosition,
                                                  ServerPlayer *hitPlayer) {
     Level &level = getLevelFor(projectile);
 
@@ -836,14 +839,35 @@ float ServerNetworkHandler::computeProjectileDamage(ServerActor &projectile) {
     return (float) damage;
 }
 
+ActorDamageSource ServerNetworkHandler::projectileHitSource(ServerActor &projectile, const Actor &victim,
+                                                           const std::string &deathMessageKey,
+                                                           const Vector3f &hitPosition) {
+    const ProjectileComponent &settings = projectile.getProjectileComponent();
+    Actor *shooter = getEntity(projectile.getOwnerUniqueId());
+    const Vector3f motion = projectile.getMotion();
+    const Vector3f origin(hitPosition.x - motion.x, hitPosition.y - motion.y, hitPosition.z - motion.z);
+
+    ActorDamageSource source = ActorDamageSource::environment(
+            settings.mDeathMessageOverride.empty() ? deathMessageKey : settings.mDeathMessageOverride,
+            victim.getName());
+    source.mDeathMessageParameters.push_back(shooter != nullptr ? shooter->getName() : projectile.getName());
+    source.mAttacker = shooter;
+    source.fromOrigin(origin).asProjectile().withDamager(&projectile).scalingWithDifficulty(
+            settings.mScalesWithDifficulty);
+    return source;
+}
+
 bool ServerNetworkHandler::onArrowProjectileHitTarget(ServerActor &projectile, const Vector3f &hitPosition,
                                                       Actor &target) {
-    ProjectileData &data = projectile.getProjectileData();
+    // damage, effect and fire events can move the projectile to another world, which moves its data: read it at
+    // each use
+    const auto data = [&projectile]() -> ProjectileData & { return projectile.getProjectileData(); };
     const bool isTrident = dynamic_cast<const ThrownTridentActor *>(&projectile) != nullptr;
 
     float damage = computeProjectileDamage(projectile);
-    if (isTrident && data.mImpalingLevel > 0 && LiquidBlocksFetch::at(getLevelFor(target), target.getPosition()).water)
-        damage += IMPALING_DAMAGE_PER_LEVEL * (float) data.mImpalingLevel;
+    if (isTrident && data().mImpalingLevel > 0
+        && LiquidBlocksFetch::at(getLevelFor(target), target.getPosition()).water)
+        damage += IMPALING_DAMAGE_PER_LEVEL * (float) data().mImpalingLevel;
 
     ServerPlayer *shooter = nullptr;
     for (auto &entry: mPlayers) {
@@ -851,26 +875,28 @@ bool ServerNetworkHandler::onArrowProjectileHitTarget(ServerActor &projectile, c
             shooter = &entry.second;
     }
 
+    // a trident's own message keeps the projectile cause the arrow message gives
+    const auto hitSource = [&](const Actor &victim) {
+        ActorDamageSource source = projectileHitSource(projectile, victim,
+                                                       isTrident ? TRIDENT_DEATH_KEY : ARROW_DEATH_KEY, hitPosition);
+        if (isTrident)
+            source.withCause("projectile");
+        return source;
+    };
+
     bool applyArrowEffect = false;
     ServerPlayer *victimPlayer = dynamic_cast<ServerPlayer *>(&target);
     if (victimPlayer != nullptr) {
-        const Vector3f motion = projectile.getMotion();
-        const Vector3f origin(hitPosition.x - motion.x, hitPosition.y - motion.y, hitPosition.z - motion.z);
-
-        ActorDamageSource source = ActorDamageSource::environment("death.attack.arrow", victimPlayer->getName());
-        source.mDeathMessageParameters.push_back(shooter == nullptr ? std::string() : shooter->getName());
-        source.mAttacker = shooter;
-        source.fromOrigin(origin).asProjectile().withDamager(&projectile);
-
+        const ActorDamageSource source = hitSource(*victimPlayer);
         const DamageResult result = hurt(*victimPlayer, damage, source);
-        applyArrowEffect = result == DamageResult::Dealt;
+        applyArrowEffect = result == DamageResult::Dealt || result == DamageResult::Absorbed;
         if (result == DamageResult::Blocked) {
             if (!isTrident)
                 return true;
 
-            data.mHadCollision = true;
-            if (data.mLoyaltyLevel > 0 && shooter != nullptr) {
-                data.mReturning = true;
+            data().mHadCollision = true;
+            if (data().mLoyaltyLevel > 0 && shooter != nullptr) {
+                data().mReturning = true;
                 playLevelSound(getLevelFor(projectile), LevelSoundEvent::TRIDENT_RETURN, hitPosition);
                 return false;
             }
@@ -881,29 +907,25 @@ bool ServerNetworkHandler::onArrowProjectileHitTarget(ServerActor &projectile, c
     } else {
         ServerActor *victimActor = dynamic_cast<ServerActor *>(&target);
         if (victimActor != nullptr) {
-            ActorDamageSource source = ActorDamageSource::environment("death.attack.arrow", victimActor->getName());
-            source.mAttacker = shooter != nullptr ? (Actor *) shooter
-                                                  : (Actor *) getActor(projectile.getOwnerUniqueId());
-            applyArrowEffect = damageActor(*victimActor, damage, source.asProjectile().withDamager(&projectile),
-                                           data.mLootingLevel);
+            applyArrowEffect = damageActor(*victimActor, damage, hitSource(*victimActor), data().mLootingLevel);
             if (!isTrident && victimActor->stopsProjectiles())
                 return true;
         }
     }
 
-    if (!isTrident && applyArrowEffect && data.mPotionId >= 0 && target.isAlive()) {
+    if (!isTrident && applyArrowEffect && data().mPotionId >= 0 && target.isAlive()) {
         if (victimPlayer != nullptr)
-            applyPotionEffects(*victimPlayer, data.mPotionId, 0.125f);
+            applyPotionEffects(*victimPlayer, data().mPotionId, 0.125f);
         else if (auto *victim = dynamic_cast<ServerActor *>(&target))
-            applyPotionEffects(*victim, data.mPotionId, 0.125f);
+            applyPotionEffects(*victim, data().mPotionId, 0.125f);
     }
 
     const Vector3f targetPosition = target.getPosition();
-    const float knockback = ARROW_KNOCKBACK + PUNCH_KNOCKBACK_PER_LEVEL * (float) data.mPunchLevel;
+    const float knockback = ARROW_KNOCKBACK + PUNCH_KNOCKBACK_PER_LEVEL * (float) data().mPunchLevel;
     knockBack(target, targetPosition.x - hitPosition.x, targetPosition.z - hitPosition.z, knockback);
 
-    const int32_t flameTicks = data.mFlameTicks > 0 && !target.hasEffect(MobEffectId::FireResistance)
-                              ? allowCombustion(target, data.mFlameTicks, &projectile) : 0;
+    const int32_t flameTicks = data().mFlameTicks > 0 && !target.hasEffect(MobEffectId::FireResistance)
+                              ? allowCombustion(target, data().mFlameTicks, &projectile) : 0;
     if (flameTicks > 0) {
         target.setFireTicks(flameTicks);
         target.setOnFire(true);
@@ -922,14 +944,14 @@ bool ServerNetworkHandler::onArrowProjectileHitTarget(ServerActor &projectile, c
         playLevelSound(level, LevelSoundEventIds::nameOf(hitSound), hitPosition);
 
     if (isTrident) {
-        data.mHadCollision = true;
+        data().mHadCollision = true;
 
         if (projectile.getProjectileComponent().mLightning && level.hasSkyLight()
             && getWorldOf(level).getOverworld().isThundering())
             strikeLightning(level, targetPosition);
 
-        if (data.mLoyaltyLevel > 0 && shooter != nullptr) {
-            data.mReturning = true;
+        if (data().mLoyaltyLevel > 0 && shooter != nullptr) {
+            data().mReturning = true;
             playLevelSound(level, LevelSoundEvent::TRIDENT_RETURN, hitPosition);
             return false;
         }
@@ -938,15 +960,15 @@ bool ServerNetworkHandler::onArrowProjectileHitTarget(ServerActor &projectile, c
         return true;
     }
 
-    if (data.mPiercingLevel > 0) {
-        data.mPiercingLevel -= 1;
+    if (data().mPiercingLevel > 0) {
+        data().mPiercingLevel -= 1;
         return false;
     }
 
     return true;
 }
 
-bool ServerNetworkHandler::onThrownProjectileHitActor(ServerActor &projectile, const Vector3f &hitPosition,
+bool ServerNetworkHandler::onThrownProjectileHitActor(ServerActor &projectile, Vector3f hitPosition,
                                                       ServerActor &hitActor) {
     if (dynamic_cast<const ArrowActor *>(&projectile) != nullptr)
         return onArrowProjectileHitTarget(projectile, hitPosition, hitActor);
@@ -1109,7 +1131,7 @@ void ServerNetworkHandler::_sendActorSpawn(ServerPlayer &player, ServerActor &ac
     packet.mMotion = actor.getMotion();
     packet.mRotation = Vector2f(actor.getRotation().x, actor.getRotation().y);
     packet.mHeadRotation = actor.getRotation().z;
-    packet.mBodyRotation = actor.getRotation().y;
+    packet.mBodyRotation = actor.getBodyRotation();
     packet.mProperties = buildActorProperties(actor);
     packet.mAttributes = actor.getAttributes().getAll();
     RideSystem::appendLinks(actor, packet.mActorLinks);
@@ -1173,6 +1195,24 @@ void ServerNetworkHandler::refreshEntityContainerViewers(int64_t actorId, const 
         if (&player != except && player.isSpawned())
             player.getInventoryManager().refreshEntityContainer(actorId);
     }
+}
+
+void ServerNetworkHandler::refreshVirtualContainerViewers(const VirtualContainer &container,
+                                                          const ServerPlayer *except) {
+    for (auto &entry: mPlayers) {
+        ServerPlayer &player = entry.second;
+        if (&player != except && player.getInventoryManager().getVirtualContainer() == &container)
+            player.getInventoryManager().refreshVirtualContainer();
+    }
+}
+
+std::vector<ServerPlayer *> ServerNetworkHandler::getVirtualContainerViewers(const VirtualContainer &container) {
+    std::vector<ServerPlayer *> viewers;
+    for (auto &entry: mPlayers) {
+        if (entry.second.getInventoryManager().getVirtualContainer() == &container)
+            viewers.push_back(&entry.second);
+    }
+    return viewers;
 }
 
 void ServerNetworkHandler::broadcastActorSpawn(ServerActor &actor) {
@@ -1289,13 +1329,14 @@ void ServerNetworkHandler::changeActorDimension(Actor &actor, DimensionType dime
     changeActorLevel(actor, getWorldFor(actor).getLevel(dimension), position);
 }
 
-void ServerNetworkHandler::changeActorLevel(Actor &actor, Level &destination, const Vector3f &position) {
+void ServerNetworkHandler::changeActorLevel(Actor &actor, Level &destination, const Vector3f &position,
+                                            DimensionChangeCause cause) {
     // a turned-off Nether or End takes nobody in
     if (!getWorldOf(destination).hasLevel(destination.getDimensionType()))
         return;
 
     if (ServerPlayer *player = dynamic_cast<ServerPlayer *>(&actor)) {
-        changePlayerLevel(*player, destination, position);
+        changePlayerLevel(*player, destination, position, cause);
         return;
     }
 
@@ -1307,9 +1348,11 @@ void ServerNetworkHandler::changeActorLevel(Actor &actor, Level &destination, co
     if (mob != nullptr && mob->getComponent("minecraft:dimension_bound") != nullptr)
         return;
 
+    // a copy: the caller can pass the actor's own position, which a world change moves
+    const Vector3f arrival = position;
     broadcastActorRemove(*traveller);
     traveller->moveToLevel(destination);
-    traveller->setPosition(position);
+    traveller->setPosition(arrival);
     traveller->setMotion(Vector3f(0.0f, 0.0f, 0.0f));
     traveller->resetFallDistance();
     detachActorIfUnloaded(*traveller, destination);
@@ -1413,10 +1456,7 @@ void ServerNetworkHandler::syncActorFirework(ServerActor &actor) {
     firework.mNbtValue = actor.getProjectileData().mFireworkData;
     packet.mMetadata.mEntries.push_back(firework);
 
-    for (auto &entry: mPlayers) {
-        if (entry.second.isSpawned())
-            mNetworkHandler->send(entry.first, packet, mCodecContext);
-    }
+    broadcastToSpawned(packet);
 }
 
 void ServerNetworkHandler::syncActorProperties(ServerActor &actor) {
@@ -1425,10 +1465,7 @@ void ServerNetworkHandler::syncActorProperties(ServerActor &actor) {
     packet.mProperties = buildActorProperties(actor);
     packet.mTick = (int64_t) mCurrentTick;
 
-    for (auto &entry: mPlayers) {
-        if (entry.second.isSpawned())
-            mNetworkHandler->send(entry.first, packet, mCodecContext);
-    }
+    broadcastToSpawned(packet);
 }
 
 void ServerNetworkHandler::queueActorCommand(ServerActor &actor, const std::string &command, bool useActorAsExecutor) {
@@ -1479,10 +1516,7 @@ void ServerNetworkHandler::sendActorMetadata(ServerActor &actor, const EntityDat
     packet.mMetadata = metadata;
     packet.mTick = (int64_t) mCurrentTick;
 
-    for (auto &entry: mPlayers) {
-        if (entry.second.isSpawned())
-            mNetworkHandler->send(entry.first, packet, mCodecContext);
-    }
+    broadcastToSpawned(packet);
 }
 
 void ServerNetworkHandler::sendActorMotion(Actor &actor) {
@@ -1491,10 +1525,7 @@ void ServerNetworkHandler::sendActorMotion(Actor &actor) {
     packet.mMotion = actor.getMotion();
     packet.mTick = (uint64_t) mCurrentTick;
 
-    for (auto &entry: mPlayers) {
-        if (entry.second.isSpawned())
-            mNetworkHandler->send(entry.first, packet, mCodecContext);
-    }
+    broadcastToSpawned(packet);
 }
 
 void ServerNetworkHandler::knockBack(Actor &actor, float deltaX, float deltaZ, float force, float verticalLimit) {
@@ -1529,10 +1560,7 @@ void ServerNetworkHandler::broadcastActorEvent(ServerActor &actor, EntityEventTy
     packet.mEventData = 0;
     packet.mHasFirePosition = false;
 
-    for (auto &entry: mPlayers) {
-        if (entry.second.isSpawned())
-            mNetworkHandler->send(entry.first, packet, mCodecContext);
-    }
+    broadcastToSpawned(packet);
 }
 
 bool ServerNetworkHandler::damageActor(ServerActor &actor, float amount, Actor *attacker, int32_t lootingLevel) {
@@ -1644,10 +1672,22 @@ void ServerNetworkHandler::playActorAnimation(ServerActor &actor, const std::str
 }
 
 void ServerNetworkHandler::broadcastToSpawned(const Packet &packet) {
-    for (auto &entry: mPlayers) {
-        if (entry.second.isSpawned())
-            mNetworkHandler->send(entry.first, packet, mCodecContext);
+    if (mNetworkHandler->hasSendHook() || mNetworkHandler->hasOutboundFilter()) {
+        for (auto &entry: mPlayers) {
+            if (entry.second.isSpawned())
+                mNetworkHandler->send(entry.first, packet, mCodecContext);
+        }
+        return;
     }
+
+    thread_local std::vector<std::reference_wrapper<const NetworkIdentifier>> recipients;
+    recipients.clear();
+    for (const auto &entry: mPlayers) {
+        if (entry.second.isSpawned())
+            recipients.emplace_back(entry.first);
+    }
+    if (!recipients.empty())
+        mNetworkHandler->sendToMany(recipients, packet, mCodecContext);
 }
 
 void ServerNetworkHandler::spawnParticleEffect(Level &level, const std::string &identifier, const Vector3f &position) {
@@ -1788,10 +1828,7 @@ void ServerNetworkHandler::applyActorEffect(ServerActor &actor, int32_t effectId
     packet.mTick = (uint64_t) mCurrentTick;
     packet.mAmbient = false;
 
-    for (auto &entry: mPlayers) {
-        if (entry.second.isSpawned())
-            mNetworkHandler->send(entry.first, packet, mCodecContext);
-    }
+    broadcastToSpawned(packet);
 }
 
 void ServerNetworkHandler::playSoundFor(ServerPlayer &player, const std::string &sound, const Vector3f &position,
@@ -1883,7 +1920,7 @@ void ServerNetworkHandler::saveWorldDynamicProperties(bool checked) {
 }
 
 
-void ServerNetworkHandler::explodeAfterActors(Level &level, const Vector3f &center, double size,
+void ServerNetworkHandler::explodeAfterActors(Level &level, Vector3f center, double size,
                                               const ServerActor &source, bool fromTnt) {
     bool breakBlocks = true;
     double fireChance = 0;
@@ -1919,18 +1956,11 @@ namespace {
     const size_t CROWDED_EXPLOSIONS = 16;
     const size_t APART_EXPLOSIONS = 32;
 
-    template <typename Tag, ActorTypeFlag flag>
-    bool hasActorKind(const Actor &actor) {
-        const entt::const_handle entity = actor.getLevelEntity();
-        return entity.registry() != nullptr ? entity.all_of<Tag>() : actor.hasTypeFlag(flag);
-    }
-
     ThrownProjectileActor *heldAfterHit(ServerActor &actor) {
-        if (!hasActorKind<ThrownProjectileActorFlagComponent, ActorTypeFlag::ThrownProjectileActorFlagComponent>(actor))
-            return nullptr;
-
-        auto &thrown = static_cast<ThrownProjectileActor &>(actor);
-        return thrown.isHeldAfterHit() ? &thrown : nullptr;
+        // the game has no thrown projectile tag: the class answers, past the cheap tag check
+        auto *thrown = actor.hasKind<ProjectileFlagComponent>() ? dynamic_cast<ThrownProjectileActor *>(&actor)
+                                                                 : nullptr;
+        return thrown != nullptr && thrown->isHeldAfterHit() ? thrown : nullptr;
     }
 }
 
@@ -2097,7 +2127,7 @@ bool ServerNetworkHandler::_queuePostMoveMobPush(ServerActor &actor) {
         || !static_cast<const MobActor &>(actor).getPushPresets().mPresets.empty())
         return false;
 
-    mPostMoveMobPushes.push_back({actor.getUniqueId(), entity.registry(), entity.entity()});
+    mPostMoveMobPushes.push_back({actor.getUniqueId(), entity.registry(), entity.entity(), actor.getDimension()});
     return true;
 }
 
@@ -2108,7 +2138,7 @@ MobActor *ServerNetworkHandler::_resolvePostMoveMob(const ActorTickMembership &q
 
     const auto entity = actor->getLevelEntity();
     if (entity.registry() != queued.mRegistry || entity.entity() != queued.mEntity
-        || !entity.all_of<MobFlagComponent>())
+        || actor->getDimension() != queued.mDimension || !entity.all_of<MobFlagComponent>())
         return nullptr;
 
     return static_cast<MobActor *>(actor);
@@ -2141,6 +2171,7 @@ void ServerNetworkHandler::_applyPostMovePlayerPushes() {
             return nullptr;
         const auto entity = player->getLevelEntity();
         return entity.registry() == queued.mActor.mRegistry && entity.entity() == queued.mActor.mEntity && entity
+                               && player->getDimension() == queued.mActor.mDimension
                        ? player : nullptr;
     };
     for (const auto &queued: mPostMovePlayerPushes) {
@@ -2148,7 +2179,7 @@ void ServerNetworkHandler::_applyPostMovePlayerPushes() {
         if (player != nullptr && ActorPushSystem::hasPlayerPushRequest(*this, *player))
             ActorPushSystem::applyAfterPlayerMove(*this, *player);
         if (auto *remaining = getPendingPlayer(queued))
-            remaining->getLevelEntity().remove<PlayerPushRequestComponent>();
+            remaining->getLevelEntity().remove<PushActorsRequestComponent>();
     }
     mPostMovePlayerPushes.clear();
 }
@@ -2180,8 +2211,8 @@ void ServerNetworkHandler::_applyPostMoveMobAi(std::vector<int64_t> &expired) {
 
     mActorIndexDirty = true;
     using Request = const PostMoveMobAiRequestComponent;
-    using Controls = const MobMovementControlComponent;
-    using RequestView = decltype(std::declval<const entt::registry &>().view<Request, const ActorComponent,
+    using Controls = const MoveControlComponent;
+    using RequestView = decltype(std::declval<const entt::registry &>().view<Request, const ActorOwnerComponent,
                                                                          const MobFlagComponent, Controls>());
     std::vector<RequestView> views;
     views.reserve(mPostMoveMobAiLevels.size());
@@ -2189,7 +2220,7 @@ void ServerNetworkHandler::_applyPostMoveMobAi(std::vector<int64_t> &expired) {
         if (level.mLifetime.expired())
             views.emplace_back();
         else
-            views.push_back(std::as_const(*level.mRegistry).view<Request, const ActorComponent,
+            views.push_back(std::as_const(*level.mRegistry).view<Request, const ActorOwnerComponent,
                                                                const MobFlagComponent, Controls>());
     }
 
@@ -2199,7 +2230,7 @@ void ServerNetworkHandler::_applyPostMoveMobAi(std::vector<int64_t> &expired) {
             || view.get<Request>(queued.mEntity).mRun != mPostMoveMobAiRun)
             return nullptr;
 
-        auto *mob = static_cast<MobActor *>(view.get<const ActorComponent>(queued.mEntity).mActor);
+        auto *mob = static_cast<MobActor *>(view.get<const ActorOwnerComponent>(queued.mEntity).mActor);
         // a caller holding the mutable owner map can extract an actor without destroying its registry entry
         if (mActorMapExposed && getActor(queued.mUniqueId) != mob)
             return nullptr;
@@ -2229,23 +2260,23 @@ void ServerNetworkHandler::_applyPostMoveMobAi(std::vector<int64_t> &expired) {
             current->_tickInstantDespawn(*this);
     });
     const auto runControlPhase = [&](const auto &tick) {
-        runPhase([&](const MobAiEntry &queued, MobActor &mob) {
-            // Keep the controls alive if a callback releases their registry entry.
-            const auto controls = views[queued.mLevel].get<Controls>(queued.mEntity).mControls;
-            tick(mob, *controls);
-        });
+        runPhase([&](const MobAiEntry &, MobActor &mob) { tick(mob); });
     };
-    runControlPhase([this](MobActor &mob, MobMovementControls &controls) {
-        controls.mNavigation._tick(*this, mob, controls.mMove);
+    runControlPhase([this](MobActor &mob) { mob.getNavigation()._tick(*this, mob, mob.getMoveControl()); });
+    // a mob hook inside the move (its gravity check) can send it to another world, which moves its controls: the
+    // move runs on copies, written back to the controls the mob has after it
+    runControlPhase([this](MobActor &mob) {
+        MoveControl move = mob.getMoveControl();
+        JumpControl jump = mob.getJumpControl();
+        move._tick(*this, mob, jump, mob.getNavigation().getOptions());
+        mob.getMoveControl() = move;
+        mob.getJumpControl() = jump;
     });
-    runControlPhase([this](MobActor &mob, MobMovementControls &controls) {
-        controls.mMove._tick(*this, mob, controls.mJump, controls.mNavigation.getOptions());
-    });
-    runControlPhase([this](MobActor &mob, MobMovementControls &controls) { controls.mJump.tick(*this, mob); });
-    runControlPhase([](MobActor &mob, MobMovementControls &controls) { controls.mLook.tick(mob); });
-    runControlPhase([this](MobActor &mob, MobMovementControls &controls) {
-        mob._tickBodyControl(controls.mMove, controls.mLook);
-        mob._syncMoveControl(*this, controls.mMove);
+    runControlPhase([this](MobActor &mob) { mob.getJumpControl().tick(*this, mob); });
+    runControlPhase([](MobActor &mob) { mob.getLookControl().tick(mob); });
+    runControlPhase([this](MobActor &mob) {
+        mob._tickBodyControl(mob.getMoveControl(), mob.getLookControl());
+        mob._syncMoveControl(*this, mob.getMoveControl());
     });
     for (const MobAiEntry &queued: mPostMoveMobAi) {
         const auto *mob = resolve(queued);
@@ -2284,7 +2315,7 @@ void ServerNetworkHandler::tickActors() {
 
         ServerActor &actor = *actorEntry->second;
         if (mProperties.getDifficulty() == Difficulty::Peaceful
-            && hasActorKind<MobFlagComponent, ActorTypeFlag::MobFlagComponent>(actor)
+            && actor.hasKind<MobFlagComponent>()
             && static_cast<const MobActor &>(actor).shouldRemoveInPeaceful()) {
             expired.push_back(actorId);
             continue;
@@ -2312,8 +2343,8 @@ void ServerNetworkHandler::tickActors() {
             continue;
         }
 
-        if (hasActorKind<ExperienceOrbFlagComponent, ActorTypeFlag::ExperienceOrbFlagComponent>(actor)
-            || hasActorKind<PaintingFlagComponent, ActorTypeFlag::PaintingFlagComponent>(actor)) {
+        if (actor.hasKind<ExperienceOrbFlagComponent>()
+            || actor.hasKind<PaintingFlagComponent>()) {
             actor.tick(*this);
             if (actor.isExpired())
                 expired.push_back(actorId);
@@ -2346,7 +2377,7 @@ void ServerNetworkHandler::tickActors() {
         if (actor.isProjectile() && !actor.isExpired())
             ServerAnimations::tick(*this, actor);
 
-        if (hasActorKind<FireworksRocketFlagComponent, ActorTypeFlag::FireworksRocketFlagComponent>(actor)) {
+        if (actor.hasKind<FireworksRocketFlagComponent>()) {
             ProjectileData &firework = actor.getProjectileData();
 
             ServerPlayer *rider = nullptr;
@@ -2406,10 +2437,8 @@ void ServerNetworkHandler::tickActors() {
 
         if (actor.isProjectile()) {
             Vector3f motion = actor.getMotion();
-            ProjectileActor *steered =
-                    hasActorKind<ProjectileActorFlagComponent, ActorTypeFlag::ProjectileActorFlagComponent>(actor)
-                            ? static_cast<ProjectileActor *>(&actor)
-                            : nullptr;
+            // a definition-only projectile has no projectile class to steer it
+            ProjectileActor *steered = dynamic_cast<ProjectileActor *>(&actor);
             const ProjectileActor *projectile = steered;
             const ProjectileComponent &settings = actor.getProjectileComponent();
             const Vector3f &at = actor.getPosition();
@@ -2419,7 +2448,7 @@ void ServerNetworkHandler::tickActors() {
             // liquid_inertia replaces inertia when the tick starts in water
             const bool inWater = LiquidView(level.getBlockState(atX, atY, atZ)).isWater()
                                  || LiquidView(level.getBlockStateAtLayer(atX, atY, atZ, 1)).isWater();
-            const bool arrowLike = hasActorKind<ArrowFlagComponent, ActorTypeFlag::ArrowFlagComponent>(actor);
+            const bool arrowLike = dynamic_cast<const ArrowActor *>(&actor) != nullptr;
 
             bool drifting = false;
             if (arrowLike && actor.getProjectileData().mReturning) {
@@ -2459,6 +2488,7 @@ void ServerNetworkHandler::tickActors() {
             }
 
             const Vector3f previousPosition = actor.getPosition();
+            actor.getProjectileData().mMoveStart = previousPosition;
 
             Vector3f position = previousPosition;
             position.x += motion.x;
@@ -2544,7 +2574,7 @@ void ServerNetworkHandler::tickActors() {
                         return;
 
                     const ActorSize size = ActorClassRegistry::getSize(candidate.getTypeId());
-                    const auto *painting = hasActorKind<PaintingFlagComponent, ActorTypeFlag::PaintingFlagComponent>(candidate)
+                    const auto *painting = candidate.hasKind<PaintingFlagComponent>()
                                                    ? static_cast<const PaintingActor *>(&candidate)
                                                    : nullptr;
                     const auto box = painting == nullptr

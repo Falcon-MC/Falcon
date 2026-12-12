@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include "World/Actor/Actor.h"
+#include "World/Actor/Component/BreathableComponent.h"
 #include "World/Actor/ActorPropertyValues.h"
 #include "World/Actor/Movement/BlockCollisionEngine.h"
 #include "World/Actor/Movement/ServerPlayerMovementComponent.h"
@@ -335,10 +336,8 @@ public:
         return changed;
     }
 
-    // hitPosition: where the client says it hit, in world space; null when unknown
     // checkReach false: a gametest simulated player attacks at any distance, facing anywhere
-    bool attackActor(ServerNetworkHandler &owner, uint64_t targetRuntimeId, const Vector3f *hitPosition = nullptr,
-                     bool checkReach = true);
+    bool attackActor(ServerNetworkHandler &owner, uint64_t targetRuntimeId, bool checkReach = true);
 
     Vector3f getLookDirection() const;
 
@@ -878,10 +877,15 @@ public:
         mItemUseStartTick = tick;
     }
 
-    // the slot and item a use started with
-    void setItemUseSource(int slot, const ItemStack &item) {
+    // the slot, hand and item a use started with
+    void setItemUseSource(int slot, const ItemStack &item, bool offhand) {
         mItemUseSlot = slot;
         mItemUseItem = item;
+        mItemUseOffhand = offhand;
+    }
+
+    bool isItemUseOffhand() const {
+        return mItemUseOffhand;
     }
 
     int getItemUseSlot() const {
@@ -922,15 +926,6 @@ public:
             clearMovementSimulation();
         }
         mAwaitingDimensionAck = awaiting;
-    }
-
-    // a world change inside one dimension sent an intermediate dimension; the real one follows the ack
-    bool hasPendingDimensionHop() const {
-        return mPendingDimensionHop;
-    }
-
-    void setPendingDimensionHop(bool pending) {
-        mPendingDimensionHop = pending;
     }
 
     void consumeOneHeldItem();
@@ -1058,6 +1053,23 @@ public:
     void startSpinAttack(ServerNetworkHandler &owner, int32_t ticks);
 
     void tickSpinAttack(ServerNetworkHandler &owner);
+
+    bool isArmorHidden() const {
+        return mArmorHidden;
+    }
+
+    void setArmorHidden(bool hidden) {
+        mArmorHidden = hidden;
+    }
+
+    // 0 when the hidden armor is not shown after a hit
+    int64_t getArmorRevealEndTick() const {
+        return mArmorRevealEndTick;
+    }
+
+    void setArmorRevealEndTick(int64_t tick) {
+        mArmorRevealEndTick = tick;
+    }
 
     bool isAwaitingConsumableRelease() const {
         return mAwaitingConsumableRelease;
@@ -1187,15 +1199,15 @@ public:
     }
 
     int getAirSupply() const {
-        return mAirSupply;
+        return mBreathable->mAirSupply;
     }
 
     void setAirSupply(int airSupply) {
-        mAirSupply = airSupply;
+        mBreathable->mAirSupply = airSupply;
     }
 
     void resetAirSupply() {
-        mAirSupply = MAX_AIR_SUPPLY;
+        mBreathable->mAirSupply = MAX_AIR_SUPPLY;
     }
 
     int getTurtleHelmetTicks() const {
@@ -1334,12 +1346,12 @@ public:
     }
 
     bool hasMovedSinceBroadcast() const {
-        return getPosition() != mBroadcastPosition || mRotation != mBroadcastRotation;
+        return getPosition() != mBroadcastPosition || getRotation() != mBroadcastRotation;
     }
 
     void markMoveBroadcast() {
         mBroadcastPosition = getPosition();
-        mBroadcastRotation = mRotation;
+        mBroadcastRotation = getRotation();
     }
 
     size_t getSentChunkCount() const {
@@ -1394,9 +1406,9 @@ public:
                          bool disablesShield);
 
 protected:
-    void _transferLevelEntityState(entt::handle destination) const override;
-    void _commitLevelEntityState() noexcept override;
-    void _detachLevelEntityState() noexcept override;
+    void _copyComponentsTo(entt::handle destination) const override;
+
+    void _bindComponents() noexcept override;
 
 private:
     std::optional<float> mWindImpulseHeight;
@@ -1406,13 +1418,12 @@ private:
 
     bool _isFacing(ServerNetworkHandler &owner, const Vector3f &targetFeet, float width, float height) const;
 
-    // the attack before events, scripts then plugins; true when one cancelled the attack
-    bool _attackCancelled(ServerNetworkHandler &owner, Actor &target, const Vector3f *hitPosition);
+    // the plugin attack before event; true when it cancelled the attack
+    bool _attackCancelled(ServerNetworkHandler &owner, Actor &target);
 
     void _emitHitEntity(ServerNetworkHandler &owner, Actor &target);
 
-    bool _attackProjectile(ServerNetworkHandler &owner, ServerActor &target, const Vector3f *hitPosition,
-                           bool checkReach);
+    bool _attackProjectile(ServerNetworkHandler &owner, ServerActor &target, bool checkReach);
 
     bool _hasShieldReady(int64_t currentTick) const;
 
@@ -1449,13 +1460,13 @@ private:
     std::string mLocale;
     int64_t mItemUseStartTick = 0;
     int mItemUseSlot = -1;
+    bool mItemUseOffhand = false;
     ItemStack mItemUseItem;
     int32_t mSpinAttackTicks = 0;
     ChunkStreamState mChunkStreamState;
     bool mAwaitingDimensionAck = false;
     bool mWatchingEndCredits = false;
     bool mSeenEndCredits = false;
-    bool mPendingDimensionHop = false;
     static constexpr int32_t DEEP_SLEEP_TICKS = 100;
 
     bool mSleeping = false;
@@ -1472,13 +1483,15 @@ private:
     int32_t mTicksSinceInAir = 0;
     bool mAwaitingConsumableRelease = false;
     int64_t mLastEarlyConsumableReleaseTick = 0;
+    bool mArmorHidden = false;
+    int64_t mArmorRevealEndTick = 0;
     bool mHasLastRightClick = false;
     Vector3i mLastRightClickBlockPosition;
     int32_t mLastRightClickFace = 0;
     Vector3f mLastRightClickPlayerPosition;
     Vector3f mLastRightClickPosition;
     uint64_t mLastRightClickTimeMicros = 0;
-    int mAirSupply = MAX_AIR_SUPPLY;
+    BreathableComponent *mBreathable = nullptr;
     int mTurtleHelmetTicks = 0;
     std::chrono::steady_clock::time_point mLastTeleport{};
     std::chrono::steady_clock::time_point mLastSkinChange{};
@@ -1575,8 +1588,8 @@ private:
     bool mHasPendingServerMotion = false;
     Vector3f mPendingServerMotion;
     int64_t mPendingServerMotionTick = 0;
-    std::shared_ptr<PlayerInventory> mDetachedInventory = std::make_shared<PlayerInventory>();
-    PlayerInventory &mInventory = *mDetachedInventory;
+    // shared by the entity's component: references to it survive a world change
+    PlayerInventory &mInventory;
     uint64_t mLastHurtByRuntimeId = 0;
     int64_t mLastHurtByTick = 0;
     uint64_t mLastAttackedRuntimeId = 0;

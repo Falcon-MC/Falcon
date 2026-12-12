@@ -52,9 +52,8 @@ void AnimatePacket::write(BinaryStream &stream, const PacketCodecContext &contex
     if (!context.getCapabilities().mAnimateHand)
         return;
 
-    stream.putOptionalPresent(mHand.has_value());
-    if (mHand.has_value())
-        stream.putByte(*mHand);
+    // the hand has a default in the game's schema: always written, without a presence flag
+    stream.putByte(mHand);
 }
 
 void AnimatePacket::read(ReadOnlyBinaryStream &stream, const PacketCodecContext &context) {
@@ -66,9 +65,7 @@ void AnimatePacket::read(ReadOnlyBinaryStream &stream, const PacketCodecContext 
     if (stream.getOptionalPresent())
         mSwingSource = stream.getString();
 
-    mHand.reset();
-    if (context.getCapabilities().mAnimateHand && stream.getOptionalPresent())
-        mHand = stream.getByte();
+    mHand = context.getCapabilities().mAnimateHand ? stream.getByte() : 0;
 }
 
 void AnimatePacket::handle(const NetworkIdentifier &id, NetworkPacketHandler &handler) const {

@@ -192,8 +192,8 @@ bool MapItem::convertPosition(float &x, float &z, int32_t from, int32_t to) {
     return true;
 }
 
-bool MapItem::updateTrackedDecoration(ServerNetworkHandler &owner, World &world, MapItemSavedData &data,
-                                      MapItemTrackingInfo &tracking) {
+static bool updateDecoration(ServerNetworkHandler &owner, World &world, MapItemSavedData &data,
+                             MapItemTrackingInfo &tracking, ServerPlayer *player) {
     const int32_t mapDimension = data.getDimension();
     float x = 0.0f;
     float z = 0.0f;
@@ -209,7 +209,6 @@ bool MapItem::updateTrackedDecoration(ServerNetworkHandler &owner, World &world,
         Level &level = world.getLevel(Dimension::fromId(mapDimension));
         tracking.mRotation = frameRotation(level, tracking.mKey.mPosition, tracking.mRotation);
     } else {
-        ServerPlayer *player = findPlayer(owner, tracking.mKey.mActorId);
         const Actor *actor = player;
         if (actor == nullptr)
             actor = owner.getActor(tracking.mKey.mActorId);
@@ -222,7 +221,7 @@ bool MapItem::updateTrackedDecoration(ServerNetworkHandler &owner, World &world,
 
         if (player != nullptr) {
             const int32_t dimension = Dimension::toId(player->getDimension());
-            const bool holding = isHoldingMap(*player, data.getMapId());
+            const bool holding = MapItem::isHoldingMap(*player, data.getMapId());
             if (dimension == 2)
                 color = END_MAGENTA;
             else if (dimension == 1)
@@ -236,7 +235,7 @@ bool MapItem::updateTrackedDecoration(ServerNetworkHandler &owner, World &world,
                 type = MapDecorationType::NoDraw;
 
             if (holding || dimension != mapDimension) {
-                if (!convertPosition(x, z, dimension, mapDimension))
+                if (!MapItem::convertPosition(x, z, dimension, mapDimension))
                     type = MapDecorationType::NoDraw;
                 if (mapDimension == 1 && dimension == 2)
                     type = MapDecorationType::NoDraw;
@@ -247,10 +246,17 @@ bool MapItem::updateTrackedDecoration(ServerNetworkHandler &owner, World &world,
         }
     }
 
-    const int32_t noise = (int32_t) (random()() & 0xff);
+    const int32_t noise = (int32_t) (MapItem::random()() & 0xff);
     data.addDecoration(tracking.mDecorationType, tracking.mKey, Vector3f(x, tracking.mRotation, z), label, color,
                        noise);
     return true;
+}
+
+bool MapItem::updateTrackedDecoration(ServerNetworkHandler &owner, World &world, MapItemSavedData &data,
+                                      MapItemTrackingInfo &tracking) {
+    ServerPlayer *player = tracking.mKey.mType == MapItemTrackedActorKey::Type::Entity
+                                   ? findPlayer(owner, tracking.mKey.mActorId) : nullptr;
+    return updateDecoration(owner, world, data, tracking, player);
 }
 
 void MapItem::updateTrackedDecorations(ServerNetworkHandler &owner, World &world, MapItemSavedData &data) {
@@ -260,18 +266,35 @@ void MapItem::updateTrackedDecorations(ServerNetworkHandler &owner, World &world
 }
 
 void MapItem::tickCarriedBy(ServerNetworkHandler &owner, World &world, MapItemSavedData &data, const ItemStack *item) {
-    // every player of the world follows the map
+    // one lookup per marker, including players who have since changed worlds
+    struct Viewer {
+        ServerPlayer *mPlayer = nullptr;
+        bool mTracked = false;
+    };
+    std::unordered_map<int64_t, Viewer> viewers;
+    viewers.reserve(owner.getPlayers().size());
+    for (const auto &tracking: data.getTracked()) {
+        if (tracking.mKey.mType == MapItemTrackedActorKey::Type::Entity)
+            viewers[tracking.mKey.mActorId].mTracked = true;
+    }
     for (auto &entry: owner.getPlayers()) {
         ServerPlayer &player = entry.second;
-        if (player.getLoginState() < ServerPlayer::LoginState::StartGameSent || &owner.getWorldFor(player) != &world)
+        Viewer &viewer = viewers[player.getUniqueId()];
+        if (viewer.mPlayer == nullptr)
+            viewer.mPlayer = &player;
+        if (viewer.mTracked || player.getLoginState() < ServerPlayer::LoginState::StartGameSent
+            || &owner.getWorldFor(player) != &world)
             continue;
-
-        const MapItemTrackedActorKey key = MapItemTrackedActorKey::entity(player.getUniqueId());
-        if (data.findTracked(key) == nullptr)
-            data.addTracked(key, Dimension::toId(player.getDimension()), MapDecorationType::MarkerWhite);
+        data.addTracked(MapItemTrackedActorKey::entity(player.getUniqueId()), Dimension::toId(player.getDimension()),
+                        MapDecorationType::MarkerWhite);
+        viewer.mTracked = true;
     }
 
-    updateTrackedDecorations(owner, world, data);
+    data.refreshTracked([&](MapItemTrackingInfo &tracking) {
+        const auto found = viewers.find(tracking.mKey.mActorId);
+        return updateDecoration(owner, world, data, tracking,
+                                found == viewers.end() ? nullptr : found->second.mPlayer);
+    });
 
     if (item == nullptr || !item->mTag.isCompound())
         return;

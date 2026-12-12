@@ -6,7 +6,7 @@
 
 namespace {
 
-    const double FLAT_SIMPLEX_GRAD[64] = {1, 1,  0,  0, -1, 1, 0,  0, 1,  -1, 0, 0, -1, -1, 0, 0,  1, 0,  1,  0, -1, 0,
+    const float FLAT_SIMPLEX_GRAD[64] = {1, 1,  0,  0, -1, 1, 0,  0, 1,  -1, 0, 0, -1, -1, 0, 0,  1, 0,  1,  0, -1, 0,
                                           1, 0,  1,  0, -1, 0, -1, 0, -1, 0,  0, 1, 1,  0,  0, -1, 1, 0,  0,  1, -1, 0,
                                           0, -1, -1, 0, 1,  1, 0,  0, 0,  -1, 1, 0, -1, 1,  0, 0,  0, -1, -1, 0};
 
@@ -15,9 +15,9 @@ namespace {
     }
 
     float dot(int32_t gradient, float x, float y, float z) {
-        const float gx = static_cast<float>(FLAT_SIMPLEX_GRAD[gradient]);
-        const float gy = static_cast<float>(FLAT_SIMPLEX_GRAD[gradient | 1]);
-        const float gz = static_cast<float>(FLAT_SIMPLEX_GRAD[gradient | 2]);
+        const float gx = FLAT_SIMPLEX_GRAD[gradient];
+        const float gy = FLAT_SIMPLEX_GRAD[gradient | 1];
+        const float gz = FLAT_SIMPLEX_GRAD[gradient | 2];
         return gz * z + (gx * x + gy * y);
     }
 

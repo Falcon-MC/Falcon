@@ -22,9 +22,9 @@ namespace {
 }
 
 ItemActor::ItemActor(uint64_t runtimeId, const ItemStack &item) : Actor(runtimeId), mItem(item) {
-    addTypeFlag(ActorTypeFlag::ItemActorFlagComponent);
-    mFlags.set(ActorFlag::HasCollision, true);
-    mFlags.set(ActorFlag::HasGravity, true);
+    _addKind<ItemActorFlagComponent>();
+    getFlags().set(ActorFlag::HasCollision, true);
+    getFlags().set(ActorFlag::HasGravity, true);
     setMaxHealth((float) MAX_HEALTH);
     setHealth((float) MAX_HEALTH);
 }

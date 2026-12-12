@@ -1,5 +1,6 @@
 #include "World/Actor/Mob/Component/MobEquipmentChanged.h"
 
+#include "World/Actor/Component/OnEquipmentChangedComponent.h"
 #include "World/Actor/Definition/EntityEvents.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "Protocol/Types/ItemDefinition.h"
@@ -29,10 +30,9 @@ void MobEquipmentChanged::tick(ServerNetworkHandler &owner, MobActor &mob) {
     if (slots == nullptr || slots->empty())
         return;
 
-    const auto entity = mob.getLevelEntity();
-    auto &state = entity ? entity.get_or_emplace<MobEquipmentChangedComponent>() : mob.mDetachedEquipmentChanged;
+    auto &state = mob._entity().get_or_emplace<OnEquipmentChangedComponent>();
     if (state.mItems == nullptr)
-        state.mItems = std::make_shared<MobEquipmentChangedComponent::SlotItems>();
+        state.mItems = std::make_shared<OnEquipmentChangedComponent::SlotItems>();
 
     // keep the selected slot list and remembered items through callbacks that change groups or transfer the mob
     const auto items = state.mItems;

@@ -40,12 +40,12 @@ namespace {
         const float health = pig->getHealth();
         // looking straight ahead passes over the pig
         player.setRotation(Vector3f(0.0f, 0.0f, 0.0f));
-        require(!player.attackActor(owner, pig->getRuntimeId(), nullptr, true), "hit a pig the player looks over");
+        require(!player.attackActor(owner, pig->getRuntimeId(), true), "hit a pig the player looks over");
         require(pig->getHealth() == health, "pig hurt by a missed look");
 
         // 45 degrees down hits the pig's top, though its nearest point is straight below
         player.setRotation(Vector3f(45.0f, 0.0f, 0.0f));
-        require(player.attackActor(owner, pig->getRuntimeId(), nullptr, true), "looked at pig not attacked");
+        require(player.attackActor(owner, pig->getRuntimeId(), true), "looked at pig not attacked");
         require(pig->getHealth() < health, "looked at pig not hurt");
     }
 }

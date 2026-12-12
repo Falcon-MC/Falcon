@@ -30,6 +30,7 @@
 #include "Server/Functions/FunctionManager.h"
 #include "Scripting/ScriptEngine.h"
 #include "Server/Profiler.h"
+#include "Server/ServerPerformanceWarning.h"
 #include "Server/PropertiesSettings.h"
 #include "Resources/ResourcePackManager.h"
 #include "World/Actor/ActorDamageSource.h"
@@ -47,6 +48,7 @@
 #include "Protocol/Packets/LoginPacket.h"
 
 #include <array>
+#include <atomic>
 #include <map>
 #include <cmath>
 #include <functional>
@@ -78,6 +80,7 @@ class Item;
 class NetherNetInstance;
 class PluginManager;
 class PlayerMovementRegistry;
+class VirtualContainer;
 struct KnockbackPreset;
 struct ActorRegistryLifetime;
 
@@ -90,6 +93,9 @@ struct QueuedActorCommand {
 };
 
 // packet handling spans ServerNetworkHandler*.cpp and Network/Handler; all player damage goes through hurt()
+// the PlayerDimensionChangeSource of a player's dimension change
+enum class DimensionChangeCause : uint8_t { Portal, TeleportCommand, PlayerRespawn, Unknown };
+
 class ServerNetworkHandler : public NetworkHandler::Listener,
                              public NetworkPacketHandler,
                              public RakPeerHelper::IPSupportInterface,
@@ -272,12 +278,14 @@ public:
 
     void changePlayerDimension(ServerPlayer &player, DimensionType dimension, const Vector3f &position);
 
-    // goes through the dimension change handshake
-    void changePlayerLevel(ServerPlayer &player, Level &destination, const Vector3f &position);
+    // goes through the dimension change handshake; cause: what scripts are told moved the player
+    void changePlayerLevel(ServerPlayer &player, Level &destination, const Vector3f &position,
+                           DimensionChangeCause cause = DimensionChangeCause::Unknown);
 
     void changeActorDimension(Actor &actor, DimensionType dimension, const Vector3f &position);
 
-    void changeActorLevel(Actor &actor, Level &destination, const Vector3f &position);
+    void changeActorLevel(Actor &actor, Level &destination, const Vector3f &position,
+                          DimensionChangeCause cause = DimensionChangeCause::Unknown);
 
     void leaveTheEnd(ServerPlayer &player);
 
@@ -399,27 +407,29 @@ public:
     }
 
     // during the actor pass the explosion waits for its end, where the explosions of the tick share their lookups
-    void explodeAfterActors(Level &level, const Vector3f &center, double size, const ServerActor &source,
+    void explodeAfterActors(Level &level, Vector3f center, double size, const ServerActor &source,
                             bool fromTnt);
 
-    ServerActor *spawnActor(Level &level, const std::string &identifier, const Vector3f &position,
+    // the spawn and drop positions are copies: callers pass an actor's own position, and the events fired here can
+    // move that actor to another world, which frees the component the position lives in
+    ServerActor *spawnActor(Level &level, const std::string &identifier, Vector3f position,
                             const std::function<void(ServerActor &)> &configure = nullptr,
                             const std::string &spawnEvent = {});
 
-    ServerActor *spawnBabyActor(Level &level, const std::string &identifier, const Vector3f &position, float scale);
+    ServerActor *spawnBabyActor(Level &level, const std::string &identifier, Vector3f position, float scale);
 
     // the EntityInitializationCause the next spawnActor reports, Spawned otherwise
     void setSpawnCause(const char *cause) {
         mSpawnCause = cause;
     }
 
-    FallingBlock *spawnFallingBlock(Level &level, const BlockState &state, const Vector3f &position);
+    FallingBlock *spawnFallingBlock(Level &level, const BlockState &state, Vector3f position);
 
     // allowUnderwater: from underwater TNT, its blast breaks blocks in water too
-    PrimedTntActor *spawnPrimedTnt(Level &level, const Vector3f &position, const Vector3f &motion, int32_t fuse,
+    PrimedTntActor *spawnPrimedTnt(Level &level, Vector3f position, Vector3f motion, int32_t fuse,
                                    bool allowUnderwater = false);
 
-    void spawnExperienceOrbs(Level &level, const Vector3f &position, int amount);
+    void spawnExperienceOrbs(Level &level, Vector3f position, int amount);
 
     // bows fire from eye level; thrown items leave the hand slightly lower
     static constexpr float THROWN_PROJECTILE_DROP = -0.3f;
@@ -440,13 +450,18 @@ public:
     // a projectile's rotation along its flight; set it before the spawn packet goes out
     static void faceMotion(ServerActor &actor, const Vector3f &motion);
 
-    bool onThrownProjectileHit(ServerActor &projectile, const Vector3f &hitPosition, ServerPlayer *hitPlayer);
+    bool onThrownProjectileHit(ServerActor &projectile, Vector3f hitPosition, ServerPlayer *hitPlayer);
 
-    bool onThrownProjectileHitActor(ServerActor &projectile, const Vector3f &hitPosition, ServerActor &hitActor);
+    bool onThrownProjectileHitActor(ServerActor &projectile, Vector3f hitPosition, ServerActor &hitActor);
 
     bool onArrowProjectileHitTarget(ServerActor &projectile, const Vector3f &hitPosition, Actor &target);
 
     static float computeProjectileDamage(ServerActor &projectile);
+
+    // a projectile's hit: its owner attacks, else it names itself in the death message; impact_damage's death message
+    // key replaces deathMessageKey and its scale_damage_with_difficulty is kept
+    ActorDamageSource projectileHitSource(ServerActor &projectile, const Actor &victim,
+                                          const std::string &deathMessageKey, const Vector3f &hitPosition);
 
     void returnProjectileToOwner(ServerPlayer &player, ServerActor &projectile);
 
@@ -518,6 +533,11 @@ public:
     void refreshContainerViewers(const Vector3i &position, const ServerPlayer *except = nullptr);
 
     void refreshEntityContainerViewers(int64_t actorId, const ServerPlayer *except = nullptr);
+
+    void refreshVirtualContainerViewers(const VirtualContainer &container, const ServerPlayer *except = nullptr);
+
+    // the players whose screen shows the virtual container, closing ones included
+    std::vector<ServerPlayer *> getVirtualContainerViewers(const VirtualContainer &container);
 
     void sendActorsTo(ServerPlayer &player);
 
@@ -748,6 +768,9 @@ public:
     // keeps what a skin carries beside its image within the limits a skin change is held to
     static void boundSkin(SerializedSkin &skin);
 
+    // counts and total size a skin stays under to be stored and relayed: Falcon's own bounds, not the game's
+    static bool isSkinWithinLimits(const SerializedSkin &skin);
+
     std::vector<ServerPlayer *> resolveTargets(CommandOrigin &sender, const std::string &selector);
 
     // non-player actors only: players come from resolveTargets; any-entity commands call both
@@ -854,7 +877,7 @@ public:
     // overworld levels only; saves level.dat and sends it to every spawned player
     void changeWorldSpawn(Level &level, const Vector3i &spawn);
 
-    ItemActor *dropItem(Level &level, const Vector3f &position, const ItemStack &item, const Vector3f &motion,
+    ItemActor *dropItem(Level &level, Vector3f position, const ItemStack &item, Vector3f motion,
                         int pickupDelay);
 
     // what dropItem and spawnExperienceOrbs keep in place of spawning while a capture is set: a death gathers its
@@ -1036,7 +1059,11 @@ public:
 
     void _disconnect(const NetworkIdentifier &id, DisconnectReason reason, const std::string &message);
 
-    bool _allowPacket(const NetworkIdentifier &id, RateLimitedPacket category);
+    // cost: what the packet asks for when one packet can ask for many
+    bool _allowPacket(const NetworkIdentifier &id, RateLimitedPacket category, uint32_t cost = 1);
+
+    // a join step went through after the login: the connection is not stalled
+    void _noteLoginProgress(const NetworkIdentifier &id);
 
     enum class LoginGate { Accept, Ignore, Reject };
 
@@ -1211,6 +1238,8 @@ private:
 
     void handle(const NetworkIdentifier &id, const ContainerClosePacket &packet) override;
 
+    void handle(const NetworkIdentifier &id, const VirtualContainerClosePacket &packet) override;
+
     void handle(const NetworkIdentifier &id, const InteractPacket &packet) override;
 
     void handle(const NetworkIdentifier &id, const NpcRequestPacket &packet) override;
@@ -1235,6 +1264,8 @@ private:
     void handle(const NetworkIdentifier &id, const ActorPickRequestPacket &packet) override;
 
     void handle(const NetworkIdentifier &id, const EmotePacket &packet) override;
+
+    void handle(const NetworkIdentifier &id, const PlayerToggleArmorVisibilityRequestPacket &packet) override;
 
     void handle(const NetworkIdentifier &id, const AnimatePacket &packet) override;
 
@@ -1272,6 +1303,11 @@ private:
     ServerPlayer *_getPlayer(const NetworkIdentifier &id);
 
     void _retryLoginsAwaitingKeys();
+
+    void _closeSession(const NetworkIdentifier &id, DisconnectFailReason reason, const std::string &message);
+
+    // closes the connections that logged in and never reached the world
+    void _expireStalledLogins();
 
     // custom items keep their ids; one colliding with a vanilla id gets the first id the client leaves free
     std::shared_ptr<const ItemNetworkIdMap> _itemNetworkIdsFor(int protocol) const;
@@ -1375,6 +1411,8 @@ private:
 
     void _sendWorldState(ServerPlayer &player);
 
+    void _clearWorldView(ServerPlayer &player);
+
     void _sendDimensionChange(ServerPlayer &player, DimensionType dimension, const Vector3f &position);
 
     World &_openWorld(const std::string &name, int64_t seed, bool starting = false);
@@ -1470,10 +1508,12 @@ private:
     int32_t mPackHoldTicks = 0;
     bool mJoinedTracked = false;
     std::vector<ActorChange> mActorChanges;
+    // a world's registry holds every dimension: the dimension tells an actor that moved from one that stayed
     struct ActorTickMembership {
         int64_t mUniqueId;
         const entt::registry *mRegistry;
         entt::entity mEntity;
+        DimensionType mDimension;
     };
     bool _queuePostMoveMobPush(ServerActor &actor);
     void _applyPostMoveMobPushes();
@@ -1512,6 +1552,10 @@ private:
     std::unordered_map<NetworkIdentifier, PacketRateLimiter, NetworkIdentifier::Hasher> mRateLimiters;
     // the message a player was disconnected with, kept until the connection closes
     std::unordered_map<NetworkIdentifier, std::string, NetworkIdentifier::Hasher> mLeaveReasons;
+    // connections not logged in yet, with the tick they are dropped at
+    std::unordered_map<NetworkIdentifier, int64_t, NetworkIdentifier::Hasher> mLoginDeadlines;
+    // written each tick, read by the transport thread when a connection asks in
+    std::atomic<int> mAuthenticatedConnections{0};
     ClientProbeTracker mClientProbes;
 
     // a client the attestation service asked to remove, kept until it has said what platform it is on
@@ -1613,6 +1657,7 @@ private:
     static const size_t TICK_SAMPLE_COUNT = 100;
     std::deque<std::chrono::steady_clock::time_point> mTickStartSamples;
     std::deque<double> mTickDurationSamples;
+    ServerPerformanceWarning mPerformanceWarning;
 
     std::mutex mConsoleQueueMutex;
     std::queue<std::string> mConsoleQueue;
@@ -1626,6 +1671,11 @@ private:
         std::chrono::steady_clock::time_point mReceived;
     };
     std::vector<LoginAwaitingKeys> mLoginsAwaitingKeys;
+
+    // logged in and not in the world yet: when the last join step went through
+    std::unordered_map<NetworkIdentifier, std::chrono::steady_clock::time_point, NetworkIdentifier::Hasher>
+            mLoginProgress;
+    std::chrono::steady_clock::time_point mNextLoginSweep;
 
     std::unique_ptr<PluginManager> mPluginManager;
 };

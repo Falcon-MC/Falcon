@@ -5,6 +5,7 @@
 #include "Core/NBT/Tag.h"
 
 #include <cstdint>
+#include <unordered_set>
 #include <vector>
 
 class Actor;
@@ -25,8 +26,8 @@ public:
 
     static Vector3f randomPopPosition(const Vector3i &block);
 
-    static ItemActor *dropItem(ServerNetworkHandler &owner, Level &level, const Vector3f &position,
-                               const ItemStack &item, const Vector3f &motion, int pickupDelay);
+    static ItemActor *dropItem(ServerNetworkHandler &owner, Level &level, Vector3f position,
+                               const ItemStack &item, Vector3f motion, int pickupDelay);
 
     static void collect(ServerNetworkHandler &owner, ItemActor &item, const Actor &collector);
 
@@ -50,7 +51,8 @@ public:
 
     static void tickItemActors(ServerNetworkHandler &owner);
 
-    static ItemActor *restoreItem(ServerNetworkHandler &owner, Level &level, const Tag &data);
+    static ItemActor *restoreItem(ServerNetworkHandler &owner, Level &level, const Tag &data,
+                                  std::unordered_set<int64_t> *loadedIds = nullptr);
 
     static void saveItemsInChunk(ServerNetworkHandler &owner, Level &level, int32_t chunkX, int32_t chunkZ,
                                  std::vector<Tag> &out);
