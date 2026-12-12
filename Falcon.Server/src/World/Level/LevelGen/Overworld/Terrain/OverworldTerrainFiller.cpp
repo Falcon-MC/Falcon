@@ -33,23 +33,23 @@ namespace {
     };
 
     const BlockState &stoneState() {
-        static const BlockState state = VanillaBlocks::STONE().toBlockState();
-        return state;
+        static const BlockState *state = SubChunk::intern(VanillaBlocks::STONE().toBlockState());
+        return *state;
     }
 
     const BlockState &deepslateState() {
-        static const BlockState state = VanillaBlocks::DEEPSLATE().toBlockState();
-        return state;
+        static const BlockState *state = SubChunk::intern(VanillaBlocks::DEEPSLATE().toBlockState());
+        return *state;
     }
 
     const BlockState &waterState() {
-        static const BlockState state = VanillaBlocks::WATER().toBlockState();
-        return state;
+        static const BlockState *state = SubChunk::intern(VanillaBlocks::WATER().toBlockState());
+        return *state;
     }
 
     const BlockState &lavaState() {
-        static const BlockState state = VanillaBlocks::LAVA().toBlockState();
-        return state;
+        static const BlockState *state = SubChunk::intern(VanillaBlocks::LAVA().toBlockState());
+        return *state;
     }
 
     // vein types as the game builds them

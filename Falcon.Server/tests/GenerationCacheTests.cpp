@@ -4,6 +4,10 @@
 #include "World/Level/LevelGen/ChunkGenerator.h"
 #include "World/Level/LevelGen/DimensionFactory.h"
 #include "World/Level/LevelGen/GeneratorChunkSource.h"
+#include "World/Level/LevelGen/Overworld/OverworldGeneratorConstants.h"
+#include "World/Level/LevelGen/Overworld/OverworldNoiseHolder.h"
+#include "World/Level/LevelGen/Overworld/Terrain/OverworldAquifer.h"
+#include "World/Level/LevelGen/Overworld/Terrain/OverworldClimate.h"
 
 #include <cstdint>
 #include <iostream>
@@ -22,6 +26,25 @@ namespace {
 
     uint64_t mix(uint64_t hash, uint64_t value) {
         return hash ^ (value + 0x9e3779b97f4a7c15ull + (hash << 6) + (hash >> 2));
+    }
+
+    void aquiferCellTransitions() {
+        const OverworldNoiseHolder noise(SEED);
+        const OverworldAquiferNoises sources(noise.getNoiseFactory());
+        const OverworldClimate climate(noise.getNoiseFactory());
+        OverworldAquifer shared(sources, climate, OverworldGeneratorConstants::SEA_LEVEL);
+        for (int x: {-12, -11, -10, 4, 5, 6, -11}) {
+            for (int z: {4, 5, 6, -12, -11, -10}) {
+                for (int y: {-54, -50, -49, -48, -14, -13, -12, -2, -1, 0, 10, 11, 12}) {
+                    OverworldAquifer fresh(sources, climate, OverworldGeneratorConstants::SEA_LEVEL);
+                    const auto expected = fresh.compute(x, y, z);
+                    const auto actual = shared.compute(x, y, z);
+                    require(actual.mFluidLevel == expected.mFluidLevel && actual.mLava == expected.mLava
+                                    && actual.mDensity == expected.mDensity,
+                            "Reusing aquifer candidates changed the fluid or density");
+                }
+            }
+        }
     }
 
     // every block of the area, each chunk with every decoration reaching it
@@ -69,6 +92,7 @@ int main() {
     try {
         BlockPaletteRegistry::getInstance().initialize();
         BiomeChunkGenDataRegistry::initialize();
+        aquiferCellTransitions();
         cachesKeepTheWorld();
         std::cout << "generation cache checks passed\n";
     } catch (const std::exception &error) {
