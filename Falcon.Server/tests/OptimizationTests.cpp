@@ -10,6 +10,7 @@
 #include "Protocol/Packets/SetActorMotionPacket.h"
 #include "World/Actor/Misc/ItemActor.h"
 #include "World/Level/Block/BlockLightProperties.h"
+#include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/Systems/LiquidBlocksFetch.h"
 #include "World/Level/BlockTickingQueue.h"
 #include "World/Level/Chunk/SubChunk.h"
@@ -154,6 +155,30 @@ namespace {
     }
 
     // fails its first chunk, like a generator bug surfacing on a worker
+    class TickProbe final : public BlockActor {
+    public:
+        const char *getBlockActorId() const override {
+            return "TickProbe";
+        }
+
+        Tag saveNbt() const override {
+            return {};
+        }
+
+        void loadNbt(const Tag &, const PacketCodecContext &) override {}
+
+        bool tick(ServerNetworkHandler &) override {
+            ++mTicks;
+            if (mAction)
+                mAction();
+            return mKeep;
+        }
+
+        std::function<void()> mAction;
+        int mTicks = 0;
+        bool mKeep = true;
+    };
+
     class ThrowOnceGenerator : public ChunkGenerator {
     public:
         DimensionType getDimensionType() const override {
@@ -575,6 +600,35 @@ int main() {
         require(cow != nullptr, "Could not spawn fixture cow");
         cow->setNameTag("Bob, Junior");
 
+        check("block actors replaced during a tick", [&]() {
+            BlockActorStore store(level);
+            for (int x = 0; x < 3; ++x)
+                store.getOrCreate<TickProbe>(Vector3i(x, 100, 0));
+            store.tick(handler);
+            const auto order = store.findAll<TickProbe>();
+            const Vector3i replaced = order[1]->getPosition();
+            const Vector3i removed = order[2]->getPosition();
+            const Vector3i added(4, 100, 0);
+            std::unique_ptr<BlockActor> old;
+            order[0]->mAction = [&]() {
+                old = store.take(replaced);
+                store.getOrCreate<TickProbe>(replaced);
+                store.remove(removed);
+                store.getOrCreate<TickProbe>(added);
+            };
+            store.tick(handler);
+            require(old && order[1]->mTicks == 1, "The detached actor ticked again");
+            require(store.find<TickProbe>(replaced)->mTicks == 1, "The replacement missed its tick");
+            require(!store.find(removed) && store.find<TickProbe>(added)->mTicks == 0,
+                    "The tick visited a newly added position or restored a removed one");
+            order[0]->mAction = {};
+            order[0]->mKeep = false;
+            store.tick(handler);
+            store.tick(handler);
+            require(store.findAll<TickProbe>().size() == 2 && store.find<TickProbe>(replaced)->mTicks == 3
+                            && store.find<TickProbe>(added)->mTicks == 2,
+                    "The next tick used stale actors");
+        });
         check("shared selector count", [&]() {
             const auto players = handler.resolveTargets(origin, "@e[c=1]");
             const auto actors = handler.resolveActorTargets(origin, "@e[c=1]");
