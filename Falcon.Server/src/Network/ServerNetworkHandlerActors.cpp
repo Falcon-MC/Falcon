@@ -1456,10 +1456,7 @@ void ServerNetworkHandler::syncActorFirework(ServerActor &actor) {
     firework.mNbtValue = actor.getProjectileData().mFireworkData;
     packet.mMetadata.mEntries.push_back(firework);
 
-    for (auto &entry: mPlayers) {
-        if (entry.second.isSpawned())
-            mNetworkHandler->send(entry.first, packet, mCodecContext);
-    }
+    broadcastToSpawned(packet);
 }
 
 void ServerNetworkHandler::syncActorProperties(ServerActor &actor) {
@@ -1468,10 +1465,7 @@ void ServerNetworkHandler::syncActorProperties(ServerActor &actor) {
     packet.mProperties = buildActorProperties(actor);
     packet.mTick = (int64_t) mCurrentTick;
 
-    for (auto &entry: mPlayers) {
-        if (entry.second.isSpawned())
-            mNetworkHandler->send(entry.first, packet, mCodecContext);
-    }
+    broadcastToSpawned(packet);
 }
 
 void ServerNetworkHandler::queueActorCommand(ServerActor &actor, const std::string &command, bool useActorAsExecutor) {
@@ -1522,10 +1516,7 @@ void ServerNetworkHandler::sendActorMetadata(ServerActor &actor, const EntityDat
     packet.mMetadata = metadata;
     packet.mTick = (int64_t) mCurrentTick;
 
-    for (auto &entry: mPlayers) {
-        if (entry.second.isSpawned())
-            mNetworkHandler->send(entry.first, packet, mCodecContext);
-    }
+    broadcastToSpawned(packet);
 }
 
 void ServerNetworkHandler::sendActorMotion(Actor &actor) {
@@ -1534,10 +1525,7 @@ void ServerNetworkHandler::sendActorMotion(Actor &actor) {
     packet.mMotion = actor.getMotion();
     packet.mTick = (uint64_t) mCurrentTick;
 
-    for (auto &entry: mPlayers) {
-        if (entry.second.isSpawned())
-            mNetworkHandler->send(entry.first, packet, mCodecContext);
-    }
+    broadcastToSpawned(packet);
 }
 
 void ServerNetworkHandler::knockBack(Actor &actor, float deltaX, float deltaZ, float force, float verticalLimit) {
@@ -1572,10 +1560,7 @@ void ServerNetworkHandler::broadcastActorEvent(ServerActor &actor, EntityEventTy
     packet.mEventData = 0;
     packet.mHasFirePosition = false;
 
-    for (auto &entry: mPlayers) {
-        if (entry.second.isSpawned())
-            mNetworkHandler->send(entry.first, packet, mCodecContext);
-    }
+    broadcastToSpawned(packet);
 }
 
 bool ServerNetworkHandler::damageActor(ServerActor &actor, float amount, Actor *attacker, int32_t lootingLevel) {
@@ -1687,10 +1672,22 @@ void ServerNetworkHandler::playActorAnimation(ServerActor &actor, const std::str
 }
 
 void ServerNetworkHandler::broadcastToSpawned(const Packet &packet) {
-    for (auto &entry: mPlayers) {
-        if (entry.second.isSpawned())
-            mNetworkHandler->send(entry.first, packet, mCodecContext);
+    if (mNetworkHandler->hasSendHook() || mNetworkHandler->hasOutboundFilter()) {
+        for (auto &entry: mPlayers) {
+            if (entry.second.isSpawned())
+                mNetworkHandler->send(entry.first, packet, mCodecContext);
+        }
+        return;
     }
+
+    thread_local std::vector<std::reference_wrapper<const NetworkIdentifier>> recipients;
+    recipients.clear();
+    for (const auto &entry: mPlayers) {
+        if (entry.second.isSpawned())
+            recipients.emplace_back(entry.first);
+    }
+    if (!recipients.empty())
+        mNetworkHandler->sendToMany(recipients, packet, mCodecContext);
 }
 
 void ServerNetworkHandler::spawnParticleEffect(Level &level, const std::string &identifier, const Vector3f &position) {
@@ -1831,10 +1828,7 @@ void ServerNetworkHandler::applyActorEffect(ServerActor &actor, int32_t effectId
     packet.mTick = (uint64_t) mCurrentTick;
     packet.mAmbient = false;
 
-    for (auto &entry: mPlayers) {
-        if (entry.second.isSpawned())
-            mNetworkHandler->send(entry.first, packet, mCodecContext);
-    }
+    broadcastToSpawned(packet);
 }
 
 void ServerNetworkHandler::playSoundFor(ServerPlayer &player, const std::string &sound, const Vector3f &position,
