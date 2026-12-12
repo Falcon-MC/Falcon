@@ -47,6 +47,8 @@ public:
     static void buildPackGradients(int64_t seed, std::map<int32_t, NoiseGradientSurfaceBuilder> &surface,
                                    std::map<int32_t, NoiseGradientSurfaceBuilder> &subsurface);
 
+    static bool hasPackBiomes();
+
     static bool hasReplacements(DimensionType dimension);
 
     static int32_t replaceBiome(DimensionType dimension, int64_t seed, int32_t x, int32_t z, int32_t original);

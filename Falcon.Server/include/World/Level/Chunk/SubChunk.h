@@ -5,6 +5,7 @@
 #include "World/Level/Block/BlockState.h"
 #include "Protocol/Types/BlockNetworkIdMap.h"
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -32,6 +33,9 @@ public:
     const BlockState &getBlock(int x, int y, int z, int layer) const;
 
     void setBlock(int x, int y, int z, const BlockState &state);
+
+    // one vertical half-section in ascending order, null entries leave the block alone
+    void setBlockColumn(int x, int y, int z, const std::array<const BlockState *, 8> &states);
 
     void fillBlockLayer(int y, const BlockState &state);
 

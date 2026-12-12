@@ -240,24 +240,26 @@ OverworldAquifer::Substance OverworldAquifer::compute(int32_t x, int32_t y, int3
     Substance substance;
     substance.mFluidLevel = first.mLevel;
     substance.mLava = first.mLava;
-    if (closeness <= -1.0f)
+    // zero weight leaves the default density regardless of either pressure
+    if (closeness <= 0.0f)
         return substance;
 
     const FluidStatus second = status(closest[1]);
-    const FluidStatus third = status(closest[2]);
     const float firstThird = similarity(distances[2], distances[0]);
     const float secondThird = similarity(distances[2], distances[1]);
 
     float barrier = 0.0f;
     bool barrierSampled = false;
     const float firstSecondPressure = _pressure(x, y, z, first, second, barrier, barrierSampled);
-    const float firstThirdPressure = _pressure(x, y, z, first, third, barrier, barrierSampled);
-    const float secondThirdPressure = _pressure(x, y, z, second, third, barrier, barrierSampled);
-
-    const float weight = std::fmax(0.0f, closeness);
-    const float firstThirdTerm = std::fmax(0.0f, firstThird) * firstThirdPressure;
-    const float secondThirdTerm = std::fmax(0.0f, secondThird) * secondThirdPressure;
+    float firstThirdTerm = 0.0f;
+    float secondThirdTerm = 0.0f;
+    if (secondThird > 0.0f) {
+        const FluidStatus third = status(closest[2]);
+        if (firstThird > 0.0f)
+            firstThirdTerm = firstThird * _pressure(x, y, z, first, third, barrier, barrierSampled);
+        secondThirdTerm = secondThird * _pressure(x, y, z, second, third, barrier, barrierSampled);
+    }
     const float pressure = std::fmax(firstSecondPressure, std::fmax(firstThirdTerm, secondThirdTerm));
-    substance.mDensity = std::fmax(0.0f, pressure * (weight + weight));
+    substance.mDensity = std::fmax(0.0f, pressure * (closeness + closeness));
     return substance;
 }

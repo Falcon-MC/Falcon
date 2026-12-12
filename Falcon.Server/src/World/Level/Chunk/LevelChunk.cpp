@@ -213,6 +213,28 @@ void LevelChunk::setBlock(int x, int32_t y, int z, const BlockState &state) {
     _invalidatePrimaryBlockWrite(index);
 }
 
+void LevelChunk::setBlockColumn(int x, int32_t y, int z, const std::array<const BlockState *, 8> &states) {
+    if (y < MIN_Y || y > MAX_Y || (y & 7) != 0 || mWriteLog.mWrites != nullptr) {
+        for (int i = 0; i < 8; ++i) {
+            if (states[i] != nullptr && y <= MAX_Y - i)
+                setBlock(x, y + i, z, *states[i]);
+        }
+        return;
+    }
+
+    const auto count = std::count_if(states.begin(), states.end(), [](const BlockState *state) {
+        return state != nullptr;
+    });
+    if (count == 0)
+        return;
+
+    _ensureUnpacked();
+    mNetworkRevision += (uint32_t) count;
+    const int index = subChunkIndexFor(y);
+    mSubChunks[index].setBlockColumn(x, y & 15, z, states);
+    _invalidatePrimaryBlockWrite(index);
+}
+
 void LevelChunk::fillBlockLayer(int32_t y, const BlockState &state) {
     if (y < MIN_Y || y > MAX_Y)
         return;

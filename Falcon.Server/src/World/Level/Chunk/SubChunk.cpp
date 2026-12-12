@@ -368,6 +368,29 @@ void SubChunk::setBlock(int x, int y, int z, const BlockState &state) {
         mRandomTickYMask |= (uint16_t) (1u << y);
 }
 
+void SubChunk::setBlockColumn(int x, int y, int z, const std::array<const BlockState *, 8> &states) {
+    // one palette lookup per run, in the same order as individual writes
+    const BlockState *last = nullptr;
+    uint16_t index = 0;
+    for (int i = 0; i < 8; ++i) {
+        const BlockState *state = states[i];
+        if (state == nullptr)
+            continue;
+        if (state != last) {
+            if (mBlocks.empty()) {
+                if (mPalette[0] == state || *mPalette[0] == *state)
+                    continue;
+                mBlocks.assign(BLOCK_COUNT, 0);
+            }
+            index = _paletteIndexFor(*state);
+            last = state;
+        }
+        mBlocks.set(_index(x, y + i, z), index);
+        if (mRandomTickPaletteValid && ((mRandomTickPaletteMask >> (index & 63)) & 1) != 0)
+            mRandomTickYMask |= (uint16_t) (1u << (y + i));
+    }
+}
+
 void SubChunk::fillBlockLayer(int y, const BlockState &state) {
     if (mBlocks.empty()) {
         if (mPalette[0] == &state || *mPalette[0] == state)

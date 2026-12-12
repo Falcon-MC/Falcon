@@ -39,9 +39,8 @@ BiomeZoom::BiomeZoom(uint32_t seed, int32_t originX, int32_t originY, int32_t or
     }
 }
 
-int32_t BiomeZoom::nearestSample(int32_t x, int32_t y, int32_t z) const {
+std::array<int32_t, 8> BiomeZoom::nearestSamples(int32_t x, int32_t y, int32_t z) const {
     const float fractionX = static_cast<float>(x & 7) * 0.125f;
-    const float fractionY = static_cast<float>(y & 7) * 0.125f;
     const float fractionZ = static_cast<float>(z & 7) * 0.125f;
     const int32_t base = sampleIndex((x >> 3) - (mOriginX >> 3), (y >> 3) - (mOriginY >> 3),
                                      (z >> 3) - (mOriginZ >> 3));
@@ -50,18 +49,21 @@ int32_t BiomeZoom::nearestSample(int32_t x, int32_t y, int32_t z) const {
     static const int32_t CORNERS[8][3] = {{0, 0, 0}, {0, 0, 1}, {0, 1, 0}, {0, 1, 1},
                                           {1, 0, 0}, {1, 0, 1}, {1, 1, 0}, {1, 1, 1}};
 
-    int32_t best = base;
-    float bestDistance = 0.0f;
+    std::array<int32_t, 8> best{};
+    std::array<float, 8> bestDistance{};
     for (int32_t i = 0; i < 8; i++) {
         const int32_t index = base + CORNERS[i][0] * mCountZ * mCountY + CORNERS[i][2] * mCountY + CORNERS[i][1];
         const Jitter &offset = mJitter[static_cast<size_t>(index)];
         const float dx = offset.mX + (fractionX - static_cast<float>(CORNERS[i][0]));
-        const float dy = offset.mY + (fractionY - static_cast<float>(CORNERS[i][1]));
         const float dz = offset.mZ + (fractionZ - static_cast<float>(CORNERS[i][2]));
-        const float distance = square(dz) + (square(dx) + square(dy));
-        if (i == 0 || distance < bestDistance) {
-            best = index;
-            bestDistance = distance;
+        for (int32_t layer = 0; layer < 8; ++layer) {
+            const float fractionY = static_cast<float>(layer) * 0.125f;
+            const float dy = offset.mY + (fractionY - static_cast<float>(CORNERS[i][1]));
+            const float distance = square(dz) + (square(dx) + square(dy));
+            if (i == 0 || distance < bestDistance[layer]) {
+                best[layer] = index;
+                bestDistance[layer] = distance;
+            }
         }
     }
 

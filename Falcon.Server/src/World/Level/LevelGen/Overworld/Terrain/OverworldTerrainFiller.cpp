@@ -7,6 +7,7 @@
 #include "World/Level/LevelGen/Overworld/Terrain/TerrainBeard.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 
@@ -344,7 +345,8 @@ void OverworldTerrainFiller::_sampleCorners(int32_t chunkX, int32_t chunkZ, Corn
                 const float result = bottomSlide > 1.0f ? slid : (slid + -15.0f) * bottomSlide + 15.0f;
 
                 if (result >= SKIP_DENSITY) {
-                    if (sampleVeins) {
+                    // a vein reads both ends of its eight-block cell, up to the last copper layer
+                    if (sampleVeins && y < copperVein().mMaxY + 8) {
                         corners.mVeinToggle[index] = clampUnit(mVeininess->getValue(x * 1.5f, y * 1.5f, z * 1.5f));
                         corners.mVeinRidgeA[index] = clampUnit(mVeinA->getValue(x * 4.0f, y * 4.0f, z * 4.0f));
                         corners.mVeinRidgeB[index] = clampUnit(mVeinB->getValue(x * 4.0f, y * 4.0f, z * 4.0f));
@@ -465,6 +467,7 @@ void OverworldTerrainFiller::_fill(int32_t chunkX, int32_t chunkZ, LevelChunk *c
                         for (size_t i = 0; i < interpolatorCount; i++)
                             interpolators[i]->selectX(tx);
 
+                        std::array<const BlockState *, 8> states{};
                         for (int32_t layer = 0; layer < 8; layer++) {
                             const int32_t localY = HeightsOnly ? 7 - layer : layer;
                             const float ty = 0.125f * static_cast<float>(localY);
@@ -553,10 +556,12 @@ void OverworldTerrainFiller::_fill(int32_t chunkX, int32_t chunkZ, LevelChunk *c
                             if (state == nullptr)
                                 continue;
 
-                            chunk->setBlock(x, y, z, *state);
+                            states[localY] = state;
                             if (y > height)
                                 height = y;
                         }
+                        if constexpr (!HeightsOnly)
+                            chunk->setBlockColumn(x, cellBottom, z, states);
                     }
                 }
             }

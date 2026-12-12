@@ -27,6 +27,11 @@ public:
     // of a chunk once its 3x3 has terrain, and decorates a chunk only once its whole 3x3 holds them
     virtual void placeStructures(Level &, LevelChunk &, std::vector<GeneratedBlockChange> *) const {}
 
+    // opt in only for structures reading neighbours through the scratch level's block and chunk lookups
+    virtual bool canDeferStructureNeighbours() const {
+        return false;
+    }
+
     // the features, on terrain already holding the structures of the chunk and its neighbours
     virtual void decorate(Level &level, LevelChunk &chunk, std::vector<GeneratedBlockChange> *overflow) const = 0;
 
