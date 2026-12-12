@@ -8,6 +8,7 @@
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "Core/Debug/BedrockLog.h"
 #include "World/Level/Level.h"
+#include "Network/Handler/ChunkStreamHandler.h"
 #include "Network/Handler/ItemActorHandler.h"
 #include "World/Level/Block/Systems/PistonSystem.h"
 #include "Scripting/Content/CustomContentRegistry.h"
@@ -23,14 +24,17 @@
 #include <vector>
 
 namespace {
-    // packed (x << 32) | z; false when not saved with `level`; both the chunk and level-wide saves sort by it
+    int64_t actorColumn(const Actor &actor) {
+        const Vector3f &position = actor.getPosition();
+        return ChunkStreamHandler::packChunk((int32_t) std::floor(position.x) >> 4,
+                                             (int32_t) std::floor(position.z) >> 4);
+    }
+
     bool savedActorColumn(const ServerActor &actor, const Level &level, int64_t &column) {
         if (!actor.shouldSave() || !actor.isIn(level))
             return false;
 
-        const Vector3f position = actor.getPosition();
-        column = ((int64_t) ((int32_t) std::floor(position.x) >> 4) << 32)
-                 | (uint32_t) ((int32_t) std::floor(position.z) >> 4);
+        column = actorColumn(actor);
         return true;
     }
 }
@@ -276,13 +280,26 @@ bool ServerNetworkHandler::saveAllActors() {
         PistonSystem::finishMoves(*this, *level);
         const std::unordered_set<int64_t> &columns = getWorldOf(*level).getActorLoadedChunks(level->getDimensionType());
 
-        // one pass, in saveActorsForChunk() order; asking each loaded chunk walks every actor once per chunk
-        std::unordered_map<int64_t, std::vector<Tag>> byChunk;
+        // keep item NBT live for only one column, after the regular actors as in saveActorsForChunk
+        struct SavedColumn {
+            std::vector<Tag> mActors;
+            std::vector<const ItemActor *> mItems;
+        };
+        std::unordered_map<int64_t, SavedColumn> byChunk;
         for (auto &entry: mActors) {
             ServerActor &actor = *entry.second;
             int64_t column = 0;
             if (savedActorColumn(actor, *level, column) && columns.count(column) != 0)
-                byChunk[column].push_back(actor.saveNbt());
+                byChunk[column].mActors.push_back(actor.saveNbt());
+        }
+        if (!columns.empty()) {
+            for (const auto &item: mItemEntities) {
+                if (item->isRemoved() || !item->isIn(*level))
+                    continue;
+                const int64_t column = actorColumn(*item);
+                if (columns.contains(column))
+                    byChunk[column].mItems.push_back(item.get());
+            }
         }
 
         // two writes per loaded column, thousands with many players: a write slowdown sleeps a millisecond on each
@@ -297,10 +314,12 @@ bool ServerNetworkHandler::saveAllActors() {
 
                 std::vector<Tag> entities;
                 const auto found = byChunk.find(column);
-                if (found != byChunk.end())
-                    entities = std::move(found->second);
-
-                ItemActorHandler::saveItemsInChunk(*this, *level, chunkX, chunkZ, entities);
+                if (found != byChunk.end()) {
+                    entities = std::move(found->second.mActors);
+                    entities.reserve(entities.size() + found->second.mItems.size());
+                    for (const ItemActor *item: found->second.mItems)
+                        entities.push_back(item->saveNbt());
+                }
                 level->saveEntities(chunkX, chunkZ, entities);
                 saveBlockActorsForChunk(*level, chunkX, chunkZ, false);
             }
@@ -330,9 +349,7 @@ bool ServerNetworkHandler::saveStrayActors(Level &level, const std::unordered_se
         if (item->isRemoved() || !item->isIn(level))
             continue;
 
-        const Vector3f &position = item->getPosition();
-        const int64_t column = ((int64_t) ((int32_t) std::floor(position.x) >> 4) << 32)
-                               | (uint32_t) ((int32_t) std::floor(position.z) >> 4);
+        const int64_t column = actorColumn(*item);
         if (loadedColumns.count(column) == 0)
             byChunk[column].push_back(item->saveNbt());
     }
