@@ -641,6 +641,10 @@ void BiomeChunkGenDataRegistry::buildPackGradients(int64_t seed,
     }
 }
 
+bool BiomeChunkGenDataRegistry::hasPackBiomes() {
+    return !packBiomes.empty();
+}
+
 bool BiomeChunkGenDataRegistry::hasReplacements(DimensionType dimension) {
     return dimension == DimensionType::Nether ? !netherReplacements.empty()
                                                : dimension == DimensionType::Overworld && !overworldReplacements.empty();

@@ -178,7 +178,7 @@ private:
 
     static int64_t _packChunk(int32_t chunkX, int32_t chunkZ);
 
-    std::shared_ptr<const LevelChunk> _get(int32_t chunkX, int32_t chunkZ);
+    std::shared_ptr<const LevelChunk> _get(int32_t chunkX, int32_t chunkZ, bool wait = true);
 
     const ChunkGenerator &mGenerator;
     const Decoration mDecoration;

@@ -153,10 +153,16 @@ void OverworldSurfaceBuilder::apply(LevelChunk &chunk, std::mt19937 &random) con
     float noise[256];
     _fillSurfaceNoise(chunk.getX(), chunk.getZ(), noise);
 
+    // surface builders only write their own column, so the empty sections above the terrain stay skippable
+    const LevelChunk &terrain = chunk;
+    int sections = LevelChunk::SUB_CHUNK_COUNT;
+    while (sections > 0 && terrain.getSubChunk(sections - 1).isEmpty())
+        --sections;
+
     // columns in the game's order, each with the biome just above its highest block
     for (int32_t x = 0; x < 16; x++) {
         for (int32_t z = 0; z < 16; z++) {
-            int32_t top = LevelChunk::MAX_Y;
+            int32_t top = LevelChunk::MIN_Y + sections * 16 - 1;
             while (top >= LevelChunk::MIN_Y && isAirState(chunk.getBlock(x, top, z)))
                 top--;
 

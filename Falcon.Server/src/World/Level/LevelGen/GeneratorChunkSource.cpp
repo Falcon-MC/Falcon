@@ -94,19 +94,22 @@ std::shared_ptr<const LevelChunk> TerrainCache::sharedTerrain(int32_t chunkX, in
     return _get(chunkX, chunkZ);
 }
 
-std::shared_ptr<const LevelChunk> TerrainCache::_get(int32_t chunkX, int32_t chunkZ) {
+std::shared_ptr<const LevelChunk> TerrainCache::_get(int32_t chunkX, int32_t chunkZ, bool wait) {
     const int64_t key = _packChunk(chunkX, chunkZ);
     {
         std::unique_lock<std::mutex> lock(mMutex);
         while (true) {
             const auto found = mChunks.find(key);
             if (found != mChunks.end()) {
-                mOrder.splice(mOrder.end(), mOrder, found->second.mOrder);
+                if (wait)
+                    mOrder.splice(mOrder.end(), mOrder, found->second.mOrder);
                 return found->second.mTerrain;
             }
             if (mGenerating.count(key) == 0)
                 break;
 
+            if (!wait)
+                return nullptr;
             mPublished.wait(lock);
         }
         mGenerating.insert(key);
@@ -132,13 +135,7 @@ std::shared_ptr<const LevelChunk> TerrainCache::_get(int32_t chunkX, int32_t chu
 }
 
 void TerrainCache::prepareTerrain(int32_t chunkX, int32_t chunkZ) {
-    {
-        std::lock_guard<std::mutex> lock(mMutex);
-        const int64_t key = _packChunk(chunkX, chunkZ);
-        if (mChunks.count(key) != 0 || mGenerating.count(key) != 0)
-            return;
-    }
-    _get(chunkX, chunkZ);
+    _get(chunkX, chunkZ, false);
 }
 
 bool TerrainCache::hasTerrain(int32_t chunkX, int32_t chunkZ) {
@@ -353,6 +350,7 @@ struct GeneratorChunkSource::Staged {
     }
 
     ~Staged() {
+        mScratch.setStructureCentre(nullptr);
         for (int32_t offsetX = -1; offsetX <= 1; offsetX++) {
             for (int32_t offsetZ = -1; offsetZ <= 1; offsetZ++) {
                 mScratch.getBlockActors().unloadChunk(mChunkX + offsetX, mChunkZ + offsetZ);
@@ -387,7 +385,8 @@ std::shared_ptr<ChunkDecoration> GeneratorChunkSource::_collect(Staged &staged, 
     for (int32_t offsetX = -1; offsetX <= 1; offsetX++) {
         for (int32_t offsetZ = -1; offsetZ <= 1; offsetZ++) {
             const size_t slot = (size_t) slotOf(offsetX, offsetZ);
-            staged.mChunks[slot]->setWriteLog(nullptr);
+            if (staged.mChunks[slot] != nullptr)
+                staged.mChunks[slot]->setWriteLog(nullptr);
             if (centreOnly && (offsetX != 0 || offsetZ != 0))
                 continue;
             addNetWrites(*decorated, slot, staged.mLogs[slot]);
@@ -420,9 +419,18 @@ std::shared_ptr<const ChunkDecoration> GeneratorChunkSource::structures(int32_t 
 
 std::shared_ptr<const ChunkDecoration> GeneratorChunkSource::_placeStructures(int32_t chunkX, int32_t chunkZ) {
     // the pieces are clipped to the chunk: what they write into a neighbour is that neighbour's to place
-    const std::unique_ptr<Staged> staged = _stage(chunkX, chunkZ, [this](int32_t x, int32_t z) {
-        return mCache.terrain(x, z);
-    });
+    std::unique_ptr<Staged> staged;
+    if (mCache.getGenerator().canDeferStructureNeighbours()) {
+        staged.reset(new Staged{mScratch, chunkX, chunkZ, {}, {}});
+        const size_t slot = (size_t) slotOf(0, 0);
+        staged->mChunks[slot] = &mScratch.insertChunk(mCache.terrain(chunkX, chunkZ));
+        staged->centre().setWriteLog(&staged->mLogs[slot]);
+        mScratch.setStructureCentre(&staged->centre());
+    } else {
+        staged = _stage(chunkX, chunkZ, [this](int32_t x, int32_t z) {
+            return mCache.terrain(x, z);
+        });
+    }
     LevelChunk &centre = staged->centre();
     mCache.getGenerator().placeStructures(mScratch, centre, nullptr);
 
@@ -499,12 +507,13 @@ std::vector<GeneratorChunkSource::Need> GeneratorChunkSource::missing(int32_t ch
         }
     }
 
-    // a decoration's 3x3 holds its structures, placed on the bare terrain of their own 3x3
+    // defer the outer ring when only a structure crossing a boundary needs it
+    const int32_t radius = mCache.getGenerator().canDeferStructureNeighbours() ? 1 : 2;
     std::vector<Need> needs;
     std::unordered_set<int64_t> terrains;
     for (const Need &decoration: decorations) {
-        for (int32_t offsetX = -2; offsetX <= 2; offsetX++) {
-            for (int32_t offsetZ = -2; offsetZ <= 2; offsetZ++) {
+        for (int32_t offsetX = -radius; offsetX <= radius; offsetX++) {
+            for (int32_t offsetZ = -radius; offsetZ <= radius; offsetZ++) {
                 const int32_t x = decoration.mX + offsetX;
                 const int32_t z = decoration.mZ + offsetZ;
                 if (terrains.insert(pack(x, z)).second && !mCache.hasTerrain(x, z))

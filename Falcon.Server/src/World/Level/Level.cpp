@@ -6,6 +6,7 @@
 #include "World/Level/Biome/BiomeRegistry.h"
 #include "World/Level/LevelGen/Biome/BiomeIds.h"
 #include "World/Level/LevelGen/DimensionFactory.h"
+#include "World/Level/LevelGen/GeneratorChunkSource.h"
 #include "World/Level/LevelGen/Overworld/Biome/ClimateAttributes.h"
 #include "World/Level/Particle/Particle.h"
 #include "World/Level/LightSystem.h"
@@ -1486,8 +1487,15 @@ LevelChunk *Level::peekChunkPtr(int32_t chunkX, int32_t chunkZ) {
         return memo.mChunk;
 
     auto it = mChunks.find(key);
-    if (it == mChunks.end())
-        return nullptr;
+    if (it == mChunks.end()) {
+        // a structure's neighbour is bare terrain, private to this placement and discarded with it
+        if (mStructureCentre == nullptr || mTerrainCache == nullptr
+            || std::abs((int64_t) chunkX - mStructureCentre->getX()) > 1
+            || std::abs((int64_t) chunkZ - mStructureCentre->getZ()) > 1)
+            return nullptr;
+
+        it = mChunks.emplace(key, mTerrainCache->terrain(chunkX, chunkZ)).first;
+    }
 
     // only a chunk found is remembered: one that is missing may load at any time
     memo.mLevel = this;

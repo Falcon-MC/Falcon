@@ -103,10 +103,33 @@ private:
         return (count + perWord - 1) / perWord;
     }
 
+    // doubling the width spreads the low and high halves into separate words
+    static uint32_t _spread(uint32_t value, uint32_t bits) {
+        value &= 0xffffu;
+        value = (value | (value << 8)) & 0x00ff00ffu;
+        if (bits < 8)
+            value = (value | (value << 4)) & 0x0f0f0f0fu;
+        if (bits < 4)
+            value = (value | (value << 2)) & 0x33333333u;
+        if (bits < 2)
+            value = (value | (value << 1)) & 0x55555555u;
+        return value;
+    }
+
     // word by word: generation widens sections often, a set() per index made it a hot spot
     void _widen(uint32_t widthLog2) {
         std::vector<uint32_t> wider(_wordCount(mCount, widthLog2), 0);
         const uint32_t oldBits = 1u << mWidthLog2;
+        if (widthLog2 == mWidthLog2 + 1 && wider.size() == 2 * mWords.size()) {
+            for (size_t i = 0; i < mWords.size(); ++i) {
+                wider[2 * i] = _spread(mWords[i], oldBits);
+                wider[2 * i + 1] = _spread(mWords[i] >> 16, oldBits);
+            }
+            mWords = std::move(wider);
+            mWidthLog2 = widthLog2;
+            return;
+        }
+
         const uint32_t oldMask = _mask(mWidthLog2);
         const size_t perOld = (size_t) 1 << (5 - mWidthLog2);
         const uint32_t newLog2 = 5 - widthLog2;

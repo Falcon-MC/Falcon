@@ -4013,7 +4013,8 @@ namespace {
         const float flatZ = vertical ? 0.0f : directionZ / horizontal;
         const float waveStep = PI * inverse;
 
-        std::vector<Sphere> spheres((size_t) ore.mCount);
+        thread_local std::vector<Sphere> spheres;
+        spheres.resize((size_t) ore.mCount);
         for (int32_t i = 0; i < ore.mCount; i++) {
             const float step = static_cast<float>(i);
             Sphere &sphere = spheres[(size_t) i];
@@ -4028,7 +4029,8 @@ namespace {
         }
 
         // spheres inside a later, larger one are dropped
-        std::vector<const Sphere *> kept;
+        thread_local std::vector<const Sphere *> kept;
+        kept.clear();
         float maxRadiusSquared = 0.0f;
         for (size_t i = 0; i < spheres.size(); i++) {
             const Sphere &sphere = spheres[i];

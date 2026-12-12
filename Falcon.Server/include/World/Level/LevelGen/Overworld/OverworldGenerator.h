@@ -36,6 +36,8 @@ public:
 
     void placeStructures(Level &level, LevelChunk &chunk, std::vector<GeneratedBlockChange> *overflow) const override;
 
+    bool canDeferStructureNeighbours() const override;
+
     void decorate(Level &level, LevelChunk &chunk, std::vector<GeneratedBlockChange> *overflow) const override;
 
     int64_t getSeed() const override {
