@@ -179,7 +179,8 @@ namespace {
         return registerCustomItemDefinition(source, &descriptor->item, components.get());
     }
 
-    int registerCustomBlock(FalconPlugin *source, const FalconCustomBlockDescriptor *descriptor) {
+    int registerCustomBlockDefinition(FalconPlugin *source, const FalconCustomBlockDescriptor *descriptor,
+                                      const json::Value *components) {
         LoadedPlugin *owner = plugin(source);
         if (owner == nullptr || descriptor == nullptr)
             return 0;
@@ -204,6 +205,7 @@ namespace {
             definition.mHasFriction = true;
         }
         definition.mLightEmission = descriptor->lightEmission > 15 ? 15 : (int32_t) descriptor->lightEmission;
+        CustomContentRegistry::readBlockComponents(definition, components);
 
         ServerNetworkHandler &server = PluginApiHelpers::owner();
         const CustomBlockDefinition *stored = CustomContentRegistry::getInstance().registerBlock(
@@ -222,6 +224,27 @@ namespace {
         PluginContentRegistry::getInstance().addBlock(
                 Block(stored->mNetworkHash, stored->mIdentifier, stored->mDisplayName, Tag::ofCompound()), entry);
         return 1;
+    }
+
+    int registerCustomBlock(FalconPlugin *source, const FalconCustomBlockDescriptor *descriptor) {
+        return registerCustomBlockDefinition(source, descriptor, nullptr);
+    }
+
+    int registerCustomBlockWithComponents(FalconPlugin *source, const FalconCustomBlockDescriptorV2 *descriptor) {
+        if (descriptor == nullptr)
+            return 0;
+        if (descriptor->componentsSize == 0)
+            return registerCustomBlock(source, &descriptor->block);
+        if (descriptor->components == nullptr
+            || descriptor->componentsSize > FALCON_CUSTOM_BLOCK_COMPONENTS_MAX_BYTES)
+            return 0;
+
+        const std::string text(descriptor->components, descriptor->componentsSize);
+        const auto components = json::parse(text);
+        if (components == nullptr || !components->isObject())
+            return 0;
+
+        return registerCustomBlockDefinition(source, &descriptor->block, components.get());
     }
 
     int registerCustomEntity(FalconPlugin *source, const FalconCustomEntityDescriptor *descriptor) {
@@ -263,6 +286,7 @@ void PluginServerApi::fillContent(FalconServerApi &api) {
     api.registerCustomItem = FALCON_API_GUARD(registerCustomItem);
     api.registerCustomItemWithComponents = FALCON_API_GUARD(registerCustomItemWithComponents);
     api.registerCustomBlock = FALCON_API_GUARD(registerCustomBlock);
+    api.registerCustomBlockWithComponents = FALCON_API_GUARD(registerCustomBlockWithComponents);
     api.registerCustomEntity = FALCON_API_GUARD(registerCustomEntity);
     api.resourcePacksReplace = FALCON_API_GUARD(resourcePacksReplace);
     api.eventResourcePackCount = FALCON_API_GUARD(eventResourcePackCount);

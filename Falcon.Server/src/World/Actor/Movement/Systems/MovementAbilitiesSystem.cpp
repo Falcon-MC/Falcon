@@ -12,6 +12,7 @@ void MovementAbilitiesSystem::tick(PlayerMovementContext &context) {
     abilities.gameType = context.player.getGameType();
     abilities.spectator = abilities.gameType == (int32_t) GameType::Spectator;
     abilities.flying = context.player.isFlying() || abilities.spectator;
+    abilities.flySpeed = context.player.getFlySpeed();
     const bool mayFly = abilities.spectator || abilities.gameType == (int32_t) GameType::Creative;
     const bool stopsFlight = input(context.input.getPacket(), PlayerAuthInputData::StopFlying);
     const bool startsFlight = !stopsFlight && mayFly && input(context.input.getPacket(), PlayerAuthInputData::StartFlying);

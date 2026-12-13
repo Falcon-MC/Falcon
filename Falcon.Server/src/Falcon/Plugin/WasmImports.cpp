@@ -469,6 +469,49 @@ namespace {
         call.resultS32(api().registerCustomItemWithComponents(self(call), &extended) != 0);
     }
 
+    // the custom-block record: 76 bytes in the canonical ABI
+    void registerCustomBlock(Call &call, const uint8_t *record, const std::string *components) {
+        auto field = [&record](size_t offset) {
+            uint32_t value = 0;
+            std::memcpy(&value, record + offset, 4);
+            return value;
+        };
+        auto real = [&record](size_t offset) {
+            float value = 0.0f;
+            std::memcpy(&value, record + offset, 4);
+            return value;
+        };
+
+        std::string identifier;
+        std::string displayName;
+        std::string texture;
+        std::string category;
+        std::string drop;
+        bool hasDrop = false;
+        Binding *binding = nullptr;
+        if (!call.readString(field(0), field(4), identifier) || !call.readString(field(8), field(12), displayName)
+            || !call.readString(field(16), field(20), texture)
+            || !call.readString(field(24), field(28), category) || !call.option(record[48], hasDrop)
+            || (hasDrop && !call.readString(field(52), field(56), drop)) || !finite(call, real(32))
+            || !finite(call, real(36)) || !finite(call, real(44))
+            || !contentCallbacks(call, record[60], field(64), record[68], field(72), binding))
+            return;
+
+        const FalconCustomBlockDescriptor descriptor{
+                identifier.c_str(), displayName.c_str(), texture.c_str(), category.c_str(), real(32),
+                real(36), field(40), real(44), hasDrop ? drop.c_str() : nullptr,
+                binding->mHasFirst ? &runBlockInteract : nullptr,
+                binding->mHasSecond ? &runBlockBreak : nullptr, binding};
+        if (components == nullptr) {
+            call.resultS32(api().registerCustomBlock(self(call), &descriptor) != 0);
+            return;
+        }
+
+        const FalconCustomBlockDescriptorV2 extended{
+                descriptor, components->data(), (uint32_t) components->size()};
+        call.resultS32(api().registerCustomBlockWithComponents(self(call), &extended) != 0);
+    }
+
     std::vector<WasmImports::Definition> build() {
         return {
                 {"server", "server-block-network-id", "iiiii:i", [](Call &call) {
@@ -2702,43 +2745,28 @@ namespace {
                     registerCustomItem(call, fields, &components);
                 }},
                 {"content", "register-custom-block", "i:i", [](Call &call) {
-                    const uint32_t address = call.u32(0);
                     uint8_t record[76];
-                    if (!call.read(address, record, sizeof(record)))
+                    if (!call.read(call.u32(0), record, sizeof(record)))
                         return;
-
-                    auto field = [&record](size_t offset) {
-                        uint32_t value = 0;
-                        std::memcpy(&value, record + offset, 4);
-                        return value;
-                    };
-                    auto real = [&record](size_t offset) {
-                        float value = 0.0f;
-                        std::memcpy(&value, record + offset, 4);
-                        return value;
-                    };
-
-                    std::string identifier;
-                    std::string displayName;
-                    std::string texture;
-                    std::string category;
-                    std::string drop;
-                    bool hasDrop = false;
-                    Binding *binding = nullptr;
-                    if (!call.readString(field(0), field(4), identifier) || !call.readString(field(8), field(12), displayName)
-                        || !call.readString(field(16), field(20), texture)
-                        || !call.readString(field(24), field(28), category) || !call.option(record[48], hasDrop)
-                        || (hasDrop && !call.readString(field(52), field(56), drop)) || !finite(call, real(32))
-                        || !finite(call, real(36)) || !finite(call, real(44))
-                        || !contentCallbacks(call, record[60], field(64), record[68], field(72), binding))
+                    registerCustomBlock(call, record, nullptr);
+                }},
+                {"content", "register-custom-block-with-components", "i:i", [](Call &call) {
+                    // the block record, then the components string at 76
+                    uint8_t record[84];
+                    if (!call.read(call.u32(0), record, sizeof(record)))
                         return;
-
-                    const FalconCustomBlockDescriptor descriptor{
-                            identifier.c_str(), displayName.c_str(), texture.c_str(), category.c_str(), real(32),
-                            real(36), field(40), real(44), hasDrop ? drop.c_str() : nullptr,
-                            binding->mHasFirst ? &runBlockInteract : nullptr,
-                            binding->mHasSecond ? &runBlockBreak : nullptr, binding};
-                    call.resultS32(api().registerCustomBlock(self(call), &descriptor) != 0);
+                    uint32_t address = 0;
+                    uint32_t size = 0;
+                    std::memcpy(&address, record + 76, sizeof(address));
+                    std::memcpy(&size, record + 80, sizeof(size));
+                    if (size > FALCON_CUSTOM_BLOCK_COMPONENTS_MAX_BYTES) {
+                        call.resultS32(0);
+                        return;
+                    }
+                    std::string components;
+                    if (!call.readString(address, size, components))
+                        return;
+                    registerCustomBlock(call, record, &components);
                 }},
                 {"recipes", "register-recipe", "iiiiiiiiii:i", [](Call &call) {
                     std::string identifier;
@@ -2794,6 +2822,16 @@ namespace {
                 {"players", "player-set-flying", "Ii:", [](Call &call) {
                     if (FalconPlayer *target = player(call.u64(0)))
                         api().playerSetFlying(target, call.flag(1) ? 1 : 0);
+                }},
+                {"players", "player-fly-speed", "I:f", [](Call &call) {
+                    FalconPlayer *target = player(call.u64(0));
+                    call.resultF32(target == nullptr ? 0.0f : api().playerFlySpeed(target));
+                }},
+                {"players", "player-set-fly-speed", "If:i", [](Call &call) {
+                    FalconPlayer *target = player(call.u64(0));
+                    if (!finite(call, call.f32(1)))
+                        return;
+                    call.resultS32(target != nullptr && api().playerSetFlySpeed(target, call.f32(1)) != 0);
                 }},
                 {"players", "player-set-visible-to", "IIi:", [](Call &call) {
                     FalconPlayer *target = player(call.u64(0));

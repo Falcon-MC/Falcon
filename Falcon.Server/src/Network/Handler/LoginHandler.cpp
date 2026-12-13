@@ -930,7 +930,7 @@ PlayerAbilityData LoginHandler::buildAbilities(ServerNetworkHandler &owner, cons
     layer.mAbilitiesSet = abilitiesSet;
     layer.mAbilityValues = abilityValues;
     layer.mWalkSpeed = 0.1f;
-    layer.mFlySpeed = MovementPhysics::FLY_SPEED;
+    layer.mFlySpeed = player.getFlySpeed();
     layer.mVerticalFlySpeed = MovementPhysics::VERTICAL_FLY_SPEED;
 
     PlayerAbilityData data;

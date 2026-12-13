@@ -160,6 +160,14 @@ struct CustomBlockBox {
     std::string mVoxelShape;
 };
 
+// an item_specific_speeds entry of minecraft:destructible_by_mining: the hardness the client uses while the player
+// holds a matching item, the item named or found by one item tag
+struct CustomBlockItemSpeed {
+    std::string mItemName;
+    std::string mItemTag;
+    float mDestroySpeed = 0.0f;
+};
+
 struct CustomBlockDefinition {
     std::string mIdentifier;
     std::string mDisplayName;
@@ -178,6 +186,7 @@ struct CustomBlockDefinition {
     bool mHasDestroyTime = false;
     bool mHasExplosionResistance = false;
     bool mHasFriction = false;
+    std::vector<CustomBlockItemSpeed> mItemSpeeds;
     CustomBlockBox mCollision;
     CustomBlockBox mSelection;
     // format 1.26.70 or later under the Voxel Shapes experiment: minecraft:collision_box may name a voxel shape
@@ -330,6 +339,9 @@ public:
     const CustomItemDefinition *registerItem(const CustomItemDefinition &item, ItemDefinitionRegistry &items);
 
     static void readItemComponents(CustomItemDefinition &definition, const json::Value *components);
+
+    // a plugin block's behavior-pack components over the fields of its descriptor
+    static void readBlockComponents(CustomBlockDefinition &definition, const json::Value *components);
 
     const CustomBlockDefinition *registerBlock(const CustomBlockDefinition &block, ItemDefinitionRegistry &items,
                                                BlockDefinitionRegistry &blocks);

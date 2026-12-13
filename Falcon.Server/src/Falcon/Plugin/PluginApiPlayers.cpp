@@ -119,6 +119,20 @@ namespace {
             owner()._sendAbilities(value);
     }
 
+    float playerFlySpeed(FalconPlayer *target) {
+        return player(target)->getFlySpeed();
+    }
+
+    int playerSetFlySpeed(FalconPlayer *target, float speed) {
+        if (!std::isfinite(speed) || speed <= 0.0f)
+            return 0;
+        ServerPlayer &value = *player(target);
+        value.setFlySpeed(speed);
+        if (value.getLoginState() >= ServerPlayer::LoginState::StartGameSent)
+            owner()._sendAbilities(value);
+        return 1;
+    }
+
     int playerIsFlying(FalconPlayer *target) {
         return player(target)->isFlying();
     }
@@ -236,6 +250,8 @@ void PluginServerApi::fillPlayers(FalconServerApi &api) {
     api.playerIsSpawnedTo = FALCON_API_GUARD(playerIsSpawnedTo);
     api.playerAllowFlight = FALCON_API_GUARD(playerAllowFlight);
     api.playerSetAllowFlight = FALCON_API_GUARD(playerSetAllowFlight);
+    api.playerFlySpeed = FALCON_API_GUARD(playerFlySpeed);
+    api.playerSetFlySpeed = FALCON_API_GUARD(playerSetFlySpeed);
     api.playerIsFlying = FALCON_API_GUARD(playerIsFlying);
     api.playerSetFlying = FALCON_API_GUARD(playerSetFlying);
     api.playerScale = FALCON_API_GUARD(playerScale);

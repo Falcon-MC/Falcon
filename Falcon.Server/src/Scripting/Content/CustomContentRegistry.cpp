@@ -26,6 +26,7 @@
 #include <fstream>
 #include <limits>
 #include <memory>
+#include <regex>
 #include <sstream>
 #include <utility>
 
@@ -173,12 +174,60 @@ namespace {
         readVec3(value->get("size"), box.mSize);
     }
 
+    // an item_specific_speeds item: a name, {"name": ...}, or {"tags": "q.any_tag('one:tag')"} with a single tag
+    bool readItemSpeedItem(const json::Value *item, CustomBlockItemSpeed &speed) {
+        if (item == nullptr)
+            return false;
+        if (item->mType == json::Value::Type::String) {
+            speed.mItemName = item->mString;
+            return !speed.mItemName.empty();
+        }
+        if (!item->isObject())
+            return false;
+        if (const json::Value *name = item->get("name"); name != nullptr && name->mType == json::Value::Type::String) {
+            speed.mItemName = name->mString;
+            return !speed.mItemName.empty();
+        }
+        const json::Value *tags = item->get("tags");
+        if (tags == nullptr || tags->mType != json::Value::Type::String)
+            return false;
+        static const std::regex SINGLE_TAG(R"(^\s*(?:q|query)\.any_tag\(\s*'([^']+)'\s*\)\s*$)");
+        std::smatch match;
+        if (!std::regex_match(tags->mString, match, SINGLE_TAG))
+            return false;
+        speed.mItemTag = match[1].str();
+        return true;
+    }
+
     // the components the client draws and collides with; the block's own, then each permutation's over them
     void applyBlockComponents(const json::Value &components, CustomBlockDefinition &definition) {
         const json::Value *destructible = components.get("minecraft:destructible_by_mining");
-        if (destructible != nullptr && destructible->isObject() && destructible->get("seconds_to_destroy") != nullptr) {
-            definition.mDestroyTime = (float) destructible->get("seconds_to_destroy")->number(0.5);
-            definition.mHasDestroyTime = true;
+        if (destructible != nullptr && destructible->isObject()) {
+            // seconds_to_destroy is the name before format 1.26.70
+            const json::Value *time = destructible->get("base_time_to_destroy");
+            if (time == nullptr)
+                time = destructible->get("seconds_to_destroy");
+            if (time != nullptr) {
+                definition.mDestroyTime = (float) time->number(0.5);
+                definition.mHasDestroyTime = true;
+            }
+            const json::Value *speeds = destructible->get("item_specific_speeds");
+            if (speeds != nullptr && speeds->mType == json::Value::Type::Array) {
+                definition.mItemSpeeds.clear();
+                for (const auto &entry: speeds->mArray) {
+                    CustomBlockItemSpeed speed;
+                    if (entry == nullptr || !entry->isObject() || !readItemSpeedItem(entry->get("item"), speed)) {
+                        LOG_ERROR(LogAreaID::Script,
+                                  "An item_specific_speeds entry of \"%s\" needs an item name, or tags with a single "
+                                  "q.any_tag, the entry is skipped",
+                                  definition.mIdentifier.c_str());
+                        continue;
+                    }
+                    if (const json::Value *destroySpeed = entry->get("destroy_speed"); destroySpeed != nullptr)
+                        speed.mDestroySpeed = (float) destroySpeed->number(0.0);
+                    definition.mItemSpeeds.push_back(std::move(speed));
+                }
+            }
         }
 
         const json::Value *explosion = components.get("minecraft:destructible_by_explosion");
@@ -798,6 +847,11 @@ void CustomContentRegistry::_loadPackItems(const std::string &packPath, ItemDefi
 
         _registerItem(definition, items);
     }
+}
+
+void CustomContentRegistry::readBlockComponents(CustomBlockDefinition &definition, const json::Value *components) {
+    if (components != nullptr && components->isObject())
+        applyBlockComponents(*components, definition);
 }
 
 void CustomContentRegistry::readItemComponents(CustomItemDefinition &definition, const json::Value *components) {
@@ -1871,6 +1925,22 @@ namespace {
         // the client reads value as the block's hardness; base_time_to_destroy is only the behavior pack name
         Tag destructibleByMining = Tag::ofCompound();
         destructibleByMining.putFloat("value", block.mHasDestroyTime ? block.mDestroyTime : 0.0f);
+        // the hardness while holding a matching item, instead of value; each item as an item descriptor
+        if (!block.mItemSpeeds.empty()) {
+            Tag speeds = Tag::ofList(Tag::Type::Compound);
+            for (const CustomBlockItemSpeed &speed: block.mItemSpeeds) {
+                Tag item = Tag::ofCompound();
+                if (speed.mItemTag.empty())
+                    item.putString("Name", speed.mItemName);
+                else
+                    item.putString("ItemTag", speed.mItemTag);
+                Tag entry = Tag::ofCompound();
+                entry.put("item", item);
+                entry.putFloat("destroy_speed", speed.mDestroySpeed);
+                speeds.addToList(entry);
+            }
+            destructibleByMining.put("item_specific_speeds", speeds);
+        }
         components.put("minecraft:destructible_by_mining", destructibleByMining);
 
         Tag lightDampening = Tag::ofCompound();
