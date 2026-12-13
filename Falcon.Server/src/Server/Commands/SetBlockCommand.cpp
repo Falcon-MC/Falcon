@@ -9,6 +9,7 @@
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Types/ItemStack.h"
+#include "Scripting/Content/CustomContentRegistry.h"
 #include "World/Level/Block/BlockNames.h"
 
 #include <algorithm>
@@ -55,8 +56,15 @@ bool SetBlockCommand::resolveBlock(const std::string &name, BlockState &out) {
     registry.initialize();
 
     const Tag *states = registry.getDefaultStates(identifier);
-    if (states == nullptr)
-        return false;
+    if (states == nullptr) {
+        // the game takes a custom block wherever it takes a vanilla one
+        const CustomBlockDefinition *custom = CustomContentRegistry::getInstance().findBlock(identifier);
+        if (custom == nullptr)
+            return false;
+
+        out = BlockState(identifier, CustomContentRegistry::defaultStatesOf(*custom));
+        return true;
+    }
 
     out = BlockState(identifier, *states);
     return true;
