@@ -124,7 +124,7 @@ set(FALCON_PLUGIN_API_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(
     falcon_plugin_api
     GIT_REPOSITORY https://github.com/Falcon-MC/PluginAPI.git
-    GIT_TAG 23ebd5f2e12744b2c346272993bad498eccdc3ca
+    GIT_TAG 9ee0659a82a14fc3f1407554f910200401c724eb
     GIT_PROGRESS TRUE
 )
 FetchContent_MakeAvailable(falcon_plugin_api)
