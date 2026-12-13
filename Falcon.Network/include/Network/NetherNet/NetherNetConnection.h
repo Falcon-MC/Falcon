@@ -89,6 +89,9 @@ namespace nethernet {
         // the channels the peer opened, in the order it opened them: label, stream and protocol, a line each
         std::string getRemoteChannels() const;
 
+        // the largest message reassembled from its segments; a peer promising more is dropped
+        void setMaxInboundSize(size_t bytes);
+
         bool attachChannel(const std::shared_ptr<rtc::DataChannel> &channel);
 
         bool areChannelsReady() const;
@@ -130,6 +133,8 @@ namespace nethernet {
         std::condition_variable mIncomingSpace;
         ChannelState mChannels[(int) ChannelReliability::Count];
         std::deque<std::string> mIncoming;
+        size_t mIncomingBytes = 0;
+        size_t mMaxInboundSize;
         std::mutex mWriteMutex;
         bool mClosed;
         bool mStoppedReceiving = false;

@@ -2,6 +2,7 @@
 
 #include "Core/Debug/BedrockLog.h"
 #include "EntityDespawnJson.h"
+#include "World/Level/Level.h"
 #include "World/Level/Storage/BlockStateUpgrades.h"
 #include "SpawnRulesJson.h"
 
@@ -13,6 +14,51 @@
 
 namespace {
     const int32_t MAX_SPAWN_DISTANCE = 1024;
+
+    // the game's experimental nether spawning pack holds this one rule: in the nether, endermen only in the biomes
+    // tagged spawn_endermen, and warped forests with their own rule capped at 4 underground
+    const char *const NETHER_SPAWNING_BALANCE_RULES = R"JSON({
+  "minecraft:enderman": {
+    "population_control": "monster",
+    "conditions": [
+      {
+        "minecraft:spawns_on_surface": {},
+        "minecraft:spawns_underground": {},
+        "minecraft:brightness_filter": {"min": 0, "max": 7, "adjust_for_weather": true},
+        "minecraft:difficulty_filter": {"min": "easy", "max": "hard"},
+        "minecraft:weight": {"default": 10},
+        "minecraft:herd": {"min_size": 1, "max_size": 2},
+        "minecraft:biome_filter": {"test": "has_biome_tag", "operator": "==", "value": "monster"}
+      },
+      {
+        "minecraft:spawns_underground": {},
+        "minecraft:brightness_filter": {"min": 0, "max": 7, "adjust_for_weather": true},
+        "minecraft:difficulty_filter": {"min": "easy", "max": "hard"},
+        "minecraft:weight": {"default": 6},
+        "minecraft:herd": {"min_size": 1, "max_size": 1},
+        "minecraft:biome_filter": {"all_of": [
+          {"test": "has_biome_tag", "operator": "==", "value": "nether"},
+          {"test": "has_biome_tag", "operator": "==", "value": "spawn_endermen"},
+          {"test": "has_biome_tag", "operator": "!=", "value": "warped_forest"}
+        ]}
+      },
+      {
+        "minecraft:spawns_underground": {},
+        "minecraft:difficulty_filter": {"min": "easy", "max": "hard"},
+        "minecraft:weight": {"default": 10},
+        "minecraft:herd": {"min_size": 1, "max_size": 1},
+        "minecraft:density_limit": {"surface": 0, "underground": 4},
+        "minecraft:biome_filter": {"test": "has_biome_tag", "operator": "==", "value": "warped_forest"}
+      },
+      {
+        "minecraft:spawns_on_surface": {},
+        "minecraft:weight": {"default": 10},
+        "minecraft:herd": {"min_size": 4, "max_size": 4},
+        "minecraft:biome_filter": [{"test": "has_biome_tag", "operator": "==", "value": "the_end"}]
+      }
+    ]
+  }
+})JSON";
 
     const std::vector<std::string> UNSUPPORTED_COMPONENTS = {"minecraft:delay_filter", "minecraft:mob_event_filter",
                                                              "minecraft:player_in_village_filter"};
@@ -158,6 +204,17 @@ namespace {
         return result;
     }
 
+    SpawnRule readRule(const std::string &identifier, const json::Value &entry) {
+        SpawnRule rule;
+        rule.mIdentifier = identifier;
+        rule.mPopulation = entry.get("population_control") != nullptr ? entry.get("population_control")->string() : "";
+        if (const json::Value *conditions = entry.get("conditions")) {
+            for (const std::unique_ptr<json::Value> &condition: conditions->mArray)
+                rule.mConditions.push_back(readCondition(*condition));
+        }
+        return rule;
+    }
+
     DespawnRule readDespawn(const json::Value &component) {
         DespawnRule rule;
         if (const json::Value *distance = component.get("despawn_from_distance")) {
@@ -184,6 +241,26 @@ std::vector<SpawnRule> &SpawnRules::_rules() {
     return rules;
 }
 
+std::vector<SpawnRule> &SpawnRules::_netherBalanceOverrides() {
+    static std::vector<SpawnRule> overrides;
+    return overrides;
+}
+
+std::vector<SpawnRule> &SpawnRules::_netherBalanceRules() {
+    static std::vector<SpawnRule> rules;
+    return rules;
+}
+
+bool &SpawnRules::_netherBalanceStale() {
+    static bool stale = true;
+    return stale;
+}
+
+std::unordered_set<std::string> &SpawnRules::_packIdentifiers() {
+    static std::unordered_set<std::string> identifiers;
+    return identifiers;
+}
+
 std::unordered_map<std::string, std::string> &SpawnRules::_populations() {
     static std::unordered_map<std::string, std::string> populations;
     return populations;
@@ -198,6 +275,9 @@ void SpawnRules::initialize() {
     _rules().clear();
     _populations().clear();
     _despawnRules().clear();
+    _netherBalanceOverrides().clear();
+    _packIdentifiers().clear();
+    _netherBalanceStale() = true;
 
     const std::unique_ptr<json::Value> rules = json::parse(FalconSpawnData::kSpawnRulesJson);
     if (rules == nullptr || !rules->isObject()) {
@@ -206,18 +286,15 @@ void SpawnRules::initialize() {
     }
 
     for (const std::string &identifier: rules->mKeys) {
-        const json::Value &entry = *rules->mObject.at(identifier);
-
-        SpawnRule rule;
-        rule.mIdentifier = identifier;
-        rule.mPopulation = entry.get("population_control") != nullptr ? entry.get("population_control")->string() : "";
-        if (const json::Value *conditions = entry.get("conditions")) {
-            for (const std::unique_ptr<json::Value> &condition: conditions->mArray)
-                rule.mConditions.push_back(readCondition(*condition));
-        }
-
+        SpawnRule rule = readRule(identifier, *rules->mObject.at(identifier));
         _populations()[identifier] = rule.mPopulation;
         _rules().push_back(std::move(rule));
+    }
+
+    const std::unique_ptr<json::Value> balance = json::parse(NETHER_SPAWNING_BALANCE_RULES);
+    if (balance != nullptr && balance->isObject()) {
+        for (const std::string &identifier: balance->mKeys)
+            _netherBalanceOverrides().push_back(readRule(identifier, *balance->mObject.at(identifier)));
     }
 
     const std::unique_ptr<json::Value> despawns = json::parse(FalconSpawnData::kEntityDespawnJson);
@@ -281,6 +358,8 @@ void SpawnRules::addPack(const std::string &packRoot) {
             return candidate.mIdentifier == rule.mIdentifier;
         });
         _populations()[rule.mIdentifier] = rule.mPopulation;
+        _packIdentifiers().insert(rule.mIdentifier);
+        _netherBalanceStale() = true;
         if (existing == rules.end())
             rules.push_back(std::move(rule));
         else
@@ -290,6 +369,29 @@ void SpawnRules::addPack(const std::string &packRoot) {
 
 const std::vector<SpawnRule> &SpawnRules::getRules() {
     return _rules();
+}
+
+const std::vector<SpawnRule> &SpawnRules::getRules(const Level &level) {
+    if (!level.hasExperiment(NETHER_SPAWNING_BALANCE))
+        return _rules();
+
+    if (_netherBalanceStale()) {
+        std::vector<SpawnRule> &rules = _netherBalanceRules();
+        rules = _rules();
+        for (const SpawnRule &override: _netherBalanceOverrides()) {
+            if (_packIdentifiers().count(override.mIdentifier) != 0)
+                continue;
+            const auto existing = std::find_if(rules.begin(), rules.end(), [&](const SpawnRule &candidate) {
+                return candidate.mIdentifier == override.mIdentifier;
+            });
+            if (existing == rules.end())
+                rules.push_back(override);
+            else
+                *existing = override;
+        }
+        _netherBalanceStale() = false;
+    }
+    return _netherBalanceRules();
 }
 
 const std::string &SpawnRules::getPopulation(const std::string &identifier) {

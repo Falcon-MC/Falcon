@@ -746,6 +746,23 @@ std::string LevelStorage::_makeActorStorageId(int64_t uniqueId) {
     return id;
 }
 
+namespace {
+    // a tag that cannot be written is left out: the rest of the chunk, and of the batch it is part of, still saves
+    bool encodeStoredTag(const Tag &tag, std::string &out, const char *kind, int32_t chunkX, int32_t chunkZ) {
+        BinaryStream stream;
+        try {
+            NbtIo::writeTag(stream, tag, NbtVariant::LittleEndian);
+        } catch (const std::exception &exception) {
+            LOG_ERROR(LogAreaID::Server, "Could not encode %s in chunk %d %d, it is not saved: %s", kind, chunkX, chunkZ,
+                      exception.what());
+            return false;
+        }
+
+        out = stream.getBuffer();
+        return true;
+    }
+}
+
 bool LevelStorage::saveEntities(int32_t chunkX, int32_t chunkZ, const std::vector<Tag> &entities) {
     if (mDb == nullptr)
         return false;
@@ -760,9 +777,10 @@ bool LevelStorage::saveEntities(int32_t chunkX, int32_t chunkZ, const std::vecto
         }
 
         const std::string storageId = _makeActorStorageId(entity.getLong(ACTOR_UNIQUE_ID_TAG));
-        BinaryStream stream;
-        NbtIo::writeTag(stream, entity, NbtVariant::LittleEndian);
-        batch.Put(ACTOR_PREFIX + storageId, stream.getBuffer());
+        std::string encoded;
+        if (!encodeStoredTag(entity, encoded, "an entity", chunkX, chunkZ))
+            continue;
+        batch.Put(ACTOR_PREFIX + storageId, encoded);
         digest += storageId;
     }
 
@@ -806,9 +824,10 @@ bool LevelStorage::appendEntities(int32_t chunkX, int32_t chunkZ, const std::vec
         }
 
         const std::string storageId = _makeActorStorageId(entity.getLong(ACTOR_UNIQUE_ID_TAG));
-        BinaryStream stream;
-        NbtIo::writeTag(stream, entity, NbtVariant::LittleEndian);
-        batch.Put(ACTOR_PREFIX + storageId, stream.getBuffer());
+        std::string encoded;
+        if (!encodeStoredTag(entity, encoded, "an entity", chunkX, chunkZ))
+            continue;
+        batch.Put(ACTOR_PREFIX + storageId, encoded);
 
         bool listed = false;
         for (size_t offset = 0; offset + ACTOR_STORAGE_ID_SIZE <= digest.size() && !listed;
@@ -910,10 +929,13 @@ bool LevelStorage::saveBlockEntities(int32_t chunkX, int32_t chunkZ, const std::
             return true;
         }
 
-        BinaryStream stream;
-        for (const Tag &blockEntity: blockEntities)
-            NbtIo::writeTag(stream, blockEntity, NbtVariant::LittleEndian);
-        mBatch->Put(key, stream.getBuffer());
+        std::string stored;
+        for (const Tag &blockEntity: blockEntities) {
+            std::string encoded;
+            if (encodeStoredTag(blockEntity, encoded, "a block entity", chunkX, chunkZ))
+                stored += encoded;
+        }
+        mBatch->Put(key, stored);
         return true;
     }
 
@@ -922,11 +944,14 @@ bool LevelStorage::saveBlockEntities(int32_t chunkX, int32_t chunkZ, const std::
         return _recordWrite(status.ok() || status.IsNotFound());
     }
 
-    BinaryStream stream;
-    for (const Tag &blockEntity: blockEntities)
-        NbtIo::writeTag(stream, blockEntity, NbtVariant::LittleEndian);
+    std::string stored;
+    for (const Tag &blockEntity: blockEntities) {
+        std::string encoded;
+        if (encodeStoredTag(blockEntity, encoded, "a block entity", chunkX, chunkZ))
+            stored += encoded;
+    }
 
-    const leveldb::Status status = dbPut(*mDb, leveldb::WriteOptions(), key, stream.getBuffer());
+    const leveldb::Status status = dbPut(*mDb, leveldb::WriteOptions(), key, stored);
     if (!status.ok()) {
         _recordWrite(false);
         LOG_WARN(LogAreaID::Server, "Could not save block entities for chunk %d %d: %s", chunkX, chunkZ,
@@ -1260,7 +1285,7 @@ void LevelStorage::writeLevelDat(const std::string &levelName, int32_t spawnX, i
     data.putLong("Time", time);
     data.putLong("currentTick", worldTick);
     data.putInt("StorageVersion", 10);
-    data.putInt("NetworkVersion", 2225);
+    data.putInt("NetworkVersion", 2259);
     data.putByte("bonusChestEnabled", bonusChestEnabled ? 1 : 0);
     data.putByte("bonusChestSpawned", bonusChestSpawned ? 1 : 0);
     data.putInt("limitedWorldOriginX", spawnX);

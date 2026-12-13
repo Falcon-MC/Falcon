@@ -127,6 +127,8 @@ struct CustomItemDefinition {
     ArmorSlot mWearableSlot = ArmorSlot::None;
     int32_t mProtection = 0;
     bool mHidesPlayerLocation = false;
+    // minecraft:damage_absorption: the cause names a worn item takes the hits of, "all" for every cause
+    std::vector<std::string> mAbsorbableCauses;
     std::vector<CustomComponentUse> mCustomComponents;
     bool mHasDigger = false;
     bool mDiggerUseEfficiency = false;
@@ -154,6 +156,8 @@ struct CustomBlockBox {
     bool mEnabled = true;
     float mOrigin[3] = {-8.0f, 0.0f, -8.0f};
     float mSize[3] = {16.0f, 16.0f, 16.0f};
+    // a named voxel shape in place of the box; its boxes replace origin and size
+    std::string mVoxelShape;
 };
 
 struct CustomBlockDefinition {
@@ -176,6 +180,8 @@ struct CustomBlockDefinition {
     bool mHasFriction = false;
     CustomBlockBox mCollision;
     CustomBlockBox mSelection;
+    // format 1.26.70 or later under the Voxel Shapes experiment: minecraft:collision_box may name a voxel shape
+    bool mVoxelShapeCollision = false;
     BlockPlacementFilter mPlacementFilter;
     std::vector<CustomComponentUse> mCustomComponents;
     std::vector<CustomBlockStateValues> mStates;
@@ -186,6 +192,7 @@ struct CustomBlockDefinition {
     int32_t mTickMax = 10;
     bool mRedstoneConsumer = false;
     int32_t mRedstoneMinPower = 0;
+    bool mJukeboxPlaylistSource = false;
     bool mEntityFallOn = false;
     float mMinFallDistance = 0.0f;
     // minecraft:instrument_sound: up and down faces to a note sound
@@ -196,6 +203,9 @@ struct CustomBlockDefinition {
     // minecraft:vibration_properties, both optional and false by default
     bool mCanDampenVibrations = false;
     bool mCanOccludeVibrations = false;
+    // minecraft:climbable: climbing where the feet are, and a sneaking player holding still there
+    bool mCanClimb = false;
+    bool mCanHoldPositionWhileSneaking = false;
     // minecraft:block_entity: the block keeps a data-driven block actor
     bool mBlockEntity = false;
     // its dynamic_properties: scripts may add dynamic properties to the block
@@ -312,6 +322,11 @@ public:
         mUpcomingCreatorFeatures = enabled;
     }
 
+    // the world's Voxel Shapes experiment, read before the packs load
+    void setVoxelShapes(bool enabled) {
+        mVoxelShapes = enabled;
+    }
+
     const CustomItemDefinition *registerItem(const CustomItemDefinition &item, ItemDefinitionRegistry &items);
 
     static void readItemComponents(CustomItemDefinition &definition, const json::Value *components);
@@ -370,6 +385,7 @@ private:
     std::vector<BlockPropertyData> mBlockProperties;
     std::unordered_map<std::string, uint8_t> mNeighborListeners;
     bool mUpcomingCreatorFeatures = false;
+    bool mVoxelShapes = false;
     bool mFrozen = false;
     bool mItemsFrozen = false;
 };

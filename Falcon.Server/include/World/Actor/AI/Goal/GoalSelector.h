@@ -14,7 +14,23 @@ namespace GoalSelectorSystem {
 
 class GoalSelector {
 public:
-    void addGoal(int32_t priority, std::unique_ptr<Goal> goal);
+    // what the behavior goals read from the mob besides their own component: a goal built from the same component
+    // with the same inputs is the same goal
+    struct BuildInputs {
+        float mMovementSpeed = 0.0f;
+        float mFollowRange = 0.0f;
+        const json::Value *mAttack = nullptr;
+        const json::Value *mHome = nullptr;
+
+        bool operator==(const BuildInputs &other) const = default;
+    };
+
+    // component: the behavior the goal was built from, if any
+    void addGoal(int32_t priority, std::unique_ptr<Goal> goal, const json::Value *component = nullptr);
+
+    void setBuildInputs(const BuildInputs &inputs) {
+        mBuildInputs = inputs;
+    }
 
     bool isEmpty() const {
         return mGoals.empty();
@@ -38,6 +54,7 @@ private:
     struct PrioritizedGoal {
         int32_t mPriority;
         std::unique_ptr<Goal> mGoal;
+        const json::Value *mComponent = nullptr;
         bool mRunning = false;
         bool mPendingStart = false;
     };
@@ -51,5 +68,6 @@ private:
     static void _stop(ServerNetworkHandler &owner, MobActor &mob, PrioritizedGoal &goal);
 
     std::vector<PrioritizedGoal> mGoals;
+    BuildInputs mBuildInputs;
     bool mKeepsAfloat = false;
 };

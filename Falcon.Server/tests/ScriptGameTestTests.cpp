@@ -251,7 +251,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         spreaderSaves();
         const std::filesystem::path packs = directory / "packs";
         writePack(packs, "gametest",
-                  "{\"module_name\": \"@minecraft/server\", \"version\": \"2.12.0-beta\"},"
+                  "{\"module_name\": \"@minecraft/server\", \"version\": \"2.13.0-beta\"},"
                   " {\"module_name\": \"@minecraft/server-gametest\", \"version\": \"1.0.0-beta\"},"
                   " {\"module_name\": \"@minecraft/common\", \"version\": \"1.3.0\"}",
                   GAMETEST);

@@ -337,13 +337,16 @@ void McStructure::place(ServerNetworkHandler &owner, Level &level, const Vector3
         const int64_t layerCells = (int64_t) mSize.x * mSize.z;
         const int64_t cells = options.mCellOrder == nullptr ? layerCells * mSize.y : (int64_t) options.mCellOrder->size();
         const int64_t end = std::min(options.mToCell, cells);
+        const BlockState structureVoid(BlockNames::STRUCTURE_VOID);
         for (int64_t index = std::max<int64_t>(0, options.mFromCell); index < end; ++index) {
             const int64_t cell = options.mCellOrder == nullptr ? index : (*options.mCellOrder)[(size_t) index];
             const int64_t inLayer = cell % layerCells;
             const Vector3i local((int32_t) (inLayer / mSize.z), (int32_t) (cell / layerCells),
                                  (int32_t) (inLayer % mSize.z));
             const BlockState *state = getBlock(local);
-            if (state == nullptr || state->mName == BlockNames::STRUCTURE_VOID
+            if (state == nullptr && options.mKeepStructureVoid)
+                state = &structureVoid;
+            if (state == nullptr || (state->mName == BlockNames::STRUCTURE_VOID && !options.mKeepStructureVoid)
                 || !_kept(_index(local), integrity, options.mSeed))
                 continue;
             const Vector3i offset = transform(local, options);

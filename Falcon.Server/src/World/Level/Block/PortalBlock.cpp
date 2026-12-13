@@ -126,7 +126,7 @@ void PortalBlock::onActorInside(ServerNetworkHandler &owner, Actor &actor, const
     const DimensionType target = current == DimensionType::Overworld ? DimensionType::Nether : DimensionType::Overworld;
     Level &destination = owner.getWorldOf(level).getLevel(target);
 
-    auto &search = actor._portalState().mSearch;
+    auto &search = actor.mPortalSearch;
     if (search != nullptr && (search->mWorldId != level.getWorldId() || search->mSourceDimension != current))
         search.reset();
 
@@ -210,7 +210,7 @@ void PortalBlock::onActorInside(ServerNetworkHandler &owner, Actor &actor, const
 
     actor.setPortalTicks(0);
     actor.setPortalCooldown(PORTAL_COOLDOWN_TICKS);
-    owner.changeActorLevel(actor, destination, arrival);
+    owner.changeActorLevel(actor, destination, arrival, DimensionChangeCause::Portal);
 }
 
 void PortalBlock::spawnPortal(Level &level, const Vector3i &position, ServerNetworkHandler *owner) {

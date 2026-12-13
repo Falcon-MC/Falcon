@@ -61,6 +61,7 @@
 #include "World/Actor/AI/Goal/MoveIndoorsGoal.h"
 #include "World/Actor/AI/Goal/MoveToBlockGoal.h"
 #include "World/Actor/AI/Goal/MoveToRandomBlockGoal.h"
+#include "World/Actor/AI/Goal/MoveToLandGoal.h"
 #include "World/Actor/AI/Goal/MoveToLiquidGoal.h"
 #include "World/Actor/AI/Goal/MoveToVillageGoal.h"
 #include "World/Actor/AI/Goal/MoveThroughVillageGoal.h"
@@ -84,6 +85,7 @@
 #include "World/Actor/AI/Goal/PlayerRideTamedGoal.h"
 #include "World/Actor/AI/Goal/RaidGardenGoal.h"
 #include "World/Actor/AI/Goal/RamAttackGoal.h"
+#include "World/Actor/AI/Goal/RandomGroundPosition.h"
 #include "World/Actor/AI/Goal/RandomHoverGoal.h"
 #include "World/Actor/AI/Goal/RandomLookAroundAndSitGoal.h"
 #include "World/Actor/AI/Goal/RandomLookAroundGoal.h"
@@ -310,6 +312,12 @@ namespace {
     const float BOOKSHELF_DEFAULT_COUNT = 10.0f;
     const float BOOKSHELF_DEFAULT_HEIGHT = 1.0f;
     const int32_t BOOKSHELF_GIVE_UP_TICKS = 160;
+    // the move_to_land definition defaults
+    const float LAND_DEFAULT_HEIGHT = 1.0f;
+    const float LAND_DEFAULT_COUNT = 10.0f;
+    const float LAND_DEFAULT_GOAL_RADIUS = 0.5f;
+    // the definition's 8 s wait after a stuck walk
+    const int32_t LAND_GIVE_UP_TICKS = 160;
     // the trade_interest definition defaults
     const float TRADE_INTEREST_DEFAULT_SECONDS = 45.0f;
     const float TRADE_INTEREST_DEFAULT_REMOVE_SECONDS = 1.0f;
@@ -792,6 +800,8 @@ namespace {
 
 void BehaviorGoals::build(MobActor &mob, GoalSelector &selector) {
     const std::string prefix = BEHAVIOR_PREFIX;
+    selector.setBuildInputs({mob.getMovementSpeed(), mob.getFollowRange(), mob.getComponent("minecraft:attack"),
+                             mob.getComponent(HOME_COMPONENT)});
 
     for (const auto &entry: mob.getComponents()) {
         if (entry.first.rfind(prefix, 0) != 0 || entry.second == nullptr)
@@ -799,7 +809,7 @@ void BehaviorGoals::build(MobActor &mob, GoalSelector &selector) {
 
         std::unique_ptr<Goal> goal = _create(mob, entry.first.substr(prefix.size()), *entry.second);
         if (goal != nullptr)
-            selector.addGoal((int32_t) numberOf(*entry.second, "priority", 0.0f), std::move(goal));
+            selector.addGoal((int32_t) numberOf(*entry.second, "priority", 0.0f), std::move(goal), entry.second);
     }
 
     if (mob.getComponent(HOME_COMPONENT) != nullptr && !mob.hasHome())
@@ -1228,8 +1238,12 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         return std::make_unique<TakeBlockGoal>(std::move(settings));
     }
 
-    if (behavior == "swell")
-        return std::make_unique<SwellGoal>();
+    if (behavior == "swell") {
+        SwellGoal::Settings settings;
+        settings.mStartDistance = numberOf(component, "start_distance", settings.mStartDistance);
+        settings.mStopDistance = numberOf(component, "stop_distance", settings.mStopDistance);
+        return std::make_unique<SwellGoal>(settings);
+    }
 
     if (behavior == "random_look_around")
         return std::make_unique<RandomLookAroundGoal>();
@@ -1518,11 +1532,21 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         return std::make_unique<SwimIdleGoal>(secondsToTicks(numberOf(component, "idle_time", SWIM_IDLE_DEFAULT_TIME)),
                                               numberOf(component, "success_rate", SWIM_IDLE_DEFAULT_RATE));
 
-    if (behavior == "move_to_water" || behavior == "move_to_land")
+    if (behavior == "move_to_water")
         return std::make_unique<MoveToWaterGoal>(speed, (int32_t) numberOf(component, "search_range", 0.0f),
                                                  (int32_t) numberOf(component, "search_height", 0.0f),
-                                                 numberOf(component, "goal_radius", PICKUP_DEFAULT_GOAL_RADIUS),
-                                                 behavior == "move_to_water");
+                                                 numberOf(component, "goal_radius", PICKUP_DEFAULT_GOAL_RADIUS));
+
+    if (behavior == "move_to_land") {
+        BaseMoveToBlockGoal::Settings settings;
+        settings.mSpeed = speed;
+        settings.mSearchRange = (int32_t) numberOf(component, "search_range", 0.0f);
+        settings.mSearchHeight = (int32_t) numberOf(component, "search_height", LAND_DEFAULT_HEIGHT);
+        settings.mSearchCount = (int32_t) numberOf(component, "search_count", LAND_DEFAULT_COUNT);
+        settings.mGoalRadius = numberOf(component, "goal_radius", LAND_DEFAULT_GOAL_RADIUS);
+        settings.mGiveUpTicks = LAND_GIVE_UP_TICKS;
+        return std::make_unique<MoveToLandGoal>(settings);
+    }
 
     if (behavior == "move_to_liquid") {
         // the game's own search scans the box nearest first: search_count stays unused
@@ -1910,6 +1934,8 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         move.mSearchRange = (int32_t) std::clamp(numberOf(component, "search_range_xz", 0.0f), 0.0f, 64.0f);
         move.mSearchHeight = (int32_t) std::clamp(numberOf(component, "search_range_y", 0.0f), 0.0f, 32.0f);
         move.mSearchCount = (int32_t) std::clamp(numberOf(component, "find_valid_position_retries", 1.0f), 1.0f, 32.0f);
+        // the game's dig search is its own: each retry tries up to ten positions
+        move.mSampleRolls = RandomGroundPosition::DEFAULT_ATTEMPTS;
         move.mGoalRadius = std::clamp(numberOf(component, "goal_radius", 2.0f), 0.25f, 4.0f);
 
         SearchAndDigGoal::DigSettings dig;
@@ -2015,12 +2041,15 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
 
     const int32_t timerFlag = timerFlagIndex(behavior);
     if (timerFlag >= 0) {
+        // absent: on_end keeps running on interruption as before the field existed
+        const json::Value *onEndWhenInterrupted = component.get("trigger_on_end_when_interrupted");
         return std::make_unique<TimerFlagGoal>(
                 TIMER_FLAGS[timerFlag], rangeTicks(component, "duration_range", "min", TIMER_FLAG_DEFAULT_DURATION),
                 rangeTicks(component, "duration_range", "max", TIMER_FLAG_DEFAULT_DURATION),
                 rangeTicks(component, "cooldown_range", "min", TIMER_FLAG_DEFAULT_COOLDOWN),
                 rangeTicks(component, "cooldown_range", "max", TIMER_FLAG_DEFAULT_COOLDOWN),
-                triggerOf(component, "on_start"), triggerOf(component, "on_end"), controlFlagsOf(component));
+                triggerOf(component, "on_start"), triggerOf(component, "on_end"), controlFlagsOf(component), nullptr,
+                false, onEndWhenInterrupted == nullptr || onEndWhenInterrupted->boolean(true));
     }
 
     return nullptr;

@@ -1,7 +1,6 @@
 #include "World/Actor/AI/Goal/MoveToWaterGoal.h"
 
 #include "World/Actor/Mob/MobActor.h"
-#include "World/Level/Block/BlockData.h"
 #include "World/Level/Block/LiquidView.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Chunk/SubChunk.h"
@@ -13,12 +12,6 @@
 #include <cmath>
 
 namespace {
-    bool isSolid(Level &level, int32_t x, int32_t y, int32_t z) {
-        const BlockState *state = level.peekBlockPtr(x, y, z);
-        const BlockData *data = state == nullptr ? nullptr : BlockDataTable::find(state->mName.c_str());
-        return data != nullptr && data->mSolid;
-    }
-
     // a section without water or bubble column in its palettes is skipped without asking each block
     bool sectionMayHoldWater(Level &level, int32_t x, int32_t y, int32_t z) {
         if (y < LevelChunk::MIN_Y || y > LevelChunk::MAX_Y)
@@ -45,18 +38,10 @@ namespace {
         return layer1 != nullptr && LiquidView(*layer1).isWater()
                && LiquidPhysicsSystem::getWaterloggingLevel(*layer0) != 0;
     }
-
-    bool isOpen(Level &level, int32_t x, int32_t y, int32_t z) {
-        const BlockState *state = level.peekBlockPtr(x, y, z);
-        return state != nullptr && !isSolid(level, x, y, z) && !holdsWaterAt(level, x, y, z)
-               && !holdsWaterAt(level, x, y + 1, z);
-    }
 }
 
-MoveToWaterGoal::MoveToWaterGoal(float speed, int32_t searchRange, int32_t searchHeight, float goalRadius,
-                                 bool towardsWater)
-        : mSpeed(speed), mSearchRange(searchRange), mSearchHeight(searchHeight), mGoalRadius(goalRadius),
-          mTowardsWater(towardsWater) {
+MoveToWaterGoal::MoveToWaterGoal(float speed, int32_t searchRange, int32_t searchHeight, float goalRadius)
+        : mSpeed(speed), mSearchRange(searchRange), mSearchHeight(searchHeight), mGoalRadius(goalRadius) {
     setRequiredControlFlags((uint8_t) GoalControlFlag::Move);
 }
 
@@ -76,18 +61,15 @@ bool MoveToWaterGoal::_findTarget(ServerNetworkHandler &owner, const MobActor &m
         for (int32_t y = originY - mSearchHeight; y <= originY + mSearchHeight; ++y) {
             for (int32_t z = originZ - mSearchRange; z <= originZ + mSearchRange; ++z) {
                 // the water test reads the block and the one above, as a body 1.8 blocks tall standing there
-                if (mTowardsWater && !sectionMayHoldWater(level, x, y, z) && !sectionMayHoldWater(level, x, y + 1, z))
+                if (!sectionMayHoldWater(level, x, y, z) && !sectionMayHoldWater(level, x, y + 1, z))
                     continue;
 
                 // LiquidBlocksFetch::at(candidate).water, for a body 1.8 blocks tall centred on the block:
                 // water in the block or the one above
-                const Vector3f candidate((float) x + 0.5f, (float) y, (float) z + 0.5f);
-                const bool matches = mTowardsWater ? holdsWaterAt(level, x, y, z) || holdsWaterAt(level, x, y + 1, z)
-                                                   : isSolid(level, x, y - 1, z) && isOpen(level, x, y, z)
-                                                             && isOpen(level, x, y + 1, z);
-                if (!matches)
+                if (!holdsWaterAt(level, x, y, z) && !holdsWaterAt(level, x, y + 1, z))
                     continue;
 
+                const Vector3f candidate((float) x + 0.5f, (float) y, (float) z + 0.5f);
                 const float dx = candidate.x - position.x;
                 const float dy = candidate.y - position.y;
                 const float dz = candidate.z - position.z;
@@ -103,11 +85,11 @@ bool MoveToWaterGoal::_findTarget(ServerNetworkHandler &owner, const MobActor &m
 }
 
 bool MoveToWaterGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
-    return _isInWater(owner, mob) != mTowardsWater && _findTarget(owner, mob, mTarget);
+    return !_isInWater(owner, mob) && _findTarget(owner, mob, mTarget);
 }
 
 bool MoveToWaterGoal::canContinueToUse(ServerNetworkHandler &owner, MobActor &mob) {
-    if (_isInWater(owner, mob) == mTowardsWater || mob.getNavigation().isDone())
+    if (_isInWater(owner, mob) || mob.getNavigation().isDone())
         return false;
 
     const Vector3f position = mob.getPosition();

@@ -47,8 +47,8 @@ namespace {
         return state;
     }
 
-    // biome samples every 8 blocks from 8 blocks before the chunk, 2 extra in y
-    constexpr int32_t BIOME_SAMPLE_COUNT_XZ = 4;
+    // the zoom reads horizontal offsets 0, 8 and 16, vertical search needs the preceding sample for ties
+    constexpr int32_t BIOME_SAMPLE_COUNT_XZ = 3;
     constexpr int32_t BIOME_SAMPLE_COUNT_Y =
             ((OverworldGeneratorConstants::MAX_Y + 1 - OverworldGeneratorConstants::MIN_Y) >> 3) + 2;
 
@@ -111,6 +111,11 @@ int32_t OverworldGenerator::getPreliminaryLowestHeight(int32_t chunkX, int32_t c
 
 int32_t OverworldGenerator::getPreliminarySurfaceLevel(int32_t quartX, int32_t quartZ) const {
     return mClimate->preliminarySurfaceLevel(quartX, quartZ);
+}
+
+bool OverworldGenerator::canDeferStructureNeighbours() const {
+    // a pack surface may contain blocks whose shapes need all neighbours during insertion
+    return !BiomeChunkGenDataRegistry::hasPackBiomes();
 }
 
 void OverworldGenerator::placeStructures(Level &level, LevelChunk &chunk,
@@ -181,9 +186,9 @@ void OverworldGenerator::_generateTerrain(LevelChunk &chunk, int32_t *heightMap,
 }
 
 void OverworldGenerator::_generateBiomeMap(LevelChunk &chunk) const {
-    const int32_t originX = (chunk.getX() << 4) - 8;
+    const int32_t originX = chunk.getX() << 4;
     const int32_t originY = OverworldGeneratorConstants::MIN_Y - 8;
-    const int32_t originZ = (chunk.getZ() << 4) - 8;
+    const int32_t originZ = chunk.getZ() << 4;
 
     std::vector<int32_t> samples((size_t) (BIOME_SAMPLE_COUNT_XZ * BIOME_SAMPLE_COUNT_XZ * BIOME_SAMPLE_COUNT_Y));
     const bool hasReplacements = BiomeChunkGenDataRegistry::hasReplacements(DimensionType::Overworld);
@@ -236,7 +241,7 @@ void OverworldGenerator::_generateBiomeMap(LevelChunk &chunk) const {
     for (int32_t section = 0; section < LevelChunk::SUB_CHUNK_COUNT; ++section) {
         const int32_t sectionY = LevelChunk::MIN_Y + section * 16;
         const int32_t sampleY = 2 * section + 1;
-        if (const auto biome = uniformSamples(1, sampleY, 1, 3)) {
+        if (const auto biome = uniformSamples(0, sampleY, 0, 3)) {
             chunk.fillSubChunkBiome(section, (uint32_t) *biome);
             continue;
         }
@@ -246,7 +251,7 @@ void OverworldGenerator::_generateBiomeMap(LevelChunk &chunk) const {
         for (int32_t x = 0; x < 2; ++x) {
             for (int32_t z = 0; z < 2; ++z) {
                 for (int32_t y = 0; y < 2; ++y)
-                    uniformCells[(size_t) (x * 4 + z * 2 + y)] = uniformSamples(1 + x, sampleY + y, 1 + z, 2);
+                    uniformCells[(size_t) (x * 4 + z * 2 + y)] = uniformSamples(x, sampleY + y, z, 2);
             }
         }
 
@@ -255,11 +260,17 @@ void OverworldGenerator::_generateBiomeMap(LevelChunk &chunk) const {
         for (int32_t x = 0; x < 16; ++x) {
             for (int32_t z = 0; z < 16; ++z) {
                 const int32_t cell = (x >> 3) * 4 + (z >> 3) * 2;
-                for (int32_t y = 0; y < 16; ++y) {
-                    const auto &biome = uniformCells[(size_t) (cell + (y >> 3))];
-                    const int32_t selected = biome ? *biome
-                            : samples[(size_t) zoom.nearestSample(chunkX + x, sectionY + y, chunkZ + z)];
-                    chunk.setBiomeAt(x, sectionY + y, z, (uint32_t) selected);
+                for (int32_t half = 0; half < 2; ++half) {
+                    const int32_t baseY = sectionY + half * 8;
+                    const auto &biome = uniformCells[(size_t) (cell + half)];
+                    if (biome) {
+                        for (int32_t y = 0; y < 8; ++y)
+                            chunk.setBiomeAt(x, baseY + y, z, (uint32_t) *biome);
+                        continue;
+                    }
+                    const auto nearest = zoom.nearestSamples(chunkX + x, baseY, chunkZ + z);
+                    for (int32_t y = 0; y < 8; ++y)
+                        chunk.setBiomeAt(x, baseY + y, z, (uint32_t) samples[(size_t) nearest[y]]);
                 }
             }
         }

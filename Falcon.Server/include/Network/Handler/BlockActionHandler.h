@@ -99,6 +99,10 @@ public:
     // true when the click interacted or placed
     static bool placeBlock(ServerNetworkHandler &owner, ServerPlayer &player, const ItemUseTransaction &transaction);
 
+    // a solid block meets a player or an actor other than the placer
+    static bool isBlockedByActor(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                 const BlockState &state, const Actor &placer);
+
 private:
     static bool _canInteractWithBlock(ServerPlayer &player, const Vector3i &position, float rangeScalar);
 
@@ -113,7 +117,4 @@ private:
     static bool matchesTransactionItem(const PacketCodecContext &context, const ItemStack &held, const ItemStack &sent);
 
     static bool isBlockChangeAllowed(Level &level, const Vector3i &position, const ServerPlayer &player);
-
-    static bool isBlockedByActor(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
-                                 const BlockState &state, const ServerPlayer &placer);
 };

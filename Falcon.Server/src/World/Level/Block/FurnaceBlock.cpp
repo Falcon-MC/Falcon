@@ -80,6 +80,15 @@ int FurnaceBlock::getComparatorSignal(Level &level, const Vector3i &position, co
     return containerSignal(level, position);
 }
 
+// each kind keeps its own block actor through lighting and going out: a mismatch would drop the actor, items and
+// all, the moment the block swaps
 const char *FurnaceBlock::getBlockActorId() const {
-    return FurnaceBlockActor::BLOCK_ACTOR_ID;
+    switch (kind(BlockState(getIdentifier()))) {
+        case FurnaceKind::BlastFurnace:
+            return FurnaceBlockActor::BLAST_FURNACE_ID;
+        case FurnaceKind::Smoker:
+            return FurnaceBlockActor::SMOKER_ID;
+        default:
+            return FurnaceBlockActor::BLOCK_ACTOR_ID;
+    }
 }

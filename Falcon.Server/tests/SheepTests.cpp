@@ -341,7 +341,7 @@ namespace {
 
         sheep.moveToLevel(arena.mLevel);
         const entt::handle first = sheep.getLevelEntity();
-        require(first.all_of<MobBreedingStateComponent>(), "attach did not publish breeding state");
+        require(first.all_of<BreedableComponent, AgeableComponent>(), "attach did not publish breeding state");
         const int64_t adultId = adult.getUniqueId();
         arena.mOwner.removeActor(adultId);
         require(arena.mOwner.getActor(adultId) == nullptr, "the older breeding component was not removed");
@@ -350,7 +350,7 @@ namespace {
         sheep.getFlags().set(ActorFlag::InLove, true);
         sheep.tick(arena.mOwner);
         require(!sheep.isInLove() && !sheep.getFlags().get(ActorFlag::InLove), "love did not expire");
-        require(first.get<MobBreedingStateComponent>().mBreedCooldown == 11, "tick did not use the registry");
+        require(first.get<BreedableComponent>().mBreedCooldown == 11, "tick did not use the registry");
         requireBreedingState(sheep.saveNbt(), 40, 11, 0);
 
         {
@@ -360,14 +360,14 @@ namespace {
             const entt::handle transferred = sheep.getLevelEntity();
             require(!first && transferred.registry() == &other.getActorRegistry(),
                     "a same-dimension world transfer retained the source entity");
-            require(transferred.all_of<MobBreedingStateComponent>(), "transfer lost the breeding component");
+            require(transferred.all_of<BreedableComponent, AgeableComponent>(), "transfer lost the breeding component");
             sheep.moveToLevel(other);
             require(sheep.getLevelEntity() == transferred, "same-level move replaced the breeding component");
             requireBreedingState(sheep.saveNbt(), 40, 11, 0);
 
             saved.putInt("InLove", -1);
             sheep.loadNbt(saved);
-            require(transferred.get<MobBreedingStateComponent>().mBreedCooldown == 12,
+            require(transferred.get<BreedableComponent>().mBreedCooldown == 12,
                     "attached load did not update registry state");
             requireBreedingState(sheep.saveNbt(), 40, 12, 0);
         }
@@ -392,7 +392,8 @@ namespace {
         const int64_t uniqueId = sheep.getUniqueId();
         const entt::handle first = sheep.getLevelEntity();
         arena.mOwner.changeActorLevel(sheep, nether, Vector3f(64.5f, 64.0f, 0.5f));
-        require(!first && sheep.getLevelEntity().registry() == &nether.getActorRegistry(),
+        require(sheep.getLevelEntity() == first && sheep.getDimension() == DimensionType::Nether
+                        && sheep.getLevelEntity().registry() == &nether.getActorRegistry(),
                 "the pending cull did not bind the sheep to its destination");
         const std::vector<Tag> stored = nether.loadEntities(4, 0);
         require(stored.size() == 1 && stored.front().getLong("UniqueID", -1) == uniqueId,

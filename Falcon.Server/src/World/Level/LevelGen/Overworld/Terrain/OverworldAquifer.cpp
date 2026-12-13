@@ -177,6 +177,20 @@ float OverworldAquifer::_pressure(int32_t x, int32_t y, int32_t z, const FluidSt
     return pressure;
 }
 
+void OverworldAquifer::_selectCell(int32_t cellX, int32_t cellY, int32_t cellZ) {
+    // every block in the cell compares the same sources, with ties going to the last one
+    size_t index = 0;
+    for (int32_t offsetX = 0; offsetX <= 1; offsetX++) {
+        for (int32_t offsetY = -1; offsetY <= 1; offsetY++) {
+            for (int32_t offsetZ = 0; offsetZ <= 1; offsetZ++) {
+                const Location location = _location(cellX + offsetX, cellY + offsetY, cellZ + offsetZ);
+                mCandidates[index++] = {location, std::nullopt};
+            }
+        }
+    }
+    mSelectedCell = _cellKey(cellX, cellY, cellZ);
+}
+
 OverworldAquifer::Substance OverworldAquifer::compute(int32_t x, int32_t y, int32_t z) {
     if (y <= LAVA_FLOOR_Y)
         return Substance{LAVA_FLOOR_Y + 1, 0.0f, true};
@@ -187,59 +201,65 @@ OverworldAquifer::Substance OverworldAquifer::compute(int32_t x, int32_t y, int3
 
     int64_t distances[3] = {std::numeric_limits<int64_t>::max(), std::numeric_limits<int64_t>::max(),
                             std::numeric_limits<int64_t>::max()};
-    Location closest[3] = {};
-    for (int32_t offsetX = 0; offsetX <= 1; offsetX++) {
-        for (int32_t offsetY = -1; offsetY <= 1; offsetY++) {
-            for (int32_t offsetZ = 0; offsetZ <= 1; offsetZ++) {
-                const Location location = _location(cellX + offsetX, cellY + offsetY, cellZ + offsetZ);
-                const int64_t dx = static_cast<int64_t>(location.mX) - x;
-                const int64_t dy = static_cast<int64_t>(location.mY) - y;
-                const int64_t dz = static_cast<int64_t>(location.mZ) - z;
-                const int64_t distance = dx * dx + dy * dy + dz * dz;
-                if (distances[0] >= distance) {
-                    closest[2] = closest[1];
-                    distances[2] = distances[1];
-                    closest[1] = closest[0];
-                    distances[1] = distances[0];
-                    closest[0] = location;
-                    distances[0] = distance;
-                } else if (distances[1] >= distance) {
-                    closest[2] = closest[1];
-                    distances[2] = distances[1];
-                    closest[1] = location;
-                    distances[1] = distance;
-                } else if (distances[2] >= distance) {
-                    closest[2] = location;
-                    distances[2] = distance;
-                }
-            }
+    if (mSelectedCell != _cellKey(cellX, cellY, cellZ))
+        _selectCell(cellX, cellY, cellZ);
+
+    Candidate *closest[3] = {};
+    for (Candidate &candidate: mCandidates) {
+        const Location &location = candidate.mLocation;
+        const int64_t dx = static_cast<int64_t>(location.mX) - x;
+        const int64_t dy = static_cast<int64_t>(location.mY) - y;
+        const int64_t dz = static_cast<int64_t>(location.mZ) - z;
+        const int64_t distance = dx * dx + dy * dy + dz * dz;
+        if (distances[0] >= distance) {
+            closest[2] = closest[1];
+            distances[2] = distances[1];
+            closest[1] = closest[0];
+            distances[1] = distances[0];
+            closest[0] = &candidate;
+            distances[0] = distance;
+        } else if (distances[1] >= distance) {
+            closest[2] = closest[1];
+            distances[2] = distances[1];
+            closest[1] = &candidate;
+            distances[1] = distance;
+        } else if (distances[2] >= distance) {
+            closest[2] = &candidate;
+            distances[2] = distance;
         }
     }
 
-    const FluidStatus first = _fluidStatus(closest[0]);
+    const auto status = [this](Candidate *candidate) {
+        if (!candidate->mStatus)
+            candidate->mStatus = _fluidStatus(candidate->mLocation);
+        return *candidate->mStatus;
+    };
+    const FluidStatus first = status(closest[0]);
     const float closeness = similarity(distances[0], distances[1]);
 
     Substance substance;
     substance.mFluidLevel = first.mLevel;
     substance.mLava = first.mLava;
-    if (closeness <= -1.0f)
+    // zero weight leaves the default density regardless of either pressure
+    if (closeness <= 0.0f)
         return substance;
 
-    const FluidStatus second = _fluidStatus(closest[1]);
-    const FluidStatus third = _fluidStatus(closest[2]);
+    const FluidStatus second = status(closest[1]);
     const float firstThird = similarity(distances[2], distances[0]);
     const float secondThird = similarity(distances[2], distances[1]);
 
     float barrier = 0.0f;
     bool barrierSampled = false;
     const float firstSecondPressure = _pressure(x, y, z, first, second, barrier, barrierSampled);
-    const float firstThirdPressure = _pressure(x, y, z, first, third, barrier, barrierSampled);
-    const float secondThirdPressure = _pressure(x, y, z, second, third, barrier, barrierSampled);
-
-    const float weight = std::fmax(0.0f, closeness);
-    const float firstThirdTerm = std::fmax(0.0f, firstThird) * firstThirdPressure;
-    const float secondThirdTerm = std::fmax(0.0f, secondThird) * secondThirdPressure;
+    float firstThirdTerm = 0.0f;
+    float secondThirdTerm = 0.0f;
+    if (secondThird > 0.0f) {
+        const FluidStatus third = status(closest[2]);
+        if (firstThird > 0.0f)
+            firstThirdTerm = firstThird * _pressure(x, y, z, first, third, barrier, barrierSampled);
+        secondThirdTerm = secondThird * _pressure(x, y, z, second, third, barrier, barrierSampled);
+    }
     const float pressure = std::fmax(firstSecondPressure, std::fmax(firstThirdTerm, secondThirdTerm));
-    substance.mDensity = std::fmax(0.0f, pressure * (weight + weight));
+    substance.mDensity = std::fmax(0.0f, pressure * (closeness + closeness));
     return substance;
 }

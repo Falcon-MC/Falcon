@@ -1,4 +1,7 @@
 #include "Network/ServerNetworkHandler.h"
+#include "Network/Handler/InventoryHandler.h"
+
+#include "Core/Debug/BedrockLog.h"
 
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Component/ActorKindComponents.h"
@@ -8,7 +11,7 @@
 #include "World/Actor/Movement/RideControlSystem.h"
 #include "World/Actor/Vehicle/BoatActor.h"
 #include "World/Actor/Vehicle/MinecartActor.h"
-#include "World/Actor/Movement/PlayerPushRequestComponent.h"
+#include "World/Actor/Component/PushActorsRequestComponent.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/Systems/BlockContactSystem.h"
 #include "World/Level/Block/Systems/FurnaceSystem.h"
@@ -39,7 +42,8 @@ namespace {
 
         const auto riderEntity = player.getLevelEntity();
         const auto vehicleEntity = std::as_const(*vehicle).getLevelEntity();
-        if (!riderEntity || !vehicleEntity || riderEntity.registry() != vehicleEntity.registry())
+        if (!riderEntity || !vehicleEntity || riderEntity.registry() != vehicleEntity.registry()
+            || !player.sharesLevelWith(*vehicle))
             return nullptr;
 
         if (vehicleEntity.any_of<BoatFlagComponent, MinecartFlagComponent>()) {
@@ -129,17 +133,18 @@ ServerNetworkHandler::PlayerMovementInputResult ServerNetworkHandler::_consumePl
         applyFlightRequests(false);
 
         const auto entity = player.getLevelEntity();
+        const DimensionType dimension = player.getDimension();
         const bool wasRiding = player.isRiding();
         MovementHandler::handlePlayerAuthInput(*this, player.getNetworkIdentifier(), player, *packet);
         committed = _applyPendingPlayerMove(player);
         const Vector3f position = player.getPosition();
         applyFlightRequests(true);
 
-        if (committed && entity && entity == player.getLevelEntity() && position == player.getPosition()
-            && !wasRiding && !player.isRiding() && !player.isSpectator()) {
-            entity.emplace_or_replace<PlayerPushRequestComponent>(mCurrentTick, position);
+        if (committed && entity && entity == player.getLevelEntity() && dimension == player.getDimension()
+            && position == player.getPosition() && !wasRiding && !player.isRiding() && !player.isSpectator()) {
+            entity.emplace_or_replace<PushActorsRequestComponent>(mCurrentTick, position);
             mPostMovePlayerPushes.push_back({player.getNetworkIdentifier(),
-                                            {player.getUniqueId(), entity.registry(), entity.entity()}});
+                                            {player.getUniqueId(), entity.registry(), entity.entity(), dimension}});
         }
     }
 
@@ -168,6 +173,7 @@ void ServerNetworkHandler::_tickPlayerMovementCatchup() {
             return nullptr;
         const auto entity = mount->getLevelEntity();
         return entity && entity.registry() == queued.mRegistry && entity.entity() == queued.mEntity
+                               && mount->getDimension() == queued.mDimension
                        ? mount : nullptr;
     };
     mNetworkHandler->cork();
@@ -187,14 +193,22 @@ void ServerNetworkHandler::_tickPlayerMovementCatchup() {
                 if (mount == nullptr)
                     return true;
                 const auto entity = mount->getLevelEntity();
-                vehicle = {mount->getUniqueId(), entity.registry(), entity.entity()};
+                vehicle = {mount->getUniqueId(), entity.registry(), entity.entity(), mount->getDimension()};
                 stagesBoatInput = entity.all_of<BoatFlagComponent>()
                                   && mount->getPassengers().front() == player->getUniqueId();
                 if (stagesBoatInput)
                     entity.emplace_or_replace<BoatMovementInputComponent>(player->getUniqueId());
             }
 
-            const auto result = _consumePlayerMovementInput(*player);
+            PlayerMovementInputResult result = PlayerMovementInputResult::Empty;
+            try {
+                result = _consumePlayerMovementInput(*player);
+            } catch (const std::exception &exception) {
+                LOG_ERROR(LogAreaID::Network, "Unhandled exception while moving %s: %s", player->getName().c_str(),
+                          exception.what());
+                player->getMovementInputs().clearPending();
+                _disconnect(entry.first, DisconnectReason::Unknown, "disconnectionScreen.internalError.cantConnect");
+            }
             if (stagesBoatInput && result != PlayerMovementInputResult::Committed) {
                 if (auto *mount = resolveMount(vehicle))
                     mount->getLevelEntity().remove<BoatMovementInputComponent>();
@@ -273,12 +287,13 @@ void ServerNetworkHandler::_tickPlayer(ServerPlayer &player) {
     player.getWardenSpawnTracker().tick();
     player.tickShield(*this);
     player.tickSpinAttack(*this);
+    InventoryHandler::tickHiddenArmor(*this, player);
     ElytraItem::tickGliding(*this, player);
     FurnaceSystem::tick(*this, player);
 
     if (_applyPendingPlayerMove(player)) {
         if (const auto entity = player.getLevelEntity())
-            entity.remove<PlayerPushRequestComponent>();
+            entity.remove<PushActorsRequestComponent>();
     }
 
     if (inputs.credits() != 0 && inputs.pendingCount() != 0

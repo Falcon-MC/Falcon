@@ -19,9 +19,10 @@ namespace {
 
     const int32_t MAX_TRAVEL_TICKS = 1200;
     const int32_t MAX_STAY_TICKS = 1200;
-    // the walk repaths when its path runs out, else when the travel ticks fall on a multiple of a number rolled
-    // anew each tick between 200 and 399; the searches wait as long
-    const int32_t REPATH_INTERVAL = 200;
+    // the searches wait 200 to 399 calls
+    const int32_t SEARCH_INTERVAL = 200;
+    // the walk repaths when its path runs out, else every 100 travel ticks
+    const int32_t REPATH_INTERVAL = 100;
     const float NO_TARGET_DISTANCE = 99999.99f;
 
     std::mt19937 &moveRandom() {
@@ -65,7 +66,7 @@ bool BaseMoveToBlockGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
         --mSearchCooldown;
         return false;
     }
-    mSearchCooldown = REPATH_INTERVAL + std::uniform_int_distribution<int32_t>(0, REPATH_INTERVAL - 1)(moveRandom());
+    mSearchCooldown = SEARCH_INTERVAL + std::uniform_int_distribution<int32_t>(0, SEARCH_INTERVAL - 1)(moveRandom());
     return findTarget(owner, mob);
 }
 
@@ -77,10 +78,14 @@ void BaseMoveToBlockGoal::moveToTarget(MobActor &mob) {
     mob.getNavigation().moveTo(targetPoint(), mSettings.mSpeed);
 }
 
+float BaseMoveToBlockGoal::pathEndRadiusSquared() const {
+    return mSettings.mGoalRadius * mSettings.mGoalRadius;
+}
+
 bool BaseMoveToBlockGoal::canContinueToUse(ServerNetworkHandler &owner, MobActor &mob) {
-    const float radiusSquared = mSettings.mGoalRadius * mSettings.mGoalRadius;
     const Path *path = mob.getNavigation().getPath();
-    if (path != nullptr && !path->isEmpty() && squaredDistance(endBlockOf(*path), targetPoint()) > radiusSquared)
+    if (path != nullptr && !path->isEmpty()
+        && squaredDistance(endBlockOf(*path), targetPoint()) > pathEndRadiusSquared())
         return false;
     if (mGiveUpLeft != 0 || mStayTicks > MAX_STAY_TICKS || mTravelTicks > MAX_TRAVEL_TICKS)
         return false;
@@ -111,9 +116,7 @@ void BaseMoveToBlockGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
 
     mReached = false;
     ++mTravelTicks;
-    const int32_t interval = REPATH_INTERVAL
-                             + std::uniform_int_distribution<int32_t>(0, REPATH_INTERVAL - 1)(moveRandom());
-    if (!mob.getNavigation().isDone() && mTravelTicks % interval != 0)
+    if (!mob.getNavigation().isDone() && mTravelTicks % REPATH_INTERVAL != 0)
         return;
 
     moveToTarget(mob);
@@ -160,7 +163,7 @@ bool BaseMoveToBlockGoal::findTarget(ServerNetworkHandler &owner, MobActor &mob)
         for (int32_t attempt = 0; attempt < mSettings.mSearchCount; ++attempt) {
             Vector3i ground;
             if (!RandomGroundPosition::find(level, mob, mSettings.mSearchRange, mSettings.mSearchHeight, nullptr,
-                                            moveRandom(), ground))
+                                            moveRandom(), ground, mSettings.mSampleRolls))
                 continue;
             found |= _tryCandidate(owner, mob, origin, Vector3i(ground.x, ground.y - 1, ground.z), best);
         }

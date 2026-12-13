@@ -667,6 +667,7 @@ void ServerNetworkHandler::setPlayerGameMode(ServerPlayer &player, int gameMode)
     if (gameMode == (int32_t) GameType::Spectator) {
         player.setFlying(true);
         player.setOnGround(false);
+        player.getInventoryManager().closeVirtualContainer(VirtualContainerCloseReason::PlayerSpectating);
     }
 
     _sendAbilities(player);

@@ -20,6 +20,8 @@
 namespace {
     using BlockNames::AIR;
 
+    constexpr int32_t BRITTLE_ICE_PROTOCOL = 2259;
+
     struct OlderPalette {
         std::unordered_set<int32_t> mHashes;
         std::unordered_map<std::string, std::vector<std::string>> mStateNames;
@@ -89,12 +91,25 @@ namespace {
         return air == palette.mDefaultHashes.end() ? BlockStateHasher::hash(AIR) : air->second;
     }
 
+    void addBrittleIceAliases(BlockNetworkIdMap &map, BlockPaletteRegistry &registry, int32_t iceHash) {
+        const auto *states = registry.getPermutations(BlockNames::BRITTLE_ICE);
+        if (states == nullptr)
+            return;
+
+        for (const Tag &state: *states)
+            map.addDisplayAlias(BlockStateHasher::hash(BlockNames::BRITTLE_ICE, state), iceHash);
+    }
+
     std::shared_ptr<const BlockNetworkIdMap> buildNetworkIds(const OlderPalette &palette) {
         BlockPaletteRegistry &registry = BlockPaletteRegistry::getInstance();
         registry.initialize();
 
+        const bool needsIceAlias = !palette.mDefaultHashes.contains(BlockNames::BRITTLE_ICE);
         std::shared_ptr<BlockNetworkIdMap> map = std::make_shared<BlockNetworkIdMap>();
         for (const std::string &name: registry.getBlockNames()) {
+            if (needsIceAlias && name == BlockNames::BRITTLE_ICE)
+                continue;
+
             const std::vector<Tag> *permutations = registry.getPermutations(name);
             if (permutations == nullptr)
                 continue;
@@ -105,14 +120,27 @@ namespace {
                     map->add(hash, olderHash(palette, name, states));
             }
         }
+        if (needsIceAlias)
+            addBrittleIceAliases(*map, registry, olderHash(palette, BlockNames::ICE, Tag::ofCompound()));
         return map;
     }
 }
 
 std::shared_ptr<const BlockNetworkIdMap> BlockNetworkIdTable::getNetworkIds(int32_t protocol) {
     const ProtocolData *data = ProtocolData::find(protocol);
-    if (data == nullptr)
-        return nullptr;
+    if (data == nullptr) {
+        if (protocol >= BRITTLE_ICE_PROTOCOL)
+            return nullptr;
+
+        static const auto aliases = [] {
+            auto map = std::make_shared<BlockNetworkIdMap>();
+            BlockPaletteRegistry &registry = BlockPaletteRegistry::getInstance();
+            registry.initialize();
+            addBrittleIceAliases(*map, registry, BlockStateHasher::hash(BlockNames::ICE));
+            return map;
+        }();
+        return aliases;
+    }
 
     static std::mutex mutex;
     static std::unordered_map<int32_t, std::shared_ptr<const BlockNetworkIdMap>> maps;

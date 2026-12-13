@@ -59,6 +59,18 @@ TerrainSpline::Climate OverworldClimate::_climate(const Shift &shift) const {
 }
 
 OverworldClimate::Column OverworldClimate::sampleColumn(int32_t quartX, int32_t quartZ) const {
+    // terrain corners and the biome grid share quart columns, including along chunk boundaries
+    struct Entry {
+        uint64_t mClimate = 0;
+        int32_t mX = 0;
+        int32_t mZ = 0;
+        Column mColumn{};
+    };
+    thread_local Entry columns[256];
+    Entry &entry = columns[((uint32_t) quartX & 15u) * 16 + ((uint32_t) quartZ & 15u)];
+    if (entry.mClimate == mId && entry.mX == quartX && entry.mZ == quartZ)
+        return entry.mColumn;
+
     const Shift shift = _shift(quartX, quartZ);
     const TerrainSpline::Climate climate = _climate(shift);
 
@@ -81,6 +93,7 @@ OverworldClimate::Column OverworldClimate::sampleColumn(int32_t quartX, int32_t 
 
     column.mTemperature = mTemperature->getValue(shift.mX, 0.0f, shift.mZ);
     column.mVegetation = mVegetation->getValue(shift.mX, 0.0f, shift.mZ);
+    entry = {mId, quartX, quartZ, column};
     return column;
 }
 

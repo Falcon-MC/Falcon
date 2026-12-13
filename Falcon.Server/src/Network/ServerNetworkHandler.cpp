@@ -64,6 +64,7 @@
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Block/BlockData.h"
 #include "World/Level/Block/BlockShape.h"
+#include "World/Level/Block/VoxelShapeRegistry.h"
 #include "World/Level/Block/Inventory/EnderChestInventoryStore.h"
 #include "Protocol/Codec/ProtocolCodec.h"
 #include "Protocol/Packets/DisconnectPacket.h"
@@ -129,6 +130,7 @@
 #include "Protocol/Packets/PlayerToggleCrafterSlotRequestPacket.h"
 #include "Protocol/Packets/PositionTrackingDBClientRequestPacket.h"
 #include "Protocol/Packets/EmotePacket.h"
+#include "Protocol/Packets/PlayerToggleArmorVisibilityRequestPacket.h"
 #include "Protocol/Packets/RequestPermissionsPacket.h"
 #include "Protocol/Packets/SetDefaultGameTypePacket.h"
 #include "Protocol/Packets/ModalFormRequestPacket.h"
@@ -139,6 +141,7 @@
 #include "Protocol/Packets/SetHealthPacket.h"
 #include "Protocol/BlockStateHasher.h"
 #include "Protocol/Packets/ContainerClosePacket.h"
+#include "Protocol/Packets/VirtualContainerClosePacket.h"
 #include "Protocol/Packets/CompletedUsingItemPacket.h"
 #include "Protocol/Packets/CraftingDataPacket.h"
 #include "Protocol/Packets/CraftingEventPacket.h"
@@ -196,6 +199,11 @@ int64_t ServerNetworkHandler::randomSeed() {
 namespace {
     // a Falcon choice, not a game value: the key fetch usually ends well under it
     const std::chrono::seconds LOGIN_KEY_WAIT(5);
+
+    // Falcon choices too: a logged-in client can stay silent for minutes while it applies its packs or loads
+    // the world, so only a much longer silence is a stalled join
+    const std::chrono::seconds SPAWN_TIMEOUT(300);
+    const std::chrono::seconds LOGIN_SWEEP_INTERVAL(1);
 
     // the game's WebRTC never aborts SCTP over retransmissions (ICE consent checks, timers capped at 3 s);
     // libdatachannel aborts after 5 retransmits (~6 s locally): drops a client stalled under load
@@ -407,6 +415,13 @@ namespace {
         return true;
     }
 
+    // Falcon's own bounds: a skin is stored, sent to every player and to every later join. the size leaves
+    // room for a 512x512 image and its geometry
+    const size_t MAX_SKIN_BYTES = 2 * 1024 * 1024;
+    const size_t MAX_SKIN_ANIMATIONS = 16;
+    const size_t MAX_PERSONA_PIECES = 64;
+    const size_t MAX_PERSONA_TINTS = 64;
+
     bool isValidSkin(const SerializedSkin &skin) {
         if (!isValidSkinExtras(skin))
             return false;
@@ -431,10 +446,25 @@ namespace {
     }
 }
 
-void ServerNetworkHandler::boundSkin(SerializedSkin &skin) {
-    if (isValidSkinExtras(skin))
-        return;
+bool ServerNetworkHandler::isSkinWithinLimits(const SerializedSkin &skin) {
+    if (skin.mAnimations.size() > MAX_SKIN_ANIMATIONS || skin.mPersonaPieces.size() > MAX_PERSONA_PIECES
+        || skin.mTintColors.size() > MAX_PERSONA_TINTS)
+        return false;
 
+    size_t bytes = skin.mSkinData.mData.size() + skin.mCapeData.mData.size() + skin.mSkinId.size()
+                   + skin.mFullSkinId.size() + skin.mCapeId.size() + skin.mSkinResourcePatch.size()
+                   + skin.mGeometryData.size() + skin.mGeometryDataEngineVersion.size()
+                   + skin.mAnimationData.size() + skin.mProfileHash.size();
+    for (const SkinAnimationData &animation: skin.mAnimations)
+        bytes += animation.mImage.mData.size();
+    for (const PersonaPieceData &piece: skin.mPersonaPieces)
+        bytes += piece.mId.size() + piece.mProductId.size();
+    for (const PersonaPieceTintData &tint: skin.mTintColors)
+        bytes += tint.mType.size();
+    return bytes <= MAX_SKIN_BYTES;
+}
+
+void ServerNetworkHandler::boundSkin(SerializedSkin &skin) {
     // a login is not refused over its cosmetics: an image that lies about its size is dropped
     if (!isValidSkinImage(skin.mCapeData))
         skin.mCapeData = SkinImageData();
@@ -442,6 +472,28 @@ void ServerNetworkHandler::boundSkin(SerializedSkin &skin) {
             std::remove_if(skin.mAnimations.begin(), skin.mAnimations.end(),
                            [](const SkinAnimationData &animation) { return !isValidSkinImage(animation.mImage); }),
             skin.mAnimations.end());
+
+    if (skin.mAnimations.size() > MAX_SKIN_ANIMATIONS)
+        skin.mAnimations.resize(MAX_SKIN_ANIMATIONS);
+    if (skin.mPersonaPieces.size() > MAX_PERSONA_PIECES)
+        skin.mPersonaPieces.resize(MAX_PERSONA_PIECES);
+    if (skin.mTintColors.size() > MAX_PERSONA_TINTS)
+        skin.mTintColors.resize(MAX_PERSONA_TINTS);
+
+    if (!isSkinWithinLimits(skin)) {
+        skin.mCapeData = SkinImageData();
+        skin.mAnimations.clear();
+    }
+    // the skin itself lies about its size, or is still too heavy without its extras: the plain default look
+    if (isValidSkinImage(skin.mSkinData) && isSkinWithinLimits(skin))
+        return;
+    skin.mSkinData.mWidth = 64;
+    skin.mSkinData.mHeight = 64;
+    skin.mSkinData.mData.assign(64 * 64 * 4, (char) 0xff);
+    skin.mGeometryData.clear();
+    skin.mAnimationData.clear();
+    skin.mSkinResourcePatch.clear();
+    normalizeSkin(skin);
 }
 
 ServerNetworkHandler::ServerNetworkHandler(const std::string &serverName, const std::string &subName, int maxPlayers,
@@ -820,6 +872,7 @@ void ServerNetworkHandler::_loadScripts() {
 
     CustomContentRegistry::getInstance().setUpcomingCreatorFeatures(
             getLevel().hasExperiment("upcoming_creator_features"));
+    CustomContentRegistry::getInstance().setVoxelShapes(getLevel().hasExperiment(VoxelShapeRegistry::EXPERIMENT));
     CustomContentRegistry::getInstance().load(mBehaviorPacks, mItemDefinitions, mBlockDefinitions);
     mCreativeItems.clear();
     mCreativeSourceIndices.clear();
@@ -930,6 +983,7 @@ void ServerNetworkHandler::tick(bool paused) {
         mProfiler.beginSection(ProfilerSection::TickPreparation);
     }
     _retryLoginsAwaitingKeys();
+    _expireStalledLogins();
     ++mChunkStreamTick;
     if (mChunkStreamTick % CHUNK_PACKET_EXPIRY_INTERVAL == 0)
         mChunkPacketCache.expire(mChunkStreamTick);
@@ -1104,9 +1158,18 @@ void ServerNetworkHandler::tick(bool paused) {
         const BlockActionHandler::ViewerBatch viewerBatch(*this);
         mNetworkHandler->cork();
         for (auto &entry: mPlayers) {
-            if (entry.second.isSimulated())
-                _tickSimulatedPlayer(entry.second);
-            _tickPlayer(entry.second);
+            // a player's queued input runs here, past the guard its packet went through: an error it raises
+            // ends that session, not the server
+            try {
+                if (entry.second.isSimulated())
+                    _tickSimulatedPlayer(entry.second);
+                _tickPlayer(entry.second);
+            } catch (const std::exception &exception) {
+                LOG_ERROR(LogAreaID::Network, "Unhandled exception while ticking %s: %s",
+                          entry.second.getName().c_str(), exception.what());
+                entry.second.getMovementInputs().clearPending();
+                _disconnect(entry.first, DisconnectReason::Unknown, "disconnectionScreen.internalError.cantConnect");
+            }
         }
         mNetworkHandler->uncork();
     }
@@ -1206,6 +1269,29 @@ void ServerNetworkHandler::tick(bool paused) {
     mProfiler.endSection(ProfilerSection::Scripts);
 
     mProfiler.beginSection(ProfilerSection::ClientMaintenance);
+    // a named player passed every login check; a connection still unnamed at its deadline is dropped
+    int authenticated = 0;
+    for (const auto &entry: mPlayers) {
+        if (!entry.second.isSimulated() && !entry.second.getName().empty())
+            authenticated++;
+    }
+    mAuthenticatedConnections.store(authenticated);
+
+    std::vector<NetworkIdentifier> lateLogins;
+    for (auto it = mLoginDeadlines.begin(); it != mLoginDeadlines.end();) {
+        const ServerPlayer *waiting = _getPlayer(it->first);
+        if (waiting != nullptr && !waiting->getName().empty()) {
+            it = mLoginDeadlines.erase(it);
+        } else if (mCurrentTick >= it->second) {
+            lateLogins.push_back(it->first);
+            it = mLoginDeadlines.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (const NetworkIdentifier &late: lateLogins)
+        _disconnect(late, DisconnectReason::Timeout, "disconnectionScreen.timeout");
+
     std::vector<std::pair<NetworkIdentifier, std::string>> timedOut;
     std::vector<NetworkIdentifier> idle;
     std::vector<std::pair<NetworkIdentifier, int>> unanswered;
@@ -1297,8 +1383,11 @@ void ServerNetworkHandler::tick(bool paused) {
     mProfiler.endSection(ProfilerSection::TickAccounting);
     mProfiler.endTick((uint32_t) mPlayers.size(), loadedChunks, pendingChunkTasks, fluidsProcessed, fluidsScheduled);
 
-    const double elapsedMs =
-            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tickStart).count();
+    const std::chrono::steady_clock::time_point tickEnd = std::chrono::steady_clock::now();
+    const double elapsedMs = std::chrono::duration<double, std::milli>(tickEnd - tickStart).count();
+    if (mPerformanceWarning.onTick(tickEnd - tickStart, tickEnd, mProperties.getServerPerformanceWarningThresholdMs(),
+                                   mProperties.getServerPerformanceWarningCooldownMinutes()))
+        broadcastTranslation(ServerPerformanceWarning::MESSAGE, {});
 
     ServerTelemetry::getInstance().recordTick(elapsedMs);
     mTickDurationSamples.push_back(elapsedMs);
@@ -1448,7 +1537,11 @@ void ServerNetworkHandler::_updateDiscoveryProperties() {
 
 bool ServerNetworkHandler::onValidateIncomingConnection(const NetworkIdentifier &id) {
     (void) id;
-    return true;
+    // called on the transport thread: atomics only. connections cost memory before they log in, and a
+    // peer can open them without an account
+    static const int MAX_UNAUTHENTICATED_CONNECTIONS = 256;
+    const int waiting = (int) mNetworkHandler->getConnectionCount() - mAuthenticatedConnections.load();
+    return waiting < MAX_UNAUTHENTICATED_CONNECTIONS;
 }
 
 bool ServerNetworkHandler::isServerFull(const NetworkIdentifier &joining) const {
@@ -1467,6 +1560,10 @@ bool ServerNetworkHandler::isServerFull(const NetworkIdentifier &joining) const 
 void ServerNetworkHandler::onNewIncomingConnection(const NetworkIdentifier &id, uint16_t mtuSize) {
     LOG_INFO(LogAreaID::Network, "Player connected: %s", id.toString().c_str());
 
+    // a minute: the game logs in within seconds, a first fetch of the auth keys can hold a login longer
+    static const int64_t LOGIN_DEADLINE_TICKS = TICKS_PER_MINUTE;
+    mLoginDeadlines[id] = mCurrentTick + LOGIN_DEADLINE_TICKS;
+
     EventSignal<ConnectionOpenBeforeEvent> &connectionOpen = mEventBus.before().mConnectionOpen;
     if (connectionOpen.hasSubscribers()) {
         ConnectionOpenBeforeEvent open(id, mtuSize);
@@ -1478,9 +1575,57 @@ void ServerNetworkHandler::onNewIncomingConnection(const NetworkIdentifier &id, 
     }
 }
 
+void ServerNetworkHandler::_noteLoginProgress(const NetworkIdentifier &id) {
+    mLoginProgress[id] = std::chrono::steady_clock::now();
+}
+
+void ServerNetworkHandler::_expireStalledLogins() {
+    const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+    if (mLoginProgress.empty() || now < mNextLoginSweep)
+        return;
+    mNextLoginSweep = now + LOGIN_SWEEP_INTERVAL;
+
+    std::vector<NetworkIdentifier> stalled;
+    for (auto it = mLoginProgress.begin(); it != mLoginProgress.end();) {
+        const ServerPlayer *player = _getPlayer(it->first);
+        if (player == nullptr || player->isSpawned()) {
+            it = mLoginProgress.erase(it);
+            continue;
+        }
+        // a script holding the join decides how long it takes
+        if (now - it->second > SPAWN_TIMEOUT && !mLeaveReasons.contains(it->first)
+            && !mScriptEngine.isHoldingJoin(it->first))
+            stalled.push_back(it->first);
+        ++it;
+    }
+
+    for (const NetworkIdentifier &id: stalled) {
+        LOG_INFO(LogAreaID::Network, "Closing %s: the join did not go on", id.getAddress().c_str());
+        mLoginProgress.erase(id);
+        if (const ServerPlayer *player = _getPlayer(id); player != nullptr)
+            _disconnect(id, DisconnectReason::Timeout, player->localize("falcon.disconnect.timedOut"));
+    }
+}
+
 void ServerNetworkHandler::onConnectionClosed(const NetworkIdentifier &id, DisconnectFailReason reason,
                                               const std::string &message) {
+    try {
+        _closeSession(id, reason, message);
+    } catch (const std::exception &exception) {
+        // a leave that fails halfway still ends: the session must not outlive its connection
+        LOG_ERROR(LogAreaID::Network, "Error while closing the session of %s: %s", id.getAddress().c_str(),
+                  exception.what());
+        mModalFormCallbacks.erase(id);
+        mDataDrivenScreens.erase(id);
+        erasePlayer(id);
+    }
+}
+
+void ServerNetworkHandler::_closeSession(const NetworkIdentifier &id, DisconnectFailReason reason,
+                                         const std::string &message) {
     mRateLimiters.erase(id);
+    mLoginDeadlines.erase(id);
+    mLoginProgress.erase(id);
     mClientProbes.forget(id);
     std::string leaveReason = message.empty() ? std::string("Client disconnect") : message;
     if (const auto kicked = mLeaveReasons.find(id); kicked != mLeaveReasons.end()) {
@@ -1735,7 +1880,7 @@ void ServerNetworkHandler::onDataReceived(const NetworkIdentifier &id, const std
     }
 }
 
-bool ServerNetworkHandler::_allowPacket(const NetworkIdentifier &id, RateLimitedPacket category) {
+bool ServerNetworkHandler::_allowPacket(const NetworkIdentifier &id, RateLimitedPacket category, uint32_t cost) {
     auto limiter = mRateLimiters.find(id);
     if (limiter == mRateLimiters.end()) {
         PacketRateLimiter::Rates rates{};
@@ -1749,10 +1894,16 @@ bool ServerNetworkHandler::_allowPacket(const NetworkIdentifier &id, RateLimited
         rates[(size_t) RateLimitedPacket::Sound] = 20;
         rates[(size_t) RateLimitedPacket::Animate] = 20;
         rates[(size_t) RateLimitedPacket::Emote] = 2;
+        // each one rebuilds the whole view: a slider dragged across its range asks a few times
+        rates[(size_t) RateLimitedPacket::ChunkRadius] = 10;
+        rates[(size_t) RateLimitedPacket::PackResponse] = 10;
+        rates[(size_t) RateLimitedPacket::Npc] = 20;
+        // counted in sub-chunks: one full request a second
+        rates[(size_t) RateLimitedPacket::SubChunk] = (int) SubChunkRequestPacket::MAX_SUB_CHUNKS;
         limiter = mRateLimiters.emplace(id, PacketRateLimiter(rates)).first;
     }
 
-    if (limiter->second.tryAcquire(category))
+    if (limiter->second.tryAcquire(category, (double) cost))
         return true;
 
     // only the overall inbound budget disconnects, once; other categories drop the packet:
@@ -1819,6 +1970,7 @@ const std::unordered_set<MinecraftPacketIds> &ServerNetworkHandler::_serverbound
             MinecraftPacketIds::PositionTrackingDBClientRequest,
             MinecraftPacketIds::PlayerToggleCrafterSlotRequest,
             MinecraftPacketIds::PlayerSkin,
+            MinecraftPacketIds::PlayerToggleArmorVisibilityRequest,
     };
 
     return allowed;
@@ -2057,7 +2209,7 @@ void ServerNetworkHandler::onConnectionFailed(const NetworkIdentifier &id) {
 
 void ServerNetworkHandler::handle(const NetworkIdentifier &id, const ResourcePackClientResponsePacket &packet) {
     ServerPlayer *player = _getPlayer(id);
-    if (player == nullptr)
+    if (player == nullptr || !_allowPacket(id, RateLimitedPacket::PackResponse))
         return;
 
     LoginHandler::handleResourcePackClientResponse(*this, id, *player, packet);
@@ -2128,6 +2280,12 @@ EntityDataMap ServerNetworkHandler::_buildPlayerData(ServerPlayer &player) {
         name.mStringValue = *nameTag;
         metadata.mEntries.push_back(std::move(name));
     }
+
+    EntityDataEntry alwaysShowNameTag;
+    alwaysShowNameTag.mId = ActorFlags::ALWAYS_SHOW_NAME_TAG_DATA_ID;
+    alwaysShowNameTag.mFormat = EntityDataFormat::Byte;
+    alwaysShowNameTag.mByteValue = 1;
+    metadata.mEntries.push_back(alwaysShowNameTag);
 
     EntityDataEntry flags;
     flags.mId = ActorFlags::FLAGS_DATA_ID;
@@ -2378,9 +2536,12 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const PlayerActio
             mScriptEngine.onItemStartUseOn(*player, position, packet.mFace);
             return;
         }
-        case PlayerActionType::StopItemUseOn:
-            mScriptEngine.onItemStopUseOn(*player, packet.mBlockPosition);
+        case PlayerActionType::StopItemUseOn: {
+            const Vector3i &position = packet.mBlockPosition;
+            if (getLevelFor(*player).peekBlockPtr(position.x, position.y, position.z) != nullptr)
+                mScriptEngine.onItemStopUseOn(*player, position);
             return;
+        }
         default:
             break;
     }
@@ -2435,6 +2596,10 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const EmotePacket
     emote.mEmoteId = std::move(emoteId);
     emote.mRuntimeActorId = player->getRuntimeId();
     emote.mXuid = player->getXuid();
+    // relayed to everyone: a Falcon bound, far above the length of a platform account id
+    static const size_t MAX_PLATFORM_ID = 64;
+    if (emote.mPlatformId.size() > MAX_PLATFORM_ID)
+        emote.mPlatformId.clear();
 
     for (auto &entry: mPlayers) {
         if (entry.second.isSpawned() && entry.second.getNetworkIdentifier() != id)
@@ -2582,6 +2747,14 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const UpdateClien
         player->getClientDevice().mGraphicsMode = (int32_t) packet.mGraphicsMode;
 }
 
+void ServerNetworkHandler::handle(const NetworkIdentifier &id, const PlayerToggleArmorVisibilityRequestPacket &packet) {
+    ServerPlayer *player = _getPlayer(id);
+    if (player == nullptr || !player->isSpawned())
+        return;
+
+    InventoryHandler::setArmorHidden(*this, *player, packet.mHideArmor);
+}
+
 void ServerNetworkHandler::handle(const NetworkIdentifier &id, const ModalFormResponsePacket &packet) {
     ServerPlayer *player = _getPlayer(id);
     if (player == nullptr || !player->isSpawned() || packet.mHasFormData == packet.mHasCancelReason)
@@ -2623,7 +2796,8 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const ModalFormRe
 
 void ServerNetworkHandler::handle(const NetworkIdentifier &id, const PlayerSkinPacket &packet) {
     ServerPlayer *player = _getPlayer(id);
-    if (player == nullptr || !player->isSpawned() || player->isDead() || !isValidSkin(packet.mSkin))
+    if (player == nullptr || !player->isSpawned() || player->isDead() || !isValidSkin(packet.mSkin)
+        || !isSkinWithinLimits(packet.mSkin))
         return;
 
     const Uuid playerUuid = Uuid::fromString(player->getUuid());
@@ -2660,10 +2834,19 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const PlayerSkinP
     update.mSkin = player->getSkin();
     update.mNewSkinName = skin.mSkinId;
     update.mOldSkinName.clear();
+    // a skin is heavy: one encoding for everyone, unless a hook decides recipient by recipient
+    const bool individualHooks = mNetworkHandler->hasSendHook();
+    std::vector<NetworkIdentifier> recipients;
     for (auto &entry: mPlayers) {
-        if (entry.second.isSpawned())
-            mNetworkHandler->send(entry.second.getNetworkIdentifier(), update, mCodecContext);
+        if (!entry.second.isSpawned())
+            continue;
+        if (individualHooks)
+            mNetworkHandler->send(entry.first, update, mCodecContext);
+        else
+            recipients.push_back(entry.first);
     }
+    if (!individualHooks)
+        mNetworkHandler->sendToMany(recipients, update, mCodecContext);
 }
 
 namespace {
@@ -2937,8 +3120,8 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const ActorPickRe
     putPickedItem(*player, std::move(picked), packet.mHotbarSlot);
 }
 
-ItemActor *ServerNetworkHandler::dropItem(Level &level, const Vector3f &position, const ItemStack &item,
-                                          const Vector3f &motion, int pickupDelay) {
+ItemActor *ServerNetworkHandler::dropItem(Level &level, Vector3f position, const ItemStack &item,
+                                          Vector3f motion, int pickupDelay) {
     if (mDropCapture != nullptr) {
         if (!item.isAir() && item.mCount > 0)
             mDropCapture->mItems.push_back(item);
@@ -3039,6 +3222,12 @@ bool ServerNetworkHandler::changeGameRule(World &world, const std::string &name,
     }
 
     overworld.saveGameRules();
+    if (rule->mName == "invisiblearmor") {
+        for (auto &entry: mPlayers) {
+            if (entry.second.isSpawned() && entry.second.getWorldId() == world.getId())
+                InventoryHandler::sendArmorContent(*this, entry.second);
+        }
+    }
     mScriptEngine.onGameRuleChange(rule->mName, rule->mType == GameRuleData::Type::Bool, rule->mBoolValue,
                                    rule->mIntValue);
     return true;
@@ -3198,6 +3387,8 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const RequestChun
         _rejectBadPacket(id, badPacketReason);
         return;
     }
+    if (!_allowPacket(id, RateLimitedPacket::ChunkRadius))
+        return;
 
     int32_t granted = packet.mRadius;
     const int32_t maximum = _getServerViewDistance();
@@ -3262,7 +3453,8 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const Serverbound
 
 void ServerNetworkHandler::handle(const NetworkIdentifier &id, const SubChunkRequestPacket &packet) {
     ServerPlayer *player = _getPlayer(id);
-    if (player == nullptr)
+    const uint32_t asked = std::max<uint32_t>(1, (uint32_t) packet.mPositionOffsets.size());
+    if (player == nullptr || !_allowPacket(id, RateLimitedPacket::SubChunk, asked))
         return;
 
     SubChunkRequestHandler::handleRequest(*this, *player, packet);
@@ -3337,7 +3529,7 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const InteractPac
 
 void ServerNetworkHandler::handle(const NetworkIdentifier &id, const NpcRequestPacket &packet) {
     ServerPlayer *player = _getPlayer(id);
-    if (player == nullptr || !player->isSpawned())
+    if (player == nullptr || !player->isSpawned() || !_allowPacket(id, RateLimitedPacket::Npc))
         return;
 
     NpcHandler::handleRequest(*this, *player, packet);
@@ -3391,6 +3583,16 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const ContainerCl
     player->markActive(mCurrentTick);
 
     InventoryHandler::handleContainerClose(*player, packet);
+}
+
+// the client tells it closed the screen, by itself or as asked; a request is the server's to send
+void ServerNetworkHandler::handle(const NetworkIdentifier &id, const VirtualContainerClosePacket &packet) {
+    ServerPlayer *player = _getPlayer(id);
+    if (player == nullptr || !player->isSpawned() || packet.mKind == VirtualContainerCloseKind::Request)
+        return;
+
+    player->markActive(mCurrentTick);
+    player->getInventoryManager().onClientCloseVirtualContainer(packet.mSessionId, packet.mCause);
 }
 
 void ServerNetworkHandler::handle(const NetworkIdentifier &id, const PacketViolationWarningPacket &packet) {

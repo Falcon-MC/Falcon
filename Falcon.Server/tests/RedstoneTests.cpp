@@ -1,5 +1,7 @@
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/Actor/ChestBlockActor.h"
 #include "World/Level/Block/Actor/HopperBlockActor.h"
@@ -8,6 +10,7 @@
 #include "World/Level/Block/DetectorRailBlock.h"
 #include "World/Level/Block/LightningRodBlock.h"
 #include "World/Level/Block/Circuit/CircuitSystem.h"
+#include "World/Level/Block/Systems/DetectorSystem.h"
 #include "World/Level/Block/Systems/RedstoneSystem.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Inventory/Container.h"
@@ -16,6 +19,7 @@
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
 
+#include <algorithm>
 #include <iostream>
 #include <optional>
 #include <stdexcept>
@@ -479,6 +483,51 @@ namespace {
         rail->onScheduledUpdate(fixture.mOwner, fixture.mLevel, ORIGIN, fixture.at(ORIGIN));
         require(!powered(), "a detector rail stayed powered after the minecart left");
     }
+
+    // a hook clicks on and off with its wire, at both ends of the line
+    void tripwireHookSounds() {
+        RedstoneFixture fixture;
+        const NetworkIdentifier id("listener", 9002);
+        ServerPlayer &listener = fixture.mOwner.getPlayers().try_emplace(id, id, 9002).first->second;
+        listener.moveToLevel(fixture.mLevel);
+        listener.setPosition(Vector3f(2.5f, 64.0f, 2.5f));
+        listener.setLoginState(ServerPlayer::LoginState::Spawned);
+        listener.rememberSentChunk(0);
+        std::vector<std::string> sounds;
+        fixture.mOwner.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &, std::string &bytes) {
+            ReadOnlyBinaryStream header(bytes);
+            unsigned char sender = 0, recipient = 0;
+            if (Packet::peekId(header, sender, recipient) != MinecraftPacketIds::LevelSoundEvent)
+                return false;
+            ReadOnlyBinaryStream body(bytes);
+            LevelSoundEventPacket packet;
+            packet.readHeader(body);
+            packet.read(body, fixture.mOwner.getCodecContext());
+            sounds.push_back(packet.mSound);
+            return false;
+        });
+        const auto heard = [&](const char *sound) { return std::count(sounds.begin(), sounds.end(), sound); };
+
+        const Block hook = *VanillaBlocks::fromIdentifier("minecraft:tripwire_hook");
+        const Vector3i wire(ORIGIN.x + 1, ORIGIN.y, ORIGIN.z);
+        fixture.set(ORIGIN, withInt(hook, "direction", 3));
+        fixture.set(wire, VanillaBlocks::fromIdentifier("minecraft:trip_wire")->toBlockState());
+        fixture.set(Vector3i(ORIGIN.x + 2, ORIGIN.y, ORIGIN.z),
+                    VanillaBlocks::fromIdentifier("minecraft:trip_wire")->toBlockState());
+        fixture.set(Vector3i(ORIGIN.x + 3, ORIGIN.y, ORIGIN.z), withInt(hook, "direction", 1));
+
+        ServerActor *cow = fixture.mOwner.spawnActor(fixture.mLevel, "minecraft:cow", Vector3f(9.5f, 64.0f, 8.5f));
+        require(cow != nullptr, "no cow to trip the wire");
+        DetectorSystem::tick(fixture.mOwner, fixture.mLevel);
+        require(fixture.at(ORIGIN).mStates.getBool("powered_bit", false), "the tripped wire did not power the hook");
+        require(heard(LevelSoundEvent::POWER_ON) == 2, "the hooks did not click on");
+
+        cow->setPosition(Vector3f(2.5f, 64.0f, 12.5f));
+        DetectorSystem::onWireScheduled(fixture.mOwner, fixture.mLevel, wire, fixture.at(wire));
+        require(!fixture.at(ORIGIN).mStates.getBool("powered_bit", true), "the hook stayed powered");
+        require(heard(LevelSoundEvent::POWER_OFF) == 2, "the hooks did not click off");
+        fixture.mOwner.getNetworkHandler().setOutboundFilter(nullptr);
+    }
 }
 
 int main() {
@@ -498,6 +547,7 @@ int main() {
         lightningRod();
         copperBulb();
         detectorRail();
+        tripwireHookSounds();
         std::cout << "redstone checks passed\n";
         return 0;
     } catch (const std::exception &error) {

@@ -105,6 +105,10 @@ separate `Falcon-MC` repositories. Never edit their copies under `build/_deps`.
   placed.
 - **Waterlogging** is block layer 1. `Level::peekBlockPtr` returns `nullptr` for chunks that are not loaded:
   treat that as unknown, not as air.
+- **Actor components follow the game's.** Actor state is moving into EnTT components. Add a component only
+  when the game has the same one, and give it the game's exact type name (`StateVectorComponent`,
+  `MobEffectsComponent`). A flag the game doesn't have is not added under a new name: keep the state where it
+  is until its game component moves.
 
 ---
 
@@ -135,7 +139,7 @@ nothing, delete it.
   for the next change, binary and network formats field by field.
 - **No game symbols:** never name a function of the game or give one of its addresses (`sub_14C9123C0`,
   `0x14F2F8890`, `CrafterBlock::tick`). Say what the game does in plain words: `// the game retracts a sticky
-  piston first`.
+  piston first`. Component type names are the exception: an actor component takes the game's name.
 - **Drop:** narration, history, commented-out code, names of other servers or clients, authors, dates,
   tickets, apologies and hedging.
 - **TODO** only for a real gap, on one line: `// TODO: catmullrom keyframes, linear for now`.

@@ -102,6 +102,8 @@ private:
     void _saveDragonFight();
 
     uint32_t mId;
+    // every dimension's actors, told apart by their DimensionTypeComponent; declared before the levels
+    std::unique_ptr<entt::registry> mActorRegistry;
     std::unique_ptr<Level> mOverworld;
     std::unique_ptr<Level> mNether;
     std::unique_ptr<Level> mTheEnd;

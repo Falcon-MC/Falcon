@@ -64,9 +64,9 @@ public:
     void dropOnDeath(ServerNetworkHandler &owner, Level &level, const MobActor &mob, bool killedByPlayer,
                      int32_t lootingLevel);
 
-    void dropAll(ServerNetworkHandler &owner, Level &level, const Vector3f &position);
+    void dropAll(ServerNetworkHandler &owner, Level &level, Vector3f position);
 
-    void dropInventory(ServerNetworkHandler &owner, Level &level, const Vector3f &position);
+    void dropInventory(ServerNetworkHandler &owner, Level &level, Vector3f position);
 
     bool addInventoryItem(const ItemStack &item, int capacity);
 
@@ -76,7 +76,11 @@ public:
     float absorbDamage(float amount, const ActorDamageSource &source) const;
 
     // a quarter of the hit, at least one point, off every worn armor piece
-    void hurtArmor(ServerNetworkHandler &owner, const MobActor &mob, float amount, const ActorDamageSource &source);
+    // static: item events can move the mob to another world, which moves its equipment
+    static void hurtArmor(ServerNetworkHandler &owner, MobActor &mob, float amount, const ActorDamageSource &source);
+
+    // minecraft:damage_absorption over the armor and body slots: true when a worn item took the whole hit
+    static bool absorbHit(ServerNetworkHandler &owner, MobActor &mob, float amount, const ActorDamageSource &source);
 
     // the durability one item of a slot gets back; false when the slot holds nothing damaged
     bool repairSlot(int slot, int32_t amount);

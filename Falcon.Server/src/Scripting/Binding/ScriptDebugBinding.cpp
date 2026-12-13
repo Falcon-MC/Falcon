@@ -334,6 +334,8 @@ void ScriptApi::_installDebugUtilities() {
     addFunction(mContext, native, "pluginStats", debugPluginStats, 0);
     addFunction(mContext, native, "timingWarnings", debugTimingWarnings, 1);
     JS_SetPropertyStr(mContext, native, "errors", JS_DupValue(mContext, mErrors));
+    JS_SetPropertyStr(mContext, native, "shapeVisibility",
+                      JS_NewBool(mContext, mSurface.has("PrimitiveShape.hiddenFrom")));
 
     JSValue exports = runBootstrap(mContext, ScriptDebugBootstrap::source(), native);
     if (JS_IsException(exports)) {

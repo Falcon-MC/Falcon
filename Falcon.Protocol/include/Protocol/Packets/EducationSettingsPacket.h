@@ -37,5 +37,6 @@ public:
     std::string mOverrideUri;
     bool mQuizAttached = false;
     bool mHasExternalLinkSettings = false;
-    bool mExternalLinkSettings = false;
+    std::string mExternalLinkUrl;
+    std::string mExternalLinkDisplayName;
 };

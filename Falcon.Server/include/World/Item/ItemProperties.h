@@ -13,6 +13,7 @@ public:
     static bool isUnbreakable(const ItemStack &item);
     static ItemLockMode getLockMode(const ItemStack &item);
     static bool keepsOnDeath(const ItemStack &item);
+    static bool allowsOffhand(const ItemStack &item);
 
     // the item tag: a set flag makes it a compound, a cleared one leaves no key behind
     static void setUnbreakable(Tag &tag, bool unbreakable);

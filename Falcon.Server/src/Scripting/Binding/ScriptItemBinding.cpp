@@ -1,5 +1,10 @@
 #include "Scripting/Binding/ScriptApi.h"
 #include "Scripting/Binding/ScriptBlockActions.h"
+#include "Scripting/Binding/ScriptEntityStorage.h"
+#include "World/Inventory/VirtualContainer.h"
+#include "World/Level/Block/Inventory/SimpleContainerInventory.h"
+#include "World/Level/Block/Actor/ContainerBlockActor.h"
+#include "World/Level/Block/ContainerBlock.h"
 
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/MobActor.h"
@@ -28,6 +33,7 @@
 #include "World/Level/Block/BlockNames.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <functional>
 
@@ -461,10 +467,36 @@ namespace {
     }
 
     // the bundle's contents live in its NBT: every write goes back to the stack the script holds
+    // a shulker box item keeps its slots under Items, as the block saves them
+    ScriptContainerView shulkerContainer(ScriptApi &api, const std::shared_ptr<ScriptItemData> &item,
+                                         const std::shared_ptr<ItemStack> &shulker) {
+        ScriptContainerView view;
+        auto contents = std::make_shared<SimpleContainerInventory>(ShulkerBoxBlockActor::SIZE);
+        const Tag *items = shulker->mTag.getType() == Tag::Type::Compound ? shulker->mTag.get("Items") : nullptr;
+        if (items != nullptr)
+            contents->loadItems(*items, api.host().getCodecContext());
+        view.mSize = ShulkerBoxBlockActor::SIZE;
+        view.mGet = [contents](int slot) -> const ItemStack & { return contents->getContainerItem(slot); };
+        view.mSet = [item, shulker, contents](int slot, ItemStack stack) {
+            contents->setContainerItem(slot, std::move(stack));
+            if (shulker->mTag.getType() != Tag::Type::Compound)
+                shulker->mTag = Tag::ofCompound();
+            shulker->mTag.put("Items", contents->saveItems());
+            const std::string typeId = item->mTypeId;
+            ScriptApi::readItemStack(*shulker, *item);
+            item->mTypeId = typeId;
+        };
+        return view;
+    }
+
     ScriptContainerView itemContainer(ScriptApi &api, const std::shared_ptr<ScriptItemData> &item) {
         ScriptContainerView view;
         auto bundle = std::make_shared<ItemStack>();
-        if (item == nullptr || !api.toItemStack(*item, *bundle) || !BundleInventory::isBundle(*bundle))
+        if (item == nullptr || !api.toItemStack(*item, *bundle))
+            return view;
+        if (api.isBeta() && ContainerBlock::isShulkerBoxItem(*bundle))
+            return shulkerContainer(api, item, bundle);
+        if (!BundleInventory::isBundle(*bundle))
             return view;
         const PacketCodecContext &context = api.host().getCodecContext();
         auto contents = std::make_shared<std::vector<ItemStack>>(BundleInventory::readContents(*bundle, context));
@@ -575,9 +607,26 @@ namespace {
         return view;
     }
 
+    // every screen showing it follows a change a script makes
+    ScriptContainerView virtualContainer(ScriptApi &api, const std::shared_ptr<VirtualContainer> &container) {
+        ScriptContainerView view;
+        if (container == nullptr)
+            return view;
+        ServerNetworkHandler &host = api.host();
+        view.mSize = container->getContainerSize();
+        view.mGet = [container](int slot) -> const ItemStack & { return container->getContainerItem(slot); };
+        view.mSet = [&host, container](int slot, ItemStack item) {
+            container->setContainerItem(slot, std::move(item));
+            host.refreshVirtualContainerViewers(*container);
+        };
+        return view;
+    }
+
     ScriptContainerView containerOf(ScriptApi &api, const ScriptContainerRef &ref) {
         if (ref.mKind == ScriptContainerRef::Kind::Item)
             return itemContainer(api, ref.mItem);
+        if (ref.mKind == ScriptContainerRef::Kind::Virtual)
+            return virtualContainer(api, ref.mVirtual);
         if (ref.mKind == ScriptContainerRef::Kind::Block)
             return blockContainer(api, ref);
         Actor *actor = api.resolveEntity(ref.mEntity);
@@ -763,6 +812,7 @@ namespace {
             {"minecraft:music_disc_creator", "record_creator"},
             {"minecraft:music_disc_creator_music_box", "record_creator_music_box"},
             {"minecraft:music_disc_far", "record_far"},
+            {"minecraft:music_disc_flurry", "record_flurry"},
             {"minecraft:music_disc_lava_chicken", "record_lava_chicken"},
             {"minecraft:music_disc_mall", "record_mall"},
             {"minecraft:music_disc_mellohi", "record_mellohi"},
@@ -1057,6 +1107,137 @@ namespace {
         return JS_NewInt64(ctx, dynamicPropertyByteCount(blockPropertiesOf(*api, *componentItem(ctx, thisVal))));
     }
 
+    // the entities the item carries, read from its tag on each call and written back after a change
+    BlockEntityStorage itemStorageOf(const ScriptItemData &data) {
+        BlockEntityStorage storage;
+        storage.load(data.mTag);
+        return storage;
+    }
+
+    JSValue itemStorageGetEntities(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
+        ScriptApi *api = ScriptApi::fromContext(ctx);
+        return ScriptEntityStorage::entities(*api, itemStorageOf(*componentItem(ctx, thisVal)));
+    }
+
+    JSValue itemStorageSize(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
+        ScriptApi *api = ScriptApi::fromContext(ctx);
+        return JS_NewInt32(ctx, ScriptEntityStorage::size(*api, itemStorageOf(*componentItem(ctx, thisVal))));
+    }
+
+    // every module's buckets together, the count the capacity is checked against
+    JSValue itemStorageTotalSize(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
+        return JS_NewInt32(ctx, (int32_t) itemStorageOf(*componentItem(ctx, thisVal)).total());
+    }
+
+    JSValue itemStorageRemove(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
+        ScriptApi *api = ScriptApi::fromContext(ctx);
+        if (argc < 1 || !JS_IsString(argv[0]))
+            return JS_ThrowTypeError(ctx, "Native type conversion failed.");
+        ScriptItemData &data = *componentItem(ctx, thisVal);
+        BlockEntityStorage storage = itemStorageOf(data);
+        JSValue result = ScriptEntityStorage::remove(*api, storage, toString(ctx, argv[0]));
+        if (!JS_IsException(result))
+            storage.save(data.mTag);
+        return result;
+    }
+
+    JSValue itemStorageStore(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
+        ScriptApi *api = ScriptApi::fromContext(ctx);
+        Actor *actor = argc >= 1 ? api->resolveEntity(argv[0]) : nullptr;
+        if (actor == nullptr)
+            return JS_ThrowTypeError(ctx, "Native type conversion failed.");
+        ScriptItemData &data = *componentItem(ctx, thisVal);
+        BlockEntityStorage storage = itemStorageOf(data);
+        JSValue result = ScriptEntityStorage::store(*api, storage, *actor);
+        if (!JS_IsException(result))
+            storage.save(data.mTag);
+        return result;
+    }
+
+    // a DimensionLocation: its dimension and position, false for anything else
+    bool dimensionLocationOf(ScriptApi &api, JSValueConst value, Level *&level, Vector3f &position) {
+        if (!JS_IsObject(value))
+            return false;
+        JSContext *ctx = api.context();
+        JSValue dimension = JS_GetPropertyStr(ctx, value, "dimension");
+        const ScriptDimensionRef *ref = api.native<ScriptDimensionRef>(dimension);
+        JS_FreeValue(ctx, dimension);
+        if (ref == nullptr)
+            return false;
+        double coordinates[3] = {};
+        const char *const names[3] = {"x", "y", "z"};
+        for (int axis = 0; axis < 3; ++axis) {
+            JSValue number = JS_GetPropertyStr(ctx, value, names[axis]);
+            const bool read = JS_IsNumber(number) && JS_ToFloat64(ctx, &coordinates[axis], number) == 0;
+            JS_FreeValue(ctx, number);
+            if (!read)
+                return false;
+        }
+        level = &api.resolveLevel(ref->mWorldId, ref->mDimension);
+        position = Vector3f((float) coordinates[0], (float) coordinates[1], (float) coordinates[2]);
+        return true;
+    }
+
+    // the stored mob spawns at the location, which needs no block; the item keeps it when the spawn fails
+    JSValue itemStorageRelease(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
+        ScriptApi *api = ScriptApi::fromContext(ctx);
+        Level *level = nullptr;
+        Vector3f position;
+        if (argc < 2 || !JS_IsString(argv[0]) || !dimensionLocationOf(*api, argv[1], level, position))
+            return JS_ThrowTypeError(ctx, "Native type conversion failed.");
+        const int64_t uniqueId = ScriptEntityStorage::parseId(toString(ctx, argv[0]));
+        if (uniqueId == -1)
+            return ScriptEntityStorage::error(*api, BlockEntityStorage::Result::InvalidId);
+        // finite, inside the world's height and its border, in a loaded chunk
+        constexpr float WORLD_EDGE = 30000000.0f;
+        if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z)
+            || std::fabs(position.x) >= WORLD_EDGE || std::fabs(position.z) >= WORLD_EDGE
+            || std::floor(position.y) < (float) level->getMinY() || std::floor(position.y) > (float) level->getMaxY())
+            return api->throwError("LocationOutOfWorldBoundariesError", "");
+        const int32_t chunkX = (int32_t) std::floor(position.x) >> 4;
+        const int32_t chunkZ = (int32_t) std::floor(position.z) >> 4;
+        if (level->peekChunkPtr(chunkX, chunkZ) == nullptr)
+            return api->throwError("LocationInUnloadedChunkError", "");
+        // the stack outlives the spawn's events
+        const std::shared_ptr<ScriptItemData> data = componentItem(ctx, thisVal);
+        BlockEntityStorage storage = itemStorageOf(*data);
+        const std::string bucket = api->scriptModuleUuid();
+        JSValue released = ScriptEntityStorage::release(*api, storage, uniqueId, *level, position,
+                                                        [&storage, &bucket](Tag saved) {
+                                                            storage.add(bucket, std::move(saved));
+                                                        },
+                                                        true);
+        if (!JS_IsException(released))
+            storage.save(data->mTag);
+        return released;
+    }
+
+    // into the target block's bucket of the same module, in any dimension, without passing through the world
+    JSValue itemStorageTransfer(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
+        ScriptApi *api = ScriptApi::fromContext(ctx);
+        const ScriptBlockRef *target = argc >= 2 ? api->native<ScriptBlockRef>(argv[1]) : nullptr;
+        if (argc < 1 || !JS_IsString(argv[0]) || target == nullptr)
+            return JS_ThrowTypeError(ctx, "Native type conversion failed.");
+        const int64_t uniqueId = ScriptEntityStorage::parseId(toString(ctx, argv[0]));
+        if (uniqueId == -1)
+            return ScriptEntityStorage::error(*api, BlockEntityStorage::Result::InvalidId);
+        Level &targetLevel = api->resolveLevel(target->mWorldId, target->mDimension);
+        const Vector3i targetPosition(target->mX, target->mY, target->mZ);
+        if (targetLevel.peekChunkPtr(targetPosition.x >> 4, targetPosition.z >> 4) == nullptr)
+            return api->throwError("LocationInUnloadedChunkError", "");
+        if (targetPosition.y < targetLevel.getMinY() || targetPosition.y > targetLevel.getMaxY())
+            return api->throwError("LocationOutOfWorldBoundariesError", "");
+        BlockEntityStorage *destination = ScriptEntityStorage::blockStorage(targetLevel, targetPosition);
+        if (destination == nullptr)
+            return ScriptEntityStorage::error(*api, BlockEntityStorage::Result::NoTargetStorage);
+        ScriptItemData &data = *componentItem(ctx, thisVal);
+        BlockEntityStorage storage = itemStorageOf(data);
+        JSValue result = ScriptEntityStorage::transfer(*api, storage, uniqueId, *destination);
+        if (!JS_IsException(result))
+            storage.save(data.mTag);
+        return result;
+    }
+
     JSValue itemClone(JSContext *, ScriptApi &api, ScriptItemData &data, int, JSValueConst *) {
         JSValue copy = api.makeItemStack(data.mTypeId, data.mAmount);
         *api.native<ScriptItemRef>(copy)->mItem = data;
@@ -1106,21 +1287,37 @@ namespace {
         if (id == "minecraft:compostable")
             return vanillaComponent(data.mTypeId, "minecraft:compostable") != nullptr ? "ItemCompostableComponent"
                                                                                       : nullptr;
-        // every item placing a block carries it, not checked against the game
-        if (id == "minecraft:block_actor_dynamic_properties") {
+        // the item of a pack block: the game no longer hands it out on vanilla items
+        if (id == "minecraft:block_dynamic_properties") {
             ItemStack stack;
             return gameStack(api, data, stack) && stack.mBlockDefinition != nullptr
+                                   && CustomContentRegistry::getInstance().findBlock(data.mTypeId) != nullptr
                            ? "ItemBlockDynamicPropertiesComponent"
                            : nullptr;
         }
         if (id == "minecraft:inventory") {
             ItemStack stack;
-            return gameStack(api, data, stack) && BundleInventory::isBundle(stack) ? "ItemInventoryComponent" : nullptr;
+            // a shulker box's contents are the beta's alone
+            return gameStack(api, data, stack)
+                                   && (BundleInventory::isBundle(stack)
+                                       || (api.isBeta() && ContainerBlock::isShulkerBoxItem(stack)))
+                           ? "ItemInventoryComponent"
+                           : nullptr;
+        }
+        // the beta's, on the same items as the block's dynamic properties, even with nothing stored
+        if (id == "minecraft:block_entity_storage") {
+            ItemStack stack;
+            return api.surface().has("ItemBlockEntityStorageComponent") && gameStack(api, data, stack)
+                                   && stack.mBlockDefinition != nullptr
+                                   && CustomContentRegistry::getInstance().findBlock(data.mTypeId) != nullptr
+                           ? "ItemBlockEntityStorageComponent"
+                           : nullptr;
         }
         return nullptr;
     }
 
-    const char *const ITEM_COMPONENT_IDS[] = {"minecraft:block_actor_dynamic_properties",
+    const char *const ITEM_COMPONENT_IDS[] = {"minecraft:block_dynamic_properties",
+                                              "minecraft:block_entity_storage",
                                               "minecraft:book",
                                               "minecraft:compostable",
                                               "minecraft:cooldown",
@@ -1145,7 +1342,8 @@ namespace {
         ScriptItemRef *component = new ScriptItemRef();
         component->mComponentId = id;
         if (std::strcmp(className, "ItemBookComponent") == 0
-            || std::strcmp(className, "ItemBlockDynamicPropertiesComponent") == 0) {
+            || std::strcmp(className, "ItemBlockDynamicPropertiesComponent") == 0
+            || std::strcmp(className, "ItemBlockEntityStorageComponent") == 0) {
             component->mWeak = true;
             component->mItem = std::make_shared<ScriptItemData>();
             component->mStack = item->mItem;
@@ -2059,6 +2257,12 @@ namespace {
         return api->makeInstance("ContainerSlot", ref);
     }
 
+    // an ItemStack's amount goes up to 255 for any item: a slot keeps no more than the item's max stack size
+    void clampToStackSize(ItemStack &stack) {
+        if (!stack.isAir())
+            stack.mCount = std::min<int>(stack.mCount, PlayerInventory::getMaxStackSize(stack));
+    }
+
     JSValue containerSetItem(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
         ScriptApi *api = ScriptApi::fromContext(ctx);
         int32_t slot = 0;
@@ -2075,6 +2279,7 @@ namespace {
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
         if (JS_IsException(checkRules(ctx, thisVal, stack)))
             return JS_EXCEPTION;
+        clampToStackSize(stack);
         view.mSet(slot, std::move(stack));
         return JS_UNDEFINED;
     }
@@ -2221,6 +2426,7 @@ namespace {
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
         if (JS_IsException(checkRules(ctx, thisVal, stack)))
             return JS_EXCEPTION;
+        clampToStackSize(stack);
         slot.mSet(std::move(stack));
         return JS_UNDEFINED;
     }
@@ -2568,6 +2774,17 @@ void ScriptApi::_bindItemStack() {
     method(blockProperties, "ItemBlockDynamicPropertiesComponent", "get", blockPropertiesGet, 1);
     method(blockProperties, "ItemBlockDynamicPropertiesComponent", "set", blockPropertiesSet, 2);
     method(blockProperties, "ItemBlockDynamicPropertiesComponent", "totalByteCount", blockPropertiesByteCount, 0);
+
+    if (mSurface.has("ItemBlockEntityStorageComponent")) {
+        JSValue entityStorage = defineClass("ItemBlockEntityStorageComponent");
+        method(entityStorage, "ItemBlockEntityStorageComponent", "getEntities", itemStorageGetEntities, 0);
+        method(entityStorage, "ItemBlockEntityStorageComponent", "release", itemStorageRelease, 2);
+        method(entityStorage, "ItemBlockEntityStorageComponent", "remove", itemStorageRemove, 1);
+        method(entityStorage, "ItemBlockEntityStorageComponent", "size", itemStorageSize, 0);
+        method(entityStorage, "ItemBlockEntityStorageComponent", "store", itemStorageStore, 1);
+        method(entityStorage, "ItemBlockEntityStorageComponent", "totalSize", itemStorageTotalSize, 0);
+        method(entityStorage, "ItemBlockEntityStorageComponent", "transfer", itemStorageTransfer, 2);
+    }
 
     JSValue storage = defineClass("ItemInventoryComponent");
     property(storage, "ItemInventoryComponent", "container", itemInventoryGetContainer);

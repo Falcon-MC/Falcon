@@ -1,5 +1,6 @@
 #include "Network/ServerNetworkHandler.h"
 
+#include "Core/Json/Json.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "Protocol/Packets/ClientboundDataDrivenUICloseScreenPacket.h"
 #include "Protocol/Packets/ClientboundDataDrivenUIShowScreenPacket.h"
@@ -7,8 +8,11 @@
 #include "Protocol/Packets/ServerboundDataDrivenScreenClosedPacket.h"
 #include "Protocol/Packets/ServerboundDataStorePacket.h"
 
+#include <string_view>
+
 namespace {
     const char *DATA_STORE_NAME = "minecraft";
+    constexpr std::string_view VARIABLE_PREFIX = "minecraft.";
 
     DataStoreChangeValue *childOf(DataStoreChangeValue &value, const std::string &key) {
         if (value.mType != DataStoreChangeValueType::Map)
@@ -114,6 +118,99 @@ namespace {
                 return false;
         }
     }
+
+    std::unique_ptr<json::Value> storeJson(const DataStoreChangeValue &value) {
+        switch (value.mType) {
+            case DataStoreChangeValueType::Bool:
+                return json::Value::ofBoolean(value.mBoolValue);
+            case DataStoreChangeValueType::Long:
+                return json::Value::ofInteger(value.mLongValue);
+            case DataStoreChangeValueType::Double:
+                return json::Value::ofNumber(value.mDoubleValue);
+            case DataStoreChangeValueType::String:
+                return json::Value::ofString(value.mStringValue);
+            case DataStoreChangeValueType::Array: {
+                auto result = json::Value::ofArray();
+                for (const auto &entry: value.mArrayValue)
+                    result->push(storeJson(entry));
+                return result;
+            }
+            case DataStoreChangeValueType::Map: {
+                auto result = json::Value::ofObject();
+                for (const auto &entry: value.mMapValue)
+                    result->set(entry.first, storeJson(entry.second));
+                return result;
+            }
+            case DataStoreChangeValueType::Null:
+                return json::Value::ofNull();
+        }
+        return json::Value::ofNull();
+    }
+
+    bool isTextField(std::string_view key) {
+        return key == "title" || key == "label" || key == "text" || key == "body" || key == "description"
+               || key == "tooltip" || key == "image_tooltip";
+    }
+
+    template <typename Emit>
+    void visitVariables(const DataStoreChangeValue &value, const std::string &name, Emit &emit, bool textField = false) {
+        DataStoreScalar scalar;
+        if (scalarOf(value, scalar)) {
+            emit(name, std::move(scalar));
+        } else if (value.mType == DataStoreChangeValueType::Long) {
+            scalar.mNumberValue = (double) value.mLongValue;
+            emit(name, std::move(scalar));
+        } else if (value.mType == DataStoreChangeValueType::Map && textField) {
+            // raw messages are json strings with a sibling object marker
+            DataStoreScalar marker;
+            marker.mType = DataStoreScalarType::Bool;
+            marker.mBoolValue = true;
+            emit(name + ".__is_object", std::move(marker));
+            scalar.mType = DataStoreScalarType::String;
+            scalar.mStringValue = json::stringify(*storeJson(value));
+            emit(name, std::move(scalar));
+        } else if (value.mType == DataStoreChangeValueType::Map) {
+            for (const auto &[key, child]: value.mMapValue) {
+                const bool index = !key.empty() && key.find_first_not_of("0123456789") == std::string::npos;
+                visitVariables(child, index ? name + "[" + key + "]" : name + "." + key, emit, isTextField(key));
+            }
+        }
+    }
+
+    DataStoreAction variableChange(const std::string &name, uint32_t count, DataStoreScalar value) {
+        DataStoreAction action;
+        action.mType = DataStoreActionType::Change;
+        action.mChange.mVariableName = name;
+        action.mChange.mUpdateCount = (int32_t) count;
+        action.mChange.mNewVariableValue = std::move(value);
+        return action;
+    }
+
+    DataStoreAction variableRemoval(const std::string &name) {
+        DataStoreAction action;
+        action.mType = DataStoreActionType::Removal;
+        action.mRemoval.mVariableName = name;
+        return action;
+    }
+
+    ClientboundDataStorePacket storeVariables(const std::string &property, const DataStoreChangeValue &value,
+                                             std::unordered_map<std::string, int32_t> &counts) {
+        auto oldCounts = std::move(counts);
+        counts.clear();
+        ClientboundDataStorePacket packet;
+        auto emit = [&](const std::string &name, DataStoreScalar scalar) {
+            const auto old = oldCounts.find(name);
+            const uint32_t count = old == oldCounts.end() ? 1 : (uint32_t) old->second + 1;
+            counts.emplace(name, (int32_t) count);
+            packet.mUpdates.push_back(variableChange(name, count, std::move(scalar)));
+        };
+        visitVariables(value, std::string(VARIABLE_PREFIX) + property, emit);
+        for (const auto &entry: oldCounts) {
+            if (!counts.contains(entry.first))
+                packet.mUpdates.push_back(variableRemoval(entry.first));
+        }
+        return packet;
+    }
 }
 
 int32_t ServerNetworkHandler::showDataDrivenScreen(ServerPlayer &player, const std::string &screenId,
@@ -134,7 +231,11 @@ int32_t ServerNetworkHandler::showDataDrivenScreen(ServerPlayer &player, const s
     screen.mCallbacks = std::move(callbacks);
 
     // the data first: the screen binds to the property as soon as it opens
-    _sendDataStoreChange(id, screen.mProperty, screen.mUpdateCount, screen.mValue);
+    if (getCodecContext(id).getCapabilities().mDataStoreVariables)
+        mNetworkHandler->send(id, storeVariables(screen.mProperty, screen.mValue, screen.mPathUpdateCounts),
+                              mCodecContext);
+    else
+        _sendDataStoreChange(id, screen.mProperty, screen.mUpdateCount, screen.mValue);
 
     ClientboundDataDrivenUIShowScreenPacket show;
     show.mScreenId = screenId;
@@ -157,9 +258,15 @@ void ServerNetworkHandler::updateDataDrivenScreen(ServerPlayer &player, int32_t 
     DataDrivenScreen &screen = it->second;
     screen.mValue = std::move(value);
     screen.mUpdateCount++;
-    screen.mPathUpdateCounts.clear();
     screen.mWritable = std::unordered_set<std::string>(writable.begin(), writable.end());
-    _sendDataStoreChange(playerScreens->first, screen.mProperty, screen.mUpdateCount, screen.mValue);
+    const NetworkIdentifier &id = playerScreens->first;
+    if (getCodecContext(id).getCapabilities().mDataStoreVariables) {
+        mNetworkHandler->send(id, storeVariables(screen.mProperty, screen.mValue, screen.mPathUpdateCounts),
+                              mCodecContext);
+    } else {
+        screen.mPathUpdateCounts.clear();
+        _sendDataStoreChange(id, screen.mProperty, screen.mUpdateCount, screen.mValue);
+    }
 }
 
 void ServerNetworkHandler::closeDataDrivenScreen(ServerPlayer &player, int32_t formId) {
@@ -212,7 +319,8 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const Serverbound
         return;
 
     const DataStoreUpdate &update = packet.mUpdate;
-    if (update.mDataStoreName != DATA_STORE_NAME)
+    const bool variables = getCodecContext(id).getCapabilities().mDataStoreVariables;
+    if (!variables && update.mDataStoreName != DATA_STORE_NAME)
         return;
 
     auto playerScreens = mDataDrivenScreens.find(id);
@@ -221,15 +329,47 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const Serverbound
 
     DataDrivenScreen *screen = nullptr;
     for (auto &entry: playerScreens->second) {
-        if (entry.second.mProperty == update.mProperty) {
+        const bool matches = variables ? entry.second.mPathUpdateCounts.contains(update.mVariableName)
+                                       : entry.second.mProperty == update.mProperty;
+        if (matches) {
             screen = &entry.second;
             break;
         }
     }
-    // a path the server never opened: the game logs and drops it
-    const std::string path = canonicalPath(update.mPath);
-    if (screen == nullptr || screen->mWritable.find(path) == screen->mWritable.end())
+    if (screen == nullptr)
         return;
+    const std::string path = variables
+                             ? update.mVariableName.substr(VARIABLE_PREFIX.size() + screen->mProperty.size() + 1)
+                             : canonicalPath(update.mPath);
+    if (!screen->mWritable.contains(path))
+        return;
+
+    if (variables) {
+        DataStoreChangeValue *leaf = resolvePath(screen->mValue, path);
+        if (leaf == nullptr)
+            return;
+
+        int32_t &version = screen->mPathUpdateCounts.at(update.mVariableName);
+        const uint32_t currentCount = (uint32_t) version;
+        const uint32_t count = (uint32_t) update.mUpdateCount;
+        if (count == currentCount + 1) {
+            if (!assignScalar(*leaf, update.mData))
+                return;
+            version = (int32_t) count;
+            const auto onWrite = screen->mCallbacks.mOnWrite;
+            if (onWrite)
+                onWrite(path, update.mData);
+        } else if (count <= currentCount) {
+            DataStoreScalar current;
+            if (!scalarOf(*leaf, current))
+                return;
+            version = (int32_t) (currentCount + 1);
+            ClientboundDataStorePacket reply;
+            reply.mUpdates.push_back(variableChange(update.mVariableName, currentCount + 1, std::move(current)));
+            mNetworkHandler->send(id, reply, mCodecContext);
+        }
+        return;
+    }
 
     if (screen->mUpdateCount > update.mUpdateCount) {
         if (screen->mResentUpdateCount == screen->mUpdateCount)
@@ -301,10 +441,17 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const Serverbound
         outcome = DataDrivenScreenOutcome::ClientCanceled;
 
     DataDrivenScreenCallbacks callbacks = std::move(it->second.mCallbacks);
+    ClientboundDataStorePacket removal;
+    if (getCodecContext(id).getCapabilities().mDataStoreVariables) {
+        for (const auto &entry: it->second.mPathUpdateCounts)
+            removal.mUpdates.push_back(variableRemoval(entry.first));
+    }
     playerScreens->second.erase(it);
     if (playerScreens->second.empty())
         mDataDrivenScreens.erase(playerScreens);
 
+    if (!removal.mUpdates.empty())
+        mNetworkHandler->send(id, removal, mCodecContext);
     if (callbacks.mOnClose)
         callbacks.mOnClose(outcome);
 }

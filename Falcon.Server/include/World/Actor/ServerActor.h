@@ -1,14 +1,14 @@
 #pragma once
 
+#include "World/Actor/Component/ActorDefinitionIdentifierComponent.h"
 #include "World/Actor/Actor.h"
-#include "World/Actor/Component/ActorOwnerComponent.h"
 #include "World/Actor/ActorPropertySchema.h"
 #include "World/Actor/ActorPropertyValues.h"
 #include "World/Actor/ActorSize.h"
 #include "World/Actor/ActorDamageSource.h"
 #include "World/Actor/DynamicPropertyValue.h"
 #include "World/Actor/Movement/PhysicsComponent.h"
-#include "World/Actor/Component/ProjectileStateComponent.h"
+#include "World/Actor/Projectile/ProjectileComponent.h"
 #include "Core/Math/Vector3f.h"
 #include "Core/NBT/Tag.h"
 #include "Protocol/PacketCodecContext.h"
@@ -245,6 +245,14 @@ public:
         (void) source;
     }
 
+    // true when a worn minecraft:damage_absorption item took the whole hit
+    virtual bool absorbWithArmorSlot(ServerNetworkHandler &owner, float amount, const ActorDamageSource &source) {
+        (void) owner;
+        (void) amount;
+        (void) source;
+        return false;
+    }
+
     virtual void kill(ServerNetworkHandler &owner, ServerPlayer *source = nullptr, int32_t lootingLevel = 0);
 
     void tickFire(ServerNetworkHandler &owner);
@@ -291,11 +299,11 @@ public:
     }
 
     const char *getIdentifier() const override {
-        return mIdentifier.c_str();
+        return mDefinitionIdentifier->mIdentifier.c_str();
     }
 
     const std::string &getTypeId() const {
-        return mIdentifier;
+        return mDefinitionIdentifier->mIdentifier;
     }
 
     void setDefinition(const CustomActorDefinition *definition) {
@@ -347,11 +355,11 @@ public:
     }
 
     void setOwnerUniqueId(int64_t owner) {
-        mActorOwner->mUniqueId = owner;
+        mOwnerUniqueId = owner;
     }
 
     int64_t getOwnerUniqueId() const {
-        return mActorOwner->mUniqueId;
+        return mOwnerUniqueId;
     }
 
     void setOwnerPlayerHandle(uint32_t handle) {
@@ -366,13 +374,9 @@ public:
         return mOwnerPlayerHandle != 0xFFFFFFFF;
     }
 
-    bool isProjectile() const {
-        return mIsProjectile;
-    }
+    bool isProjectile() const;
 
-    void setProjectile(bool value) {
-        mIsProjectile = value;
-    }
+    void setProjectile(bool value);
 
     ProjectileData &getProjectileData();
 
@@ -384,27 +388,21 @@ public:
     const ProjectileComponent &getProjectileComponent() const;
 
     int32_t getLifetimeTicks() const {
-        return _lifetimeState().mLifetimeTicks;
+        return mLifetimeTicks;
     }
 
     void addLifetimeTick() {
-        _lifetimeState().mLifetimeTicks++;
+        mLifetimeTicks++;
     }
 
-    // a summoned actor's entity_lifespan in ticks; the client counts it down from actor data 78
-    void setLimitedLife(int32_t ticks) {
-        _lifetimeState().mLimitedLifeTicks = ticks;
-    }
+    // a summoned actor's entity_lifespan in ticks, negative for none; the client counts it down from actor data 78
+    void setLimitedLife(int32_t ticks);
 
-    int32_t getLimitedLifeTicks() const {
-        return _lifetimeState().mLimitedLifeTicks;
-    }
+    // -1 without a limited life
+    int32_t getLimitedLifeTicks() const;
 
     // true on the tick the limited life runs out
-    bool tickLimitedLife() {
-        auto &ticks = _lifetimeState().mLimitedLifeTicks;
-        return ticks > 0 && --ticks == 0;
-    }
+    bool tickLimitedLife();
 
     void setExperienceValue(int32_t value) {
         mExperienceValue = value;
@@ -427,13 +425,9 @@ public:
             mPickupDelay--;
     }
 
-    int32_t getDeathTicks() const {
-        return _lifetimeState().mDeathTicks;
-    }
+    int32_t getDeathTicks() const;
 
-    void addDeathTick() {
-        _lifetimeState().mDeathTicks++;
-    }
+    void addDeathTick();
 
     const std::string &getNameTag() const {
         return mNameTag;
@@ -486,7 +480,7 @@ public:
     }
 
     virtual bool shouldSave() const {
-        return isAlive() && !mIsProjectile && !hasOwnerPlayer();
+        return isAlive() && !isProjectile() && !hasOwnerPlayer();
     }
 
     virtual Tag saveNbt() const;
@@ -494,18 +488,20 @@ public:
     virtual void loadNbt(const Tag &data);
 
 protected:
-    void _transferLevelEntityState(entt::handle destination) const override;
-    void _commitLevelEntityState() noexcept override;
-    void _detachLevelEntityState() noexcept override;
+    void _copyComponentsTo(entt::handle destination) const override;
+    void _bindComponents() noexcept override;
 
-    ProjectileState &_projectileState() const;
-
-    ProjectileState *_findProjectileState() {
-        return mProjectileState;
+    ActorDefinitionIdentifierComponent &_definitionIdentifier() {
+        return *mDefinitionIdentifier;
     }
 
-    const ProjectileState *_findProjectileState() const {
-        return mProjectileState;
+    const ActorDefinitionIdentifierComponent &_definitionIdentifier() const {
+        return *mDefinitionIdentifier;
+    }
+
+    // null until the projectile data or settings were first asked for
+    const ProjectileComponent *_findProjectileComponent() const {
+        return mProjectile;
     }
 
     // the component of an entity whose definition has no minecraft:projectile
@@ -526,9 +522,13 @@ protected:
     }
 
 private:
+    ProjectileComponent &_projectileComponent() const;
+
     ProjectileComponent &_projectileConfig() const;
 
-    std::string mIdentifier;
+    ActorDefinitionIdentifierComponent *mDefinitionIdentifier;
+    // the actor's age in ticks; no game component holds it
+    int32_t mLifetimeTicks = 0;
     float mCollisionScale = 1.0f;
     bool mDiscardsFriction = false;
     double mBuoyancyTimer = 0.0;
@@ -538,14 +538,12 @@ private:
     bool mMovementSynced = false;
     std::unordered_map<uint64_t, MoveSent> mMovesSent;
     const CustomActorDefinition *mDefinition = nullptr;
-    bool mIsProjectile = false;
-    ActorOwnerComponent mDetachedActorOwner;
-    ActorOwnerComponent *mActorOwner = &mDetachedActorOwner;
+    // the shooter or owner: the game sends it as synched actor data, it has no component
+    int64_t mOwnerUniqueId = -1;
     uint32_t mOwnerPlayerHandle = 0xFFFFFFFF;
     int32_t mExperienceValue = 0;
     int32_t mPickupDelay = 0;
-    mutable std::shared_ptr<ProjectileState> mDetachedProjectileState;
-    mutable ProjectileState *mProjectileState = nullptr;
+    mutable ProjectileComponent *mProjectile = nullptr;
     std::string mNameTag;
     bool mPersistent = true;
     int32_t mFarFromPlayerTicks = 0;

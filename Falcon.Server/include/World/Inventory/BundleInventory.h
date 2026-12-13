@@ -19,6 +19,9 @@ public:
 
     static bool isBundle(const ItemStack &item);
 
+    // shulker boxes are the bundle's banned items; bundles themselves nest
+    static bool accepts(const ItemStack &item);
+
     static int32_t nextBundleId();
 
     static int32_t getBundleId(const ItemStack &bundle);

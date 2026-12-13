@@ -206,7 +206,9 @@ namespace {
         Level heat("freezing-heat-test", 2);
         heat.insertChunk(LevelChunk(0, 0));
         player.setPosition(Vector3f(8.5f, 20.0f, 8.5f));
-        require(!FreezingSystem::isSuppressed(heat, player), "burning without a heat block suppressed freezing");
+        require(FreezingSystem::isSuppressed(heat, player), "burning without a heat block kept freezing up");
+        player.setOnFire(false);
+        require(!FreezingSystem::isSuppressed(heat, player), "a put out player still thawed");
         heat.setBlock(Vector3i(8, 20, 8), block("minecraft:fire"), false);
         require(FreezingSystem::isSuppressed(heat, player), "standing in fire did not suppress freezing");
         heat.setBlock(Vector3i(8, 20, 8), block("minecraft:lava"), false);

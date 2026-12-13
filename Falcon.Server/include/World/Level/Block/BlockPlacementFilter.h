@@ -36,6 +36,11 @@ struct BlockPlacementFilter {
 
     static BlockPlacementFilter parse(const json::Value &component, const std::string &identifier);
 
+    // a block descriptor: a name, a name with states, or a tags expression; identifier only names the owner in logs
+    static bool parseMatch(const json::Value &block, const std::string &identifier, Match &match);
+
+    static bool matches(const Match &match, const BlockState &block);
+
     bool isEmpty() const {
         return mConditions.empty();
     }

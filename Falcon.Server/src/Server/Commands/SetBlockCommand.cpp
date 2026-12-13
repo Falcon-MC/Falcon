@@ -2,8 +2,9 @@
 
 #include "Server/Commands/CommandEnums.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Level/Block/Actor/BlockActorStore.h"
+#include "World/Level/Block/Actor/ChestBlockActor.h"
 #include "World/Level/Block/BlockPaletteRegistry.h"
-#include "World/Level/Block/BlockSupport.h"
 #include "World/Level/Level.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/ServerNetworkHandler.h"
@@ -71,7 +72,12 @@ bool SetBlockCommand::placeBlock(ServerNetworkHandler &handler, Level &level, co
 
     const BlockState existing = level.getBlockState(position.x, position.y, position.z);
 
-    if (mode == "keep" && !BlockSupport::isReplaceable(existing))
+    // keep places into air only: grass, water or a snow layer stay
+    if (mode == "keep" && existing.mName != BlockNames::AIR)
+        return false;
+
+    // the game reports no change when the same block, states included, is already there; destroy breaks it first
+    if (mode != "destroy" && existing == state)
         return false;
 
     if (mode == "destroy" && existing.mName != BlockNames::AIR) {
@@ -79,6 +85,11 @@ bool SetBlockCommand::placeBlock(ServerNetworkHandler &handler, Level &level, co
     } else {
         level.onBlockBroken(position, existing);
     }
+
+    // the game closes a paired chest and splits it before a command swaps its block, another chest included
+    ChestBlockActor *chest = level.getBlockActors().find<ChestBlockActor>(position);
+    if (chest != nullptr && !(existing == state))
+        chest->forceClose();
 
     level.setBlock(position, state, false);
     level.onBlockPlaced(position, state);

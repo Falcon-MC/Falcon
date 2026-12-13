@@ -6,7 +6,7 @@ class ExperienceOrbActor final : public SizedActor {
 public:
     ExperienceOrbActor(uint64_t runtimeId, const std::string &identifier)
             : SizedActor(runtimeId, identifier, ActorSize{0.25f, 0.25f}, false) {
-        addTypeFlag(ActorTypeFlag::ExperienceOrbFlagComponent);
+        _addKind<ExperienceOrbFlagComponent>();
     }
 
     bool isPushable() const override {

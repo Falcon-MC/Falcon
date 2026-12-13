@@ -41,6 +41,13 @@ public:
 
     void remove(const Vector3i &position, const std::string &eventNamespace, const std::string &eventName);
 
+    // every namespace's events at the block
+    size_t count(const Vector3i &position) const;
+
+    // the namespace's events at the block: name and ticks left, at least 1, soonest first
+    std::vector<std::pair<std::string, int64_t>> list(const Vector3i &position, const std::string &eventNamespace,
+                                                      int64_t levelTick) const;
+
     // one chunk's turn: once per level tick, at most 100 due events in trigger order; the entry leaves the queue
     // before `handler(entry, eventNamespace)` runs
     template <typename Handler>

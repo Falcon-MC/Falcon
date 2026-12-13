@@ -205,14 +205,13 @@ namespace {
 
         if (ServerPlayer *playerValue = asPlayer(value)) {
             const std::string key = deathMessageKeyFor(cause, source);
-            if (source == nullptr) {
-                const ActorDamageSource damage = ActorDamageSource::environment(key, playerValue->getName());
-                return owner().hurt(*playerValue, amount, damage) == DamageResult::Dealt ? 1 : 0;
-            }
-
-            const ActorDamageSource damage = ActorDamageSource::attack(key, playerValue->getName(), *source,
-                                                                       source->getName(), source->getPosition());
-            return owner().hurt(*playerValue, amount, damage) == DamageResult::Dealt ? 1 : 0;
+            const DamageResult result =
+                    owner().hurt(*playerValue, amount,
+                                 source == nullptr ? ActorDamageSource::environment(key, playerValue->getName())
+                                                   : ActorDamageSource::attack(key, playerValue->getName(), *source,
+                                                                               source->getName(),
+                                                                               source->getPosition()));
+            return result == DamageResult::Dealt || result == DamageResult::Absorbed ? 1 : 0;
         }
 
         ServerActor *actorValue = asActor(value);

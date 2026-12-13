@@ -40,7 +40,8 @@ bool EmptyMapItem::onUse(ServerNetworkHandler &owner, ServerPlayer &player, cons
     map.mTag.putInt(MapItem::TAG_NAME_INDEX, player.takeMapNameIndex());
 
     const int32_t scale = item.mTag.isCompound() ? item.mTag.getInt(MapItem::TAG_SCALE, 0) : 0;
-    const Vector3f &position = player.getPosition();
+    // a copy: throwing the map fires drop events, which can move the player to another world
+    const Vector3f position = player.getPosition();
     Level &mapLevel = MapItem::getMapLevel(owner, player);
     MapItemSavedData &data = mapLevel.getMaps().createMapSavedData(
             [&owner]() { return owner.allocateActorUniqueId(); },

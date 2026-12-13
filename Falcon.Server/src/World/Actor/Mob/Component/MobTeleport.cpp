@@ -2,12 +2,15 @@
 
 #include "Core/Math/Vector3i.h"
 #include "Network/ServerNetworkHandler.h"
+#include "World/Actor/Component/TeleportComponent.h"
 #include "World/Actor/Definition/EntityFilter.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/BlockShape.h"
 #include "World/Level/Level.h"
+#include "World/Level/LevelSoundEventIds.h"
+#include "World/Level/Particle/TeleportTrailParticle.h"
 #include "World/Level/Vibration/GameEvent.h"
 
 #include <entt/entity/handle.hpp>
@@ -16,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <random>
+#include <string>
 
 namespace {
     // brighter than this counts as daylight, when the sky is in view
@@ -23,13 +27,7 @@ namespace {
     const float MAX_LIGHT = 15.0f;
     // tries at a spot away from a projectile; a random teleport has one
     const int32_t DODGE_ATTEMPTS = 64;
-    // toward a target: a step of 16 back along the line, spread over 8 blocks across and 16 up and down
-    const float TOWARD_STEP = 16.0f;
-    const float TOWARD_SPREAD = 8.0f;
-    const int32_t TOWARD_HEIGHT_SPREAD = 16;
     const float EYE_HEIGHT_RATIO = 0.85f;
-    // LevelEvent of the enderman teleport sound
-    const int32_t LEVEL_EVENT_TELEPORT_SOUND = 1018;
     // families the game leaves out when a definition has no projectile_filter
     const char *const UNDODGED_FAMILIES[] = {"splash_potion", "lingering_potion", "snowball", "xp_bottle"};
 
@@ -63,8 +61,10 @@ namespace {
         return false;
     }
 
-    // the game drops the spot onto the first block below with a collision, then wants the box free and dry there
-    bool teleportTo(ServerNetworkHandler &owner, MobActor &mob, const Vector3f &target) {
+    // the game drops the spot onto the first block below with a collision, then wants the box free there, and dry
+    // unless can_teleport_into_liquid
+    bool teleportTo(ServerNetworkHandler &owner, MobActor &mob, const EntityDefinitions::Teleport &teleport,
+                    const Vector3f &target) {
         Level &level = owner.getLevelFor(mob);
         const int32_t x = (int32_t) std::floor(target.x);
         int32_t y = (int32_t) std::floor(target.y);
@@ -86,16 +86,20 @@ namespace {
         const Vector3f destination(target.x, (float) y, target.z);
         const AxisAlignedBB box = ActorPushSystem::boundingBoxOf(mob).offset(
                 destination.x - from.x, destination.y - from.y, destination.z - from.z);
-        if (!level.getCollisionBoxes(box, &mob).empty() || hasLiquid(level, box))
+        if (!level.getCollisionBoxes(box, &mob).empty() || (!teleport.mIntoLiquid && hasLiquid(level, box)))
             return false;
 
         mob.getNavigation().stop(mob);
         mob.teleport(destination);
         owner.broadcastActorMove(mob, true);
+        // the trail ends in the middle of the landing block, not at the mob's own spot in it
+        level.addParticle(TeleportTrailParticle(from, Vector3f((float) x + 0.5f, (float) y + 0.5f, (float) z + 0.5f),
+                                                box.mMaxX - box.mMinX, box.mMaxY - box.mMinY));
         level.postGameEvent(GameEvents::TELEPORT, from, &mob);
-        if (!mob.getFlags().get(ActorFlag::Silent)) {
-            owner.broadcastLevelEvent(level, LEVEL_EVENT_TELEPORT_SOUND, from, 0);
-            owner.broadcastLevelEvent(level, LEVEL_EVENT_TELEPORT_SOUND, destination, 0);
+        if (!mob.getFlags().get(ActorFlag::Silent) && teleport.mSound != LevelSoundEventIds::UNDEFINED) {
+            const std::string sound = LevelSoundEventIds::nameOf(teleport.mSound);
+            owner.playLevelSound(level, sound, from, mob.getIdentifier());
+            owner.playLevelSound(level, sound, destination, mob.getIdentifier());
         }
         return true;
     }
@@ -160,17 +164,14 @@ void MobTeleport::tick(ServerNetworkHandler &owner, MobActor &mob) {
         const float dy = to.y - from.y;
         const float dz = to.z - from.z;
         if (dx * dx + dy * dy + dz * dz > teleport->mTargetDistanceSquared && teleport->mTargetChance > nextFloat())
-            _teleportTowards(owner, mob, Vector3f(to.x, to.y + eyeHeightOf(*target), to.z));
+            _teleportTowards(owner, mob, *teleport, Vector3f(to.x, to.y + eyeHeightOf(*target), to.z));
         return;
     }
 
     if (!teleport->mRandomTeleports)
         return;
 
-    const auto entity = mob.getLevelEntity();
-    if (!entity && !mob.mDetachedTeleport)
-        mob.mDetachedTeleport.emplace();
-    auto &state = entity ? entity.get_or_emplace<MobTeleportStateComponent>() : *mob.mDetachedTeleport;
+    auto &state = mob._entity().get_or_emplace<TeleportComponent>();
     if (state.mCountdown > 1) {
         --state.mCountdown;
         return;
@@ -189,9 +190,8 @@ bool MobTeleport::dodge(ServerNetworkHandler &owner, MobActor &mob, const Server
     if (teleport == nullptr || !teleport->mDodgeProjectiles || !dodges(owner, mob, *teleport, projectile))
         return false;
 
-    const Vector3f cube = teleport->mRandomCube;
     for (int32_t attempt = 0; attempt < DODGE_ATTEMPTS; ++attempt) {
-        if (teleportTo(owner, mob, randomSpot(mob, cube)))
+        if (teleportTo(owner, mob, *teleport, randomSpot(mob, teleport->mRandomCube)))
             return true;
     }
     return false;
@@ -199,27 +199,34 @@ bool MobTeleport::dodge(ServerNetworkHandler &owner, MobActor &mob, const Server
 
 bool MobTeleport::randomTeleport(ServerNetworkHandler &owner, MobActor &mob) {
     const auto *teleport = mob._fields<EntityDefinitions::Teleport>(EntityDefinitions::ComponentId::Teleport);
-    return teleport != nullptr && teleportTo(owner, mob, randomSpot(mob, teleport->mRandomCube));
+    return teleport != nullptr && teleportTo(owner, mob, *teleport, randomSpot(mob, teleport->mRandomCube));
 }
 
-// the eye of the target, seen from the middle of the mob
-bool MobTeleport::_teleportTowards(ServerNetworkHandler &owner, MobActor &mob, const Vector3f &target) {
+// the eye of the target, seen from the middle of the mob; the height offset is whole blocks, its top one left out
+bool MobTeleport::_teleportTowards(ServerNetworkHandler &owner, MobActor &mob,
+                                   const EntityDefinitions::Teleport &teleport, const Vector3f &target) {
     const Vector3f position = mob.getPosition();
     float dx = position.x - target.x;
     float dy = position.y + mob.getSize().mHeight * 0.5f - target.y;
     float dz = position.z - target.z;
     const float length = std::sqrt(dx * dx + dy * dy + dz * dz);
     if (length >= 0.0001f) {
-        dx = dx / length * TOWARD_STEP;
-        dy = dy / length * TOWARD_STEP;
-        dz = dz / length * TOWARD_STEP;
+        dx /= length;
+        dy /= length;
+        dz /= length;
     } else {
         dx = dy = dz = 0.0f;
     }
 
-    const float x = position.x + (nextFloat() - 0.5f) * TOWARD_SPREAD - dx;
-    const int32_t height = std::uniform_int_distribution<int32_t>(0, TOWARD_HEIGHT_SPREAD - 1)(teleportRandom());
-    const float y = position.y + (float) (height - TOWARD_HEIGHT_SPREAD / 2) - dy;
-    const float z = position.z + (nextFloat() - 0.5f) * TOWARD_SPREAD - dz;
-    return teleportTo(owner, mob, Vector3f(x, y, z));
+    const float minimum = teleport.mTargetMinimumDistance;
+    const float distance = (teleport.mTargetMaximumDistance - minimum) * nextFloat() + minimum;
+    const Vector3f &offset = teleport.mTargetOffset;
+    const float x = position.x + (nextFloat() * 2.0f - 1.0f) * offset.x - dx * distance;
+    const int32_t highest = (int32_t) offset.y;
+    int32_t height = (int32_t) -offset.y;
+    if (highest > height)
+        height += std::uniform_int_distribution<int32_t>(0, highest - height - 1)(teleportRandom());
+    const float y = position.y + (float) height - dy * distance;
+    const float z = position.z + (nextFloat() * 2.0f - 1.0f) * offset.z - dz * distance;
+    return teleportTo(owner, mob, teleport, Vector3f(x, y, z));
 }

@@ -1,5 +1,6 @@
 #include "World/Level/Block/BlockData.h"
 
+#include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/BlockTypeIds.h"
 
 #include <cstring>
@@ -9,9 +10,14 @@
 namespace {
 
     const BlockData ENTRIES[] = {
+            {BlockTypeIds::BRITTLE_ICE, BlockNames::BRITTLE_ICE, "Brittle Ice", 0.5f, 0.5f, BlockToolType::Pickaxe,
+             BlockToolTier::None, true, true, 0, true, true, 0, 0, BlockDropKind::Nothing, "", 0, 0,
+             BlockPrecipitationInteraction::ObstructRain, BlockNames::ICE},
             {BlockTypeIds::DISC_PRESS, "minecraft:disc_press", "Disc Press", 0.0f, 3.5f, BlockToolType::Pickaxe, BlockToolTier::Wooden, true, false, 0, false, true, 0, 0, BlockDropKind::Self, "", 1, 1},
             {BlockTypeIds::ICE_CRYSTAL, "minecraft:ice_crystal", "Ice Crystal", 1.5f, 0.5f, BlockToolType::Pickaxe, BlockToolTier::Wooden, true, false, 0, true, false, 0, 0, BlockDropKind::Self, "", 1, 1},
             {BlockTypeIds::ICICLE, "minecraft:icicle", "Icicle", 0.5f, 0.5f, BlockToolType::Pickaxe, BlockToolTier::Wooden, true, false, 0, true, false, 0, 0, BlockDropKind::Self, "", 1, 1},
+            {BlockTypeIds::CHISELED_SOULSHALE, BlockNames::CHISELED_SOULSHALE, "Chiseled Soulshale", 2.0f, 30.0f,
+             BlockToolType::Pickaxe, BlockToolTier::None, true, false, 0, false, true, 0, 0, BlockDropKind::Self, "", 1, 1},
             {BlockTypeIds::CYAN_TERRACOTTA, "minecraft:cyan_terracotta", "Cyan Terracotta", 1.25f, 7.0f, BlockToolType::Pickaxe, BlockToolTier::Wooden, false, false, 0, false, true, 0, 0, BlockDropKind::Self, "", 1, 1},
             {BlockTypeIds::HARD_PINK_STAINED_GLASS, "minecraft:hard_pink_stained_glass", "Hard Pink Stained Glass", 10.0f, 0.3f, BlockToolType::None, BlockToolTier::None, true, true, 0, true, true, 0, 0, BlockDropKind::Nothing, "", 0, 0},
             {BlockTypeIds::BLUE_CANDLE, "minecraft:blue_candle", "Blue Candle", 0.1f, 0.1f, BlockToolType::None, BlockToolTier::None, true, false, 0, true, false, 0, 0, BlockDropKind::Self, "", 1, 1, BlockPrecipitationInteraction::None},

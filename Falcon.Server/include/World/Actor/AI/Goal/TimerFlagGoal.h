@@ -11,7 +11,7 @@ class TimerFlagGoal : public Goal {
 public:
     TimerFlagGoal(ActorFlag flag, int32_t minDuration, int32_t maxDuration, int32_t minCooldown, int32_t maxCooldown,
                   std::shared_ptr<json::Value> onStart, std::shared_ptr<json::Value> onEnd, uint8_t controlFlags,
-                  std::shared_ptr<json::Value> filters = {}, bool delayFirst = false);
+                  std::shared_ptr<json::Value> filters = {}, bool delayFirst = false, bool onEndWhenInterrupted = true);
 
     bool canUse(ServerNetworkHandler &owner, MobActor &mob) override;
 
@@ -37,6 +37,7 @@ private:
     std::shared_ptr<json::Value> mOnEnd;
     std::shared_ptr<json::Value> mFilters;
     bool mDelayFirst;
+    bool mOnEndWhenInterrupted;
     int64_t mEndTick = 0;
     int64_t mCooldownEndTick = 0;
 };

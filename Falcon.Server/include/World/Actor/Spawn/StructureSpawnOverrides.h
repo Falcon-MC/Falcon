@@ -13,6 +13,8 @@ namespace StructureSpawnOverrides {
     // the override of the structure piece holding the block, nullptr when none replaces that population
     const std::vector<SpawnRule> *find(Level &level, const Vector3i &position, const std::string &population);
 
-    // the rules a structure spawns from, nullptr for a structure without an override of that population
-    const std::vector<SpawnRule> *forStructure(const std::string &structure, const std::string &population);
+    // the rules a structure spawns from, nullptr for a structure without an override of that population;
+    // netherSpawningBalance: the world has that experiment
+    const std::vector<SpawnRule> *forStructure(const std::string &structure, const std::string &population,
+                                               bool netherSpawningBalance = false);
 }

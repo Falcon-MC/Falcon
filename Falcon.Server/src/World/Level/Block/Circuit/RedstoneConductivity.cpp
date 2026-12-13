@@ -90,6 +90,7 @@ namespace {
             "minecraft:chiseled_red_sandstone",
             "minecraft:chiseled_resin_bricks",
             "minecraft:chiseled_sandstone",
+            "minecraft:chiseled_soulshale",
             "minecraft:chiseled_stone_bricks",
             "minecraft:chiseled_sulfur",
             "minecraft:chiseled_tuff",

@@ -21,6 +21,8 @@ namespace nethernet {
          * is slowed down by the transport instead of filling memory.
          */
         const size_t MAX_INCOMING_PACKETS = 256;
+        // the count alone would let that many of the largest messages wait
+        const size_t MAX_INCOMING_BYTES = 32 * 1024 * 1024;
 
         // what is kept of a peer's signalling for whoever inspects the connection
         const size_t MAX_REMOTE_CANDIDATES = 8 * 1024;
@@ -28,7 +30,13 @@ namespace nethernet {
     }
 
     Connection::Connection(const NetworkIdentifier &id, std::shared_ptr<rtc::PeerConnection> peerConnection)
-            : mId(id), mPeerConnection(std::move(peerConnection)), mClosed(false) {
+            : mId(id), mPeerConnection(std::move(peerConnection)), mMaxInboundSize(MAX_REASSEMBLED_SIZE),
+              mClosed(false) {
+    }
+
+    void Connection::setMaxInboundSize(size_t bytes) {
+        std::lock_guard<std::mutex> lock(mMutex);
+        mMaxInboundSize = bytes < MAX_REASSEMBLED_SIZE ? bytes : MAX_REASSEMBLED_SIZE;
     }
 
     Connection::~Connection() {
@@ -195,7 +203,7 @@ namespace nethernet {
 
             if (state.mSegments > 0 && (unsigned char) (state.mSegments - 1) != segments) {
                 invalidSegments = true;
-            } else if (state.mBuffer.size() + (size - 1) > MAX_REASSEMBLED_SIZE) {
+            } else if (state.mBuffer.size() + (size - 1) > mMaxInboundSize) {
                 oversized = true;
             } else {
                 state.mSegments = segments;
@@ -206,10 +214,12 @@ namespace nethernet {
                     packet.swap(state.mBuffer);
                     // nobody reads a connection the server closed: stopReceiving() lets this wait go
                     mIncomingSpace.wait(lock, [this] {
-                        return mClosed || mStoppedReceiving || mIncoming.size() < MAX_INCOMING_PACKETS;
+                        return mClosed || mStoppedReceiving
+                               || (mIncoming.size() < MAX_INCOMING_PACKETS && mIncomingBytes < MAX_INCOMING_BYTES);
                     });
                     if (mClosed || mStoppedReceiving)
                         return;
+                    mIncomingBytes += packet.size();
                     mIncoming.push_back(std::move(packet));
                 }
             }
@@ -301,6 +311,7 @@ namespace nethernet {
 
         outData = std::move(mIncoming.front());
         mIncoming.pop_front();
+        mIncomingBytes -= outData.size();
         mIncomingSpace.notify_one();
         return DataStatus::HasData;
     }
@@ -330,6 +341,7 @@ namespace nethernet {
 
         mStoppedReceiving = true;
         mIncoming.clear();
+        mIncomingBytes = 0;
         for (int i = 0; i < (int) ChannelReliability::Count; i++) {
             mChannels[i].mBuffer.clear();
             mChannels[i].mSegments = 0;

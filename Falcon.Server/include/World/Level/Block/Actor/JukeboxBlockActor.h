@@ -7,11 +7,12 @@
 #include <string>
 
 class ServerNetworkHandler;
+class TextPacket;
 
 /**
  * The block actor of a jukebox, and its one-slot container: a hopper may put a record in, which then plays, and
  * take it out once it has finished. Its record plays for the song's length, powers the jukebox meanwhile and gives
- * comparators the song's signal.
+ * comparators the song's signal. A playlist source right above it feeds it the music discs of its container.
  */
 class JukeboxBlockActor final : public BlockActor, public Container {
 public:
@@ -29,12 +30,16 @@ public:
 
     static std::string soundOf(const Song &song);
 
+    // the "now playing" banner of the song
+    static TextPacket nowPlaying(const Song &song);
+
     const char *getBlockActorId() const override {
         return BLOCK_ACTOR_ID;
     }
 
     Tag saveNbt() const override;
 
+    // a song saved while playing goes on where it was
     void loadNbt(const Tag &data, const PacketCodecContext &context) override;
 
     // the client starts or stops the disc from FinishedRecording
@@ -83,6 +88,14 @@ public:
 
     int32_t getComparatorSignal() const;
 
+    // the source slot of the record, -1 before the playlist has handed one
+    int32_t getPlaylistPosition() const {
+        return mPlaylistPosition;
+    }
+
+    // the block above changed: without a playlist source any more the next one starts from its first slot
+    void onBlockAboveChanged();
+
 private:
     enum class Pending : uint8_t { None, Play, Stop };
 
@@ -90,10 +103,21 @@ private:
 
     void _drop(ServerNetworkHandler &owner);
 
+    void _putFields(Tag &data) const;
+
+    // the container of the playlist source above, null without one
+    Container *_findPlaylistSource();
+
+    void _advancePlaylist(ServerNetworkHandler &owner);
+
+    void _playFromPlaylist(ServerNetworkHandler &owner, ItemStack record);
+
     ItemStack mRecord = ItemStack::air();
     bool mFinishedRecording = true;
-    // the client's copy: the game never counts it up on the server
+    // since the song started: saved, and sent so a client starts the disc at the right point
     int32_t mTicksPlaying = 0;
-    int32_t mPlayedTicks = 0;
+    // the game checks the song's end once a second
+    int32_t mSecondTicks = 0;
+    int32_t mPlaylistPosition = -1;
     Pending mPending = Pending::None;
 };

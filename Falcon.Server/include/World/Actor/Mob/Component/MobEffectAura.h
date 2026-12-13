@@ -1,8 +1,5 @@
 #pragma once
 
-#include <cstdint>
-#include <optional>
-
 class MobActor;
 class ServerNetworkHandler;
 
@@ -10,8 +7,4 @@ class ServerNetworkHandler;
 class MobEffectAura {
 public:
     void tick(ServerNetworkHandler &owner, MobActor &mob);
-};
-
-struct MobEffectAuraStateComponent {
-    std::optional<int64_t> mNextTick;
 };

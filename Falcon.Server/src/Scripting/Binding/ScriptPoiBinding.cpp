@@ -454,11 +454,12 @@ namespace {
 }
 
 void ScriptApi::_bindPoi() {
-    // the classes only exist under the experiment, as the game registers them
-    if (!mSurface.has("PoiManager") || !mHost.getLevel().hasExperiment(POI_EXPERIMENT))
+    if (!mSurface.has("PoiManager"))
         return;
 
-    property(prototypeOf("Dimension"), "Dimension", "poiManager", dimensionGetPoiManager);
+    // the classes are exported in any world; only the dimension's manager needs the experiment
+    if (mHost.getLevel().hasExperiment(POI_EXPERIMENT))
+        property(prototypeOf("Dimension"), "Dimension", "poiManager", dimensionGetPoiManager);
 
     JSValue manager = defineClass("PoiManager");
     property(manager, "PoiManager", "blocks", managerGetBlocks);

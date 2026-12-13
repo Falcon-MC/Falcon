@@ -227,6 +227,8 @@ public:
 
     static Block ICICLE();
 
+    static Block BRITTLE_ICE();
+
     static Block END_BRICKS();
 
     static Block MAGENTA_SHULKER_BOX();

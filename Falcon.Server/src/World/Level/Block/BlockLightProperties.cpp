@@ -2,6 +2,7 @@
 
 #include "World/Level/Block/BlockData.h"
 #include "World/Level/Block/BlockIdentifier.h"
+#include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/VanillaBlocks.h"
 
 namespace {
@@ -10,17 +11,25 @@ namespace {
     const int32_t TRANSPARENT_BIT = 1 << 17;
     const int32_t FULL_FILTER = 15;
 
+    bool isLightIce(const std::string &identifier) {
+        return BlockIdentifier::equalsAny(identifier,
+                                          {"minecraft:ice", "minecraft:frosted_ice", BlockNames::BRITTLE_ICE});
+    }
+
+    // ice takes 1 like leaves and still tops the heightmap
     bool diffusesSkyLight(const std::string &identifier) {
         return identifier == "minecraft:web" || BlockIdentifier::endsWith(identifier, "_leaves")
-               || identifier == "minecraft:azalea_leaves_flowered";
+               || identifier == "minecraft:azalea_leaves_flowered" || isLightIce(identifier);
     }
 
     int lightFilterOverride(const BlockState &state) {
         const std::string &identifier = state.mName;
-        if (BlockIdentifier::equalsAny(identifier,
-                                       {"minecraft:water", "minecraft:flowing_water", "minecraft:lava",
-                                        "minecraft:flowing_lava", "minecraft:ice", "minecraft:frosted_ice"}))
+        if (BlockIdentifier::equalsAny(identifier, {"minecraft:water", "minecraft:flowing_water", "minecraft:lava",
+                                                    "minecraft:flowing_lava"}))
             return 2;
+
+        if (isLightIce(identifier))
+            return 1;
 
         if (identifier == "minecraft:packed_ice")
             return FULL_FILTER;
