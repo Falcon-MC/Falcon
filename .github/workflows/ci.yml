@@ -145,7 +145,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ninja-build ccache zlib1g-dev libssl-dev
 
-      # the linux build job's cache, read only: the five linux jobs compile the same objects, and one cache
+      # the linux build job's cache, read only: the four linux jobs compile the same objects, and one cache
       # per job filled the repository's 10 GB and evicted each other
       - name: Restore compiler objects
         uses: actions/cache/restore@v4
@@ -191,7 +191,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ninja-build ccache zlib1g-dev libssl-dev
 
-      # the linux build job's cache, read only: the five linux jobs compile the same objects, and one cache
+      # the linux build job's cache, read only: the four linux jobs compile the same objects, and one cache
       # per job filled the repository's 10 GB and evicted each other
       - name: Restore compiler objects
         uses: actions/cache/restore@v4
@@ -239,61 +239,6 @@ jobs:
           grep -q "Loaded internal plugin GardenPlugin" console.log server.log
           grep -q "Enabled plugin GardenPlugin" console.log server.log
 
-  dotnet-plugins:
-    name: .NET plugins linux-x64
-    runs-on: ubuntu-22.04
-    continue-on-error: true
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Linux dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build ccache zlib1g-dev libssl-dev
-
-      - name: Install .NET
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 8.0.x
-
-      # the linux build job's cache, read only: the five linux jobs compile the same objects, and one cache
-      # per job filled the repository's 10 GB and evicted each other
-      - name: Restore compiler objects
-        uses: actions/cache/restore@v4
-        with:
-          path: .ccache
-          key: ci-ccache-linux-x64-${{ github.sha }}
-          restore-keys: ci-ccache-linux-x64-
-
-      - name: Build the server
-        env:
-          CCACHE_DIR: ${{ github.workspace }}/.ccache
-        run: |
-          cmake -S . -B build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
-            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-          cmake --build build --parallel
-
-      - name: Build the example C# plugin
-        run: |
-          set -euo pipefail
-          api=build/_deps/falcon_plugin_api-src
-          dotnet publish "$api/dotnet/Falcon.PluginAPI/Falcon.PluginAPI.csproj" -c Release -o run/plugins/.dotnet
-          dotnet publish "$api/examples/dotnet/HelloPlugin/HelloPlugin.csproj" -c Release -o run/plugins/HelloPlugin
-          cp "$api/examples/dotnet/HelloPlugin/plugin.json" run/plugins/HelloPlugin/
-          ls run/plugins/.dotnet run/plugins/HelloPlugin
-
-      - name: Load the example C# plugin in the server
-        run: |
-          set -euo pipefail
-          cd run
-          timeout --signal=INT --kill-after=30 120 ../build/Falcon.Server/FalconServer --no-wizard < /dev/null \
-            | tee console.log || true
-          grep -q "Loaded .NET plugin HelloPlugin" console.log server.log
-          grep -q "Enabled plugin HelloPlugin" console.log server.log
-
   java-plugins:
     name: Java plugins linux-x64
     runs-on: ubuntu-22.04
@@ -313,7 +258,7 @@ jobs:
           distribution: temurin
           java-version: 22
 
-      # the linux build job's cache, read only: the five linux jobs compile the same objects, and one cache
+      # the linux build job's cache, read only: the four linux jobs compile the same objects, and one cache
       # per job filled the repository's 10 GB and evicted each other
       - name: Restore compiler objects
         uses: actions/cache/restore@v4

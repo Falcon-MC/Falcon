@@ -4,7 +4,6 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "Core/Debug/BedrockLog.h"
 #include "Network/ServerNetworkHandler.h"
-#include "Falcon/Plugin/DotnetHost.h"
 #include "Falcon/Plugin/InternalPluginLoader.h"
 #include "Falcon/Plugin/JvmHost.h"
 #include "Falcon/Plugin/PluginApiHelpers.h"
@@ -123,8 +122,16 @@ void PluginManager::loadAll(const std::string &directory) {
             continue;
         }
 
+        if (description.mRuntime == "dotnet") {
+            LOG_ERROR(LogAreaID::Server,
+                      "Could not load plugin %s: .NET plugins are no longer supported, it should move to a native, "
+                      "Java or Wasm plugin",
+                      description.mName.c_str());
+            continue;
+        }
+
         if (!native && description.mRuntime != "internal" && description.mRuntime != "java"
-            && description.mRuntime != "dotnet" && description.mRuntime != "wasm") {
+            && description.mRuntime != "wasm") {
             LOG_ERROR(LogAreaID::Server, "Could not load plugin %s: the %s runtime is not supported yet",
                       description.mName.c_str(), description.mRuntime.c_str());
             continue;
@@ -156,8 +163,6 @@ void PluginManager::loadAll(const std::string &directory) {
         bool accepted;
         if (plugin->mDescription.mRuntime == "java")
             accepted = JvmHost::load(*plugin);
-        else if (plugin->mDescription.mRuntime == "dotnet")
-            accepted = DotnetHost::load(*plugin);
         else if (plugin->mDescription.mRuntime == "wasm")
             accepted = WasmHost::load(*plugin);
         else
