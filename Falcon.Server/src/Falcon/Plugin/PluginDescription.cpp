@@ -130,10 +130,5 @@ bool PluginDescription::load(const std::string &path, PluginDescription &out, st
             return false;
         }
     }
-    if (out.mRuntime == "dotnet") {
-        out.mAssembly = readString(*root, "assembly");
-        if (out.mAssembly.empty())
-            out.mAssembly = out.mName + ".dll";
-    }
     return true;
 }
