@@ -83,11 +83,5 @@ std::vector<std::string> CommandEnums::blockValues() {
 bool CommandEnums::parseBlock(const std::string &input, BlockState &out) {
     if (hiddenBlocks().count(namespaced(input)) != 0)
         return false;
-    if (SetBlockCommand::resolveBlock(input, out))
-        return true;
-    // a custom block has no permutations of its own
-    if (CustomContentRegistry::getInstance().findBlock(input) == nullptr)
-        return false;
-    out = BlockState(input, Tag::ofCompound());
-    return true;
+    return SetBlockCommand::resolveBlock(input, out);
 }
