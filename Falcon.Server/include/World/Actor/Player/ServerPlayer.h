@@ -397,6 +397,15 @@ public:
         mAllowFlight = value;
     }
 
+    // the flying speed the client and the movement simulation use; the Speed effect leaves it alone
+    float getFlySpeed() const {
+        return mFlySpeed;
+    }
+
+    void setFlySpeed(float speed) {
+        mFlySpeed = speed;
+    }
+
     // what the last PlayerAuthInput reported: held buttons, the movement vector and the input device
     struct InputState {
         int32_t mInputMode = 0;
@@ -1549,6 +1558,7 @@ private:
     bool mIsOp = false;
     bool mFlying = false;
     std::optional<bool> mAllowFlight;
+    float mFlySpeed = MovementPhysics::FLY_SPEED;
     std::optional<float> mScale;
     InputState mInputState;
     ClientDevice mClientDevice;

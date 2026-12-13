@@ -12,4 +12,6 @@ struct MovementAbilitiesComponent {
     bool gliding = false;
     bool swimming = false;
     bool sprinting = false;
+    // the player's own, which plugins may change
+    float flySpeed = 0.05f;
 };
