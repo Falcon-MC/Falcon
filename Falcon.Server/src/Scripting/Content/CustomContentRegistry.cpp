@@ -1868,13 +1868,9 @@ namespace {
                                        block.mHasExplosionResistance ? (int32_t) block.mExplosionResistance : 0);
         components.put("minecraft:destructible_by_explosion", destructibleByExplosion);
 
-        // the client reads the time as base_time_to_destroy (named seconds_to_destroy before 26.70) and leaves a
-        // block without it at its default time; seconds_to_destroy and value, the older names, stay for older clients
+        // the client reads value as the block's hardness; base_time_to_destroy is only the behavior pack name
         Tag destructibleByMining = Tag::ofCompound();
-        const float destroyTime = block.mHasDestroyTime ? block.mDestroyTime : 0.0f;
-        destructibleByMining.putFloat("base_time_to_destroy", destroyTime);
-        destructibleByMining.putFloat("seconds_to_destroy", destroyTime);
-        destructibleByMining.putFloat("value", destroyTime);
+        destructibleByMining.putFloat("value", block.mHasDestroyTime ? block.mDestroyTime : 0.0f);
         components.put("minecraft:destructible_by_mining", destructibleByMining);
 
         Tag lightDampening = Tag::ofCompound();
