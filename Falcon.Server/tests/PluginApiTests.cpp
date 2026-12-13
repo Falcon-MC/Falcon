@@ -1217,6 +1217,46 @@ namespace {
         }
     }
 
+    // a module built for 1.0.8 links its imports and runs its callbacks under that package name
+    void wasmPackage108(const FalconServerApi &api, Fixture &fixture) {
+        constexpr char module[] = R"((module
+          (import "falcon:plugin/server@1.0.8" "find-player" (func $find (param i32 i32 i32)))
+          (import "falcon:plugin/players@1.0.8" "player-experience" (func $experience (param i64 i32) (result i32)))
+          (import "falcon:plugin/players@1.0.8" "player-add-experience"
+            (func $addExperience (param i64 i32) (result i32)))
+          (memory (export "memory") 1)
+          (data (i32.const 128) "Tester")
+          (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32)
+            (i32.const 256))
+          (func (export "falcon:plugin/plugin@1.0.8#on-enable") (result i32)
+            (local $player i64)
+            (local $before i32)
+            (call $find (i32.const 128) (i32.const 6) (i32.const 0))
+            (if (i32.ne (i32.load8_u (i32.const 0)) (i32.const 1))
+              (then (return (i32.const 0))))
+            (local.set $player (i64.load (i32.const 8)))
+            (local.set $before (call $experience (local.get $player) (i32.const 0)))
+            (i32.eq (call $addExperience (local.get $player) (i32.const 7))
+                    (i32.add (local.get $before) (i32.const 7))))))";
+        const auto root = ServerPaths::getRoot() / "wasm-package-108";
+        const auto directory = root / "WasmPackage108";
+        std::filesystem::create_directories(directory);
+        std::ofstream(directory / "plugin.json")
+                << R"({"name":"WasmPackage108","version":"1.0.0","main":"package.wasm","runtime":"wasm"})";
+        wasm_byte_vec_t wasm;
+        require(wasmtime_wat2wasm(module, sizeof(module) - 1, &wasm) == nullptr, "the 1.0.8 module did not assemble");
+        std::ofstream(directory / "package.wasm", std::ios::binary).write(wasm.data, (std::streamsize) wasm.size);
+        wasm_byte_vec_delete(&wasm);
+
+        const int32_t before = api.playerExperience(fixture.playerHandle(), FALCON_XP_TOTAL);
+        auto &plugins = fixture.owner.getPluginManager();
+        plugins.loadAll(root.string());
+        plugins.enableAll();
+        require(api.playerExperience(fixture.playerHandle(), FALCON_XP_TOTAL) == before + 7,
+                "the 1.0.8 module did not link or did not give the player experience");
+        plugins.disableAll();
+    }
+
     void uniqueId(const FalconServerApi &api, Fixture &fixture) {
         fixture.player->setUniqueId(-4242);
         require(api.playerUniqueId(fixture.playerHandle()) == -4242, "the player's unique id was not the one they keep");
@@ -1837,6 +1877,7 @@ namespace {
         dropsAndTypes(api, fixture);
         pluginDrawnEntities(api, fixture);
         wasmParityAndTraps(api, fixture);
+        wasmPackage108(api, fixture);
         scriptParity(api, fixture);
         handleSafety(api, fixture);
         schedulerLifecycle(api, fixture);
