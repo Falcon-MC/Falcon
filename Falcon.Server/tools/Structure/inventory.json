@@ -5928,14 +5928,6 @@
       ]
     },
     {
-      "old": "Falcon.Server/include/Plugin/DotnetHost.h",
-      "path": "Falcon.Server/include/Falcon/Plugin/DotnetHost.h",
-      "sha256": "9de05f0cb28c1890509d8bbaf756ffd19823e743eff96f7b8f657a52fa6841a7",
-      "classes": [
-        "DotnetHost"
-      ]
-    },
-    {
       "old": "Falcon.Server/include/Plugin/InternalPluginBuild.h",
       "path": "Falcon.Server/include/Falcon/Plugin/InternalPluginBuild.h",
       "sha256": "bbcbb6e72c5e69528381fc0694ecad6ae99af887d7275eaa3e7eff989728588c",
@@ -9704,11 +9696,6 @@
       "old": "Falcon.Server/src/Network/ProtocolData.cpp",
       "path": "Falcon.Server/src/Network/ProtocolData.cpp",
       "sha256": "aa9ad0591b46df95723046e443f719c640a4fc5f8101c61fb3131741ce8dce9f"
-    },
-    {
-      "old": "Falcon.Server/src/Plugin/DotnetHost.cpp",
-      "path": "Falcon.Server/src/Falcon/Plugin/DotnetHost.cpp",
-      "sha256": "c76dbb671926f8b886e83de9e0adeb465d302d50bf9917bb55eaf61b26178851"
     },
     {
       "old": "Falcon.Server/src/Plugin/InternalPluginLoader.cpp",
