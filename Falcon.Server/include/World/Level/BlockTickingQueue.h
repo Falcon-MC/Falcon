@@ -35,8 +35,8 @@ public:
     // the check neighborChanged makes before adding: same block, same due tick
     bool isPending(const Vector3i &position, const Block *block, int32_t delay) const;
 
-    // any tick for the position, whatever its block: a scan of the chunk's heap
-    bool hasTickAt(const Vector3i &position) const;
+    // a scan of the chunk's heap; an omitted block matches any queued tick at the position
+    bool hasTickAt(const Vector3i &position, const Block *block = nullptr) const;
 
     // one chunk's turn in a level tick, columns taken in z then x order; `handler(position, block)` per tick
     // due, at most 100; false when none ran
@@ -98,6 +98,8 @@ private:
     };
 
     static bool _isBefore(int64_t left, int64_t right);
+
+    static bool _requiresNeighbours(const Block *block);
 
     Queue &_queueAt(int32_t x, int32_t z);
 
@@ -164,10 +166,12 @@ bool BlockTickingQueue::tickColumn(int64_t levelTick, int64_t key, Handler &&han
 
         const Vector3i position(entry.x, entry.y, entry.z);
         if (!surrounded) {
-            // neighbours missing: the tick waits for the next one if its own chunk is there
-            if (isLoaded(entry.x >> 4, entry.z >> 4))
+            if (!isLoaded(entry.x >> 4, entry.z >> 4))
+                continue;
+            if (_requiresNeighbours(entry.block)) {
                 add(position, entry.block, 0, entry.priority);
-            continue;
+                continue;
+            }
         }
 
         ++mLastProcessed;

@@ -1,9 +1,82 @@
 #include "Protocol/CameraCodec.h"
 
+#include "Core/Utility/BinaryDataException.h"
+
+#include <array>
+
+namespace {
+    struct GameEase {
+        CameraEase mEase;
+        const char *mName;
+    };
+
+    // indexed by the game's easing id
+    const std::array<GameEase, 32> GAME_EASES = {{
+            {CameraEase::Linear, "linear"},
+            {CameraEase::Spring, "spring"},
+            {CameraEase::EaseInQuad, "in_quad"},
+            {CameraEase::EaseOutQuad, "out_quad"},
+            {CameraEase::EaseInOutQuad, "in_out_quad"},
+            {CameraEase::EaseInCubic, "in_cubic"},
+            {CameraEase::EaseOutCubic, "out_cubic"},
+            {CameraEase::EaseInOutCubic, "in_out_cubic"},
+            {CameraEase::EaseInQuart, "in_quart"},
+            {CameraEase::EaseOutQuart, "out_quart"},
+            {CameraEase::EaseInOutQuart, "in_out_quart"},
+            {CameraEase::EaseInQuint, "in_quint"},
+            {CameraEase::EaseOutQuint, "out_quint"},
+            {CameraEase::EaseInOutQuint, "in_out_quint"},
+            {CameraEase::EaseInSine, "in_sine"},
+            {CameraEase::EaseOutSine, "out_sine"},
+            {CameraEase::EaseInOutSine, "in_out_sine"},
+            {CameraEase::EaseInExpo, "in_expo"},
+            {CameraEase::EaseOutExpo, "out_expo"},
+            {CameraEase::EaseInOutExpo, "in_out_expo"},
+            {CameraEase::EaseInCirc, "in_circ"},
+            {CameraEase::EaseOutCirc, "out_circ"},
+            {CameraEase::EaseInOutCirc, "in_out_circ"},
+            {CameraEase::EaseInBounce, "in_bounce"},
+            {CameraEase::EaseOutBounce, "out_bounce"},
+            {CameraEase::EaseInOutBounce, "in_out_bounce"},
+            {CameraEase::EaseInBack, "in_back"},
+            {CameraEase::EaseOutBack, "out_back"},
+            {CameraEase::EaseInOutBack, "in_out_back"},
+            {CameraEase::EaseInElastic, "in_elastic"},
+            {CameraEase::EaseOutElastic, "out_elastic"},
+            {CameraEase::EaseInOutElastic, "in_out_elastic"},
+    }};
+}
+
+uint8_t CameraCodec::easeId(CameraEase ease) {
+    for (size_t id = 0; id < GAME_EASES.size(); id++) {
+        if (GAME_EASES[id].mEase == ease)
+            return (uint8_t) id;
+    }
+    return 0;
+}
+
+CameraEase CameraCodec::easeFromId(uint32_t id) {
+    if (id >= GAME_EASES.size())
+        throw BinaryDataException("Unknown camera easing " + std::to_string(id));
+    return GAME_EASES[id].mEase;
+}
+
+const char *CameraCodec::easeName(CameraEase ease) {
+    return GAME_EASES[easeId(ease)].mName;
+}
+
+CameraEase CameraCodec::easeFromName(const std::string &name) {
+    for (const GameEase &ease: GAME_EASES) {
+        if (name == ease.mName)
+            return ease.mEase;
+    }
+    throw BinaryDataException("Unknown camera easing \"" + name + "\"");
+}
+
 void CameraCodec::writeEase(BinaryStream &stream, const CameraEaseData &ease) {
     stream.putOptionalPresent(ease.mHasValue);
     if (ease.mHasValue) {
-        stream.putByte((unsigned char) ease.mEaseType);
+        stream.putByte(easeId(ease.mEaseType));
         stream.putLFloat(ease.mTime);
     }
 }
@@ -12,7 +85,7 @@ CameraEaseData CameraCodec::readEase(ReadOnlyBinaryStream &stream) {
     CameraEaseData ease;
     ease.mHasValue = stream.getOptionalPresent();
     if (ease.mHasValue) {
-        ease.mEaseType = (CameraEase) stream.getByte();
+        ease.mEaseType = easeFromId(stream.getByte());
         ease.mTime = stream.getLFloat();
     }
     return ease;
@@ -146,14 +219,15 @@ void CameraCodec::writeSplineInstruction(BinaryStream &stream, const CameraSplin
     for (const CameraSplineProgressOption &frame: instruction.mProgressKeyFrames) {
         stream.putLFloat(frame.mValue);
         stream.putLFloat(frame.mTime);
-        stream.putByte((unsigned char) frame.mEase);
+        // an enum without enum-as-value: the game sends the easing's name
+        stream.putString(easeName(frame.mEase));
     }
 
     stream.putArrayLength((uint32_t) instruction.mRotationOption.size());
     for (const CameraSplineRotationOption &option: instruction.mRotationOption) {
         stream.putVector3f(option.mKeyFrameValues);
         stream.putLFloat(option.mKeyFrameTimes);
-        stream.putByte((unsigned char) option.mEase);
+        stream.putString(easeName(option.mEase));
     }
 
     stream.putString(instruction.mSplineIdentifier);
@@ -177,7 +251,7 @@ CameraSplineInstruction CameraCodec::readSplineInstruction(ReadOnlyBinaryStream 
         CameraSplineProgressOption frame;
         frame.mValue = stream.getLFloat();
         frame.mTime = stream.getLFloat();
-        frame.mEase = (CameraEase) stream.getByte();
+        frame.mEase = easeFromName(stream.getString());
         instruction.mProgressKeyFrames.push_back(frame);
     }
 
@@ -187,7 +261,7 @@ CameraSplineInstruction CameraCodec::readSplineInstruction(ReadOnlyBinaryStream 
         CameraSplineRotationOption option;
         option.mKeyFrameValues = stream.getVector3f();
         option.mKeyFrameTimes = stream.getLFloat();
-        option.mEase = (CameraEase) stream.getByte();
+        option.mEase = easeFromName(stream.getString());
         instruction.mRotationOption.push_back(option);
     }
 
@@ -197,24 +271,46 @@ CameraSplineInstruction CameraCodec::readSplineInstruction(ReadOnlyBinaryStream 
     return instruction;
 }
 
-void CameraCodec::writeAimAssistPreset(BinaryStream &stream, const CameraAimAssistPreset &preset) {
-    stream.putString(preset.mIdentifier);
-    stream.putByte((unsigned char) preset.mTargetMode);
-    stream.putVector2f(preset.mAngle);
-    stream.putLFloat(preset.mDistance);
+void CameraCodec::writeAimAssistPreset(BinaryStream &stream, const PacketCodecContext &context,
+                                       const CameraAimAssistPreset &preset) {
+    if (!context.getCapabilities().mCameraAimAssistOptionalFields) {
+        stream.putString(preset.mIdentifier);
+        stream.putByte((unsigned char) preset.mTargetMode);
+        stream.putVector2f(preset.mAngle);
+        stream.putLFloat(preset.mDistance);
+        return;
+    }
+
+    stream.putOptionalPresent(preset.mHasIdentifier);
+    if (preset.mHasIdentifier)
+        stream.putString(preset.mIdentifier);
+    stream.putOptionalPresent(preset.mHasTargetMode);
+    if (preset.mHasTargetMode)
+        stream.putByte((unsigned char) preset.mTargetMode);
+    stream.putOptionalPresent(preset.mHasAngle);
+    if (preset.mHasAngle)
+        stream.putVector2f(preset.mAngle);
+    stream.putOptionalPresent(preset.mHasDistance);
+    if (preset.mHasDistance)
+        stream.putLFloat(preset.mDistance);
 }
 
-CameraAimAssistPreset CameraCodec::readAimAssistPreset(ReadOnlyBinaryStream &stream) {
+CameraAimAssistPreset CameraCodec::readAimAssistPreset(ReadOnlyBinaryStream &stream, const PacketCodecContext &context) {
     CameraAimAssistPreset preset;
+    const bool optional = context.getCapabilities().mCameraAimAssistOptionalFields;
 
-    preset.mHasIdentifier = true;
-    preset.mIdentifier = stream.getString();
-    preset.mHasTargetMode = true;
-    preset.mTargetMode = (int32_t) stream.getByte();
-    preset.mHasAngle = true;
-    preset.mAngle = stream.getVector2f();
-    preset.mHasDistance = true;
-    preset.mDistance = stream.getLFloat();
+    preset.mHasIdentifier = !optional || stream.getOptionalPresent();
+    if (preset.mHasIdentifier)
+        preset.mIdentifier = stream.getString();
+    preset.mHasTargetMode = !optional || stream.getOptionalPresent();
+    if (preset.mHasTargetMode)
+        preset.mTargetMode = (int32_t) stream.getByte();
+    preset.mHasAngle = !optional || stream.getOptionalPresent();
+    if (preset.mHasAngle)
+        preset.mAngle = stream.getVector2f();
+    preset.mHasDistance = !optional || stream.getOptionalPresent();
+    if (preset.mHasDistance)
+        preset.mDistance = stream.getLFloat();
 
     return preset;
 }
@@ -313,7 +409,7 @@ void CameraCodec::writePreset(BinaryStream &stream, const PacketCodecContext &co
 
     stream.putOptionalPresent(preset.mHasAimAssistPreset);
     if (preset.mHasAimAssistPreset) {
-        writeAimAssistPreset(stream, preset.mAimAssistPreset);
+        writeAimAssistPreset(stream, context, preset.mAimAssistPreset);
     }
 
     stream.putOptionalPresent(preset.mHasControlScheme);
@@ -426,7 +522,7 @@ CameraPreset CameraCodec::readPreset(ReadOnlyBinaryStream &stream, const PacketC
 
     preset.mHasAimAssistPreset = stream.getOptionalPresent();
     if (preset.mHasAimAssistPreset) {
-        preset.mAimAssistPreset = readAimAssistPreset(stream);
+        preset.mAimAssistPreset = readAimAssistPreset(stream, context);
     }
 
     preset.mHasControlScheme = stream.getOptionalPresent();

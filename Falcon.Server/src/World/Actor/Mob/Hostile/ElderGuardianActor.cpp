@@ -28,7 +28,8 @@ void ElderGuardianActor::tick(ServerNetworkHandler &owner) {
 }
 
 void ElderGuardianActor::_curse(ServerNetworkHandler &owner) {
-    const Vector3f &position = getPosition();
+    // copies: the effect fires events, which can move the elder or the player to another world
+    const Vector3f position = getPosition();
     owner.forEachPlayerNear(position, CURSE_RANGE, [&](ServerPlayer &target) {
         ServerPlayer *player = &target;
         if (!player->isAlive() || !sharesLevelWith(*player))
@@ -36,7 +37,7 @@ void ElderGuardianActor::_curse(ServerNetworkHandler &owner) {
         if (!player->isSurvival() && !player->isAdventure())
             return;
 
-        const Vector3f &at = player->getPosition();
+        const Vector3f at = player->getPosition();
         const float dx = at.x - position.x;
         const float dy = at.y - position.y;
         const float dz = at.z - position.z;

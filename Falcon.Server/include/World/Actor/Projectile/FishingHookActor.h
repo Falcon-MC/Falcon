@@ -37,9 +37,7 @@ public:
     bool isOwnedBy(const ServerPlayer &player) const;
 
 protected:
-    void _transferLevelEntityState(entt::handle destination) const override;
-    void _commitLevelEntityState() noexcept override;
-    void _detachLevelEntityState() noexcept override;
+    void _copyComponentsTo(entt::handle destination) const override;
 
 private:
     ServerPlayer *_findAngler(ServerNetworkHandler &owner) const;
@@ -71,6 +69,6 @@ private:
 
     void _sendFishData(ServerNetworkHandler &owner, float x, float z, const float *angle);
 
-    std::shared_ptr<FishingHookState> mDetachedFishingState;
+    // shared by the entity's component: a fishing callback can move the hook to another world
     FishingHookState *const mFishingState;
 };

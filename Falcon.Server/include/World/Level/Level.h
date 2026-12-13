@@ -5,6 +5,7 @@
 #include "Core/Math/AxisAlignedBB.h"
 #include "Core/Math/Vector3f.h"
 #include "Core/Math/Vector3i.h"
+#include "World/Level/BaseGameVersion.h"
 #include "World/Level/BlockUpdateScheduler.h"
 #include "World/Level/BlockUpdateType.h"
 #include "World/Level/ClientSideGeneration.h"
@@ -56,10 +57,20 @@ public:
         int32_t mZ;
     };
 
+    // standalone: the level owns its actor registry
     Level(const std::string &name, int viewDistance, int64_t seed = 0,
           DimensionType dimension = DimensionType::Overworld);
 
+    // a world's level: its actors live in the world's registry, told apart by their DimensionTypeComponent
+    Level(const std::string &name, int viewDistance, int64_t seed, DimensionType dimension,
+          entt::registry &actorRegistry);
+
     ~Level();
+
+    static std::unique_ptr<entt::registry> createActorRegistry();
+
+    // the actors still in it keep their state and lose their entity; queued work sees the registry gone
+    static void closeActorRegistry(entt::registry &registry);
 
     // whether this address holds a level now: plugins keep raw level handles past a world unload
     static bool exists(const Level *level);
@@ -234,6 +245,17 @@ public:
     // game rules belong to the world: Nether and End use the overworld ones
     void shareGameRulesWith(Level &overworld) {
         mRulesOwner = &overworld;
+    }
+
+    // the world's, kept by the overworld like its game rules
+    const BaseGameVersion &getBaseGameVersion() const {
+        return mRulesOwner == nullptr ? mBaseGameVersion : mRulesOwner->mBaseGameVersion;
+    }
+
+    // a state a block takes from its neighbours, as a repeater's lock or a scaffolding's bottom: from 1.26.60 its
+    // change updates the neighbours, an older world only shows it
+    bool derivedStatesUpdateNeighbours() const {
+        return !getBaseGameVersion().isBefore(1, 26, 60);
     }
 
     void initializeGameRules();
@@ -653,6 +675,11 @@ public:
         mTerrainCache = cache;
     }
 
+    // only while placing structures on a worker's scratch level
+    void setStructureCentre(const LevelChunk *centre) {
+        mStructureCentre = centre;
+    }
+
     size_t processGeneratedChanges();
 
     std::vector<int64_t> consumeRepopulatedChunks();
@@ -740,11 +767,13 @@ private:
     uint32_t mWorldId = 0;
     std::shared_ptr<ChunkGenerator> mGenerator;
     TerrainCache *mTerrainCache = nullptr;
+    const LevelChunk *mStructureCentre = nullptr;
     LevelStorage mStorage;
     LiquidPhysicsSystem mLiquidPhysics;
     NamedTickQueue mNamedTicks;
     NeighborChangeQueue mNeighborChanges;
     std::vector<std::string> mExperiments;
+    BaseGameVersion mBaseGameVersion;
     int64_t mLiquidTick = 0;
     bool mBatchLight = false;
     std::unordered_set<int64_t> mBatchedLightColumns;
@@ -845,6 +874,11 @@ private:
     PacketBroadcaster mPacketBroadcaster;
     std::unordered_set<int64_t> mBlockLightQueue;
 
+    Level(const std::string &name, int viewDistance, int64_t seed, DimensionType dimension,
+          std::unique_ptr<entt::registry> ownedActorRegistry, entt::registry *actorRegistry);
+
+    static void _detachActors(entt::registry &registry, const DimensionType *dimension);
     void _detachActors();
-    std::unique_ptr<entt::registry> mActorRegistry;
+    std::unique_ptr<entt::registry> mOwnedActorRegistry;
+    entt::registry *mActorRegistry;
 };

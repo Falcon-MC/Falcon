@@ -101,6 +101,10 @@ void NpcHandler::handleRequest(ServerNetworkHandler &owner, ServerPlayer &player
             return;
     }
 
+    // only a player the npc showed a dialogue presses its buttons: the id alone names any npc in range
+    if (!npc->hasOpenedDialogue(player.getUniqueId()))
+        return;
+
     // a scene's buttons only for the scene this player was shown: any other tag would run a pack's
     // commands from any npc
     const std::vector<NpcAction> *actions = &npc->getActions();

@@ -1,8 +1,7 @@
 #pragma once
 
 #include "Protocol/Packet.h"
-
-#include <string>
+#include "Protocol/Types/StartGameTypes.h"
 
 class ServerPresenceInfoPacket : public Packet {
 public:
@@ -25,9 +24,5 @@ public:
     void handle(const NetworkIdentifier &id, NetworkPacketHandler &handler) const override;
 
     bool mHasPresenceConfiguration = false;
-    bool mHasExperienceName = false;
-    std::string mExperienceName;
-    bool mHasWorldName = false;
-    std::string mWorldName;
-    std::string mRichPresenceId;
+    PresenceConfiguration mPresenceConfiguration;
 };

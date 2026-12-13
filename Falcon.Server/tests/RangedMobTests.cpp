@@ -232,7 +232,8 @@ namespace {
 
         const json::Value &pillager = path(
                 EntityDefinitions::find("minecraft:pillager"),
-                {"component_groups", "minecraft:ranged_attack", "minecraft:behavior.ranged_attack", "attack_radius"});
+                {"component_groups", "minecraft:ranged_attack", "minecraft:behavior.ranged_attack", "attack_range",
+                 "max"});
         require(pillager.integer() == 8, "pillager attack radius");
     }
 }

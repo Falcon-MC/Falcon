@@ -1,9 +1,8 @@
 #pragma once
 
-#include <cstdint>
+class Actor;
 
 struct ActorOwnerComponent {
-    static constexpr bool in_place_delete = true;
-
-    int64_t mUniqueId = -1;
+    // the game's entity owns its actor; Falcon's actors belong to the server and own their entity
+    Actor *mActor;
 };

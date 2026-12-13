@@ -68,6 +68,21 @@ namespace {
         require(runTick(queue, 2, columns).size() == 50, "the rest runs on the next tick");
     }
 
+    void liquidWaitsForNeighbours() {
+        BlockTickingQueue queue;
+        const Vector3i position(8, 64, 8);
+        const int64_t column = BlockTickingQueue::column(0, 0);
+        queue.add(position, water(), 1);
+        size_t fired = 0;
+        queue.beginTick(1);
+        queue.tickColumn(
+                1, column, [&](const Vector3i &, const Block *) { ++fired; },
+                [](int32_t x, int32_t z) { return x == 0 && z == 0; });
+        queue.endTick();
+        require(fired == 0 && queue.isPending(position, water(), 0), "water ran without its neighbours");
+        require(runTick(queue, 2, {column}).size() == 1, "water did not resume once its neighbours loaded");
+    }
+
     void laggingColumn() {
         BlockTickingQueue queue;
         const int64_t first = BlockTickingQueue::column(0, 0);
@@ -163,6 +178,7 @@ int main() {
         dueOrder();
         duplicates();
         chunkBudget();
+        liquidWaitsForNeighbours();
         laggingColumn();
         randomClock();
         persistence();

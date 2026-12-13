@@ -9,10 +9,13 @@
 !/AGENTS.md
 !/CONTRIBUTING.md
 !/SECURITY.md
+!/CODE_OF_CONDUCT.md
 !/LICENSE
 !/COPYING
 !/build.bat
 !/build.sh
+!/docs
+!/docs/**
 !/Falcon.Network
 !/Falcon.Network/**
 !/Falcon.Protocol

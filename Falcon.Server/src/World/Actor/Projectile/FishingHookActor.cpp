@@ -135,24 +135,13 @@ namespace {
 }
 
 FishingHookActor::FishingHookActor(uint64_t runtimeId, const std::string &identifier)
-        : ServerActor(runtimeId, identifier), mDetachedFishingState(std::make_shared<FishingHookState>()),
-          mFishingState(mDetachedFishingState.get()) {}
+        : ServerActor(runtimeId, identifier),
+          mFishingState(
+                  _entity().emplace<FishingHookStateComponent>(std::make_shared<FishingHookState>()).mState.get()) {}
 
-void FishingHookActor::_transferLevelEntityState(entt::handle destination) const {
-    ServerActor::_transferLevelEntityState(destination);
-    const auto source = getLevelEntity();
-    destination.emplace<FishingHookStateComponent>(
-            source ? source.get<FishingHookStateComponent>().mState : mDetachedFishingState);
-}
-
-void FishingHookActor::_commitLevelEntityState() noexcept {
-    ServerActor::_commitLevelEntityState();
-    mDetachedFishingState.reset();
-}
-
-void FishingHookActor::_detachLevelEntityState() noexcept {
-    ServerActor::_detachLevelEntityState();
-    mDetachedFishingState = getLevelEntity().get<FishingHookStateComponent>().mState;
+void FishingHookActor::_copyComponentsTo(entt::handle destination) const {
+    ServerActor::_copyComponentsTo(destination);
+    destination.emplace<FishingHookStateComponent>(_entity().get<FishingHookStateComponent>());
 }
 
 bool FishingHookActor::isExpired() const {
@@ -523,7 +512,8 @@ bool FishingHookActor::_allowReel(ServerNetworkHandler &owner, ServerPlayer &ang
 
 void FishingHookActor::_catch(ServerNetworkHandler &owner, ServerPlayer &angler) {
     Level &level = owner.getLevelFor(*this);
-    const Vector3f &position = getPosition();
+    // copies: each drop fires spawn events, which can move the hook or the angler to another world
+    const Vector3f position = getPosition();
     const int32_t x = (int32_t) std::floor(position.x);
     const int32_t y = (int32_t) std::floor(position.y);
     const int32_t z = (int32_t) std::floor(position.z);
@@ -540,7 +530,7 @@ void FishingHookActor::_catch(ServerNetworkHandler &owner, ServerPlayer &angler)
     context.mLuck = (float) ItemEnchantments::getLevel(angler.getInventory().getItemInHand(),
                                                        EnchantmentIds::LUCK_OF_THE_SEA);
 
-    const Vector3f &target = angler.getPosition();
+    const Vector3f target = angler.getPosition();
     const float dx = (target.x - position.x) * PULL_STRENGTH;
     const float dy = (target.y + 1.0f - position.y) * PULL_STRENGTH;
     const float dz = (target.z - position.z) * PULL_STRENGTH;

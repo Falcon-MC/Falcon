@@ -19,6 +19,20 @@
 #include <vector>
 
 namespace {
+    // pointers first, over the whole palette: nearly every state written is the interned one, and comparing by value
+    // reads the name and every state of each entry it passes
+    size_t findInPalette(const std::vector<const BlockState *> &palette, const BlockState &state) {
+        for (size_t i = 0; i < palette.size(); i++) {
+            if (palette[i] == &state)
+                return i;
+        }
+        for (size_t i = 0; i < palette.size(); i++) {
+            if (*palette[i] == state)
+                return i;
+        }
+        return palette.size();
+    }
+
     // one write: encoding runs on the main thread for every streamed chunk; byte by byte cost most of a tick
     // with many players loading terrain
     void putIndexWords(BinaryStream &stream, const PaletteIndices &indices, int bitsPerBlock) {
@@ -320,10 +334,9 @@ const BlockState &SubChunk::getBlock(int x, int y, int z, int layer) const {
 }
 
 uint16_t SubChunk::_paletteIndexFor(const BlockState &state) {
-    for (size_t i = 0; i < mPalette.size(); i++) {
-        if (mPalette[i] == &state || *mPalette[i] == state)
-            return (uint16_t) i;
-    }
+    const size_t found = findInPalette(mPalette, state);
+    if (found < mPalette.size())
+        return (uint16_t) found;
 
     mPalette.push_back(internState(state));
     _forgetPaletteQueries();
@@ -331,10 +344,9 @@ uint16_t SubChunk::_paletteIndexFor(const BlockState &state) {
 }
 
 uint16_t SubChunk::_paletteIndexForLayer1(const BlockState &state) {
-    for (size_t i = 0; i < mPalette2.size(); i++) {
-        if (mPalette2[i] == &state || *mPalette2[i] == state)
-            return (uint16_t) i;
-    }
+    const size_t found = findInPalette(mPalette2, state);
+    if (found < mPalette2.size())
+        return (uint16_t) found;
 
     mPalette2.push_back(internState(state));
     _forgetPaletteQueries();
@@ -354,6 +366,29 @@ void SubChunk::setBlock(int x, int y, int z, const BlockState &state) {
     mBlocks.set(_index(x, y, z), index);
     if (mRandomTickPaletteValid && ((mRandomTickPaletteMask >> (index & 63)) & 1) != 0)
         mRandomTickYMask |= (uint16_t) (1u << y);
+}
+
+void SubChunk::setBlockColumn(int x, int y, int z, const std::array<const BlockState *, 8> &states) {
+    // one palette lookup per run, in the same order as individual writes
+    const BlockState *last = nullptr;
+    uint16_t index = 0;
+    for (int i = 0; i < 8; ++i) {
+        const BlockState *state = states[i];
+        if (state == nullptr)
+            continue;
+        if (state != last) {
+            if (mBlocks.empty()) {
+                if (mPalette[0] == state || *mPalette[0] == *state)
+                    continue;
+                mBlocks.assign(BLOCK_COUNT, 0);
+            }
+            index = _paletteIndexFor(*state);
+            last = state;
+        }
+        mBlocks.set(_index(x, y + i, z), index);
+        if (mRandomTickPaletteValid && ((mRandomTickPaletteMask >> (index & 63)) & 1) != 0)
+            mRandomTickYMask |= (uint16_t) (1u << (y + i));
+    }
 }
 
 void SubChunk::fillBlockLayer(int y, const BlockState &state) {

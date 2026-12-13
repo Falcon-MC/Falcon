@@ -94,6 +94,15 @@ namespace {
         return player == nullptr ? JS_UNDEFINED : api->makePlayer(*player);
     }
 
+    JSValue soundGetAttachedEntity(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
+        const ScriptSoundState *state = soundOf(ctx, thisVal);
+        if (state == nullptr)
+            return typeError(ctx);
+        ScriptApi *api = ScriptApi::fromContext(ctx);
+        Actor *actor = state->mAttached == nullptr ? nullptr : api->resolveEntity(*state->mAttached);
+        return actor == nullptr ? JS_UNDEFINED : api->makeEntity(*actor);
+    }
+
     JSValue soundGetDurationInfo(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
         ScriptApi *api = ScriptApi::fromContext(ctx);
         const ScriptSoundRef *ref = api->native<ScriptSoundRef>(thisVal);
@@ -407,7 +416,8 @@ JSValue ScriptApi::readSoundOptions(JSValueConst options, ScriptSoundOptions &re
 }
 
 JSValue ScriptApi::playSound(Level &level, ServerPlayer *recipient, const std::string &eventId,
-                             const Vector3f &position, const ScriptSoundOptions &options) {
+                             const Vector3f &position, const ScriptSoundOptions &options,
+                             const ScriptEntityRef *attached) {
     std::shared_ptr<ScriptSoundState> state = std::make_shared<ScriptSoundState>();
     state->mHandle = nextSoundHandle();
     state->mEventId = eventId;
@@ -433,6 +443,13 @@ JSValue ScriptApi::playSound(Level &level, ServerPlayer *recipient, const std::s
     packet.mBypassListenerRangeCheck = options.mBroadcast;
     packet.mHasServerSoundHandle = true;
     packet.mServerSoundHandle = state->mHandle;
+    if (attached != nullptr) {
+        if (Actor *actor = resolveEntity(*attached)) {
+            state->mAttached = std::make_shared<ScriptEntityRef>(*attached);
+            packet.mHasAttachedActor = true;
+            packet.mAttachedActorRuntimeId = actor->getRuntimeId();
+        }
+    }
 
     std::vector<NetworkIdentifier> viewers;
     if (recipient != nullptr) {
@@ -513,14 +530,26 @@ void ScriptApi::_tickSounds() {
 
 namespace {
     // MusicOptions as the game reads it: volume 1 and fade 0 by default, neither negative
-    bool readMusicTag(JSContext *ctx, int argc, JSValueConst *argv, Tag &tag, JSValue &error) {
+    struct MusicRequest {
+        std::string mTrack;
+        double mVolume = 1.0;
+        double mFade = 0.0;
+        bool mLoop = false;
+    };
+
+    // definitions: the beta's trackId also takes a SoundDefinition, its event id being the track
+    bool readMusic(JSContext *ctx, int argc, JSValueConst *argv, bool definitions, MusicRequest &music,
+                   JSValue &error) {
         error = JS_UNDEFINED;
-        if (argc < 1 || !JS_IsString(argv[0])) {
+        const ScriptSoundDefinition *definition = definitions && argc >= 1 ? definitionOf(ctx, argv[0]) : nullptr;
+        if (argc < 1 || (definition == nullptr && !JS_IsString(argv[0]))) {
             error = typeError(ctx);
             return false;
         }
-        double volume = 1.0, fade = 0.0;
-        bool loop = false;
+        music.mTrack = definition != nullptr ? definition->mEventId : toString(ctx, argv[0]);
+        double &volume = music.mVolume;
+        double &fade = music.mFade;
+        bool &loop = music.mLoop;
         JSValueConst options = argc >= 2 ? argv[1] : JS_UNDEFINED;
         if (JS_IsObject(options)) {
             JSValue value = JS_GetPropertyStr(ctx, options, "volume");
@@ -548,18 +577,23 @@ namespace {
             error = outOfBounds(ctx, "PropertyOutOfBoundsError", fade, 0.0, 0.0, false);
             return false;
         }
-        tag = MusicEvents::trackTag(toString(ctx, argv[0]), (float) volume, (float) fade, loop);
         return true;
     }
 
-    // magic: the event; on a Player only that player hears it, on the World every player
+    // magic: the event; on a Player only that player hears it, on the World every player. In the beta, a track
+    // played without fade comes back as a SoundInstance, one played with fade as undefined
     JSValue musicPlay(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv, int magic) {
         ScriptApi *api = ScriptApi::fromContext(ctx);
-        Tag tag = Tag::ofCompound();
+        const bool instance = api->isBeta() && magic == MusicEvents::PLAY;
+        MusicRequest music;
         JSValue error = JS_UNDEFINED;
-        if (!readMusicTag(ctx, argc, argv, tag, error))
+        if (!readMusic(ctx, argc, argv, instance, music, error))
             return error;
-        MusicEvents::send(api->host(), api->resolvePlayer(thisVal), magic, tag);
+        if (instance && (float) music.mFade <= 0.0f)
+            return api->playMusicInstance(api->resolvePlayer(thisVal), music.mTrack, (float) music.mVolume,
+                                          music.mLoop);
+        MusicEvents::send(api->host(), api->resolvePlayer(thisVal), magic,
+                          MusicEvents::trackTag(music.mTrack, (float) music.mVolume, (float) music.mFade, music.mLoop));
         return JS_UNDEFINED;
     }
 
@@ -572,11 +606,43 @@ namespace {
     }
 }
 
+JSValue ScriptApi::playMusicInstance(ServerPlayer *recipient, const std::string &track, float volume, bool loop) {
+    std::shared_ptr<ScriptSoundState> state = std::make_shared<ScriptSoundState>();
+    state->mHandle = nextSoundHandle();
+    state->mEventId = track;
+    state->mLoopCount = loop ? -1 : 0;
+    const ScriptSoundDefinition *definition = mHost.getScriptEngine().sounds().find(track);
+    if (definition != nullptr && definition->mHasDuration) {
+        state->mHasDuration = true;
+        state->mDurationUnits = definition->mDurationUnits;
+        state->mRealTime = definition->mRealTime;
+    }
+    MusicEvents::send(mHost, recipient, MusicEvents::PLAY,
+                      MusicEvents::trackTag(track, volume, 0.0f, loop, state->mHandle));
+    // the players the event reached are the ones its instance updates and stops
+    for (auto &entry: mHost.getPlayers()) {
+        if (entry.second.isSpawned() && (recipient == nullptr || &entry.second == recipient))
+            state->mListeners.push_back(mPlayers.acquire(entry.first));
+    }
+    if (recipient != nullptr)
+        state->mRecipient = mPlayers.acquire(recipient->getNetworkIdentifier());
+
+    if ((state->mHasDuration && state->mLoopCount >= 0) || state->mLoopCount < 0) {
+        state->mLastRealTime = std::chrono::steady_clock::now();
+        mTrackedSounds.push_back(state);
+    }
+
+    ScriptSoundRef *ref = new ScriptSoundRef();
+    ref->mState = std::move(state);
+    return makeInstance("SoundInstance", ref);
+}
+
 void ScriptApi::_bindSounds() {
     JSValue instance = defineClass("SoundInstance");
     property(instance, "SoundInstance", "id", soundGetId);
     property(instance, "SoundInstance", "soundEventId", soundGetEventId);
     property(instance, "SoundInstance", "recipient", soundGetRecipient);
+    property(instance, "SoundInstance", "attachedEntity", soundGetAttachedEntity);
     property(instance, "SoundInstance", "durationInfo", soundGetDurationInfo);
     method(instance, "SoundInstance", "stop", soundStop, 0);
     method(instance, "SoundInstance", "pause", soundPause, 0);

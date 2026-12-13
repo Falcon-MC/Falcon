@@ -8,7 +8,9 @@
 #include "ItemComponentsNbt.h"
 #include "ItemPaletteJson.h"
 #include "Network/ProtocolData.h"
+#include "World/Level/Block/BlockNames.h"
 
+#include <algorithm>
 #include <array>
 #include <memory>
 #include <mutex>
@@ -19,6 +21,8 @@ namespace {
     const char *TAG_NAME = "name";
     const char *TAG_ID = "id";
     const char *TAG_COMPONENTS = "components";
+    constexpr int32_t BRITTLE_ICE_PROTOCOL = 2259;
+    constexpr int32_t BRITTLE_ICE_NETWORK_ID = -1249;
 
     // variants an older version lacks while knowing their base block: shown as that block
     const std::array<const char *, 3> VARIANT_SUFFIXES = {"_double_slab", "_slab", "_stairs"};
@@ -85,10 +89,38 @@ namespace {
         return entries;
     }
 
-    const std::vector<ItemNetworkIdEntry> &entries() {
+    const std::vector<ItemNetworkIdEntry> &embeddedEntries() {
         static const std::vector<ItemNetworkIdEntry> loaded = loadEntries(FalconItemData::kItemPaletteJson,
                                                                           FalconItemData::kItemComponentsNbt,
                                                                           FalconItemData::kItemComponentsNbtSize);
+        return loaded;
+    }
+
+    bool isBrittleIce(const ItemNetworkIdEntry &entry) {
+        return entry.mIdentifier == BlockNames::BRITTLE_ICE;
+    }
+
+    const std::vector<ItemNetworkIdEntry> &entries() {
+        static const std::vector<ItemNetworkIdEntry> loaded = [] {
+            std::vector<ItemNetworkIdEntry> palette = embeddedEntries();
+            if (std::none_of(palette.begin(), palette.end(), isBrittleIce)) {
+                ItemNetworkIdEntry entry;
+                entry.mIdentifier = BlockNames::BRITTLE_ICE;
+                entry.mNetworkId = BRITTLE_ICE_NETWORK_ID;
+                entry.mVersion = 2;
+                palette.push_back(std::move(entry));
+            }
+            return palette;
+        }();
+        return loaded;
+    }
+
+    const std::vector<ItemNetworkIdEntry> &legacyEntries() {
+        static const std::vector<ItemNetworkIdEntry> loaded = [] {
+            std::vector<ItemNetworkIdEntry> palette = embeddedEntries();
+            std::erase_if(palette, isBrittleIce);
+            return palette;
+        }();
         return loaded;
     }
 
@@ -127,7 +159,9 @@ namespace {
         }
 
         for (const ItemNetworkIdEntry *entry: missing) {
-            const auto it = clientIds.find(ItemNetworkIdTable::getVariantBase(entry->mIdentifier));
+            const std::string fallback = isBrittleIce(*entry) ? BlockNames::ICE
+                                                              : ItemNetworkIdTable::getVariantBase(entry->mIdentifier);
+            const auto it = clientIds.find(fallback);
             if (it != clientIds.end())
                 map->add(entry->mNetworkId, it->second);
         }
@@ -172,13 +206,20 @@ std::string ItemNetworkIdTable::getVariantBase(const std::string &identifier) {
 
 const std::vector<ItemNetworkIdEntry> &ItemNetworkIdTable::getPalette(int32_t protocol) {
     const ProtocolData *data = ProtocolData::find(protocol);
-    return data == nullptr ? entries() : olderEntries(*data);
+    if (data != nullptr)
+        return olderEntries(*data);
+    return protocol < BRITTLE_ICE_PROTOCOL ? legacyEntries() : entries();
 }
 
 std::shared_ptr<const ItemNetworkIdMap> ItemNetworkIdTable::getNetworkIds(int32_t protocol) {
     const ProtocolData *data = ProtocolData::find(protocol);
-    if (data == nullptr)
-        return nullptr;
+    if (data == nullptr) {
+        if (protocol >= BRITTLE_ICE_PROTOCOL)
+            return nullptr;
+
+        static const auto legacyMap = buildNetworkIds(legacyEntries());
+        return legacyMap;
+    }
 
     static std::mutex mutex;
     static std::unordered_map<int32_t, std::shared_ptr<const ItemNetworkIdMap>> maps;

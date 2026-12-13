@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -35,8 +36,9 @@ struct ChunkStreamState {
     // Radius granted to the client in ChunkRadiusUpdated, 0 until it asks. The client drops chunks beyond it,
     // so streaming further marks chunks as sent that the client never keeps.
     int32_t mRadius = 0;
-
     // Client side generation only.
+    std::optional<uint32_t> mTerrainOriginWorld;
+    std::unordered_set<int64_t> mTerrainRefresh;
     ClientSideGeneration::SavedChunkList mSavedChunks;
     // Chunks in the radius the server leaves to the client. They are sent anyway once something else on the
     // server builds them, and decided again whenever the view moves.

@@ -8,6 +8,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -112,14 +113,20 @@ namespace {
         return boxes;
     }
 
-    VoxelShapesPacket buildPacket() {
-        VoxelShapesPacket packet;
+    struct Shapes {
+        VoxelShapesPacket mPacket;
+        std::unordered_map<std::string, std::vector<AxisAlignedBB>> mBoxes;
+    };
+
+    Shapes buildShapes() {
+        Shapes shapes;
+        VoxelShapesPacket &packet = shapes.mPacket;
 
         const std::string source(FalconVoxelShapeData::kVoxelShapesJson);
         const std::unique_ptr<json::Value> root = json::parse(source);
         if (root == nullptr || root->mType != json::Value::Type::Array) {
             LOG_WARN(LogAreaID::Server, "Failed to parse embedded voxel shapes");
-            return packet;
+            return shapes;
         }
 
         std::unordered_set<std::string> names;
@@ -129,7 +136,8 @@ namespace {
             if (entry->mType != json::Value::Type::Object)
                 continue;
 
-            SerializableVoxelShape shape = convertBoxesToShape(readBoxes(*entry));
+            const std::vector<VoxelBox> boxes = readBoxes(*entry);
+            SerializableVoxelShape shape = convertBoxesToShape(boxes);
             const json::Value *identifier = entry->get("identifier");
             if (identifier == nullptr || identifier->mType != json::Value::Type::String) {
                 anonymousShapes.push_back(std::move(shape));
@@ -141,17 +149,30 @@ namespace {
 
             packet.mNameMap.emplace_back(identifier->mString, (uint16_t) packet.mShapes.size());
             packet.mShapes.push_back(std::move(shape));
+
+            std::vector<AxisAlignedBB> &local = shapes.mBoxes[identifier->mString];
+            for (const VoxelBox &box: boxes)
+                local.emplace_back(box.mMin[0], box.mMin[1], box.mMin[2], box.mMax[0], box.mMax[1], box.mMax[2]);
         }
 
         for (SerializableVoxelShape &shape: anonymousShapes)
             packet.mShapes.push_back(std::move(shape));
 
         packet.mCustomShapeCount = 0;
-        return packet;
+        return shapes;
+    }
+
+    const Shapes &shapes() {
+        static const Shapes built = buildShapes();
+        return built;
     }
 }
 
 const VoxelShapesPacket &VoxelShapeRegistry::getPacket() {
-    static const VoxelShapesPacket packet = buildPacket();
-    return packet;
+    return shapes().mPacket;
+}
+
+const std::vector<AxisAlignedBB> *VoxelShapeRegistry::findBoxes(const std::string &identifier) {
+    const auto found = shapes().mBoxes.find(identifier);
+    return found == shapes().mBoxes.end() ? nullptr : &found->second;
 }

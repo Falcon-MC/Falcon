@@ -579,8 +579,13 @@ namespace {
             {"mount", 611},
             {"dismount", 612},
             {"straw_bed.break_leave", 613},
-            {"ice_ball.break", 614},
-            {"undefined", 615},
+            {"convert_to_frostbite", 614},
+            {"convert_to_zombie", 615},
+            {"crack", 616},
+            {"ice_ball.throw", 617},
+            {"record.flurry", 618},
+            {"imitate.frostbite", 619},
+            {"undefined", 620},
     };
 
     const std::unordered_map<std::string, int32_t> &byName() {

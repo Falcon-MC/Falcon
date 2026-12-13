@@ -1,5 +1,6 @@
 #include "Protocol/Packets/ClientboundAttributeLayerSyncPacket.h"
 
+#include "Protocol/CameraCodec.h"
 #include "Protocol/NetworkPacketHandler.h"
 
 #include <array>
@@ -15,6 +16,9 @@ namespace {
     const std::array<std::string, 5> COLOR_OPERATIONS = {
         "override", "alpha_blend", "add", "subtract", "multiply"
     };
+    const std::array<std::string, 1> STRING_OPERATIONS = {
+        "override"
+    };
 
     int32_t indexOf(const std::string &value, const std::string *values, size_t count) {
         for (size_t i = 0; i < count; i++) {
@@ -25,32 +29,10 @@ namespace {
         return 0;
     }
 
-    void writeWeight(BinaryStream &stream, const AttributeLayerWeight &weight) {
-        if (weight.mType == AttributeLayerWeightType::Float) {
-            stream.putUnsignedVarInt(0);
-            stream.putLFloat(weight.mFloatValue);
-        } else {
-            stream.putUnsignedVarInt(1);
-            stream.putString(weight.mStringValue);
-        }
-    }
-
-    AttributeLayerWeight readWeight(ReadOnlyBinaryStream &stream) {
-        AttributeLayerWeight weight;
-        uint32_t type = stream.getUnsignedVarInt();
-        if (type == 0) {
-            weight.mType = AttributeLayerWeightType::Float;
-            weight.mFloatValue = stream.getLFloat();
-        } else {
-            weight.mType = AttributeLayerWeightType::String;
-            weight.mStringValue = stream.getString();
-        }
-        return weight;
-    }
-
     void writeSettings(BinaryStream &stream, const AttributeLayerSettings &settings) {
         stream.putLInt((uint32_t) settings.mPriority);
-        writeWeight(stream, settings.mWeight);
+        // a plain float in every supported version, not a float-or-string variant
+        stream.putLFloat(settings.mWeight);
         stream.putBool(settings.mEnabled);
         stream.putBool(settings.mTransitionsPaused);
     }
@@ -58,7 +40,7 @@ namespace {
     AttributeLayerSettings readSettings(ReadOnlyBinaryStream &stream) {
         AttributeLayerSettings settings;
         settings.mPriority = (int32_t) stream.getLInt();
-        settings.mWeight = readWeight(stream);
+        settings.mWeight = stream.getLFloat();
         settings.mEnabled = stream.getBool();
         settings.mTransitionsPaused = stream.getBool();
         return settings;
@@ -116,6 +98,11 @@ namespace {
                 writeColor255(stream, value.mColorValue);
                 stream.putString(COLOR_OPERATIONS[(size_t) value.mColorOperation]);
                 break;
+            case EnvironmentAttributeValueType::String:
+                stream.putUnsignedVarInt(3);
+                stream.putString(value.mStringValue);
+                stream.putString(STRING_OPERATIONS[(size_t) value.mStringOperation]);
+                break;
         }
     }
 
@@ -146,17 +133,15 @@ namespace {
                 value.mColorValue = readColor255(stream);
                 value.mColorOperation = indexOf(stream.getString(), COLOR_OPERATIONS.data(), COLOR_OPERATIONS.size());
                 break;
+            case 3:
+                value.mType = EnvironmentAttributeValueType::String;
+                value.mStringValue = stream.getString();
+                value.mStringOperation = indexOf(stream.getString(), STRING_OPERATIONS.data(),
+                                                 STRING_OPERATIONS.size());
+                break;
         }
         return value;
     }
-
-    const std::array<std::string, 31> CAMERA_EASE_NAMES = {
-        "linear", "spring", "in_sine", "out_sine", "in_out_sine", "in_quad", "out_quad", "in_out_quad",
-        "in_cubic", "out_cubic", "in_out_cubic", "in_quart", "out_quart", "in_out_quart", "in_quint",
-        "out_quint", "in_out_quint", "in_expo", "out_expo", "in_out_expo", "in_circ", "out_circ",
-        "in_out_circ", "in_back", "out_back", "in_out_back", "in_elastic", "out_elastic", "in_out_elastic",
-        "in_bounce", "out_bounce"
-    };
 
     /**
      * Before payload types, an attribute was sent as a value with optional start and end values and one set of
@@ -179,7 +164,7 @@ namespace {
             writeAttributeValue(stream, attribute.mTo);
         stream.putLInt(noise ? noiseSettings.mCurrentTransitionTicks : settings.mCurrentTransitionTicks);
         stream.putLInt(noise ? noiseSettings.mTotalTransitionTicks : settings.mTotalTransitionTicks);
-        stream.putString(CAMERA_EASE_NAMES[(size_t) (noise ? noiseSettings.mEasing : settings.mEasing)]);
+        stream.putString(CameraCodec::easeName(noise ? noiseSettings.mEasing : settings.mEasing));
         stream.putLInt(noise ? noiseSettings.mLocalTransitionTicks : 0);
         stream.putBool(noise);
         if (!noiseAlignment)
@@ -201,8 +186,7 @@ namespace {
 
         const uint32_t currentTicks = stream.getLInt();
         const uint32_t totalTicks = stream.getLInt();
-        const CameraEase easing =
-                (CameraEase) indexOf(stream.getString(), CAMERA_EASE_NAMES.data(), CAMERA_EASE_NAMES.size());
+        const CameraEase easing = CameraCodec::easeFromName(stream.getString());
         const uint32_t localTicks = stream.getLInt();
         const bool noise = stream.getBool();
         NoiseAlignment alignment;
@@ -243,7 +227,7 @@ namespace {
                 writeAttributeValue(stream, attribute.mTo);
                 stream.putUnsignedVarInt(settings.mTotalTransitionTicks);
                 stream.putUnsignedVarInt(settings.mCurrentTransitionTicks);
-                stream.putVarInt((int32_t) settings.mEasing);
+                stream.putVarInt(CameraCodec::easeId(settings.mEasing));
                 stream.putString(settings.mClockName);
                 break;
             }
@@ -253,7 +237,7 @@ namespace {
                 writeAttributeValue(stream, attribute.mTo);
                 stream.putUnsignedVarInt(settings.mTotalTransitionTicks);
                 stream.putUnsignedVarInt(settings.mCurrentTransitionTicks);
-                stream.putVarInt((int32_t) settings.mEasing);
+                stream.putVarInt(CameraCodec::easeId(settings.mEasing));
                 stream.putString(settings.mClockName);
                 stream.putUnsignedVarInt(settings.mLocalTransitionTicks);
                 stream.putString(settings.mNoiseName);
@@ -278,7 +262,7 @@ namespace {
                 attribute.mTo = readAttributeValue(stream);
                 settings.mTotalTransitionTicks = stream.getUnsignedVarInt();
                 settings.mCurrentTransitionTicks = stream.getUnsignedVarInt();
-                settings.mEasing = (CameraEase) stream.getVarInt();
+                settings.mEasing = CameraCodec::easeFromId((uint32_t) stream.getVarInt());
                 settings.mClockName = stream.getString();
                 break;
             }
@@ -288,7 +272,7 @@ namespace {
                 attribute.mTo = readAttributeValue(stream);
                 settings.mTotalTransitionTicks = stream.getUnsignedVarInt();
                 settings.mCurrentTransitionTicks = stream.getUnsignedVarInt();
-                settings.mEasing = (CameraEase) stream.getVarInt();
+                settings.mEasing = CameraCodec::easeFromId((uint32_t) stream.getVarInt());
                 settings.mClockName = stream.getString();
                 settings.mLocalTransitionTicks = stream.getUnsignedVarInt();
                 settings.mNoiseName = stream.getString();

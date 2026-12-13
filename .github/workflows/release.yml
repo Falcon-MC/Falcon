@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. 1.26.60.01)"
+        description: "Release version (e.g. 1.26.70.01)"
         required: true
         type: string
       prerelease:
@@ -295,7 +295,7 @@ jobs:
           allowUpdates: true
           token: ${{ secrets.GITHUB_TOKEN }}
           body: |
-            **Falcon ${{ needs.prepare.outputs.version }} for Minecraft: Bedrock Edition 1.26.60 (protocol 2225)**
+            **Falcon ${{ needs.prepare.outputs.version }} for Minecraft: Bedrock Edition 1.26.70 (protocol 2259)**
 
             | Platform | Server | Internal plugin SDK |
             | --- | --- | --- |

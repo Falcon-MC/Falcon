@@ -1,7 +1,8 @@
 #pragma once
 
-#include "Core/NBT/Tag.h"
 #include "Protocol/Packet.h"
+
+#include <string>
 
 class EditorNetworkPacket : public Packet {
 public:
@@ -24,5 +25,7 @@ public:
     void handle(const NetworkIdentifier &id, NetworkPacketHandler &handler) const override;
 
     bool mRouteToManager = false;
-    Tag mPayload;
+    // the editor's message: its variant name, then its data as an opaque string
+    std::string mRawVariantName;
+    std::string mRawVariantData;
 };

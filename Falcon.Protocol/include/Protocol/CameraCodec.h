@@ -5,8 +5,20 @@
 #include "Protocol/PacketCodecContext.h"
 #include "Protocol/Types/CameraTypes.h"
 
+#include <cstdint>
+#include <string>
+
 class CameraCodec {
 public:
+    // the game numbers and names its easings in its own order, not CameraEase's
+    static uint8_t easeId(CameraEase ease);
+
+    static CameraEase easeFromId(uint32_t id);
+
+    static const char *easeName(CameraEase ease);
+
+    static CameraEase easeFromName(const std::string &name);
+
     static void writeEase(BinaryStream &stream, const CameraEaseData &ease);
 
     static CameraEaseData readEase(ReadOnlyBinaryStream &stream);
@@ -23,9 +35,10 @@ public:
 
     static CameraSplineInstruction readSplineInstruction(ReadOnlyBinaryStream &stream);
 
-    static void writeAimAssistPreset(BinaryStream &stream, const CameraAimAssistPreset &preset);
+    static void writeAimAssistPreset(BinaryStream &stream, const PacketCodecContext &context,
+                                     const CameraAimAssistPreset &preset);
 
-    static CameraAimAssistPreset readAimAssistPreset(ReadOnlyBinaryStream &stream);
+    static CameraAimAssistPreset readAimAssistPreset(ReadOnlyBinaryStream &stream, const PacketCodecContext &context);
 
     static void writePreset(BinaryStream &stream, const PacketCodecContext &context, const CameraPreset &preset);
 

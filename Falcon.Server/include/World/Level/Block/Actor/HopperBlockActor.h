@@ -2,6 +2,7 @@
 
 #include "World/Level/Block/Actor/ContainerBlockActor.h"
 
+class Actor;
 class Level;
 class ServerNetworkHandler;
 
@@ -28,9 +29,10 @@ public:
     static bool pullFrom(ServerNetworkHandler &owner, Level &level, const Vector3i &source, Container &target,
                          const Vector3i &puller);
 
-    // the dropped items whose position lies in the box go into `target`, as much of each as fits
+    // the dropped items whose position lies in the box go into `target`, as much of each as fits;
+    // collector: the entity picking them up, for its pickup events, null for a hopper block
     static bool pickUpItems(ServerNetworkHandler &owner, Level &level, float minX, float minY, float minZ, float maxX,
-                            float maxY, float maxZ, Container &target);
+                            float maxY, float maxZ, Container &target, Actor *collector = nullptr);
 
     bool tick(ServerNetworkHandler &owner) override;
 

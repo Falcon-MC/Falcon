@@ -556,6 +556,11 @@ void BiomeChunkGenDataRegistry::loadPacks(const std::vector<BehaviorPack> &packs
             attributes.mDownfall = data.mDownfall =
                     (float) std::clamp(member(*climate, "downfall").number(data.mDownfall), 0.0, 1.0);
             attributes.mRain = data.mRain = data.mDownfall > 0.0f;
+            const auto &snow = member(*climate, "snow_accumulation");
+            if (snow.isArray() && !snow.mArray.empty())
+                attributes.mSnowAccumulationMin = (float) std::clamp(snow.mArray[0]->number(0.0), 0.0, 100.0);
+            if (snow.isArray() && snow.mArray.size() >= 2)
+                attributes.mSnowAccumulationMax = (float) std::clamp(snow.mArray[1]->number(0.0), 0.0, 100.0);
         }
         const auto &tags = member(member(components, "minecraft:tags"), "tags");
         if (!tags.isArray() && !custom) {
@@ -634,6 +639,10 @@ void BiomeChunkGenDataRegistry::buildPackGradients(int64_t seed,
         add(surface, id, biome.mSurfaceGradient);
         add(subsurface, id, biome.mSubsurfaceGradient);
     }
+}
+
+bool BiomeChunkGenDataRegistry::hasPackBiomes() {
+    return !packBiomes.empty();
 }
 
 bool BiomeChunkGenDataRegistry::hasReplacements(DimensionType dimension) {
@@ -876,6 +885,20 @@ void BiomeChunkGenDataRegistry::initialize() {
 
     if (_featuresByBiome().find(BiomeIds::ICE_CAVES) == _featuresByBiome().end())
         _featuresByBiome()[BiomeIds::ICE_CAVES] = iceCavesFeatures();
+    auto &iceCaves = _featuresByBiome().at(BiomeIds::ICE_CAVES);
+    static constexpr const char *CREVASSE_RULE = "minecraft:ice_caves_surface_ice_crevasse_feature_rules";
+    if (std::none_of(iceCaves.begin(), iceCaves.end(), [](const BiomeFeatureEntry &entry) {
+            return entry.mIdentifier == CREVASSE_RULE;
+        })) {
+        BiomeFeatureEntry crevasse = featureEntry(CREVASSE_RULE, "minecraft:ice_crevasse_snap_to_floor_feature");
+        crevasse.mPass = "surface_pass";
+        crevasse.mCoordinates[0] = {1, "0.000000", "16.000000"};
+        crevasse.mCoordinates[1] = {1, "-40.000000", "256.000000"};
+        crevasse.mCoordinates[2] = {1, "0.000000", "16.000000"};
+        crevasse.mChancePercent = "100.000000";
+        crevasse.mIterations = "16.000000";
+        iceCaves.push_back(std::move(crevasse));
+    }
     if (_featuresByBiome().find(BiomeIds::DAPPLED_FOREST) == _featuresByBiome().end())
         _featuresByBiome()[BiomeIds::DAPPLED_FOREST] = dappledForestFeatures(_featuresByBiome());
 

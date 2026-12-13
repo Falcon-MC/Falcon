@@ -1,6 +1,8 @@
 #include "World/Actor/ServerActor.h"
 
 #include "World/Actor/ActorDamageSource.h"
+#include "World/Actor/Component/ActorLimitedLifetimeComponent.h"
+#include "World/Actor/Component/DeathTickingComponent.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/Molang.h"
 #include "World/Actor/DynamicPropertyStore.h"
@@ -75,27 +77,44 @@ namespace {
 }
 
 ServerActor::ServerActor(uint64_t runtimeId, const std::string &identifier)
-        : Actor(runtimeId), mIdentifier(identifier) {}
+        : Actor(runtimeId),
+          mDefinitionIdentifier(&_entity().emplace<ActorDefinitionIdentifierComponent>(identifier)) {}
 
-void ServerActor::_transferLevelEntityState(entt::handle destination) const {
-    destination.emplace<ActorOwnerComponent>(*mActorOwner);
-    if (mProjectileState != nullptr) {
-        const auto source = getLevelEntity();
-        destination.emplace<ProjectileStateComponent>(
-                source ? source.get<ProjectileStateComponent>().mState : mDetachedProjectileState);
-    }
+void ServerActor::setLimitedLife(int32_t ticks) {
+    if (ticks >= 0)
+        _entity().emplace_or_replace<ActorLimitedLifetimeComponent>(ticks);
+    else
+        _entity().remove<ActorLimitedLifetimeComponent>();
 }
 
-void ServerActor::_commitLevelEntityState() noexcept {
-    mActorOwner = &getLevelEntity().get<ActorOwnerComponent>();
-    mDetachedProjectileState.reset();
+int32_t ServerActor::getLimitedLifeTicks() const {
+    const auto *lifetime = _entity().try_get<ActorLimitedLifetimeComponent>();
+    return lifetime != nullptr ? lifetime->mTicksLeft : -1;
 }
 
-void ServerActor::_detachLevelEntityState() noexcept {
-    mDetachedActorOwner = *mActorOwner;
-    mActorOwner = &mDetachedActorOwner;
-    if (mProjectileState != nullptr)
-        mDetachedProjectileState = getLevelEntity().get<ProjectileStateComponent>().mState;
+bool ServerActor::tickLimitedLife() {
+    auto *lifetime = _entity().try_get<ActorLimitedLifetimeComponent>();
+    return lifetime != nullptr && lifetime->mTicksLeft > 0 && --lifetime->mTicksLeft == 0;
+}
+
+int32_t ServerActor::getDeathTicks() const {
+    const auto *dying = _entity().try_get<DeathTickingComponent>();
+    return dying != nullptr ? dying->mDeathTicks : 0;
+}
+
+void ServerActor::addDeathTick() {
+    _entity().get_or_emplace<DeathTickingComponent>().mDeathTicks++;
+}
+
+void ServerActor::_copyComponentsTo(entt::handle destination) const {
+    destination.emplace<ActorDefinitionIdentifierComponent>(*mDefinitionIdentifier);
+    if (mProjectile != nullptr)
+        destination.emplace<ProjectileComponent>(*mProjectile);
+}
+
+void ServerActor::_bindComponents() noexcept {
+    mDefinitionIdentifier = &_entity().get<ActorDefinitionIdentifierComponent>();
+    mProjectile = _entity().try_get<ProjectileComponent>();
 }
 
 void ServerActor::tick(ServerNetworkHandler &owner) {
@@ -213,6 +232,21 @@ bool ServerActor::hurt(ServerNetworkHandler &owner, float amount, const ActorDam
     else if (auto *mobAttacker = dynamic_cast<MobActor *>(attacker); mobAttacker != nullptr && mobAttacker != this)
         mobAttacker->setLastHurtMob(getRuntimeId());
 
+    // a worn minecraft:damage_absorption item takes what is left of the hit, all of it: the hit lands, health
+    // and armor untouched
+    const float remaining = getNoDamageTicks() > 0 ? amount - getLastDamageAmount() : amount;
+    if (remaining > 0.0f && absorbWithArmorSlot(owner, remaining, damageSource)) {
+        setNoDamageTicks(INVULNERABILITY_TICKS);
+        setLastDamageAmount(amount);
+        owner.broadcastActorEvent(*this, EntityEventType::HurtAnimation);
+        if (source != nullptr && !damageSource.mProjectile) {
+            const Vector3f sourcePosition = source->getPosition();
+            owner.knockBack(*this, getPosition().x - sourcePosition.x, getPosition().z - sourcePosition.z,
+                            ATTACK_KNOCKBACK);
+        }
+        return true;
+    }
+
     const float rawAmount = amount;
     if (damageSource.mApplyArmor) {
         hurtArmor(owner, amount, damageSource);
@@ -229,7 +263,9 @@ bool ServerActor::hurt(ServerNetworkHandler &owner, float amount, const ActorDam
         mob->setLastHurtSource(damageSource);
     onDamaged(owner, attacker);
 
-    if (attacker != nullptr && getHealth() > 0.0f && catchFireFrom(*attacker, owner.getProperties().getDifficulty()))
+    // a burning mob's own hit, never its projectile: the projectile burns its target only by its own fire
+    if (attacker != nullptr && !damageSource.mProjectile && getHealth() > 0.0f
+        && catchFireFrom(*attacker, owner.getProperties().getDifficulty()))
         owner.syncActorFlags(*this);
 
     if (getHealth() > 0.0f)
@@ -237,7 +273,7 @@ bool ServerActor::hurt(ServerNetworkHandler &owner, float amount, const ActorDam
 
     owner.broadcastActorEvent(*this, EntityEventType::HurtAnimation);
     owner.getLevelFor(*this).postGameEvent(GameEvents::ENTITY_DAMAGE, getPosition(), this);
-    owner.playLevelSound(owner.getLevelFor(*this), LevelSoundEvent::HIT, getPosition(), mIdentifier);
+    owner.playLevelSound(owner.getLevelFor(*this), LevelSoundEvent::HIT, getPosition(), mDefinitionIdentifier->mIdentifier);
     owner.getScriptEngine().onEntityHurt(*this, amount, damageSource);
 
     // a projectile pushes along its own flight, not away from whoever shot it
@@ -309,35 +345,40 @@ void ServerActor::kill(ServerNetworkHandler &owner, ServerPlayer *source, int32_
     owner.getScriptEngine().onEntityDie(*this, fallback);
 }
 
-ProjectileState &ServerActor::_projectileState() const {
-    if (mProjectileState == nullptr) {
-        auto state = std::make_shared<ProjectileState>();
-        const auto entity = _getMutableLevelEntity();
-        if (entity)
-            entity.emplace<ProjectileStateComponent>(state);
-        else
-            mDetachedProjectileState = state;
-        mProjectileState = state.get();
-    }
-    return *mProjectileState;
+bool ServerActor::isProjectile() const {
+    return hasKind<ProjectileFlagComponent>();
+}
+
+void ServerActor::setProjectile(bool value) {
+    if (value)
+        _addKind<ProjectileFlagComponent>();
+    else
+        _entity().remove<ProjectileFlagComponent>();
+}
+
+ProjectileComponent &ServerActor::_projectileComponent() const {
+    if (mProjectile == nullptr)
+        mProjectile = &_entity().emplace<ProjectileComponent>();
+    return *mProjectile;
 }
 
 ProjectileComponent &ServerActor::_projectileConfig() const {
-    auto &state = _projectileState();
-    if (!state.mConfigRead) {
-        if (!ProjectileComponent::find(mIdentifier, mDefinition, state.mConfig))
-            state.mConfig = _undefinedProjectileComponent();
-        state.mConfigRead = true;
+    ProjectileComponent &projectile = _projectileComponent();
+    if (!projectile.mSettingsRead) {
+        ProjectileComponent settings;
+        if (!ProjectileComponent::find(mDefinitionIdentifier->mIdentifier, mDefinition, settings))
+            settings = _undefinedProjectileComponent();
+        projectile.setSettings(settings);
     }
-    return state.mConfig;
+    return projectile;
 }
 
 ProjectileData &ServerActor::getProjectileData() {
-    return _projectileState().mData;
+    return _projectileComponent().mData;
 }
 
 const ProjectileData &ServerActor::getProjectileData() const {
-    return _projectileState().mData;
+    return _projectileComponent().mData;
 }
 
 const ProjectileComponent &ServerActor::getProjectileComponent() const {
@@ -351,7 +392,7 @@ ProjectileComponent &ServerActor::getProjectileComponent() {
 const std::vector<ActorPropertyDescription> *ServerActor::getPropertySchema() const {
     if (mDefinition != nullptr)
         return &mDefinition->mProperties;
-    return EntityDefinitions::findProperties(mIdentifier);
+    return EntityDefinitions::findProperties(mDefinitionIdentifier->mIdentifier);
 }
 
 const ActorPropertyDescription *ServerActor::findPropertyDescription(const std::string &name) const {
@@ -431,14 +472,15 @@ bool ServerActor::assignProperty(const ActorPropertyDescription &descriptor, con
 Tag ServerActor::saveNbt() const {
     Tag data = Tag::ofCompound();
 
-    data.putString("identifier", mIdentifier);
+    data.putString("identifier", mDefinitionIdentifier->mIdentifier);
     data.putLong("UniqueID", getUniqueId());
     data.putLong(FalconDataVersion::TAG, FalconDataVersion::CURRENT);
     const Vector3f &position = getPosition();
     data.put("Pos", floatList3(position.x, position.y, position.z));
+    const Vector3f angles = getRotation();
     Tag rotation = Tag::ofList(Tag::Type::Float);
-    rotation.addToList(Tag::ofFloat(mRotation.y));
-    rotation.addToList(Tag::ofFloat(mRotation.x));
+    rotation.addToList(Tag::ofFloat(angles.y));
+    rotation.addToList(Tag::ofFloat(angles.x));
     data.put("Rotation", rotation);
     const Vector3f &motion = getMotion();
     data.put("Motion", floatList3(motion.x, motion.y, motion.z));
@@ -486,11 +528,11 @@ void ServerActor::loadNbt(const Tag &data) {
                          listValue(data, "Pos", 2, position.z)));
 
     if (data.contains(FalconDataVersion::TAG) && !data.contains("Attributes")) {
-        mRotation = Vector3f(listValue(data, "Rotation", 0, 0.0f), listValue(data, "Rotation", 1, 0.0f),
-                             listValue(data, "Rotation", 2, 0.0f));
+        setRotation(Vector3f(listValue(data, "Rotation", 0, 0.0f), listValue(data, "Rotation", 1, 0.0f),
+                             listValue(data, "Rotation", 2, 0.0f)));
     } else {
         const float yaw = listValue(data, "Rotation", 0, 0.0f);
-        mRotation = Vector3f(listValue(data, "Rotation", 1, 0.0f), yaw, yaw);
+        setRotation(Vector3f(listValue(data, "Rotation", 1, 0.0f), yaw, yaw));
     }
 
     setMotion(Vector3f(listValue(data, "Motion", 0, 0.0f), listValue(data, "Motion", 1, 0.0f),

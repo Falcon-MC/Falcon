@@ -6,7 +6,7 @@
 // the game's LevelSoundEvent numbers: components keep a sound as one of them
 namespace LevelSoundEventIds {
     // no sound, and what any unknown name becomes
-    constexpr int32_t UNDEFINED = 615;
+    constexpr int32_t UNDEFINED = 620;
 
     // the event a name reflects, compared lowercased; UNDEFINED for any other name
     int32_t fromName(const std::string &name);

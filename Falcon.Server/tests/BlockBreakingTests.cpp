@@ -1,11 +1,13 @@
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/Codec/ProtocolCodec.h"
 #include "Server/PropertiesSettings.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Level.h"
 
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -84,6 +86,45 @@ namespace {
         require(!finish(5, 1.0, true, false), "A break finished before its fastest time was accepted");
     }
 
+    void checkMiningEffects(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &block) {
+        owner.getLevelFor(player).setBlockState(block.x, block.y, block.z, BlockState("minecraft:dirt"));
+        player.setOnGround(true);
+
+        const auto breakSpeed = [&]() {
+            BlockActionHandler::startBreakingBlock(owner, player, block, 0);
+            require(player.isBreakingBlock(), "Mining with effects did not start");
+            const double speed = player.getBreakSpeed();
+            player.stopBreakingBlock();
+            return speed;
+        };
+        const double baseSpeed = breakSpeed();
+        const auto checkEffect = [&](MobEffectId id, int32_t amplifier, double legacy, double modern) {
+            MobEffectInstance effect;
+            effect.mId = id;
+            effect.mAmplifier = amplifier;
+            effect.mDuration = 200;
+            player.addEffect(effect);
+
+            ProtocolCapabilities capabilities;
+            capabilities.mProtocolVersion = 2225;
+            player.setCodec(std::make_shared<ProtocolCodec>(capabilities));
+            require(std::abs(breakSpeed() / baseSpeed - legacy) < 1e-6,
+                    "Legacy client used the wrong mining effect multiplier");
+
+            capabilities.mProtocolVersion = 2259;
+            player.setCodec(std::make_shared<ProtocolCodec>(capabilities));
+            require(std::abs(breakSpeed() / baseSpeed - modern) < 1e-6,
+                    "26.70 client used the wrong mining effect multiplier");
+
+            player.removeEffect(id);
+            player.setCodec(nullptr);
+        };
+
+        checkEffect(MobEffectId::Haste, 1, 2.016, 1.4);
+        checkEffect(MobEffectId::ConduitPower, 0, 1.44, 1.4);
+        checkEffect(MobEffectId::MiningFatigue, 2, 0.009261, 0.027);
+    }
+
     void checkMining(const std::filesystem::path &directory) {
         ServerNetworkHandler owner("Block regression", "", 1);
         NetworkIdentifier id;
@@ -140,6 +181,7 @@ namespace {
         }
 
         checkFinishState(owner, player, block);
+        checkMiningEffects(owner, player, block);
     }
 }
 

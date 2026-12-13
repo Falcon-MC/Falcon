@@ -330,11 +330,12 @@ namespace {
                                == definition->get("component_groups")->get("second")->get("minecraft:type_family")
                             && actor.getInventoryCapacity() == 12,
                     "attached lookups did not follow base and group precedence");
-            require(first.get<MobBreathingComponent>().mAirSupply == 17, "attach lost the detached air supply");
-            first.get<MobBreathingComponent>().mAirSupply = -4;
+            require(first.get<BreathableComponent>().mAirSupply == 17, "attach lost the detached air supply");
+            first.get<BreathableComponent>().mAirSupply = -4;
             auto &nether = arena.mOwner.getWorlds().getDefault().getLevel(DimensionType::Nether);
             actor.moveToLevel(nether);
-            require(!first && actor.getAirSupply() == -4, "transfer lost the registry air supply");
+            require(first && actor.getLevelEntity() == first && actor.getAirSupply() == -4,
+                    "a dimension change in the world replaced the entity or lost the air supply");
             require(lifetime.use_count() == 1
                             && actor.getLevelEntity().get<MobDefinitionComponent>().mState == lifetime.lock()
                             && &actor.getComponents() == &componentView && actor.getDefinition() == definition,

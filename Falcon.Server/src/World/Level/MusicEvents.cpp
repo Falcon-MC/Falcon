@@ -5,12 +5,14 @@
 #include "Protocol/Packets/LevelEventGenericPacket.h"
 #include "World/Actor/Player/ServerPlayer.h"
 
-Tag MusicEvents::trackTag(const std::string &trackName, float volume, float fadeSeconds, bool loop) {
+Tag MusicEvents::trackTag(const std::string &trackName, float volume, float fadeSeconds, bool loop,
+                          int64_t serverHandle) {
     Tag tag = Tag::ofCompound();
     tag.putString("trackName", trackName);
     tag.putFloat("volume", volume);
     tag.putFloat("fadeSeconds", fadeSeconds);
     tag.putByte("repeatMode", loop ? 1 : 0);
+    tag.putLong("serverHandle", serverHandle);
     return tag;
 }
 

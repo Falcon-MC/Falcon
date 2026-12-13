@@ -34,6 +34,19 @@ namespace {
     // a failed refresh holds back one offer at most per this many seconds
     const int CREDENTIALS_RETRY_SECONDS = 30;
     const char *IDENTITY_DOMAIN = "self";
+    // an answered offer has this long to open its channels; the game gives up on a join well before
+    const std::chrono::seconds PENDING_TIMEOUT(30);
+    // offers are free to send: what they hold until they connect or time out is bounded, overall and per sender
+    const size_t MAX_PENDING_CONNECTIONS = 256;
+    const size_t MAX_PENDING_PER_SOURCE = 16;
+    // each offer from the online signaling is answered on its own thread, which waits on candidate gathering
+    const size_t MAX_ONLINE_NEGOTIATIONS = 32;
+    // candidates held for offers not seen yet
+    const size_t MAX_BUFFERED_SIGNALS = 256;
+    const size_t MAX_BUFFERED_CANDIDATES = 32;
+    const size_t MAX_CANDIDATE_LENGTH = 1024;
+    // a client batch is refused past 8 MiB once read: the message carrying it has no reason to be larger
+    const size_t MAX_CLIENT_MESSAGE_SIZE = 8 * 1024 * 1024 + 1024;
     const char *IDENTITY_KEY_FILE = "nethernet-identity.pem";
 
     struct CandidateSubnet {
@@ -148,7 +161,8 @@ bool NetherNetInstance::host(const ConnectionDefinition &definition) {
 
     const nethernet::SignalingServer::OfferHandler handler =
             [this](const std::string &networkID, const std::string &offer, std::string &answer, int &errorCode) {
-                return _negotiate(networkID, offer, answer, errorCode);
+                return _negotiate(networkID, offer, answer, errorCode,
+                                  nethernet::SignalingServer::currentRequestAddress());
             };
 
     const nethernet::SignalingServer::StatusProvider status = [this]() {
@@ -205,8 +219,8 @@ bool NetherNetInstance::host(const ConnectionDefinition &definition) {
 
     const nethernet::DiscoveryListener::OfferHandler lanHandler =
             [this](const std::string &networkID, const std::string &offer, std::string &answer, int &errorCode,
-                   bool localSender, size_t answerBudget) {
-                return _negotiate(networkID, offer, answer, errorCode, std::string(),
+                   bool localSender, size_t answerBudget, const std::string &sender) {
+                return _negotiate(networkID, offer, answer, errorCode, sender, std::string(),
                                   localSender && mAnonymousLanClientsAllowed, answerBudget, localSender);
             };
 
@@ -235,8 +249,8 @@ void NetherNetInstance::disconnect() {
     {
         std::lock_guard<std::mutex> lock(mMutex);
 
-        for (const std::shared_ptr<nethernet::Connection> &connection: mPending)
-            connections.push_back(connection);
+        for (const PendingPeer &pending: mPending)
+            connections.push_back(pending.mConnection);
 
         for (const auto &entry: mPeers)
             connections.push_back(entry.second);
@@ -332,7 +346,7 @@ nethernet::Credentials NetherNetInstance::_currentCredentials() {
 
 void NetherNetInstance::_detachSignaling() {
     std::shared_ptr<nethernet::Signaling> signaling;
-    std::vector<std::thread> threads;
+    std::vector<NegotiationThread> threads;
 
     {
         std::lock_guard<std::mutex> lock(mMutex);
@@ -346,9 +360,9 @@ void NetherNetInstance::_detachSignaling() {
         signaling->close();
     }
 
-    for (std::thread &thread: threads) {
-        if (thread.joinable())
-            thread.join();
+    for (NegotiationThread &negotiation: threads) {
+        if (negotiation.mThread.joinable())
+            negotiation.mThread.join();
     }
 
     std::lock_guard<std::mutex> lock(mMutex);
@@ -370,7 +384,28 @@ void NetherNetInstance::_onSignal(const nethernet::Signal &signal) {
     if (!mIsHosting || mOnlineSignaling == nullptr)
         return;
 
-    mNegotiationThreads.emplace_back(&NetherNetInstance::_answerOffer, this, signal);
+    // a thread that answered is joined here: left alone, each would keep its stack until the signaling detaches
+    for (size_t i = 0; i < mNegotiationThreads.size();) {
+        if (!mNegotiationThreads[i].mDone->load()) {
+            i++;
+            continue;
+        }
+
+        mNegotiationThreads[i].mThread.join();
+        mNegotiationThreads.erase(mNegotiationThreads.begin() + (long) i);
+    }
+
+    // past the cap the offer is left unanswered, as one lost on the way
+    if (mNegotiationThreads.size() >= MAX_ONLINE_NEGOTIATIONS)
+        return;
+
+    NegotiationThread negotiation;
+    negotiation.mDone = std::make_shared<std::atomic<bool>>(false);
+    negotiation.mThread = std::thread([this, signal, done = negotiation.mDone]() {
+        _answerOffer(signal);
+        done->store(true);
+    });
+    mNegotiationThreads.push_back(std::move(negotiation));
 }
 
 void NetherNetInstance::_answerOffer(nethernet::Signal offer) {
@@ -388,7 +423,8 @@ void NetherNetInstance::_answerOffer(nethernet::Signal offer) {
 
     std::string answer;
     int errorCode = 0;
-    const bool accepted = _negotiate(offer.mNetworkID, offer.mData, answer, errorCode, key);
+    const bool accepted = _negotiate(offer.mNetworkID, offer.mData, answer, errorCode, "signal:" + offer.mNetworkID,
+                                     key);
 
     nethernet::Signal response;
     response.mConnectionID = offer.mConnectionID;
@@ -418,7 +454,17 @@ void NetherNetInstance::_addRemoteCandidate(const std::string &signalKey, const 
         peerConnection = it != mNegotiating.end() ? it->second.lock() : nullptr;
 
         if (peerConnection == nullptr) {
-            mBufferedCandidates[signalKey].push_back(candidate);
+            auto buffered = mBufferedCandidates.find(signalKey);
+            if (buffered == mBufferedCandidates.end()) {
+                if (mBufferedCandidates.size() >= MAX_BUFFERED_SIGNALS)
+                    return;
+                buffered = mBufferedCandidates.emplace(signalKey, BufferedCandidates()).first;
+                buffered->second.mDeadline = std::chrono::steady_clock::now() + PENDING_TIMEOUT;
+            }
+
+            if (buffered->second.mCandidates.size() < MAX_BUFFERED_CANDIDATES
+                && candidate.size() <= MAX_CANDIDATE_LENGTH)
+                buffered->second.mCandidates.push_back(candidate);
             return;
         }
 
@@ -437,19 +483,51 @@ void NetherNetInstance::_addRemoteCandidate(const std::string &signalKey, const 
 }
 
 bool NetherNetInstance::_negotiate(const std::string &networkID, const std::string &offer, std::string &answer,
-                                   int &errorCode, const std::string &signalKey, bool anonymousAllowed,
-                                   size_t lanAnswerBudget, bool localLanAnswer) {
+                                   int &errorCode, const std::string &source, const std::string &signalKey,
+                                   bool anonymousAllowed, size_t lanAnswerBudget, bool localLanAnswer) {
     int clientCheck = 0;
-    const bool accepted = _negotiateOffer(networkID, offer, answer, errorCode, signalKey, clientCheck,
+    const bool accepted = _negotiateOffer(networkID, offer, answer, errorCode, source, signalKey, clientCheck,
                                           anonymousAllowed, lanAnswerBudget, localLanAnswer);
     if (!accepted && mNegotiationFailureObserver)
         mNegotiationFailureObserver(errorCode, clientCheck);
     return accepted;
 }
 
+bool NetherNetInstance::_reservePending(const std::string &source) {
+    std::lock_guard<std::mutex> lock(mMutex);
+
+    size_t fromSource = 0;
+    for (const PendingPeer &pending: mPending) {
+        if (pending.mSource == source)
+            fromSource++;
+    }
+    const auto reserved = mReservedPending.find(source);
+    if (reserved != mReservedPending.end())
+        fromSource += reserved->second;
+
+    if (fromSource >= MAX_PENDING_PER_SOURCE || mPending.size() + mReservedPendingTotal >= MAX_PENDING_CONNECTIONS)
+        return false;
+
+    mReservedPending[source]++;
+    mReservedPendingTotal++;
+    return true;
+}
+
+void NetherNetInstance::_releasePending(const std::string &source) {
+    std::lock_guard<std::mutex> lock(mMutex);
+
+    const auto reserved = mReservedPending.find(source);
+    if (reserved == mReservedPending.end())
+        return;
+    if (--reserved->second == 0)
+        mReservedPending.erase(reserved);
+    mReservedPendingTotal--;
+}
+
 bool NetherNetInstance::_negotiateOffer(const std::string &networkID, const std::string &offer, std::string &answer,
-                                        int &errorCode, const std::string &signalKey, int &clientCheck,
-                                        bool anonymousAllowed, size_t lanAnswerBudget, bool localLanAnswer) {
+                                        int &errorCode, const std::string &source, const std::string &signalKey,
+                                        int &clientCheck, bool anonymousAllowed, size_t lanAnswerBudget,
+                                        bool localLanAnswer) {
     const int offerCheck = mUnofficialClientsAllowed ? 0 : nethernet::Description::inspectOffer(offer);
     if (offerCheck != 0) {
         LOG_WARN(LogAreaID::Network, "NetherNet offer from %s rejected: client check %d", networkID.c_str(),
@@ -462,7 +540,7 @@ bool NetherNetInstance::_negotiateOffer(const std::string &networkID, const std:
     const std::vector<nethernet::Fingerprint> remoteFingerprints = nethernet::Description::parseFingerprints(offer);
 
     if (remoteFingerprints.empty()) {
-        LOG_WARN(LogAreaID::Network, "NetherNet offer has no a=fingerprint line, rejecting identity assertion");
+        LOG_WARN(LogAreaID::Network, "NetherNet offer has no single usable a=fingerprint line, rejecting it");
         errorCode = nethernet::ErrorCodeFailedToSetRemoteDescription;
         return false;
     }
@@ -510,6 +588,19 @@ bool NetherNetInstance::_negotiateOffer(const std::string &networkID, const std:
         }
     }
 
+    // no error code: the join request is answered busy, which the game retries
+    if (!_reservePending(source))
+        return false;
+
+    struct PendingReservation {
+        NetherNetInstance &mOwner;
+        const std::string &mSource;
+
+        ~PendingReservation() {
+            mOwner._releasePending(mSource);
+        }
+    } reservation{*this, source};
+
     rtc::Configuration configuration;
     configuration.mtu = nethernet::NETWORK_MTU;
     configuration.maxMessageSize = nethernet::MAX_MESSAGE_SIZE + 1;
@@ -551,6 +642,7 @@ bool NetherNetInstance::_negotiateOffer(const std::string &networkID, const std:
     const std::shared_ptr<nethernet::Connection> connection =
             std::make_shared<nethernet::Connection>(id, peerConnection);
 
+    connection->setMaxInboundSize(MAX_CLIENT_MESSAGE_SIZE);
     connection->setRemoteFingerprint(remoteFingerprints.front().mValue);
     connection->setRemoteOffer(offer);
     connection->setRemoteRequest(nethernet::SignalingServer::currentRequestHeaders());
@@ -611,7 +703,7 @@ bool NetherNetInstance::_negotiateOffer(const std::string &networkID, const std:
             mNegotiatingConnections[signalKey] = connection;
             const auto it = mBufferedCandidates.find(signalKey);
             if (it != mBufferedCandidates.end()) {
-                buffered = std::move(it->second);
+                buffered = std::move(it->second.mCandidates);
                 mBufferedCandidates.erase(it);
             }
         }
@@ -767,7 +859,7 @@ bool NetherNetInstance::_negotiateOffer(const std::string &networkID, const std:
 
     {
         std::lock_guard<std::mutex> lock(mMutex);
-        mPending.push_back(connection);
+        mPending.push_back(PendingPeer{connection, std::chrono::steady_clock::now() + PENDING_TIMEOUT, source});
     }
 
     return true;
@@ -783,9 +875,10 @@ void NetherNetInstance::runEvents() {
 
     {
         std::lock_guard<std::mutex> lock(mMutex);
+        const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
 
         for (size_t i = 0; i < mPending.size();) {
-            const std::shared_ptr<nethernet::Connection> &connection = mPending[i];
+            const std::shared_ptr<nethernet::Connection> connection = mPending[i].mConnection;
 
             if (connection->isClosed()) {
                 mPending.erase(mPending.begin() + (long) i);
@@ -798,7 +891,21 @@ void NetherNetInstance::runEvents() {
                 continue;
             }
 
+            // never connected: closed with the others, outside the lock
+            if (now >= mPending[i].mDeadline) {
+                finished.push_back(connection);
+                mPending.erase(mPending.begin() + (long) i);
+                continue;
+            }
+
             i++;
+        }
+
+        for (auto it = mBufferedCandidates.begin(); it != mBufferedCandidates.end();) {
+            if (now >= it->second.mDeadline)
+                it = mBufferedCandidates.erase(it);
+            else
+                ++it;
         }
 
         for (auto it = mNegotiating.begin(); it != mNegotiating.end();) {
@@ -826,7 +933,6 @@ void NetherNetInstance::runEvents() {
         }
 
         // the server already let these go: no closed callback for them
-        const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
         for (size_t i = 0; i < mClosing.size();) {
             const ClosingPeer &closing = mClosing[i];
             if (closing.mConnection->isClosed() || closing.mConnection->getBufferedAmount() == 0

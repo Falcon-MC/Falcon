@@ -37,7 +37,8 @@ namespace {
         const auto publicKey = [](const nethernet::Identity &identity) {
             return ConnectionRequest::findJsonString(ConnectionRequest::readJwtPayload(identity.getToken()), "cpk");
         };
-        const std::string fingerprints = "a=fingerprint:sha-256 11:22:33:44\r\n";
+        const std::string fingerprints = "a=fingerprint:sha-256 11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:"
+                                         "11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00\r\n";
         nethernet::IdentityData assertion;
         assertion.mIdpDomain = "example.test";
         assertion.mIdpProtocol = "default";
@@ -50,6 +51,17 @@ namespace {
                 "a different account key was accepted");
         require(!LoginChainVerifier::verifiesTransportOffer(fingerprints, publicKey(client)),
                 "an unsigned transport was treated as account-bound");
+
+        // the transport keeps the last fingerprint of the first media section: the signed one must be that one
+        const std::string media = "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n";
+        const std::string otherFingerprint = "a=fingerprint:sha-256 FF:EE:DD:CC:BB:AA:99:88:77:66:55:44:33:22:11:00:"
+                                             "FF:EE:DD:CC:BB:AA:99:88:77:66:55:44:33:22:11:00\r\n";
+        const std::string identity = "a=identity:" + nethernet::Description::encodeIdentity(assertion) + "\r\n";
+        require(LoginChainVerifier::verifiesTransportOffer(media + fingerprints + identity, publicKey(client)),
+                "a media-level fingerprint lost its account signature");
+        require(!LoginChainVerifier::verifiesTransportOffer(media + fingerprints + otherFingerprint + identity,
+                                                              publicKey(client)),
+                "a signature for one certificate vouched for another");
     }
 
     void rakNetEndpointIsPartOfSessionIdentity() {

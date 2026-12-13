@@ -86,6 +86,11 @@ public:
         mOpenedScenes[playerUniqueId] = sceneName;
     }
 
+    // the npc showed this player a dialogue, its own or a scene's
+    bool hasOpenedDialogue(int64_t playerUniqueId) const {
+        return mOpenedScenes.contains(playerUniqueId);
+    }
+
     const std::vector<NpcAction> &getActions() const {
         return mActions;
     }

@@ -8,7 +8,7 @@
 #include "World/Actor/Movement/Components/PlayerPoseComponent.h"
 #include "World/Actor/Movement/Components/PlayerPredictionComponent.h"
 #include "World/Actor/Movement/Components/PlayerTravelComponent.h"
-#include "World/Actor/Movement/Components/StateVectorComponent.h"
+#include "World/Actor/Movement/Components/SimulatedStateVector.h"
 #include "World/Actor/Movement/Components/WaterTravelFlagComponent.h"
 
 #include <cstdint>
@@ -34,7 +34,7 @@ private:
         std::unordered_map<Entity, Component> components;
     };
 
-    using Pools = std::tuple<Pool<StateVectorComponent>, Pool<MoveInputComponent>, Pool<MovementAbilitiesComponent>,
+    using Pools = std::tuple<Pool<SimulatedStateVector>, Pool<MoveInputComponent>, Pool<MovementAbilitiesComponent>,
                              Pool<PlayerLiquidContactComponent>, Pool<PlayerPredictionComponent>,
                              Pool<PlayerTravelComponent>, Pool<PlayerPoseComponent>, Pool<AutoClimbTravelFlagComponent>,
                              Pool<WaterTravelFlagComponent>, Pool<LiquidTravelFlagComponent>>;

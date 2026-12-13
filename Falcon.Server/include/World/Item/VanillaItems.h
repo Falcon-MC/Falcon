@@ -366,6 +366,7 @@ public:
     static Item MUSIC_DISC_CREATOR();
     static Item MUSIC_DISC_CREATOR_MUSIC_BOX();
     static Item MUSIC_DISC_FAR();
+    static Item MUSIC_DISC_FLURRY();
     static Item MUSIC_DISC_LAVA_CHICKEN();
     static Item MUSIC_DISC_MALL();
     static Item MUSIC_DISC_MELLOHI();

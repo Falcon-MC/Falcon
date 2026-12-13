@@ -376,8 +376,9 @@ namespace {
     std::string stringArg(JSContext *ctx, int argc, JSValueConst *argv, int index) {
         if (index >= argc)
             return std::string();
-        const char *text = JS_ToCString(ctx, argv[index]);
-        std::string value = text == nullptr ? std::string() : text;
+        size_t length = 0;
+        const char *text = JS_ToCStringLen(ctx, &length, argv[index]);
+        std::string value = text == nullptr ? std::string() : std::string(text, length);
         JS_FreeCString(ctx, text);
         return value;
     }

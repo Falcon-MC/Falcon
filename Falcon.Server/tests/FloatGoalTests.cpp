@@ -398,8 +398,8 @@ namespace {
             selector.addGoal(0, std::make_unique<TransferProbeGoal>(mCalls, getDefinition()));
         }
 
-        void _transferLevelEntityState(entt::handle destination) const override {
-            CowActor::_transferLevelEntityState(destination);
+        void _copyComponentsTo(entt::handle destination) const override {
+            CowActor::_copyComponentsTo(destination);
             if (mRejectTransfer)
                 throw std::runtime_error("probe rejected the candidate");
         }

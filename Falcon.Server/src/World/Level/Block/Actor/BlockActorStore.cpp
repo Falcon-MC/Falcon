@@ -39,6 +39,8 @@
 #include <utility>
 
 void BlockActorStore::moveStateFrom(BlockActorStore &&other) {
+    mTickSnapshot.reset();
+    other.mTickSnapshot.reset();
     mBlockActors = std::move(other.mBlockActors);
     mUnknownBlockActors = std::move(other.mUnknownBlockActors);
     mChunkIndex = std::move(other.mChunkIndex);
@@ -112,6 +114,7 @@ void BlockActorStore::insert(std::unique_ptr<BlockActor> blockActor) {
     blockActor->setLevel(mLevel);
     const int64_t key = packPosition(blockActor->getPosition());
     mUnknownBlockActors.erase(key);
+    mTickSnapshot.reset();
     mBlockActors[key] = std::move(blockActor);
     _index(key);
 }
@@ -122,6 +125,7 @@ void BlockActorStore::remove(const Vector3i &position) {
     if (found != mBlockActors.end()) {
         // out of the store first: a handler reading it back sees the block gone
         std::unique_ptr<BlockActor> removed = std::move(found->second);
+        mTickSnapshot.reset();
         mBlockActors.erase(found);
         removed->onRemoved();
     }
@@ -145,21 +149,38 @@ std::unique_ptr<BlockActor> BlockActorStore::take(const Vector3i &position) {
 
     const int64_t key = found->first;
     std::unique_ptr<BlockActor> taken = std::move(found->second);
+    mTickSnapshot.reset();
     mBlockActors.erase(found);
     _unindex(key);
     return taken;
 }
 
 void BlockActorStore::tick(ServerNetworkHandler &owner) {
-    // key snapshot: a ticking actor (hopper, piston) can add or remove others
-    std::vector<int64_t> keys;
-    keys.reserve(mBlockActors.size());
-    for (const auto &entry: mBlockActors)
-        keys.push_back(entry.first);
+    if (mBlockActors.empty())
+        return;
 
-    for (const int64_t key: keys) {
-        const auto found = mBlockActors.find(key);
-        if (found != mBlockActors.end() && !found->second->tick(owner)) {
+    if (!mTickSnapshot) {
+        auto entries = std::make_shared<TickSnapshot>();
+        entries->reserve(mBlockActors.size());
+        for (const auto &entry: mBlockActors)
+            entries->emplace_back(entry.first, entry.second.get());
+        mTickSnapshot = std::move(entries);
+    }
+
+    // a piston can replace a later actor mid-tick. keep the original order but resolve remaining keys again
+    const auto snapshot = mTickSnapshot;
+    for (const auto &[key, cached]: *snapshot) {
+        BlockActor *actor;
+        if (snapshot == mTickSnapshot) {
+            actor = cached;
+        } else {
+            const auto found = mBlockActors.find(key);
+            if (found == mBlockActors.end())
+                continue;
+            actor = found->second.get();
+        }
+        if (!actor->tick(owner)) {
+            mTickSnapshot.reset();
             mBlockActors.erase(key);
             _unindex(key);
         }
@@ -263,6 +284,7 @@ bool BlockActorStore::isChunkLoaded(int32_t chunkX, int32_t chunkZ) const {
 void BlockActorStore::unloadChunk(int32_t chunkX, int32_t chunkZ) {
     const auto found = mChunkIndex.find(packChunk(chunkX, chunkZ));
     if (found != mChunkIndex.end()) {
+        mTickSnapshot.reset();
         for (const int64_t key: found->second) {
             mBlockActors.erase(key);
             mUnknownBlockActors.erase(key);

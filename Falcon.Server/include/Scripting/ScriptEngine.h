@@ -52,6 +52,10 @@ struct ScriptEventOrigin {
 };
 
 // one runtime shared by every pack, one context per pack: packs never see each other's globals or handlers
+enum class DimensionChangeCause : uint8_t;
+class VirtualContainer;
+enum class VirtualContainerCloseReason : uint8_t;
+
 class ScriptEngine {
 public:
     static const int64_t DEFAULT_WATCHDOG_MS = 2000;
@@ -236,9 +240,6 @@ public:
 
     bool beforePlayerInteractWithEntity(ServerPlayer &player, Actor &target);
 
-    // a melee attack about to land; aim is null when the attack has no direction; true when cancelled
-    bool beforePlayerItemAttackEntity(ServerPlayer &player, Actor &target, const Vector3f *aim);
-
     // after a name tag named the entity; previous is empty when it had no name
     void onPlayerUseNameTag(ServerPlayer &player, Actor &named, const std::string &newName,
                             const std::string &previousName);
@@ -266,7 +267,18 @@ public:
     void onPlayerGameModeChange(ServerPlayer &player, int32_t fromGameMode, int32_t toGameMode);
 
     void onPlayerDimensionChange(ServerPlayer &player, const Level &from, const Vector3f &fromLocation, const Level &to,
-                                 const Vector3f &toLocation);
+                                 const Vector3f &toLocation, DimensionChangeCause cause);
+
+    // a nether portal lit by the fire at position; player null when nobody lit it
+    void onPortalActivate(const Level &level, const Vector3i &position, ServerPlayer *player);
+
+    // a slot the player changed through a virtual container screen; only the scripts owning the container hear it
+    void onVirtualContainerItemChange(ServerPlayer &player, const std::shared_ptr<VirtualContainer> &container,
+                                      int slot, const ItemStack &before, const ItemStack &after);
+
+    // a player's virtual container screen is gone
+    void onVirtualContainerClose(ServerPlayer &player, const std::shared_ptr<VirtualContainer> &container,
+                                 VirtualContainerCloseReason reason);
 
     void onPlayerEmote(ServerPlayer &player, const std::string &personaPieceId);
 

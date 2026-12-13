@@ -159,14 +159,6 @@ namespace {
         return found->second;
     }
 
-    Actor *shooterOf(ServerNetworkHandler &owner, const ServerActor &projectile) {
-        for (auto &entry: owner.getPlayers()) {
-            if (entry.second.getUniqueId() == projectile.getOwnerUniqueId())
-                return &entry.second;
-        }
-        return owner.getActor(projectile.getOwnerUniqueId());
-    }
-
     // the durations by difficulty an effect of mob_effect lists
     void applyEffects(ServerNetworkHandler &owner, const json::Value &effects, Actor &target) {
         const Difficulty difficulty = owner.getProperties().getDifficulty();
@@ -241,24 +233,19 @@ namespace {
 
 void DefinitionProjectileActor::_hitTarget(ServerNetworkHandler &owner, const Vector3f &hitPosition, Actor &target) {
     const OnHit &onHit = onHitOf(getIdentifier());
-    Actor *shooter = shooterOf(owner, *this);
-
     if (onHit.mDamages) {
         static thread_local std::mt19937 random(std::random_device{}());
         const int32_t low = std::min(onHit.mDamageMin, onHit.mDamageMax);
         const int32_t high = std::max(onHit.mDamageMin, onHit.mDamageMax);
         const float damage = (float) std::uniform_int_distribution<int32_t>(low, high)(random);
-        const Vector3f motion = getMotion();
-        const Vector3f origin(hitPosition.x - motion.x, hitPosition.y - motion.y, hitPosition.z - motion.z);
-
-        ActorDamageSource source = ActorDamageSource::environment(deathMessageOf(getIdentifier()), target.getName());
-        source.mDeathMessageParameters.push_back(shooter == nullptr ? std::string() : shooter->getName());
-        source.mAttacker = shooter;
-        source.fromOrigin(origin).asProjectile().withDamager(this);
+        const ActorDamageSource source = owner.projectileHitSource(*this, target, deathMessageOf(getIdentifier()),
+                                                                   hitPosition);
 
         bool dealt = false;
-        if (auto *player = dynamic_cast<ServerPlayer *>(&target))
-            dealt = owner.hurt(*player, damage, source) == DamageResult::Dealt;
+        if (auto *player = dynamic_cast<ServerPlayer *>(&target)) {
+            const DamageResult result = owner.hurt(*player, damage, source);
+            dealt = result == DamageResult::Dealt || result == DamageResult::Absorbed;
+        }
         else if (auto *actor = dynamic_cast<ServerActor *>(&target))
             dealt = owner.damageActor(*actor, damage, source);
 
@@ -484,11 +471,10 @@ void DefinitionProjectileActor::launchAt(ServerNetworkHandler &owner, const Acto
     if (!getProjectileComponent().mHoming)
         return;
     setMotion(shooter.getMotion());
-    auto &homing = _projectileState().mHoming;
-    if (homing == nullptr)
-        homing = std::make_unique<HomingProjectileState>();
-    homing->mTargetId = target.getUniqueId();
-    _chooseDirection(owner, *homing, -1);
+    if (mHoming == nullptr)
+        mHoming = std::make_unique<HomingProjectileState>();
+    mHoming->mTargetId = target.getUniqueId();
+    _chooseDirection(owner, *mHoming, -1);
 }
 
 // the game's homing move, aimed or not: toward the leg's goal while the target lives, else falling
@@ -496,7 +482,7 @@ bool DefinitionProjectileActor::steer(ServerNetworkHandler &owner, Vector3f &mot
     if (!getProjectileComponent().mHoming)
         return false;
 
-    auto *homing = _projectileState().mHoming.get();
+    auto *homing = mHoming.get();
     if (homing != nullptr && _homingTarget(owner, *homing) != nullptr) {
         auto &delta = homing->mTargetDelta;
         delta = Vector3f(clampUnit(delta.x * HOMING_ACCELERATION), clampUnit(delta.y * HOMING_ACCELERATION),
@@ -514,7 +500,7 @@ bool DefinitionProjectileActor::steer(ServerNetworkHandler &owner, Vector3f &mot
 void DefinitionProjectileActor::afterMove(ServerNetworkHandler &owner) {
     if (!getProjectileComponent().mHoming)
         return;
-    auto *state = _projectileState().mHoming.get();
+    auto *state = mHoming.get();
     if (state == nullptr)
         return;
     auto &homing = *state;
@@ -552,9 +538,9 @@ void DefinitionProjectileActor::afterMove(ServerNetworkHandler &owner) {
 // a reflected homing projectile forgets its target
 void DefinitionProjectileActor::reflect(Actor &attacker, const Vector3f &direction) {
     ProjectileActor::reflect(attacker, direction);
-    if (auto *state = _findProjectileState(); state != nullptr && state->mHoming != nullptr) {
-        state->mHoming->mTargetId = -1;
-        state->mHoming->mAxis = -1;
+    if (mHoming != nullptr) {
+        mHoming->mTargetId = -1;
+        mHoming->mAxis = -1;
     }
 }
 

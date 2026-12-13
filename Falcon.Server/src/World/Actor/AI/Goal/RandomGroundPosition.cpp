@@ -7,8 +7,6 @@
 #include <cmath>
 
 namespace {
-    const int32_t ATTEMPTS = 10;
-
     // the game reads air outside loaded chunks
     bool isSolid(Level &level, int32_t x, int32_t y, int32_t z) {
         const BlockState *state = level.peekBlockPtr(x, y, z);
@@ -58,11 +56,12 @@ bool RandomGroundPosition::snapToGround(Level &level, const Vector3i &start, int
 }
 
 bool RandomGroundPosition::find(Level &level, const MobActor &mob, int32_t horizontalRange, int32_t verticalRange,
-                                const Vector3f *direction, std::mt19937 &random, Vector3i &result) {
+                                const Vector3f *direction, std::mt19937 &random, Vector3i &result,
+                                int32_t attempts) {
     const Vector3f &position = mob.getPosition();
     const Vector3i origin((int32_t) std::floor(position.x), (int32_t) std::floor(position.y),
                           (int32_t) std::floor(position.z));
-    for (int32_t attempt = 0; attempt < ATTEMPTS; ++attempt) {
+    for (int32_t attempt = 0; attempt < attempts; ++attempt) {
         // x is drawn first, then z, then y
         int32_t dx = roll(random, horizontalRange) - horizontalRange;
         int32_t dz = roll(random, horizontalRange) - horizontalRange;

@@ -3,7 +3,9 @@
 #include "World/Level/LevelGen/Noise/NormalNoise.h"
 #include "World/Level/LevelGen/Random/XoroshiroPositionalFactory.h"
 
+#include <array>
 #include <cstdint>
+#include <optional>
 #include <unordered_map>
 
 class OverworldClimate;
@@ -46,7 +48,14 @@ private:
         bool mLava;
     };
 
+    struct Candidate {
+        Location mLocation;
+        std::optional<FluidStatus> mStatus;
+    };
+
     static int64_t _cellKey(int32_t x, int32_t y, int32_t z);
+
+    void _selectCell(int32_t cellX, int32_t cellY, int32_t cellZ);
 
     Location _location(int32_t cellX, int32_t cellY, int32_t cellZ);
 
@@ -62,6 +71,8 @@ private:
     const OverworldAquiferNoises &mNoises;
     const OverworldClimate &mClimate;
     int32_t mSeaLevel;
+    int64_t mSelectedCell = -1;
+    std::array<Candidate, 12> mCandidates{};
     std::unordered_map<int64_t, Location> mLocations;
     std::unordered_map<int64_t, FluidStatus> mStatuses;
     std::unordered_map<int64_t, int32_t> mSurfaceLevels;

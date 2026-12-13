@@ -1,5 +1,9 @@
+#include "Core/NBT/NbtIo.h"
+#include "Core/Utility/BinaryStream.h"
+#include "Core/Utility/ReadOnlyBinaryStream.h"
 #include "Network/ServerNetworkHandler.h"
 #include "World/Inventory/BundleInventory.h"
+#include "World/Inventory/ItemStackNbt.h"
 #include "World/Inventory/ItemStackRequestHandler.h"
 #include "World/Inventory/PlayerInventory.h"
 
@@ -65,6 +69,64 @@ namespace {
                                                 nullptr, nullptr, nullptr, nullptr, nullptr);
     }
 
+    ItemStackResponseEntry placeInto(ServerNetworkHandler &owner, PlayerInventory &inventory, int fromSlot,
+                                     int32_t bundleId) {
+        ItemStackRequestAction place;
+        place.mType = ItemStackRequestActionType::Place;
+        place.mCount = 1;
+        place.mSource.mContainer = ContainerSlotType::Inventory;
+        place.mSource.mContainerName.mContainer = ContainerSlotType::Inventory;
+        place.mSource.mSlot = fromSlot;
+        place.mDestination.mContainer = ContainerSlotType::DynamicContainer;
+        place.mDestination.mContainerName.mContainer = ContainerSlotType::DynamicContainer;
+        place.mDestination.mContainerName.mHasDynamicId = true;
+        place.mDestination.mContainerName.mDynamicId = bundleId;
+        place.mDestination.mSlot = 1;
+
+        ItemStackRequest request;
+        request.mRequestId = -1;
+        request.mActions.push_back(place);
+
+        const std::vector<CreativeItemData> creative;
+        return ItemStackRequestHandler::execute(inventory, request, creative, owner.getRecipeOutputs(),
+                                                owner.getRecipeSourceIndices(), false, false, nullptr, nullptr,
+                                                &owner.getCodecContext(), nullptr, 0, false, nullptr, false, nullptr,
+                                                nullptr, nullptr, nullptr, nullptr, nullptr);
+    }
+
+    // a bundle holds bundles, never a shulker box; nested as deep as the weight allows, it still saves
+    void nesting(ServerNetworkHandler &owner) {
+        PlayerInventory inventory;
+        inventory.setItem(0, makeBundle(owner, 21, 0));
+        inventory.setItem(1, makeItem(owner, "minecraft:undyed_shulker_box", 1));
+        inventory.setItem(2, makeBundle(owner, 22, 1));
+
+        require(placeInto(owner, inventory, 1, 21).mResult != ItemStackRequestHandler::RESULT_OK
+                        && !inventory.getItem(1).isAir(),
+                "a bundle took a shulker box");
+        require(placeInto(owner, inventory, 2, 21).mResult == ItemStackRequestHandler::RESULT_OK
+                        && inventory.getItem(2).isAir(),
+                "a bundle refused another bundle");
+
+        // sixteen bundles weigh a full one: the deepest a player can nest them
+        ItemStack nested = makeBundle(owner, 100, 1);
+        for (int32_t level = 1; level < 16; ++level) {
+            ItemStack outer = makeBundle(owner, 100 + level, 0);
+            std::vector<ItemStack> contents((size_t) BundleInventory::SIZE, ItemStack::air());
+            contents[0] = nested;
+            BundleInventory::writeContents(outer, contents);
+            nested = std::move(outer);
+        }
+        Tag player = Tag::ofCompound();
+        player.put("Inventory", Tag::ofList(Tag::Type::Compound, {ItemStackNbt::write(nested, 0)}));
+
+        BinaryStream written;
+        NbtIo::writeTag(written, player, NbtVariant::LittleEndian);
+        ReadOnlyBinaryStream stream(written.getBuffer());
+        require(NbtIo::readTag(stream, NbtVariant::LittleEndian) == player,
+                "nested bundles did not survive being saved and read back");
+    }
+
     // ids restart with the server: a bundle kept from before can meet a new one under the same id
     void run(ServerNetworkHandler &owner) {
         PlayerInventory inventory;
@@ -97,6 +159,7 @@ int main() {
     try {
         ServerNetworkHandler owner("Bundle", "", 1);
         run(owner);
+        nesting(owner);
     } catch (const std::exception &error) {
         std::clog << "Bundle regression failed: " << error.what() << '\n';
         return 1;

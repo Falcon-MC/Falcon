@@ -105,6 +105,22 @@ public:
         (void) fallDistance;
     }
 
+    // a falling block of this block landed in `position`: true when the block places itself its own way, asking
+    // `allows` (which may change the block) before each block it sets, `placed` false when nothing of it can stay
+    // and the falling block drops its item; false for the usual placement
+    virtual bool placeLanded(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                             const BlockState &state,
+                             const std::function<bool(const Vector3i &, BlockState &)> &allows,
+                             bool &placed) const {
+        (void) owner;
+        (void) level;
+        (void) position;
+        (void) state;
+        (void) allows;
+        placed = false;
+        return false;
+    }
+
     virtual bool onPunch(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,
                          const BlockState &state) const {
         (void) owner;
@@ -168,6 +184,11 @@ public:
     }
 
     virtual bool isClimbable() const {
+        return false;
+    }
+
+    // the game's jukebox_playlist_source: a jukebox right below plays the music discs of its single container
+    virtual bool isJukeboxPlaylistSource() const {
         return false;
     }
 
@@ -407,6 +428,9 @@ public:
         return false;
     }
 
+    // a dropped item inside the block is pushed out to the nearest open side: the blocks of the game's solid flag
+    virtual bool pushesItemsOut(const BlockState &state) const;
+
     // a dropped item ran into the block; true when the block took over its motion
     virtual bool onItemHit(ServerNetworkHandler &owner, Level &level, const Vector3i &position, const BlockState &state,
                            ItemActor &item) const {
@@ -635,6 +659,10 @@ public:
 
     int32_t getNetworkHash() const {
         return BlockStateHasher::hash(mIdentifier, mStates);
+    }
+
+    virtual bool queuedTickRequiresNeighbours() const {
+        return true;
     }
 
 private:

@@ -137,7 +137,7 @@ namespace {
             owner.getNetworkHandler().setOutboundFilter(nullptr);
             owner.getNetworkHandler().setSendHook(nullptr);
         };
-        checkBroadcast([&]() { mover.attackActor(owner, 0, nullptr, false); }, 2);
+        checkBroadcast([&]() { mover.attackActor(owner, 0, false); }, 2);
         checkBroadcast([&]() { ChatHandler::broadcastChat(owner, mover, "visibility test"); }, 4);
         SetActorMotionPacket motion;
         motion.mRuntimeActorId = mover.getRuntimeId();

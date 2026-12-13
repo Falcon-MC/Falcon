@@ -111,9 +111,9 @@ namespace {
         state.viewers = new Set();
     };
 
-    // DebugShape and the server's PrimitiveShape are one native shape; only the debug one has
-    // defaultVisibleToAll and hiddenFrom
-    const baseClass = (name, debug) => {
+    // DebugShape and the server's PrimitiveShape are one native shape; the server one has defaultVisibleToAll and
+    // hiddenFrom only from 2.12.0 and in the beta
+    const baseClass = (name, visibility) => {
         const cls = class {
             constructor(key, type, location, extra) {
                 if (key !== token)
@@ -157,7 +157,7 @@ namespace {
             s.dimension = read.dimension;
             s.dirty = true;
         });
-        if (debug) {
+        if (visibility) {
             accessor(cls, name, "defaultVisibleToAll", (s) => s.defaultVisibleToAll,
                 (s, value) => { s.defaultVisibleToAll = bool(value); });
             accessor(cls, name, "hiddenFrom", (s) => s.hiddenFrom.slice(),
@@ -272,7 +272,7 @@ namespace {
     textMembers(DebugText, "DebugText");
 
     // the server module's text label, drawn by the same stream as the debug shapes
-    const PrimitiveShape = baseClass("PrimitiveShape", false);
+    const PrimitiveShape = baseClass("PrimitiveShape", native.shapeVisibility);
     const TextPrimitive = shapeClass("TextPrimitive", PrimitiveShape, TYPES.Text, TEXT_DEFAULTS, textFields);
     textMembers(TextPrimitive, "TextPrimitive");
 

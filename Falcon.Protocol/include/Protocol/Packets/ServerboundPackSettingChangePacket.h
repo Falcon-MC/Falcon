@@ -2,9 +2,25 @@
 
 #include "Core/Utility/UUID.h"
 #include "Protocol/Packet.h"
-#include "Protocol/Types/DataStoreTypes.h"
 
 #include <string>
+#include <vector>
+
+enum class PackSettingValueType {
+    Float,
+    Bool,
+    String,
+    StringArray,
+};
+
+class PackSettingValue {
+public:
+    PackSettingValueType mType = PackSettingValueType::Float;
+    float mFloatValue = 0.0f;
+    bool mBoolValue = false;
+    std::string mStringValue;
+    std::vector<std::string> mStringArrayValue;
+};
 
 class ServerboundPackSettingChangePacket : public Packet {
 public:
@@ -28,5 +44,5 @@ public:
 
     Uuid mPackId;
     std::string mPackSettingName;
-    DataStoreScalar mPackSettingValue;
+    PackSettingValue mPackSettingValue;
 };

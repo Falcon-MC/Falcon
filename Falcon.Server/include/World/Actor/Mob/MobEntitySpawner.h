@@ -4,7 +4,6 @@
 #include "Core/NBT/Tag.h"
 
 #include <cstdint>
-#include <memory>
 #include <vector>
 
 class MobActor;
@@ -31,9 +30,4 @@ private:
     std::vector<int32_t> mTicks;
     std::vector<int32_t> mSavedTicks;
     int64_t mLastTick = -1;
-};
-
-struct MobEntitySpawnerComponent {
-    // spawn callbacks can transfer the mob before the next timer is drawn
-    std::shared_ptr<MobEntitySpawner> mState;
 };

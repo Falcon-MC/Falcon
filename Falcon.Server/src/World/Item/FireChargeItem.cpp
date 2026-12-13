@@ -56,7 +56,7 @@ bool FireChargeItem::onUseOnBlock(ServerNetworkHandler &owner, ServerPlayer &pla
     if (!canIgniteAgainst(level, blockPosition, placement))
         return false;
 
-    if (!FireSystem::ignite(owner, level, placement, isObsidian(level, blockPosition)))
+    if (!FireSystem::ignite(owner, level, placement, isObsidian(level, blockPosition), &player))
         return false;
 
     owner.broadcastLevelEvent(level, LevelEventPacket::SoundGhastFireball, centerOf(placement), 0);

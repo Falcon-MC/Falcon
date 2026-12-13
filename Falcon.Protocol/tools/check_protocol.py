@@ -45,6 +45,27 @@ NBT = "nbt"
 BYTE_ARRAYS = [[[], [OPEN, "u8", CLOSE]], [[], [OPEN, "cbyte", CLOSE]]]
 ACCEPT = -1
 VERIFIED, OPTIONAL, BYTES, HELPERS = range(4)
+
+# fields the documentation gets wrong against the game, by (schema title, field)
+GAME_LAYOUT = {
+    # the tag is held by a pointer, empty when the structure is not found: "found?", then the tag if so
+    ("StructureTemplateDataResponsePacketPayload", "Structure's NBT"): "optional",
+    # the packet holds a list of presets in a type also named CameraPresets: the doc shows a single preset
+    ("CameraPresetsPacketPayload", "Camera Presets"): "list",
+}
+
+# types whose documented schema only lists their JSON forms: the check stops there
+JSON_ONLY = {
+    # a hex string or [r, g, b, a] in JSON; the game's binary form for it could not be traced
+    "Color255RGBA.json": "binary form of a colour not documented",
+}
+
+# packets the game still sends with its older hand-written serializer, not the documented layout
+OLDER_SERIALIZER = {
+    "ClientMovementPredictionSyncPacket": "the game writes the flags as 7-bit groups without a count, "
+                                          "then the bounding box, the movement values, the actor id and the "
+                                          "flying flag",
+}
 EMPTY_INFO = (frozenset(), frozenset(), frozenset(), frozenset())
 
 STATEMENT = re.compile(
@@ -57,9 +78,11 @@ DEFINITION = re.compile(r"^[\w:<>,\s&*]*?\b([A-Za-z_]\w*(?:::[A-Za-z_]\w*)*)\s*\
                         re.MULTILINE)
 CASE_LABEL = re.compile(r"\b(?:case\b[^;{}]*?(?<!:):(?!:)|default\s*:)")
 RETURN = re.compile(r"\breturn\b")
+BREAK = re.compile(r"\bbreak\s*;")
 THROW = re.compile(r"\bthrow\b")
 KEYWORDS = {"if", "for", "while", "switch", "return", "const", "case", "else", "new", "delete", "throw", "sizeof",
             "typename", "struct", "class", "using", "static_cast", "reinterpret_cast"}
+CAPABILITY = re.compile(r"(?:getCapabilities\s*\(\s*\)|\bcapabilities)\s*\.\s*(m\w+)")
 WRAPPERS = re.compile(r"(?:std::)?(?:optional|vector|unique_ptr|shared_ptr|list|deque|array|set)\s*<\s*(.+?)\s*"
                       r"(?:,[^<>]*)?>")
 
@@ -72,6 +95,8 @@ class Token:
         self.detail = detail
         self.alternatives = alternatives or []
         self.starts = []
+        # fields with a default: the game always writes them, never behind a presence flag
+        self.fixed = set()
 
     def label(self):
         if self.kind == OPAQUE:
@@ -218,6 +243,10 @@ class FalconIndex:
         self.headers = {}
         for path in sorted((root / "include").rglob("*.h")):
             self.headers[path] = strip_comments(path.read_text(encoding="utf-8", errors="replace"))
+        # the defaults of ProtocolCapabilities describe the current protocol, the one being checked
+        capabilities = self.headers.get(root / "include" / "Protocol" / "Codec" / "ProtocolCapabilities.h", "")
+        self.capabilities = {name: value == "true"
+                             for name, value in re.findall(r"\bbool\s+(m\w+)\s*=\s*(true|false)\s*;", capabilities)}
         for path in sorted((root / "src").rglob("*.cpp")):
             text = strip_comments(path.read_text(encoding="utf-8", errors="replace"))
             self.local[path] = {}
@@ -242,6 +271,11 @@ class FalconIndex:
             return self.local[path][short]
         if "::" not in name and len(self.free.get(name, [])) == 1:
             return self.free[name][0]
+        if "::" not in name:
+            # a member called through an object, e.g. context.putPresence(stream, ...)
+            members = [entry for qualified, entry in self.functions.items() if qualified.split("::")[-1] == name]
+            if len(members) == 1:
+                return members[0]
         return None
 
     def method(self, kind, name):
@@ -295,7 +329,17 @@ class FalconIndex:
         return None
 
 
-def enter(entry, arguments, scope):
+def local_flags(body, capabilities, bindings):
+    """Local bools the protocol capabilities decide, e.g. const bool doubled = context.getCapabilities().mX;"""
+    flags = dict(bindings)
+    for name, value in re.findall(r"\bbool\s+(\w+)\s*=\s*([^;]+);", body):
+        decided = evaluate(value, capabilities, flags)
+        if decided is not None:
+            flags[name] = "true" if decided else "false"
+    return flags
+
+
+def enter(entry, arguments, scope, capabilities):
     path, parameters, body = entry
     bindings = {}
     names = []
@@ -303,13 +347,111 @@ def enter(entry, arguments, scope):
         identifiers = re.findall(r"[A-Za-z_]\w*", parameter.split("=")[0])
         names.append(identifiers[-1] if identifiers else "")
     for name, argument in zip(names, split_arguments(arguments)):
+        ternary = split_ternary(argument)
+        if ternary:
+            value = evaluate(ternary[0], capabilities, scope.bindings)
+            if value is not None:
+                argument = ternary[1] if value else ternary[2]
+        address = argument.strip().startswith("&")
         argument = argument.lstrip("&*").strip()
         if re.fullmatch(r"[A-Za-z_][\w:]*", argument):
-            bindings[name] = scope.bindings.get(argument, argument)
-    return Scope(path, parameters + "\n" + body, bindings, scope.calls + 1)
+            # "&name": a pointer known not to be null
+            bindings[name] = "&" + argument if address else scope.bindings.get(argument, argument)
+            continue
+        capability = re.fullmatch(r"(?:\w+\s*(?:\.|->)\s*)?" + CAPABILITY.pattern, argument)
+        if capability and capability.group(1) in capabilities:
+            bindings[name] = "true" if capabilities[capability.group(1)] else "false"
+    return Scope(path, parameters + "\n" + body, local_flags(body, capabilities, bindings), scope.calls + 1)
 
 
-def falcon_tokens(index, scope, code, depth=0):
+def split_top(text, operator):
+    parts = []
+    depth = 0
+    start = 0
+    index = 0
+    while index < len(text):
+        character = text[index]
+        if character in "([{":
+            depth += 1
+        elif character in ")]}":
+            depth -= 1
+        elif depth == 0 and text.startswith(operator, index):
+            parts.append(text[start:index])
+            index += len(operator)
+            start = index
+            continue
+        index += 1
+    parts.append(text[start:])
+    return [part.strip() for part in parts]
+
+
+def split_ternary(text):
+    """(condition, if true, if false) of a top-level conditional expression, None for anything else."""
+    depth = 0
+    question = None
+    index = 0
+    while index < len(text):
+        character = text[index]
+        if character in "([{":
+            depth += 1
+        elif character in ")]}":
+            depth -= 1
+        elif depth == 0 and text.startswith("::", index):
+            index += 2
+            continue
+        elif depth == 0 and character == "?" and question is None:
+            question = index
+        elif depth == 0 and character == ":" and question is not None:
+            return text[:question].strip(), text[question + 1:index].strip(), text[index + 1:].strip()
+        index += 1
+    return None
+
+
+def evaluate(condition, capabilities, bindings):
+    """True or False when the protocol capabilities or a literal argument decide the condition, None when the
+    packet data does."""
+    condition = condition.strip()
+    alternatives = split_top(condition, "||")
+    if len(alternatives) > 1:
+        values = [evaluate(part, capabilities, bindings) for part in alternatives]
+        return True if True in values else False if all(value is False for value in values) else None
+    terms = split_top(condition, "&&")
+    if len(terms) > 1:
+        values = [evaluate(part, capabilities, bindings) for part in terms]
+        return False if False in values else True if all(value is True for value in values) else None
+    if condition.startswith("!"):
+        value = evaluate(condition[1:], capabilities, bindings)
+        return None if value is None else not value
+    if condition.startswith("(") and matching(condition, 0, "(", ")") == len(condition) - 1:
+        return evaluate(condition[1:-1], capabilities, bindings)
+    atom = re.fullmatch(r"(?:\w+\s*(?:\.|->)\s*)?" + CAPABILITY.pattern, condition)
+    if atom:
+        return capabilities.get(atom.group(1))
+    # a pointer parameter the caller passed as nullptr or as an address
+    pointer = re.fullmatch(r"(\w+)\s*(==|!=)\s*nullptr", condition)
+    if pointer and bindings.get(pointer.group(1)) == "nullptr":
+        return pointer.group(2) == "=="
+    if pointer and bindings.get(pointer.group(1), "").startswith("&"):
+        return pointer.group(2) == "!="
+    # a bool parameter the caller passed as true or false, e.g. writeRecipe(stream, recipe, true)
+    literal = bindings.get(condition)
+    if literal in ("true", "false"):
+        return literal == "true"
+    return None
+
+
+def leaves(body, in_case):
+    """Whether a branch body ends the enclosing function, or the enclosing switch case."""
+    if RETURN.search(body):
+        return True
+    if not in_case:
+        return False
+    # a break inside a nested loop or switch belongs to it, not to the case
+    outer = re.sub(r"\b(?:for|while|switch)\s*\((?:[^()]|\([^()]*\))*\)\s*\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}", "", body)
+    return BREAK.search(outer) is not None
+
+
+def falcon_tokens(index, scope, code, depth=0, in_case=False):
     tokens = []
     position = 0
     while True:
@@ -331,8 +473,7 @@ def falcon_tokens(index, scope, code, depth=0):
             header_start = code.index("(", match.end())
             header_end = matching(code, header_start, "(", ")")
             body, position = body_after(code, header_end + 1)
-            branches = [body]
-            complete = False
+            branches = [(code[header_start + 1:header_end], body)]
             while True:
                 rest = re.match(r"\s*else\b", code[position:])
                 if not rest:
@@ -343,29 +484,39 @@ def falcon_tokens(index, scope, code, depth=0):
                     header_start = position + chained.end() - 1
                     header_end = matching(code, header_start, "(", ")")
                     body, position = body_after(code, header_end + 1)
+                    branches.append((code[header_start + 1:header_end], body))
                 else:
                     body, position = body_after(code, position)
+                    branches.append((None, body))
+            taken = []
+            complete = False
+            for condition, body in branches:
+                value = True if condition is None else evaluate(condition, index.capabilities, scope.bindings)
+                if value is False:
+                    continue
+                taken.append(body)
+                if value:
                     complete = True
-                branches.append(body)
-            live = [body for body in branches if not THROW.search(body)]
-            if any(RETURN.search(body) for body in live):
-                rest = falcon_tokens(index, scope, code[position:], depth)
+                    break
+            live = [body for body in taken if not THROW.search(body)]
+            if any(leaves(body, in_case) for body in live):
+                rest = falcon_tokens(index, scope, code[position:], depth, in_case)
                 alternatives = []
                 for body in live:
-                    inner = falcon_tokens(index, scope, body, depth)
-                    alternatives.append(inner if RETURN.search(body) else inner + rest)
+                    inner = falcon_tokens(index, scope, body, depth, in_case)
+                    alternatives.append(inner if leaves(body, in_case) else inner + rest)
                 if not complete:
                     alternatives.append(rest)
                 tokens.extend(choice(alternatives, depth=depth))
                 return tokens
-            alternatives = [falcon_tokens(index, scope, body, depth) for body in live]
+            alternatives = [falcon_tokens(index, scope, body, depth, in_case) for body in live]
             tokens.extend(choice(alternatives, depth=depth))
         elif keyword == "switch":
             header_start = code.index("(", match.end())
             header_end = matching(code, header_start, "(", ")")
             body, position = body_after(code, header_end + 1)
             cases = [text for text in switch_cases(body) if not THROW.search(text)]
-            tokens.extend(choice([falcon_tokens(index, scope, text, depth) for text in cases], depth=depth))
+            tokens.extend(choice([falcon_tokens(index, scope, text, depth, True) for text in cases], depth=depth))
         elif keyword == "else":
             _, position = body_after(code, match.end())
         elif put:
@@ -385,7 +536,7 @@ def falcon_tokens(index, scope, code, depth=0):
                 continue
             resolved = index.resolve(scope.path, name) if scope.calls < 12 else None
             if resolved:
-                inner = enter(resolved, code[open_paren + 1:close_paren], scope)
+                inner = enter(resolved, code[open_paren + 1:close_paren], scope, index.capabilities)
                 tokens.extend(falcon_tokens(index, inner, resolved[2], depth))
             else:
                 tokens.append(Token(OPAQUE, depth=depth, detail=name))
@@ -395,7 +546,7 @@ def falcon_tokens(index, scope, code, depth=0):
             position = close_paren + 1
             resolved = index.member(member, member_call, scope) if scope.calls < 12 else None
             if resolved:
-                inner = enter(resolved, code[open_paren + 1:close_paren], scope)
+                inner = enter(resolved, code[open_paren + 1:close_paren], scope, index.capabilities)
                 tokens.extend(falcon_tokens(index, inner, resolved[2], depth))
             else:
                 tokens.append(Token(OPAQUE, depth=depth, detail=f"{member}.{member_call}"))
@@ -460,6 +611,20 @@ def primitive_token(schema):
     return None
 
 
+def fixed_bytes(docs, schema):
+    """The size of a fixed-size array of bytes (arrays of them included), None for anything else."""
+    if "$ref" in schema:
+        schema = docs.load(schema["$ref"].split("/")[-1]) or {}
+    if schema.get("type") != "array" or "minItems" not in schema or schema.get("minItems") != schema.get("maxItems"):
+        return None
+    items = schema.get("items", {})
+    compressed = "Compression" in items.get("x-serialization-options", [])
+    if items.get("x-underlying-type") in ("int8", "uint8") and not compressed:
+        return int(schema["minItems"])
+    inner = fixed_bytes(docs, items)
+    return None if inner is None else int(schema["minItems"]) * inner
+
+
 def map_tokens(docs, schema, field, depth, seen):
     value = schema["additionalProperties"]
     pair = isinstance(value, dict) and value.get("type") == "object"
@@ -489,6 +654,8 @@ def mojang_tokens(docs, schema, field, depth, seen):
 
     if "$ref" in schema:
         name = schema["$ref"].split("/")[-1]
+        if name in JSON_ONLY:
+            return [Token(STOP, field, depth, JSON_ONLY[name])]
         target = docs.load(name)
         if target is not None and target.get("$ref", "").split("/")[-1] == name:
             return [Token("string", field, depth)]
@@ -516,27 +683,38 @@ def mojang_tokens(docs, schema, field, depth, seen):
         body = [Token(OPEN, field, depth)] + items + [Token(CLOSE, field, depth)]
         if "minItems" in schema and schema.get("minItems") == schema.get("maxItems"):
             count = int(schema["minItems"])
-            return choice([body, items * count], field, depth) if count <= 8 else body
+            fixed = choice([body, items * count], field, depth) if count <= 8 else body
+            # a fixed-size array has no count: a block of bytes can be written with one raw put
+            if fixed_bytes(docs, schema) is not None:
+                return choice([fixed, [Token("raw", field, depth)]], field, depth)
+            return fixed
         return [Token(length, field, depth)] + choice([body, []], field, depth)
 
     if kind == "object":
         if "additionalProperties" in schema and not schema.get("properties"):
             return map_tokens(docs, schema, field, depth, seen)
         properties = schema.get("properties", {})
-        required = set(schema.get("required", properties.keys()))
+        # a schema without "required" has no required field, as in JSON Schema
+        required = set(schema.get("required", []))
         ordered = sorted(properties.items(), key=lambda item: item[1].get("x-ordinal-index", 0))
         tokens = []
         for name, child in ordered:
             path = f"{field}.{name}" if field else name
             start = len(tokens)
+            layout = GAME_LAYOUT.get((schema.get("title"), name))
+            if layout == "list":
+                child = {"type": "array", "items": child}
             child_tokens = mojang_tokens(docs, child, path, depth, seen)
-            if name not in required and "default" not in child:
+            optional = name not in required and "default" not in child
+            if optional or layout == "optional":
                 tokens.append(Token("bool", path, depth, "optional presence"))
                 tokens.extend(choice([child_tokens, []], path, depth))
             else:
                 tokens.extend(child_tokens)
             if start < len(tokens):
                 tokens[start].starts.append(path)
+                if "default" in child:
+                    tokens[start].fixed.add(path)
         return tokens
 
     if kind == "null":
@@ -583,6 +761,7 @@ class Pattern:
                 for alternative in token.alternatives:
                     if alternative:
                         alternative[0].starts += [path for path in token.starts if path not in alternative[0].starts]
+                        alternative[0].fixed |= token.fixed
                     merged |= self.build(alternative, entry)
                 entry = frozenset(merged)
                 continue
@@ -663,10 +842,11 @@ def advance(pattern, states, have, lookahead):
             for target in pattern.skip_field(number, have.depth):
                 add_state(result, target, noted(info, HELPERS, have.detail))
             continue
-        if have.kind == "bool" and want.starts and want.kind not in (OPEN, CLOSE) \
+        optional = [path for path in want.starts if path not in want.fixed]
+        if have.kind == "bool" and optional and want.kind not in (OPEN, CLOSE) \
                 and want.detail != "optional presence":
             add_state(result, number, noted(info, OPTIONAL, f"`{want.field}`"))
-            for path in want.starts:
+            for path in optional:
                 for target in pattern.skip_exact(number, path):
                     add_state(result, target, noted(info, OPTIONAL, f"`{path}`"))
         if same(want, have):
@@ -712,13 +892,19 @@ def run(pattern, tokens, states, lookahead, trace, indent=0):
                     return outcome
                 outcomes.append(outcome)
             common = set(outcomes[0]).intersection(*outcomes[1:])
+            stopped = any(number != ACCEPT and pattern.nodes[number].token.kind == STOP
+                          for outcome in outcomes for number in outcome)
+            if not common and stopped:
+                # a variant the check could not follow: keep every outcome, the packet ends up partially checked
+                common = set().union(*outcomes)
             if not common:
                 return f"the {len(outcomes)} variants Falcon writes after `{describe(pattern, states, have)}` " \
                        f"end at different fields"
             merged = {}
             for outcome in outcomes:
                 for number in common:
-                    add_state(merged, number, outcome[number])
+                    if number in outcome:
+                        add_state(merged, number, outcome[number])
             states = merged
             continue
         if trace is not None:
@@ -736,12 +922,12 @@ def check(expected, actual, trace=None):
     outcome = run(pattern, actual, {number: EMPTY_INFO for number in pattern.start}, None, trace)
     if isinstance(outcome, str):
         return "mismatch", outcome, EMPTY_INFO
+    for number in sorted(outcome, reverse=True):
+        if number != ACCEPT and pattern.nodes[number].token.kind == STOP:
+            token = pattern.nodes[number].token
+            return "partial", f"stopped at `{token.field}`: {token.detail}", outcome[number]
     if ACCEPT in outcome:
         return "match", "", outcome[ACCEPT]
-    for number in sorted(outcome, reverse=True):
-        token = pattern.nodes[number].token
-        if token.kind == STOP:
-            return "partial", f"stopped at `{token.field}`: {token.detail}", outcome[number]
     field, label = expectations(pattern, outcome)[0]
     return "mismatch", f"`{field}` ({label}) is never written", EMPTY_INFO
 
@@ -788,12 +974,12 @@ def falcon_packets(root, index):
     packets = {}
     for path in sorted((root / "src" / "Protocol" / "Packets").glob("*.cpp")):
         text = strip_comments(path.read_text(encoding="utf-8", errors="replace"))
-        match = re.search(r"void\s+(\w+)::write\s*\(\s*BinaryStream\s*&\s*stream", text)
+        match = re.search(r"void\s+(\w+)::write\s*\(\s*BinaryStream\s*&\s*(?:stream\b)?", text)
         if not match:
             continue
         open_brace = text.index("{", match.end())
         body = text[open_brace + 1:matching(text, open_brace, "{", "}")]
-        scope = Scope(path, body)
+        scope = Scope(path, body, local_flags(body, index.capabilities, {}))
         packets[match.group(1)] = merge_length_prefixed(falcon_tokens(index, scope, body))
     return packets
 
@@ -831,7 +1017,7 @@ def main():
     optional_notes = []
     byte_notes = []
     for name, tokens in sorted(implemented.items()):
-        if name not in documented:
+        if name not in documented or name in OLDER_SERIALIZER:
             continue
         expected = merge_length_prefixed(mojang_tokens(docs, documented[name][1], "", 0, set()))
         status, detail, info = check(expected, tokens)
@@ -874,6 +1060,13 @@ def main():
     if partial:
         lines += ["## Partially checked", "", "| Packet | Fields verified | Reason |", "|---|---|---|"]
         lines += [f"| {name} | {len(verified)} | {detail} |" for name, _, detail, verified, _ in partial]
+        lines.append("")
+
+    older = sorted(name for name in implemented if name in documented and name in OLDER_SERIALIZER)
+    if older:
+        lines += ["## Not compared", "",
+                  "The game sends these packets with an older serializer than the documented one.", ""]
+        lines += [f"- {name}: {OLDER_SERIALIZER[name]}" for name in older]
         lines.append("")
 
     if missing:

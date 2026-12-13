@@ -5,6 +5,7 @@
 #include "Core/Utility/BinaryStream.h"
 #include "Core/Utility/ReadOnlyBinaryStream.h"
 
+#include <algorithm>
 #include <exception>
 
 namespace {
@@ -91,6 +92,28 @@ void NamedTickQueue::remove(const Vector3i &position, const std::string &eventNa
         else
             ++it;
     }
+}
+
+size_t NamedTickQueue::count(const Vector3i &position) const {
+    const auto found = mColumns.find(column(position.x >> 4, position.z >> 4));
+    return found == mColumns.end() ? 0 : _countAt(found->second, position);
+}
+
+std::vector<std::pair<std::string, int64_t>> NamedTickQueue::list(const Vector3i &position,
+                                                                  const std::string &eventNamespace,
+                                                                  int64_t levelTick) const {
+    std::vector<std::pair<std::string, int64_t>> events;
+    const auto found = mColumns.find(column(position.x >> 4, position.z >> 4));
+    if (found == mColumns.end())
+        return events;
+
+    const uint32_t hash = hashNamespace(eventNamespace);
+    // entries run in trigger order: the ticks left come out sorted
+    for (const auto &entry: found->second.entries) {
+        if (entry.second.position == position && entry.second.namespaceHash == hash)
+            events.emplace_back(entry.second.eventName, std::max<int64_t>(1, entry.second.triggerTime - levelTick));
+    }
+    return events;
 }
 
 std::vector<std::pair<int32_t, int32_t>> NamedTickQueue::getColumns() const {

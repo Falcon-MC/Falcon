@@ -15,7 +15,7 @@ struct PlayerMovementContext {
     Level &level;
     PlayerMovementRegistry &registry;
     PlayerMovementRegistry::Entity entity;
-    StateVectorComponent &state;
+    SimulatedStateVector &state;
     MoveInputComponent &input;
     MovementAbilitiesComponent &abilities;
     PlayerLiquidContactComponent &contact;
@@ -29,7 +29,7 @@ struct PlayerMovementContext {
     PlayerMovementContext(ServerNetworkHandler &owner, const NetworkIdentifier &id, ServerPlayer &player, Level &level,
                           PlayerMovementRegistry &registry, PlayerMovementRegistry::Entity entity)
             : owner(owner), id(id), player(player), level(level), registry(registry), entity(entity),
-              state(registry.get<StateVectorComponent>(entity)), input(registry.get<MoveInputComponent>(entity)),
+              state(registry.get<SimulatedStateVector>(entity)), input(registry.get<MoveInputComponent>(entity)),
               abilities(registry.get<MovementAbilitiesComponent>(entity)),
               contact(registry.get<PlayerLiquidContactComponent>(entity)),
               prediction(registry.get<PlayerPredictionComponent>(entity)),

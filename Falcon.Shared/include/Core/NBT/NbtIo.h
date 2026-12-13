@@ -13,7 +13,8 @@ enum class NbtVariant : int {
 
 class NbtIo {
 public:
-    static const int MAX_DEPTH = 16;
+    // the game reads and writes this deep: a bundle in a bundle in a shulker box is already past 16
+    static const int MAX_DEPTH = 512;
 
     static Tag readTag(ReadOnlyBinaryStream &stream, NbtVariant variant, std::string *outRootName = nullptr);
 

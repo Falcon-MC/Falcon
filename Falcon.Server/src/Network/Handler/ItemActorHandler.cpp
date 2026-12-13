@@ -5,6 +5,7 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/BlockShape.h"
+#include "World/Level/Block/BlockSolidity.h"
 #include "World/Level/Block/ContainerBlock.h"
 #include "World/Level/Block/FireBlock.h"
 #include "World/Level/Block/LavaBlock.h"
@@ -28,6 +29,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -154,10 +156,33 @@ namespace {
         bool mChunkPopulated;
     };
 
-    // rebuilt once a tick for the visibility pass; column buckets keep their storage
-    thread_local std::unordered_map<int64_t, std::vector<ItemActor *>> itemsByColumn;
-    thread_local std::unordered_map<uint64_t, IndexedItem> itemsById;
+    thread_local std::vector<IndexedItem> indexedItems;
     thread_local std::vector<IndexedItem> changedItems;
+    thread_local std::unordered_map<int64_t, std::vector<const ItemActor *>> itemsByColumn;
+    thread_local std::unordered_map<uint64_t, IndexedItem> itemsById;
+    thread_local bool viewerIndexReady = false;
+
+    // stationary viewers only consume changes: build the full lookup once on the first refresh
+    void ensureViewerIndex() {
+        if (viewerIndexReady)
+            return;
+
+        for (auto it = itemsByColumn.begin(); it != itemsByColumn.end();) {
+            if (it->second.empty()) {
+                it = itemsByColumn.erase(it);
+                continue;
+            }
+            it->second.clear();
+            ++it;
+        }
+        itemsById.clear();
+        itemsById.reserve(indexedItems.size());
+        for (const IndexedItem &item: indexedItems) {
+            itemsByColumn[item.mColumn].push_back(item.mActor);
+            itemsById.emplace(item.mActor->getRuntimeId(), item);
+        }
+        viewerIndexReady = true;
+    }
 
     bool canSeeIndexedItem(ServerPlayer &player, const IndexedItem &item) {
         return item.mChunkPopulated && player.isSpawned() && player.sharesLevelWith(*item.mActor)
@@ -352,6 +377,66 @@ add.mMetadata.mEntries.push_back(flags3);
         broadcastItemActorMove(owner, actor);
     }
 
+    // an unloaded block pushes nothing
+    bool pushesItemsOut(Level &level, int32_t x, int32_t y, int32_t z) {
+        const BlockState *state = level.peekBlockPtr(x, y, z);
+        if (state == nullptr)
+            return false;
+
+        const Block *block = VanillaBlocks::fromIdentifier(state->mName);
+        return block != nullptr ? block->pushesItemsOut(*state) : BlockSolidity::isSolid(state->mName);
+    }
+
+    // an item stuck in a block heads for the nearest open side at 0.1 to 0.3 a tick, up when no side is open;
+    // the bottom side is never chosen
+    bool pushOutOfBlock(Level &level, const ItemActor &actor, Vector3f &motion) {
+        const Vector3f &position = actor.getPosition();
+        const float centerY = position.y + ITEM_HEIGHT * 0.5f;
+        const int32_t x = (int32_t) std::floor(position.x);
+        const int32_t y = (int32_t) std::floor(centerY);
+        const int32_t z = (int32_t) std::floor(position.z);
+        if (!pushesItemsOut(level, x, y, z))
+            return false;
+
+        const float inX = position.x - (float) x;
+        const float inY = centerY - (float) y;
+        const float inZ = position.z - (float) z;
+        enum class Side { West, East, Up, North, South };
+        Side side = Side::Up;
+        float nearest = std::numeric_limits<float>::max();
+        const auto consider = [&](Side candidate, int32_t nextX, int32_t nextY, int32_t nextZ, float distance) {
+            if (distance < nearest && !pushesItemsOut(level, nextX, nextY, nextZ)) {
+                nearest = distance;
+                side = candidate;
+            }
+        };
+        consider(Side::West, x - 1, y, z, inX);
+        consider(Side::East, x + 1, y, z, 1.0f - inX);
+        consider(Side::Up, x, y + 1, z, 1.0f - inY);
+        consider(Side::North, x, y, z - 1, inZ);
+        consider(Side::South, x, y, z + 1, 1.0f - inZ);
+
+        const float speed = randomUnitFloat() * 0.2f + 0.1f;
+        switch (side) {
+            case Side::West:
+                motion.x = -speed;
+                break;
+            case Side::East:
+                motion.x = speed;
+                break;
+            case Side::Up:
+                motion.y = speed;
+                break;
+            case Side::North:
+                motion.z = -speed;
+                break;
+            case Side::South:
+                motion.z = speed;
+                break;
+        }
+        return true;
+    }
+
     void moveItemActor(ServerNetworkHandler &owner, ItemActor &actor) {
         // the game moves an item at rest on the ground on one tick in four
         if (actor.isOnGround() && (actor.getAge() & RESTING_MOVE_MASK) != 0)
@@ -364,6 +449,20 @@ add.mMetadata.mEntries.push_back(flags3);
         const int32_t fromChunkZ = (int32_t) std::floor(position.z) >> 4;
         if (!level.isChunkResident(fromChunkX, fromChunkZ))
             return;
+
+        // pushed out, the item passes through blocks for the tick
+        Vector3f pushed = actor.getMotion();
+        pushed.y -= ITEM_GRAVITY;
+        if (pushOutOfBlock(level, actor, pushed)) {
+            actor.setOnGround(false);
+            actor.setPosition(Vector3f(position.x + pushed.x, position.y + pushed.y, position.z + pushed.z));
+            pushed.x *= 1.0f - ITEM_HORIZONTAL_DRAG;
+            pushed.y *= 1.0f - ITEM_VERTICAL_DRAG;
+            pushed.z *= 1.0f - ITEM_HORIZONTAL_DRAG;
+            actor.setMotion(pushed);
+            broadcastItemActorMove(owner, actor);
+            return;
+        }
 
         if (actor.isOnGround()) {
             if (hasSupportBelow(owner, actor)) {
@@ -678,8 +777,8 @@ namespace {
     }
 }
 
-ItemActor *ItemActorHandler::dropItem(ServerNetworkHandler &owner, Level &level, const Vector3f &position,
-                                      const ItemStack &item, const Vector3f &motion, int pickupDelay) {
+ItemActor *ItemActorHandler::dropItem(ServerNetworkHandler &owner, Level &level, Vector3f position,
+                                      const ItemStack &item, Vector3f motion, int pickupDelay) {
     if (item.isAir() || item.mCount <= 0)
         return nullptr;
 
@@ -748,18 +847,10 @@ void ItemActorHandler::sendItemActorsTo(ServerNetworkHandler &owner, ServerPlaye
 }
 
 void ItemActorHandler::indexForViewers(ServerNetworkHandler &owner) {
-    for (auto it = itemsByColumn.begin(); it != itemsByColumn.end();) {
-        if (it->second.empty()) {
-            it = itemsByColumn.erase(it);
-            continue;
-        }
-        it->second.clear();
-        ++it;
-    }
-
-    itemsById.clear();
+    viewerIndexReady = false;
+    indexedItems.clear();
+    indexedItems.reserve(owner.getItemEntities().size());
     changedItems.clear();
-    itemsById.reserve(owner.getItemEntities().size());
     for (const std::unique_ptr<ItemActor> &actor: owner.getItemEntities()) {
         if (actor->isRemoved())
             continue;
@@ -768,10 +859,9 @@ void ItemActorHandler::indexForViewers(ServerNetworkHandler &owner) {
         const int32_t chunkX = (int32_t) std::floor(position.x) >> 4;
         const int32_t chunkZ = (int32_t) std::floor(position.z) >> 4;
         const int64_t column = ChunkStreamHandler::packChunk(chunkX, chunkZ);
-        itemsByColumn[column].push_back(actor.get());
         const bool populated = owner.getLevelFor(*actor).isChunkPopulated(chunkX, chunkZ);
         const IndexedItem indexed{actor.get(), column, populated};
-        itemsById.emplace(actor->getRuntimeId(), indexed);
+        indexedItems.push_back(indexed);
         const uint32_t world = actor->getWorldId();
         const DimensionType dimension = actor->getDimension();
         if (!actor->mVisibilityIndexed || actor->mLastVisibilityColumn != column || actor->mLastVisibilityWorld != world
@@ -784,6 +874,11 @@ void ItemActorHandler::indexForViewers(ServerNetworkHandler &owner) {
             actor->mLastVisibilityPopulated = populated;
         }
     }
+
+    // a send callback can change the item list before the first viewer lookup
+    const auto &network = owner.getNetworkHandler();
+    if (network.hasSendHook() || network.hasOutboundFilter() || (indexedItems.empty() && !itemsById.empty()))
+        ensureViewerIndex();
 }
 
 bool ItemActorHandler::viewerNeedsRefresh(ServerNetworkHandler &owner, ServerPlayer &player) {
@@ -834,6 +929,7 @@ void ItemActorHandler::updateChangedItemsForViewer(ServerNetworkHandler &owner, 
 }
 
 void ItemActorHandler::hideIfOutOfView(ServerNetworkHandler &owner, ServerPlayer &player, uint64_t runtimeId) {
+    ensureViewerIndex();
     const auto found = itemsById.find(runtimeId);
     if (found == itemsById.end())
         return;
@@ -853,6 +949,7 @@ void ItemActorHandler::hideIfOutOfView(ServerNetworkHandler &owner, ServerPlayer
 void ItemActorHandler::showColumnTo(ServerNetworkHandler &owner, ServerPlayer &player, int32_t chunkX,
                                     int32_t chunkZ) {
     const int64_t column = ChunkStreamHandler::packChunk(chunkX, chunkZ);
+    ensureViewerIndex();
     const auto bucket = itemsByColumn.find(column);
     if (bucket == itemsByColumn.end())
         return;
@@ -959,15 +1056,21 @@ void ItemActorHandler::tickItemActors(ServerNetworkHandler &owner) {
     mergeItemActors(owner);
 }
 
-ItemActor *ItemActorHandler::restoreItem(ServerNetworkHandler &owner, Level &level, const Tag &data) {
+ItemActor *ItemActorHandler::restoreItem(ServerNetworkHandler &owner, Level &level, const Tag &data,
+                                         std::unordered_set<int64_t> *loadedIds) {
     std::unique_ptr<ItemActor> actor(new ItemActor(owner.allocateRuntimeId(), ItemStack::air()));
     actor->loadNbt(data, owner.getCodecContext());
     if (actor->getItem().isAir() || actor->getItem().mCount <= 0)
         return nullptr;
 
-    for (const std::unique_ptr<ItemActor> &existing: owner.getItemEntities()) {
-        if (existing->getUniqueId() == actor->getUniqueId())
+    if (loadedIds != nullptr) {
+        if (loadedIds->contains(actor->getUniqueId()))
             return nullptr;
+    } else {
+        for (const auto &existing: owner.getItemEntities()) {
+            if (existing->getUniqueId() == actor->getUniqueId())
+                return nullptr;
+        }
     }
 
     if (!actor->hasAssignedUniqueId())
@@ -980,6 +1083,8 @@ ItemActor *ItemActorHandler::restoreItem(ServerNetworkHandler &owner, Level &lev
     ItemActor *result = actor.get();
     owner.getItemEntities().push_back(std::move(actor));
 
+    if (loadedIds != nullptr)
+        loadedIds->insert(result->getUniqueId());
     broadcastItemActorSpawn(owner, *result);
     return result;
 }

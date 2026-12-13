@@ -319,13 +319,12 @@ void ChunkWorker::_shareNeeds(int32_t chunkX, int32_t chunkZ, size_t sourceIndex
         if (queue != sourceIndex && mQueues[queue]->empty())
             idle.push_back(queue);
     }
-    if (idle.empty())
-        return;
 
+    // even with every queue busy, workers can fill different holes before waiting on a shared decoration
     const std::vector<GeneratorChunkSource::Need> needs = mSources[sourceIndex]->missing(chunkX, chunkZ);
     // reversed onto the fronts: each queue takes its share in order, terrain first
     size_t next = 0;
-    for (auto need = needs.rbegin(); need != needs.rend(); ++need) {
+    for (auto need = needs.rbegin(); !idle.empty() && need != needs.rend(); ++need) {
         ChunkTask task;
         task.mKind = ChunkTask::Kind::Prepare;
         task.mX = need->mX;
@@ -333,13 +332,9 @@ void ChunkWorker::_shareNeeds(int32_t chunkX, int32_t chunkZ, size_t sourceIndex
         task.mPrepareDecoration = need->mDecoration;
         mQueues[idle[next++ % idle.size()]]->pushFront(std::move(task));
     }
-    // this worker builds the terrain in the same order, skipping what the others build; its own chunk's
-    // decorations then take the free ones first
-    for (const GeneratorChunkSource::Need &need: needs) {
-        if (need.mDecoration)
-            break;
+    // take ready decorations in dependency order before waiting on a busy neighbour
+    for (const GeneratorChunkSource::Need &need: needs)
         mSources[sourceIndex]->prepare(need);
-    }
 }
 
 size_t ChunkWorker::getPendingTaskCount() const {

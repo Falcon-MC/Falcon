@@ -22,6 +22,7 @@
 #include "World/Item/ItemEnchantments.h"
 #include "Network/Handler/BadPacketHandler.h"
 #include "Network/Handler/BlockActionHandler.h"
+#include "Network/Handler/InventoryHandler.h"
 #include "Network/Handler/NetworkHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/PlayerAuthInputPacket.h"
@@ -99,8 +100,16 @@ namespace {
             customLiquid = event.mExactLiquid;
         }
 
+        // a circle around the feet, the distance taken to the block centres
+        const float reach = (float) radius * (float) radius;
         for (int32_t x = centerX - radius; x <= centerX + radius; ++x) {
             for (int32_t z = centerZ - radius; z <= centerZ + radius; ++z) {
+                const float dx = (float) x + 0.5f - feetPosition.x;
+                const float dy = (float) y + 0.5f - feetPosition.y;
+                const float dz = (float) z + 0.5f - feetPosition.z;
+                if (dx * dx + dy * dy + dz * dz >= reach)
+                    continue;
+
                 // a column not loaded is unknown, never read through: that would generate it here
                 const BlockState *water = level.peekBlockPtr(x, y, z);
                 if (water == nullptr || (customLiquid ? !(*water == liquid)
@@ -241,6 +250,12 @@ bool MovementHandler::checkGroundState(Level &level, const Vector3f &previousFee
     return feetPosition.y <= previousFeet.y
            && (previousFeet.x != feetPosition.x || previousFeet.z != feetPosition.z)
            && checkGroundState(level, Vector3f(previousFeet.x, feetPosition.y, previousFeet.z), actor);
+}
+
+bool MovementHandler::checkLoadedGroundState(Level &level, const Vector3f &feetPosition, const Actor *actor) {
+    const auto *player = dynamic_cast<const ServerPlayer *>(actor);
+    const float halfWidth = player == nullptr ? PLAYER_HALF_WIDTH : player->getBodyWidth() * 0.5f;
+    return columnsResident(level, feetPosition, halfWidth) && checkGroundState(level, feetPosition, actor);
 }
 
 void MovementHandler::handleMovement(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3f &feetPosition,
@@ -445,6 +460,8 @@ static const char *inputModeName(int32_t mode) {
             return "Gamepad";
         case PlayerInputMode::MotionController:
             return "MotionController";
+        case PlayerInputMode::GamepadAndMouse:
+            return "GamepadAndMouse";
         default:
             return nullptr;
     }
@@ -464,8 +481,9 @@ static void recordInput(ServerNetworkHandler &owner, ServerPlayer &player, const
     }
 
     state.mTouchOnlyHotbar = packet.hasInputFlag((int32_t) PlayerAuthInputData::HotbarOnlyTouch);
-    state.mMoveX = packet.mRawMoveVectorX;
-    state.mMoveY = packet.mRawMoveVectorY;
+    // read by scripts and plugins as a stick position
+    state.mMoveX = std::isfinite(packet.mRawMoveVectorX) ? std::clamp(packet.mRawMoveVectorX, -1.0f, 1.0f) : 0.0f;
+    state.mMoveY = std::isfinite(packet.mRawMoveVectorY) ? std::clamp(packet.mRawMoveVectorY, -1.0f, 1.0f) : 0.0f;
     state.mJumping = packet.hasInputFlag((int32_t) PlayerAuthInputData::Jumping);
 
     const bool jump = packet.hasInputFlag((int32_t) PlayerAuthInputData::JumpDown);
@@ -543,7 +561,10 @@ void MovementHandler::handlePlayerAuthInput(ServerNetworkHandler &owner, const N
     // in packet order: a block broken in one hit sends its StartBreak and its destroy on the same input
     // a one-hit block goes in the item use transaction, but the client lists its abort and the next block's start
     // among the actions of the same input: validate the destroy while its break is still the current one
-    bool transactionBreakPending = packet.mHasItemUseTransaction && packet.mItemUseTransaction.mActionType == 2;
+    const bool hasItemUse = packet.mHasItemUseTransaction
+                            && (packet.mItemUseTransaction.mHand != HandSlot::OffHand
+                                || InventoryHandler::hasOffhandParity(owner, player));
+    bool transactionBreakPending = hasItemUse && packet.mItemUseTransaction.mActionType == 2;
     const Vector3i transactionBreakPosition = packet.mItemUseTransaction.mBlockPosition;
     const auto completeTransactionBreak = [&]() {
         if (!transactionBreakPending || !player.isBreakingBlock()
@@ -586,12 +607,19 @@ void MovementHandler::handlePlayerAuthInput(ServerNetworkHandler &owner, const N
             BlockActionHandler::completeBreakingBlock(owner, player, action.mBlockPosition);
             player.clearLastBlockAttacked();
         } else if (action.mAction == PlayerActionType::StartItemUseOn) {
-            owner.getScriptEngine().onItemStartUseOn(player, action.mBlockPosition, action.mFace);
+            // scripts read the block: one in reach and loaded, peeked so a far position loads nothing
+            const Vector3i &position = action.mBlockPosition;
+            if (BlockActionHandler::canInteractWithBlock(player, position)
+                && owner.getLevelFor(player).peekBlockPtr(position.x, position.y, position.z) != nullptr)
+                owner.getScriptEngine().onItemStartUseOn(player, position, action.mFace);
         } else if (action.mAction == PlayerActionType::StopItemUseOn) {
-            owner.getScriptEngine().onItemStopUseOn(player, action.mBlockPosition);
+            const Vector3i &position = action.mBlockPosition;
+            if (owner.getLevelFor(player).peekBlockPtr(position.x, position.y, position.z) != nullptr)
+                owner.getScriptEngine().onItemStopUseOn(player, position);
         }
     }
-    if (packet.mHasItemUseTransaction) {
+    if (hasItemUse) {
+        const ActiveHandScope hand(owner, player, packet.mItemUseTransaction.mHand);
         if (packet.mItemUseTransaction.mActionType == 0)
             BlockActionHandler::placeBlock(owner, player, packet.mItemUseTransaction);
         else if (transactionBreakPending)
@@ -650,24 +678,26 @@ void MovementHandler::handlePlayerAuthInput(ServerNetworkHandler &owner, const N
     for (const auto &[flag, toggle]: {std::pair{ActorFlag::Swimming, &before.mPlayerToggleSwim},
                                       std::pair{ActorFlag::Gliding, &before.mPlayerToggleGlide}}) {
         const bool wasActive = previous.get(flag);
-        const bool active = flags.get(flag);
+        const bool active = player.getFlags().get(flag);
         if (active != wasActive && !allowPlayerState(*toggle, player, active))
-            flags.set(flag, wasActive);
+            player.getFlags().set(flag, wasActive);
     }
 
-    flags.set(ActorFlag::Emoting, packet.hasInputFlag((int32_t) PlayerAuthInputData::Emoting));
+    // read again: a toggle handler can move the player to another world, which moves its flags
+    ActorFlags &current = player.getFlags();
+    current.set(ActorFlag::Emoting, packet.hasInputFlag((int32_t) PlayerAuthInputData::Emoting));
 
     if (player.hasSimulatedVelocity()) {
-        flags.set(ActorFlag::Crawling, player.isSimulatedCrawling());
+        current.set(ActorFlag::Crawling, player.isSimulatedCrawling());
     } else {
         if (packet.hasInputFlag((int32_t) PlayerAuthInputData::StartCrawling))
-            flags.set(ActorFlag::Crawling, true);
+            current.set(ActorFlag::Crawling, true);
         if (packet.hasInputFlag((int32_t) PlayerAuthInputData::StopCrawling))
-            flags.set(ActorFlag::Crawling, false);
+            current.set(ActorFlag::Crawling, false);
     }
 
-    const bool flagsChanged = flags.getLowBits() != previous.getLowBits()
-                              || flags.getHighBits() != previous.getHighBits();
+    const bool flagsChanged = current.getLowBits() != previous.getLowBits()
+                              || current.getHighBits() != previous.getHighBits();
 
     if (sneaking != previous.get(ActorFlag::Sneaking))
         owner.getScriptEngine().onEntitySneak(player, sneaking);
@@ -696,12 +726,25 @@ void MovementHandler::handlePlayerAuthInput(ServerNetworkHandler &owner, const N
     if (startsUsingItem)
         player.clearAwaitingConsumableRelease();
     // a single click can carry both a start signal and a use-in-air transaction
-    if (startsUsingItem || (packet.mHasItemUseTransaction && packet.mItemUseTransaction.mActionType == 1))
+    if (packet.mHasItemUseTransaction && packet.mItemUseTransaction.mActionType == 1) {
+        if (hasItemUse) {
+            const ActiveHandScope hand(owner, player, packet.mItemUseTransaction.mHand);
+            owner._useHeldItem(player);
+        }
+    } else if (startsUsingItem) {
         owner._useHeldItem(player);
+    }
     // the input starting a use also stops the sprint: flags sent before the use clear UsingItem and the client
     // drops the use it just began
     if (flagsChanged)
         owner._sendEntityData(player);
+
+    // the input flag and the player action carry the same key press: one swap per input
+    bool swapOffhand = packet.hasInputFlag((int32_t) PlayerAuthInputData::SwapOffhand);
+    for (const PlayerBlockActionData &action: packet.mPlayerActions)
+        swapOffhand = swapOffhand || action.mAction == PlayerActionType::SwapOffhand;
+    if (swapOffhand)
+        InventoryHandler::swapOffhand(owner, player);
 
     (void) id;
 }

@@ -77,6 +77,8 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
             {"enable-lan-visibility", "true", PropertyKind::Bool, 0, 0, nullptr},
             {"view-distance", "32", PropertyKind::Int, 4, 96, nullptr},
             {"tick-distance", "4", PropertyKind::Int, 4, 12, nullptr},
+            {"server-performance-warning-threshold-ms", "125", PropertyKind::Int, -UNBOUNDED - 1, UNBOUNDED, nullptr},
+            {"server-performance-warning-cooldown-minutes", "2", PropertyKind::Int, 0, UNBOUNDED, nullptr},
             {"player-idle-timeout", "30", PropertyKind::Int, 0, UNBOUNDED, nullptr},
             {"max-threads", "8", PropertyKind::Int, 0, 256, nullptr},
             // Falcon only: threads encoding the tick's chunk packets beside the main thread before the players' tick;

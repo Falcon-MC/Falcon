@@ -1,36 +1,48 @@
 #pragma once
 
+#include "World/Actor/Component/ActorEquipmentComponent.h"
+#include "World/Actor/Component/AttackCooldownComponent.h"
+#include "World/Actor/Component/BodyControlComponent.h"
+#include "World/Actor/Component/BreathableComponent.h"
 #include "World/Actor/Component/DamageOverTimeComponent.h"
-#include "World/Actor/Component/MobTimedEventsComponent.h"
+#include "World/Actor/Component/JumpControlComponent.h"
+#include "World/Actor/Component/LookControlComponent.h"
+#include "World/Actor/Component/MoveControlComponent.h"
+#include "World/Actor/Component/NavigationComponent.h"
+#include "World/Actor/Component/SchedulerComponent.h"
+#include "World/Actor/Component/TeleportComponent.h"
+#include "World/Actor/Component/TimerComponent.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 
 #include "World/Actor/ActorDamageSource.h"
 
 #include "World/Actor/AI/Goal/GoalSelector.h"
-#include "World/Actor/Component/MobMovementControlComponent.h"
 #include "World/Actor/ActorCategory.h"
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/ActorSize.h"
 #include "World/Actor/Mob/Component/MobAddRider.h"
 #include "World/Actor/Mob/Component/MobAdmiration.h"
 #include "World/Actor/Mob/Component/MobAreaAttack.h"
-#include "World/Actor/Mob/Component/MobBreathingComponent.h"
 #include "World/Actor/Mob/Component/MobDefinitionComponent.h"
-#include "World/Actor/Mob/Component/MobSensorStateComponent.h"
-#include "World/Actor/Mob/Component/MobBreedingStateComponent.h"
-#include "World/Actor/Mob/Component/MobTamingStateComponent.h"
+#include "World/Actor/Component/EntitySensorComponent.h"
+#include "World/Actor/Component/LookedAtComponent.h"
+#include "World/Actor/Component/AgeableComponent.h"
+#include "World/Actor/Component/BreedableComponent.h"
+#include "World/Actor/Component/MountTamingComponent.h"
+#include "World/Actor/Component/SitComponent.h"
 #include "World/Actor/Mob/Component/MobEquipmentChanged.h"
-#include "World/Actor/Mob/Component/MobEquipmentComponent.h"
 #include "World/Actor/Mob/Component/MobExplode.h"
 #include "World/Actor/ActorLeash.h"
 #include "World/Actor/Mob/Component/MobAnger.h"
 #include "World/Actor/Mob/Component/MobAngerLevel.h"
 #include "World/Actor/Mob/Component/MobEffectAura.h"
 #include "World/Actor/Mob/Component/MobTeleport.h"
+#include "World/Actor/Mob/Component/MobTrail.h"
 #include "World/Actor/Mob/Component/MobDweller.h"
 #include "World/Actor/Mob/Component/MobEconomy.h"
 #include "World/Actor/Mob/MobEquipment.h"
 #include "World/Actor/Movement/PushableByEntity.h"
+#include "World/Actor/Movement/RideControlState.h"
 #include "World/Actor/Movement/RideControlSystem.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Inventory/Container.h"
@@ -49,6 +61,7 @@
 #include <unordered_set>
 #include <vector>
 
+class Explosion;
 class Level;
 class LootTable;
 class MobEntitySpawner;
@@ -110,14 +123,13 @@ public:
         return 0;
     }
 
-    // a class with its own contact attack, explosion or rolled health keeps it over the definition component
+    // a class with its own contact attack or rolled health keeps it over the definition component
     virtual bool hasOwnAreaAttack() const {
         return false;
     }
 
-    virtual bool hasOwnExplosion() const {
-        return false;
-    }
+    // the blast of minecraft:explode once its fuse burned; the charged creeper looks at the mobs it kills
+    virtual void detonate(ServerNetworkHandler &owner, Explosion &explosion, bool breaksBlocks);
 
     // minecraft:health of the active groups sets the maximum: off by default, the classes roll their health
     virtual bool followsDefinitionHealth() const {
@@ -126,11 +138,6 @@ public:
 
     virtual bool shouldRemoveInPeaceful() const {
         return getComponent("minecraft:remove_in_peaceful") != nullptr;
-    }
-
-    // a player hit by the mob takes the difficulty's share; the game leaves the evoker's fangs out
-    virtual bool scalesDamageWithDifficulty() const {
-        return true;
     }
 
     int getBreedingExperience() const;
@@ -217,7 +224,11 @@ public:
     }
 
     void hurtArmor(ServerNetworkHandler &owner, float amount, const ActorDamageSource &source) override {
-        getEquipment().hurtArmor(owner, *this, amount, source);
+        MobEquipment::hurtArmor(owner, *this, amount, source);
+    }
+
+    bool absorbWithArmorSlot(ServerNetworkHandler &owner, float amount, const ActorDamageSource &source) override {
+        return MobEquipment::absorbHit(owner, *this, amount, source);
     }
 
     bool ignoresMovementSlowdown(const std::string &blockName) const override;
@@ -282,6 +293,8 @@ public:
 
     void playDefinitionSound(ServerNetworkHandler &owner, const std::string &sound);
 
+    void playDefinitionSounds(ServerNetworkHandler &owner, const json::Value &sounds);
+
     void setParent(uint64_t runtimeId) {
         mParentRuntimeId = runtimeId;
     }
@@ -291,11 +304,11 @@ public:
     }
 
     void setSpawnEvent(const std::string &event) {
-        mSpawnEvent = event;
+        _definitionIdentifier().mInitEvent = event;
     }
 
     const std::string &getSpawnEvent() const {
-        return mSpawnEvent;
+        return _definitionIdentifier().mInitEvent;
     }
 
     void setHomePosition(const Vector3f &position) {
@@ -369,7 +382,7 @@ public:
     }
 
     bool isInLove() const {
-        return _breedingState().mLoveTicks > 0;
+        return mBreedableComponent->mLoveTicks > 0;
     }
 
     void finishBreeding(ServerNetworkHandler &owner);
@@ -407,21 +420,21 @@ public:
     void inheritOwner(ServerNetworkHandler &owner, const MobActor &firstParent, const MobActor &secondParent);
 
     bool isTamed() const {
-        return mTamingState->mOwnerId != NO_OWNER || !mTamingState->mLegacyOwnerName.empty() || mTamingState->mOwnerless;
+        return mOwnerId != NO_OWNER || !mLegacyOwnerName.empty() || mOwnerless;
     }
 
     int64_t getOwnerId() const {
-        return mTamingState->mOwnerId;
+        return mOwnerId;
     }
 
     bool isOwnedBy(const Actor &actor) const {
-        return mTamingState->mOwnerId != NO_OWNER && actor.getUniqueId() == mTamingState->mOwnerId;
+        return mOwnerId != NO_OWNER && actor.getUniqueId() == mOwnerId;
     }
 
-    static constexpr int64_t NO_OWNER = MobTamingStateComponent::NO_OWNER;
+    static constexpr int64_t NO_OWNER = -1;
 
     bool isSitting() const {
-        return mTamingState->mSitting;
+        return mSitComponent->mSitting;
     }
 
     // a bell rang close by: it hides until its hide goal is done with it
@@ -518,6 +531,9 @@ public:
 
     float distanceSquaredTo(const Actor &other) const;
 
+    // the gap between the two collision boxes, 0 when they touch: the game's range for target sensors and swelling
+    float boxDistanceTo(const Actor &other) const;
+
     // degrees per tick, from the active minecraft:movement.* component
     float getMaxTurn() const;
 
@@ -534,11 +550,11 @@ public:
     void useSpawnEquipment(ServerNetworkHandler &owner, const std::string &table, float dropChance);
 
     MobEquipment &getEquipment() {
-        return *mEquipment;
+        return mEquipment->mEquipment;
     }
 
     const MobEquipment &getEquipment() const {
-        return *mEquipment;
+        return mEquipment->mEquipment;
     }
 
     ActorLeash &getLeash() {
@@ -684,13 +700,12 @@ public:
     }
 
     RideControlState &getRideControl() {
-        return mMovementControls->mRideControl;
+        return mRideControl;
     }
 
 protected:
-    void _transferLevelEntityState(entt::handle destination) const override;
-    void _commitLevelEntityState() noexcept override;
-    void _detachLevelEntityState() noexcept override;
+    void _copyComponentsTo(entt::handle destination) const override;
+    void _bindComponents() noexcept override;
 
     virtual void registerGoals(GoalSelector &goalSelector) {
         (void) goalSelector;
@@ -717,6 +732,7 @@ private:
     friend class ServerNetworkHandler;
     friend class MobEffectAura;
     friend class MobTeleport;
+    friend class MobTrail;
     friend class LookedAtSensor;
     friend class MobEntitySpawner;
 
@@ -804,8 +820,8 @@ private:
         return component == nullptr ? nullptr : std::get_if<Fields>(&component->mFields);
     }
 
-    MobSensorStateComponent &_sensorState();
-    MobSensorStateComponent *_findSensorState();
+    EntitySensorComponent &_entitySensor();
+    EntitySensorComponent *_findEntitySensor();
 
     void _registerGoals(ServerNetworkHandler &owner);
 
@@ -815,14 +831,6 @@ private:
 
     void _markComponentsChanged();
     ActorSize _resolveDefinitionSize(const ActorSize &fallback) const;
-
-    MobBreedingStateComponent &_breedingState() {
-        return *mBreedingState;
-    }
-
-    const MobBreedingStateComponent &_breedingState() const {
-        return *mBreedingState;
-    }
 
     void _tickLifecycle(ServerNetworkHandler &owner);
 
@@ -957,15 +965,19 @@ private:
 
     void _syncOwner(ServerNetworkHandler &owner);
 
-    std::shared_ptr<GoalSelector> mDetachedGoalSelector;
     GoalSelector *mGoalSelector = nullptr;
     bool mTargetAcquired = false;
     bool mTargetEscaped = false;
-    MobBreedingStateComponent mDetachedBreedingState;
-    MobBreedingStateComponent *mBreedingState = &mDetachedBreedingState;
+    BreedableComponent *mBreedableComponent = nullptr;
+    AgeableComponent *mAgeableComponent = nullptr;
     int32_t mInteractCooldown = 0;
-    MobTamingStateComponent mDetachedTamingState;
-    MobTamingStateComponent *mTamingState = &mDetachedTamingState;
+    SitComponent *mSitComponent = nullptr;
+    MountTamingComponent *mMountTamingComponent = nullptr;
+    // the game sends the owner as synched actor data, with no component
+    int64_t mOwnerId = NO_OWNER;
+    std::string mLegacyOwnerName;
+    bool mOwnerless = false;
+    int64_t mSyncedOwnerId = NO_OWNER;
     std::optional<int32_t> mColor;
     bool mHeardBell = false;
     bool mGoalsRegistered = false;
@@ -976,17 +988,12 @@ private:
     bool mDefinitionStarted = false;
     bool mBorn = false;
     int32_t mActorVersion = 0;
-    std::string mSpawnEvent;
     // the mob a transformation replaces, until the new one's first event ran
     MobActor *mTransformedFrom = nullptr;
     bool mEquipmentInherited = false;
     const json::Value *mSpellEffectsComponent = nullptr;
-    MobTimerComponent mDetachedTimer;
     const json::Value *mBreakBlocksComponent = nullptr;
     std::unordered_set<std::string> mBreakableBlocks;
-    DamageOverTimeComponent mDetachedDamageOverTime;
-    MobSchedulerComponent mDetachedScheduler;
-    MobAttackCooldownComponent mDetachedAttackCooldown;
     const json::Value *mTransformationComponent = nullptr;
     int32_t mTransformationTicks = 0;
     bool mTransformed = false;
@@ -1010,8 +1017,8 @@ private:
     BlockState mCarriedBlock;
     bool mHasCarriedBlock = false;
     bool mDespawned = false;
-    std::shared_ptr<MobDefinitionState> mDetachedDefinitionState;
-    MobDefinitionState *const mDefinitionState = mDetachedDefinitionState.get();
+    // the shared states below belong to the entity's components: references survive a world change
+    MobDefinitionState *const mDefinitionState;
     std::vector<std::string> mGoalGroups;
     std::vector<std::string> mBodyGroups;
     bool mBodySynced = false;
@@ -1024,38 +1031,37 @@ private:
     uint32_t mHurtCount = 0;
     uint64_t mTargetRuntimeId = 0;
     uint64_t mSyncedTargetRuntimeId = 0;
-    std::shared_ptr<MobMovementControls> mDetachedMovementControls;
-    MobMovementControls *const mMovementControls = mDetachedMovementControls.get();
-    MobEquipmentComponent mDetachedEquipment;
-    MobEquipment *const mEquipment = mDetachedEquipment.mEquipment.get();
+    NavigationComponent *mNavigation;
+    MoveControlComponent *mMoveControl;
+    LookControlComponent *mLookControl;
+    JumpControlComponent *mJumpControl;
+    BodyControlComponent *mBodyControl;
+    // the game has no component for it: it stays with the ride code
+    RideControlState mRideControl;
+    ActorEquipmentComponent *mEquipment;
+    // the saved strength of a mount's chest; the game's StrengthComponent, not moved yet
+    int32_t mLoadedStrength = -1;
     MobEconomy mEconomy;
     bool _isMountInventory() const;
     int _equippableSlotCount() const;
-    MobEquipmentComponent &_equipmentState();
-    const MobEquipmentComponent &_equipmentState() const;
     InventoryView mInventoryView{*this};
-    std::shared_ptr<MobEntitySpawner> mDetachedEntitySpawner;
-    std::optional<MobSensorStateComponent> mDetachedSensors;
     mutable float mRolledMovementSpeed = -1.0f;
     float mMovementModifier = 0.0f;
     mutable float mRolledJumpStrength = -1.0f;
     MobAnger mAnger;
     MobAngerLevel mAngerLevel;
-    MobEffectAuraStateComponent mDetachedEffectAura;
-    std::optional<MobTeleportStateComponent> mDetachedTeleport;
     std::optional<Vector3i> mSuspectPosition;
     int64_t mSuspectTick = 0;
     MobDweller mDweller;
+    MobTrail mTrail;
     MobAddRider mAddRider;
     MobAdmiration mAdmiration;
     ActorLeash mLeash;
     MobAreaAttack mAreaAttack;
     MobExplode mExplode;
-    MobEquipmentChangedComponent mDetachedEquipmentChanged;
     int32_t mCelebrationTicks = 0;
     int32_t mCelebrationSoundTicks = 0;
-    MobBreathingComponent mDetachedBreathing;
-    MobBreathingComponent *mBreathing = &mDetachedBreathing;
+    BreathableComponent *mBreathing = nullptr;
     bool mPanicking = false;
     bool mAvoidingMobs = false;
     int32_t mInactivityTicks = 0;

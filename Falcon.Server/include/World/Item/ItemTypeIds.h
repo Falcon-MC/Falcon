@@ -614,5 +614,6 @@ public:
 
     static const int32_t ICE_BALL = 20693;
     static const int32_t FROSTBITE_SPAWN_EGG = 20694;
-    static const int32_t FIRST_UNUSED_ITEM_ID = 20695;
+    static const int32_t MUSIC_DISC_FLURRY = 20695;
+    static const int32_t FIRST_UNUSED_ITEM_ID = 20696;
 };

@@ -1,8 +1,12 @@
 #include "Protocol/Types/BlockNetworkIdMap.h"
 
 void BlockNetworkIdMap::add(int32_t currentId, int32_t clientId) {
-    mToClient[currentId] = clientId;
+    addDisplayAlias(currentId, clientId);
     mToCurrent.emplace(clientId, currentId);
+}
+
+void BlockNetworkIdMap::addDisplayAlias(int32_t currentId, int32_t clientId) {
+    mToClient[currentId] = clientId;
 }
 
 int32_t BlockNetworkIdMap::toClient(int32_t currentId) const {

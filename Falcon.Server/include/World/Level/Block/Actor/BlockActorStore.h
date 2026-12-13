@@ -9,6 +9,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 class Level;
@@ -122,6 +123,8 @@ private:
         std::string mBlock;
     };
 
+    using TickSnapshot = std::vector<std::pair<int64_t, BlockActor *>>;
+    std::shared_ptr<const TickSnapshot> mTickSnapshot;
     Level *mLevel;
     std::unordered_map<int64_t, std::unique_ptr<BlockActor>> mBlockActors;
     std::unordered_map<int64_t, UnknownBlockActor> mUnknownBlockActors;

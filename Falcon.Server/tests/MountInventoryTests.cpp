@@ -12,9 +12,9 @@
 #include "Protocol/Packets/ItemStackResponsePacket.h"
 #include "Scripting/BehaviorPackManager.h"
 #include "Server/ServerPaths.h"
+#include "World/Actor/Component/OnEquipmentChangedComponent.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/Component/MobEquipmentChanged.h"
-#include "World/Actor/Mob/Component/MobEquipmentComponent.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Mob/Passive/HorseActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -48,9 +48,13 @@ namespace {
 
         bool mRejectTransfer = false;
 
+        entt::handle entity() const {
+            return _entity();
+        }
+
     protected:
-        void _transferLevelEntityState(entt::handle destination) const override {
-            HorseActor::_transferLevelEntityState(destination);
+        void _copyComponentsTo(entt::handle destination) const override {
+            HorseActor::_copyComponentsTo(destination);
             if (mRejectTransfer)
                 throw std::runtime_error("equipment transfer refused");
         }
@@ -362,7 +366,6 @@ namespace {
     void equipmentRegistry(Arena &arena) {
         Level nether("mount-equipment-transfer", 1, 0, DimensionType::Nether);
         EquipmentTransferProbe horse(9601, HorseActor::IDENTIFIER);
-        MobEquipment &equipment = horse.getEquipment();
         const ItemStack armor = arena.mOwner.createItemStack("minecraft:iron_horse_armor", 1);
         const ItemStack cargo = arena.mOwner.createItemStack("minecraft:stone", 3);
         Tag legacy = Tag::ofCompound();
@@ -375,17 +378,18 @@ namespace {
         require(horse.getInventoryStrength() == 4, "legacy strength was lost before attachment");
         horse.getEquipment().loadNbt(legacy, arena.mOwner.getCodecContext());
         require(!horse.getLevelEntity(), "loading legacy equipment attached the horse");
-        require(!equipment.getSlot(MobEquipment::BODY).isAir()
-                && equipment.getSlot(MobEquipment::BODY).mDefinition->getIdentifier() == "minecraft:iron_horse_armor",
+        require(!horse.getEquipment().getSlot(MobEquipment::BODY).isAir()
+                && horse.getEquipment().getSlot(MobEquipment::BODY).mDefinition->getIdentifier()
+                           == "minecraft:iron_horse_armor",
                 "legacy body armor was lost");
-        require(!equipment.getInventoryItem(4).isAir() && equipment.getInventoryItem(4).mCount == 3,
-                "legacy inventory cargo was lost");
+        const ItemStack &loadedCargo = horse.getEquipment().getInventoryItem(4);
+        require(!loadedCargo.isAir() && loadedCargo.mCount == 3, "legacy inventory cargo was lost");
 
         horse.moveToLevel(arena.mLevel);
         const entt::handle source = horse.getLevelEntity();
-        const std::weak_ptr<MobEquipment> lifetime = source.get<MobEquipmentComponent>().mEquipment;
-        require(lifetime.use_count() == 1 && &horse.getEquipment() == &equipment,
-                "the source registry did not take ownership of the original equipment");
+        require(&horse.getEquipment() == &source.get<ActorEquipmentComponent>().mEquipment
+                && horse.getEquipment().getInventoryItem(4).mCount == 3,
+                "the source registry did not take the equipment loaded outside any world");
 
         horse.mRejectTransfer = true;
         bool rejected = false;
@@ -395,23 +399,23 @@ namespace {
             rejected = true;
         }
         require(rejected && horse.getLevelEntity() == source, "a rejected transfer lost the source entity");
-        require(lifetime.use_count() == 1 && &horse.getEquipment() == &equipment,
-                "a rejected transfer changed equipment ownership or identity");
-        require(source.get<MobEquipmentComponent>().mLoadedStrength == 4 && horse.getInventoryStrength() == 4,
-                "a rejected transfer changed the source's legacy strength");
+        require(&horse.getEquipment() == &source.get<ActorEquipmentComponent>().mEquipment
+                && horse.getEquipment().getInventoryItem(4).mCount == 3,
+                "a rejected transfer moved the equipment off the source entity");
+        require(horse.getInventoryStrength() == 4, "a rejected transfer changed the legacy strength");
 
         horse.mRejectTransfer = false;
         horse.moveToLevel(nether);
         const auto destination = horse.getLevelEntity();
         require(!source && destination.registry() == &nether.getActorRegistry()
-                && destination.get<MobEquipmentComponent>().mEquipment.get() == &equipment
-                && lifetime.use_count() == 1, "transfer did not move ownership of the same equipment");
-        require(&horse.getEquipment() == &equipment && equipment.getInventoryItem(4).mCount == 3,
-                "transfer changed the equipment address or cargo");
-        require(destination.get<MobEquipmentComponent>().mLoadedStrength == 4 && horse.getInventoryStrength() == 4,
-                "transfer did not preserve legacy strength");
+                && &horse.getEquipment() == &destination.get<ActorEquipmentComponent>().mEquipment,
+                "the transfer left the equipment accessor on the old entity");
+        require(horse.getEquipment().getInventoryItem(4).mCount == 3
+                && !horse.getEquipment().getSlot(MobEquipment::BODY).isAir(),
+                "the transfer lost the cargo or the body armor");
+        require(horse.getInventoryStrength() == 4, "transfer did not preserve legacy strength");
 
-        equipment.setInventoryItem(4, arena.mOwner.createItemStack("minecraft:stone", 2));
+        horse.getEquipment().setInventoryItem(4, arena.mOwner.createItemStack("minecraft:stone", 2));
         const Tag saved = horse.saveNbt();
         const Tag *chest = saved.get("ChestItems");
         require(chest != nullptr && chest->isList() && chest->getList().size() == 5,
@@ -419,16 +423,16 @@ namespace {
         const Tag &stored = chest->getList()[4];
         const ItemStack restored = ItemStackNbt::read(stored, arena.mOwner.getCodecContext());
         require(ItemStackNbt::readSlot(stored) == 4 && restored.mCount == 2,
-                "the save lost a mutation through the retained equipment reference");
+                "the save lost a mutation made after the transfer");
         const Tag *worn = saved.get("Armor");
         require(saved.getFloat("FalconEquipmentDropChance", -1.0f) == 0.25f && worn != nullptr && worn->isList()
                 && worn->getList().size() == MobEquipment::BODY - MobEquipment::HEAD + 1,
                 "the transfer changed the equipment save format");
 
         horse.setDimension(DimensionType::Overworld);
-        require(!destination && &horse.getEquipment() == &equipment && lifetime.use_count() == 1,
-                "detaching did not return ownership of the same equipment to the horse");
-        require(equipment.getInventoryItem(4).mCount == 2 && horse.getInventoryStrength() == 4,
+        require(!destination && horse.getEquipment().getInventoryItem(4).mCount == 2
+                && &horse.getEquipment() == &horse.entity().get<ActorEquipmentComponent>().mEquipment
+                && horse.getInventoryStrength() == 4,
                 "detaching lost live cargo or legacy strength");
         require(!saved.contains("Strength"), "the horse saved a strength without a matching definition");
     }
@@ -486,7 +490,7 @@ namespace {
         horse.addComponentGroup("listen");
         MobEquipmentChanged::tick(arena.mOwner, horse);
         const auto first = horse.getLevelEntity();
-        const auto remembered = std::weak_ptr(first.get<MobEquipmentChangedComponent>().mItems);
+        const auto remembered = std::weak_ptr(first.get<OnEquipmentChangedComponent>().mItems);
         require(!remembered.expired() && !horse.hasComponentGroup("equipped") && !horse.hasComponentGroup("unexpected"),
                 "the first scan fired an event for the loaded item");
 
@@ -510,7 +514,8 @@ namespace {
         horse.addComponentGroup("listen");
         MobEquipmentChanged::tick(arena.mOwner, horse);
         spawns.unsubscribe(spawnSubscription);
-        require(!first && horse.getLevelEntity().get<MobEquipmentChangedComponent>().mItems == remembered.lock(),
+        require(horse.getLevelEntity() == first && horse.getDimension() == DimensionType::Nether
+                        && horse.getLevelEntity().get<OnEquipmentChangedComponent>().mItems == remembered.lock(),
                 "the callback's transfer discarded the remembered slots");
         require(horse.hasComponentGroup("reacted") && horse.hasComponentGroup("equipped") && horse.hasComponentGroup("offhand")
                         && !horse.hasComponentGroup("next_tick") && !horse.hasComponentGroup("unexpected"),

@@ -11,6 +11,9 @@
 #include "Network/ServerNetworkHandler.h"
 #include "World/Actor/Movement/MovementConstants.h"
 
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
+
 #include <cmath>
 #include <unordered_map>
 
@@ -56,7 +59,7 @@ namespace {
     }
 
     ServerPlayer *findLooker(ServerNetworkHandler &owner, MobActor &mob, const LookedAt &sensor,
-                             MobLookedAtState &state) {
+                             LookedAtComponent &state) {
         Level &level = owner.getLevelFor(mob);
         std::unordered_map<uint64_t, int32_t> lookTicks;
         ServerPlayer *nearest = nullptr;
@@ -96,15 +99,15 @@ namespace {
 
 void LookedAtSensor::tick(ServerNetworkHandler &owner, MobActor &mob) {
     const auto *source = mob._component(EntityDefinitions::ComponentId::LookedAt);
+    const entt::handle entity = mob._entity();
     if (source == nullptr) {
-        if (auto *state = mob._findSensorState())
-            state->mLookedAt.reset();
+        entity.remove<LookedAtComponent>();
         return;
     }
 
-    auto &current = mob._sensorState().mLookedAt;
-    if (!current || current->mSource != source->mJson) {
-        current.emplace();
+    auto *current = entity.try_get<LookedAtComponent>();
+    if (current == nullptr || current->mSource != source->mJson) {
+        current = &entity.emplace_or_replace<LookedAtComponent>();
         current->mSource = source->mJson;
     }
 
@@ -131,9 +134,9 @@ void LookedAtSensor::tick(ServerNetworkHandler &owner, MobActor &mob) {
             mob.setTarget(owner, looker->getRuntimeId());
 
         // targeting can transfer the mob and move the sensor state to another registry
-        if (auto *state = mob._findSensorState(); state != nullptr && state->mLookedAt
-                                                && state->mLookedAt->mSource == source->mJson)
-            state->mLookedAt->mStopped = sensor.mSetTarget == LookedAt::SetTarget::OnceAndStop;
+        auto *state = mob._entity().try_get<LookedAtComponent>();
+        if (state != nullptr && state->mSource == source->mJson)
+            state->mStopped = sensor.mSetTarget == LookedAt::SetTarget::OnceAndStop;
     }
 
     EntityEvents::fireTrigger(owner, mob, sensor.mLookedAtEvent, looker);

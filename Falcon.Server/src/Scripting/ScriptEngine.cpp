@@ -1,4 +1,5 @@
 #include "Scripting/ScriptEngine.h"
+#include "World/Inventory/VirtualContainer.h"
 
 #include <algorithm>
 
@@ -1016,7 +1017,7 @@ void ScriptEngine::onCustomBlockRandomTick(Level &level, const std::string &bloc
                    [&](ScriptApi &api, JSValue event) { api.fillBlockEvent(event, level, position); });
 }
 
-// every pack's onNamedTick sees the event; isName answers only for the one that scheduled it
+// every pack's onNamedTick sees the event; isMine answers only for the one that scheduled it
 void ScriptEngine::onCustomBlockNamedTick(Level &level, const Vector3i &position, const BlockState &state,
                                           const std::string &eventNamespace, const std::string &eventName) {
     const CustomBlockDefinition *block = CustomContentRegistry::getInstance().findBlock(state.mName);
@@ -1467,6 +1468,20 @@ void ScriptEngine::onItemStopUse(ServerPlayer &player, const ItemStack &used, in
         JS_SetPropertyStr(ctx, event, "source", api.makePlayer(player));
         JS_SetPropertyStr(ctx, event, "useDuration", JS_NewInt32(ctx, useDuration < 0 ? 0 : useDuration));
     };
+    if (released && !used.isAir() && used.mDefinition != nullptr) {
+        // item custom components hear it before the world after events
+        const CustomItemDefinition *item =
+                CustomContentRegistry::getInstance().findItem(used.mDefinition->getIdentifier());
+        if (item != nullptr)
+            _fireComponent(false, item->mCustomComponents, "onReleaseUse", "ItemComponentReleaseUseEvent",
+                           [&](ScriptApi &api, JSValue event) {
+                               JSContext *ctx = api.context();
+                               JS_SetPropertyStr(ctx, event, "itemStack", api.makeItem(used));
+                               JS_SetPropertyStr(ctx, event, "remainingUseDuration",
+                                                 JS_NewInt32(ctx, useDuration < 0 ? 0 : useDuration));
+                               JS_SetPropertyStr(ctx, event, "source", api.makePlayer(player));
+                           });
+    }
     if (released)
         _emit("after.itemReleaseUse", "WorldAfterEvents.itemReleaseUse", false, fill);
     _emit("after.itemStopUse", "WorldAfterEvents.itemStopUse", false, fill);
@@ -1708,20 +1723,6 @@ bool ScriptEngine::beforePlayerInteractWithEntity(ServerPlayer &player, Actor &t
                  });
 }
 
-bool ScriptEngine::beforePlayerItemAttackEntity(ServerPlayer &player, Actor &target, const Vector3f *aim) {
-    return _emit("before.playerItemAttackEntity", "WorldBeforeEvents.playerItemAttackEntity", true,
-                 [&](ScriptApi &api, JSValue event) {
-                     JSContext *ctx = api.context();
-                     JS_SetPropertyStr(ctx, event, "player", api.makePlayer(player));
-                     JS_SetPropertyStr(ctx, event, "target", api.makeEntity(target));
-                     const ItemStack &held = player.getInventory().getItemInHand();
-                     if (!held.isAir() && held.mDefinition != nullptr)
-                         JS_SetPropertyStr(ctx, event, "itemStack", api.makeItem(held));
-                     if (aim != nullptr)
-                         JS_SetPropertyStr(ctx, event, "aimDirection", vector3(ctx, aim->x, aim->y, aim->z));
-                 });
-}
-
 void ScriptEngine::onPlayerUseNameTag(ServerPlayer &player, Actor &named, const std::string &newName,
                                       const std::string &previousName) {
     _emit("after.playerUseNameTag", "WorldAfterEvents.playerUseNameTag", false, [&](ScriptApi &api, JSValue event) {
@@ -1850,10 +1851,13 @@ void ScriptEngine::onPlayerGameModeChange(ServerPlayer &player, int32_t fromGame
 }
 
 void ScriptEngine::onPlayerDimensionChange(ServerPlayer &player, const Level &from, const Vector3f &fromLocation,
-                                           const Level &to, const Vector3f &toLocation) {
+                                           const Level &to, const Vector3f &toLocation, DimensionChangeCause cause) {
+    static const char *const SOURCES[] = {"Portal", "TeleportCommand", "PlayerRespawn", "Unknown"};
     _emit("after.playerDimensionChange", "WorldAfterEvents.playerDimensionChange", false,
           [&](ScriptApi &api, JSValue event) {
               JSContext *ctx = api.context();
+              if (api.surface().has("PlayerDimensionChangeAfterEvent.source"))
+                  JS_SetPropertyStr(ctx, event, "source", JS_NewString(ctx, SOURCES[(size_t) cause]));
               JS_SetPropertyStr(ctx, event, "player", api.makePlayer(player));
               JS_SetPropertyStr(ctx, event, "fromDimension", api.makeDimension(from));
               JS_SetPropertyStr(ctx, event, "fromLocation",
@@ -1861,6 +1865,72 @@ void ScriptEngine::onPlayerDimensionChange(ServerPlayer &player, const Level &fr
               JS_SetPropertyStr(ctx, event, "toDimension", api.makeDimension(to));
               JS_SetPropertyStr(ctx, event, "toLocation", vector3(ctx, toLocation.x, toLocation.y, toLocation.z));
           });
+}
+
+void ScriptEngine::onPortalActivate(const Level &level, const Vector3i &position, ServerPlayer *player) {
+    _emit("after.portalActivate", "WorldAfterEvents.portalActivate", false, [&](ScriptApi &api, JSValue event) {
+        JSContext *ctx = api.context();
+        JS_SetPropertyStr(ctx, event, "dimension", api.makeDimension(level));
+        JS_SetPropertyStr(ctx, event, "location",
+                          vector3(ctx, (float) position.x, (float) position.y, (float) position.z));
+        if (player != nullptr)
+            JS_SetPropertyStr(ctx, event, "player", api.makePlayer(*player));
+    });
+}
+
+void ScriptEngine::onVirtualContainerItemChange(ServerPlayer &player,
+                                                const std::shared_ptr<VirtualContainer> &container, int slot,
+                                                const ItemStack &before, const ItemStack &after) {
+    for (std::unique_ptr<ScriptApi> &api: mApis) {
+        if (api.get() != container->getOwner() || !api->hasSubscribers("after.virtualContainerItemChange"))
+            continue;
+        _arm();
+        JSContext *ctx = api->context();
+        JSValue event = api->makeEvent("WorldAfterEvents.virtualContainerItemChange");
+        JS_SetPropertyStr(ctx, event, "container", api->virtualContainerObject(container));
+        JS_SetPropertyStr(ctx, event, "player", api->makePlayer(player));
+        JS_SetPropertyStr(ctx, event, "slot", JS_NewInt32(ctx, slot));
+        if (!before.isAir() && before.mDefinition != nullptr)
+            JS_SetPropertyStr(ctx, event, "beforeItemStack", api->makeItem(before));
+        if (!after.isAir() && after.mDefinition != nullptr)
+            JS_SetPropertyStr(ctx, event, "itemStack", api->makeItem(after));
+        ScriptApi &owner = *api;
+        api->emitFiltered("after.virtualContainerItemChange", event,
+                          [&](JSValueConst options) { return owner.acceptsVirtualContainer(options, *container); });
+        _pumpJobs();
+    }
+}
+
+void ScriptEngine::onVirtualContainerClose(ServerPlayer &player, const std::shared_ptr<VirtualContainer> &container,
+                                           VirtualContainerCloseReason reason) {
+    static const char *const REASONS[] = {"PlayerClosed",     "PlayerDied",   "PlayerLeft",
+                                          "PlayerSpectating", "ServerClosed", "UserBusy"};
+    for (std::unique_ptr<ScriptApi> &api: mApis) {
+        if (api.get() != container->getOwner())
+            continue;
+        if (api->hasSubscribers("after.virtualContainerClose")) {
+            _arm();
+            JSContext *ctx = api->context();
+            JSValue event = api->makeEvent("WorldAfterEvents.virtualContainerClose");
+            JS_SetPropertyStr(ctx, event, "container", api->virtualContainerObject(container));
+            JSValue items = JS_NewArray(ctx);
+            for (int slot = 0; slot < container->getContainerSize(); ++slot) {
+                const ItemStack &item = container->getContainerItem(slot);
+                JS_SetPropertyUint32(ctx, items, (uint32_t) slot,
+                                     item.isAir() || item.mDefinition == nullptr ? JS_UNDEFINED : api->makeItem(item));
+            }
+            JS_SetPropertyStr(ctx, event, "items", items);
+            JS_SetPropertyStr(ctx, event, "player", api->makePlayer(player));
+            JS_SetPropertyStr(ctx, event, "reason", JS_NewString(ctx, REASONS[(size_t) reason]));
+            ScriptApi &owner = *api;
+            api->emitFiltered("after.virtualContainerClose", event,
+                              [&](JSValueConst options) { return owner.acceptsVirtualContainer(options, *container); });
+            _pumpJobs();
+        }
+        // no screen shows it any more: its events no longer need the object the pack opened it with
+        if (mHost != nullptr && mHost->getVirtualContainerViewers(*container).empty())
+            api->forgetVirtualContainer(container.get());
+    }
 }
 
 void ScriptEngine::onPlayerEmote(ServerPlayer &player, const std::string &personaPieceId) {
