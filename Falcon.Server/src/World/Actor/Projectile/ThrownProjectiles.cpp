@@ -37,8 +37,6 @@ namespace {
     // LevelEvent ParticlesTeleport where the pearl lands, SoundTeleport where the thrower leaves and arrives
     const int32_t LEVEL_EVENT_PARTICLES_TELEPORT = 2013;
     const int32_t LEVEL_EVENT_SOUND_TELEPORT = 1032;
-    const float WIND_CHARGE_FACE_OFFSET = 0.25f;
-    const float WIND_CHARGE_HALF_BLOCK = 0.5f;
     const char *const BREEZE_WIND_CHARGE = "minecraft:breeze_wind_charge_projectile";
     const char *const BREEZE_WIND_CHARGE_PARTICLE = "minecraft:breeze_wind_explosion_emitter";
     const char *const BREEZE_WIND_CHARGE_SOUND = "breeze_wind_charge.burst";
@@ -206,25 +204,9 @@ bool WindChargeActor::onHit(ServerNetworkHandler &owner, const Vector3f &hitPosi
     if (hitPlayer != nullptr) {
         _hitTarget(owner, hitPosition, *hitPlayer);
         _burst(owner, getPosition());
-        return true;
+    } else {
+        _burst(owner, hitPosition);
     }
-
-    // a block hit bursts a quarter block out of the face it struck; hitPosition is the block's middle: a burst
-    // left inside the block reaches no actor
-    const Vector3f motion = getMotion();
-    const float ax = std::fabs(motion.x);
-    const float ay = std::fabs(motion.y);
-    const float az = std::fabs(motion.z);
-    Vector3f out;
-    if (ax >= ay && ax >= az)
-        out.x = motion.x > 0.0f ? -1.0f : 1.0f;
-    else if (ay >= az)
-        out.y = motion.y > 0.0f ? -1.0f : 1.0f;
-    else
-        out.z = motion.z > 0.0f ? -1.0f : 1.0f;
-    const float offset = WIND_CHARGE_HALF_BLOCK + WIND_CHARGE_FACE_OFFSET;
-    _burst(owner,
-           Vector3f(hitPosition.x + out.x * offset, hitPosition.y + out.y * offset, hitPosition.z + out.z * offset));
     return true;
 }
 

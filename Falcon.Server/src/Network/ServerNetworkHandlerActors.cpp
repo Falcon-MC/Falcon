@@ -32,6 +32,7 @@
 #include "World/Actor/Misc/PaintingActor.h"
 #include "World/Level/Block/BlockClip.h"
 #include "World/Level/Block/BlockShape.h"
+#include "World/Level/Block/Components/PlacementOrientation.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "Server/Commands/ExecuteCommandOrigin.h"
 #include "Server/Commands/ServerCommandOrigin.h"
@@ -2518,7 +2519,10 @@ void ServerNetworkHandler::tickActors() {
             }
 
             BlockClipHit blockHit;
-            const bool struckBlock = actor.getLifetimeTicks() > 1
+            // a wind charge can travel from the player's hand into the floor in its first tick
+            const bool canHitBlock = actor.getLifetimeTicks() > 1
+                                     || dynamic_cast<const WindChargeActor *>(&actor) != nullptr;
+            const bool struckBlock = canHitBlock
                                      && BlockClip::clip(level, previousPosition, position, &actor, blockHit,
                                                         settings.mHitWater);
 
@@ -2723,7 +2727,16 @@ void ServerNetworkHandler::tickActors() {
                     continue;
                 }
 
-                if (!onThrownProjectileHit(actor, hitPosition, nullptr))
+                Vector3f effectPosition = hitPosition;
+                if (dynamic_cast<const WindChargeActor *>(&actor) != nullptr) {
+                    // a burst starts outside the struck face so the block does not shield nearby actors
+                    constexpr float FACE_OFFSET = 0.25f;
+                    const Vector3i normal = PlacementOrientation::faceOffset(blockHit.mFace);
+                    effectPosition.x += normal.x * FACE_OFFSET;
+                    effectPosition.y += normal.y * FACE_OFFSET;
+                    effectPosition.z += normal.z * FACE_OFFSET;
+                }
+                if (!onThrownProjectileHit(actor, effectPosition, nullptr))
                     mScriptEngine.onProjectileHitBlock(actor, hitBlock.x, hitBlock.y, hitBlock.z, previousPosition,
                                                        hitPosition);
 
