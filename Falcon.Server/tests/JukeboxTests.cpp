@@ -1,4 +1,5 @@
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/Actor/ChestBlockActor.h"
@@ -102,6 +103,34 @@ namespace {
 
         player.getInventory().setItemInHand(item(server, "minecraft:diamond"));
         require(!block.onInteract(server, player, JUKEBOX, state), "a diamond went into the jukebox");
+    }
+
+    void checkStopSound(ServerNetworkHandler &server, Level &level) {
+        level.setOwner(&server);
+        const Vector3i position(6, 100, 4);
+        level.setBlock(position, BlockState("minecraft:jukebox"), false);
+        JukeboxBlockActor &jukebox = level.getBlockActors().getOrCreate<JukeboxBlockActor>(position);
+        size_t stops = 0;
+        auto &sound = server.getEventBus().before().mWorldSound;
+        const uint32_t listener = sound.subscribe([&](WorldEffectBeforeEvent &event) {
+            const auto *packet = dynamic_cast<const LevelSoundEventPacket *>(&event.mPacket);
+            if (packet == nullptr || packet->mSound != "record.null")
+                return;
+            require(packet->mPosition.x == 6.5f && packet->mPosition.y == 100.5f && packet->mPosition.z == 4.5f,
+                    "the stop sound was sent from the wrong jukebox position");
+            ++stops;
+        });
+
+        jukebox.setRecord(item(server, "minecraft:music_disc_cat"), true);
+        jukebox.play(server);
+        jukebox.eject(server);
+        const size_t afterEject = stops;
+        jukebox.setRecord(item(server, "minecraft:music_disc_cat"), true);
+        jukebox.play(server);
+        level.setBlock(position, BlockState("minecraft:air"), false);
+        sound.unsubscribe(listener);
+        require(afterEject == 1, "ejecting a disc sent no stop sound");
+        require(stops == 2, "removing a playing jukebox sent no stop sound");
     }
 
     void checkSongEnd(ServerNetworkHandler &server, Level &level) {
@@ -242,6 +271,7 @@ int main() {
         checkSongs(server);
         checkIglooLoot(server);
         checkPlayer(server, level, *block);
+        checkStopSound(server, level);
         checkSongEnd(server, level);
         checkHopper(server, level);
         checkPlaylist(server, level);

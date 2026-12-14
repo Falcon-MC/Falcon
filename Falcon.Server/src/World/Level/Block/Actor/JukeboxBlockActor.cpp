@@ -1,5 +1,6 @@
 #include "World/Level/Block/Actor/JukeboxBlockActor.h"
 
+#include "Core/Math/VectorMath.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandler.h"
@@ -133,7 +134,7 @@ bool JukeboxBlockActor::canTakeFromSlot(int slot) const {
 }
 
 void JukeboxBlockActor::setRecord(ItemStack record, bool play) {
-    const bool wasPlaying = isPlaying();
+    const bool wasPlaying = isPlaying() || mPending == Pending::Stop;
     if (!record.isAir())
         record.mCount = 1;
     mRecord = std::move(record);
@@ -160,16 +161,12 @@ void JukeboxBlockActor::play(ServerNetworkHandler &owner) {
     mTicksPlaying = 0;
     mSecondTicks = 0;
     const BlockState state = mLevel->getBlockState(mPosition.x, mPosition.y, mPosition.z);
-    owner.playBlockSound(*mLevel, soundOf(*song),
-                         Vector3f((float) mPosition.x + 0.5f, (float) mPosition.y + 0.5f, (float) mPosition.z + 0.5f),
-                         state.getHash());
+    owner.playBlockSound(*mLevel, soundOf(*song), VectorMath::centerOf(mPosition), state.getHash());
     _changed(owner);
 }
 
-// no sound of its own: the client stops the disc when FinishedRecording comes back set
 void JukeboxBlockActor::stop(ServerNetworkHandler &owner) {
-    mPending = Pending::None;
-    mFinishedRecording = true;
+    _stopSound(owner);
     _changed(owner);
 }
 
@@ -288,9 +285,17 @@ void JukeboxBlockActor::onRemoved() {
     ServerNetworkHandler *owner = mLevel == nullptr ? nullptr : mLevel->getOwner();
     if (owner == nullptr)
         return;
+    _stopSound(*owner);
     _drop(*owner);
-    mFinishedRecording = true;
     RedstoneSystem::updateAroundRedstone(*owner, *mLevel, mPosition);
+}
+
+void JukeboxBlockActor::_stopSound(ServerNetworkHandler &owner) {
+    const bool wasPlaying = isPlaying() || mPending == Pending::Stop;
+    mPending = Pending::None;
+    mFinishedRecording = true;
+    if (mLevel != nullptr && wasPlaying)
+        owner.playLevelSound(*mLevel, "record.null", VectorMath::centerOf(mPosition));
 }
 
 void JukeboxBlockActor::_changed(ServerNetworkHandler &owner) {
