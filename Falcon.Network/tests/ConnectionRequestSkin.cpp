@@ -1,6 +1,10 @@
 #include "Network/ConnectionRequest.h"
 #include "Core/Debug/BedrockLog.h"
 #include "Core/Debug/ContentLogEndPoint.h"
+#include "Network/Crypto/Jwt.h"
+#include "Network/Crypto/KeyPair.h"
+#include "Protocol/Codec/ProtocolCodec.h"
+#include "Protocol/Packets/LoginPacket.h"
 
 #include <openssl/evp.h>
 
@@ -19,6 +23,76 @@ namespace {
         std::vector<unsigned char> out(4 * ((value.size() + 2) / 3) + 1);
         const int length = EVP_EncodeBlock(out.data(), (const unsigned char *) value.data(), (int) value.size());
         return std::string((const char *) out.data(), (size_t) length);
+    }
+
+    void largeLoginSkin() {
+        const auto key = KeyPair::generate();
+        require(key != nullptr, "could not generate a test signing key");
+        const std::string texture = base64(std::string(128 * 128 * 4, char(255)));
+        const std::string cape = base64(std::string(64 * 32 * 4, char(255)));
+        const std::string animation = "{\"ImageWidth\":128,\"ImageHeight\":128,\"Image\":\""
+                                      + texture + "\",\"Type\":1,\"Frames\":1,\"AnimationExpression\":0}";
+        std::string clientData = "{\"ThirdPartyName\":\"fixture\",\"SkinId\":\"animated\","
+                                 "\"SkinImageWidth\":128,\"SkinImageHeight\":128,\"SkinData\":\""
+                                 + texture + "\",\"CapeImageWidth\":64,\"CapeImageHeight\":32,"
+                                 "\"CapeData\":\"" + cape + "\",\"AnimatedImageData\":[";
+        const size_t animationCount = 12;
+        clientData += animation;
+        for (size_t i = 1; i < animationCount; ++i)
+            clientData += "," + animation;
+        clientData += "]}";
+
+        BlockDefinitionRegistry blocks;
+        ItemDefinitionRegistry items;
+        PacketCodecContext context(blocks, items);
+        LoginPacket written;
+        written.mProtocolVersion = context.getCodec().getProtocolVersion();
+        written.mAuthJwt = R"({"AuthenticationType":2})";
+        written.mClientJwt = Jwt::sign(clientData, *key);
+        require(written.mClientJwt.size() > EncodingSettings::getDefault().mMaxByteArraySize,
+                "fixture did not exceed the general byte array limit");
+
+        BinaryStream bytes;
+        written.write(bytes, context);
+        ReadOnlyBinaryStream input(bytes.getBuffer());
+        LoginPacket packet;
+        packet.read(input, context);
+        require(input.feof() && packet.mAuthJwt == written.mAuthJwt
+                        && packet.mClientJwt == written.mClientJwt,
+                "the login lost appearance or authentication data");
+
+        ConnectionRequest request;
+        require(request.parse(packet.mAuthJwt, packet.mClientJwt), "could not parse the signed fixture");
+        const SerializedSkin &skin = request.getSkin();
+        require(skin.mSkinData.mWidth == 128 && skin.mSkinData.mData.size() == 128 * 128 * 4
+                        && skin.mCapeData.mData.size() == 64 * 32 * 4
+                        && skin.mAnimations.size() == animationCount,
+                "the login lost the skin, cape or animation images");
+
+        const auto readFails = [&context](const std::string &body) {
+            ReadOnlyBinaryStream input(body);
+            LoginPacket packet;
+            try {
+                packet.read(input, context);
+            } catch (const BinaryDataException &) {
+                return true;
+            }
+            return false;
+        };
+        require(readFails(bytes.getBuffer().substr(0, bytes.getBuffer().size() - 1)),
+                "a truncated appearance was accepted");
+
+        LoginPacket oversized = written;
+        oversized.mAuthJwt.resize(EncodingSettings::getDefault().mMaxByteArraySize + 1);
+        BinaryStream oversizedAuth;
+        oversized.write(oversizedAuth, context);
+        require(readFails(oversizedAuth.getBuffer()), "the authentication data exceeded its limit");
+
+        oversized.mAuthJwt = written.mAuthJwt;
+        oversized.mClientJwt.resize(4 * 1024 * 1024 + 1);
+        BinaryStream oversizedAppearance;
+        oversized.write(oversizedAppearance, context);
+        require(readFails(oversizedAppearance.getBuffer()), "the login request exceeded its limit");
     }
 }
 
@@ -62,6 +136,7 @@ int main() {
         require(flooded.getSkin().mAnimations.size() == 32 && flooded.getSkin().mPersonaPieces.size() == 128,
                 "a login filled the skin with unbounded entries");
 
+        largeLoginSkin();
         LOG_INFO(LogAreaID::Network, "Login skin tests passed");
     } catch (const std::exception &error) {
         LOG_ERROR(LogAreaID::Network, "Login skin test failed: %s", error.what());
