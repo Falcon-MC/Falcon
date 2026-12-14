@@ -42,7 +42,6 @@ public:
     // a song saved while playing goes on where it was
     void loadNbt(const Tag &data, const PacketCodecContext &context) override;
 
-    // the client starts or stops the disc from FinishedRecording
     Tag getSpawnCompound() const override;
 
     Container *getContainer() override {
@@ -100,6 +99,8 @@ private:
     enum class Pending : uint8_t { None, Play, Stop };
 
     void _changed(ServerNetworkHandler &owner);
+
+    void _stopSound(ServerNetworkHandler &owner);
 
     void _drop(ServerNetworkHandler &owner);
 
