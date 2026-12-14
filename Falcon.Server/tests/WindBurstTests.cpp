@@ -4,6 +4,7 @@
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Projectile/ProjectileActor.h"
 #include "World/Actor/Projectile/ProjectileReflection.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/GameRules.h"
 #include "World/Level/Level.h"
@@ -112,8 +113,28 @@ namespace {
                 &arena.spawn("minecraft:wind_charge_projectile", Vector3f(4.6f, 100.5f, 0.5f)));
         require(charge != nullptr, "the wind charge is not a WindChargeActor");
         charge->setMotion(Vector3f(1.5f, 0.0f, 0.0f));
-        charge->onHit(arena.mOwner, Vector3f(5.5f, 100.5f, 0.5f), nullptr);
+        charge->setProjectile(true);
+        arena.mOwner.tickActors();
         require(pig.getMotion().x < 0.0f, "a charge striking a wall did not push the pig beside it");
+    }
+
+    void floorHitOnLaunch() {
+        Arena arena;
+        const NetworkIdentifier id;
+        ServerPlayer &player = arena.mOwner.getPlayers().try_emplace(id, id, 42).first->second;
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.moveToLevel(arena.mLevel);
+        player.setPosition(Vector3f(0.5f, 100.0f, 0.5f));
+        player.setRotation(Vector3f(90.0f, 0.0f, 0.0f));
+        arena.mLevel.setBlock(Vector3i(0, 99, 0), BlockState("minecraft:stone"), false);
+
+        ServerActor *charge = arena.mOwner.spawnProjectile(player, "minecraft:wind_charge_projectile", 1.5f,
+                                                           ServerNetworkHandler::THROWN_PROJECTILE_DROP);
+        require(charge != nullptr, "the wind charge did not launch");
+        const int64_t uniqueId = charge->getUniqueId();
+        arena.mOwner.tickActors();
+        require(arena.mOwner.getActors().count(uniqueId) == 0, "the charge went through the floor on launch");
+        require(player.getMotion().y > 0.9f, "the floor burst did not launch the player upward");
     }
 
     void toggles() {
@@ -183,6 +204,7 @@ int main() {
         impacts();
         pushes();
         blockHits();
+        floorHitOnLaunch();
         tntIsPushedFromItsFeet();
         toggles();
         reflections();
