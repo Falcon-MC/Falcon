@@ -21,6 +21,8 @@ namespace {
     const size_t MAX_DOCUMENT_SHAPE = 8 * 1024;
     const size_t MAX_HEADER = 256;
     const size_t MAX_KEY = 64;
+    const size_t MAX_ASSOCIATION = 512;
+    const size_t MAX_CHECKS = 64;
     // what the service reads at most about one client: a question that would grow past it is replaced
     const size_t MAX_EVIDENCE = 32 * 1024;
     // a flood of connections must not grow a queue of questions
@@ -28,7 +30,7 @@ namespace {
 
     // evidence is a run of sections: what it is, three bytes of length, the bytes
     enum class Section : unsigned char { TransportTranscript = 1, Offer = 2, JoinRequest = 3, Batches = 4, Candidates = 5, Channels = 6,
-                                       LoginShape = 7, IdentityShape = 8 };
+                                       LoginShape = 7, IdentityShape = 8, Association = 9, Checks = 10 };
 
     void append(std::string &evidence, Section section, const std::string &bytes) {
         evidence.push_back((char) section);
@@ -57,8 +59,8 @@ namespace {
         return dot == std::string::npos ? std::string() : ConnectionRequest::decodeBase64Url(jwt.substr(0, dot));
     }
 
-    // the value of the offer's a=identity line as it was written, empty without one
-    std::string identityLine(const std::string &offer) {
+    // the value of the first offer line starting with prefix, as it was written; empty without one
+    std::string offerValue(const std::string &offer, const char *prefix) {
         size_t start = 0;
         while (start < offer.size()) {
             size_t end = offer.find('\n', start);
@@ -68,8 +70,8 @@ namespace {
             start = end + 1;
             if (!line.empty() && line.back() == '\r')
                 line.pop_back();
-            if (startsWith(line, "a=identity:"))
-                return line.substr(std::strlen("a=identity:"));
+            if (startsWith(line, prefix))
+                return line.substr(std::strlen(prefix));
         }
         return std::string();
     }
@@ -77,7 +79,7 @@ namespace {
     // the identity assertion as shapes: its envelope, the assertion inside, and the header of the signature
     // over the fingerprints, which names an algorithm and nothing else
     std::string identityShapes(const std::string &offer) {
-        const std::string line = identityLine(offer);
+        const std::string line = offerValue(offer, "a=identity:");
         if (line.empty())
             return std::string();
         const std::string envelope = ConnectionRequest::decodeBase64Url(line);
@@ -214,6 +216,15 @@ ClientAttestation::~ClientAttestation() {
 }
 
 void ClientAttestation::inspect(const nethernet::Connection &connection) {
+    // read before the transcript is taken: taking it forgets the session
+    std::string association(MAX_ASSOCIATION, '\0');
+    association.resize(falcon_transport_take_association(connection.getRemoteFingerprint().c_str(),
+                                                         reinterpret_cast<unsigned char *>(&association[0]),
+                                                         association.size()));
+    std::string checks(MAX_CHECKS, '\0');
+    checks.resize(falcon_transport_take_checks(offerValue(connection.getRemoteOffer(), "a=ice-ufrag:").c_str(),
+                                               reinterpret_cast<unsigned char *>(&checks[0]), checks.size()));
+
     std::string transcript(MAX_TRANSCRIPT, '\0');
     transcript.resize(falcon_transport_take(connection.getRemoteFingerprint().c_str(),
                                             reinterpret_cast<unsigned char *>(&transcript[0]), transcript.size()));
@@ -227,6 +238,10 @@ void ClientAttestation::inspect(const nethernet::Connection &connection) {
     const std::string identity = identityShapes(connection.getRemoteOffer());
     if (!identity.empty())
         append(evidence, Section::IdentityShape, identity);
+    if (!association.empty())
+        append(evidence, Section::Association, association);
+    if (!checks.empty())
+        append(evidence, Section::Checks, checks);
     _ask(connection.getNetworkIdentifier(), std::move(evidence));
 }
 
