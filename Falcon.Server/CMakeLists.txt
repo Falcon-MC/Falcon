@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.18)
 project(Falcon.Server LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -223,8 +223,17 @@ if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
 else()
     target_link_libraries(FalconTransportTranscript PUBLIC OpenSSL::SSL OpenSSL::Crypto)
 endif()
-target_compile_definitions(datachannel-static PRIVATE SSL_CTX_set_info_callback=falcon_transport_install)
+target_compile_definitions(datachannel-static PRIVATE SSL_CTX_set_info_callback=falcon_transport_install
+        SSL_read=falcon_transport_read)
 target_link_libraries(datachannel-static PUBLIC FalconTransportTranscript)
+# the ICE library receives every datagram in these three files: they call the receive through this library,
+# which keeps the connectivity checks a peer sent
+get_target_property(FALCON_JUICE_SOURCE_DIR juice-static SOURCE_DIR)
+set_property(SOURCE "${FALCON_JUICE_SOURCE_DIR}/src/conn_thread.c" "${FALCON_JUICE_SOURCE_DIR}/src/conn_mux.c"
+        "${FALCON_JUICE_SOURCE_DIR}/src/conn_poll.c" TARGET_DIRECTORY juice-static
+        APPEND PROPERTY COMPILE_DEFINITIONS udp_recvfrom=falcon_juice_recvfrom)
+target_link_libraries(juice-static PUBLIC FalconTransportTranscript)
+target_link_libraries(FalconTransportTranscript PUBLIC juice-static)
 target_link_libraries(FalconCore PUBLIC FalconTransportTranscript)
 
 option(FALCON_BUILD_SERVER_EXECUTABLE "Build the dedicated server executable" ON)
