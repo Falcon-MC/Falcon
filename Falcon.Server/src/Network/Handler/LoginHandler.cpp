@@ -26,6 +26,7 @@
 #include "World/Item/ItemNetworkIdTable.h"
 #include "World/Item/VanillaItems.h"
 #include "World/Level/Level.h"
+#include "Network/ClientAttestation.h"
 #include "Network/ConnectionRequest.h"
 #include "Network/Crypto/EncryptionHandshake.h"
 #include "Network/Crypto/KeyPair.h"
@@ -367,6 +368,9 @@ void LoginHandler::handleLogin(ServerNetworkHandler &owner, const NetworkIdentif
         owner.erasePlayer(id);
         return;
     }
+
+    if (!owner.getProperties().getAllowUnofficialClients())
+        ClientAttestation::getInstance().inspectLogin(id, packet.mAuthJwt, packet.mClientJwt);
 
     auto pending = std::make_shared<PendingPlayerLogin>();
     pending->mSigned = verifier.isSigned();
