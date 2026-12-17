@@ -145,6 +145,28 @@ public:
         mSessionInspected = true;
     }
 
+    // what the client did around its join, kept until it is reported
+    struct JoinTraits {
+        int64_t mInitializedTick = 0;
+        int64_t mEquipmentTick = 0;
+        int64_t mEmoteListTick = 0;
+        // when it said it was ready: something in its main hand or a hotbar slot other than the first
+        bool mHandSetWhenReady = false;
+        bool mSkinHasEmotes = false;
+        bool mSawJoinLoadingScreen = false;
+        // loading screens started for a dimension change sent and not yet reported, and the id it carried
+        uint8_t mPendingLoadingScreens = 0;
+        int32_t mLoadingScreenId = 0;
+        int32_t mNextLoadingScreenId = 0;
+        uint8_t mUnmatchedLoadingScreens = 0;
+        uint8_t mLoadingScreensWithoutId = 0;
+        bool mInspected = false;
+    };
+
+    JoinTraits &getJoinTraits() {
+        return mJoinTraits;
+    }
+
     // chosen from the announced version, fixed for the session
     const std::shared_ptr<const ProtocolCodec> &getCodec() const {
         return mCodec;
@@ -1553,6 +1575,7 @@ private:
     int64_t mLastActiveTick = 0;
     int64_t mLoggedInTick = 0;
     bool mSessionInspected = false;
+    JoinTraits mJoinTraits;
     Vector3f mLastInputRotation;
     int64_t mFirstPlayed = 0;
     bool mIsOp = false;

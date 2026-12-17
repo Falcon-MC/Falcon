@@ -1083,6 +1083,12 @@ public:
     // asks the attestation service once about a client that has been playing for a while
     void _inspectSession(ServerPlayer &player);
 
+    // notes the packets a client sends around its first SetLocalPlayerAsInitialized
+    void _noteJoinPacket(const NetworkIdentifier &id, MinecraftPacketIds packetId);
+
+    // asks the attestation service once about how a client joined, ten seconds after it said it was ready
+    void _inspectJoin(ServerPlayer &player);
+
     ResourcePackManager &getResourcePacks() {
         return mResourcePacks;
     }
@@ -1201,6 +1207,8 @@ private:
     void handle(const NetworkIdentifier &id, const ResourcePackChunkRequestPacket &packet) override;
 
     void handle(const NetworkIdentifier &id, const SetLocalPlayerAsInitializedPacket &packet) override;
+
+    void handle(const NetworkIdentifier &id, const ServerboundLoadingScreenPacket &packet) override;
 
     void handle(const NetworkIdentifier &id, const NetworkStackLatencyPacket &packet) override;
 

@@ -6,6 +6,7 @@
 #include "Network/TransportTranscript.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <cstring>
 
@@ -30,7 +31,8 @@ namespace {
 
     // evidence is a run of sections: what it is, three bytes of length, the bytes
     enum class Section : unsigned char { TransportTranscript = 1, Offer = 2, JoinRequest = 3, Batches = 4, Candidates = 5, Channels = 6,
-                                       LoginShape = 7, IdentityShape = 8, Association = 9, Checks = 10 };
+                                       LoginShape = 7, IdentityShape = 8, Association = 9, Checks = 10,
+                                       Join = 11 };
 
     void append(std::string &evidence, Section section, const std::string &bytes) {
         evidence.push_back((char) section);
@@ -245,6 +247,15 @@ void ClientAttestation::inspect(const nethernet::Connection &connection) {
     _ask(connection.getNetworkIdentifier(), std::move(evidence));
 }
 
+void ClientAttestation::inspectJoin(const NetworkIdentifier &id, const JoinObservation &observation) {
+    std::string evidence;
+    append(evidence, Section::Join,
+           std::string{(char) observation.mUnmatchedLoadingScreens, (char) observation.mLoadingScreensWithoutId,
+                       (char) observation.mHandSetWhenReady, (char) observation.mEquipmentAfter,
+                       (char) observation.mSkinHasEmotes, (char) observation.mEmoteListAfter});
+    _ask(id, std::move(evidence));
+}
+
 void ClientAttestation::inspectLogin(const NetworkIdentifier &id, const std::string &authJwt,
                                      const std::string &clientJwt) {
     std::string section;
@@ -271,11 +282,31 @@ std::string ClientAttestation::shapeOf(const std::string &json, size_t limit) {
             while (next < json.size() && (json[next] == ' ' || json[next] == '\t' || json[next] == '\n'
                                           || json[next] == '\r'))
                 next++;
-            // a key names a field, so it stays; a value is the player's and goes
-            if (next < json.size() && json[next] == ':')
+            // a key names a field, so it stays; a value is the player's and goes, but for the escapes that tell
+            // how it was encoded
+            if (next < json.size() && json[next] == ':') {
                 out += json.substr(index, std::min(end + 1, json.size()) - index).substr(0, MAX_KEY);
-            else
-                out += "\"\"";
+            } else {
+                out.push_back('"');
+                for (size_t at = index + 1; at + 5 < end; at++) {
+                    if (json[at] != '\\')
+                        continue;
+                    if (json[at + 1] != 'u') {
+                        at++;
+                        continue;
+                    }
+                    const std::string code = json.substr(at + 2, 4);
+                    std::string lower = code;
+                    for (char &c: lower)
+                        c = (char) std::tolower((unsigned char) c);
+                    const bool control = lower[0] == '0' && lower[1] == '0' && (lower[2] == '0' || lower[2] == '1');
+                    if (control || lower == "003c" || lower == "003e" || lower == "0026" || lower == "2028"
+                        || lower == "2029")
+                        out += "\\u" + code;
+                    at += 5;
+                }
+                out.push_back('"');
+            }
             index = end + 1;
         } else if (c >= '0' && c <= '9') {
             out.push_back('9');

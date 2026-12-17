@@ -434,8 +434,13 @@ void ServerNetworkHandler::_sendDimensionChange(ServerPlayer &player, DimensionT
     change.mDimension = Dimension::toId(dimension);
     change.mPosition = position;
     change.mRespawn = false;
-    change.mHasLoadingScreenId = false;
-    change.mLoadingScreenId = 0;
+    // the client reports the loading screen of this change under this id
+    ServerPlayer::JoinTraits &traits = player.getJoinTraits();
+    change.mHasLoadingScreenId = true;
+    change.mLoadingScreenId = ++traits.mNextLoadingScreenId;
+    traits.mLoadingScreenId = change.mLoadingScreenId;
+    if (traits.mPendingLoadingScreens < 255)
+        traits.mPendingLoadingScreens++;
     sendPacketTo(player.getNetworkIdentifier(), change);
 }
 
