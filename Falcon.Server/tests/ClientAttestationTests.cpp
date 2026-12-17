@@ -31,6 +31,11 @@ namespace {
         require(ClientAttestation::shapeOf(document, 1024) == "{\"b\":\"\",\"a\":[9,-9.99,true,null],\"c\": {\"d\":\"\"}}\n",
                 "the shape lost the layout or kept a value");
         require(ClientAttestation::shapeOf(document, 4) == "{\"b\"", "the shape went past its limit");
+        // only the escapes that tell an encoder apart stay, exactly as written
+        require(ClientAttestation::shapeOf("{\"x\":\"a\\u003cb\\u001f\\u00e9\\n\"}", 1024) == "{\"x\":\"\\u003c\\u001f\"}",
+                "an escape that tells the encoder was lost, or a character of the player kept");
+        require(ClientAttestation::shapeOf("{\"x\":\"a<b\\u001F\"}", 1024) == "{\"x\":\"\\u001F\"}",
+                "the case of a control escape was not kept");
 
         // an INIT ACK: common header, chunk header, fixed fields, then a state cookie, forward TSN supported
         // and supported extensions padded to four bytes

@@ -90,6 +90,7 @@
 #include "Protocol/Packets/ResourcePackDataInfoPacket.h"
 #include "Protocol/Packets/ResourcePackChunkDataPacket.h"
 #include "Protocol/Packets/ResourcePackChunkRequestPacket.h"
+#include "Protocol/Packets/ServerboundLoadingScreenPacket.h"
 #include "Protocol/Packets/SetLocalPlayerAsInitializedPacket.h"
 #include "Protocol/Packets/NetworkStackLatencyPacket.h"
 #include "Protocol/Packets/PlayerAuthInputPacket.h"
@@ -1307,8 +1308,10 @@ void ServerNetworkHandler::tick(bool paused) {
         const int failedCheck = unofficialClientsAllowed ? 0 : mClientProbes.tick(*this, entry.second, mCurrentTick);
         if (failedCheck != 0)
             unanswered.emplace_back(entry.first, failedCheck);
-        if (!unofficialClientsAllowed)
+        if (!unofficialClientsAllowed) {
             _inspectSession(entry.second);
+            _inspectJoin(entry.second);
+        }
         entry.second.getAcknowledgements().flush(*this, entry.first);
         if (entry.second.getAcknowledgements().hasTimedOut(mCurrentTick))
             timedOut.emplace_back(entry.first, entry.second.localize("falcon.disconnect.timedOut"));
@@ -1818,6 +1821,8 @@ void ServerNetworkHandler::onDataReceived(const NetworkIdentifier &id, const std
         }
         if (gate == LoginGate::Ignore)
             return;
+        if (!mProperties.getAllowUnofficialClients())
+            _noteJoinPacket(id, packetId);
 
         if (mSimulationPaused) {
             switch (packetId) {
@@ -2127,6 +2132,83 @@ void ServerNetworkHandler::_inspectSession(ServerPlayer &player) {
         return;
     player.setSessionInspected();
     ClientAttestation::getInstance().inspectSession(player.getNetworkIdentifier(), batches);
+}
+
+void ServerNetworkHandler::_noteJoinPacket(const NetworkIdentifier &id, MinecraftPacketIds packetId) {
+    ServerPlayer *player = _getPlayer(id);
+    if (player == nullptr)
+        return;
+    ServerPlayer::JoinTraits &traits = player->getJoinTraits();
+    if (traits.mInspected)
+        return;
+
+    switch (packetId) {
+        case MinecraftPacketIds::SetLocalPlayerAsInitialized:
+            if (traits.mInitializedTick == 0) {
+                traits.mInitializedTick = mCurrentTick;
+                const PlayerInventory &inventory = player->getInventory();
+                traits.mHandSetWhenReady = !inventory.getItemInHand().isAir() || inventory.getSelectedSlot() != 0;
+            }
+            break;
+        case MinecraftPacketIds::MobEquipment:
+            if (traits.mEquipmentTick == 0)
+                traits.mEquipmentTick = mCurrentTick;
+            break;
+        case MinecraftPacketIds::EmoteList:
+            if (traits.mEmoteListTick == 0)
+                traits.mEmoteListTick = mCurrentTick;
+            break;
+        default:
+            break;
+    }
+}
+
+void ServerNetworkHandler::handle(const NetworkIdentifier &id, const ServerboundLoadingScreenPacket &packet) {
+    ServerPlayer *player = _getPlayer(id);
+    if (player == nullptr || packet.mType != ServerboundLoadingScreenPacket::Type::StartLoadingScreen
+        || mProperties.getAllowUnofficialClients())
+        return;
+    ServerPlayer::JoinTraits &traits = player->getJoinTraits();
+    if (traits.mInspected)
+        return;
+
+    // the first loading screen is the join's own; every other one follows a dimension change this server sent,
+    // and reports the id that change carried
+    if (!traits.mSawJoinLoadingScreen) {
+        traits.mSawJoinLoadingScreen = true;
+    } else if (traits.mPendingLoadingScreens > 0) {
+        traits.mPendingLoadingScreens--;
+        if ((!packet.mHasLoadingScreenId || packet.mLoadingScreenId != traits.mLoadingScreenId)
+            && traits.mLoadingScreensWithoutId < 255)
+            traits.mLoadingScreensWithoutId++;
+    } else if (traits.mUnmatchedLoadingScreens < 255) {
+        traits.mUnmatchedLoadingScreens++;
+    }
+}
+
+void ServerNetworkHandler::_inspectJoin(ServerPlayer &player) {
+    // ten seconds after the client said it was ready: a client that joins for someone else only relays that
+    // player's own packets once the player has loaded
+    static const int64_t JOIN_TICKS = 200;
+    ServerPlayer::JoinTraits &traits = player.getJoinTraits();
+    if (traits.mInspected || traits.mInitializedTick == 0 || mCurrentTick - traits.mInitializedTick < JOIN_TICKS)
+        return;
+    traits.mInspected = true;
+
+    // ticks from SetLocalPlayerAsInitialized, 0 when the packet came first, 255 when it did not come
+    auto after = [&traits](int64_t tick) -> uint8_t {
+        if (tick == 0)
+            return 255;
+        return (uint8_t) std::max<int64_t>(0, std::min<int64_t>(254, tick - traits.mInitializedTick));
+    };
+    ClientAttestation::JoinObservation observation;
+    observation.mUnmatchedLoadingScreens = traits.mUnmatchedLoadingScreens;
+    observation.mLoadingScreensWithoutId = traits.mLoadingScreensWithoutId;
+    observation.mHandSetWhenReady = traits.mHandSetWhenReady;
+    observation.mEquipmentAfter = after(traits.mEquipmentTick);
+    observation.mSkinHasEmotes = traits.mSkinHasEmotes;
+    observation.mEmoteListAfter = after(traits.mEmoteListTick);
+    ClientAttestation::getInstance().inspectJoin(player.getNetworkIdentifier(), observation);
 }
 
 void ServerNetworkHandler::_rejectBadPacket(const NetworkIdentifier &id, const std::string &reason) {

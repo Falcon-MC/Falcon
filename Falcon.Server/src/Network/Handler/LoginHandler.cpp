@@ -412,6 +412,8 @@ void LoginHandler::handleLogin(ServerNetworkHandler &owner, const NetworkIdentif
     device.mGraphicsMode = ConnectionRequest::findJsonInt(clientData, "GraphicsMode", 1);
     device.mPlatformType = ConnectionRequest::findJsonInt(clientData, "PlatformType", 0);
     player.readSyncedClientOptions(request.getClientData());
+    player.getJoinTraits().mSkinHasEmotes =
+            request.getClientData().find("\"PieceType\":\"persona_emote\"") != std::string::npos;
 
     player.setPlayFabId(request.getPlayFabId());
     if (owner.getEventBus().before().mPlayerPreLogin.hasSubscribers())
