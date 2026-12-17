@@ -1,9 +1,11 @@
 #include "Network/ClientAttestation.h"
 
+#include "Network/ConnectionRequest.h"
 #include "Network/Http/HttpClient.h"
 #include "Network/NetherNet/NetherNetConnection.h"
 #include "Network/TransportTranscript.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 
@@ -16,11 +18,17 @@ namespace {
     const size_t MAX_OFFER = 12 * 1024;
     const size_t MAX_REQUEST = 2 * 1024;
     const size_t MAX_CANDIDATES = 2 * 1024;
+    const size_t MAX_DOCUMENT_SHAPE = 8 * 1024;
+    const size_t MAX_HEADER = 256;
+    const size_t MAX_KEY = 64;
+    // what the service reads at most about one client: a question that would grow past it is replaced
+    const size_t MAX_EVIDENCE = 32 * 1024;
     // a flood of connections must not grow a queue of questions
     const size_t MAX_QUESTIONS = 256;
 
     // evidence is a run of sections: what it is, three bytes of length, the bytes
-    enum class Section : unsigned char { TransportTranscript = 1, Offer = 2, JoinRequest = 3, Batches = 4, Candidates = 5, Channels = 6 };
+    enum class Section : unsigned char { TransportTranscript = 1, Offer = 2, JoinRequest = 3, Batches = 4, Candidates = 5, Channels = 6,
+                                       LoginShape = 7, IdentityShape = 8 };
 
     void append(std::string &evidence, Section section, const std::string &bytes) {
         evidence.push_back((char) section);
@@ -32,6 +40,55 @@ namespace {
 
     bool startsWith(const std::string &line, const char *prefix) {
         return line.compare(0, std::strlen(prefix), prefix) == 0;
+    }
+
+    // one document of a shape section: a letter, two bytes of length, the bytes
+    void appendDocument(std::string &section, char tag, const std::string &bytes) {
+        const size_t length = std::min<size_t>(bytes.size(), 0xffff);
+        section.push_back(tag);
+        section.push_back((char) ((length >> 8) & 255));
+        section.push_back((char) (length & 255));
+        section.append(bytes, 0, length);
+    }
+
+    // the part of a JWT before its first dot, decoded
+    std::string jwtHeader(const std::string &jwt) {
+        const size_t dot = jwt.find('.');
+        return dot == std::string::npos ? std::string() : ConnectionRequest::decodeBase64Url(jwt.substr(0, dot));
+    }
+
+    // the value of the offer's a=identity line as it was written, empty without one
+    std::string identityLine(const std::string &offer) {
+        size_t start = 0;
+        while (start < offer.size()) {
+            size_t end = offer.find('\n', start);
+            if (end == std::string::npos)
+                end = offer.size();
+            std::string line = offer.substr(start, end - start);
+            start = end + 1;
+            if (!line.empty() && line.back() == '\r')
+                line.pop_back();
+            if (startsWith(line, "a=identity:"))
+                return line.substr(std::strlen("a=identity:"));
+        }
+        return std::string();
+    }
+
+    // the identity assertion as shapes: its envelope, the assertion inside, and the header of the signature
+    // over the fingerprints, which names an algorithm and nothing else
+    std::string identityShapes(const std::string &offer) {
+        const std::string line = identityLine(offer);
+        if (line.empty())
+            return std::string();
+        const std::string envelope = ConnectionRequest::decodeBase64Url(line);
+        const std::string assertion = ConnectionRequest::findJsonString(envelope, "assertion");
+        const std::string fingerprints = ConnectionRequest::findJsonString(assertion, "fingerprints");
+
+        std::string section;
+        appendDocument(section, 'e', ClientAttestation::shapeOf(envelope, MAX_DOCUMENT_SHAPE));
+        appendDocument(section, 'a', ClientAttestation::shapeOf(assertion, MAX_DOCUMENT_SHAPE));
+        appendDocument(section, 'j', jwtHeader(fingerprints).substr(0, MAX_HEADER));
+        return section;
     }
 
     // a candidate as the client wrote it, its addresses replaced by their family
@@ -167,7 +224,53 @@ void ClientAttestation::inspect(const nethernet::Connection &connection) {
     append(evidence, Section::JoinRequest, withoutServerAddress(connection.getRemoteRequest()));
     append(evidence, Section::Candidates, candidatesWithoutAddresses(connection.getRemoteCandidates()));
     append(evidence, Section::Channels, connection.getRemoteChannels());
+    const std::string identity = identityShapes(connection.getRemoteOffer());
+    if (!identity.empty())
+        append(evidence, Section::IdentityShape, identity);
     _ask(connection.getNetworkIdentifier(), std::move(evidence));
+}
+
+void ClientAttestation::inspectLogin(const NetworkIdentifier &id, const std::string &authJwt,
+                                     const std::string &clientJwt) {
+    std::string section;
+    appendDocument(section, 'i', shapeOf(authJwt, MAX_DOCUMENT_SHAPE));
+    appendDocument(section, 'h', shapeOf(jwtHeader(clientJwt), MAX_DOCUMENT_SHAPE));
+    appendDocument(section, 'p', shapeOf(ConnectionRequest::readJwtPayload(clientJwt), MAX_DOCUMENT_SHAPE));
+
+    std::string evidence;
+    append(evidence, Section::LoginShape, section);
+    _ask(id, std::move(evidence));
+}
+
+std::string ClientAttestation::shapeOf(const std::string &json, size_t limit) {
+    std::string out;
+    size_t index = 0;
+    while (index < json.size() && out.size() < limit) {
+        const char c = json[index];
+        if (c == '"') {
+            // to the closing quote, past escaped ones
+            size_t end = index + 1;
+            while (end < json.size() && json[end] != '"')
+                end += json[end] == '\\' ? 2 : 1;
+            size_t next = end + 1;
+            while (next < json.size() && (json[next] == ' ' || json[next] == '\t' || json[next] == '\n'
+                                          || json[next] == '\r'))
+                next++;
+            // a key names a field, so it stays; a value is the player's and goes
+            if (next < json.size() && json[next] == ':')
+                out += json.substr(index, std::min(end + 1, json.size()) - index).substr(0, MAX_KEY);
+            else
+                out += "\"\"";
+            index = end + 1;
+        } else if (c >= '0' && c <= '9') {
+            out.push_back('9');
+            index++;
+        } else {
+            out.push_back(c);
+            index++;
+        }
+    }
+    return out.substr(0, limit);
 }
 
 void ClientAttestation::inspectSession(const NetworkIdentifier &id,
@@ -191,10 +294,14 @@ void ClientAttestation::_ask(const NetworkIdentifier &id, std::string evidence) 
         if (mStopping)
             return;
 
-        // one question per client: a newer one replaces what is still waiting, a client cannot fill the queue alone
+        // one question per client: a newer one joins what is still waiting, or replaces it when both would
+        // not fit, so a client cannot fill the queue alone
         for (Question &question: mQuestions) {
             if (question.mId == id) {
-                question.mEvidence = std::move(evidence);
+                if (question.mEvidence.size() + evidence.size() <= MAX_EVIDENCE)
+                    question.mEvidence += evidence;
+                else
+                    question.mEvidence = std::move(evidence);
                 return;
             }
         }

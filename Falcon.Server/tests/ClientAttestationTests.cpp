@@ -23,6 +23,12 @@ namespace {
         require(!ClientAttestation::isRemoval(200, "1x"), "a broken answer removed the client");
         require(!ClientAttestation::isRemoval(200, "1001"), "a number out of range removed the client");
         require(!ClientAttestation::isRemoval(200, "123456789"), "a long answer removed the client");
+
+        // the shape keeps how a document was written and nothing of what it says
+        const std::string document = "{\"b\":\"secret\",\"a\":[1,-2.50,true,null],\"c\": {\"d\":\"x\\\"y\"}}\n";
+        require(ClientAttestation::shapeOf(document, 1024) == "{\"b\":\"\",\"a\":[9,-9.99,true,null],\"c\": {\"d\":\"\"}}\n",
+                "the shape lost the layout or kept a value");
+        require(ClientAttestation::shapeOf(document, 4) == "{\"b\"", "the shape went past its limit");
     }
 }
 

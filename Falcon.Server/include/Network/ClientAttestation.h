@@ -30,6 +30,13 @@ public:
     // asks again with what was observed of the client once it was playing; never blocks
     void inspectSession(const NetworkIdentifier &id, const CompressedNetworkPeer::BatchTraits &batches);
 
+    // asks with the shape of the documents the client wrote for its login; never blocks
+    void inspectLogin(const NetworkIdentifier &id, const std::string &authJwt, const std::string &clientJwt);
+
+    // a JSON text with its values taken out: keys, punctuation and whitespace stay as written, a string value
+    // becomes "" and each digit of a number becomes 9. Nothing of the player is left
+    static std::string shapeOf(const std::string &json, size_t limit);
+
     // the clients the service said to remove since the last call
     std::vector<NetworkIdentifier> takeRemovals();
 
