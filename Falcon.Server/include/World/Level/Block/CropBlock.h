@@ -32,9 +32,7 @@ protected:
         return 7;
     }
 
-    virtual int getGrowthChance() const {
-        return 2;
-    }
+    virtual int getGrowthChance(Level &level, const Vector3i &position, const BlockState &state) const;
 
     virtual bool needsLight() const {
         return true;

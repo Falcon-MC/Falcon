@@ -10,6 +10,8 @@ public:
 
     static bool matches(const std::string &identifier);
 
+    static bool isMoist(const BlockState &state);
+
     void onRandomTick(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                       const BlockState &state) const override;
 
