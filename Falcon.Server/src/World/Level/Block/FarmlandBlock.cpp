@@ -71,6 +71,10 @@ bool FarmlandBlock::matches(const std::string &identifier) {
     return identifier == IDENTIFIER;
 }
 
+bool FarmlandBlock::isMoist(const BlockState &state) {
+    return state.mStates.getInt(MOISTURE_STATE) > 0;
+}
+
 void FarmlandBlock::onRandomTick(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                  const BlockState &state) const {
     const int32_t moisture = state.mStates.getInt(MOISTURE_STATE, 0);
