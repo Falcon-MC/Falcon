@@ -53,6 +53,7 @@ struct CustomItemDefinition {
     int32_t mNutrition = 0;
     float mSaturationModifier = 0.6f;
     bool mCanAlwaysEat = false;
+    bool mSilentFood = false;
     int32_t mMaxDurability = 0;
     bool mHandEquipped = false;
     // minecraft:enchantable: slot lowercased as the game looks it up

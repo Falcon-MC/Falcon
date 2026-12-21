@@ -907,6 +907,8 @@ void CustomContentRegistry::readItemComponents(CustomItemDefinition &definition,
             definition.mSaturationModifier = real(food->get("saturation_modifier"), 0.6f);
         if (food->get("can_always_eat") != nullptr)
             definition.mCanAlwaysEat = food->get("can_always_eat")->boolean(false);
+        if (const auto *silent = food->get("falcon:silent"))
+            definition.mSilentFood = silent->boolean(false);
     }
 
     // the game takes these as the value itself or wrapped in an object
