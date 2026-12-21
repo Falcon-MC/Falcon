@@ -16,8 +16,12 @@ namespace {
     const size_t MAX_PHOTO_NAME_CHARACTERS = 256;
     const size_t MAX_TITLE_CHARACTERS = 16;
 
-    // code points, not bytes: continuation bytes are skipped
+    const size_t MAX_CHARACTER_BYTES = 4;
+
+    // code points, not bytes: continuation bytes are skipped, bounded apart since they can come alone
     bool fits(const std::string &text, size_t limit) {
+        if (text.size() > limit * MAX_CHARACTER_BYTES)
+            return false;
         size_t characters = 0;
         for (const char byte: text) {
             if (((unsigned char) byte & 0xC0) != 0x80 && ++characters > limit)
