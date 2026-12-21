@@ -613,6 +613,13 @@ void InventoryHandler::handleItemStackRequest(ServerNetworkHandler &owner, const
         for (const ItemStackRequestAction &action: request.mActions)
             creativeCraft = creativeCraft || action.mType == ItemStackRequestActionType::CraftCreative;
 
+        // a dead player or a spectator throws nothing into the world
+        bool forbiddenDrop = false;
+        if (player.isDead() || player.isSpectator()) {
+            for (const ItemStackRequestAction &action: request.mActions)
+                forbiddenDrop = forbiddenDrop || action.mType == ItemStackRequestActionType::Drop;
+        }
+
         // the enchanting slots exist only while the table's window is open and the table stands
         bool strayEnchanting = false;
         if (!enchantingOpen) {
@@ -628,7 +635,7 @@ void InventoryHandler::handleItemStackRequest(ServerNetworkHandler &owner, const
                 lockedRecipe = lockedRecipe || !RecipeUnlockSystem::mayCraft(owner, player, action.mRecipeNetworkId);
         }
 
-        if (overBudget || leftContainer || renumberedBundles || strayEnchanting || lockedRecipe
+        if (overBudget || leftContainer || renumberedBundles || strayEnchanting || lockedRecipe || forbiddenDrop
             || takesForeignEnchant(manager, inventory, request)
             || (creativeCraft && gameType != (int32_t) GameType::Creative)
             || !allowRequest(owner, player, request)) {
@@ -936,6 +943,13 @@ bool InventoryHandler::interactWithEntity(ServerNetworkHandler &owner, ServerPla
 
 void InventoryHandler::handleTransaction(ServerNetworkHandler &owner, ServerPlayer &player,
                                          const InventoryTransactionPacket &packet) {
+    if (player.isDead() || player.isSpectator()) {
+        owner.stopItemUse(player);
+        // a drop already left the client's inventory: give it back
+        if (packet.mTransactionType == InventoryTransactionType::Normal)
+            owner._sendInventory(player);
+        return;
+    }
     if (packet.mHand == HandSlot::OffHand && !hasOffhandParity(owner, player)) {
         owner._sendInventory(player);
         return;
