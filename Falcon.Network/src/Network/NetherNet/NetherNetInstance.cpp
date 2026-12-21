@@ -643,6 +643,7 @@ bool NetherNetInstance::_negotiateOffer(const std::string &networkID, const std:
             std::make_shared<nethernet::Connection>(id, peerConnection);
 
     connection->setMaxInboundSize(MAX_CLIENT_MESSAGE_SIZE);
+    connection->setClosedWhenFull(true);
     connection->setRemoteFingerprint(remoteFingerprints.front().mValue);
     connection->setRemoteOffer(offer);
     connection->setRemoteRequest(nethernet::SignalingServer::currentRequestHeaders());

@@ -92,6 +92,9 @@ namespace nethernet {
         // the largest message reassembled from its segments; a peer promising more is dropped
         void setMaxInboundSize(size_t bytes);
 
+        // a full receive queue closes the connection; by default it holds the channel callback instead
+        void setClosedWhenFull(bool closed);
+
         bool attachChannel(const std::shared_ptr<rtc::DataChannel> &channel);
 
         bool areChannelsReady() const;
@@ -107,6 +110,9 @@ namespace nethernet {
         // bytes the data channels still hold to send
         size_t getBufferedAmount() const;
 
+    protected:
+        void _onBinary(ChannelReliability reliability, const std::byte *data, size_t size);
+
     private:
         struct ChannelState {
             std::shared_ptr<rtc::DataChannel> mChannel;
@@ -116,8 +122,6 @@ namespace nethernet {
         };
 
         void _markOpen(ChannelReliability reliability);
-
-        void _onBinary(ChannelReliability reliability, const std::byte *data, size_t size);
 
         void _fail(const std::string &reason);
 
@@ -138,5 +142,6 @@ namespace nethernet {
         std::mutex mWriteMutex;
         bool mClosed;
         bool mStoppedReceiving = false;
+        bool mClosedWhenFull = false;
     };
 }
