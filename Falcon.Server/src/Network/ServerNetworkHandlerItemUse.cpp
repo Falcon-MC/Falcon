@@ -72,6 +72,11 @@ namespace {
         return definition != nullptr && definition->mIsFood ? definition : nullptr;
     }
 
+    bool isSilentFood(const ItemStack &item) {
+        const auto *food = customFood(item);
+        return food != nullptr && food->mSilentFood;
+    }
+
     bool isConsumable(const ItemStack &item) {
         if (findFoodComponent(item) != nullptr || customFood(item) != nullptr)
             return true;
@@ -229,9 +234,11 @@ void ServerNetworkHandler::_tickItemUse(ServerPlayer &player) {
 
     if (consumable && itemUseTicks > 0 && itemUseTicks % EATING_EVENT_INTERVAL_TICKS == 0
         && item.mDefinition != nullptr) {
-        const int32_t eventData = (int32_t) (((item.mDefinition->getRuntimeId() & 0xffff) << 16)
-                                             | (item.mDamage & 0xffff));
-        _broadcastEntityEvent(player, (uint8_t) EntityEventType::EatingItem, eventData);
+        if (!isSilentFood(item)) {
+            const int32_t eventData = (int32_t) (((item.mDefinition->getRuntimeId() & 0xffff) << 16)
+                                                 | (item.mDamage & 0xffff));
+            _broadcastEntityEvent(player, (uint8_t) EntityEventType::EatingItem, eventData);
+        }
         // the game posts eat with every eating event, whatever is consumed: potions too
         getLevelFor(player).postGameEvent(GameEvents::EAT, player.getEyePosition(), &player);
         return;
@@ -524,7 +531,7 @@ void ServerNetworkHandler::_consumeHeldItem(ServerPlayer &player) {
     if (itemType != nullptr)
         itemType->onConsumed(*this, player, usedItem);
 
-    if (ate)
+    if (ate && !isSilentFood(usedItem))
         playLevelSound(getLevelFor(player), LevelSoundEvent::BURP, player.getPosition());
 
     const std::string convertsTo = usingConvertsTo(usedItem);

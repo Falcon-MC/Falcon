@@ -1,7 +1,11 @@
+#include "Core/Json/Json.h"
 #include "Network/Handler/MovementHandler.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/Packets/ActorEventPacket.h"
+#include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Protocol/Packets/PlayerAuthInputPacket.h"
 #include "Protocol/Packets/SetActorDataPacket.h"
+#include "Scripting/Content/CustomContentRegistry.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/ActorAttributes.h"
 #include "World/Actor/Component/FishingHookStateComponent.h"
@@ -153,6 +157,52 @@ namespace {
         require(!player.getFlags().get(ActorFlag::UsingItem), "the toot outlived its duration");
     }
 
+    void checkFoodEffects(ServerNetworkHandler &owner, ServerPlayer &player, bool silent) {
+        CustomItemDefinition food;
+        food.mIdentifier = silent ? "test:silent_food" : "test:regular_food";
+        const auto components = json::parse(silent ? R"({"minecraft:food":{"nutrition":2,"falcon:silent":true}})"
+                                                   : R"({"minecraft:food":{"nutrition":2}})");
+        require(components != nullptr, "invalid food components");
+        CustomContentRegistry::readItemComponents(food, components.get());
+        require(CustomContentRegistry::getInstance().registerItem(food, owner.getItemDefinitions()) != nullptr,
+                "custom food did not register");
+
+        player.getInventory().setItemInHand(owner.createItemStack(food.mIdentifier, 2));
+        player.clearAwaitingConsumableRelease();
+        player.rememberSentChunk(0);
+        player.setFood(10.0f);
+        bool eating = false;
+        bool burp = false;
+        owner.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &, std::string &bytes) {
+            ReadOnlyBinaryStream header(bytes);
+            unsigned char sender = 0, recipient = 0;
+            const auto type = Packet::peekId(header, sender, recipient);
+            ReadOnlyBinaryStream body(bytes);
+            if (type == MinecraftPacketIds::ActorEvent) {
+                ActorEventPacket packet;
+                packet.readHeader(body);
+                packet.read(body, owner.getCodecContext());
+                eating |= packet.mEventId == (uint8_t) EntityEventType::EatingItem;
+            } else if (type == MinecraftPacketIds::LevelSoundEvent) {
+                LevelSoundEventPacket packet;
+                packet.readHeader(body);
+                packet.read(body, owner.getCodecContext());
+                burp |= packet.mSound == LevelSoundEvent::BURP;
+            }
+            return false;
+        });
+        owner._useHeldItem(player);
+        for (int tick = 0; tick < 40; ++tick) {
+            ServerTickProbe::advance(owner, 1);
+            owner._tickItemUse(player);
+        }
+        owner.getNetworkHandler().setOutboundFilter(nullptr);
+        require(player.getFood() == 12.0f && player.getInventory().getItemInHand().mCount == 1,
+                "custom food did not feed the player exactly once");
+        require(eating == !silent, "unexpected eating particles or sound");
+        require(burp == !silent, "unexpected burp behaviour");
+    }
+
     // a drawn bow switched for a golden apple must not hand the apple its elapsed time
     void run() {
         ServerNetworkHandler owner("Item use slot", "", 1);
@@ -194,6 +244,8 @@ namespace {
         checkSprintingEatInput(owner, player);
         checkBrushUse(owner, player);
         checkHeldUses(owner, player);
+        checkFoodEffects(owner, player, true);
+        checkFoodEffects(owner, player, false);
     }
 }
 

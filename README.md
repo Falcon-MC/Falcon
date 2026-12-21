@@ -47,6 +47,21 @@ Set any of these properties to `false` in `server.properties` and restart Falcon
 | `enable-nether` | The Nether of every world is never loaded, generated, ticked or saved, and nothing can go there: nether portals still light but lead nowhere, and `/execute in nether` and scripts can't reach it. A player saved in the Nether comes back at the world spawn, and its data stays on disk for when it is turned back on. |
 | `enable-end` | The End of every world is never loaded, generated, ticked or saved, and nothing can go there: end portals still open but lead nowhere, and `/execute in the_end` and scripts can't reach it. A player saved in the End comes back at the world spawn, and its data stays on disk for when it is turned back on. |
 
+## Silent food in behavior packs
+
+Set `"falcon:silent": true` inside a custom item's `minecraft:food` component to suppress eating sounds,
+food particles and the final burp on Falcon. The option defaults to `false`. Nutrition, item use events
+and sculk vibrations stay unchanged.
+
+```json
+{
+    "minecraft:food": {
+        "nutrition": 2,
+        "falcon:silent": true
+    }
+}
+```
+
 ## Supported versions
 
 Falcon speaks Minecraft **1.26.70** (protocol 2259). 1.26.60, 1.26.52, 1.26.45 and 1.26.40 can join with
