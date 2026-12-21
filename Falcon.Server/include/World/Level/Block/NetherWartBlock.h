@@ -20,7 +20,7 @@ protected:
         return 3;
     }
 
-    int getGrowthChance() const override {
+    int getGrowthChance(Level &, const Vector3i &, const BlockState &) const override {
         return 10;
     }
 
