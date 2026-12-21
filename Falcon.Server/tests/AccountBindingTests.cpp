@@ -173,6 +173,30 @@ namespace {
         require(provider.loadData("Second", loaded) && loaded.getString("Payload", "") == second,
                 "the second gzip stream depends on the first");
     }
+
+    void largeSavesLoadBack(const std::filesystem::path &directory) {
+        PlayerDataProvider provider((directory / "large").string());
+        // more than the game has recipes to unlock
+        const size_t recipeCount = 5000;
+        Tag recipes = Tag::ofList(Tag::Type::String);
+        for (size_t index = 0; index < recipeCount; ++index)
+            recipes.addToList(Tag::ofString("minecraft:recipe_" + std::to_string(index)));
+        const std::string text(65535, 'a');
+        Tag data = Tag::ofCompound();
+        data.putString(PlayerDataProvider::TAG_OWNER_XUID, "6006");
+        data.put("Recipes", recipes);
+        data.putString("Text", text);
+
+        require(provider.claimData("Veteran", "6006") && provider.savePlayerData("Veteran", "6006", data),
+                "the large player save failed");
+        require(provider.claimData("Veteran", "6006"), "a large save locked its account out");
+        Tag loaded;
+        require(provider.loadPlayerData("Veteran", "6006", loaded), "the large save did not load");
+        const Tag *restored = loaded.get("Recipes");
+        require(restored != nullptr && restored->isList() && restored->getList().size() == recipeCount,
+                "the large list came back short");
+        require(loaded.getString("Text", "") == text, "the long text did not come back");
+    }
 }
 
 int main() {
@@ -184,6 +208,7 @@ int main() {
         bansFollowTheAccount(directory);
         playerNamesNeverLeaveTheDirectory(directory);
         compressedSavesAreIndependent(directory);
+        largeSavesLoadBack(directory);
         // a signed login is encrypted even with network-encryption off; an unsigned one follows the setting
         require(LoginHandler::requiresEncryption(false, true) && LoginHandler::requiresEncryption(true, false)
                         && LoginHandler::requiresEncryption(true, true) && !LoginHandler::requiresEncryption(false, false),

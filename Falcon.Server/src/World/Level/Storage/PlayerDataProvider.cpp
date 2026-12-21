@@ -50,6 +50,19 @@ namespace {
     bool validXuid(const std::string &xuid) {
         return !xuid.empty() && xuid.size() <= 20 && xuid.find_first_not_of("0123456789") == std::string::npos;
     }
+
+    // the server wrote the file: the packet limits would refuse a player with many unlocked recipes
+    const EncodingSettings &saveEncodingSettings() {
+        static const EncodingSettings settings = []() {
+            EncodingSettings save;
+            save.mMaxListSize = 1024 * 1024;
+            save.mMaxByteArraySize = 32 * 1024 * 1024;
+            // the most a 16-bit length holds
+            save.mMaxStringLength = 65535;
+            return save;
+        }();
+        return settings;
+    }
 }
 
 PlayerDataProvider::PlayerDataProvider(const std::string &directory) : mDirectory(directory) {
@@ -187,6 +200,7 @@ bool PlayerDataProvider::_loadDataAt(const std::string &path, Tag &outData) {
 
     try {
         ReadOnlyBinaryStream stream(decompressed);
+        stream.setEncodingSettings(saveEncodingSettings());
         outData = NbtIo::readTag(stream, NbtVariant::BigEndian);
     } catch (const std::exception &) {
         return false;
