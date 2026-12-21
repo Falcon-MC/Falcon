@@ -629,6 +629,9 @@ bool BlockActionHandler::_canInteractWithBlock(ServerPlayer &player, const Vecto
 }
 
 bool BlockActionHandler::canBreakBlock(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position) {
+    if (player.isDead() || player.isSpectator())
+        return false;
+
     // reach first: nothing is read at a position the client only named
     const PropertiesSettings &properties = owner.getProperties();
     const float scalar = properties.getServerAuthoritativeBlockBreaking()
