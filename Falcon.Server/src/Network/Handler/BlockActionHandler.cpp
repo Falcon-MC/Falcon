@@ -370,13 +370,17 @@ namespace {
     }
 
     bool isBreakableInCreative(const ServerPlayer &player, const std::string &identifier) {
-        // a pack item can refuse to break blocks in creative, like a sword
         const ItemStack &held = player.getInventory().getItemInHand();
         if (!held.isAir() && held.mDefinition != nullptr) {
-            const CustomItemDefinition *custom =
-                    CustomContentRegistry::getInstance().findItem(held.mDefinition->getIdentifier());
-            if (custom != nullptr && !custom->mCanDestroyInCreative)
+            const std::string &heldIdentifier = held.mDefinition->getIdentifier();
+            // a pack item's own setting decides for it, even over a vanilla identifier
+            if (const CustomItemDefinition *custom = CustomContentRegistry::getInstance().findItem(heldIdentifier)) {
+                if (!custom->mCanDestroyInCreative)
+                    return false;
+            } else if (const Item *type = VanillaItems::fromIdentifier(heldIdentifier);
+                       type != nullptr && !type->canDestroyInCreative()) {
                 return false;
+            }
         }
 
         if (BlockIdentifier::equalsAny(identifier,

@@ -195,6 +195,24 @@ namespace {
             require(level.getBlockState(block.x, block.y, block.z).mName == "minecraft:air",
                     "a creative player holding an ordinary pack item could not break a block");
             BlockActionHandler::stopBreakingBlock(owner, player);
+
+            const auto breaksWith = [&](const std::string &identifier) {
+                level.setBlockState(block.x, block.y, block.z, stone);
+                inventory.setItem(0, owner.createItemStack(identifier, 1));
+                require(!inventory.getItemInHand().isAir(), identifier + " was not created");
+                BlockActionHandler::startBreakingBlock(owner, player, block, 1);
+                BlockActionHandler::completeBreakingBlock(owner, player, block);
+                BlockActionHandler::stopBreakingBlock(owner, player);
+                return level.getBlockState(block.x, block.y, block.z).mName == "minecraft:air";
+            };
+            for (const char *weapon: {"minecraft:wooden_sword", "minecraft:stone_sword", "minecraft:golden_sword",
+                                      "minecraft:copper_sword", "minecraft:iron_sword", "minecraft:diamond_sword",
+                                      "minecraft:netherite_sword", "minecraft:trident", "minecraft:mace"})
+                require(!breaksWith(weapon), std::string(weapon) + " broke a block in creative");
+            for (const char *item: {"minecraft:iron_axe", "minecraft:iron_pickaxe", "minecraft:iron_spear",
+                                    "minecraft:bow", "minecraft:crossbow", "minecraft:stick"})
+                require(breaksWith(item), std::string(item) + " could not break a block in creative");
+            inventory.setItem(0, ItemStack::air());
             player.setGameType((int32_t) GameType::Survival);
         }
 
