@@ -19,6 +19,11 @@ public:
     bool onStopUsing(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
                      int32_t elapsedTicks) const override;
 
+    // the item data allows it, but the game jabs instead of breaking the block
+    bool canDestroyInCreative() const override {
+        return false;
+    }
+
     static bool matches(const std::string &identifier);
 
     float getKineticDamage(float speed) const;

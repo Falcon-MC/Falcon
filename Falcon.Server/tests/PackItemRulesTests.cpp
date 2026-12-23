@@ -207,10 +207,13 @@ namespace {
             };
             for (const char *weapon: {"minecraft:wooden_sword", "minecraft:stone_sword", "minecraft:golden_sword",
                                       "minecraft:copper_sword", "minecraft:iron_sword", "minecraft:diamond_sword",
-                                      "minecraft:netherite_sword", "minecraft:trident", "minecraft:mace"})
+                                      "minecraft:netherite_sword", "minecraft:trident", "minecraft:mace",
+                                      "minecraft:wooden_spear", "minecraft:stone_spear", "minecraft:golden_spear",
+                                      "minecraft:copper_spear", "minecraft:iron_spear", "minecraft:diamond_spear",
+                                      "minecraft:netherite_spear"})
                 require(!breaksWith(weapon), std::string(weapon) + " broke a block in creative");
-            for (const char *item: {"minecraft:iron_axe", "minecraft:iron_pickaxe", "minecraft:iron_spear",
-                                    "minecraft:bow", "minecraft:crossbow", "minecraft:stick"})
+            for (const char *item: {"minecraft:iron_axe", "minecraft:iron_pickaxe", "minecraft:bow",
+                                    "minecraft:crossbow", "minecraft:stick"})
                 require(breaksWith(item), std::string(item) + " could not break a block in creative");
             inventory.setItem(0, ItemStack::air());
             player.setGameType((int32_t) GameType::Survival);
