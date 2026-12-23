@@ -115,7 +115,13 @@ public:
         return false;
     }
 
-    // the swords refuse here; the trident, the mace and the spears in their class; axes break blocks
+    // false: the held item breaks nothing, whatever the game mode
+    virtual bool canBreakBlocks(const ItemStack &item) const {
+        (void) item;
+        return true;
+    }
+
+    // the swords refuse here, the trident and the mace in their class; axes break blocks
     virtual bool canDestroyInCreative() const {
         return mToolType != ToolType::Sword;
     }

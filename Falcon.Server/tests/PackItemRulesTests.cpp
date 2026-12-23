@@ -196,10 +196,15 @@ namespace {
                     "a creative player holding an ordinary pack item could not break a block");
             BlockActionHandler::stopBreakingBlock(owner, player);
 
-            const auto breaksWith = [&](const std::string &identifier) {
+            const auto breaksWith = [&](const std::string &identifier, bool loaded = false) {
                 level.setBlockState(block.x, block.y, block.z, stone);
-                inventory.setItem(0, owner.createItemStack(identifier, 1));
-                require(!inventory.getItemInHand().isAir(), identifier + " was not created");
+                ItemStack held = owner.createItemStack(identifier, 1);
+                require(!held.isAir(), identifier + " was not created");
+                if (loaded) {
+                    held.mTag = Tag::ofCompound();
+                    held.mTag.put("chargedItem", Tag::ofCompound());
+                }
+                inventory.setItem(0, held);
                 BlockActionHandler::startBreakingBlock(owner, player, block, 1);
                 BlockActionHandler::completeBreakingBlock(owner, player, block);
                 BlockActionHandler::stopBreakingBlock(owner, player);
@@ -215,8 +220,46 @@ namespace {
             for (const char *item: {"minecraft:iron_axe", "minecraft:iron_pickaxe", "minecraft:bow",
                                     "minecraft:crossbow", "minecraft:stick"})
                 require(breaksWith(item), std::string(item) + " could not break a block in creative");
+            require(!breaksWith("minecraft:crossbow", true), "a loaded crossbow broke a block in creative");
             inventory.setItem(0, ItemStack::air());
             player.setGameType((int32_t) GameType::Survival);
+        }
+
+        // in survival a spear and a loaded crossbow mine nothing: not from the start, nor by finishing another's break
+        {
+            const Vector3i block(0, 101, 2);
+            PlayerInventory &inventory = player.getInventory();
+            inventory.setSelectedSlot(0);
+            player.setOnGround(true);
+            ItemStack loaded = owner.createItemStack("minecraft:crossbow", 1);
+            loaded.mTag = Tag::ofCompound();
+            loaded.mTag.put("chargedItem", Tag::ofCompound());
+
+            const auto check = [&](const ItemStack &held, bool allowed, const std::string &who) {
+                level.setBlockState(block.x, block.y, block.z, BlockState("minecraft:dirt"));
+                inventory.setItem(0, held);
+                BlockActionHandler::startBreakingBlock(owner, player, block, 1);
+                require(player.isBreakingBlock() == allowed, who + ": wrong survival mining start");
+                player.stopBreakingBlock();
+
+                player.startBreakingBlock(block, 1, 0.01, owner.getCurrentTick() - 1);
+                BlockActionHandler::continueBreakingBlock(owner, player);
+                require(player.isBreakingBlock() == allowed, who + ": wrong survival mining after a swap");
+                player.stopBreakingBlock();
+
+                player.startBreakingBlock(block, 1, 1.0, owner.getCurrentTick() - 100);
+                player.addBreakProgress(1.0);
+                BlockActionHandler::completeBreakingBlock(owner, player, block);
+                require((level.getBlockState(block.x, block.y, block.z).mName == "minecraft:air") == allowed,
+                        who + ": wrong survival mining finish");
+                player.stopBreakingBlock();
+            };
+            check(owner.createItemStack("minecraft:iron_spear", 1), false, "iron spear");
+            check(loaded, false, "loaded crossbow");
+            check(owner.createItemStack("minecraft:crossbow", 1), true, "empty crossbow");
+            check(owner.createItemStack("minecraft:iron_sword", 1), true, "iron sword");
+            check(ItemStack::air(), true, "empty hand");
+            inventory.setItem(0, ItemStack::air());
         }
 
         // an entity placer spawns its entity against the clicked face, only on the blocks it lists

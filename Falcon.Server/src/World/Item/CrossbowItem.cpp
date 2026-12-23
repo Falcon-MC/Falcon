@@ -68,6 +68,10 @@ int32_t CrossbowItem::getUseDuration(const ItemStack &item) const {
     return getChargeTicks(item);
 }
 
+bool CrossbowItem::canBreakBlocks(const ItemStack &item) const {
+    return !isCrossbowLoaded(item);
+}
+
 bool CrossbowItem::onUse(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item) const {
     if (!isCrossbowLoaded(item))
         return false;
