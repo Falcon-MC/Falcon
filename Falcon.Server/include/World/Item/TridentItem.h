@@ -11,6 +11,10 @@ public:
     bool onStopUsing(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
                      int32_t elapsedTicks) const override;
 
+    bool canDestroyInCreative() const override {
+        return false;
+    }
+
 private:
     bool applyRiptide(ServerNetworkHandler &owner, ServerPlayer &player, int32_t level) const;
 };

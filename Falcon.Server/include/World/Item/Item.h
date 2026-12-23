@@ -115,6 +115,11 @@ public:
         return false;
     }
 
+    // the game refuses only the swords, the trident and the mace: axes and spears break blocks
+    virtual bool canDestroyInCreative() const {
+        return mToolType != ToolType::Sword;
+    }
+
     virtual bool wearsOnAttack() const {
         return true;
     }

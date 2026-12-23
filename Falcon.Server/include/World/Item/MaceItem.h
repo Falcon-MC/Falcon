@@ -20,6 +20,10 @@ public:
     void onPostAttack(ServerNetworkHandler &owner, ServerPlayer &attacker, Actor &victim, float damage,
                       const ItemStack &item) const override;
 
+    bool canDestroyInCreative() const override {
+        return false;
+    }
+
     static int32_t computeSmashDamage(int32_t fallHeight);
 
 private:
