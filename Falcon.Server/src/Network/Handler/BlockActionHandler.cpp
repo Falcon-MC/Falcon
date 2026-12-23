@@ -369,6 +369,19 @@ namespace {
         return furnaceDropIdentifier(identifier);
     }
 
+    bool canHeldItemBreakBlocks(const ServerPlayer &player) {
+        const ItemStack &held = player.getInventory().getItemInHand();
+        if (held.isAir() || held.mDefinition == nullptr)
+            return true;
+
+        const std::string &identifier = held.mDefinition->getIdentifier();
+        if (CustomContentRegistry::getInstance().findItem(identifier) != nullptr)
+            return true;
+
+        const Item *type = VanillaItems::fromIdentifier(identifier);
+        return type == nullptr || type->canBreakBlocks(held);
+    }
+
     bool isBreakableInCreative(const ServerPlayer &player, const std::string &identifier) {
         const ItemStack &held = player.getInventory().getItemInHand();
         if (!held.isAir() && held.mDefinition != nullptr) {
@@ -986,7 +999,7 @@ void BlockActionHandler::startBreakingBlock(ServerNetworkHandler &owner, ServerP
 
     const BlockData *blockData = BlockDataTable::find(state.mName.c_str());
     const bool creative = player.isCreative();
-    if (creative && !isBreakableInCreative(player, state.mName))
+    if (!canHeldItemBreakBlocks(player) || (creative && !isBreakableInCreative(player, state.mName)))
         return;
 
     const double breakSpeed = creative ? 1.0 : calculateBreakProgressPerTick(player, blockData);
@@ -1018,7 +1031,7 @@ void BlockActionHandler::continueBreakingBlock(ServerNetworkHandler &owner, Serv
         return;
 
     const Vector3i position = player.getBreakingBlockPosition();
-    if (!canBreakBlock(owner, player, position)) {
+    if (!canBreakBlock(owner, player, position) || !canHeldItemBreakBlocks(player)) {
         stopBreakingBlock(owner, player);
         return;
     }
@@ -1103,7 +1116,8 @@ void BlockActionHandler::completeBreakingBlock(ServerNetworkHandler &owner, Serv
     if (position.y < playerLevel.getMinY() || position.y > playerLevel.getMaxY())
         return;
 
-    if (!canBreakBlock(owner, player, position) || isInSpawnProtection(owner, player, playerLevel, position)) {
+    if (!canBreakBlock(owner, player, position) || !canHeldItemBreakBlocks(player)
+        || isInSpawnProtection(owner, player, playerLevel, position)) {
         reportBreakRejection(owner, player, position, "not allowed", nullptr, nullptr);
         sendCurrentBlockState(owner, player, position);
         return;

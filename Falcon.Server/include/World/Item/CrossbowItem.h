@@ -17,6 +17,9 @@ public:
 
     int32_t getUseDuration(const ItemStack &item) const override;
 
+    // a loaded one breaks nothing until it is fired
+    bool canBreakBlocks(const ItemStack &item) const override;
+
     bool onUse(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item) const override;
 
     bool onStartUsing(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item) const override;

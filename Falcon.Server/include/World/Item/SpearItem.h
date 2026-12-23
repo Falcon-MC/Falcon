@@ -19,8 +19,9 @@ public:
     bool onStopUsing(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
                      int32_t elapsedTicks) const override;
 
-    // the item data allows it, but the game jabs instead of breaking the block
-    bool canDestroyInCreative() const override {
+    // the game jabs instead of breaking the block, even in creative where the item data allows it
+    bool canBreakBlocks(const ItemStack &item) const override {
+        (void) item;
         return false;
     }
 
