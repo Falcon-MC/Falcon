@@ -330,7 +330,7 @@ void MovementHandler::handleMovement(ServerNetworkHandler &owner, ServerPlayer &
 
     // a teleport is no step: the tracking starts again from where it lands
     if (player.wasRecentlyTeleported())
-        player.getMovementGameEventState().mLast = feetPosition;
+        player.getMovementTracking().mLast = feetPosition;
     else
         MovementGameEvents::track(owner, player);
 }

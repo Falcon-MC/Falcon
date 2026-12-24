@@ -216,6 +216,10 @@ void Actor::_clearSculkCatalystDeathMarker() {
     mRegistry->remove<WasHandledBySculkCatalystFlagComponent>(mEntity);
 }
 
+GameEventMovementTrackingComponent &Actor::getMovementTracking() {
+    return mRegistry->get_or_emplace<GameEventMovementTrackingComponent>(mEntity);
+}
+
 StateVectorComponent *Actor::_emplaceBaseComponents(uint64_t runtimeId) {
     entt::registry &registry = *mRegistry;
     registry.emplace<ActorOwnerComponent>(mEntity, this);
@@ -327,6 +331,7 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
                 source, mEntity, destination, entity);
         copyComponent<OnFireComponent>(source, mEntity, destination, entity);
         copyComponent<BlockMovementSlowdownMultiplierComponent>(source, mEntity, destination, entity);
+        copyComponent<GameEventMovementTrackingComponent>(source, mEntity, destination, entity);
         destination.emplace<AABBShapeComponent>(entity, size);
         _copyComponentsTo(entt::handle(destination, entity));
     } catch (...) {

@@ -11,6 +11,7 @@
 #include "World/Actor/Component/AttributesComponent.h"
 #include "World/Actor/Component/DimensionTypeComponent.h"
 #include "World/Actor/Component/FallDistanceComponent.h"
+#include "World/Actor/Component/GameEventMovementTrackingComponent.h"
 #include "World/Actor/Component/MobBodyRotationComponent.h"
 #include "World/Actor/Component/MobEffectsComponent.h"
 #include "World/Actor/Component/MobHurtTimeComponent.h"
@@ -23,7 +24,6 @@
 #include "Core/Math/Vector3f.h"
 #include "Core/NBT/Tag.h"
 #include "World/Level/Dimension/Dimension.h"
-#include "World/Level/Vibration/MovementGameEvents.h"
 #include "Protocol/Types/ItemStack.h"
 
 #include <entt/entity/fwd.hpp>
@@ -439,9 +439,8 @@ public:
 
     void setHandledBySculkCatalyst();
 
-    MovementGameEventState &getMovementGameEventState() {
-        return mMovementGameEventState;
-    }
+    // good until another actor's tracking goes away: an event posted from here can do that
+    GameEventMovementTrackingComponent &getMovementTracking();
 
     // the experience this death drops, taken: it is not dropped any more; 0 when there is none to take
     virtual int32_t takeDeathExperience(ServerNetworkHandler &owner) {
@@ -653,7 +652,6 @@ protected:
 
     void _clearSculkCatalystDeathMarker();
 
-    MovementGameEventState mMovementGameEventState;
     void _changeFood(float food);
 
     void _tickExhaustion(int difficulty);

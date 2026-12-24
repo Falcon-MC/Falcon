@@ -55,6 +55,7 @@
 #include "World/Level/Block/BlockShape.h"
 #include "World/Level/Level.h"
 #include "World/Level/Vibration/GameEvent.h"
+#include "World/Level/Vibration/MovementGameEvents.h"
 #include "World/Level/World.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
 #include "Network/Handler/ItemActorHandler.h"

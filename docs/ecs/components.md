@@ -524,7 +524,7 @@ Matches Falcon state:
 | `WallClimbingComponent` | travel | climbs walls (spiders) [N] | `PhysicsComponent::mClimbsWalls`, while the path has the mob against a wall | not needed: read from the navigation |
 | `WaterMovementComponent` | travel | `minecraft:water_movement`: `drag_factor` [J] | `PhysicsComponent::mWaterDrag` | not needed: read from the definition |
 | `WaterTravelFlagComponent` | travel | flag: water travel this tick: the pass that moves the actor [C] | `MobTravel::mInWater` for mobs, a `PlayerMovementRegistry` pool for players (an `active` bool where the game has an empty flag) | not needed for mobs: a branch of the travel; same name for players, not in the registry |
-| `GameEventMovementTrackingComponent` | world | movement game events [N] | `Actor::mMovementGameEventState` | to create |
+| `GameEventMovementTrackingComponent` | world | `minecraft:game_event_movement_tracking`, and what the movement has added up to: the next flap, the last position, the distance and the next step [C] | `GameEventMovementTrackingComponent`, from the first tick tracked; it points at the settings of the type (`MovementTracking`) instead of copying them | same name |
 
 Nothing in Falcon yet:
 
@@ -542,7 +542,7 @@ Nothing in Falcon yet:
 
 - **combat**
   - `CurrentlyImmuneToFallDamageComponent`: flag: the fall ends without a landing: no damage, no event, nothing trampled; a fox has it from its pounce to the ground [C]. Same name.
-  - `CushionSurvivalComponent`: a landing that a cushioning block softened [N]. To create.
+  - `CushionSurvivalComponent`: the ticks before a cushion looks again for the block that holds it: at once, then every 80 to 120 [C]. Same name.
   - `GlidingCollisionDamageComponent`: the damage of a glide into a wall: ten times the sideways speed lost, less 3 [C]. Same name, on players: no mob glides.
 
 - **input**
