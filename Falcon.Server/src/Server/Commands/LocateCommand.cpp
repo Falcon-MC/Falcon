@@ -3,21 +3,50 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/LevelGen/Biome/BiomeChunkGenDataRegistry.h"
 #include "World/Level/LevelGen/Biome/BiomeSearch.h"
+#include "Core/Threading/ThreadName.h"
 #include "World/Level/LevelGen/Structure/StructureFeature.h"
 #include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Server/Commands/PlayerCommandOrigin.h"
 
 #include <atomic>
+#include <chrono>
 #include <cmath>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace {
     // an empty search runs once more from here
     const int32_t RETRY_OFFSET = 32;
 
     std::atomic<bool> gSearchRunning{false};
+
+    // a search reports to the handler from its own thread: it must be finished or cancelled before the
+    // handler dies, so every search registers here and ~LocateCommand waits for the ones it cancels
+    struct ActiveSearch {
+        std::atomic<bool> mCancelled{false};
+        std::atomic<bool> mDone{false};
+    };
+
+    std::mutex gActiveMutex;
+    std::vector<std::shared_ptr<ActiveSearch>> gActiveSearches;
+
+    std::shared_ptr<ActiveSearch> beginSearch() {
+        auto search = std::make_shared<ActiveSearch>();
+        std::lock_guard<std::mutex> lock(gActiveMutex);
+        gActiveSearches.push_back(search);
+        return search;
+    }
+
+    void endSearch(const std::shared_ptr<ActiveSearch> &search) {
+        search->mDone.store(true, std::memory_order_release);
+        std::lock_guard<std::mutex> lock(gActiveMutex);
+        std::erase_if(gActiveSearches,
+                      [&search](const std::shared_ptr<ActiveSearch> &entry) { return entry == search; });
+    }
 
     bool parseBoolean(const std::string &value, bool &out) {
         if (value == "true") {
@@ -38,6 +67,25 @@ LocateCommand::LocateCommand(ServerNetworkHandler &handler)
         : Command("locate", "commands.locate.description",
                   "/locate biome <biomeName> [teleport] | /locate structure <structure>"),
           mHandler(handler) {}
+
+LocateCommand::~LocateCommand() {
+    std::vector<std::shared_ptr<ActiveSearch>> active;
+    {
+        std::lock_guard<std::mutex> lock(gActiveMutex);
+        active.swap(gActiveSearches);
+    }
+    for (const auto &search: active)
+        search->mCancelled.store(true, std::memory_order_release);
+    // bounded: a search is a finite scan of generator data, it always reaches its next cancellation check
+    for (int waited = 0; waited < 200; ++waited) {
+        bool anyRunning = false;
+        for (const auto &search: active)
+            anyRunning = anyRunning || !search->mDone.load(std::memory_order_acquire);
+        if (!anyRunning)
+            return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+}
 
 CommandPermission LocateCommand::getRequiredPermission() const {
     return CommandPermission::GameDirectors;
@@ -145,12 +193,18 @@ bool LocateCommand::_locateStructure(CommandOrigin &sender, const std::vector<st
     ServerNetworkHandler &handler = mHandler;
     Level &level = handler.getLevelFor(*player);
     const std::shared_ptr<const ChunkGenerator> generator = level.shareGenerator();
+    const std::shared_ptr<ActiveSearch> active = beginSearch();
 
-    std::thread search([&handler, generator, feature, requesterId, requestOrigin, originX, originZ]() {
+    std::thread search([&handler, active, generator, feature, requesterId, requestOrigin, originX, originZ]() {
+        falcon::setCurrentThreadName("Falcon-Locate");
         StructureChunkPos start;
         const bool found = generator->getDimensionType() == feature->getDimension()
                            && feature->findNearest(*generator, originX, originZ, start);
         gSearchRunning = false;
+        if (active->mCancelled.load(std::memory_order_acquire)) {
+            endSearch(active);
+            return;
+        }
 
         handler.postToMainThread([&handler, feature, requesterId, requestOrigin, found, start, originX, originZ]() {
             auto entry = handler.getPlayers().find(requesterId);
@@ -176,6 +230,7 @@ bool LocateCommand::_locateStructure(CommandOrigin &sender, const std::vector<st
                                       {"minecraft:" + feature->getName(), std::to_string(foundX),
                                        std::to_string(foundZ), std::to_string(distance)});
         });
+        endSearch(active);
     });
 
     search.detach();
@@ -227,9 +282,11 @@ bool LocateCommand::_locateBiome(CommandOrigin &sender, const std::vector<std::s
 
     // shared: a world unloaded mid-search doesn't take the generator with it
     const std::shared_ptr<const ChunkGenerator> generator = level.shareGenerator();
+    const std::shared_ptr<ActiveSearch> active = beginSearch();
 
-    std::thread search([&handler, generator, requesterId, requestOrigin, biomeName, biomeId, teleport, originX, originY,
-                        originZ]() {
+    std::thread search([&handler, active, generator, requesterId, requestOrigin, biomeName, biomeId, teleport,
+                        originX, originY, originZ]() {
+        falcon::setCurrentThreadName("Falcon-Locate");
         BiomeSearch::Result result = BiomeSearch::findNearest(*generator, Vector3i(originX, originY, originZ), biomeId);
         if (!result.mFound) {
             result = BiomeSearch::findNearest(
@@ -237,6 +294,10 @@ bool LocateCommand::_locateBiome(CommandOrigin &sender, const std::vector<std::s
                     biomeId);
         }
         gSearchRunning = false;
+        if (active->mCancelled.load(std::memory_order_acquire)) {
+            endSearch(active);
+            return;
+        }
 
         handler.postToMainThread([&handler, generator, requesterId, requestOrigin, biomeName, biomeId, teleport, result,
                                   originX, originZ]() {
@@ -285,6 +346,7 @@ bool LocateCommand::_locateBiome(CommandOrigin &sender, const std::vector<std::s
             destination = level.findSafeSpawn(destination);
             target->teleport(handler, Vector3f((float) destination.x, (float) destination.y, (float) destination.z));
         });
+        endSearch(active);
     });
 
     search.detach();

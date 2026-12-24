@@ -201,6 +201,11 @@ namespace {
                     + " destination=" + std::to_string((int) decoded.mRequests[0].mActions[0].mDestination.mContainerName.mContainer)
                     + ":" + std::to_string(decoded.mRequests[0].mActions[0].mDestination.mSlot)
                     + " expected=" + std::to_string(expected));
+            // the viewers get the change at the end of the tick
+            for (auto &entry: mOwner.getPlayers()) {
+                if (entry.second.isSpawned())
+                    entry.second.getInventoryManager().flushOpenContainer();
+            }
         }
     };
 

@@ -119,8 +119,6 @@ namespace {
                 inserted = true;
             }
         }
-        if (inserted)
-            owner.refreshContainerViewers(front);
 
         std::vector<ItemStack> remaining;
         for (ItemStack &result: results) {
@@ -203,7 +201,6 @@ void CrafterBlock::onScheduledUpdate(ServerNetworkHandler &owner, Level &level, 
         --item.mCount;
         inventory.setContainerItem(slot, item.mCount <= 0 ? ItemStack::air() : std::move(item));
     }
-    owner.refreshContainerViewers(position);
 
     crafter->mCraftingTicks = CrafterBlockActor::CRAFTING_TICKS;
     if (state.mStates.getByte(STATE_CRAFTING, 0) == 0) {
