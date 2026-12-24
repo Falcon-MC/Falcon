@@ -1808,6 +1808,17 @@ namespace {
         require(cow.needsMovementSync() && cow.hasTeleported(), "a teleport on the spot was not sent as one");
         arena.mOwner.broadcastActorMove(cow);
         require(!cow.needsMovementSync() && !cow.hasTeleported(), "a teleport was sent twice");
+
+        cow.updateMovingFlag();
+        require(!cow.getFlags().get(ActorFlag::Moving), "a cow teleported on the spot counts as moving");
+        cow.setPosition(Vector3f(0.55f, 100.0f, 0.5f));
+        cow.updateMovingFlag();
+        require(!cow.getFlags().get(ActorFlag::Moving), "3 hundredths of a block in a tick count as moving");
+        cow.setPosition(Vector3f(0.6f, 100.0f, 0.5f));
+        cow.updateMovingFlag();
+        require(cow.getFlags().get(ActorFlag::Moving), "a walking cow does not count as moving");
+        cow.updateMovingFlag();
+        require(!cow.getFlags().get(ActorFlag::Moving), "a cow that stopped still counts as moving");
     }
 
     void entitySpawnCountdownFollowsTheActor(const std::filesystem::path &directory) {

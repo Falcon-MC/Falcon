@@ -808,7 +808,6 @@ private:
 
     void _tickGoalSelector(ServerNetworkHandler &owner);
     void _tickBodyControl();
-    void _syncMoveControl(ServerNetworkHandler &owner, const MoveControl &moveControl);
 
     // the minecraft:inventory slots of the mob's equipment, as a container the UI can show
     class InventoryView : public Container {

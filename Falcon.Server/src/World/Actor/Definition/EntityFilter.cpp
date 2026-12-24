@@ -1135,7 +1135,8 @@ namespace {
             case FilterTestType::IsSprinting:
                 return applyBoolean(target->getFlags().get(ActorFlag::Sprinting), filter);
             case FilterTestType::IsMoving: {
-                const Vector3f motion = target->getMotion();
+                // a player has no MOVING flag here yet
+                const Vector3f motion = target->isPlayer() ? target->getMotion() : Vector3f();
                 const bool moving = target->getFlags().get(ActorFlag::Moving)
                                     || motion.x * motion.x + motion.z * motion.z > 1.0e-6f;
                 return applyBoolean(moving, filter);

@@ -255,7 +255,6 @@ void SwayMoveControl::tick(ServerNetworkHandler &owner, MobActor &mob, MoveContr
     if (!control.hasWanted() || wanted == Vector3f()) {
         mob.setTravelSpeed(0.0f);
         mob.clearLocalMoveVelocity();
-        control.setMoving(false);
         return;
     }
 
@@ -273,7 +272,6 @@ void SwayMoveControl::tick(ServerNetworkHandler &owner, MobActor &mob, MoveContr
 
     const float speed = MoveControl::movementOf(mob) * control.getSpeed();
     mob.setTravelSpeed(speed);
-    control.setMoving(true);
 
     // rises or dives with its nose, faster the further the point is above or below
     const float pitch = mob.getRotation().x * DEGREES_TO_RADIANS;
@@ -302,7 +300,6 @@ void DolphinMoveControl::tick(ServerNetworkHandler &owner, MobActor &mob, MoveCo
     if (!control.hasWanted()) {
         mob.setTravelSpeed(0.0f);
         mob.clearLocalMoveVelocity();
-        control.setMoving(false);
         return;
     }
 
@@ -316,7 +313,6 @@ void DolphinMoveControl::tick(ServerNetworkHandler &owner, MobActor &mob, MoveCo
     turn(mob, LookControl::turnTowards(mob.getRotation().y, yawOf(delta), DOLPHIN_MAX_TURN));
     const Vector3f rotation = mob.getRotation();
     mob.setLookRotation(rotation.x, rotation.y);
-    control.setMoving(true);
     if (!isBodyInWater(owner, mob)) {
         mob.setTravelSpeed(MoveControl::movementOf(mob) * control.getSpeed());
         return;

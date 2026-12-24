@@ -128,6 +128,16 @@ public:
 
     void teleport(const Vector3f &position);
 
+    // where the actor was at the end of the last tick
+    const Vector3f &getPreviousPosition() const {
+        return mStateVector->mPreviousPosition;
+    }
+
+    // from here on the actor has not moved: placed, or the end of a tick
+    void keepPreviousPosition() {
+        mStateVector->mPreviousPosition = mStateVector->mPosition;
+    }
+
     DimensionType getDimension() const {
         return mDimensionType->mDimensionType;
     }

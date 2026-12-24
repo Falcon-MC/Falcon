@@ -294,6 +294,9 @@ public:
     // since the last move sent
     bool hasTeleported() const;
 
+    // at the end of the tick: MOVING says whether the actor moved in it
+    void updateMovingFlag();
+
     // sent at the end of the tick with the other items that changed
     void markDataDirty(int32_t id) {
         mDirtyData->mDirty.set((size_t) id);
