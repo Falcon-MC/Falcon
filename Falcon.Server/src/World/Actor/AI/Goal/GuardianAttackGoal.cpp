@@ -80,7 +80,7 @@ void GuardianAttackGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     owner.broadcastActorEvent(mob, GUARDIAN_ATTACK);
 
     const Difficulty difficulty = owner.getProperties().getDifficulty();
-    MobAttack::hit(owner, mob, *target, mob.getAttackDamage());
+    MobAttack::hit(owner, mob, *target, MobAttack::damageOf(mob, *target));
     if (difficulty == Difficulty::Normal || difficulty == Difficulty::Hard)
         hurtWithMagic(owner, mob, *target);
 }
