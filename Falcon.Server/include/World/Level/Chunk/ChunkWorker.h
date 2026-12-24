@@ -23,6 +23,10 @@ class GeneratorChunkSource;
 class TerrainCache;
 struct SavedPortalSearch;
 
+// squared chunk distance to the nearest player at queue time, INT32_MAX when nobody waits;
+// breaks rank ties so chunks ahead of a player load before the view-distance edge
+inline constexpr int32_t LOAD_PRIORITY_ANY = INT32_MAX;
+
 struct ChunkTask {
     enum class Kind : int {
         Load = 0,
@@ -50,6 +54,9 @@ struct ChunkTask {
     bool mRetry = false;
     // a /pregen request: ranks below barriers, players never wait behind it
     bool mPregen = false;
+    // squared chunk distance to the nearest player at queue time, LOAD_PRIORITY_ANY when nobody waits;
+    // breaks rank ties so chunks ahead of a player load before the view-distance edge
+    int32_t mPriority = LOAD_PRIORITY_ANY;
     std::shared_ptr<SavedPortalSearch> mPortalSearch;
 };
 
@@ -101,7 +108,8 @@ public:
 
     // `parked`: feature blocks spilled in while absent, applied before lighting; `pregen`: low-priority
     // pre-generation, only ever queued when no player is waiting
-    bool requestLoad(int32_t chunkX, int32_t chunkZ, std::vector<GeneratedBlockChange> &parked, bool pregen = false);
+    bool requestLoad(int32_t chunkX, int32_t chunkZ, std::vector<GeneratedBlockChange> &parked, bool pregen = false,
+                     int32_t priority = LOAD_PRIORITY_ANY);
 
     void requestSave(std::unique_ptr<LevelChunk> chunk);
 

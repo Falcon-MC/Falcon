@@ -1840,7 +1840,24 @@ bool Level::requestChunkAsync(int32_t chunkX, int32_t chunkZ) {
         parked.swap(pending->second);
     const size_t parkedCount = parked.size();
 
-    if (!mChunkWorker->requestLoad(chunkX, chunkZ, parked)) {
+    // squared chunk distance to the closest waiting player: the pop picks it before the view-distance edge
+    int32_t priority = LOAD_PRIORITY_ANY;
+    if (mOwner != nullptr) {
+        for (const auto &entry: mOwner->getPlayers()) {
+            const ServerPlayer &player = entry.second;
+            if (player.getLoginState() < ServerPlayer::LoginState::StartGameSent || !player.isIn(*this))
+                continue;
+
+            const Vector3f position = player.getPosition();
+            const int64_t distanceX = ((int64_t) std::floor(position.x) >> 4) - chunkX;
+            const int64_t distanceZ = ((int64_t) std::floor(position.z) >> 4) - chunkZ;
+            const int64_t squared = distanceX * distanceX + distanceZ * distanceZ;
+            if (squared < (int64_t) priority)
+                priority = (int32_t) squared;
+        }
+    }
+
+    if (!mChunkWorker->requestLoad(chunkX, chunkZ, parked, false, priority)) {
         mPendingChunks.erase(key);
         if (parkedCount != 0)
             pending->second.swap(parked);
