@@ -10,34 +10,12 @@ FALCON_REGISTER_BLOCK(ReplaceableBlock, 330);
 
 namespace {
     const std::unordered_set<std::string> &replaceableIdentifiers() {
-        static const std::unordered_set<std::string> identifiers = {"minecraft:bush",
-                                                                    "minecraft:crimson_roots",
-                                                                    "minecraft:warped_roots",
-                                                                    "minecraft:nether_sprouts",
-                                                                    "minecraft:short_dry_grass",
-                                                                    "minecraft:tall_dry_grass",
-                                                                    "minecraft:leaf_litter",
-                                                                    "minecraft:glow_lichen",
+        static const std::unordered_set<std::string> identifiers = {"minecraft:glow_lichen",
                                                                     "minecraft:sculk_vein",
                                                                     "minecraft:resin_clump",
                                                                     "minecraft:seagrass",
                                                                     "minecraft:vine"};
         return identifiers;
-    }
-
-    const std::unordered_set<std::string> &shearsOnlyIdentifiers() {
-        static const std::unordered_set<std::string> identifiers = {"minecraft:vine", "minecraft:nether_sprouts"};
-        return identifiers;
-    }
-
-    const std::unordered_set<std::string> &shearsOrSilkTouchIdentifiers() {
-        static const std::unordered_set<std::string> identifiers = {"minecraft:bush", "minecraft:short_dry_grass",
-                                                                    "minecraft:tall_dry_grass"};
-        return identifiers;
-    }
-
-    bool contains(const std::unordered_set<std::string> &identifiers, const std::string &identifier) {
-        return identifiers.find(identifier) != identifiers.end();
     }
 }
 
@@ -56,14 +34,8 @@ bool ReplaceableBlock::getDrops(const BlockState &state, const ItemStack &tool, 
                                 std::vector<BlockDrop> &drops) const {
     (void) fortuneLevel;
 
-    if (contains(shearsOnlyIdentifiers(), state.mName)) {
+    if (state.mName == "minecraft:vine") {
         if (isShears(tool))
-            drops.push_back({state.mName, 1});
-        return true;
-    }
-
-    if (contains(shearsOrSilkTouchIdentifiers(), state.mName)) {
-        if (isShears(tool) || hasSilkTouch(tool))
             drops.push_back({state.mName, 1});
         return true;
     }

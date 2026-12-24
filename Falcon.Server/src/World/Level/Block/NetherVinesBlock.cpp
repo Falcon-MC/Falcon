@@ -4,6 +4,11 @@
 
 FALCON_REGISTER_BLOCK(NetherVinesBlock, 185);
 
+#include "World/Level/Block/BlockNames.h"
+#include "World/Level/Block/BlockQuery.h"
+#include "World/Level/Block/BlockSupport.h"
+#include "World/Level/Block/Components/PlacementOrientation.h"
+
 #include <algorithm>
 #include <cstdlib>
 
@@ -22,4 +27,13 @@ bool NetherVinesBlock::getDrops(const BlockState &state, const ItemStack &tool, 
     if (hasSilkTouch(tool) || (float) rand() / (float) RAND_MAX < chance)
         drops.push_back({state.mName, 1});
     return true;
+}
+
+// weeping vines hang, twisting vines stand
+bool NetherVinesBlock::canSurvive(Level &level, const Vector3i &position, const BlockState &state) const {
+    using namespace PlacementOrientation;
+
+    const int side = state.mName == BlockNames::WEEPING_VINES ? FACE_UP : FACE_DOWN;
+    return BlockQuery::stateAt(level, relativePosition(position, side)).mName == state.mName
+           || BlockSupport::isHeldFrom(level, position, side);
 }

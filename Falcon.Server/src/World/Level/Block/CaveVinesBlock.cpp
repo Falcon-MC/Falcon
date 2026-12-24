@@ -6,6 +6,7 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/BlockClassRegistry.h"
 #include "World/Level/Block/BlockNames.h"
+#include "World/Level/Block/BlockSupport.h"
 #include "World/Level/Block/PlantGrowthHelpers.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Block/Systems/BlockChangeSystem.h"
@@ -73,4 +74,9 @@ void CaveVinesBlock::onRandomTick(ServerNetworkHandler &owner, Level &level, con
         const BlockState body = VanillaBlocks::CAVE_VINES_BODY_WITH_BERRIES().toBlockState();
         level.setBlock(position, DecorationSupport::withState(body, PLANT_AGE, age), false);
     }
+}
+
+bool CaveVinesBlock::canSurvive(Level &level, const Vector3i &position, const BlockState &state) const {
+    (void) state;
+    return matches(stateAt(level, above(position)).mName) || BlockSupport::isHeldFrom(level, position, FACE_UP);
 }
