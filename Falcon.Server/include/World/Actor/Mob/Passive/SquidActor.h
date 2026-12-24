@@ -1,24 +1,14 @@
 #pragma once
 
-#include "World/Actor/Mob/Passive/PassiveActor.h"
+#include "World/Actor/Mob/Passive/AbstractSquidActor.h"
 
-class SquidActor : public PassiveActor {
+class SquidActor : public AbstractSquidActor {
 public:
     static constexpr const char *IDENTIFIER = "minecraft:squid";
 
-    using PassiveActor::PassiveActor;
+    using AbstractSquidActor::AbstractSquidActor;
 
     ActorSize getSize() const override {
         return definitionSize({0.95f, 0.95f});
-    }
-
-    float getDefaultMaxHealth() const override {
-        return 10.0f;
-    }
-
-    PhysicsComponent getPhysics() const override {
-        PhysicsComponent physics = PassiveActor::getPhysics();
-        physics.mSwims = true;
-        return physics;
     }
 };

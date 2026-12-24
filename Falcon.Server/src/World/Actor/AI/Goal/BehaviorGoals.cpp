@@ -108,7 +108,7 @@
 #include "World/Actor/AI/Goal/StalkAndPounceGoal.h"
 #include "World/Actor/AI/Goal/SneezeGoal.h"
 #include "World/Actor/AI/Goal/SlimeGoals.h"
-#include "World/Actor/AI/Goal/SquidMovementGoal.h"
+#include "World/Actor/AI/Goal/SquidGoals.h"
 #include "World/Actor/AI/Goal/StompAttackGoal.h"
 #include "World/Actor/AI/Goal/StompTurtleEggGoal.h"
 #include "World/Actor/AI/Goal/SendEventGoal.h"
@@ -1410,7 +1410,19 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         return std::make_unique<SlimeAttackGoal>();
 
     if (behavior == "squid_idle")
-        return std::make_unique<SquidMovementGoal>();
+        return std::make_unique<SquidIdleGoal>();
+
+    if (behavior == "squid_flee")
+        return std::make_unique<SquidFleeGoal>();
+
+    if (behavior == "squid_move_away_from_ground")
+        return std::make_unique<SquidMoveAwayFromGroundGoal>();
+
+    if (behavior == "squid_dive")
+        return std::make_unique<SquidDiveGoal>();
+
+    if (behavior == "squid_out_of_water")
+        return std::make_unique<SquidOutOfWaterGoal>();
 
     if (behavior == "mount_pathing")
         return std::make_unique<MountPathingGoal>(speed, numberOf(component, "target_dist", 0.0f),

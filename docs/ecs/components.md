@@ -582,7 +582,7 @@ Nothing in Falcon yet:
   - `SkipMobTravelComponent`: per tick: skip the mob travel; removed at the end of the tick [C]. To create.
   - `SlimeWasOnGroundPreNormalTickComponent`: per tick: slime on the ground before the tick; removed at the end of the tick [C]. To create.
   - `SoulSpeedEnchantFlagComponent`: flag: soul speed [N]. To create.
-  - `SquidJumpRequestComponent`: per tick: squid jump; removed at the end of the tick [C]. To create.
+  - `SquidJumpRequestComponent`: per tick: jump of a squid, power 0.2; removed at the end of the tick [C]. Not needed: `MobActor::getJumpPower` gives each kind its power, and no goal makes a squid jump.
   - `StandOnOtherBlockFlagComponent`: per tick: standing on another block; removed at the end of the tick [C]. To create.
   - `StopMovementRequestComponent`: request: stop moving [N]. To create.
   - `SwimSpeedMultiplierComponent`: swim speed multiplier [N]. To create.
