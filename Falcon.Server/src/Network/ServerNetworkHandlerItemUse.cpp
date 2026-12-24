@@ -32,6 +32,8 @@ namespace {
     const int64_t DEFAULT_USE_DURATION_TICKS = 32;
     const int64_t EARLY_CONSUMABLE_RELEASE_BLOCK_TICKS = 10;
     const int64_t ITEM_USE_DEBOUNCE_TICKS = 4;
+    // eating shows and sounds every fourth tick left, from this one on
+    const int64_t EATING_EVENT_TICKS_LEFT = 25;
     const int64_t EATING_EVENT_INTERVAL_TICKS = 4;
 
     const Tag *vanillaComponents(const ItemStack &item) {
@@ -225,15 +227,10 @@ void ServerNetworkHandler::_tickItemUse(ServerPlayer &player) {
     const int64_t itemUseTicks = mCurrentTick - player.getItemUseStartTick();
     const ItemStack &item = player.getInventory().getItemInHand();
     const bool consumable = isConsumable(item);
+    const int64_t ticksLeft = consumable ? useDurationTicksFor(item) - itemUseTicks : 0;
 
-    if (consumable && itemUseTicks >= useDurationTicksFor(item)) {
-        hand.syncOnExit();
-        _consumeHeldItem(player);
-        return;
-    }
-
-    if (consumable && itemUseTicks > 0 && itemUseTicks % EATING_EVENT_INTERVAL_TICKS == 0
-        && item.mDefinition != nullptr) {
+    if (consumable && itemUseTicks > 0 && ticksLeft <= EATING_EVENT_TICKS_LEFT
+        && ticksLeft % EATING_EVENT_INTERVAL_TICKS == 0 && item.mDefinition != nullptr) {
         if (!isSilentFood(item)) {
             const int32_t eventData = (int32_t) (((item.mDefinition->getRuntimeId() & 0xffff) << 16)
                                                  | (item.mDamage & 0xffff));
@@ -241,6 +238,11 @@ void ServerNetworkHandler::_tickItemUse(ServerPlayer &player) {
         }
         // the game posts eat with every eating event, whatever is consumed: potions too
         getLevelFor(player).postGameEvent(GameEvents::EAT, player.getEyePosition(), &player);
+    }
+
+    if (consumable && ticksLeft <= 0) {
+        hand.syncOnExit();
+        _consumeHeldItem(player);
         return;
     }
 
@@ -383,6 +385,10 @@ void ServerNetworkHandler::_useHeldItem(ServerPlayer &player) {
     if (player.isRiding() && RideControlSystem::tryBoost(*this, player))
         return;
 
+    // nothing of an item's category is used while it cools down
+    if (player.hasItemCooldown(heldItem, mCurrentTick))
+        return;
+
     if (!heldItem.isAir() && heldItem.mDefinition != nullptr) {
         const Item *itemType = VanillaItems::fromIdentifier(heldItem.mDefinition->getIdentifier());
         if (itemType != nullptr && _equipHeldArmor(player, *itemType))
@@ -429,9 +435,6 @@ void ServerNetworkHandler::_useHeldItem(ServerPlayer &player) {
         return;
 
     if (mCurrentTick - player.getLastEarlyConsumableReleaseTick() < EARLY_CONSUMABLE_RELEASE_BLOCK_TICKS)
-        return;
-
-    if (player.hasItemCooldown(heldItem, mCurrentTick))
         return;
 
     const bool usingItem = player.getFlags().get(ActorFlag::UsingItem);
