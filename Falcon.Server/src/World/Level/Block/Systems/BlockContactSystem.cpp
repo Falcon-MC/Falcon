@@ -64,14 +64,11 @@ void BlockContactSystem::tick(ServerNetworkHandler &owner, ServerActor &actor) {
 }
 
 bool BlockContactSystem::touchBlocks(ServerNetworkHandler &owner, Actor &actor, const ActorSize &size) {
-    if (actor.getPortalCooldown() > 0)
-        actor.setPortalCooldown(actor.getPortalCooldown() - 1);
-
     if (!touchInsideBlocks(owner, actor, size))
         return false;
 
     if (actor.getLastPortalTick() != owner.getCurrentTick())
-        actor.setPortalTicks(0);
+        actor.tickOutsidePortal();
 
     return true;
 }

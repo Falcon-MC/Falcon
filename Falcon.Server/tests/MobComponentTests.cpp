@@ -1825,6 +1825,26 @@ namespace {
         require(!cow.getFlags().get(ActorFlag::Moving), "a cow that stopped still counts as moving");
     }
 
+    void portalsWaitForPlayersOnly(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 0.5f));
+        const NetworkIdentifier id("traveller", 9100);
+        ServerPlayer player(id, 9100);
+        require(cow.getPortalWaitTime() == 0 && player.getPortalWaitTime() == 80, "a portal kept a cow waiting");
+        player.setGameType((int32_t) GameType::Creative);
+        require(player.getPortalWaitTime() == 0, "a portal kept a creative player waiting");
+
+        cow.restartPortalCooldown();
+        player.restartPortalCooldown();
+        require(cow.getPortalCooldown() == 299 && player.getPortalCooldown() == 9,
+                "a player and a cow did not get their own portal cooldown");
+        player.setPortalTicks(6);
+        player.tickOutsidePortal();
+        require(player.getPortalTicks() == 2 && player.getPortalCooldown() == 8, "a tick out of a portal counted wrong");
+        player.tickOutsidePortal();
+        require(player.getPortalTicks() == 0, "the time spent in a portal went below zero");
+    }
+
     void entitySpawnCountdownFollowsTheActor(const std::filesystem::path &directory) {
         const auto packRoot = directory / "spawner-pack";
         std::filesystem::create_directories(packRoot / "entities");
@@ -2039,6 +2059,7 @@ int main() {
         headFollowsTheBox(directory);
         boxesFollowTheDefinition(directory);
         smallMovesWait(directory);
+        portalsWaitForPlayersOnly(directory);
         entitySpawnCountdownFollowsTheActor(directory);
         std::cout << "mob component checks passed\n";
     } catch (const std::exception &error) {

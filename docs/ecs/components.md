@@ -400,11 +400,11 @@ Matches Falcon state:
 | `ActorChunkMoveFlagComponent` | world | per tick: crossed into another chunk; removed at the end of the tick [C] | `ServerNetworkHandler::mActorIndexDirty` and the actor chunk index | to create |
 | `BlockSourceComponent` | world | the block access of the entity's dimension [N] | `ServerNetworkHandler::getLevelFor` | to create |
 | `ChunkPositionComponent` | world | the chunk the actor is in [N] | actor chunk index of `ServerNetworkHandlerActors.cpp` | to create |
-| `DimensionTransitionComponent` | world | a dimension change in progress [N] | `ActorPortalComponent::State::mSearch`, `ServerNetworkHandlerDimensions.cpp` | to create |
+| `DimensionTransitionComponent` | world | a dimension change of an actor or a player in progress: where from, where to [N] | `Actor::mPortalSearch` while the far portal is looked for; the change itself is done at once (`ServerNetworkHandler::changeActorLevel`) | not needed: nothing runs in between |
 | `DimensionTypeComponent` | world | the dimension the entity is in [C: in the actor views, next to `StateVectorComponent`] | `Actor::mDimension` (and `mWorldId`, Falcon only) | to create |
 | `LocalConstBlockSourceFactoryComponent` | world | read-only block access for systems [C: in system views] | `ServerNetworkHandler::getLevelFor` | to create |
 | `LocalSpatialEntityFetcherFactoryComponent` | world | spatial actor queries for systems [C: in system views] | `forEachPlayerNear` and the actor chunk index | to create |
-| `PortalCooldownDurationComponent` | world | the portal cooldown [N] | `ActorPortalComponent::State::mCooldown` | split from `ActorPortalComponent` |
+| `PortalCooldownDurationComponent` | world | the portal entered, the cooldown it starts from (300 ticks, 10 for a player), the cooldown left, the time spent in the portal and the time it needs (none, 80 for a player out of creative) [C] | `PortalCooldownDurationComponent`, without the place of the portal | same name |
 
 Nothing in Falcon yet:
 
@@ -430,7 +430,7 @@ Nothing in Falcon yet:
   - `PrevPosRotSetThisTickFlagComponent`: flag: the previous position and rotation were already kept this tick, by a pass or by the actor's own code, whichever came first [C]. In Falcon: `Actor::keepPreviousPosition` runs once, at the end of the tick. Not needed: they are kept in one place.
 
 - **world**
-  - `DimensionBoundComponent`: the actor stays in its dimension [N]. To create.
+  - `DimensionBoundComponent`: `minecraft:dimension_bound`: flag, the actor stays in its dimension [C]. In Falcon: the definition, asked by `changeActorLevel`. Not needed: the definition holds it.
   - `GlobalActorComponent`: a global actor such as lightning [N]. To create.
   - `UnloadedChunkTimerComponent`: ticks spent in an unloaded chunk [N]. To create.
 
