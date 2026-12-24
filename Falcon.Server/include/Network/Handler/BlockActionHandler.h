@@ -61,10 +61,12 @@ public:
 
     static void breakBlock(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position);
 
-    // entitySource: who broke it, blockSource: the piston that did, for the custom block onBreak hook
+    // entitySource: who broke it, blockSource: the piston that did, for the custom block onBreak hook;
+    // remains: what takes the place of the block, air when null
     static void destroyBlock(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                              const BlockState &brokenState, bool dropItems, const ItemStack &tool,
-                             const Actor *entitySource = nullptr, const Vector3i *blockSource = nullptr);
+                             const Actor *entitySource = nullptr, const Vector3i *blockSource = nullptr,
+                             const BlockState *remains = nullptr);
 
     static void spawnBlockDrops(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                 const BlockState &brokenState, const ItemStack &tool);

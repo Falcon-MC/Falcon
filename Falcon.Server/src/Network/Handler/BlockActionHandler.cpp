@@ -727,13 +727,17 @@ void BlockActionHandler::breakBlock(ServerNetworkHandler &owner, ServerPlayer &p
         }
     }
 
-    if (const Block *broken = VanillaBlocks::fromState(brokenState))
+    BlockState remains;
+    if (const Block *broken = VanillaBlocks::fromState(brokenState)) {
         broken->onPlayerWillDestroy(owner, player, level, position, brokenState);
+        remains = broken->getStateLeftByPlayer(level, player, position, heldItem);
+    }
     // the game posts it as the player is about to destroy the block, with the block still there
     level.postGameEvent(GameEvents::BLOCK_DESTROY,
                         Vector3f((float) position.x + 0.5f, (float) position.y + 0.5f, (float) position.z + 0.5f),
                         &player, &brokenState);
-    destroyBlock(owner, level, position, brokenState, !listening && !creative && harvested, heldItem, &player);
+    destroyBlock(owner, level, position, brokenState, !listening && !creative && harvested, heldItem, &player, nullptr,
+                 &remains);
     if (listening) {
         const Vector3f dropPosition((float) position.x + 0.5f, (float) position.y + 0.5f, (float) position.z + 0.5f);
         for (const ItemStack &drop: drops)
@@ -916,7 +920,8 @@ bool BlockActionHandler::canHarvest(const BlockData &block, const ItemStack &too
 
 void BlockActionHandler::destroyBlock(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                       const BlockState &brokenState, bool dropItems, const ItemStack &tool,
-                                      const Actor *entitySource, const Vector3i *blockSource) {
+                                      const Actor *entitySource, const Vector3i *blockSource,
+                                      const BlockState *remains) {
     // the hash a state keeps once asked, its class the one kept on the state: an explosion breaks
     // thousands of blocks a tick
     const int32_t brokenHash = brokenState.getHash();
@@ -925,7 +930,7 @@ void BlockActionHandler::destroyBlock(ServerNetworkHandler &owner, Level &level,
 
     // the drops and onBroken still read the actor: it leaves with the block once they ran
     std::unique_ptr<BlockActor> heldActor = level.getBlockActors().take(position);
-    level.setBlockState(position.x, position.y, position.z, air);
+    level.setBlockState(position.x, position.y, position.z, remains == nullptr ? air : *remains);
     if (heldActor != nullptr)
         level.getBlockActors().insert(std::move(heldActor));
 

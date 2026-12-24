@@ -9,7 +9,10 @@
 #include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Inventory/PlayerInventory.h"
+#include "World/Item/EnchantmentData.h"
+#include "World/Item/ItemEnchantments.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
+#include "World/Level/Block/LiquidView.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
@@ -189,6 +192,49 @@ namespace {
         require(arena.at(pad).mName == "minecraft:air", "a lily pad stayed without its water");
         arena.mPlayer->setGameType((int32_t) GameType::Survival);
     }
+
+    // ice broken by hand turns into water over a block or a liquid, and what rests on it stays
+    void brokenIce(Arena &arena) {
+        const Vector3i floor(35, 99, 0);
+        const Vector3i ice(35, 100, 0);
+        const auto breakOver = [&](const char *name, const char *below) {
+            arena.mLevel->setBlock(floor, arena.block(below), false);
+            arena.mLevel->setBlock(ice, arena.block(name), false);
+            BlockActionHandler::breakBlock(arena.mOwner, *arena.mPlayer, ice);
+            const BlockState left = arena.at(ice);
+            require(LiquidView(left).isWater() || left.mName == "minecraft:air",
+                    std::string("breaking ") + name + " left " + left.mName);
+            return LiquidView(left).isWater();
+        };
+
+        arena.hold(nullptr);
+        require(breakOver("minecraft:ice", "minecraft:stone"), "ice broken over stone left no water");
+        require(breakOver("minecraft:ice", "minecraft:water"), "ice broken over water left no water");
+        require(breakOver("minecraft:frosted_ice", "minecraft:stone"), "frosted ice broken by hand left no water");
+        require(!breakOver("minecraft:ice", "minecraft:air"), "ice broken over air left water");
+        require(!breakOver("minecraft:ice", "minecraft:short_grass"), "ice broken over grass left water");
+        for (const char *name: {"minecraft:packed_ice", "minecraft:blue_ice", "minecraft:brittle_ice"})
+            require(!breakOver(name, "minecraft:stone"), std::string(name) + " left water");
+
+        const Vector3i pad(35, 101, 0);
+        arena.mLevel->setBlock(ice, arena.block("minecraft:ice"), false);
+        arena.mLevel->setBlock(pad, arena.block("minecraft:waterlily"), false);
+        require(breakOver("minecraft:ice", "minecraft:stone") && arena.at(pad).mName == "minecraft:waterlily",
+                "the lily pad on the ice did not stay on its water");
+        arena.mLevel->setBlock(pad, arena.block("minecraft:air"), false);
+
+        ItemStack pickaxe = arena.mOwner.createItemStack("minecraft:diamond_pickaxe", 1);
+        arena.mPlayer->getInventory().setItemInHand(pickaxe);
+        require(breakOver("minecraft:ice", "minecraft:stone"), "ice broken with a pickaxe left no water");
+        ItemEnchantments::write(pickaxe, {{EnchantmentIds::SILK_TOUCH, 1}});
+        arena.mPlayer->getInventory().setItemInHand(pickaxe);
+        require(!breakOver("minecraft:ice", "minecraft:stone"), "ice taken with Silk Touch left water");
+
+        arena.hold(nullptr);
+        arena.mPlayer->setGameType((int32_t) GameType::Creative);
+        require(!breakOver("minecraft:ice", "minecraft:stone"), "ice broken in creative left water");
+        arena.mPlayer->setGameType((int32_t) GameType::Survival);
+    }
 }
 
 int main() {
@@ -205,6 +251,7 @@ int main() {
         sweetBerries(arena);
         glowBerries(arena);
         lilyPads(arena);
+        brokenIce(arena);
     } catch (const std::exception &error) {
         std::cout << "Plant block regression failed: " << error.what() << '\n';
         result = 1;
