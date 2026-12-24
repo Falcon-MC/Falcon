@@ -68,7 +68,7 @@ Vector3f WalkFollower::position(Step &step) const {
     if (step.mOptions.mCanFloat && step.isInWater())
         return Vector3f(feet.x, surfaceOver(step.mLevel, feet, false), feet.z);
     // a strider keeps its feet in the lava its path lies on
-    if (step.mOptions.mCanWalkInLava && !step.mOptions.mCanSink)
+    if (step.mOptions.floatsOnLava())
         return Vector3f(feet.x, surfaceOver(step.mLevel, feet, true), feet.z);
     return Vector3f(feet.x, std::floor(feet.y), feet.z);
 }
@@ -156,7 +156,7 @@ size_t WalkFollower::_endOfType(const Path &path) {
 }
 
 bool WalkFollower::_flies(const Step &step) {
-    return step.mOptions.mMode == NavigationMode::Fly;
+    return step.mOptions.mCanFly;
 }
 
 // a door the mob opens or breaks, whose panel stands between that point and the next
@@ -199,10 +199,10 @@ bool WalkFollower::_isHeldByDoor(Step &step, size_t index) {
 
 bool WalkFollower::_isWayClear(Step &step, const Vector3f &from, const Vector3f &to) {
     const MobActor &mob = step.mMob;
-    if (mob.canSwim() && PathTerrain::isWater(step.mLevel, PathTerrain::blockAt(from)))
+    if (step.mOptions.mCanSwim && PathTerrain::isWater(step.mLevel, PathTerrain::blockAt(from)))
         return PathTerrain::isWater(step.mLevel, PathTerrain::blockAt(to))
                && PathTerrain::isWaterWay(step.mLevel, from, to);
-    if (step.mOptions.mHasPreferredPath || !mob.canWalk())
+    if (step.mOptions.mHasPreferredPath || !step.mOptions.mCanWalk)
         return false;
 
     const ActorSize size = mob.getSize();
