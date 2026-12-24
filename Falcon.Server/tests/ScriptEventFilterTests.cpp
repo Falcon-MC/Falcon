@@ -254,7 +254,7 @@ system.afterEvents.scriptEventReceive.subscribe((e) => {
             packet.mAction = AnimatePacket::Action::SwingArm;
             packet.mRuntimeActorId = player.getRuntimeId();
             packet.mSwingSource = source;
-            owner.handle(id, packet);
+            packet.handle(id, owner);
         };
         const auto input = [&](bool missed) {
             PlayerAuthInputPacket packet;
