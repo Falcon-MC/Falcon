@@ -429,13 +429,6 @@ void ServerNetworkHandler::_refreshActorIndex() {
         actor->mActorIndexKey = key;
         actor->mActorIndexSlot = bucket.size();
         bucket.push_back(actor);
-        // actors come in runs of one type: the size of the last type asked is kept
-        const std::string &typeId = actor->getTypeId();
-        if (lastType == nullptr || *lastType != typeId) {
-            lastType = &typeId;
-            lastHalf = ActorClassRegistry::getSize(typeId).mWidth * 0.5f;
-        }
-        mActorIndexWidestHalf = std::max(mActorIndexWidestHalf, lastHalf);
         mActorIndexWidestBox = std::max(mActorIndexWidestBox, actor->getSize().mWidth * 0.5f);
     }
 }
