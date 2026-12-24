@@ -286,9 +286,13 @@ public:
         return false;
     }
 
+    // far enough from the last move sent, turned enough, or teleported
     bool needsMovementSync() const;
 
     void markMovementSynced();
+
+    // since the last move sent
+    bool hasTeleported() const;
 
     // sent at the end of the tick with the other items that changed
     void markDataDirty(int32_t id) {

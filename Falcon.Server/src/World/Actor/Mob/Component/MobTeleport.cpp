@@ -91,7 +91,7 @@ namespace {
 
         mob.getNavigation().stop(mob);
         mob.teleport(destination);
-        owner.broadcastActorMove(mob, true);
+        owner.broadcastActorMove(mob);
         // the trail ends in the middle of the landing block, not at the mob's own spot in it
         level.addParticle(TeleportTrailParticle(from, Vector3f((float) x + 0.5f, (float) y + 0.5f, (float) z + 0.5f),
                                                 box.mMaxX - box.mMinX, box.mMaxY - box.mMinY));

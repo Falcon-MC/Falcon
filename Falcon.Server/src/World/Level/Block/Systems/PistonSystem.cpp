@@ -120,8 +120,9 @@ namespace {
             AxisAlignedBB box = ActorPushSystem::boundingBoxOf(*mob);
             const ActorMoveResult result = ActorCollisionSystem::move(level, box, delta, 0.0f, mob->isOnGround(), mob);
             const Vector3f &position = mob->getPosition();
-            mob->teleport(Vector3f(position.x + result.mMoved.x, position.y + result.mMoved.y,
-                                   position.z + result.mMoved.z));
+            // a push, not a jump: the viewers see it slide
+            mob->setPosition(Vector3f(position.x + result.mMoved.x, position.y + result.mMoved.y,
+                                      position.z + result.mMoved.z));
         }
     }
 

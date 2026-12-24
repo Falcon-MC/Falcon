@@ -3,6 +3,8 @@
 #include "World/Actor/ActorDamageSource.h"
 #include "World/Actor/Component/ActorLimitedLifetimeComponent.h"
 #include "World/Actor/Component/DeathTickingComponent.h"
+#include "World/Actor/Component/ForceSendMotionPacketComponent.h"
+#include "World/Actor/Component/HasTeleportedFlagComponent.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/Molang.h"
 #include "World/Actor/DynamicPropertyStore.h"
@@ -30,13 +32,22 @@
 #include <cmath>
 
 namespace {
-    const float SYNC_POSITION_EPSILON = 0.0001f;
+    // squared blocks and degrees, pitch, yaw and head yaw together
+    const float MOVE_SENT_FROM = 0.0001f;
+    const float TURN_SENT_FROM = 4.0f;
+    // an actor at rest sends what is left of its way
+    const float REST = 0.000001f;
     const int32_t INVULNERABILITY_TICKS = 10;
     const float ATTACK_KNOCKBACK = 0.4f;
     const float FIRE_TICK_DAMAGE = 1.0f;
 
     const std::array<int32_t, 3> FLAG_WORD_IDS = {ActorFlags::FLAGS_DATA_ID, ActorFlags::FLAGS_2_DATA_ID,
                                                   ActorFlags::FLAGS_3_DATA_ID};
+
+    // the angle a client gets: 256ths of a turn
+    float sentAngle(float degrees) {
+        return (float) (int8_t) (int) (degrees * 256.0f / 360.0f) * (360.0f / 256.0f);
+    }
 
     std::array<int64_t, 3> flagWords(const ActorFlags &flags) {
         return {flags.getLowBits(), flags.getHighBits(), flags.getExtendedBits()};
@@ -150,21 +161,37 @@ PhysicsComponent ServerActor::getPhysics() const {
 }
 
 bool ServerActor::needsMovementSync() const {
-    if (!mMovementSynced)
+    if (!mMovementSynced || _entity().all_of<ForceSendMotionPacketComponent>())
         return true;
 
-    const Vector3f position = getPosition();
+    const Vector3f &position = getPosition();
+    const float dx = position.x - mSyncedPosition.x;
+    const float dy = position.y - mSyncedPosition.y;
+    const float dz = position.z - mSyncedPosition.z;
+    const float moved = dx * dx + dy * dy + dz * dz;
+    if (moved > MOVE_SENT_FROM)
+        return true;
+
     const Vector3f rotation = getRotation();
-    return std::fabs(position.x - mSyncedPosition.x) > SYNC_POSITION_EPSILON
-           || std::fabs(position.y - mSyncedPosition.y) > SYNC_POSITION_EPSILON
-           || std::fabs(position.z - mSyncedPosition.z) > SYNC_POSITION_EPSILON || rotation.x != mSyncedRotation.x
-           || rotation.y != mSyncedRotation.y || rotation.z != mSyncedRotation.z;
+    const float turned = std::fabs(sentAngle(rotation.x) - sentAngle(mSyncedRotation.x))
+                         + std::fabs(sentAngle(rotation.y) - sentAngle(mSyncedRotation.y))
+                         + std::fabs(sentAngle(rotation.z) - sentAngle(mSyncedRotation.z));
+    if (turned > TURN_SENT_FROM)
+        return true;
+
+    const Vector3f &motion = getMotion();
+    return moved > REST && motion.x * motion.x + motion.y * motion.y + motion.z * motion.z < REST;
 }
 
 void ServerActor::markMovementSynced() {
     mSyncedPosition = getPosition();
     mSyncedRotation = getRotation();
     mMovementSynced = true;
+    _entity().remove<HasTeleportedFlagComponent, ForceSendMotionPacketComponent>();
+}
+
+bool ServerActor::hasTeleported() const {
+    return _entity().all_of<HasTeleportedFlagComponent>();
 }
 
 void ServerActor::takeChangedData(EntityDataMap &metadata) {

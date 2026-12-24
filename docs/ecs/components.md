@@ -380,18 +380,18 @@ Matches Falcon state:
 | `ActorDataDirtyFlagsComponent` | network | one bit per actor data item changed since the last send; the send at the end of the tick takes them all [C] | `ActorDataDirtyFlagsComponent` on server actors, sent by the end of `tickActors`; the flag words mark themselves there. A few items are still sent where they change | same name |
 | `ActorDataFlagComponent` | network | the three words of actor data flags, items 0, 92 and 139 [C] | `ActorDataFlagComponent::mFlags` (`ActorFlags`), `Actor::getFlags` | same name |
 | `AutonomousActorComponent` | network | sent to clients beyond the actor range [N] | `Actor::isAutonomous` | to create |
-| `ConditionalBandwidthOptimizationComponent` | network | `minecraft:conditional_bandwidth_optimization`: how often moves are sent [J] | `BandwidthOptimization.h`, `ServerActor::mSyncedPosition` and `mMovesSent` | to create |
-| `ForceSendMotionPacketComponent` | network | request: send the motion now [N] | `ServerNetworkHandler::broadcastActorMove` (teleported) | to create |
+| `ConditionalBandwidthOptimizationComponent` | network | `minecraft:conditional_bandwidth_optimization`: the default values and the filtered ones: distance, dropped ticks, motion prediction hints (which the game only counts) [C] | `EntityDefinitions::BandwidthSettings`, read by `BandwidthOptimization`; the last move of each viewer is in `ServerActor::mMovesSent` | not needed: the compiled definition holds it |
+| `ForceSendMotionPacketComponent` | network | request: send the next move however small; a teleport adds it, the send removes it [C] | `ForceSendMotionPacketComponent` | same name |
 | `SynchedActorDataComponent` | network | the other actor data items by id, each with its value [C: in actor views] | each item is built from the state that holds it when it is sent | not needed: a second copy of the same state |
 | `ProjectileComponent` | projectile | `minecraft:projectile`: its settings and flight state [J] | `ProjectileStateComponent` (`ProjectileState`: `ProjectileData`, Falcon's `ProjectileComponent` settings, homing) | rename from `ProjectileStateComponent` |
 | `ActorHeadRotationComponent` | transform | head yaw and its previous value [N] | `ActorMetadataComponent::State::mRotation.z` | split from `ActorMetadataComponent` |
 | `ActorRotationComponent` | transform | pitch and yaw and their previous values [C: in the views of moving actors] | `ActorMetadataComponent::State::mRotation` (x, y) | split from `ActorMetadataComponent` |
 | `ActorSetPositionRequestComponent` | transform | request: set the position at the next step [C: a firework attached to a glider uses it] | direct `setPosition` calls, `Actor::teleport` | to create |
-| `HasTeleportedFlagComponent` | transform | flag: teleported this tick [N] | `ServerNetworkHandler::broadcastActorMove` (teleported) | to create |
+| `HasTeleportedFlagComponent` | transform | flag: teleported since the last move sent; the move carries it [C] | `HasTeleportedFlagComponent` | same name |
 | `MobBodyRotationComponent` | transform | body yaw and its previous value [N] | `ActorMetadataComponent::State::mRotation.y` for mobs | to create |
 | `OffsetsComponent` | transform | eye height and other offsets [N] | eye height getters of `ServerActor` and `ServerPlayer` | to create |
 | `StateVectorComponent` | transform | position, previous position and position delta [C: in every movement view] | `ActorComponents::StateVectorComponent::State` (`mPosition`, `mMotion`); the pipeline's own `StateVectorComponent` is another struct | rename from `ActorComponents::StateVectorComponent` |
-| `TeleportToRequestComponent` | transform | request: teleport [N] | `Actor::teleport` callers | to create |
+| `TeleportToRequestComponent` | transform | request: teleport at the start of the next movement tick, before the passengers are placed [C] | `Actor::teleport`, at once | not needed: nothing waits for a pass |
 | `ActorMovementTickNeededComponent` | travel | flag: takes part in this tick's movement; removed at the end of the tick [C] | emplaced on a driven mount in `ServerNetworkHandlerPlayerTick.cpp` | same name |
 | `BoatPaddleComponent` | vehicle | paddle state: pressed, analog force [N] | `BoatMovementInputComponent::mPaddles` | split from `BoatMovementInputComponent` |
 | `PassengerComponent` | vehicle | the vehicle ridden [N] | `ActorRideComponent::State::mVehicleId` | split from `ActorRideComponent` |
@@ -421,8 +421,8 @@ Nothing in Falcon yet:
   - `SetMovingFlagRequestComponent`: request: set the moving flag [N]. To create.
 
 - **transform**
-  - `InvalidChunkFoundWhileTeleportingFlagComponent`: flag: a teleport met an unloaded chunk [N]. To create.
-  - `IsBeingTeleportedFlagComponent`: flag: teleport in progress [N]. To create.
+  - `InvalidChunkFoundWhileTeleportingFlagComponent`: flag: a teleport met a chunk that is not loaded; three passes of its own use it [N]. In Falcon: an actor sent into an unloaded chunk is saved there and removed (`detachActorIfUnloaded`). Not needed: the actor does not stay in between.
+  - `IsBeingTeleportedFlagComponent`: flag beside the request to leave a vehicle: the rider leaves it for a teleport, so its exit place is not looked for [C: read by the ride passes]. In Falcon: the dismount runs, then the teleport. Not needed: nothing runs in between.
   - `MobRotationComponent`: rotation of a mob [N]. To create.
   - `MovedOnSpawnComponent`: per tick: moved by its spawn; removed at the end of the tick [C]. To create.
   - `NeedSetPreviousPositionFlagComponent`: flag: the previous position must be set [N]. To create.

@@ -5,6 +5,8 @@
 #include "World/Actor/Component/ActorLimitedLifetimeComponent.h"
 #include "World/Actor/Component/BlockMovementSlowdownMultiplierComponent.h"
 #include "World/Actor/Component/DeathTickingComponent.h"
+#include "World/Actor/Component/ForceSendMotionPacketComponent.h"
+#include "World/Actor/Component/HasTeleportedFlagComponent.h"
 #include "World/Actor/Component/HorizontalCollisionFlagComponent.h"
 #include "World/Actor/Component/IsDeadFlagComponent.h"
 #include "World/Actor/Component/OnFireComponent.h"
@@ -355,7 +357,7 @@ void Actor::_changeDimension(DimensionType dimension) {
     const entt::handle entity = _entity();
     // requests queued in the old dimension go, as they do when the actor changes registry
     entity.remove<PostMoveMobAiRequestComponent, PushActorsRequestComponent, BoatMovementInputComponent,
-                  ActorMovementTickNeededComponent>();
+                  ActorMovementTickNeededComponent, HasTeleportedFlagComponent, ForceSendMotionPacketComponent>();
     entity.replace<DimensionTypeComponent>(dimension);
 }
 
@@ -459,8 +461,14 @@ bool Actor::takeStuckMultiplier(Vector3f &multiplier) {
 void Actor::teleport(const Vector3f &position) {
     setPosition(position);
     setMotion(Vector3f(0.0f, 0.0f, 0.0f));
-    setOnGround(true);
     resetFallDistance();
+    if (dynamic_cast<ServerActor *>(this) == nullptr) {
+        setOnGround(true);
+        return;
+    }
+
+    mRegistry->emplace_or_replace<HasTeleportedFlagComponent>(mEntity);
+    mRegistry->emplace_or_replace<ForceSendMotionPacketComponent>(mEntity);
 }
 
 void Actor::setXpAndProgress(int level, float progress) {

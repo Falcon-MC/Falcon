@@ -1784,6 +1784,32 @@ namespace {
                 "a changed flag did not reach the viewers");
     }
 
+    void smallMovesWait(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 0.5f));
+        cow.setRotation(Vector3f(0.0f, 0.0f, 0.0f));
+        cow.setMotion(Vector3f(0.1f, 0.0f, 0.0f));
+        cow.markMovementSynced();
+        cow.setPosition(Vector3f(0.505f, 100.0f, 0.5f));
+        cow.setRotation(Vector3f(2.0f, 1.5f, 0.0f));
+        require(!cow.needsMovementSync(), "a move of half a hundredth and a turn of 3 degrees were sent");
+        cow.setMotion(Vector3f(0.0f, 0.0f, 0.0f));
+        require(cow.needsMovementSync(), "a cow at rest kept the end of its way to itself");
+        cow.setMotion(Vector3f(0.1f, 0.0f, 0.0f));
+        cow.setRotation(Vector3f(2.0f, 1.5f, 1.5f));
+        require(cow.needsMovementSync(), "a turn of 5 degrees, the head counted, was not sent");
+        cow.setRotation(Vector3f(0.0f, 0.0f, 0.0f));
+        cow.setPosition(Vector3f(0.52f, 100.0f, 0.5f));
+        require(cow.needsMovementSync(), "a move of two hundredths was not sent");
+
+        cow.markMovementSynced();
+        require(!cow.needsMovementSync() && !cow.hasTeleported(), "a move sent was still owed");
+        cow.teleport(cow.getPosition());
+        require(cow.needsMovementSync() && cow.hasTeleported(), "a teleport on the spot was not sent as one");
+        arena.mOwner.broadcastActorMove(cow);
+        require(!cow.needsMovementSync() && !cow.hasTeleported(), "a teleport was sent twice");
+    }
+
     void entitySpawnCountdownFollowsTheActor(const std::filesystem::path &directory) {
         const auto packRoot = directory / "spawner-pack";
         std::filesystem::create_directories(packRoot / "entities");
@@ -1997,6 +2023,7 @@ int main() {
         bodyFollowsTheHead(directory);
         headFollowsTheBox(directory);
         boxesFollowTheDefinition(directory);
+        smallMovesWait(directory);
         entitySpawnCountdownFollowsTheActor(directory);
         std::cout << "mob component checks passed\n";
     } catch (const std::exception &error) {
