@@ -5,13 +5,14 @@
 #include "World/Actor/AI/Navigation/SwimFollower.h"
 #include "World/Actor/AI/Navigation/WalkFollower.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Movement/MobTravelSystem.h"
 #include "Network/ServerNetworkHandler.h"
 
 #include <cmath>
 
 bool PathFollower::Step::isInWater() {
     if (!mLiquids.has_value())
-        mLiquids = LiquidBlocksFetch::at(mLevel, mMob.getPosition());
+        mLiquids = MobTravelSystem::liquidAround(mLevel, mMob);
     return mLiquids->water;
 }
 
