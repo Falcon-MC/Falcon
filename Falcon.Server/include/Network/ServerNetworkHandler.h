@@ -1027,7 +1027,7 @@ public:
     void _sendToViewers(const ServerActor &actor, const Packet &packet, const ServerPlayer *except = nullptr,
                         const std::function<bool(ServerPlayer &)> &accept = {});
 
-    // the moves of the mobs, then the actor data that changed
+    // the moves of the mobs, then the attributes and the actor data that changed
     void _sendActorChanges();
 
     ServerActor *_registerActor(std::unique_ptr<ServerActor> actor);

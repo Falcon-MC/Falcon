@@ -2,6 +2,7 @@
 
 #include "Protocol/Types/AttributeData.h"
 
+#include <utility>
 #include <vector>
 
 class ActorAttributes {
@@ -35,8 +36,15 @@ public:
 
     std::vector<AttributeData> getPlayerUpdate(bool sprinting) const;
 
+    // whether a value or a bound changed since the last call
+    bool takeChanged() {
+        return std::exchange(mChanged, false);
+    }
+
 private:
     void _add(const std::string &name, float minimum, float maximum, float value);
+    void _assign(float &field, float value);
 
     std::vector<AttributeData> mAttributes;
+    bool mChanged = false;
 };

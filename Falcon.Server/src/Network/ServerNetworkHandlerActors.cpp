@@ -358,6 +358,7 @@ ServerActor *ServerNetworkHandler::_registerActor(std::unique_ptr<ServerActor> a
 
     ServerActor *result = actor.get();
     result->markFlagsSynced();
+    result->getAttributes().takeChanged();
     result->keepPreviousPosition();
     mActorUniqueIdsByRuntimeId[result->getRuntimeId()] = result->getUniqueId();
     mActors[result->getUniqueId()] = std::move(actor);
@@ -1372,6 +1373,7 @@ void ServerNetworkHandler::syncActorAttributes(ServerActor &actor) {
     packet.mAttributes = actor.getAttributes().getAll();
 
     _sendToViewers(actor, packet);
+    actor.getAttributes().takeChanged();
 }
 
 void ServerNetworkHandler::syncActorScale(ServerActor &actor, float scale) {
@@ -1443,6 +1445,8 @@ void ServerNetworkHandler::_sendActorChanges() {
         if (actor.hasKind<MobFlagComponent>() && actor.needsMovementSync() && broadcastActorMove(actor))
             actor.markMovementSynced();
         actor.updateMovingFlag();
+        if (actor.getAttributes().takeChanged())
+            syncActorAttributes(actor);
         packet.mMetadata.mEntries.clear();
         actor.takeChangedData(packet.mMetadata);
         if (packet.mMetadata.mEntries.empty())

@@ -333,37 +333,37 @@ Matches Falcon state:
 | `LookControlComponent` | ai | the mob's look control [N] | `MobMovementControls::mLook` (`LookControl`) | split from `MobMovementControlComponent` |
 | `MoveControlComponent` | ai | the mob's move control [N] | `MobMovementControls::mMove` (`MoveControl`) | split from `MobMovementControlComponent` |
 | `NavigationComponent` | ai | `minecraft:navigation.*` [J] | `MobMovementControls::mNavigation` (`PathNavigation`) | split from `MobMovementControlComponent` |
-| `AttributeRequestComponent` | attributes | request: change an attribute [N] | direct `ActorAttributes` writes | to create |
-| `AttributesComponent` | attributes | the attribute map [N] | `ActorAttributesComponent::mAttributes` (`ActorAttributes`), `Actor::getAttributes` | rename from `ActorAttributesComponent` |
+| `AttributeRequestComponent` | attributes | request: add or remove modifiers, from the movement passes to the attributes: the sprint boost and the exhaustion of a player [C] | `ActorAttributes` is written at once | not needed: plumbing between two passes |
+| `AttributesComponent` | attributes | the attributes and the list of those that changed, sent at the end of the tick. A value is its base plus the additions, plus the multiples of that sum, times the total multipliers, then kept in its bounds [C] | `AttributesComponent::mAttributes` (`ActorAttributes`), `Actor::getAttributes`; the effects work out the few values that have modifiers | same name |
 | `BreathableComponent` | breathing | `minecraft:breathable` settings and the air supply [J] | `MobBreathingComponent::mAirSupply`, the definition's Breathable fields; players: `ServerPlayer::mAirSupply` | rename from `MobBreathingComponent` |
 | `AABBRelativeSizeUpdateComponent` | collision | the head, the eyes, the breathing point and the mouth as shares of the box, ahead by its width and up by its height; the size pass turns them into offsets [C] | `MobActor::getPointShares`, given by the class of the mob: the head and the breathing point | same name |
 | `AABBShapeComponent` | collision | the collision box and its width and height: the size of the definition times the scale, never under 0.005 [C: read with `StateVectorComponent` by the move] | `AABBShapeComponent::mSize`; the box is built from it and the position where one is needed | same name |
 | `AbsoluteSizeUpdateComponent` | collision | the same four points when they do not follow the box [C] | the eyes of a player: `ServerPlayer` | not needed: no mob here has fixed points |
-| `BlockMovementSlowdownMultiplierComponent` | collision | the speed multiplier a cobweb, berry bush or powder snow sets for the next move [N] | `ActorCollisionStateComponent::mStuckMultiplier` and `mStuck` | split from `ActorCollisionStateComponent` |
+| `BlockMovementSlowdownMultiplierComponent` | collision | the speed multiplier a cobweb, berry bush or powder snow sets for the next move, one number per axis [C] | `BlockMovementSlowdownMultiplierComponent` | same name |
 | `CollisionBoxComponent` | collision | `minecraft:collision_box`: width and height from the definition [J] | `EntityDefinitions::CollisionBox` of the active groups, read by `MobActor::definitionSize` | not needed: the compiled definition holds it |
-| `FallDistanceComponent` | collision | the fall distance [N] | `ActorCollisionStateComponent::mFallDistance` and `mHighestPosition` | split from `ActorCollisionStateComponent` |
-| `HorizontalCollisionFlagComponent` | collision | hit something sideways [N] | `ActorCollisionStateComponent::mHorizontalCollision` | split from `ActorCollisionStateComponent` |
-| `OnGroundFlagComponent` | collision | flag: on the ground [N] | `ActorCollisionStateComponent::mOnGround` | split from `ActorCollisionStateComponent` |
+| `FallDistanceComponent` | collision | the fall distance; a teleport clears it [C] | `FallDistanceComponent`; the highest point it is measured from (`Actor::mHighestPosition`) is Falcon's | same name |
+| `HorizontalCollisionFlagComponent` | collision | flag: hit something sideways [C] | `HorizontalCollisionFlagComponent` | same name |
+| `OnGroundFlagComponent` | collision | flag: on the ground; a move sent carries it, a teleport leaves it as it was [C] | `OnGroundFlagComponent` | same name |
 | `IsDeadFlagComponent` | combat | flag: dead [N] | `ActorCombatComponent::State::mIsDead` | split from `ActorCombatComponent` |
 | `OnFireComponent` | combat | the fire countdown [C: its own pass, cleared by powder snow] | `ActorCombatComponent::State::mFireTicks` and the `OnFire` flag | split from `ActorCombatComponent` |
 | `WasHandledBySculkCatalystFlagComponent` | combat | flag: a sculk catalyst took this death [N] | `ActorCombatComponent::State::mHandledBySculkCatalyst` | split from `ActorCombatComponent` |
 | `MobEffectsComponent` | effects | the active effects [N] | `ActorEffectsComponent::mEffects` (`MobEffectManager`), `Actor::getEffects` | rename from `ActorEffectsComponent` |
 | `ActorEquipmentComponent` | equipment | the hand and armor containers [N] | `MobEquipmentComponent::mEquipment` (`MobEquipment`); players: `PlayerInventory::mArmor` and `mOffhand` | rename from `MobEquipmentComponent` |
-| `ActorAddedFlagComponent` | identity | flag: added to the level this tick [N] | spawn path of `ServerNetworkHandler::spawnActor` | to create |
-| `ActorDefinitionIdentifierComponent` | identity | the identifier with its namespace and initial event [N] | `ServerActor::mIdentifier`, `MobActor::mSpawnEvent` | to create |
-| `ActorIsBeingDestroyedFlagComponent` | identity | flag: removal in progress [N] | the expired list of `tickActors` | to create |
-| `ActorIsFirstTickFlagComponent` | identity | first tick after the spawn [N] | `getLifetimeTicks` checks in the projectile pass of `tickActors` | to create |
-| `ActorOwnerComponent` | identity | the entity's Actor object, owned by the entity [C: used in about 140 places, most of them system views] | `ActorComponent::mActor`; Falcon's own `ActorOwnerComponent` (an owner unique id) leaves the registry | rename from `ActorComponent` |
-| `ActorRemovedFlagComponent` | identity | flag: removed from the level [N] | expired handling of `tickActors` | to create |
-| `ActorTickNeededComponent` | identity | flag: the actor ticks this tick [N] | every actor of `ServerNetworkHandler::mActors` ticks | to create |
-| `ActorTickedComponent` | identity | per tick: the actor ticked; removed at the end of the tick [C] | none | to create |
-| `ActorUniqueIDComponent` | identity | the unique id [N] | `Actor::mUniqueId` | to create |
+| `ActorAddedFlagComponent` | identity | flag: the actor is in the level; the script and the actor passes view it [C] | `ServerNetworkHandler::mActors` holds the actors that are in a level | not needed: the map says it |
+| `ActorDefinitionIdentifierComponent` | identity | the identifier in its parts (namespace, name, initial event) and whole [C] | `ActorDefinitionIdentifierComponent`: the whole identifier and the initial event | same name |
+| `ActorIsBeingDestroyedFlagComponent` | identity | flag beside the request to leave a vehicle: the actor is going away [C: read by the ride passes] | `ServerNetworkHandler::removeActor` ejects everybody, then removes the actor | not needed: nothing runs in between |
+| `ActorIsFirstTickFlagComponent` | identity | flag: until the end of the first tick: no splash, no ambient sound and no step yet [C: in the views of those passes] | `ServerActor::getLifetimeTicks` | not needed: the age says it |
+| `ActorOwnerComponent` | identity | the entity's Actor object, owned by the entity [C: used in about 140 places, most of them system views] | `ActorOwnerComponent::mActor` | same name |
+| `ActorRemovedFlagComponent` | identity | flag: removed, waiting for the end of the tick; most views leave it out [C] | the expired list of `tickActors`; an actor removed there is destroyed at once | not needed: no pass sees a removed actor |
+| `ActorTickNeededComponent` | identity | flag: the actor is in the ticking area of a player [C] | an actor whose chunk is not loaded is saved with it and removed: every actor of `mActors` ticks | not needed: no actor waits |
+| `ActorTickedComponent` | identity | per tick: the actor ticked; removed at the end of the tick [C] | every actor ticks | not needed: no pass has to ask |
+| `ActorUniqueIDComponent` | identity | the unique id [C] | `ActorUniqueIDComponent` | same name |
 | `DynamicPropertiesComponent` | identity | the dynamic properties scripts store on the actor, saved with it [C] | `DynamicPropertiesComponent` | same name |
-| `EntityNeedsInitializeFlagComponent` | identity | flag: first initialization pending [N] | `MobActor::mDefinitionStarted`, `mBorn` | to create |
-| `EntityStorageKeyComponent` | identity | the key the actor is saved under [N] | `ServerNetworkHandler::saveActorsForChunk` | to create |
+| `EntityNeedsInitializeFlagComponent` | identity | flag: the first tick still has to run the first event of the actor [N] | `MobActor::mDefinitionStarted`, `mBorn` | not needed: only mobs have a first event |
+| `EntityStorageKeyComponent` | identity | the key the actor is saved under [C: read when actors are added and saved] | the actors of a chunk are saved together, under the chunk | not needed: the storage has no key per actor |
 | `PropertyComponent` | identity | the values of the entity properties and which of them changed since the last send; only the client_sync ones are sent [C] | `PropertyComponent` | same name |
-| `RuntimeIDComponent` | identity | the runtime id [N] | `Actor::mRuntimeId` | to create |
-| `TagsComponent<IDType<LevelTagSetIDType>>` | identity | the actor's tags, as an id in a tag set the level shares [N] | `ActorTagsComponent::mTags` (strings), `Actor::getTags` | rename from `ActorTagsComponent` |
+| `RuntimeIDComponent` | identity | the runtime id [C] | `RuntimeIDComponent` | same name |
+| `TagsComponent<IDType<LevelTagSetIDType>>` | identity | the actor's tags, as an id in a tag set the level shares [N] | `TagsComponent<IDType<LevelTagSetIDType>>`, as strings | same name |
 | `BoatFlagComponent` | kind | flag: boat [N] | `BoatFlagComponent` | same name |
 | `ExperienceOrbFlagComponent` | kind | flag: experience orb [N] | `ExperienceOrbFlagComponent` | same name |
 | `FireworksRocketFlagComponent` | kind | flag: firework rocket [N] | `FireworksRocketFlagComponent` | same name |
