@@ -2170,6 +2170,7 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
             require(shape.mMinX == 0.0f && shape.mMaxX == 0.5f && shape.mMinY == 0.5f && shape.mMaxY == 1.5f
                             && shape.mMinZ == 0.0f && shape.mMaxZ == 1.0f,
                     "the server does not collide with the turned block");
+            require(BlockShape::hasCollision(turned), "a block of a pack lets mobs through");
             const int32_t light = BlockLightProperties::packed(turned);
             require(BlockLightProperties::lightLevel(light) == 7 && BlockLightProperties::lightFilter(light) == 3,
                     "the server does not use the permutation's light");
