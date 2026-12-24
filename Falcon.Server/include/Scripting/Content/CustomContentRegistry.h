@@ -194,7 +194,6 @@ struct CustomBlockDefinition {
     std::string mCreativeGroup;
     int32_t mNetworkHash = 0;
     int32_t mVanillaBlockId = 0;
-    int32_t mItemNetworkId = 0;
     float mDestroyTime = 0.5f;
     float mExplosionResistance = 1.0f;
     int32_t mLightEmission = 0;
