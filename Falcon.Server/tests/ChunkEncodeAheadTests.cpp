@@ -235,6 +235,25 @@ namespace {
                 "the byte cap kept " + std::to_string(kept) + " chunks");
     }
 
+    // the heights the client lights a chunk from: above leaves, above water or its bed, through grass
+    void skyHeights() {
+        LevelChunk chunk(0, 0);
+        const auto height = [](const std::vector<int32_t> &heights, int x, int z) {
+            return heights[(size_t) ((z << 4) | x)];
+        };
+        require(height(chunk.getSkyHeights().mLight, 0, 0) == LevelChunk::MIN_Y, "an empty column holds the sky light");
+
+        chunk.fillBlockLayer(64, BlockState("minecraft:stone"));
+        chunk.setBlock(1, 70, 1, BlockState("minecraft:oak_leaves"));
+        chunk.setBlock(2, 65, 2, BlockState("minecraft:water"));
+        chunk.setBlock(3, 65, 3, BlockState("minecraft:short_grass"));
+        const LevelChunkSkyHeights &heights = chunk.getSkyHeights();
+        require(height(heights.mLight, 0, 0) == 65 && height(heights.mRender, 0, 0) == 65, "wrong height over stone");
+        require(height(heights.mLight, 1, 1) == 71 && height(heights.mRender, 1, 1) == 71, "wrong height over leaves");
+        require(height(heights.mLight, 2, 2) == 66 && height(heights.mRender, 2, 2) == 65, "wrong heights over water");
+        require(height(heights.mLight, 3, 3) == 65, "grass holds the sky light");
+    }
+
     void emptyChunk() {
         LevelChunk chunk(3, -7);
         require(chunk.snapshotNetwork().encode(nullptr) == encodedOnMain(chunk, nullptr),
@@ -378,6 +397,7 @@ int main() {
         }
     };
 
+    check("the sky lights a column down to what holds its light", skyHeights);
     check("empty chunk copy encodes like the chunk", emptyChunk);
     check("bulk layers match individual block writes", bulkLayersMatchIndividualWrites);
     check("copy size is known before the copy", copySizeKnownBeforeCopy);
