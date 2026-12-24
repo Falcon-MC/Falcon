@@ -161,6 +161,26 @@ struct CustomBlockBox {
     std::string mVoxelShape;
 };
 
+// minecraft:transformation: scaled, then turned, then moved, around the center of the block; in blocks
+struct CustomBlockTransformation {
+    bool mDeclared = false;
+    float mTranslation[3] = {0.0f, 0.0f, 0.0f};
+    float mScale[3] = {1.0f, 1.0f, 1.0f};
+    // from the center
+    float mScalePivot[3] = {0.0f, 0.0f, 0.0f};
+    // quarter turns, 0 to 3
+    int32_t mRotation[3] = {0, 0, 0};
+    float mRotationPivot[3] = {0.0f, 0.0f, 0.0f};
+};
+
+// what the server itself reads of a block's look, which a permutation may change
+struct CustomBlockTraits {
+    CustomBlockBox mCollision;
+    CustomBlockTransformation mTransformation;
+    int32_t mLightEmission = 0;
+    int32_t mLightDampening = 15;
+};
+
 // an item_specific_speeds entry of minecraft:destructible_by_mining: the hardness the client uses while the player
 // holds a matching item, the item named or found by one item tag
 struct CustomBlockItemSpeed {
@@ -181,7 +201,13 @@ struct CustomBlockMaterial {
     bool mIsotropic = false;
 };
 
-struct CustomBlockDefinition {
+struct CustomBlockDefinition : CustomBlockTraits {
+    // the traits of one state of the block, by the state's hash
+    const CustomBlockTraits &traitsOf(int32_t stateHash) const {
+        const auto found = mStateTraits.find(stateHash);
+        return found == mStateTraits.end() ? *this : found->second;
+    }
+
     std::string mIdentifier;
     std::string mDisplayName;
     // the texture of every face while there is no material
@@ -196,13 +222,11 @@ struct CustomBlockDefinition {
     int32_t mVanillaBlockId = 0;
     float mDestroyTime = 0.5f;
     float mExplosionResistance = 1.0f;
-    int32_t mLightEmission = 0;
     float mFriction = 0.6f;
     bool mHasDestroyTime = false;
     bool mHasExplosionResistance = false;
     bool mHasFriction = false;
     std::vector<CustomBlockItemSpeed> mItemSpeeds;
-    CustomBlockBox mCollision;
     CustomBlockBox mSelection;
     // format 1.26.70 or later under the Voxel Shapes experiment: minecraft:collision_box may name a voxel shape
     bool mVoxelShapeCollision = false;
@@ -210,6 +234,8 @@ struct CustomBlockDefinition {
     std::vector<CustomComponentUse> mCustomComponents;
     std::vector<CustomBlockStateValues> mStates;
     std::vector<CustomBlockPermutation> mPermutations;
+    // empty while no permutation changes a trait
+    std::unordered_map<int32_t, CustomBlockTraits> mStateTraits;
     bool mHasTick = false;
     bool mTickLooping = true;
     int32_t mTickMin = 10;
