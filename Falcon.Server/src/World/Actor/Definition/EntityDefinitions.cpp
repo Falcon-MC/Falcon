@@ -52,7 +52,8 @@ namespace {
                                       "minecraft:behavior.controlled_by_player", "minecraft:can_power_jump",
                                       "minecraft:dash_action", "minecraft:on_equipment_changed",
                                       "minecraft:trail", "minecraft:scale", "minecraft:despawn", "minecraft:angry",
-                                      "minecraft:home", "minecraft:persistent", "minecraft:anger_level"};
+                                      "minecraft:home", "minecraft:persistent", "minecraft:anger_level",
+                                      "minecraft:drying_out_timer", "minecraft:inside_block_notifier"};
     static_assert(BUILTIN_NAMES.size() == (size_t) ComponentId::Count);
 
     struct ComponentIds {
@@ -653,6 +654,31 @@ namespace {
             case ComponentId::Angry:
                 result.mFields = compileAngry(data);
                 break;
+            case ComponentId::DryingOutTimer: {
+                constexpr float TICKS_PER_SECOND = 20.0f;
+                auto &timer = result.mFields.emplace<EntityDefinitions::DryingOutTimer>();
+                timer.mTotalTicks = (int32_t) (number(data.get("total_time")).value_or(0.0f) * TICKS_PER_SECOND);
+                timer.mRefillTicks =
+                        (int32_t) (number(data.get("water_bottle_refill_time")).value_or(0.0f) * TICKS_PER_SECOND);
+                timer.mDriedOutEvent = data.get("dried_out_event");
+                timer.mRecoverEvent = data.get("recover_after_dried_out_event");
+                timer.mStoppedEvent = data.get("stopped_drying_out_event");
+                break;
+            }
+            case ComponentId::InsideBlockNotifier: {
+                auto &entries = result.mFields.emplace<EntityDefinitions::InsideBlockNotifier>().mEntries;
+                if (const auto *list = data.get("block_list"); list != nullptr && list->isArray()) {
+                    for (const auto &entry: list->mArray) {
+                        const auto *block = entry->get("block");
+                        BlockPlacementFilter::Match match;
+                        if (block != nullptr
+                            && BlockPlacementFilter::parseMatch(*block, "minecraft:inside_block_notifier", match))
+                            entries.push_back({std::move(match), entry->get("entered_block_event"),
+                                               entry->get("exited_block_event")});
+                    }
+                }
+                break;
+            }
             case ComponentId::Home: {
                 auto &blocks = result.mFields.emplace<EntityDefinitions::Home>().mBlocks;
                 if (const auto *list = data.get("home_block_list"); list != nullptr && list->isArray()) {

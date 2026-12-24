@@ -36,7 +36,7 @@ public:
         Rideable, EffectAura, Teleport, Heartbeat, AmbientSoundInterval, BandwidthOptimization,
         ItemControllable, InputGroundControlled, FreeCameraControlled, UnderwaterMovement,
         FlyingSpeed, ControlledByPlayer, CanPowerJump, DashAction, OnEquipmentChanged, Trail, Scale, Despawn, Angry,
-        Home, Persistent, AngerLevel, Count
+        Home, Persistent, AngerLevel, DryingOutTimer, InsideBlockNotifier, Count
     };
 
     struct NumericValue {
@@ -404,6 +404,25 @@ public:
         std::vector<std::string> mBlocks;
     };
 
+    struct DryingOutTimer {
+        int32_t mTotalTicks = 0;
+        // what a splash of water gives back
+        int32_t mRefillTicks = 0;
+        const json::Value *mDriedOutEvent = nullptr;
+        const json::Value *mRecoverEvent = nullptr;
+        const json::Value *mStoppedEvent = nullptr;
+    };
+
+    struct InsideBlockNotifier {
+        struct Entry {
+            BlockPlacementFilter::Match mBlock;
+            const json::Value *mEnteredEvent;
+            const json::Value *mExitedEvent;
+        };
+
+        std::vector<Entry> mEntries;
+    };
+
     struct BandwidthSettings {
         struct Rule {
             BandwidthOptimization::Values mValues;
@@ -449,7 +468,7 @@ public:
                      std::shared_ptr<const Rideable>, EffectAura, Teleport, Heartbeat, AmbientSoundInterval,
                      BandwidthSettings, ItemControllable, FreeCameraControl, ControlledByPlayer, DashAction,
                      OnEquipmentChanged, std::shared_ptr<const Trail>, Despawn, std::shared_ptr<const Angry>,
-                     Home> mFields;
+                     Home, DryingOutTimer, InsideBlockNotifier> mFields;
     };
 
     using ComponentGroup = std::vector<Component>;

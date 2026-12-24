@@ -805,7 +805,7 @@ Nothing in Falcon yet:
   - `CanJoinRaidComponent`: can join a raid [N]. To create.
   - `CanSeeInvisibleFlagComponent`: flag: sees invisible actors [N]. To create.
   - `DanceComponent`: the range a parrot (3.46) or an allay (10) hears a jukebox from, and the jukebox it dances to [C]. a constant of the two classes, `MobDance` looks for a playing jukebox. Not needed: the dance itself is an actor flag.
-  - `DryingOutTimerComponent`: `minecraft:drying_out_timer` [J]. To create.
+  - `DryingOutTimerComponent`: `minecraft:drying_out_timer`: the times and events, copied from the definition, the ticks left and whether the mob dries, is dry or stopped [C]. `DryingOutTimerComponent` (`mSource`, `mTicks`, `mState`). Same name.
   - `ExecuteEventOnBlockRequestComponent`: per tick: run a block's event; removed at the end of the tick [C]. To create.
   - `FireEventCaravanChangedRequestComponent`: request: caravan changed event [N]. To create.
   - `FlockingComponent`: `minecraft:flocking` [J]. To create.
@@ -814,7 +814,7 @@ Nothing in Falcon yet:
   - `GroupSizeComponent`: `minecraft:group_size` [J]. To create.
   - `GrowsCropComponent`: `minecraft:grows_crop`: the charges left and the plant grown last [C]. `GrowsCropComponent` (`mCharges`, `mChance`, `mLastCrop`), present while the component is active. Same name; cave vines are not grown yet.
   - `HideComponent`: hiding (villagers at a raid) [N]. To create.
-  - `InsideBlockNotifierComponent`: `minecraft:inside_block_notifier` [J]. To create.
+  - `InsideBlockNotifierComponent`: `minecraft:inside_block_notifier`: per block, its events, whether the actor is in it and was on the previous tick [C]. `InsideBlockNotifierComponent` (`mSource`, `mInside`), on mobs. Same name; the boats, the only ones with it in the game's definitions, have their own code for bubble columns.
   - `InsomniaComponent`: `minecraft:insomnia` [J]. To create.
   - `InteractPreventDefaultFlagComponent`: flag of players, armor stands and falling anvils: a click on one does not go on to use the held item [C]. read by the client before it sends the click. Not needed: client side.
   - `IsChasingDuringPlayFlagComponent`: flag: chasing while playing [N]. To create.

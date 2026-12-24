@@ -17,9 +17,11 @@
 #include "World/Actor/Component/AngryComponent.h"
 #include "World/Actor/Component/BreakDoorAnnotationComponent.h"
 #include "World/Actor/Component/BribeableComponent.h"
+#include "World/Actor/Component/DryingOutTimerComponent.h"
 #include "World/Actor/Component/GeneticsComponent.h"
 #include "World/Actor/Component/GiveableComponent.h"
 #include "World/Actor/Component/HeartbeatServerComponent.h"
+#include "World/Actor/Component/InsideBlockNotifierComponent.h"
 #include "World/Actor/Component/IsPanickingFlagComponent.h"
 #include "World/Actor/Component/OnEquipmentChangedComponent.h"
 #include "World/Actor/Component/OpenDoorAnnotationComponent.h"
@@ -55,6 +57,7 @@
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Block/Systems/CopperSystem.h"
 #include "World/Level/Block/Systems/LiquidBlocksFetch.h"
+#include "World/Level/Block/Systems/PrecipitationSystem.h"
 #include "World/Inventory/InventoryManager.h"
 #include "World/Inventory/PlayerInventory.h"
 #include "World/Level/Storage/BlockStateUpgrades.h"
@@ -482,6 +485,8 @@ void MobActor::tick(ServerNetworkHandler &owner) {
     if (_tickInstantDespawn(owner) || _tickDespawn(owner))
         return;
     _tickHome(owner);
+    _tickDryingOut(owner);
+    _tickInsideBlockNotifier(owner);
 
     const bool aiEnabled = owner.isMobAiEnabled();
     if (!mGoalsRegistered || mGoalsDirty)
@@ -1215,6 +1220,10 @@ void MobActor::_copyComponentsTo(entt::handle destination) const {
         destination.emplace<SuspectTrackingComponent>(*suspect);
     if (isPanicking())
         destination.emplace<IsPanickingFlagComponent>();
+    if (const auto *drying = source.try_get<DryingOutTimerComponent>())
+        destination.emplace<DryingOutTimerComponent>(*drying);
+    if (const auto *notifier = source.try_get<InsideBlockNotifierComponent>())
+        destination.emplace<InsideBlockNotifierComponent>(*notifier);
     if (const auto *transformation = source.try_get<TransformationComponent>())
         destination.emplace<TransformationComponent>(*transformation);
     if (const auto *opened = source.try_get<OpenDoorAnnotationComponent>())
@@ -3663,6 +3672,91 @@ void MobActor::_tickHome(ServerNetworkHandler &owner) {
             (int32_t) std::floor(position.x), (int32_t) std::floor(position.y), (int32_t) std::floor(position.z));
     if (block != nullptr && std::find(home->mBlocks.begin(), home->mBlocks.end(), block->mName) == home->mBlocks.end())
         state.mPosition.reset();
+}
+
+void MobActor::_tickDryingOut(ServerNetworkHandler &owner) {
+    const auto *source = _component(ComponentId::DryingOutTimer);
+    auto *state = _entity().try_get<DryingOutTimerComponent>();
+    if (source == nullptr) {
+        if (state != nullptr)
+            _entity().remove<DryingOutTimerComponent>();
+        return;
+    }
+
+    using State = DryingOutTimerComponent::State;
+    const auto &timer = std::get<EntityDefinitions::DryingOutTimer>(source->mFields);
+    if (state == nullptr || state->mSource != source->mJson)
+        state = &_entity().emplace_or_replace<DryingOutTimerComponent>(
+                DryingOutTimerComponent{source->mJson, timer.mTotalTicks});
+    if (state->mState == State::Stopped || !isAlive())
+        return;
+
+    Level &level = owner.getLevelFor(*this);
+    const Vector3f &position = getPosition();
+    const Vector3i block((int32_t) std::floor(position.x), (int32_t) std::floor(position.y),
+                         (int32_t) std::floor(position.z));
+    if (LiquidBlocksFetch::at(level, position).water || PrecipitationSystem::isRainingOn(level, block)) {
+        state->mState = State::Stopped;
+        EntityEvents::fireTrigger(owner, *this, timer.mStoppedEvent);
+        return;
+    }
+
+    if (state->mTicks > 0 && --state->mTicks > 0)
+        return;
+    if (state->mState == State::Drying) {
+        state->mState = State::Dried;
+        EntityEvents::fireTrigger(owner, *this, timer.mDriedOutEvent);
+    }
+}
+
+void MobActor::onWaterSplashed(ServerNetworkHandler &owner) {
+    const auto *timer = _fields<EntityDefinitions::DryingOutTimer>(ComponentId::DryingOutTimer);
+    auto *state = _entity().try_get<DryingOutTimerComponent>();
+    if (timer == nullptr || state == nullptr || timer->mRefillTicks == 0
+        || state->mState == DryingOutTimerComponent::State::Stopped)
+        return;
+
+    state->mTicks = std::min(timer->mTotalTicks, state->mTicks + timer->mRefillTicks);
+    if (state->mState == DryingOutTimerComponent::State::Dried) {
+        state->mState = DryingOutTimerComponent::State::Drying;
+        EntityEvents::fireTrigger(owner, *this, timer->mRecoverEvent);
+    }
+}
+
+void MobActor::_tickInsideBlockNotifier(ServerNetworkHandler &owner) {
+    const auto *source = _component(ComponentId::InsideBlockNotifier);
+    auto *state = _entity().try_get<InsideBlockNotifierComponent>();
+    if (source == nullptr) {
+        if (state != nullptr)
+            _entity().remove<InsideBlockNotifierComponent>();
+        return;
+    }
+
+    const auto &entries = std::get<EntityDefinitions::InsideBlockNotifier>(source->mFields).mEntries;
+    if (state == nullptr || state->mSource != source->mJson)
+        state = &_entity().emplace_or_replace<InsideBlockNotifierComponent>(
+                InsideBlockNotifierComponent{source->mJson, std::vector<bool>(entries.size(), false)});
+
+    Level &level = owner.getLevelFor(*this);
+    const AxisAlignedBB box = ActorPushSystem::boundingBoxOf(*this);
+    std::vector<bool> inside(entries.size(), false);
+    for (int32_t x = (int32_t) std::floor(box.mMinX); (float) x < box.mMaxX; ++x) {
+        for (int32_t y = (int32_t) std::floor(box.mMinY); (float) y < box.mMaxY; ++y) {
+            for (int32_t z = (int32_t) std::floor(box.mMinZ); (float) z < box.mMaxZ; ++z) {
+                const BlockState *block = level.peekBlockPtr(x, y, z);
+                for (size_t index = 0; block != nullptr && index < entries.size(); ++index)
+                    inside[index] = inside[index] || BlockPlacementFilter::matches(entries[index].mBlock, *block);
+            }
+        }
+    }
+
+    // kept before the events: one can move the mob, and this state with it, to another registry
+    const std::vector<bool> before = std::exchange(state->mInside, inside);
+    for (size_t index = 0; index < entries.size(); ++index) {
+        if (inside[index] != before[index])
+            EntityEvents::fireTrigger(owner, *this,
+                                      inside[index] ? entries[index].mEnteredEvent : entries[index].mExitedEvent);
+    }
 }
 
 void MobActor::markBorn() {

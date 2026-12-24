@@ -238,6 +238,28 @@ namespace {
                 }
             }
         })";
+        std::ofstream(directory / "entities" / "land.json") << R"({
+            "minecraft:entity": {
+                "description": {"identifier": "test:on_land"},
+                "components": {
+                    "minecraft:drying_out_timer": {
+                        "total_time": 0.25, "water_bottle_refill_time": 0.1, "dried_out_event": "test:dried",
+                        "recover_after_dried_out_event": "test:recovered", "stopped_drying_out_event": "test:stopped"
+                    },
+                    "minecraft:inside_block_notifier": {"block_list": [{
+                        "block": "minecraft:web", "entered_block_event": "test:entered",
+                        "exited_block_event": "test:exited"
+                    }]}
+                },
+                "events": {
+                    "test:dried": {"add": {"component_groups": ["dried_mark"]}},
+                    "test:recovered": {"remove": {"component_groups": ["dried_mark"]}},
+                    "test:stopped": {"add": {"component_groups": ["stopped_mark"]}},
+                    "test:entered": {"add": {"component_groups": ["web_mark"]}},
+                    "test:exited": {"remove": {"component_groups": ["web_mark"]}}
+                }
+            }
+        })";
         BehaviorPack pack;
         pack.mPath = directory.string();
         EntityDefinitions::loadPacks({pack});
@@ -572,6 +594,37 @@ namespace {
         require(wait(filtered, 11.0f, 1), "a mob whose filters hold stayed");
     }
 
+    void driesOutAndFeelsBlocks() {
+        Arena arena;
+        const Vector3f origin(0.5f, 100.0f, 0.5f);
+        CowActor cow(501, "test:on_land");
+        cow.getAttributes() = ActorAttributes::createActorDefaults();
+        cow.applyDefaults(arena.mOwner.getProperties().getDifficulty());
+        cow.moveToLevel(arena.mLevel);
+        const auto wait = [&](int32_t ticks) {
+            for (int32_t tick = 0; tick < ticks; ++tick) {
+                cow.setPosition(origin);
+                arena.advance(cow, 1);
+            }
+        };
+        wait(4);
+        require(!cow.hasComponentGroup("dried_mark"), "the mob dried out before its time");
+        wait(1);
+        require(cow.hasComponentGroup("dried_mark"), "the mob did not dry out");
+        cow.onWaterSplashed(arena.mOwner);
+        require(!cow.hasComponentGroup("dried_mark"), "a splash of water did not help the mob");
+        wait(2);
+        require(cow.hasComponentGroup("dried_mark"), "the mob did not dry out again after the splash");
+
+        arena.mLevel.setBlockState(0, 100, 0, BlockState("minecraft:web"));
+        wait(1);
+        require(cow.hasComponentGroup("web_mark"), "entering the block fired no event");
+        arena.mLevel.setBlockState(0, 100, 0, BlockState("minecraft:water"));
+        wait(1);
+        require(!cow.hasComponentGroup("web_mark"), "leaving the block fired no event");
+        require(cow.hasComponentGroup("stopped_mark"), "water did not stop the timer");
+    }
+
     void effectAuraDeadlineFollowsTheActor() {
         Arena arena;
         auto &owner = arena.mOwner;
@@ -723,6 +776,7 @@ int main() {
         sensorTransferAndOrder();
         lookedAtDwellFollowsTheActor();
         despawnFollowsTheDefinition();
+        driesOutAndFeelsBlocks();
         effectAuraDeadlineFollowsTheActor();
         cooldownTransferAndGroupReplacement();
         cooldownDefaultsAndPhaseOrder();

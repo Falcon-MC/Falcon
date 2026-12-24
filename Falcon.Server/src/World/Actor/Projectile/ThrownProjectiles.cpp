@@ -48,6 +48,7 @@ namespace {
     const float SPLASH_POTION_RADIUS = 4.0f;
     const float SPLASH_POTION_MIN_SCALE = 0.25f;
     const char *SPLASH_POTION_PARTICLE = "minecraft:splash_spell_emitter";
+    const int32_t WATER_POTION = 0;
 
     using VectorMath::distanceSquared;
 
@@ -274,6 +275,8 @@ bool SplashPotionActor::onHit(ServerNetworkHandler &owner, const Vector3f &hitPo
 
         const float scale = std::max(SPLASH_POTION_MIN_SCALE, 1.0f - std::sqrt(distance) / SPLASH_POTION_RADIUS);
         owner.applyPotionEffects(nearby, getPotionId(), scale);
+        if (getPotionId() == WATER_POTION && nearby.hasKind<MobFlagComponent>())
+            static_cast<MobActor &>(nearby).onWaterSplashed(owner);
     }
 
     owner.spawnParticleEffect(owner.getLevelFor(*this), SPLASH_POTION_PARTICLE, hitPosition);

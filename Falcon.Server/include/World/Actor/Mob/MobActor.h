@@ -527,6 +527,9 @@ public:
     // minecraft:breedable inherit_tamed, before the baby's definition starts: its born event tests is_tamed
     void inheritOwner(ServerNetworkHandler &owner, const MobActor &firstParent, const MobActor &secondParent);
 
+    // by a thrown water bottle
+    void onWaterSplashed(ServerNetworkHandler &owner);
+
     // the players whose food made the parents breed
     void inheritTrust(const MobActor &firstParent, const MobActor *secondParent);
 
@@ -1022,6 +1025,10 @@ private:
     bool _tickInstantDespawn(ServerNetworkHandler &owner);
 
     void _tickHome(ServerNetworkHandler &owner);
+
+    void _tickDryingOut(ServerNetworkHandler &owner);
+
+    void _tickInsideBlockNotifier(ServerNetworkHandler &owner);
 
     std::shared_ptr<MobEntitySpawner> _findEntitySpawner() const;
     void _storeEntitySpawner(const std::shared_ptr<MobEntitySpawner> &state);
