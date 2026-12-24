@@ -2,6 +2,7 @@
 #include "Scripting/BehaviorPackManager.h"
 #include "World/Actor/Component/GoalSelectorComponent.h"
 #include "World/Actor/Mob/Passive/CowActor.h"
+#include "World/Actor/Mob/Passive/SquidActor.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/AI/Goal/BehaviorGoals.h"
 #include "World/Actor/AI/Goal/FloatGoal.h"
@@ -10,6 +11,7 @@
 #include "World/Actor/AI/Goal/JumpToBlockGoal.h"
 #include "World/Actor/AI/Goal/LeapAtTargetGoal.h"
 #include "World/Actor/AI/Goal/PlayDeadGoal.h"
+#include "World/Actor/AI/Goal/SquidGoals.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/RideSystem.h"
@@ -23,6 +25,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -551,6 +554,43 @@ namespace {
         require(arena.count("minecraft:dirt") >= 1, "the grazed grass did not turn to dirt");
     }
 
+    float lengthOf(const Vector3f &vector) {
+        return std::sqrt(vector.x * vector.x + vector.y * vector.y + vector.z * vector.z);
+    }
+
+    void squidsSwimAlongTheirDirection() {
+        Arena arena;
+        arena.fill(-2, FLOOR_Y, -2, 2, FLOOR_Y, 2, block("minecraft:stone"));
+        arena.fill(POOL_X - 3, POOL_BOTTOM, -3, POOL_X + 3, POOL_BOTTOM, 3, block("minecraft:stone"));
+        arena.fill(POOL_X - 3, POOL_BOTTOM + 1, -3, POOL_X + 3, FLOOR_Y, 3, block("minecraft:water"));
+        const Vector3f middle((float) POOL_X + 0.5f, 97.0f, 0.5f);
+        auto &squid = dynamic_cast<SquidActor &>(arena.spawn("minecraft:squid", middle));
+        squid.tick(arena.mOwner);
+
+        squid.setPosition(middle);
+        squid.setMotion(Vector3f());
+        squid.setRotation(Vector3f());
+        squid.setSwimDirection(Vector3f(0.1f, 0.0f, 0.0f));
+        squid.tickMovement(arena.mOwner);
+        require(std::fabs(squid.getMotion().x - 0.022f) < 0.0001f && std::fabs(squid.getMotion().z) < 0.0001f,
+                "a squid did not take 22% of its direction a tick");
+        require(std::fabs(squid.getRotation().x + 9.0f) < 0.01f && std::fabs(squid.getRotation().y + 9.0f) < 0.01f,
+                "a squid did not turn a tenth of the way to its course");
+
+        SquidIdleGoal idle;
+        require(idle.canUse(arena.mOwner, squid), "a squid in water had no direction to choose");
+        idle.start(arena.mOwner, squid);
+        idle.tick(arena.mOwner, squid);
+        require(std::fabs(lengthOf(squid.getSwimDirection()) - 0.025f) < 0.0001f, "a squid idled at another speed");
+
+        squid.setPosition(Vector3f(0.5f, 100.0f, 0.5f));
+        squid.setMotion(Vector3f(0.3f, 0.0f, 0.3f));
+        squid.tickMovement(arena.mOwner);
+        require(squid.getMotion().x == 0.0f && squid.getMotion().z == 0.0f, "a squid on land kept sliding");
+        require(!SquidDiveGoal().canUse(arena.mOwner, squid) && SquidOutOfWaterGoal().canUse(arena.mOwner, squid),
+                "a squid on the ground aimed down, or did not know it left the water");
+    }
+
     void floating() {
         Arena arena;
         arena.fill(POOL_X - 3, POOL_BOTTOM, -3, POOL_X + 3, POOL_BOTTOM, 3, block("minecraft:stone"));
@@ -588,6 +628,7 @@ int main() {
         selectorFollowsTheActor();
         selectorUsesTheCurrentPack(directory);
         grazing();
+        squidsSwimAlongTheirDirection();
         floating();
         std::cout << "float goal checks passed\n";
     } catch (const std::exception &error) {
