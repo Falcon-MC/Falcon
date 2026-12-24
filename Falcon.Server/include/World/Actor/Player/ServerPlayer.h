@@ -384,8 +384,9 @@ public:
         mIsOp = isOp;
     }
 
+    // a spectator always flies, over the flight its previous mode left
     bool isFlying() const {
-        return mAbilities->mFlying;
+        return isSpectator() || mAbilities->mFlying;
     }
 
     float getScale() const {
@@ -420,8 +421,9 @@ public:
                * getScale();
     }
 
+    // the mayfly ability: a spectator flies without it and can't stop
     bool canToggleFlight() const {
-        return mAbilities->mMayFly.value_or(isCreative() || isSpectator());
+        return !isSpectator() && mAbilities->mMayFly.value_or(isCreative());
     }
 
     bool hasFlightOverride() const {

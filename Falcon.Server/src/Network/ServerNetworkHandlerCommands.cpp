@@ -656,16 +656,17 @@ void ServerNetworkHandler::setPlayerGameMode(ServerPlayer &player, int gameMode)
         player.setAllowFlight(std::nullopt);
     }
 
+    const bool wasFlying = player.isFlying();
     player.setGameType(gameMode);
     player.setHungerEnabled(gameMode == (int32_t) GameType::Survival || gameMode == (int32_t) GameType::Adventure);
 
-    if (previousGameMode != gameMode && !player.canToggleFlight() && player.isFlying()) {
+    // spectating leaves the flight of the mode before as it was: creative finds it again, up or down
+    if (previousGameMode != gameMode && !player.isSpectator() && !player.canToggleFlight())
         player.setFlying(false);
+    if (wasFlying && !player.isFlying())
         player.setOnGround(MovementHandler::checkGroundState(getLevelFor(player), player.getPosition(), &player));
-    }
 
     if (gameMode == (int32_t) GameType::Spectator) {
-        player.setFlying(true);
         player.setOnGround(false);
         player.getInventoryManager().closeVirtualContainer(VirtualContainerCloseReason::PlayerSpectating);
     }
