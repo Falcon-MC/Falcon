@@ -69,10 +69,37 @@ namespace {
 
     int execute(ServerNetworkHandler &server, PlayerInventory &inventory, const ItemStackRequest &request,
                 bool open, int32_t &xpCost) {
-        return ItemStackRequestHandler::execute(
-                inventory, request, {}, {}, {}, false, false, nullptr, nullptr, &server.getCodecContext(),
-                nullptr, 0, false, nullptr, false, nullptr, nullptr, nullptr, nullptr, nullptr,
-                nullptr, nullptr, nullptr, nullptr, 2225, open, &xpCost)
+                ItemStackRequestContext requestContext;
+                requestContext.mInventory = &inventory;
+                const std::vector<CreativeItemData> emptyCreativeitems;
+                requestContext.mCreativeItems = &emptyCreativeitems;
+                const std::vector<ItemStack> emptyRecipeoutputs;
+                requestContext.mRecipeOutputs = &emptyRecipeoutputs;
+                const std::vector<uint32_t> emptyRecipesourceindices;
+                requestContext.mRecipeSourceIndices = &emptyRecipesourceindices;
+                requestContext.mCraftingTableOpen = false;
+                requestContext.mFurnaceOpen = false;
+                requestContext.mOpenContainer = nullptr;
+                requestContext.mOutDroppedItems = nullptr;
+                requestContext.mCodecContext = &server.getCodecContext();
+                requestContext.mOutBundles = nullptr;
+                requestContext.mPlayerXpLevel = 0;
+                requestContext.mCreativeMode = false;
+                requestContext.mOutEnchantLevelsConsumed = nullptr;
+                requestContext.mAnvilOpen = false;
+                requestContext.mOutAnvilLevelsConsumed = nullptr;
+                requestContext.mOutAnvilUsed = nullptr;
+                requestContext.mCartographyMaps = nullptr;
+                requestContext.mOutCartographyLock = nullptr;
+                requestContext.mStonecutterRecipes = nullptr;
+                requestContext.mOutCraftedRecipeItem = nullptr;
+                requestContext.mTradeOffers = nullptr;
+                requestContext.mOutTrade = nullptr;
+                requestContext.mSmithingRecipes = nullptr;
+                requestContext.mClientProtocol = 2225;
+                requestContext.mGrindstoneOpen = open;
+                requestContext.mOutGrindstoneXpCost = &xpCost;
+                return ItemStackRequestHandler::execute(requestContext, request)
                 .mResult;
     }
 

@@ -27,6 +27,7 @@
 #include "Server/Commands/GameModeCommand.h"
 #include "Server/Commands/GameRuleCommand.h"
 #include "Server/Commands/GiveCommand.h"
+#include "Server/Commands/ControlSchemeCommand.h"
 #include "Server/Commands/HudCommand.h"
 #include "Server/Commands/InputPermissionCommand.h"
 #include "Server/Commands/KickCommand.h"
@@ -42,6 +43,7 @@
 #include "Server/Commands/PlaySoundCommand.h"
 #include "Server/Commands/PluginsCommand.h"
 #include "Server/Commands/ProfilerCommand.h"
+#include "Server/Commands/PregenCommand.h"
 #include "Server/Commands/ReplaceItemCommand.h"
 #include "Server/Commands/SaveCommand.h"
 #include "Server/Commands/ScoreboardCommand.h"
@@ -382,11 +384,13 @@ namespace {
 
 void ServerNetworkHandler::_registerCommands() {
     mCommands.registerCommand(std::make_shared<PermissionGroupsCommand>(*this));
+    mCommands.registerCommand(std::make_shared<PregenCommand>(*this));
     mCommands.registerCommand(std::make_shared<GameModeCommand>(*this));
     mCommands.registerCommand(std::make_shared<OpCommand>(*this));
     mCommands.registerCommand(std::make_shared<DeopCommand>(*this));
     mCommands.registerCommand(std::make_shared<GiveCommand>(*this));
     mCommands.registerCommand(std::make_shared<HudCommand>(*this));
+    mCommands.registerCommand(std::make_shared<ControlSchemeCommand>(*this));
     mCommands.registerCommand(std::make_shared<InputPermissionCommand>(*this));
     mCommands.registerCommand(std::make_shared<ReplaceItemCommand>(*this));
     mCommands.registerCommand(std::make_shared<EnchantCommand>(*this));

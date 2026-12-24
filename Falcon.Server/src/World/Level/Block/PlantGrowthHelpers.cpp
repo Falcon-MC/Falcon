@@ -1,7 +1,14 @@
 #include "World/Level/Block/PlantGrowthHelpers.h"
 
+#include "World/Level/Block/Block.h"
+#include "World/Level/Block/BlockSupport.h"
+#include "World/Level/Block/LiquidView.h"
+#include "World/Level/Block/Systems/BlockChangeSystem.h"
+#include "World/Level/Block/Systems/RandomTickSystem.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/DecorationSupport.h"
 #include "World/Level/Level.h"
+
+#include <vector>
 
 namespace PlantGrowthHelpers {
     const char *AGE = "age";
@@ -33,5 +40,25 @@ namespace PlantGrowthHelpers {
 
     void resetAge(Level &level, const Vector3i &position, const BlockState &state) {
         level.setBlock(position, DecorationSupport::withState(state, AGE, 0), false);
+    }
+
+    bool spreadBeside(Level &level, const Vector3i &position, const Block &plant, bool overPlants,
+                      ServerPlayer *player) {
+        std::vector<Vector3i> open;
+        for (const int32_t face: HORIZONTAL_FACES) {
+            const Vector3i at = side(position, face);
+            const BlockState *existing = level.peekBlockPtr(at.x, at.y, at.z);
+            if (existing == nullptr || existing->mName == plant.getIdentifier())
+                continue;
+            const bool free = DecorationSupport::isAir(*existing)
+                              || (overPlants && BlockSupport::isReplaceable(*existing)
+                                  && !LiquidView(*existing).isLiquid());
+            if (free && plant.canPlaceAt(level, at, FACE_UP))
+                open.push_back(at);
+        }
+        if (open.empty())
+            return false;
+        return BlockChangeSystem::change(level, open[(size_t) RandomTickSystem::nextInt((int) open.size())],
+                                         plant.toBlockState(), BlockChangeCause::Grow, true, player);
     }
 }

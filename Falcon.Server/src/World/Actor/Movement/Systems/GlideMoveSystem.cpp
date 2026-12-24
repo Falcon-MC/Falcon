@@ -1,14 +1,23 @@
 #include "World/Actor/Movement/Systems/GlideMoveSystem.h"
 #include <algorithm>
 #include <cmath>
+#include "Protocol/Packets/MovementEffectPacket.h"
+#include "World/Actor/Component/FallFlyTicksComponent.h"
 #include "World/Actor/Movement/PlayerMovementContext.h"
 #include "World/Actor/Player/ServerPlayer.h"
 
 using namespace MovementPhysics;
 
+namespace {
+    constexpr float ROCKET_SPEED = 1.5f;
+    constexpr float CREATIVE_LIFT = 0.1f;
+    // inputs into the glide, from then on the jump key lifts a creative player; it stops the glide of the others
+    constexpr int32_t CREATIVE_LIFT_DELAY = 10;
+}
+
 namespace MovementPhysics {
     // GlideMoveSystem, before collision resolution
-    void glide(Vector3f &velocity, const PlayerAuthInputPacket &packet, bool slowFalling) {
+    void glide(Vector3f &velocity, const PlayerAuthInputPacket &packet, bool slowFalling, bool boosted) {
         const float pitch = packet.mRotation.x * MOJANG_PI / 180.0f;
         const float yaw = packet.mRotation.y * MOJANG_PI / 180.0f;
         const float cosine = mojangCos(pitch);
@@ -34,6 +43,11 @@ namespace MovementPhysics {
             velocity.x += (look.x * (1.0f / horizontalLook) * horizontalSpeed - velocity.x) * 0.1f;
             velocity.z += (look.z * (1.0f / horizontalLook) * horizontalSpeed - velocity.z) * 0.1f;
         }
+        if (boosted) {
+            velocity.x += (look.x * ROCKET_SPEED - velocity.x) * 0.5f + look.x * 0.1f;
+            velocity.y += (look.y * ROCKET_SPEED - velocity.y) * 0.5f + look.y * 0.1f;
+            velocity.z += (look.z * ROCKET_SPEED - velocity.z) * 0.5f + look.z * 0.1f;
+        }
         velocity.x *= 0.99f;
         velocity.y *= 0.98f;
         velocity.z *= 0.99f;
@@ -43,9 +57,20 @@ namespace MovementPhysics {
 void GlideMoveSystem::tick(PlayerMovementContext &context) {
     auto &state = context.state;
     auto &input = context.input;
-    auto &abilities = context.abilities;
-    auto &contact = context.contact;
+    FallFlyTicksComponent &flight = context.player.getFallFlyTicks();
 
-    if (abilities.gliding && !context.waterTravel.active && !context.liquidTravel.lava)
-        glide(state.velocity, input.getPacket(), context.player.hasEffect(MobEffectId::SlowFalling));
+    if (!context.abilities.gliding) {
+        flight.mTicks = 0;
+        return;
+    }
+
+    const PlayerAuthInputPacket &packet = input.getPacket();
+    if (flight.mTicks > CREATIVE_LIFT_DELAY && context.player.isCreative()
+        && packet.hasInputFlag((int32_t) PlayerAuthInputData::Jumping))
+        state.velocity.y += CREATIVE_LIFT;
+    ++flight.mTicks;
+
+    if (!context.waterTravel.active && !context.liquidTravel.lava)
+        glide(state.velocity, packet, context.player.hasEffect(MobEffectId::SlowFalling),
+              context.player.hasMovementEffect(MovementEffectType::GlideBoost, packet.mTick));
 }

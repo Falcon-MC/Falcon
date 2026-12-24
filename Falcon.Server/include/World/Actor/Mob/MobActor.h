@@ -879,7 +879,7 @@ private:
             return mMob._equippableItem(slot);
         }
 
-        void setContainerItem(int slot, ItemStack item) override {
+        void _setContainerItem(int slot, ItemStack item) override {
             mMob._setEquippableItem(slot, std::move(item));
         }
 
@@ -957,6 +957,7 @@ private:
     void _syncTarget(ServerNetworkHandler &owner);
 
     void _markComponentsChanged();
+    void _refreshTickSystemsMask();
     ActorSize _resolveDefinitionSize(const ActorSize &fallback) const;
     void _appendBoxData(EntityDataMap &metadata, int32_t id) const;
 
@@ -1146,6 +1147,8 @@ private:
     bool mHeardBell = false;
     bool mGoalsRegistered = false;
     bool mGoalsDirty = false;
+    bool mTickSystemsDirty = true;
+    uint32_t mTickSystemsMask = 0;
     bool mBehaviorsRemoved = false;
     bool mBodyDirty = true;
     ActorDataBoundingBoxComponent *mBoxData;

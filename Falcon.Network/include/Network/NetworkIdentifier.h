@@ -65,6 +65,9 @@ private:
     std::string mRemoteAddress;
     unsigned long long mConnectionID;
     Type mType;
+    // computed at construction: the identity never changes afterwards, so hashing the
+    // network id string once serves every map lookup and shard pick afterwards
+    size_t mHash = 0;
 };
 
 extern const NetworkIdentifier INVALID_NETWORK_IDENTIFIER;

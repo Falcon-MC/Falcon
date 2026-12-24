@@ -5,6 +5,7 @@
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/Projectile/ProjectileActor.h"
+#include "World/Actor/Projectile/ProjectileHitSystem.h"
 #include "World/Inventory/PlayerInventory.h"
 #include "World/Item/EnchantmentData.h"
 #include "World/Item/ItemEnchantments.h"
@@ -103,13 +104,16 @@ namespace {
         auto *pearl = dynamic_cast<EnderPearlActor *>(spawned);
         require(pearl != nullptr, "no ender pearl spawned");
         pearl->setOwnerUniqueId(player.getUniqueId());
+        ProjectileHit hit;
+        hit.mPosition = Vector3f(6.0f, 64.0f, 2.5f);
+        hit.mBlock = BlockClipHit{Vector3i(6, 63, 2), hit.mPosition, 1};
 
-        pearl->onHit(arena.mOwner, Vector3f(6.0f, 64.0f, 2.5f), nullptr);
+        ProjectileHitSystem::strike(arena.mOwner, *pearl, hit);
         require(player.getPosition().x == 6.0f && player.getPosition().y == 64.0f,
                 "a pearl that never moved did not land the thrower on its hit");
 
         pearl->getProjectileData().mMoveStart = Vector3f(5.0f, 65.0f, 2.5f);
-        pearl->onHit(arena.mOwner, Vector3f(6.0f, 64.0f, 2.5f), nullptr);
+        ProjectileHitSystem::strike(arena.mOwner, *pearl, hit);
         require(player.getPosition().x == 5.0f && player.getPosition().y == 65.0f,
                 "the thrower landed on the hit instead of where the pearl was before it");
 

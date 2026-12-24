@@ -14,6 +14,8 @@ enum class ActorFlag : int {
     Powered = 9,
     Ignited = 10,
     Baby = 11,
+    // an arrow shot at full draw leaves a trail
+    Critical = 13,
     CanShowName = 14,
     Silent = 17,
     // a spider pushed against a wall on its way somewhere
@@ -44,6 +46,9 @@ enum class ActorFlag : int {
     HasCollision = 48,
     HasGravity = 49,
     Dancing = 51,
+    // a thrown trident shows the glint of its enchantments, and turns its shaft on its way back
+    Enchanted = 52,
+    ReturnTrident = 53,
     SpinAttack = 56,
     Swimming = 57,
     Bribed = 58,
@@ -126,7 +131,7 @@ public:
     static const int32_t CONTAINER_STRENGTH_DATA_ID = 46;
     static const int32_t STRENGTH_DATA_ID = 75;
     static const int32_t MAX_STRENGTH_DATA_ID = 76;
-    static const int32_t ALWAYS_SHOW_NAME_TAG_DATA_ID = 80;
+    static const int32_t ALWAYS_SHOW_NAME_TAG_DATA_ID = 81;
     static const int32_t EATING_COUNTER_DATA_ID = 91;
     static const int32_t PLAYER_FLAGS_DATA_ID = 26;
     static const int32_t BED_POSITION_DATA_ID = 28;

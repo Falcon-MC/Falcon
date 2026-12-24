@@ -3,12 +3,20 @@
 #include "Network/ServerNetworkHandler.h"
 #include "World/Actor/ActorClassRegistry.h"
 #include "World/Actor/ActorDamageSource.h"
+#include "World/Actor/Component/ActorKindComponents.h"
+#include "World/Actor/Component/PeekComponent.h"
+#include "World/Actor/Component/ShulkerPeekAmountComponent.h"
 #include "World/Actor/DamageCause.h"
 #include "World/Actor/Definition/EntityEvents.h"
 #include "World/Level/Block/BlockData.h"
 #include "World/Level/Level.h"
 #include "World/Level/Vibration/GameEvent.h"
+#include "Core/Math/MathConstants.h"
 
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
+
+#include <algorithm>
 #include <cmath>
 #include <random>
 #include <string>
@@ -35,6 +43,8 @@ namespace {
     const float CROWD_REACH = 4.0f;
     const float CROWD_DIVISOR = 5.0f;
     const float SPAWN_YAW = 180.0f;
+    const float PEEK_STEP = 0.05f;
+    const float PEEK_PERCENT = 0.01f;
 
     std::mt19937 &shulkerRandom() {
         static thread_local std::mt19937 random(std::random_device{}());
@@ -78,6 +88,34 @@ namespace {
     }
 }
 
+ShulkerActor::ShulkerActor(uint64_t runtimeId, const std::string &identifier) : HostileActor(runtimeId, identifier) {
+    _addKind<BreaksFallingBlocksFlagComponent>();
+    _entity().emplace<PeekComponent>();
+    _entity().emplace<ShulkerPeekAmountComponent>();
+}
+
+void ShulkerActor::_copyComponentsTo(entt::handle destination) const {
+    HostileActor::_copyComponentsTo(destination);
+    destination.emplace<PeekComponent>(_entity().get<PeekComponent>());
+    destination.emplace<ShulkerPeekAmountComponent>(_entity().get<ShulkerPeekAmountComponent>());
+}
+
+Vector3f ShulkerActor::getBoxStretch() const {
+    const float amount = _entity().get<ShulkerPeekAmountComponent>().mPeekAmount;
+    if (amount <= 0.0f)
+        return Vector3f();
+    // slow to leave the shut shell, slow to reach the open one
+    const float open = 0.5f - 0.5f * std::sin((amount + 0.5f) * MathConstants::PI_F);
+    const int32_t *step = FACE_STEPS[mAttachFace];
+    return Vector3f((float) -step[0] * open, (float) -step[1] * open, (float) -step[2] * open);
+}
+
+void ShulkerActor::_tickPeekAmount() {
+    float &amount = _entity().get<ShulkerPeekAmountComponent>().mPeekAmount;
+    const float wanted = (float) mPeek * PEEK_PERCENT;
+    amount = amount > wanted ? std::max(amount - PEEK_STEP, wanted) : std::min(amount + PEEK_STEP, wanted);
+}
+
 void ShulkerActor::finalizeSpawn() {
     HostileActor::finalizeSpawn();
     const Vector3f rotation = getRotation();
@@ -86,8 +124,10 @@ void ShulkerActor::finalizeSpawn() {
 
 void ShulkerActor::tick(ServerNetworkHandler &owner) {
     HostileActor::tick(owner);
-    if (isAlive())
-        _tickPeek(owner);
+    if (!isAlive())
+        return;
+    _tickPeek(owner);
+    _tickPeekAmount();
 }
 
 // with no target the shell opens now and then for a while; a target opens it wide
@@ -96,8 +136,10 @@ void ShulkerActor::_tickPeek(ServerNetworkHandler &owner) {
     const json::Value *peek = getComponent(PEEK_COMPONENT);
     Level &level = owner.getLevelFor(*this);
 
-    if (!hasTarget && mPeekDuration <= 0 && randomBelow(IDLE_PEEK_CHANCE) == 0) {
-        mPeekDuration = IDLE_PEEK_TICKS * randomBelow(IDLE_PEEK_STEPS) + IDLE_PEEK_TICKS;
+    // read again after each event, which can move the shulker to another world
+    const auto state = [this]() -> PeekComponent & { return _entity().get<PeekComponent>(); };
+    if (!hasTarget && state().mPeekDuration <= 0 && randomBelow(IDLE_PEEK_CHANCE) == 0) {
+        state().mPeekDuration = IDLE_PEEK_TICKS * randomBelow(IDLE_PEEK_STEPS) + IDLE_PEEK_TICKS;
         _setPeek(owner, PEEK_IDLE);
         if (peek != nullptr)
             EntityEvents::fireTrigger(owner, *this, peek->get("on_open"));
@@ -105,10 +147,10 @@ void ShulkerActor::_tickPeek(ServerNetworkHandler &owner) {
         level.postGameEvent(GameEvents::CONTAINER_OPEN, getPosition(), this);
     }
 
-    if (mPeekDuration > 0)
-        --mPeekDuration;
+    if (state().mPeekDuration > 0)
+        --state().mPeekDuration;
 
-    if (!hasTarget && mPeekDuration == 0 && mPeek != PEEK_CLOSED) {
+    if (!hasTarget && state().mPeekDuration == 0 && mPeek != PEEK_CLOSED) {
         _setPeek(owner, PEEK_CLOSED);
         if (peek != nullptr)
             EntityEvents::fireTrigger(owner, *this, peek->get("on_close"));
@@ -116,13 +158,13 @@ void ShulkerActor::_tickPeek(ServerNetworkHandler &owner) {
         level.postGameEvent(GameEvents::CONTAINER_CLOSE, getPosition(), this);
     }
 
-    if (hasTarget && !mHadTarget) {
+    if (hasTarget && !state().mHadTarget) {
         _setPeek(owner, PEEK_OPEN);
         if (peek != nullptr)
             EntityEvents::fireTrigger(owner, *this, peek->get("on_target_open"));
         owner.playLevelSound(level, "shulker.open", getPosition(), getIdentifier());
     }
-    mHadTarget = hasTarget;
+    state().mHadTarget = hasTarget;
 }
 
 // the game's order: its block taken on the first tick, then kept while the face holds and the shell has room,
