@@ -1336,6 +1336,9 @@ void ServerNetworkHandler::changeActorLevel(Actor &actor, Level &destination, co
 
     // a copy: the caller can pass the actor's own position, which a world change moves
     const Vector3f arrival = position;
+    if (traveller->isRiding())
+        RideSystem::dismount(*this, *traveller, false);
+    RideSystem::ejectAll(*this, *traveller);
     broadcastActorRemove(*traveller);
     traveller->moveToLevel(destination);
     traveller->setPosition(arrival);
