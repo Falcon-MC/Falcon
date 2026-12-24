@@ -368,7 +368,7 @@ Matches Falcon state:
 | `BoatFlagComponent` | kind | flag: boat [N] | `BoatFlagComponent` | same name |
 | `ExperienceOrbFlagComponent` | kind | flag: experience orb [N] | `ExperienceOrbFlagComponent` | same name |
 | `FireworksRocketFlagComponent` | kind | flag: firework rocket [N] | `FireworksRocketFlagComponent` | same name |
-| `FishingHookFlagComponent` | kind | flag: fishing hook [N] | `FishingHookStateComponent`: its state goes back into `FishingHookActor` | replace `FishingHookStateComponent` |
+| `FishingHookFlagComponent` | kind | flag: fishing hook [N] | the class `FishingHookActor`, which holds its state | not needed: the class says it |
 | `ItemActorFlagComponent` | kind | flag: item actor [N] | `ItemActorFlagComponent` | same name |
 | `MinecartFlagComponent` | kind | flag: minecart [N] | `MinecartFlagComponent` | same name |
 | `MobFlagComponent` | kind | flag: mob [N] | `MobFlagComponent` | same name |
@@ -868,7 +868,7 @@ Nothing in Falcon yet:
   - `GuardianFlagComponent`: flag: guardian; Falcon has the class [N]. To create.
   - `HorseFlagComponent`: flag: horse; Falcon has the class [N]. To create.
   - `IllagerBeastFlagComponent`: flag: ravager; Falcon has the class [N]. To create.
-  - `IsFishableFlagComponent`: flag: is fishable [N]. To create.
+  - `IsFishableFlagComponent`: flag of every actor but the armor stand and the ender dragon: a fishing hook can catch it [C]. In Falcon: `ServerActor::isFishable`. Not needed: the class says it.
   - `LavaSlimeFlagComponent`: flag: magma cube; Falcon has the class [N]. To create.
   - `LeashKnotFlagComponent`: flag: leash knot; Falcon has the class [N]. To create.
   - `PandaFlagComponent`: flag: panda; Falcon has the class [N]. To create.
