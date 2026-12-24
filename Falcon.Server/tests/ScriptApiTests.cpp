@@ -17,6 +17,7 @@
 #include "Server/Commands/ServerCommandOrigin.h"
 #include "Server/ServerPaths.h"
 #include "Protocol/Types/ItemDefinitionRegistry.h"
+#include "Protocol/Types/ItemUseTransaction.h"
 #include "World/Item/CraftingRecipeTable.h"
 #include "World/Item/EnchantmentHelper.h"
 #include "World/Item/ItemEnchantments.h"
@@ -1138,6 +1139,12 @@ const log = (name) => (event, params) => {
     r[name] = describe(event, params);
     save();
 };
+
+world.beforeEvents.playerInteractWithBlock.subscribe((event) => {
+    r.beforeInteract = [event.blockFace, event.faceLocation.x, event.isFirstEvent].join("|");
+    event.cancel = !event.isFirstEvent;
+    save();
+});
 
 let placeCalls = 0;
 system.beforeEvents.startup.subscribe((event) => {
@@ -2661,8 +2668,16 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         require(!engine.beforeCustomBlockPlace(player, level, at, 1, placed) && placed.mName == "minecraft:stone",
                 "beforeOnPlayerPlace did not replace the permutation");
         engine.onCustomBlockPlaced(level, at, BlockState("test:block"), BlockState("minecraft:air"));
-        engine.onPlayerInteractWithBlock(player, "test:block", at, 1, Vector3f(0.25f, 1.0f, 0.75f));
-        engine.onPlayerInteractWithBlock(player, "legacy:block", at, 1, Vector3f(0.25f, 1.0f, 0.75f));
+        ItemUseTransaction use;
+        use.mBlockPosition = at;
+        use.mBlockFace = 1;
+        use.mClickPosition = Vector3f(0.25f, 1.0f, 0.75f);
+        use.mTriggerType = ItemUseTriggerType::PlayerInput;
+        require(!engine.beforePlayerInteractWithBlock(player, use), "the press of a use is not its first event");
+        engine.onPlayerInteractWithBlock(player, "test:block", use);
+        engine.onPlayerInteractWithBlock(player, "legacy:block", use);
+        use.mTriggerType = ItemUseTriggerType::SimulationTick;
+        require(engine.beforePlayerInteractWithBlock(player, use), "a held use is still a first event");
         engine.onCustomBlockTick(level, "test:block", at);
         engine.onCustomBlockRandomTick(level, "test:block", at);
         engine.onCustomBlockStep(player, level, "test:block", at);
@@ -3801,6 +3816,7 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
                "BlockComponentPlayerPlaceBeforeEvent|cancel+face+permutationToPlace+player|" + params
                        + "|test:block|Up");
         expect(c, "onPlace", "BlockComponentOnPlaceEvent|previousBlock|" + params + "|minecraft:air");
+        expect(c, "beforeInteract", "Up|0.25|false");
         expect(c, "onPlayerInteract",
                "BlockComponentPlayerInteractEvent|face+faceLocation+player|" + params + "|Up|0.25,0.75|truetrue|4");
         expect(c, "onTick", "BlockComponentTickEvent||" + params);

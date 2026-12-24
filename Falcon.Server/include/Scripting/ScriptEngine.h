@@ -34,6 +34,7 @@ class Actor;
 class ActorDamageSource;
 class ItemActor;
 class ItemStack;
+class ItemUseTransaction;
 class Level;
 class MobActor;
 class ScriptApi;
@@ -104,8 +105,7 @@ public:
 
     void onEntityItemDrop(Actor &entity, ItemActor *dropped);
 
-    void onPlayerInteractWithBlock(ServerPlayer &player, const std::string &blockId, const Vector3i &position,
-                                   int32_t face, const Vector3f &clickPosition);
+    void onPlayerInteractWithBlock(ServerPlayer &player, const std::string &blockId, const ItemUseTransaction &use);
 
     // the custom block's onPlayerInteract, without the world's playerInteractWithBlock event
     void onCustomBlockUse(ServerPlayer &player, const std::string &blockId, const Vector3i &position, int32_t face,
@@ -224,7 +224,7 @@ public:
 
     void onEntityLoad(ServerActor &entity);
 
-    bool beforePlayerInteractWithBlock(ServerPlayer &player, const Vector3i &position, int32_t face);
+    bool beforePlayerInteractWithBlock(ServerPlayer &player, const ItemUseTransaction &use);
 
     // scripts may lower or raise damage; true when cancelled
     bool beforeEntityHurt(Actor &hurtEntity, float &damage, const ActorDamageSource &source);

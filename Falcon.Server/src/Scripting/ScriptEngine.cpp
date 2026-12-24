@@ -26,6 +26,7 @@
 #include "World/Actor/Misc/NpcSceneRegistry.h"
 #include "World/Actor/Trade/TradeTableRegistry.h"
 #include "Protocol/Packets/SyncWorldClocksPacket.h"
+#include "Protocol/Types/ItemUseTransaction.h"
 #include "Server/ServerPaths.h"
 
 #include <chrono>
@@ -51,15 +52,19 @@ namespace {
         return face >= 0 && face < 6 ? NAMES[face] : "Up";
     }
 
-    void fillBlockInteraction(ScriptApi &api, JSValue event, ServerPlayer &player, const Vector3i &position,
-                              int32_t face) {
+    void fillBlockInteraction(ScriptApi &api, JSValue event, ServerPlayer &player, const ItemUseTransaction &use) {
         JSContext *ctx = api.context();
+        const Vector3i &position = use.mBlockPosition;
+        const Vector3f &click = use.mClickPosition;
         JS_SetPropertyStr(ctx, event, "player", api.makePlayer(player));
         JS_SetPropertyStr(ctx, event, "block",
                           api.makeBlock(api.host().getLevelFor(player), position.x, position.y, position.z));
-        JS_SetPropertyStr(ctx, event, "blockFace", JS_NewString(ctx, directionName(face)));
+        JS_SetPropertyStr(ctx, event, "blockFace", JS_NewString(ctx, directionName(use.mBlockFace)));
+        JS_SetPropertyStr(ctx, event, "faceLocation", vector3(ctx, click.x, click.y, click.z));
         JS_SetPropertyStr(ctx, event, "itemStack", api.makeItem(player.getInventory().getItemInHand()));
-        JS_SetPropertyStr(ctx, event, "isFirstEvent", JS_TRUE);
+        // a held button repeats the use from the client's simulation
+        JS_SetPropertyStr(ctx, event, "isFirstEvent",
+                          JS_NewBool(ctx, use.mTriggerType != ItemUseTriggerType::SimulationTick));
     }
 
     const CustomItemDefinition *heldCustomItem(ServerPlayer &player) {
@@ -871,11 +876,15 @@ void ScriptEngine::onEntityItemDrop(Actor &entity, ItemActor *dropped) {
     }
 }
 
-void ScriptEngine::onPlayerInteractWithBlock(ServerPlayer &player, const std::string &blockId, const Vector3i &position,
-                                             int32_t face, const Vector3f &clickPosition) {
+void ScriptEngine::onPlayerInteractWithBlock(ServerPlayer &player, const std::string &blockId,
+                                             const ItemUseTransaction &use) {
     _emit("after.playerInteractWithBlock", "WorldAfterEvents.playerInteractWithBlock", false,
-          [&](ScriptApi &api, JSValue event) { fillBlockInteraction(api, event, player, position, face); });
-    onCustomBlockUse(player, blockId, position, face, clickPosition);
+          [&](ScriptApi &api, JSValue event) {
+              fillBlockInteraction(api, event, player, use);
+              JS_SetPropertyStr(api.context(), event, "beforeItemStack",
+                                api.makeItem(player.getInventory().getItemInHand()));
+          });
+    onCustomBlockUse(player, blockId, use.mBlockPosition, use.mBlockFace, use.mClickPosition);
 }
 
 void ScriptEngine::onCustomBlockUse(ServerPlayer &player, const std::string &blockId, const Vector3i &position,
@@ -1631,9 +1640,9 @@ void ScriptEngine::onEntityLoad(ServerActor &entity) {
     });
 }
 
-bool ScriptEngine::beforePlayerInteractWithBlock(ServerPlayer &player, const Vector3i &position, int32_t face) {
+bool ScriptEngine::beforePlayerInteractWithBlock(ServerPlayer &player, const ItemUseTransaction &use) {
     return _emit("before.playerInteractWithBlock", "WorldBeforeEvents.playerInteractWithBlock", true,
-                 [&](ScriptApi &api, JSValue event) { fillBlockInteraction(api, event, player, position, face); });
+                 [&](ScriptApi &api, JSValue event) { fillBlockInteraction(api, event, player, use); });
 }
 
 bool ScriptEngine::beforeEntityHurt(Actor &hurtEntity, float &damage, const ActorDamageSource &source) {
