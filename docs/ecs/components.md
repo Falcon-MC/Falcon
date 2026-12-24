@@ -374,7 +374,7 @@ Matches Falcon state:
 | `MobFlagComponent` | kind | flag: mob [N] | `MobFlagComponent` | same name |
 | `PaintingFlagComponent` | kind | flag: painting [N] | `PaintingFlagComponent` | same name |
 | `PlayerComponent` | kind | flag: player [N] | `PlayerComponent` | same name |
-| `ProjectileFlagComponent` | kind | flag: projectile [N] | `ProjectileActorFlagComponent`, `ThrownProjectileActorFlagComponent`, `ArrowFlagComponent`, `ServerActor::mIsProjectile` | rename from `ProjectileActorFlagComponent` |
+| `ProjectileFlagComponent` | kind | flag: projectile, given with `ProjectileComponent` [C] | `ProjectileFlagComponent` | same name |
 | `ActorLimitedLifetimeComponent` | lifetime | flag of the actors with a limited life; the ticks left are actor data 78, which the client counts down too; its own pass removes the actor at zero [C] | `ActorLimitedLifetimeComponent`, with the ticks left | same name |
 | `DeathTickingComponent` | lifetime | ticks since death [N] | `DeathTickingComponent` | same name |
 | `ActorDataBoundingBoxComponent` | network | the scale (item 38) and the unscaled width and height (items 53 and 54) told to the clients [C] | `ActorDataBoundingBoxComponent` on mobs | same name |
@@ -384,7 +384,7 @@ Matches Falcon state:
 | `ConditionalBandwidthOptimizationComponent` | network | `minecraft:conditional_bandwidth_optimization`: the default values and the filtered ones: distance, dropped ticks, motion prediction hints (which the game only counts) [C] | `EntityDefinitions::BandwidthSettings`, read by `BandwidthOptimization`; the last move of each viewer is in `ServerActor::mMovesSent` | not needed: the compiled definition holds it |
 | `ForceSendMotionPacketComponent` | network | request: send the next move however small; a teleport adds it, the send removes it [C] | `ForceSendMotionPacketComponent` | same name |
 | `SynchedActorDataComponent` | network | the other actor data items by id, each with its value [C: in actor views] | each item is built from the state that holds it when it is sent | not needed: a second copy of the same state |
-| `ProjectileComponent` | projectile | `minecraft:projectile`: its settings and flight state [J] | `ProjectileStateComponent` (`ProjectileState`: `ProjectileData`, Falcon's `ProjectileComponent` settings, homing) | rename from `ProjectileStateComponent` |
+| `ProjectileComponent` | projectile | `minecraft:projectile`: its settings, the effects of `on_hit` in their order, the hit being weighed, the piercing level and the hits left, whether it may hit its owner and has left it, who sent it back last, the hit that waits for a punch, the block it is stuck in [C] | `ProjectileComponent`: the settings, `mOnHit` (`ProjectileOnHit`) and the flight (`ProjectileData`); `ProjectileHitSystem` runs the effects. Left: `hurt_owner`, `isolated_physics`, `hit_nearest_passenger`, and the crack of an egg or a bottle, whose particle carries an item number | same name |
 | `ActorHeadRotationComponent` | transform | head yaw and its previous value [C] | `ActorHeadRotationComponent`, without the previous value | same name |
 | `ActorRotationComponent` | transform | pitch and yaw and their previous values [C: in the views of moving actors] | `ActorRotationComponent`, without the previous values | same name |
 | `ActorSetPositionRequestComponent` | transform | request: set the position at the next step: passengers, a firework attached to a glider [C] | `Actor::setPosition`, at once | not needed: nothing waits for a pass |
@@ -880,7 +880,7 @@ Nothing in Falcon yet:
   - `ShulkerFlagComponent`: flag: shulker; Falcon has the class [N]. To create.
   - `SlimeFlagComponent`: flag: slime; Falcon has the class [N]. To create.
   - `SquidFlagComponent`: flag: squid; Falcon has the class [N]. To create.
-  - `ThrownTridentFlagComponent`: flag: thrown trident; Falcon has the class [N]. To create.
+  - `ThrownTridentFlagComponent`: flag: a thrown trident, for the pass that brings a loyal one back [C]. `ThrownTridentFlagComponent`. Same name.
   - `TropicalFishFlagComponent`: flag: tropical fish; Falcon has the class [N]. To create.
   - `VexFlagComponent`: flag: vex; Falcon has the class [N]. To create.
   - `WaterAnimalFlagComponent`: flag: water animal; Falcon has the class [N]. To create.

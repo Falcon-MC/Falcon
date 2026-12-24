@@ -427,6 +427,9 @@ public:
 
     const ProjectileData &getProjectileData() const;
 
+    // each level lets the projectile through one more actor it hurts
+    void setPiercing(int32_t level);
+
     // read from the definition on first use; scripts may change it afterwards
     ProjectileComponent &getProjectileComponent();
 

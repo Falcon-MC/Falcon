@@ -26,7 +26,6 @@ using namespace RangedWeaponHelpers;
 namespace {
     const char *TRIDENT_ACTOR = "minecraft:thrown_trident";
 
-    const float TRIDENT_BASE_DAMAGE = 8.0f;
     const int32_t TRIDENT_MINIMUM_TICKS = 10;
     // makes up for the tick of gravity, or of water drag, taken before the player leaves the ground
     const float RIPTIDE_GROUND_LIFT = 0.08f;
@@ -107,12 +106,13 @@ bool TridentItem::onStopUsing(ServerNetworkHandler &owner, ServerPlayer &player,
         return false;
 
     ProjectileData &data = trident->getProjectileData();
-    data.mBaseDamage = TRIDENT_BASE_DAMAGE;
     data.mLoyaltyLevel = ItemEnchantments::getLevel(item, EnchantmentIds::LOYALTY);
     data.mImpalingLevel = ItemEnchantments::getLevel(item, EnchantmentIds::IMPALING);
     // channeling turns on the trident's lightning, as the script component shows it
     if (ItemEnchantments::getLevel(item, EnchantmentIds::CHANNELING) > 0)
         trident->getProjectileComponent().mLightning = true;
+    // the glint of the item, on the way too
+    trident->getFlags().set(ActorFlag::Enchanted, !ItemEnchantments::read(item).empty());
     data.mPickupItem = item;
     data.mPickupItem.mCount = 1;
     data.mFavoredSlot = player.getInventory().getSelectedSlot();

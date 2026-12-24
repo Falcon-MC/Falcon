@@ -6,12 +6,15 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <string>
+#include <vector>
 
 class Actor;
 class ServerActor;
 class ServerNetworkHandler;
 struct CustomActorDefinition;
+struct ProjectileOnHit;
 
 // minecraft:projectile as one entity carries it, and its flight; scripts read and change it through
 // EntityProjectileComponent
@@ -50,6 +53,12 @@ struct ProjectileComponent {
     bool mReflectOnHurt = false;
     float mReflectImmunity = 0.0f;
     Bounce mShouldBounce = Bounce::No;
+    // off: it stops at the first thing it meets, and once it dealt its damage it meets no other actor
+    bool mMultipleTargets = false;
+    // full identifiers of what it flies through
+    std::vector<std::string> mIgnoredEntities;
+    // null when the definition has no on_hit
+    std::shared_ptr<const ProjectileOnHit> mOnHit;
     // LevelSoundEvent numbers, UNDEFINED for none
     int32_t mHitSound = LevelSoundEventIds::UNDEFINED;
     int32_t mHitGroundSound = LevelSoundEventIds::UNDEFINED;

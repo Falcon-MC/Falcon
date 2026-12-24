@@ -14,6 +14,8 @@ enum class ActorFlag : int {
     Powered = 9,
     Ignited = 10,
     Baby = 11,
+    // an arrow shot at full draw leaves a trail
+    Critical = 13,
     CanShowName = 14,
     Silent = 17,
     // a spider pushed against a wall on its way somewhere
@@ -44,6 +46,9 @@ enum class ActorFlag : int {
     HasCollision = 48,
     HasGravity = 49,
     Dancing = 51,
+    // a thrown trident shows the glint of its enchantments, and turns its shaft on its way back
+    Enchanted = 52,
+    ReturnTrident = 53,
     SpinAttack = 56,
     Swimming = 57,
     Bribed = 58,
