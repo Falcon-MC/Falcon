@@ -9,6 +9,15 @@ namespace {
     const size_t MAX_NAME_LENGTH = 64;
     const char *const DATABASE_FOLDER = "db";
     const char *const FORBIDDEN_CHARACTERS = "/\\:*?\"<>|";
+
+    char lower(char character) {
+        return character >= 'A' && character <= 'Z' ? (char) (character - 'A' + 'a') : character;
+    }
+
+    bool isSameName(const std::string &left, const std::string &right) {
+        return std::equal(left.begin(), left.end(), right.begin(), right.end(),
+                          [](char a, char b) { return lower(a) == lower(b); });
+    }
 }
 
 std::string WorldManager::getWorldsDirectory() {
@@ -29,6 +38,10 @@ void WorldManager::remove(uint32_t id) {
 World *WorldManager::find(const std::string &name) {
     for (auto &entry: mWorlds) {
         if (entry.second->getName() == name)
+            return entry.second.get();
+    }
+    for (auto &entry: mWorlds) {
+        if (isSameName(entry.second->getName(), name))
             return entry.second.get();
     }
     return nullptr;
@@ -64,6 +77,17 @@ bool WorldManager::exists(const std::string &name) {
     return isValidName(name)
            && std::filesystem::is_directory(std::filesystem::path(getWorldsDirectory()) / name / DATABASE_FOLDER,
                                             error);
+}
+
+std::string WorldManager::findOnDisk(const std::string &name) {
+    std::string found;
+    for (const std::string &world: listOnDisk()) {
+        if (world == name)
+            return world;
+        if (found.empty() && isSameName(world, name))
+            found = world;
+    }
+    return found;
 }
 
 bool WorldManager::isValidName(const std::string &name) {
