@@ -209,7 +209,9 @@ void ActorMovementSystem::_finish(ServerNetworkHandler &owner, ServerActor &acto
                                   float landingFallDistance) {
     if (physics.mBlockClimber)
         BlockClimberSystem::tick(owner, actor);
-    _syncMovement(owner, actor);
+    // the goals and the controls of a mob still turn it: its move leaves at the end of the tick
+    if (!actor.hasKind<MobFlagComponent>())
+        _syncMovement(owner, actor);
 
     BlockContactSystem::land(owner, actor, landingFallDistance);
 

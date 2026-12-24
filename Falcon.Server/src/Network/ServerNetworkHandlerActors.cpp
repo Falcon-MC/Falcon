@@ -42,6 +42,7 @@
 #include "Protocol/Packets/AddActorPacket.h"
 #include "Protocol/Packets/AnimateEntityPacket.h"
 #include "Protocol/Packets/MoveActorAbsolutePacket.h"
+#include "Protocol/Packets/MoveActorDeltaPacket.h"
 #include "Protocol/Packets/PlaySoundPacket.h"
 #include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Protocol/Packets/LevelEventPacket.h"
@@ -115,6 +116,8 @@ namespace {
     }
 
     const int32_t ACTOR_DATA_SCALE = 38;
+    // the ticks a client slides an actor over when a move does not ask for more
+    const int64_t CLIENT_MOVE_TICKS = 3;
     const float ARROW_KNOCKBACK = 0.3f;
     const float PUNCH_KNOCKBACK_PER_LEVEL = 0.5f;
     const float IMPALING_DAMAGE_PER_LEVEL = 2.5f;
@@ -1421,11 +1424,14 @@ void ServerNetworkHandler::syncActorFlags(ServerActor &actor) {
     actor.markFlagsSynced();
 }
 
-void ServerNetworkHandler::_sendChangedActorData() {
+void ServerNetworkHandler::_sendActorChanges() {
     SetActorDataPacket packet;
     packet.mTick = (int64_t) mCurrentTick;
     for (auto &entry: mActors) {
         ServerActor &actor = *entry.second;
+        // a skipped far viewer keeps the move owed: the next tick tries again
+        if (actor.hasKind<MobFlagComponent>() && actor.needsMovementSync() && broadcastActorMove(actor))
+            actor.markMovementSynced();
         packet.mMetadata.mEntries.clear();
         actor.takeChangedData(packet.mMetadata);
         if (packet.mMetadata.mEntries.empty())
@@ -1587,6 +1593,7 @@ void ServerNetworkHandler::hurtActor(Actor &actor, float amount, const std::stri
 }
 
 bool ServerNetworkHandler::broadcastActorMove(ServerActor &actor, bool teleported, const ServerPlayer *except) {
+    teleported = teleported || actor.hasTeleported();
     MoveActorAbsolutePacket move;
     move.mRuntimeActorId = (int64_t) actor.getRuntimeId();
     move.mPosition = actor.getPosition();
@@ -1598,9 +1605,14 @@ bool ServerNetworkHandler::broadcastActorMove(ServerActor &actor, bool teleporte
     BandwidthOptimization::Values values;
     if (teleported || !BandwidthOptimization::valuesOf(*this, actor, values)) {
         _sendToViewers(actor, move, except);
+        if (teleported)
+            actor.markMovementSynced();
         return true;
     }
 
+    // the viewers whose next move comes later than their client expects, with the ticks until then
+    static std::vector<std::pair<ServerPlayer *, int64_t>> farViewers;
+    farViewers.clear();
     const int64_t tick = getCurrentTick();
     const bool onGround = actor.isOnGround();
     const Vector3f position = actor.getPosition();
@@ -1623,8 +1635,26 @@ bool ServerNetworkHandler::broadcastActorMove(ServerActor &actor, bool teleporte
         }
         last.mTick = tick;
         last.mOnGround = onGround;
-        return true;
+        if (gap <= CLIENT_MOVE_TICKS)
+            return true;
+        farViewers.emplace_back(&player, gap);
+        return false;
     });
+    for (const auto &[player, gap]: farViewers) {
+        MoveActorDeltaPacket slow;
+        slow.mRuntimeActorId = actor.getRuntimeId();
+        slow.mHasX = slow.mHasY = slow.mHasZ = true;
+        slow.mX = move.mPosition.x;
+        slow.mY = move.mPosition.y;
+        slow.mZ = move.mPosition.z;
+        slow.mHasPitch = slow.mHasYaw = slow.mHasHeadYaw = true;
+        slow.mPitch = move.mRotation.x;
+        slow.mYaw = move.mRotation.y;
+        slow.mHeadYaw = move.mRotation.z;
+        slow.mOnGround = onGround;
+        slow.mTicks = (uint64_t) gap;
+        mNetworkHandler->send(player->getNetworkIdentifier(), slow, mCodecContext);
+    }
     return everyone;
 }
 
@@ -2926,7 +2956,7 @@ void ServerNetworkHandler::tickActors() {
     mTickingActors = false;
     // the block updates and drops of the explosions leave with the moves, in one go
     _flushExplosions();
-    _sendChangedActorData();
+    _sendActorChanges();
     mNetworkHandler->uncork();
 
     for (const int64_t uniqueId: expiredClouds) {

@@ -265,7 +265,7 @@ bool SpreadPlayersCommand::execute(CommandOrigin &sender, const std::vector<std:
     }
     for (ServerActor *actor: actors) {
         actor->teleport(landing(points[next++]));
-        mHandler.broadcastActorMove(*actor, true);
+        mHandler.broadcastActorMove(*actor);
     }
 
     sender.sendTranslation("commands.spreadplayers.success.players",

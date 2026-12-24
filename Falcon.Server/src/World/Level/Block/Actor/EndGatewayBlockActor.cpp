@@ -257,7 +257,7 @@ void EndGatewayBlockActor::_teleport(ServerNetworkHandler &owner, Level &level, 
         if (owner.detachActorIfUnloaded(*entity, level))
             owner.broadcastActorRemove(*entity);
         else
-            owner.broadcastActorMove(*entity, true);
+            owner.broadcastActorMove(*entity);
     } else if (ItemActor *item = dynamic_cast<ItemActor *>(&actor)) {
         ItemActorHandler::teleport(owner, level, *item, target);
     } else {
