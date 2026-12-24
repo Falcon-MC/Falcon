@@ -481,49 +481,49 @@ Matches Falcon state:
 | `ActorHeadInWaterFlagComponent` | travel | flag: the eyes are under water this tick [C] | `MobActor::isHeadInWater`, `ServerPlayer`'s own probe | not needed: read at most twice a tick, looked up where it is read |
 | `ActorHeadWasInWaterFlagComponent` | travel | flag: the eyes were under water last tick, only read by the splash pass [C] | the same, on players only: a mob makes no sound with its head | same name |
 | `ActorIsImmobileFlagComponent` | travel | flag: held still by its class: a panda while it sits down or gets up, a player changing dimension [C] | `MobActor::isImmobile` | not needed: the class answers; a panda's six ticks of getting up are not held |
-| `AirSpeedComponent` | travel | flying speed in the air [N] | the flying speed of the abilities | to create |
-| `ApplyGravityComponent` | travel | gravity applies [N] | `PhysicsComponent::mHasGravity` (Falcon's, built by `getPhysics`) | to create |
+| `AirSpeedComponent` | travel | how much a mob gains of its wish in the air: minecraft:flying_speed, 0.02 without it, 15 times as much for a wither that dives [C] | `PhysicsComponent::mAirSpeed`, from the definition; `WitherActor::getPhysics` for the dive | not needed: read where the travel uses it |
+| `ApplyGravityComponent` | travel | gravity applies [N] | `PhysicsComponent::mHasGravity` | not needed: asked of the definition and the navigation by the travel |
 | `ApplyRestitutionComponent` | travel | the velocity a collision hands back this tick: bounciness, slime and beds [C] | `RestitutionSystem`, `ActorMovementSystem::_bounce` | not needed: worked out and added in the same function |
 | `AutoClimbTravelFlagComponent` | travel | climbing a ladder or scaffolding this tick [N] | `PlayerMovementRegistry` pool (`scaffoldDescend`, climbing) | same name, not in the registry |
 | `AutoStepRequestFlagComponent` | travel | per tick: a step up is asked; removed at the end of the tick [C] | `ActorCollisionSystem::move` | not needed: the step is tried in the same function |
-| `BlockClimberComponent` | travel | `minecraft:block_climber` [J] | `PhysicsComponent::mBlockClimber` | to create |
+| `BlockClimberComponent` | travel | `minecraft:block_climber` [J] | `PhysicsComponent::mBlockClimber`, for `BlockClimberSystem` | not needed: read from the definition |
 | `BounceComponent` | travel | per tick: the block an actor bounced on, for the bounce events of players [C] | `BlockBehavior::getLandingBounce` | not needed: only telemetry reads it |
 | `BuoyancyComponent` | travel | `minecraft:buoyant`: its settings and the phase of its waves [C] | the settings stay with the definition (`PhysicsComponent::mBuoyancy`) | same name |
 | `BuoyancyFloatRequestComponent` | travel | per tick: float request; removed at the end of the tick [C] | `BuoyancyContact`, worked out by the travel that reads it | not needed: asked and answered in the same function |
-| `CanClimbComponent` | travel | `minecraft:can_climb` [J] | `PhysicsComponent::mClimbsLadders` | to create |
-| `CanStandOnPowderSnowComponent` | travel | walks on powder snow [N] | `Actor::canStandOnPowderSnow` | to create |
-| `CanStandOnPowderSnowFromEquipmentComponent` | travel | walks on powder snow thanks to leather boots [N] | `Actor::canStandOnPowderSnow` overrides | to create |
-| `CurrentlyStandingOnBlockComponent` | travel | the block under the feet [N] | `ServerPlayer::mSupportingBlock`, `mHasSupportingBlock` | to create |
+| `CanClimbComponent` | travel | `minecraft:can_climb` [J] | `PhysicsComponent::mClimbsLadders` | not needed: read from the definition |
+| `CanStandOnPowderSnowComponent` | travel | `minecraft:can_stand_on_powder_snow` [J] | `Actor::canStandOnPowderSnow` | not needed: read from the definition where a shape or a path asks |
+| `CanStandOnPowderSnowFromEquipmentComponent` | travel | walks on powder snow thanks to leather boots; written when the armor changes [C] | `Actor::canStandOnPowderSnow` overrides | not needed: the boots are looked at in the same place |
+| `CurrentlyStandingOnBlockComponent` | travel | the block under the feet, only read by the step sounds [C] | `ServerPlayer::mSupportingBlock` serves another purpose | to create with the step sounds: Falcon sends none, and whether the client plays them alone is not known |
 | `DiscardFrictionFlagComponent` | travel | flag: the ground's friction is left out, as in the air: `behavior.jump_around_target` sets it for its jump [C] |  | same name |
 | `ElytraFlightTimeTicksComponent` | travel | ticks of elytra flight [N] | `ElytraItem::tickGliding` | to create |
-| `FrictionModifierOverrideComponent` | travel | per tick: friction override; removed at the end of the tick [C] | `PhysicsComponent::mFrictionModifier` | to create |
+| `FrictionModifierOverrideComponent` | travel | per tick: a friction modifier in place of the attribute's, set by the player's movement; removed at the end of the tick [C] | `PhysicsComponent::mFrictionModifier` | not needed: no mob gets one; its value for a player was not read |
 | `GlidingTravelFlagComponent` | travel | flag: gliding travel this tick [N] | `GlideMoveSystem` | to create |
-| `GroundTravelFlagComponent` | travel | flag: ground travel this tick [N] | `GroundTravelSystem` | to create |
-| `ImmuneToLavaDragComponent` | travel | no lava drag [N] | `PhysicsComponent::mWalksInLava` | to create |
-| `InsideBubbleColumnBlockComponent` | travel | per tick: in a bubble column; removed at the end of the tick [C] | `BubbleColumnMovementSystem` | to create |
+| `GroundTravelFlagComponent` | travel | flag: ground travel this tick: the pass that moves the actor [C] | `MobTravel::mGrounded` for mobs, `GroundTravelSystem` for players | not needed: a branch of the travel |
+| `ImmuneToLavaDragComponent` | travel | flag: lava does not slow it: the magma cube [C] | `PhysicsComponent::mIgnoresLava` | not needed: the class answers |
+| `InsideBubbleColumnBlockComponent` | travel | per tick: in a bubble column; removed at the end of the tick [C] | `BubbleColumnMovementSystem` | not needed: asked and answered in the same function |
 | `IsHorizontalPoseFlagComponent` | travel | flag: swimming or crawling pose [N] | `PlayerPoseComponent::mCrawling`, `UpdateHorizontalPoseSystem` | to create |
 | `JumpTicksComponent` | travel | the ticks a drawn hop has run, up to its duration [C] | present on a rabbit while its viewers draw the hop | same name |
-| `LavaTravelFlagComponent` | travel | flag: lava travel this tick [N] | the pipeline's `LiquidTravelFlagComponent::lava` | split from `LiquidTravelFlagComponent` |
-| `LiquidTravelFlagComponent` | travel | flag: liquid travel this tick [N] | `PlayerMovementRegistry` pool (its lava bit is `LavaTravelFlagComponent`) | same name, not in the registry |
+| `LavaTravelFlagComponent` | travel | flag: lava travel this tick: the pass that moves the actor [C] | `MobTravel::mInLava` for mobs, the pipeline's `LiquidTravelFlagComponent::lava` for players | not needed: a branch of the travel |
+| `LiquidTravelFlagComponent` | travel | flag: liquid travel this tick: the pass that moves the actor [C] | `MobTravel` for mobs, a `PlayerMovementRegistry` pool for players | not needed for mobs: a branch of the travel; same name for players, not in the registry |
 | `MaxAutoStepComponent` | travel | how high the actor climbs without a jump [C] | on the mobs whose definition makes it vary; the others read `PhysicsComponent::mStepHeight` | same name |
 | `MobIsJumpingFlagComponent` | travel | flag: a jump was asked for the next travel [C] | `MobIsJumpingFlagComponent` | same name |
 | `MobJumpComponent` | travel | jump state of a mob: the position of its last jump, the delay before the next [C] | `MobJumpComponent` (`mNoJumpDelay`); the player still has `ServerPlayer::mJumpDelay`, the pipeline's `StateVectorComponent::jumpDelay` | same name |
-| `MobTravelComponent` | travel | travel inputs of a mob: the wish relative to its yaw, the speed of its medium, the position before the move, the friction under it [C] | `MobTravel`, local to the travel (`MobTravelSystem`) | to create |
-| `MoveRequestComponent` | travel | per tick: the move asked this tick; removed at the end of the tick [C] | `ActorMovementSystem` | to create |
+| `MobTravelComponent` | travel | travel inputs of a mob: the wish relative to its yaw, the speed of its medium, the position before the move, the friction under it [C] | `MobTravel`, local to the travel (`MobTravelSystem`) | not needed: `MobTravel` lives as long as the travel that fills and reads it |
+| `MoveRequestComponent` | travel | per tick: the move asked this tick; removed at the end of the tick [C] | `ActorMoveResult`, local to the travel | not needed: the move is asked and made in the same function |
 | `MoveTowardsClosestSpaceFlagComponent` | travel | per tick: pushed to the closest free space, for physics with `push_towards_closest_space`: the player alone in vanilla [C] | `MoveTowardsClosestSpaceSystem` | not needed: asked and answered in the same function |
-| `MovementAttributesComponent` | travel | movement speeds taken from the attributes [N] | `MobActor::mRolledMovementSpeed` | to create |
-| `MovementEffectsComponent` | travel | effects on movement (speed, slowness, levitation) [N] | `MobEffectManager::movementSpeedMultiplier` | to create |
+| `MovementAttributesComponent` | travel | a copy of the movement attributes for the travel passes: speeds, friction and air drag modifiers, jump strength [N] | `AttributesComponent`; the modifiers in `PhysicsComponent` | not needed: the travel reads the attributes and the definition themselves |
+| `MovementEffectsComponent` | travel | a copy of the effects the player's movement replays: levitation, slow falling, jump boost, dolphin's grace [N] | `MobEffectManager` | not needed: the movement reads the effects themselves |
 | `MovementSpeedComponent` | travel | the speed the mob's controls ask for [C] | `MovementSpeedComponent` (`mSpeed`) | same name |
 | `PhysicsComponent` | travel | `minecraft:physics`: gravity and collision [J] | Falcon's `PhysicsComponent`, built on each call by `getPhysics` with more fields | same name, not in the registry |
 | `PlayerFlyingTravelComponent` | travel | flying travel of a player [N] | `PlayerFlightSystem` | to create |
-| `SkipNormalTickComponent` | travel | per tick: skip the normal tick; removed at the end of the tick [C] | `ServerActor::isDrawnByPlugin` (plugin-drawn actors skip it) | to create |
-| `StandOnSpeedAlteringBlockFlagComponent` | travel | per tick: standing on a block that changes speed; removed at the end of the tick [C] | `PlayerTravelComponent::standsOnSlowingBlock` | to create |
+| `SkipNormalTickComponent` | travel | per tick: skip the normal tick: a player that is loading or has no input to play; removed at the end of the tick [C] | the player's tick returns early; `ServerActor::isDrawnByPlugin` is Falcon's own | not needed: an early return |
+| `StandOnSpeedAlteringBlockFlagComponent` | travel | per tick: standing on slime or honey, which slow the walk; removed at the end of the tick [C] | `MobTravelSystem::_slowOnSoftGround`, `PlayerTravelComponent::standsOnSlowingBlock` | not needed: asked and answered in the same function |
 | `SwiftSneakEnchantComponent` | travel | swift sneak [N] | `ServerPlayer::mSlowdownTicks` | to create |
 | `SwimAmountComponent` | travel | the swim pose amount [N] | `ServerPlayer::mSwimAmount` (`SwimAmountComponent`) | same name, not in the registry |
-| `UpdateWaterStateRequestComponent` | travel | per tick: update the water state; removed at the end of the tick [C] | `MovementHandler::tickFluidEffects` | to create |
-| `WallClimbingComponent` | travel | climbs walls (spiders) [N] | `PhysicsComponent::mClimbsWalls` | to create |
-| `WaterMovementComponent` | travel | movement in water [N] | `WaterTravelSystem` | to create |
-| `WaterTravelFlagComponent` | travel | flag: water travel this tick [N] | `PlayerMovementRegistry` pool (an `active` bool where the game has an empty flag) | same name, not in the registry |
+| `UpdateWaterStateRequestComponent` | travel | per tick: the liquids found around the actor, lava before water; removed at the end of the tick [C] | `LiquidContact`, sensed once by the travel of a mob and by `MovementHandler::tickFluidEffects` | not needed: handed from one function to the next |
+| `WallClimbingComponent` | travel | climbs walls (spiders) [N] | `PhysicsComponent::mClimbsWalls`, while the path has the mob against a wall | not needed: read from the navigation |
+| `WaterMovementComponent` | travel | `minecraft:water_movement`: `drag_factor` [J] | `PhysicsComponent::mWaterDrag` | not needed: read from the definition |
+| `WaterTravelFlagComponent` | travel | flag: water travel this tick: the pass that moves the actor [C] | `MobTravel::mInWater` for mobs, a `PlayerMovementRegistry` pool for players (an `active` bool where the game has an empty flag) | not needed for mobs: a branch of the travel; same name for players, not in the registry |
 | `GameEventMovementTrackingComponent` | world | movement game events [N] | `Actor::mMovementGameEventState` | to create |
 
 Nothing in Falcon yet:
@@ -554,41 +554,41 @@ Nothing in Falcon yet:
 
 - **transform**
   - `EntityRotationAlwaysFollowsHeadComponent`: `minecraft:entity_rotation_always_follows_head`: after the look control the yaw takes the head's; no vanilla mob has it [C]. Not needed: `MobActor::DefinitionPhysics`, read before the body control.
-  - `VanillaOffsetComponent`: offset between the feet and the position [N]. To create.
+  - `VanillaOffsetComponent`: offset between the feet and the position [N]. Not needed: `getBaseOffset`, added when a position is sent.
 
 - **travel**
-  - `AirTravelFlagComponent`: flag: air travel this tick [N]. To create.
+  - `AirTravelFlagComponent`: flag: air travel this tick: the pass that moves the actor [C]. Not needed: a branch of the travel.
   - `BounceGravityCorrectionComponent`: the gravity of the part of the tick left after a bounce [C]. Not needed: `RestitutionSystem::correctedGravity`.
   - `CanAlwaysAutoStepFlagComponent`: flag: steps up without standing: an actor that floats and has `can_auto_step_from_liquid` (horses, sulfur cubes) [C]. Not needed: the travel works it out where it moves the actor.
-  - `CanStandOnBrittleIceComponent`: does not break brittle ice [N]. To create.
-  - `ClimbingLadderBlockComponent`: the ladder being climbed [N]. To create.
+  - `CanStandOnBrittleIceComponent`: `minecraft:can_stand_on_brittle_ice` [J]. Not needed: `BrittleIceBlock` reads the definition.
+  - `ClimbingLadderBlockComponent`: the ladder being climbed, only read by the step sounds and the camera [C]. To create with the step sounds, which Falcon does not send.
   - `FallFlyTicksComponent`: ticks of gliding [N]. To create.
-  - `FlopVelocityFactorComponent`: a fish flopping on land [N]. To create.
+  - `FlopVelocityFactorComponent`: how high and how far a water animal throws itself on land: 0.5 and 0.2, a tadpole 0.8 and 0.1 [C]. Not needed: `MobFlop`.
   - `HasAutoSteppedComponent`: flag: a step was climbed: the move goes out to every viewer at once [C]. Same name.
   - `IsNearDolphinsFlagComponent`: flag: near dolphins [N]. To create.
   - `ItemUseSlowdownModifierComponent`: per tick: slowdown while using an item; removed at the end of the tick [C]. To create.
-  - `JumpFromGroundRequestComponent`: per tick: jump from the ground; removed at the end of the tick [C]. To create.
+  - `JumpFromGroundRequestComponent`: per tick: jump from the ground; removed at the end of the tick [C]. Not needed: `MobTravelSystem::_jump` jumps where it finds it out.
   - `LavaSlimeJumpRequestComponent`: per tick: jump of a magma cube, 0.42 and 0.1 per size; removed at the end of the tick [C]. Not needed: `MobActor::getJumpPower` gives each kind its power.
-  - `LevitateTravelFlagComponent`: flag: levitating travel this tick [N]. To create.
-  - `MobAllowStandSlidingFlagComponent`: flag: may slide while standing [N]. To create.
+  - `LevitateTravelFlagComponent`: flag: levitating travel this tick [C]. Not needed: a branch of the travel.
+  - `MobAllowStandSlidingFlagComponent`: flag: a rearing horse that may still slide, once its jump is charged [N]. Not needed: the horse answers `MobActor::isImmobile`.
   - `MobIsImmobileFlagComponent`: per tick: no health, held still, or a horse that rears; its jump, wish and motion are cleared and it does not travel; removed at the end of the tick [C]. Not needed: `MobActor::isImmobile`, asked by the travel.
-  - `OtherJumpRequestComponent`: per tick: other jumps; removed at the end of the tick [C]. To create.
-  - `PermanentSkipMobAiStepComponent`: never runs the AI step [N]. To create.
+  - `OtherJumpRequestComponent`: per tick: the jump of any mob but a player, a squid and a magma cube; removed at the end of the tick [C]. Not needed: `MobActor::getJumpPower` gives each kind its power.
+  - `PermanentSkipMobAiStepComponent`: flag: one class of actor never runs the AI step [C]. Not needed: the class overrides its tick.
   - `PermanentSkipMobTravelComponent`: flag: never travels: the shulker and the agent [C]. Not needed: `ShulkerActor::tickMovement`.
-  - `PermanentSkipNormalTickComponent`: never runs the normal tick [N]. To create.
+  - `PermanentSkipNormalTickComponent`: flag: never runs the normal tick: paintings, leash knots, falling blocks [C]. Not needed: their classes override their tick.
   - `PlayerPreMobTravelComponent`: player state before the mob travel [N]. To create.
   - `ScanForDolphinFlagComponent`: flag: looks for dolphins [N]. To create.
   - `ScanForDolphinTimerComponent`: timer of the dolphin scan [N]. To create.
-  - `SkipAiStepComponent`: per tick: skip the AI step; removed at the end of the tick [C]. To create.
+  - `SkipAiStepComponent`: per tick: skip the AI step: a player with no input to play; removed at the end of the tick [C]. Not needed: a player moves only by its inputs.
   - `SkipMobTravelComponent`: per tick: no travel: a sleeping villager, a player with no input to play this tick; removed at the end of the tick [C]. Not needed: `VillagerV2Actor::tickMovement`; a player moves only by its inputs.
   - `SlimeWasOnGroundPreNormalTickComponent`: per tick: whether a slime stood on the ground before its tick, to tell its landings and its hops; removed at the end of the tick [C]. Not needed: `AbstractSlimeActor::tick` compares before and after.
   - `SoulSpeedEnchantFlagComponent`: flag: boots with soul speed: soul sand does not slow the walk, and it adds to the movement attribute there [C]. Not needed: the travel looks at the boots.
   - `SquidJumpRequestComponent`: per tick: jump of a squid, power 0.2; removed at the end of the tick [C]. Not needed: `MobActor::getJumpPower` gives each kind its power, and no goal makes a squid jump.
-  - `StandOnOtherBlockFlagComponent`: per tick: standing on another block; removed at the end of the tick [C]. To create.
-  - `StopMovementRequestComponent`: request: stop moving [N]. To create.
+  - `StandOnOtherBlockFlagComponent`: per tick: standing on a block that does not slow the walk; removed at the end of the tick [C]. Not needed: only the counterpart of `StandOnSpeedAlteringBlockFlagComponent`.
+  - `StopMovementRequestComponent`: request: the client's own movement is refused: the actor stops where the server has it [N]. Not needed: `ClientAcceptanceSystem`.
   - `SwimSpeedMultiplierComponent`: multiplies the speed in water above 1; only players get one [C]. Not needed: `WaterTravelSystem`.
-  - `TriggerJumpRequestComponent`: per tick: trigger a jump; removed at the end of the tick [C]. To create.
-  - `UsesMobTravelComponent`: uses the mob travel [N]. To create.
+  - `TriggerJumpRequestComponent`: per tick: the jump or the dash a rider charged on its mount; removed at the end of the tick [C]. Not needed: `RideControlSystem` makes the mount jump.
+  - `UsesMobTravelComponent`: flag: a mob that runs the shared travel [C]. Not needed: every `MobActor` does, the others override `tickMovement`.
   - `VariableMaxAutoStepComponent`: `minecraft:variable_max_auto_step`: the step by itself, under its rider's control and on a block that holds the jumps back [C]. Not needed: `MobActor::DefinitionPhysics`, read by `MobActor::_updateMaxAutoStep`.
   - `WalkDistComponent`: distance walked [N]. To create.
   - `WasInLavaFlagComponent`: flag: in lava as the last movement tick started; going in tells the sculk sensors [C]. Same name, on players and mobs.
@@ -890,8 +890,8 @@ Nothing in Falcon yet:
   - `WolfFlagComponent`: flag: wolf; Falcon has the class [N]. To create.
 
 - **travel**
-  - `WingFlapDataComponent`: wing flaps (chickens, parrots) [N]. To create.
-  - `WingFlapVerticalDragComponent`: vertical drag of wing flaps [N]. To create.
+  - `WingFlapDataComponent`: the beat of a chicken's, a parrot's or the dragon's wings, for the drawing [C]. Not needed: the client works it out from the moves it sees.
+  - `WingFlapVerticalDragComponent`: flag: falls at 0.6 of its speed in the air: chickens and parrots [C]. Not needed: `PhysicsComponent::mFlapsWings`.
 
 - **vehicle**
   - `BoostableComponent`: `minecraft:boostable` [J]. To create.
