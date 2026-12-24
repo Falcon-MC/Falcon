@@ -78,6 +78,23 @@ void ActorAttributes::set(const std::string &name, float value) {
     }
 }
 
+void ActorAttributes::define(const std::string &name, float minimum, float maximum, float value) {
+    for (AttributeData &attribute: mAttributes) {
+        if (attribute.mName != name)
+            continue;
+
+        maximum = std::max(minimum, maximum);
+        value = std::clamp(value, minimum, maximum);
+        _assign(attribute.mMinimum, minimum);
+        _assign(attribute.mMaximum, maximum);
+        _assign(attribute.mValue, value);
+        _assign(attribute.mDefaultMinimum, minimum);
+        _assign(attribute.mDefaultMaximum, maximum);
+        _assign(attribute.mDefaultValue, value);
+        return;
+    }
+}
+
 std::vector<AttributeData> ActorAttributes::getPlayerUpdate(bool sprinting) const {
     auto attributes = mAttributes;
     for (auto &attribute: attributes) {
@@ -136,6 +153,14 @@ float ActorAttributes::get(const std::string &name) const {
     for (const AttributeData &attribute: mAttributes) {
         if (attribute.mName == name)
             return attribute.mValue;
+    }
+    return 0.0f;
+}
+
+float ActorAttributes::getDefault(const std::string &name) const {
+    for (const AttributeData &attribute: mAttributes) {
+        if (attribute.mName == name)
+            return attribute.mDefaultValue;
     }
     return 0.0f;
 }

@@ -529,7 +529,8 @@ bool FreezingMobEffect::isVulnerable(const Actor &actor) {
 }
 
 void MobEffectManager::refreshDerivedAttributes() {
-    mActor.getAttributes().set(MOVEMENT, (0.1f + mMovementSpeedBonus) * movementSpeedMultiplier());
+    ActorAttributes &attributes = mActor.getAttributes();
+    attributes.set(MOVEMENT, (attributes.getDefault(MOVEMENT) + mMovementSpeedBonus) * movementSpeedMultiplier());
     if (has(MobEffectId::Invisibility))
         mActor.getFlags().set(ActorFlag::Invisible, true);
     else

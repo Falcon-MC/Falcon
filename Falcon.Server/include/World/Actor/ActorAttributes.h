@@ -18,6 +18,9 @@ public:
 
     void set(const std::string &name, float value);
 
+    // new bounds, and a new value that is also the one it resets to
+    void define(const std::string &name, float minimum, float maximum, float value);
+
     void resetToDefault(const std::string &name);
 
     void addMaximum(const std::string &name, float amount);
@@ -25,6 +28,8 @@ public:
     void setBaseMaximum(const std::string &name, float maximum);
 
     float get(const std::string &name) const;
+
+    float getDefault(const std::string &name) const;
 
     float getMinimum(const std::string &name) const;
 
