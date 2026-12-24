@@ -169,11 +169,26 @@ struct CustomBlockItemSpeed {
     float mDestroySpeed = 0.0f;
 };
 
+// a minecraft:material_instances entry: "*", a face, or a name the geometry's faces ask for
+struct CustomBlockMaterial {
+    std::string mName = "*";
+    std::string mTexture;
+    std::string mRenderMethod = "opaque";
+    std::string mTintMethod = "none";
+    // an exponent: 0 without ambient occlusion
+    float mAmbientOcclusion = 1.0f;
+    bool mFaceDimming = true;
+    bool mIsotropic = false;
+};
+
 struct CustomBlockDefinition {
     std::string mIdentifier;
     std::string mDisplayName;
+    // the texture of every face while there is no material
     std::string mTexture;
-    std::string mRenderMethod = "opaque";
+    std::vector<CustomBlockMaterial> mMaterials;
+    // a face to the name of the material it borrows
+    std::vector<std::pair<std::string, std::string>> mMaterialMappings;
     std::string mGeometry = "minecraft:geometry.full_block";
     std::string mMenuCategory = "construction";
     std::string mCreativeGroup;

@@ -1681,7 +1681,10 @@ system.beforeEvents.startup.subscribe((event) => {
     "permutations": [
       { "condition": "q.block_state('test:lit') == true && q.block_state('test:level') >= 1",
         "components": { "test:lit_hook": { "lit": true }, "minecraft:geometry": "geometry.lamp",
-                        "minecraft:material_instances": { "*": { "texture": "lit_tex", "render_method": "alpha_test" } } } }
+                        "minecraft:material_instances": {
+                          "*": { "texture": "lit_tex", "render_method": "alpha_test", "ambient_occlusion": false,
+                                 "face_dimming": false },
+                          "glass": { "texture": "lit_glass", "isotropic": true }, "up": "glass" } } }
     ]
   }
 })JSON";
@@ -2131,6 +2134,14 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
                             && materials->get("materials")->get("*")->get("texture")->asString() == "lit_tex"
                             && materials->get("materials")->get("*")->get("render_method")->asString() == "alpha_test",
                     "the permutation material was not sent");
+            const Tag *glass = materials->get("materials")->get("glass");
+            require(materials->get("materials")->get("*")->getFloat("ambient_occlusion") == 0.0f
+                            && materials->get("materials")->get("*")->getByte("packed_bools") == 0,
+                    "a material without shading was sent with it");
+            require(glass != nullptr && glass->getString("texture") == "lit_glass"
+                            && glass->getFloat("ambient_occlusion") == 1.0f && glass->getByte("packed_bools") == 3
+                            && materials->get("mappings")->getString("up") == "glass",
+                    "the named material and the face that borrows it were not sent");
             require(components->get("minecraft:friction") == nullptr, "an undeclared component was sent");
             const Tag *base = property.mProperties.get("components")->get("minecraft:material_instances");
             require(base->get("materials")->get("*")->get("texture")->asString() == "stateful",
