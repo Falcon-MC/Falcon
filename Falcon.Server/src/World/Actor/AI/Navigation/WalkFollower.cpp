@@ -163,7 +163,7 @@ bool WalkFollower::_flies(const Step &step) {
 bool WalkFollower::_isHeldByDoor(Step &step, size_t index) {
     const PathOptions &options = step.mOptions;
     const Path &path = step.mPath;
-    if ((!options.mCanOpenDoors && !options.mCanBreakDoors) || index + 1 >= path.size())
+    if ((!options.mOpensDoors && !options.mBreaksDoors) || index + 1 >= path.size())
         return false;
 
     MobActor &mob = step.mMob;
@@ -173,7 +173,7 @@ bool WalkFollower::_isHeldByDoor(Step &step, size_t index) {
     if (state == nullptr || dynamic_cast<const DoorOrientationBlock *>(VanillaBlocks::fromState(*state)) == nullptr
         || !DoorBlock::isOpenableByHand(state->mName))
         return false;
-    if (!options.mCanOpenDoors
+    if (!options.mOpensDoors
         && (step.mOwner.getProperties().getDifficulty() != Difficulty::Hard
             || !level.getGameRules().getBool("mobgriefing")))
         return false;
