@@ -25,6 +25,7 @@ namespace {
         // the raw send skips the outbound filter: other plugins still see this packet go out
         if (!PluginPackets::onSend(PluginManager::getInstance(), id, packet))
             return 0;
+        PluginPackets::followBlocks(handler, id, packet, true);
         handler.getNetworkHandler().send(id, packet);
         return 1;
     }

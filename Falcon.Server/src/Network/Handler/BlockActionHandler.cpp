@@ -103,12 +103,10 @@ namespace {
         }
     }
 
-    bool isNearPlayer(const ServerPlayer &player, const Vector3f &position) {
-        const Vector3f &feet = player.getPosition();
-        const float dx = position.x - feet.x;
-        const float dy = position.y - feet.y;
-        const float dz = position.z - feet.z;
-        return dx * dx + dy * dy + dz * dz <= MOVEMENT_BLOCK_RANGE * MOVEMENT_BLOCK_RANGE;
+    // the client is sent the real block; plugins filtering the packets may hold this one back: they follow it then
+    void forgetShownBlock(const NetworkHandler &network, ServerPlayer &player, const UpdateBlockPacket &update) {
+        if (!network.hasOutboundFilter())
+            player.getShownBlocks().forget(update.mBlockPosition, update.mDataLayer);
     }
 
     int64_t blockViewerColumn(const Vector3f &position) {
@@ -437,9 +435,10 @@ namespace {
         update.mFlags = UpdateBlockPacket::Flag::All;
         update.mDataLayer = 0;
         // a correction for the requester only: a broadcast would let one client flood every viewer
+        forgetShownBlock(owner.getNetworkHandler(), player, update);
         owner.getNetworkHandler().send(player.getNetworkIdentifier(), update, owner.getCodecContext());
-        if (isNearPlayer(player,
-                         Vector3f((float) position.x + 0.5f, (float) position.y + 0.5f, (float) position.z + 0.5f)))
+        if (BlockActionHandler::isNearPlayer(player, Vector3f((float) position.x + 0.5f, (float) position.y + 0.5f,
+                                                              (float) position.z + 0.5f)))
             player.awaitMovementChange();
     }
 
@@ -489,6 +488,7 @@ namespace {
                 update.mRuntimeId = (uint32_t) BlockStateHasher::hash(state.mName, state.mStates);
                 update.mFlags = UpdateBlockPacket::Flag::All;
                 update.mDataLayer = layer;
+                forgetShownBlock(owner.getNetworkHandler(), player, update);
                 owner.getNetworkHandler().send(player.getNetworkIdentifier(), update, owner.getCodecContext());
             }
         }
@@ -556,11 +556,15 @@ void BlockActionHandler::broadcastToViewers(ServerNetworkHandler &owner, Level &
     }
 
     NetworkHandler &network = owner.getNetworkHandler();
+    const UpdateBlockPacket *update = packet.getId() == MinecraftPacketIds::UpdateBlock
+                                              ? static_cast<const UpdateBlockPacket *>(&packet)
+                                              : nullptr;
     const bool individualHooks = network.hasSendHook();
     if (except == nullptr && !individualHooks && !network.hasOutboundFilter()) {
         if (const ColumnViewers *viewers = findBlockViewers(owner, level, key)) {
-            if (packet.getId() == MinecraftPacketIds::UpdateBlock) {
+            if (update != nullptr) {
                 for (ServerPlayer *viewer: viewers->mPlayers) {
+                    forgetShownBlock(network, *viewer, *update);
                     if (isNearPlayer(*viewer, position))
                         viewer->awaitMovementChange();
                 }
@@ -580,11 +584,13 @@ void BlockActionHandler::broadcastToViewers(ServerNetworkHandler &owner, Level &
         if (!watchesBlockColumn(entry.second, level, key))
             continue;
 
+        if (update != nullptr)
+            forgetShownBlock(network, entry.second, *update);
         if (individualHooks)
             owner.getNetworkHandler().send(entry.first, packet, owner.getCodecContext());
         else
             viewers.emplace_back(entry.first);
-        if (packet.getId() == MinecraftPacketIds::UpdateBlock && isNearPlayer(entry.second, position))
+        if (update != nullptr && isNearPlayer(entry.second, position))
             entry.second.awaitMovementChange();
     }
     if (!individualHooks)
@@ -611,6 +617,14 @@ void BlockActionHandler::broadcastBlockActorData(ServerNetworkHandler &owner, Le
     data.mData = blockActor.getSpawnCompound();
     broadcastToViewers(owner, level,
                        Vector3f((float) position.x + 0.5f, (float) position.y + 0.5f, (float) position.z + 0.5f), data);
+}
+
+bool BlockActionHandler::isNearPlayer(const ServerPlayer &player, const Vector3f &position) {
+    const Vector3f &feet = player.getPosition();
+    const float dx = position.x - feet.x;
+    const float dy = position.y - feet.y;
+    const float dz = position.z - feet.z;
+    return dx * dx + dy * dy + dz * dz <= MOVEMENT_BLOCK_RANGE * MOVEMENT_BLOCK_RANGE;
 }
 
 // per-tick progress as a fraction of 65535: the client animates the crack at the server's pace

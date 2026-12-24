@@ -31,6 +31,7 @@
 #include "Protocol/Packets/SetActorMotionPacket.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "World/Level/Block/BlockNames.h"
+#include "World/Level/Block/BlockView.h"
 
 #include <algorithm>
 #include <cmath>
@@ -157,7 +158,8 @@ namespace {
         }
     }
 
-    bool findSupportBlock(Level &level, const Vector3f &feetPosition, float halfWidth, BlockState &support) {
+    bool findSupportBlock(const BlockView &blocks, const Vector3f &feetPosition, float halfWidth,
+                          BlockState &support) {
         const int32_t lowestY = (int32_t) std::floor(feetPosition.y - GROUND_PROBE_DEPTH);
         const int32_t highestY = (int32_t) std::floor(feetPosition.y);
         const float inset = std::min(halfWidth, AABB_EPSILON);
@@ -172,12 +174,12 @@ namespace {
 
             for (int32_t x = minX; x <= maxX; ++x) {
                 for (int32_t z = minZ; z <= maxZ; ++z) {
-                    if (!level.isSolidAt(x, y, z))
+                    const BlockState *state = blocks.peekBlockPtr(x, y, z);
+                    if (state == nullptr || !Level::isSolid(*state))
                         continue;
 
-                    const BlockState state = level.getBlockState(x, y, z);
                     if (!foundSolid)
-                        firstSolid = state;
+                        firstSolid = *state;
                     foundSolid = true;
                 }
             }
@@ -232,7 +234,9 @@ bool MovementHandler::checkGroundState(Level &level, const Vector3f &feetPositio
     const float maxZ = feetPosition.z + halfWidth - shrink;
 
     const AxisAlignedBB support(minX, feetPosition.y - AABB_EPSILON, minZ, maxX, feetPosition.y, maxZ);
-    for (const AxisAlignedBB &shape: level.getCollisionBoxes(support, actor)) {
+    // a player stands on what its client shows
+    const BlockView blocks = player == nullptr ? BlockView(level) : BlockView(level, *player);
+    for (const AxisAlignedBB &shape: blocks.getCollisionBoxes(support, actor)) {
         if (shape.intersectsWith(support))
             return true;
     }
@@ -303,7 +307,8 @@ void MovementHandler::handleMovement(ServerNetworkHandler &owner, ServerPlayer &
 
     if (onGround) {
         BlockState support;
-        const bool hasSupport = findSupportBlock(level, feetPosition, player.getBodyWidth() * 0.5f, support);
+        const bool hasSupport = findSupportBlock(BlockView(level, player), feetPosition, player.getBodyWidth() * 0.5f,
+                                                 support);
         const Block supportBlock = hasSupport ? Block(support) : Block();
 
         if (!wasOnGround) {

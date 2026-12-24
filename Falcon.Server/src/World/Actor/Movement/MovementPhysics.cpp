@@ -110,8 +110,8 @@ namespace MovementPhysics {
                                                     (int32_t) std::floor(position.z) >> 4);
     }
 
-    bool collides(Level &level, const AxisAlignedBB &box, const Actor *actor) {
-        for (const AxisAlignedBB &obstacle: level.getCollisionBoxes(box, actor)) {
+    bool collides(const BlockView &blocks, const AxisAlignedBB &box, const Actor *actor) {
+        for (const AxisAlignedBB &obstacle: blocks.getCollisionBoxes(box, actor)) {
             if (obstacle.intersectsWith(box))
                 return true;
         }
@@ -123,9 +123,9 @@ namespace MovementPhysics {
         return AxisAlignedBB(feet.x - half, feet.y, feet.z - half, feet.x + half, feet.y + height, feet.z + half);
     }
 
-    const Block *blockAt(Level &level, float x, float y, float z) {
-        const BlockState *state = level.peekBlockPtr((int32_t) std::floor(x), (int32_t) std::floor(y),
-                                                     (int32_t) std::floor(z));
+    const Block *blockAt(const BlockView &blocks, float x, float y, float z) {
+        const BlockState *state = blocks.peekBlockPtr((int32_t) std::floor(x), (int32_t) std::floor(y),
+                                                      (int32_t) std::floor(z));
         return state == nullptr ? nullptr : VanillaBlocks::fromIdentifier(state->mName);
     }
 

@@ -2,8 +2,7 @@
 
 #include "Core/Math/Vector3f.h"
 #include "Core/Math/Vector3i.h"
-
-class Level;
+#include "World/Level/Block/BlockView.h"
 
 struct LiquidContact {
     bool water = false;
@@ -22,6 +21,6 @@ struct LiquidContact {
 
 class LiquidBlocksFetch {
 public:
-    static LiquidContact at(Level &level, const Vector3f &feet, bool horizontalPose = false, float bodyHeight = 1.8f,
-                            float scale = 1.0f);
+    static LiquidContact at(const BlockView &blocks, const Vector3f &feet, bool horizontalPose = false,
+                            float bodyHeight = 1.8f, float scale = 1.0f);
 };

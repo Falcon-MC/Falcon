@@ -2,9 +2,9 @@
 
 #include "Core/Math/AxisAlignedBB.h"
 #include "Core/Math/Vector3f.h"
+#include "World/Level/Block/BlockView.h"
 
 class Actor;
-class Level;
 struct DepenetrationComponent;
 
 // the game's box against terrain: axis moves with penetration recovery, step-up, collision flags
@@ -26,9 +26,9 @@ namespace BlockCollisionEngine {
 
     // flying: a flying mover steps up without standing on the ground
     // descending: the mover climbs down through the blocks that would carry it
-    Result move(Level &level, const AxisAlignedBB &start, const Vector3f &delta, float stepHeight, bool wasOnGround,
-                bool flying, bool pushedToClosestSpace, bool descending, DepenetrationComponent &recovery,
-                const Actor *actor);
+    Result move(const BlockView &blocks, const AxisAlignedBB &start, const Vector3f &delta, float stepHeight,
+                bool wasOnGround, bool flying, bool pushedToClosestSpace, bool descending,
+                DepenetrationComponent &recovery, const Actor *actor);
 
     // a shape the box is inside of still pushes it out on the next move
     bool pushesOut(const DepenetrationComponent &recovery);

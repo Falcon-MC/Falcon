@@ -18,7 +18,7 @@ void PlayerFlightSystem::tick(PlayerMovementContext &context) {
         // fly speed advertised by LoginHandler; the game doubles it when sprinting
         travel.acceleration = abilities.flySpeed * (abilities.sprinting ? 2.0f : 1.0f);
         if (state.onGround) {
-            const Block *ground = blockAt(context.level, state.start.x, state.start.y - GROUND_PROBE_DEPTH,
+            const Block *ground = blockAt(context.blocks, state.start.x, state.start.y - GROUND_PROBE_DEPTH,
                                           state.start.z);
             travel.friction *= ground == nullptr ? DEFAULT_BLOCK_FRICTION : ground->getFrictionFactor();
         }

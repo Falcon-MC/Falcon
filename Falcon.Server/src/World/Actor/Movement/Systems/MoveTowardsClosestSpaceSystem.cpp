@@ -59,7 +59,7 @@ void MoveTowardsClosestSpaceSystem::tick(PlayerMovementContext &context) {
     const AxisAlignedBB body = boxAt(state.start, context.pose.mHeight, context.pose.mWidth);
     const AxisAlignedBB area(body.mMinX - 1.0f, body.mMinY, body.mMinZ - 1.0f, body.mMaxX + 1.0f, body.mMaxY,
                              body.mMaxZ + 1.0f);
-    const std::vector<AxisAlignedBB> boxes = context.level.getCollisionBoxes(area, &context.player);
+    const std::vector<AxisAlignedBB> boxes = context.blocks.getCollisionBoxes(area, &context.player);
 
     float centerX = 0.0f;
     float centerZ = 0.0f;
