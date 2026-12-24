@@ -403,7 +403,6 @@ namespace {
         TestActor actor(10);
         actor.getAttributes() = ActorAttributes::createActorDefaults();
         actor.setNoDamageTicks(7);
-        actor.setAttackTime(12);
         actor.setLastDamageAmount(4.0f);
         actor.setFireTicks(40);
         actor.grantSpawnInvulnerability();
@@ -412,14 +411,14 @@ namespace {
         actor.setKnockbackOverride(0.75f, 0.25f);
 
         const entt::handle outside = actor.entity();
-        require(outside.get<OnFireComponent>().mFireTicks == 40 && outside.get<MobHurtTimeComponent>().mHurtTime == 12
+        require(outside.get<OnFireComponent>().mFireTicks == 40 && outside.get<MobHurtTimeComponent>().mHurtTime == 7
                         && outside.all_of<WasHandledBySculkCatalystFlagComponent>()
                         && !outside.all_of<IsDeadFlagComponent>(),
                 "the combat accessors did not write the components outside any world");
 
         actor.moveToLevel(first);
         const auto original = actor.getLevelEntity();
-        require(original.get<OnFireComponent>().mFireTicks == 40 && original.get<MobHurtTimeComponent>().mHurtTime == 12
+        require(original.get<OnFireComponent>().mFireTicks == 40 && original.get<MobHurtTimeComponent>().mHurtTime == 7
                         && original.all_of<WasHandledBySculkCatalystFlagComponent>() && actor.getNoDamageTicks() == 7
                         && actor.getLastDamageAmount() == 4.0f && actor.touchedFreezingBlock(90),
                 "attachment did not carry the combat components and the actor's combat state");
@@ -437,8 +436,8 @@ namespace {
             require(actor.getMotion() == pushed, "transfer allowed a consumed knockback override to be used twice");
             actor.tickCombat(2);
             actor.tickSpawnInvulnerability();
-            require(actor.getNoDamageTicks() == 5 && actor.getAttackTime() == 10 && actor.getLastDamageAmount() == 4.0f
-                            && actor.getLevelEntity().get<MobHurtTimeComponent>().mHurtTime == 10
+            require(actor.getNoDamageTicks() == 5 && actor.getLastDamageAmount() == 4.0f
+                            && actor.getLevelEntity().get<MobHurtTimeComponent>().mHurtTime == 5
                             && actor.isSpawnInvulnerable() && actor.isOnFire(),
                     "combat and spawn immunity did not advance independently of fire");
             actor.knockBack(1.0f, 0.0f);
@@ -453,12 +452,12 @@ namespace {
         require(actor.isDead() && actor.isAlive() && actor.entity().all_of<IsDeadFlagComponent>(),
                 "setting the death marker changed health-based alive semantics");
         actor.tickCombat(5);
-        require(actor.getNoDamageTicks() == 0 && actor.getAttackTime() == 5 && actor.getLastDamageAmount() == 0.0f,
+        require(actor.getNoDamageTicks() == 0 && actor.getLastDamageAmount() == 0.0f,
                 "detached combat did not clear last damage when immunity ended");
         actor.kill();
         require(actor.isDead() && !actor.isAlive() && !actor.isOnFire() && actor.getFireTicks() == 0
-                        && actor.getAttackTime() == 0 && !actor.entity().all_of<OnFireComponent>(),
-                "killing a detached actor did not clear its health, fire and attack time");
+                        && actor.getNoDamageTicks() == 0 && !actor.entity().all_of<OnFireComponent>(),
+                "killing a detached actor did not clear its health, fire and hurt time");
         actor.setDead(false);
         require(!actor.isDead() && !actor.entity().all_of<IsDeadFlagComponent>(), "clearing death left its flag");
     }

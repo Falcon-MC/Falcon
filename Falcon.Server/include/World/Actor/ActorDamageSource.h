@@ -32,16 +32,6 @@ public:
         return source;
     }
 
-    ActorDamageSource &withoutArmor() {
-        mApplyArmor = false;
-        return *this;
-    }
-
-    ActorDamageSource &withoutCooldown() {
-        mRespectCooldown = false;
-        return *this;
-    }
-
     ActorDamageSource &fromBlock(std::optional<Vector3i> block) {
         mBlock = block;
         return *this;
@@ -52,8 +42,10 @@ public:
         return *this;
     }
 
+    // a projectile pushes by itself, along its flight
     ActorDamageSource &asProjectile() {
         mProjectile = true;
+        mKnocksBack = false;
         return *this;
     }
 
@@ -78,6 +70,18 @@ public:
         return *this;
     }
 
+    // sprinting counts for one level, each level of the knockback enchantment for 1.15
+    ActorDamageSource &withKnockbackLevel(float level) {
+        mKnockbackLevel = level;
+        return *this;
+    }
+
+    // whoever hurts pushes by itself, or not at all
+    ActorDamageSource &withoutKnockback() {
+        mKnocksBack = false;
+        return *this;
+    }
+
     // a projectile hurting by the difficulty as its mob's own hit does: impact_damage scale_damage_with_difficulty
     ActorDamageSource &scalingWithDifficulty(bool scales) {
         mScalesWithDifficulty = scales;
@@ -92,9 +96,10 @@ public:
     std::optional<Vector3f> mOrigin;
     std::optional<Vector3i> mBlock;
     bool mProjectile = false;
-    bool mApplyArmor = true;
-    bool mRespectCooldown = true;
     bool mDisablesShield = false;
     bool mScalesWithDifficulty = false;
     float mArmorEfficiency = 1.0f;
+    // the one hurt is pushed away from whoever or whatever hurts it
+    bool mKnocksBack = true;
+    float mKnockbackLevel = 0.0f;
 };

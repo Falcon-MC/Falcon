@@ -73,7 +73,7 @@ namespace {
         }
     };
 
-    // knockback_strength 3, scaled to motion as the roar's strengths are: only a bite that does not stun pushes
+    // knockback_strength 3, scaled to motion as the roar's strengths are: half of it when the bite stuns the ravager
     void blockerPushedOff() {
         Arena arena;
         ServerPlayer &player = arena.blocker(1, Vector3f(0.5f, 64.0f, 0.5f));
@@ -84,15 +84,10 @@ namespace {
             MobActor &ravager = arena.spawn(RAVAGER, Vector3f(0.5f, 64.0f, 3.5f), "minecraft:entity_spawned");
             ravager.onAttackBlocked(arena.mOwner, player);
             const Vector3f motion = player.getMotion();
-            if (ravager.hasComponentGroup("stunned")) {
-                stunned = true;
-                require(motion.x == 0.0f && motion.y == 0.0f && motion.z == 0.0f,
-                        "a ravager stunned by the shield also pushed the blocker");
-            } else {
-                pushed = true;
-                require(std::fabs(motion.x) < 0.001f && std::fabs(motion.z + 1.2f) < 0.001f,
-                        "the blocker was not pushed away from the ravager, z " + std::to_string(motion.z));
-            }
+            const bool stuns = ravager.hasComponentGroup("stunned");
+            (stuns ? stunned : pushed) = true;
+            require(std::fabs(motion.x) < 0.001f && std::fabs(motion.z + (stuns ? 0.6f : 1.2f)) < 0.001f,
+                    "the blocker was not pushed away from the ravager, z " + std::to_string(motion.z));
             arena.mOwner.removeActor(ravager.getUniqueId());
         }
         require(pushed && stunned, "64 blocked bites never both stunned and pushed");
@@ -147,8 +142,8 @@ namespace {
                 ravager.setTarget(arena.mOwner, player.getRuntimeId());
             arena.tick();
             require(player.getHealth() == health, "a blocked bite hurt the player");
-            // a bite that reached the shield opens the window again
-            bites += player.getNoDamageTicks() == 10 ? 1 : 0;
+            // a bite that reached the shield pushes
+            bites += player.getMotion().x != 0.0f || player.getMotion().z != 0.0f ? 1 : 0;
         }
         require(ravager.hasComponentGroup("stunned"),
                 "no blocked bite ever stunned the ravager, " + std::to_string(bites) + " bites");

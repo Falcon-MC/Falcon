@@ -79,6 +79,11 @@ public:
         return 0.0f;
     }
 
+    // levels of the fire protection enchantment over the armor worn
+    virtual int getArmorFireProtection() const {
+        return 0;
+    }
+
     // item entities and projectiles meet a snow layer at its look
     virtual bool collidesAtSnowLayerLook() const {
         return false;
@@ -297,6 +302,9 @@ public:
 
     void setFireTicks(int fireTicks);
 
+    // set alight: fire protection shortens it, a longer fire stays
+    void burnFor(int seconds);
+
     void extinguish();
 
     int getFireTicks() const;
@@ -383,12 +391,13 @@ public:
         return mFreezingBlockTick == tick;
     }
 
+    // left of the window after a hit: only a stronger one lands in it
     int getNoDamageTicks() const {
-        return mNoDamageTicks;
+        return mHurtTimeComponent->mHurtTime;
     }
 
     void setNoDamageTicks(int ticks) {
-        mNoDamageTicks = std::max(0, ticks);
+        mHurtTimeComponent->mHurtTime = std::max(0, ticks);
     }
 
     static constexpr int SPAWN_INVULNERABILITY_TICKS = 60;
@@ -412,14 +421,6 @@ public:
 
     void setLastDamageAmount(float amount) {
         mLastDamageAmount = std::max(0.0f, amount);
-    }
-
-    int getAttackTime() const {
-        return mHurtTimeComponent->mHurtTime;
-    }
-
-    void setAttackTime(int ticks) {
-        mHurtTimeComponent->mHurtTime = std::max(0, ticks);
     }
 
     void tickCombat(int tickDiff = 1);
@@ -456,8 +457,11 @@ public:
     }
 
     // the game's knockback with its own powers, as minecraft:apply_knockback_rules sets them; (x, z) points away
-    // from the attacker
+    // from the attacker; an actor out of health keeps moving
     void knockBack(float x, float z, float horizontalPower, float verticalPower, float verticalCap, float slowdownScale);
+
+    // the hit that killed it pushed it: its body is not still
+    bool isKnockedBackOnDeath() const;
 
     float getFood() const;
 
@@ -595,6 +599,9 @@ public:
 
     void onMeleeEnchantmentHit(const ItemStack &weapon);
 
+    // an attack's damage under its attacker's Strength and Weakness: each level in turn
+    float applyAttackEffects(float damage) const;
+
     bool tickEffects(int32_t tickDiff = 1) {
         return mEffects.tick(tickDiff);
     }
@@ -722,7 +729,6 @@ private:
     int64_t mLastPortalTick = -1;
     // no game component holds these
     int64_t mFreezingBlockTick = -1;
-    int mNoDamageTicks = 0;
     int mSpawnInvulnerabilityTicks = 0;
     float mLastDamageAmount = 0.0f;
     bool mKnockbackOverride = false;

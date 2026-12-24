@@ -716,14 +716,14 @@ Matches Falcon state:
 | `ScaleByAgeComponent` | collision | `minecraft:scale_by_age` [J] | `MobActor::mScale` | to create |
 | `SubBBsComponent` | collision | extra boxes (ender dragon parts) [N] | `EnderDragon` | to create |
 | `ActorDiedComponent` | combat | per tick: died this tick; removed at the end of the tick [C] | death handling in `ServerNetworkHandlerHealth.cpp` | to create |
-| `ActorIsKnockedBackOnDeathFlagComponent` | combat | knockback still applies on death [N] | `Actor::knockBack` on the death path | to create |
-| `ApplyKnockbackRulesComponent` | combat | knockback powers of `minecraft:knockback_roar` style attacks [N] | `Actor::knockBack` with horizontal, vertical, cap and slowdown | to create |
+| `ActorIsKnockedBackOnDeathFlagComponent` | combat | flag: the hit that took the last health pushed the actor: its body is not immobile and keeps its motion [C] | the same flag, set by `Actor::knockBack`, read by `Actor::isKnockedBackOnDeath` | same name |
+| `ApplyKnockbackRulesComponent` | combat | `minecraft:apply_knockback_rules`: the presets, copied from the definition: a filter, the two powers, the cap, the slowdown, aimed or not, scaled by the damage or not [C] | `KnockbackRules::select`, from the definition | not needed: it holds nothing that changes |
 | `AreaAttackComponent` | combat | `minecraft:area_attack` [J] | `MobActor::mAreaAttack` (`MobAreaAttack`) | replace `MobAreaAttack` |
 | `AttackCooldownComponent` | combat | `minecraft:attack_cooldown` [J] | `MobAttackCooldownComponent` (`mSource`, `mTicksRemaining`) | rename from `MobAttackCooldownComponent` |
 | `BossComponent` | combat | `minecraft:boss`: the boss bar [J] | boss bars of `WitherActor` and `EnderDragon`, `ServerPlayer::getBossBars` | to create |
 | `BurnsInDaylightComponent` | combat | `minecraft:burns_in_daylight` [J] | `SunlightBurn::tick` | to create |
 | `DamageOverTimeComponent` | combat | `minecraft:damage_over_time` [J] | `DamageOverTimeComponent` (`mSource`, `mHurtCountdown`) | same name |
-| `DamageSensorComponent` | combat | `minecraft:damage_sensor` [J] | damage sensor triggers of the definitions | to create |
+| `DamageSensorComponent` | combat | `minecraft:damage_sensor`: the triggers, copied from the definition, and the last damage, whether it was fatal and its cause, for the filters its triggers test [C] | `MobActor::_damageTrigger`, from the definition; the filters get the damage from `EntityFilter::DamageScope` | not needed: the state lasts as long as the test of a hit |
 | `DealKineticDamageComponent` | combat | damage dealt by a charged kinetic weapon [N] | `UseKineticWeaponGoal` | to create |
 | `ExperienceRewardComponent` | combat | `minecraft:experience_reward` [J] | `ServerActor::takeDeathExperience` and its overrides | to create |
 | `ExplodeComponent` | combat | `minecraft:explode` [J] | `MobActor::mExplode` (`MobExplode`) | replace `MobExplode` |
@@ -732,9 +732,9 @@ Matches Falcon state:
 | `FreezingImmuneFromEquipmentComponent` | combat | cannot freeze thanks to leather armor [N] | `FreezingSystem` | to create |
 | `FreezingVulnerableComponent` | combat | can freeze [N] | `Actor::canFreeze` overrides | to create |
 | `HurtOnConditionComponent` | combat | `minecraft:hurt_on_condition` [J] | the definition's `HurtOnCondition` field | to create |
-| `IllagerBeastBlockedComponent` | combat | the ravager was blocked [N] | ravager | to create |
+| `IllagerBeastBlockedComponent` | combat | `minecraft:ravager_blocked`: the push and the weighted reactions of an attacker a shield blocked, copied from the definition [C] | `MobActor::onAttackBlocked`, from the definition | not needed: it holds nothing that changes |
 | `IsOnHotBlockFlagComponent` | combat | flag: on a magma block [N] | `BlockContactSystem` | to create |
-| `MobHurtTimeComponent` | combat | the hurt time after a hit [N] | `ActorCombatComponent::State::mAttackTime` (assumed: the 10-tick window after a hit) | split from `ActorCombatComponent` |
+| `MobHurtTimeComponent` | combat | the ticks left of the window after a hit, 10 at the hit [C] | `MobHurtTimeComponent::mHurtTime`, `Actor::getNoDamageTicks` | same name |
 | `ShooterComponent` | combat | `minecraft:shooter` [J] | `MobShooter` (stateless, reads the definition) | to create |
 | `SwellComponent` | combat | creeper swell [N] | creeper fuse (`MobExplode`) | to create |
 | `TickDeathNeededComponent` | combat | flag: the death must tick [N] | the dead branch of `tickActors` | to create |

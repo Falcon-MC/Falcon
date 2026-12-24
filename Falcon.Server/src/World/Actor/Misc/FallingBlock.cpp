@@ -311,7 +311,7 @@ void FallingBlock::_damageEntitiesAt(ServerNetworkHandler &owner, const Vector3i
         if (playerPosition.z + halfWidth < minZ || playerPosition.z - halfWidth > maxZ)
             continue;
 
-        owner.hurt(player, damage, ActorDamageSource::environment(deathKey, player.getName()).withoutCooldown());
+        owner.hurt(player, damage, ActorDamageSource::environment(deathKey, player.getName()));
     }
 
     for (auto &entry: owner.getActorMap()) {

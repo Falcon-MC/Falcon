@@ -219,7 +219,7 @@ void ConduitBlockActor::_attack(ServerNetworkHandler &owner, Level &level) {
 
         owner.playLevelSound(level, "conduit.attack", corner);
         owner.damageActor(*target, ATTACK_DAMAGE,
-                          ActorDamageSource::environment("death.attack.magic", target->getName()).withoutArmor());
+                          ActorDamageSource::environment("death.attack.magic", target->getName()));
         return;
     }
 

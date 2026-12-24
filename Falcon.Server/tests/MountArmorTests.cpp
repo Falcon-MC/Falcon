@@ -118,11 +118,13 @@ namespace {
         near(horse.absorbDamage(10.0f, source), 10.0f, "a bare horse absorbed damage");
 
         horse.getEquipment().setSlot(MobEquipment::BODY, stack("minecraft:diamond_horse_armor"));
-        near(horse.absorbDamage(10.0f, source), 10.0f * (1.0f - 11 * 0.04f), "diamond horse armor gave no 11 points");
+        // 11 points and 2 of toughness against 10: (11 - 10 / 2.5) / 25
+        near(horse.absorbDamage(10.0f, source), 7.2f, "diamond horse armor gave no 11 points");
         near(horse.getArmorKnockbackResistance(), 0.0f, "diamond horse armor resists knockback");
 
         horse.getEquipment().setSlot(MobEquipment::BODY, stack("minecraft:netherite_horse_armor"));
-        near(horse.absorbDamage(10.0f, source), 10.0f * (1.0f - 19 * 0.04f), "netherite horse armor gave no 19 points");
+        // 19 points and 3 of toughness: (19 - 10 / 2.75) / 25
+        near(horse.absorbDamage(10.0f, source), 3.8545f, "netherite horse armor gave no 19 points");
         near(horse.getArmorKnockbackResistance(), 0.1f, "netherite horse armor resists no knockback");
 
         const ActorDamageSource fall = ActorDamageSource::environment("death.fell.accident.generic", "horse");

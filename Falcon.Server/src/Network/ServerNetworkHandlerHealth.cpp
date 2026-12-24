@@ -4,6 +4,7 @@
 #include "World/Level/Vibration/GameEvent.h"
 #include "World/Actor/Mob/Hostile/WitherActor.h"
 #include "World/Actor/DamageCause.h"
+#include "World/Actor/Definition/KnockbackRules.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Player/ArmorProtection.h"
 #include "World/Actor/RideSystem.h"
@@ -16,6 +17,7 @@
 #include "Core/Debug/BedrockLog.h"
 #include "Core/Event/GameEvents.h"
 #include "Core/Math/MathConstants.h"
+#include "World/Actor/Mob/MobEquipment.h"
 #include "World/Inventory/InventoryManager.h"
 #include "World/Item/DamageAbsorption.h"
 #include "World/Item/ItemData.h"
@@ -51,19 +53,30 @@ namespace {
     const float ITEM_DROP_HEIGHT = 1.3f;
     const float EYE_HEIGHT_FACTOR = 0.9f;
     const float SUFFOCATION_DAMAGE = 1.0f;
+    const int32_t HURT_TIME = 10;
+    const float LEAST_DIFFERENCE = 0.00001f;
+    const float EXTRA_KNOCKBACK_HORIZONTAL = 0.4f;
+    const float EXTRA_KNOCKBACK_VERTICAL = 0.1f;
+    const float EXTRA_KNOCKBACK_SHARE = 0.1f;
+    const float EXTRA_KNOCKBACK_SELF_SLOWDOWN = 0.6f;
+    const char *const THORNS_DEATH_KEY = "death.attack.thorns";
+    const float THORNS_CHANCE_PER_LEVEL = 0.15f;
+    // above these levels thorns no longer roll their damage
+    const int32_t THORNS_ROLLED_LEVELS = 10;
+    const int32_t THORNS_MOST_ROLLED = 4;
+    const int32_t THORNS_STRIKE_WEAR = 3;
 
-    bool isDamageDisabledByGameRule(const GameRules &rules, const std::string &deathMessageKey) {
-        if (deathMessageKey.rfind("death.fell.", 0) == 0 || deathMessageKey == "death.attack.stalagmite")
+    bool isDamageDisabledByGameRule(const GameRules &rules, const ActorDamageSource &source) {
+        if (DamageCause::isFall(source) || source.mDeathMessageKey.rfind("death.fell.", 0) == 0)
             return !rules.getBool("falldamage");
 
-        if (deathMessageKey == "death.attack.lava" || deathMessageKey == "death.attack.onFire"
-            || deathMessageKey == "death.attack.inFire" || deathMessageKey == "death.attack.hotFloor")
+        if (DamageCause::isFire(source))
             return !rules.getBool("firedamage");
 
-        if (deathMessageKey == "death.attack.drown")
+        if (DamageCause::matches("drowning", source) || DamageCause::matches("suffocation", source))
             return !rules.getBool("drowningdamage");
 
-        if (deathMessageKey == "death.attack.freeze")
+        if (DamageCause::matches("freezing", source))
             return !rules.getBool("freezedamage");
 
         return false;
@@ -195,23 +208,19 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
     if (player.isSpawnInvulnerable() && key != "death.attack.suicide")
         return DamageResult::Ignored;
 
-    if (isDamageDisabledByGameRule(getWorldFor(player).getOverworld().getGameRules(), key))
+    if (isDamageDisabledByGameRule(getWorldFor(player).getOverworld().getGameRules(), source))
         return DamageResult::Ignored;
 
     // a mob's own hit, its evoker fangs, or its projectile when that scales: the game scales it before the
     // invulnerability window and armor
     const MobActor *mobAttacker = dynamic_cast<const MobActor *>(source.mAttacker);
-    if (mobAttacker != nullptr && (!source.mProjectile || source.mScalesWithDifficulty)) {
-        // peaceful scales it to 0: the hit still lands, with its knockback and hurt animation
+    // nothing a mob does reaches a player on peaceful
+    if (mobAttacker != nullptr && mProperties.getDifficulty() == Difficulty::Peaceful)
+        return DamageResult::Ignored;
+    if (mobAttacker != nullptr && (!source.mProjectile || source.mScalesWithDifficulty))
         amount = DamageCause::scaleForDifficulty(amount, mProperties.getDifficulty());
-    }
 
     if (mScriptEngine.beforeEntityHurt(player, amount, source) || amount < 0.0f)
-        return DamageResult::Ignored;
-
-    // inside the 10-tick invulnerability window only a stronger hit lands, dealing the difference
-    const bool cooling = source.mRespectCooldown && key != "death.attack.suicide" && player.getNoDamageTicks() > 0;
-    if (cooling && player.getLastDamageAmount() >= amount)
         return DamageResult::Ignored;
 
     if (source.mAttacker != nullptr && source.mAttacker != &player) {
@@ -237,46 +246,42 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
         amount = event.mDamage;
         if (amount < 0.0f)
             return DamageResult::Ignored;
-
-        // rechecked: a listener may have lowered the amount
-        if (cooling && player.getLastDamageAmount() >= amount)
-            return DamageResult::Ignored;
     }
 
     if (source.mOrigin.has_value()) {
         Actor *knockedBack = source.mProjectile ? nullptr : source.mAttacker;
-        if (player.blockWithShield(*this, *source.mOrigin, amount, knockedBack, source.mDisablesShield)) {
-            if (source.mRespectCooldown) {
-                player.setNoDamageTicks(10);
-                player.setLastDamageAmount(amount);
-            }
+        if (player.blockWithShield(*this, *source.mOrigin, amount, knockedBack, source.mDisablesShield))
             return DamageResult::Blocked;
-        }
     }
 
-    const float rawAmount = amount;
-    if (cooling)
-        amount -= player.getLastDamageAmount();
-
-    if (source.mRespectCooldown) {
-        player.setNoDamageTicks(10);
-        player.setLastDamageAmount(rawAmount);
-    }
+    const bool cooling = player.getNoDamageTicks() > 0 && !DamageCause::ignoresHurtTime(source);
 
     // a worn minecraft:damage_absorption item takes what is left of the hit, all of it: before armor and
     // effects, whatever the cause bypasses
-    if (amount > 0.0f && absorbWithArmorSlot(*this, player, amount, source)) {
+    const float remaining = cooling ? amount - player.getLastDamageAmount() : amount;
+    if (remaining > 0.0f && absorbWithArmorSlot(*this, player, remaining, source)) {
+        player.setNoDamageTicks(HURT_TIME);
+        player.setLastDamageAmount(amount);
         _broadcastEntityEvent(player, (uint8_t) EntityEventType::HurtAnimation);
+        knockBackFrom(player, source, amount);
         return DamageResult::Absorbed;
     }
 
-    if (source.mApplyArmor) {
-        const std::vector<ItemStack> &armor = player.getInventory().getArmorContents();
-        amount = ArmorProtection::apply(armor.data(), armor.size(), amount, key, source.mArmorEfficiency);
-    }
-
-    if (key != "death.attack.outOfWorld" && key != "death.attack.suicide")
+    const float rawAmount = amount;
+    const std::vector<ItemStack> &armor = player.getInventory().getArmorContents();
+    amount = ArmorProtection::apply(armor.data(), armor.size(), amount, source);
+    if (DamageCause::isReducedByResistance(source))
         amount = player.resistDamage(amount);
+
+    // in the window after a hit only a stronger one lands, for the difference
+    const float landedAmount = amount;
+    if (cooling) {
+        amount -= player.getLastDamageAmount();
+        if (amount <= LEAST_DIFFERENCE)
+            return DamageResult::Ignored;
+    }
+    player.setNoDamageTicks(HURT_TIME);
+    player.setLastDamageAmount(landedAmount);
 
     if (amount > 0.0f && player.getHealth() - amount < 1.0f && key != "death.attack.outOfWorld"
         && key != "death.attack.suicide" && TotemItem::consume(*this, player))
@@ -296,6 +301,10 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
         return DamageResult::Dealt;
     }
 
+    player.wearArmor(*this, rawAmount, source);
+    strikeThorns(player, source);
+    knockBackFrom(player, source, amount);
+
     // a burning mob's own hit, never its projectile
     if (source.mAttacker != nullptr && !source.mProjectile
         && player.catchFireFrom(*source.mAttacker, mProperties.getDifficulty()))
@@ -306,6 +315,100 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
     // with the hurt event, from the one hurt
     getLevelFor(player).postGameEvent(GameEvents::ENTITY_DAMAGE, player.getPosition(), &player);
     return DamageResult::Dealt;
+}
+
+void ServerNetworkHandler::knockBackFrom(Actor &victim, const ActorDamageSource &source, float damage) {
+    Actor *damager = source.mDamager != nullptr ? source.mDamager : source.mAttacker;
+    if (!source.mKnocksBack || damager == nullptr || damager == &victim)
+        return;
+
+    const Vector3f from = damager->getPosition();
+    const Vector3f at = victim.getPosition();
+    const float level = source.mKnockbackLevel;
+    float awayX = at.x - from.x;
+    float awayZ = at.z - from.z;
+
+    KnockbackPreset preset;
+    KnockbackRules::select(*this, *damager, victim, preset);
+    if (preset.mAlongHit)
+        KnockbackRules::aim(*damager, victim, preset, awayX, awayZ);
+    float share = 1.0f;
+    if (preset.mExtraMultiplies && level > 0.0f)
+        share += level * EXTRA_KNOCKBACK_SHARE;
+    if (preset.mScalesWithDamage)
+        share *= std::max(1.0f, std::sqrt(std::max(0.0f, damage)));
+    victim.knockBack(awayX, awayZ, preset.mHorizontalPower * share, preset.mVerticalPower * share,
+                     preset.mVerticalVelocityCap, preset.mSlowdownScale);
+
+    if (level > 0.0f && !preset.mExtraMultiplies) {
+        awayX = at.x - from.x;
+        awayZ = at.z - from.z;
+        // a mob pushes where it faces and loses speed at it
+        if (!damager->isPlayer()) {
+            const float yaw = damager->getRotation().y * MathConstants::DEGREES_TO_RADIANS_F;
+            awayX = -std::sin(yaw);
+            awayZ = std::cos(yaw);
+            Vector3f motion = damager->getMotion();
+            motion.x *= EXTRA_KNOCKBACK_SELF_SLOWDOWN;
+            motion.z *= EXTRA_KNOCKBACK_SELF_SLOWDOWN;
+            damager->setMotion(motion);
+        }
+        const KnockbackPreset usual{};
+        victim.knockBack(awayX, awayZ, EXTRA_KNOCKBACK_HORIZONTAL * level, EXTRA_KNOCKBACK_VERTICAL * level,
+                         usual.mVerticalVelocityCap, usual.mSlowdownScale);
+    }
+    sendActorMotion(victim);
+}
+
+void ServerNetworkHandler::strikeThorns(Actor &victim, const ActorDamageSource &source) {
+    Actor *attacker = source.mAttacker;
+    if (attacker == nullptr || attacker == &victim || source.mProjectile || DamageCause::matches("thorns", source))
+        return;
+
+    ServerPlayer *player = dynamic_cast<ServerPlayer *>(&victim);
+    MobActor *mob = dynamic_cast<MobActor *>(&victim);
+    if (player == nullptr && mob == nullptr)
+        return;
+
+    // each piece on its own: it wears whether or not it strikes
+    bool worn = false;
+    const int32_t count = player != nullptr ? PlayerInventory::ARMOR_SIZE : MobEquipment::BODY - MobEquipment::HEAD + 1;
+    for (int32_t index = 0; index < count; ++index) {
+        ItemStack piece = player != nullptr ? player->getInventory().getArmor(index)
+                                            : mob->getEquipment().getSlot(MobEquipment::HEAD + index);
+        const int32_t level = ItemEnchantments::getLevel(piece, EnchantmentIds::THORNS);
+        if (level <= 0)
+            continue;
+
+        const bool strikes = (float) level * THORNS_CHANCE_PER_LEVEL > (float) std::rand() / ((float) RAND_MAX + 1.0f);
+        if (strikes && attacker->isAlive()) {
+            const float damage = (float) (level > THORNS_ROLLED_LEVELS ? level - THORNS_ROLLED_LEVELS
+                                                                      : 1 + std::rand() % THORNS_MOST_ROLLED);
+            const ActorDamageSource thorns = ActorDamageSource::attack(THORNS_DEATH_KEY, attacker->getName(), victim,
+                                                                       victim.getName(), victim.getPosition());
+            if (auto *struckPlayer = dynamic_cast<ServerPlayer *>(attacker))
+                hurt(*struckPlayer, damage, thorns);
+            else if (auto *struck = dynamic_cast<ServerActor *>(attacker))
+                damageActor(*struck, damage, thorns);
+        }
+        if (!ItemDurability::apply(player, piece, strikes ? THORNS_STRIKE_WEAR : 1, true, &mEventBus))
+            continue;
+
+        worn = true;
+        if (player != nullptr)
+            player->getInventory().setArmor(index, std::move(piece));
+        else
+            mob->getEquipment().setSlot(MobEquipment::HEAD + index, std::move(piece));
+    }
+    if (!worn)
+        return;
+
+    if (player != nullptr) {
+        player->getInventoryManager().syncContents(InventoryManager::InventoryId::Armor);
+        InventoryHandler::sendArmorContent(*this, *player);
+    } else {
+        mob->getEquipment().broadcast(*this, *mob);
+    }
 }
 
 void ServerNetworkHandler::killPlayer(ServerPlayer &player, const std::string &deathMessageKey,

@@ -103,6 +103,8 @@ public:
 
     float getArmorKnockbackResistance() const override;
 
+    int getArmorFireProtection() const override;
+
     virtual ActorCategory getCategory() const = 0;
 
     virtual bool preventsSleep() const {
@@ -297,7 +299,17 @@ public:
         return MobTeleport{}.randomTeleport(owner, *this);
     }
 
+    // what minecraft:damage_sensor answers a hit: hurt, not at all, no damage but the hit counts for whoever dealt
+    // it, or no damage but the mob is struck and pushed
+    enum class DealsDamage { Yes, No, SideEffects, EntityEffects };
+
     bool senseDamage(ServerNetworkHandler &owner, float &amount, const ActorDamageSource &source) override;
+
+    bool onDamageRefused(ServerNetworkHandler &owner, float amount, const ActorDamageSource &source) override;
+
+    float adjustDamage(ServerNetworkHandler &owner, float amount, const ActorDamageSource &source) override;
+
+    void onDamageLanding(ServerNetworkHandler &owner, float amount, const ActorDamageSource &source) override;
 
     void causeFallDamage(ServerNetworkHandler &owner, float distance) override;
 
@@ -993,7 +1005,11 @@ private:
 
     void _tickTransformation(ServerNetworkHandler &owner);
 
-    bool _senseDamage(ServerNetworkHandler &owner, float &amount, const ActorDamageSource &source);
+    // the first trigger of minecraft:damage_sensor that takes the hit
+    const json::Value *_damageTrigger(ServerNetworkHandler &owner, float amount, const ActorDamageSource &source);
+
+    void _fireDamageTrigger(ServerNetworkHandler &owner, const json::Value &trigger, float amount,
+                            const ActorDamageSource &source);
 
     bool _traceSight(ServerNetworkHandler &owner, const Actor &other) const;
 
@@ -1141,6 +1157,7 @@ private:
     // the transformation the last hit's damage sensor added, until the end of the tick
     // the target, not a pointer: the component table is rebuilt when groups change
     std::string mHitTransformation;
+    DealsDamage mSensedDamage = DealsDamage::Yes;
     struct SightCache {
         int64_t mTick = -1;
         uint64_t mTargetId = 0;

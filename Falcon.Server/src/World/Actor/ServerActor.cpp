@@ -5,6 +5,7 @@
 #include "World/Actor/Component/DeathTickingComponent.h"
 #include "World/Actor/Component/ForceSendMotionPacketComponent.h"
 #include "World/Actor/Component/HasTeleportedFlagComponent.h"
+#include "World/Actor/DamageCause.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/Molang.h"
 #include "World/Actor/DynamicPropertyStore.h"
@@ -40,7 +41,7 @@ namespace {
     // an actor at rest sends what is left of its way
     const float REST = 0.000001f;
     const int32_t INVULNERABILITY_TICKS = 10;
-    const float ATTACK_KNOCKBACK = 0.4f;
+    const float LEAST_DIFFERENCE = 0.00001f;
     const float FIRE_TICK_DAMAGE = 1.0f;
 
     const std::array<int32_t, 3> FLAG_WORD_IDS = {ActorFlags::FLAGS_DATA_ID, ActorFlags::FLAGS_2_DATA_ID,
@@ -278,7 +279,7 @@ bool ServerActor::hurt(ServerNetworkHandler &owner, float amount, Actor *attacke
 bool ServerActor::hurt(ServerNetworkHandler &owner, float amount, const ActorDamageSource &damageSource,
                        int32_t lootingLevel) {
     Actor *attacker = damageSource.mAttacker;
-    if (!isAlive() || amount < 0.0f || isInvulnerable())
+    if (!isAlive() || amount < 0.0f || isInvulnerable() || (isFireImmune() && DamageCause::isFire(damageSource)))
         return false;
 
     // a mob struck for nothing still flinches and is pushed: other actors ignore it
@@ -286,11 +287,8 @@ bool ServerActor::hurt(ServerNetworkHandler &owner, float amount, const ActorDam
     if (amount <= 0.0f && !living)
         return false;
 
-    if (getNoDamageTicks() > 0 && amount <= getLastDamageAmount())
-        return false;
-
     if (!senseDamage(owner, amount, damageSource))
-        return false;
+        return onDamageRefused(owner, amount, damageSource);
 
     if (owner.getScriptEngine().beforeEntityHurt(*this, amount, damageSource) || amount < 0.0f
         || (amount <= 0.0f && !living))
@@ -319,36 +317,46 @@ bool ServerActor::hurt(ServerNetworkHandler &owner, float amount, const ActorDam
     else if (auto *mobAttacker = dynamic_cast<MobActor *>(attacker); mobAttacker != nullptr && mobAttacker != this)
         mobAttacker->setLastHurtMob(getRuntimeId());
 
+    const bool cooling = getNoDamageTicks() > 0 && !DamageCause::ignoresHurtTime(damageSource);
+
     // a worn minecraft:damage_absorption item takes what is left of the hit, all of it: the hit lands, health
     // and armor untouched
-    const float remaining = getNoDamageTicks() > 0 ? amount - getLastDamageAmount() : amount;
+    const float remaining = cooling ? amount - getLastDamageAmount() : amount;
     if (remaining > 0.0f && absorbWithArmorSlot(owner, remaining, damageSource)) {
         setNoDamageTicks(INVULNERABILITY_TICKS);
         setLastDamageAmount(amount);
         owner.broadcastActorEvent(*this, EntityEventType::HurtAnimation);
-        if (source != nullptr && !damageSource.mProjectile) {
-            const Vector3f sourcePosition = source->getPosition();
-            owner.knockBack(*this, getPosition().x - sourcePosition.x, getPosition().z - sourcePosition.z,
-                            ATTACK_KNOCKBACK);
-        }
+        owner.knockBackFrom(*this, damageSource, amount);
         return true;
     }
 
     const float rawAmount = amount;
-    if (damageSource.mApplyArmor) {
-        hurtArmor(owner, amount, damageSource);
-        amount = absorbDamage(amount, damageSource);
+    amount = absorbDamage(amount, damageSource);
+    if (DamageCause::isReducedByResistance(damageSource))
+        amount = resistDamage(amount);
+    amount = adjustDamage(owner, amount, damageSource);
+
+    // in the window after a hit only a stronger one lands, for the difference
+    const float landedAmount = amount;
+    if (cooling) {
+        amount -= getLastDamageAmount();
+        if (amount <= LEAST_DIFFERENCE)
+            return false;
     }
 
-    if (onHurt(owner, amount, source))
+    onDamageLanding(owner, amount, damageSource);
+    if (!isAlive() || onHurt(owner, amount, source))
         return true;
 
-    setHealth(getHealth() - amount);
+    reduceHealth(amount);
     setNoDamageTicks(INVULNERABILITY_TICKS);
-    setLastDamageAmount(rawAmount);
+    setLastDamageAmount(landedAmount);
     if (auto *mob = dynamic_cast<MobActor *>(this))
         mob->setLastHurtSource(damageSource);
     onDamaged(owner, attacker);
+    if (getHealth() > 0.0f)
+        hurtArmor(owner, rawAmount, damageSource);
+    owner.strikeThorns(*this, damageSource);
 
     // a burning mob's own hit, never its projectile: the projectile burns its target only by its own fire
     if (attacker != nullptr && !damageSource.mProjectile && getHealth() > 0.0f
@@ -363,12 +371,9 @@ bool ServerActor::hurt(ServerNetworkHandler &owner, float amount, const ActorDam
     owner.playLevelSound(owner.getLevelFor(*this), LevelSoundEvent::HIT, getPosition(), mDefinitionIdentifier->mIdentifier);
     owner.getScriptEngine().onEntityHurt(*this, amount, damageSource);
 
-    // a projectile pushes along its own flight, not away from whoever shot it
-    if (source != nullptr && !damageSource.mProjectile) {
-        const Vector3f sourcePosition = source->getPosition();
-        owner.knockBack(*this, getPosition().x - sourcePosition.x, getPosition().z - sourcePosition.z,
-                        ATTACK_KNOCKBACK);
-    }
+    // the push of the fatal hit too: the body flies
+    if (living)
+        owner.knockBackFrom(*this, damageSource, amount);
 
     if (getHealth() <= 0.0f) {
         int32_t looting = lootingLevel;
@@ -399,7 +404,8 @@ void ServerActor::kill(ServerNetworkHandler &owner, ServerPlayer *source, int32_
     owner.syncActorAttributes(*this);
     owner.broadcastActorEvent(*this, getDeathEvent());
     setDead(true);
-    setMotion(Vector3f(0.0f, 0.0f, 0.0f));
+    if (!isKnockedBackOnDeath())
+        setMotion(Vector3f(0.0f, 0.0f, 0.0f));
 
     EventSignal<ActorDeathBeforeEvent> &death = owner.getEventBus().before().mActorDeath;
     if (death.hasSubscribers()) {

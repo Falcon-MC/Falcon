@@ -41,8 +41,8 @@ Measure every step against `dev` with the benchmark at the end of this page.
   in `MobEffectsComponent`; `getEffects` returns the actor's `MobEffectManager`, a member that runs them, keeps the
   event callback and Falcon's derived state, and looks the component up again after every hook or event it runs. The
   combat state is in `OnFireComponent` (present while burning), `IsDeadFlagComponent`,
-  `WasHandledBySculkCatalystFlagComponent` and `MobHurtTimeComponent`; the parts with no game component (no-damage
-  ticks, spawn invulnerability, last damage, the knockback override, the freezing block tick) are `Actor` members. On
+  `WasHandledBySculkCatalystFlagComponent` and `MobHurtTimeComponent`; the parts with no game component (spawn
+  invulnerability, last damage, the knockback override, the freezing block tick) are `Actor` members. On
   server actors, `ActorLimitedLifetimeComponent` is present while a limited life runs and `DeathTickingComponent` from
   the first tick dead; the age (`getLifetimeTicks`) is a `ServerActor` member. The tags are in
   `TagsComponent<IDType<LevelTagSetIDType>>`, as strings until a level tag set exists (`IDType` and `LevelTagSetIDType`

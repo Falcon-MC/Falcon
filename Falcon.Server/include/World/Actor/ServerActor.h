@@ -228,11 +228,34 @@ public:
         (void) distance;
     }
 
+    // asked of every hit, before the window after the last one is looked at; false refuses it
     virtual bool senseDamage(ServerNetworkHandler &owner, float &amount, const ActorDamageSource &source) {
         (void) owner;
         (void) amount;
         (void) source;
         return true;
+    }
+
+    // a hit senseDamage refused, true when it counts as one all the same: whoever dealt it goes on as if it had hurt
+    virtual bool onDamageRefused(ServerNetworkHandler &owner, float amount, const ActorDamageSource &source) {
+        (void) owner;
+        (void) amount;
+        (void) source;
+        return false;
+    }
+
+    // the last word of the senses on a damage armor and effects have softened
+    virtual float adjustDamage(ServerNetworkHandler &owner, float amount, const ActorDamageSource &source) {
+        (void) owner;
+        (void) source;
+        return amount;
+    }
+
+    // the damage is about to be taken from the health
+    virtual void onDamageLanding(ServerNetworkHandler &owner, float amount, const ActorDamageSource &source) {
+        (void) owner;
+        (void) amount;
+        (void) source;
     }
 
     virtual float absorbDamage(float amount, const ActorDamageSource &source) const {
