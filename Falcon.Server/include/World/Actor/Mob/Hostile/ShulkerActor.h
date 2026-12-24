@@ -51,6 +51,10 @@ public:
         return 180.0f;
     }
 
+    bool hasBodyControl() const override {
+        return false;
+    }
+
     bool preventsSleep() const override {
         return false;
     }

@@ -207,6 +207,12 @@ public:
         return mBodyRotation != nullptr ? mBodyRotation->mBodyRot : mActorRotation->mRotationDegree.y;
     }
 
+    // the yaw and the head stay
+    void setBodyRotation(float yaw) {
+        if (mBodyRotation != nullptr)
+            mBodyRotation->mBodyRot = yaw;
+    }
+
     const Vector3f &getMotion() const {
         return mStateVector->mPositionDelta;
     }

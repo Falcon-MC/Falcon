@@ -1432,6 +1432,41 @@ namespace {
                 "the head did not turn towards the angles asked");
     }
 
+    void bodyFollowsTheHead(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 0.5f));
+        cow.setRotation(Vector3f(0.0f, 0.0f, 60.0f));
+        cow.setMotion(Vector3f());
+        BodyControl body;
+        body.tick(cow);
+        for (int tick = 0; tick < 11; ++tick) {
+            require(closeTo(cow.getBodyRotation(), 0.0f), "the body moved before its head was still for long");
+            body.tick(cow);
+        }
+        // eleven still ticks bring it within 67.5 degrees, fifteen within 37.5, twenty all the way
+        for (int tick = 11; tick < 15; ++tick)
+            body.tick(cow);
+        require(closeTo(cow.getBodyRotation(), 22.5f), "the body did not close in on a still head");
+        for (int tick = 15; tick < 20; ++tick)
+            body.tick(cow);
+        require(closeTo(cow.getBodyRotation(), 60.0f) && closeTo(cow.getRotation().y, 0.0f),
+                "the body did not reach its head, or took the yaw with it");
+
+        cow.setMotion(Vector3f(0.1f, 0.0f, 0.0f));
+        body.tick(cow);
+        require(closeTo(cow.getBodyRotation(), 35.0f) && closeTo(cow.getRotation().z, 60.0f),
+                "a moving mob's body did not turn to its yaw by 25 degrees");
+
+        cow.getFlags().set(ActorFlag::BodyRotationBlocked, true);
+        body.tick(cow);
+        require(closeTo(cow.getBodyRotation(), 35.0f), "a blocked body turned");
+        cow.getFlags().set(ActorFlag::BodyRotationBlocked, false);
+        cow.getFlags().set(ActorFlag::BodyRotationAlwaysFollowsHead, true);
+        cow.setMotion(Vector3f());
+        body.tick(cow);
+        require(closeTo(cow.getBodyRotation(), 60.0f), "a body that follows the head did not");
+    }
+
     void headFollowsTheBox(const std::filesystem::path &directory) {
         Arena arena(directory);
         MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 0.5f));
@@ -1646,6 +1681,7 @@ int main() {
         breedablePackRules(directory);
         gravityFollowsTheDefinition(directory);
         turningKeepsTheHead(directory);
+        bodyFollowsTheHead(directory);
         headFollowsTheBox(directory);
         entitySpawnCountdownFollowsTheActor(directory);
         std::cout << "mob component checks passed\n";
