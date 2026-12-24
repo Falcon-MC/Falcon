@@ -60,7 +60,7 @@ public:
     const ItemStack &getContainerItem(int slot) const override;
 
     // what a hopper puts in plays
-    void setContainerItem(int slot, ItemStack item) override;
+    void _setContainerItem(int slot, ItemStack item) override;
 
     bool canHoldInSlot(int slot, const ItemStack &item) const override;
 

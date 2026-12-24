@@ -170,6 +170,7 @@
 #include "World/Item/CraftingRecipeTable.h"
 #include "World/Item/ItemNetworkIdTable.h"
 #include "World/Item/ItemData.h"
+#include "World/Item/ItemProperties.h"
 #include "World/Item/VanillaItems.h"
 #include "World/Item/ItemEnchantments.h"
 #include "World/Item/ChorusFruitItem.h"
@@ -547,9 +548,17 @@ void ServerNetworkHandler::erasePlayer(const NetworkIdentifier &id) {
     const auto player = mPlayers.find(id);
     if (player != mPlayers.end()) {
         BlockActionHandler::invalidateViewerBatch();
-        mPlayerMovementRegistry->remove(player->second.getRuntimeId());
+        _clearPlayerVisiblePlayers(player->second);
+        const uint64_t runtimeId = player->second.getRuntimeId();
+        for (ServerPlayer *viewer: player->second.getViewers()) {
+            if (viewer != nullptr)
+                viewer->getVisiblePlayers().erase(runtimeId);
+        }
+        player->second.clearViewers();
+        mPlayerVisibility.erase(runtimeId);
+        mPlayerMovementRegistry->remove(runtimeId);
         // out of the index now: a walk in progress would visit a freed player
-        mPlayersByRuntimeId.erase(player->second.getRuntimeId());
+        mPlayersByRuntimeId.erase(runtimeId);
         for (auto &bucket: mPlayerIndex) {
             std::vector<ServerPlayer *> &players = bucket.second;
             players.erase(std::remove(players.begin(), players.end(), &player->second), players.end());
@@ -918,6 +927,12 @@ void ServerNetworkHandler::stopServerListening() {
     };
     finish([this]() { mScriptEngine.shutdown(); });
     finish([this]() { mPluginManager->dispatchServerState(FALCON_EVENT_SERVER_STOPPING); });
+    // the chunk workers read the plugin block registries: nothing may be generated while the plugins go. The
+    // players and the worlds are still there for what a plugin does in onDisable
+    finish([this]() {
+        for (Level *level: getLevels())
+            level->finishGeneration();
+    });
     finish([this]() { mPluginManager->disableAll(); });
 
     if (!mPlayers.empty()) {
@@ -1356,6 +1371,13 @@ void ServerNetworkHandler::tick(bool paused) {
         }
     }
 
+    mNetworkHandler->cork();
+    for (auto &entry: mPlayers) {
+        if (entry.second.isSpawned())
+            entry.second.getInventoryManager().flushOpenContainer();
+    }
+    mNetworkHandler->uncork();
+
     mProfiler.endSection(ProfilerSection::ClientMaintenance);
 
     if (catchup) {
@@ -1681,6 +1703,8 @@ void ServerNetworkHandler::_closeSession(const NetworkIdentifier &id, Disconnect
                 broadcastTranslation("multiplayer.player.left", {player->getName()});
             else if (!leaveMessage.mMessage.empty())
                 broadcastSystemMessage(leaveMessage.mMessage);
+            // the despawn goes out first: the client drops a player entry it no longer sees
+            despawnPlayerForViewers(*player);
             _removeFromPlayerList(*player);
 
             PlayerLeaveAfterEvent leaveEvent(player->getName(), player);
@@ -1690,7 +1714,10 @@ void ServerNetworkHandler::_closeSession(const NetworkIdentifier &id, Disconnect
     }
 
     if (player != nullptr) {
+        // idempotent: it also clears viewer bookkeeping of a player that never spawned
         despawnPlayerForViewers(*player);
+        // the player object dies below: no actor may keep a dangling viewer pointer
+        _clearVisibleActors(*player);
         getLevelFor(*player).unregisterAllChunkLoaders(player->getRuntimeId());
     }
 
@@ -1736,6 +1763,10 @@ double ServerNetworkHandler::getMillisecondsPerTick() const {
         total += sample;
 
     return total / (double) mTickDurationSamples.size();
+}
+
+double ServerNetworkHandler::getLastTickMilliseconds() const {
+    return mTickDurationSamples.empty() ? 0.0 : mTickDurationSamples.back();
 }
 
 double ServerNetworkHandler::getPeakMillisecondsPerTick() const {
@@ -2280,6 +2311,12 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const ClientToSer
     LoginHandler::handleClientToServerHandshake(*this, id, *player);
 }
 
+void ServerNetworkHandler::handle(const NetworkIdentifier &id, const DisconnectPacket &packet) {
+    // the client announces its own departure: close now instead of waiting for the transport timeout
+    onConnectionClosed(id, DisconnectFailReason::Disconnected, packet.mKickMessage);
+    mNetworkHandler->closeConnection(id);
+}
+
 void ServerNetworkHandler::onEncryptionEnabled(const NetworkIdentifier &id, bool usesAccountKey) {
     if (ServerPlayer *player = _getPlayer(id))
         LoginHandler::encryptionEnabled(*player, usesAccountKey);
@@ -2482,14 +2519,14 @@ void ServerNetworkHandler::kickNotAllowListedPlayers() {
     }
 }
 
-void ServerNetworkHandler::setPlayerOp(ServerPlayer &player, bool isOp) {
-    player.setOp(isOp);
+void ServerNetworkHandler::setPlayerOpLevel(ServerPlayer &player, CommandPermission level) {
+    player.setOpLevel(level);
     _sendAbilities(player);
 
     if (player.isSpawned())
         _sendAvailableCommands(player);
 
-    if (isOp)
+    if (level != CommandPermission::Any)
         player.sendTranslation("commands.op.success", {player.getName()});
     else
         player.sendTranslation("commands.deop.success", {player.getName()});
@@ -3044,6 +3081,9 @@ namespace {
         PlayerInventory &inventory = player.getInventory();
         int existingSlot = -1;
         for (int index = 0; index < PlayerInventory::CONTAINER_SIZE; index++) {
+            // a slot-locked item cannot leave its slot, not even by the swap below
+            if (ItemProperties::getLockMode(inventory.getItem(index)) == ItemLockMode::LockInSlot)
+                continue;
             if (PlayerInventory::canStack(inventory.getItem(index), item)) {
                 existingSlot = index;
                 break;
@@ -3071,6 +3111,11 @@ namespace {
             return;
 
         const int slot = pickSlotOf(inventory, shownSlots);
+
+        // no locked item is clobbered, whatever its lock mode
+        if (ItemProperties::getLockMode(inventory.getItem(slot)) != ItemLockMode::None)
+            return;
+
         item.mCount = 1;
         inventory.setItem(slot, std::move(item));
         inventory.setSelectedSlot(slot);
