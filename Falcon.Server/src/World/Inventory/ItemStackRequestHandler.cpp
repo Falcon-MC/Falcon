@@ -759,7 +759,9 @@ ItemStackResponseEntry ItemStackRequestHandler::execute(ItemStackRequestContext 
         return entry;
     }
 
-    if (context.mCreatedOutputActive && (!context.mCreatedOutput.isAir()
+    // the rest of a creative stack is thrown away: the player may take a part of it only
+    const bool craftLeft = !context.mCreatedOutput.isAir() && !context.mCreatedOutputCreative;
+    if (context.mCreatedOutputActive && (craftLeft
         || std::any_of(context.mAutoCraftAdditionalOutputs.begin(), context.mAutoCraftAdditionalOutputs.end(),
                        [](const ItemStack &item) { return !item.isAir(); }))) {
         entry.mResult = RESULT_ERROR;

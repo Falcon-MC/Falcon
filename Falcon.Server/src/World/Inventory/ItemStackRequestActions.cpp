@@ -71,9 +71,7 @@ namespace ItemStackRequests {
             return false;
         }
 
-        const bool creativeSource = context.mCreatedOutputCreative && source == &context.mCreatedOutput;
-
-        if (source->isAir() || action.mCount <= 0 || (!creativeSource && action.mCount > source->mCount)) {
+        if (source->isAir() || action.mCount <= 0 || action.mCount > source->mCount) {
             return false;
         }
 
@@ -115,13 +113,9 @@ namespace ItemStackRequests {
             destination->mCount += action.mCount;
         }
 
-        if (creativeSource) {
+        source->mCount -= action.mCount;
+        if (source->mCount <= 0) {
             *source = ItemStack::air();
-        } else {
-            source->mCount -= action.mCount;
-            if (source->mCount <= 0) {
-                *source = ItemStack::air();
-            }
         }
 
         inventory.assignNetId(*source);
@@ -336,7 +330,9 @@ namespace ItemStackRequests {
                 continue;
             }
 
+            // the list shows one item, the player picks from a full stack: a shift click shares it between slots
             context.mCreatedOutput = entry.mItem;
+            context.mCreatedOutput.mCount = PlayerInventory::getMaxStackSize(entry.mItem);
             context.mCreatedOutputActive = true;
             context.mCreatedOutputCreative = true;
             return true;
