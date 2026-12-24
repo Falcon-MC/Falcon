@@ -716,8 +716,15 @@ namespace {
         const EntityTarget target = entityOf(ctx, thisVal);
         if (argc < 1)
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
-        EntityEvents::fire(target.mApi->host(), *target.mActor, toString(ctx, argv[0]));
-        return JS_UNDEFINED;
+        const std::string event = toString(ctx, argv[0]);
+        const std::string type = target.mActor->getIdentifier();
+        ServerNetworkHandler &host = target.mApi->host();
+        // a name without a namespace is minecraft's when the definition does not have it as it is
+        if (EntityEvents::fire(host, *target.mActor, event)
+            || (event.find(':') == std::string::npos
+                && EntityEvents::fire(host, *target.mActor, "minecraft:" + event)))
+            return JS_UNDEFINED;
+        return target.mApi->throwError("InvalidArgumentError", "The event " + event + " does not exist on " + type);
     }
 
     JSValue entityGetNameTag(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
