@@ -17,11 +17,13 @@
 #include "World/Actor/Component/AngryComponent.h"
 #include "World/Actor/Component/BreakDoorAnnotationComponent.h"
 #include "World/Actor/Component/BribeableComponent.h"
+#include "World/Actor/Component/CanSeeInvisibleFlagComponent.h"
 #include "World/Actor/Component/DryingOutTimerComponent.h"
 #include "World/Actor/Component/GeneticsComponent.h"
 #include "World/Actor/Component/GiveableComponent.h"
 #include "World/Actor/Component/HeartbeatServerComponent.h"
 #include "World/Actor/Component/InsideBlockNotifierComponent.h"
+#include "World/Actor/Component/IsChasingDuringPlayFlagComponent.h"
 #include "World/Actor/Component/IsPanickingFlagComponent.h"
 #include "World/Actor/Component/OnEquipmentChangedComponent.h"
 #include "World/Actor/Component/OpenDoorAnnotationComponent.h"
@@ -1220,6 +1222,10 @@ void MobActor::_copyComponentsTo(entt::handle destination) const {
         destination.emplace<SuspectTrackingComponent>(*suspect);
     if (isPanicking())
         destination.emplace<IsPanickingFlagComponent>();
+    if (canSeeInvisible())
+        destination.emplace<CanSeeInvisibleFlagComponent>();
+    if (isChasingDuringPlay())
+        destination.emplace<IsChasingDuringPlayFlagComponent>();
     if (const auto *drying = source.try_get<DryingOutTimerComponent>())
         destination.emplace<DryingOutTimerComponent>(*drying);
     if (const auto *notifier = source.try_get<InsideBlockNotifierComponent>())
@@ -3609,6 +3615,21 @@ void MobActor::setPanicking(bool panicking) {
         _entity().emplace_or_replace<IsPanickingFlagComponent>();
     else
         _entity().remove<IsPanickingFlagComponent>();
+}
+
+bool MobActor::canSeeInvisible() const {
+    return _entity().all_of<CanSeeInvisibleFlagComponent>();
+}
+
+bool MobActor::isChasingDuringPlay() const {
+    return _entity().all_of<IsChasingDuringPlayFlagComponent>();
+}
+
+void MobActor::setChasingDuringPlay(bool chasing) {
+    if (chasing)
+        _entity().emplace_or_replace<IsChasingDuringPlayFlagComponent>();
+    else
+        _entity().remove<IsChasingDuringPlayFlagComponent>();
 }
 
 MobAngerLevel &MobActor::getAngerLevel() {

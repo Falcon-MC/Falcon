@@ -376,6 +376,9 @@ namespace {
                                         * TICKS_PER_SECOND);
         const json::Value *reselect = component.get("reselect_targets");
         sight.mReselect = reselect != nullptr && reselect->boolean(false);
+        sight.mSneakMultiplier = numberOf(component, "target_sneak_visibility_multiplier", sight.mSneakMultiplier);
+        sight.mInvisibleMultiplier =
+                numberOf(component, "target_invisible_visibility_multiplier", sight.mInvisibleMultiplier);
         return sight;
     }
 

@@ -682,7 +682,7 @@ Matches Falcon state:
 | `EntitySensorComponent` | ai | `minecraft:entity_sensor`: the subsensors, copied from the definition, and the tick each looks around again [C] | `EntitySensorComponent` (`mEntityCooldowns`); the subsensors are read in the definition | same name |
 | `EnvironmentSensorComponent` | ai | flag: `minecraft:environment_sensor` is active [C] | read in the definition by `EntityEvents::fireSensor`, for mobs and players | not needed: an empty flag of the definition |
 | `EquipItemComponent` | ai | `minecraft:equip_item` [J] | `PickupItemsGoal` and equipment code | to create |
-| `ExecuteEntityEventRequestComponent` | ai | request: run an entity event [N] | event triggers of `MobActor` | to create |
+| `ExecuteEntityEventRequestComponent` | ai | request: run an entity event in a later pass of the tick [C] | `MobActor::fireEvent`, `EntityEvents` | not needed: the event runs at once |
 | `HeartbeatServerComponent` | ai | `minecraft:heartbeat`: the interval the client plays the heartbeat at [C] | `HeartbeatServerComponent` (`mIntervalTicks`), run by `MobAmbientSounds` | same name |
 | `HomeComponent` | ai | `minecraft:home`: the position and its dimension, both saved, the ticks before the block of `home_block_list` is looked at; the restriction is copied from the definition [C] | `HomeComponent` (`mPosition`, `mDimension`, `mCheckTicks`); the restriction is in `PathOptions` and the goals | same name |
 | `InstantDespawnComponent` | ai | flag: `minecraft:instant_despawn` is active [C] | read in the definition by `MobActor::_tickInstantDespawn` | not needed: an empty flag of the definition |
@@ -698,22 +698,22 @@ Matches Falcon state:
 | `RaidTriggerComponent` | ai | `minecraft:raid_trigger` [J] | the active component of `ServerPlayer::getDefinition`, read by `PlayerRaidState` | to create |
 | `RemoveInPeacefulFlagComponent` | ai | flag: removed in peaceful [N] | `MobActor::shouldRemoveInPeaceful`, from the class or `minecraft:remove_in_peaceful` | not needed: an empty flag of the definition |
 | `SchedulerComponent` | ai | `minecraft:scheduler`: the scheduled event whose filters hold [C] | `SchedulerComponent` (`mSource`, `mScheduledEvent`) | same name |
-| `SetHomePositionRequestComponent` | ai | per tick: set the home; removed at the end of the tick [C] | `MobActor::mHomePosition` | to create |
+| `SetHomePositionRequestComponent` | ai | per tick: set the home; removed at the end of the tick [C] | `MobActor::setHomePosition` | not needed: it writes `HomeComponent` at once |
 | `ShareableComponent` | ai | `minecraft:shareables` [J] | `MobShareables` (stateless, reads the definition) | to create |
 | `SitComponent` | ai | `minecraft:sittable` [J] | `MobTamingStateComponent::mSitting` | split from `MobTamingStateComponent` |
-| `SneezeComponent` | ai | panda sneeze [N] | `SneezeGoal` | to create |
+| `SneezeComponent` | ai | the ticks since the panda's sneezing flag went up, 0 without it [C] | `SneezeGoal` | not needed: the goal counts its own ticks |
 | `SpawnActorComponent` | ai | `minecraft:spawn_entity`: per entry, the ticks before the next spawn and whether a single use is spent [C] | `SpawnActorComponent` (`MobEntitySpawner`, shared as a spawn can move the mob to another world) | same name |
-| `SphericalLookControlComponent` | ai | `minecraft:spherical_look_control` [J], a beta component no vanilla mob has: turns the head along one arc | none: not read from packs | to create |
+| `SphericalLookControlComponent` | ai | `minecraft:spherical_look_control` [J], a beta component no vanilla mob has: turns the head along one arc | none: not read from packs | not needed while it is beta |
 | `SuspectTrackingComponent` | ai | `minecraft:suspect_tracking`: the block something last disturbed the mob from, and the tick [C] | `SuspectTrackingComponent` (`mPosition`, `mTick`), present while there is a suspect | same name |
 | `TameableComponent` | ai | `minecraft:tameable`: the chance and the items, copied from the definition [C] | read in the definition by `MobActor::_tryTame`; the owner is synched actor data | not needed: it holds nothing that changes |
 | `TargetNearbyComponent` | ai | `minecraft:target_nearby_sensor`: whether the target was in range, out of range and in sight on the previous tick, and how far it was [C] | `TargetNearbyComponent` (`mInsideRange`, `mOutsideRange`, `mSeen`), present while the mob has a target | same name |
 | `TeleportComponent` | ai | `minecraft:teleport`: its settings, copied from the definition, and the ticks before the next random teleport [C] | `TeleportComponent` (`mCountdown`); the settings are read in the definition | same name |
-| `TimerComponent` | ai | `minecraft:timer` [J] | `TimerComponent` (`mSource`, `mStamp`, `mExecuted`, `mLoaded`) on mobs and players, run by `DefinitionTimer` | same name |
+| `TimerComponent` | ai | `minecraft:timer`: the interval, the tick it fires at, whether it fired, whether it loops [C] | `TimerComponent` (`mSource`, `mStamp`, `mExecuted`, `mLoaded`) on mobs and players, run by `DefinitionTimer` | same name |
 | `TradeResupplyComponent` | ai | trade resupply [N] | `MobEconomy` | to create |
-| `TrailComponent` | ai | `minecraft:trail` [J] | `MobActor::mTrail` (`MobTrail`) | replace `MobTrail` |
+| `TrailComponent` | ai | `minecraft:trail`: its settings, copied from the definition [C] | the definition, `MobActor::mTrail` (`MobTrail`) for the block the mob was on | not needed: it holds nothing that changes |
 | `TransformationComponent` | ai | `minecraft:transformation`: the ticks before the mob turns [C] | `TransformationComponent` (`mSource`, `mTicks`) | same name |
-| `VisibilityCacheComponent` | ai | line of sight cache [N] | `MobActor::mSightCache` | to create |
-| `WitherBossPreAIStepResultComponent` | ai | per tick: wither state before the AI step; removed at the end of the tick [C] | `WitherActor` | to create |
+| `VisibilityCacheComponent` | ai | the actors seen and those not seen, both forgotten each tick [C] | `MobActor::mSightCache` | not needed: the mob keeps the last answer of the tick |
+| `WitherBossPreAIStepResultComponent` | ai | per tick: wither state before the AI step; removed at the end of the tick [C] | `WitherActor` | not needed: it links two passes, `WitherActor` runs them in one tick |
 | `ScaleByAgeComponent` | collision | `minecraft:scale_by_age` [J] | `MobActor::mScale` | to create |
 | `SubBBsComponent` | collision | extra boxes (ender dragon parts) [N] | `EnderDragon` | to create |
 | `ActorDiedComponent` | combat | per tick: died this tick; removed at the end of the tick [C] | death handling in `ServerNetworkHandlerHealth.cpp` | to create |
@@ -798,16 +798,16 @@ Matches Falcon state:
 Nothing in Falcon yet:
 
 - **ai**
-  - `BehaviorComponent`: `minecraft:behavior` trees [N]. To create.
-  - `BlockBreakSensorComponent`: `minecraft:block_sensor` [J]. To create.
+  - `BehaviorComponent`: `minecraft:behavior` trees [N]. Not needed: no vanilla mob has it, not read from packs.
+  - `BlockBreakSensorComponent`: `minecraft:block_sensor`: the radius, the sources and the events, copied from the definition, and the listener that hears the blocks break [C]. read in the definition by `BlockSensor`, which every broken block calls. Not needed: it holds nothing that changes.
   - `BribeableComponent`: `minecraft:bribeable`: the ticks a bribed mob refuses another bribe [C]. `BribeableComponent` (`mBribeTicks`), present while they run. Same name.
   - `BucketableComponent`: flag: a bucket catches the mob [C]. `MobBucket` lists the six mobs and their buckets. Not needed: an empty flag, `MobActor::_tryBucket` asks `MobBucket`.
   - `CanJoinRaidComponent`: can join a raid [N]. To create.
-  - `CanSeeInvisibleFlagComponent`: flag: sees invisible actors [N]. To create.
+  - `CanSeeInvisibleFlagComponent`: flag of the guardians: an invisible target is found from as far as any other [C]. `CanSeeInvisibleFlagComponent`. Same name.
   - `DanceComponent`: the range a parrot (3.46) or an allay (10) hears a jukebox from, and the jukebox it dances to [C]. a constant of the two classes, `MobDance` looks for a playing jukebox. Not needed: the dance itself is an actor flag.
   - `DryingOutTimerComponent`: `minecraft:drying_out_timer`: the times and events, copied from the definition, the ticks left and whether the mob dries, is dry or stopped [C]. `DryingOutTimerComponent` (`mSource`, `mTicks`, `mState`). Same name.
-  - `ExecuteEventOnBlockRequestComponent`: per tick: run a block's event; removed at the end of the tick [C]. To create.
-  - `FireEventCaravanChangedRequestComponent`: request: caravan changed event [N]. To create.
+  - `ExecuteEventOnBlockRequestComponent`: per tick: run a block's event; removed at the end of the tick [C]. Not needed: `EntityEvents` runs the block's event at once.
+  - `FireEventCaravanChangedRequestComponent`: request: tell the game's telemetry that a caravan grew or shrank [C]. Not needed: Falcon sends no telemetry.
   - `FlockingComponent`: `minecraft:flocking` [J]. To create.
   - `GeneticsComponent`: `minecraft:genetics`: a main and a hidden allele per gene [C]. `GeneticsComponent` (`mGenes`). Same name.
   - `GiveableComponent`: `minecraft:giveable`: per trigger, the tick it takes an item again [C]. `GiveableComponent` (`mNextGives`). Same name.
@@ -815,9 +815,9 @@ Nothing in Falcon yet:
   - `GrowsCropComponent`: `minecraft:grows_crop`: the charges left and the plant grown last [C]. `GrowsCropComponent` (`mCharges`, `mChance`, `mLastCrop`), present while the component is active. Same name; cave vines are not grown yet.
   - `HideComponent`: hiding (villagers at a raid) [N]. To create.
   - `InsideBlockNotifierComponent`: `minecraft:inside_block_notifier`: per block, its events, whether the actor is in it and was on the previous tick [C]. `InsideBlockNotifierComponent` (`mSource`, `mInside`), on mobs. Same name; the boats, the only ones with it in the game's definitions, have their own code for bubble columns.
-  - `InsomniaComponent`: `minecraft:insomnia` [J]. To create.
+  - `InsomniaComponent`: `minecraft:insomnia`: the days before phantoms come, copied from the definition, and the ticks since the player slept [C]. `InsomniaComponent` (`mTicks`) on players, `PlayerDefinition` reads the days. Same name.
   - `InteractPreventDefaultFlagComponent`: flag of players, armor stands and falling anvils: a click on one does not go on to use the held item [C]. read by the client before it sends the click. Not needed: client side.
-  - `IsChasingDuringPlayFlagComponent`: flag: chasing while playing [N]. To create.
+  - `IsChasingDuringPlayFlagComponent`: flag: a child that runs after the friend it picked, until its play ends; no other child picks it [C]. `IsChasingDuringPlayFlagComponent`. Same name.
   - `JoinRaidQueuedFlagComponent`: flag: queued to join a raid [N]. To create.
   - `ManagedWanderingTraderComponent`: flag: the trader the schedule sent [C]. `WanderingTraderSchedule` keeps the unique id of its trader. Not needed: the game only adds it, nothing reads it.
   - `MingleComponent`: villagers mingling [N]. To create.
@@ -825,12 +825,12 @@ Nothing in Falcon yet:
   - `OnUseItemComponent`: reacts to an item used on it [N]. To create.
   - `PeekComponent`: `minecraft:peek` [J]. To create.
   - `PersistSitComponent`: flag: the mob goes on sitting once loaded [C]. `continue_sitting_on_reload` is read in the definition by `MobActor::saveNbt` and `loadNbt`. Not needed: an empty flag of the definition.
-  - `PreferredPathComponent`: `minecraft:preferred_path` [J]. To create.
-  - `ResetTargetRequestComponent`: per tick: drop the target; removed at the end of the tick [C]. To create.
-  - `RollCounterComponent`: roll counter (panda) [N]. To create.
+  - `PreferredPathComponent`: `minecraft:preferred_path`: the costs of the blocks and the jump, copied from the definition [C]. read in the definition into `PathOptions`. Not needed: it holds nothing that changes.
+  - `ResetTargetRequestComponent`: per tick: drop the target; removed at the end of the tick [C]. Not needed: `MobActor::clearTarget` drops it at once.
+  - `RollCounterComponent`: the ticks since the panda's rolling flag went up, 0 without it [C]. Not needed: `RollGoal` counts its own ticks.
   - `ShulkerPeekAmountComponent`: shulker peek [N]. To create.
   - `SpawnEggInteractComponent`: flag: an egg of its kind used on it hatches a baby [C]. read in the definition by `MobActor::_trySpawnEggBaby`. Not needed: an empty flag of the definition.
-  - `TimeMarkerSensorComponent`: time marker sensor [N]. To create.
+  - `TimeMarkerSensorComponent`: `minecraft:time_marker_sensor`, a beta component no vanilla mob has [C]. Not needed: not read from packs.
   - `TrustComponent`: the players a fox trusts [C]. `TrustComponent` (`mTrustedPlayers`). Same name.
   - `TrustingComponent`: `minecraft:trusting`: the chance and the items, copied from the definition [C]. read in the definition by `MobActor::_tryTrust`; the trust itself is an actor flag. Not needed: it holds nothing that changes.
 

@@ -573,6 +573,14 @@ public:
 
     void setPanicking(bool panicking);
 
+    // the guardians: an invisible target is no harder to find
+    bool canSeeInvisible() const;
+
+    // a child running after the friend it picked: no other child picks it
+    bool isChasingDuringPlay() const;
+
+    void setChasingDuringPlay(bool chasing);
+
     bool isAvoidingMobs() const {
         return mAvoidingMobs;
     }

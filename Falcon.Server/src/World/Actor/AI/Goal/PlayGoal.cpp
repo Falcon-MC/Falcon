@@ -8,6 +8,7 @@
 
 #include <cfloat>
 #include <cmath>
+#include <cstring>
 #include <random>
 #include <utility>
 
@@ -30,9 +31,13 @@ int64_t PlayGoal::_findFriend(ServerNetworkHandler &owner, MobActor &mob) const 
     owner.forEachActorNear(mob.getPosition(), std::sqrt(area.x * area.x + area.y * area.y + area.z * area.z),
                            [&](ServerActor &actor) {
                                if (&actor == &mob || !actor.isAlive() || !actor.sharesLevelWith(mob)
+                                   || std::strcmp(actor.getIdentifier(), mob.getIdentifier()) != 0
                                    || !ActorPushSystem::boundingBoxOf(actor).intersectsWith(box))
                                    return;
-                               bool matches = mSettings.mFriendFilters.empty();
+                               const auto *kin = dynamic_cast<const MobActor *>(&actor);
+                               if (kin == nullptr || kin->isChasingDuringPlay())
+                                   return;
+                               bool matches = false;
                                for (const CompiledEntityFilter &filters: mSettings.mFriendFilters)
                                    matches = matches || filters == nullptr
                                              || EntityFilter::test(*filters, owner, mob, &actor);
@@ -61,11 +66,13 @@ bool PlayGoal::canContinueToUse(ServerNetworkHandler &owner, MobActor &mob) {
 void PlayGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
     mTicksLeft = mSettings.mMaxPlayTicks;
     mFriendId = _findFriend(owner, mob);
+    mob.setChasingDuringPlay(mFriendId != 0);
 }
 
 void PlayGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
     (void) owner;
     mFriendId = 0;
+    mob.setChasingDuringPlay(false);
     mob.getNavigation().stop(mob);
 }
 

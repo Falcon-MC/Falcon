@@ -155,6 +155,32 @@ namespace {
         player.getInventory().setArmor(PlayerInventory::ARMOR_HEAD, stack("minecraft:skeleton_skull"));
         require(!goal.canUse(arena.mOwner, skeleton), "a skeleton found a player wearing its skull 12 blocks off");
     }
+
+    // a sneaking or invisible player is found from closer; a guardian sees the invisible one
+    void visibility(Arena &arena) {
+        const Vector3f spot(20.5f, 100.0f, 0.5f);
+        MobActor &zombie = arena.mob("minecraft:zombie", spot);
+        MobActor &guardian = arena.mob("minecraft:guardian", spot);
+        ServerPlayer &player = arena.player(9002, Vector3f(34.5f, 100.0f, 0.5f));
+        NearestAttackableTargetGoal goal(16.0f, {}, 0, NearestAttackableTargetGoal::Sight());
+        require(goal.canUse(arena.mOwner, zombie), "a zombie did not find a player 14 blocks off");
+        player.getFlags().set(ActorFlag::Sneaking, true);
+        require(!goal.canUse(arena.mOwner, zombie), "a zombie found a sneaking player 14 blocks off");
+        player.setPosition(Vector3f(32.5f, 100.0f, 0.5f));
+        require(goal.canUse(arena.mOwner, zombie), "a zombie did not find a sneaking player 12 blocks off");
+        player.getFlags().set(ActorFlag::Sneaking, false);
+
+        player.getFlags().set(ActorFlag::Invisible, true);
+        player.setPosition(Vector3f(23.5f, 100.0f, 0.5f));
+        require(!goal.canUse(arena.mOwner, zombie), "a zombie found an invisible player 3 blocks off");
+        require(goal.canUse(arena.mOwner, guardian), "a guardian did not find an invisible player 3 blocks off");
+        for (int slot = 0; slot < PlayerInventory::ARMOR_SIZE; ++slot)
+            player.getInventory().setArmor(slot, stack("minecraft:iron_helmet"));
+        player.setPosition(Vector3f(30.5f, 100.0f, 0.5f));
+        require(goal.canUse(arena.mOwner, zombie), "full armor did not betray an invisible player 10 blocks off");
+        player.setPosition(Vector3f(33.5f, 100.0f, 0.5f));
+        require(!goal.canUse(arena.mOwner, zombie), "a zombie found an armored invisible player 13 blocks off");
+    }
 }
 
 int main() {
@@ -171,6 +197,7 @@ int main() {
         dragonMouth(arena);
         otherHeads(arena);
         disguise(arena);
+        visibility(arena);
     } catch (const std::exception &error) {
         std::cout << "Head regression failed: " << error.what() << '\n';
         result = 1;

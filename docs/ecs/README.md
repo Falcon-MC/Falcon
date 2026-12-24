@@ -104,7 +104,7 @@ state into it.
   `ActorRotationComponent`, `ActorUniqueIDComponent`, `AgeableComponent`, `AngerLevelComponent`, `AttributesComponent`,
   `BodyControlComponent`, `BreathableComponent`, `BreedableComponent`, `DimensionTypeComponent`,
   `DynamicPropertiesComponent`, `ExhaustionComponent`, `FallDistanceComponent`, `FogCommandComponent`, `HomeComponent`,
-  `InteractComponent`, `ItemInUseComponent`,
+  `InsomniaComponent`, `InteractComponent`, `ItemInUseComponent`,
   `JumpControlComponent`, `LocalMoveVelocityComponent`, `LookControlComponent`, `MobBodyRotationComponent`,
   `MobEffectsComponent`, `MobHurtTimeComponent`, `MobJumpComponent`, `MountTamingComponent`, `MoveControlComponent`,
   `MovementSpeedComponent`, `NavigationComponent`, `NoActionTimeComponent`, `OffsetsComponent`,

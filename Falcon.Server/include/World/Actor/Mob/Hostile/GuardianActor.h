@@ -2,11 +2,14 @@
 
 #include "World/Actor/Mob/Hostile/HostileActor.h"
 
+#include <cstdint>
+#include <string>
+
 class GuardianActor : public HostileActor {
 public:
     static constexpr const char *IDENTIFIER = "minecraft:guardian";
 
-    using HostileActor::HostileActor;
+    GuardianActor(uint64_t runtimeId, const std::string &identifier);
 
     ActorSize getSize() const override {
         return definitionSize({0.85f, 0.85f});
