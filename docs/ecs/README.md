@@ -102,13 +102,15 @@ state into it.
   `ActorDataDirtyFlagsComponent`, `ActorDataFlagComponent`, `ActorDefinitionIdentifierComponent`,
   `ActorEquipmentComponent`, `ActorGameTypeComponent`, `ActorHeadRotationComponent`, `ActorItemCooldownsComponent`,
   `ActorRotationComponent`, `ActorUniqueIDComponent`, `AgeableComponent`, `AttributesComponent`, `BodyControlComponent`,
-  `BreathableComponent`, `BreedableComponent`, `DimensionTypeComponent`, `DynamicPropertiesComponent`,
+  `BreathableComponent`, `BreedableComponent`, `ClientInputLockComponent`, `DimensionTypeComponent`,
+  `DynamicPropertiesComponent`,
   `ExhaustionComponent`, `FallDistanceComponent`, `FogCommandComponent`, `InteractComponent`, `ItemInUseComponent`,
   `JumpControlComponent`, `LocalMoveVelocityComponent`, `LookControlComponent`, `MobBodyRotationComponent`,
   `MobEffectsComponent`, `MobHurtTimeComponent`, `MobJumpComponent`, `MountTamingComponent`, `MoveControlComponent`,
   `MovementSpeedComponent`, `NavigationComponent`, `OffsetsComponent`, `PortalCooldownDurationComponent`,
   `ProjectileComponent`, `PropertyComponent`, `RuntimeIDComponent`, `SitComponent`, `SleepCounterComponent`,
-  `StateVectorComponent`, `TagsComponent<IDType<LevelTagSetIDType>>`, `UnlockedRecipesServerComponent`,
+  `SneakingComponent`, `StateVectorComponent`, `SwimAmountComponent`,
+  `TagsComponent<IDType<LevelTagSetIDType>>`, `UnlockedRecipesServerComponent`,
   `UserEntityIdentifierComponent`, `WardenSpawnTrackerComponent`, which the classes reach through a cached pointer).
 - A component may point at shared read-only data, such as the `const EntityDefinitions::Component *mSource` of
   `DamageOverTimeComponent`; it never owns a network or session object.

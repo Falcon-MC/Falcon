@@ -477,7 +477,7 @@ Matches Falcon state:
 | `ServerCatchupMovementTrackerComponent` | input | movement catch-up after a slow tick [N] | `ServerNetworkHandler::mPlayerMovementCatchup` | to create |
 | `ServerPlayerCurrentMovementComponent` | input | per tick: the input played this tick; removed at the end of the tick [C] | `ServerPlayerMovementComponent::takeNext` | to create |
 | `ServerPlayerMovementComponent` | input | the player's input timeline [N] | `ServerPlayer::mMovementInputs` (class `ServerPlayerMovementComponent`) | same name, not in the registry |
-| `SneakingComponent` | input | sneaking [N] | `PlayerPoseComponent::mSneaking`, `ActorFlag::Sneaking` | to create |
+| `SneakingComponent` | input | how much of its input a player that sneaks or crawls keeps: 0.3 and 0.15 per level of swift sneak, 1 at most, worked out from the flags of the tick before [C] | `SneakingComponent`; that a player sneaks is `ActorFlag::Sneaking` | same name |
 | `ActorHeadInWaterFlagComponent` | travel | flag: the eyes are under water this tick [C] | `MobActor::isHeadInWater`, `ServerPlayer`'s own probe | not needed: read at most twice a tick, looked up where it is read |
 | `ActorHeadWasInWaterFlagComponent` | travel | flag: the eyes were under water last tick, only read by the splash pass [C] | the same, on players only: a mob makes no sound with its head | same name |
 | `ActorIsImmobileFlagComponent` | travel | flag: held still by its class: a panda while it sits down or gets up, a player changing dimension [C] | `MobActor::isImmobile` | not needed: the class answers; a panda's six ticks of getting up are not held |
@@ -518,8 +518,8 @@ Matches Falcon state:
 | `PlayerFlyingTravelComponent` | travel | flying travel of a player [N] | `PlayerFlightSystem` | to create |
 | `SkipNormalTickComponent` | travel | per tick: skip the normal tick: a player that is loading or has no input to play; removed at the end of the tick [C] | the player's tick returns early; `ServerActor::isDrawnByPlugin` is Falcon's own | not needed: an early return |
 | `StandOnSpeedAlteringBlockFlagComponent` | travel | per tick: standing on slime or honey, which slow the walk; removed at the end of the tick [C] | `MobTravelSystem::_slowOnSoftGround`, `PlayerTravelComponent::standsOnSlowingBlock` | not needed: asked and answered in the same function |
-| `SwiftSneakEnchantComponent` | travel | swift sneak [N] | `ServerPlayer::mSlowdownTicks` | to create |
-| `SwimAmountComponent` | travel | the swim pose amount [N] | `ServerPlayer::mSwimAmount` (`SwimAmountComponent`) | same name, not in the registry |
+| `SwiftSneakEnchantComponent` | travel | the swift sneak level of the leggings, written when the armor changes [C] | the leggings themselves, looked at by `MovementInputSystem` | not needed: a copy of the equipment |
+| `SwimAmountComponent` | travel | how far a player is into its swimming or crawling pose, a tenth a tick from 0 to 1, and the value before [C] | `SwimAmountComponent` | same name |
 | `UpdateWaterStateRequestComponent` | travel | per tick: the liquids found around the actor, lava before water; removed at the end of the tick [C] | `LiquidContact`, sensed once by the travel of a mob and by `MovementHandler::tickFluidEffects` | not needed: handed from one function to the next |
 | `WallClimbingComponent` | travel | climbs walls (spiders) [N] | `PhysicsComponent::mClimbsWalls`, while the path has the mob against a wall | not needed: read from the navigation |
 | `WaterMovementComponent` | travel | `minecraft:water_movement`: `drag_factor` [J] | `PhysicsComponent::mWaterDrag` | not needed: read from the definition |
@@ -609,7 +609,7 @@ Matches Falcon state:
 | `RiptideTridentSpinAttackComponent` | combat | request: the level of the trident just released; the same tick pushes the player and starts the spin [C] | `TridentItem::applyRiptide`, at once; the ticks of the spin are `ServerPlayer::mSpinAttackTicks` | not needed: nothing waits for a pass |
 | `ShieldFlickerComponent` | combat | the flicker of the shield of the wither, drawn with its overlay and swell [C] | the client draws it; the shield of a player has no component of its own: `ServerPlayer::tickShield` | not needed: drawing only |
 | `SpinAttackResultsComponent` | combat | per tick: the mobs in the box of the spin, one block larger than the player; the hits and the bounce read it [C] | `ServerPlayer::tickSpinAttack` lists them and hits them in one go | not needed: a list between two passes |
-| `ClientInputLockComponent` | input | inputs locked by /inputpermission [N] | `ServerPlayer` input permissions | to create |
+| `ClientInputLockComponent` | input | the inputs /inputpermission locked, one bit per category, and what they come to: movement also locks the jump, the sneak, the mount and the dismount [C] | `ClientInputLockComponent`; the replay plays none of the walking, jumping and sneaking locked, the client alone minds the camera, the mount and the dismount | same name |
 | `ControlSchemeComponent` | input | the player's control scheme [N] | `ServerPlayer::mControlScheme` | to create |
 | `PlayerActionComponent` | input | the player actions of this tick [N] | `PlayerAction` packet handling | to create |
 | `PlayerInputModeComponent` | input | the input mode [N] | `ServerPlayer::mInputState.mInputMode` | to create |

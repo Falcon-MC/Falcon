@@ -805,6 +805,31 @@ namespace {
         context.state.velocity.y = 0.1f;
         SwimControlSystem::tick(context);
         require(context.state.velocity.y == 0.1f, "Swim control ran despite the jumping exclusion");
+
+        ItemStack leggings = owner.createItemStack("minecraft:diamond_leggings", 1);
+        ItemEnchantments::write(leggings, {{EnchantmentIds::SWIFT_SNEAK, 3}});
+        player.getInventory().setArmor(PlayerInventory::ARMOR_LEGS, leggings);
+        player.getFlags().set(ActorFlag::Sneaking, true);
+        context.abilities.swimming = false;
+        packet.mMotionX = 0.0f;
+        packet.mMotionY = 1.0f;
+        MovementInputSystem::tick(context);
+        require(std::fabs(context.input.forward - 0.294f) < 0.000002f, "Swift sneak did not wait for the next input");
+        MovementInputSystem::tick(context);
+        require(std::fabs(context.input.forward - 0.735f) < 0.000002f, "Swift sneak did not raise the sneaking speed");
+
+        player.setInputLocked(9, true);
+        player.setInputLocked(11, true);
+        packet.mMotionX = 0.2f;
+        packet.mMotionY = 0.4f;
+        MovementInputSystem::tick(context);
+        require(context.input.sideways == 0.0f && context.input.forward == 0.0f,
+                "A player walked forward or left with these inputs locked");
+        packet.mMotionX = -0.2f;
+        packet.mMotionY = -0.4f;
+        MovementInputSystem::tick(context);
+        require(context.input.sideways < 0.0f && context.input.forward < 0.0f,
+                "Locking forward and left locked the other ways too");
     }
 
     void checkConfinedSwimmingPose() {

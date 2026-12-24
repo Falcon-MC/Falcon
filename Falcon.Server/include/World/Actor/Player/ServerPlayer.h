@@ -9,19 +9,21 @@
 #include "World/Actor/Component/ActorGameTypeComponent.h"
 #include "World/Actor/Component/ActorItemCooldownsComponent.h"
 #include "World/Actor/Component/BreathableComponent.h"
+#include "World/Actor/Component/ClientInputLockComponent.h"
 #include "World/Actor/Component/DynamicPropertiesComponent.h"
 #include "World/Actor/Component/ExhaustionComponent.h"
 #include "World/Actor/Component/FogCommandComponent.h"
 #include "World/Actor/Component/ItemInUseComponent.h"
 #include "World/Actor/Component/PropertyComponent.h"
 #include "World/Actor/Component/SleepCounterComponent.h"
+#include "World/Actor/Component/SneakingComponent.h"
+#include "World/Actor/Component/SwimAmountComponent.h"
 #include "World/Actor/Component/UnlockedRecipesServerComponent.h"
 #include "World/Actor/Component/UserEntityIdentifierComponent.h"
 #include "World/Actor/Component/WardenSpawnTrackerComponent.h"
 #include "World/Actor/Movement/BlockCollisionEngine.h"
 #include "World/Actor/Movement/ServerPlayerMovementComponent.h"
 #include "World/Actor/Movement/PlayerMovementValidator.h"
-#include "World/Actor/Movement/Components/SwimAmountComponent.h"
 #include "Core/Math/Vector3i.h"
 #include "Core/NBT/Tag.h"
 #include "World/Inventory/InventoryManager.h"
@@ -626,7 +628,6 @@ public:
         mSimulatedSneaking = false;
         mSimulatedCrawling = false;
         mSimulatedSwimming = false;
-        mSlowdownTicks = 0;
         mHasSupportingBlock = false;
     }
 
@@ -635,7 +636,11 @@ public:
     }
 
     SwimAmountComponent &getSwimAmount() {
-        return mSwimAmount;
+        return *mSwimAmount;
+    }
+
+    SneakingComponent &getSneakSpeed() {
+        return *mSneaking;
     }
 
     bool hasSupportingBlock() const {
@@ -653,14 +658,6 @@ public:
 
     void clearSupportingBlock() {
         mHasSupportingBlock = false;
-    }
-
-    int32_t getSlowdownTicks() const {
-        return mSlowdownTicks;
-    }
-
-    void setSlowdownTicks(int32_t ticks) {
-        mSlowdownTicks = ticks;
     }
 
     bool isSimulatedSneaking() const {
@@ -921,7 +918,7 @@ public:
     bool setInputLocked(int32_t category, bool locked);
 
     bool isInputLocked(int32_t category) const {
-        return category >= 0 && category < 32 && (mInputLocks & (1u << category)) != 0;
+        return category >= 0 && category < 32 && (mInputLock->mLocks & (1u << category)) != 0;
     }
 
     bool isHudElementHidden(int32_t element) const {
@@ -1660,8 +1657,8 @@ private:
     bool mSimulatedSneaking = false;
     bool mSimulatedCrawling = false;
     bool mSimulatedSwimming = false;
-    SwimAmountComponent mSwimAmount;
-    int32_t mSlowdownTicks = 0;
+    SwimAmountComponent *mSwimAmount = nullptr;
+    SneakingComponent *mSneaking = nullptr;
     bool mHasSupportingBlock = false;
     Vector3i mSupportingBlock;
     PlayerAcknowledgements mAcknowledgements;
@@ -1694,7 +1691,7 @@ private:
     PlayerBossBars mBossBars;
     UnlockedRecipesServerComponent *mUnlockedRecipes = nullptr;
     bool mHiddenHudElements[HUD_ELEMENT_COUNT] = {};
-    uint32_t mInputLocks = 0;
+    ClientInputLockComponent *mInputLock = nullptr;
     DebugHud mDebugHud;
     ActorItemCooldownsComponent *mCooldowns = nullptr;
     static constexpr int32_t SWING_TICKS = 6;

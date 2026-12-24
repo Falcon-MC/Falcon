@@ -340,6 +340,9 @@ void ServerPlayer::_copyComponentsTo(entt::handle destination) const {
     destination.emplace<FogCommandComponent>(*mFog);
     destination.emplace<UnlockedRecipesServerComponent>(*mUnlockedRecipes);
     destination.emplace<WardenSpawnTrackerComponent>(*mWardenTracker);
+    destination.emplace<ClientInputLockComponent>(*mInputLock);
+    destination.emplace<SwimAmountComponent>(*mSwimAmount);
+    destination.emplace<SneakingComponent>(*mSneaking);
     destination.emplace<MovementEffectsComponent>(source.get<MovementEffectsComponent>());
     destination.emplace<ScanForDolphinTimerComponent>(source.get<ScanForDolphinTimerComponent>());
     destination.emplace<FallFlyTicksComponent>(source.get<FallFlyTicksComponent>());
@@ -366,6 +369,9 @@ void ServerPlayer::_bindComponents() noexcept {
     mFog = &entity.get<FogCommandComponent>();
     mUnlockedRecipes = &entity.get<UnlockedRecipesServerComponent>();
     mWardenTracker = &entity.get<WardenSpawnTrackerComponent>();
+    mInputLock = &entity.get<ClientInputLockComponent>();
+    mSwimAmount = &entity.get<SwimAmountComponent>();
+    mSneaking = &entity.get<SneakingComponent>();
 }
 
 ServerPlayer::ServerPlayer(const NetworkIdentifier &id, uint64_t runtimeId, PacketSender *sender)
@@ -387,6 +393,9 @@ ServerPlayer::ServerPlayer(const NetworkIdentifier &id, uint64_t runtimeId, Pack
     entity.emplace<FogCommandComponent>();
     entity.emplace<UnlockedRecipesServerComponent>();
     entity.emplace<WardenSpawnTrackerComponent>();
+    entity.emplace<ClientInputLockComponent>();
+    entity.emplace<SwimAmountComponent>();
+    entity.emplace<SneakingComponent>();
     entity.emplace<MovementEffectsComponent>();
     entity.emplace<ScanForDolphinTimerComponent>();
     entity.emplace<FallFlyTicksComponent>();
@@ -1235,14 +1244,15 @@ bool ServerPlayer::setInputLocked(int32_t category, bool locked) {
     if (category < 0 || category >= 32)
         return false;
     const uint32_t bit = 1u << category;
-    const uint32_t previous = mInputLocks;
-    mInputLocks = locked ? (mInputLocks | bit) : (mInputLocks & ~bit);
+    uint32_t &locks = mInputLock->mLocks;
+    const uint32_t previous = locks;
+    locks = locked ? (locks | bit) : (locks & ~bit);
 
     UpdateClientInputLocksPacket packet;
-    packet.mLockComponentData = (int32_t) mInputLocks;
+    packet.mLockComponentData = (int32_t) locks;
     if (mSender != nullptr)
         mSender->sendPacketTo(mId, packet);
-    return mInputLocks != previous;
+    return locks != previous;
 }
 
 void ServerPlayer::setHudVisibility(bool hidden, const std::vector<int32_t> *elements) {
