@@ -7,6 +7,8 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/ActorAttributes.h"
+#include "World/Actor/ActorDamageSource.h"
+#include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Player/PlayerInventoryComponent.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Inventory/ItemStackNbt.h"
@@ -259,6 +261,105 @@ namespace {
         owner.getPlayers().erase(id);
     }
 
+    // a hopper or the other player changing a shared chest syncs every open window at the end of the tick
+    void sharedChestSyncsBothViewers(ServerNetworkHandler &owner) {
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        level.insertChunk(LevelChunk(3, 0));
+        const Vector3i position(50, 100, 4);
+        level.setBlock(position, VanillaBlocks::fromIdentifier("minecraft:chest")->toBlockState(), false);
+        ChestBlockActor &chest = level.getBlockActors().getOrCreate<ChestBlockActor>(position);
+
+        const auto join = [&](const char *name, int64_t runtimeId) {
+            const NetworkIdentifier id(name, runtimeId);
+            ServerPlayer &player = owner.getPlayers().try_emplace(id, id, runtimeId).first->second;
+            player.setName(name);
+            player.getAttributes() = ActorAttributes::createPlayerDefaults();
+            player.moveToLevel(level);
+            player.setLoginState(ServerPlayer::LoginState::Spawned);
+            player.setPosition(Vector3f(50.5f, 100.0f, 2.5f));
+            player.getInventoryManager().attach(&player, &owner);
+            return &player;
+        };
+        ServerPlayer &first = *join("shared-first", 4020);
+        ServerPlayer &second = *join("shared-second", 4021);
+
+        require(first.getInventoryManager().onClientOpenChest(position)
+                        && second.getInventoryManager().onClientOpenChest(position)
+                        && chest.getViewerCount() == 2,
+                "the two players did not both open the chest");
+
+        // what a hopper refill does: the container changes with no player touching it
+        chest.getContainer()->setContainerItem(0, owner.createItemStack("minecraft:diamond", 7));
+
+        size_t syncs = 0;
+        owner.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &, std::string &bytes) {
+            ReadOnlyBinaryStream header(bytes);
+            unsigned char sender = 0, recipient = 0;
+            if (Packet::peekId(header, sender, recipient) != MinecraftPacketIds::InventoryContent)
+                return false;
+            ReadOnlyBinaryStream stream(bytes);
+            InventoryContentPacket content;
+            content.readHeader(stream);
+            content.read(stream, owner.getCodecContext());
+            if (content.mContainerId == first.getInventoryManager().getCurrentWindowId()
+                            && !content.mContents.empty() && content.mContents[0].mCount == 7)
+                ++syncs;
+            return false;
+        });
+
+        // each viewer knows by itself what it was last told
+        first.getInventoryManager().flushOpenContainer();
+        second.getInventoryManager().flushOpenContainer();
+        require(syncs == 2, "a viewer of the shared chest missed the hopper's slot change");
+        first.getInventoryManager().flushOpenContainer();
+        second.getInventoryManager().flushOpenContainer();
+        require(syncs == 2, "a chest that did not change was synced again");
+        owner.getNetworkHandler().setOutboundFilter(nullptr);
+
+        first.getInventoryManager().closeAllWindows();
+        ServerTickProbe::leave(owner, NetworkIdentifier("shared-second", 4021));
+        owner.getPlayers().erase(NetworkIdentifier("shared-second", 4021));
+        require(chest.getViewerCount() == 0, "the chest kept a viewer after both left");
+    }
+
+    // dying with items on the cursor and in a station drops them exactly once, like the inventory itself
+    void deathDropsCursorAndStationItems(ServerNetworkHandler &owner) {
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        const NetworkIdentifier id("death-station", 4022);
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 4022).first->second;
+        player.setName("Dier");
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.moveToLevel(level);
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.setPosition(Vector3f(4.5f, 100.0f, 4.5f));
+        player.getInventoryManager().attach(&player, &owner);
+        PlayerInventory &inventory = player.getInventory();
+
+        inventory.setItem(0, owner.createItemStack("minecraft:diamond", 1));
+        inventory.setCursor(owner.createItemStack("minecraft:diamond", 5));
+        inventory.setAnvilItem(0, owner.createItemStack("minecraft:iron_ingot", 3));
+
+        owner.hurt(player, 1000.0f, ActorDamageSource::environment("death.attack.outOfWorld", player.getName()));
+        require(player.getHealth() <= 0.0f, "the lethal hit was survived");
+
+        int diamonds = 0, ingots = 0;
+        for (const std::unique_ptr<ItemActor> &item: owner.getItemEntities()) {
+            const std::string &identifier = item->getItem().mDefinition->getIdentifier();
+            if (identifier == "minecraft:diamond")
+                diamonds += item->getItem().mCount;
+            else if (identifier == "minecraft:iron_ingot")
+                ingots += item->getItem().mCount;
+        }
+        require(diamonds == 6, "the cursor or the inventory item was dropped twice or lost on death");
+        require(ingots == 3, "the anvil item was dropped twice or lost on death");
+        require(inventory.getCursor().isAir() && inventory.getItem(0).isAir()
+                        && inventory.getAnvilItem(0).isAir(),
+                "death left an item on the cursor, in the inventory or in the anvil");
+
+        owner.getItemEntities().clear();
+        owner.getPlayers().erase(id);
+    }
+
     void run() {
         ServerNetworkHandler owner("Container leave", "", 1);
         Level &level = owner.getWorlds().getDefault().getOverworld();
@@ -381,6 +482,8 @@ namespace {
         liveInventoryTransfer(owner);
         doubleChestTracksBothChunks(owner);
         windowsStayInTheirWorld(owner);
+        sharedChestSyncsBothViewers(owner);
+        deathDropsCursorAndStationItems(owner);
     }
 }
 

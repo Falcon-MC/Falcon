@@ -2,6 +2,7 @@
 
 #include "Network/NetworkEnums.h"
 #include "Protocol/Packets/NetworkSettingsPacket.h"
+#include "Protocol/Types/AdventureSettingData.h"
 #include "Protocol/Types/StartGameTypes.h"
 
 #include <string>
@@ -210,6 +211,8 @@ public:
     std::vector<std::string> getAutoloadWorlds() const;
 
     PlayerPermission getDefaultPlayerPermissionLevel() const;
+
+    CommandPermission getMaxOpPermissionLevel() const;
 
     bool getTexturePackRequired() const {
         return getBool("texturepack-required");

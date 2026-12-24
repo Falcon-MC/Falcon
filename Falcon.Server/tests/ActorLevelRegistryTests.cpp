@@ -25,6 +25,7 @@
 #include "World/Actor/Component/PassengerComponent.h"
 #include "World/Actor/Component/PlayerFlagComponents.h"
 #include "World/Actor/Component/PortalCooldownDurationComponent.h"
+#include "World/Actor/Component/ScanForDolphinTimerComponent.h"
 #include "World/Actor/Component/TagsComponent.h"
 #include "World/Actor/Component/VehicleComponent.h"
 #include "World/Actor/Component/WasHandledBySculkCatalystFlagComponent.h"
@@ -1950,6 +1951,11 @@ namespace {
         player.gainRaidOmenAt(Vector3i(7, 8, 9));
         player.getFogStack().push_back({"minecraft:fog_hell", "tag"});
         player.getWardenSpawnTracker().increase();
+        player.setInputLocked(6, true);
+        player.getSwimAmount().mCurrent = 0.5f;
+        player.getSneakSpeed().mInputMultiplier = 0.6f;
+        player.getDolphinScan().mTicks = 7;
+        player.trackGlideStart(12);
         player.moveToLevel(level);
         const entt::handle self = player.getLevelEntity();
         require(self.get<ActorGameTypeComponent>().mGameType == player.getGameType() && player.isCreative()
@@ -1958,6 +1964,12 @@ namespace {
                         && player.getCooldownRemaining("minecraft:shield", 60) == 50 && player.isSleeping()
                         && player.getFogStack().size() == 1 && player.getWardenSpawnTracker().mLevel == 1,
                 "a world change lost some of the player's state");
+        require(player.isInputLocked(6) && player.getSwimAmount().mCurrent == 0.5f
+                        && player.getSneakSpeed().mInputMultiplier == 0.6f && player.getDolphinScan().mTicks == 7
+                        && player.trackGlideStart(99) == 12,
+                "a world change lost some of the player's movement");
+        player.endGlide();
+        require(player.trackGlideStart(99) == 99, "a new glide kept the start of the last one");
         player.clearSleeping();
         require(!self.all_of<PlayerIsSleepingFlagComponent>() && !player.isWatchingEndCredits(),
                 "a woken player kept its sleeping flag");

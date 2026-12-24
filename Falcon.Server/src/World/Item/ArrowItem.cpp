@@ -29,7 +29,6 @@ bool ArrowItem::dispense(const DispenseSource &source) const {
         return false;
 
     ProjectileData &data = arrow->getProjectileData();
-    data.mBaseDamage = RangedWeaponHelpers::ARROW_BASE_DAMAGE;
     data.mPotionId = pickup.mDamage - 1;
     data.mPickupItem = pickup;
 

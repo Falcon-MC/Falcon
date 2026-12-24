@@ -68,20 +68,20 @@ namespace {
         require(!initial.all_of<ProjectileComponent>(), "projectile attachment read unused state");
         const auto &view = std::as_const(projectile);
         const auto &data = view.getProjectileData();
-        require(data.mImpactDamage == -1 && projectile.mConfigReads == 0,
+        require(data.mHitsLeft == 1 && projectile.mConfigReads == 0,
                 "the const data accessor loaded settings or lost data defaults");
         require(&initial.get<ProjectileComponent>().mData == &data,
                 "the first const access did not store projectile data in the level");
         const auto &config = view.getProjectileComponent();
         require(config.mGravity == 0.125f && projectile.mConfigReads == 1 && &config.mData == &data,
                 "the lazy fallback was not loaded once into the same component");
-        projectile.getProjectileData().mImpactDamage = 8;
+        projectile.getProjectileData().mHitsLeft = 8;
         projectile.getProjectileComponent().mGravity = 0.25f;
 
         // a world change moves the component: the accessors follow it, old references do not
         const auto verify = [&] {
             const ProjectileComponent &current = view.getProjectileComponent();
-            require(&view.getProjectileData() == &current.mData && current.mData.mImpactDamage == 8
+            require(&view.getProjectileData() == &current.mData && current.mData.mHitsLeft == 8
                             && current.mGravity == 0.25f && projectile.mConfigReads == 1,
                     "a world change discarded runtime projectile data or settings");
         };
