@@ -23,14 +23,22 @@ class FalconCommandSender : public CommandSender {
 public:
     explicit FalconCommandSender(CommandOrigin &origin) : mOrigin(origin) {}
 
-    std::string getName() const override { return mOrigin.getSenderName(); }
+    std::string getName() const override {
+        return mOrigin.getSenderName();
+    }
 
-    bool isPlayer() const override { return mOrigin.isPlayer(); }
+    bool isPlayer() const override {
+        return mOrigin.isPlayer();
+    }
 
 protected:
-    void sendImpl(const std::string &message) override { mOrigin.sendMessage(message); }
+    void sendImpl(const std::string &message) override {
+        mOrigin.sendMessage(message);
+    }
 
-    void errorImpl(const std::string &message) override { mOrigin.sendMessage(message); }
+    void errorImpl(const std::string &message) override {
+        mOrigin.sendMessage(message);
+    }
 
 private:
     CommandOrigin &mOrigin;
@@ -64,7 +72,9 @@ public:
 
     std::int64_t playerCount() override;
 
-    PlayerPingProvider *playerPingProvider() override { return &mPingProvider; }
+    PlayerPingProvider *playerPingProvider() override {
+        return &mPingProvider;
+    }
 
 private:
     class PingProvider : public PlayerPingProvider {
