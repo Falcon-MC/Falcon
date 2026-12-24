@@ -20,11 +20,14 @@ public:
     }
 };
 
-// minecraft:navigation.float: the game's never follows a path, its mobs float to where float_wander sends their move
-// control. That goal goes through the navigation here
+// minecraft:navigation.float: refuses every path, its goals push the mob themselves
 class FloatFollower final : public FlyFollower {
 public:
     bool canUpdate(Step &step) const override;
+
+    bool searchesOnGround() const override {
+        return false;
+    }
 
     bool suspendsGravity() const override {
         return false;

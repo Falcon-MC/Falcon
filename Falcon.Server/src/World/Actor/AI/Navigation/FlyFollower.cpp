@@ -50,7 +50,7 @@ std::optional<Vector3f> FlyFollower::aim(Step &step) const {
 
 bool FloatFollower::canUpdate(Step &step) const {
     (void) step;
-    return true;
+    return false;
 }
 
 Vector3f HoverFollower::position(Step &step) const {
