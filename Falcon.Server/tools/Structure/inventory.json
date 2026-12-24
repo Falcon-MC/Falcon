@@ -469,14 +469,6 @@
       ]
     },
     {
-      "old": "Falcon.Server/include/Actor/AI/Goal/SquidMovementGoal.h",
-      "path": "Falcon.Server/include/World/Actor/AI/Goal/SquidMovementGoal.h",
-      "sha256": "52a03d0ea29745de8520933cae1376dd8ebdd35ef5370820a642ec126367a994",
-      "classes": [
-        "SquidMovementGoal"
-      ]
-    },
-    {
       "old": "Falcon.Server/include/Actor/AI/Goal/StompAttackGoal.h",
       "path": "Falcon.Server/include/World/Actor/AI/Goal/StompAttackGoal.h",
       "sha256": "37936743c3df325f0fe23765458ab3ca5566736b8e0c4a55bae9bd612bcab108",
@@ -6536,11 +6528,6 @@
       "old": "Falcon.Server/src/Actor/AI/Goal/SlimeGoals.cpp",
       "path": "Falcon.Server/src/World/Actor/AI/Goal/SlimeGoals.cpp",
       "sha256": "c843d5ddb89ab52d213058ffd745f90fe3bde25044b79ef78cca9b07c0209137"
-    },
-    {
-      "old": "Falcon.Server/src/Actor/AI/Goal/SquidMovementGoal.cpp",
-      "path": "Falcon.Server/src/World/Actor/AI/Goal/SquidMovementGoal.cpp",
-      "sha256": "e29d9d766c181a7156f256663710f3c554a5368343092c953146bcc22d0a3902"
     },
     {
       "old": "Falcon.Server/src/Actor/AI/Goal/StompAttackGoal.cpp",
