@@ -13,6 +13,7 @@
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Mob/Neutral/WolfActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Item/MobBucket.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
@@ -303,6 +304,29 @@ namespace {
                 "a healthy horse did not take the wheat for its temper");
     }
 
+    void axolotlInABucket() {
+        Arena arena;
+        ServerPlayer &player = arena.player(7391);
+        MobActor &axolotl = arena.spawn("minecraft:axolotl", "minecraft:entity_spawned");
+        const int32_t variant = axolotl.getVariant();
+        arena.hold(player, "minecraft:bucket", 1);
+        arena.interact(player, axolotl);
+        const ItemStack bucket = player.getInventory().getItemInHand();
+        require(axolotl.isExpired()
+                        && bucket.mDefinition == arena.mOwner.createItemStack("minecraft:axolotl_bucket", 1).mDefinition,
+                "an empty bucket did not catch the axolotl");
+
+        MobBucket::release(arena.mOwner, arena.mLevel, Vector3i(0, 100, 0), bucket);
+        const MobActor *released = nullptr;
+        for (auto &entry: arena.mOwner.getActors()) {
+            const auto *mob = dynamic_cast<const MobActor *>(entry.second.get());
+            if (mob != nullptr && mob != &axolotl && mob->getTypeId() == "minecraft:axolotl")
+                released = mob;
+        }
+        require(released != nullptr && released->getVariant() == variant && released->isPersistent(),
+                "the bucket did not give the same axolotl back");
+    }
+
     void horseAndDonkeyHaveMule() {
         Arena arena;
         ServerPlayer &player = arena.player(7371);
@@ -553,6 +577,7 @@ int main() {
         horseFeeding();
         horseAndDonkeyHaveMule();
         foalGrowth();
+        axolotlInABucket();
         horseFoalStaysWild();
         wolfDefendsOwner();
         wolfPersistence();
