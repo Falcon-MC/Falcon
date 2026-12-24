@@ -98,7 +98,7 @@ ServerPlayer *ServerNetworkHandler::spawnSimulatedPlayer(const std::string &name
     player.setXuid("");
     player.setSkin(simulatedSkin(name));
     player.getFlags().applyPlayerDefaults();
-    player.getAttributes() = ActorAttributes::createPlayerDefaults();
+    player.getAttributes() = ServerPlayer::createDefinitionAttributes();
     player.setUniqueId(allocateActorUniqueId());
     player.moveToLevel(level);
     player.setPosition(position);

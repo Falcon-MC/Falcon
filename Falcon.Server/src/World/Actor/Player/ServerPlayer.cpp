@@ -62,15 +62,39 @@
 #include <utility>
 
 namespace {
-    // the vanilla table already counts the empty hand's 1; minecraft:damage adds to it
+    constexpr const char *PLAYER_IDENTIFIER = "minecraft:player";
+    constexpr float VANILLA_UNARMED_DAMAGE = 1.0f;
+
+    const std::string HEALTH_ATTRIBUTE = "minecraft:health";
+    // the components of a player's definition that set an attribute; ExperienceManager keeps the level and its progress
+    const std::string ATTRIBUTE_COMPONENTS[] = {
+            HEALTH_ATTRIBUTE, "minecraft:player.hunger", "minecraft:player.saturation", "minecraft:player.exhaustion",
+            "minecraft:movement", "minecraft:underwater_movement", "minecraft:lava_movement",
+            "minecraft:knockback_resistance", "minecraft:absorption"};
+
+    // a component of the player's definition, a behavior pack's player.json included
+    const json::Value *definitionComponent(const std::string &name) {
+        const json::Value *definition = EntityDefinitions::find(PLAYER_IDENTIFIER);
+        const json::Value *components = definition == nullptr ? nullptr : definition->get("components");
+        return components == nullptr ? nullptr : components->get(name);
+    }
+
+    float unarmedDamage() {
+        const json::Value *attack = definitionComponent("minecraft:attack");
+        const json::Value *damage = attack == nullptr ? nullptr : attack->get("damage");
+        return damage == nullptr ? VANILLA_UNARMED_DAMAGE : (float) damage->number(VANILLA_UNARMED_DAMAGE);
+    }
+
+    // the vanilla table already counts the vanilla empty hand; minecraft:damage adds to it
     float weaponBaseDamage(const ItemStack &weapon, const ItemData *data) {
+        const float unarmed = unarmedDamage();
         if (data != nullptr && data->mAttackDamage > 0)
-            return (float) data->mAttackDamage;
+            return unarmed + (float) data->mAttackDamage - VANILLA_UNARMED_DAMAGE;
         const CustomItemDefinition *custom = weapon.isAir() || weapon.mDefinition == nullptr
                                                      ? nullptr
                                                      : CustomContentRegistry::getInstance().findItem(
                                                                weapon.mDefinition->getIdentifier());
-        return custom == nullptr ? 1.0f : 1.0f + (float) custom->mDamage;
+        return custom == nullptr ? unarmed : unarmed + (float) custom->mDamage;
     }
 
     const char *TAG_POS = "Pos";
@@ -131,14 +155,11 @@ namespace {
 
     constexpr float MAX_REACH = 8.0f;
     constexpr float FACING_MIN_DISTANCE = 1.0e-4f;
-    constexpr const char *PLAYER_IDENTIFIER = "minecraft:player";
 
-    // minecraft:exhaustion_values, a behavior pack's player.json included
+    // minecraft:exhaustion_values
     ExhaustionComponent exhaustionCosts() {
         ExhaustionComponent costs;
-        const json::Value *definition = EntityDefinitions::find(PLAYER_IDENTIFIER);
-        const json::Value *components = definition == nullptr ? nullptr : definition->get("components");
-        const json::Value *values = components == nullptr ? nullptr : components->get("minecraft:exhaustion_values");
+        const json::Value *values = definitionComponent("minecraft:exhaustion_values");
         if (values == nullptr)
             return costs;
 
@@ -267,6 +288,25 @@ int ServerPlayer::getArmorFireProtection() const {
     for (int slot = 0; slot < PlayerInventory::ARMOR_SIZE; ++slot)
         levels += ItemEnchantments::getLevel(getInventory().getArmor(slot), EnchantmentIds::FIRE_PROTECTION);
     return levels;
+}
+
+ActorAttributes ServerPlayer::createDefinitionAttributes() {
+    ActorAttributes attributes = ActorAttributes::createPlayerDefaults();
+    for (const std::string &name: ATTRIBUTE_COMPONENTS) {
+        const json::Value *component = definitionComponent(name);
+        if (component == nullptr)
+            continue;
+
+        const auto read = [component](const char *key, float fallback) {
+            const json::Value *value = component->get(key);
+            return value == nullptr ? fallback : (float) value->number(fallback);
+        };
+        const float value = read("value", attributes.getDefault(name));
+        // a health without a max is full at its value, as the llama's is
+        const float maximum = name == HEALTH_ATTRIBUTE ? value : std::max(attributes.getMaximum(name), value);
+        attributes.define(name, read("min", attributes.getMinimum(name)), read("max", maximum), value);
+    }
+    return attributes;
 }
 
 const std::vector<ActorPropertyDescription> *ServerPlayer::getPropertySchema() {
@@ -1316,7 +1356,7 @@ void ServerPlayer::loadNbt(const Tag &data, const PacketCodecContext &context) {
 
     setDimension(Dimension::fromId(data.getInt("DimensionId", 0)));
 
-    const float storedHealth = data.getFloat(TAG_HEALTH, 20.0f);
+    const float storedHealth = data.getFloat(TAG_HEALTH, getHealth());
     getAttributes().set("minecraft:health", storedHealth);
     setAirSupply(std::clamp(data.getInt(TAG_AIR, MAX_AIR_SUPPLY), -20, MAX_AIR_SUPPLY));
     setGameType(data.getInt(TAG_GAME_MODE, getGameType()));

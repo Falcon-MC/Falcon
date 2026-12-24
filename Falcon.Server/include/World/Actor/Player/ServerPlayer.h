@@ -801,6 +801,9 @@ public:
         return mPropertyComponent->mValues;
     }
 
+    // the attributes a player starts with, as a behavior pack's player.json sets them
+    static ActorAttributes createDefinitionAttributes();
+
     // a behavior pack's player.json replaces the vanilla properties
     static const std::vector<ActorPropertyDescription> *getPropertySchema();
 
