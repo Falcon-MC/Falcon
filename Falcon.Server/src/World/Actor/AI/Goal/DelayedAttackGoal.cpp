@@ -68,7 +68,7 @@ void DelayedAttackGoal::_tryAttack(ServerNetworkHandler &owner, MobActor &mob, A
 
     const bool canHit = inReach && mob.canSee(owner, target);
     if (canHit && !_swinging(mob) && mSwingTicks == mAttackDuration) {
-        owner.playLevelSound(owner.getLevelFor(mob), SWING_SOUND, mob.getPosition());
+        owner.playLevelSound(owner.getLevelFor(mob), SWING_SOUND, mob.getPosition(), mob.getTypeId());
         _setSwinging(owner, mob, true);
     }
     if (!_swinging(mob))
