@@ -2070,6 +2070,7 @@ bool MobActor::_tryNameTag(ServerNetworkHandler &owner, ServerPlayer &player, co
     setNameTag(name);
     owner.sendActorNameTag(*this);
     _setFlag(owner, ActorFlag::CanShowName, true);
+    setPersistent(true);
 
     // a matching name action fires its event; any other name fires default_trigger
     const json::Value *trigger = nameable->get("default_trigger");
@@ -3177,6 +3178,19 @@ ActorSize MobActor::_resolveDefinitionSize(const ActorSize &fallback) const {
     mBoxData->mWidth = size == nullptr ? fallback.mWidth : size->mWidth.value_or(fallback.mWidth);
     mBoxData->mHeight = size == nullptr ? fallback.mHeight : size->mHeight.value_or(fallback.mHeight);
     mBoxData->mScale = value == nullptr ? 1.0f : value->mValue.value_or(1.0f);
+    // worked out again when the groups change, not as the mob grows: the game does the same
+    const auto *byAge = findActive(ComponentId::ScaleByAge);
+    const auto *ageable = findActive(ComponentId::Ageable);
+    const auto *scales = byAge == nullptr ? nullptr : std::get_if<EntityDefinitions::NumericValue>(&byAge->mFields);
+    const auto *growth = ageable == nullptr ? nullptr : std::get_if<EntityDefinitions::Ageable>(&ageable->mFields);
+    if (scales != nullptr && growth != nullptr) {
+        const float start = scales->mMinimum.value_or(1.0f);
+        const float end = scales->mMaximum.value_or(1.0f);
+        const float grown = growth->mDurationTicks <= 0.0f
+                                    ? 0.0f
+                                    : std::clamp((float) mAgeableComponent->mAgeTicks / growth->mDurationTicks, 0.0f, 1.0f);
+        mBoxData->mScale = start + (end - start) * grown;
+    }
     return ActorSize{std::max(MINIMUM_BOX_SIDE, mBoxData->mWidth * mBoxData->mScale),
                      std::max(MINIMUM_BOX_SIDE, mBoxData->mHeight * mBoxData->mScale)};
 }
@@ -3254,6 +3268,15 @@ void MobActor::_appendDefinitionData(EntityDataMap &metadata) const {
         entry.mId = ActorFlags::OWNER_DATA_ID;
         entry.mFormat = EntityDataFormat::Long;
         entry.mLongValue = mOwnerId;
+        metadata.mEntries.push_back(entry);
+    }
+
+    const json::Value *nameable = getComponent(NAMEABLE_COMPONENT);
+    if (const json::Value *shown = nameable == nullptr ? nullptr : nameable->get("always_show")) {
+        EntityDataEntry entry;
+        entry.mId = ActorFlags::ALWAYS_SHOW_NAME_TAG_DATA_ID;
+        entry.mFormat = EntityDataFormat::Byte;
+        entry.mByteValue = shown->boolean(false) ? 1 : 0;
         metadata.mEntries.push_back(entry);
     }
 }

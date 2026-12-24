@@ -714,7 +714,7 @@ Matches Falcon state:
 | `TransformationComponent` | ai | `minecraft:transformation` [J] | `MobActor::mTransformationTicks`, `mTransformed` | to create |
 | `VisibilityCacheComponent` | ai | line of sight cache [N] | `MobActor::mSightCache` | to create |
 | `WitherBossPreAIStepResultComponent` | ai | per tick: wither state before the AI step; removed at the end of the tick [C] | `WitherActor` | to create |
-| `ScaleByAgeComponent` | collision | `minecraft:scale_by_age` [J] | `MobActor::mScale` | to create |
+| `ScaleByAgeComponent` | collision | `minecraft:scale_by_age`: the scales at birth and once grown; the scale in between is worked out when the definition is applied, not as the mob grows [C] | `ScaleByAge` of the active groups, read by `MobActor::_resolveDefinitionSize` | not needed: the compiled definition holds it |
 | `SubBBsComponent` | collision | extra boxes (ender dragon parts) [N] | `EnderDragon` | to create |
 | `ActorDiedComponent` | combat | per tick: died this tick; removed at the end of the tick [C] | death handling in `ServerNetworkHandlerHealth.cpp` | to create |
 | `ActorIsKnockedBackOnDeathFlagComponent` | combat | flag: the hit that took the last health pushed the actor: its body is not immobile and keeps its motion [C] | the same flag, set by `Actor::knockBack`, read by `Actor::isKnockedBackOnDeath` | same name |
@@ -746,7 +746,7 @@ Matches Falcon state:
 | `EntityArmorEquipmentSlotMappingComponent` | equipment | how armor slots map to equipment slots (body slot) [N] | `MobActor::_isBodySlot` | to create |
 | `OnEquipmentChangedComponent` | equipment | `minecraft:on_equipment_changed`: the event when equipment changes [J] | `MobEquipmentChangedComponent::mItems` | rename from `MobEquipmentChangedComponent` |
 | `SlotDropChancesComponent` | equipment | equipment drop chances [N] | `MobEquipment` drop chances | to create |
-| `NameableComponent` | identity | `minecraft:nameable` [J] | `ServerActor::mNameTag` | to create |
+| `NameableComponent` | identity | `minecraft:nameable`: the name actions, whether the name always shows, whether a name tag works; naming a mob makes it persistent [C] | the definition, read by `MobActor::_tryNameTag`, and `ServerActor::mNameTag` | not needed: the definition holds it |
 | `ContainerComponent` | inventory | `minecraft:inventory` [J] | mob inventories (chested mounts, `MountInventory`) | to create |
 | `ArmorStandPoseIndexComponent` | kind | the armor stand pose [N] | `ArmorStand` actor class | to create |
 | `HangingActorFlagComponent` | kind | flag: hanging actor [N] | `PaintingActor` | to create |
