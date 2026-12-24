@@ -199,6 +199,42 @@ namespace {
         return true;
     }
 
+    // each member is a material, or the name of the one a face borrows
+    void readMaterialInstances(const json::Value &instances, CustomBlockDefinition &definition) {
+        definition.mMaterials.clear();
+        definition.mMaterialMappings.clear();
+        for (const std::string &name: instances.mKeys) {
+            const json::Value *instance = instances.get(name);
+            if (instance == nullptr)
+                continue;
+            if (instance->isString()) {
+                definition.mMaterialMappings.emplace_back(name, instance->mString);
+                continue;
+            }
+            if (!instance->isObject())
+                continue;
+
+            CustomBlockMaterial material;
+            material.mName = name;
+            material.mTexture = definition.mTexture;
+            if (const json::Value *texture = instance->get("texture"); texture != nullptr)
+                material.mTexture = texture->string(material.mTexture);
+            if (const json::Value *method = instance->get("render_method"); method != nullptr)
+                material.mRenderMethod = method->string(material.mRenderMethod);
+            if (const json::Value *tint = instance->get("tint_method"); tint != nullptr)
+                material.mTintMethod = tint->string(material.mTintMethod);
+            // a boolean, or the exponent itself
+            if (const json::Value *occlusion = instance->get("ambient_occlusion"); occlusion != nullptr)
+                material.mAmbientOcclusion =
+                        occlusion->isNumber() ? (float) occlusion->mNumber : (occlusion->boolean(true) ? 1.0f : 0.0f);
+            if (const json::Value *dimming = instance->get("face_dimming"); dimming != nullptr)
+                material.mFaceDimming = dimming->boolean(true);
+            if (const json::Value *isotropic = instance->get("isotropic"); isotropic != nullptr)
+                material.mIsotropic = isotropic->boolean(false);
+            definition.mMaterials.push_back(std::move(material));
+        }
+    }
+
     // the components the client draws and collides with; the block's own, then each permutation's over them
     void applyBlockComponents(const json::Value &components, CustomBlockDefinition &definition) {
         const json::Value *destructible = components.get("minecraft:destructible_by_mining");
@@ -247,17 +283,8 @@ namespace {
         }
 
         const json::Value *material = components.get("minecraft:material_instances");
-        if (material != nullptr && material->isObject()) {
-            const json::Value *instance = material->get("*");
-            if (instance == nullptr)
-                instance = material->get("up");
-            if (instance != nullptr && instance->isObject()) {
-                if (instance->get("texture") != nullptr)
-                    definition.mTexture = instance->get("texture")->string(definition.mTexture);
-                if (instance->get("render_method") != nullptr)
-                    definition.mRenderMethod = instance->get("render_method")->string(definition.mRenderMethod);
-            }
-        }
+        if (material != nullptr && material->isObject())
+            readMaterialInstances(*material, definition);
 
         parseBox(components.get("minecraft:collision_box"), definition.mCollision, definition.mVoxelShapeCollision);
         parseBox(components.get("minecraft:selection_box"), definition.mSelection, false);
@@ -1891,20 +1918,36 @@ namespace {
         return geometry;
     }
 
-    Tag materialInstancesComponent(const CustomBlockDefinition &block) {
-        Tag instance = Tag::ofCompound();
-        instance.putFloat("ambient_occlusion", 1.0f);
-        instance.putByte("packed_bools", 1);
-        instance.putByte("isotropic", 0);
-        instance.putString("render_method", block.mRenderMethod);
-        instance.putString("texture", block.mTexture);
-        instance.putString("tint_method", "none");
+    Tag materialComponent(const CustomBlockMaterial &material) {
+        const int8_t FACE_DIMMING = 1 << 0;
+        const int8_t ISOTROPIC = 1 << 1;
 
+        Tag instance = Tag::ofCompound();
+        instance.putFloat("ambient_occlusion", material.mAmbientOcclusion);
+        instance.putByte("packed_bools", (int8_t) ((material.mFaceDimming ? FACE_DIMMING : 0)
+                                                   | (material.mIsotropic ? ISOTROPIC : 0)));
+        instance.putString("render_method", material.mRenderMethod);
+        instance.putString("texture", material.mTexture);
+        instance.putString("tint_method", material.mTintMethod);
+        return instance;
+    }
+
+    Tag materialInstancesComponent(const CustomBlockDefinition &block) {
         Tag materials = Tag::ofCompound();
-        materials.put("*", instance);
+        for (const CustomBlockMaterial &material: block.mMaterials)
+            materials.put(material.mName, materialComponent(material));
+        if (block.mMaterials.empty()) {
+            CustomBlockMaterial material;
+            material.mTexture = block.mTexture;
+            materials.put(material.mName, materialComponent(material));
+        }
+
+        Tag mappings = Tag::ofCompound();
+        for (const auto &[face, name]: block.mMaterialMappings)
+            mappings.putString(face, name);
 
         Tag component = Tag::ofCompound();
-        component.put("mappings", Tag::ofCompound());
+        component.put("mappings", mappings);
         component.put("materials", materials);
         return component;
     }
