@@ -8,6 +8,10 @@ public:
 
     static bool matches(const std::string &identifier);
 
+    // up to its full height at once
+    bool onFertilizedBy(ServerNetworkHandler &owner, Level &level, const Vector3i &position, const BlockState &state,
+                        ServerPlayer *player, bool rapid) const override;
+
     void onRandomTick(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                       const BlockState &state) const override;
 

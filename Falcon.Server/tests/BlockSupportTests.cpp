@@ -5,6 +5,7 @@
 #include "Protocol/Types/StartGameTypes.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/ActorAttributes.h"
+#include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Inventory/PlayerInventory.h"
@@ -316,6 +317,7 @@ int main() {
     try {
         std::filesystem::create_directories(directory);
         ServerPaths::setRoot(directory);
+        EntityDefinitions::initialize();
         Arena arena;
         attached(arena);
         heldByNothing(arena);
