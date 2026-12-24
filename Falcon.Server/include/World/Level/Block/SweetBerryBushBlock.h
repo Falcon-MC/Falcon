@@ -20,10 +20,6 @@ public:
 
     bool getStuckMultiplier(const Actor &actor, Vector3f &multiplier) const override;
 
-    PathHazard getPathHazard() const override {
-        return PathHazard::Damaging;
-    }
-
     bool hearsActorsInside() const override {
         return true;
     }

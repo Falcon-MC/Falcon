@@ -8,10 +8,6 @@ public:
 
     static bool matches(const std::string &identifier);
 
-    PathHazard getPathHazard() const override {
-        return PathHazard::Damaging;
-    }
-
     void onRandomTick(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                       const BlockState &state) const override;
 

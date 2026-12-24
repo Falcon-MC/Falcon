@@ -232,6 +232,7 @@ namespace {
             }
         }
         MobActor &dolphin = arena.spawn("minecraft:dolphin", Vector3f(1.5f, 100.0f, 1.5f));
+        dolphin.getNavigation().setOptions(PathOptions::read(dolphin));
         SwimUpForBreathGoal goal(dolphin.getMovementSpeed() * 1.4f, 4, 16, LiquidMaterial::Water);
         require(!goal.canUse(arena.mOwner, dolphin), "a dolphin with full supply tried to surface");
         dolphin.setAirSupply(150);
@@ -985,8 +986,8 @@ namespace {
             arena.mLevel->dropChunk(chunkX, 0);
             arena.mLevel->insertChunk(LevelChunk(chunkX, 0)).setPopulated(true);
         }
-        // a water tube three blocks across: each step down its middle opens nine new nodes, 130 steps over a
-        // thousand
+        // a water tube three blocks across: each step down its middle opens seven new nodes, 130 steps over nine
+        // hundred
         for (int32_t x = -1; x <= 135; ++x) {
             for (int32_t y = 99; y <= 101; ++y) {
                 for (int32_t z = 1; z <= 3; ++z)
@@ -996,12 +997,13 @@ namespace {
 
         MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 2.5f));
         PathOptions swim;
-        swim.mMode = NavigationMode::Swim;
+        swim.mCanWalk = false;
+        swim.mCanSwim = true;
         Path path;
         require(PathFinder::get().findPath(*arena.mLevel, cow, ActorSize{0.5f, 0.5f}, Vector3f(130.5f, 100.0f, 2.5f),
                                            swim, PathFinder::Limits(), path)
                         && path.reachesTarget(),
-                "a search dropped the nodes it reached past a thousand");
+                "a search dropped the nodes it reached past nine hundred");
     }
 
     void pathSearchHeadsForTheTarget(const std::filesystem::path &directory) {
@@ -1019,7 +1021,7 @@ namespace {
             arena.mLevel->setBlockState(x, 99, 0, BlockState("minecraft:stone"));
         arena.mLevel->setBlockState(100, 99, 1, BlockState("minecraft:stone"));
 
-        // the game's weighted estimate pops 105 nodes, the near side of the corridor then the lane; an exact
+        // the game's weighted estimate pops 101 nodes, the near side of the corridor then the lane; an exact
         // estimate pops the whole far side of the corridor first and runs out of nodes
         MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 1.5f));
         Path path;
@@ -1027,6 +1029,114 @@ namespace {
                                            PathOptions(), PathFinder::Limits(), path)
                         && path.reachesTarget(),
                 "a search widened around a dead end instead of heading for the target");
+    }
+
+    // a lane of stone one block wide along z 1, its surface at y 100
+    void layLane(Arena &arena, int32_t length) {
+        for (int32_t x = 0; x < length; ++x)
+            arena.mLevel->setBlockState(x, 99, 1, BlockState("minecraft:stone"));
+    }
+
+    bool reaches(Arena &arena, const MobActor &mob, const Vector3f &target, const PathOptions &options, Path &path) {
+        return PathFinder::get().findPath(*arena.mLevel, mob, mob.getSize(), target, options, PathFinder::Limits(), path)
+               && path.reachesTarget();
+    }
+
+    void pathsHoldEveryNode(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        layLane(arena, 7);
+        arena.mLevel->setBlockState(3, 100, 1, BlockState("minecraft:smooth_stone_slab"));
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(1.5f, 100.0f, 1.5f));
+        Path path;
+        require(reaches(arena, cow, Vector3f(5.5f, 100.0f, 1.5f), PathOptions(), path), "a slab stopped a cow");
+        // the start and the slab's own block among them, in no straight line cut short
+        require(path.size() == 5, "a path does not hold each of its five nodes");
+        for (size_t index = 0; index < path.size(); ++index)
+            require(path.at(index) == Vector3f(1.5f + (float) index, 100.0f, 1.5f)
+                            && (index == 0 || path.getType(index) == PathNodeType::Ground),
+                    "a node is not the block the mob stands in");
+    }
+
+    void wideMobsWalkBetweenTheirBlocks(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 0; x <= 8; ++x) {
+            for (int32_t z = 0; z <= 4; ++z)
+                arena.mLevel->setBlockState(x, 99, z, BlockState("minecraft:stone"));
+        }
+        // 1.4 wide: two blocks across, a node is the low corner of them
+        MobActor &golem = arena.spawn("minecraft:iron_golem", Vector3f(2.0f, 100.0f, 2.0f));
+        Path path;
+        require(reaches(arena, golem, Vector3f(6.5f, 100.0f, 2.5f), PathOptions(), path), "a golem found no way");
+        require(path.at(0) == Vector3f(2.0f, 100.0f, 2.0f) && path.last() == Vector3f(7.0f, 100.0f, 3.0f),
+                "a wide mob's nodes are not the middle of the four blocks it fills");
+    }
+
+    void pathsDropThreeBlocks(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        layLane(arena, 3);
+        for (int32_t x = 3; x <= 6; ++x)
+            arena.mLevel->setBlockState(x, 96, 1, BlockState("minecraft:stone"));
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(1.5f, 100.0f, 1.5f));
+        Path path;
+        require(reaches(arena, cow, Vector3f(5.5f, 97.0f, 1.5f), PathOptions(), path), "a path refused a drop of 3");
+
+        for (int32_t x = 3; x <= 6; ++x) {
+            arena.mLevel->setBlockState(x, 96, 1, BlockState("minecraft:air"));
+            arena.mLevel->setBlockState(x, 95, 1, BlockState("minecraft:stone"));
+        }
+        require(!reaches(arena, cow, Vector3f(5.5f, 96.0f, 1.5f), PathOptions(), path), "a path took a drop of 4");
+    }
+
+    void pathsKeepOffWhatHurts(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        layLane(arena, 7);
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(1.5f, 100.0f, 1.5f));
+        MobActor &blaze = arena.spawn("minecraft:blaze", Vector3f(1.5f, 100.0f, 1.5f));
+        const Vector3f target(5.5f, 100.0f, 1.5f);
+        PathOptions careful;
+        careful.mAvoidDamageBlocks = true;
+        Path path;
+
+        // avoid_damage_blocks knows fires, not berry bushes
+        arena.mLevel->setBlockState(3, 100, 1, BlockState("minecraft:sweet_berry_bush"));
+        require(reaches(arena, cow, target, careful, path), "a berry bush stopped a careful cow");
+        arena.mLevel->setBlockState(3, 100, 1, BlockState("minecraft:fire"));
+        require(!reaches(arena, cow, target, careful, path), "a careful cow walked through fire");
+        arena.mLevel->setBlockState(3, 100, 1, BlockState("minecraft:air"));
+
+        // no mob needs the option to keep off magma, but one that does not burn walks on it
+        arena.mLevel->setBlockState(3, 99, 1, BlockState("minecraft:magma"));
+        require(!reaches(arena, cow, target, PathOptions(), path), "a cow walked over magma");
+        require(reaches(arena, blaze, target, PathOptions(), path), "magma stopped a blaze");
+    }
+
+    void pathsStopAtFences(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        layLane(arena, 7);
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(1.5f, 100.0f, 1.5f));
+        const Vector3f target(5.5f, 100.0f, 1.5f);
+        Path path;
+        arena.mLevel->setBlockState(3, 100, 1, BlockState("minecraft:stone"));
+        require(reaches(arena, cow, target, PathOptions(), path) && path.at(2) == Vector3f(3.5f, 101.0f, 1.5f),
+                "a cow did not climb over a block");
+        arena.mLevel->setBlockState(3, 100, 1, BlockState("minecraft:oak_fence"));
+        require(!reaches(arena, cow, target, PathOptions(), path) && !path.isEmpty(),
+                "a path went over a fence, or none led up to it");
+    }
+
+    void closedDoorsStopWhoCannotOpenThem(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        layLane(arena, 7);
+        // a half door alone stands closed across the lane, under a ceiling that keeps the cow from climbing over it
+        arena.mLevel->setBlockState(3, 100, 1, BlockState("minecraft:wooden_door"));
+        arena.mLevel->setBlockState(3, 102, 1, BlockState("minecraft:stone"));
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(1.5f, 100.0f, 1.5f));
+        const Vector3f target(5.5f, 100.0f, 1.5f);
+        PathOptions options;
+        Path path;
+        require(!reaches(arena, cow, target, options, path), "a cow went through a closed door");
+        options.mCanOpenDoors = true;
+        require(reaches(arena, cow, target, options, path), "a door stopped a mob whose paths go through them");
     }
 
     void frogSwallowsPrey(const std::filesystem::path &directory) {
@@ -1771,6 +1881,12 @@ int main() {
         pathSearchStopsAfterTheGamesNodeBudget(directory);
         pathSearchKeepsEveryNodeItReaches(directory);
         pathSearchHeadsForTheTarget(directory);
+        pathsHoldEveryNode(directory);
+        wideMobsWalkBetweenTheirBlocks(directory);
+        pathsDropThreeBlocks(directory);
+        pathsKeepOffWhatHurts(directory);
+        pathsStopAtFences(directory);
+        closedDoorsStopWhoCannotOpenThem(directory);
         frogBreedingEnablesEggLaying(directory);
         pandaRollsForwardInTimedBounces(directory);
         frogLaysOverSourceWater(directory);

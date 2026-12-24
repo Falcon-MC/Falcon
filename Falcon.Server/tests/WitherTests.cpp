@@ -146,7 +146,8 @@ namespace {
     // minecraft:can_fly lets its walk navigation leave the ground, and the game gives it a follow range of 70:
     // without either it never reaches the point of a dive and loses a player past 16 blocks
     void flight(WitherActor &wither) {
-        require(PathOptions::read(wither).isVolumetric(), "the wither's navigation keeps to the ground");
+        const PathOptions options = PathOptions::read(wither);
+        require(options.mCanFly && options.mCanWalk, "the wither's navigation keeps to the ground or never takes it");
         require(wither.getFollowRange() == 70.0f, "the wither's follow range is not 70");
     }
 

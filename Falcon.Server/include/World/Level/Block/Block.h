@@ -57,8 +57,6 @@ enum class PlacementMergeResult { None, Merged, Rejected };
 
 enum class BlockTraversal { None, Scaffolding, PowderSnow };
 
-enum class PathHazard { None, Damaging, Portal };
-
 class Block {
 public:
     virtual ~Block() = default;
@@ -224,11 +222,6 @@ public:
 
     virtual BlockTraversal getTraversal() const {
         return BlockTraversal::None;
-    }
-
-    // navigation options decide whether the hazard is avoided
-    virtual PathHazard getPathHazard() const {
-        return PathHazard::None;
     }
 
     virtual bool getStuckMultiplier(const Actor &actor, Vector3f &multiplier) const {
