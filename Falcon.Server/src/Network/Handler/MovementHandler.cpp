@@ -256,7 +256,7 @@ bool MovementHandler::checkLoadedGroundState(Level &level, const Vector3f &feetP
 }
 
 void MovementHandler::trackFall(ServerPlayer &player, bool wasOnGround, float climbed) {
-    if (player.isOnGround() || player.isFlying() || player.isRiding()) {
+    if (player.isOnGround() || player.isFlying() || player.isRiding() || player.hasEffect(MobEffectId::SlowFalling)) {
         player.resetFallDistance();
         return;
     }

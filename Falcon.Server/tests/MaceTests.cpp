@@ -153,6 +153,12 @@ namespace {
         MovementHandler::trackFall(player, false, 1.0f);
         require(player.getFallDistance() == 0.0f, "going up did not end the fall");
 
+        player.addEffect({MobEffectId::SlowFalling, 200, 0});
+        player.setPosition(Vector3f(0.5f, 94.0f, 0.5f));
+        MovementHandler::trackFall(player, false, -3.0f);
+        require(player.getFallDistance() == 0.0f, "falling slowly counted as a fall");
+        player.removeEffect(MobEffectId::SlowFalling);
+
         player.setFlying(true);
         player.setPosition(Vector3f(0.5f, 90.0f, 0.5f));
         MovementHandler::trackFall(player, false, -7.0f);
