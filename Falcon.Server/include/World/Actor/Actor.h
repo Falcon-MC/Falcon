@@ -403,6 +403,9 @@ public:
         mHurtTimeComponent->mHurtTime = std::max(0, ticks);
     }
 
+    // the window a hit opens, unless a listener of the damage event sets another
+    static constexpr int HIT_IMMUNITY_TICKS = 10;
+
     static constexpr int SPAWN_INVULNERABILITY_TICKS = 60;
 
     bool isSpawnInvulnerable() const {

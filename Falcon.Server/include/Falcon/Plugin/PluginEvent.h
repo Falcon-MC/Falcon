@@ -98,5 +98,7 @@ struct PluginEvent {
     // a hit: the push it gives
     float *mKnockbackHorizontal = nullptr;
     float *mKnockbackVertical = nullptr;
+    // a hit: the ticks it leaves its target immune
+    int32_t *mImmunityTicks = nullptr;
     std::shared_ptr<const ResourcePackOffer> *mResourcePackOffer = nullptr;
 };

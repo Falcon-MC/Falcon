@@ -185,7 +185,6 @@ namespace {
 
     const char *const DAMAGE_SENSOR_COMPONENT = "minecraft:damage_sensor";
     const char *const NO_CAUSE = "none";
-    const int32_t HURT_TICKS = 10;
     const char *const BODY_ROTATION_BLOCKED_COMPONENT = "minecraft:body_rotation_blocked";
     const char *const YAW_FOLLOWS_HEAD_COMPONENT = "minecraft:entity_rotation_always_follows_head";
     const char *const IS_ILLAGER_CAPTAIN_COMPONENT = "minecraft:is_illager_captain";
@@ -1015,7 +1014,13 @@ bool MobActor::onDamageRefused(ServerNetworkHandler &owner, float amount, const 
     if (!isAlive() || getNoDamageTicks() > 0)
         return false;
 
-    setNoDamageTicks(HURT_TICKS);
+    // no damage whatever the listeners ask: the sensor refused it
+    float damage = 0.0f;
+    int32_t immunityTicks = HIT_IMMUNITY_TICKS;
+    if (!owner.allowHit(*this, source, damage, immunityTicks))
+        return false;
+
+    setNoDamageTicks(immunityTicks);
     setLastDamageAmount(0.0f);
     owner.strikeThorns(*this, source);
     owner.knockBackFrom(*this, source, amount);

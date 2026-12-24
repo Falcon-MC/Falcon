@@ -417,6 +417,17 @@ namespace {
         *source->mKnockbackHorizontal = std::max(0.0f, horizontal);
         *source->mKnockbackVertical = std::max(0.0f, vertical);
     }
+
+    int32_t eventImmunityTicks(FalconEvent *target) {
+        const PluginEvent *source = event(target);
+        return source->mImmunityTicks == nullptr ? -1 : *source->mImmunityTicks;
+    }
+
+    void eventSetImmunityTicks(FalconEvent *target, int32_t ticks) {
+        PluginEvent *source = event(target);
+        if (!source->mMonitor && source->mImmunityTicks != nullptr)
+            *source->mImmunityTicks = std::max(0, ticks);
+    }
 }
 
 void PluginServerApi::fillEvents(FalconServerApi &api) {
@@ -488,4 +499,6 @@ void PluginServerApi::fillEvents(FalconServerApi &api) {
     api.eventSetKeepExperience = FALCON_API_GUARD(eventSetKeepExperience);
     api.eventKnockback = FALCON_API_GUARD(eventKnockback);
     api.eventSetKnockback = FALCON_API_GUARD(eventSetKnockback);
+    api.eventImmunityTicks = FALCON_API_GUARD_OR(eventImmunityTicks, -1);
+    api.eventSetImmunityTicks = FALCON_API_GUARD(eventSetImmunityTicks);
 }

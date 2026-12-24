@@ -36,6 +36,7 @@ void PluginBusEvents::hookActor(PluginManager &plugins, EventBus &bus) {
                 event.mTarget = damage.mDamager;
                 event.mAmount = source.mDamage;
                 event.mCause = damage.mDeathMessageKey;
+                event.mImmunityTicks = &source.mImmunityTicks;
                 if (damage.mBlock) {
                     event.mLevel = &plugins.getOwner().getLevelFor(source.mActor);
                     event.mBlockPosition = *damage.mBlock;
