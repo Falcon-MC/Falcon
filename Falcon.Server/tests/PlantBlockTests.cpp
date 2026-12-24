@@ -1,5 +1,7 @@
+#include "Network/Handler/BlockActionHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Types/ItemStack.h"
+#include "Protocol/Types/ItemUseTransaction.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/ActorAttributes.h"
@@ -50,6 +52,8 @@ namespace {
             player.setGameType((int32_t) GameType::Survival);
             // past the spawn protection
             player.setOp(true);
+            player.getInventoryManager().attach(&player, &mOwner);
+            player.getInventory().setSelectedSlot(0);
             mPlayer = &player;
         }
 
@@ -71,6 +75,19 @@ namespace {
         bool interact(const Vector3i &position) {
             const BlockState state = at(position);
             return VanillaBlocks::fromIdentifier(state.mName)->onInteract(mOwner, *mPlayer, position, state);
+        }
+
+        // the item in hand used on a face of a block
+        bool click(const Vector3i &position, int32_t face) {
+            ItemUseTransaction use;
+            use.mBlockFace = face;
+            use.mHotbarSlot = mPlayer->getInventory().getSelectedSlot();
+            use.mItemInHand = mPlayer->getInventory().getItemInHand();
+            use.mBlockPosition = position;
+            use.mPlayerPosition = mPlayer->getPosition();
+            use.mClickPosition = Vector3f(0.5f, 0.5f, 0.5f);
+            use.mClientInteractPrediction = ItemUsePredictedResult::Success;
+            return BlockActionHandler::placeBlock(mOwner, *mPlayer, use);
         }
 
         int32_t dropped(const char *identifier) {
@@ -135,6 +152,42 @@ namespace {
         }
         require(!arena.interact(vine), "a bare vine was picked");
     }
+
+    // a pad goes on top of the water that was clicked, and stays on still water or melting ice alone
+    void lilyPads(Arena &arena) {
+        arena.mPlayer->setGameType((int32_t) GameType::Creative);
+        arena.hold("minecraft:waterlily");
+        const char *const holding[] = {"minecraft:water", "minecraft:ice", "minecraft:frosted_ice"};
+        const char *const refusing[] = {"minecraft:packed_ice", "minecraft:blue_ice", "minecraft:grass_block",
+                                        "minecraft:lava"};
+        int32_t z = -2;
+        for (const char *name: holding) {
+            const Vector3i support(31, 100, z++);
+            const Vector3i pad(support.x, support.y + 1, support.z);
+            arena.mLevel->setBlock(support, arena.block(name), false);
+            require(arena.click(support, 1), std::string("no lily pad could be placed on ") + name);
+            require(arena.at(support).mName == name && arena.at(pad).mName == "minecraft:waterlily",
+                    std::string("the lily pad did not go on top of ") + name);
+        }
+        for (const char *name: refusing) {
+            const Vector3i support(31, 100, z++);
+            const Vector3i pad(support.x, support.y + 1, support.z);
+            arena.mLevel->setBlock(support, arena.block(name), false);
+            require(!arena.click(support, 1) && arena.at(pad).mName == "minecraft:air",
+                    std::string("a lily pad was placed on ") + name);
+        }
+
+        const Vector3i flowing(29, 100, -2);
+        Tag states = arena.block("minecraft:water").mStates;
+        states.putInt("liquid_depth", 3);
+        arena.mLevel->setBlock(flowing, BlockState("minecraft:water", states), false);
+        require(!arena.click(flowing, 1), "a lily pad was placed on flowing water");
+
+        const Vector3i pad(31, 101, -2);
+        arena.mLevel->setBlock(Vector3i(31, 100, -2), arena.block("minecraft:air"), true);
+        require(arena.at(pad).mName == "minecraft:air", "a lily pad stayed without its water");
+        arena.mPlayer->setGameType((int32_t) GameType::Survival);
+    }
 }
 
 int main() {
@@ -150,6 +203,7 @@ int main() {
         Arena arena;
         sweetBerries(arena);
         glowBerries(arena);
+        lilyPads(arena);
     } catch (const std::exception &error) {
         std::cout << "Plant block regression failed: " << error.what() << '\n';
         result = 1;
