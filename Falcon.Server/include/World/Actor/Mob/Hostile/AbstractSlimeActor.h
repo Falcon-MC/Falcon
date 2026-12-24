@@ -56,11 +56,25 @@ public:
 
     void loadNbt(const Tag &data) override;
 
+protected:
+    void _appendDirtyData(EntityDataMap &metadata) const override;
+
+    // the ground left, in a hop or off an edge
+    virtual void _tookOff(ServerNetworkHandler &owner);
+
 private:
+    // sent to the viewers, who squash it, stretch it and draw the splash from it
+    enum class Squish : int8_t { None = 0, Landed = 1, TookOff = 2 };
+
+    void _setSquish(Squish squish);
+
+    void _landed(ServerNetworkHandler &owner);
+
     void _split(ServerNetworkHandler &owner, Level &level);
 
     void _attackTouchingPlayers(ServerNetworkHandler &owner);
 
     int mSizeVariant = LARGE_SIZE;
     int32_t mAttackCooldown = 0;
+    Squish mSquish = Squish::None;
 };

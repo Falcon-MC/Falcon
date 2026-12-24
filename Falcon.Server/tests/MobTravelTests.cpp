@@ -193,6 +193,32 @@ namespace {
         require(horse.getPosition().y < 66.0f, "a rearing horse hung in the air");
     }
 
+    int32_t squishOf(ServerActor &actor) {
+        EntityDataMap changes;
+        actor.takeChangedData(changes);
+        for (const EntityDataEntry &entry: changes.mEntries) {
+            if (entry.mId == 24)
+                return entry.mByteValue;
+        }
+        return -1;
+    }
+
+    void tellsWhenASlimeHops() {
+        Arena arena;
+        MobActor &slime = arena.standing("minecraft:slime");
+        slime.removeBehaviors(arena.mOwner);
+        slime.setPosition(Vector3f(0.5f, 64.05f, 0.5f));
+        slime.setOnGround(false);
+        slime.tick(arena.mOwner);
+        slime.tick(arena.mOwner);
+        require(slime.isOnGround() && squishOf(slime) == 1, "a slime landed without telling its viewers");
+        slime.tick(arena.mOwner);
+        require(squishOf(slime) == -1, "a slime at rest kept telling it landed");
+        slime.setMotion(Vector3f(0.0f, 0.42f, 0.0f));
+        slime.tick(arena.mOwner);
+        require(squishOf(slime) == 2, "a slime took off without telling its viewers");
+    }
+
     // 0.8 kept and 0.02 pulled a tick: 0.1 at the end; asking to jump lifts by 0.04
     void sinksAndFloatsInWater() {
         Arena arena;
@@ -222,6 +248,7 @@ int main() {
         bouncesOnSlime();
         readsTheEnchantmentsOfItsBoots();
         holdsARearingHorse();
+        tellsWhenASlimeHops();
         sinksAndFloatsInWater();
     } catch (const std::exception &error) {
         std::clog << "Mob travel regression failed: " << error.what() << '\n';

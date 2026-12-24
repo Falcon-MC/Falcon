@@ -9,6 +9,10 @@
 
 namespace {
     constexpr int32_t ACTOR_DATA_VARIANT = 2;
+    constexpr int32_t ACTOR_DATA_SQUISH = 24;
+    constexpr const char *LANDING_SOUND = "slime_landing";
+    constexpr const char *BIG_SQUISH_SOUND = "squish.big";
+    constexpr const char *SMALL_SQUISH_SOUND = "squish.small";
     constexpr const char *TAG_VARIANT = "Variant";
     constexpr int32_t ATTACK_COOLDOWN_TICKS = 10;
     constexpr float ATTACK_RANGE = 0.15f;
@@ -87,8 +91,33 @@ void AbstractSlimeActor::_split(ServerNetworkHandler &owner, Level &level) {
     }
 }
 
+void AbstractSlimeActor::_setSquish(Squish squish) {
+    if (mSquish == squish)
+        return;
+    mSquish = squish;
+    markDataDirty(ACTOR_DATA_SQUISH);
+}
+
+void AbstractSlimeActor::_landed(ServerNetworkHandler &owner) {
+    _setSquish(Squish::Landed);
+    owner.playLevelSound(owner.getLevelFor(*this), LANDING_SOUND, getPosition(), getTypeId());
+}
+
+void AbstractSlimeActor::_tookOff(ServerNetworkHandler &owner) {
+    _setSquish(Squish::TookOff);
+    owner.playLevelSound(owner.getLevelFor(*this), mSizeVariant >= MEDIUM_SIZE ? BIG_SQUISH_SOUND : SMALL_SQUISH_SOUND,
+                         getPosition(), getTypeId());
+}
+
 void AbstractSlimeActor::tick(ServerNetworkHandler &owner) {
+    const bool wasOnGround = isOnGround();
     HostileActor::tick(owner);
+    if (isAlive() && isOnGround() != wasOnGround) {
+        if (wasOnGround)
+            _tookOff(owner);
+        else
+            _landed(owner);
+    }
 
     if (mAttackCooldown > 0)
         --mAttackCooldown;
@@ -129,6 +158,18 @@ void AbstractSlimeActor::fillSpawnMetadata(EntityDataMap &metadata) const {
     HostileActor::fillSpawnMetadata(metadata);
 
     pushEntry(metadata, ACTOR_DATA_VARIANT, (int32_t) mSizeVariant);
+}
+
+void AbstractSlimeActor::_appendDirtyData(EntityDataMap &metadata) const {
+    HostileActor::_appendDirtyData(metadata);
+    if (!_isDataDirty(ACTOR_DATA_SQUISH))
+        return;
+
+    EntityDataEntry entry;
+    entry.mId = ACTOR_DATA_SQUISH;
+    entry.mFormat = EntityDataFormat::Byte;
+    entry.mByteValue = (int8_t) mSquish;
+    metadata.mEntries.push_back(entry);
 }
 
 Tag AbstractSlimeActor::saveNbt() const {

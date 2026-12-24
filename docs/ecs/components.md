@@ -567,7 +567,7 @@ Nothing in Falcon yet:
   - `IsNearDolphinsFlagComponent`: flag: near dolphins [N]. To create.
   - `ItemUseSlowdownModifierComponent`: per tick: slowdown while using an item; removed at the end of the tick [C]. To create.
   - `JumpFromGroundRequestComponent`: per tick: jump from the ground; removed at the end of the tick [C]. To create.
-  - `LavaSlimeJumpRequestComponent`: per tick: magma cube jump; removed at the end of the tick [C]. To create.
+  - `LavaSlimeJumpRequestComponent`: per tick: jump of a magma cube, 0.42 and 0.1 per size; removed at the end of the tick [C]. Not needed: `MobActor::getJumpPower` gives each kind its power.
   - `LevitateTravelFlagComponent`: flag: levitating travel this tick [N]. To create.
   - `MobAllowStandSlidingFlagComponent`: flag: may slide while standing [N]. To create.
   - `MobIsImmobileFlagComponent`: per tick: no health, held still, or a horse that rears; its jump, wish and motion are cleared and it does not travel; removed at the end of the tick [C]. Not needed: `MobActor::isImmobile`, asked by the travel.
@@ -580,7 +580,7 @@ Nothing in Falcon yet:
   - `ScanForDolphinTimerComponent`: timer of the dolphin scan [N]. To create.
   - `SkipAiStepComponent`: per tick: skip the AI step; removed at the end of the tick [C]. To create.
   - `SkipMobTravelComponent`: per tick: skip the mob travel; removed at the end of the tick [C]. To create.
-  - `SlimeWasOnGroundPreNormalTickComponent`: per tick: slime on the ground before the tick; removed at the end of the tick [C]. To create.
+  - `SlimeWasOnGroundPreNormalTickComponent`: per tick: whether a slime stood on the ground before its tick, to tell its landings and its hops; removed at the end of the tick [C]. Not needed: `AbstractSlimeActor::tick` compares before and after.
   - `SoulSpeedEnchantFlagComponent`: flag: boots with soul speed: soul sand does not slow the walk, and it adds to the movement attribute there [C]. Not needed: the travel looks at the boots.
   - `SquidJumpRequestComponent`: per tick: jump of a squid, power 0.2; removed at the end of the tick [C]. Not needed: `MobActor::getJumpPower` gives each kind its power, and no goal makes a squid jump.
   - `StandOnOtherBlockFlagComponent`: per tick: standing on another block; removed at the end of the tick [C]. To create.

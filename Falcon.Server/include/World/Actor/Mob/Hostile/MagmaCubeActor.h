@@ -23,4 +23,7 @@ public:
     }
 
     const LootTable *getLootTable() const override;
+
+protected:
+    void _tookOff(ServerNetworkHandler &owner) override;
 };
