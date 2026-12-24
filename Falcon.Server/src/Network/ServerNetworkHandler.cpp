@@ -3007,7 +3007,22 @@ namespace {
         return data;
     }
 
-    void putPickedItem(ServerPlayer &player, ItemStack item, int hotbarSlot) {
+    // the held slot when it is empty, else the first empty one of the hotbar slots the client shows, else the held one
+    int pickSlotOf(const PlayerInventory &inventory, int shownSlots) {
+        const int held = inventory.getSelectedSlot();
+        if (inventory.getItem(held).isAir())
+            return held;
+
+        const int slots = shownSlots > 0 && shownSlots < PlayerInventory::HOTBAR_SIZE ? shownSlots
+                                                                                      : PlayerInventory::HOTBAR_SIZE;
+        for (int slot = 0; slot < slots; ++slot) {
+            if (inventory.getItem(slot).isAir())
+                return slot;
+        }
+        return held;
+    }
+
+    void putPickedItem(ServerPlayer &player, ItemStack item, int shownSlots) {
         if (item.isAir() || item.mCount <= 0)
             return;
 
@@ -3025,12 +3040,14 @@ namespace {
                 inventory.setSelectedSlot(existingSlot);
                 player.getInventoryManager().syncSelectedHotbarSlot();
             } else {
-                const int selectedSlot = inventory.getSelectedSlot();
-                ItemStack held = inventory.getItem(selectedSlot);
-                inventory.setItem(selectedSlot, inventory.getItem(existingSlot));
-                inventory.setItem(existingSlot, std::move(held));
-                player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, selectedSlot);
+                const int slot = pickSlotOf(inventory, shownSlots);
+                ItemStack replaced = inventory.getItem(slot);
+                inventory.setItem(slot, inventory.getItem(existingSlot));
+                inventory.setItem(existingSlot, std::move(replaced));
+                inventory.setSelectedSlot(slot);
+                player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, slot);
                 player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, existingSlot);
+                player.getInventoryManager().syncSelectedHotbarSlot();
             }
             return;
         }
@@ -3038,9 +3055,7 @@ namespace {
         if (!player.isCreative())
             return;
 
-        const int slot = hotbarSlot >= 0 && hotbarSlot < PlayerInventory::HOTBAR_SIZE ? hotbarSlot
-                                                                                      : inventory.getSelectedSlot();
-
+        const int slot = pickSlotOf(inventory, shownSlots);
         item.mCount = 1;
         inventory.setItem(slot, std::move(item));
         inventory.setSelectedSlot(slot);
@@ -3049,8 +3064,8 @@ namespace {
     }
 }
 
-void ServerNetworkHandler::pickItem(ServerPlayer &player, ItemStack item, int hotbarSlot) {
-    putPickedItem(player, std::move(item), hotbarSlot);
+void ServerNetworkHandler::pickItem(ServerPlayer &player, ItemStack item, int shownSlots) {
+    putPickedItem(player, std::move(item), shownSlots);
 }
 
 void ServerNetworkHandler::handle(const NetworkIdentifier &id, const BlockActorDataPacket &packet) {
@@ -3182,7 +3197,7 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const BlockPickRe
         if (event.isCancelled())
             return;
     }
-    putPickedItem(*player, std::move(picked), packet.mHotbarSlot);
+    putPickedItem(*player, std::move(picked), packet.mMaxSlots);
 }
 
 void ServerNetworkHandler::handle(const NetworkIdentifier &id, const ActorPickRequestPacket &packet) {
@@ -3224,7 +3239,7 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const ActorPickRe
         if (event.isCancelled())
             return;
     }
-    putPickedItem(*player, std::move(picked), packet.mHotbarSlot);
+    putPickedItem(*player, std::move(picked), packet.mMaxSlots);
 }
 
 ItemActor *ServerNetworkHandler::dropItem(Level &level, Vector3f position, const ItemStack &item,

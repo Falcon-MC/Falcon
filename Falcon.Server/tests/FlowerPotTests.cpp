@@ -30,7 +30,7 @@ public:
         BlockPickRequestPacket packet;
         packet.mBlockPosition = position;
         packet.mAddUserData = false;
-        packet.mHotbarSlot = 0;
+        packet.mMaxSlots = 9;
         owner.handle(player.getNetworkIdentifier(), packet);
     }
 };
