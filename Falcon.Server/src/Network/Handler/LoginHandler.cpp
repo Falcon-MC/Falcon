@@ -999,8 +999,14 @@ void LoginHandler::sendItemComponents(ServerNetworkHandler &owner, ServerPlayer 
                     entry.mComponentBased = definition->isComponentBased();
 
                     const ItemNetworkIdEntry *source = ItemNetworkIdTable::find(definition->getIdentifier());
-                    entry.mItemVersion = source != nullptr ? source->mVersion
-                                                           : (definition->isComponentBased() ? 1 : 0);
+                    // 0 for an item of the game's code, 1 for one made of components, 2 for the item of a block
+                    if (source != nullptr)
+                        entry.mItemVersion = source->mVersion;
+                    else if (definition->isComponentBased())
+                        entry.mItemVersion = 1;
+                    else
+                        entry.mItemVersion =
+                                CustomContentRegistry::getInstance().findBlock(entry.mIdentifier) != nullptr ? 2 : 0;
 
                     entry.mComponentData = definition->getComponentData();
                     components.mEntries.push_back(entry);

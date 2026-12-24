@@ -1784,7 +1784,6 @@ void CustomContentRegistry::_registerBlock(const CustomBlockDefinition &block, I
 
     CustomBlockDefinition stored = block;
     stored.mVanillaBlockId = mNextBlockRuntimeId++;
-    stored.mItemNetworkId = mNextItemNetworkId++;
     const Tag states = defaultStatesOf(stored);
     stored.mNetworkHash = BlockStateHasher::hash(stored.mIdentifier, states);
     if (stored.mNeighborDirections != 0)
@@ -1798,41 +1797,12 @@ void CustomContentRegistry::_registerBlock(const CustomBlockDefinition &block, I
                     stored.mIdentifier, BlockStateHasher::hash(stored.mIdentifier, permutation), permutation));
     }
 
-    int32_t blockCategoryId = 1;
-    if (stored.mMenuCategory == "nature")
-        blockCategoryId = 2;
-    else if (stored.mMenuCategory == "equipment")
-        blockCategoryId = 3;
-    else if (stored.mMenuCategory == "items")
-        blockCategoryId = 4;
-
-    Tag blockItemProperties = Tag::ofCompound();
-    blockItemProperties.putInt("creative_category", blockCategoryId);
-    blockItemProperties.putString("creative_group", stored.mCreativeGroup);
-    blockItemProperties.putByte("hidden_in_commands", HIDDEN_IN_COMMANDS_DEFAULT);
-    blockItemProperties.putBool("allow_off_hand", false);
-    blockItemProperties.putBool("can_destroy_in_creative", true);
-    blockItemProperties.putInt("frame_count", 1);
-    blockItemProperties.putBool("hand_equipped", false);
-    blockItemProperties.putInt("max_stack_size", 64);
-    blockItemProperties.putFloat("mining_speed", 1.0f);
-    blockItemProperties.putBool("should_despawn", true);
-    blockItemProperties.putBool("stacked_by_data", false);
-
-    Tag blockComponents = Tag::ofCompound();
-    blockComponents.put("item_properties", blockItemProperties);
-
-    Tag blockDisplayName = Tag::ofCompound();
-    blockDisplayName.putString("value", stored.mDisplayName);
-    blockComponents.put("minecraft:display_name", blockDisplayName);
-
-    Tag blockItemData = Tag::ofCompound();
-    blockItemData.putString("name", stored.mIdentifier);
-    blockItemData.putInt("id", stored.mItemNetworkId);
-    blockItemData.put("components", blockComponents);
-
-    items.registerDefinition(
-            std::make_shared<ItemDefinition>(stored.mIdentifier, stored.mItemNetworkId, true, blockItemData));
+    // the client makes the item of each block itself, under this id, and draws the block as its icon: the entry only
+    // names it. A pack item of the same name takes its place
+    const int32_t BLOCK_ITEM_ID_BASE = 255;
+    if (items.getDefinition(stored.mIdentifier) == nullptr)
+        items.registerDefinition(std::make_shared<ItemDefinition>(
+                stored.mIdentifier, BLOCK_ITEM_ID_BASE - stored.mVanillaBlockId, false, Tag::ofCompound()));
 
     BlockPropertyData property;
     property.mName = stored.mIdentifier;
