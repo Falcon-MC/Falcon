@@ -42,6 +42,7 @@
 #include "World/Actor/Mob/Passive/FoxActor.h"
 #include "World/Actor/Mob/Passive/CowActor.h"
 #include "World/Actor/AI/Goal/SearchAndDigGoal.h"
+#include "World/Actor/Movement/ActorMovementSystem.h"
 #include "World/Actor/Movement/Systems/BlockClimberSystem.h"
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/MobEffect.h"
@@ -1825,6 +1826,21 @@ namespace {
         require(!cow.getFlags().get(ActorFlag::Moving), "a cow that stopped still counts as moving");
     }
 
+    void mobsWaitForTheirChunk(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 0.5f));
+        const Vector3f away(4000.5f, 100.0f, 4000.5f);
+        require(!arena.mLevel->isChunkResident(250, 250), "the chunk far away is loaded");
+        cow.setPosition(away);
+        cow.setOnGround(false);
+        ActorMovementSystem::tick(arena.mOwner, cow);
+        require(cow.getPosition() == away, "a mob fell through a chunk that is not loaded");
+        cow.setPosition(Vector3f(0.5f, 100.0f, 0.5f));
+        cow.setMotion(Vector3f(0.0f, -0.5f, 0.0f));
+        ActorMovementSystem::tick(arena.mOwner, cow);
+        require(cow.getPosition().y < 100.0f, "a mob in a loaded chunk did not fall");
+    }
+
     void changedAttributesAreOwed(const std::filesystem::path &directory) {
         Arena arena(directory);
         MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 0.5f));
@@ -2075,6 +2091,7 @@ int main() {
         smallMovesWait(directory);
         portalsWaitForPlayersOnly(directory);
         changedAttributesAreOwed(directory);
+        mobsWaitForTheirChunk(directory);
         entitySpawnCountdownFollowsTheActor(directory);
         std::cout << "mob component checks passed\n";
     } catch (const std::exception &error) {

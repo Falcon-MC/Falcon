@@ -49,6 +49,12 @@ void ActorMovementSystem::tick(ServerNetworkHandler &owner, ServerActor &actor) 
 
 void ActorMovementSystem::_travelMob(ServerNetworkHandler &owner, MobActor &mob) {
     const PhysicsComponent physics = mob.getPhysics();
+    // the game leaves out an actor whose chunk is not loaded: there is nothing to stand on yet
+    const Vector3f &at = mob.getPosition();
+    if (physics.mHasCollision
+        && !owner.getLevelFor(mob).isChunkResident((int32_t) std::floor(at.x) >> 4, (int32_t) std::floor(at.z) >> 4))
+        return;
+
     // a push callback can move the mob: where it stands is read after it
     if (physics.mPushable && !owner._queuePostMoveMobPush(mob)) {
         const Vector3f push = ActorPushSystem::computePush(owner, mob, mob.getMotion());

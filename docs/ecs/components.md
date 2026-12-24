@@ -432,7 +432,7 @@ Nothing in Falcon yet:
 - **world**
   - `DimensionBoundComponent`: `minecraft:dimension_bound`: flag, the actor stays in its dimension [C]. In Falcon: the definition, asked by `changeActorLevel`. Not needed: the definition holds it.
   - `GlobalActorComponent`: flag: added to the level as a global actor: lightning, known to every player of the dimension [C: the flag; N: who is told]. In Falcon: none: lightning is sent to the players in the actor range. To create.
-  - `UnloadedChunkTimerComponent`: ticks an actor spent in a chunk that is not loaded, while it is left out of the movement tick [C]. In Falcon: an actor in an unloaded chunk is saved with it and removed. Not needed: no actor stays in an unloaded chunk.
+  - `UnloadedChunkTimerComponent`: ticks an actor spent in a chunk that is not loaded, while it is left out of the movement tick [C]. In Falcon: the travel leaves out a mob whose chunk is not loaded; it is saved and removed with the columns around it. Not needed: nothing reads the count.
 
 ### Movement and physics
 
