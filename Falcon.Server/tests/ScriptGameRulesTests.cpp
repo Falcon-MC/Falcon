@@ -2,6 +2,7 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Scripting/BehaviorPackManager.h"
 #include "Scripting/ScriptEngine.h"
+#include "Server/Commands/GameRuleCommand.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/GameRules.h"
@@ -91,6 +92,29 @@ system.afterEvents.scriptEventReceive.subscribe(() => {
         }
     }
 
+    // the client completes true and false after a boolean rule, and asks for a number after the others
+    void requireCommandTypes(ServerNetworkHandler &owner) {
+        const std::vector<CommandOverloadData> overloads = GameRuleCommand(owner).getOverloads();
+        require(overloads.size() == 3 && overloads[0].mParameters.empty(), "/gamerule alone is not an overload");
+
+        const std::vector<CommandParamData> &boolean = overloads[1].mParameters;
+        const std::vector<std::string> &booleanRules = boolean.at(0).mEnumData.mValues;
+        require(boolean[0].mEnumData.mName == "BoolGameRule" && boolean.at(1).mEnumData.mName == "Boolean"
+                        && boolean[1].mOptional,
+                "a boolean rule does not take a Boolean");
+        const std::vector<CommandParamData> &number = overloads[2].mParameters;
+        const std::vector<std::string> &numberRules = number.at(0).mEnumData.mValues;
+        require(number[0].mEnumData.mName == "IntGameRule" && !number.at(1).mHasEnumData && number[1].mOptional,
+                "a number rule does not take a number");
+
+        const auto holds = [](const std::vector<std::string> &rules, const char *name) {
+            return std::find(rules.begin(), rules.end(), name) != rules.end();
+        };
+        require(holds(booleanRules, "pvp") && !holds(numberRules, "pvp") && holds(numberRules, "randomtickspeed")
+                        && !holds(booleanRules, "randomtickspeed"),
+                "a rule is listed under the wrong type");
+    }
+
     void run(const std::filesystem::path &directory) {
         const std::filesystem::path pack = directory / "packs" / "rules";
         writeFile(pack / "manifest.json",
@@ -148,6 +172,8 @@ system.afterEvents.scriptEventReceive.subscribe(() => {
             require(owner.changeGameRule(*later, "pvp", "true"), "pvp was not changed");
             require(later->getOverworld().getGameRules().getBool("pvp"), "pvp stayed off");
             require(!second->getOverworld().getGameRules().getBool("pvp"), "pvp changed in another world");
+
+            requireCommandTypes(owner);
 
             engine.shutdown();
             owner.getNetworkHandler().setSendHook(nullptr);
