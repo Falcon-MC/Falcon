@@ -2,6 +2,7 @@
 #include "World/Actor/Player/FogStack.h"
 #include "World/Actor/Player/PlayerInventoryComponent.h"
 #include "World/Actor/Component/BrushEffectsCooldownComponent.h"
+#include "World/Actor/Component/DepenetrationComponent.h"
 #include "World/Actor/Component/GainedRaidOmenAtPositionComponent.h"
 #include "World/Actor/Component/PlayerFlagComponents.h"
 #include "World/Actor/Component/TimerComponent.h"
@@ -221,6 +222,10 @@ void ServerPlayer::wearArmor(ServerNetworkHandler &owner, float amount, const Ac
 bool ServerPlayer::canStandOnPowderSnow() const {
     const ItemStack &boots = getInventory().getArmor(PlayerInventory::ARMOR_FEET);
     return !boots.isAir() && boots.mDefinition->getIdentifier() == MovementPhysics::LEATHER_BOOTS;
+}
+
+DepenetrationComponent &ServerPlayer::getCollisionRecovery() {
+    return _entity().get_or_emplace<DepenetrationComponent>();
 }
 
 float ServerPlayer::getBodyHeight() const {

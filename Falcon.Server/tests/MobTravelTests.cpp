@@ -300,6 +300,31 @@ namespace {
         approx(cow.getMotion().y, 0.06f, "the rising speed after the drag");
     }
 
+    // rounding puts a 0.9 wide box a hair past the face at x = 4: it used to walk on through the wall
+    void staysOutOfAWallItLeansOn() {
+        Arena arena;
+        arena.mLevel.setBlockState(3, 64, 0, BlockState("minecraft:stone"));
+        arena.mLevel.setBlockState(3, 65, 0, BlockState("minecraft:stone"));
+        MobActor &cow = arena.standing("minecraft:cow");
+        cow.setPosition(Vector3f(4.6f, 64.0f, 0.5f));
+        for (int32_t tick = 0; tick < 12; tick++) {
+            cow.setMotion(Vector3f(-0.2f, 0.0f, 0.0f));
+            cow.tickMovement(arena.mOwner);
+        }
+        approx(cow.getPosition().x, 4.45f, "a cow against a wall");
+    }
+
+    // 0.55 deep from the side, 1 from above: the side it is
+    void leavesABlockPutOnIt() {
+        Arena arena;
+        MobActor &cow = arena.standing("minecraft:cow");
+        cow.setPosition(Vector3f(0.9f, 64.0f, 0.5f));
+        arena.mLevel.setBlockState(0, 64, 0, BlockState("minecraft:stone"));
+        cow.tickMovement(arena.mOwner);
+        approx(cow.getPosition().x, 1.45f, "a cow pushed out of a block");
+        approx(cow.getPosition().y, 64.0f, "the height of a cow pushed out of a block");
+    }
+
     // a fifth of the speed it comes in at; its head under in the same tick, nothing is heard
     void splashesOnceIntoWater() {
         Arena arena;
@@ -347,6 +372,8 @@ int main() {
         drawsTheHopsOfARabbit();
         tellsWhenASlimeHops();
         sinksAndFloatsInWater();
+        staysOutOfAWallItLeansOn();
+        leavesABlockPutOnIt();
         splashesOnceIntoWater();
     } catch (const std::exception &error) {
         std::clog << "Mob travel regression failed: " << error.what() << '\n';

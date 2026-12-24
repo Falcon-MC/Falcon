@@ -25,6 +25,11 @@ private:
 
     static void _travelMob(ServerNetworkHandler &owner, MobActor &mob);
 
+    // a block or a solid actor that comes to stand where the mob is pushes it out along its shallowest side; after two
+    // moves inside, the mob stays there
+    static void _pushOutOfShapes(Level &level, MobActor &mob, const AxisAlignedBB &start, float stepHeight, bool steps,
+                                 AxisAlignedBB &box, ActorMoveResult &result);
+
     static void _finish(ServerNetworkHandler &owner, ServerActor &actor, const PhysicsComponent &physics,
                         float landingFallDistance);
 

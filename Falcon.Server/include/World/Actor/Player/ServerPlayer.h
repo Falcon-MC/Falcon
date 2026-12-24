@@ -597,9 +597,7 @@ public:
         return true;
     }
 
-    BlockCollisionEngine::RecoveryState &getCollisionRecovery() {
-        return mCollisionRecovery;
-    }
+    DepenetrationComponent &getCollisionRecovery();
 
     void clearMovementSimulation() {
         mHasSimulatedBox = false;
@@ -1639,7 +1637,6 @@ private:
     AxisAlignedBB mSimulatedBox;
     Vector3f mSimulatedBoxFeet;
     bool mHasSimulatedBox = false;
-    BlockCollisionEngine::RecoveryState mCollisionRecovery;
     bool mHasSimulatedGround = false;
     bool mSimulatedOnGround = false;
     int32_t mJumpDelay = 0;
