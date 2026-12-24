@@ -479,14 +479,14 @@ Matches Falcon state:
 | `SneakingComponent` | input | sneaking [N] | `PlayerPoseComponent::mSneaking`, `ActorFlag::Sneaking` | to create |
 | `ActorHeadInWaterFlagComponent` | travel | flag: the eyes are under water this tick [C] | `MobActor::isHeadInWater`, `ServerPlayer`'s own probe | not needed: read at most twice a tick, looked up where it is read |
 | `ActorHeadWasInWaterFlagComponent` | travel | flag: the eyes were under water last tick, only read by the splash pass [C] | nothing | not needed: Falcon's splash does not look at the eyes |
-| `ActorIsImmobileFlagComponent` | travel | the actor cannot move [N] | `isImmobile` checks of `MobActor` | to create |
+| `ActorIsImmobileFlagComponent` | travel | flag: held still by its class: a panda while it sits down or gets up, a player changing dimension [C] | `MobActor::isImmobile` | not needed: the class answers; a panda's six ticks of getting up are not held |
 | `AirSpeedComponent` | travel | flying speed in the air [N] | the flying speed of the abilities | to create |
 | `ApplyGravityComponent` | travel | gravity applies [N] | `PhysicsComponent::mHasGravity` (Falcon's, built by `getPhysics`) | to create |
-| `ApplyRestitutionComponent` | travel | bounces off blocks [N] | `RestitutionSystem` | to create |
+| `ApplyRestitutionComponent` | travel | the velocity a collision hands back this tick: bounciness, slime and beds [C] | `RestitutionSystem`, `ActorMovementSystem::_bounce` | not needed: worked out and added in the same function |
 | `AutoClimbTravelFlagComponent` | travel | climbing a ladder or scaffolding this tick [N] | `PlayerMovementRegistry` pool (`scaffoldDescend`, climbing) | same name, not in the registry |
 | `AutoStepRequestFlagComponent` | travel | per tick: a step up is asked; removed at the end of the tick [C] | step logic of `BlockCollisionEngine` | to create |
 | `BlockClimberComponent` | travel | `minecraft:block_climber` [J] | `PhysicsComponent::mBlockClimber` | to create |
-| `BounceComponent` | travel | bounce on slime and beds [N] | bounciness of `PhysicsComponent` | to create |
+| `BounceComponent` | travel | per tick: the block an actor bounced on, for the bounce events of players [C] | `BlockBehavior::getLandingBounce` | not needed: only telemetry reads it |
 | `BuoyancyComponent` | travel | `minecraft:buoyant` [J] | `PhysicsComponent::mBuoyancy`, `ServerActor::mBuoyancyTimer` | to create |
 | `BuoyancyFloatRequestComponent` | travel | per tick: float request; removed at the end of the tick [C] | `BuoyancySystem` | to create |
 | `CanClimbComponent` | travel | `minecraft:can_climb` [J] | `PhysicsComponent::mClimbsLadders` | to create |
@@ -557,7 +557,7 @@ Nothing in Falcon yet:
 
 - **travel**
   - `AirTravelFlagComponent`: flag: air travel this tick [N]. To create.
-  - `BounceGravityCorrectionComponent`: gravity correction after a bounce [N]. To create.
+  - `BounceGravityCorrectionComponent`: the gravity of the part of the tick left after a bounce [C]. Not needed: `RestitutionSystem::correctedGravity`.
   - `CanAlwaysAutoStepFlagComponent`: flag: always steps up [N]. To create.
   - `CanStandOnBrittleIceComponent`: does not break brittle ice [N]. To create.
   - `ClimbingLadderBlockComponent`: the ladder being climbed [N]. To create.
@@ -570,7 +570,7 @@ Nothing in Falcon yet:
   - `LavaSlimeJumpRequestComponent`: per tick: magma cube jump; removed at the end of the tick [C]. To create.
   - `LevitateTravelFlagComponent`: flag: levitating travel this tick [N]. To create.
   - `MobAllowStandSlidingFlagComponent`: flag: may slide while standing [N]. To create.
-  - `MobIsImmobileFlagComponent`: per tick: immobile; removed at the end of the tick [C]. To create.
+  - `MobIsImmobileFlagComponent`: per tick: no health, held still, or a horse that rears; its jump, wish and motion are cleared and it does not travel; removed at the end of the tick [C]. Not needed: `MobActor::isImmobile`, asked by the travel.
   - `OtherJumpRequestComponent`: per tick: other jumps; removed at the end of the tick [C]. To create.
   - `PermanentSkipMobAiStepComponent`: never runs the AI step [N]. To create.
   - `PermanentSkipMobTravelComponent`: never runs the mob travel [N]. To create.
@@ -581,11 +581,11 @@ Nothing in Falcon yet:
   - `SkipAiStepComponent`: per tick: skip the AI step; removed at the end of the tick [C]. To create.
   - `SkipMobTravelComponent`: per tick: skip the mob travel; removed at the end of the tick [C]. To create.
   - `SlimeWasOnGroundPreNormalTickComponent`: per tick: slime on the ground before the tick; removed at the end of the tick [C]. To create.
-  - `SoulSpeedEnchantFlagComponent`: flag: soul speed [N]. To create.
+  - `SoulSpeedEnchantFlagComponent`: flag: boots with soul speed: soul sand does not slow the walk, and it adds to the movement attribute there [C]. Not needed: the travel looks at the boots.
   - `SquidJumpRequestComponent`: per tick: jump of a squid, power 0.2; removed at the end of the tick [C]. Not needed: `MobActor::getJumpPower` gives each kind its power, and no goal makes a squid jump.
   - `StandOnOtherBlockFlagComponent`: per tick: standing on another block; removed at the end of the tick [C]. To create.
   - `StopMovementRequestComponent`: request: stop moving [N]. To create.
-  - `SwimSpeedMultiplierComponent`: swim speed multiplier [N]. To create.
+  - `SwimSpeedMultiplierComponent`: multiplies the speed in water above 1; only players get one [C]. Not needed: `WaterTravelSystem`.
   - `TriggerJumpRequestComponent`: per tick: trigger a jump; removed at the end of the tick [C]. To create.
   - `UsesMobTravelComponent`: uses the mob travel [N]. To create.
   - `VariableMaxAutoStepComponent`: step height that changes [N]. To create.
@@ -593,7 +593,7 @@ Nothing in Falcon yet:
   - `WasInLavaFlagComponent`: flag: was in lava [N]. To create.
   - `WasInWaterFlagComponent`: flag: was in water [N]. To create.
   - `WaterSplashEffectRequestComponent`: per tick: splash effect; removed at the end of the tick [C]. To create.
-  - `WaterWalkSpeedEnchantComponent`: depth strider [N]. To create.
+  - `WaterWalkSpeedEnchantComponent`: the depth strider level of the boots [C]. Not needed: the travel looks at the boots of a mob in water.
 
 - **world**
   - `BlockPosTrackerComponent`: the block position last seen [N]. To create.

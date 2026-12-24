@@ -12,8 +12,11 @@
 #include "World/Actor/Movement/PhysicsComponent.h"
 #include "World/Actor/Movement/Systems/BubbleColumnMovementSystem.h"
 #include "World/Actor/Movement/Systems/ClimbOutOfLiquidSystem.h"
+#include "World/Item/EnchantmentData.h"
+#include "World/Item/ItemEnchantments.h"
 #include "World/Level/Block/Block.h"
 #include "World/Level/Block/BlockQuery.h"
+#include "World/Level/Block/BlockTypeIds.h"
 #include "World/Level/Block/Components/BlockBehavior.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Level.h"
@@ -34,6 +37,7 @@ namespace {
     const float LIQUID_JUMP = 0.04f;
     const float SPRINT_JUMP_PUSH = 0.2f;
 
+    const int32_t MAX_DEPTH_STRIDER = 3;
     const float SPRINTING_WATER_DRAG = 0.9f;
     const float WATER_VERTICAL_DRAG = 0.8f;
     const float LAVA_DRAG = 0.5f;
@@ -52,6 +56,21 @@ namespace {
     float frictionUnder(Level &level, const Vector3f &feet, float depth) {
         const Block *ground = blockAt(level, feet.x, feet.y - depth, feet.z);
         return ground == nullptr ? DEFAULT_BLOCK_FRICTION : ground->getFrictionFactor();
+    }
+
+    // what its boots give the mob in water, up to 1: half of it off the ground
+    float depthStride(const MobActor &mob) {
+        const ItemStack &boots = mob.getEquipment().getSlot(MobEquipment::FEET);
+        if (boots.isAir())
+            return 0.0f;
+        const int32_t level = std::clamp(ItemEnchantments::getLevel(boots, EnchantmentIds::DEPTH_STRIDER), 0,
+                                         MAX_DEPTH_STRIDER);
+        return (float) level / (float) MAX_DEPTH_STRIDER * (mob.isOnGround() ? 1.0f : 0.5f);
+    }
+
+    bool hasSoulSpeed(const MobActor &mob) {
+        const ItemStack &boots = mob.getEquipment().getSlot(MobEquipment::FEET);
+        return !boots.isAir() && ItemEnchantments::getLevel(boots, EnchantmentIds::SOUL_SPEED) > 0;
     }
 
     // held by a liquid that drags and sinks the mob: a lava walker moves on lava as on the ground
@@ -94,6 +113,7 @@ LiquidContact MobTravelSystem::liquidAround(Level &level, const MobActor &mob) {
 
 void MobTravelSystem::beforeMove(Level &level, MobActor &mob, const PhysicsComponent &physics,
                                  const MobTravel &travel, Vector3f &motion) {
+    _updateSoulSpeed(level, mob);
     _pushByLiquid(level, travel, motion);
     _jump(level, mob, physics, travel, motion);
     _accelerate(level, mob, physics, travel, motion);
@@ -106,6 +126,22 @@ void MobTravelSystem::beforeMove(Level &level, MobActor &mob, const PhysicsCompo
     }
     if (travel.mLavaWalking)
         motion.y *= LAVA_DRAG;
+}
+
+// for the controls of this tick: kept while the mob stands still or is over air
+void MobTravelSystem::_updateSoulSpeed(Level &level, MobActor &mob) {
+    const ItemStack &boots = mob.getEquipment().getSlot(MobEquipment::FEET);
+    if (boots.isAir()) {
+        mob.setSoulSpeedBonus(0.0f);
+        return;
+    }
+    if (!mob.getFlags().get(ActorFlag::Moving))
+        return;
+
+    const Vector3f position = mob.getPosition();
+    const Block *under = blockAt(level, position.x, position.y - SUPPORT_PROBE_DEPTH, position.z);
+    if (under != nullptr && under->getTypeId() != BlockTypeIds::AIR)
+        mob.setSoulSpeedBonus(soulSpeedBonus(boots, *under));
 }
 
 void MobTravelSystem::_pushByLiquid(Level &level, const MobTravel &travel, Vector3f &motion) {
@@ -187,8 +223,10 @@ float MobTravelSystem::groundSpeed(Level &level, const MobActor &mob) {
     if (ground == nullptr)
         return mob.getTravelSpeed();
 
-    // TODO: soul speed boots lift the soul sand penalty
-    const float friction = ground->getFrictionFactor() * ground->getAccelerationFrictionMultiplier() * AIR_FRICTION;
+    float slowdown = ground->getAccelerationFrictionMultiplier();
+    if (slowdown != 1.0f && hasSoulSpeed(mob))
+        slowdown = 1.0f;
+    const float friction = ground->getFrictionFactor() * slowdown * AIR_FRICTION;
     if (friction == 0.0f)
         return mob.getTravelSpeed();
     const float ratio = REFERENCE_FRICTION / friction;
@@ -198,7 +236,7 @@ float MobTravelSystem::groundSpeed(Level &level, const MobActor &mob) {
 float MobTravelSystem::_speed(Level &level, const MobActor &mob, const PhysicsComponent &physics,
                               const MobTravel &travel) {
     if (travel.mInWater)
-        return physics.mUnderwaterSpeed;
+        return physics.mUnderwaterSpeed + (mob.getTravelSpeed() - physics.mUnderwaterSpeed) * depthStride(mob);
     if (travel.mInLava)
         return physics.mLavaSpeed;
     return travel.mGrounded ? groundSpeed(level, mob) : physics.mAirSpeed;
@@ -304,7 +342,9 @@ void MobTravelSystem::_applyFriction(const MobActor &mob, const PhysicsComponent
                                      Vector3f &motion) {
     if (isImmersed(travel)) {
         const bool sprinting = mob.getFlags().get(ActorFlag::Sprinting);
-        const float drag = travel.mInLava ? LAVA_DRAG : sprinting ? SPRINTING_WATER_DRAG : physics.mWaterDrag;
+        float drag = travel.mInLava ? LAVA_DRAG : sprinting ? SPRINTING_WATER_DRAG : physics.mWaterDrag;
+        if (travel.mInWater)
+            drag += (REFERENCE_FRICTION - drag) * depthStride(mob);
         motion.x *= drag;
         motion.z *= drag;
         return;

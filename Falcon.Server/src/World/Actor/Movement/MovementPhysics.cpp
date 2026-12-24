@@ -1,6 +1,9 @@
 #include "World/Actor/Movement/MovementPhysics.h"
+#include "World/Item/EnchantmentData.h"
+#include "World/Item/ItemEnchantments.h"
 #include "World/Level/Level.h"
 #include "World/Level/Block/Block.h"
+#include "World/Level/Block/Components/BlockBehavior.h"
 #include "World/Level/Block/VanillaBlocks.h"
 
 #include <algorithm>
@@ -124,6 +127,13 @@ namespace MovementPhysics {
         const BlockState *state = level.peekBlockPtr((int32_t) std::floor(x), (int32_t) std::floor(y),
                                                      (int32_t) std::floor(z));
         return state == nullptr ? nullptr : VanillaBlocks::fromIdentifier(state->mName);
+    }
+
+    float soulSpeedBonus(const ItemStack &boots, const Block &under) {
+        if (!under.getBehavior().supportsSoulSpeed())
+            return 0.0f;
+        const int32_t level = ItemEnchantments::getLevel(boots, EnchantmentIds::SOUL_SPEED);
+        return level > 0 ? 0.03f + 0.0105f * (float) level : 0.0f;
     }
 
     void moveRelative(Vector3f &velocity, float sideways, float forward, float speed, float yawDegrees) {

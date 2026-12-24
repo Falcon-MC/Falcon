@@ -3395,9 +3395,10 @@ float MobActor::getMovementSpeed() const {
 
 float MobActor::getMovementModifierScale() const {
     const float speed = getMovementSpeed();
-    if (mMovementModifier == 0.0f || speed <= 0.0f)
+    const float added = mMovementModifier + mSoulSpeedBonus;
+    if (added == 0.0f || speed <= 0.0f)
         return 1.0f;
-    return std::max(0.0f, speed + mMovementModifier) / speed;
+    return std::max(0.0f, speed + added) / speed;
 }
 
 float MobActor::getFollowRange() const {

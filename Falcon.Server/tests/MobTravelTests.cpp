@@ -2,6 +2,8 @@
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Movement/MobTravelSystem.h"
+#include "World/Item/EnchantmentData.h"
+#include "World/Item/ItemEnchantments.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
@@ -129,6 +131,63 @@ namespace {
         approx(stuck.getPosition().y, 64.252f, "a jump from honey");
     }
 
+    // it comes back up at the speed it fell, less the gravity of the 61% of the tick left and 2% of drag
+    void bouncesOnSlime() {
+        Arena arena;
+        arena.fill(63, 63, "minecraft:slime");
+        MobActor &cow = arena.standing("minecraft:cow");
+        cow.setPosition(Vector3f(0.5f, 64.2f, 0.5f));
+        cow.setOnGround(false);
+        cow.setMotion(Vector3f(0.0f, -0.5f, 0.0f));
+        cow.tickMovement(arena.mOwner);
+        approx(cow.getPosition().y, 64.0f, "the landing on slime");
+        approx(cow.getMotion().y, 0.442016f, "the bounce");
+
+        cow.setPosition(Vector3f(0.5f, 64.2f, 0.5f));
+        cow.setMotion(Vector3f(0.0f, -0.5f, 0.0f));
+        cow.getFlags().set(ActorFlag::Sneaking, true);
+        cow.tickMovement(arena.mOwner);
+        approx(cow.getMotion().y, -0.0784f, "the landing of a sneaking mob on slime");
+    }
+
+    void readsTheEnchantmentsOfItsBoots() {
+        Arena arena;
+        MobActor &zombie = arena.standing("minecraft:zombie");
+        ItemStack boots = arena.mOwner.createItemStack("minecraft:iron_boots", 1);
+        ItemEnchantments::write(boots, {{EnchantmentIds::SOUL_SPEED, 1}, {EnchantmentIds::DEPTH_STRIDER, 3}});
+        zombie.getEquipment().setSlot(MobEquipment::FEET, boots);
+        zombie.setTravelSpeed(0.25f);
+        arena.fill(63, 63, "minecraft:soul_sand");
+        approx(MobTravelSystem::groundSpeed(arena.mLevel, zombie), 0.25f, "the speed on soul sand with soul speed");
+        zombie.tickMovement(arena.mOwner);
+        require(zombie.getMovementModifierScale() == 1.0f, "a zombie standing still gained speed from its boots");
+        zombie.getFlags().set(ActorFlag::Moving, true);
+        zombie.tickMovement(arena.mOwner);
+        approx(zombie.getMovementSpeed() * zombie.getMovementModifierScale() - zombie.getMovementSpeed(), 0.0405f,
+               "what soul speed adds to the movement attribute");
+        zombie.setPosition(Vector3f(0.5f, 64.0f, 0.5f));
+        zombie.setMotion(Vector3f());
+        zombie.setTravelSpeed(0.25f);
+
+        // off the ground, half way from 0.02 to the asked speed and from a drag of 0.8 to the ground's 0.546
+        arena.fill(40, 70, "minecraft:water");
+        zombie.setOnGround(false);
+        zombie.tickMovement(arena.mOwner);
+        approx(zombie.getPosition().z, 0.5f + 0.245f * 0.135f, "a step in water with depth strider");
+        approx(zombie.getMotion().z, 0.245f * 0.135f * 0.673f, "the speed water leaves with depth strider");
+    }
+
+    void holdsARearingHorse() {
+        Arena arena;
+        MobActor &horse = arena.standing("minecraft:horse");
+        horse.setPosition(Vector3f(0.5f, 65.0f, 0.5f));
+        horse.setMotion(Vector3f(0.1f, 0.2f, 0.0f));
+        horse.getFlags().set(ActorFlag::Rearing, true);
+        horse.tickMovement(arena.mOwner);
+        require(horse.getPosition() == Vector3f(0.5f, 65.0f, 0.5f) && horse.getMotion() == Vector3f(),
+                "a rearing horse kept moving");
+    }
+
     // 0.8 kept and 0.02 pulled a tick: 0.1 at the end; asking to jump lifts by 0.04
     void sinksAndFloatsInWater() {
         Arena arena;
@@ -155,6 +214,9 @@ int main() {
         walksAtTheAskedSpeed();
         slowsOnSoulSand();
         jumpsFromTheGround();
+        bouncesOnSlime();
+        readsTheEnchantmentsOfItsBoots();
+        holdsARearingHorse();
         sinksAndFloatsInWater();
     } catch (const std::exception &error) {
         std::clog << "Mob travel regression failed: " << error.what() << '\n';

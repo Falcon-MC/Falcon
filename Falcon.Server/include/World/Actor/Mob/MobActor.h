@@ -135,6 +135,11 @@ public:
         return 40.0f;
     }
 
+    // held still while it rears: neither its controls nor its weight move it
+    bool isImmobile() const {
+        return getFlags().get(ActorFlag::Rearing);
+    }
+
     // false for a mob whose body never turns by itself
     virtual bool hasBodyControl() const {
         return true;
@@ -348,6 +353,11 @@ public:
 
     void setMovementModifier(float modifier) {
         mMovementModifier = modifier;
+    }
+
+    // the same, of the soul speed of its boots
+    void setSoulSpeedBonus(float bonus) {
+        mSoulSpeedBonus = bonus;
     }
 
     // how far its targets are kept: minecraft:follow_range, 16 without it; the game sets a few mobs' in code
@@ -1180,6 +1190,7 @@ private:
     InventoryView mInventoryView{*this};
     mutable float mRolledMovementSpeed = -1.0f;
     float mMovementModifier = 0.0f;
+    float mSoulSpeedBonus = 0.0f;
     mutable float mRolledJumpStrength = -1.0f;
     MobAnger mAnger;
     MobAngerLevel mAngerLevel;

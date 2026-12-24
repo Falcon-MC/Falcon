@@ -20,7 +20,7 @@ void MoveControl::setDefinition(const std::optional<EntityDefinitions::MovementC
 }
 
 void MoveControl::tick(ServerNetworkHandler &owner, MobActor &mob, JumpControl &jumpControl) {
-    if (mKind != nullptr)
+    if (mKind != nullptr && !mob.isImmobile())
         mKind->tick(owner, mob, *this, jumpControl);
 }
 

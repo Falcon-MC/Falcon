@@ -31,6 +31,8 @@ namespace {
     const float CLIMB_SPEED = 0.2f;
     const float SPEED_PROBE_DEPTH = 0.5f;
     const float GROUND_PROBE_DEPTH = 1.0f;
+    // the game bounces on the block the box rests on, however low its top is
+    const float SUPPORT_PROBE_DEPTH = 0.2f;
     // the air friction runs with the friction of no block
     const float NO_BLOCK_FRICTION = 1.0f;
     const float DEFAULT_BLOCK_FRICTION = 0.6f;
@@ -48,6 +50,15 @@ void ActorMovementSystem::tick(ServerNetworkHandler &owner, ServerActor &actor) 
 }
 
 void ActorMovementSystem::_travelMob(ServerNetworkHandler &owner, MobActor &mob) {
+    // it does not even fall
+    if (mob.isImmobile()) {
+        mob.setJumping(false);
+        mob.clearLocalMoveVelocity();
+        mob.setMotion(Vector3f());
+        _syncMovement(owner, mob);
+        return;
+    }
+
     const PhysicsComponent physics = mob.getPhysics();
     // the game leaves out an actor whose chunk is not loaded: there is nothing to stand on yet
     const Vector3f &at = mob.getPosition();
@@ -227,10 +238,10 @@ void ActorMovementSystem::_finish(ServerNetworkHandler &owner, ServerActor &acto
 
 Vector3f ActorMovementSystem::_bounce(Level &level, const ServerActor &actor, const PhysicsComponent &physics,
                                       const Vector3f &motion, const ActorMoveResult &result, float &gravity) {
-    if (!physics.mDefinitionFriction)
+    if (!physics.mGravityAfterMove)
         return Vector3f();
 
-    const Vector3f restitution = _computeRestitution(level, actor.getPosition(), motion, result, physics.mBounciness);
+    const Vector3f restitution = _computeRestitution(level, actor, motion, result, physics.mBounciness);
     // a real vertical bounce only gets the fraction of the gravity left after contact
     if (std::fabs(restitution.y) > RestitutionSystem::EPSILON
         && std::fabs(result.mMoved.y) > RestitutionSystem::EPSILON)
@@ -238,11 +249,13 @@ Vector3f ActorMovementSystem::_bounce(Level &level, const ServerActor &actor, co
     return restitution;
 }
 
-Vector3f ActorMovementSystem::_computeRestitution(Level &level, const Vector3f &position, const Vector3f &velocity,
+Vector3f ActorMovementSystem::_computeRestitution(Level &level, const ServerActor &actor, const Vector3f &velocity,
                                                   const ActorMoveResult &result, float bounciness) {
     Vector3f restitution = RestitutionSystem::compute(velocity, result, bounciness);
-    if (result.mCollidedY && velocity.y < 0.0f) {
-        const Block *below = _blockAt(level, Vector3f(position.x, position.y - GROUND_PROBE_DEPTH, position.z));
+    // a sneaking actor lands softly on slime and beds
+    if (result.mCollidedY && velocity.y < 0.0f && !actor.getFlags().get(ActorFlag::Sneaking)) {
+        const Vector3f position = actor.getPosition();
+        const Block *below = _blockAt(level, Vector3f(position.x, position.y - SUPPORT_PROBE_DEPTH, position.z));
         if (below != nullptr)
             RestitutionSystem::applyBlock(restitution, velocity, below->getBehavior().getLandingBounce());
     }

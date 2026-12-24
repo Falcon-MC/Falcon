@@ -32,7 +32,7 @@ private:
     static Vector3f _bounce(Level &level, const ServerActor &actor, const PhysicsComponent &physics,
                             const Vector3f &motion, const ActorMoveResult &result, float &gravity);
 
-    static Vector3f _computeRestitution(Level &level, const Vector3f &position, const Vector3f &velocity,
+    static Vector3f _computeRestitution(Level &level, const ServerActor &actor, const Vector3f &velocity,
                                        const ActorMoveResult &result, float bounciness);
 
     static void _applyMovementFriction(Level &level, ServerActor &actor, const PhysicsComponent &physics);
