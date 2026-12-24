@@ -13,7 +13,7 @@ public:
     static constexpr float HORSE_STEP_HEIGHT = 1.0625f;
 
     ActorSize getSize() const override {
-        return nominalSizeOr({1.4f, 1.6f});
+        return definitionSize({1.4f, 1.6f});
     }
 
     PhysicsComponent getPhysics() const override {

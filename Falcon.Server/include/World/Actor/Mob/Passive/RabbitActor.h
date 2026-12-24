@@ -9,7 +9,7 @@ public:
     using PassiveActor::PassiveActor;
 
     ActorSize getSize() const override {
-        return nominalSizeOr({0.402f, 0.402f});
+        return definitionSize({0.402f, 0.402f});
     }
 
     float getDefaultMaxHealth() const override {

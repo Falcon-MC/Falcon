@@ -1309,8 +1309,7 @@ bool BlockActionHandler::isBlockedByActor(ServerNetworkHandler &owner, Level &le
         if (&owner.getLevelFor(actor) != &level)
             continue;
 
-        const ActorSize size = ActorClassRegistry::getSize(actor.getIdentifier());
-        if (shape.intersectsWith(actorBox(actor.getPosition(), size)))
+        if (shape.intersectsWith(actorBox(actor.getPosition(), actor.getSize())))
             return true;
     }
 

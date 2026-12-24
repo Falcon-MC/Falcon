@@ -51,7 +51,7 @@ namespace {
                                       "minecraft:underwater_movement", "minecraft:flying_speed",
                                       "minecraft:behavior.controlled_by_player", "minecraft:can_power_jump",
                                       "minecraft:dash_action", "minecraft:on_equipment_changed",
-                                      "minecraft:trail"};
+                                      "minecraft:trail", "minecraft:scale"};
     static_assert(BUILTIN_NAMES.size() == (size_t) ComponentId::Count);
 
     struct ComponentIds {
@@ -815,7 +815,8 @@ namespace {
             }
             case ComponentId::Movement:
             case ComponentId::JumpStrength:
-            case ComponentId::FollowRange: {
+            case ComponentId::FollowRange:
+            case ComponentId::Scale: {
                 const auto *value = data.get("value");
                 auto &fields = result.mFields.emplace<EntityDefinitions::NumericValue>();
                 fields.mRange = value != nullptr && value->isObject();

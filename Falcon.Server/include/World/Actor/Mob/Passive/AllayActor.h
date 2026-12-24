@@ -25,7 +25,7 @@ public:
     std::optional<Vector3i> getFavoriteNoteBlock(ServerNetworkHandler &owner);
 
     ActorSize getSize() const override {
-        return nominalSizeOr({0.6f, 0.6f});
+        return definitionSize({0.6f, 0.6f});
     }
 
     float getDefaultMaxHealth() const override {

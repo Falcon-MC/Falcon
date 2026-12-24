@@ -17,7 +17,7 @@ public:
     }
 
     ActorSize getSize() const override {
-        return nominalSizeOr({1.7f, 2.375f});
+        return definitionSize({1.7f, 2.375f});
     }
 
     PhysicsComponent getPhysics() const override {

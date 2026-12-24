@@ -75,7 +75,7 @@ public:
     }
 
     static void giveScale(MobActor &mob, float scale) {
-        mob.mScale = scale;
+        mob.mBoxData->mScale = scale;
     }
 
     static void rotate(MobActor &mob, float target) {
