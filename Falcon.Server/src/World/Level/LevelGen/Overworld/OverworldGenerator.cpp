@@ -190,7 +190,9 @@ void OverworldGenerator::_generateBiomeMap(LevelChunk &chunk) const {
     const int32_t originY = OverworldGeneratorConstants::MIN_Y - 8;
     const int32_t originZ = chunk.getZ() << 4;
 
-    std::vector<int32_t> samples((size_t) (BIOME_SAMPLE_COUNT_XZ * BIOME_SAMPLE_COUNT_XZ * BIOME_SAMPLE_COUNT_Y));
+    // per worker: fully rewritten each chunk, the buffer only saves the allocation
+    thread_local std::vector<int32_t> samples;
+    samples.resize((size_t) (BIOME_SAMPLE_COUNT_XZ * BIOME_SAMPLE_COUNT_XZ * BIOME_SAMPLE_COUNT_Y));
     const bool hasReplacements = BiomeChunkGenDataRegistry::hasReplacements(DimensionType::Overworld);
     size_t index = 0;
     for (int32_t indexX = 0; indexX < BIOME_SAMPLE_COUNT_XZ; indexX++) {

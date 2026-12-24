@@ -3,6 +3,9 @@
 #include "Protocol/Types/ItemStack.h"
 #include "Protocol/Types/ContainerSlotType.h"
 
+#include <cstdint>
+#include <utility>
+
 class Container {
 public:
     virtual ~Container() = default;
@@ -29,7 +32,16 @@ public:
 
     virtual const ItemStack &getContainerItem(int slot) const = 0;
 
-    virtual void setContainerItem(int slot, ItemStack item) = 0;
+    // every change goes through here: the count tells each player whether the content they were sent is behind
+    void setContainerItem(int slot, ItemStack item) {
+        _setContainerItem(slot, std::move(item));
+        ++mRevision;
+    }
+
+    // moves on with every change
+    virtual uint64_t getRevision() const {
+        return mRevision;
+    }
 
     virtual bool canHold(const ItemStack &item) const {
         (void) item;
@@ -40,6 +52,15 @@ public:
     virtual bool canHoldInSlot(int slot, const ItemStack &item) const {
         (void) slot;
         return canHold(item);
+    }
+
+    // slot rules keyed by the request's slot type: armor, loom, beacon and enchanting slots take
+    // only their kind of item, as the game's screens do
+    virtual bool canHoldInSlotType(ContainerSlotType container, int slot, const ItemStack &item) const {
+        (void) container;
+        (void) slot;
+        (void) item;
+        return true;
     }
 
     // whether a hopper may take the item out of the slot
@@ -53,4 +74,10 @@ public:
         (void) slot;
         return false;
     }
+
+protected:
+    virtual void _setContainerItem(int slot, ItemStack item) = 0;
+
+private:
+    uint64_t mRevision = 0;
 };

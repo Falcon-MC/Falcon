@@ -99,7 +99,13 @@ namespace {
     // minecraft:explode of the primed groups: power 3, a 4 second fuse
     const float TNT_POWER = 3.0f;
     const int32_t TNT_FUSE = 4 * 20;
-    const int32_t HOPPER_COOLDOWN = 4;
+    // a hopper minecart takes through its bowl on one tick out of two
+    const int32_t HOPPER_COOLDOWN = 1;
+    const float HOPPER_BOWL_HALF_WIDTH = 0.5f;
+    const float HOPPER_BOWL_REACH = 2.0f;
+    // around the minecart, for the box of an item: 0.25 wide and high
+    const float HOPPER_SIDE_REACH = 0.25f + 0.125f;
+    const float DROPPED_ITEM_HEIGHT = 0.25f;
     const int64_t COMMAND_PERIOD = 4;
 
     const float DEGREES_TO_RADIANS = 0.017453292f;
@@ -817,14 +823,23 @@ void MinecartActor::_tickHopper(ServerNetworkHandler &owner) {
     Level &level = owner.getLevelFor(*this);
     Container &container = mChest->getContainer();
     const Vector3f position = getPosition();
-    const Vector3i above((int32_t) std::floor(position.x), (int32_t) std::floor(position.y) + 1,
+    const float middle = position.y + HEIGHT * 0.5f;
+    const Vector3i above((int32_t) std::floor(position.x), (int32_t) std::floor(middle) + 1,
                          (int32_t) std::floor(position.z));
-    const float half = WIDTH * 0.5f;
     if (HopperBlockActor::pullFrom(owner, level, above, container, above)
-        || HopperBlockActor::pickUpItems(owner, level, position.x - half - 0.25f, position.y,
-                                         position.z - half - 0.25f, position.x + half + 0.25f,
-                                         position.y + HEIGHT + 0.5f, position.z + half + 0.25f, container, this))
+        || HopperBlockActor::pickUpItems(owner, level, position.x - HOPPER_BOWL_HALF_WIDTH, middle,
+                                         position.z - HOPPER_BOWL_HALF_WIDTH, position.x + HOPPER_BOWL_HALF_WIDTH,
+                                         middle + HOPPER_BOWL_REACH, position.z + HOPPER_BOWL_HALF_WIDTH, container,
+                                         this)) {
         mHopperCooldown = HOPPER_COOLDOWN;
+        return;
+    }
+
+    // what touches it goes in too, and nothing waits for that
+    const float reach = WIDTH * 0.5f + HOPPER_SIDE_REACH;
+    HopperBlockActor::pickUpItems(owner, level, position.x - reach, position.y - DROPPED_ITEM_HEIGHT,
+                                  position.z - reach, position.x + reach, position.y + HEIGHT, position.z + reach,
+                                  container, this);
 }
 
 void MinecartActor::setCommand(ServerNetworkHandler &owner, const std::string &command, const std::string &name,

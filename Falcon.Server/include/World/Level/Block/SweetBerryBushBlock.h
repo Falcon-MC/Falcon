@@ -10,6 +10,10 @@ public:
 
     bool canSurvive(Level &level, const Vector3i &position, const BlockState &state) const override;
 
+    // one stage, or all of them for a creative player
+    bool onFertilizedBy(ServerNetworkHandler &owner, Level &level, const Vector3i &position, const BlockState &state,
+                        ServerPlayer *player, bool rapid) const override;
+
     bool onInteract(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,
                     const BlockState &state) const override;
 

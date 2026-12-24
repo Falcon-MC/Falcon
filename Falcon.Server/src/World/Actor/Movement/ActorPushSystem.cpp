@@ -45,8 +45,10 @@ namespace {
             return static_cast<const PaintingActor &>(actor).getPaintingBounds();
         const ActorSize size = actor.getSize();
         const float scale = actor.getCollisionScale();
-        if (scale == 1.0f)
-            return boxAround(position, size.mWidth, size.mHeight);
+        if (scale == 1.0f) {
+            const Vector3f stretch = actor.getBoxStretch();
+            return boxAround(position, size.mWidth, size.mHeight).addCoord(stretch.x, stretch.y, stretch.z);
+        }
         // scaled around the middle: the feet rise by what the height loses on each side
         Vector3f feet = position;
         feet.y += size.mHeight * (1.0f - scale) * 0.5f;

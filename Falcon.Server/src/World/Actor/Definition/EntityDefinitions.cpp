@@ -51,7 +51,7 @@ namespace {
                                       "minecraft:underwater_movement", "minecraft:flying_speed",
                                       "minecraft:behavior.controlled_by_player", "minecraft:can_power_jump",
                                       "minecraft:dash_action", "minecraft:on_equipment_changed",
-                                      "minecraft:trail", "minecraft:scale"};
+                                      "minecraft:trail", "minecraft:scale", "minecraft:scale_by_age"};
     static_assert(BUILTIN_NAMES.size() == (size_t) ComponentId::Count);
 
     struct ComponentIds {
@@ -859,6 +859,13 @@ namespace {
                 } else {
                     fields.mValue = number(value);
                 }
+                break;
+            }
+            case ComponentId::ScaleByAge: {
+                auto &fields = result.mFields.emplace<EntityDefinitions::NumericValue>();
+                fields.mRange = true;
+                fields.mMinimum = number(data.get("start_scale")).value_or(1.0f);
+                fields.mMaximum = number(data.get("end_scale")).value_or(1.0f);
                 break;
             }
             default:

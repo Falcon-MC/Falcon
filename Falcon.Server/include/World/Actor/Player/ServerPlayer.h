@@ -9,19 +9,21 @@
 #include "World/Actor/Component/ActorGameTypeComponent.h"
 #include "World/Actor/Component/ActorItemCooldownsComponent.h"
 #include "World/Actor/Component/BreathableComponent.h"
+#include "World/Actor/Component/ClientInputLockComponent.h"
 #include "World/Actor/Component/DynamicPropertiesComponent.h"
 #include "World/Actor/Component/ExhaustionComponent.h"
 #include "World/Actor/Component/FogCommandComponent.h"
 #include "World/Actor/Component/ItemInUseComponent.h"
 #include "World/Actor/Component/PropertyComponent.h"
 #include "World/Actor/Component/SleepCounterComponent.h"
+#include "World/Actor/Component/SneakingComponent.h"
+#include "World/Actor/Component/SwimAmountComponent.h"
 #include "World/Actor/Component/UnlockedRecipesServerComponent.h"
 #include "World/Actor/Component/UserEntityIdentifierComponent.h"
 #include "World/Actor/Component/WardenSpawnTrackerComponent.h"
 #include "World/Actor/Movement/BlockCollisionEngine.h"
 #include "World/Actor/Movement/ServerPlayerMovementComponent.h"
 #include "World/Actor/Movement/PlayerMovementValidator.h"
-#include "World/Actor/Movement/Components/SwimAmountComponent.h"
 #include "Core/Math/Vector3i.h"
 #include "Core/NBT/Tag.h"
 #include "World/Inventory/InventoryManager.h"
@@ -58,6 +60,10 @@
 class ActorDamageSource;
 class CameraInstructionPacket;
 struct BrushEffectsCooldownComponent;
+struct FallFlyTicksComponent;
+struct ScanForDolphinTimerComponent;
+enum class ControlScheme;
+enum class MovementEffectType : int32_t;
 class SharedPacket;
 class ServerNetworkHandler;
 
@@ -99,6 +105,20 @@ public:
     // a velocity the client applies itself (lunge); the packet carries the last received input tick: the client
     // applies it on the next input tick and replays from there, the simulation takes it on that tick, queue or not
     void applyServerMotion(ServerNetworkHandler &owner, const Vector3f &motion);
+
+    // boosts the inputs after that client tick and tells the client; a boost of the type that lasts longer goes on
+    void startMovementEffect(ServerNetworkHandler &owner, MovementEffectType type, int32_t duration, int64_t afterTick);
+
+    bool hasMovementEffect(MovementEffectType type, int64_t inputTick) const;
+
+    ScanForDolphinTimerComponent &getDolphinScan();
+
+    FallFlyTicksComponent &getFallFlyTicks();
+
+    // the server tick the glide began on: the one given, the first time it is asked during a glide
+    int64_t trackGlideStart(int64_t currentTick);
+
+    void endGlide();
 
     const char *getIdentifier() const override {
         return "minecraft:player";
@@ -378,11 +398,19 @@ public:
     Vector3f getLookDirection() const;
 
     bool isOp() const {
-        return mIsOp;
+        return mOpLevel != CommandPermission::Any;
     }
 
     void setOp(bool isOp) {
-        mIsOp = isOp;
+        mOpLevel = isOp ? CommandPermission::GameDirectors : CommandPermission::Any;
+    }
+
+    CommandPermission getOpLevel() const {
+        return mOpLevel;
+    }
+
+    void setOpLevel(CommandPermission level) {
+        mOpLevel = level;
     }
 
     // a spectator always flies, over the flight its previous mode left
@@ -504,14 +532,22 @@ public:
         return mAimAssist;
     }
 
-    // ControlSchemeComponent, LockedPlayerRelativeStrafe until set
-    int32_t getControlScheme() const {
-        return mControlScheme;
-    }
+    // LockedPlayerRelativeStrafe until set
+    int32_t getControlScheme() const;
 
-    void setControlScheme(int32_t scheme) {
-        mControlScheme = scheme;
-    }
+    void setControlScheme(int32_t scheme);
+
+    // /controlscheme set: false when the player's camera does not allow it
+    bool chooseControlScheme(ControlScheme scheme);
+
+    // /controlscheme clear: the scheme the player's camera brings, false without a camera
+    bool resetControlScheme();
+
+    // after /camera set: a scheme chosen by command stays while the camera allows it, else the camera brings its own
+    void followCameraControlScheme();
+
+    // after /camera clear
+    void dropCameraControlScheme();
 
     InputState &getInputState() {
         return mInputState;
@@ -609,7 +645,6 @@ public:
         mSimulatedSneaking = false;
         mSimulatedCrawling = false;
         mSimulatedSwimming = false;
-        mSlowdownTicks = 0;
         mHasSupportingBlock = false;
     }
 
@@ -618,7 +653,11 @@ public:
     }
 
     SwimAmountComponent &getSwimAmount() {
-        return mSwimAmount;
+        return *mSwimAmount;
+    }
+
+    SneakingComponent &getSneakSpeed() {
+        return *mSneaking;
     }
 
     bool hasSupportingBlock() const {
@@ -636,14 +675,6 @@ public:
 
     void clearSupportingBlock() {
         mHasSupportingBlock = false;
-    }
-
-    int32_t getSlowdownTicks() const {
-        return mSlowdownTicks;
-    }
-
-    void setSlowdownTicks(int32_t ticks) {
-        mSlowdownTicks = ticks;
     }
 
     bool isSimulatedSneaking() const {
@@ -701,6 +732,13 @@ public:
         return true;
     }
 
+    // what a push adds to: a server motion the next input has yet to take, else the replayed velocity
+    Vector3f getVelocityToPush() const {
+        if (!mHasSimulatedVelocity)
+            return getMotion();
+        return mHasPendingServerMotion ? mPendingServerMotion : mSimulatedVelocity;
+    }
+
     void scheduleKnockback(const Vector3f &motion) {
         mAcknowledgements.add([this, motion]() { queueKnockback(motion); });
     }
@@ -740,7 +778,7 @@ public:
     }
 
     CommandPermission getCommandPermission() const {
-        return mIsOp ? CommandPermission::GameDirectors : CommandPermission::Any;
+        return mOpLevel;
     }
 
     int64_t getFirstPlayed() const {
@@ -904,7 +942,7 @@ public:
     bool setInputLocked(int32_t category, bool locked);
 
     bool isInputLocked(int32_t category) const {
-        return category >= 0 && category < 32 && (mInputLocks & (1u << category)) != 0;
+        return category >= 0 && category < 32 && (mInputLock->mLocks & (1u << category)) != 0;
     }
 
     bool isHudElementHidden(int32_t element) const {
@@ -1405,8 +1443,43 @@ public:
         return mVisiblePlayers;
     }
 
+    const std::vector<ServerPlayer *> &getViewers() const {
+        return mViewers;
+    }
+
+    void addViewer(ServerPlayer *viewer) {
+        if (viewer == nullptr || viewer == this)
+            return;
+        if (std::find(mViewers.begin(), mViewers.end(), viewer) == mViewers.end())
+            mViewers.push_back(viewer);
+    }
+
+    void removeViewer(const ServerPlayer *viewer) {
+        for (size_t i = 0; i < mViewers.size(); ++i) {
+            if (mViewers[i] == viewer) {
+                mViewers[i] = mViewers.back();
+                mViewers.pop_back();
+                return;
+            }
+        }
+    }
+
+    void clearViewers() {
+        mViewers.clear();
+    }
+
     bool hasMovedSinceBroadcast() const {
-        return getPosition() != mBroadcastPosition || getRotation() != mBroadcastRotation;
+        const Vector3f pos = getPosition();
+        const Vector3f rot = getRotation();
+        const float dx = pos.x - mBroadcastPosition.x;
+        const float dy = pos.y - mBroadcastPosition.y;
+        const float dz = pos.z - mBroadcastPosition.z;
+        if (dx * dx + dy * dy + dz * dz > 1.0e-6f)
+            return true;
+        const float drx = rot.x - mBroadcastRotation.x;
+        const float dry = rot.y - mBroadcastRotation.y;
+        const float drz = rot.z - mBroadcastRotation.z;
+        return drx * drx + dry * dry + drz * drz > 0.0625f;
     }
 
     void markMoveBroadcast() {
@@ -1596,7 +1669,21 @@ private:
     ItemView mItemView;
     bool mItemViewChunksDirty = true;
     std::unordered_set<uint64_t> mVisiblePlayers;
+    // reverse of mVisiblePlayers: viewers that currently have this player spawned
+    std::vector<ServerPlayer *> mViewers;
     std::unordered_set<std::string> mHiddenPlayers;
+    struct ActorViewState {
+        uint32_t mWorld = 0;
+        DimensionType mDimension = DimensionType::Overworld;
+        int32_t mChunkX = 0;
+        int32_t mChunkZ = 0;
+        uint64_t mIndexSerial = 0;
+        size_t mVisibleCount = 0;
+        uint32_t mSentChunkCount = 0;
+        bool mValid = false;
+    };
+    ActorViewState mActorView;
+    friend class ServerNetworkHandler;
     Vector3f mBroadcastPosition;
     Vector3f mBroadcastRotation;
     size_t mSentChunkCount = 0;
@@ -1606,6 +1693,8 @@ private:
     bool mHasChunkPosition = false;
     SerializedSkin mSkin;
     std::vector<std::pair<int, std::shared_ptr<const SharedPacket>>> mListEntryPackets;
+    void _sendControlScheme(ControlScheme scheme);
+
     // a creative player crosses at once
     void _updatePortalTimers() {
         _setPortalTimers(PORTAL_COOLDOWN_TICKS, isCreative() ? 0 : PORTAL_WAIT_TICKS);
@@ -1620,7 +1709,7 @@ private:
     JoinTraits mJoinTraits;
     Vector3f mLastInputRotation;
     int64_t mFirstPlayed = 0;
-    bool mIsOp = false;
+    CommandPermission mOpLevel = CommandPermission::Any;
     AbilitiesComponent *mAbilities = nullptr;
     std::optional<float> mScale;
     InputState mInputState;
@@ -1628,7 +1717,6 @@ private:
     CameraState mCameraState;
     FogCommandComponent *mFog = nullptr;
     std::optional<AimAssistSettings> mAimAssist;
-    int32_t mControlScheme = 0;
     ChatStyle mChatStyle;
     bool mHasSimulatedVelocity = false;
     Vector3f mSimulatedVelocity;
@@ -1643,8 +1731,8 @@ private:
     bool mSimulatedSneaking = false;
     bool mSimulatedCrawling = false;
     bool mSimulatedSwimming = false;
-    SwimAmountComponent mSwimAmount;
-    int32_t mSlowdownTicks = 0;
+    SwimAmountComponent *mSwimAmount = nullptr;
+    SneakingComponent *mSneaking = nullptr;
     bool mHasSupportingBlock = false;
     Vector3i mSupportingBlock;
     PlayerAcknowledgements mAcknowledgements;
@@ -1677,7 +1765,7 @@ private:
     PlayerBossBars mBossBars;
     UnlockedRecipesServerComponent *mUnlockedRecipes = nullptr;
     bool mHiddenHudElements[HUD_ELEMENT_COUNT] = {};
-    uint32_t mInputLocks = 0;
+    ClientInputLockComponent *mInputLock = nullptr;
     DebugHud mDebugHud;
     ActorItemCooldownsComponent *mCooldowns = nullptr;
     static constexpr int32_t SWING_TICKS = 6;

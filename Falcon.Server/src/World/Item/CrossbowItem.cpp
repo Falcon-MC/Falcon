@@ -95,9 +95,9 @@ bool CrossbowItem::onUse(ServerNetworkHandler &owner, ServerPlayer &player, cons
             continue;
 
         ProjectileData &data = arrow->getProjectileData();
-        data.mBaseDamage = ARROW_BASE_DAMAGE;
         data.mCritical = true;
-        data.mPiercingLevel = piercing;
+        arrow->getFlags().set(ActorFlag::Critical, true);
+        arrow->setPiercing(piercing);
         const Tag *charged = item.mTag.get(CHARGED_ITEM_TAG);
         if (charged != nullptr) {
             const int32_t damage = charged->getShort(CHARGED_DAMAGE_TAG, 0);

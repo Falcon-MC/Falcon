@@ -209,6 +209,7 @@ bool CameraCommand::execute(CommandOrigin &sender, const std::vector<std::string
         for (ServerPlayer *target: targets) {
             mHandler.getNetworkHandler().send(target->getNetworkIdentifier(), packet, mHandler.getCodecContext());
             target->recordCamera(packet);
+            target->dropCameraControlScheme();
         }
         return true;
     }
@@ -242,6 +243,7 @@ bool CameraCommand::execute(CommandOrigin &sender, const std::vector<std::string
             packet.mSetInstruction = set;
             mHandler.getNetworkHandler().send(target->getNetworkIdentifier(), packet, mHandler.getCodecContext());
             target->recordCamera(packet);
+            target->followCameraControlScheme();
             sentAny = true;
         }
         return sentAny;

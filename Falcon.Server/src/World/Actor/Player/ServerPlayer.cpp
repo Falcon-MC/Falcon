@@ -2,9 +2,14 @@
 #include "World/Actor/Player/FogStack.h"
 #include "World/Actor/Player/PlayerInventoryComponent.h"
 #include "World/Actor/Component/BrushEffectsCooldownComponent.h"
+#include "World/Actor/Component/ControlSchemeComponent.h"
 #include "World/Actor/Component/DepenetrationComponent.h"
+#include "World/Actor/Component/ElytraFlightTimeTicksComponent.h"
+#include "World/Actor/Component/FallFlyTicksComponent.h"
 #include "World/Actor/Component/GainedRaidOmenAtPositionComponent.h"
+#include "World/Actor/Component/MovementEffectsComponent.h"
 #include "World/Actor/Component/PlayerFlagComponents.h"
+#include "World/Actor/Component/ScanForDolphinTimerComponent.h"
 #include "World/Actor/Component/TimerComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
 #include "Network/ConnectionRequest.h"
@@ -38,6 +43,7 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/AnimatePacket.h"
 #include "Protocol/Packets/CameraInstructionPacket.h"
+#include "Protocol/Packets/ClientboundControlSchemeSetPacket.h"
 #include "Protocol/Packets/SetHudPacket.h"
 #include "Protocol/Packets/UpdateClientInputLocksPacket.h"
 #include "Protocol/Packets/ActorEventPacket.h"
@@ -48,6 +54,7 @@
 #include "Protocol/Packets/SetTitlePacket.h"
 #include "Protocol/Packets/TextPacket.h"
 #include "Protocol/Packets/MobEffectPacket.h"
+#include "Protocol/Packets/MovementEffectPacket.h"
 #include "Protocol/Packets/MovePlayerPacket.h"
 #include "Server/CameraPresetRegistry.h"
 #include "Protocol/Types/StartGameTypes.h"
@@ -184,6 +191,16 @@ namespace {
         packet.mSwingSource.clear();
 
         owner.sendToActorViewers(actor, packet, true);
+    }
+
+    ActorDamageSource meleeSourceOf(ServerPlayer &attacker, const Actor &victim, const Item *weapon) {
+        const char *cause = weapon == nullptr ? nullptr : weapon->getAttackCause(attacker);
+        ActorDamageSource source = ActorDamageSource::attack(
+                cause == nullptr ? "death.attack.player" : DamageCause::findDeathMessageKey(cause), victim.getName(),
+                attacker, attacker.getName(), attacker.getPosition());
+        if (cause != nullptr)
+            source.withCause(cause);
+        return source;
     }
 
     // sprinting pushes as one level of the enchantment would
@@ -336,11 +353,19 @@ void ServerPlayer::_copyComponentsTo(entt::handle destination) const {
     destination.emplace<FogCommandComponent>(*mFog);
     destination.emplace<UnlockedRecipesServerComponent>(*mUnlockedRecipes);
     destination.emplace<WardenSpawnTrackerComponent>(*mWardenTracker);
+    destination.emplace<ClientInputLockComponent>(*mInputLock);
+    destination.emplace<SwimAmountComponent>(*mSwimAmount);
+    destination.emplace<SneakingComponent>(*mSneaking);
+    destination.emplace<MovementEffectsComponent>(source.get<MovementEffectsComponent>());
+    destination.emplace<ScanForDolphinTimerComponent>(source.get<ScanForDolphinTimerComponent>());
+    destination.emplace<FallFlyTicksComponent>(source.get<FallFlyTicksComponent>());
+    destination.emplace<ControlSchemeComponent>(source.get<ControlSchemeComponent>());
+    copyOptional<ElytraFlightTimeTicksComponent>(source, destination);
     copyOptional<BrushEffectsCooldownComponent>(source, destination);
     copyOptional<GainedRaidOmenAtPositionComponent>(source, destination);
     copyOptional<TimerComponent>(source, destination);
-    copyFlags<IsShowingCreditsFlagComponent, PlayerIsSleepingFlagComponent, ServerPlayerTeleportingFlagComponent>(
-            source, destination);
+    copyFlags<IsShowingCreditsFlagComponent, PlayerIsSleepingFlagComponent, ServerPlayerTeleportingFlagComponent,
+              ControlSchemeSetByCommandComponent>(source, destination);
 }
 
 void ServerPlayer::_bindComponents() noexcept {
@@ -358,6 +383,9 @@ void ServerPlayer::_bindComponents() noexcept {
     mFog = &entity.get<FogCommandComponent>();
     mUnlockedRecipes = &entity.get<UnlockedRecipesServerComponent>();
     mWardenTracker = &entity.get<WardenSpawnTrackerComponent>();
+    mInputLock = &entity.get<ClientInputLockComponent>();
+    mSwimAmount = &entity.get<SwimAmountComponent>();
+    mSneaking = &entity.get<SneakingComponent>();
 }
 
 ServerPlayer::ServerPlayer(const NetworkIdentifier &id, uint64_t runtimeId, PacketSender *sender)
@@ -379,6 +407,13 @@ ServerPlayer::ServerPlayer(const NetworkIdentifier &id, uint64_t runtimeId, Pack
     entity.emplace<FogCommandComponent>();
     entity.emplace<UnlockedRecipesServerComponent>();
     entity.emplace<WardenSpawnTrackerComponent>();
+    entity.emplace<ClientInputLockComponent>();
+    entity.emplace<SwimAmountComponent>();
+    entity.emplace<SneakingComponent>();
+    entity.emplace<MovementEffectsComponent>();
+    entity.emplace<ScanForDolphinTimerComponent>();
+    entity.emplace<FallFlyTicksComponent>();
+    entity.emplace<ControlSchemeComponent>();
     ServerPlayer::_bindComponents();
     _updatePortalTimers();
     getEffects().setEventCallback([this](const MobEffectInstance &effect, MobEffectEvent event) {
@@ -617,7 +652,7 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
             const float armorEfficiency = weaponType == nullptr ? 1.0f : weaponType->getArmorEfficiency(weapon);
             const bool landed = owner.damageActor(
                     target, attackDamage,
-                    ActorDamageSource::attack("death.attack.player", target.getName(), *this, getName(), getPosition())
+                    meleeSourceOf(*this, target, weaponType)
                             .withArmorEfficiency(armorEfficiency)
                             .withKnockbackLevel(knockbackLevelOf(*this, weapon)));
             // an armor stand has its own
@@ -632,7 +667,7 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
                 broadcastAnimation(owner, target, AnimatePacket::Action::MagicCriticalHit);
             if (target.isAlive())
                 target.onMeleeEnchantmentHit(weapon);
-            if (weaponType != nullptr)
+            if (weaponType != nullptr && landed)
                 weaponType->onPostAttack(owner, *this, target, attackDamage, weapon);
 
             const int32_t weaponWear = weaponType != nullptr && !weaponType->wearsOnAttack()                 ? 0
@@ -684,8 +719,7 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
 
     const float effectiveDamage = victim->getNoDamageTicks() > 0 ? damage - victim->getLastDamageAmount() : damage;
     const float armorEfficiency = heldType == nullptr ? 1.0f : heldType->getArmorEfficiency(held);
-    const ActorDamageSource source = ActorDamageSource::attack("death.attack.player", victim->getName(), *this,
-                                                               getName(), getPosition())
+    const ActorDamageSource source = meleeSourceOf(*this, *victim, heldType)
                                              .withArmorEfficiency(armorEfficiency)
                                              .withKnockbackLevel(knockbackLevelOf(*this, held));
 
@@ -973,6 +1007,48 @@ void ServerPlayer::applyServerMotion(ServerNetworkHandler &owner, const Vector3f
     owner.getNetworkHandler().send(getNetworkIdentifier(), packet, owner.getCodecContext());
 }
 
+void ServerPlayer::startMovementEffect(ServerNetworkHandler &owner, MovementEffectType type, int32_t duration,
+                                       int64_t afterTick) {
+    MovementEffectsComponent::Effect &effect = _entity().get<MovementEffectsComponent>().mEffects.at((size_t) type);
+    const int64_t lastTick = afterTick + duration;
+    if (lastTick < effect.mLastTick)
+        return;
+
+    if (effect.mLastTick < afterTick)
+        effect.mFirstTick = afterTick + 1;
+    effect.mLastTick = lastTick;
+    const uint64_t frame = (uint64_t) std::max<int64_t>(0, afterTick);
+    getMovementValidator().onMovementEffect(frame);
+
+    MovementEffectPacket packet;
+    packet.mActorRuntimeId = getRuntimeId();
+    packet.mEffectType = type;
+    packet.mDuration = (uint32_t) duration;
+    packet.mTick = frame;
+    owner.getNetworkHandler().send(getNetworkIdentifier(), packet, owner.getCodecContext());
+}
+
+bool ServerPlayer::hasMovementEffect(MovementEffectType type, int64_t inputTick) const {
+    const MovementEffectsComponent::Effect &effect = _entity().get<MovementEffectsComponent>().mEffects.at((size_t) type);
+    return inputTick >= effect.mFirstTick && inputTick <= effect.mLastTick;
+}
+
+ScanForDolphinTimerComponent &ServerPlayer::getDolphinScan() {
+    return _entity().get<ScanForDolphinTimerComponent>();
+}
+
+FallFlyTicksComponent &ServerPlayer::getFallFlyTicks() {
+    return _entity().get<FallFlyTicksComponent>();
+}
+
+int64_t ServerPlayer::trackGlideStart(int64_t currentTick) {
+    return _entity().get_or_emplace<ElytraFlightTimeTicksComponent>(currentTick).mStartTick;
+}
+
+void ServerPlayer::endGlide() {
+    _entity().remove<ElytraFlightTimeTicksComponent>();
+}
+
 void ServerPlayer::syncEffects() {
     if (mSender == nullptr)
         return;
@@ -1199,14 +1275,15 @@ bool ServerPlayer::setInputLocked(int32_t category, bool locked) {
     if (category < 0 || category >= 32)
         return false;
     const uint32_t bit = 1u << category;
-    const uint32_t previous = mInputLocks;
-    mInputLocks = locked ? (mInputLocks | bit) : (mInputLocks & ~bit);
+    uint32_t &locks = mInputLock->mLocks;
+    const uint32_t previous = locks;
+    locks = locked ? (locks | bit) : (locks & ~bit);
 
     UpdateClientInputLocksPacket packet;
-    packet.mLockComponentData = (int32_t) mInputLocks;
+    packet.mLockComponentData = (int32_t) locks;
     if (mSender != nullptr)
         mSender->sendPacketTo(mId, packet);
-    return mInputLocks != previous;
+    return locks != previous;
 }
 
 void ServerPlayer::setHudVisibility(bool hidden, const std::vector<int32_t> *elements) {
@@ -1492,6 +1569,64 @@ void ServerPlayer::recordCamera(const CameraInstructionPacket &packet) {
         mCameraState.mPreset = presets[(size_t) preset].mIdentifier;
     if (packet.mHasClear && packet.mClear)
         mCameraState.mPreset = "minecraft:first_person";
+}
+
+int32_t ServerPlayer::getControlScheme() const {
+    return (int32_t) _entity().get<ControlSchemeComponent>().mScheme;
+}
+
+void ServerPlayer::setControlScheme(int32_t scheme) {
+    _entity().get<ControlSchemeComponent>().mScheme = (ControlScheme) scheme;
+}
+
+void ServerPlayer::_sendControlScheme(ControlScheme scheme) {
+    setControlScheme((int32_t) scheme);
+    if (mSender == nullptr)
+        return;
+
+    ClientboundControlSchemeSetPacket packet;
+    packet.mScheme = scheme;
+    mSender->sendPacketTo(mId, packet);
+}
+
+bool ServerPlayer::chooseControlScheme(ControlScheme scheme) {
+    const std::vector<ControlScheme> allowed = CameraPresetRegistry::controlSchemes(mCameraState.mPreset);
+    if (std::find(allowed.begin(), allowed.end(), scheme) == allowed.end())
+        return false;
+
+    setFlag<ControlSchemeSetByCommandComponent>(_entity(), true);
+    _sendControlScheme(scheme);
+    return true;
+}
+
+bool ServerPlayer::resetControlScheme() {
+    const std::vector<ControlScheme> allowed = CameraPresetRegistry::controlSchemes(mCameraState.mPreset);
+    if (allowed.empty())
+        return false;
+
+    setFlag<ControlSchemeSetByCommandComponent>(_entity(), false);
+    _sendControlScheme(allowed.front());
+    return true;
+}
+
+void ServerPlayer::followCameraControlScheme() {
+    const std::vector<ControlScheme> allowed = CameraPresetRegistry::controlSchemes(mCameraState.mPreset);
+    const ControlScheme current = (ControlScheme) getControlScheme();
+    ControlScheme next = ControlScheme::LockedPlayerRelativeStrafe;
+    if (!allowed.empty()) {
+        const bool kept = _entity().all_of<ControlSchemeSetByCommandComponent>()
+                          && std::find(allowed.begin(), allowed.end(), current) != allowed.end();
+        next = kept ? current : allowed.front();
+        if (!kept)
+            setFlag<ControlSchemeSetByCommandComponent>(_entity(), false);
+    }
+    if (next != current)
+        _sendControlScheme(next);
+}
+
+void ServerPlayer::dropCameraControlScheme() {
+    if ((ControlScheme) getControlScheme() != ControlScheme::LockedPlayerRelativeStrafe)
+        _sendControlScheme(ControlScheme::LockedPlayerRelativeStrafe);
 }
 
 int32_t ServerPlayer::takeDeathExperience(ServerNetworkHandler &owner) {

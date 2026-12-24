@@ -38,6 +38,7 @@
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/Block.h"
+#include "World/Level/Block/BlockClip.h"
 #include "World/Level/Block/BlockState.h"
 #include "World/Level/Block/CropBlock.h"
 #include "World/Level/Block/VanillaBlocks.h"
@@ -79,6 +80,12 @@
 #include <utility>
 
 namespace {
+    // per-mob subsystems that only tick when their component exists, so standard mobs skip the lookups
+    enum TickSystemBits : uint32_t {
+        TICK_TRANSFORMATION = 1u << 0,
+        TICK_SHAKING = 1u << 1,
+    };
+
     const float FALL_BLOCK_PROBE_DEPTH = 0.2f;
     const float FALL_BIG_DAMAGE = 4.0f;
     const char *const FALL_SOUND = "fall";
@@ -241,7 +248,6 @@ namespace {
                                                    ComponentId::MovementJump, ComponentId::MovementGlide,
                                                    ComponentId::MovementFly, ComponentId::MovementHover,
                                                    ComponentId::MovementAmphibious, ComponentId::MovementDolphin};
-    const double SIGHT_STEP = 0.25;
     const float SIGHT_EYE_RATIO = 0.85f;
     using MovementPhysics::PLAYER_EYE_HEIGHT;
     const char *const RIDEABLE_COMPONENT = "minecraft:rideable";
@@ -456,7 +462,11 @@ void MobActor::tick(ServerNetworkHandler &owner) {
     startDefinition(owner);
     spawnPendingRiders(owner);
 
-    _tickTransformation(owner);
+    if (mTickSystemsDirty)
+        _refreshTickSystemsMask();
+
+    if ((mTickSystemsMask & TICK_TRANSFORMATION) != 0)
+        _tickTransformation(owner);
     if (mTransformed)
         return;
 
@@ -473,6 +483,9 @@ void MobActor::tick(ServerNetworkHandler &owner) {
     _tickLifecycle(owner);
     if (aiEnabled)
         _tickSensors(owner);
+    // sensors and lifecycle events add components mid-tick: a stale mask would delay its systems a tick
+    if (mTickSystemsDirty)
+        _refreshTickSystemsMask();
     MobEquipmentChanged::tick(owner, *this);
     if (aiEnabled && !hasOwnAreaAttack())
         mAreaAttack.tick(owner, *this);
@@ -486,7 +499,8 @@ void MobActor::tick(ServerNetworkHandler &owner) {
     _tickAttackCooldown(owner);
     _tickBreathing(owner);
     _tickFlopping(owner);
-    _tickShaking(owner);
+    if ((mTickSystemsMask & TICK_SHAKING) != 0)
+        _tickShaking(owner);
     _tickCelebration(owner);
     mAnger.tick(owner, *this);
     mAngerLevel.tick(owner, *this);
@@ -923,7 +937,7 @@ float MobActor::getJumpPower() const {
 }
 
 bool MobActor::canSee(ServerNetworkHandler &owner, const Actor &other) const {
-    // the ray marches every 0.25 block: target goals ask about the same pair several times a tick
+    // target goals ask about the same pair several times a tick
     const int64_t tick = owner.getCurrentTick();
     if (mSightCache.mTick == tick && mSightCache.mTargetId == other.getRuntimeId())
         return mSightCache.mVisible;
@@ -940,9 +954,11 @@ bool MobActor::_traceSight(ServerNetworkHandler &owner, const Actor &other) cons
     const ServerActor *otherActor = dynamic_cast<const ServerActor *>(&other);
     const float otherEyes = other.isPlayer() || otherActor == nullptr ? PLAYER_EYE_HEIGHT
                                                                       : otherActor->getSize().mHeight * SIGHT_EYE_RATIO;
-    return !Explosion::isRayCollidingWithBlocks(owner.getLevelFor(*this), from.x,
-                                                from.y + getSize().mHeight * SIGHT_EYE_RATIO, from.z, to.x,
-                                                to.y + otherEyes, to.z, SIGHT_STEP);
+    // the whole line, not points along it: a door or a pane is thinner than any step worth taking
+    BlockClipHit hit;
+    return !BlockClip::clip(owner.getLevelFor(*this),
+                            Vector3f(from.x, from.y + getSize().mHeight * SIGHT_EYE_RATIO, from.z),
+                            Vector3f(to.x, to.y + otherEyes, to.z), nullptr, hit);
 }
 
 void MobActor::causeFallDamage(ServerNetworkHandler &owner, float distance) {
@@ -2070,6 +2086,7 @@ bool MobActor::_tryNameTag(ServerNetworkHandler &owner, ServerPlayer &player, co
     setNameTag(name);
     owner.sendActorNameTag(*this);
     _setFlag(owner, ActorFlag::CanShowName, true);
+    setPersistent(true);
 
     // a matching name action fires its event; any other name fires default_trigger
     const json::Value *trigger = nameable->get("default_trigger");
@@ -2972,13 +2989,34 @@ bool MobActor::_tryHeal(ServerNetworkHandler &owner, ServerPlayer &player, const
         return false;
 
     for (const std::unique_ptr<json::Value> &item: items->mArray) {
-        // TODO: feed item effects and result_item, the parrot's cookie and the nautilus' buckets
-        if (item->get("effects") != nullptr || item->get("result_item") != nullptr
-            || !BehaviorItems(item.get()).contains(held))
+        if (!BehaviorItems(item.get()).contains(held))
             continue;
 
-        used = true;
         heal(numberIn(item.get(), "heal_amount", 0.0f));
+        const json::Value *effects = item->get("effects");
+        if (effects != nullptr && effects->isArray()) {
+            for (const std::unique_ptr<json::Value> &entry: effects->mArray) {
+                const json::Value *name = entry->get("name");
+                MobEffectId id;
+                if (name == nullptr || !parseMobEffect(name->string(), id))
+                    continue;
+                const float chance = numberIn(entry.get(), "chance", 1.0f);
+                if (chance < 1.0f && std::uniform_real_distribution<float>(0.0f, 1.0f)(lifecycleRandom()) >= chance)
+                    continue;
+                // healable effect durations are in seconds
+                owner.addEffect(*this, id, (int32_t) numberIn(entry.get(), "amplifier", 0.0f),
+                                secondsToTicks(numberIn(entry.get(), "duration", 0.0f)));
+            }
+        }
+
+        // the nautilus' buckets and the like give an emptied one back
+        const json::Value *result = item->get("result_item");
+        if (result != nullptr && BucketItem::applyResult(owner, player, held, result->string().c_str())) {
+            owner.syncActorAttributes(*this);
+            return true;
+        }
+
+        used = true;
         owner.syncActorAttributes(*this);
         return true;
     }
@@ -3177,6 +3215,18 @@ ActorSize MobActor::_resolveDefinitionSize(const ActorSize &fallback) const {
     mBoxData->mWidth = size == nullptr ? fallback.mWidth : size->mWidth.value_or(fallback.mWidth);
     mBoxData->mHeight = size == nullptr ? fallback.mHeight : size->mHeight.value_or(fallback.mHeight);
     mBoxData->mScale = value == nullptr ? 1.0f : value->mValue.value_or(1.0f);
+    // worked out again when the groups change, not as the mob grows: the game does the same
+    const auto *byAge = findActive(ComponentId::ScaleByAge);
+    const auto *ageable = findActive(ComponentId::Ageable);
+    const auto *scales = byAge == nullptr ? nullptr : std::get_if<EntityDefinitions::NumericValue>(&byAge->mFields);
+    const auto *growth = ageable == nullptr ? nullptr : std::get_if<EntityDefinitions::Ageable>(&ageable->mFields);
+    if (scales != nullptr && growth != nullptr) {
+        const float start = scales->mMinimum.value_or(1.0f);
+        const float end = scales->mMaximum.value_or(1.0f);
+        const float age = (float) mAgeableComponent->mAgeTicks;
+        const float grown = growth->mDurationTicks <= 0.0f ? 0.0f : std::clamp(age / growth->mDurationTicks, 0.0f, 1.0f);
+        mBoxData->mScale = start + (end - start) * grown;
+    }
     return ActorSize{std::max(MINIMUM_BOX_SIDE, mBoxData->mWidth * mBoxData->mScale),
                      std::max(MINIMUM_BOX_SIDE, mBoxData->mHeight * mBoxData->mScale)};
 }
@@ -3254,6 +3304,15 @@ void MobActor::_appendDefinitionData(EntityDataMap &metadata) const {
         entry.mId = ActorFlags::OWNER_DATA_ID;
         entry.mFormat = EntityDataFormat::Long;
         entry.mLongValue = mOwnerId;
+        metadata.mEntries.push_back(entry);
+    }
+
+    const json::Value *nameable = getComponent(NAMEABLE_COMPONENT);
+    if (const json::Value *shown = nameable == nullptr ? nullptr : nameable->get("always_show")) {
+        EntityDataEntry entry;
+        entry.mId = ActorFlags::ALWAYS_SHOW_NAME_TAG_DATA_ID;
+        entry.mFormat = EntityDataFormat::Byte;
+        entry.mByteValue = shown->boolean(false) ? 1 : 0;
         metadata.mEntries.push_back(entry);
     }
 }
@@ -3496,6 +3555,7 @@ void MobActor::removeComponentGroup(const std::string &group) {
 void MobActor::_markComponentsChanged() {
     mDefinitionState->mComponentsDirty = true;
     mGoalsDirty = true;
+    mTickSystemsDirty = true;
     mBodyDirty = true;
     if (!mDefinitionSizeFallback)
         return;
@@ -3513,6 +3573,16 @@ void MobActor::_markComponentsChanged() {
 
 void MobActor::markBorn() {
     mBorn = true;
+}
+
+void MobActor::_refreshTickSystemsMask() {
+    mTickSystemsDirty = false;
+    uint32_t mask = 0;
+    if (getComponent(ComponentId::Transformation) != nullptr || mTransformationComponent != nullptr)
+        mask |= TICK_TRANSFORMATION;
+    if (getComponent(ComponentId::IsShaking) != nullptr || getFlags().get(ActorFlag::Shaking))
+        mask |= TICK_SHAKING;
+    mTickSystemsMask = mask;
 }
 
 bool MobActor::fireBlockEvent(ServerNetworkHandler &owner, const Vector3i &position, const std::string &event) {

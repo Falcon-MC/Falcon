@@ -20,6 +20,9 @@ public:
     static void handleMovement(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3f &feetPosition,
                                const Vector3f &rotation);
 
+    // the fall a landing, a critical hit and a mace count, once the player is moved; climbed: how far up it went
+    static void trackFall(ServerPlayer &player, bool wasOnGround, float climbed);
+
     static bool checkGroundState(Level &level, const Vector3f &feetPosition, const Actor *actor = nullptr);
 
     static bool checkGroundState(Level &level, const Vector3f &previousFeet, const Vector3f &feetPosition,

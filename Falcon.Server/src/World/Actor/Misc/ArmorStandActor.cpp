@@ -1,6 +1,7 @@
 #include "World/Actor/Misc/ArmorStandActor.h"
 
 #include "World/Actor/ActorClassRegistry.h"
+#include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/DamageCause.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Inventory/InventoryManager.h"
@@ -86,6 +87,7 @@ namespace {
 
 ArmorStandActor::ArmorStandActor(uint64_t runtimeId, const std::string &identifier)
         : ServerActor(runtimeId, identifier) {
+    _addKind<BreaksFallingBlocksFlagComponent>();
     getFlags().set(ActorFlag::HasGravity, true);
 }
 
