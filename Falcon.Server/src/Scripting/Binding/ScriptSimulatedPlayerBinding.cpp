@@ -443,7 +443,7 @@ namespace {
         for (const int slot: touched)
             player->getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, slot);
         if (added && JS_ToBool(ctx, argv[2]) == 1)
-            api->host().pickItem(*player, item, player->getInventory().getSelectedSlot());
+            api->host().pickItem(*player, item, PlayerInventory::HOTBAR_SIZE);
         return JS_NewBool(ctx, added);
     }
 
