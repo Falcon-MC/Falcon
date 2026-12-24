@@ -104,6 +104,9 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
             {"client-side-chunk-generation-server-structures",
              "village,temple,shipwreck,monument,ancient_city,trial_chambers", PropertyKind::String, 0, 0, nullptr},
             {"block-network-ids-are-hashes", "true", PropertyKind::Bool, 0, 0, nullptr},
+            // Falcon only: clients ask for a chunk section by section, as from the game's own server, instead of
+            // getting it whole
+            {"sub-chunk-requests-enabled", "false", PropertyKind::Bool, 0, 0, nullptr},
             {"disable-custom-skins", "false", PropertyKind::Bool, 0, 0, nullptr},
             {"allow-unofficial-clients", "false", PropertyKind::Bool, 0, 0, nullptr},
             // the game's client sends no identity when it joins from the LAN worlds list, and the game takes it
