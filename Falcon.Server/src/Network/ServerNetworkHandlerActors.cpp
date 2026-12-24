@@ -1293,7 +1293,26 @@ void ServerNetworkHandler::updateActorVisibility() {
             continue;
         }
 
+        const Vector3f position = player.getPosition();
+        const int32_t centreX = (int32_t) std::floor(position.x) >> 4;
+        const int32_t centreZ = (int32_t) std::floor(position.z) >> 4;
+        const uint32_t worldId = player.getWorldId();
+        const DimensionType dimension = player.getDimension();
+        auto &view = player.mActorView;
         std::unordered_set<uint64_t> &visible = player.getVisibleActors();
+        // only these inputs decide canPlayerSeeActor: with all of them unchanged since the last
+        // pass, neither hide nor show can flip any outcome (a plugin-drawn flip bumps the serial)
+        const bool scanStale = !view.mValid || view.mWorld != worldId || view.mDimension != dimension
+                               || view.mChunkX != centreX || view.mChunkZ != centreZ
+                               || view.mIndexSerial != mActorIndexSerial
+                               || view.mSentChunkCount != player.getSentChunks().size()
+                               || view.mVisibleCount != visible.size();
+
+        if (!scanStale && !refreshItems) {
+            ItemActorHandler::updateChangedItemsForViewer(*this, player);
+            continue;
+        }
+
         const auto hideActorIfOutOfView = [&](ServerActor &actor) {
             // an autonomous actor stays known past the actor range, but still goes out with its chunk
             const Vector3f actorPosition = actor.getPosition();
@@ -1335,19 +1354,6 @@ void ServerNetworkHandler::updateActorVisibility() {
             }
         }
 
-        const Vector3f position = player.getPosition();
-        const int32_t centreX = (int32_t) std::floor(position.x) >> 4;
-        const int32_t centreZ = (int32_t) std::floor(position.z) >> 4;
-        const uint32_t worldId = player.getWorldId();
-        const DimensionType dimension = player.getDimension();
-        auto &view = player.mActorView;
-        const bool skipActorScan = !refreshItems && view.mValid && view.mWorld == worldId
-                                   && view.mDimension == dimension && view.mChunkX == centreX
-                                   && view.mChunkZ == centreZ && view.mIndexSerial == mActorIndexSerial
-                                   && view.mVisibleCount == visible.size();
-        if (skipActorScan)
-            continue;
-
         for (int32_t chunkX = centreX - RANGE_CHUNKS; chunkX <= centreX + RANGE_CHUNKS; chunkX++) {
             for (int32_t chunkZ = centreZ - RANGE_CHUNKS; chunkZ <= centreZ + RANGE_CHUNKS; chunkZ++) {
                 if (refreshItems)
@@ -1374,22 +1380,28 @@ void ServerNetworkHandler::updateActorVisibility() {
         view.mChunkZ = centreZ;
         view.mIndexSerial = mActorIndexSerial;
         view.mVisibleCount = visible.size();
+        view.mSentChunkCount = player.getSentChunks().size();
         view.mValid = true;
     }
 }
 
+void ServerNetworkHandler::invalidateActorVisibility() {
+    ++mActorIndexSerial;
+}
+
 void ServerNetworkHandler::sendActorsTo(ServerPlayer &player) {
-    for (auto &entry: mActors) {
-        ServerActor &actor = *entry.second;
+    _syncActorIndexPositions();
+    // canPlayerSeeActor caps at the actor range: the index window only misses actors outside it
+    forEachActorNear(player.getPosition(), 80.0f, [&](ServerActor &actor) {
         if (!actor.isAlive() || !canPlayerSeeActor(player, actor))
-            continue;
+            return;
 
         if (!player.getVisibleActors().insert(actor.getRuntimeId()).second)
-            continue;
+            return;
 
         actor.addViewer(&player);
         _sendActorSpawn(player, actor);
-    }
+    });
 }
 
 void ServerNetworkHandler::broadcastActorRemove(ServerActor &actor) {
