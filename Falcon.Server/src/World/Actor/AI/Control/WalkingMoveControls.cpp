@@ -164,7 +164,6 @@ void GenericMoveControl::_swim(ServerNetworkHandler &owner, MobActor &mob, MoveC
         addMotion(mob, 0.0f, SINK_SPEED, 0.0f);
 
     lookAlong(mob, delta, length);
-    control.setMoving(true);
 }
 
 SkipMoveControl::HopData SkipMoveControl::_hopData(const MobActor &mob, Hop hop) {

@@ -35,6 +35,8 @@ namespace {
     // squared blocks and degrees, pitch, yaw and head yaw together
     const float MOVE_SENT_FROM = 0.0001f;
     const float TURN_SENT_FROM = 4.0f;
+    // squared blocks in a tick from which an actor counts as moving
+    const float MOVING_FROM = 0.001f;
     // an actor at rest sends what is left of its way
     const float REST = 0.000001f;
     const int32_t INVULNERABILITY_TICKS = 10;
@@ -192,6 +194,16 @@ void ServerActor::markMovementSynced() {
 
 bool ServerActor::hasTeleported() const {
     return _entity().all_of<HasTeleportedFlagComponent>();
+}
+
+void ServerActor::updateMovingFlag() {
+    const Vector3f &position = getPosition();
+    const Vector3f &previous = getPreviousPosition();
+    const float dx = position.x - previous.x;
+    const float dy = position.y - previous.y;
+    const float dz = position.z - previous.z;
+    getFlags().set(ActorFlag::Moving, dx * dx + dy * dy + dz * dz > MOVING_FROM);
+    keepPreviousPosition();
 }
 
 void ServerActor::takeChangedData(EntityDataMap &metadata) {

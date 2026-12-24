@@ -460,6 +460,7 @@ bool Actor::takeStuckMultiplier(Vector3f &multiplier) {
 
 void Actor::teleport(const Vector3f &position) {
     setPosition(position);
+    keepPreviousPosition();
     setMotion(Vector3f(0.0f, 0.0f, 0.0f));
     resetFallDistance();
     if (dynamic_cast<ServerActor *>(this) == nullptr) {

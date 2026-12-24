@@ -346,6 +346,7 @@ ServerActor *ServerNetworkHandler::_registerActor(std::unique_ptr<ServerActor> a
 
     ServerActor *result = actor.get();
     result->markFlagsSynced();
+    result->keepPreviousPosition();
     mActorUniqueIdsByRuntimeId[result->getRuntimeId()] = result->getUniqueId();
     mActors[result->getUniqueId()] = std::move(actor);
     mActorIndexDirty = true;
@@ -1331,6 +1332,7 @@ void ServerNetworkHandler::changeActorLevel(Actor &actor, Level &destination, co
     broadcastActorRemove(*traveller);
     traveller->moveToLevel(destination);
     traveller->setPosition(arrival);
+    traveller->keepPreviousPosition();
     traveller->setMotion(Vector3f(0.0f, 0.0f, 0.0f));
     traveller->resetFallDistance();
     detachActorIfUnloaded(*traveller, destination);
@@ -1432,6 +1434,7 @@ void ServerNetworkHandler::_sendActorChanges() {
         // a skipped far viewer keeps the move owed: the next tick tries again
         if (actor.hasKind<MobFlagComponent>() && actor.needsMovementSync() && broadcastActorMove(actor))
             actor.markMovementSynced();
+        actor.updateMovingFlag();
         packet.mMetadata.mEntries.clear();
         actor.takeChangedData(packet.mMetadata);
         if (packet.mMetadata.mEntries.empty())
@@ -2295,10 +2298,7 @@ void ServerNetworkHandler::_applyPostMoveMobAi(std::vector<int64_t> &expired) {
     });
     runControlPhase([this](MobActor &mob) { mob.getJumpControl().tick(*this, mob); });
     runControlPhase([](MobActor &mob) { mob.getLookControl().tick(mob); });
-    runControlPhase([this](MobActor &mob) {
-        mob._tickBodyControl();
-        mob._syncMoveControl(*this, mob.getMoveControl());
-    });
+    runControlPhase([](MobActor &mob) { mob._tickBodyControl(); });
     for (const MobAiEntry &queued: mPostMoveMobAi) {
         const auto *mob = resolve(queued);
         if (mob != nullptr && mob->isExpired()

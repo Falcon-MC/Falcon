@@ -390,7 +390,7 @@ Matches Falcon state:
 | `HasTeleportedFlagComponent` | transform | flag: teleported since the last move sent; the move carries it [C] | `HasTeleportedFlagComponent` | same name |
 | `MobBodyRotationComponent` | transform | body yaw and its previous value [N] | `ActorMetadataComponent::State::mRotation.y` for mobs | to create |
 | `OffsetsComponent` | transform | eye height and other offsets [N] | eye height getters of `ServerActor` and `ServerPlayer` | to create |
-| `StateVectorComponent` | transform | position, previous position and position delta [C: in every movement view] | `ActorComponents::StateVectorComponent::State` (`mPosition`, `mMotion`); the pipeline's own `StateVectorComponent` is another struct | rename from `ActorComponents::StateVectorComponent` |
+| `StateVectorComponent` | transform | position, previous position and position delta [C: in every movement view] | `StateVectorComponent`; the pipeline's own state vector is `SimulatedStateVector` | same name |
 | `TeleportToRequestComponent` | transform | request: teleport at the start of the next movement tick, before the passengers are placed [C] | `Actor::teleport`, at once | not needed: nothing waits for a pass |
 | `ActorMovementTickNeededComponent` | travel | flag: takes part in this tick's movement; removed at the end of the tick [C] | emplaced on a driven mount in `ServerNetworkHandlerPlayerTick.cpp` | same name |
 | `BoatPaddleComponent` | vehicle | paddle state: pressed, analog force [N] | `BoatMovementInputComponent::mPaddles` | split from `BoatMovementInputComponent` |
@@ -418,16 +418,16 @@ Nothing in Falcon yet:
   - `PreviousDefinitionsComponent`: definitions before a change [N]. To create.
 
 - **network**
-  - `SetMovingFlagRequestComponent`: request: set the moving flag [N]. To create.
+  - `SetMovingFlagRequestComponent`: request: the actor moved by more than 0.0316 blocks in the tick; the pass after it gives the MOVING flag to the actors that have it and takes it from the others [C]. In Falcon: `ServerActor::updateMovingFlag` does both at the end of the tick. Not needed: the two passes are one there.
 
 - **transform**
   - `InvalidChunkFoundWhileTeleportingFlagComponent`: flag: a teleport met a chunk that is not loaded; three passes of its own use it [N]. In Falcon: an actor sent into an unloaded chunk is saved there and removed (`detachActorIfUnloaded`). Not needed: the actor does not stay in between.
   - `IsBeingTeleportedFlagComponent`: flag beside the request to leave a vehicle: the rider leaves it for a teleport, so its exit place is not looked for [C: read by the ride passes]. In Falcon: the dismount runs, then the teleport. Not needed: nothing runs in between.
   - `MobRotationComponent`: rotation of a mob [N]. To create.
   - `MovedOnSpawnComponent`: per tick: moved by its spawn; removed at the end of the tick [C]. To create.
-  - `NeedSetPreviousPositionFlagComponent`: flag: the previous position must be set [N]. To create.
+  - `NeedSetPreviousPositionFlagComponent`: flag: a pass of the normal tick keeps the previous position of these actors (hanging ones, fireworks) [C]. In Falcon: `Actor::keepPreviousPosition` runs for every actor. Not needed: no actor is left out.
   - `PostTickPositionDeltaComponent`: the position delta at the end of the tick [N]. To create.
-  - `PrevPosRotSetThisTickFlagComponent`: flag: previous position and rotation set this tick [N]. To create.
+  - `PrevPosRotSetThisTickFlagComponent`: flag: the previous position and rotation were already kept this tick, by a pass or by the actor's own code, whichever came first [C]. In Falcon: `Actor::keepPreviousPosition` runs once, at the end of the tick. Not needed: they are kept in one place.
 
 - **world**
   - `DimensionBoundComponent`: the actor stays in its dimension [N]. To create.

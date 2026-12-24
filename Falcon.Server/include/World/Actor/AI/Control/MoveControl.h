@@ -61,15 +61,6 @@ public:
         mPace = pace;
     }
 
-    // the game raises the flag for swimmers only
-    bool isMoving() const {
-        return mMoving;
-    }
-
-    void setMoving(bool moving) {
-        mMoving = moving;
-    }
-
     // nothing here moves a mob without a movement component: its goals push it, or nothing does
     void setDefinition(const std::optional<EntityDefinitions::MovementControl> &definition);
 
@@ -86,5 +77,4 @@ private:
     float mPace = 0.0f;
     bool mHasWanted = false;
     bool mBreachRequested = false;
-    bool mMoving = false;
 };

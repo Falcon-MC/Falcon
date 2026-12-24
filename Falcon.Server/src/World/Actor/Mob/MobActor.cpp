@@ -3529,7 +3529,6 @@ void MobActor::tickControls(ServerNetworkHandler &owner) {
     getJumpControl().tick(owner, *this);
     getLookControl().tick(*this);
     _tickBodyControl();
-    _syncMoveControl(owner, getMoveControl());
 }
 
 void MobActor::_tickBodyControl() {
@@ -3545,10 +3544,6 @@ void MobActor::_tickBodyControl() {
         yaw = std::copysign(std::floor((std::fabs(yaw) + 45.0f) / 90.0f) * 90.0f, yaw);
     setRotation(Vector3f(VectorMath::wrapDegrees(rotation.x), yaw, VectorMath::wrapDegrees(rotation.z)));
     setBodyRotation(body);
-}
-
-void MobActor::_syncMoveControl(ServerNetworkHandler &owner, const MoveControl &moveControl) {
-    _setFlag(owner, ActorFlag::Moving, moveControl.isMoving());
 }
 
 float MobActor::resolveMaxHealth(Difficulty difficulty) const {
