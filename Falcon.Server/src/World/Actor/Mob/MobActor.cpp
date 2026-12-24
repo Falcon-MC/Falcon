@@ -29,6 +29,7 @@
 #include "World/Actor/Component/IsPanickingFlagComponent.h"
 #include "World/Actor/Component/OnEquipmentChangedComponent.h"
 #include "World/Actor/Component/OpenDoorAnnotationComponent.h"
+#include "World/Actor/Component/PushedByComponent.h"
 #include "World/Actor/Component/SuspectTrackingComponent.h"
 #include "World/Actor/Component/TargetNearbyComponent.h"
 #include "World/Actor/Component/TransformationComponent.h"
@@ -78,6 +79,7 @@
 #include "World/Level/Block/BlockShape.h"
 #include "World/Level/Level.h"
 #include "World/Level/Vibration/GameEvent.h"
+#include "World/Level/Vibration/MovementGameEvents.h"
 #include "World/Level/World.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
 #include "Network/Handler/ItemActorHandler.h"
@@ -1040,6 +1042,11 @@ bool MobActor::_traceSight(ServerNetworkHandler &owner, const Actor &other) cons
     return !BlockClip::clip(owner.getLevelFor(*this),
                             Vector3f(from.x, from.y + getSize().mHeight * SIGHT_EYE_RATIO, from.z),
                             Vector3f(to.x, to.y + otherEyes, to.z), nullptr, hit);
+}
+
+void MobActor::onPushedBy(ServerNetworkHandler &owner, int64_t pusherId) {
+    (void) owner;
+    _entity().emplace_or_replace<PushedByComponent>(pusherId);
 }
 
 void MobActor::causeFallDamage(ServerNetworkHandler &owner, float distance) {

@@ -124,10 +124,11 @@ namespace {
             state.mPositionDelta = motion;
             require(actor.getMotion() == motion, "the facade did not resolve its motion through the registry");
             actor.setOnGround(true);
+            const Vector3f stuckMultiplier(0.25f, 0.5f, 0.75f);
+            // the slowdown breaks the fall
+            actor.makeStuckInBlock(stuckMultiplier);
             actor.setHighestPosition(68.0f);
             actor.updateFallDistance();
-            const Vector3f stuckMultiplier(0.25f, 0.5f, 0.75f);
-            actor.makeStuckInBlock(stuckMultiplier);
             first.emplace<HorizontalCollisionFlagComponent>();
             require(actor.hasHorizontalCollision() && first.all_of<OnGroundFlagComponent>()
                             && first.get<FallDistanceComponent>().mFallDistance == 4.0f

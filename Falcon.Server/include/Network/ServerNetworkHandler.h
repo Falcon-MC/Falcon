@@ -1383,7 +1383,10 @@ private:
 
     void _handleSuffocationDamage(ServerPlayer &player);
 
-    bool _isEyeInsideSolidBlock(Level &level, const Vector3f &position, float height);
+    bool _isInWall(Level &level, const Vector3f &point);
+
+    // called once a tick: the breathing point has to stay in a wall for a few of them
+    bool _suffocates(Actor &actor, const Vector3f &breathingPoint);
 
     void _dropInventoryOnDeath(ServerPlayer &player);
     void _killPlayerWithListeners(EventSignal<PlayerDeathBeforeEvent> &death, ServerPlayer &player,

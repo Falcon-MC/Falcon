@@ -5,6 +5,7 @@
 #include "World/Actor/Component/ActorIsKnockedBackOnDeathFlagComponent.h"
 #include "World/Actor/Component/ActorLimitedLifetimeComponent.h"
 #include "World/Actor/Component/BlockMovementSlowdownMultiplierComponent.h"
+#include "World/Actor/Component/CurrentlyImmuneToFallDamageComponent.h"
 #include "World/Actor/Component/DeathTickingComponent.h"
 #include "World/Actor/Component/ExhaustionComponent.h"
 #include "World/Actor/Component/ForceSendMotionPacketComponent.h"
@@ -215,6 +216,10 @@ void Actor::_clearSculkCatalystDeathMarker() {
     mRegistry->remove<WasHandledBySculkCatalystFlagComponent>(mEntity);
 }
 
+GameEventMovementTrackingComponent &Actor::getMovementTracking() {
+    return mRegistry->get_or_emplace<GameEventMovementTrackingComponent>(mEntity);
+}
+
 StateVectorComponent *Actor::_emplaceBaseComponents(uint64_t runtimeId) {
     entt::registry &registry = *mRegistry;
     registry.emplace<ActorOwnerComponent>(mEntity, this);
@@ -324,9 +329,11 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
         destination.emplace<MobHurtTimeComponent>(entity, *mHurtTimeComponent);
         destination.emplace<PortalCooldownDurationComponent>(entity, *mPortalCooldown);
         copyKinds<IsDeadFlagComponent, WasHandledBySculkCatalystFlagComponent,
-                  ActorIsKnockedBackOnDeathFlagComponent>(source, mEntity, destination, entity);
+                  ActorIsKnockedBackOnDeathFlagComponent, CurrentlyImmuneToFallDamageComponent>(
+                source, mEntity, destination, entity);
         copyComponent<OnFireComponent>(source, mEntity, destination, entity);
         copyComponent<BlockMovementSlowdownMultiplierComponent>(source, mEntity, destination, entity);
+        copyComponent<GameEventMovementTrackingComponent>(source, mEntity, destination, entity);
         destination.emplace<AABBShapeComponent>(entity, size);
         _copyComponentsTo(entt::handle(destination, entity));
     } catch (...) {
@@ -463,8 +470,28 @@ void Actor::setHorizontalCollision(bool collision) {
     setFlagComponent<HorizontalCollisionFlagComponent>(*mRegistry, mEntity, collision);
 }
 
+bool Actor::isImmuneToFallDamage() const {
+    return mRegistry->all_of<CurrentlyImmuneToFallDamageComponent>(mEntity);
+}
+
+void Actor::setImmuneToFallDamage(bool immune) {
+    setFlagComponent<CurrentlyImmuneToFallDamageComponent>(*mRegistry, mEntity, immune);
+}
+
 void Actor::makeStuckInBlock(const Vector3f &multiplier) {
-    mRegistry->emplace_or_replace<BlockMovementSlowdownMultiplierComponent>(mEntity, multiplier);
+    resetFallDistance();
+    // a player's own movement looks the blocks up itself
+    if (isPlayer())
+        return;
+
+    auto *slowdown = mRegistry->try_get<BlockMovementSlowdownMultiplierComponent>(mEntity);
+    if (slowdown == nullptr) {
+        mRegistry->emplace<BlockMovementSlowdownMultiplierComponent>(mEntity, multiplier);
+        return;
+    }
+    const Vector3f &pending = slowdown->mMultiplier;
+    slowdown->mMultiplier = Vector3f(std::min(pending.x, multiplier.x), std::min(pending.y, multiplier.y),
+                                     std::min(pending.z, multiplier.z));
 }
 
 bool Actor::takeStuckMultiplier(Vector3f &multiplier) {

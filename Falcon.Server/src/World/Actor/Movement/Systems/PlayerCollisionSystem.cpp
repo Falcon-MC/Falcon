@@ -1,6 +1,7 @@
 #include "World/Actor/Movement/Systems/PlayerCollisionSystem.h"
 #include "World/Actor/Movement/Systems/ClientAcceptanceSystem.h"
 #include "World/Actor/Movement/BlockCollisionEngine.h"
+#include "World/Actor/Movement/GlidingCollisionDamageSystem.h"
 #include "World/Actor/ActorFlags.h"
 #include "World/Level/Block/Block.h"
 #include "World/Level/Block/BlockShape.h"
@@ -169,6 +170,7 @@ void PlayerCollisionSystem::tick(PlayerMovementContext &context) {
 
     if (!context.player.findSimulatedBox(state.start, context.pose.mHeight, travel.box))
         travel.box = boxAt(state.start, context.pose.mHeight, context.pose.mWidth);
+    const float sidewaysSpeed = std::hypot(state.velocity.x, state.velocity.z);
     Vector3f stuck;
     // spectators and creative flight ignore cobweb, powder snow and berry bush slowdown
     const bool slowdownImmune = abilities.spectator
@@ -220,6 +222,10 @@ void PlayerCollisionSystem::tick(PlayerMovementContext &context) {
         state.velocity.x = 0.0f;
     if (travel.moved.mCollidedZ && !keepsHorizontalVelocity)
         state.velocity.z = 0.0f;
+    if (abilities.gliding && !context.waterTravel.active && !context.liquidTravel.lava
+        && (travel.moved.mCollidedX || travel.moved.mCollidedZ))
+        GlidingCollisionDamageSystem::hitWall(context.player, sidewaysSpeed,
+                                              std::hypot(state.velocity.x, state.velocity.z));
     if (travel.moved.mCollidedY)
         state.velocity.y = wasOnGround || state.velocity.y >= 0.0f || input.pressingSneak
                                    ? 0.0f

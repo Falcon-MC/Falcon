@@ -304,6 +304,14 @@ void RideSystem::appendLinks(const Actor &actor, std::vector<EntityLinkData> &li
         links.push_back(makeLink(actor.getUniqueId(), passengerId, linkTypeFor(actor, passengerId), false));
 }
 
+bool RideSystem::carriesPlayer(ServerNetworkHandler &owner, const Actor &vehicle) {
+    const std::vector<int64_t> &passengers = vehicle.getPassengers();
+    return std::any_of(passengers.begin(), passengers.end(), [&](int64_t id) {
+        const Actor *passenger = resolve(owner, id);
+        return passenger != nullptr && passenger->isPlayer();
+    });
+}
+
 Actor *RideSystem::resolve(ServerNetworkHandler &owner, int64_t uniqueId) {
     if (uniqueId == 0)
         return nullptr;

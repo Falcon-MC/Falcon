@@ -118,6 +118,7 @@
 #include "World/Actor/AI/Goal/SwoopAttackGoal.h"
 #include "World/Actor/AI/Goal/TakeBlockGoal.h"
 #include "World/Actor/AI/Goal/TakeFlowerGoal.h"
+#include "World/Actor/AI/Goal/TargetWhenPushedGoal.h"
 #include "World/Actor/AI/Goal/TemptGoal.h"
 #include "World/Actor/AI/Goal/TeleportToOwnerGoal.h"
 #include "World/Actor/AI/Goal/TimerFlagGoal.h"
@@ -327,6 +328,8 @@ namespace {
     const float COMPOSTER_DEFAULT_ITEMS_PER_USE = 20.0f;
     const float COMPOSTER_DEFAULT_MIN_ITEMS = 10.0f;
 
+    const float PUSHED_DEFAULT_PERCENT = 5.0f;
+
     // vanilla 26.60 nearest_attackable_target defaults: must_see false, forget after 3 s
     const int32_t TARGET_SCAN_INTERVAL = 10;
     const float TARGET_FORGET_DEFAULT_SECONDS = 3.0f;
@@ -354,6 +357,13 @@ namespace {
             add(*types);
         }
         return entries;
+    }
+
+    std::vector<CompiledEntityFilter> targetFilters(const json::Value &component) {
+        std::vector<CompiledEntityFilter> filters;
+        for (NearestAttackableTargetGoal::Entry &entry: targetEntries(component))
+            filters.push_back(std::move(entry.mFilters));
+        return filters;
     }
 
     std::shared_ptr<json::Value> firstFilters(const json::Value &component) {
@@ -891,14 +901,14 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
                 targetRange(mob, component), targetEntries(component),
                 (int32_t) numberOf(component, "scan_interval", (float) TARGET_SCAN_INTERVAL), targetSight(component));
 
-    if (behavior == "defend_village_target") {
-        std::vector<CompiledEntityFilter> filters;
-        for (NearestAttackableTargetGoal::Entry &entry: targetEntries(component))
-            filters.push_back(std::move(entry.mFilters));
+    if (behavior == "defend_village_target")
         return std::make_unique<DefendVillageTargetGoal>(
                 numberOf(component, "attack_chance", DEFEND_VILLAGE_DEFAULT_CHANCE), followRange(mob),
-                std::move(filters));
-    }
+                targetFilters(component));
+
+    if (behavior == "target_when_pushed")
+        return std::make_unique<TargetWhenPushedGoal>(numberOf(component, "percent_chance", PUSHED_DEFAULT_PERCENT),
+                                                      targetFilters(component));
 
     if (behavior == "owner_hurt_by_target")
         return std::make_unique<OwnerTargetGoal>(OwnerTargetGoal::Mode::OwnerHurtBy);

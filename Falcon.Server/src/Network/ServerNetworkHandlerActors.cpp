@@ -27,6 +27,7 @@
 #include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Actor/Movement/BandwidthOptimization.h"
 #include "World/Actor/Component/PushActorsRequestComponent.h"
+#include "World/Actor/Component/PushedByComponent.h"
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Misc/PaintingActor.h"
@@ -118,7 +119,7 @@ namespace {
     const float FIREWORK_HORIZONTAL_ACCELERATION = 1.15f;
     const float FIREWORK_VERTICAL_ACCELERATION = 0.04f;
     const int32_t FIREWORK_ITEM_DATA_ID = 16;
-    const float ACTOR_SUFFOCATION_DAMAGE = 1.0f;
+    const float ACTOR_SUFFOCATION_DAMAGE = 2.0f;
     const int32_t LINGERING_CLOUD_APPLY_INTERVAL = 10;
     const float LINGERING_CLOUD_MIN_RADIUS = 0.5f;
     const float LINGERING_CLOUD_DURATION_SHARE = 0.25f;
@@ -134,6 +135,11 @@ namespace {
         const json::Value *definition = EntityDefinitions::find(actor.getTypeId());
         const json::Value *components = definition == nullptr ? nullptr : definition->get("components");
         return components != nullptr && components->get(DIMENSION_BOUND) != nullptr;
+    }
+
+    Vector3f breathingPointOf(const MobActor &mob) {
+        const Vector3f &feet = mob.getPosition();
+        return Vector3f(feet.x, feet.y + mob.getOffsets().mBreathing.y, feet.z);
     }
 
     EntityProperties buildActorProperties(ServerActor &actor) {
@@ -2076,7 +2082,7 @@ void ServerNetworkHandler::_applyPostMoveMobAi(std::vector<int64_t> &expired) {
     }
     for (const auto &level: mPostMoveMobAiLevels) {
         if (!level.mLifetime.expired())
-            level.mRegistry->clear<PostMoveMobAiRequestComponent>();
+            level.mRegistry->clear<PostMoveMobAiRequestComponent, PushedByComponent>();
     }
     mPostMoveMobAiLevels.clear();
     mPostMoveMobAi.clear();
@@ -2147,11 +2153,11 @@ void ServerNetworkHandler::tickActors() {
         }
 
         if (!actor.isProjectile()) {
-            const ActorSize size = actor.getSize();
-            // nothing hurts an invulnerable actor: where its eyes are is not even looked at; an actor without
+            // nothing hurts an invulnerable actor: where it breathes is not even looked at; an actor without
             // collision is meant to be inside blocks
-            if (!actor.isInvulnerable() && actor.getPhysics().mHasCollision
-                && _isEyeInsideSolidBlock(level, actor.getPosition(), size.mHeight))
+            if (actor.hasKind<MobFlagComponent>() && !actor.isInvulnerable() && actor.getPhysics().mHasCollision
+                && _suffocates(actor, breathingPointOf(static_cast<const MobActor &>(actor)))
+                && !RideSystem::carriesPlayer(*this, actor))
                 actor.hurt(*this, ACTOR_SUFFOCATION_DAMAGE,
                            ActorDamageSource::environment("death.attack.inWall", actor.getName()));
 

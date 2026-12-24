@@ -2,6 +2,7 @@
 #include "Network/Handler/InventoryHandler.h"
 
 #include "World/Level/Vibration/GameEvent.h"
+#include "World/Actor/Component/ActorInWallDetectionComponent.h"
 #include "World/Actor/Mob/Hostile/WitherActor.h"
 #include "World/Actor/DamageCause.h"
 #include "World/Actor/Definition/KnockbackRules.h"
@@ -37,6 +38,10 @@
 #include "Protocol/Packets/SetHealthPacket.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "World/Actor/Movement/MovementConstants.h"
+#include "World/Actor/Movement/PostImpulseFallDamageSystem.h"
+
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
 
 #include <algorithm>
 #include <array>
@@ -53,7 +58,8 @@ namespace {
     const int THROW_PICKUP_DELAY = 40;
     const float ITEM_DROP_HEIGHT = 1.3f;
     const float EYE_HEIGHT_FACTOR = 0.9f;
-    const float SUFFOCATION_DAMAGE = 1.0f;
+    const float SUFFOCATION_DAMAGE = 2.0f;
+    const int32_t SUFFOCATION_DELAY_TICKS = 6;
     const int32_t HURT_TIME = 10;
     const float LEAST_DIFFERENCE = 0.00001f;
     const float EXTRA_KNOCKBACK_HORIZONTAL = 0.4f;
@@ -129,12 +135,7 @@ void ServerNetworkHandler::_handleFallDamage(ServerPlayer &player, const Block *
         return;
 
     const float multiplier = supportBlock == nullptr ? 1.0f : supportBlock->getFallDistanceMultiplier();
-    float distance = player.getFallDistance();
-    if (const std::optional<float> &impulse = player.getWindImpulseHeight(); impulse.has_value()) {
-        const float landing = player.getPosition().y;
-        distance = landing <= *impulse ? std::min(*impulse - landing, distance) : 0.0f;
-    }
-    float damage = player.computeFallDamage(distance * multiplier);
+    float damage = player.computeFallDamage(PostImpulseFallDamageSystem::fallDistance(player) * multiplier);
     if (supportBlock != nullptr) {
         const std::optional<float> blockDamage = supportBlock->getFallDamage(player, damage);
         if (blockDamage.has_value())
@@ -157,11 +158,10 @@ void ServerNetworkHandler::_handleVoidDamage(ServerPlayer &player) {
     hurt(player, 10.0f, ActorDamageSource::environment("death.attack.outOfWorld", player.getName()));
 }
 
-bool ServerNetworkHandler::_isEyeInsideSolidBlock(Level &level, const Vector3f &position, float height) {
-    const float eyeY = position.y + height * EYE_HEIGHT_FACTOR;
-    const int32_t blockX = (int32_t) std::floor(position.x);
-    const int32_t blockY = (int32_t) std::floor(eyeY);
-    const int32_t blockZ = (int32_t) std::floor(position.z);
+bool ServerNetworkHandler::_isInWall(Level &level, const Vector3f &point) {
+    const int32_t blockX = (int32_t) std::floor(point.x);
+    const int32_t blockY = (int32_t) std::floor(point.y);
+    const int32_t blockZ = (int32_t) std::floor(point.z);
 
     if (blockY < level.getMinY() || blockY > level.getMaxY())
         return false;
@@ -174,7 +174,18 @@ bool ServerNetworkHandler::_isEyeInsideSolidBlock(Level &level, const Vector3f &
     if (data == nullptr || !data->mSolid || data->mTransparent)
         return false;
 
-    return BlockShape::isPositionInside(*state, blockX, blockY, blockZ, position.x, eyeY, position.z);
+    return BlockShape::isPositionInside(*state, blockX, blockY, blockZ, point.x, point.y, point.z);
+}
+
+bool ServerNetworkHandler::_suffocates(Actor &actor, const Vector3f &breathingPoint) {
+    const entt::handle entity = actor.getLevelEntity();
+    if (!entity)
+        return false;
+    if (!_isInWall(getLevelFor(actor), breathingPoint)) {
+        entity.remove<ActorInWallDetectionComponent>();
+        return false;
+    }
+    return ++entity.get_or_emplace<ActorInWallDetectionComponent>().mTicksInWall > SUFFOCATION_DELAY_TICKS;
 }
 
 void ServerNetworkHandler::_handleSuffocationDamage(ServerPlayer &player) {
@@ -185,13 +196,9 @@ void ServerNetworkHandler::_handleSuffocationDamage(ServerPlayer &player) {
     if (gameType == (int32_t) GameType::Creative || gameType == (int32_t) GameType::Spectator)
         return;
 
-    const ActorFlags &flags = player.getFlags();
-    const float height = flags.get(ActorFlag::Swimming) || flags.get(ActorFlag::Gliding)
-                                 || flags.get(ActorFlag::Crawling)
-                                 ? MovementPhysics::PLAYER_CRAWLING_HEIGHT
-                         : flags.get(ActorFlag::Sneaking) ? MovementPhysics::PLAYER_SNEAKING_HEIGHT
-                                                          : MovementPhysics::PLAYER_HEIGHT;
-    if (!_isEyeInsideSolidBlock(getLevelFor(player), player.getPosition(), height * player.getScale()))
+    Vector3f eyes = player.getPosition();
+    eyes.y += player.getPoseHeight() * EYE_HEIGHT_FACTOR;
+    if (!_suffocates(player, eyes))
         return;
 
     hurt(player, SUFFOCATION_DAMAGE, ActorDamageSource::environment("death.attack.inWall", player.getName()));

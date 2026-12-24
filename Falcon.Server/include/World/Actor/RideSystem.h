@@ -24,6 +24,8 @@ public:
 
     static Actor *resolve(ServerNetworkHandler &owner, int64_t uniqueId);
 
+    static bool carriesPlayer(ServerNetworkHandler &owner, const Actor &vehicle);
+
     // what a passenger's actor data says of its seat: the place, how far it may turn, and the camera
     static void appendSeatData(ServerNetworkHandler &owner, const Actor &passenger, EntityDataMap &metadata);
 

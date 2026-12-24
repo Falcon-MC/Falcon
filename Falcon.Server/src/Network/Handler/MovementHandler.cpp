@@ -338,7 +338,6 @@ void MovementHandler::handleMovement(ServerNetworkHandler &owner, ServerPlayer &
                 owner._handleFallDamage(player, hasSupport ? &supportBlock : nullptr);
 
             BlockContactSystem::land(owner, player, player.getFallDistance());
-            player.setWindImpulseHeight(std::nullopt);
         }
 
         player.resetFallDistance();
@@ -348,7 +347,7 @@ void MovementHandler::handleMovement(ServerNetworkHandler &owner, ServerPlayer &
 
     // a teleport is no step: the tracking starts again from where it lands
     if (player.wasRecentlyTeleported())
-        player.getMovementGameEventState().mLast = feetPosition;
+        player.getMovementTracking().mLast = feetPosition;
     else
         MovementGameEvents::track(owner, player);
 }
