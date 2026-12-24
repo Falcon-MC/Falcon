@@ -1,6 +1,8 @@
 #include "Network/ServerNetworkHandler.h"
 
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Inventory/InventoryManager.h"
+#include "World/Level/Block/Actor/ChestBlockActor.h"
 #include "World/Item/EnchantmentData.h"
 #include "World/Item/Item.h"
 #include "World/Item/ItemData.h"
@@ -151,4 +153,26 @@ void ServerNetworkHandler::setContainerSlot(ServerPlayer &player, int32_t slot, 
 
     inventory.setItem(slot, stack);
     player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, slot);
+}
+
+void ServerNetworkHandler::closeContainersAt(Level &level, const Vector3i &position) {
+    Vector3i twin = position;
+    if (ChestBlockActor *chest = level.getBlockActors().find<ChestBlockActor>(position);
+        chest != nullptr && chest->isPaired())
+        twin = chest->getPairPosition();
+
+    for (auto &entry: getPlayers()) {
+        ServerPlayer &player = entry.second;
+        if (&getLevelFor(player) != &level)
+            continue;
+
+        InventoryManager &manager = player.getInventoryManager();
+        if (manager.isContainerOpen()) {
+            const Vector3i &open = manager.getContainerPosition();
+            if (open == position || open == twin)
+                manager.onClientRemoveWindow(manager.getContainerWindowId());
+        }
+        if (manager.isFurnaceOpen() && manager.getFurnacePosition() == position)
+            manager.onClientRemoveWindow(manager.getFurnaceWindowId());
+    }
 }

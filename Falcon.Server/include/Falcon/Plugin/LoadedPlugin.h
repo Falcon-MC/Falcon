@@ -41,4 +41,8 @@ struct LoadedPlugin {
     std::atomic<bool> mStopping = false;
     // disabled, or its load failed: its handle is refused
     std::atomic<bool> mStopped = false;
+    // async jobs currently inside the plugin's code, so a teardown never runs under a running job
+    std::atomic<uint32_t> mRunningJobs = 0;
+    // its teardown was abandoned with a job still running: kept alive, never destroyed
+    std::atomic<bool> mDetained = false;
 };

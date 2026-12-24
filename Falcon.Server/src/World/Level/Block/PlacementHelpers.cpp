@@ -38,6 +38,29 @@ namespace PlacementHelpers {
         return level.getBlockState(position.x, position.y - 1, position.z);
     }
 
+    PlacementMergeResult addOneMore(Level &level, const Vector3i &clickedPosition, const std::string &identifier,
+                                    const char *countState, int32_t last, Vector3i &position, BlockState &state) {
+        for (const Vector3i &at: {clickedPosition, position}) {
+            const BlockState existing = stateAt(level, at);
+            if (existing.mName != identifier)
+                continue;
+
+            const int32_t count = existing.mStates.getInt(countState, 0);
+            if (count >= last) {
+                if (at == position)
+                    return PlacementMergeResult::Rejected;
+                continue;
+            }
+
+            Tag states = existing.mStates;
+            states.putInt(countState, count + 1);
+            state = BlockState(existing.mName, states);
+            position = at;
+            return PlacementMergeResult::Merged;
+        }
+        return PlacementMergeResult::None;
+    }
+
     std::string replaceSuffix(const std::string &identifier, const std::string &suffix,
                               const std::string &replacement) {
         return identifier.substr(0, identifier.size() - suffix.size()) + replacement;

@@ -80,3 +80,18 @@ bool CaveVinesBlock::canSurvive(Level &level, const Vector3i &position, const Bl
     (void) state;
     return matches(stateAt(level, above(position)).mName) || BlockSupport::isHeldFrom(level, position, FACE_UP);
 }
+
+bool CaveVinesBlock::onFertilizedBy(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                    const BlockState &state, ServerPlayer *player, bool rapid) const {
+    (void) owner;
+    (void) rapid;
+    if (state.mName != BlockNames::CAVE_VINES)
+        return false;
+
+    const bool body = matches(stateAt(level, below(position)).mName);
+    const BlockState ripe = (body ? VanillaBlocks::CAVE_VINES_BODY_WITH_BERRIES()
+                                  : VanillaBlocks::CAVE_VINES_HEAD_WITH_BERRIES()).toBlockState();
+    return BlockChangeSystem::change(level, position,
+                                     DecorationSupport::withState(ripe, PLANT_AGE, state.mStates.getInt(PLANT_AGE, 0)),
+                                     BlockChangeCause::Grow, true, player);
+}

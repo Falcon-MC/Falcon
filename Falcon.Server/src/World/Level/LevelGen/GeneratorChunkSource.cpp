@@ -1,5 +1,6 @@
 #include "World/Level/LevelGen/GeneratorChunkSource.h"
 
+#include "Server/WorldGenMetrics.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/LevelGen/ChunkGenerator.h"
 #include "World/Level/LightSystem.h"
@@ -96,11 +97,13 @@ std::shared_ptr<const LevelChunk> TerrainCache::sharedTerrain(int32_t chunkX, in
 
 std::shared_ptr<const LevelChunk> TerrainCache::_get(int32_t chunkX, int32_t chunkZ, bool wait) {
     const int64_t key = _packChunk(chunkX, chunkZ);
+    WorldGenMetrics::addCacheLookup();
     {
         std::unique_lock<std::mutex> lock(mMutex);
         while (true) {
             const auto found = mChunks.find(key);
             if (found != mChunks.end()) {
+                WorldGenMetrics::addCacheHit();
                 if (wait)
                     mOrder.splice(mOrder.end(), mOrder, found->second.mOrder);
                 return found->second.mTerrain;

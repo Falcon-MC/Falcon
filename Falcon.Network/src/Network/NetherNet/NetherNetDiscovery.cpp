@@ -15,6 +15,7 @@
 #endif
 
 #include "Core/Debug/BedrockLog.h"
+#include "Core/Threading/ThreadName.h"
 #include "Core/Json/Json.h"
 #include "Core/Utility/BinaryStream.h"
 #include "Core/Utility/ReadOnlyBinaryStream.h"
@@ -352,6 +353,7 @@ namespace nethernet {
     }
 
     void DiscoveryListener::_run() {
+        falcon::setCurrentThreadName("Falcon-NNDisc");
         std::vector<char> buffer(65535);
 
         while (mRunning.load()) {
@@ -711,6 +713,7 @@ namespace nethernet {
     }
 
     void DiscoveryDialer::_run() {
+        falcon::setCurrentThreadName("Falcon-NNDial");
         std::vector<char> buffer(65535);
         auto nextRequest = std::chrono::steady_clock::now() + std::chrono::milliseconds(DISCOVERY_REQUEST_INTERVAL_MS);
 

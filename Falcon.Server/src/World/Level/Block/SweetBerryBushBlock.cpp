@@ -109,3 +109,14 @@ bool SweetBerryBushBlock::canSurvive(Level &level, const Vector3i &position, con
     (void) state;
     return PlantBlock::isSupported(level, position, PlantSupport::Dirt);
 }
+
+bool SweetBerryBushBlock::onFertilizedBy(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                         const BlockState &state, ServerPlayer *player, bool rapid) const {
+    (void) owner;
+    const int32_t growth = state.mStates.getInt(GROWTH, 0);
+    if (growth >= MAX_BERRY_GROWTH)
+        return false;
+    const bool ripens = rapid || (player != nullptr && player->isCreative());
+    const BlockState grown = DecorationSupport::withState(state, GROWTH, ripens ? MAX_BERRY_GROWTH : growth + 1);
+    return BlockChangeSystem::change(level, position, grown, BlockChangeCause::Grow, true, player);
+}

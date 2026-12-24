@@ -49,27 +49,50 @@ public:
 class EventBus;
 class ServerPlayer;
 
+// every input one ItemStackRequest needs, built by the caller before execute
+struct ItemStackRequestContext {
+    PlayerInventory *mInventory = nullptr;
+    const std::vector<CreativeItemData> *mCreativeItems = nullptr;
+    const std::vector<ItemStack> *mRecipeOutputs = nullptr;
+    const std::vector<uint32_t> *mRecipeSourceIndices = nullptr;
+    bool mCraftingTableOpen = false;
+    bool mFurnaceOpen = false;
+    Container *mOpenContainer = nullptr;
+    std::vector<ItemStack> *mOutDroppedItems = nullptr;
+    const PacketCodecContext *mCodecContext = nullptr;
+    std::vector<BundleSyncData> *mOutBundles = nullptr;
+    int32_t mPlayerXpLevel = 0;
+    bool mCreativeMode = false;
+    int32_t *mOutEnchantLevelsConsumed = nullptr;
+    bool mAnvilOpen = false;
+    int32_t *mOutAnvilLevelsConsumed = nullptr;
+    bool *mOutAnvilUsed = nullptr;
+    const CartographyRecipes::Maps *mCartographyMaps = nullptr;
+    CartographyLock *mOutCartographyLock = nullptr;
+    const std::unordered_map<int32_t, uint32_t> *mStonecutterRecipes = nullptr;
+    ItemStack *mOutCraftedRecipeItem = nullptr;
+    const MerchantOffers *mTradeOffers = nullptr;
+    TradeCraft *mOutTrade = nullptr;
+    const CraftingDataPacket *mSmithingRecipes = nullptr;
+    int32_t mClientProtocol = 0;
+    bool mGrindstoneOpen = false;
+    int32_t *mOutGrindstoneXpCost = nullptr;
+    int32_t mBeaconLevels = -1;
+    BeaconChoice *mOutBeacon = nullptr;
+    bool mLoomOpen = false;
+    const CartographyRecipes::Maps *mCraftingMaps = nullptr;
+    CartographyExpansion *mOutCartographyExpansion = nullptr;
+    ServerPlayer *mEventPlayer = nullptr;
+    EventBus *mEventBus = nullptr;
+    ContainerType mChemistryTable = ContainerType::None;
+    LabTableCombine *mOutLabTableCombine = nullptr;
+    bool mOffhandParity = false;
+};
+
 class ItemStackRequestHandler {
 public:
     static const int RESULT_OK = 0;
     static const int RESULT_ERROR = 1;
 
-    static ItemStackResponseEntry
-    execute(PlayerInventory &inventory, const ItemStackRequest &request,
-            const std::vector<CreativeItemData> &creativeItems, const std::vector<ItemStack> &recipeOutputs,
-            const std::vector<uint32_t> &recipeSourceIndices, bool craftingTableOpen, bool furnaceOpen,
-            Container *openContainer = nullptr, std::vector<ItemStack> *outDroppedItems = nullptr,
-            const PacketCodecContext *codecContext = nullptr, std::vector<BundleSyncData> *outBundles = nullptr,
-            int32_t playerXpLevel = 0, bool creativeMode = false, int32_t *outEnchantLevelsConsumed = nullptr,
-            bool anvilOpen = false, int32_t *outAnvilLevelsConsumed = nullptr, bool *outAnvilUsed = nullptr,
-            const CartographyRecipes::Maps *cartographyMaps = nullptr, CartographyLock *outCartographyLock = nullptr,
-            const std::unordered_map<int32_t, uint32_t> *stonecutterRecipes = nullptr,
-            ItemStack *outCraftedRecipeItem = nullptr, const MerchantOffers *tradeOffers = nullptr,
-            TradeCraft *outTrade = nullptr, const CraftingDataPacket *smithingRecipes = nullptr,
-            int32_t clientProtocol = 0, bool grindstoneOpen = false, int32_t *outGrindstoneXpCost = nullptr,
-            int32_t beaconLevels = -1, BeaconChoice *outBeacon = nullptr, bool loomOpen = false,
-            const CartographyRecipes::Maps *craftingMaps = nullptr,
-            CartographyExpansion *outCartographyExpansion = nullptr, ServerPlayer *eventPlayer = nullptr,
-            EventBus *eventBus = nullptr, ContainerType chemistryTable = ContainerType::None,
-            LabTableCombine *outLabTableCombine = nullptr, bool offhandParity = false);
+    static ItemStackResponseEntry execute(ItemStackRequestContext &context, const ItemStackRequest &request);
 };
