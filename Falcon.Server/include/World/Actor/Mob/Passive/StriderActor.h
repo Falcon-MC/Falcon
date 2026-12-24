@@ -6,6 +6,8 @@ class StriderActor : public PassiveActor {
 public:
     static constexpr const char *IDENTIFIER = "minecraft:strider";
 
+    static constexpr float STEP_HEIGHT = 0.5f;
+
     int getExperienceDrop() const override {
         return randomRange(1, 2);
     }
@@ -22,5 +24,11 @@ public:
 
     MobOffsets getOffsets() const override {
         return ANIMAL_OFFSETS;
+    }
+
+    PhysicsComponent getPhysics() const override {
+        PhysicsComponent physics = PassiveActor::getPhysics();
+        physics.mStepHeight = STEP_HEIGHT;
+        return physics;
     }
 };
