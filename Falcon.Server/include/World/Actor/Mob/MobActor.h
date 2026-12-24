@@ -858,6 +858,7 @@ protected:
 
 private:
     friend class BandwidthOptimization;
+    friend class DoorAnnotations;
     friend class MobAmbientSounds;
     friend class MobAnger;
     friend class MobOffspring;

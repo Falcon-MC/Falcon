@@ -10,12 +10,15 @@
 #include "Network/Handler/BlockActionHandler.h"
 #include "World/Actor/AI/Control/BodyControl.h"
 #include "World/Actor/AI/Goal/BehaviorGoals.h"
+#include "World/Actor/AI/Navigation/DoorAnnotations.h"
 #include "World/Actor/Component/ActorDataJumpDurationComponent.h"
 #include "World/Actor/Component/AngryComponent.h"
+#include "World/Actor/Component/BreakDoorAnnotationComponent.h"
 #include "World/Actor/Component/BribeableComponent.h"
 #include "World/Actor/Component/GeneticsComponent.h"
 #include "World/Actor/Component/GiveableComponent.h"
 #include "World/Actor/Component/OnEquipmentChangedComponent.h"
+#include "World/Actor/Component/OpenDoorAnnotationComponent.h"
 #include "World/Actor/Component/TargetNearbyComponent.h"
 #include "World/Actor/Component/TrustComponent.h"
 #include "World/Actor/Component/GoalSelectorComponent.h"
@@ -501,8 +504,10 @@ void MobActor::tick(ServerNetworkHandler &owner) {
     mAngerLevel.tick(owner, *this);
     mDefinitionState->mAmbientSounds.tick(owner, *this);
     MobEffectAura{}.tick(owner, *this);
-    if (aiEnabled)
+    if (aiEnabled) {
         MobTeleport{}.tick(owner, *this);
+        DoorAnnotations::tick(owner, *this);
+    }
     mAdmiration.tick(owner, *this);
     mDweller.tick(owner, *this);
     mEconomy.tick(owner, *this);
@@ -1199,6 +1204,10 @@ void MobActor::_copyComponentsTo(entt::handle destination) const {
         destination.emplace<BribeableComponent>(*bribe);
     if (const auto *angry = source.try_get<AngryComponent>())
         destination.emplace<AngryComponent>(*angry);
+    if (const auto *opened = source.try_get<OpenDoorAnnotationComponent>())
+        destination.emplace<OpenDoorAnnotationComponent>(*opened);
+    if (const auto *breaking = source.try_get<BreakDoorAnnotationComponent>())
+        destination.emplace<BreakDoorAnnotationComponent>(*breaking);
     if (const auto *giveable = source.try_get<GiveableComponent>())
         destination.emplace<GiveableComponent>(*giveable);
     if (const auto *trust = source.try_get<TrustComponent>())
