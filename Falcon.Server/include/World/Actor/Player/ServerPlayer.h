@@ -438,6 +438,9 @@ public:
         float mMoveY = 0.0f;
         // PlayerAuthInputData::HotbarOnlyTouch
         bool mTouchOnlyHotbar = false;
+        // the client swung to attack since its last input, and a hit entity already told the scripts
+        bool mAttackSwing = false;
+        bool mAttackSwingReported = false;
     };
 
     // the device the client reported in its login client data, graphics mode updated by
@@ -1451,6 +1454,8 @@ private:
 
     // the plugin attack before event; true when it cancelled the attack
     bool _attackCancelled(ServerNetworkHandler &owner, Actor &target);
+
+    void _reportAttackSwing(ServerNetworkHandler &owner);
 
     void _emitHitEntity(ServerNetworkHandler &owner, Actor &target);
 
