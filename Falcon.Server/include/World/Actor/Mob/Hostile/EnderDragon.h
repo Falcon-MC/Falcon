@@ -62,7 +62,7 @@ public:
     }
 
     ActorSize getSize() const override {
-        return nominalSizeOr({13.0f, 4.0f});
+        return definitionSize({13.0f, 4.0f});
     }
 
     float getDefaultMaxHealth() const override {

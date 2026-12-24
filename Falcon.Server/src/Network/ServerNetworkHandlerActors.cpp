@@ -240,26 +240,9 @@ ServerActor *ServerNetworkHandler::spawnBabyActor(Level &level, const std::strin
         mob->markBorn();
 
     baby->getFlags().set(ActorFlag::Baby, true);
-
-    EntityDataMap metadata;
-    const int32_t flagIds[] = {ActorFlags::FLAGS_DATA_ID, ActorFlags::FLAGS_2_DATA_ID, ActorFlags::FLAGS_3_DATA_ID};
-    const int64_t flagValues[] = {baby->getFlags().getLowBits(), baby->getFlags().getHighBits(),
-                                  baby->getFlags().getExtendedBits()};
-    for (int index = 0; index < 3; index++) {
-        EntityDataEntry entry;
-        entry.mId = flagIds[index];
-        entry.mFormat = EntityDataFormat::Long;
-        entry.mLongValue = flagValues[index];
-        metadata.mEntries.push_back(entry);
-    }
-
-    EntityDataEntry scaleEntry;
-    scaleEntry.mId = ACTOR_DATA_SCALE;
-    scaleEntry.mFormat = EntityDataFormat::Float;
-    scaleEntry.mFloatValue = scale;
-    metadata.mEntries.push_back(scaleEntry);
-
-    sendActorMetadata(*baby, metadata);
+    syncActorFlags(*baby);
+    // until its first event gives it the scale of its definition
+    syncActorScale(*baby, scale);
     return baby;
 }
 
@@ -408,11 +391,8 @@ void ServerNetworkHandler::_refreshActorIndex() {
         ++it;
     }
 
-    mActorIndexWidestHalf = 0.0f;
     mActorIndexWidestBox = 0.0f;
     mCollidableActors.clear();
-    const std::string *lastType = nullptr;
-    float lastHalf = 0.0f;
     for (auto &entry: mActors) {
         if (entry.second->getFlags().get(ActorFlag::Collidable))
             mCollidableActors.push_back(entry.second.get());
@@ -420,13 +400,6 @@ void ServerNetworkHandler::_refreshActorIndex() {
         const int32_t chunkX = (int32_t) std::floor(position.x) >> 4;
         const int32_t chunkZ = (int32_t) std::floor(position.z) >> 4;
         mActorIndex[_actorIndexKey(chunkX, chunkZ)].push_back(entry.second.get());
-        // actors come in runs of one type: the size of the last type asked is kept
-        const std::string &typeId = entry.second->getTypeId();
-        if (lastType == nullptr || *lastType != typeId) {
-            lastType = &typeId;
-            lastHalf = ActorClassRegistry::getSize(typeId).mWidth * 0.5f;
-        }
-        mActorIndexWidestHalf = std::max(mActorIndexWidestHalf, lastHalf);
         mActorIndexWidestBox = std::max(mActorIndexWidestBox, entry.second->getSize().mWidth * 0.5f);
     }
 }
@@ -2594,7 +2567,7 @@ void ServerNetworkHandler::tickActors() {
                         && candidate.getUniqueId() == actor.getOwnerUniqueId())
                         return;
 
-                    const ActorSize size = ActorClassRegistry::getSize(candidate.getTypeId());
+                    const ActorSize size = candidate.getSize();
                     const auto *painting = candidate.hasKind<PaintingFlagComponent>()
                                                    ? static_cast<const PaintingActor *>(&candidate)
                                                    : nullptr;
@@ -2611,7 +2584,7 @@ void ServerNetworkHandler::tickActors() {
                     _refreshActorIndex();
                     const Vector3f middle((low.x + high.x) * 0.5f, sweepEnd.y, (low.z + high.z) * 0.5f);
                     const float reach = std::max(high.x - low.x, high.z - low.z) * 0.5f
-                                        + std::max(mActorIndexWidestHalf, mActorIndexWidestBox) + PROJECTILE_HIT_GROW;
+                                        + mActorIndexWidestBox + PROJECTILE_HIT_GROW;
                     forEachActorNear(middle, reach, consider);
                 } else {
                     for (auto &actorEntry: mActors)

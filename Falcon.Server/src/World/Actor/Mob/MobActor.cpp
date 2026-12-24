@@ -88,6 +88,9 @@ namespace {
                                                           {"wax_off", CopperSystem::WAX_OFF_EVENT},
                                                           {"scrape", CopperSystem::SCRAPE_EVENT}};
 
+    // the game's smallest box, whatever the scale
+    const float MINIMUM_BOX_SIDE = 0.005f;
+    const int32_t BOX_DATA_IDS[] = {ActorFlags::SCALE_DATA_ID, ActorFlags::WIDTH_DATA_ID, ActorFlags::HEIGHT_DATA_ID};
     const char *const SPAWNED_EVENT = "minecraft:entity_spawned";
     const char *const PERSISTENT = "minecraft:persistent";
     const char *const BORN_EVENT = "minecraft:entity_born";
@@ -350,6 +353,7 @@ bool MobActor::canStandOnPowderSnow() const {
 
 MobActor::MobActor(uint64_t runtimeId, const std::string &identifier)
         : ServerActor(runtimeId, identifier),
+          mBoxData(&_entity().emplace<ActorDataBoundingBoxComponent>()),
           mDefinitionState(
                   _entity().emplace<MobDefinitionComponent>(std::make_shared<MobDefinitionState>()).mState.get()),
           mNavigation(&_entity().emplace<NavigationComponent>()),
@@ -809,7 +813,7 @@ bool MobActor::_traceSight(ServerNetworkHandler &owner, const Actor &other) cons
     const float otherEyes = other.isPlayer() || otherActor == nullptr ? PLAYER_EYE_HEIGHT
                                                                       : otherActor->getSize().mHeight * SIGHT_EYE_RATIO;
     return !Explosion::isRayCollidingWithBlocks(owner.getLevelFor(*this), from.x,
-                                                from.y + getSize().mHeight * mScale * SIGHT_EYE_RATIO, from.z, to.x,
+                                                from.y + getSize().mHeight * SIGHT_EYE_RATIO, from.z, to.x,
                                                 to.y + otherEyes, to.z, SIGHT_STEP);
 }
 
@@ -1042,6 +1046,7 @@ void MobActor::_tickBreakBlocks(ServerNetworkHandler &owner) {
 void MobActor::_copyComponentsTo(entt::handle destination) const {
     ServerActor::_copyComponentsTo(destination);
     const auto source = _entity();
+    destination.emplace<ActorDataBoundingBoxComponent>(*mBoxData);
     destination.emplace<BreedableComponent>(*mBreedableComponent);
     destination.emplace<AgeableComponent>(*mAgeableComponent);
     destination.emplace<SitComponent>(*mSitComponent);
@@ -1092,6 +1097,7 @@ void MobActor::_copyComponentsTo(entt::handle destination) const {
 void MobActor::_bindComponents() noexcept {
     ServerActor::_bindComponents();
     const auto entity = _entity();
+    mBoxData = &entity.get<ActorDataBoundingBoxComponent>();
     mBreedableComponent = &entity.get<BreedableComponent>();
     mAgeableComponent = &entity.get<AgeableComponent>();
     mSitComponent = &entity.get<SitComponent>();
@@ -1240,7 +1246,7 @@ void MobActor::_tickBreathing(ServerNetworkHandler &owner) {
 
     Level &level = owner.getLevelFor(*this);
     const Vector3f position = getPosition();
-    const Vector3f eyes(position.x, position.y + getSize().mHeight * mScale * EYE_HEIGHT_RATIO, position.z);
+    const Vector3f eyes(position.x, position.y + getSize().mHeight * EYE_HEIGHT_RATIO, position.z);
     const LiquidContact eyeContact = LiquidBlocksFetch::at(level, eyes);
 
     bool breathing;
@@ -2073,7 +2079,8 @@ Vector3f MobActor::getSeatOffset(size_t index, size_t passengerCount) const {
         return ServerActor::getSeatOffset(index, passengerCount);
 
     const Vector3f &position = *seat->mPosition;
-    return Vector3f(position.x * mScale, position.y * mScale, position.z * mScale);
+    const float scale = mBoxData->mScale;
+    return Vector3f(position.x * scale, position.y * scale, position.z * scale);
 }
 
 Vector3f MobActor::getDismountPosition(size_t index, size_t passengerCount) const {
@@ -2082,7 +2089,7 @@ Vector3f MobActor::getDismountPosition(size_t index, size_t passengerCount) cons
         return ServerActor::getDismountPosition(index, passengerCount);
 
     const Vector3f position = getPosition();
-    return Vector3f(position.x, position.y + getSize().mHeight * mScale, position.z);
+    return Vector3f(position.x, position.y + getSize().mHeight, position.z);
 }
 
 void MobActor::onPassengerAdded(ServerNetworkHandler &owner, Actor &passenger) {
@@ -2411,7 +2418,7 @@ void MobActor::_emitInteractParticle(ServerNetworkHandler &owner, const ServerPl
         return;
 
     Vector3f position = getPosition();
-    position.y += getSize().mHeight * mScale * 0.5f + numberIn(&particle, "particle_y_offset", 0.0f);
+    position.y += getSize().mHeight * 0.5f + numberIn(&particle, "particle_y_offset", 0.0f);
 
     const json::Value *towards = particle.get("particle_offset_towards_interactor");
     if (towards != nullptr && towards->boolean(false)) {
@@ -2419,7 +2426,7 @@ void MobActor::_emitInteractParticle(ServerNetworkHandler &owner, const ServerPl
         const float dx = target.x - position.x;
         const float dz = target.z - position.z;
         const float length = std::sqrt(dx * dx + dz * dz);
-        const float reach = getSize().mWidth * mScale * 0.5f;
+        const float reach = getSize().mWidth * 0.5f;
         if (length > 0.0f) {
             position.x += dx / length * reach;
             position.z += dz / length * reach;
@@ -2755,12 +2762,6 @@ void MobActor::_syncBody(ServerNetworkHandler &owner) {
     if (_syncMovementAttributes() || healthChanged)
         owner.syncActorAttributes(*this);
 
-    const float scale = numberIn(getComponent("minecraft:scale"), "value", 1.0f);
-    if (scale != mScale) {
-        mScale = scale;
-        owner.syncActorScale(*this, scale);
-    }
-
     EntityDataMap metadata;
     _appendDefinitionData(metadata);
     if (!metadata.mEntries.empty())
@@ -2791,29 +2792,35 @@ ActorSize MobActor::definitionSize(const ActorSize &fallback) const {
 ActorSize MobActor::_resolveDefinitionSize(const ActorSize &fallback) const {
     // resolve just the box: rebuilding all components here changes when their tick caches become stale
     const auto *definition = EntityDefinitions::findCompiled(getDefinition());
-    if (definition == nullptr)
-        return fallback;
+    const auto findActive = [&](ComponentId id) -> const EntityDefinitions::Component * {
+        const auto findIn = [id](const EntityDefinitions::ComponentGroup &group) -> const EntityDefinitions::Component * {
+            const auto found = std::find_if(group.rbegin(), group.rend(), [id](const auto &component) {
+                return component.mId == (uint32_t) id;
+            });
+            return found == group.rend() ? nullptr : &*found;
+        };
 
-    const auto findBox = [](const EntityDefinitions::ComponentGroup &group) -> const EntityDefinitions::Component * {
-        const auto box = std::find_if(group.rbegin(), group.rend(), [](const auto &component) {
-            return component.mId == (uint32_t) ComponentId::CollisionBox;
-        });
-        return box == group.rend() ? nullptr : &*box;
+        if (definition == nullptr)
+            return nullptr;
+        const auto &groups = mDefinitionState->mComponentGroups;
+        for (auto name = groups.rbegin(); name != groups.rend(); ++name) {
+            const auto group = definition->mGroups.find(*name);
+            const auto *found = group != definition->mGroups.end() ? findIn(group->second) : nullptr;
+            if (found != nullptr)
+                return found;
+        }
+        return findIn(definition->mBase);
     };
 
-    const EntityDefinitions::Component *box = nullptr;
-    const auto &groups = mDefinitionState->mComponentGroups;
-    for (auto name = groups.rbegin(); name != groups.rend() && box == nullptr; ++name) {
-        const auto group = definition->mGroups.find(*name);
-        if (group != definition->mGroups.end())
-            box = findBox(group->second);
-    }
-    if (box == nullptr)
-        box = findBox(definition->mBase);
-    const auto *fields = box == nullptr ? nullptr : std::get_if<EntityDefinitions::CollisionBox>(&box->mFields);
-    if (fields == nullptr)
-        return fallback;
-    return ActorSize{fields->mWidth.value_or(fallback.mWidth), fields->mHeight.value_or(fallback.mHeight)};
+    const auto *box = findActive(ComponentId::CollisionBox);
+    const auto *size = box == nullptr ? nullptr : std::get_if<EntityDefinitions::CollisionBox>(&box->mFields);
+    const auto *scale = findActive(ComponentId::Scale);
+    const auto *value = scale == nullptr ? nullptr : std::get_if<EntityDefinitions::NumericValue>(&scale->mFields);
+    mBoxData->mWidth = size == nullptr ? fallback.mWidth : size->mWidth.value_or(fallback.mWidth);
+    mBoxData->mHeight = size == nullptr ? fallback.mHeight : size->mHeight.value_or(fallback.mHeight);
+    mBoxData->mScale = value == nullptr ? 1.0f : value->mValue.value_or(1.0f);
+    return ActorSize{std::max(MINIMUM_BOX_SIDE, mBoxData->mWidth * mBoxData->mScale),
+                     std::max(MINIMUM_BOX_SIDE, mBoxData->mHeight * mBoxData->mScale)};
 }
 
 bool MobActor::_syncMovementAttributes() {
@@ -2891,6 +2898,29 @@ void MobActor::_appendDefinitionData(EntityDataMap &metadata) const {
     }
 }
 
+void MobActor::_appendBoxData(EntityDataMap &metadata, int32_t id) const {
+    // a size the class sets itself, as a slime does, has no scale
+    const ActorSize size = getSize();
+    EntityDataEntry entry;
+    entry.mId = id;
+    entry.mFormat = EntityDataFormat::Float;
+    if (id == ActorFlags::SCALE_DATA_ID)
+        entry.mFloatValue = mBoxData->mScale;
+    else if (id == ActorFlags::WIDTH_DATA_ID)
+        entry.mFloatValue = mDefinitionSizeFallback ? mBoxData->mWidth : size.mWidth;
+    else
+        entry.mFloatValue = mDefinitionSizeFallback ? mBoxData->mHeight : size.mHeight;
+    metadata.mEntries.push_back(entry);
+}
+
+void MobActor::_appendDirtyData(EntityDataMap &metadata) const {
+    ServerActor::_appendDirtyData(metadata);
+    for (const int32_t id: BOX_DATA_IDS) {
+        if (_isDataDirty(id))
+            _appendBoxData(metadata, id);
+    }
+}
+
 void MobActor::fillSpawnMetadata(EntityDataMap &metadata) const {
     const int32_t flagIds[] = {ActorFlags::FLAGS_DATA_ID, ActorFlags::FLAGS_2_DATA_ID, ActorFlags::FLAGS_3_DATA_ID};
     const int64_t flagValues[] = {getFlags().getLowBits(), getFlags().getHighBits(),
@@ -2909,11 +2939,8 @@ void MobActor::fillSpawnMetadata(EntityDataMap &metadata) const {
     nameplateDistance.mFloatValue = getNameplateRenderDistance();
     metadata.mEntries.push_back(nameplateDistance);
 
-    EntityDataEntry scale;
-    scale.mId = ActorFlags::SCALE_DATA_ID;
-    scale.mFormat = EntityDataFormat::Float;
-    scale.mFloatValue = mScale;
-    metadata.mEntries.push_back(scale);
+    for (const int32_t id: BOX_DATA_IDS)
+        _appendBoxData(metadata, id);
 
     mLeash.appendSpawnMetadata(metadata);
     _appendDefinitionData(metadata);
@@ -3129,8 +3156,17 @@ void MobActor::_markComponentsChanged() {
     mDefinitionState->mComponentsDirty = true;
     mGoalsDirty = true;
     mBodyDirty = true;
-    if (mDefinitionSizeFallback)
-        setNominalSize(_resolveDefinitionSize(*mDefinitionSizeFallback));
+    if (!mDefinitionSizeFallback)
+        return;
+
+    const ActorDataBoundingBoxComponent previous = *mBoxData;
+    setNominalSize(_resolveDefinitionSize(*mDefinitionSizeFallback));
+    if (mBoxData->mScale != previous.mScale)
+        markDataDirty(ActorFlags::SCALE_DATA_ID);
+    if (mBoxData->mWidth != previous.mWidth)
+        markDataDirty(ActorFlags::WIDTH_DATA_ID);
+    if (mBoxData->mHeight != previous.mHeight)
+        markDataDirty(ActorFlags::HEIGHT_DATA_ID);
 }
 
 void MobActor::markBorn() {

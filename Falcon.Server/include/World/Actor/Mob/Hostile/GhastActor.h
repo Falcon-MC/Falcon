@@ -9,7 +9,7 @@ public:
     using HostileActor::HostileActor;
 
     ActorSize getSize() const override {
-        return nominalSizeOr({4.0f, 4.0f});
+        return definitionSize({4.0f, 4.0f});
     }
 
     float getDefaultMaxHealth() const override {

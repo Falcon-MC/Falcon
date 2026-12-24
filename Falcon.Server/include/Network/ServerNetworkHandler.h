@@ -1475,7 +1475,6 @@ private:
     bool mActorIndexDirty = true;
     int32_t mActorIndexWalks = 0;
     // half width of the widest indexed actor, for queries that must reach a box and not only its position
-    float mActorIndexWidestHalf = 0.0f;
     float mActorIndexWidestBox = 0.0f;
     std::vector<ServerActor *> mCollidableActors;
     std::unordered_map<int64_t, std::vector<ServerPlayer *>> mPlayerIndex;

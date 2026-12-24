@@ -337,10 +337,10 @@ Matches Falcon state:
 | `AttributesComponent` | attributes | the attribute map [N] | `ActorAttributesComponent::mAttributes` (`ActorAttributes`), `Actor::getAttributes` | rename from `ActorAttributesComponent` |
 | `BreathableComponent` | breathing | `minecraft:breathable` settings and the air supply [J] | `MobBreathingComponent::mAirSupply`, the definition's Breathable fields; players: `ServerPlayer::mAirSupply` | rename from `MobBreathingComponent` |
 | `AABBRelativeSizeUpdateComponent` | collision | request: a size change relative to the current box (scale, baby) [N] | `MobActor::mScale`, `ServerActor::mCollisionScale`, `ServerPlayer::mScale` | to create |
-| `AABBShapeComponent` | collision | the collision box and its width and height [C: read with `StateVectorComponent` by the move] | `AABBDimensionsComponent::mSize` (`ActorSize`); the box is built by `ServerActor::getBoundingBox` | rename from AABBDimensionsComponent |
+| `AABBShapeComponent` | collision | the collision box and its width and height: the size of the definition times the scale, never under 0.005 [C: read with `StateVectorComponent` by the move] | `AABBShapeComponent::mSize`; the box is built from it and the position where one is needed | same name |
 | `AbsoluteSizeUpdateComponent` | collision | request: set an absolute size [N] | size setters of `ServerActor` and `ServerPlayer` | to create |
 | `BlockMovementSlowdownMultiplierComponent` | collision | the speed multiplier a cobweb, berry bush or powder snow sets for the next move [N] | `ActorCollisionStateComponent::mStuckMultiplier` and `mStuck` | split from `ActorCollisionStateComponent` |
-| `CollisionBoxComponent` | collision | `minecraft:collision_box`: width and height from the definition [J] | the definition's `CollisionBox` field, `MobActor::mDefinitionSizeFallback` | to create |
+| `CollisionBoxComponent` | collision | `minecraft:collision_box`: width and height from the definition [J] | `EntityDefinitions::CollisionBox` of the active groups, read by `MobActor::definitionSize` | not needed: the compiled definition holds it |
 | `FallDistanceComponent` | collision | the fall distance [N] | `ActorCollisionStateComponent::mFallDistance` and `mHighestPosition` | split from `ActorCollisionStateComponent` |
 | `HorizontalCollisionFlagComponent` | collision | hit something sideways [N] | `ActorCollisionStateComponent::mHorizontalCollision` | split from `ActorCollisionStateComponent` |
 | `OnGroundFlagComponent` | collision | flag: on the ground [N] | `ActorCollisionStateComponent::mOnGround` | split from `ActorCollisionStateComponent` |
@@ -376,7 +376,7 @@ Matches Falcon state:
 | `ProjectileFlagComponent` | kind | flag: projectile [N] | `ProjectileActorFlagComponent`, `ThrownProjectileActorFlagComponent`, `ArrowFlagComponent`, `ServerActor::mIsProjectile` | rename from `ProjectileActorFlagComponent` |
 | `ActorLimitedLifetimeComponent` | lifetime | ticks of limited life left; its own pass removes the actor at zero [C: a pass of its own] | `ActorLifetimeComponent::State::mLimitedLifeTicks` | split from `ActorLifetimeComponent` |
 | `DeathTickingComponent` | lifetime | ticks since death [N] | `ActorLifetimeComponent::State::mDeathTicks` | split from `ActorLifetimeComponent` |
-| `ActorDataBoundingBoxComponent` | network | the box width and height sent as actor data [N] | built from `getSize` when actor data is sent | to create |
+| `ActorDataBoundingBoxComponent` | network | the scale (item 38) and the unscaled width and height (items 53 and 54) told to the clients [C] | `ActorDataBoundingBoxComponent` on mobs | same name |
 | `ActorDataDirtyFlagsComponent` | network | one bit per actor data item changed since the last send; the send at the end of the tick takes them all [C] | `ActorDataDirtyFlagsComponent` on server actors, sent by the end of `tickActors`; the flag words mark themselves there. A few items are still sent where they change | same name |
 | `ActorDataFlagComponent` | network | the three words of actor data flags, items 0, 92 and 139 [C] | `ActorDataFlagComponent::mFlags` (`ActorFlags`), `Actor::getFlags` | same name |
 | `AutonomousActorComponent` | network | sent to clients beyond the actor range [N] | `Actor::isAutonomous` | to create |
@@ -410,8 +410,8 @@ Nothing in Falcon yet:
 
 - **collision**
   - `CustomSizeUpdateComponent`: request: a custom size [N]. To create.
-  - `NeverChangesSizeFlagComponent`: flag: the size never changes [N]. To create.
-  - `ShouldUpdateBoundingBoxRequestComponent`: request: rebuild the box [N]. To create.
+  - `NeverChangesSizeFlagComponent`: flag: left out of the size pass (hanging actors) [C]. In Falcon: a painting sets its size once. Not needed: nothing resizes them.
+  - `ShouldUpdateBoundingBoxRequestComponent`: request: rebuild the box from the definition and the scale, by the size pass; the box grows from the feet, centred on x and z [C]. In Falcon: `MobActor::_markComponentsChanged` stores the new size at once. Not needed: the size changes with the groups only, and the box is built from the position.
 
 - **identity**
   - `ActorTypeComponent`: the numeric actor type with its category bits [N]. To create.

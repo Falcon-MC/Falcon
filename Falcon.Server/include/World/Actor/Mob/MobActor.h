@@ -1,5 +1,6 @@
 #pragma once
 
+#include "World/Actor/Component/ActorDataBoundingBoxComponent.h"
 #include "World/Actor/Component/ActorEquipmentComponent.h"
 #include "World/Actor/Component/AttackCooldownComponent.h"
 #include "World/Actor/Component/BodyControlComponent.h"
@@ -131,7 +132,7 @@ public:
         return true;
     }
 
-    // minecraft:collision_box of the active groups
+    // minecraft:collision_box of the active groups, times their minecraft:scale
     ActorSize definitionSize(const ActorSize &fallback) const;
 
     PhysicsComponent getPhysics() const override;
@@ -906,6 +907,8 @@ private:
 
     void _markComponentsChanged();
     ActorSize _resolveDefinitionSize(const ActorSize &fallback) const;
+    void _appendBoxData(EntityDataMap &metadata, int32_t id) const;
+    void _appendDirtyData(EntityDataMap &metadata) const override;
 
     void _tickLifecycle(ServerNetworkHandler &owner);
 
@@ -1059,7 +1062,7 @@ private:
     bool mGoalsDirty = false;
     bool mBehaviorsRemoved = false;
     bool mBodyDirty = true;
-    float mScale = 1.0f;
+    ActorDataBoundingBoxComponent *mBoxData;
     bool mDefinitionStarted = false;
     bool mBorn = false;
     int32_t mActorVersion = 0;

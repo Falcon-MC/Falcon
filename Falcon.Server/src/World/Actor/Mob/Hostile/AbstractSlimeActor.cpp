@@ -9,8 +9,6 @@
 
 namespace {
     constexpr int32_t ACTOR_DATA_VARIANT = 2;
-    constexpr int32_t ACTOR_DATA_WIDTH = 53;
-    constexpr int32_t ACTOR_DATA_HEIGHT = 54;
     constexpr const char *TAG_VARIANT = "Variant";
     constexpr int32_t ATTACK_COOLDOWN_TICKS = 10;
     constexpr float ATTACK_RANGE = 0.15f;
@@ -34,14 +32,6 @@ namespace {
         entry.mId = id;
         entry.mFormat = EntityDataFormat::Int;
         entry.mIntValue = value;
-        metadata.mEntries.push_back(entry);
-    }
-
-    void pushEntry(EntityDataMap &metadata, int32_t id, float value) {
-        EntityDataEntry entry;
-        entry.mId = id;
-        entry.mFormat = EntityDataFormat::Float;
-        entry.mFloatValue = value;
         metadata.mEntries.push_back(entry);
     }
 }
@@ -137,10 +127,7 @@ void AbstractSlimeActor::_attackTouchingPlayers(ServerNetworkHandler &owner) {
 void AbstractSlimeActor::fillSpawnMetadata(EntityDataMap &metadata) const {
     HostileActor::fillSpawnMetadata(metadata);
 
-    const ActorSize size = getSize();
     pushEntry(metadata, ACTOR_DATA_VARIANT, (int32_t) mSizeVariant);
-    pushEntry(metadata, ACTOR_DATA_WIDTH, size.mWidth);
-    pushEntry(metadata, ACTOR_DATA_HEIGHT, size.mHeight);
 }
 
 Tag AbstractSlimeActor::saveNbt() const {

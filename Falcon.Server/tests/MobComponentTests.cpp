@@ -1744,6 +1744,46 @@ namespace {
         require(closeTo(straight.x, 4.5f) && closeTo(straight.z, 0.5f), "the head of a zombie is not above its feet");
     }
 
+    void boxesFollowTheDefinition(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        const auto measures = [](const MobActor &mob, float width, float height) {
+            const ActorSize size = mob.getSize();
+            return closeTo(size.mWidth, width) && closeTo(size.mHeight, height);
+        };
+        const MobActor &skeleton = arena.spawn("minecraft:wither_skeleton", Vector3f(4.5f, 100.0f, 0.5f));
+        require(measures(skeleton, 0.864f, 2.412f), "the box of a wither skeleton left its scale out");
+
+        MobActor &zombie = arena.spawn("minecraft:zombie", Vector3f(0.5f, 100.0f, 0.5f));
+        require(measures(zombie, 0.6f, 1.9f), "a zombie did not get the box of its definition");
+        EntityDataMap sent;
+        zombie.takeChangedData(sent);
+        sent.mEntries.clear();
+        zombie.addComponentGroup("minecraft:zombie_baby");
+        require(measures(zombie, 0.49f, 0.98f), "a baby zombie kept the box of an adult");
+
+        zombie.takeChangedData(sent);
+        float scale = 0.0f, width = 0.0f, height = 0.0f;
+        for (const EntityDataEntry &entry: sent.mEntries) {
+            if (entry.mId == ActorFlags::SCALE_DATA_ID)
+                scale = entry.mFloatValue;
+            else if (entry.mId == ActorFlags::WIDTH_DATA_ID)
+                width = entry.mFloatValue;
+            else if (entry.mId == ActorFlags::HEIGHT_DATA_ID)
+                height = entry.mFloatValue;
+        }
+        require(closeTo(scale, 0.5f) && closeTo(width, 0.98f) && closeTo(height, 1.96f),
+                "the viewers were not told the scale and the unscaled box of a baby");
+
+        sent.mEntries.clear();
+        zombie.takeChangedData(sent);
+        require(sent.mEntries.empty(), "actor data that did not change was sent again");
+        zombie.getFlags().set(ActorFlag::Angry, true);
+        zombie.takeChangedData(sent);
+        require(sent.mEntries.size() == 1 && sent.mEntries[0].mId == ActorFlags::FLAGS_DATA_ID
+                        && sent.mEntries[0].mLongValue == zombie.getFlags().getLowBits(),
+                "a changed flag did not reach the viewers");
+    }
+
     void entitySpawnCountdownFollowsTheActor(const std::filesystem::path &directory) {
         const auto packRoot = directory / "spawner-pack";
         std::filesystem::create_directories(packRoot / "entities");
@@ -1956,6 +1996,7 @@ int main() {
         turningKeepsTheHead(directory);
         bodyFollowsTheHead(directory);
         headFollowsTheBox(directory);
+        boxesFollowTheDefinition(directory);
         entitySpawnCountdownFollowsTheActor(directory);
         std::cout << "mob component checks passed\n";
     } catch (const std::exception &error) {
