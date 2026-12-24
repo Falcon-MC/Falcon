@@ -512,7 +512,7 @@ Matches Falcon state:
 | `MoveTowardsClosestSpaceFlagComponent` | travel | per tick: pushed to the closest free space; removed at the end of the tick [C] | `MoveTowardsClosestSpaceSystem` | to create |
 | `MovementAttributesComponent` | travel | movement speeds taken from the attributes [N] | `MobActor::mRolledMovementSpeed` | to create |
 | `MovementEffectsComponent` | travel | effects on movement (speed, slowness, levitation) [N] | `MobEffectManager::movementSpeedMultiplier` | to create |
-| `MovementSpeedComponent` | travel | the movement speed [N] | `MobActor::mMovementModifier` | to create |
+| `MovementSpeedComponent` | travel | the speed the mob's controls ask for [C] | `MovementSpeedComponent` (`mSpeed`) | same name |
 | `PhysicsComponent` | travel | `minecraft:physics`: gravity and collision [J] | Falcon's `PhysicsComponent`, built on each call by `getPhysics` with more fields | same name, not in the registry |
 | `PlayerFlyingTravelComponent` | travel | flying travel of a player [N] | `PlayerFlightSystem` | to create |
 | `SkipNormalTickComponent` | travel | per tick: skip the normal tick; removed at the end of the tick [C] | `ServerActor::isDrawnByPlugin` (plugin-drawn actors skip it) | to create |
@@ -965,7 +965,7 @@ Nothing in Falcon yet:
   - `LegacyMolangVariableComponent`: presentation: animation, interpolation, render or client telemetry [N]. Not needed.
   - `LieDownAnimationComponent`: presentation: animation, interpolation, render or client telemetry [N]. Not needed.
   - `LlamaVariableIndexComponent`: a Molang variable slot for the render controllers [N]. Not needed.
-  - `LocalMoveVelocityComponent`: state of the local client player [N]. Not needed.
+  - `LocalMoveVelocityComponent`: what a mob asks of its travel, relative to its yaw: side, up, forward [C]. Same name.
   - `LocalPlayerComponent`: state of the local client player [N]. Not needed.
   - `LocalPlayerJumpRequestComponent`: state of the local client player [N]. Not needed.
   - `LocalPlayerPrePlayerTravelComponent`: state of the local client player [N]. Not needed.

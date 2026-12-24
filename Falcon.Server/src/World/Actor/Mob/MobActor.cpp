@@ -345,6 +345,8 @@ MobActor::MobActor(uint64_t runtimeId, const std::string &identifier)
           mLookControl(&_entity().emplace<LookControlComponent>()),
           mJumpControl(&_entity().emplace<JumpControlComponent>()),
           mBodyControl(&_entity().emplace<BodyControlComponent>()),
+          mLocalMoveVelocity(&_entity().emplace<LocalMoveVelocityComponent>()),
+          mTravelSpeed(&_entity().emplace<MovementSpeedComponent>()),
           mEquipment(&_entity().emplace<ActorEquipmentComponent>()) {
     const entt::handle entity = _entity();
     mBreedableComponent = &entity.emplace<BreedableComponent>();
@@ -1037,6 +1039,8 @@ void MobActor::_copyComponentsTo(entt::handle destination) const {
     destination.emplace<LookControlComponent>(*mLookControl);
     destination.emplace<JumpControlComponent>(*mJumpControl);
     destination.emplace<BodyControlComponent>(*mBodyControl);
+    destination.emplace<LocalMoveVelocityComponent>(*mLocalMoveVelocity);
+    destination.emplace<MovementSpeedComponent>(*mTravelSpeed);
     if (const auto *sensor = source.try_get<EntitySensorComponent>())
         destination.emplace<EntitySensorComponent>(*sensor);
     if (const auto *lookedAt = source.try_get<LookedAtComponent>())
@@ -1080,6 +1084,18 @@ void MobActor::_bindComponents() noexcept {
     mLookControl = &entity.get<LookControlComponent>();
     mJumpControl = &entity.get<JumpControlComponent>();
     mBodyControl = &entity.get<BodyControlComponent>();
+    mLocalMoveVelocity = &entity.get<LocalMoveVelocityComponent>();
+    mTravelSpeed = &entity.get<MovementSpeedComponent>();
+}
+
+void MobActor::setLocalMoveVelocity(std::optional<float> side, std::optional<float> up, std::optional<float> forward) {
+    Vector3f &velocity = mLocalMoveVelocity->mValue;
+    velocity = Vector3f(side.value_or(velocity.x), up.value_or(velocity.y), forward.value_or(velocity.z));
+}
+
+void MobActor::setTravelSpeed(float speed) {
+    mTravelSpeed->mSpeed = speed;
+    mLocalMoveVelocity->mValue.z = speed;
 }
 
 void MobActor::_tickDamageOverTime(ServerNetworkHandler &owner) {
