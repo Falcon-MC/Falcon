@@ -17,7 +17,7 @@ FALCON_REGISTER_PROJECTILE(DefinitionProjectileActor, SmallFireball, "minecraft:
 FALCON_REGISTER_PROJECTILE(DefinitionProjectileActor, DragonFireball, "minecraft:dragon_fireball", 0.31f, 0.31f);
 FALCON_REGISTER_PROJECTILE(ShulkerBulletActor, ShulkerBullet, "minecraft:shulker_bullet", 0.3125f, 0.3125f);
 FALCON_REGISTER_PROJECTILE(PickableProjectileActor, WindCharge, "minecraft:wind_charge_projectile", 0.3125f, 0.3125f);
-FALCON_REGISTER_PROJECTILE(PickableProjectileActor, BreezeWindCharge, "minecraft:breeze_wind_charge_projectile", 0.3125f,
-                           0.3125f);
+FALCON_REGISTER_PROJECTILE(PickableProjectileActor, BreezeWindCharge, "minecraft:breeze_wind_charge_projectile",
+                           0.3125f, 0.3125f);
 FALCON_REGISTER_PROJECTILE(PickableProjectileActor, LlamaSpit, "minecraft:llama_spit", 0.9f, 1.87f);
 FALCON_REGISTER_PROJECTILE(DefinitionProjectileActor, IceBomb, "minecraft:ice_bomb", 0.25f, 0.25f);

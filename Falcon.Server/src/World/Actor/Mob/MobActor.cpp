@@ -3186,9 +3186,8 @@ ActorSize MobActor::_resolveDefinitionSize(const ActorSize &fallback) const {
     if (scales != nullptr && growth != nullptr) {
         const float start = scales->mMinimum.value_or(1.0f);
         const float end = scales->mMaximum.value_or(1.0f);
-        const float grown = growth->mDurationTicks <= 0.0f
-                                    ? 0.0f
-                                    : std::clamp((float) mAgeableComponent->mAgeTicks / growth->mDurationTicks, 0.0f, 1.0f);
+        const float age = (float) mAgeableComponent->mAgeTicks;
+        const float grown = growth->mDurationTicks <= 0.0f ? 0.0f : std::clamp(age / growth->mDurationTicks, 0.0f, 1.0f);
         mBoxData->mScale = start + (end - start) * grown;
     }
     return ActorSize{std::max(MINIMUM_BOX_SIDE, mBoxData->mWidth * mBoxData->mScale),

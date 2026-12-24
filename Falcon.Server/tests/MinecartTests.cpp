@@ -167,7 +167,8 @@ namespace {
                                                         Vector3f(), 0);
         minecart->tick(fixture.mOwner);
         require(beside->isRemoved() && !away->isRemoved(), "the reach of a hopper minecart is wrong");
-        require(minecart->getEntityContainer()->getContainerItem(0).mCount == 3, "the hopper minecart lost what it took");
+        require(minecart->getEntityContainer()->getContainerItem(0).mCount == 3,
+                "the hopper minecart lost what it took");
     }
 }
 

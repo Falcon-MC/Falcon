@@ -1026,12 +1026,12 @@ public:
 
     void _flushExplosions();
 
-    // only players the actor was spawned for; others get the state with the spawn
-    // accept: empty sends to every viewer
+    // true once the projectile is used up, picked up, expired or lost
     bool _tickProjectile(ServerActor &projectile, Level &level);
 
     bool _tickReturningProjectile(ServerActor &projectile);
 
+    // what a projectile meets along `way`, nearest first, by unique id; margin: how much larger their boxes are to it
     std::vector<int64_t> _actorsOnWay(const ServerActor &projectile, const Vector3f &from, const Vector3f &way,
                                       float margin);
 
@@ -1043,6 +1043,8 @@ public:
 
     void _sendProjectileTaken(ServerActor &projectile, const ServerPlayer &player);
 
+    // only players the actor was spawned for; others get the state with the spawn
+    // accept: empty sends to every viewer
     void _sendToViewers(const ServerActor &actor, const Packet &packet, const ServerPlayer *except = nullptr,
                         const std::function<bool(ServerPlayer &)> &accept = {});
 

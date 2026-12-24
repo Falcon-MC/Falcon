@@ -256,7 +256,8 @@ namespace {
 
         const int64_t targetId = target.getUniqueId();
         const float damage = impactDamage(owner, projectile, impact, target);
-        ActorDamageSource source = owner.projectileHitSource(projectile, target, deathMessageOf(projectile), hitPosition);
+        ActorDamageSource source =
+                owner.projectileHitSource(projectile, target, deathMessageOf(projectile), hitPosition);
         // a trident's own message keeps the projectile cause the arrow message gives
         if (source.mDeathMessageKey == TRIDENT_DEATH_KEY)
             source.withCause("projectile");
@@ -453,19 +454,20 @@ namespace {
         }
     }
 
-    void teleportOwner(ServerNetworkHandler &owner, ServerActor &projectile, const ProjectileHit &hit) {
+    // target: what it met, null for a block or once it is gone
+    void teleportOwner(ServerNetworkHandler &owner, ServerActor &projectile, const ProjectileHit &hit, Actor *target) {
         const int64_t ownerId = projectile.getOwnerUniqueId();
         // the game puffs the particles only for a pearl whose thrower is still in the world
         if (owner.getEntity(ownerId) == nullptr)
             return;
 
         Level &level = owner.getLevelFor(projectile);
-        if (hit.mTarget != nullptr) {
-            const ActorDamageSource source = owner.projectileHitSource(projectile, *hit.mTarget,
-                                                                       deathMessageOf(projectile), hit.mPosition);
-            if (auto *struckPlayer = dynamic_cast<ServerPlayer *>(hit.mTarget))
+        if (target != nullptr) {
+            const ActorDamageSource source = owner.projectileHitSource(projectile, *target, deathMessageOf(projectile),
+                                                                       hit.mPosition);
+            if (auto *struckPlayer = dynamic_cast<ServerPlayer *>(target))
                 owner.hurt(*struckPlayer, 0.0f, source);
-            else if (auto *struck = dynamic_cast<ServerActor *>(hit.mTarget))
+            else if (auto *struck = dynamic_cast<ServerActor *>(target))
                 owner.damageActor(*struck, 0.0f, source, 0);
         }
         owner.broadcastLevelEvent(level, LEVEL_EVENT_PARTICLES_TELEPORT, hit.mPosition, 0);
@@ -642,7 +644,7 @@ bool ProjectileHitSystem::strike(ServerNetworkHandler &owner, ServerActor &proje
             owner.plantProjectile(projectile, block, hit.mPosition, onHit.mStickInGround->mShakeTicks);
     }
     if (onHit.mTeleportsOwner)
-        teleportOwner(owner, projectile, hit);
+        teleportOwner(owner, projectile, hit, target());
     if (onHit.mThrownPotionEffect)
         splash(owner, projectile, hit);
     if (onHit.mWindBurst)

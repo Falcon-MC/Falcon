@@ -338,7 +338,7 @@ bool ServerNetworkHandler::_tickReturningProjectile(ServerActor &projectile) {
     return false;
 }
 
-// nearest first, by id: striking one can remove another
+// by id: striking one can remove another
 std::vector<int64_t> ServerNetworkHandler::_actorsOnWay(const ServerActor &projectile, const Vector3f &from,
                                                         const Vector3f &way, float margin) {
     const ProjectileComponent &settings = projectile.getProjectileComponent();
@@ -427,7 +427,6 @@ bool ServerNetworkHandler::_strikeActor(ServerActor &projectile, Level &level, A
     return ProjectileHitSystem::strike(*this, projectile, hit);
 }
 
-// true once the projectile is used up, picked up, expired or lost
 bool ServerNetworkHandler::_tickProjectile(ServerActor &projectile, Level &level) {
     const int64_t projectileId = projectile.getUniqueId();
     // a callback of a hit can remove it
