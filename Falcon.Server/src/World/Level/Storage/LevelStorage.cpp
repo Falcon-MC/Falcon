@@ -76,7 +76,8 @@ namespace {
     const EncodingSettings &_storageEncodingSettings() {
         static const EncodingSettings settings = []() {
             EncodingSettings storage;
-            storage.mMaxListSize = 1024 * 1024;
+            // above the 64 x 384 x 64 blocks of the largest structure a script saves in the world
+            storage.mMaxListSize = 2 * 1024 * 1024;
             storage.mMaxByteArraySize = 32 * 1024 * 1024;
             storage.mMaxStringLength = 1024 * 32;
             return storage;
