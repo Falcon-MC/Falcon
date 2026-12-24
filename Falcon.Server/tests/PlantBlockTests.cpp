@@ -157,7 +157,8 @@ namespace {
     void lilyPads(Arena &arena) {
         arena.mPlayer->setGameType((int32_t) GameType::Creative);
         arena.hold("minecraft:waterlily");
-        const char *const holding[] = {"minecraft:water", "minecraft:ice", "minecraft:frosted_ice"};
+        const char *const holding[] = {"minecraft:water", "minecraft:ice", "minecraft:frosted_ice",
+                                       "minecraft:brittle_ice"};
         const char *const refusing[] = {"minecraft:packed_ice", "minecraft:blue_ice", "minecraft:grass_block",
                                         "minecraft:lava"};
         int32_t z = -2;
