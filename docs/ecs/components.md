@@ -552,7 +552,7 @@ Nothing in Falcon yet:
   - `ItemInUseTicksDuringMovementComponent`: use ticks that slow the move [N]. To create.
 
 - **transform**
-  - `EntityRotationAlwaysFollowsHeadComponent`: the body follows the head [N]. To create.
+  - `EntityRotationAlwaysFollowsHeadComponent`: `minecraft:entity_rotation_always_follows_head`: after the look control the yaw takes the head's; no vanilla mob has it [C]. Not needed: `MobActor::DefinitionPhysics`, read before the body control.
   - `VanillaOffsetComponent`: offset between the feet and the position [N]. To create.
 
 - **travel**
@@ -573,13 +573,13 @@ Nothing in Falcon yet:
   - `MobIsImmobileFlagComponent`: per tick: no health, held still, or a horse that rears; its jump, wish and motion are cleared and it does not travel; removed at the end of the tick [C]. Not needed: `MobActor::isImmobile`, asked by the travel.
   - `OtherJumpRequestComponent`: per tick: other jumps; removed at the end of the tick [C]. To create.
   - `PermanentSkipMobAiStepComponent`: never runs the AI step [N]. To create.
-  - `PermanentSkipMobTravelComponent`: never runs the mob travel [N]. To create.
+  - `PermanentSkipMobTravelComponent`: flag: never travels: the shulker and the agent [C]. Not needed: `ShulkerActor::tickMovement`.
   - `PermanentSkipNormalTickComponent`: never runs the normal tick [N]. To create.
   - `PlayerPreMobTravelComponent`: player state before the mob travel [N]. To create.
   - `ScanForDolphinFlagComponent`: flag: looks for dolphins [N]. To create.
   - `ScanForDolphinTimerComponent`: timer of the dolphin scan [N]. To create.
   - `SkipAiStepComponent`: per tick: skip the AI step; removed at the end of the tick [C]. To create.
-  - `SkipMobTravelComponent`: per tick: skip the mob travel; removed at the end of the tick [C]. To create.
+  - `SkipMobTravelComponent`: per tick: no travel: a sleeping villager, a player with no input to play this tick; removed at the end of the tick [C]. Not needed: `VillagerV2Actor::tickMovement`; a player moves only by its inputs.
   - `SlimeWasOnGroundPreNormalTickComponent`: per tick: whether a slime stood on the ground before its tick, to tell its landings and its hops; removed at the end of the tick [C]. Not needed: `AbstractSlimeActor::tick` compares before and after.
   - `SoulSpeedEnchantFlagComponent`: flag: boots with soul speed: soul sand does not slow the walk, and it adds to the movement attribute there [C]. Not needed: the travel looks at the boots.
   - `SquidJumpRequestComponent`: per tick: jump of a squid, power 0.2; removed at the end of the tick [C]. Not needed: `MobActor::getJumpPower` gives each kind its power, and no goal makes a squid jump.

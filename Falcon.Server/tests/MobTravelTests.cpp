@@ -196,6 +196,22 @@ namespace {
         require(horse.getPosition().y < 66.0f, "a rearing horse hung in the air");
     }
 
+    void keepsASleeperWhereItLies() {
+        Arena arena;
+        MobActor &villager = arena.standing("minecraft:villager_v2");
+        villager.setPosition(Vector3f(0.5f, 64.5f, 0.5f));
+        villager.setOnGround(false);
+        villager.getFlags().set(ActorFlag::Sleeping, true);
+        villager.tickMovement(arena.mOwner);
+        villager.tickMovement(arena.mOwner);
+        require(villager.getPosition() == Vector3f(0.5f, 64.5f, 0.5f), "a sleeping villager fell off its bed");
+
+        villager.getFlags().set(ActorFlag::Sleeping, false);
+        villager.tickMovement(arena.mOwner);
+        villager.tickMovement(arena.mOwner);
+        require(villager.getPosition().y < 64.5f, "a villager that woke up hung in the air");
+    }
+
     void stepsLowerFromHoney() {
         Arena arena;
         MobActor &camel = arena.standing("minecraft:camel");
@@ -291,6 +307,7 @@ int main() {
         bouncesOnSlime();
         readsTheEnchantmentsOfItsBoots();
         holdsARearingHorse();
+        keepsASleeperWhereItLies();
         stepsLowerFromHoney();
         tellsItsStepsToFarViewers();
         drawsTheHopsOfARabbit();
