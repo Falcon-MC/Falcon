@@ -512,7 +512,7 @@ Matches Falcon state:
 | `MoveRequestComponent` | travel | per tick: the move asked this tick; removed at the end of the tick [C] | `ActorMoveResult`, local to the travel | not needed: the move is asked and made in the same function |
 | `MoveTowardsClosestSpaceFlagComponent` | travel | per tick: pushed to the closest free space, for physics with `push_towards_closest_space`: the player alone in vanilla [C] | `MoveTowardsClosestSpaceSystem` | not needed: asked and answered in the same function |
 | `MovementAttributesComponent` | travel | a copy of the movement attributes for the travel passes: speeds, friction and air drag modifiers, jump strength [N] | `AttributesComponent`; the modifiers in `PhysicsComponent` | not needed: the travel reads the attributes and the definition themselves |
-| `MovementEffectsComponent` | travel | a copy of the effects the player's movement replays: levitation, slow falling, jump boost, dolphin's grace [N] | `MobEffectManager` | not needed: the movement reads the effects themselves |
+| `MovementEffectsComponent` | travel | the boosts a player moves with, by type: a rocket while gliding, a dolphin, a geyser; each has the ticks it still lasts, counted down after the movement, and the client tick it began on [C] | `MovementEffectsComponent`: the first and the last boosted client ticks; `ServerPlayer::startMovementEffect` sends them | same name |
 | `MovementSpeedComponent` | travel | the speed the mob's controls ask for [C] | `MovementSpeedComponent` (`mSpeed`) | same name |
 | `PhysicsComponent` | travel | `minecraft:physics`: gravity and collision [J] | Falcon's `PhysicsComponent`, built on each call by `getPhysics` with more fields | same name, not in the registry |
 | `PlayerFlyingTravelComponent` | travel | flying travel of a player [N] | `PlayerFlightSystem` | to create |
@@ -565,7 +565,7 @@ Nothing in Falcon yet:
   - `FallFlyTicksComponent`: ticks of gliding [N]. To create.
   - `FlopVelocityFactorComponent`: how high and how far a water animal throws itself on land: 0.5 and 0.2, a tadpole 0.8 and 0.1 [C]. Not needed: `MobFlop`.
   - `HasAutoSteppedComponent`: flag: a step was climbed: the move goes out to every viewer at once [C]. Same name.
-  - `IsNearDolphinsFlagComponent`: flag: near dolphins [N]. To create.
+  - `IsNearDolphinsFlagComponent`: flag: the search found a dolphin; the boost starts and the flag goes in the same tick [C]. Not needed: `DolphinBoostSystem` starts the boost where it finds it.
   - `ItemUseSlowdownModifierComponent`: per tick: slowdown while using an item; removed at the end of the tick [C]. To create.
   - `JumpFromGroundRequestComponent`: per tick: jump from the ground; removed at the end of the tick [C]. Not needed: `MobTravelSystem::_jump` jumps where it finds it out.
   - `LavaSlimeJumpRequestComponent`: per tick: jump of a magma cube, 0.42 and 0.1 per size; removed at the end of the tick [C]. Not needed: `MobActor::getJumpPower` gives each kind its power.
@@ -577,8 +577,8 @@ Nothing in Falcon yet:
   - `PermanentSkipMobTravelComponent`: flag: never travels: the shulker and the agent [C]. Not needed: `ShulkerActor::tickMovement`.
   - `PermanentSkipNormalTickComponent`: flag: never runs the normal tick: paintings, leash knots, falling blocks [C]. Not needed: their classes override their tick.
   - `PlayerPreMobTravelComponent`: player state before the mob travel [N]. To create.
-  - `ScanForDolphinFlagComponent`: flag: looks for dolphins [N]. To create.
-  - `ScanForDolphinTimerComponent`: timer of the dolphin scan [N]. To create.
+  - `ScanForDolphinFlagComponent`: flag: the timer ran out, look for a dolphin within five blocks of the player's box this tick [C]. Not needed: `DolphinBoostSystem` looks at once.
+  - `ScanForDolphinTimerComponent`: the swimming ticks left before the next look for a dolphin, from 60 [C]. Same name.
   - `SkipAiStepComponent`: per tick: skip the AI step: a player with no input to play; removed at the end of the tick [C]. Not needed: a player moves only by its inputs.
   - `SkipMobTravelComponent`: per tick: no travel: a sleeping villager, a player with no input to play this tick; removed at the end of the tick [C]. Not needed: `VillagerV2Actor::tickMovement`; a player moves only by its inputs.
   - `SlimeWasOnGroundPreNormalTickComponent`: per tick: whether a slime stood on the ground before its tick, to tell its landings and its hops; removed at the end of the tick [C]. Not needed: `AbstractSlimeActor::tick` compares before and after.

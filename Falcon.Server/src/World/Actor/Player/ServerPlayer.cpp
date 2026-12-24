@@ -4,7 +4,9 @@
 #include "World/Actor/Component/BrushEffectsCooldownComponent.h"
 #include "World/Actor/Component/DepenetrationComponent.h"
 #include "World/Actor/Component/GainedRaidOmenAtPositionComponent.h"
+#include "World/Actor/Component/MovementEffectsComponent.h"
 #include "World/Actor/Component/PlayerFlagComponents.h"
+#include "World/Actor/Component/ScanForDolphinTimerComponent.h"
 #include "World/Actor/Component/TimerComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
 #include "Network/ConnectionRequest.h"
@@ -47,6 +49,7 @@
 #include "Protocol/Packets/SetTitlePacket.h"
 #include "Protocol/Packets/TextPacket.h"
 #include "Protocol/Packets/MobEffectPacket.h"
+#include "Protocol/Packets/MovementEffectPacket.h"
 #include "Protocol/Packets/MovePlayerPacket.h"
 #include "Server/CameraPresetRegistry.h"
 #include "Protocol/Types/StartGameTypes.h"
@@ -335,6 +338,8 @@ void ServerPlayer::_copyComponentsTo(entt::handle destination) const {
     destination.emplace<FogCommandComponent>(*mFog);
     destination.emplace<UnlockedRecipesServerComponent>(*mUnlockedRecipes);
     destination.emplace<WardenSpawnTrackerComponent>(*mWardenTracker);
+    destination.emplace<MovementEffectsComponent>(source.get<MovementEffectsComponent>());
+    destination.emplace<ScanForDolphinTimerComponent>(source.get<ScanForDolphinTimerComponent>());
     copyOptional<BrushEffectsCooldownComponent>(source, destination);
     copyOptional<GainedRaidOmenAtPositionComponent>(source, destination);
     copyOptional<TimerComponent>(source, destination);
@@ -378,6 +383,8 @@ ServerPlayer::ServerPlayer(const NetworkIdentifier &id, uint64_t runtimeId, Pack
     entity.emplace<FogCommandComponent>();
     entity.emplace<UnlockedRecipesServerComponent>();
     entity.emplace<WardenSpawnTrackerComponent>();
+    entity.emplace<MovementEffectsComponent>();
+    entity.emplace<ScanForDolphinTimerComponent>();
     ServerPlayer::_bindComponents();
     _updatePortalTimers();
     getEffects().setEventCallback([this](const MobEffectInstance &effect, MobEffectEvent event) {
@@ -953,6 +960,36 @@ void ServerPlayer::applyServerMotion(ServerNetworkHandler &owner, const Vector3f
     packet.mMotion = motion;
     packet.mTick = inputTick < 0 ? 0 : (uint64_t) inputTick;
     owner.getNetworkHandler().send(getNetworkIdentifier(), packet, owner.getCodecContext());
+}
+
+void ServerPlayer::startMovementEffect(ServerNetworkHandler &owner, MovementEffectType type, int32_t duration,
+                                       int64_t afterTick) {
+    MovementEffectsComponent::Effect &effect = _entity().get<MovementEffectsComponent>().mEffects.at((size_t) type);
+    const int64_t lastTick = afterTick + duration;
+    if (lastTick < effect.mLastTick)
+        return;
+
+    if (effect.mLastTick < afterTick)
+        effect.mFirstTick = afterTick + 1;
+    effect.mLastTick = lastTick;
+    const uint64_t frame = (uint64_t) std::max<int64_t>(0, afterTick);
+    getMovementValidator().onMovementEffect(frame);
+
+    MovementEffectPacket packet;
+    packet.mActorRuntimeId = getRuntimeId();
+    packet.mEffectType = type;
+    packet.mDuration = (uint32_t) duration;
+    packet.mTick = frame;
+    owner.getNetworkHandler().send(getNetworkIdentifier(), packet, owner.getCodecContext());
+}
+
+bool ServerPlayer::hasMovementEffect(MovementEffectType type, int64_t inputTick) const {
+    const MovementEffectsComponent::Effect &effect = _entity().get<MovementEffectsComponent>().mEffects.at((size_t) type);
+    return inputTick >= effect.mFirstTick && inputTick <= effect.mLastTick;
+}
+
+ScanForDolphinTimerComponent &ServerPlayer::getDolphinScan() {
+    return _entity().get<ScanForDolphinTimerComponent>();
 }
 
 void ServerPlayer::syncEffects() {

@@ -7,6 +7,7 @@
 #include "World/Actor/Movement/ServerPlayerMovementComponent.h"
 #include "World/Actor/Movement/PlayerMovementSimulator.h"
 #include "World/Actor/Movement/PlayerMovementContext.h"
+#include "World/Actor/Movement/Systems/DolphinBoostSystem.h"
 #include "World/Actor/Movement/Systems/MovementInputSystem.h"
 #include "World/Actor/Movement/Systems/SwimControlSystem.h"
 #include "World/Actor/Movement/Systems/WaterTravelSystem.h"
@@ -728,7 +729,7 @@ namespace {
         require(owner.spawnActor(level, "minecraft:dolphin", Vector3f(5.5f, 250.0f, 2.5f)) != nullptr,
                 "the dolphin could not be spawned for the water travel test");
 
-        const PlayerAuthInputPacket packet;
+        PlayerAuthInputPacket packet;
         auto &registry = owner.getPlayerMovementRegistry();
         Vector3f feet(2.5f, 250.0f, 2.5f);
         registry.prepare(player.getRuntimeId(), packet, feet, player.getMovementValidator(), false);
@@ -736,18 +737,30 @@ namespace {
         context.state.start = feet;
         context.waterTravel.active = true;
         context.abilities.swimming = true;
-        WaterTravelSystem::tick(context);
+        const auto swim = [&](int ticks) {
+            for (int tick = 0; tick < ticks; ++tick) {
+                ++packet.mTick;
+                DolphinBoostSystem::tick(context);
+                WaterTravelSystem::tick(context);
+            }
+        };
+        swim(59);
         const float baseline = context.travel.acceleration;
-        require(baseline > 0.0f, "the swimmer had no acceleration before the boost");
+        require(std::fabs(baseline - 0.02f) < 0.000002f, "the dolphin was found before three seconds of swimming");
+        swim(1);
+        require(std::fabs(context.travel.acceleration - baseline * 1.4f) < 0.000002f,
+                "a nearby dolphin did not boost the swimmer");
+        context.abilities.swimming = false;
+        WaterTravelSystem::tick(context);
+        require(std::fabs(context.travel.acceleration - baseline) < 0.000002f, "a player that walks in water was boosted");
 
-        context.abilities.sprinting = true;
-        WaterTravelSystem::tick(context);
-        require(std::fabs(context.travel.acceleration - baseline * 2.0f) < 0.000002f,
-                "a nearby dolphin did not double sprint-swimming acceleration");
+        context.abilities.swimming = true;
         context.state.start.x += 20.0f;
-        WaterTravelSystem::tick(context);
-        require(std::fabs(context.travel.acceleration - baseline) < 0.000002f,
-                "a distant dolphin affected sprint-swimming acceleration");
+        swim(59);
+        require(std::fabs(context.travel.acceleration - baseline * 1.4f) < 0.000002f,
+                "the boost ended with the dolphin instead of lasting three seconds");
+        swim(1);
+        require(std::fabs(context.travel.acceleration - baseline) < 0.000002f, "a distant dolphin boosted the swimmer");
     }
 
     void checkAnalogInputSlowdown() {

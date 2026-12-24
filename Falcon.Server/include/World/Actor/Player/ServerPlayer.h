@@ -58,6 +58,8 @@
 class ActorDamageSource;
 class CameraInstructionPacket;
 struct BrushEffectsCooldownComponent;
+struct ScanForDolphinTimerComponent;
+enum class MovementEffectType : int32_t;
 class SharedPacket;
 class ServerNetworkHandler;
 
@@ -99,6 +101,13 @@ public:
     // a velocity the client applies itself (lunge); the packet carries the last received input tick: the client
     // applies it on the next input tick and replays from there, the simulation takes it on that tick, queue or not
     void applyServerMotion(ServerNetworkHandler &owner, const Vector3f &motion);
+
+    // boosts the inputs after that client tick and tells the client; a boost of the type that lasts longer goes on
+    void startMovementEffect(ServerNetworkHandler &owner, MovementEffectType type, int32_t duration, int64_t afterTick);
+
+    bool hasMovementEffect(MovementEffectType type, int64_t inputTick) const;
+
+    ScanForDolphinTimerComponent &getDolphinScan();
 
     const char *getIdentifier() const override {
         return "minecraft:player";
