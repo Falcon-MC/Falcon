@@ -1477,6 +1477,8 @@ protected:
     void _bindComponents() noexcept override;
 
 private:
+    void _followDefinitionScale();
+
     std::optional<float> mWindImpulseHeight;
     float _applyAttackerModifiers(float damage) const;
 
@@ -1672,6 +1674,8 @@ private:
     PlayerDefinition mDefinition;
     // false until the spawn event of a player with no save
     bool mDefinitionStarted = false;
+    // the scale last taken from the definition: a plugin's own stays until that one changes
+    float mDefinitionScale = 1.0f;
     PlayerRaidState mRaidState;
     PlayerBossBars mBossBars;
     UnlockedRecipesServerComponent *mUnlockedRecipes = nullptr;

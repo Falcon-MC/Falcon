@@ -2355,6 +2355,20 @@ EntityDataMap ServerNetworkHandler::_buildPlayerData(ServerPlayer &player) {
         }
     }
 
+    const std::pair<int32_t, EntityDefinitions::ComponentId> variants[] = {
+        {ActorFlags::VARIANT_DATA_ID, EntityDefinitions::ComponentId::Variant},
+        {ActorFlags::MARK_VARIANT_DATA_ID, EntityDefinitions::ComponentId::MarkVariant},
+    };
+    for (const auto &[id, component]: variants) {
+        const auto *variant = player.getDefinition().getFields<EntityDefinitions::VariantValue>(component);
+        EntityDataEntry entry;
+        entry.mId = id;
+        entry.mFormat = EntityDataFormat::Int;
+        // sent without one too: the group that had it can be gone
+        entry.mIntValue = variant == nullptr ? 0 : variant->mDataValue;
+        metadata.mEntries.push_back(entry);
+    }
+
     if (const auto &nameTag = player.getPluginNameTag()) {
         EntityDataEntry name;
         name.mId = 4;

@@ -251,6 +251,16 @@ int ServerPlayer::getArmorFireProtection() const {
 void ServerPlayer::initializeAttributes() {
     getAttributes() = ActorAttributes::createPlayerDefaults();
     mDefinition.applyAttributes(getAttributes());
+    _followDefinitionScale();
+}
+
+void ServerPlayer::_followDefinitionScale() {
+    const float scale = mDefinition.getScale();
+    if (scale == mDefinitionScale)
+        return;
+
+    mDefinitionScale = scale;
+    setScale(scale);
 }
 
 void ServerPlayer::addComponentGroup(const std::string &group) {
@@ -281,8 +291,10 @@ void ServerPlayer::tickDefinition(ServerNetworkHandler &owner) {
         EntityEvents::fireSensor(owner, *this, *sensor);
 
     // once a tick, as the game does: a group an event swaps for another never shows between the two
-    if (mDefinition.hasAddedGroups()) {
+    if (mDefinition.takeGroupsChanged()) {
         mDefinition.applyAddedAttributes(getAttributes());
+        _followDefinitionScale();
+        // sends the attributes and the entity data, the variants included, on the next tick
         getEffects().refreshDerivedAttributes();
     }
     mDefinition.tickSpellEffects(owner, *this);

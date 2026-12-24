@@ -104,6 +104,12 @@ float PlayerDefinition::getUnarmedDamage() const {
     return attack == nullptr ? DEFAULT_UNARMED_DAMAGE : numberIn(*attack, "damage", DEFAULT_UNARMED_DAMAGE);
 }
 
+float PlayerDefinition::getScale() const {
+    const auto *scale = getFields<EntityDefinitions::NumericValue>(ComponentId::Scale);
+    const float value = scale == nullptr ? 1.0f : scale->mValue.value_or(1.0f);
+    return value > 0.0f && std::isfinite(value) ? value : 1.0f;
+}
+
 ExhaustionComponent PlayerDefinition::getExhaustionCosts() const {
     ExhaustionComponent costs;
     const json::Value *values = getComponent("minecraft:exhaustion_values");
@@ -129,11 +135,16 @@ const json::Value *PlayerDefinition::addComponentGroup(const std::string &group)
     const json::Value *added = mState.findGroup(group);
     if (added != nullptr)
         mAddedGroups.push_back(added);
+    mGroupsChanged = true;
     return added;
 }
 
 const json::Value *PlayerDefinition::removeComponentGroup(const std::string &group) {
-    return getJson() == nullptr || !mState.removeGroup(group) ? nullptr : mState.findGroup(group);
+    if (getJson() == nullptr || !mState.removeGroup(group))
+        return nullptr;
+
+    mGroupsChanged = true;
+    return mState.findGroup(group);
 }
 
 void PlayerDefinition::applyAttributes(ActorAttributes &attributes) const {

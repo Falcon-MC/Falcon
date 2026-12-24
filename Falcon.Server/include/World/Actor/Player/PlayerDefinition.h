@@ -4,6 +4,7 @@
 #include "World/Actor/Definition/DefinitionState.h"
 
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -49,9 +50,13 @@ public:
     // those of the groups added since the last call; the game does not take back what a removed group set
     void applyAddedAttributes(ActorAttributes &attributes);
 
-    bool hasAddedGroups() const {
-        return !mAddedGroups.empty();
+    // whether a group was added or removed since the last call
+    bool takeGroupsChanged() {
+        return std::exchange(mGroupsChanged, false);
     }
+
+    // minecraft:scale
+    float getScale() const;
 
     void tickSpellEffects(ServerNetworkHandler &owner, Actor &player);
 
@@ -64,4 +69,5 @@ private:
 
     mutable DefinitionState mState;
     std::vector<const json::Value *> mAddedGroups;
+    bool mGroupsChanged = false;
 };
