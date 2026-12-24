@@ -6,8 +6,10 @@
 #include "World/Actor/Component/BreathableComponent.h"
 #include "World/Actor/Component/DamageOverTimeComponent.h"
 #include "World/Actor/Component/JumpControlComponent.h"
+#include "World/Actor/Component/LocalMoveVelocityComponent.h"
 #include "World/Actor/Component/LookControlComponent.h"
 #include "World/Actor/Component/MoveControlComponent.h"
+#include "World/Actor/Component/MovementSpeedComponent.h"
 #include "World/Actor/Component/NavigationComponent.h"
 #include "World/Actor/Component/SchedulerComponent.h"
 #include "World/Actor/Component/TeleportComponent.h"
@@ -185,6 +187,24 @@ public:
     LookControl &getLookControl();
 
     JumpControl &getJumpControl();
+
+    // the travel turns it by the mob's yaw; an axis left out keeps its value
+    const Vector3f &getLocalMoveVelocity() const {
+        return mLocalMoveVelocity->mValue;
+    }
+
+    void setLocalMoveVelocity(std::optional<float> side, std::optional<float> up, std::optional<float> forward);
+
+    void clearLocalMoveVelocity() {
+        mLocalMoveVelocity->mValue = Vector3f(0.0f, 0.0f, 0.0f);
+    }
+
+    float getTravelSpeed() const {
+        return mTravelSpeed->mSpeed;
+    }
+
+    // the game also asks the travel to go forward at that speed
+    void setTravelSpeed(float speed);
 
     // spawnWithoutBehaviors stops every goal for good
     void removeBehaviors(ServerNetworkHandler &owner);
@@ -1040,6 +1060,8 @@ private:
     LookControlComponent *mLookControl;
     JumpControlComponent *mJumpControl;
     BodyControlComponent *mBodyControl;
+    LocalMoveVelocityComponent *mLocalMoveVelocity;
+    MovementSpeedComponent *mTravelSpeed;
     // the game has no component for it: it stays with the ride code
     RideControlState mRideControl;
     ActorEquipmentComponent *mEquipment;
