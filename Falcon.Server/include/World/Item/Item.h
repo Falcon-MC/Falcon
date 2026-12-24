@@ -29,6 +29,12 @@ public:
         return 0.0f;
     }
 
+    // the damage cause of a hit this attacker makes now, null for a plain one
+    virtual const char *getAttackCause(const ServerPlayer &attacker) const {
+        (void) attacker;
+        return nullptr;
+    }
+
     virtual float getArmorEfficiency(const ItemStack &item) const {
         (void) item;
         return 1.0f;

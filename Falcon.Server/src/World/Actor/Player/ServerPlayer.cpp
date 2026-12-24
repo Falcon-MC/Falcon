@@ -186,6 +186,16 @@ namespace {
         owner.sendToActorViewers(actor, packet, true);
     }
 
+    ActorDamageSource meleeSourceOf(ServerPlayer &attacker, const Actor &victim, const Item *weapon) {
+        const char *cause = weapon == nullptr ? nullptr : weapon->getAttackCause(attacker);
+        ActorDamageSource source = ActorDamageSource::attack(
+                cause == nullptr ? "death.attack.player" : DamageCause::findDeathMessageKey(cause), victim.getName(),
+                attacker, attacker.getName(), attacker.getPosition());
+        if (cause != nullptr)
+            source.withCause(cause);
+        return source;
+    }
+
     // sprinting pushes as one level of the enchantment would
     float knockbackLevelOf(const ServerPlayer &attacker, const ItemStack &weapon) {
         return KNOCKBACK_PER_ENCHANTMENT_LEVEL * (float) ItemEnchantments::getLevel(weapon, EnchantmentIds::KNOCKBACK)
@@ -617,7 +627,7 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
             const float armorEfficiency = weaponType == nullptr ? 1.0f : weaponType->getArmorEfficiency(weapon);
             const bool landed = owner.damageActor(
                     target, attackDamage,
-                    ActorDamageSource::attack("death.attack.player", target.getName(), *this, getName(), getPosition())
+                    meleeSourceOf(*this, target, weaponType)
                             .withArmorEfficiency(armorEfficiency)
                             .withKnockbackLevel(knockbackLevelOf(*this, weapon)));
             // an armor stand has its own
@@ -632,7 +642,7 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
                 broadcastAnimation(owner, target, AnimatePacket::Action::MagicCriticalHit);
             if (target.isAlive())
                 target.onMeleeEnchantmentHit(weapon);
-            if (weaponType != nullptr)
+            if (weaponType != nullptr && landed)
                 weaponType->onPostAttack(owner, *this, target, attackDamage, weapon);
 
             const int32_t weaponWear = weaponType != nullptr && !weaponType->wearsOnAttack()                 ? 0
@@ -684,8 +694,7 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
 
     const float effectiveDamage = victim->getNoDamageTicks() > 0 ? damage - victim->getLastDamageAmount() : damage;
     const float armorEfficiency = heldType == nullptr ? 1.0f : heldType->getArmorEfficiency(held);
-    const ActorDamageSource source = ActorDamageSource::attack("death.attack.player", victim->getName(), *this,
-                                                               getName(), getPosition())
+    const ActorDamageSource source = meleeSourceOf(*this, *victim, heldType)
                                              .withArmorEfficiency(armorEfficiency)
                                              .withKnockbackLevel(knockbackLevelOf(*this, held));
 

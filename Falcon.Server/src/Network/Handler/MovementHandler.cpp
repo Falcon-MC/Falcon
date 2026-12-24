@@ -255,6 +255,23 @@ bool MovementHandler::checkLoadedGroundState(Level &level, const Vector3f &feetP
     return columnsResident(level, feetPosition, halfWidth) && checkGroundState(level, feetPosition, actor);
 }
 
+void MovementHandler::trackFall(ServerPlayer &player, bool wasOnGround, float climbed) {
+    if (player.isOnGround() || player.isFlying() || player.isRiding()) {
+        player.resetFallDistance();
+        return;
+    }
+
+    // no simulated velocity: the motion is the client's own delta; it can't clear a fall
+    if (wasOnGround || climbed > 0.0f || (player.hasSimulatedVelocity() && player.getMotion().y > 0.0f))
+        player.resetFallDistance();
+
+    const float y = player.getPosition().y;
+    if (y > player.getHighestPosition())
+        player.setHighestPosition(y);
+
+    player.updateFallDistance();
+}
+
 void MovementHandler::handleMovement(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3f &feetPosition,
                                      const Vector3f &rotation) {
     if (player.isRiding()) {
@@ -319,14 +336,7 @@ void MovementHandler::handleMovement(ServerNetworkHandler &owner, ServerPlayer &
 
         player.resetFallDistance();
     } else {
-        // no simulated velocity: the motion is the client's own delta; it can't clear a fall
-        if (wasOnGround || requestedY > 0.0f || (player.hasSimulatedVelocity() && player.getMotion().y > 0.0f))
-            player.resetFallDistance();
-
-        if (feetPosition.y > player.getHighestPosition())
-            player.setHighestPosition(feetPosition.y);
-
-        player.updateFallDistance();
+        trackFall(player, wasOnGround, requestedY);
     }
 
     // a teleport is no step: the tracking starts again from where it lands
