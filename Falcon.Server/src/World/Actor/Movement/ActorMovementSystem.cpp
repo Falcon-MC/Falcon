@@ -3,10 +3,13 @@
 
 #include "World/Actor/Movement/ActorCollisionSystem.h"
 #include "World/Actor/ActorFlags.h"
+#include "World/Actor/Component/ActorKindComponents.h"
+#include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Movement/Systems/BlockClimberSystem.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Actor/Movement/BuoyancySystem.h"
 #include "World/Actor/Movement/MobMovementFrictionSystem.h"
+#include "World/Actor/Movement/MobTravelSystem.h"
 #include "World/Actor/Movement/PostMoveTravelVelocitySystem.h"
 #include "World/Actor/Movement/PreMoveTravelVelocitySystem.h"
 #include "World/Actor/Movement/RestitutionSystem.h"
@@ -54,6 +57,9 @@ void ActorMovementSystem::_travel(ServerNetworkHandler &owner, ServerActor &acto
     // legacy push callbacks can run before collision commits the move
     Vector3f motion = PreMoveTravelVelocitySystem::apply(owner, actor, physics, feet, eyesInWater, buoyancy.floats(),
                                                          actor._movementState().mPositionDelta);
+
+    if (worldStep && actor.hasKind<MobFlagComponent>())
+        MobTravelSystem::accelerate(level, static_cast<MobActor &>(actor), physics, feet, motion);
 
     const bool climbing = _isClimbing(level, actor, physics);
     if (climbing) {

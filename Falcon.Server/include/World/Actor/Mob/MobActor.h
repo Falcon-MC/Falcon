@@ -819,6 +819,9 @@ private:
         bool mHasAutoStep = false;
         float mAutoStep = 0.0f;
         float mControlledAutoStep = 0.0f;
+        float mAirSpeed = PhysicsComponent::DEFAULT_MEDIUM_SPEED;
+        float mUnderwaterSpeed = PhysicsComponent::DEFAULT_MEDIUM_SPEED;
+        float mLavaSpeed = PhysicsComponent::DEFAULT_MEDIUM_SPEED;
         BuoyancySettings mBuoyancy;
     };
 
