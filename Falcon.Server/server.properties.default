@@ -1,0 +1,293 @@
+# ==============================================================================
+# Configuration par défaut de Falcon Server (destinée à être embarquée)
+# Format : cle=valeur (les lignes commençant par # sont ignorées)
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# Général & Gameplay
+# ------------------------------------------------------------------------------
+
+# Nom du serveur affiché dans la liste des serveurs / LAN.
+server-name=Falcon Server
+
+# Langue des messages serveur (ex: en_US, fr_FR).
+language=en_US
+
+# Mode de jeu par défaut des nouveaux joueurs : survival, creative, adventure, spectator.
+gamemode=survival
+
+# Force tous les joueurs à utiliser le mode de jeu par défaut à chaque connexion (true/false).
+force-gamemode=false
+
+# Difficulté du monde : peaceful, easy, normal, hard.
+difficulty=easy
+
+# Autorise les commandes de triche (/gamemode, /give, /tp, etc.) (true/false).
+allow-cheats=true
+
+# Nombre maximum de joueurs simultanés (>= 1).
+max-players=10
+
+# Authentification Xbox Live obligatoire (true = comptes officiels, false = mode hors-ligne).
+online-mode=true
+
+# Active le chiffrement réseau des paquets Bedrock (true/false).
+network-encryption=true
+
+# Active la liste blanche (allowlist.json) (true/false).
+allow-list=false
+
+# Niveau de permission par défaut des nouveaux joueurs : visitor, member, operator.
+default-player-permission-level=member
+
+# Rayon (en blocs) autour du spawn protégé contre la modification par les non-opérateurs (0 = désactivé).
+spawn-protection=16
+
+# Restriction globale du chat : None (libre), Dropped (silencieux), Disabled (désactivé).
+chat-restriction=None
+
+# Désactive les interactions entre joueurs (true/false).
+disable-player-interaction=false
+
+# ------------------------------------------------------------------------------
+# Réseau & Ports
+# ------------------------------------------------------------------------------
+
+# Port IPv4 d'écoute du serveur (1 à 65535).
+server-port=19132
+
+# Port IPv6 d'écoute du serveur (1 à 65535).
+server-portv6=19133
+
+# Rend le serveur découvrable sur le réseau local (LAN) (true/false).
+enable-lan-visibility=true
+
+# Couche de transport réseau utilisée par Falcon (actuellement : nethernet).
+transport=nethernet
+
+# Accepte les clients d'autres versions de protocole si compatibles (true/false).
+any-version=false
+
+# Autorise les clients non officiels / tiers (true/false).
+allow-unofficial-clients=false
+
+# Autorise les connexions LAN sans identité signée (true/false).
+allow-lan-without-identity=true
+
+# Taille minimale (en octets) à partir de laquelle un paquet est compressé (0 à 65535).
+compression-threshold=1
+
+# Algorithme de compression réseau : zlib ou snappy.
+compression-algorithm=zlib
+
+# ------------------------------------------------------------------------------
+# Monde, Dimensions & Simulation
+# ------------------------------------------------------------------------------
+
+# Nom du dossier du monde principal dans worlds/.
+level-name=Bedrock level
+
+# Graine de génération du monde (vide = aléatoire).
+level-seed=
+
+# Liste de mondes supplémentaires à charger automatiquement au démarrage, séparés par des virgules.
+worlds-autoload=
+
+# Active la simulation de la redstone (true/false).
+enable-redstone=true
+
+# Active l'intelligence artificielle des mobs (true/false).
+enable-mob-ai=true
+
+# Active l'apparition naturelle des mobs (true/false).
+enable-natural-spawning=true
+
+# Active la dimension du Nether (true/false).
+enable-nether=true
+
+# Active la dimension de l'End (true/false).
+enable-end=true
+
+# Distance de rendu maximale envoyée aux clients, en chunks (4 à 96).
+view-distance=32
+
+# Rayon de simulation active autour des joueurs, en chunks (4 à 12).
+tick-distance=4
+
+# Intervalle de sauvegarde automatique du monde, en ticks (6000 ticks = 5 minutes, 0 = désactivé).
+autosave-interval=6000
+
+# Budget temps maximal par tick consacré à la physique des fluides, en ms (-1 = illimité).
+fluid-budget-ms=20
+
+# Intervalle de compactage automatique de la base LevelDB, en minutes (0 = désactivé).
+auto-compaction-interval=360
+
+# ------------------------------------------------------------------------------
+# Performance & Threads
+# ------------------------------------------------------------------------------
+
+# Nombre maximum de threads de travail utilisés par le serveur (0 à 256, 0 = auto).
+max-threads=8
+
+# Threads dédiés à l'encodage anticipé des chunks avant le tick joueur (0 à 64, 0 = encodage à l'envoi).
+chunk-encode-threads=0
+
+# Seuil de durée d'un tick (en ms) déclenchant un avertissement de performance dans les logs.
+server-performance-warning-threshold-ms=125
+
+# Délai minimum (en minutes) entre deux avertissements de performance (0 = aucun délai).
+server-performance-warning-cooldown-minutes=2
+
+# Délai d'inactivité (en minutes) avant expulsion d'un joueur AFK (0 = désactivé).
+player-idle-timeout=30
+
+# ------------------------------------------------------------------------------
+# Chunks côté client, Packs, Skins & Protocole
+# ------------------------------------------------------------------------------
+
+# Oblige les clients à accepter les packs de textures du serveur (true/false).
+texturepack-required=false
+
+# Active la génération de chunks côté client pour réduire la bande passante (true/false).
+client-side-chunk-generation-enabled=false
+
+# Structures dont les chunks restent générés/envoyés par le serveur même si la génération client est active.
+client-side-chunk-generation-server-structures=village,temple,shipwreck,monument,ancient_city,trial_chambers
+
+# Utilise les identifiants réseau hashés pour les blocs (recommandé pour les versions récentes) (true/false).
+block-network-ids-are-hashes=true
+
+# Désactive les skins personnalisés des joueurs (true/false).
+disable-custom-skins=false
+
+# Désactive les skins Persona (créateur de personnage Bedrock) (true/false).
+disable-persona=false
+
+# Délai minimum (en secondes) entre deux changements de skin par un même joueur.
+skin-change-cooldown=30
+
+# Désactive les graphismes « Vibrant Visuals » côté client (true/false).
+disable-client-vibrant-visuals=true
+
+# Active l'envoi de télémétrie serveur (true/false).
+emit-server-telemetry=false
+
+# ------------------------------------------------------------------------------
+# Mouvement & Validation côté serveur
+# ------------------------------------------------------------------------------
+
+# Rejoue la physique de mouvement côté serveur et corrige les clients qui divergent (true/false).
+movement-simulation=false
+
+# Renforce la tolérance de la simulation de mouvement côté serveur (true/false).
+server-authoritative-movement-strict=false
+
+# Validation stricte des démontages de montures/véhicules côté serveur (true/false).
+server-authoritative-dismount-strict=false
+
+# Validation stricte des interactions avec les entités côté serveur (true/false).
+server-authoritative-entity-interactions-strict=false
+
+# Validation complète du cassage de blocs côté serveur (true/false).
+server-authoritative-block-breaking=false
+
+# Multiplicateur de portée autorisée pour le cassage de blocs côté serveur (> 1.0).
+server-authoritative-block-breaking-range-scalar=1.5
+
+# Ratio du rayon de construction côté serveur ("Disabled" ou nombre flottant entre 0.0 et 1.0).
+server-build-radius-ratio=Disabled
+
+# Distance maximale acceptée entre la position client et la simulation serveur avant correction (en blocs).
+player-position-acceptance-threshold=0.5
+
+# Limite d'entrées de mouvement traitées par batch en cas de throttling (-1 = défaut protocole).
+player-tick-throttled-input-batch-size=-1
+
+# Crédits de ticks maximum accumulables pour le throttling des mouvements (-1 = défaut protocole).
+player-tick-throttled-max-tick-credits=-1
+
+# Seuil de produit scalaire de direction pour valider une action de mouvement (0.0 à 1.0).
+player-movement-action-direction-threshold=0.85
+
+# ------------------------------------------------------------------------------
+# Anti-spam & Limites réseau par joueur
+# ------------------------------------------------------------------------------
+
+# Nombre maximum de paquets entrants par seconde et par joueur (0 = illimité).
+max-inbound-packets-per-second=2500
+
+# Nombre maximum de commandes par seconde et par joueur (0 = illimité).
+max-commands-per-second=10
+
+# Nombre maximum de messages de chat par seconde et par joueur (0 = illimité).
+max-chat-messages-per-second=2
+
+# Nombre maximum de réponses de formulaires par seconde et par joueur (0 = illimité).
+max-form-responses-per-second=20
+
+# Nombre maximum de paquets de mouvement par seconde et par joueur (0 = illimité).
+max-movement-packets-per-second=40
+
+# Longueur maximale d'un message de chat en caractères (0 = illimité).
+max-chat-message-length=512
+
+# ------------------------------------------------------------------------------
+# Journaux de contenu & Débogage de scripts
+# ------------------------------------------------------------------------------
+
+# Enregistre les journaux de contenu (packs/scripts) dans un fichier (true/false).
+content-log-file-enabled=false
+
+# Affiche les journaux de contenu dans la console serveur (true/false).
+content-log-console-output-enabled=false
+
+# Niveau de détail des journaux de contenu : error, warning, info, verbose.
+content-log-level=info
+
+# Autorise un débogueur de scripts externe à se connecter au serveur (true/false).
+allow-inbound-script-debugging=false
+
+# Autorise le serveur à se connecter à un débogueur de scripts externe (true/false).
+allow-outbound-script-debugging=false
+
+# Mode d'attachement automatique du débogueur de scripts (ex: disabled).
+script-debugger-auto-attach=disabled
+
+# ------------------------------------------------------------------------------
+# Plugins WebAssembly (Wasm)
+# ------------------------------------------------------------------------------
+
+# Mémoire maximale allouée à chaque plugin Wasm, en Mo (1 à 4096).
+wasm-plugin-memory-mb=64
+
+# Quantité de « fuel » (instructions) autorisée par exécution de plugin Wasm (>= 1).
+wasm-plugin-fuel=10000000
+
+# Espace disque maximal autorisé par plugin Wasm, en Mo (1 à 65536).
+wasm-plugin-disk-mb=64
+
+# ------------------------------------------------------------------------------
+# Signalisation NetherNet (HTTPS / TLS / ACME)
+# ------------------------------------------------------------------------------
+
+# Chemin vers la chaîne de certificats PEM pour le port de signalisation HTTPS (vide = HTTP).
+signaling-certificate=
+
+# Chemin vers la clé privée PEM associée au certificat de signalisation.
+signaling-private-key=
+
+# Port secondaire d'écoute pour la signalisation (0 = aucun ; le jeu sonde 443/80 uniquement avec 19132).
+signaling-extra-port=0
+
+# Nom de domaine public pour l'obtention automatique d'un certificat ACME (vide = désactivé).
+signaling-acme-domain=
+
+# Adresse e-mail de contact pour le compte ACME (Let's Encrypt).
+signaling-acme-email=
+
+# URL du répertoire ACME utilisé pour la génération des certificats.
+signaling-acme-directory=https://acme-v02.api.letsencrypt.org/directory
+
+# Type de défi ACME : tls-alpn-01 (port TCP 443) ou http-01 (port TCP 80).
+signaling-acme-challenge=tls-alpn-01

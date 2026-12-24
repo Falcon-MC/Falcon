@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Server/WorldGenMetrics.h"
+
 #include <chrono>
 #include <cstdint>
 #include <string>
@@ -133,4 +135,5 @@ private:
 
     std::vector<ProfilerTickSample> mSamples;
     std::unordered_map<std::string, ProfilerPlayerStats> mPlayers;
+    WorldGenMetrics::Snapshot mMetricsStart;
 };
