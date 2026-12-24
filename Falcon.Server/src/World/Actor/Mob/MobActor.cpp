@@ -3764,6 +3764,8 @@ void MobActor::loadNbt(const Tag &data) {
 
     mDefinitionStarted = true;
     _markComponentsChanged();
+    // a loaded mob got its spell effects before it was saved
+    mDefinitionState->mSpellEffects = getComponent(ComponentId::SpellEffects);
     const int32_t variant = data.getInt("Variant", 0);
     if (variant != 0 && getDefinitionVariant(ComponentId::Variant) == nullptr)
         mInheritedVariant = variant;

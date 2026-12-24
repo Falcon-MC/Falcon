@@ -59,7 +59,11 @@ void SpellEffects::_apply(ServerNetworkHandler &owner, Actor &actor, const json:
         if (name == nullptr || !parseDefinitionMobEffect(name->string(), instance.mId))
             continue;
 
-        instance.mDuration = (int32_t) std::lround(numberIn(*addition, "duration") * TICKS_PER_SECOND);
+        const json::Value *duration = addition->get("duration");
+        instance.mInfinite = duration != nullptr && duration->string() == "infinite";
+        instance.mDuration = instance.mInfinite
+                                     ? -1
+                                     : (int32_t) std::lround(numberIn(*addition, "duration") * TICKS_PER_SECOND);
         instance.mAmplifier = (int32_t) numberIn(*addition, "amplifier");
         instance.mAmbient = flagIn(*addition, "ambient", false);
         instance.mParticles = flagIn(*addition, "visible", true);
