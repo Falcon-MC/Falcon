@@ -1,7 +1,9 @@
 #include "World/Level/Block/ContainerBlock.h"
 
 #include "Core/Math/VectorMath.h"
+#include "World/Item/CraftingRecipeTable.h"
 #include "World/Item/ItemProperties.h"
+#include "World/Level/Particle/GenericLevelEventParticle.h"
 #include "World/Level/Vibration/GameEvent.h"
 
 #include "World/Level/Block/BlockClassRegistry.h"
@@ -10,6 +12,7 @@
 FALCON_REGISTER_BLOCK(ContainerBlock, 50);
 
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Actor/ServerActor.h"
 #include "World/Level/Block/Actor/BeaconBlockActor.h"
 #include "World/Level/Block/Actor/ContainerBlockActor.h"
 #include "World/Level/Block/Actor/EnderChestBlockActor.h"
@@ -28,6 +31,7 @@ FALCON_REGISTER_BLOCK(ContainerBlock, 50);
 #include "World/Level/Block/BlockIdentifier.h"
 #include "World/Level/Block/Systems/RedstoneSystem.h"
 
+#include <algorithm>
 #include <array>
 #include <utility>
 
@@ -562,6 +566,59 @@ namespace {
         owner.playLevelSound(level, sound, VectorMath::centerOf(position));
         return true;
     }
+
+    const int32_t EVENT_POT_DUST = 2040;
+
+    bool isPot(const std::string &identifier) {
+        const ContainerBlockDefinition *definition = ContainerBlock::findDefinition(identifier);
+        return definition != nullptr && definition->mKind == ContainerBlockKind::DecoratedPot;
+    }
+
+    // a tool without silk touch breaks the pot into its sherds, a trident always does; anything else leaves it whole
+    bool shattersPot(const ItemStack &tool) {
+        if (tool.isAir() || tool.mDefinition == nullptr)
+            return false;
+        const std::vector<std::string> &tags =
+                CraftingRecipeTable::getItemTags(std::string(tool.mDefinition->getIdentifier()));
+        const auto tagged = [&](const char *tag) { return std::find(tags.begin(), tags.end(), tag) != tags.end(); };
+        return tagged("minecraft:is_trident") || (tagged("minecraft:is_tool") && !Block::hasSilkTouch(tool));
+    }
+
+    // one item of the hand goes in, on any face; a pot that refuses it only shakes, and the click is used up
+    bool usePot(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position) {
+        if (player.isSpectator())
+            return false;
+
+        Level &level = owner.getLevelFor(player);
+        DecoratedPotBlockActor &pot = level.getBlockActors().getOrCreate<DecoratedPotBlockActor>(position);
+        pot.unpackLoot(owner);
+
+        const ItemStack held = player.getInventory().getItemInHand();
+        const bool inserted = ItemProperties::getLockMode(held) == ItemLockMode::None && pot.insertOne(held);
+        pot.setWobble(inserted ? DecoratedPotBlockActor::Wobble::Inserted : DecoratedPotBlockActor::Wobble::Refused);
+        BlockActionHandler::broadcastBlockActorData(owner, level, pot);
+        pot.setWobble(DecoratedPotBlockActor::Wobble::None);
+
+        const Vector3f center = VectorMath::centerOf(position);
+        if (inserted) {
+            // the fuller the pot, the higher the sound: its pitch in thousandths
+            const float fill = (float) pot.getItem().mCount / (float) PlayerInventory::getMaxStackSize(pot.getItem());
+            owner.playLevelSound(level, "block.decorated_pot.insert", center, ":",
+                                 (int32_t) ((0.7f + 0.5f * fill) * 1000.0f));
+            const Vector3f neck(center.x, (float) position.y + 1.25f, center.z);
+            Tag dust = Tag::ofCompound();
+            dust.putFloat("x", neck.x);
+            dust.putFloat("y", neck.y);
+            dust.putFloat("z", neck.z);
+            level.addParticle(GenericLevelEventParticle(EVENT_POT_DUST, neck, std::move(dust)));
+            player.consumeOneHeldItem();
+            RedstoneSystem::queueRedstoneNotification(level, position);
+        } else {
+            owner.playLevelSound(level, "block.decorated_pot.insert_fail", center);
+        }
+        level.postGameEvent(GameEvents::BLOCK_CHANGE, center, &player);
+        return true;
+    }
 }
 
 ContainerBlock::ContainerBlock(const Block &base) : Block(base) {}
@@ -588,6 +645,8 @@ bool ContainerBlock::onInteractAt(ServerNetworkHandler &owner, ServerPlayer &pla
         return useShelf(owner, player, position, state, face, clickPosition);
     if (definition != nullptr && definition->mKind == ContainerBlockKind::ChiseledBookshelf)
         return useBookshelf(owner, player, position, state, face, clickPosition);
+    if (definition != nullptr && definition->mKind == ContainerBlockKind::DecoratedPot)
+        return usePot(owner, player, position);
     return onInteract(owner, player, position, state);
 }
 
@@ -755,6 +814,43 @@ void ContainerBlock::onBroken(ServerNetworkHandler &owner, Level &level, const V
     }
 
     level.getBlockActors().remove(position);
+}
+
+void ContainerBlock::onPlayerWillDestroy(ServerNetworkHandler &owner, ServerPlayer &player, Level &level,
+                                         const Vector3i &position, const BlockState &state) const {
+    if (!isPot(state.mName))
+        return;
+
+    const bool shatters = !player.isCreative() && shattersPot(player.getInventory().getItemInHand());
+    owner.playLevelSound(level, shatters ? "shatter_pot" : "break_pot", VectorMath::centerOf(position));
+}
+
+// any projectile breaks the pot into its sherds; it then lands as it would on another block
+bool ContainerBlock::onProjectileHit(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                     const BlockState &state, ServerActor &projectile) const {
+    if (!isPot(state.mName) || !level.getGameRules().getBool("projectilescanbreakblocks"))
+        return false;
+
+    const Vector3f center = VectorMath::centerOf(position);
+    owner.playLevelSound(level, "shatter_pot", center);
+    if (level.getGameRules().getBool("dotiledrops")) {
+        for (const std::string &shard: level.getBlockActors().getOrCreate<DecoratedPotBlockActor>(position).getShards())
+            ItemActorHandler::dropItem(owner, level, center, owner.createItemStack(shard, 1),
+                                       ItemActorHandler::randomDropMotion(), ItemActorHandler::DROP_PICKUP_DELAY);
+    }
+    BlockActionHandler::destroyBlock(owner, level, position, state, false, ItemStack::air(), &projectile);
+    return false;
+}
+
+bool ContainerBlock::getDropsAt(Level &level, const Vector3i &position, const ItemStack &tool,
+                                std::vector<BlockDrop> &drops) const {
+    if (!isPot(getIdentifier()) || !shattersPot(tool))
+        return false;
+
+    const DecoratedPotBlockActor *pot = level.getBlockActors().find<DecoratedPotBlockActor>(position);
+    for (const std::string &shard: pot == nullptr ? DecoratedPotBlockActor().getShards() : pot->getShards())
+        drops.push_back({shard, 1});
+    return true;
 }
 
 void ContainerBlock::writeDropContents(Level &level, const Vector3i &position, ItemStack &item) const {

@@ -1,3 +1,4 @@
+#include "Core/Math/VectorMath.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Scripting/BehaviorPackManager.h"
 #include "World/Actor/Component/GoalSelectorComponent.h"
@@ -591,6 +592,42 @@ namespace {
                 "a squid on the ground aimed down, or did not know it left the water");
     }
 
+    void squidsDriftHeadFirst() {
+        const float degrees = 180.0f / 3.14159265f;
+        Arena arena;
+        arena.fill(POOL_X - 3, POOL_BOTTOM, -3, POOL_X + 3, POOL_BOTTOM, 3, block("minecraft:stone"));
+        arena.fill(POOL_X - 3, POOL_BOTTOM + 1, -3, POOL_X + 3, FLOOR_Y, 3, block("minecraft:water"));
+        const Vector3f middle((float) POOL_X + 0.5f, 97.0f, 0.5f);
+        auto &squid = dynamic_cast<SquidActor &>(arena.spawn("minecraft:squid", middle));
+        // its idle goal picks a course on this tick and keeps to it for 200 more: the three below fit in
+        squid.tick(arena.mOwner);
+
+        const std::vector<Vector3f> courses{Vector3f(0.02f, 0.0f, 0.015f), Vector3f(-0.015f, -0.02f, 0.0f),
+                                            Vector3f(0.012f, 0.016f, -0.015f)};
+        for (const Vector3f &course: courses) {
+            squid.setPosition(middle);
+            squid.setSwimDirection(course);
+            for (int32_t tick = 0; tick < 40; ++tick)
+                squid.tick(arena.mOwner);
+            const Vector3f from = squid.getPosition();
+            for (int32_t tick = 0; tick < 20; ++tick)
+                squid.tick(arena.mOwner);
+            const Vector3f to = squid.getPosition();
+
+            // the water leaves 0.585 of the 0.025 blocks a tick an idle squid aims for
+            const Vector3f way(to.x - from.x, to.y - from.y, to.z - from.z);
+            require(std::fabs(lengthOf(way) - 0.2926f) < 0.005f, "an idle squid did not drift 0.29 blocks a second");
+
+            const float yaw = -std::atan2(way.x, way.z) * degrees;
+            require(std::fabs(VectorMath::wrapDegrees(squid.getRotation().y - yaw)) < 2.0f
+                    && std::fabs(VectorMath::wrapDegrees(squid.getBodyRotation() - yaw)) < 2.0f,
+                    "a squid did not turn to where it swims");
+            // upright at 0, level at -90, head down at -180
+            const float pitch = -std::atan2(std::sqrt(way.x * way.x + way.z * way.z), way.y) * degrees;
+            require(std::fabs(squid.getRotation().x - pitch) < 2.0f, "a squid did not lean to where it swims");
+        }
+    }
+
     void floating() {
         Arena arena;
         arena.fill(POOL_X - 3, POOL_BOTTOM, -3, POOL_X + 3, POOL_BOTTOM, 3, block("minecraft:stone"));
@@ -629,6 +666,7 @@ int main() {
         selectorUsesTheCurrentPack(directory);
         grazing();
         squidsSwimAlongTheirDirection();
+        squidsDriftHeadFirst();
         floating();
         std::cout << "float goal checks passed\n";
     } catch (const std::exception &error) {

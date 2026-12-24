@@ -15,6 +15,7 @@
 #include "World/Inventory/PlayerInventory.h"
 #include "World/Item/ItemData.h"
 #include "World/Level/Level.h"
+#include "World/Level/Vibration/GameEvent.h"
 #include "World/Level/World.h"
 #include "Network/Handler/ChunkStreamHandler.h"
 #include "Network/Handler/NetworkHandler.h"
@@ -548,7 +549,8 @@ add.mMetadata.mEntries.push_back(flags3);
                 }
             }
         }
-        if (motion.y < 0.0f && solid && next.y < landing) {
+        const bool lands = motion.y < 0.0f && solid && next.y < landing;
+        if (lands) {
             if (hits(blockX, landingY, blockZ))
                 return;
             next.y = landing;
@@ -567,6 +569,8 @@ add.mMetadata.mEntries.push_back(flags3);
 
         actor.setPosition(next);
         actor.setMotion(motion);
+        if (lands)
+            level.postGameEvent(GameEvents::HIT_GROUND, next, &actor);
 
         broadcastItemActorMove(owner, actor);
     }

@@ -520,6 +520,15 @@ const ProjectileData &ServerActor::getProjectileData() const {
     return _projectileComponent().mData;
 }
 
+void ServerActor::setPiercing(int32_t level) {
+    if (level <= 0)
+        return;
+    ProjectileComponent &projectile = getProjectileComponent();
+    projectile.mData.mPiercingLevel = level;
+    projectile.mData.mHitsLeft = level + 1;
+    projectile.mMultipleTargets = true;
+}
+
 const ProjectileComponent &ServerActor::getProjectileComponent() const {
     return _projectileConfig();
 }

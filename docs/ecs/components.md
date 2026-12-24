@@ -365,16 +365,16 @@ Matches Falcon state:
 | `PropertyComponent` | identity | the values of the entity properties and which of them changed since the last send; only the client_sync ones are sent [C] | `PropertyComponent` | same name |
 | `RuntimeIDComponent` | identity | the runtime id [C] | `RuntimeIDComponent` | same name |
 | `TagsComponent<IDType<LevelTagSetIDType>>` | identity | the actor's tags, as an id in a tag set the level shares [N] | `TagsComponent<IDType<LevelTagSetIDType>>`, as strings | same name |
-| `BoatFlagComponent` | kind | flag: boat [N] | `BoatFlagComponent` | same name |
+| `BoatFlagComponent` | kind | flag: boat, given by its class [C] | `BoatFlagComponent` | same name |
 | `ExperienceOrbFlagComponent` | kind | flag: experience orb [N] | `ExperienceOrbFlagComponent` | same name |
 | `FireworksRocketFlagComponent` | kind | flag: firework rocket [N] | `FireworksRocketFlagComponent` | same name |
-| `FishingHookFlagComponent` | kind | flag: fishing hook [N] | `FishingHookStateComponent`: its state goes back into `FishingHookActor` | replace `FishingHookStateComponent` |
+| `FishingHookFlagComponent` | kind | flag: fishing hook [N] | the class `FishingHookActor`, which holds its state | not needed: the class says it |
 | `ItemActorFlagComponent` | kind | flag: item actor [N] | `ItemActorFlagComponent` | same name |
 | `MinecartFlagComponent` | kind | flag: minecart [N] | `MinecartFlagComponent` | same name |
 | `MobFlagComponent` | kind | flag: mob [N] | `MobFlagComponent` | same name |
 | `PaintingFlagComponent` | kind | flag: painting [N] | `PaintingFlagComponent` | same name |
 | `PlayerComponent` | kind | flag: player [N] | `PlayerComponent` | same name |
-| `ProjectileFlagComponent` | kind | flag: projectile [N] | `ProjectileActorFlagComponent`, `ThrownProjectileActorFlagComponent`, `ArrowFlagComponent`, `ServerActor::mIsProjectile` | rename from `ProjectileActorFlagComponent` |
+| `ProjectileFlagComponent` | kind | flag: projectile, given with `ProjectileComponent` [C] | `ProjectileFlagComponent` | same name |
 | `ActorLimitedLifetimeComponent` | lifetime | flag of the actors with a limited life; the ticks left are actor data 78, which the client counts down too; its own pass removes the actor at zero [C] | `ActorLimitedLifetimeComponent`, with the ticks left | same name |
 | `DeathTickingComponent` | lifetime | ticks since death [N] | `DeathTickingComponent` | same name |
 | `ActorDataBoundingBoxComponent` | network | the scale (item 38) and the unscaled width and height (items 53 and 54) told to the clients [C] | `ActorDataBoundingBoxComponent` on mobs | same name |
@@ -384,7 +384,7 @@ Matches Falcon state:
 | `ConditionalBandwidthOptimizationComponent` | network | `minecraft:conditional_bandwidth_optimization`: the default values and the filtered ones: distance, dropped ticks, motion prediction hints (which the game only counts) [C] | `EntityDefinitions::BandwidthSettings`, read by `BandwidthOptimization`; the last move of each viewer is in `ServerActor::mMovesSent` | not needed: the compiled definition holds it |
 | `ForceSendMotionPacketComponent` | network | request: send the next move however small; a teleport adds it, the send removes it [C] | `ForceSendMotionPacketComponent` | same name |
 | `SynchedActorDataComponent` | network | the other actor data items by id, each with its value [C: in actor views] | each item is built from the state that holds it when it is sent | not needed: a second copy of the same state |
-| `ProjectileComponent` | projectile | `minecraft:projectile`: its settings and flight state [J] | `ProjectileStateComponent` (`ProjectileState`: `ProjectileData`, Falcon's `ProjectileComponent` settings, homing) | rename from `ProjectileStateComponent` |
+| `ProjectileComponent` | projectile | `minecraft:projectile`: its settings, the effects of `on_hit` in their order, the hit being weighed, the piercing level and the hits left, whether it may hit its owner and has left it, who sent it back last, the hit that waits for a punch, the block it is stuck in [C] | `ProjectileComponent`: the settings, `mOnHit` (`ProjectileOnHit`) and the flight (`ProjectileData`); `ProjectileHitSystem` runs the effects. Left: `hurt_owner`, `isolated_physics`, `hit_nearest_passenger`, and the crack of an egg or a bottle, whose particle carries an item number | same name |
 | `ActorHeadRotationComponent` | transform | head yaw and its previous value [C] | `ActorHeadRotationComponent`, without the previous value | same name |
 | `ActorRotationComponent` | transform | pitch and yaw and their previous values [C: in the views of moving actors] | `ActorRotationComponent`, without the previous values | same name |
 | `ActorSetPositionRequestComponent` | transform | request: set the position at the next step: passengers, a firework attached to a glider [C] | `Actor::setPosition`, at once | not needed: nothing waits for a pass |
@@ -714,7 +714,7 @@ Matches Falcon state:
 | `TransformationComponent` | ai | `minecraft:transformation` [J] | `MobActor::mTransformationTicks`, `mTransformed` | to create |
 | `VisibilityCacheComponent` | ai | line of sight cache [N] | `MobActor::mSightCache` | to create |
 | `WitherBossPreAIStepResultComponent` | ai | per tick: wither state before the AI step; removed at the end of the tick [C] | `WitherActor` | to create |
-| `ScaleByAgeComponent` | collision | `minecraft:scale_by_age` [J] | `MobActor::mScale` | to create |
+| `ScaleByAgeComponent` | collision | `minecraft:scale_by_age`: the scales at birth and once grown; the scale in between is worked out when the definition is applied, not as the mob grows [C] | `ScaleByAge` of the active groups, read by `MobActor::_resolveDefinitionSize` | not needed: the compiled definition holds it |
 | `SubBBsComponent` | collision | extra boxes (ender dragon parts) [N] | `EnderDragon` | to create |
 | `ActorDiedComponent` | combat | per tick: died this tick; removed at the end of the tick [C] | death handling in `ServerNetworkHandlerHealth.cpp` | to create |
 | `ActorIsKnockedBackOnDeathFlagComponent` | combat | flag: the hit that took the last health pushed the actor: its body is not immobile and keeps its motion [C] | the same flag, set by `Actor::knockBack`, read by `Actor::isKnockedBackOnDeath` | same name |
@@ -746,14 +746,14 @@ Matches Falcon state:
 | `EntityArmorEquipmentSlotMappingComponent` | equipment | how armor slots map to equipment slots (body slot) [N] | `MobActor::_isBodySlot` | to create |
 | `OnEquipmentChangedComponent` | equipment | `minecraft:on_equipment_changed`: the event when equipment changes [J] | `MobEquipmentChangedComponent::mItems` | rename from `MobEquipmentChangedComponent` |
 | `SlotDropChancesComponent` | equipment | equipment drop chances [N] | `MobEquipment` drop chances | to create |
-| `NameableComponent` | identity | `minecraft:nameable` [J] | `ServerActor::mNameTag` | to create |
-| `ContainerComponent` | inventory | `minecraft:inventory` [J] | mob inventories (chested mounts, `MountInventory`) | to create |
-| `ArmorStandPoseIndexComponent` | kind | the armor stand pose [N] | `ArmorStand` actor class | to create |
-| `HangingActorFlagComponent` | kind | flag: hanging actor [N] | `PaintingActor` | to create |
-| `MonsterFlagComponent` | kind | flag: monster [N] | `ActorCategory` | to create |
-| `VillagerV2FlagComponent` | kind | flag: villager [N] | villager classes | to create |
-| `CommandBlockComponent` | other | the command block of a command block minecart [N] | `CommandBlockMinecart` actor class | to create |
-| `HopperComponent` | other | the hopper of a hopper minecart [N] | hopper minecart class | to create |
+| `NameableComponent` | identity | `minecraft:nameable`: the name actions, whether the name always shows, whether a name tag works; naming a mob makes it persistent [C] | the definition, read by `MobActor::_tryNameTag`, and `ServerActor::mNameTag` | not needed: the definition holds it |
+| `ContainerComponent` | inventory | `minecraft:inventory`: the container of the actor; the hopper pass fills it [C] | `ServerActor::getEntityContainer`: `VehicleChest` on minecarts and boats, `MountInventory` on chested mounts | not needed: the class holds it |
+| `ArmorStandPoseIndexComponent` | kind | the pose of an armor stand, told as actor data 79 and saved with the last redstone signal, which sets it [C] | `ArmorStandActor::mPoseIndex`, `_tickRedstone` | not needed: only the armor stand reads it |
+| `HangingActorFlagComponent` | kind | flag: paintings and leash knots, given by the class they share [C] | `PaintingActor` and `LeashKnotActor` | not needed: the class says it |
+| `MonsterFlagComponent` | kind | flag: monster; a pass adds two ticks to `NoActionTimeComponent` each tick a monster stands in a light over one half [C] | `ActorCategory`. Left: those two ticks, which belong with `NoActionTimeComponent` | not needed: the class says it |
+| `VillagerV2FlagComponent` | kind | flag: villager, for the pass that keeps a sleeping one from travelling [C] | `VillagerV2Actor::tickMovement` | not needed: the class says it |
+| `CommandBlockComponent` | other | `minecraft:command_block`: the command block of a minecart [J] | `MinecartActor::mCommand` | not needed: only the minecart has one |
+| `HopperComponent` | other | `minecraft:item_hopper`: the wait before the next item, back to 0 on another block, and its length; its own pass takes from the container above, else picks items up [C] | `MinecartActor::mHopperCooldown`, `_tickHopper`. Left: composters above it, and the component on a mob of a pack | not needed: only the minecart has one |
 | `ActorDataControllingSeatIndexComponent` | vehicle | the seat that steers, sent as actor data [N] | `RideSystem` seat logic | to create |
 | `ActorDataHorseFlagComponent` | vehicle | horse flags sent as actor data [N] | horse state of `MobActor` (tamed, saddled, chested) | to create |
 | `ActorDataHorseTypeComponent` | vehicle | horse variant sent as actor data [N] | definition variants of `MobActor` | to create |
@@ -791,9 +791,9 @@ Matches Falcon state:
 | `StopRidingRequestComponent` | vehicle | request: dismount [N] | `RideSystem` | to create |
 | `StrengthComponent` | vehicle | `minecraft:strength` [J] | the definition's Strength field, `MobEquipmentComponent::mLoadedStrength` | to create |
 | `UnleashRequestComponent` | vehicle | request: unleash [N] | `ActorLeash` | to create |
-| `GameEventListenerComponent` | world | listens to game events (sculk) [N] | `VibrationListener` | to create |
-| `VibrationDataComponent` | world | vibration data [N] | `VibrationListener` | to create |
-| `VibrationListenerComponent` | world | `minecraft:vibration_listener` [J] | `VibrationListener` | to create |
+| `GameEventListenerComponent` | world | the listener of an actor for the game events around it [N] | `ServerActor::getGameEventListener`: the warden and the allay | not needed: the class gives it |
+| `VibrationDataComponent` | world | the vibration on its way to an actor and the last one heard [N] | `VibrationListener`, which sensors use too | not needed: the listener holds it |
+| `VibrationListenerComponent` | world | `minecraft:vibration_listener` [J] | `WardenActor` and `AllayActor` create theirs; a mob of a pack with the component hears nothing | not needed: the class says it |
 
 Nothing in Falcon yet:
 
@@ -823,12 +823,12 @@ Nothing in Falcon yet:
   - `MingleComponent`: villagers mingling [N]. To create.
   - `OfferFlowerTickComponent`: the ticks a golem has held a flower out, present only then: the mob that takes the flower removes it [C]. `OfferFlowerTickComponent` (`mTicks`). Same name.
   - `OnUseItemComponent`: reacts to an item used on it [N]. To create.
-  - `PeekComponent`: `minecraft:peek` [J]. To create.
+  - `PeekComponent`: `minecraft:peek`: its events, whether the shulker had a target, the ticks left of an idle look [C]. `PeekComponent`, without the events, which stay in the definition. Same name.
   - `PersistSitComponent`: flag: the mob goes on sitting once loaded [C]. `continue_sitting_on_reload` is read in the definition by `MobActor::saveNbt` and `loadNbt`. Not needed: an empty flag of the definition.
   - `PreferredPathComponent`: `minecraft:preferred_path` [J]. To create.
   - `ResetTargetRequestComponent`: per tick: drop the target; removed at the end of the tick [C]. To create.
   - `RollCounterComponent`: roll counter (panda) [N]. To create.
-  - `ShulkerPeekAmountComponent`: shulker peek [N]. To create.
+  - `ShulkerPeekAmountComponent`: how far the shell has come on its way, from 0 to 1, 0.05 a tick; the box follows it [C]. `ShulkerPeekAmountComponent`. Same name.
   - `SpawnEggInteractComponent`: flag: an egg of its kind used on it hatches a baby [C]. read in the definition by `MobActor::_trySpawnEggBaby`. Not needed: an empty flag of the definition.
   - `TimeMarkerSensorComponent`: time marker sensor [N]. To create.
   - `TrustComponent`: the players a fox trusts [C]. `TrustComponent` (`mTrustedPlayers`). Same name.
@@ -853,41 +853,41 @@ Nothing in Falcon yet:
   - `SkipBodySlotUpgradeFlagComponent`: flag: no body slot upgrade [N]. To create.
 
 - **kind**
-  - `BatFlagComponent`: flag: bat; Falcon has the class [N]. To create.
-  - `BeeFlagComponent`: flag: bee; Falcon has the class [N]. To create.
-  - `BlazeFlagComponent`: flag: blaze; Falcon has the class [N]. To create.
-  - `BreaksFallingBlocksFlagComponent`: flag: breaks falling blocks [N]. To create.
-  - `CamelFlagComponent`: flag: camel; Falcon has the class [N]. To create.
-  - `ChickenFlagComponent`: flag: chicken; Falcon has the class [N]. To create.
-  - `DolphinFlagComponent`: flag: dolphin; Falcon has the class [N]. To create.
-  - `EnderDragonFlagComponent`: flag: ender dragon; Falcon has the class [N]. To create.
-  - `EnderManFlagComponent`: flag: enderman; Falcon has the class [N]. To create.
-  - `EyeOfEnderFlagComponent`: flag: eye of ender; Falcon has the class [N]. To create.
-  - `FallingBlockFlagComponent`: flag: falling block; Falcon has the class [N]. To create.
-  - `FishFlagComponent`: flag: fish; Falcon has the class [N]. To create.
-  - `GuardianFlagComponent`: flag: guardian; Falcon has the class [N]. To create.
-  - `HorseFlagComponent`: flag: horse; Falcon has the class [N]. To create.
-  - `IllagerBeastFlagComponent`: flag: ravager; Falcon has the class [N]. To create.
-  - `IsFishableFlagComponent`: flag: is fishable [N]. To create.
-  - `LavaSlimeFlagComponent`: flag: magma cube; Falcon has the class [N]. To create.
-  - `LeashKnotFlagComponent`: flag: leash knot; Falcon has the class [N]. To create.
-  - `PandaFlagComponent`: flag: panda; Falcon has the class [N]. To create.
-  - `ParrotFlagComponent`: flag: parrot; Falcon has the class [N]. To create.
-  - `PolarBearFlagComponent`: flag: polar bear; Falcon has the class [N]. To create.
-  - `PrimedTntFlagComponent`: flag: primed TNT [N]. To create.
-  - `SheepFlagComponent`: flag: sheep; Falcon has the class [N]. To create.
-  - `ShulkerBulletFlagComponent`: flag: shulker bullet; Falcon has the class [N]. To create.
-  - `ShulkerFlagComponent`: flag: shulker; Falcon has the class [N]. To create.
-  - `SlimeFlagComponent`: flag: slime; Falcon has the class [N]. To create.
-  - `SquidFlagComponent`: flag: squid; Falcon has the class [N]. To create.
-  - `ThrownTridentFlagComponent`: flag: thrown trident; Falcon has the class [N]. To create.
-  - `TropicalFishFlagComponent`: flag: tropical fish; Falcon has the class [N]. To create.
-  - `VexFlagComponent`: flag: vex; Falcon has the class [N]. To create.
-  - `WaterAnimalFlagComponent`: flag: water animal; Falcon has the class [N]. To create.
-  - `WitchFlagComponent`: flag: witch; Falcon has the class [N]. To create.
-  - `WitherBossFlagComponent`: flag: wither; Falcon has the class [N]. To create.
-  - `WitherSkullFlagComponent`: flag: wither skull; Falcon has the class [N]. To create.
-  - `WolfFlagComponent`: flag: wolf; Falcon has the class [N]. To create.
+  - `BatFlagComponent`: flag: bat [N]. In Falcon: the class. Not needed: the class says it.
+  - `BeeFlagComponent`: flag: bee [N]. In Falcon: the class. Not needed: the class says it.
+  - `BlazeFlagComponent`: flag: blaze; always in full light for the pass that ages monsters [C]. In Falcon: the class. Not needed: the class says it.
+  - `BreaksFallingBlocksFlagComponent`: flag: a falling block that touches it breaks: boats, shulkers, armor stands [C]. `BreaksFallingBlocksFlagComponent`, read by `FallingBlock`. Same name.
+  - `CamelFlagComponent`: flag: camel [N]. In Falcon: the class. Not needed: the class says it.
+  - `ChickenFlagComponent`: flag: chicken [N]. In Falcon: the class. Not needed: the class says it.
+  - `DolphinFlagComponent`: flag: dolphin [N]. In Falcon: the class. Not needed: the class says it.
+  - `EnderDragonFlagComponent`: flag: ender dragon [N]. In Falcon: the class. Not needed: the class says it.
+  - `EnderManFlagComponent`: flag: enderman [N]. In Falcon: the class. Not needed: the class says it.
+  - `EyeOfEnderFlagComponent`: flag: eye of ender [N]. In Falcon: the class. Not needed: the class says it.
+  - `FallingBlockFlagComponent`: flag: falling block [N]. In Falcon: the class. Not needed: the class says it.
+  - `FishFlagComponent`: flag: fish [N]. In Falcon: the class. Not needed: the class says it.
+  - `GuardianFlagComponent`: flag: guardian [N]. In Falcon: the class. Not needed: the class says it.
+  - `HorseFlagComponent`: flag: horse [N]. In Falcon: the class. Not needed: the class says it.
+  - `IllagerBeastFlagComponent`: flag: ravager [N]. In Falcon: the class. Not needed: the class says it.
+  - `IsFishableFlagComponent`: flag of every actor but the armor stand and the ender dragon: a fishing hook can catch it [C]. In Falcon: `ServerActor::isFishable`. Not needed: the class says it.
+  - `LavaSlimeFlagComponent`: flag: magma cube; always in full light for the pass that ages monsters [C]. In Falcon: the class. Not needed: the class says it.
+  - `LeashKnotFlagComponent`: flag: leash knot [N]. In Falcon: the class, for balloons only; a mob tied to a fence goes with the leash components. Not needed: the class says it.
+  - `PandaFlagComponent`: flag: panda [N]. In Falcon: the class. Not needed: the class says it.
+  - `ParrotFlagComponent`: flag: parrot [N]. In Falcon: the class. Not needed: the class says it.
+  - `PolarBearFlagComponent`: flag: polar bear [N]. In Falcon: the class. Not needed: the class says it.
+  - `PrimedTntFlagComponent`: flag: primed TNT [N]. In Falcon: the class. Not needed: the class says it.
+  - `SheepFlagComponent`: flag: sheep [N]. In Falcon: the class. Not needed: the class says it.
+  - `ShulkerBulletFlagComponent`: flag: shulker bullet [N]. In Falcon: the class. Not needed: the class says it.
+  - `ShulkerFlagComponent`: flag: shulker [N]. In Falcon: the class. Not needed: the class says it.
+  - `SlimeFlagComponent`: flag: slime [N]. In Falcon: the class. Not needed: the class says it.
+  - `SquidFlagComponent`: flag: squid [N]. In Falcon: the class. Not needed: the class says it.
+  - `ThrownTridentFlagComponent`: flag: a thrown trident, for the pass that brings a loyal one back [C]. `ThrownTridentFlagComponent`. Same name.
+  - `TropicalFishFlagComponent`: flag: tropical fish [N]. In Falcon: the class. Not needed: the class says it.
+  - `VexFlagComponent`: flag: vex [N]. In Falcon: the class. Not needed: the class says it.
+  - `WaterAnimalFlagComponent`: flag: water animal [N]. In Falcon: the class. Not needed: the class says it.
+  - `WitchFlagComponent`: flag: witch [N]. In Falcon: the class. Not needed: the class says it.
+  - `WitherBossFlagComponent`: flag: wither [N]. In Falcon: the class. Not needed: the class says it.
+  - `WitherSkullFlagComponent`: flag: wither skull [N]. In Falcon: the class. Not needed: the class says it.
+  - `WolfFlagComponent`: flag: wolf [N]. In Falcon: the class. Not needed: the class says it.
 
 - **travel**
   - `WingFlapDataComponent`: the beat of a chicken's, a parrot's or the dragon's wings, for the drawing [C]. Not needed: the client works it out from the moves it sees.
@@ -920,9 +920,9 @@ Nothing in Falcon yet:
   - `WasStopRidingServerInitiatedFlagComponent`: flag: the server ended the ride [N]. To create.
 
 - **world**
-  - `PlaceFeatureRequestComponent`: request: place a feature [N]. To create.
-  - `PostGameEventRequestComponent`: per tick: a game event to post; removed at the end of the tick [C]. To create.
-  - `VibrationDamperComponent`: dampens vibrations (wool) [N]. To create.
+  - `PlaceFeatureRequestComponent`: request: place a feature where the actor stands, from `place_feature` in an entity event; the game reads it only behind an experiment [C]. In Falcon: nothing, and no vanilla mob asks for it. Not needed: a pack without the experiment gets the same.
+  - `PostGameEventRequestComponent`: per tick: a game event to post; removed at the end of the tick [C]. In Falcon: `Level::postGameEvent`, at once. Not needed: nothing waits for a pass.
+  - `VibrationDamperComponent`: flag: what the actor does makes no vibration, `sculk_touch` aside: `minecraft:vibration_damper`, and a dropped item with the tag of that name, wool and carpets [C]. In Falcon: `VibrationListener` reads the definition and the block of the item. Not needed: both already say it.
 
 ### Not on the list
 

@@ -732,6 +732,13 @@ public:
         return true;
     }
 
+    // what a push adds to: a server motion the next input has yet to take, else the replayed velocity
+    Vector3f getVelocityToPush() const {
+        if (!mHasSimulatedVelocity)
+            return getMotion();
+        return mHasPendingServerMotion ? mPendingServerMotion : mSimulatedVelocity;
+    }
+
     void scheduleKnockback(const Vector3f &motion) {
         mAcknowledgements.add([this, motion]() { queueKnockback(motion); });
     }

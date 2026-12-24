@@ -545,6 +545,17 @@ public:
         return false;
     }
 
+    // the drops that depend on what stands there, like the faces of a pot; asked before getDrops, true when it
+    // decided them
+    virtual bool getDropsAt(Level &level, const Vector3i &position, const ItemStack &tool,
+                            std::vector<BlockDrop> &drops) const {
+        (void) level;
+        (void) position;
+        (void) tool;
+        (void) drops;
+        return false;
+    }
+
     static bool isShears(const ItemStack &tool);
 
     static bool hasSilkTouch(const ItemStack &tool);
