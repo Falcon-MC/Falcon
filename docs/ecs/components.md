@@ -760,36 +760,36 @@ Matches Falcon state:
 | `ActorDataSeatOffsetComponent` | vehicle | where a passenger sits from the middle of its vehicle, its own height added; sent as actor data 56 [C] | `RideSystem::syncedSeatOf`, sent when it changes | not needed: it is worked out from the seats |
 | `ActorLinkQueueComponent` | vehicle | the links between actors that wait for both to be there [N] | `ServerActor::mPendingPassengers`, served by `ServerNetworkHandler` | not needed: a queue between the load and the first tick |
 | `AddRiderComponent` | vehicle | `minecraft:addrider` [J] | `MobAddRider`, a queue of the riders still to spawn | not needed: it is empty after the first tick |
-| `AddToLeashedEntitiesRequestComponent` | vehicle | request: join a leash holder's list [N] | `ActorLeash` (`MobActor::mLeash`) | to create |
+| `AddToLeashedEntitiesRequestComponent` | vehicle | request: join the list of a holder [C] | `ActorLeash::attach` | not needed: no list |
 | `AdultRidingHeightOffsetComponent` | vehicle | what a grown rider adds to the height of its seat: -0.5 for the undead, the illagers and the piglins [C] | `MobActor::getAdultRidingHeight` | not needed: it never changes for a class |
 | `BoatMovementComponent` | vehicle | how a boat moves on: its spin, how long it has been under water, whether it can be steered [N]; 20 bytes, the friction last [C] | `BoatMovementComponent` | same name |
-| `CuttableLeashComponent` | vehicle | the leash can be cut [N] | `ActorLeash` | to create |
+| `CuttableLeashComponent` | vehicle | flag: shears cut its lead, `can_be_cut` [C] | `ActorLeash::cutLeads`, from the definition | not needed: it holds nothing that changes |
 | `DashActionComponent` | vehicle | `minecraft:dash_action`: cooldown in ticks, the two momentums, under water, the way of the rider or of the mount [C] | `EntityDefinitions::DashAction`, the definition's field | not needed: it holds nothing that changes |
 | `EjectedByActivatorRailFlagComponent` | vehicle | flag: thrown out by an activator rail [N] | minecart classes | to create |
 | `EquippableComponent` | vehicle | `minecraft:equippable`: the slots and what they take [J] | `EntityDefinitions::Equippable`, the definition's field, and `MountInventory` | not needed: it holds nothing that changes |
 | `JumpPendingScaleComponent` | vehicle | the jump or dash a mount still has to give, 0 without one: 0.4 to 1 [C] | `JumpPendingScaleComponent`, there while one waits | same name |
 | `JumpRidingScaleComponent` | vehicle | how far the rider has charged it: a tenth a tick for ten ticks, back towards 0.8 after that [C] | `JumpRidingScaleComponent` on the player, with the ticks the game keeps in its input state | same name |
-| `LeashableComponent` | vehicle | `minecraft:leashable` [J] | `MobActor::mLeash` (`ActorLeash`) | to create |
-| `LeashableToComponent` | vehicle | what it can be leashed to [N] | `ActorLeash` | to create |
-| `LeashedEntitiesComponent` | vehicle | the actors this one holds on a leash [N] | `ActorLeash` | to create |
+| `LeashableComponent` | vehicle | `minecraft:leashable`: the presets, whether it can be cut or stolen, the spin of the actor and its rope [C] | `ActorLeash`, a member of `MobActor` and `BoatActor` | left: the holder and the spin still in the class; `can_be_stolen` |
+| `LeashableToComponent` | vehicle | `minecraft:leashable_to`: what else can be led by it [C] | `ActorLeash::tieHeldLeads`, from the definition | not needed: it holds nothing that changes |
+| `LeashedEntitiesComponent` | vehicle | the actors this one holds on a leash, for the leash knot and the shears [C] | the holder of each `ActorLeash` near | not needed: only a click with shears or a lead asks for them |
 | `MobOnPlayerJumpRequestComponent` | vehicle | request: the charge of a released jump, from 0 to 100: a mount turns it into 0.4 to 1, a horse rears [C] | `RideControlSystem::_askJump`, at once | not needed: nothing waits for a pass |
 | `MountTamingComponent` | vehicle | the temper, the ticks a player has been on it, what a failure adds, 60 ticks between two attempts [C] | `MountTamingComponent`: the temper and the ticks | same name |
 | `OutOfControlComponent` | vehicle | `minecraft:out_of_control`: a boat over a bubble column cannot be steered [J] | `BoatMovementComponent::mOutOfControl`, from the water the boat is in | not needed: the boat's class swaps its own groups |
 | `PassengerYRotLimitComponent` | vehicle | how far a passenger may turn from where its seat faces: 181 without a limit; the seat says so in actor data 57 to 60 [C] | `RideSystem::appendSeatData` and `syncPassengerPositions`, from the seats of the definition | not needed: nothing keeps it but the seat |
 | `PassengersToPositionComponent` | vehicle | a list of the passengers the pass has to place this tick [C] | `RideSystem::syncPassengerPositions`, after each move of a vehicle | not needed: no pass |
 | `PositionPassengerRequestComponent` | vehicle | per tick: place the passengers; removed at the end of the tick [C] | `RideSystem::syncPassengerPositions`, after each move of a vehicle | not needed: no pass |
-| `PreviousLeashHolderComponent` | vehicle | the last leash holder [N] | `ActorLeash` | to create |
+| `PreviousLeashHolderComponent` | vehicle | the holder a client last saw, for the list of its new one [C] | nothing | not needed: the client keeps it for itself |
 | `RailActivatorComponent` | vehicle | `minecraft:rail_sensor` [J] | minecart classes | to create |
 | `RailMovementComponent` | vehicle | `minecraft:rail_movement` [J] | minecart classes | to create |
 | `RemoveAllPassengersRequestComponent` | vehicle | request: drop every passenger, as when the vehicle has no seat any more [C] | `RideSystem::ejectAll`, at once; `MobActor::_dropSeatlessRiders` | not needed: nothing waits for a pass |
-| `RemoveFromLeashedEntitiesRequestComponent` | vehicle | request: leave a leash holder's list [N] | `ActorLeash` | to create |
+| `RemoveFromLeashedEntitiesRequestComponent` | vehicle | request: leave the list of a holder [C] | `ActorLeash::detach` | not needed: no list |
 | `RemovePassengersComponent` | vehicle | per tick: the passengers that leave, for the passes that place them and send the links [C] | `RideSystem::dismount`, at once | not needed: nothing waits for a pass |
 | `RideableComponent` | vehicle | `minecraft:rideable`: the seats, their turn, limit and camera, who may ride, the way off [C] | `EntityDefinitions::Rideable`, the definition's field; left: `pull_in_entities` of mobs and `dismount_mode` look_direction | not needed: it holds nothing that changes |
 | `RidingHeightComponent` | vehicle | the height of a rider over its seat in place of its own: 0.2 for an endermite [C] | `MobActor::getAdultRidingHeight` | not needed: it never changes for a class |
 | `SnapOnRailComponent` | vehicle | per tick: snap to the rail; removed at the end of the tick [C] | minecart classes | to create |
 | `StopRidingRequestComponent` | vehicle | request: get off, with flags beside it that say why [C] | `RideSystem::dismount`, at once | not needed: nothing waits for a pass |
 | `StrengthComponent` | vehicle | `minecraft:strength` [J] | `StrengthComponent`, there once the strength of a llama is known from its save or its parents | same name |
-| `UnleashRequestComponent` | vehicle | request: unleash [N] | `ActorLeash` | to create |
+| `UnleashRequestComponent` | vehicle | request: unleash, on the next tick [C] | `ActorLeash::detach`, at once | not needed: nothing waits for a pass |
 | `GameEventListenerComponent` | world | listens to game events (sculk) [N] | `VibrationListener` | to create |
 | `VibrationDataComponent` | world | vibration data [N] | `VibrationListener` | to create |
 | `VibrationListenerComponent` | world | `minecraft:vibration_listener` [J] | `VibrationListener` | to create |

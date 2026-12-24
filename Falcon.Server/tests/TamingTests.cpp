@@ -313,6 +313,18 @@ namespace {
         require(player.isRiding() && horse.isTamed() && horse.isOwnedBy(player), "a calm horse was not tamed");
     }
 
+    void shearsCutLeads() {
+        Arena arena;
+        ServerPlayer &player = arena.player(7371);
+        MobActor &horse = arena.spawn("minecraft:horse", "minecraft:spawn_adult");
+        horse.getLeash().attach(arena.mOwner, horse, player.getUniqueId());
+        require(horse.getLeash().isLeashed(), "the horse did not take the lead");
+        arena.hold(player, "minecraft:shears", 1);
+        arena.interact(player, horse);
+        require(!horse.getLeash().isLeashed(), "shears did not cut the lead");
+        require(player.getInventory().getItemInHand().mDamage == 1, "cutting a lead did not wear the shears");
+    }
+
     // one click does one thing: wheat heals a hurt horse, and only adds temper to a healthy one
     void horseFeeding() {
         Arena arena;
@@ -606,6 +618,7 @@ int main() {
         wolfBreeding();
         horseFeeding();
         horseTaming();
+        shearsCutLeads();
         horseAndDonkeyHaveMule();
         foalGrowth();
         axolotlInABucket();

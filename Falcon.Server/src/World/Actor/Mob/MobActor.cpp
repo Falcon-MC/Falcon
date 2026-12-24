@@ -2010,7 +2010,8 @@ void MobActor::playDefinitionSounds(ServerNetworkHandler &owner, const json::Val
 // in the game's order: only the first interaction the mob has for the player happens
 bool MobActor::onInteract(ServerNetworkHandler &owner, ServerPlayer &player) {
     const ItemStack held = player.getInventory().getItemInHand();
-    if (_tryDye(owner, player, held) || _tryTieLeads(owner, player) || _tryInteract(owner, player)
+    if (_tryDye(owner, player, held) || ActorLeash::cutLeads(owner, player, *this) || _tryTieLeads(owner, player)
+        || _tryInteract(owner, player)
         || _tryBucket(owner, player, held) || _tryTame(owner, player, held))
         return true;
 
@@ -2137,7 +2138,7 @@ bool MobActor::_tryLeash(ServerNetworkHandler &owner, ServerPlayer &player, cons
         if (mLeash.getHolderId() != player.getUniqueId())
             return false;
 
-        mLeash.detach(owner, *this, !player.isCreative());
+        mLeash.detach(owner, *this, !player.isCreative(), true);
         return true;
     }
 

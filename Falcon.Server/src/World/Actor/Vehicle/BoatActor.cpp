@@ -241,7 +241,8 @@ Container *BoatActor::getEntityContainer() {
 bool BoatActor::onInteract(ServerNetworkHandler &owner, ServerPlayer &player) {
     if (mExpired)
         return false;
-    if (ActorLeash::tieHeldLeads(owner, player, *this) || _useLead(owner, player))
+    if (ActorLeash::cutLeads(owner, player, *this) || ActorLeash::tieHeldLeads(owner, player, *this)
+        || _useLead(owner, player))
         return true;
     if (mChest != nullptr && player.getFlags().get(ActorFlag::Sneaking))
         return mChest->open(owner, player, *this);
@@ -268,7 +269,7 @@ bool BoatActor::_useLead(ServerNetworkHandler &owner, ServerPlayer &player) {
     if (mLeash.isLeashed()) {
         if (mLeash.getHolderId() != player.getUniqueId())
             return false;
-        mLeash.detach(owner, *this, !player.isCreative());
+        mLeash.detach(owner, *this, !player.isCreative(), true);
         return true;
     }
 

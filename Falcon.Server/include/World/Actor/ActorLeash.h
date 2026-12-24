@@ -5,6 +5,7 @@
 #include <cstdint>
 
 class Actor;
+class Level;
 class ServerActor;
 class ServerNetworkHandler;
 class ServerPlayer;
@@ -28,7 +29,11 @@ public:
     // minecraft:leashable_to: every lead the player holds nearby moves to the holder; false when there was none
     static bool tieHeldLeads(ServerNetworkHandler &owner, ServerPlayer &player, ServerActor &holder);
 
-    void detach(ServerNetworkHandler &owner, ServerActor &actor, bool dropLead);
+    // shears cut the lead of the actor and those it holds, but for one another player holds; false when none was cut
+    static bool cutLeads(ServerNetworkHandler &owner, ServerPlayer &player, ServerActor &target);
+
+    // byHand: its holder takes the lead off, it does not break
+    void detach(ServerNetworkHandler &owner, ServerActor &actor, bool dropLead, bool byHand = false);
 
     void tick(ServerNetworkHandler &owner, ServerActor &actor);
 
@@ -51,7 +56,12 @@ private:
 
     Preset _preset(ServerNetworkHandler &owner, ServerActor &actor, Actor &holder) const;
 
-    void _pull(ServerActor &actor, const Actor &holder, const Preset &preset, float distance) const;
+    void _pull(ServerActor &actor, const Actor &holder, const Preset &preset, float distance);
+
+    // the pull off its middle turns the actor
+    void _spin(Level &level, ServerActor &actor);
+
+    bool _canCut(ServerNetworkHandler &owner, const ServerPlayer &player, const ServerActor &actor) const;
 
     void _sync(ServerNetworkHandler &owner, ServerActor &actor);
 
@@ -61,4 +71,6 @@ private:
     bool mHeldByActor = false;
     bool mKeptPastRemoval = false;
     Vector3f mPathTarget;
+    // degrees a tick
+    float mSpin = 0.0f;
 };
