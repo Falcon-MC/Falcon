@@ -1435,7 +1435,7 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
         return false;
 
     ScriptEngine &scripts = owner.getScriptEngine();
-    if (scripts.beforePlayerInteractWithBlock(player, transaction.mBlockPosition, face))
+    if (scripts.beforePlayerInteractWithBlock(player, transaction))
         return false;
 
     EventSignal<PlayerInteractBlockBeforeEvent> &interact = owner.getEventBus().before().mPlayerInteractBlock;
@@ -1446,8 +1446,7 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
             return false;
     }
 
-    scripts.onPlayerInteractWithBlock(player, clickedState.mName, transaction.mBlockPosition, face,
-                                      transaction.mClickPosition);
+    scripts.onPlayerInteractWithBlock(player, clickedState.mName, transaction);
     scripts.onItemUseOnBlock(player, transaction.mBlockPosition, face, transaction.mClickPosition);
 
     const Block *clickedBlock = VanillaBlocks::fromIdentifier(clickedState.mName);
