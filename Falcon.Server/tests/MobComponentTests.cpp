@@ -540,6 +540,7 @@ namespace {
         const char *bushType = "minecraft:sweet_berry_bush";
         BlockState bush(bushType);
         bush.mStates.putInt("growth", 3);
+        arena.mLevel->setBlockState(4, 99, 2, BlockState("minecraft:grass_block"));
         arena.mLevel->setBlockState(4, 100, 2, bush);
         MobActor &fox = arena.spawn("minecraft:fox", Vector3f(2.5f, 100.0f, 2.5f));
         fox.setOnGround(true);
@@ -1940,7 +1941,7 @@ namespace {
                         "a load did not preserve the timers before its first tick");
                 restored.moveToLevel(level);
                 restored.tick(owner);
-                require(timers(restored) == std::vector<int32_t>{1, 0, 0},
+                require(timers(restored) == std::vector<int32_t>{1, -1, -1},
                         "the first tick discarded the saved countdowns");
             }
 
@@ -1952,16 +1953,13 @@ namespace {
                 ServerTickProbe::advance(owner);
                 cow.tick(owner);
                 require(cow.getLevelEntity().get<SpawnActorComponent>().mState == state
-                                && timers(cow) == std::vector<int32_t>{1, 0, 0},
+                                && timers(cow) == std::vector<int32_t>{1, -1, -1},
                         "a level transfer restarted or relocated the live countdowns");
+                require(cow.hasComponentGroup("dropped_mark") && !cow.hasComponentGroup("blocked_mark"),
+                        "the due item timers did not apply their filters and single-use rules");
             }
             require(!cow.getLevelEntity(), "level teardown left the spawner attached");
             cow.moveToLevel(level);
-            ServerTickProbe::advance(owner);
-            cow.tick(owner);
-            require(timers(cow) == std::vector<int32_t>{0, -1, -1}
-                            && cow.hasComponentGroup("dropped_mark") && !cow.hasComponentGroup("blocked_mark"),
-                    "the due item timers did not apply their filters and single-use rules");
 
             Level destination("entity-spawner-callback", 1);
             destination.setWorldId(level.getWorldId());
@@ -1996,6 +1994,20 @@ namespace {
         }
 
         EntityDefinitions::loadPacks({});
+    }
+
+    void traderLeadsItsLlamas(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &trader = arena.spawn("minecraft:wandering_trader", Vector3f(0.5f, 100.0f, 0.5f));
+        trader.tick(arena.mOwner);
+        int32_t led = 0;
+        for (const auto &entry: arena.mOwner.getActors()) {
+            const auto *llama = dynamic_cast<const MobActor *>(entry.second.get());
+            if (llama != nullptr && llama->getTypeId() == "minecraft:trader_llama"
+                && llama->getLeash().getHolderId() == trader.getUniqueId())
+                ++led;
+        }
+        require(led == 2, "the wandering trader does not lead two llamas");
     }
 
     void drownedKnockback(const std::filesystem::path &directory) {
@@ -2094,6 +2106,7 @@ int main() {
         changedAttributesAreOwed(directory);
         mobsWaitForTheirChunk(directory);
         entitySpawnCountdownFollowsTheActor(directory);
+        traderLeadsItsLlamas(directory);
         std::cout << "mob component checks passed\n";
     } catch (const std::exception &error) {
         std::cout << error.what() << '\n';

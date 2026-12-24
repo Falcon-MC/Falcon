@@ -23,6 +23,7 @@
 #include "World/Level/LevelGen/Biome/BiomeChunkGenDataRegistry.h"
 #include "World/Level/LevelGen/Overworld/Biome/ClimateAttributes.h"
 #include "World/Level/Level.h"
+#include "World/Level/LightSystem.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Types/ItemDefinition.h"
@@ -38,7 +39,6 @@
 namespace {
     const int64_t DAY_LENGTH = Level::TICKS_PER_DAY;
     const int64_t DAYTIME_END = 12000;
-    const float MAX_LIGHT = 15.0f;
     const char *const EFFECT_COMPONENT_PREFIX = "minecraft:effect.";
 
     std::mt19937 &filterRandom() {
@@ -105,6 +105,11 @@ namespace {
 
     const MobActor *mobOf(const Actor &actor) {
         return actor.hasKind<MobFlagComponent>() ? static_cast<const MobActor *>(&actor) : nullptr;
+    }
+
+    bool isOnLeadOf(const Actor &actor, const Actor &holder) {
+        const MobActor *mob = mobOf(actor);
+        return mob != nullptr && mob->getLeash().isLeashed() && mob->getLeash().getHolderId() == holder.getUniqueId();
     }
 
     const ServerPlayer *playerOf(const Actor &actor) {
@@ -226,6 +231,7 @@ namespace {
     const float NO_PLAYER_DISTANCE = 1.0e9f;
     const int32_t TICKS_PER_SECOND = 20;
 
+    // its damager is the projectile that hit, other is who shot it
     const ActorDamageSource *activeDamage = nullptr;
     float activeDamageAmount = 0.0f;
 
@@ -393,14 +399,15 @@ struct EntityFilter::Test {
         InCaravan,
         IsInVillage,
         IsRaider,
-        Unsupported,
+        HasTradeSupply,
+        IsLeashedTo,
         IsBlock,
         IsWaterlogged
     };
 
     enum class Operator : uint8_t { Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual };
 
-    enum class Subject : uint8_t { Self, Other, Target, Block };
+    enum class Subject : uint8_t { Self, Other, Damager, Target, Block };
 
     bool mHasTest = false;
     Type mType = Type::Unknown;
@@ -534,9 +541,9 @@ namespace {
             {"in_caravan", FilterTestType::InCaravan},
             {"is_in_village", FilterTestType::IsInVillage},
             {"is_raider", FilterTestType::IsRaider},
-            {"has_trade_supply", FilterTestType::Unsupported},
+            {"has_trade_supply", FilterTestType::HasTradeSupply},
             {"trusts", FilterTestType::Trusts},
-            {"is_leashed_to", FilterTestType::Unsupported},
+            {"is_leashed_to", FilterTestType::IsLeashedTo},
             {"is_block", FilterTestType::IsBlock},
             {"is_waterlogged", FilterTestType::IsWaterlogged}};
 
@@ -563,8 +570,10 @@ namespace {
         const std::string &subject = enumName(value, NUMERIC_SUBJECTS,
                                               sizeof(NUMERIC_SUBJECTS) / sizeof(NUMERIC_SUBJECTS[0]),
                                               NUMERIC_SUBJECTS[0]);
-        if (subject == "other" || subject == "damager" || subject == "player")
+        if (subject == "other" || subject == "player")
             return FilterSubject::Other;
+        if (subject == "damager")
+            return FilterSubject::Damager;
         if (subject == "target")
             return FilterSubject::Target;
         if (subject == "block")
@@ -855,13 +864,9 @@ namespace {
                                           : position.y;
                 return applyBoolean(LiquidView(level.getBlockState(position.x, y, position.z)).isWater(), filter);
             }
-            case FilterTestType::IsBrightness: {
-                const int32_t blockLight = level.getBlockLightAt(position.x, position.y, position.z);
-                const int32_t skyLight = level.getSkyLightAt(position.x, position.y, position.z)
-                                         - level.getSkyLightSubtracted();
-                const float brightness = (float) std::max(blockLight, skyLight) / MAX_LIGHT;
-                return hasValue(filter) && compareFloats(brightness, numberOf(filter), filter.mOperator);
-            }
+            case FilterTestType::IsBrightness:
+                return hasValue(filter)
+                       && compareFloats(LightSystem::brightnessAt(level, position), numberOf(filter), filter.mOperator);
             case FilterTestType::IsUnderground:
                 return applyBoolean(position.y < level.getHeightAt(position.x, position.z), filter);
             case FilterTestType::IsSnowCovered:
@@ -958,6 +963,8 @@ namespace {
         const Actor *target = &self;
         if (filter.mSubject == FilterSubject::Other)
             target = other;
+        else if (filter.mSubject == FilterSubject::Damager)
+            target = activeDamage != nullptr && activeDamage->mDamager != nullptr ? activeDamage->mDamager : other;
         else if (filter.mSubject == FilterSubject::Target)
             target = targetOf(owner, self);
 
@@ -1264,8 +1271,12 @@ namespace {
                                             && mob->getDweller().getRole() == DwellerRole::Hostile,
                                     filter);
             }
-            case FilterTestType::Unsupported:
-                return applyBoolean(false, filter);
+            case FilterTestType::HasTradeSupply: {
+                const MobActor *mob = mobOf(*target);
+                return applyBoolean(mob != nullptr && mob->getEconomy().hasSupply(*mob), filter);
+            }
+            case FilterTestType::IsLeashedTo:
+                return applyBoolean(isOnLeadOf(self, *target) || isOnLeadOf(*target, self), filter);
             default:
                 return testAtBlock(filter, owner, *target);
         }

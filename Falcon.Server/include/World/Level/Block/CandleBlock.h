@@ -13,6 +13,8 @@ public:
 
     static bool matches(const std::string &identifier);
 
+    int32_t getResourceCount(const BlockState &state) const override;
+
     PlacementMergeResult mergePlacement(Level &level, const Vector3i &clickedPosition, int blockFace,
                                         const Vector3f &clickPosition, Vector3i &position,
                                         BlockState &state) const override;

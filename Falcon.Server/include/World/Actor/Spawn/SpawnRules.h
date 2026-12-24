@@ -60,16 +60,6 @@ struct SpawnRule {
     std::vector<SpawnCondition> mConditions;
 };
 
-struct DespawnRule {
-    bool mFromDistance = false;
-    float mMinDistance = 32.0f;
-    float mMaxDistance = 128.0f;
-    bool mFromChance = true;
-    int32_t mRandomChance = 800;
-    bool mFromInactivity = true;
-    int32_t mInactivitySeconds = 30;
-};
-
 class SpawnRules {
 public:
     // the experiment whose pack replaces the enderman's spawn rule
@@ -87,8 +77,6 @@ public:
 
     static const std::string &getPopulation(const std::string &identifier);
 
-    static const DespawnRule *getDespawnRule(const std::string &identifier);
-
 private:
     static std::vector<SpawnRule> &_rules();
 
@@ -103,6 +91,4 @@ private:
     static std::unordered_set<std::string> &_packIdentifiers();
 
     static std::unordered_map<std::string, std::string> &_populations();
-
-    static std::unordered_map<std::string, DespawnRule> &_despawnRules();
 };

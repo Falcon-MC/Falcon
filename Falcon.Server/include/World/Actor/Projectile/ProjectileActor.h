@@ -3,6 +3,12 @@
 #include "World/Actor/ActorClassRegistry.h"
 #include "World/Actor/SizedActor.h"
 
+#include <algorithm>
+#include <cstdint>
+#include <limits>
+#include <memory>
+#include <string>
+
 class ProjectileActor : public SizedActor {
 public:
     static constexpr float DEFAULT_GRAVITY = 0.05f;
@@ -20,9 +26,18 @@ public:
         return 1.0f;
     }
 
-    // never hits its shooter, however long it flies through its box
-    virtual bool passesThroughOwner() const {
+    // met by the other projectiles, which fly through an arrow or a snowball
+    virtual bool isPickable() const {
         return false;
+    }
+
+    virtual int32_t getMostTicks() const {
+        return std::numeric_limits<int32_t>::max();
+    }
+
+    // how much larger the boxes on its way are to it: nothing for its first ticks, then up to 0.3
+    static float reachMargin(const ServerActor &projectile) {
+        return std::clamp((float) (projectile.getLifetimeTicks() - 3) * 0.05f, 0.0f, 0.3f);
     }
 
     // the motion of this tick in place of gravity and inertia; false to fly as any projectile
@@ -66,38 +81,6 @@ public:
     float getInertia() const override {
         return 0.99f;
     }
-
-    virtual bool onHit(ServerNetworkHandler &owner, const Vector3f &hitPosition, ServerPlayer *hitPlayer) {
-        (void) owner;
-        (void) hitPosition;
-        (void) hitPlayer;
-        return false;
-    }
-
-    virtual bool onHitActor(ServerNetworkHandler &owner, const Vector3f &hitPosition, ServerActor &hitActor) {
-        (void) owner;
-        (void) hitPosition;
-        (void) hitActor;
-        return false;
-    }
-
-    // a hit that fires a definition event leaves the projectile in place a tick, for the event to run
-    bool isHeldAfterHit() const {
-        const auto *projectile = _findProjectileComponent();
-        return projectile != nullptr && projectile->mData.mHeldAfterHit;
-    }
-
-    // the tick after a held hit; the projectile is removed after it
-    virtual void tickAfterHit(ServerNetworkHandler &owner) {
-        (void) owner;
-    }
-
-protected:
-    void holdAfterHit(const Vector3f &hitPosition) {
-        getProjectileData().mHeldAfterHit = true;
-        setPosition(hitPosition);
-        setMotion(Vector3f(0.0f, 0.0f, 0.0f));
-    }
 };
 
 struct HomingProjectileState {
@@ -108,18 +91,10 @@ struct HomingProjectileState {
     int32_t mAxis = -1;
 };
 
-// minecraft:projectile on_hit, read from the entity's definition: impact_damage, catch_fire, mob_effect,
-// particle_on_hit and the minecraft:explode its definition_event adds, as the game applies them
+// flies as its definition says, homing or straight
 class DefinitionProjectileActor : public ThrownProjectileActor {
 public:
     using ThrownProjectileActor::ThrownProjectileActor;
-
-    bool onHit(ServerNetworkHandler &owner, const Vector3f &hitPosition, ServerPlayer *hitPlayer) override;
-
-    bool onHitActor(ServerNetworkHandler &owner, const Vector3f &hitPosition, ServerActor &hitActor) override;
-
-    // the explosion the hit added goes off now, its fuse being 0
-    void tickAfterHit(ServerNetworkHandler &owner) override;
 
     // a homing projectile takes the shooter's motion and the target to steer to
     void launchAt(ServerNetworkHandler &owner, const Actor &shooter, const Actor &target);
@@ -135,13 +110,6 @@ public:
         return mHoming.get();
     }
 
-protected:
-    // what the hit does to the actor or player struck, before anything that removes the projectile
-    void _hitTarget(ServerNetworkHandler &owner, const Vector3f &hitPosition, Actor &target);
-
-    // what the hit does wherever it lands: the block set alight, the particle, the sound, the explosion held
-    void _hitAnywhere(ServerNetworkHandler &owner, const Vector3f &hitPosition, bool struckActor);
-
 private:
     // null when the target is gone or dead
     static Actor *_homingTarget(ServerNetworkHandler &owner, const HomingProjectileState &homing);
@@ -152,72 +120,19 @@ private:
     std::unique_ptr<HomingProjectileState> mHoming;
 };
 
-class SnowballActor final : public ThrownProjectileActor {
+// a fireball, a wind charge: other projectiles meet it, and send it back
+class PickableProjectileActor : public DefinitionProjectileActor {
 public:
-    using ThrownProjectileActor::ThrownProjectileActor;
+    using DefinitionProjectileActor::DefinitionProjectileActor;
 
-    bool onHit(ServerNetworkHandler &owner, const Vector3f &hitPosition, ServerPlayer *hitPlayer) override;
-
-    bool onHitActor(ServerNetworkHandler &owner, const Vector3f &hitPosition, ServerActor &hitActor) override;
-};
-
-class IceBallActor final : public ThrownProjectileActor {
-public:
-    using ThrownProjectileActor::ThrownProjectileActor;
-
-    bool onHit(ServerNetworkHandler &owner, const Vector3f &hitPosition, ServerPlayer *hitPlayer) override;
-
-    bool onHitActor(ServerNetworkHandler &owner, const Vector3f &hitPosition, ServerActor &hitActor) override;
-
-protected:
-    // the game data carries no ice ball definition: thrown at a power of 1
-    ProjectileComponent _undefinedProjectileComponent() const override {
-        ProjectileComponent component = ThrownProjectileActor::_undefinedProjectileComponent();
-        component.mPower = 1.0f;
-        return component;
+    bool isPickable() const override {
+        return true;
     }
-
-private:
-    float _impactDamage() const;
-};
-
-class EggActor final : public ThrownProjectileActor {
-public:
-    using ThrownProjectileActor::ThrownProjectileActor;
-
-    bool onHit(ServerNetworkHandler &owner, const Vector3f &hitPosition, ServerPlayer *hitPlayer) override;
-
-    bool onHitActor(ServerNetworkHandler &owner, const Vector3f &hitPosition, ServerActor &hitActor) override;
-
-private:
-    void _hatchChicks(ServerNetworkHandler &owner, const Vector3f &hitPosition) const;
 };
 
 class EnderPearlActor final : public ThrownProjectileActor {
 public:
     using ThrownProjectileActor::ThrownProjectileActor;
-
-    bool onHit(ServerNetworkHandler &owner, const Vector3f &hitPosition, ServerPlayer *hitPlayer) override;
-};
-
-// the impact damage of its definition, then the wind burst
-class WindChargeActor final : public DefinitionProjectileActor {
-public:
-    using DefinitionProjectileActor::DefinitionProjectileActor;
-
-    bool onHit(ServerNetworkHandler &owner, const Vector3f &hitPosition, ServerPlayer *hitPlayer) override;
-
-    bool onHitActor(ServerNetworkHandler &owner, const Vector3f &hitPosition, ServerActor &hitActor) override;
-
-private:
-    void _burst(ServerNetworkHandler &owner, Vector3f center);
-};
-
-class ExperienceBottleActor final : public ThrownProjectileActor {
-public:
-    using ThrownProjectileActor::ThrownProjectileActor;
-
-    bool onHit(ServerNetworkHandler &owner, const Vector3f &hitPosition, ServerPlayer *hitPlayer) override;
 };
 
 class PotionActor : public ThrownProjectileActor {
@@ -234,48 +149,7 @@ public:
     }
 };
 
-class SplashPotionActor final : public PotionActor {
-public:
-    using PotionActor::PotionActor;
-
-    bool onHit(ServerNetworkHandler &owner, const Vector3f &hitPosition, ServerPlayer *hitPlayer) override;
-};
-
-class LingeringPotionActor final : public PotionActor {
-public:
-    using PotionActor::PotionActor;
-
-    bool onHit(ServerNetworkHandler &owner, const Vector3f &hitPosition, ServerPlayer *hitPlayer) override;
-};
-
-// flies straight, leaves dragon's breath where it lands (dragon_fireball.json: minecraft:projectile, spawn_aoe_cloud)
-class DragonFireballActor final : public ThrownProjectileActor {
-public:
-    using ThrownProjectileActor::ThrownProjectileActor;
-
-    float getGravity() const override {
-        return 0.0f;
-    }
-
-    float getInertia() const override {
-        return 1.0f;
-    }
-
-    bool passesThroughOwner() const override {
-        return true;
-    }
-
-    bool onHit(ServerNetworkHandler &owner, const Vector3f &hitPosition, ServerPlayer *hitPlayer) override;
-
-    bool onHitActor(ServerNetworkHandler &owner, const Vector3f &hitPosition, ServerActor &hitActor) override;
-
-private:
-    void _burst(ServerNetworkHandler &owner, Vector3f hitPosition);
-};
-
-// wither_skull.json, wither_skull_dangerous.json: on_hit gives the actor hit its mob_effect, then the
-// definition_event explodes the skull with the minecraft:explode of the group it adds
-class WitherSkullActor final : public DefinitionProjectileActor {
+class WitherSkullActor final : public PickableProjectileActor {
 public:
     WitherSkullActor(uint64_t runtimeId, const std::string &identifier, const ActorSize &size);
 
@@ -287,8 +161,8 @@ public:
         return 1.0f;
     }
 
-    bool passesThroughOwner() const override {
-        return true;
+    int32_t getMostTicks() const override {
+        return 200;
     }
 
     // minecraft:projectile is_dangerous: the blue skull
@@ -331,9 +205,9 @@ public:
     }
 };
 
-class ShulkerBulletActor final : public DefinitionProjectileActor {
+class ShulkerBulletActor final : public PickableProjectileActor {
 public:
-    using DefinitionProjectileActor::DefinitionProjectileActor;
+    using PickableProjectileActor::PickableProjectileActor;
 
     bool hasGravity() const override {
         return false;

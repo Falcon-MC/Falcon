@@ -13,6 +13,7 @@
 #include "World/Actor/Component/DynamicPropertiesComponent.h"
 #include "World/Actor/Component/ExhaustionComponent.h"
 #include "World/Actor/Component/FogCommandComponent.h"
+#include "World/Actor/Component/InsomniaComponent.h"
 #include "World/Actor/Component/ItemInUseComponent.h"
 #include "World/Actor/Component/PropertyComponent.h"
 #include "World/Actor/Component/SleepCounterComponent.h"
@@ -62,6 +63,7 @@ class ActorDamageSource;
 class CameraInstructionPacket;
 struct BrushEffectsCooldownComponent;
 struct FallFlyTicksComponent;
+struct JumpRidingScaleComponent;
 struct ScanForDolphinTimerComponent;
 enum class ControlScheme;
 enum class MovementEffectType : int32_t;
@@ -368,16 +370,6 @@ public:
         return getGameType() == (int32_t) GameType::Spectator;
     }
 
-    // where a wind burst that spares the fall threw the player from: a landing above it hurts nothing, one
-    // below counts the fall from there
-    const std::optional<float> &getWindImpulseHeight() const {
-        return mWindImpulseHeight;
-    }
-
-    void setWindImpulseHeight(std::optional<float> height) {
-        mWindImpulseHeight = height;
-    }
-
     int64_t getLastActiveTick() const {
         return mLastActiveTick;
     }
@@ -399,11 +391,19 @@ public:
     Vector3f getLookDirection() const;
 
     bool isOp() const {
-        return mIsOp;
+        return mOpLevel != CommandPermission::Any;
     }
 
     void setOp(bool isOp) {
-        mIsOp = isOp;
+        mOpLevel = isOp ? CommandPermission::GameDirectors : CommandPermission::Any;
+    }
+
+    CommandPermission getOpLevel() const {
+        return mOpLevel;
+    }
+
+    void setOpLevel(CommandPermission level) {
+        mOpLevel = level;
     }
 
     // a spectator always flies, over the flight its previous mode left
@@ -429,6 +429,9 @@ public:
     }
 
     float getBodyHeight() const;
+
+    // of the box itself: lower while sneaking, swimming, gliding or crawling
+    float getPoseHeight() const;
 
     float getEyeHeight() const {
         return MovementPhysics::PLAYER_EYE_HEIGHT * getScale();
@@ -628,6 +631,9 @@ public:
 
     DepenetrationComponent &getCollisionRecovery();
 
+    // how far it has charged the jump of its mount
+    JumpRidingScaleComponent &getJumpRidingScale();
+
     void clearMovementSimulation() {
         mHasSimulatedBox = false;
         mMovementValidator.reset();
@@ -725,6 +731,13 @@ public:
         return true;
     }
 
+    // what a push adds to: a server motion the next input has yet to take, else the replayed velocity
+    Vector3f getVelocityToPush() const {
+        if (!mHasSimulatedVelocity)
+            return getMotion();
+        return mHasPendingServerMotion ? mPendingServerMotion : mSimulatedVelocity;
+    }
+
     void scheduleKnockback(const Vector3f &motion) {
         mAcknowledgements.add([this, motion]() { queueKnockback(motion); });
     }
@@ -764,7 +777,7 @@ public:
     }
 
     CommandPermission getCommandPermission() const {
-        return mIsOp ? CommandPermission::GameDirectors : CommandPermission::Any;
+        return mOpLevel;
     }
 
     int64_t getFirstPlayed() const {
@@ -1026,18 +1039,18 @@ public:
 
     // ticks since the player last slept: past three days, phantoms may spawn above it
     int32_t getTimeSinceRest() const {
-        return mTimeSinceRest;
+        return mInsomnia->mTicks;
     }
 
     void setTimeSinceRest(int32_t ticks) {
-        mTimeSinceRest = ticks;
+        mInsomnia->mTicks = ticks;
     }
 
     // one tick more awake; back to 1 asleep or with doinsomnia off; a spectator's stays as it is
     void tickInsomnia(bool doInsomnia) {
         if (isSpectator())
             return;
-        mTimeSinceRest = doInsomnia && !isSleeping() ? mTimeSinceRest + 1 : 1;
+        mInsomnia->mTicks = doInsomnia && !isSleeping() ? mInsomnia->mTicks + 1 : 1;
     }
 
     const Vector3i &getSleepingPosition() const {
@@ -1440,8 +1453,43 @@ public:
         return mVisiblePlayers;
     }
 
+    const std::vector<ServerPlayer *> &getViewers() const {
+        return mViewers;
+    }
+
+    void addViewer(ServerPlayer *viewer) {
+        if (viewer == nullptr || viewer == this)
+            return;
+        if (std::find(mViewers.begin(), mViewers.end(), viewer) == mViewers.end())
+            mViewers.push_back(viewer);
+    }
+
+    void removeViewer(const ServerPlayer *viewer) {
+        for (size_t i = 0; i < mViewers.size(); ++i) {
+            if (mViewers[i] == viewer) {
+                mViewers[i] = mViewers.back();
+                mViewers.pop_back();
+                return;
+            }
+        }
+    }
+
+    void clearViewers() {
+        mViewers.clear();
+    }
+
     bool hasMovedSinceBroadcast() const {
-        return getPosition() != mBroadcastPosition || getRotation() != mBroadcastRotation;
+        const Vector3f pos = getPosition();
+        const Vector3f rot = getRotation();
+        const float dx = pos.x - mBroadcastPosition.x;
+        const float dy = pos.y - mBroadcastPosition.y;
+        const float dz = pos.z - mBroadcastPosition.z;
+        if (dx * dx + dy * dy + dz * dz > 1.0e-6f)
+            return true;
+        const float drx = rot.x - mBroadcastRotation.x;
+        const float dry = rot.y - mBroadcastRotation.y;
+        const float drz = rot.z - mBroadcastRotation.z;
+        return drx * drx + dry * dry + drz * drz > 0.0625f;
     }
 
     void markMoveBroadcast() {
@@ -1513,7 +1561,6 @@ protected:
 private:
     void _followDefinitionScale();
 
-    std::optional<float> mWindImpulseHeight;
     float _applyAttackerModifiers(float damage) const;
 
     bool _isCriticalHit() const;
@@ -1572,7 +1619,7 @@ private:
     bool mSeenEndCredits = false;
     static constexpr int16_t DEEP_SLEEP_TICKS = 100;
 
-    int32_t mTimeSinceRest = 1;
+    InsomniaComponent *mInsomnia = nullptr;
     SleepCounterComponent *mSleepCounter = nullptr;
     Vector3i mSleepingPosition;
     Vector3f mBedEnterPosition;
@@ -1633,7 +1680,21 @@ private:
     ItemView mItemView;
     bool mItemViewChunksDirty = true;
     std::unordered_set<uint64_t> mVisiblePlayers;
+    // reverse of mVisiblePlayers: viewers that currently have this player spawned
+    std::vector<ServerPlayer *> mViewers;
     std::unordered_set<std::string> mHiddenPlayers;
+    struct ActorViewState {
+        uint32_t mWorld = 0;
+        DimensionType mDimension = DimensionType::Overworld;
+        int32_t mChunkX = 0;
+        int32_t mChunkZ = 0;
+        uint64_t mIndexSerial = 0;
+        size_t mVisibleCount = 0;
+        uint32_t mSentChunkCount = 0;
+        bool mValid = false;
+    };
+    ActorViewState mActorView;
+    friend class ServerNetworkHandler;
     Vector3f mBroadcastPosition;
     Vector3f mBroadcastRotation;
     size_t mSentChunkCount = 0;
@@ -1659,7 +1720,7 @@ private:
     JoinTraits mJoinTraits;
     Vector3f mLastInputRotation;
     int64_t mFirstPlayed = 0;
-    bool mIsOp = false;
+    CommandPermission mOpLevel = CommandPermission::Any;
     AbilitiesComponent *mAbilities = nullptr;
     std::optional<float> mScale;
     InputState mInputState;

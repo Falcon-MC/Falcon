@@ -102,7 +102,8 @@ namespace {
 
     // ice, frosted ice and brittle ice take 1 from the light and still top the heightmap
     void brittleIceFiltersSkylight() {
-        LevelChunk chunk(0, 0);
+        Level level("ice-light", 4, 1, DimensionType::Overworld);
+        LevelChunk &chunk = level.insertChunk(LevelChunk(0, 0));
         const BlockState cover = VanillaBlocks::BRITTLE_ICE().toBlockState();
         Tag cracked = cover.mStates;
         cracked.putInt("age", 3);
@@ -110,7 +111,7 @@ namespace {
         chunk.setBlock(9, 24, 8, BlockState(cover.mName, cracked));
         chunk.setBlock(10, 24, 8, BlockState("minecraft:ice"));
         chunk.setBlock(11, 24, 8, VanillaBlocks::fromIdentifier("minecraft:frosted_ice")->toBlockState());
-        LightSystem::computeSkyLight(chunk);
+        LightSystem::computeSkyLight(level, chunk);
         require(chunk.getSkyLight(8, 25, 8) == LightSystem::MAX_LIGHT, "the sky above the ice is dark");
         require(chunk.getSkyLight(8, 23, 8) == 14, "fresh brittle ice has the wrong skylight attenuation");
         require(chunk.getSkyLight(9, 23, 8) == 14, "fully cracked ice has the wrong skylight attenuation");
@@ -172,11 +173,27 @@ namespace {
         BlockPickRequestPacket pick;
         pick.mBlockPosition = source;
         pick.mAddUserData = false;
-        pick.mHotbarSlot = 0;
+        pick.mMaxSlots = 9;
         pick.handle(id, owner);
         const ItemStack picked = player.getInventory().getItemInHand();
         require(!picked.isAir() && picked.mDefinition->getIdentifier() == BlockNames::BRITTLE_ICE,
                 "creative pick-block did not return brittle ice");
+        // a held item stays when another slot of the hotbar is free, and gives way when none is
+        player.getInventory().setItem(0, owner.createItemStack("minecraft:stone", 1));
+        pick.handle(id, owner);
+        require(player.getInventory().getSelectedSlot() == 1 && !player.getInventory().getItem(0).isAir()
+                        && player.getInventory().getItemInHand().mDefinition->getIdentifier() == BlockNames::BRITTLE_ICE,
+                "pick-block did not go to the free slot");
+        for (int slot = 0; slot < PlayerInventory::HOTBAR_SIZE; ++slot)
+            player.getInventory().setItem(slot, owner.createItemStack("minecraft:stone", 1));
+        player.getInventory().setSelectedSlot(4);
+        pick.handle(id, owner);
+        require(player.getInventory().getSelectedSlot() == 4
+                        && player.getInventory().getItemInHand().mDefinition->getIdentifier() == BlockNames::BRITTLE_ICE,
+                "pick-block did not replace the held item of a full hotbar");
+        for (int slot = 0; slot < PlayerInventory::HOTBAR_SIZE; ++slot)
+            player.getInventory().setItem(slot, ItemStack::air());
+        player.getInventory().setSelectedSlot(0);
 
         ItemStack pickaxe = owner.createItemStack("minecraft:diamond_pickaxe", 1);
         require(BlockActionHandler::blockDrops(owner, &level, source, brittleIce, pickaxe).empty(),

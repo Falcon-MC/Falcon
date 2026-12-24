@@ -21,6 +21,11 @@ std::vector<AxisAlignedBB> BlockView::getCollisionBoxes(const AxisAlignedBB &are
     return mLevel->getCollisionBoxes(area, actor, mShown);
 }
 
+void BlockView::getCollisionBoxes(const AxisAlignedBB &area, const Actor *actor,
+                                  std::vector<AxisAlignedBB> &out) const {
+    mLevel->getCollisionBoxes(area, actor, out, mShown);
+}
+
 LiquidInfo BlockView::getLiquidInfo(int32_t x, int32_t y, int32_t z) const {
     return mLevel->getLiquidInfo(x, y, z, mShown);
 }

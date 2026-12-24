@@ -89,6 +89,7 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
             {"level-seed", "", PropertyKind::String, 0, 0, nullptr},
             {"worlds-autoload", "", PropertyKind::String, 0, 0, nullptr},
             {"default-player-permission-level", "member", PropertyKind::Enum, 0, 0, "visitor,member,operator"},
+            {"op-permission-level", "operator", PropertyKind::Enum, 0, 0, "operator,admin,host,owner"},
             {"texturepack-required", "false", PropertyKind::Bool, 0, 0, nullptr},
             {"content-log-file-enabled", "false", PropertyKind::Bool, 0, 0, nullptr},
             {"content-log-console-output-enabled", "false", PropertyKind::Bool, 0, 0, nullptr},
@@ -104,6 +105,9 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
             {"client-side-chunk-generation-server-structures",
              "village,temple,shipwreck,monument,ancient_city,trial_chambers", PropertyKind::String, 0, 0, nullptr},
             {"block-network-ids-are-hashes", "true", PropertyKind::Bool, 0, 0, nullptr},
+            // Falcon only: clients ask for a chunk section by section, as from the game's own server, instead of
+            // getting it whole
+            {"sub-chunk-requests-enabled", "false", PropertyKind::Bool, 0, 0, nullptr},
             {"disable-custom-skins", "false", PropertyKind::Bool, 0, 0, nullptr},
             {"allow-unofficial-clients", "false", PropertyKind::Bool, 0, 0, nullptr},
             // the game's client sends no identity when it joins from the LAN worlds list, and the game takes it
@@ -521,6 +525,20 @@ PlayerPermission PropertiesSettings::getDefaultPlayerPermissionLevel() const {
         return PlayerPermission::Operator;
 
     return PlayerPermission::Member;
+}
+
+// the highest rank /op may grant; a rank above it stays reachable by hand-editing the op list
+CommandPermission PropertiesSettings::getMaxOpPermissionLevel() const {
+    const std::string value = getString("op-permission-level");
+
+    if (value == "admin")
+        return CommandPermission::Admin;
+    if (value == "host")
+        return CommandPermission::Host;
+    if (value == "owner")
+        return CommandPermission::Owner;
+
+    return CommandPermission::GameDirectors;
 }
 
 ContentLogLevel PropertiesSettings::getContentLogLevel() const {

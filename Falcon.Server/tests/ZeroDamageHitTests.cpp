@@ -8,6 +8,7 @@
 #include "World/Actor/MobEffect.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/Projectile/ProjectileActor.h"
+#include "World/Actor/Projectile/ProjectileHitSystem.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
@@ -78,6 +79,13 @@ namespace {
             projectile->setMotion(Vector3f(1.0f, 0.0f, 0.0f));
             return *projectile;
         }
+
+        void strike(ServerActor &projectile, const Vector3f &position, Actor &target) {
+            ProjectileHit hit;
+            hit.mPosition = position;
+            hit.mTarget = &target;
+            ProjectileHitSystem::strike(mOwner, projectile, hit);
+        }
     };
 
     bool pushed(const Actor &actor) {
@@ -98,8 +106,8 @@ namespace {
         Arena arena(directory);
         ServerPlayer &player = arena.player(9001, Vector3f(1.5f, 100.0f, 0.5f));
         const float health = player.getHealth();
-        auto &snowball = arena.projectile<SnowballActor>("minecraft:snowball", Vector3f(0.5f, 101.0f, 0.5f));
-        snowball.onHit(arena.mOwner, Vector3f(1.2f, 101.0f, 0.5f), &player);
+        auto &snowball = arena.projectile<ThrownProjectileActor>("minecraft:snowball", Vector3f(0.5f, 101.0f, 0.5f));
+        arena.strike(snowball, Vector3f(1.2f, 101.0f, 0.5f), player);
         requireHurtForNothing(arena, player, health, 0, "snowball");
     }
 
@@ -107,8 +115,8 @@ namespace {
         Arena arena(directory);
         ServerPlayer &player = arena.player(9002, Vector3f(1.5f, 100.0f, 0.5f));
         const float health = player.getHealth();
-        auto &egg = arena.projectile<EggActor>("minecraft:egg", Vector3f(0.5f, 101.0f, 0.5f));
-        egg.onHit(arena.mOwner, Vector3f(1.2f, 101.0f, 0.5f), &player);
+        auto &egg = arena.projectile<ThrownProjectileActor>("minecraft:egg", Vector3f(0.5f, 101.0f, 0.5f));
+        arena.strike(egg, Vector3f(1.2f, 101.0f, 0.5f), player);
         requireHurtForNothing(arena, player, health, 0, "egg");
     }
 
@@ -116,8 +124,8 @@ namespace {
         Arena arena(directory);
         MobActor &zombie = arena.mob("minecraft:zombie", Vector3f(1.5f, 100.0f, 0.5f));
         const float health = zombie.getHealth();
-        auto &snowball = arena.projectile<SnowballActor>("minecraft:snowball", Vector3f(0.5f, 101.0f, 0.5f));
-        snowball.onHitActor(arena.mOwner, Vector3f(1.2f, 101.0f, 0.5f), zombie);
+        auto &snowball = arena.projectile<ThrownProjectileActor>("minecraft:snowball", Vector3f(0.5f, 101.0f, 0.5f));
+        arena.strike(snowball, Vector3f(1.2f, 101.0f, 0.5f), zombie);
         require(zombie.getHealth() == health, "snowball: the zombie lost health");
         require(zombie.getNoDamageTicks() == HURT_WINDOW_TICKS, "snowball: the zombie did not flinch");
         require(pushed(zombie), "snowball: the zombie was not knocked back");
@@ -129,10 +137,10 @@ namespace {
         ServerPlayer &thrower = arena.player(9006, Vector3f(-5.5f, 100.0f, 0.5f));
         thrower.setUniqueId(424242);
         MobActor &zombie = arena.mob("minecraft:zombie", Vector3f(0.5f, 100.0f, 0.5f));
-        auto &snowball = arena.projectile<SnowballActor>("minecraft:snowball", Vector3f(0.5f, 101.0f, -0.5f));
+        auto &snowball = arena.projectile<ThrownProjectileActor>("minecraft:snowball", Vector3f(0.5f, 101.0f, -0.5f));
         snowball.setOwnerUniqueId(thrower.getUniqueId());
         snowball.setMotion(Vector3f(0.0f, 0.0f, 1.0f));
-        snowball.onHitActor(arena.mOwner, Vector3f(0.5f, 101.0f, 0.2f), zombie);
+        arena.strike(snowball, Vector3f(0.5f, 101.0f, 0.2f), zombie);
         require(zombie.getLastHurtBy() == thrower.getRuntimeId(), "thrown: the zombie did not note its thrower");
         require(thrower.getLastAttackedRuntimeId() == zombie.getRuntimeId(), "thrown: the throw was not the thrower's");
         const Vector3f motion = zombie.getMotion();

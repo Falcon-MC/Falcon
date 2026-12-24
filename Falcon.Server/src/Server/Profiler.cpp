@@ -1,5 +1,8 @@
 #include "Server/Profiler.h"
 
+#include "Core/Debug/BedrockLog.h"
+#include "Core/Threading/ThreadName.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -7,6 +10,7 @@
 #include <fstream>
 #include <iomanip>
 #include <sstream>
+#include <utility>
 
 #ifdef _WIN32
 #include <direct.h>
@@ -163,6 +167,7 @@ void Profiler::start(int64_t tick) {
     mSectionStack.clear();
     mPlayers.clear();
     mCurrent = ProfilerTickSample();
+    mMetricsStart = WorldGenMetrics::snapshot();
 }
 
 void Profiler::beginTick(int64_t tick, std::chrono::steady_clock::time_point start) {
@@ -239,6 +244,11 @@ void Profiler::recordPlayer(const std::string &name, double milliseconds, uint32
         stats.mPeakMs = milliseconds;
 }
 
+Profiler::~Profiler() {
+    if (mWriterThread.joinable())
+        mWriterThread.join();
+}
+
 bool Profiler::stop(const std::string &directory, std::string &outPath, std::string &outError) {
     if (!mActive) {
         outError = "The profiler is not running";
@@ -260,35 +270,50 @@ bool Profiler::stop(const std::string &directory, std::string &outPath, std::str
 
     const std::string path = directory + "/profile-" + timestampSuffix() + ".html";
 
-    std::ofstream file(path.c_str(), std::ios::binary);
-    if (!file.is_open()) {
-        outError = "Could not write " + path;
-        return false;
-    }
+    ReportSnapshot snapshot;
+    snapshot.mStartTick = mStartTick;
+    snapshot.mStartTime = mStartTime;
+    snapshot.mStopTime = mStopTime;
+    snapshot.mFirstSampleStart = mFirstSampleStart;
+    snapshot.mLastSampleStart = mLastSampleStart;
+    snapshot.mSamples = std::move(mSamples);
+    snapshot.mPlayers = std::move(mPlayers);
+    snapshot.mMetricsStart = mMetricsStart;
+    snapshot.mMetricsEnd = WorldGenMetrics::snapshot();
 
-    const std::string report = _buildReport();
-    file.write(report.data(), (std::streamsize) report.size());
-    file.close();
-    if (!file) {
-        outError = "Could not finish writing " + path;
-        return false;
-    }
+    if (mWriterThread.joinable())
+        mWriterThread.join();
+
+    // report formatting and disk write run off the tick thread so stopping the profiler does not spike MSPT
+    mWriterThread = std::thread([snapshot = std::move(snapshot), path]() {
+        falcon::setCurrentThreadName("Falcon-ProfOut");
+        std::ofstream file(path.c_str(), std::ios::binary);
+        if (!file.is_open()) {
+            LOG_ERROR(LogAreaID::Server, "Profiler could not write %s", path.c_str());
+            return;
+        }
+        const std::string report = _buildReport(snapshot);
+        file.write(report.data(), (std::streamsize) report.size());
+        file.close();
+        if (!file)
+            LOG_ERROR(LogAreaID::Server, "Profiler could not finish writing %s", path.c_str());
+    });
 
     outPath = path;
     return true;
 }
 
-std::string Profiler::_buildReport() const {
-    const double durationSeconds = std::chrono::duration<double>(mStopTime - mStartTime).count();
+std::string Profiler::_buildReport(const ReportSnapshot &snapshot) {
+    const double durationSeconds = std::chrono::duration<double>(snapshot.mStopTime - snapshot.mStartTime).count();
 
     double totalMs = 0.0;
     double peakMs = 0.0;
-    double minMs = mSamples.front().mTotalMs;
+    double minMs = snapshot.mSamples.front().mTotalMs;
     double sectionTotals[(int) ProfilerSection::Count] = {};
     double sectionPeaks[(int) ProfilerSection::Count] = {};
     uint32_t peakPending = 0;
 
-    for (const ProfilerTickSample &sample: mSamples) {
+    for (const ProfilerTickSample &sample: snapshot.mSamples) {
         totalMs += sample.mTotalMs;
         peakMs = std::max(peakMs, sample.mTotalMs);
         minMs = std::min(minMs, sample.mTotalMs);
@@ -301,8 +326,8 @@ std::string Profiler::_buildReport() const {
     }
 
     std::vector<const ProfilerTickSample *> slowest;
-    slowest.reserve(mSamples.size());
-    for (const ProfilerTickSample &sample: mSamples)
+    slowest.reserve(snapshot.mSamples.size());
+    for (const ProfilerTickSample &sample: snapshot.mSamples)
         slowest.push_back(&sample);
 
     std::sort(slowest.begin(), slowest.end(), [](const ProfilerTickSample *left, const ProfilerTickSample *right) {
@@ -316,16 +341,17 @@ std::string Profiler::_buildReport() const {
         return std::lerp(slowest[index]->mTotalMs, slowest[next]->mTotalMs, rank - (double) index);
     };
 
-    const double sampleCount = (double) mSamples.size();
+    const double sampleCount = (double) snapshot.mSamples.size();
     const double averageMs = totalMs / sampleCount;
-    const double sampledSeconds = std::chrono::duration<double>(mLastSampleStart - mFirstSampleStart).count();
+    const double sampledSeconds =
+            std::chrono::duration<double>(snapshot.mLastSampleStart - snapshot.mFirstSampleStart).count();
     const double averageTps = sampledSeconds > 0.0 ? std::min(20.0, (sampleCount - 1.0) / sampledSeconds) : 0.0;
     const auto slowTicks = std::count_if(slowest.begin(), slowest.end(),
                                         [](const ProfilerTickSample *sample) { return sample->mTotalMs > 50.0; });
 
     std::vector<ProfilerPlayerStats> players;
-    players.reserve(mPlayers.size());
-    for (const auto &entry: mPlayers)
+    players.reserve(snapshot.mPlayers.size());
+    for (const auto &entry: snapshot.mPlayers)
         players.push_back(entry.second);
 
     std::sort(players.begin(), players.end(), [](const ProfilerPlayerStats &left, const ProfilerPlayerStats &right) {
@@ -369,8 +395,8 @@ std::string Profiler::_buildReport() const {
         << "</style></head><body><div class=\"wrap\">";
 
     out << "<h1>Falcon profiler report</h1>"
-        << "<div class=\"sub\">" << formatNumber(durationSeconds, 1) << " s &middot; " << mSamples.size()
-        << " ticks recorded &middot; starting at tick " << mStartTick << "</div>";
+        << "<div class=\"sub\">" << formatNumber(durationSeconds, 1) << " s &middot; " << snapshot.mSamples.size()
+        << " ticks recorded &middot; starting at tick " << snapshot.mStartTick << "</div>";
 
     const char *msptClass = averageMs < 35.0 ? "good" : (averageMs < 50.0 ? "warn" : "bad");
     const char *tpsClass = averageTps > 19.5 ? "good" : (averageTps > 17.0 ? "warn" : "bad");
@@ -412,9 +438,9 @@ std::string Profiler::_buildReport() const {
         << "\" fill=\"#f2622e\" font-size=\"11\">50 ms budget (20 TPS)</text>";
 
     out << "<polyline fill=\"none\" stroke=\"#4f9df7\" stroke-width=\"1.5\" points=\"";
-    for (size_t i = 0; i < mSamples.size(); ++i) {
+    for (size_t i = 0; i < snapshot.mSamples.size(); ++i) {
         const double x = sampleCount <= 1.0 ? 0.0 : (double) i / (sampleCount - 1.0) * chartWidth;
-        const double y = chartHeight - std::min(1.0, mSamples[i].mTotalMs / chartMax) * chartHeight;
+        const double y = chartHeight - std::min(1.0, snapshot.mSamples[i].mTotalMs / chartMax) * chartHeight;
         out << formatNumber(x, 1) << "," << formatNumber(y, 1) << " ";
     }
     out << "\"/></svg>";
@@ -455,6 +481,31 @@ std::string Profiler::_buildReport() const {
         << "<td class=\"n\">" << formatNumber(totalMs > 0.0 ? accounted / totalMs * 100.0 : 0.0, 1) << " %</td></tr>";
 
     out << "</tbody></table></div>";
+
+    // deltas over the capture: workers and the cache run concurrently with the tick
+    const WorldGenMetrics::Snapshot &metricsEnd = snapshot.mMetricsEnd;
+    const uint64_t lookups = metricsEnd.mCacheLookups - snapshot.mMetricsStart.mCacheLookups;
+    const uint64_t hits = metricsEnd.mCacheHits - snapshot.mMetricsStart.mCacheHits;
+    const uint64_t cancelled = metricsEnd.mCancelledRequests - snapshot.mMetricsStart.mCancelledRequests;
+    const uint64_t diskLoads = metricsEnd.mDiskLoads - snapshot.mMetricsStart.mDiskLoads;
+    const uint64_t generations = metricsEnd.mGenerations - snapshot.mMetricsStart.mGenerations;
+    const double loadMs = metricsEnd.mDiskLoadMs - snapshot.mMetricsStart.mDiskLoadMs;
+    const double generateMs = metricsEnd.mGenerateMs - snapshot.mMetricsStart.mGenerateMs;
+
+    const double cacheHitRate = lookups > 0 ? (double) hits / (double) lookups * 100.0 : 0.0;
+    const double averageLoadMs = diskLoads > 0 ? loadMs / (double) diskLoads : 0.0;
+    const double averageGenerateMs = generations > 0 ? generateMs / (double) generations : 0.0;
+
+    out << "<h2>World generation</h2><div class=\"panel\"><table>"
+        << "<thead><tr><th>Metric</th><th class=\"n\">Value</th></tr></thead><tbody>"
+        << "<tr><td>Terrain cache hit rate</td><td class=\"n\">" << formatNumber(cacheHitRate, 1) << " % ("
+        << hits << "/" << lookups << ")</td></tr>"
+        << "<tr><td>Cancelled chunk requests</td><td class=\"n\">" << cancelled << "</td></tr>"
+        << "<tr><td>Chunk loads from disk</td><td class=\"n\">" << diskLoads << " (avg "
+        << formatNumber(averageLoadMs, 2) << " ms)</td></tr>"
+        << "<tr><td>Chunk generations</td><td class=\"n\">" << generations << " (avg "
+        << formatNumber(averageGenerateMs, 2) << " ms)</td></tr>"
+        << "</tbody></table></div>";
 
     out << "<h2>Players</h2><div class=\"panel\">";
 
@@ -528,8 +579,8 @@ std::string Profiler::_buildReport() const {
     for (const char *name: SECTION_NAMES)
         out << ",\"" << name << "\"";
     out << "],\"ticks\":[" << std::fixed << std::setprecision(3);
-    for (size_t index = 0; index < mSamples.size(); ++index) {
-        const auto &sample = mSamples[index];
+    for (size_t index = 0; index < snapshot.mSamples.size(); ++index) {
+        const auto &sample = snapshot.mSamples[index];
         if (index != 0)
             out << ',';
         out << '[' << sample.mTick << ',' << sample.mTotalMs << ',' << sample.mThreadCpuMs << ','

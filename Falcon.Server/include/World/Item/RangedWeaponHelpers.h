@@ -11,7 +11,6 @@ namespace RangedWeaponHelpers {
     extern const char *ARROW_IDENTIFIER;
     extern const char *ARROW_ACTOR;
 
-    const float ARROW_BASE_DAMAGE = 2.0f;
     const int OFFHAND_SLOT = PlayerInventory::CONTAINER_SIZE;
 
     bool hasFiniteResources(const ServerPlayer &player);

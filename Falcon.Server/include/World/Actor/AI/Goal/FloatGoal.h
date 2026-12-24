@@ -22,7 +22,7 @@ public:
 
     void tick(ServerNetworkHandler &owner, MobActor &mob) override;
 
-    // the travel of a steered mount floats it by itself
+    // it keeps its mount afloat while the rider steers
     void tickSteered(ServerNetworkHandler &owner, MobActor &mob) override;
 
     bool keepsAfloat() const override {
@@ -30,6 +30,10 @@ public:
     }
 
 private:
+    void _swimUp(MobActor &mob);
+
+    void _dropRiders(ServerNetworkHandler &owner, MobActor &mob);
+
     Settings mSettings;
     int32_t mSubmergedTicks = 0;
 };

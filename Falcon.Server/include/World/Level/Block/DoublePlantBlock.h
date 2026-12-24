@@ -8,6 +8,9 @@ public:
 
     static bool matches(const std::string &identifier);
 
+    // the grasses give way to a block placed on either half, the flowers do not
+    bool canBeReplaced(const BlockState &state) const override;
+
     bool canPlaceAt(Level &level, const Vector3i &position, int blockFace) const override;
 
     bool canSurvive(Level &level, const Vector3i &position, const BlockState &state) const override;
@@ -17,6 +20,10 @@ public:
 
     std::vector<Vector3i> getAffectedBlocks(Level &level, const Vector3i &position,
                                             const BlockState &state) const override;
+
+    // a tall flower drops another one, the grasses take nothing
+    bool onFertilizedBy(ServerNetworkHandler &owner, Level &level, const Vector3i &position, const BlockState &state,
+                        ServerPlayer *player, bool rapid) const override;
 
     bool getDrops(const BlockState &state, const ItemStack &tool, int32_t fortuneLevel,
                   std::vector<BlockDrop> &drops) const override;

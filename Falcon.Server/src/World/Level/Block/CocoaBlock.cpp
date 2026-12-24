@@ -50,3 +50,23 @@ bool CocoaBlock::canPlaceAt(Level &level, const Vector3i &position, int face) co
 BlockState CocoaBlock::applyPlacementOrientation(const BlockState &state, const BlockPlacementContext &context) const {
     return DecorationSupport::withState(state, "direction", PlacementOrientation::horizontalOrdinal(context.mFace ^ 1));
 }
+
+bool CocoaBlock::canSurvive(Level &level, const Vector3i &position, const BlockState &state) const {
+    // the side the log is on, by direction
+    static constexpr int LOG_FACES[] = {PlacementOrientation::FACE_SOUTH, PlacementOrientation::FACE_WEST,
+                                        PlacementOrientation::FACE_NORTH, PlacementOrientation::FACE_EAST};
+    const int side = LOG_FACES[state.mStates.getInt("direction", 0) & 3];
+    const Vector3i log = PlacementOrientation::relativePosition(position, side);
+    return level.peekBlockPtr(log.x, log.y, log.z) == nullptr || canPlaceAt(level, position, side ^ 1);
+}
+
+bool CocoaBlock::onFertilizedBy(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                const BlockState &state, ServerPlayer *player, bool rapid) const {
+    (void) owner;
+    const int32_t age = state.mStates.getInt(AGE, 0);
+    if (age >= MAX_COCOA_AGE)
+        return false;
+    return BlockChangeSystem::change(level, position,
+                                     DecorationSupport::withState(state, AGE, rapid ? MAX_COCOA_AGE : age + 1),
+                                     BlockChangeCause::Grow, true, player);
+}

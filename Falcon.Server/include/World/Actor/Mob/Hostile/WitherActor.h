@@ -46,6 +46,11 @@ public:
 
     float resolveMaxHealth(Difficulty difficulty) const override;
 
+    // no block slows it
+    bool ignoresMovementSlowdown(const std::string &) const override {
+        return true;
+    }
+
     PhysicsComponent getPhysics() const override {
         PhysicsComponent physics = HostileActor::getPhysics();
         if (mFlyingToAttackPosition)

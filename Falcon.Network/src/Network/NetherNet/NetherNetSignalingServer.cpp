@@ -18,6 +18,7 @@
 #endif
 
 #include "Core/Debug/BedrockLog.h"
+#include "Core/Threading/ThreadName.h"
 #include "Network/Acme/AcmeChallengeStore.h"
 
 #include <openssl/err.h>
@@ -626,6 +627,7 @@ namespace nethernet {
     }
 
     void SignalingServer::_acceptLoop() {
+        falcon::setCurrentThreadName("Falcon-NNSig");
         while (mRunning.load()) {
             sockaddr_storage peer;
             socklen_t peerLength = sizeof(peer);
@@ -655,6 +657,7 @@ namespace nethernet {
             }
 
             std::thread([this, client, address]() {
+                falcon::setCurrentThreadName("Falcon-NNSigC");
                 gRequestAddress = address;
                 _handleClient((long long) client);
                 FALCON_SIGNALING_CLOSE_SOCKET(client);

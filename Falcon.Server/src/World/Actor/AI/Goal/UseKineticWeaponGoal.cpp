@@ -186,5 +186,5 @@ void UseKineticWeaponGoal::_strike(ServerNetworkHandler &owner, MobActor &mob, A
     owner.playLevelSound(owner.getLevelFor(mob), "item." + spear.getTierName() + ".attack_hit", mob.getPosition(),
                          mob.getIdentifier());
     if (target.getHealth() < healthBefore)
-        mob.getAnger().onAttack(owner, mob, target);
+        MobAnger::restart(mob);
 }

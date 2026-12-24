@@ -1,6 +1,7 @@
 #include "Network/ServerNetworkHandler.h"
 
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Actor/RideSystem.h"
 #include "World/Inventory/PlayerInventory.h"
 #include "Network/Handler/ChunkStreamHandler.h"
 #include "Network/Handler/InventoryHandler.h"
@@ -49,6 +50,7 @@ void ServerNetworkHandler::_sendPlayerSpawn(ServerPlayer &viewer, ServerPlayer &
     add.mHand = inventory.getItemInHand();
     add.mGameType = target.getGameType();
     add.mMetadata = _buildPlayerData(target);
+    RideSystem::appendSeatData(*this, target, add.mMetadata);
     add.mProperties = target.getNetworkProperties();
     add.mAbilities = LoginHandler::buildAbilities(*this, target);
     add.mBuildPlatform = target.getBuildPlatform();
@@ -87,14 +89,42 @@ void ServerNetworkHandler::setPlayerVisibleTo(ServerPlayer &viewer, ServerPlayer
 
 void ServerNetworkHandler::spawnPlayerTo(ServerPlayer &viewer, ServerPlayer &target) {
     _invalidatePlayerVisibility(viewer);
-    if (canPlayerSeePlayer(viewer, target) && viewer.getVisiblePlayers().insert(target.getRuntimeId()).second)
+    if (canPlayerSeePlayer(viewer, target) && viewer.getVisiblePlayers().insert(target.getRuntimeId()).second) {
+        target.addViewer(&viewer);
         _sendPlayerSpawn(viewer, target);
+    }
 }
 
 void ServerNetworkHandler::despawnPlayerFrom(ServerPlayer &viewer, const ServerPlayer &target, bool sendPacket) {
     _invalidatePlayerVisibility(viewer);
-    if (viewer.getVisiblePlayers().erase(target.getRuntimeId()) != 0 && viewer.isSpawned() && sendPacket)
-        _sendPlayerRemove(viewer, target);
+    if (viewer.getVisiblePlayers().erase(target.getRuntimeId()) != 0) {
+        if (ServerPlayer *mutableTarget = getPlayerByRuntimeId(target.getRuntimeId()))
+            mutableTarget->removeViewer(&viewer);
+        if (viewer.isSpawned() && sendPacket)
+            _sendPlayerRemove(viewer, target);
+    }
+}
+
+void ServerNetworkHandler::_clearPlayerVisiblePlayers(ServerPlayer &player) {
+    auto &visible = player.getVisiblePlayers();
+    for (const uint64_t targetId: visible) {
+        if (ServerPlayer *target = getPlayerByRuntimeId(targetId))
+            target->removeViewer(&player);
+    }
+    visible.clear();
+}
+
+void ServerNetworkHandler::_rebuildPlayerViewers() {
+    for (auto &entry: mPlayers)
+        entry.second.clearViewers();
+    for (auto &entry: mPlayers) {
+        ServerPlayer &viewer = entry.second;
+        for (const uint64_t targetId: viewer.getVisiblePlayers()) {
+            if (ServerPlayer *target = getPlayerByRuntimeId(targetId))
+                target->addViewer(&viewer);
+        }
+    }
+    mPlayerViewersValid = true;
 }
 
 void ServerNetworkHandler::_invalidatePlayerVisibility(const ServerPlayer &viewer) {
@@ -111,7 +141,6 @@ void ServerNetworkHandler::updatePlayerVisibility() {
     static std::vector<uint64_t> gone;
     changed.clear();
     removed.clear();
-    mPlayerIndexDirty = true;
 
     // updated in place: no map or uuid copy per tick when nobody moved between chunks
     for (auto &entry: mPlayers) {
@@ -138,7 +167,10 @@ void ServerNetworkHandler::updatePlayerVisibility() {
             state.mUuid = player.getUuid();
         }
         state.mPlayer = &player;
-        state.mRefresh = moved || state.mDirty || state.mVisibleCount != player.getVisiblePlayers().size();
+        const bool externalChange = state.mVisibleCount != player.getVisiblePlayers().size();
+        if (externalChange)
+            mPlayerViewersValid = false;
+        state.mRefresh = moved || state.mDirty || externalChange;
         state.mDirty = false;
         state.mSeen = true;
     }
@@ -152,8 +184,13 @@ void ServerNetworkHandler::updatePlayerVisibility() {
         it = mPlayerVisibility.erase(it);
     }
 
+    if (!changed.empty() || !removed.empty())
+        mPlayerIndexDirty = true;
+
     for (auto &entry: mPlayerVisibility) {
         PlayerVisibilityState &state = entry.second;
+        if (!state.mRefresh && changed.empty() && removed.empty())
+            continue;
         ServerPlayer &viewer = *state.mPlayer;
         auto &visible = viewer.getVisiblePlayers();
         for (const uint64_t id: removed)
@@ -162,10 +199,14 @@ void ServerNetworkHandler::updatePlayerVisibility() {
         const auto update = [&](const PlayerVisibilityState &target) {
             const uint64_t id = target.mPlayer->getRuntimeId();
             if (canPlayerSeePlayer(viewer, *target.mPlayer)) {
-                if (visible.insert(id).second)
+                if (visible.insert(id).second) {
+                    target.mPlayer->addViewer(&viewer);
                     _sendPlayerSpawn(viewer, *target.mPlayer);
-            } else if (visible.erase(id) != 0 && viewer.isSpawned()) {
-                _sendPlayerRemove(viewer, *target.mPlayer);
+                }
+            } else if (visible.erase(id) != 0) {
+                target.mPlayer->removeViewer(&viewer);
+                if (viewer.isSpawned())
+                    _sendPlayerRemove(viewer, *target.mPlayer);
             }
         };
 
@@ -179,8 +220,11 @@ void ServerNetworkHandler::updatePlayerVisibility() {
             for (const uint64_t id: gone) {
                 visible.erase(id);
                 const auto target = mPlayerVisibility.find(id);
-                if (target != mPlayerVisibility.end() && viewer.isSpawned())
-                    _sendPlayerRemove(viewer, *target->second.mPlayer);
+                if (target != mPlayerVisibility.end()) {
+                    target->second.mPlayer->removeViewer(&viewer);
+                    if (viewer.isSpawned())
+                        _sendPlayerRemove(viewer, *target->second.mPlayer);
+                }
             }
             if (viewer.isSpawned()) {
                 forEachPlayerAroundChunk(state.mChunkX, state.mChunkZ, RANGE_CHUNKS, [&](ServerPlayer &target) {
@@ -199,6 +243,9 @@ void ServerNetworkHandler::updatePlayerVisibility() {
         }
         state.mVisibleCount = visible.size();
     }
+
+    if (!mPlayerViewersValid)
+        _rebuildPlayerViewers();
 }
 
 void ServerNetworkHandler::broadcastPlayerMove(ServerPlayer &player) {
@@ -241,9 +288,16 @@ void ServerNetworkHandler::sendToActorViewers(const Actor &actor, const Packet &
         // self outside the walk: a teleport this tick leaves the player bucketed at its old chunk
         if (includeSelf && self.isSpawned())
             deliver(self);
-        const Vector3f position = actor.getPosition();
-        forEachPlayerAroundChunk((int32_t) std::floor(position.x) >> 4, (int32_t) std::floor(position.z) >> 4,
-                                 VIEWER_CHUNKS, consider);
+        if (mPlayerViewersValid) {
+            for (const ServerPlayer *viewer: self.getViewers()) {
+                if (viewer != nullptr && viewer->isSpawned() && viewer->sharesLevelWith(self))
+                    deliver(*viewer);
+            }
+        } else {
+            const Vector3f position = actor.getPosition();
+            forEachPlayerAroundChunk((int32_t) std::floor(position.x) >> 4, (int32_t) std::floor(position.z) >> 4,
+                                     VIEWER_CHUNKS, consider);
+        }
     } else {
         // autonomous actors can remain visible outside the normal chunk range
         for (auto &entry: mPlayers)
@@ -259,12 +313,19 @@ void ServerNetworkHandler::sendToPlayerViewers(const ServerPlayer &player, const
     if (includeSelf && player.isSpawned())
         viewers.emplace_back(player.getNetworkIdentifier());
 
-    const Vector3f position = player.getPosition();
-    forEachPlayerAroundChunk((int32_t) std::floor(position.x) >> 4, (int32_t) std::floor(position.z) >> 4,
-                             VIEWER_CHUNKS, [&](ServerPlayer &viewer) {
-        if (&viewer != &player && viewer.isSpawned() && viewer.getVisiblePlayers().count(player.getRuntimeId()) != 0)
-            viewers.emplace_back(viewer.getNetworkIdentifier());
-    });
+    if (mPlayerViewersValid) {
+        for (const ServerPlayer *viewer: player.getViewers()) {
+            if (viewer != nullptr && viewer->isSpawned() && viewer->sharesLevelWith(player))
+                viewers.emplace_back(viewer->getNetworkIdentifier());
+        }
+    } else {
+        const Vector3f position = player.getPosition();
+        forEachPlayerAroundChunk((int32_t) std::floor(position.x) >> 4, (int32_t) std::floor(position.z) >> 4,
+                                 VIEWER_CHUNKS, [&](ServerPlayer &viewer) {
+            if (&viewer != &player && viewer.isSpawned() && viewer.getVisiblePlayers().count(player.getRuntimeId()) != 0)
+                viewers.emplace_back(viewer.getNetworkIdentifier());
+        });
+    }
     mNetworkHandler->sendToMany(viewers, packet, mCodecContext);
 }
 
@@ -282,4 +343,5 @@ void ServerNetworkHandler::despawnPlayerForViewers(ServerPlayer &player) {
         if (viewer.isSpawned())
             _sendPlayerRemove(viewer, player);
     }
+    player.clearViewers();
 }

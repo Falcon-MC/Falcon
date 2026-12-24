@@ -44,7 +44,8 @@ namespace MovementPhysics {
     inline constexpr float CLIMB_SPEED = 0.2f;
     inline constexpr float TRAVERSAL_SPEED = 0.15f;
     inline constexpr float POWDER_SNOW_ASCEND_SPEED = 0.2f;
-    inline constexpr float HONEY_CONTACT_MARGIN = 1.0e-3f;
+    // off every side of a box that looks for the blocks it is inside: one it only touches does not count
+    inline constexpr float BLOCK_CONTACT_TRIM = 1.0e-3f;
     inline constexpr float HONEY_HORIZONTAL_SLIDE = 0.4f;
     inline constexpr float HONEY_MAX_FALL = -0.12f;
     inline constexpr const char *const LEATHER_BOOTS = "minecraft:leather_boots";

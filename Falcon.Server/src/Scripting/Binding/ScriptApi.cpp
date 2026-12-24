@@ -1037,7 +1037,8 @@ ServerActor *ScriptApi::resolveActor(JSValueConst value) {
     const ScriptEntityRef *ref = native<ScriptEntityRef>(value);
     if (ref == nullptr || ref->mKind != ScriptEntityRef::Kind::Actor)
         return nullptr;
-    return mHost.getActorByRuntimeId((uint64_t) ref->mId);
+    ServerActor *actor = mHost.getActorByRuntimeId((uint64_t) ref->mId);
+    return actor == nullptr || actor->isRemoved() ? nullptr : actor;
 }
 
 Actor *ScriptApi::resolveEntity(const ScriptEntityRef &ref) {
@@ -1046,9 +1047,12 @@ Actor *ScriptApi::resolveEntity(const ScriptEntityRef &ref) {
         case ScriptEntityRef::Kind::Player:
             actor = resolvePlayerByHandle((uint32_t) ref.mId);
             break;
-        case ScriptEntityRef::Kind::Actor:
-            actor = mHost.getActorByRuntimeId((uint64_t) ref.mId);
+        case ScriptEntityRef::Kind::Actor: {
+            ServerActor *found = mHost.getActorByRuntimeId((uint64_t) ref.mId);
+            if (found != nullptr && !found->isRemoved())
+                actor = found;
             break;
+        }
         case ScriptEntityRef::Kind::Item:
             for (const std::unique_ptr<ItemActor> &item: mHost.getItemEntities()) {
                 if ((int64_t) item->getRuntimeId() == ref.mId && !item->isRemoved()) {

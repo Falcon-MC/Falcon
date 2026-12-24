@@ -1,8 +1,10 @@
 #include "Network/Handler/BlockActionHandler.h"
+#include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/LevelEventGenericPacket.h"
 #include "Protocol/Packets/LevelEventPacket.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
+#include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/ServerActor.h"
@@ -454,7 +456,7 @@ namespace {
         MovementGameEvents::track(fixture.mOwner, *cow);
         require(fixture.ticksUntilReceived(5) == 3, "a step on the ground made no entity_move");
         require(fixture.mProbe->mReceived.front().mEvent == &GameEvents::ENTITY_MOVE, "the step was not entity_move");
-        require(cow->getMovementGameEventState().mDistance == 1.5f, "half a block did not add up to 1.5");
+        require(cow->getMovementTracking().mDistance == 1.5f, "half a block did not add up to 1.5");
         // the default offset of 1: the next step is due at 2, a tenth of a block later is not one
         fixture.mProbe->mReceived.clear();
         cow->setPosition(Vector3f(10.9f, 64.0f, 8.5f));
@@ -475,6 +477,25 @@ namespace {
         MovementGameEvents::track(fixture.mOwner, *chicken);
         require(fixture.ticksUntilReceived(5) > 0 && fixture.mProbe->mReceived.front().mEvent == &GameEvents::FLAP,
                 "a chicken in the air did not flap");
+    }
+
+    // a dropped item is heard when it lands, a dropped wool is as quiet as its block
+    void droppedItems() {
+        const auto heard = [](const std::string &name) {
+            VibrationFixture fixture;
+            const ItemActor *item =
+                    fixture.mOwner.dropItem(fixture.mLevel, Vector3f(11.5f, 65.0f, 8.5f),
+                                            fixture.mOwner.createItemStack(name, 1), Vector3f(), 100);
+            require(item != nullptr, "no fixture item");
+            for (int ticks = 0; ticks < 40; ++ticks) {
+                ItemActorHandler::tickItemActors(fixture.mOwner);
+                fixture.tick();
+            }
+            require(item->isOnGround(), "the fixture item did not land");
+            return fixture.mProbe->mReceived.size();
+        };
+        require(heard("minecraft:stone") == 1, "a dropped item did not land once");
+        require(heard("minecraft:white_wool") == 0, "a dropped wool made a vibration");
     }
 
     void landingAndSculkTouch() {
@@ -657,6 +678,7 @@ int main() {
         dampersMakeNoVibration();
         movementSteps();
         landingAndSculkTouch();
+        droppedItems();
         playerBreaksBlock();
         mechanisms();
         frostedIceCracksAndMelts();

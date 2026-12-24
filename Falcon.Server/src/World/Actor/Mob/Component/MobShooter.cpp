@@ -1,5 +1,6 @@
 #include "World/Actor/Mob/Component/MobShooter.h"
 
+#include "Core/Json/Json.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/EntityFilter.h"
 #include "World/Actor/Mob/MobActor.h"
@@ -11,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <random>
 #include <string>
 
 namespace {
@@ -35,7 +37,6 @@ namespace {
         float mUncertaintyBase = 0.0f;
         float mUncertaintyMultiplier = 0.0f;
         Vector3f mOffset;
-        const json::Value *mImpact = nullptr;
     };
 
     struct Shot {
@@ -75,9 +76,6 @@ namespace {
         if (offset != nullptr && offset->isArray() && offset->mArray.size() == 3)
             settings.mOffset = Vector3f((float) offset->mArray[0]->number(0.0), (float) offset->mArray[1]->number(0.0),
                                         (float) offset->mArray[2]->number(0.0));
-
-        const json::Value *onHit = component.get("on_hit");
-        settings.mImpact = onHit == nullptr ? nullptr : onHit->get("impact_damage");
     }
 
     // a group replaces the whole component, as component groups do
@@ -147,6 +145,13 @@ namespace {
         const float yawRadians = yaw * DEGREES_TO_RADIANS;
         const float horizontal = std::cos(pitchRadians);
         return Vector3f(-std::sin(yawRadians) * horizontal, -std::sin(pitchRadians), std::cos(yawRadians) * horizontal);
+    }
+
+    // the group its spawn event picks for that shooter: arrow.json mob_arrow, mob_crossbow_arrow
+    void takeSpawnedSettings(ServerNetworkHandler &owner, ServerActor &projectile, const MobActor &mob) {
+        ProjectileComponent component;
+        if (ProjectileComponent::findSpawned(owner, projectile, mob, component))
+            projectile.getProjectileComponent().setSettings(component);
     }
 
     void applyAux(ServerNetworkHandler &owner, ServerActor &projectile, int32_t auxValue) {
@@ -230,12 +235,7 @@ bool MobShooter::shootAt(ServerNetworkHandler &owner, MobActor &mob, const Actor
 
     projectile->setProjectile(true);
     projectile->setOwnerUniqueId(mob.getUniqueId());
-    if (settings.mImpact != nullptr) {
-        ProjectileData &data = projectile->getProjectileData();
-        data.mImpactDamage = impactDamage(*settings.mImpact, shooterRandom());
-        if (data.mImpactDamage < 0)
-            data.mBaseDamage = numberOf(*settings.mImpact, "power_multiplier", data.mBaseDamage);
-    }
+    takeSpawnedSettings(owner, *projectile, mob);
 
     if (auto *homing = dynamic_cast<DefinitionProjectileActor *>(projectile))
         homing->launchAt(owner, mob, target);
@@ -277,12 +277,7 @@ ServerActor *MobShooter::shootFrom(ServerNetworkHandler &owner, MobActor &mob, c
         return nullptr;
     projectile->setProjectile(true);
     projectile->setOwnerUniqueId(mob.getUniqueId());
-    if (settings.mImpact != nullptr) {
-        ProjectileData &data = projectile->getProjectileData();
-        data.mImpactDamage = impactDamage(*settings.mImpact, shooterRandom());
-        if (data.mImpactDamage < 0)
-            data.mBaseDamage = numberOf(*settings.mImpact, "power_multiplier", data.mBaseDamage);
-    }
+    takeSpawnedSettings(owner, *projectile, mob);
     return owner.allowProjectileLaunch(*projectile, &mob) ? projectile : nullptr;
 }
 
@@ -305,19 +300,4 @@ float MobShooter::aimPitch(float horizontal, float height, float power, float gr
 // uncertainty_base - difficulty * uncertainty_multiplier, never negative
 float MobShooter::uncertainty(float base, float multiplier, int32_t difficulty) {
     return std::max(base - (float) difficulty * multiplier, 0.0f);
-}
-
-int32_t MobShooter::impactDamage(const json::Value &impact, std::mt19937 &random) {
-    const json::Value *damage = impact.get("damage");
-    if (damage == nullptr)
-        return -1;
-
-    if (!damage->isObject())
-        return damage->integer(0) > 0 ? damage->integer(0) : -1;
-
-    const int32_t minimum = std::max(0, (int32_t) numberOf(*damage, "min", 0.0f));
-    const int32_t maximum = std::max(minimum, (int32_t) numberOf(*damage, "max", (float) minimum));
-    if (maximum <= 0)
-        return -1;
-    return std::uniform_int_distribution<int32_t>(minimum, maximum)(random);
 }

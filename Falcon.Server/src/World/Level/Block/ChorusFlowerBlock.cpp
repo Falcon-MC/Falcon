@@ -3,6 +3,8 @@
 #include <algorithm>
 
 #include "World/Level/Block/BlockClassRegistry.h"
+#include "World/Level/Block/BlockNames.h"
+#include "World/Level/Block/ChorusPlantBlock.h"
 #include "World/Level/Block/PlantGrowthHelpers.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Block/Systems/BlockChangeSystem.h"
@@ -111,4 +113,27 @@ bool ChorusFlowerBlock::allNeighboursEmpty(Level &level, const Vector3i &positio
             return false;
     }
     return true;
+}
+
+// on End stone or a stem, or over air beside exactly one stem
+bool ChorusFlowerBlock::canSurvive(Level &level, const Vector3i &position, const BlockState &state) const {
+    (void) state;
+    const std::string under = stateAt(level, below(position)).mName;
+    if (under == BlockNames::END_STONE || ChorusPlantBlock::matches(under))
+        return true;
+    if (under != BlockNames::AIR)
+        return false;
+
+    int32_t stems = 0;
+    for (const int32_t face: HORIZONTAL_FACES) {
+        const Vector3i beside = side(position, face);
+        const BlockState *neighbour = level.peekBlockPtr(beside.x, beside.y, beside.z);
+        if (neighbour == nullptr)
+            return true;
+        if (ChorusPlantBlock::matches(neighbour->mName))
+            ++stems;
+        else if (neighbour->mName != BlockNames::AIR)
+            return false;
+    }
+    return stems == 1;
 }

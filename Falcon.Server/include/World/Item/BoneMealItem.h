@@ -36,4 +36,6 @@ private:
 
     static bool applyToNylium(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                               const BlockState &state, ServerPlayer *player);
+
+    static bool applyToNetherrack(Level &level, const Vector3i &position, ServerPlayer *player);
 };

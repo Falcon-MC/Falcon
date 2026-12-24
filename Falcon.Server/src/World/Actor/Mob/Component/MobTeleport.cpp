@@ -16,7 +16,6 @@
 #include <entt/entity/handle.hpp>
 #include <entt/entity/registry.hpp>
 
-#include <algorithm>
 #include <cmath>
 #include <random>
 #include <string>
@@ -24,7 +23,6 @@
 namespace {
     // brighter than this counts as daylight, when the sky is in view
     const float DAYLIGHT_BRIGHTNESS = 0.5f;
-    const float MAX_LIGHT = 15.0f;
     // tries at a spot away from a projectile; a random teleport has one
     const int32_t DODGE_ATTEMPTS = 64;
     const float EYE_HEIGHT_RATIO = 0.85f;
@@ -38,14 +36,6 @@ namespace {
 
     float nextFloat() {
         return std::uniform_real_distribution<float>(0.0f, 1.0f)(teleportRandom());
-    }
-
-    float brightnessAt(Level &level, const Vector3i &block) {
-        const int32_t sky = level.hasSkyLight()
-                                    ? level.getSkyLightAt(block.x, block.y, block.z) - level.getSkyLightSubtracted()
-                                    : 0;
-        const int32_t light = std::max(sky, level.getBlockLightAt(block.x, block.y, block.z));
-        return (float) std::max(0, light) / MAX_LIGHT;
     }
 
     bool hasLiquid(Level &level, const AxisAlignedBB &box) {
@@ -145,7 +135,7 @@ void MobTeleport::tick(ServerNetworkHandler &owner, MobActor &mob) {
         const Vector3f position = mob.getPosition();
         const Vector3i block((int32_t) std::floor(position.x), (int32_t) std::floor(position.y),
                              (int32_t) std::floor(position.z));
-        const bool bright = brightnessAt(level, block) > DAYLIGHT_BRIGHTNESS;
+        const bool bright = mob.getBrightness(level) > DAYLIGHT_BRIGHTNESS;
         const bool underSky = block.y >= level.getHeightAt(block.x, block.z);
         // bright but under a roof: neither chance
         if (!bright || underSky) {

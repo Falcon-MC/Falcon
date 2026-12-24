@@ -2,6 +2,7 @@
 
 #include "BuildInfo.h"
 #include "Core/Debug/BedrockLog.h"
+#include "Core/Threading/ThreadName.h"
 #include "Core/Net/HttpsClient.h"
 #include "Network/ConnectionRequest.h"
 
@@ -96,7 +97,10 @@ namespace {
 }
 
 void VersionChecker::checkForUpdatesAsync() {
-    std::thread worker([update = availableUpdate()]() { runCheck(*update); });
+    std::thread worker([update = availableUpdate()]() {
+        falcon::setCurrentThreadName("Falcon-Version");
+        runCheck(*update);
+    });
 
     worker.detach();
 }

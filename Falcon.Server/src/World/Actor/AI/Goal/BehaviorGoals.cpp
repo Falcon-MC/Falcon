@@ -6,7 +6,6 @@
 #include "World/Actor/AI/Goal/BarterGoal.h"
 #include "World/Actor/AI/Goal/BegGoal.h"
 #include "World/Actor/AI/Goal/BehaviorItems.h"
-#include "World/Actor/AI/Goal/BreakDoorGoal.h"
 #include "World/Actor/AI/Goal/BreedGoal.h"
 #include "World/Actor/AI/Goal/DefendVillageTargetGoal.h"
 #include "World/Actor/AI/Goal/DragonGoals.h"
@@ -75,7 +74,6 @@
 #include "World/Actor/AI/Goal/OcelotAttackGoal.h"
 #include "World/Actor/AI/Goal/OcelotSitOnBlockGoal.h"
 #include "World/Actor/AI/Goal/OfferFlowerGoal.h"
-#include "World/Actor/AI/Goal/OpenDoorGoal.h"
 #include "World/Actor/AI/Goal/OwnerTargetGoal.h"
 #include "World/Actor/AI/Goal/PanicGoal.h"
 #include "World/Actor/AI/Goal/PetSleepWithOwnerGoal.h"
@@ -120,6 +118,7 @@
 #include "World/Actor/AI/Goal/SwoopAttackGoal.h"
 #include "World/Actor/AI/Goal/TakeBlockGoal.h"
 #include "World/Actor/AI/Goal/TakeFlowerGoal.h"
+#include "World/Actor/AI/Goal/TargetWhenPushedGoal.h"
 #include "World/Actor/AI/Goal/TemptGoal.h"
 #include "World/Actor/AI/Goal/TeleportToOwnerGoal.h"
 #include "World/Actor/AI/Goal/TimerFlagGoal.h"
@@ -193,11 +192,6 @@ namespace {
     const float SLEEP_DEFAULT_Y_OFFSET = 1.0f;
     const float PET_SLEEP_DEFAULT_SEARCH_HEIGHT = 1.0f;
     const float PET_SLEEP_DEFAULT_GOAL_RADIUS = 0.5f;
-
-    const char *const OPEN_DOOR_ANNOTATION = "minecraft:annotation.open_door";
-    const char *const BREAK_DOOR_ANNOTATION = "minecraft:annotation.break_door";
-    const int32_t DOOR_GOAL_PRIORITY = 1;
-    const float BREAK_DOOR_DEFAULT_SECONDS = 12.0f;
 
     const char *const HOME_COMPONENT = "minecraft:home";
     const float MOVE_TO_BLOCK_DEFAULT_INTERVAL = 20.0f;
@@ -334,6 +328,8 @@ namespace {
     const float COMPOSTER_DEFAULT_ITEMS_PER_USE = 20.0f;
     const float COMPOSTER_DEFAULT_MIN_ITEMS = 10.0f;
 
+    const float PUSHED_DEFAULT_PERCENT = 5.0f;
+
     // vanilla 26.60 nearest_attackable_target defaults: must_see false, forget after 3 s
     const int32_t TARGET_SCAN_INTERVAL = 10;
     const float TARGET_FORGET_DEFAULT_SECONDS = 3.0f;
@@ -363,6 +359,13 @@ namespace {
         return entries;
     }
 
+    std::vector<CompiledEntityFilter> targetFilters(const json::Value &component) {
+        std::vector<CompiledEntityFilter> filters;
+        for (NearestAttackableTargetGoal::Entry &entry: targetEntries(component))
+            filters.push_back(std::move(entry.mFilters));
+        return filters;
+    }
+
     std::shared_ptr<json::Value> firstFilters(const json::Value &component) {
         const json::Value *types = component.get("entity_types");
         if (types == nullptr)
@@ -383,6 +386,9 @@ namespace {
                                         * TICKS_PER_SECOND);
         const json::Value *reselect = component.get("reselect_targets");
         sight.mReselect = reselect != nullptr && reselect->boolean(false);
+        sight.mSneakMultiplier = numberOf(component, "target_sneak_visibility_multiplier", sight.mSneakMultiplier);
+        sight.mInvisibleMultiplier =
+                numberOf(component, "target_invisible_visibility_multiplier", sight.mInvisibleMultiplier);
         return sight;
     }
 
@@ -810,26 +816,22 @@ void BehaviorGoals::build(MobActor &mob, GoalSelector &selector) {
     selector.setBuildInputs({mob.getFollowRange(), mob.getComponent("minecraft:attack"),
                              mob.getComponent(HOME_COMPONENT)});
 
+    // when a goal ends the first one able takes its place: tried by name, not in the order of the hash
+    std::vector<std::pair<std::string, const json::Value *>> behaviors;
     for (const auto &entry: mob.getComponents()) {
-        if (entry.first.rfind(prefix, 0) != 0 || entry.second == nullptr)
-            continue;
+        if (entry.first.rfind(prefix, 0) == 0 && entry.second != nullptr)
+            behaviors.emplace_back(entry.first.substr(prefix.size()), entry.second);
+    }
+    std::sort(behaviors.begin(), behaviors.end());
 
-        std::unique_ptr<Goal> goal = _create(mob, entry.first.substr(prefix.size()), *entry.second);
+    for (const auto &[name, component]: behaviors) {
+        std::unique_ptr<Goal> goal = _create(mob, name, *component);
         if (goal != nullptr)
-            selector.addGoal((int32_t) numberOf(*entry.second, "priority", 0.0f), std::move(goal), entry.second);
+            selector.addGoal((int32_t) numberOf(*component, "priority", 0.0f), std::move(goal), component);
     }
 
-    if (mob.getComponent(HOME_COMPONENT) != nullptr && !mob.hasHome())
-        mob.setHomePosition(mob.getPosition());
-
-    if (mob.getComponent(OPEN_DOOR_ANNOTATION) != nullptr)
-        selector.addGoal(DOOR_GOAL_PRIORITY, std::make_unique<OpenDoorGoal>());
-
-    const json::Value *breakDoor = mob.getComponent(BREAK_DOOR_ANNOTATION);
-    if (breakDoor != nullptr) {
-        const float seconds = numberOf(*breakDoor, "break_time", BREAK_DOOR_DEFAULT_SECONDS);
-        selector.addGoal(DOOR_GOAL_PRIORITY, std::make_unique<BreakDoorGoal>(secondsToTicks(seconds)));
-    }
+    if (mob.getComponent(HOME_COMPONENT) != nullptr)
+        mob.settleHome();
 }
 
 std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::string &behavior,
@@ -904,14 +906,14 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
                 targetRange(mob, component), targetEntries(component),
                 (int32_t) numberOf(component, "scan_interval", (float) TARGET_SCAN_INTERVAL), targetSight(component));
 
-    if (behavior == "defend_village_target") {
-        std::vector<CompiledEntityFilter> filters;
-        for (NearestAttackableTargetGoal::Entry &entry: targetEntries(component))
-            filters.push_back(std::move(entry.mFilters));
+    if (behavior == "defend_village_target")
         return std::make_unique<DefendVillageTargetGoal>(
                 numberOf(component, "attack_chance", DEFEND_VILLAGE_DEFAULT_CHANCE), followRange(mob),
-                std::move(filters));
-    }
+                targetFilters(component));
+
+    if (behavior == "target_when_pushed")
+        return std::make_unique<TargetWhenPushedGoal>(numberOf(component, "percent_chance", PUSHED_DEFAULT_PERCENT),
+                                                      targetFilters(component));
 
     if (behavior == "owner_hurt_by_target")
         return std::make_unique<OwnerTargetGoal>(OwnerTargetGoal::Mode::OwnerHurtBy);
