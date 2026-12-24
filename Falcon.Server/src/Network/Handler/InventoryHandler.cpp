@@ -37,6 +37,7 @@
 #include "Network/Handler/NetworkHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Scripting/Content/CustomContentRegistry.h"
+#include "Protocol/Packets/ActorEventPacket.h"
 #include "Protocol/Packets/ContainerClosePacket.h"
 #include "Protocol/Packets/CraftingEventPacket.h"
 #include "Protocol/Packets/InventoryTransactionPacket.h"
@@ -942,6 +943,22 @@ bool InventoryHandler::interactWithEntity(ServerNetworkHandler &owner, ServerPla
     return true;
 }
 
+void InventoryHandler::useItemAsAttack(ServerNetworkHandler &owner, ServerPlayer &player) {
+    const ItemStack held = player.getInventory().getItemInHand();
+    const Item *itemType = held.isAir() || held.mDefinition == nullptr
+                                   ? nullptr
+                                   : VanillaItems::fromIdentifier(held.mDefinition->getIdentifier());
+    if (itemType == nullptr || !itemType->onUseAsAttack(owner, player, held))
+        return;
+
+    ActorEventPacket swing;
+    swing.mRuntimeActorId = player.getRuntimeId();
+    swing.mEventId = (uint8_t) EntityEventType::ArmSwing;
+    swing.mEventData = 0;
+    swing.mHasFirePosition = false;
+    owner.sendToActorViewers(player, swing, false);
+}
+
 void InventoryHandler::handleTransaction(ServerNetworkHandler &owner, ServerPlayer &player,
                                          const InventoryTransactionPacket &packet) {
     if (player.isDead() || player.isSpectator()) {
@@ -993,6 +1010,8 @@ void InventoryHandler::handleTransaction(ServerNetworkHandler &owner, ServerPlay
             owner._useHeldItem(player);
         } else if (packet.mActionType == 2) {
             BlockActionHandler::completeBreakingBlock(owner, player, packet.mBlockPosition);
+        } else if (packet.mActionType == 3) {
+            useItemAsAttack(owner, player);
         }
         return;
     }

@@ -11,6 +11,8 @@ class SpearItem : public Item {
 public:
     explicit SpearItem(const Item &base);
 
+    bool onUseAsAttack(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item) const override;
+
     bool onStartUsing(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item) const override;
 
     void onUsingTick(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
@@ -34,8 +36,6 @@ public:
     }
 
 private:
-    void stab(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item) const;
-
     float getJabDamage(const ItemStack &item) const;
 
     bool getLungeImpulse(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,

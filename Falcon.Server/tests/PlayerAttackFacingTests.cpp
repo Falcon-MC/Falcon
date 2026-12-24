@@ -1,10 +1,15 @@
+#include "Network/Handler/BadPacketHandler.h"
+#include "Network/Handler/InventoryHandler.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/Packets/InventoryTransactionPacket.h"
 #include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/ActorAttributes.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Item/EnchantmentData.h"
+#include "World/Item/ItemEnchantments.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
@@ -74,6 +79,47 @@ namespace {
                 "a hit without damage sounds like one that lands");
         owner.getNetworkHandler().setOutboundFilter(nullptr);
     }
+
+    // the attack button with a spear: a jab that hurts standing still, and the push and sound of Lunge
+    void jabWithSpear() {
+        ServerNetworkHandler owner("Jab", "", 1);
+        Level &level = owner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
+        level.setOwner(&owner);
+        level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+
+        auto *pig = dynamic_cast<MobActor *>(owner.spawnActor(level, "minecraft:pig", Vector3f(8.5f, 64.0f, 8.5f)));
+        require(pig != nullptr, "pig did not spawn");
+
+        const NetworkIdentifier id("jab", 100);
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 100).first->second;
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.moveToLevel(level);
+        player.setPosition(Vector3f(8.5f, 64.0f, 6.5f));
+        player.setRotation(Vector3f(34.0f, 0.0f, 0.0f));
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        ItemStack spear = owner.createItemStack("minecraft:iron_spear", 1);
+        ItemEnchantments::write(spear, {{EnchantmentIds::LUNGE, 3}});
+        player.getInventory().setItemInHand(spear);
+
+        InventoryTransactionPacket attack;
+        attack.mTransactionType = InventoryTransactionType::ItemUse;
+        attack.mActionType = 3;
+        attack.mBlockFace = 255;
+        attack.mHotbarSlot = player.getInventory().getSelectedSlot();
+        std::string reason;
+        require(!BadPacketHandler::inspect(player, attack, reason), "a jab in the air is a bad packet");
+
+        const float health = pig->getHealth();
+        InventoryHandler::handleTransaction(owner, player, attack);
+        require(pig->getHealth() < health, "the jab did not hurt");
+        // 0.5 and 0.4 a level, ahead
+        require(player.getMotion().z > 1.6f && player.getMotion().z < 1.8f, "lunge did not push the player");
+
+        // the spear is still cooling down
+        player.setMotion(Vector3f());
+        InventoryHandler::handleTransaction(owner, player, attack);
+        require(player.getMotion().z == 0.0f, "lunge pushed again during the cooldown");
+    }
 }
 
 int main() {
@@ -87,6 +133,7 @@ int main() {
         ServerPaths::setRoot(directory);
         EntityDefinitions::initialize();
         attackFromInsideBox();
+        jabWithSpear();
         std::cout << "player attack facing checks passed\n";
     } catch (const std::exception &error) {
         std::cout << error.what() << '\n';
