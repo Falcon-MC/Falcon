@@ -557,7 +557,7 @@ namespace {
         }
         // as the game does, any entity still loaded: a dying mob, a projectile or a dropped item too
         if (ServerActor *actor = api->host().getActor(uniqueId))
-            return api->makeActor(*actor);
+            return actor->isRemoved() ? JS_UNDEFINED : api->makeActor(*actor);
         if (ItemActor *item = api->host().getItemEntity(uniqueId))
             return api->makeEntity(*item);
         return JS_UNDEFINED;
@@ -1125,21 +1125,17 @@ JSValue ScriptApi::queryEntities(JSValueConst options, const Level *level, bool 
         area.mFarthest = farthest >= 1.0 ? (size_t) farthest : 0;
     }
 
-    JSAtom matchesAtom = JS_NewAtom(ctx, "matches");
     const auto matches = [&](Actor &candidate) {
         if (!hasOptions)
             return true;
         JSValue value = makeEntity(candidate);
-        JSValue matched = JS_Invoke(ctx, value, matchesAtom, 1, &options);
-        const bool keep = JS_ToBool(ctx, matched) == 1;
-        JS_FreeValue(ctx, matched);
+        const bool keep = queryAccepts(candidate, value, options);
         JS_FreeValue(ctx, value);
         return keep;
     };
     const ScriptActorActions::Scope scope = playersOnly ? ScriptActorActions::Scope::PlayersOnly
-                                                        : ScriptActorActions::Scope::Entities;
+                                                        : ScriptActorActions::Scope::EntitiesAndItems;
     const std::vector<Actor *> selected = ScriptActorActions::select(mHost, level, scope, area, matches);
-    JS_FreeAtom(ctx, matchesAtom);
 
     JSValue array = JS_NewArray(ctx);
     for (size_t i = 0; i < selected.size(); ++i)

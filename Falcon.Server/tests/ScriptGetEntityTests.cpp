@@ -12,6 +12,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -19,6 +20,18 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+// tick() returns at once while the server does not listen: the main thread task step of a tick, where a removed
+// entity leaves the world
+class ServerTickProbe {
+public:
+    static void runMainThreadTasks(ServerNetworkHandler &owner) {
+        std::vector<std::function<void()>> tasks;
+        tasks.swap(owner.mMainThreadTasks);
+        for (const std::function<void()> &task: tasks)
+            task();
+    }
+};
 
 namespace {
     void require(bool condition, const std::string &message) {
@@ -45,6 +58,38 @@ system.run(() => {
     console.warn("getEntity:item=" + (foundItem ? foundItem.typeId : "undefined")
         + ";dyingPig=" + (foundPig ? foundPig.typeId : "undefined")
         + ";missing=" + world.getEntity("-123456789"));
+});
+
+world.beforeEvents.entityRemove.subscribe((event) => {
+    console.warn("beforeRemove:" + event.removedEntity.typeId);
+});
+
+// a dropped item is an entity like another, and a removed entity is gone within the same callback
+system.run(() => {
+    const dimension = world.getDimension("overworld");
+    const at = { x: 8.5, y: 100, z: 8.5 };
+    dimension.spawnItem(new ItemStack("minecraft:dirt", 1), at);
+    dimension.spawnEntity("minecraft:cow", at);
+    const near = (options) => dimension.getEntities({ location: at, maxDistance: 1, ...options });
+    const types = (options) => near(options).map((entity) => entity.typeId).sort().join(",");
+    const inBlock = () => dimension.getEntitiesAtBlockLocation({ x: 8, y: 100, z: 8 }).length;
+    const inRay = () => dimension.getEntitiesFromRay({ x: 8.5, y: 100.1, z: 6.5 }, { x: 0, y: 0, z: 1 },
+                                                     { maxDistance: 4, ignoreBlockCollision: true }).length;
+    const report = [types(), types({ type: "minecraft:item" }), types({ type: "item" }),
+                    types({ excludeTypes: ["item"] }), inBlock(), inRay()];
+    const found = near();
+    for (const entity of found)
+        entity.remove();
+    report.push(found.map((entity) => entity.isValid).join(","), types(), inBlock(), inRay());
+    for (const entity of found) {
+        try {
+            entity.remove();
+            report.push("removed twice");
+        } catch (error) {
+            report.push(error.name);
+        }
+    }
+    console.warn("removeEntity:" + report.join("|") + ";");
 });
 )JS";
 
@@ -100,17 +145,28 @@ system.run(() => {
             for (int64_t tick = 0; tick < 3; ++tick)
                 engine.tick(tick);
 
-            std::string line;
-            for (int attempt = 0; attempt < 200 && line.empty(); ++attempt) {
-                BedrockLog::flush();
-                line = findLine(collect->messages(), "getEntity:");
-                if (line.empty())
-                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            }
+            const auto waitFor = [&collect](const std::string &needle) {
+                std::string line;
+                for (int attempt = 0; attempt < 200 && line.empty(); ++attempt) {
+                    BedrockLog::flush();
+                    line = findLine(collect->messages(), needle);
+                    if (line.empty())
+                        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                }
+                return line;
+            };
+            const std::string line = waitFor("getEntity:");
             require(!line.empty(), "the getEntity pack never reported");
             require(line.find("item=minecraft:item") != std::string::npos, "a dropped item was not found: " + line);
             require(line.find("dyingPig=minecraft:pig") != std::string::npos, "a dying pig was not found: " + line);
             require(line.find("missing=undefined") != std::string::npos, "an unknown id was found: " + line);
+
+            const std::string removal = waitFor("removeEntity:");
+            require(removal.find("removeEntity:minecraft:cow,minecraft:item|minecraft:item|minecraft:item|minecraft:cow"
+                                 "|2|2|false,false||0|0|InvalidEntityError|InvalidEntityError;") == 0,
+                    "the queries or the removal differ: " + removal);
+            ServerTickProbe::runMainThreadTasks(owner);
+            require(!waitFor("beforeRemove:minecraft:cow").empty(), "the remove event did not hand the cow out");
             engine.shutdown();
         }
         BedrockLog::removeEndPoint(collect);
