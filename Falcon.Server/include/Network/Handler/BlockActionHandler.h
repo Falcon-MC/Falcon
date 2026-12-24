@@ -57,6 +57,9 @@ public:
 
     static void broadcastBlockActorData(ServerNetworkHandler &owner, Level &level, const BlockActor &blockActor);
 
+    // a block changing there may decide where the player's next inputs take it
+    static bool isNearPlayer(const ServerPlayer &player, const Vector3f &position);
+
     static int32_t breakSpeedEventData(double speed);
 
     static void breakBlock(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position);

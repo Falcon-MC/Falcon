@@ -19,11 +19,11 @@ void PlayerTraversalSystem::tick(PlayerMovementContext &context) {
     auto &travel = context.travel;
 
     const ItemStack &boots = context.player.getInventory().getArmor(PlayerInventory::ARMOR_FEET);
-    const Block *inside = blockAt(context.level, state.start.x, state.start.y, state.start.z);
+    const Block *inside = blockAt(context.blocks, state.start.x, state.start.y, state.start.z);
     BlockTraversal traversal = inside == nullptr ? BlockTraversal::None : inside->getTraversal();
     if (traversal == BlockTraversal::None && context.player.hasSupportingBlock()) {
         const Vector3i &support = context.player.getSupportingBlock();
-        const Block *supporting = blockAt(context.level, (float) support.x, (float) support.y, (float) support.z);
+        const Block *supporting = blockAt(context.blocks, (float) support.x, (float) support.y, (float) support.z);
         if (supporting != nullptr && supporting->getTraversal() == BlockTraversal::Scaffolding)
             traversal = BlockTraversal::Scaffolding;
     }
@@ -48,7 +48,7 @@ void PlayerTraversalSystem::tick(PlayerMovementContext &context) {
     bool climbs = inside != nullptr && inside->isClimbable();
     bool holds = climbs;
     const BlockState *insideState =
-            context.level.peekBlockPtr((int32_t) std::floor(state.start.x), (int32_t) std::floor(state.start.y),
+            context.blocks.peekBlockPtr((int32_t) std::floor(state.start.x), (int32_t) std::floor(state.start.y),
                                        (int32_t) std::floor(state.start.z));
     if (const CustomBlockDefinition *custom =
                 insideState == nullptr ? nullptr : CustomContentRegistry::getInstance().findBlock(insideState->mName)) {

@@ -167,6 +167,8 @@ void SubChunkRequestHandler::handleRequest(ServerNetworkHandler &owner, ServerPl
             continue;
         }
 
+        // the answer shows the client the real blocks again
+        player.getShownBlocks().forgetSubChunk(ChunkStreamHandler::packChunk(chunkX, chunkZ), subChunkY);
         const int32_t baseY = LevelChunk::MIN_Y + index * 16;
         if (previous != chunk) {
             previous = chunk;
