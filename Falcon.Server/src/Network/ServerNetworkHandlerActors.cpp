@@ -84,12 +84,14 @@
 #include <entt/entity/registry.hpp>
 
 #include <algorithm>
+#include <array>
 #include "Network/Handler/ChunkStreamHandler.h"
 #include "World/Actor/Movement/MovementConstants.h"
 
 #include <cmath>
 #include <stdexcept>
 #include <limits>
+#include <optional>
 #include <utility>
 
 namespace {
@@ -1083,22 +1085,30 @@ void ServerNetworkHandler::removeActor(int64_t uniqueId) {
     _unregisterActor(uniqueId);
 }
 
+namespace {
+    // an actor goes out with its chunk: one in a chunk this client has not received floats in the void; and only
+    // chunks the server holds fully loaded hand out their actors
+    bool showsActorsOf(const ServerPlayer &player, Level &level, int32_t chunkX, int32_t chunkZ) {
+        return player.getSentChunks().count(ChunkStreamHandler::packChunk(chunkX, chunkZ)) != 0
+               && level.isChunkPopulated(chunkX, chunkZ);
+    }
+
+    // showsColumn(chunkX, chunkZ) answers showsActorsOf for the player
+    template<typename ShowsColumn>
+    bool isActorInView(const ServerPlayer &player, const Actor &actor, const ShowsColumn &showsColumn) {
+        if (!player.isSpawned() || !player.sharesLevelWith(actor))
+            return false;
+
+        const Vector3f position = actor.getPosition();
+        return ChunkStreamHandler::isInActorRange(player.getPosition(), position)
+               && showsColumn((int32_t) std::floor(position.x) >> 4, (int32_t) std::floor(position.z) >> 4);
+    }
+}
+
 bool ServerNetworkHandler::canPlayerSeeActor(ServerPlayer &player, const Actor &actor) {
-    if (!player.isSpawned() || !player.sharesLevelWith(actor))
-        return false;
-
-    const Vector3f position = actor.getPosition();
-    if (!ChunkStreamHandler::isInActorRange(player.getPosition(), position))
-        return false;
-
-    const int32_t chunkX = (int32_t) std::floor(position.x) >> 4;
-    const int32_t chunkZ = (int32_t) std::floor(position.z) >> 4;
-    // an actor goes out with its chunk: one in a chunk this client has not received floats in the void
-    if (player.getSentChunks().count(ChunkStreamHandler::packChunk(chunkX, chunkZ)) == 0)
-        return false;
-
-    // only chunks the server holds fully loaded hand out their actors
-    if (!getLevelFor(actor).isChunkPopulated(chunkX, chunkZ))
+    if (!isActorInView(player, actor, [&](int32_t chunkX, int32_t chunkZ) {
+            return showsActorsOf(player, getLevelFor(actor), chunkX, chunkZ);
+        }))
         return false;
 
     // a plugin draws it itself: never in a visible set, so no spawn, move or data of Falcon's goes out for it
@@ -1221,6 +1231,7 @@ void ServerNetworkHandler::broadcastActorSpawn(ServerActor &actor) {
 void ServerNetworkHandler::updateActorVisibility() {
     // every offset the range table holds fits in this many chunks
     static const int32_t RANGE_CHUNKS = 4;
+    static const int32_t WINDOW = 2 * RANGE_CHUNKS + 1;
     static std::vector<uint64_t> seenIds;
 
     mActorIndexDirty = true;
@@ -1232,11 +1243,30 @@ void ServerNetworkHandler::updateActorVisibility() {
         if (!player.isSpawned())
             continue;
 
+        const Vector3f position = player.getPosition();
+        const int32_t centreX = (int32_t) std::floor(position.x) >> 4;
+        const int32_t centreZ = (int32_t) std::floor(position.z) >> 4;
+        // each column around the player is looked up once, however many actors stand in it
+        std::array<std::optional<bool>, WINDOW * WINDOW> columns;
+        const auto showsColumn = [&](int32_t chunkX, int32_t chunkZ) {
+            const int32_t x = chunkX - centreX + RANGE_CHUNKS;
+            const int32_t z = chunkZ - centreZ + RANGE_CHUNKS;
+            if (x < 0 || x >= WINDOW || z < 0 || z >= WINDOW)
+                return showsActorsOf(player, getLevelFor(player), chunkX, chunkZ);
+            std::optional<bool> &shown = columns[(size_t) (x * WINDOW + z)];
+            if (!shown.has_value())
+                shown = showsActorsOf(player, getLevelFor(player), chunkX, chunkZ);
+            return *shown;
+        };
+        const auto sees = [&](const ServerActor &actor) {
+            return !actor.isDrawnByPlugin() && isActorInView(player, actor, showsColumn);
+        };
+
         std::unordered_set<uint64_t> &visible = player.getVisibleActors();
         const auto hideActorIfOutOfView = [&](ServerActor &actor) {
             // an autonomous actor stays known once sent, wherever it goes
             const bool kept = actor.isAutonomous() && player.sharesLevelWith(actor);
-            if ((actor.isAlive() || actor.isDead()) && (kept || canPlayerSeeActor(player, actor)))
+            if ((actor.isAlive() || actor.isDead()) && (kept || sees(actor)))
                 return;
             visible.erase(actor.getRuntimeId());
             _sendActorRemove(player, actor);
@@ -1267,9 +1297,6 @@ void ServerNetworkHandler::updateActorVisibility() {
                 continue;
         }
 
-        const Vector3f position = player.getPosition();
-        const int32_t centreX = (int32_t) std::floor(position.x) >> 4;
-        const int32_t centreZ = (int32_t) std::floor(position.z) >> 4;
         for (int32_t chunkX = centreX - RANGE_CHUNKS; chunkX <= centreX + RANGE_CHUNKS; chunkX++) {
             for (int32_t chunkZ = centreZ - RANGE_CHUNKS; chunkZ <= centreZ + RANGE_CHUNKS; chunkZ++) {
                 if (refreshItems)
@@ -1281,7 +1308,7 @@ void ServerNetworkHandler::updateActorVisibility() {
 
                 for (ServerActor *actor: bucket->second) {
                     if (actor == nullptr || !actor->isAlive() || visible.find(actor->getRuntimeId()) != visible.end()
-                        || !canPlayerSeeActor(player, *actor))
+                        || !sees(*actor))
                         continue;
 
                     visible.insert(actor->getRuntimeId());
