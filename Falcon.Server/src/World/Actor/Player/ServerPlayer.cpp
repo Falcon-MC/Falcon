@@ -2,6 +2,7 @@
 #include "World/Actor/Player/FogStack.h"
 #include "World/Actor/Player/PlayerInventoryComponent.h"
 #include "World/Actor/Component/BrushEffectsCooldownComponent.h"
+#include "World/Actor/Component/ControlSchemeComponent.h"
 #include "World/Actor/Component/DepenetrationComponent.h"
 #include "World/Actor/Component/ElytraFlightTimeTicksComponent.h"
 #include "World/Actor/Component/FallFlyTicksComponent.h"
@@ -41,6 +42,7 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/AnimatePacket.h"
 #include "Protocol/Packets/CameraInstructionPacket.h"
+#include "Protocol/Packets/ClientboundControlSchemeSetPacket.h"
 #include "Protocol/Packets/SetHudPacket.h"
 #include "Protocol/Packets/UpdateClientInputLocksPacket.h"
 #include "Protocol/Packets/ActorEventPacket.h"
@@ -346,12 +348,13 @@ void ServerPlayer::_copyComponentsTo(entt::handle destination) const {
     destination.emplace<MovementEffectsComponent>(source.get<MovementEffectsComponent>());
     destination.emplace<ScanForDolphinTimerComponent>(source.get<ScanForDolphinTimerComponent>());
     destination.emplace<FallFlyTicksComponent>(source.get<FallFlyTicksComponent>());
+    destination.emplace<ControlSchemeComponent>(source.get<ControlSchemeComponent>());
     copyOptional<ElytraFlightTimeTicksComponent>(source, destination);
     copyOptional<BrushEffectsCooldownComponent>(source, destination);
     copyOptional<GainedRaidOmenAtPositionComponent>(source, destination);
     copyOptional<TimerComponent>(source, destination);
-    copyFlags<IsShowingCreditsFlagComponent, PlayerIsSleepingFlagComponent, ServerPlayerTeleportingFlagComponent>(
-            source, destination);
+    copyFlags<IsShowingCreditsFlagComponent, PlayerIsSleepingFlagComponent, ServerPlayerTeleportingFlagComponent,
+              ControlSchemeSetByCommandComponent>(source, destination);
 }
 
 void ServerPlayer::_bindComponents() noexcept {
@@ -399,6 +402,7 @@ ServerPlayer::ServerPlayer(const NetworkIdentifier &id, uint64_t runtimeId, Pack
     entity.emplace<MovementEffectsComponent>();
     entity.emplace<ScanForDolphinTimerComponent>();
     entity.emplace<FallFlyTicksComponent>();
+    entity.emplace<ControlSchemeComponent>();
     ServerPlayer::_bindComponents();
     _updatePortalTimers();
     getEffects().setEventCallback([this](const MobEffectInstance &effect, MobEffectEvent event) {
@@ -1538,6 +1542,64 @@ void ServerPlayer::recordCamera(const CameraInstructionPacket &packet) {
         mCameraState.mPreset = presets[(size_t) preset].mIdentifier;
     if (packet.mHasClear && packet.mClear)
         mCameraState.mPreset = "minecraft:first_person";
+}
+
+int32_t ServerPlayer::getControlScheme() const {
+    return (int32_t) _entity().get<ControlSchemeComponent>().mScheme;
+}
+
+void ServerPlayer::setControlScheme(int32_t scheme) {
+    _entity().get<ControlSchemeComponent>().mScheme = (ControlScheme) scheme;
+}
+
+void ServerPlayer::_sendControlScheme(ControlScheme scheme) {
+    setControlScheme((int32_t) scheme);
+    if (mSender == nullptr)
+        return;
+
+    ClientboundControlSchemeSetPacket packet;
+    packet.mScheme = scheme;
+    mSender->sendPacketTo(mId, packet);
+}
+
+bool ServerPlayer::chooseControlScheme(ControlScheme scheme) {
+    const std::vector<ControlScheme> allowed = CameraPresetRegistry::controlSchemes(mCameraState.mPreset);
+    if (std::find(allowed.begin(), allowed.end(), scheme) == allowed.end())
+        return false;
+
+    setFlag<ControlSchemeSetByCommandComponent>(_entity(), true);
+    _sendControlScheme(scheme);
+    return true;
+}
+
+bool ServerPlayer::resetControlScheme() {
+    const std::vector<ControlScheme> allowed = CameraPresetRegistry::controlSchemes(mCameraState.mPreset);
+    if (allowed.empty())
+        return false;
+
+    setFlag<ControlSchemeSetByCommandComponent>(_entity(), false);
+    _sendControlScheme(allowed.front());
+    return true;
+}
+
+void ServerPlayer::followCameraControlScheme() {
+    const std::vector<ControlScheme> allowed = CameraPresetRegistry::controlSchemes(mCameraState.mPreset);
+    const ControlScheme current = (ControlScheme) getControlScheme();
+    ControlScheme next = ControlScheme::LockedPlayerRelativeStrafe;
+    if (!allowed.empty()) {
+        const bool kept = _entity().all_of<ControlSchemeSetByCommandComponent>()
+                          && std::find(allowed.begin(), allowed.end(), current) != allowed.end();
+        next = kept ? current : allowed.front();
+        if (!kept)
+            setFlag<ControlSchemeSetByCommandComponent>(_entity(), false);
+    }
+    if (next != current)
+        _sendControlScheme(next);
+}
+
+void ServerPlayer::dropCameraControlScheme() {
+    if ((ControlScheme) getControlScheme() != ControlScheme::LockedPlayerRelativeStrafe)
+        _sendControlScheme(ControlScheme::LockedPlayerRelativeStrafe);
 }
 
 int32_t ServerPlayer::takeDeathExperience(ServerNetworkHandler &owner) {

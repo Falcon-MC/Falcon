@@ -610,7 +610,7 @@ Matches Falcon state:
 | `ShieldFlickerComponent` | combat | the flicker of the shield of the wither, drawn with its overlay and swell [C] | the client draws it; the shield of a player has no component of its own: `ServerPlayer::tickShield` | not needed: drawing only |
 | `SpinAttackResultsComponent` | combat | per tick: the mobs in the box of the spin, one block larger than the player; the hits and the bounce read it [C] | `ServerPlayer::tickSpinAttack` lists them and hits them in one go | not needed: a list between two passes |
 | `ClientInputLockComponent` | input | the inputs /inputpermission locked, one bit per category, and what they come to: movement also locks the jump, the sneak, the mount and the dismount [C] | `ClientInputLockComponent`; the replay plays none of the walking, jumping and sneaking locked, the client alone minds the camera, the mount and the dismount | same name |
-| `ControlSchemeComponent` | input | the player's control scheme [N] | `ServerPlayer::mControlScheme` | to create |
+| `ControlSchemeComponent` | input | how the keys of a player move it under its camera: 0 to 4, sent to the client when it changes [C] | `ControlSchemeComponent`; `/camera`, `/controlscheme` and scripts set it | same name |
 | `PlayerActionComponent` | input | the player actions of this tick [N] | `PlayerAction` packet handling | to create |
 | `PlayerInputModeComponent` | input | the input mode [N] | `ServerPlayer::mInputState.mInputMode` | to create |
 | `ServerPlayerComponent` | kind | flag: server player [N] | every player here is a server one: `PlayerComponent` | not needed: the same entities as `PlayerComponent` |
@@ -644,7 +644,7 @@ Matches Falcon state:
 Nothing in Falcon yet:
 
 - **input**
-  - `ControlSchemeSetByCommandComponent`: flag: a command set the control scheme [N]. To create.
+  - `ControlSchemeSetByCommandComponent`: flag: /controlscheme chose the scheme: a new camera that allows it keeps it, another brings its own and removes the flag [C]. Same name.
   - `PlayerInteractionModelComponent`: the interaction model [N]. To create.
 
 - **network**

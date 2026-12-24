@@ -62,6 +62,7 @@ class CameraInstructionPacket;
 struct BrushEffectsCooldownComponent;
 struct FallFlyTicksComponent;
 struct ScanForDolphinTimerComponent;
+enum class ControlScheme;
 enum class MovementEffectType : int32_t;
 class SharedPacket;
 class ServerNetworkHandler;
@@ -523,14 +524,22 @@ public:
         return mAimAssist;
     }
 
-    // ControlSchemeComponent, LockedPlayerRelativeStrafe until set
-    int32_t getControlScheme() const {
-        return mControlScheme;
-    }
+    // LockedPlayerRelativeStrafe until set
+    int32_t getControlScheme() const;
 
-    void setControlScheme(int32_t scheme) {
-        mControlScheme = scheme;
-    }
+    void setControlScheme(int32_t scheme);
+
+    // /controlscheme set: false when the player's camera does not allow it
+    bool chooseControlScheme(ControlScheme scheme);
+
+    // /controlscheme clear: the scheme the player's camera brings, false without a camera
+    bool resetControlScheme();
+
+    // after /camera set: a scheme chosen by command stays while the camera allows it, else the camera brings its own
+    void followCameraControlScheme();
+
+    // after /camera clear
+    void dropCameraControlScheme();
 
     InputState &getInputState() {
         return mInputState;
@@ -1620,6 +1629,8 @@ private:
     bool mHasChunkPosition = false;
     SerializedSkin mSkin;
     std::vector<std::pair<int, std::shared_ptr<const SharedPacket>>> mListEntryPackets;
+    void _sendControlScheme(ControlScheme scheme);
+
     // a creative player crosses at once
     void _updatePortalTimers() {
         _setPortalTimers(PORTAL_COOLDOWN_TICKS, isCreative() ? 0 : PORTAL_WAIT_TICKS);
@@ -1642,7 +1653,6 @@ private:
     CameraState mCameraState;
     FogCommandComponent *mFog = nullptr;
     std::optional<AimAssistSettings> mAimAssist;
-    int32_t mControlScheme = 0;
     ChatStyle mChatStyle;
     bool mHasSimulatedVelocity = false;
     Vector3f mSimulatedVelocity;
