@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstdint>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -89,6 +90,14 @@ class Profiler {
 public:
     static const size_t MAX_SAMPLES = 24000;
 
+    Profiler() = default;
+
+    ~Profiler();
+
+    Profiler(const Profiler &) = delete;
+
+    Profiler &operator=(const Profiler &) = delete;
+
     bool isActive() const {
         return mActive;
     }
@@ -117,7 +126,19 @@ public:
     }
 
 private:
-    std::string _buildReport() const;
+    struct ReportSnapshot {
+        int64_t mStartTick = 0;
+        std::chrono::steady_clock::time_point mStartTime;
+        std::chrono::steady_clock::time_point mStopTime;
+        std::chrono::steady_clock::time_point mFirstSampleStart;
+        std::chrono::steady_clock::time_point mLastSampleStart;
+        std::vector<ProfilerTickSample> mSamples;
+        std::unordered_map<std::string, ProfilerPlayerStats> mPlayers;
+        WorldGenMetrics::Snapshot mMetricsStart;
+        WorldGenMetrics::Snapshot mMetricsEnd;
+    };
+
+    static std::string _buildReport(const ReportSnapshot &snapshot);
 
     bool mActive = false;
     bool mTickStarted = false;
@@ -136,4 +157,5 @@ private:
     std::vector<ProfilerTickSample> mSamples;
     std::unordered_map<std::string, ProfilerPlayerStats> mPlayers;
     WorldGenMetrics::Snapshot mMetricsStart;
+    std::thread mWriterThread;
 };
