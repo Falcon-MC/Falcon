@@ -1,12 +1,14 @@
 #pragma once
 
-#include "World/Level/Block/Block.h"
+#include "World/Level/Block/ColumnPlantBlock.h"
 
-class BambooBlock : public Block {
+class BambooBlock : public ColumnPlantBlock {
 public:
-    explicit BambooBlock(const Block &block) : Block(block) {}
+    explicit BambooBlock(const Block &block) : ColumnPlantBlock(block) {}
 
     static bool matches(const std::string &identifier);
+
+    bool canSurvive(Level &level, const Vector3i &position, const BlockState &state) const override;
 
     void onRandomTick(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                       const BlockState &state) const override;

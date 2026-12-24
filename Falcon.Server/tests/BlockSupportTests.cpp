@@ -11,6 +11,7 @@
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/Components/PlacementOrientation.h"
 #include "World/Level/Block/VanillaBlocks.h"
+#include "World/Level/BlockTickingQueue.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
@@ -55,6 +56,8 @@ namespace {
             // past the spawn protection
             player.setOp(true);
             player.getInventoryManager().attach(&player, &mOwner);
+            mLevel->setActiveColumns({BlockTickingQueue::column(1, 0), BlockTickingQueue::column(2, 0),
+                                      BlockTickingQueue::column(3, 0)});
             player.getInventory().setSelectedSlot(0);
             mPlayer = &player;
         }
@@ -75,6 +78,21 @@ namespace {
 
         void take(const Vector3i &position) {
             mLevel->setBlock(position, block("minecraft:air"), true);
+        }
+
+        void tick(int32_t ticks) {
+            for (int32_t tick = 0; tick < ticks; ++tick)
+                mLevel->tickBlockUpdates();
+        }
+
+        int32_t dropped(const char *identifier) {
+            int32_t count = 0;
+            for (const auto &item: mOwner.getItemEntities()) {
+                const ItemStack &stack = item->getItem();
+                if (!stack.isAir() && stack.mDefinition != nullptr && stack.mDefinition->getIdentifier() == identifier)
+                    count += stack.mCount;
+            }
+            return count;
         }
 
         // the item in hand used on a face of a block
@@ -152,6 +170,114 @@ namespace {
         arena.take(position);
     }
 
+    // small plants go with their soil
+    void plants(Arena &arena) {
+        struct Case {
+            const char *mName;
+            const char *mSoil;
+        };
+        const Case cases[] = {{"minecraft:poplar_sapling", "minecraft:grass_block"},
+                              {"minecraft:bush", "minecraft:dirt"},
+                              {"minecraft:firefly_bush", "minecraft:mud"},
+                              {"minecraft:sweet_berry_bush", "minecraft:podzol"},
+                              {"minecraft:short_dry_grass", "minecraft:red_sand"},
+                              {"minecraft:tall_dry_grass", "minecraft:orange_terracotta"},
+                              {"minecraft:crimson_fungus", "minecraft:crimson_nylium"},
+                              {"minecraft:warped_roots", "minecraft:soul_soil"},
+                              {"minecraft:nether_sprouts", "minecraft:warped_nylium"},
+                              {"minecraft:azalea", "minecraft:clay"},
+                              {"minecraft:mangrove_propagule", "minecraft:clay"},
+                              {"minecraft:leaf_litter", "minecraft:stone"},
+                              {"minecraft:sea_pickle", "minecraft:stone"}};
+        const Vector3i soil(20, 99, 4);
+        const Vector3i plant(20, 100, 4);
+        const Vector3i beside(21, 100, 4);
+        for (const Case &entry: cases) {
+            arena.set(soil, arena.block(entry.mSoil));
+            arena.set(plant, arena.block(entry.mName));
+            arena.set(beside, arena.block("minecraft:stone"));
+            arena.take(beside);
+            require(arena.at(plant).mName == entry.mName, std::string(entry.mName) + " fell from its own soil");
+            arena.take(soil);
+            require(arena.at(plant).mName == "minecraft:air", std::string(entry.mName) + " stayed without its soil");
+        }
+
+        const Vector3i log(24, 100, 5);
+        const Vector3i cocoa(24, 100, 4);
+        BlockState pod = arena.block("minecraft:cocoa");
+        pod.mStates.putInt("direction", 0);
+        arena.set(log, arena.block("minecraft:jungle_log"));
+        arena.set(cocoa, pod);
+        arena.take(Vector3i(24, 99, 4));
+        require(arena.at(cocoa).mName == "minecraft:cocoa", "a cocoa pod fell from its log");
+        arena.take(log);
+        require(arena.at(cocoa).mName == "minecraft:air", "a cocoa pod stayed without its log");
+
+        BlockState ripening = arena.block("minecraft:mangrove_propagule");
+        ripening.mStates.putByte("hanging", 1);
+        const Vector3i leaves(28, 101, 4);
+        const Vector3i propagule(28, 100, 4);
+        arena.set(leaves, arena.block("minecraft:mangrove_leaves"));
+        arena.set(propagule, ripening);
+        arena.take(Vector3i(28, 99, 4));
+        require(arena.at(propagule).mName == ripening.mName, "a hanging propagule fell from its leaves");
+        arena.take(leaves);
+        require(arena.at(propagule).mName == "minecraft:air", "a hanging propagule stayed without its leaves");
+    }
+
+    // the foot of a plant brings all of it down, a block a tick
+    void columns(Arena &arena) {
+        struct Case {
+            const char *mName;
+            const char *mFoot;
+            int32_t mStep;
+        };
+        const Case cases[] = {{"minecraft:bamboo", "minecraft:sand", 1},
+                              {"minecraft:kelp", "minecraft:gravel", 1},
+                              {"minecraft:twisting_vines", "minecraft:warped_nylium", 1},
+                              {"minecraft:chorus_plant", "minecraft:end_stone", 1},
+                              {"minecraft:weeping_vines", "minecraft:netherrack", -1},
+                              {"minecraft:cave_vines_body_with_berries", "minecraft:stone", -1}};
+        const int32_t length = 5;
+        int32_t x = 34;
+        for (const Case &entry: cases) {
+            const Vector3i foot(x += 2, 100, 4);
+            const auto part = [&](int32_t index) { return Vector3i(foot.x, foot.y + entry.mStep * index, foot.z); };
+            const bool kelp = entry.mName == std::string("minecraft:kelp");
+            arena.set(foot, arena.block(entry.mFoot));
+            for (int32_t index = 1; index <= length; ++index) {
+                arena.set(part(index), arena.block(entry.mName));
+                if (kelp)
+                    arena.mLevel->setBlockStateAtLayer(foot.x, part(index).y, foot.z, 1,
+                                                       arena.block("minecraft:water"));
+            }
+            arena.mLevel->updateAround(part(length + 1));
+            arena.tick(2);
+            require(arena.at(part(length)).mName == entry.mName, std::string(entry.mName) + " fell from its own foot");
+
+            arena.take(foot);
+            arena.tick(1);
+            require(arena.at(part(1)).mName != entry.mName && arena.at(part(length)).mName == entry.mName,
+                    std::string(entry.mName) + " does not fall a block a tick");
+            arena.tick(length);
+            for (int32_t index = 1; index <= length; ++index)
+                require(arena.at(part(index)).mName != entry.mName,
+                        std::string(entry.mName) + " stayed in the air at " + std::to_string(index));
+        }
+        require(arena.dropped("minecraft:bamboo") == length && arena.dropped("minecraft:kelp") == length
+                        && arena.dropped("minecraft:glow_berries") == length,
+                "a fallen plant did not drop each of its blocks");
+
+        const Vector3i stone(50, 100, 4);
+        const Vector3i flower(50, 101, 4);
+        arena.set(stone, arena.block("minecraft:end_stone"));
+        arena.set(flower, arena.block("minecraft:chorus_flower"));
+        arena.take(stone);
+        arena.tick(1);
+        require(arena.at(flower).mName == "minecraft:air" && arena.dropped("minecraft:chorus_flower") == 0,
+                "a chorus flower without support stayed or dropped");
+    }
+
     // against a wall the item gives the block that holds on to that wall
     void placedOnWalls(Arena &arena) {
         Vector3i wall(28, 100, 0);
@@ -193,6 +319,8 @@ int main() {
         Arena arena;
         attached(arena);
         heldByNothing(arena);
+        plants(arena);
+        columns(arena);
         placedOnWalls(arena);
     } catch (const std::exception &error) {
         std::cout << "Block support regression failed: " << error.what() << '\n';

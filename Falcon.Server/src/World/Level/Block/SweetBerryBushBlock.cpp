@@ -5,6 +5,7 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Item/VanillaItems.h"
 #include "World/Level/Block/BlockClassRegistry.h"
+#include "World/Level/Block/PlantBlock.h"
 #include "World/Level/Block/PlantGrowthHelpers.h"
 #include "World/Level/Block/Systems/BlockChangeSystem.h"
 #include "World/Level/Block/Systems/RandomTickSystem.h"
@@ -102,4 +103,9 @@ bool SweetBerryBushBlock::getDrops(const BlockState &state, const ItemStack &, i
         drops.push_back({"minecraft:sweet_berries",
                          growth - 1 + RandomTickSystem::nextInt(2) + RandomTickSystem::nextInt(fortune + 1)});
     return true;
+}
+
+bool SweetBerryBushBlock::canSurvive(Level &level, const Vector3i &position, const BlockState &state) const {
+    (void) state;
+    return PlantBlock::isSupported(level, position, PlantSupport::Dirt);
 }
