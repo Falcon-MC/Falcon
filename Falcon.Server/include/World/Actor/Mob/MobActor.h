@@ -823,6 +823,7 @@ public:
 protected:
     void _copyComponentsTo(entt::handle destination) const override;
     void _bindComponents() noexcept override;
+    void _appendDirtyData(EntityDataMap &metadata) const override;
 
     virtual void registerGoals(GoalSelector &goalSelector) {
         (void) goalSelector;
@@ -956,7 +957,6 @@ private:
     void _markComponentsChanged();
     ActorSize _resolveDefinitionSize(const ActorSize &fallback) const;
     void _appendBoxData(EntityDataMap &metadata, int32_t id) const;
-    void _appendDirtyData(EntityDataMap &metadata) const override;
 
     void _tickLifecycle(ServerNetworkHandler &owner);
 
