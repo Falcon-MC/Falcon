@@ -230,6 +230,8 @@ namespace {
             MobActor &mob = fixture.cube(Vector3f(0.5f, 66.0f, 0.5f));
             fixture.feed(mob, test.mBlock);
             require(archetypeOf(mob) == test.mArchetype, std::string(test.mBlock) + " archetype for the physics case");
+            // the move control goes with its group on the next tick, and what it asked for with it
+            mob.tick(fixture.mOwner);
             const PhysicsComponent physics = mob.getPhysics();
             require(physics.mDefinitionFriction && physics.mUniformAirDrag, "the cube moves by its attributes");
             approx(physics.mBounciness, test.mBounciness, "bounciness from the group");
@@ -247,6 +249,7 @@ namespace {
                 const std::string at = std::string(test.mArchetype) + " tick " + std::to_string(tick);
                 approx(mob.getPosition().y, expected.mY, at + " height");
                 approx(mob.getPosition().x, expected.mX, at + " distance");
+                approx(mob.getPosition().z, 0.5f, at + " drift");
                 approx(mob.getMotion().y, expected.mVelocityY, at + " vertical speed");
                 approx(mob.getMotion().x, expected.mVelocityX, at + " horizontal speed");
             }

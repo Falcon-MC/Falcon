@@ -850,7 +850,7 @@ namespace {
         frog.getNavigation().setOptions(PathOptions::read(frog));
         move.mSearchHeight = 3;
         move.mGoalRadius = 1.7f;
-        LayEggGoal frogspawn(move, "minecraft:frog_spawn", {"minecraft:water"}, 2, {}, {});
+        LayEggGoal frogspawn(move, "minecraft:frog_spawn", {"minecraft:water"}, 2, {}, {}, true, true);
         require(frogspawn.canUse(arena.mOwner, frog), "the underwater frog did not find the water surface");
         frogspawn.start(arena.mOwner, frog);
         frog.getNavigation().tick(arena.mOwner, frog);
@@ -1476,11 +1476,12 @@ namespace {
         move.mSearchRange = 2;
         move.mSearchHeight = 2;
         move.mGoalRadius = 1.7f;
-        LayEggGoal goal(move, "minecraft:frog_spawn", {"minecraft:water"}, 1, {}, {});
+        LayEggGoal goal(move, "minecraft:frog_spawn", {"minecraft:water"}, 1, {}, {}, true, true);
         require(goal.canUse(arena.mOwner, frog), "the frog did not find a source-water site");
         goal.start(arena.mOwner, frog);
         goal.tick(arena.mOwner, frog);
-        const Vector3i spawn(2, 100, 2);
+        // no path leads to the water it is in: the first block found next to it
+        const Vector3i spawn(2, 100, 3);
         require(arena.mLevel->getBlockState(spawn.x, spawn.y, spawn.z).mName == "minecraft:frog_spawn"
                         && arena.mLevel->isUpdateScheduled(spawn),
                 "the frog did not lay frogspawn and schedule its hatch");
