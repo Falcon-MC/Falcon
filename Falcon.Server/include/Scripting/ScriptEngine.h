@@ -258,7 +258,7 @@ public:
     void onEntityUpgrade(MobActor &entity, const std::string &upgradeId, const std::vector<std::string> &added,
                          const std::vector<std::string> &removed);
 
-    void onDataDrivenEntityTrigger(MobActor &entity, const std::string &eventId, const std::vector<std::string> &added,
+    void onDataDrivenEntityTrigger(Actor &entity, const std::string &eventId, const std::vector<std::string> &added,
                                    const std::vector<std::string> &removed);
 
     // game types as on the wire; scripts may pick another mode; true when cancelled

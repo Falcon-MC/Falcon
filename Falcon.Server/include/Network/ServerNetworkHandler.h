@@ -569,7 +569,8 @@ public:
 
     void syncPlayerProperties(ServerPlayer &player);
 
-    void queueActorCommand(ServerActor &actor, const std::string &command, bool useActorAsExecutor = false);
+    // run at the end of the tick by the actor, where it stood when it was queued
+    void queueActorCommand(Actor &actor, const std::string &command);
 
     void runQueuedActorCommands();
 

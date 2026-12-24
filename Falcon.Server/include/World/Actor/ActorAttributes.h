@@ -18,8 +18,9 @@ public:
 
     void set(const std::string &name, float value);
 
-    // new bounds, and a new value that is also the one it resets to
-    void define(const std::string &name, float minimum, float maximum, float value);
+    // new bounds, and a new value that is also the one it resets to; with keepsCurrent an attribute that is not full
+    // keeps the value it has, within the bounds
+    void define(const std::string &name, float minimum, float maximum, float value, bool keepsCurrent);
 
     void resetToDefault(const std::string &name);
 

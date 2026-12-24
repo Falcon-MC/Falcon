@@ -281,7 +281,8 @@ It stays in the classes, or leaves the registry.
   data in the game.
 - `PlayerInventoryComponent`: the inventory stays a `ServerPlayer` member.
 - `FishingHookStateComponent`: back into `FishingHookActor`; the game has only `FishingHookFlagComponent`.
-- `MobDefinitionComponent`: the definition state (component groups, active components) stays in `MobActor`.
+- `MobDefinitionComponent`: the definition state (component groups, active components) stays in `MobActor`; a player's is
+  `PlayerDefinition`.
 - `PostMoveMobAiRequestComponent`: Falcon's scheduling, gone once the passes follow the game's order.
 - `ArrowFlagComponent`, `ThrownProjectileActorFlagComponent`: `ProjectileFlagComponent` and the classes.
 - In `ActorCombatComponent`: `mNoDamageTicks`, `mSpawnInvulnerabilityTicks`, `mLastDamageAmount`, the four knockback
@@ -679,7 +680,7 @@ Matches Falcon state:
 | `DwellerComponent` | ai | `minecraft:dweller` [J] | `MobActor::mDweller` (`MobDweller`) | replace `MobDweller` |
 | `EconomyTradeableComponent` | ai | `minecraft:economy_trade_table` [J] | `MobActor::mEconomy` (`MobEconomy`) | replace `MobEconomy` |
 | `EntitySensorComponent` | ai | `minecraft:entity_sensor` [J] | `MobSensorStateComponent::mEntityCooldowns`, `mTargetOutsideRange`, `mTargetSeenInsideRange` | rename from `MobSensorStateComponent` |
-| `EnvironmentSensorComponent` | ai | `minecraft:environment_sensor` [J] | environment sensor of `MobActor` | to create |
+| `EnvironmentSensorComponent` | ai | `minecraft:environment_sensor` [J] | environment sensor of `MobActor` and of `ServerPlayer::tickDefinition` | to create |
 | `EquipItemComponent` | ai | `minecraft:equip_item` [J] | `PickupItemsGoal` and equipment code | to create |
 | `ExecuteEntityEventRequestComponent` | ai | request: run an entity event [N] | event triggers of `MobActor` | to create |
 | `HeartbeatServerComponent` | ai | `minecraft:heartbeat` [J] | the definition's Heartbeat field | to create |
@@ -694,7 +695,7 @@ Matches Falcon state:
 | `OpenDoorAnnotationComponent` | ai | `minecraft:annotation.open_door` [J] | door goals | to create |
 | `PersistentComponent` | ai | `minecraft:persistent` [J] | `ServerActor::mPersistent` | to create |
 | `RaidBossComponent` | ai | the raid boss bar [N] | raids | to create |
-| `RaidTriggerComponent` | ai | `minecraft:raid_trigger` [J] | `ServerPlayer::mRaidState` | to create |
+| `RaidTriggerComponent` | ai | `minecraft:raid_trigger` [J] | the active component of `ServerPlayer::getDefinition`, read by `PlayerRaidState` | to create |
 | `RemoveInPeacefulFlagComponent` | ai | flag: removed in peaceful [N] | `MobActor::shouldRemoveInPeaceful` | to create |
 | `SchedulerComponent` | ai | `minecraft:scheduler` [J] | `MobSchedulerComponent` (`mSource`, `mScheduledEvent`) | rename from `MobSchedulerComponent` |
 | `SetHomePositionRequestComponent` | ai | per tick: set the home; removed at the end of the tick [C] | `MobActor::mHomePosition` | to create |
@@ -707,7 +708,7 @@ Matches Falcon state:
 | `TameableComponent` | ai | `minecraft:tameable`: the chance and the items, copied from the definition [C] | read in the definition by `MobActor::_tryTame`; the owner is synched actor data | not needed: it holds nothing that changes |
 | `TargetNearbyComponent` | ai | `minecraft:target_nearby_sensor` [J] | the definition's `TargetNearbySensor` field, `MobActor::mTargetAcquired`, `mTargetEscaped` | to create |
 | `TeleportComponent` | ai | `minecraft:teleport` [J] | `MobTeleportStateComponent` | rename from `MobTeleportStateComponent` |
-| `TimerComponent` | ai | `minecraft:timer` [J] | `MobTimerComponent` (`mSource`, `mStamp`, `mExecuted`, `mLoaded`) | rename from `MobTimerComponent` |
+| `TimerComponent` | ai | `minecraft:timer` [J] | `TimerComponent` (`mSource`, `mStamp`, `mExecuted`, `mLoaded`) on mobs and players, run by `DefinitionTimer` | same name |
 | `TradeResupplyComponent` | ai | trade resupply [N] | `MobEconomy` | to create |
 | `TrailComponent` | ai | `minecraft:trail` [J] | `MobActor::mTrail` (`MobTrail`) | replace `MobTrail` |
 | `TransformationComponent` | ai | `minecraft:transformation` [J] | `MobActor::mTransformationTicks`, `mTransformed` | to create |

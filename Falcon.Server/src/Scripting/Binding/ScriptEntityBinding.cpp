@@ -3,6 +3,7 @@
 #include "Protocol/Packets/PlayerUpdateEntityOverridesPacket.h"
 
 #include "World/Actor/AI/Control/LookControl.h"
+#include "World/Actor/ActorPropertyStore.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/MobEffect.h"
 #include "World/Actor/Misc/ItemActor.h"
@@ -16,6 +17,7 @@
 #include "World/Actor/VanillaActorTable.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
+#include "World/Actor/Definition/EntityEvents.h"
 #include "World/Level/Block/BlockData.h"
 #include "World/Level/Block/BlockTags.h"
 #include "World/Level/Level.h"
@@ -72,10 +74,8 @@ namespace {
         return nullptr;
     }
 
-    using EntityPropertyStore = ScriptActorActions::PropertyStore;
-
-    EntityPropertyStore propertiesOf(const EntityTarget &target) {
-        return ScriptActorActions::properties(*target.mActor);
+    ActorPropertyStore propertiesOf(const EntityTarget &target) {
+        return ActorPropertyStore::of(*target.mActor);
     }
 
     void syncProperties(const EntityTarget &target) {
@@ -173,7 +173,7 @@ namespace {
                 const std::string id = toString(ctx, idValue);
                 const bool exclude = JS_ToBool(ctx, excludeValue) == 1;
 
-                const EntityPropertyStore store = propertiesOf(target);
+                const ActorPropertyStore store = propertiesOf(target);
                 const ActorPropertyDescription *descriptor = store.mValues == nullptr ? nullptr : store.find(id);
                 bool found = descriptor != nullptr;
                 if (found && !JS_IsUndefined(wanted)) {
@@ -716,9 +716,7 @@ namespace {
         const EntityTarget target = entityOf(ctx, thisVal);
         if (argc < 1)
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
-        MobActor *mob = dynamic_cast<MobActor *>(target.mActor);
-        if (mob != nullptr)
-            mob->fireEvent(target.mApi->host(), toString(ctx, argv[0]));
+        EntityEvents::fire(target.mApi->host(), *target.mActor, toString(ctx, argv[0]));
         return JS_UNDEFINED;
     }
 
@@ -1276,7 +1274,7 @@ namespace {
 
     JSValue entityGetProperty(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
         const EntityTarget target = entityOf(ctx, thisVal);
-        const EntityPropertyStore store = propertiesOf(target);
+        const ActorPropertyStore store = propertiesOf(target);
         if (argc < 1 || store.mValues == nullptr)
             return JS_UNDEFINED;
 
@@ -1304,7 +1302,7 @@ namespace {
 
     JSValue entityResetProperty(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
         const EntityTarget target = entityOf(ctx, thisVal);
-        const EntityPropertyStore store = propertiesOf(target);
+        const ActorPropertyStore store = propertiesOf(target);
         if (argc < 1 || store.mValues == nullptr)
             return JS_UNDEFINED;
 
@@ -1336,7 +1334,7 @@ namespace {
         const EntityTarget target = entityOf(ctx, thisVal);
         if (argc < 2 || !JS_IsString(argv[0]) || !(JS_IsNumber(argv[1]) || JS_IsBool(argv[1]) || JS_IsString(argv[1])))
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
-        const EntityPropertyStore store = propertiesOf(target);
+        const ActorPropertyStore store = propertiesOf(target);
         if (store.mValues == nullptr)
             return JS_UNDEFINED;
 

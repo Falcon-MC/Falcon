@@ -40,6 +40,7 @@
 #include "World/Actor/Player/PlayerAcknowledgements.h"
 #include "Server/Debug/DebugHud.h"
 #include "World/Actor/Player/PlayerBossBars.h"
+#include "World/Actor/Player/PlayerDefinition.h"
 #include "World/Actor/Player/PlayerRaidState.h"
 #include "World/Actor/Player/SimulatedPlayerController.h"
 #include "World/Actor/Movement/MovementConstants.h"
@@ -801,8 +802,19 @@ public:
         return mPropertyComponent->mValues;
     }
 
-    // the attributes a player starts with, as a behavior pack's player.json sets them
-    static ActorAttributes createDefinitionAttributes();
+    const PlayerDefinition &getDefinition() const {
+        return mDefinition;
+    }
+
+    void addComponentGroup(const std::string &group);
+
+    void removeComponentGroup(const std::string &group);
+
+    // the attributes a player starts with, as its definition sets them
+    void initializeAttributes();
+
+    // the components of its definition that act by themselves
+    void tickDefinition(ServerNetworkHandler &owner);
 
     // a behavior pack's player.json replaces the vanilla properties
     static const std::vector<ActorPropertyDescription> *getPropertySchema();
@@ -1657,6 +1669,9 @@ private:
     InventoryManager mInventoryManager;
     PacketSender *mSender;
     bool mEffectsNetworkReady = false;
+    PlayerDefinition mDefinition;
+    // false until the spawn event of a player with no save
+    bool mDefinitionStarted = false;
     PlayerRaidState mRaidState;
     PlayerBossBars mBossBars;
     UnlockedRecipesServerComponent *mUnlockedRecipes = nullptr;

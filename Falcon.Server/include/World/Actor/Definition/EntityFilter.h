@@ -6,8 +6,6 @@
 #include <string>
 
 class Actor;
-class MobActor;
-class ServerActor;
 class ServerNetworkHandler;
 class ActorDamageSource;
 
@@ -40,14 +38,13 @@ public:
 
     static void compilePackDefinition(const json::Value &definition);
 
-    static bool test(const Group &filter, ServerNetworkHandler &owner, const ServerActor &self,
+    static bool test(const Group &filter, ServerNetworkHandler &owner, const Actor &self,
                      const Actor *other = nullptr);
 
     // a filter outside the compiled definitions is compiled again on every call
-    static bool test(const json::Value &filter, ServerNetworkHandler &owner, const ServerActor &self,
+    static bool test(const json::Value &filter, ServerNetworkHandler &owner, const Actor &self,
                      const Actor *other = nullptr);
 
-    // a player is only of the player family
     static bool hasFamily(const Actor &actor, const std::string &family);
 };
 

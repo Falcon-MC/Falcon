@@ -1791,13 +1791,13 @@ void ScriptEngine::onEntityTamed(Actor &entity, Actor &tamer) {
     });
 }
 
-void ScriptEngine::onDataDrivenEntityTrigger(MobActor &entity, const std::string &eventId,
+void ScriptEngine::onDataDrivenEntityTrigger(Actor &entity, const std::string &eventId,
                                              const std::vector<std::string> &added,
                                              const std::vector<std::string> &removed) {
     _emit("after.dataDrivenEntityTrigger", "WorldAfterEvents.dataDrivenEntityTrigger", false,
           [&](ScriptApi &api, JSValue event) {
               JSContext *ctx = api.context();
-              JS_SetPropertyStr(ctx, event, "entity", api.makeActor(entity));
+              JS_SetPropertyStr(ctx, event, "entity", api.makeEntity(entity));
               JS_SetPropertyStr(ctx, event, "eventId", string(ctx, eventId));
               JS_SetPropertyStr(ctx, event, "getModifiers", api.makeModifiersGetter(added, removed));
           });

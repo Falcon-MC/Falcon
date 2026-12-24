@@ -388,8 +388,6 @@ public:
 
     void initializeProperties();
 
-    bool assignProperty(const ActorPropertyDescription &descriptor, const json::Value &value);
-
     ActorPropertyValues &getPropertyValues() {
         return mPropertyComponent->mValues;
     }

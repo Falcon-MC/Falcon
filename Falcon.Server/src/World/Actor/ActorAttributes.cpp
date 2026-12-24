@@ -78,16 +78,20 @@ void ActorAttributes::set(const std::string &name, float value) {
     }
 }
 
-void ActorAttributes::define(const std::string &name, float minimum, float maximum, float value) {
+void ActorAttributes::define(const std::string &name, float minimum, float maximum, float value, bool keepsCurrent) {
     for (AttributeData &attribute: mAttributes) {
         if (attribute.mName != name)
             continue;
 
         maximum = std::max(minimum, maximum);
         value = std::clamp(value, minimum, maximum);
+        const bool full = attribute.mValue == attribute.mMaximum;
+        const float current = (full || !keepsCurrent) && value != attribute.mDefaultValue ? value : attribute.mValue;
+        // what a health boost adds stays over the new maximum
+        const float boosted = maximum + (attribute.mMaximum - attribute.mDefaultMaximum);
         _assign(attribute.mMinimum, minimum);
-        _assign(attribute.mMaximum, maximum);
-        _assign(attribute.mValue, value);
+        _assign(attribute.mMaximum, boosted);
+        _assign(attribute.mValue, std::clamp(current, minimum, boosted));
         _assign(attribute.mDefaultMinimum, minimum);
         _assign(attribute.mDefaultMaximum, maximum);
         _assign(attribute.mDefaultValue, value);
