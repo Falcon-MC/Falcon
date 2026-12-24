@@ -1360,6 +1360,42 @@ namespace {
         require(closeTo(zombie.getMotion().x, 0.4f), "the horizontal push changed");
     }
 
+    void gravityFollowsTheDefinition(const std::filesystem::path &directory) {
+        const auto packRoot = directory / "gravity-pack";
+        std::filesystem::create_directories(packRoot / "entities");
+        std::ofstream(packRoot / "entities" / "floating.json") << R"({
+            "minecraft:entity": {
+                "description": {"identifier": "test:floating"},
+                "component_groups": {"heavy": {"minecraft:physics": {}}},
+                "components": {"minecraft:physics": {"has_gravity": false}}
+            }
+        })";
+        Arena arena(directory);
+        BehaviorPack pack;
+        pack.mPath = packRoot.string();
+        EntityDefinitions::loadPacks({pack});
+        require(EntityDefinitions::find("test:floating") != nullptr, "the gravity test pack did not load");
+
+        CowActor cow(501, "test:floating");
+        cow.getAttributes() = ActorAttributes::createActorDefaults();
+        cow.setPosition(Vector3f(2.5f, 110.0f, 2.5f));
+        cow.moveToLevel(*arena.mLevel);
+        for (int tick = 0; tick < 20; ++tick)
+            cow.tickMovement(arena.mOwner);
+        require(closeTo(cow.getPosition().y, 110.0f), "an entity without gravity fell");
+        cow.addComponentGroup("heavy");
+        cow.tickMovement(arena.mOwner);
+        cow.tickMovement(arena.mOwner);
+        require(cow.getPosition().y < 110.0f, "a group giving gravity back did not make the entity fall");
+
+        MobActor &cod = arena.spawn("minecraft:cod", Vector3f(0.5f, 110.0f, 0.5f));
+        cod.setMotion(Vector3f(0.0f, 0.0f, 0.0f));
+        for (int tick = 0; tick < 5; ++tick)
+            cod.tickMovement(arena.mOwner);
+        require(cod.getPosition().y < 110.0f, "a fish out of the water floats in the air");
+        EntityDefinitions::loadPacks({});
+    }
+
     void entitySpawnCountdownFollowsTheActor(const std::filesystem::path &directory) {
         const auto packRoot = directory / "spawner-pack";
         std::filesystem::create_directories(packRoot / "entities");
@@ -1557,6 +1593,7 @@ int main() {
         mobKnockbackLift(directory);
         snifferContinuesAfterComponentChange(directory);
         breedablePackRules(directory);
+        gravityFollowsTheDefinition(directory);
         entitySpawnCountdownFollowsTheActor(directory);
         std::cout << "mob component checks passed\n";
     } catch (const std::exception &error) {

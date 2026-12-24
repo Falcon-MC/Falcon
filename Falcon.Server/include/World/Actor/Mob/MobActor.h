@@ -110,6 +110,9 @@ public:
 
     PhysicsComponent getPhysics() const override;
 
+    // minecraft:physics has_gravity
+    bool hasGravity() const override;
+
     // minecraft:mob_effect_immunity refuses the effects it lists
     bool canBeAffected(MobEffectId id) const override;
 
@@ -779,6 +782,7 @@ private:
 
     // read by getPhysics() every tick: resolved once per component change
     struct DefinitionPhysics {
+        bool mHasGravity = true;
         bool mHasCollision = true;
         bool mSwims = false;
         bool mWalks = true;
