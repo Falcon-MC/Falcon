@@ -13,6 +13,7 @@
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Mob/Neutral/WolfActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Actor/RideSystem.h"
 #include "World/Item/MobBucket.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
@@ -284,11 +285,40 @@ namespace {
         require(puppy->getColor() == ORANGE, "red and yellow collars did not mix into orange");
     }
 
+    void setTemper(MobActor &mob, int32_t temper) {
+        Tag data = mob.saveNbt();
+        data.putInt("Temper", temper);
+        mob.loadNbt(data);
+    }
+
+    // a rider stays three seconds on a wild horse: a temper of 0 always throws it off, one of 100 always keeps it
+    void horseTaming() {
+        Arena arena;
+        ServerPlayer &player = arena.player(7361);
+        MobActor &horse = arena.spawn("minecraft:horse", "minecraft:spawn_adult");
+        setTemper(horse, 0);
+        require(RideSystem::mount(arena.mOwner, player, horse, true), "the player did not mount the wild horse");
+        for (int tick = 0; tick < 59; ++tick)
+            horse.tick(arena.mOwner);
+        require(player.isRiding(), "the horse made up its mind too early");
+        horse.tick(arena.mOwner);
+        require(!player.isRiding() && !horse.isTamed() && horse.saveNbt().getInt("Temper", 0) == 5,
+                "a wild horse did not throw its rider off, or did not get calmer");
+        require(horse.getFlags().get(ActorFlag::Rearing), "the horse did not rear");
+
+        setTemper(horse, 100);
+        require(RideSystem::mount(arena.mOwner, player, horse, true), "the player did not mount again");
+        for (int tick = 0; tick < 60; ++tick)
+            horse.tick(arena.mOwner);
+        require(player.isRiding() && horse.isTamed() && horse.isOwnedBy(player), "a calm horse was not tamed");
+    }
+
     // one click does one thing: wheat heals a hurt horse, and only adds temper to a healthy one
     void horseFeeding() {
         Arena arena;
         ServerPlayer &player = arena.player(7351);
         MobActor &horse = arena.spawn("minecraft:horse", "minecraft:spawn_adult");
+        setTemper(horse, 0);
         const float max = horse.getMaxHealth();
         horse.setHealth(max - 5.0f);
         arena.hold(player, "minecraft:wheat", 2);
@@ -575,6 +605,7 @@ int main() {
         wolfHealing();
         wolfBreeding();
         horseFeeding();
+        horseTaming();
         horseAndDonkeyHaveMule();
         foalGrowth();
         axolotlInABucket();

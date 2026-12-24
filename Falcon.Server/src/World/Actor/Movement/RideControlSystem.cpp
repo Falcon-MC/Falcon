@@ -285,19 +285,22 @@ bool RideControlSystem::_holdsControlItem(const MobActor &mob, const ServerPlaye
 }
 
 void RideControlSystem::_tickTimers(ServerNetworkHandler &owner, MobActor &mob) {
+    // each one runs under its flag: a mob without them asks the registry nothing
+    const ActorFlags &flags = mob.getFlags();
     const entt::handle entity = mob._entity();
-    auto *cooldown = entity.try_get<DashCooldownTimerComponent>();
+    auto *cooldown =
+            flags.get(ActorFlag::HasDashCooldown) ? entity.try_get<DashCooldownTimerComponent>() : nullptr;
     if (cooldown != nullptr && --cooldown->mTicks <= 0) {
         entity.remove<DashCooldownTimerComponent>();
         setRideFlag(owner, mob, ActorFlag::HasDashCooldown, false);
         owner.playLevelSound(owner.getLevelFor(mob), "dash_ready", mob.getPosition(), mob.getIdentifier());
     }
 
-    auto *stand = entity.try_get<HorseStandCounterComponent>();
+    auto *stand = flags.get(ActorFlag::Rearing) ? entity.try_get<HorseStandCounterComponent>() : nullptr;
     if (stand != nullptr && stand->mTicks++ >= REARING_TICKS)
         stopRearing(mob);
 
-    auto *boost = entity.try_get<BoostableComponent>();
+    auto *boost = flags.get(ActorFlag::Sprinting) ? entity.try_get<BoostableComponent>() : nullptr;
     if (boost != nullptr && boost->mTicks++ >= boost->mDuration) {
         entity.remove<BoostableComponent>();
         setRideFlag(owner, mob, ActorFlag::Sprinting, false);

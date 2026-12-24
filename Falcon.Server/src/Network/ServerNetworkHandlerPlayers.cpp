@@ -1,6 +1,7 @@
 #include "Network/ServerNetworkHandler.h"
 
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Actor/RideSystem.h"
 #include "World/Inventory/PlayerInventory.h"
 #include "Network/Handler/ChunkStreamHandler.h"
 #include "Network/Handler/InventoryHandler.h"
@@ -49,6 +50,7 @@ void ServerNetworkHandler::_sendPlayerSpawn(ServerPlayer &viewer, ServerPlayer &
     add.mHand = inventory.getItemInHand();
     add.mGameType = target.getGameType();
     add.mMetadata = _buildPlayerData(target);
+    RideSystem::appendSeatData(*this, target, add.mMetadata);
     add.mProperties = target.getNetworkProperties();
     add.mAbilities = LoginHandler::buildAbilities(*this, target);
     add.mBuildPlatform = target.getBuildPlatform();

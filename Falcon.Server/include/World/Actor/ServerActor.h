@@ -8,6 +8,7 @@
 #include "World/Actor/ActorPropertySchema.h"
 #include "World/Actor/ActorSize.h"
 #include "World/Actor/ActorDamageSource.h"
+#include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Movement/PhysicsComponent.h"
 #include "World/Actor/Projectile/ProjectileComponent.h"
 #include "Core/Math/Vector3f.h"
@@ -124,6 +125,13 @@ public:
         (void) index;
         (void) passengerCount;
         return getSeatOffset();
+    }
+
+    // what the definition says of that seat, null when it has none
+    virtual const EntityDefinitions::Rideable::Seat *getSeat(size_t index, size_t passengerCount) const {
+        (void) index;
+        (void) passengerCount;
+        return nullptr;
     }
 
     virtual Vector3f getDismountPosition(size_t index, size_t passengerCount) const {

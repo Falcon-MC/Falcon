@@ -195,38 +195,32 @@ ActorSize BoatActor::getSize() const {
     return nominalSizeOr({WIDTH, HEIGHT});
 }
 
-// the seats of the can_ride group the spawn event adds by variant; a sunk boat has none
+const EntityDefinitions::Rideable *BoatActor::_rideable() const {
+    const json::Value *source = groupComponent(
+            getTypeId(), mVariant == RAFT_VARIANT ? "minecraft:can_ride_bamboo" : "minecraft:can_ride_default", RIDEABLE);
+    if (source != mRideableSource) {
+        mRideableSource = source;
+        mRideable = source == nullptr ? nullptr : EntityDefinitions::compileRideable(*source);
+    }
+    return mRideable.get();
+}
+
+// a sunk boat has no seat
 size_t BoatActor::_seatCount() const {
     if (mWater == Water::Sunk)
         return 0;
-    const json::Value *rideable = groupComponent(
-            getTypeId(), mVariant == RAFT_VARIANT ? "minecraft:can_ride_bamboo" : "minecraft:can_ride_default", RIDEABLE);
-    return (size_t) std::max(0.0f, numberIn(rideable, "seat_count", 1.0f));
+    const auto *rideable = _rideable();
+    return rideable == nullptr ? 1 : rideable->mSeatCount;
+}
+
+const EntityDefinitions::Rideable::Seat *BoatActor::getSeat(size_t index, size_t passengerCount) const {
+    const auto *rideable = _rideable();
+    return rideable == nullptr ? nullptr : rideable->seatFor(index, passengerCount);
 }
 
 Vector3f BoatActor::getSeatOffset(size_t index, size_t passengerCount) const {
-    const json::Value *rideable = groupComponent(
-            getTypeId(), mVariant == RAFT_VARIANT ? "minecraft:can_ride_bamboo" : "minecraft:can_ride_default", RIDEABLE);
-    const json::Value *seats = rideable == nullptr ? nullptr : rideable->get("seats");
-    if (seats == nullptr || !seats->isArray())
-        return ServerActor::getSeatOffset(index, passengerCount);
-
-    size_t applicable = 0;
-    for (const std::unique_ptr<json::Value> &seat: seats->mArray) {
-        const int32_t minimum = (int32_t) numberIn(seat.get(), "min_rider_count", 0.0f);
-        const int32_t maximum = (int32_t) numberIn(seat.get(), "max_rider_count", (float) passengerCount);
-        if ((int32_t) passengerCount < minimum || (int32_t) passengerCount > maximum)
-            continue;
-        if (applicable++ != index)
-            continue;
-
-        const json::Value *position = seat->get("position");
-        if (position == nullptr || !position->isArray() || position->mArray.size() < 3)
-            break;
-        return Vector3f((float) position->mArray[0]->number(0.0), (float) position->mArray[1]->number(0.0),
-                        (float) position->mArray[2]->number(0.0));
-    }
-    return ServerActor::getSeatOffset(index, passengerCount);
+    const auto *seat = getSeat(index, passengerCount);
+    return seat == nullptr || !seat->mPosition ? ServerActor::getSeatOffset(index, passengerCount) : *seat->mPosition;
 }
 
 bool BoatActor::_canSeat(float riderWidth) const {
@@ -650,7 +644,7 @@ void BoatActor::_pullInMobs(ServerNetworkHandler &owner) {
         if (rider != nullptr || mob == nullptr || !mob->isAlive() || mob->isRiding() || mob->hasPassengers()
             || &owner.getLevelFor(*mob) != &level || !_canSeat(mob->getSize().mWidth))
             return;
-        if (ActorPushSystem::boundingBoxOf(*mob).intersectsWith(reach))
+        if (RideSystem::climbsIn(*mob, *this, ActorPushSystem::boundingBoxOf(*mob).intersectsWith(reach)))
             rider = mob;
     });
     if (rider != nullptr)

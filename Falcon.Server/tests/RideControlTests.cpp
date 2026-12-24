@@ -130,6 +130,7 @@ public:
 
     static void boost(MobActor &mob, int32_t duration, float multiplier) {
         mob._entity().emplace_or_replace<BoostableComponent>(0, duration, multiplier);
+        mob.getFlags().set(ActorFlag::Sprinting, true);
     }
 
     static int32_t boostTicks(const MobActor &mob) {
@@ -319,6 +320,44 @@ namespace {
         RideSystem::dismount(owner, two, false);
         require(mount.hasComponentGroup("left"), "the active layout did not fire its exit event");
         near(two.getPosition().y, 72.0f, "top-center dismount did not use scaled height");
+    }
+
+    // a seat that limits its rider turns a mob with the vehicle, and says so in the rider's data
+    void checkSeatRotation() {
+        ServerNetworkHandler owner("Seat rotation", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        auto mountOwner = std::make_unique<TestMount>(2100);
+        TestMount &mount = *mountOwner;
+        owner.getActors().emplace(mount.getUniqueId(), std::move(mountOwner));
+        auto riderOwner = std::make_unique<TestMount>(2101);
+        TestMount &rider = *riderOwner;
+        owner.getActors().emplace(rider.getUniqueId(), std::move(riderOwner));
+        const auto definition = json::parse(R"({"minecraft:rideable":{"seats":[
+            {"position":[0,1,0], "lock_rider_rotation":10, "rotate_rider_by":"query.has_any_family('player') ? 0 : -90"}
+        ]}})");
+        RideControlProbe::components(mount, *definition);
+        mount.moveToLevel(level);
+        rider.moveToLevel(level);
+        mount.setRotation(Vector3f(0.0f, 120.0f, 120.0f));
+        require(RideSystem::mount(owner, rider, mount, false), "the mob did not mount");
+        rider.setRotation(Vector3f(0.0f, 0.0f, 90.0f));
+        RideSystem::syncPassengerPositions(owner, mount);
+        near(rider.getRotation().y, 30.0f, "the rider does not face where its seat does");
+        near(rider.getRotation().z, 40.0f, "the head of the rider left the limit of its seat");
+
+        EntityDataMap metadata;
+        RideSystem::appendSeatData(owner, rider, metadata);
+        const auto entryOf = [&metadata](int32_t id) {
+            for (const EntityDataEntry &entry: metadata.mEntries) {
+                if (entry.mId == id)
+                    return entry;
+            }
+            return EntityDataEntry();
+        };
+        require(entryOf(57).mByteValue == 1 && entryOf(59).mByteValue == 1, "the seat data misses the lock or the turn");
+        near(entryOf(58).mFloatValue, 10.0f, "the seat data has another limit");
+        near(entryOf(60).mFloatValue, -90.0f, "the seat data has another turn");
+        near(entryOf(56).mVector3fValue.y, 1.0f, "the seat data has another place");
     }
 
     void checkMountedCatchup() {
@@ -633,6 +672,7 @@ int main() {
         checkRideControlKinds();
         checkControlSelectionAndItems();
         checkRideableSeats();
+        checkSeatRotation();
         checkMountedCatchup();
     } catch (const std::exception &error) {
         std::clog << "Ride control regression failed: " << error.what() << '\n';

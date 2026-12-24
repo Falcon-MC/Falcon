@@ -434,6 +434,19 @@ namespace {
 
             const MobActor *mob = dynamic_cast<const MobActor *>(mActor);
             const ServerPlayer *player = dynamic_cast<const ServerPlayer *>(mActor);
+            if (query == "has_any_family") {
+                static const std::vector<std::string> PLAYER_FAMILIES = {"player"};
+                static const std::vector<std::string> NO_FAMILIES;
+                const std::vector<std::string> &families = player != nullptr ? PLAYER_FAMILIES
+                                                           : mob != nullptr  ? mob->getTypeFamilies()
+                                                                             : NO_FAMILIES;
+                for (const MolangValue &family: arguments) {
+                    if (std::find(families.begin(), families.end(), family.mString) != families.end())
+                        return MolangValue::ofNumber(1.0);
+                }
+                return MolangValue::ofNumber(0.0);
+            }
+
             if (query == "had_component_group")
                 return MolangValue::ofNumber((mob != nullptr && mob->hasComponentGroup(argument))
                                                              || (player != nullptr

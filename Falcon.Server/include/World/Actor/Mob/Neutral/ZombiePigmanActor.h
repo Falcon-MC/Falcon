@@ -8,6 +8,10 @@ public:
 
     using NeutralActor::NeutralActor;
 
+    float getAdultRidingHeight() const override {
+        return HUMANOID_RIDING_HEIGHT;
+    }
+
     bool shouldRemoveInPeaceful() const override {
         return true;
     }
