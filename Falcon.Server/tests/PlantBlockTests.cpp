@@ -1,0 +1,161 @@
+#include "Network/ServerNetworkHandler.h"
+#include "Protocol/Types/ItemStack.h"
+#include "Protocol/Types/StartGameTypes.h"
+#include "Server/ServerPaths.h"
+#include "World/Actor/ActorAttributes.h"
+#include "World/Actor/Definition/EntityDefinitions.h"
+#include "World/Actor/Misc/ItemActor.h"
+#include "World/Actor/Player/ServerPlayer.h"
+#include "World/Inventory/PlayerInventory.h"
+#include "World/Level/Block/Actor/BlockActorStore.h"
+#include "World/Level/Block/VanillaBlocks.h"
+#include "World/Level/Chunk/LevelChunk.h"
+#include "World/Level/Level.h"
+#include "World/Level/World.h"
+
+#include <chrono>
+#include <filesystem>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+
+namespace {
+    void require(bool condition, const std::string &message) {
+        if (!condition)
+            throw std::runtime_error(message);
+    }
+
+    // the spawn chunk keeps its generated terrain: the cases stay in the empty chunks east of it
+    struct Arena {
+        ServerNetworkHandler mOwner{"Plants", "", 1};
+        Level *mLevel = nullptr;
+        ServerPlayer *mPlayer = nullptr;
+
+        Arena() {
+            mLevel = &mOwner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
+            mLevel->setOwner(&mOwner);
+            for (int32_t x = 1; x <= 3; x++) {
+                for (int32_t z = -1; z <= 1; z++) {
+                    mLevel->dropChunk(x, z);
+                    mLevel->insertChunk(LevelChunk(x, z)).setPopulated(true);
+                    mLevel->getBlockActors().loadChunk(x, z, {}, mOwner.getCodecContext());
+                }
+            }
+            const NetworkIdentifier id("plants", 9011);
+            ServerPlayer &player = mOwner.getPlayers().try_emplace(id, id, 9011).first->second;
+            player.getAttributes() = ActorAttributes::createPlayerDefaults();
+            player.moveToLevel(*mLevel);
+            player.setPosition(Vector3f(30.5f, 100.0f, 0.5f));
+            player.setLoginState(ServerPlayer::LoginState::Spawned);
+            player.setGameType((int32_t) GameType::Survival);
+            // past the spawn protection
+            player.setOp(true);
+            mPlayer = &player;
+        }
+
+        BlockState block(const char *identifier) {
+            const Block *value = VanillaBlocks::fromIdentifier(identifier);
+            require(value != nullptr, std::string("no block ") + identifier);
+            return value->toBlockState();
+        }
+
+        BlockState at(const Vector3i &position) {
+            return mLevel->getBlockState(position.x, position.y, position.z);
+        }
+
+        void hold(const char *identifier) {
+            mPlayer->getInventory().setItemInHand(identifier == nullptr ? ItemStack::air()
+                                                                        : mOwner.createItemStack(identifier, 1));
+        }
+
+        bool interact(const Vector3i &position) {
+            const BlockState state = at(position);
+            return VanillaBlocks::fromIdentifier(state.mName)->onInteract(mOwner, *mPlayer, position, state);
+        }
+
+        int32_t dropped(const char *identifier) {
+            int32_t count = 0;
+            for (const auto &item: mOwner.getItemEntities()) {
+                const ItemStack &stack = item->getItem();
+                if (!stack.isAir() && stack.mDefinition != nullptr && stack.mDefinition->getIdentifier() == identifier)
+                    count += stack.mCount;
+            }
+            return count;
+        }
+    };
+
+    // a click takes the berries of the last two stages and leaves the bush at its second one
+    void sweetBerries(Arena &arena) {
+        const Vector3i bush(20, 100, 0);
+        arena.mLevel->setBlock(Vector3i(20, 99, 0), arena.block("minecraft:grass_block"), false);
+        const auto grow = [&](int32_t growth) {
+            Tag states = arena.block("minecraft:sweet_berry_bush").mStates;
+            states.putInt("growth", growth);
+            arena.mLevel->setBlock(bush, BlockState("minecraft:sweet_berry_bush", states), false);
+        };
+        const auto growth = [&] { return arena.at(bush).mStates.getInt("growth", -1); };
+
+        arena.hold(nullptr);
+        for (int32_t young = 0; young < 2; ++young) {
+            grow(young);
+            require(!arena.interact(bush) && growth() == young, "a bush without berries was picked");
+        }
+        require(arena.dropped("minecraft:sweet_berries") == 0, "a bush without berries dropped some");
+
+        for (int32_t ripe = 2; ripe <= 3; ++ripe) {
+            for (int32_t attempt = 0; attempt < 20; ++attempt) {
+                const int32_t before = arena.dropped("minecraft:sweet_berries");
+                grow(ripe);
+                require(arena.interact(bush) && growth() == 1, "a picked bush did not go back to its second stage");
+                const int32_t berries = arena.dropped("minecraft:sweet_berries") - before;
+                require(berries >= ripe - 1 && berries <= ripe,
+                        "stage " + std::to_string(ripe) + " gave " + std::to_string(berries) + " berries");
+            }
+        }
+
+        arena.hold("minecraft:bone_meal");
+        grow(2);
+        require(!arena.interact(bush) && growth() == 2, "bone meal picked a bush that still grows");
+        grow(3);
+        require(arena.interact(bush) && growth() == 1, "bone meal in hand kept a full bush from being picked");
+    }
+
+    // one glow berry, and a bare vine that starts growing again
+    void glowBerries(Arena &arena) {
+        const Vector3i vine(23, 100, 0);
+        arena.hold(nullptr);
+        for (const char *name: {"minecraft:cave_vines_head_with_berries", "minecraft:cave_vines_body_with_berries"}) {
+            const int32_t before = arena.dropped("minecraft:glow_berries");
+            Tag states = arena.block(name).mStates;
+            states.putInt("growing_plant_age", 7);
+            arena.mLevel->setBlock(vine, BlockState(name, states), false);
+            require(arena.interact(vine), std::string(name) + " was not picked");
+            require(arena.at(vine) == arena.block("minecraft:cave_vines"), std::string(name) + " kept its berries");
+            require(arena.dropped("minecraft:glow_berries") == before + 1, std::string(name) + " did not drop one berry");
+        }
+        require(!arena.interact(vine), "a bare vine was picked");
+    }
+}
+
+int main() {
+    const std::filesystem::path originalRoot = ServerPaths::getRoot();
+    const std::filesystem::path directory =
+            std::filesystem::temp_directory_path()
+            / ("falcon-plants-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    int result = 0;
+    try {
+        std::filesystem::create_directories(directory);
+        ServerPaths::setRoot(directory);
+        EntityDefinitions::initialize();
+        Arena arena;
+        sweetBerries(arena);
+        glowBerries(arena);
+    } catch (const std::exception &error) {
+        std::cout << "Plant block regression failed: " << error.what() << '\n';
+        result = 1;
+    }
+    ServerPaths::setRoot(originalRoot);
+    std::error_code ignored;
+    std::filesystem::remove_all(directory, ignored);
+    return result;
+}
