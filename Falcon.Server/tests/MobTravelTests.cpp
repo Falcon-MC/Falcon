@@ -15,6 +15,8 @@
 #include <string>
 
 namespace {
+    constexpr int32_t SQUISH_DATA_ID = 24;
+
     void require(bool condition, const std::string &message) {
         if (!condition)
             throw std::runtime_error(message);
@@ -219,14 +221,28 @@ namespace {
         require(!cow.hasAutoStepped(), "a step stayed noted once its move was sent");
     }
 
-    int32_t squishOf(ServerActor &actor) {
+    // the byte sent to the viewers this tick, -1 when nothing is
+    int32_t sentByte(ServerActor &actor, int32_t id) {
         EntityDataMap changes;
         actor.takeChangedData(changes);
         for (const EntityDataEntry &entry: changes.mEntries) {
-            if (entry.mId == 24)
+            if (entry.mId == id)
                 return entry.mByteValue;
         }
         return -1;
+    }
+
+    void drawsTheHopsOfARabbit() {
+        Arena arena;
+        MobActor &rabbit = arena.standing("minecraft:rabbit");
+        rabbit.removeBehaviors(arena.mOwner);
+        rabbit.startHopAnimation(5);
+        require(sentByte(rabbit, ActorFlags::JUMP_DURATION_DATA_ID) == 5, "a hop did not tell its viewers");
+        for (int32_t tick = 0; tick < 5; tick++)
+            rabbit.tick(arena.mOwner);
+        require(sentByte(rabbit, ActorFlags::JUMP_DURATION_DATA_ID) == -1, "a hop ended too soon");
+        rabbit.tick(arena.mOwner);
+        require(sentByte(rabbit, ActorFlags::JUMP_DURATION_DATA_ID) == 0, "the end of a hop was not told");
     }
 
     void tellsWhenASlimeHops() {
@@ -237,12 +253,13 @@ namespace {
         slime.setOnGround(false);
         slime.tick(arena.mOwner);
         slime.tick(arena.mOwner);
-        require(slime.isOnGround() && squishOf(slime) == 1, "a slime landed without telling its viewers");
+        require(slime.isOnGround() && sentByte(slime, SQUISH_DATA_ID) == 1,
+                "a slime landed without telling its viewers");
         slime.tick(arena.mOwner);
-        require(squishOf(slime) == -1, "a slime at rest kept telling it landed");
+        require(sentByte(slime, SQUISH_DATA_ID) == -1, "a slime at rest kept telling it landed");
         slime.setMotion(Vector3f(0.0f, 0.42f, 0.0f));
         slime.tick(arena.mOwner);
-        require(squishOf(slime) == 2, "a slime took off without telling its viewers");
+        require(sentByte(slime, SQUISH_DATA_ID) == 2, "a slime took off without telling its viewers");
     }
 
     // 0.8 kept and 0.02 pulled a tick: 0.1 at the end; asking to jump lifts by 0.04
@@ -276,6 +293,7 @@ int main() {
         holdsARearingHorse();
         stepsLowerFromHoney();
         tellsItsStepsToFarViewers();
+        drawsTheHopsOfARabbit();
         tellsWhenASlimeHops();
         sinksAndFloatsInWater();
     } catch (const std::exception &error) {

@@ -37,6 +37,8 @@ private:
         float mSpeed;
         float mPower;
         int32_t mDelay;
+        // the ticks its viewers draw it over
+        int8_t mAnimation;
     };
 
     static HopData _hopData(const MobActor &mob, Hop hop);

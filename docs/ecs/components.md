@@ -501,12 +501,12 @@ Matches Falcon state:
 | `ImmuneToLavaDragComponent` | travel | no lava drag [N] | `PhysicsComponent::mWalksInLava` | to create |
 | `InsideBubbleColumnBlockComponent` | travel | per tick: in a bubble column; removed at the end of the tick [C] | `BubbleColumnMovementSystem` | to create |
 | `IsHorizontalPoseFlagComponent` | travel | flag: swimming or crawling pose [N] | `PlayerPoseComponent::mCrawling`, `UpdateHorizontalPoseSystem` | to create |
-| `JumpTicksComponent` | travel | delay before the next jump [N] | `ServerPlayer::mJumpDelay`, the pipeline's `StateVectorComponent::jumpDelay` | to create |
+| `JumpTicksComponent` | travel | the ticks a drawn hop has run, up to its duration [C] | present on a rabbit while its viewers draw the hop | same name |
 | `LavaTravelFlagComponent` | travel | flag: lava travel this tick [N] | the pipeline's `LiquidTravelFlagComponent::lava` | split from `LiquidTravelFlagComponent` |
 | `LiquidTravelFlagComponent` | travel | flag: liquid travel this tick [N] | `PlayerMovementRegistry` pool (its lava bit is `LavaTravelFlagComponent`) | same name, not in the registry |
 | `MaxAutoStepComponent` | travel | how high the actor climbs without a jump [C] | on the mobs whose definition makes it vary; the others read `PhysicsComponent::mStepHeight` | same name |
 | `MobIsJumpingFlagComponent` | travel | flag: a jump was asked for the next travel [C] | `MobIsJumpingFlagComponent` | same name |
-| `MobJumpComponent` | travel | jump state of a mob: the position of its last jump, the delay before the next [C] | `MobJumpComponent` (`mNoJumpDelay`) | same name |
+| `MobJumpComponent` | travel | jump state of a mob: the position of its last jump, the delay before the next [C] | `MobJumpComponent` (`mNoJumpDelay`); the player still has `ServerPlayer::mJumpDelay`, the pipeline's `StateVectorComponent::jumpDelay` | same name |
 | `MobTravelComponent` | travel | travel inputs of a mob: the wish relative to its yaw, the speed of its medium, the position before the move, the friction under it [C] | `MobTravel`, local to the travel (`MobTravelSystem`) | to create |
 | `MoveRequestComponent` | travel | per tick: the move asked this tick; removed at the end of the tick [C] | `ActorMovementSystem` | to create |
 | `MoveTowardsClosestSpaceFlagComponent` | travel | per tick: pushed to the closest free space; removed at the end of the tick [C] | `MoveTowardsClosestSpaceSystem` | to create |
@@ -756,7 +756,7 @@ Matches Falcon state:
 | `ActorDataControllingSeatIndexComponent` | vehicle | the seat that steers, sent as actor data [N] | `RideSystem` seat logic | to create |
 | `ActorDataHorseFlagComponent` | vehicle | horse flags sent as actor data [N] | horse state of `MobActor` (tamed, saddled, chested) | to create |
 | `ActorDataHorseTypeComponent` | vehicle | horse variant sent as actor data [N] | definition variants of `MobActor` | to create |
-| `ActorDataJumpDurationComponent` | vehicle | a mount's jump duration sent as actor data [N] | mount jump in `RideControlSystem` | to create |
+| `ActorDataJumpDurationComponent` | vehicle | the ticks the viewers draw a hop over, sent as actor data 10 [C] | present on a rabbit while its viewers draw the hop | same name |
 | `ActorDataSeatOffsetComponent` | vehicle | seat offset sent as actor data [N] | `RideSystem` seat positions | to create |
 | `ActorLinkQueueComponent` | vehicle | rider links to restore after a load [N] | `ServerActor::mPendingPassengers` | to create |
 | `AddRiderComponent` | vehicle | `minecraft:addrider` [J] | `MobActor::mAddRider` (`MobAddRider`) | replace `MobAddRider` |

@@ -262,6 +262,9 @@ public:
     // asked by the jump control for the next travel
     bool isJumping() const;
 
+    // the ticks its viewers draw the hop it starts over
+    void startHopAnimation(int8_t ticks);
+
     void setJumping(bool jumping);
 
     MobJumpComponent &getJump() {
@@ -1008,6 +1011,8 @@ private:
     void _tickFlopping(ServerNetworkHandler &owner);
 
     void _updateMaxAutoStep(Level &level);
+
+    void _tickHopAnimation();
 
     void _tickSpellEffects();
 

@@ -118,6 +118,7 @@ public:
     static const int32_t COLOR_DATA_ID = 3;
     static const int32_t OWNER_DATA_ID = 5;
     static const int32_t TARGET_DATA_ID = 6;
+    static const int32_t JUMP_DURATION_DATA_ID = 10;
     static const int32_t CARRIED_BLOCK_DATA_ID = 23;
     static const int32_t SCALE_DATA_ID = 38;
     static const int32_t MARK_VARIANT_DATA_ID = 43;
