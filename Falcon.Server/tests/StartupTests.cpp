@@ -271,7 +271,8 @@ int main() {
         {
             LevelStorage legacy;
             require(legacy.open(directory.string(), "Legacy"), "Could not create legacy world");
-            legacy.writeLevelDat("Legacy", 0, Level::UNSET_SPAWN_Y, 0, 0, 1, 12345, 0, 215, false, false, 0);
+            legacy.writeLevelDat("Legacy", 0, Level::UNSET_SPAWN_Y, 0, 0, 1, 12345, 0, 215, false, false, 0,
+                           false);
         }
         {
             Level legacy("Legacy", 4, 12345);

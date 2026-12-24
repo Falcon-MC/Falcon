@@ -55,12 +55,44 @@ namespace {
         request.mActions.push_back(place);
 
         const std::vector<CreativeItemData> creative;
-        return ItemStackRequestHandler::execute(inventory, request, creative, owner.getRecipeOutputs(),
-                                                owner.getRecipeSourceIndices(), false, false, nullptr, nullptr,
-                                                &owner.getCodecContext(), nullptr, 0, false, nullptr, false, nullptr,
-                                                nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
-                                                nullptr, protocol, false, nullptr, -1, nullptr, false, nullptr,
-                                                nullptr, nullptr, nullptr, ContainerType::None, nullptr, offhandParity)
+        ItemStackRequestContext requestContext;
+        requestContext.mInventory = &inventory;
+        requestContext.mCreativeItems = &creative;
+        requestContext.mRecipeOutputs = &owner.getRecipeOutputs();
+        requestContext.mRecipeSourceIndices = &owner.getRecipeSourceIndices();
+        requestContext.mCraftingTableOpen = false;
+        requestContext.mFurnaceOpen = false;
+        requestContext.mOpenContainer = nullptr;
+        requestContext.mOutDroppedItems = nullptr;
+        requestContext.mCodecContext = &owner.getCodecContext();
+        requestContext.mOutBundles = nullptr;
+        requestContext.mPlayerXpLevel = 0;
+        requestContext.mCreativeMode = false;
+        requestContext.mOutEnchantLevelsConsumed = nullptr;
+        requestContext.mAnvilOpen = false;
+        requestContext.mOutAnvilLevelsConsumed = nullptr;
+        requestContext.mOutAnvilUsed = nullptr;
+        requestContext.mCartographyMaps = nullptr;
+        requestContext.mOutCartographyLock = nullptr;
+        requestContext.mStonecutterRecipes = nullptr;
+        requestContext.mOutCraftedRecipeItem = nullptr;
+        requestContext.mTradeOffers = nullptr;
+        requestContext.mOutTrade = nullptr;
+        requestContext.mSmithingRecipes = nullptr;
+        requestContext.mClientProtocol = protocol;
+        requestContext.mGrindstoneOpen = false;
+        requestContext.mOutGrindstoneXpCost = nullptr;
+        requestContext.mBeaconLevels = -1;
+        requestContext.mOutBeacon = nullptr;
+        requestContext.mLoomOpen = false;
+        requestContext.mCraftingMaps = nullptr;
+        requestContext.mOutCartographyExpansion = nullptr;
+        requestContext.mEventPlayer = nullptr;
+        requestContext.mEventBus = nullptr;
+        requestContext.mChemistryTable = ContainerType::None;
+        requestContext.mOutLabTableCombine = nullptr;
+        requestContext.mOffhandParity = offhandParity;
+        return ItemStackRequestHandler::execute(requestContext, request)
                 .mResult;
     }
 

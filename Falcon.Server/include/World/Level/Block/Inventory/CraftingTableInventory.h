@@ -34,7 +34,7 @@ public:
         return getItem(slot);
     }
 
-    void setContainerItem(int slot, ItemStack item) override {
+    void _setContainerItem(int slot, ItemStack item) override {
         setItem(slot, std::move(item));
     }
 

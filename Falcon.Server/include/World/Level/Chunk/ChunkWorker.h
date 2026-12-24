@@ -23,6 +23,10 @@ class GeneratorChunkSource;
 class TerrainCache;
 struct SavedPortalSearch;
 
+// squared chunk distance to the nearest player at queue time, INT32_MAX when nobody waits;
+// breaks rank ties so chunks ahead of a player load before the view-distance edge
+inline constexpr int32_t LOAD_PRIORITY_ANY = INT32_MAX;
+
 struct ChunkTask {
     enum class Kind : int {
         Load = 0,
@@ -46,6 +50,11 @@ struct ChunkTask {
     std::vector<int64_t> mEntityIds;
     std::shared_ptr<std::promise<bool>> mEntityEraseResult;
     bool mPrepareDecoration = false;
+    // a prepare that failed once: ranks below loads so a missing dependency cannot spin ahead of them
+    bool mRetry = false;
+    // squared chunk distance to the nearest player at queue time, LOAD_PRIORITY_ANY when nobody waits;
+    // breaks rank ties so chunks ahead of a player load before the view-distance edge
+    int32_t mPriority = LOAD_PRIORITY_ANY;
     std::shared_ptr<SavedPortalSearch> mPortalSearch;
 };
 
@@ -96,7 +105,8 @@ public:
     }
 
     // `parked`: feature blocks spilled in while absent, applied before lighting
-    bool requestLoad(int32_t chunkX, int32_t chunkZ, std::vector<GeneratedBlockChange> &parked);
+    bool requestLoad(int32_t chunkX, int32_t chunkZ, std::vector<GeneratedBlockChange> &parked,
+                     int32_t priority = LOAD_PRIORITY_ANY);
 
     void requestSave(std::unique_ptr<LevelChunk> chunk);
 
@@ -125,6 +135,10 @@ public:
     bool waitForSaves();
 
     void discardPendingGeneration();
+
+    // drops queued but unstarted load/populate/prepare tasks for the chunk; generation credits return,
+    // parked blocks come back through drainCompleted(); running tasks and saves are not touched
+    void cancelPending(int32_t chunkX, int32_t chunkZ);
 
     std::vector<ChunkLoadResult> drainCompleted();
 

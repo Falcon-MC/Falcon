@@ -1,5 +1,6 @@
 #include "World/Level/LevelGen/Overworld/Feature/OverworldRulePlacer.h"
 
+#include "Core/Debug/BedrockLog.h"
 #include "Core/Json/Json.h"
 #include "Scripting/BehaviorPackManager.h"
 #include "Scripting/ScriptStructureRegistry.h"
@@ -58,6 +59,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -1004,6 +1006,13 @@ struct OverworldRulePlacer::GeodeDefinition {
     float mUseAlternateLayer0Chance;
     bool mPlacementsRequireLayer0Alternate;
     int32_t mInvalidBlocksThreshold;
+    // a data-driven geode's layers and buds over the vanilla blocks
+    std::optional<BlockState> mPackFiller;
+    std::optional<BlockState> mPackInnerLayer;
+    std::optional<BlockState> mPackAlternateInnerLayer;
+    std::optional<BlockState> mPackMiddleLayer;
+    std::optional<BlockState> mPackOuterLayer;
+    std::vector<BlockState> mPackInnerPlacements;
 };
 
 // a minecraft:surface_relative_threshold_feature
@@ -1042,6 +1051,8 @@ struct OverworldRulePlacer::MultifaceDefinition {
     std::vector<int32_t> mFaces;
     float mChanceOfSpreading;
     std::vector<std::string> mCanPlaceOn;
+    // a data-driven multiface's block over the vanilla one
+    std::optional<BlockState> mPackPlaces;
 };
 
 // one of the game's legacy flower features; type 1 is
@@ -1082,6 +1093,11 @@ struct OverworldRulePlacer::VegetationPatchDefinition {
     // the surface turns to water where closed on its four sides and below; the vegetation goes in that water,
     // not above it
     bool mWaterlogged;
+    // a data-driven patch's ground and weighted vegetation over the vanilla blocks
+    std::optional<BlockState> mPackGround;
+    std::vector<std::pair<BlockState, int32_t>> mPackVegetation;
+    // vegetation_feature of a data-driven patch: a pack feature reference placed on each column
+    std::unique_ptr<const std::string> mPackVegetationFeatureName;
 };
 
 // a minecraft:growing_plant_feature: a hanging or standing column of weighted body blocks
@@ -2823,6 +2839,8 @@ namespace {
         ExpressionPtr mChance = nullptr;
         int32_t mNumerator = 0;
         int32_t mDenominator = 0;
+        // project_input_to_floor of a scatter feature
+        bool mProjectToFloor = false;
     };
 
     constexpr int32_t MAX_PACK_PLACEMENTS = 4096;
@@ -2952,11 +2970,36 @@ namespace {
     };
 
     struct PackFeature {
-        enum class Type { SingleBlock, Aggregate, Sequence, Weighted, Scatter, Ore, SurfaceThreshold, Snap, Search, Structure };
+        enum class Type { SingleBlock, Aggregate, Sequence, Weighted, Scatter, Ore, SurfaceThreshold, Snap, Search,
+                          Structure, Tree, VegetationPatch, GrowingPlant, Geode, Multiface, ConditionalList,
+                          BlockColumn };
         Type mType = Type::SingleBlock;
         std::vector<std::pair<BlockState, int32_t>> mBlocks;
         std::vector<std::pair<std::string, int32_t>> mChildren;
+        // conditional_list: a child feature and its condition, null for an unconditional entry
+        std::vector<std::pair<std::string, ExpressionPtr>> mConditions;
         std::vector<std::string> mMayReplace;
+        // may_attach_to of a single block: the block names of the top, the bottom,
+        // the four sides and every neighbour
+        std::vector<std::string> mAttachTop;
+        std::vector<std::string> mAttachBottom;
+        std::vector<std::string> mAttachSides;
+        std::vector<std::string> mAttachAll;
+        // the per-direction keys of may_attach_to and may_not_attach_to
+        std::vector<std::string> mAttachNorth;
+        std::vector<std::string> mAttachEast;
+        std::vector<std::string> mAttachSouth;
+        std::vector<std::string> mAttachWest;
+        std::vector<std::string> mNotAttachTop;
+        std::vector<std::string> mNotAttachBottom;
+        std::vector<std::string> mNotAttachSides;
+        std::vector<std::string> mNotAttachAll;
+        std::vector<std::string> mNotAttachNorth;
+        std::vector<std::string> mNotAttachEast;
+        std::vector<std::string> mNotAttachSouth;
+        std::vector<std::string> mNotAttachWest;
+        // min_sides_must_attach, -1 for every constrained side like before
+        int32_t mMinSidesAttach = -1;
         PackScatter mScatter;
         OreDefinition mOre;
         PackSearch mSearch;
@@ -2965,6 +3008,46 @@ namespace {
         int32_t mBelowSurface = 0;
         bool mRotate = false;
         std::string mEarlyOut;
+        std::unique_ptr<struct PackTree> mTree;
+        std::unique_ptr<OverworldRulePlacer::VegetationPatchDefinition> mPatch;
+        std::unique_ptr<OverworldRulePlacer::GrowingPlantDefinition> mPlant;
+        std::unique_ptr<OverworldRulePlacer::GeodeDefinition> mGeode;
+        std::unique_ptr<OverworldRulePlacer::MultifaceDefinition> mMultiface;
+        std::unique_ptr<struct PackColumn> mColumn;
+    };
+
+    // the data a data-driven tree's definition points into; the pack features move into a map, the tree
+    // keeps its lists, blocks and canopy on the heap with it
+    struct PackTree {
+        OverworldRulePlacer::TreeDefinition mDefinition{};
+        std::vector<std::string> mMayReplace;
+        std::vector<std::string> mMayGrowOn;
+        std::vector<std::string> mMayGrowThrough;
+        OverworldTreePlacer::SimpleCanopy mCanopy{};
+        OverworldTreePlacer::Fancy mFancy{};
+        OverworldTreePlacer::Mega mMega{};
+        OverworldTreePlacer::Acacia mAcacia{};
+        BlockState mLog;
+        BlockState mLeaves;
+    };
+
+    // a minecraft:multipart_block_column_feature; the tip is the topmost block, the base
+    // the bottom one of a three-or-taller column and the middle pads between them
+    struct PackColumn {
+        enum class Direction { Up, Down, North, South, West, East };
+        BlockState mTip;
+        BlockState mFrustum;
+        BlockState mMiddle;
+        BlockState mBase;
+        bool mHasFrustum = false;
+        bool mHasMiddle = false;
+        bool mHasBase = false;
+        int32_t mHeightMin = 1;
+        int32_t mHeightMax = 1;
+        std::vector<std::pair<std::pair<int32_t, int32_t>, int32_t>> mWeightedHeights;
+        Direction mDirection = Direction::Up;
+        std::vector<std::string> mMayPlaceOn;
+        std::vector<std::string> mMayReplace;
     };
 
     struct PackRule {
@@ -2985,14 +3068,125 @@ namespace {
         return weight >= 1 && weight <= INT32_MAX && std::trunc(weight) == weight ? (int32_t) weight : 0;
     }
 
+    // a JSON { "range_min": n, "range_max": m } or a plain number, its maximum excluded by the game
+    bool readPackRange(const json::Value &value, int32_t &min, int32_t &max, int32_t low, int32_t high) {
+        double lo = 0;
+        double hi = 0;
+        if (value.isNumber()) {
+            lo = value.number();
+            hi = lo + 1;
+        } else {
+            lo = packMember(value, "range_min").number();
+            hi = packMember(value, "range_max").number();
+        }
+        if (!(lo >= low && hi >= lo && hi <= high + 1) || lo != std::trunc(lo) || hi != std::trunc(hi))
+            return false;
+        min = (int32_t) lo;
+        max = (int32_t) hi;
+        return true;
+    }
+
+    bool readPackNames(const json::Value &list, std::vector<std::string> &into) {
+        if (!list.isArray())
+            return false;
+        for (const auto &entry: list.mArray) {
+            const std::string name =
+                    blockName(entry->isString() ? entry->mString : packMember(*entry, "name").string());
+            if (name.empty())
+                return false;
+            into.push_back(name);
+        }
+        return true;
+    }
+
+    // a canopy_slope or variation_chance share: [n, d] or { "numerator": n, "denominator": d }
+    bool readPackRatio(const json::Value &value, int32_t &numerator, int32_t &denominator) {
+        if (value.isArray()) {
+            if (value.mArray.size() != 2)
+                return false;
+            numerator = (int32_t) value.mArray[0]->number(-1);
+            denominator = (int32_t) value.mArray[1]->number(-1);
+        } else {
+            numerator = (int32_t) packMember(value, "numerator").number(-1);
+            denominator = (int32_t) packMember(value, "denominator").number(-1);
+        }
+        return numerator >= 0 && denominator > 0 && numerator <= INT32_MAX / 2 && denominator <= INT32_MAX / 2;
+    }
+
     bool readPackFeature(const std::string &type, const json::Value &value, PackFeature &out) {
         using Type = PackFeature::Type;
         if (type == "minecraft:single_block_feature") {
+            // the game's canPlace and canSurvive are per-block rules, a pack state has none
             if (packMember(value, "enforce_placement_rules").boolean()
-                || packMember(value, "enforce_survivability_rules").boolean()
-                || value.get("may_attach_to") != nullptr || value.get("may_not_attach_to") != nullptr)
+                || packMember(value, "enforce_survivability_rules").boolean())
                 return false;
             out.mRotate = packMember(value, "randomize_rotation").boolean();
+            const auto readAttach = [&](const json::Value &attach, const char *name, std::vector<std::string> &into) {
+                const auto *list = attach.get(name);
+                if (list == nullptr)
+                    return true;
+                if (!list->isArray())
+                    return false;
+                for (const auto &entry: list->mArray) {
+                    const std::string block =
+                            blockName(entry->isString() ? entry->mString : packMember(*entry, "name").string());
+                    if (block.empty())
+                        return false;
+                    into.push_back(block);
+                }
+                return true;
+            };
+            static const char *const FACE_KEYS[]{"north", "east", "south", "west"};
+            const auto *attach = value.get("may_attach_to");
+            if (attach != nullptr) {
+                if (!attach->isObject())
+                    return false;
+                if (!readAttach(*attach, "top", out.mAttachTop) || !readAttach(*attach, "bottom", out.mAttachBottom)
+                    || !readAttach(*attach, "sides", out.mAttachSides) || !readAttach(*attach, "all", out.mAttachAll)
+                    || !readAttach(*attach, "north", out.mAttachNorth) || !readAttach(*attach, "east", out.mAttachEast)
+                    || !readAttach(*attach, "south", out.mAttachSouth) || !readAttach(*attach, "west", out.mAttachWest))
+                    return false;
+                // auto_rotate is ignored while randomize_rotation spins the block; the diagonal
+                // neighbours and the water/solid kinds have no counterpart here
+                const double minSides = packMember(*attach, "min_sides_must_attach").number(-1);
+                if (!(minSides == -1 || (minSides >= 0 && minSides <= 4 && minSides == std::trunc(minSides))))
+                    return false;
+                if (minSides >= 0)
+                    out.mMinSidesAttach = (int32_t) minSides;
+                for (const std::string &key: attach->mKeys) {
+                    const bool face = std::find(FACE_KEYS, FACE_KEYS + 4, key) != FACE_KEYS + 4;
+                    if (!face && key != "top" && key != "bottom" && key != "sides" && key != "all"
+                        && key != "min_sides_must_attach" && !(key == "auto_rotate" && out.mRotate))
+                        return false;
+                }
+                const bool anyAttach = !out.mAttachTop.empty() || !out.mAttachBottom.empty()
+                                       || !out.mAttachSides.empty() || !out.mAttachAll.empty()
+                                       || !out.mAttachNorth.empty() || !out.mAttachEast.empty()
+                                       || !out.mAttachSouth.empty() || !out.mAttachWest.empty()
+                                       || out.mMinSidesAttach >= 0;
+                if (!anyAttach)
+                    return false;
+            }
+            const auto *notAttach = value.get("may_not_attach_to");
+            if (notAttach != nullptr) {
+                if (!notAttach->isObject())
+                    return false;
+                if (!readAttach(*notAttach, "top", out.mNotAttachTop)
+                    || !readAttach(*notAttach, "bottom", out.mNotAttachBottom)
+                    || !readAttach(*notAttach, "sides", out.mNotAttachSides)
+                    || !readAttach(*notAttach, "all", out.mNotAttachAll)
+                    || !readAttach(*notAttach, "north", out.mNotAttachNorth)
+                    || !readAttach(*notAttach, "east", out.mNotAttachEast)
+                    || !readAttach(*notAttach, "south", out.mNotAttachSouth)
+                    || !readAttach(*notAttach, "west", out.mNotAttachWest))
+                    return false;
+                for (const std::string &key: notAttach->mKeys) {
+                    const bool face = std::find(FACE_KEYS, FACE_KEYS + 4, key) != FACE_KEYS + 4;
+                    if (!face && key != "top" && key != "bottom" && key != "sides" && key != "all"
+                        && key != "min_sides_must_attach")
+                        return false;
+                }
+            }
             for (const auto &allowed: packMember(value, "may_replace").mArray) {
                 if (!allowed->isString() || allowed->mString.empty())
                     return false;
@@ -3178,8 +3372,663 @@ namespace {
             if (child.empty())
                 return false;
             out.mChildren.emplace_back(child, 1);
+            out.mScatter.mProjectToFloor = packMember(value, "project_input_to_floor").boolean();
             const auto *distribution = value.get("distribution");
             return readPackScatter(distribution != nullptr ? *distribution : value, out.mScatter);
+        }
+        if (type == "minecraft:tree_feature") {
+            out.mType = Type::Tree;
+            auto tree = std::make_unique<PackTree>();
+            OverworldTreePlacer::Definition &definition = tree->mDefinition.mTree;
+            definition.mTrunk = OverworldTreePlacer::Trunk::Simple;
+            definition.mCanopy = OverworldTreePlacer::Canopy::None;
+            definition.mHeightModifier = {0, 1};
+
+            // exactly one of the trunk objects; the fallen, mangrove, cherry and poplar
+            // trunks have no verified JSON mapping here
+            const json::Value *trunk = nullptr;
+            std::string trunkKey;
+            bool unsupportedTrunk = false;
+            for (const std::string &key: value.mKeys) {
+                if (key == "trunk" || key == "fancy_trunk" || key == "mega_trunk" || key == "acacia_trunk") {
+                    if (trunk != nullptr)
+                        return false;
+                    trunk = value.mObject.at(key).get();
+                    trunkKey = key;
+                }
+                if (key == "fallen_trunk" || key == "mangrove_trunk" || key == "cherry_trunk" || key == "poplar_trunk")
+                    unsupportedTrunk = true;
+            }
+            if (unsupportedTrunk || trunk == nullptr || !trunk->isObject())
+                return false;
+            const auto readInt = [](const json::Value &parent, const char *name, int32_t low, int32_t high,
+                                    int32_t &into) {
+                const double raw = packMember(parent, name).number();
+                if (!(raw >= low && raw <= high && raw == std::trunc(raw)))
+                    return false;
+                into = (int32_t) raw;
+                return true;
+            };
+            const auto readIntervals = [&](const json::Value &parent, std::vector<int32_t> &into) {
+                const auto &intervals = packMember(parent, "intervals");
+                if (!intervals.isArray())
+                    return false;
+                for (const auto &entry: intervals.mArray) {
+                    const double raw = entry->number(-1);
+                    if (!(raw >= 0 && raw <= 16 && raw == std::trunc(raw)))
+                        return false;
+                    into.push_back((int32_t) raw);
+                }
+                return true;
+            };
+            if (value.get("base_block") != nullptr || value.get("base_cluster") != nullptr)
+                return false;
+            const auto readTrunkBlock = [&](const json::Value &parent) {
+                const auto *trunkState = parent.get("trunk_state");
+                return PackBlockState::read(trunkState != nullptr ? *trunkState : packMember(parent, "trunk_block"));
+            };
+            const auto readHeightBase = [&](const json::Value &parent, int32_t &into) {
+                return readInt(packMember(parent, "trunk_height"), "base", 1, 64, into);
+            };
+            int32_t base = 0;
+            if (trunkKey == "trunk") {
+                // the plain trunk: a height range, an optional modifier and submersion depth
+                for (const std::string &key: trunk->mKeys) {
+                    if (key != "trunk_height" && key != "height_modifier" && key != "trunk_block"
+                        && key != "trunk_state" && key != "can_be_submerged")
+                        return false;
+                }
+                if (!readPackRange(packMember(*trunk, "trunk_height"), definition.mHeight.mMin,
+                                   definition.mHeight.mMax, 1, 64))
+                    return false;
+                if (const auto *modifier = trunk->get("height_modifier")) {
+                    if (!readPackRange(*modifier, definition.mHeightModifier.mMin, definition.mHeightModifier.mMax, -16,
+                                       16))
+                        return false;
+                }
+                if (const auto *submerged = trunk->get("can_be_submerged")) {
+                    const double depth = packMember(*submerged, "max_depth").number(-1);
+                    if (!(depth >= 0 && depth <= 16 && depth == std::trunc(depth)))
+                        return false;
+                    definition.mMaxDepth = (int32_t) depth;
+                }
+            } else if (trunkKey == "fancy_trunk") {
+                for (const std::string &key: trunk->mKeys) {
+                    if (key != "trunk_height" && key != "trunk_width" && key != "branches" && key != "trunk_block"
+                        && key != "width_scale" && key != "foliage_altitude_factor")
+                        return false;
+                }
+                definition.mTrunk = OverworldTreePlacer::Trunk::Fancy;
+                tree->mDefinition.mFancy = &tree->mFancy;
+                auto &fancyTree = tree->mFancy;
+                if (!readHeightBase(*trunk, base))
+                    return false;
+                // base plus the variance, then the Fancy scale multiplies the drawn height
+                int32_t variance = 0;
+                if (!readInt(packMember(*trunk, "trunk_height"), "variance", 0, 16, variance))
+                    return false;
+                const double scale = packMember(packMember(*trunk, "trunk_height"), "scale").number(1.0);
+                if (!(scale > 0 && scale <= 1))
+                    return false;
+                definition.mHeight = {base, base + variance + 1};
+                fancyTree.mBase = base;
+                fancyTree.mVariance = variance;
+                fancyTree.mScale = (float) scale;
+                if (!readInt(*trunk, "trunk_width", 1, 16, fancyTree.mTrunkWidth))
+                    return false;
+                const auto &branches = packMember(*trunk, "branches");
+                const double slope = packMember(branches, "slope").number(-1);
+                const double density = packMember(branches, "density").number(-1);
+                const double altitude = packMember(branches, "min_altitude_factor").number(-1);
+                if (!branches.isObject() || !(slope >= 0 && slope <= 1) || !(density >= 0 && density <= 1)
+                    || !(altitude >= 0 && altitude <= 1))
+                    return false;
+                fancyTree.mBranchSlope = (float) slope;
+                fancyTree.mBranchDensity = (float) density;
+                fancyTree.mMinAltitudeFactor = (float) altitude;
+                const double widthScale = packMember(*trunk, "width_scale").number(1.0);
+                const double foliage = packMember(*trunk, "foliage_altitude_factor").number(-1);
+                if (!(widthScale > 0 && widthScale <= 16) || !(foliage >= 0 && foliage <= 1))
+                    return false;
+                fancyTree.mWidthScale = (float) widthScale;
+                fancyTree.mFoliageAltitudeFactor = (float) foliage;
+            } else if (trunkKey == "mega_trunk") {
+                for (const std::string &key: trunk->mKeys) {
+                    if (key != "trunk_width" && key != "trunk_height" && key != "branches" && key != "trunk_block"
+                        && key != "trunk_state")
+                        return false;
+                }
+                definition.mTrunk = OverworldTreePlacer::Trunk::Mega;
+                tree->mDefinition.mMega = &tree->mMega;
+                auto &megaTree = tree->mMega;
+                if (!readHeightBase(*trunk, base) || !readInt(*trunk, "trunk_width", 1, 2, megaTree.mTrunkWidth)
+                    || !readIntervals(*trunk, megaTree.mHeightIntervals))
+                    return false;
+                megaTree.mBaseHeight = base;
+                definition.mHeight = {base, base + 1};
+                if (const auto *branches = trunk->get("branches")) {
+                    for (const std::string &key: branches->mKeys) {
+                        if (key != "branch_length" && key != "branch_slope" && key != "branch_interval"
+                            && key != "branch_altitude_factor")
+                            return false;
+                    }
+                    if (!readInt(*branches, "branch_length", 0, 16, megaTree.mBranchLength))
+                        return false;
+                    const double slope = packMember(*branches, "branch_slope").number(-1);
+                    if (!(slope >= 0 && slope <= 1))
+                        return false;
+                    megaTree.mBranchSlope = (float) slope;
+                    if (!readPackRange(packMember(*branches, "branch_interval"), megaTree.mBranchInterval.mMin,
+                                       megaTree.mBranchInterval.mMax, 0, 64))
+                        return false;
+                    const auto &altitude = packMember(*branches, "branch_altitude_factor");
+                    const double minAltitude = packMember(altitude, "min").number(-1);
+                    const double maxAltitude = packMember(altitude, "max").number(-1);
+                    if (!(minAltitude >= 0 && minAltitude <= maxAltitude && maxAltitude <= 1))
+                        return false;
+                    megaTree.mBranchAltitudeMin = (float) minAltitude;
+                    megaTree.mBranchAltitudeMax = (float) maxAltitude;
+                }
+            } else if (trunkKey == "acacia_trunk") {
+                for (const std::string &key: trunk->mKeys) {
+                    if (key != "trunk_width" && key != "trunk_height" && key != "trunk_block" && key != "trunk_lean"
+                        && key != "branches" && key != "trunk_state")
+                        return false;
+                }
+                definition.mTrunk = OverworldTreePlacer::Trunk::Acacia;
+                tree->mDefinition.mAcacia = &tree->mAcacia;
+                auto &acaciaTree = tree->mAcacia;
+                if (!readHeightBase(*trunk, base) || !readInt(*trunk, "trunk_width", 1, 2, acaciaTree.mTrunkWidth)
+                    || !readIntervals(*trunk, acaciaTree.mHeightIntervals))
+                    return false;
+                acaciaTree.mBaseHeight = base;
+                definition.mHeight = {base, base + 1};
+                if (!readInt(packMember(*trunk, "trunk_height"), "min_height_for_canopy", 0, 64,
+                             acaciaTree.mMinHeightForCanopy))
+                    return false;
+                if (const auto *lean = trunk->get("trunk_lean")) {
+                    for (const std::string &key: lean->mKeys) {
+                        if (key != "allow_diagonal_growth" && key != "lean_height" && key != "lean_steps"
+                            && key != "lean_length")
+                            return false;
+                    }
+                    acaciaTree.mAllowDiagonalGrowth = packMember(*lean, "allow_diagonal_growth").boolean();
+                    if (!readPackRange(packMember(*lean, "lean_height"), acaciaTree.mLeanHeight.mMin,
+                                       acaciaTree.mLeanHeight.mMax, 0, 64)
+                        || !readPackRange(packMember(*lean, "lean_steps"), acaciaTree.mLeanSteps.mMin,
+                                          acaciaTree.mLeanSteps.mMax, 0, 64)
+                        || !readPackRange(packMember(*lean, "lean_length"), acaciaTree.mLeanLength.mMin,
+                                          acaciaTree.mLeanLength.mMax, 0, 64))
+                        return false;
+                }
+                if (const auto *branches = trunk->get("branches")) {
+                    for (const std::string &key: branches->mKeys) {
+                        if (key != "branch_length" && key != "branch_position" && key != "branch_chance")
+                            return false;
+                    }
+                    if (!readPackRange(packMember(*branches, "branch_length"), acaciaTree.mBranchLength.mMin,
+                                       acaciaTree.mBranchLength.mMax, 0, 64)
+                        || !readPackRange(packMember(*branches, "branch_position"), acaciaTree.mBranchPosition.mMin,
+                                          acaciaTree.mBranchPosition.mMax, 0, 64)
+                        || ![&] {
+                            int32_t numerator = 0;
+                            int32_t denominator = 1;
+                            if (!readPackRatio(packMember(*branches, "branch_chance"), numerator, denominator))
+                                return false;
+                            acaciaTree.mBranchNumerator = (uint32_t) numerator;
+                            acaciaTree.mBranchDenominator = (uint32_t) denominator;
+                            return true;
+                        }())
+                        return false;
+                }
+            }
+            auto log = readTrunkBlock(*trunk);
+            if (!log)
+                return false;
+            tree->mLog = std::move(*log);
+
+            // exactly one canopy object at the top level; the cherry, mangrove, random spread
+            // and poplar canopies have no verified JSON mapping here
+            const json::Value *canopy = nullptr;
+            bool unsupportedCanopy = false;
+            std::string canopyKey;
+            for (const std::string &key: value.mKeys) {
+                if (key == "canopy" || key == "fancy_canopy" || key == "mega_canopy" || key == "mega_pine_canopy"
+                    || key == "acacia_canopy" || key == "roofed_canopy" || key == "spruce_canopy" || key == "pine_canopy") {
+                    if (canopy != nullptr)
+                        return false;
+                    canopy = value.mObject.at(key).get();
+                    canopyKey = key;
+                }
+                if (key == "cherry_canopy" || key == "mangrove_canopy" || key == "random_spread_canopy"
+                    || key == "poplar_canopy")
+                    unsupportedCanopy = true;
+            }
+            if (unsupportedCanopy)
+                return false;
+            if (canopy != nullptr) {
+                if (!canopy->isObject())
+                    return false;
+                const auto readLeaves = [&]() {
+                    auto leaves = PackBlockState::read(packMember(*canopy, "leaf_block"));
+                    if (!leaves)
+                        return false;
+                    tree->mLeaves = std::move(*leaves);
+                    definition.mPackLeaves = &tree->mLeaves;
+                    return true;
+                };
+                if (canopyKey == "canopy") {
+                    for (const std::string &key: canopy->mKeys) {
+                        if (key != "canopy_offset" && key != "min_width" && key != "canopy_slope"
+                            && key != "variation_chance" && key != "leaf_block")
+                            return false;
+                    }
+                    definition.mCanopy = OverworldTreePlacer::Canopy::Simple;
+                    definition.mSimpleCanopy = &tree->mCanopy;
+                    if (!readLeaves()
+                        || !readPackRange(packMember(*canopy, "canopy_offset"), tree->mCanopy.mMinOffset,
+                                          tree->mCanopy.mMaxOffset, -16, 16))
+                        return false;
+                    const double width = packMember(*canopy, "min_width").number(1);
+                    if (!(width >= 0 && width <= 16 && width == std::trunc(width)))
+                        return false;
+                    definition.mCanopyMinWidth = (int32_t) width;
+                    tree->mCanopy.mMinWidth = (int32_t) width;
+                    if (const auto *slope = canopy->get("canopy_slope")) {
+                        int32_t numerator = 1;
+                        int32_t denominator = 1;
+                        if (!readPackRatio(*slope, numerator, denominator))
+                            return false;
+                        tree->mCanopy.mSlope = (float) numerator / (float) denominator;
+                    }
+                    if (const auto *variation = canopy->get("variation_chance")) {
+                        if (!variation->isArray())
+                            return false;
+                        for (const auto &entry: variation->mArray) {
+                            int32_t numerator = 0;
+                            int32_t denominator = 1;
+                            if (!readPackRatio(*entry, numerator, denominator))
+                                return false;
+                            tree->mCanopy.mVariation.emplace_back((uint32_t) numerator, (uint32_t) denominator);
+                        }
+                    }
+                } else if (canopyKey == "fancy_canopy") {
+                    for (const std::string &key: canopy->mKeys) {
+                        if (key != "height" && key != "radius" && key != "leaf_block")
+                            return false;
+                    }
+                    definition.mCanopy = OverworldTreePlacer::Canopy::Fancy;
+                    if (!readLeaves() || !readInt(*canopy, "height", 1, 16, tree->mFancy.mCanopyHeight)
+                        || !readInt(*canopy, "radius", 1, 16, tree->mFancy.mCanopyRadius))
+                        return false;
+                } else if (canopyKey == "mega_canopy" || canopyKey == "mega_pine_canopy") {
+                    static const char *const MEGA_KEYS[]{"canopy_height", "base_radius", "core_width",
+                                                         "simplify_canopy", "radius_step_modifier", "leaf_block"};
+                    for (const std::string &key: canopy->mKeys) {
+                        if (std::find(MEGA_KEYS, MEGA_KEYS + 6, key) == MEGA_KEYS + 6)
+                            return false;
+                    }
+                    OverworldTreePlacer::MegaCanopy &shape = tree->mMega.mCanopy;
+                    if (!readLeaves()
+                        || !readPackRange(packMember(*canopy, "canopy_height"), shape.mHeight.mMin, shape.mHeight.mMax,
+                                          1, 64)
+                        || !readInt(*canopy, "base_radius", 1, 16, shape.mBaseRadius))
+                        return false;
+                    int32_t coreWidth = 0;
+                    if (canopy->get("core_width") != nullptr && !readInt(*canopy, "core_width", 0, 16, coreWidth))
+                        return false;
+                    shape.mCoreWidth = coreWidth;
+                    shape.mSimplify = packMember(*canopy, "simplify_canopy").boolean();
+                    definition.mCanopy = canopyKey == "mega_canopy" ? OverworldTreePlacer::Canopy::Mega
+                                                                     : OverworldTreePlacer::Canopy::MegaPine;
+                    const double step = packMember(*canopy, "radius_step_modifier").number(1.0f);
+                    if (!(step >= 0 && step <= 16))
+                        return false;
+                    tree->mMega.mRadiusStepModifier = (float) step;
+                } else if (canopyKey == "acacia_canopy") {
+                    for (const std::string &key: canopy->mKeys) {
+                        if (key != "canopy_size" && key != "leaf_block" && key != "simplify_canopy")
+                            return false;
+                    }
+                    definition.mCanopy = OverworldTreePlacer::Canopy::Acacia;
+                    if (!readLeaves() || !readInt(*canopy, "canopy_size", 1, 16, tree->mAcacia.mCanopySize))
+                        return false;
+                    tree->mAcacia.mBranchCanopySimplified = packMember(*canopy, "simplify_canopy").boolean();
+                } else if (canopyKey == "roofed_canopy") {
+                    for (const std::string &key: canopy->mKeys) {
+                        if (key != "canopy_height" && key != "core_width" && key != "outer_radius"
+                            && key != "inner_radius" && key != "leaf_block")
+                            return false;
+                    }
+                    definition.mCanopy = OverworldTreePlacer::Canopy::Roofed;
+                    if (!readLeaves() || !readInt(*canopy, "canopy_height", 1, 16, tree->mAcacia.mCanopyHeight)
+                        || !readInt(*canopy, "core_width", 1, 4, tree->mAcacia.mCanopyCoreWidth)
+                        || !readInt(*canopy, "outer_radius", 1, 16, tree->mAcacia.mCanopyOuterRadius)
+                        || !readInt(*canopy, "inner_radius", 0, 16, tree->mAcacia.mCanopyInnerRadius))
+                        return false;
+                } else if (canopyKey == "spruce_canopy") {
+                    for (const std::string &key: canopy->mKeys) {
+                        if (key != "lower_offset" && key != "upper_offset" && key != "max_radius"
+                            && key != "leaf_block")
+                            return false;
+                    }
+                    definition.mCanopy = OverworldTreePlacer::Canopy::Spruce;
+                    if (!readLeaves()
+                        || !readPackRange(packMember(*canopy, "lower_offset"), definition.mLowerOffset.mMin,
+                                          definition.mLowerOffset.mMax, 0, 64)
+                        || !readPackRange(packMember(*canopy, "upper_offset"), definition.mUpperOffset.mMin,
+                                          definition.mUpperOffset.mMax, 0, 64)
+                        || !readPackRange(packMember(*canopy, "max_radius"), definition.mMaxRadius.mMin,
+                                          definition.mMaxRadius.mMax, 1, 16))
+                        return false;
+                } else if (canopyKey == "pine_canopy") {
+                    for (const std::string &key: canopy->mKeys) {
+                        if (key != "canopy_height" && key != "base_radius" && key != "leaf_block")
+                            return false;
+                    }
+                    definition.mCanopy = OverworldTreePlacer::Canopy::Pine;
+                    if (!readLeaves()
+                        || !readPackRange(packMember(*canopy, "canopy_height"), definition.mUpperOffset.mMin,
+                                          definition.mUpperOffset.mMax, 1, 64))
+                        return false;
+                    int32_t baseRadius = 0;
+                    if (!readInt(*canopy, "base_radius", 1, 16, baseRadius))
+                        return false;
+                    definition.mMaxRadius = {baseRadius, baseRadius + 1};
+                }
+            }
+
+            // a trunk replaces nothing without its may_replace
+            const auto *replace = value.get("may_replace");
+            if (replace == nullptr || !readPackNames(*replace, tree->mMayReplace) || tree->mMayReplace.empty())
+                return false;
+            definition.mPackMayReplace = &tree->mMayReplace;
+            if (const auto *growOn = value.get("may_grow_on")) {
+                if (!readPackNames(*growOn, tree->mMayGrowOn))
+                    return false;
+                definition.mPackMayGrowOn = &tree->mMayGrowOn;
+            }
+            if (const auto *through = value.get("may_grow_through")) {
+                if (!readPackNames(*through, tree->mMayGrowThrough))
+                    return false;
+                definition.mPackMayGrowThrough = &tree->mMayGrowThrough;
+            }
+            definition.mPackLog = &tree->mLog;
+            if (tree->mLeaves.mName.empty())
+                definition.mPackLeaves = nullptr;
+            out.mTree = std::move(tree);
+            return true;
+        }
+        if (type == "minecraft:vegetation_patch_feature") {
+            out.mType = Type::VegetationPatch;
+            auto patch = std::make_unique<OverworldRulePlacer::VegetationPatchDefinition>();
+            const std::string surface = packMember(value, "surface").string("floor");
+            const auto &depth = packMember(value, "depth");
+            const auto &radius = packMember(value, "horizontal_radius");
+            const double edge = packMember(value, "extra_edge_column_chance").number();
+            const double vertical = packMember(value, "vertical_range").number();
+            const double chance = packMember(value, "vegetation_chance").number();
+            if ((surface != "floor" && surface != "ceiling") || !depth.isObject() || !radius.isObject()
+                || !(edge >= 0 && edge <= 1) || !(vertical >= 1 && vertical <= 384 && vertical == std::trunc(vertical))
+                || !(chance >= 0 && chance <= 1))
+                return false;
+            patch->mFloor = surface == "floor";
+            patch->mExtraEdgeChance = (float) edge;
+            patch->mVerticalRange = (int32_t) vertical;
+            patch->mVegetationChance = (float) chance;
+            if (!readPackRange(depth, patch->mDepthMin, patch->mDepthMax, 1, 64)
+                || !readPackRange(radius, patch->mRadiusMin, patch->mRadiusMax, 1, 64))
+                return false;
+            for (const auto &entry: packMember(value, "replaceable_blocks").mArray) {
+                if (!entry->isString() || entry->mString.empty())
+                    return false;
+                patch->mReplaceable.push_back(blockName(entry->mString));
+            }
+            if (auto ground = PackBlockState::read(packMember(value, "ground_block")))
+                patch->mPackGround = std::move(*ground);
+            else
+                return false;
+            const auto *feature = value.get("vegetation_feature");
+            const auto &vegetation = packMember(value, "vegetation");
+            if (feature != nullptr) {
+                const std::string name = feature->string();
+                if (name.empty())
+                    return false;
+                patch->mPackVegetationFeatureName = std::make_unique<const std::string>(name);
+            }
+            if ((!vegetation.isArray() || vegetation.mArray.empty()) && feature == nullptr)
+                return false;
+            int32_t total = 0;
+            for (const auto &entry: vegetation.mArray) {
+                auto block = PackBlockState::read(entry->isString() ? *entry : packMember(*entry, "block"));
+                const int32_t weight = entry->isString() ? 1 : packWeight(packMember(*entry, "weight"));
+                if (!block || weight == 0 || weight > INT32_MAX - total)
+                    return false;
+                total += weight;
+                patch->mPackVegetation.emplace_back(std::move(*block), weight);
+            }
+            patch->mWaterlogged = packMember(value, "waterlogged").boolean();
+            patch->mExtraDeepChance = (float) packMember(value, "extra_deep_chance").number(0.0);
+            if (!(patch->mExtraDeepChance >= 0.0f && patch->mExtraDeepChance <= 1.0f))
+                return false;
+            out.mPatch = std::move(patch);
+            return true;
+        }
+        if (type == "minecraft:growing_plant_feature") {
+            out.mType = Type::GrowingPlant;
+            auto plant = std::make_unique<OverworldRulePlacer::GrowingPlantDefinition>();
+            std::string direction = packMember(value, "growth_direction").string();
+            std::transform(direction.begin(), direction.end(), direction.begin(),
+                           [](unsigned char c) { return (char) std::tolower(c); });
+            if (direction != "down" && direction != "up")
+                return false;
+            plant->mDown = direction == "down";
+            const auto &heights = packMember(value, "height_distribution");
+            if (!heights.isArray() || heights.mArray.empty())
+                return false;
+            for (const auto &entry: heights.mArray) {
+                if (entry->mArray.size() != 2)
+                    return false;
+                OverworldRulePlacer::GrowingPlantDefinition::HeightWeight height{};
+                if (!readPackRange(*entry->mArray[0], height.mMin, height.mMax, 1, 64))
+                    return false;
+                height.mWeight = packWeight(*entry->mArray[1]);
+                if (height.mWeight == 0)
+                    return false;
+                plant->mHeight.push_back(height);
+            }
+            if (const auto *age = value.get("age")) {
+                if (!readPackRange(*age, plant->mAgeMin, plant->mAgeMax, 0, 31))
+                    return false;
+            }
+            const auto readBlocks = [&](const char *name, std::vector<OverworldRulePlacer::GrowingPlantDefinition::BlockWeight> &into) {
+                const auto &blocks = packMember(value, name);
+                if (!blocks.isArray() || blocks.mArray.empty())
+                    return false;
+                int32_t total = 0;
+                for (const auto &entry: blocks.mArray) {
+                    auto block = PackBlockState::read(entry->isString() ? *entry : packMember(*entry, "block"));
+                    const int32_t weight = entry->isString() ? 1 : packWeight(packMember(*entry, "weight"));
+                    if (!block || weight == 0 || weight > INT32_MAX - total)
+                        return false;
+                    total += weight;
+                    into.push_back({std::move(*block), weight});
+                }
+                return true;
+            };
+            if (!readBlocks("body_blocks", plant->mBody) || !readBlocks("head_blocks", plant->mHead))
+                return false;
+            plant->mAllowWater = packMember(value, "allow_water").boolean();
+            out.mPlant = std::move(plant);
+            return true;
+        }
+        if (type == "minecraft:geode_feature") {
+            out.mType = Type::Geode;
+            auto geode = std::make_unique<OverworldRulePlacer::GeodeDefinition>();
+            const auto layer = [&](const char *name, std::optional<BlockState> &into) {
+                auto block = PackBlockState::read(packMember(value, name));
+                if (!block)
+                    return false;
+                into = std::move(*block);
+                return true;
+            };
+            if (!layer("filler", geode->mPackFiller) || !layer("inner_layer", geode->mPackInnerLayer)
+                || !layer("alternate_inner_layer", geode->mPackAlternateInnerLayer)
+                || !layer("middle_layer", geode->mPackMiddleLayer) || !layer("outer_layer", geode->mPackOuterLayer))
+                return false;
+            for (const auto &entry: packMember(value, "inner_placements").mArray) {
+                auto block = PackBlockState::read(*entry);
+                if (!block)
+                    return false;
+                geode->mPackInnerPlacements.push_back(std::move(*block));
+            }
+            const auto number = [&](const char *name, double low, double high, int32_t &into) {
+                const double raw = packMember(value, name).number();
+                if (!(raw >= low && raw <= high && raw == std::trunc(raw)))
+                    return false;
+                into = (int32_t) raw;
+                return true;
+            };
+            const auto chance = [&](const char *name, float &into) {
+                const double raw = packMember(value, name).number();
+                if (!(raw >= 0 && raw <= 1))
+                    return false;
+                into = (float) raw;
+                return true;
+            };
+            if (!number("min_outer_wall_distance", 1, 8, geode->mMinOuterWallDistance)
+                || !number("max_outer_wall_distance", 1, 16, geode->mMaxOuterWallDistance)
+                || !number("min_distribution_points", 1, 16, geode->mMinDistributionPoints)
+                || !number("max_distribution_points", 1, 32, geode->mMaxDistributionPoints)
+                || !number("min_point_offset", 1, 8, geode->mMinPointOffset)
+                || !number("max_point_offset", 1, 16, geode->mMaxPointOffset)
+                || !number("max_radius", 1, 32, geode->mMaxRadius)
+                || !number("invalid_blocks_threshold", 0, 64, geode->mInvalidBlocksThreshold)
+                || !chance("noise_multiplier", geode->mNoiseMultiplier)
+                || !chance("use_potential_placements_chance", geode->mUsePotentialPlacementsChance)
+                || !chance("use_alternate_layer0_chance", geode->mUseAlternateLayer0Chance)
+                || !(geode->mMinOuterWallDistance <= geode->mMaxOuterWallDistance)
+                || !(geode->mMinDistributionPoints <= geode->mMaxDistributionPoints)
+                || !(geode->mMinPointOffset <= geode->mMaxPointOffset))
+                return false;
+            geode->mPlacementsRequireLayer0Alternate = packMember(value, "placements_require_layer0_alternate").boolean();
+            const double crackOffset = packMember(value, "crack_point_offset").number();
+            if (!(crackOffset >= 0 && crackOffset <= 64))
+                return false;
+            geode->mCrackPointOffset = (int32_t) crackOffset;
+            out.mGeode = std::move(geode);
+            return true;
+        }
+        if (type == "minecraft:multiface_feature") {
+            out.mType = Type::Multiface;
+            auto multiface = std::make_unique<OverworldRulePlacer::MultifaceDefinition>();
+            auto places = PackBlockState::read(packMember(value, "places_block"));
+            if (!places)
+                return false;
+            multiface->mPackPlaces = std::move(*places);
+            const double range = packMember(value, "search_range").number();
+            const double spreading = packMember(value, "chance_of_spreading").number();
+            if (!(range >= 0 && range <= 384 && range == std::trunc(range)) || !(spreading >= 0 && spreading <= 1))
+                return false;
+            multiface->mSearchRange = (int32_t) range;
+            multiface->mChanceOfSpreading = (float) spreading;
+            // floor grows on the down face, ceiling on the up face, wall on the four sides
+            if (packMember(value, "can_place_on_floor").boolean())
+                multiface->mFaces.push_back(0);
+            if (packMember(value, "can_place_on_ceiling").boolean())
+                multiface->mFaces.push_back(1);
+            if (packMember(value, "can_place_on_wall").boolean()) {
+                for (int32_t face: {2, 3, 4, 5})
+                    multiface->mFaces.push_back(face);
+            }
+            if (multiface->mFaces.empty())
+                return false;
+            if (const auto *allowed = value.get("can_place_on")) {
+                if (!readPackNames(*allowed, multiface->mCanPlaceOn))
+                    return false;
+            }
+            out.mMultiface = std::move(multiface);
+            return true;
+        }
+        if (type == "minecraft:conditional_list") {
+            out.mType = Type::ConditionalList;
+            out.mEarlyOut = packMember(value, "early_out_scheme").string("none");
+            if (out.mEarlyOut != "none" && out.mEarlyOut != "placement_success" && out.mEarlyOut != "condition_success")
+                return false;
+            const auto &entries = packMember(value, "conditional_features");
+            if (!entries.isArray() || entries.mArray.empty())
+                return false;
+            for (const auto &entry: entries.mArray) {
+                const std::string child = packMember(*entry, "places_feature").string();
+                if (child.empty())
+                    return false;
+                ExpressionPtr condition = nullptr;
+                if (const auto *expression = entry->get("condition")) {
+                    if (!expression->isString() || expression->mString.size() > 1024)
+                        return false;
+                    condition = FeatureExpression::find(expression->mString);
+                    if (condition == nullptr)
+                        return false;
+                }
+                out.mConditions.emplace_back(child, condition);
+            }
+            return true;
+        }
+        if (type == "minecraft:multipart_block_column_feature") {
+            out.mType = Type::BlockColumn;
+            auto column = std::make_unique<PackColumn>();
+            auto block = PackBlockState::read(packMember(value, "tip_block"));
+            if (!block)
+                return false;
+            column->mTip = std::move(*block);
+            const auto part = [&](const char *name, BlockState &into, bool &present) {
+                if (const auto *value2 = value.get(name)) {
+                    auto state = PackBlockState::read(*value2);
+                    if (!state)
+                        return false;
+                    into = std::move(*state);
+                    present = true;
+                }
+                return true;
+            };
+            if (!part("frustum_block", column->mFrustum, column->mHasFrustum)
+                || !part("middle_block", column->mMiddle, column->mHasMiddle)
+                || !part("base_block", column->mBase, column->mHasBase))
+                return false;
+            static const std::array<std::string_view, 6> DIRECTIONS{"UP", "DOWN", "NORTH", "SOUTH", "WEST", "EAST"};
+            const std::string direction = packMember(value, "direction").string("UP");
+            const auto found = std::find(DIRECTIONS.begin(), DIRECTIONS.end(), direction);
+            if (found == DIRECTIONS.end())
+                return false;
+            column->mDirection = (PackColumn::Direction) (found - DIRECTIONS.begin());
+            if (const auto *range = value.get("height_range")) {
+                if (!readPackRange(*range, column->mHeightMin, column->mHeightMax, 1, 64))
+                    return false;
+            } else if (const auto *weighted = value.get("weighted_heights")) {
+                if (!weighted->isArray() || weighted->mArray.empty())
+                    return false;
+                for (const auto &entry: weighted->mArray) {
+                    if (!entry->isArray() || entry->mArray.size() != 2)
+                        return false;
+                    std::pair<std::pair<int32_t, int32_t>, int32_t> height{};
+                    if (!readPackRange(*entry->mArray[0], height.first.first, height.first.second, 1, 64))
+                        return false;
+                    height.second = packWeight(*entry->mArray[1]);
+                    if (height.second == 0)
+                        return false;
+                    column->mWeightedHeights.push_back(height);
+                }
+            }
+            if (const auto *on = value.get("may_place_on")) {
+                if (!readPackNames(*on, column->mMayPlaceOn))
+                    return false;
+            }
+            if (const auto *replace = value.get("may_replace")) {
+                if (!readPackNames(*replace, column->mMayReplace))
+                    return false;
+            }
+            out.mColumn = std::move(column);
+            return true;
         }
         if (type == "minecraft:aggregate_feature") {
             out.mType = Type::Aggregate;
@@ -3439,6 +4288,65 @@ namespace {
         const PackFeature &feature = found->second;
         using Type = PackFeature::Type;
         if (feature.mType == Type::SingleBlock) {
+            // may_attach_to: every neighbour of a constrained side is one of its named blocks
+            const auto matches = [&blocks](const std::vector<std::string> &names, int32_t x, int32_t y, int32_t z) {
+                return names.empty()
+                       || std::find(names.begin(), names.end(), blocks.getBlockAt(x, y, z).mName) != names.end();
+            };
+            const std::vector<std::array<int32_t, 3>> SIDES{std::array<int32_t, 3>{pos.x, pos.y, pos.z - 1},
+                                                              {pos.x, pos.y, pos.z + 1},
+                                                              {pos.x - 1, pos.y, pos.z},
+                                                              {pos.x + 1, pos.y, pos.z}};
+            const auto directionMatches = [&](const std::array<int32_t, 3> &side) {
+                if (side[2] == pos.z - 1)
+                    return matches(feature.mAttachNorth, side[0], side[1], side[2]);
+                if (side[2] == pos.z + 1)
+                    return matches(feature.mAttachSouth, side[0], side[1], side[2]);
+                if (side[0] == pos.x - 1)
+                    return matches(feature.mAttachWest, side[0], side[1], side[2]);
+                return matches(feature.mAttachEast, side[0], side[1], side[2]);
+            };
+            // every direction named on its own must match; of the sides rule, min_sides_must_attach of them
+            int32_t attached = 0;
+            for (const auto &side: SIDES) {
+                if (!directionMatches(side))
+                    return false;
+                if (matches(feature.mAttachSides, side[0], side[1], side[2]))
+                    attached++;
+            }
+            if (attached < (feature.mMinSidesAttach >= 0 ? feature.mMinSidesAttach : (int32_t) SIDES.size()))
+                return false;
+            const std::array<int32_t, 3> ALL[6]{{pos.x, pos.y + 1, pos.z}, {pos.x, pos.y - 1, pos.z},
+                                                {pos.x, pos.y, pos.z - 1}, {pos.x, pos.y, pos.z + 1},
+                                                {pos.x - 1, pos.y, pos.z}, {pos.x + 1, pos.y, pos.z}};
+            if (!matches(feature.mAttachBottom, pos.x, pos.y - 1, pos.z)
+                || !matches(feature.mAttachTop, pos.x, pos.y + 1, pos.z)) {
+                return false;
+            }
+            for (const auto &side: ALL) {
+                if (!matches(feature.mAttachAll, side[0], side[1], side[2]))
+                    return false;
+            }
+            const auto denies = [&](const std::vector<std::string> &names, int32_t x, int32_t y, int32_t z) {
+                return !names.empty()
+                       && std::find(names.begin(), names.end(), blocks.getBlockAt(x, y, z).mName) != names.end();
+            };
+            for (const auto &side: ALL) {
+                if (denies(feature.mNotAttachAll, side[0], side[1], side[2]))
+                    return false;
+            }
+            if (denies(feature.mNotAttachBottom, pos.x, pos.y - 1, pos.z)
+                || denies(feature.mNotAttachTop, pos.x, pos.y + 1, pos.z)
+                || denies(feature.mNotAttachNorth, pos.x, pos.y, pos.z - 1)
+                || denies(feature.mNotAttachSouth, pos.x, pos.y, pos.z + 1)
+                || denies(feature.mNotAttachWest, pos.x - 1, pos.y, pos.z)
+                || denies(feature.mNotAttachEast, pos.x + 1, pos.y, pos.z)) {
+                return false;
+            }
+            for (const auto &side: SIDES) {
+                if (denies(feature.mNotAttachSides, side[0], side[1], side[2]))
+                    return false;
+            }
             if (!feature.mMayReplace.empty()) {
                 const auto &current = blocks.getBlockAt(pos.x, pos.y, pos.z);
                 if (std::find(feature.mMayReplace.begin(), feature.mMayReplace.end(), current.mName)
@@ -3454,6 +4362,17 @@ namespace {
             return placeOre(blocks, feature.mOre, pos.x, pos.y, pos.z, random);
         if (feature.mType == Type::Structure)
             return placePackTemplate(blocks, *feature.mTemplate, pos, random);
+        if (feature.mType == Type::Tree)
+            return OverworldRulePlacer::placeTree(blocks, feature.mTree->mDefinition, pos.x, pos.y, pos.z, random);
+        if (feature.mType == Type::Geode)
+            return OverworldRulePlacer::placeGeode(blocks, *feature.mGeode, pos.x, pos.y, pos.z, random);
+        if (feature.mType == Type::Multiface)
+            return OverworldRulePlacer::placeMultiface(blocks, *feature.mMultiface, pos.x, pos.y, pos.z, random);
+        if (feature.mType == Type::VegetationPatch)
+            return OverworldRulePlacer::placeVegetationPatch(blocks, *feature.mPatch, pos.x, pos.y, pos.z, random,
+                                                             placements, depth + 1);
+        if (feature.mType == Type::GrowingPlant)
+            return OverworldRulePlacer::placeGrowingPlant(blocks, *feature.mPlant, pos.x, pos.y, pos.z, random);
         if (feature.mType == Type::Search) {
             const auto &search = feature.mSearch;
             const auto &[outer, middle, inner] = search.mOrder;
@@ -3497,6 +4416,75 @@ namespace {
                 return false;
             return placePackFeature(blocks, feature.mChildren.front().first, pos, random, placements, depth + 1);
         }
+        if (feature.mType == Type::ConditionalList) {
+            const int32_t origin[]{pos.x, pos.y, pos.z};
+            ScatterVariables variables = ScatterVariables::forRule(blocks, origin);
+            for (size_t axis = 0; axis < 3; ++axis)
+                variables.setWorld(axis, origin[axis]);
+            bool placed = false;
+            for (const auto &[child, condition]: feature.mConditions) {
+                if (condition != nullptr && condition->evaluate(variables) == 0.0f)
+                    continue;
+                Vector3i next = pos;
+                const bool success = placePackFeature(blocks, child, next, random, placements, depth + 1);
+                if (success) {
+                    pos = next;
+                    placed = true;
+                }
+                // the list ends on the first condition that passed, or on the first feature placed
+                if (feature.mEarlyOut == "condition_success" || (success && feature.mEarlyOut == "placement_success"))
+                    return placed;
+            }
+            return placed;
+        }
+        if (feature.mType == Type::BlockColumn) {
+            const auto &column = *feature.mColumn;
+            int32_t height = 0;
+            if (column.mWeightedHeights.empty()) {
+                height = column.mHeightMin < column.mHeightMax
+                                 ? column.mHeightMin + nextInt(random, column.mHeightMax - column.mHeightMin)
+                                 : column.mHeightMin;
+            } else {
+                int32_t total = 0;
+                for (const auto &entry: column.mWeightedHeights)
+                    total += entry.second;
+                int32_t roll = nextInt(random, total);
+                for (const auto &entry: column.mWeightedHeights) {
+                    roll -= entry.second;
+                    if (roll < 0) {
+                        const auto &[min, max] = entry.first;
+                        height = min < max ? min + nextInt(random, max - min) : min;
+                        break;
+                    }
+                }
+            }
+            static const Vector3i VECTORS[6]{Vector3i(0, 1, 0), Vector3i(0, -1, 0), Vector3i(0, 0, -1),
+                                             Vector3i(0, 0, 1), Vector3i(-1, 0, 0), Vector3i(1, 0, 0)};
+            const Vector3i &step = VECTORS[(size_t) column.mDirection];
+            if (!column.mMayPlaceOn.empty()
+                && std::find(column.mMayPlaceOn.begin(), column.mMayPlaceOn.end(),
+                             blocks.getBlockAt(pos.x - step.x, pos.y - step.y, pos.z - step.z).mName)
+                           == column.mMayPlaceOn.end())
+                return false;
+            // the tip is the topmost block, the frustum sits under it, the base is the bottom
+            // of a three-or-taller column and the middle pads the rest
+            for (int32_t i = 0; i < height; ++i) {
+                const int32_t x = pos.x + step.x * i;
+                const int32_t y = pos.y + step.y * i;
+                const int32_t z = pos.z + step.z * i;
+                if (!column.mMayReplace.empty()
+                    && std::find(column.mMayReplace.begin(), column.mMayReplace.end(),
+                                 blocks.getBlockAt(x, y, z).mName) == column.mMayReplace.end())
+                    return false;
+                const BlockState *state = &column.mTip;
+                if (i + 2 < height)
+                    state = i == 0 && column.mHasBase ? &column.mBase : column.mHasMiddle ? &column.mMiddle : &column.mTip;
+                else if (i + 1 < height && column.mHasFrustum)
+                    state = &column.mFrustum;
+                blocks.setBlockStateAt(x, y, z, *state);
+            }
+            return true;
+        }
         if (feature.mType == Type::Weighted)
             return placePackFeature(blocks, weightedEntry(feature.mChildren, random), pos, random, placements, depth + 1);
         bool success = false;
@@ -3509,6 +4497,8 @@ namespace {
             while (count-- > 0 && placements > 0) {
                 int32_t point[3]{};
                 scatterPosition(scatter.mAxes, scatter.mOrder, origin, variables, random, point);
+                if (scatter.mProjectToFloor)
+                    point[1] = heightmapAt(blocks.getLevel(), point[0], point[2]);
                 Vector3i candidate(point[0], point[1], point[2]);
                 if (placePackFeature(blocks, feature.mChildren.front().first, candidate, random, placements, depth + 1)) {
                     pos = candidate;
@@ -3587,6 +4577,57 @@ void OverworldRulePlacer::loadPacks(const std::vector<BehaviorPack> &packs) {
         });
     }
 
+    // a feature that reaches itself through its children can never place: drop it with everything
+    // left pointing at it, instead of the placement depth guard hiding it
+    const auto references = [](const PackFeature &feature) {
+        std::vector<std::string> names;
+        for (const auto &child: feature.mChildren)
+            names.push_back(child.first);
+        for (const auto &entry: feature.mConditions)
+            names.push_back(entry.first);
+        if (feature.mPatch != nullptr && feature.mPatch->mPackVegetationFeatureName != nullptr)
+            names.push_back(*feature.mPatch->mPackVegetationFeatureName);
+        return names;
+    };
+    bool dropped = true;
+    while (dropped) {
+        dropped = false;
+        for (auto it = packFeatures.begin(); it != packFeatures.end();) {
+            bool cyclic = false;
+            for (const auto &child: references(it->second)) {
+                // a child outside the pack goes through the ported features, only a closed loop is dropped
+                if (child == it->first) {
+                    cyclic = true;
+                    break;
+                }
+                std::function<bool(const std::string &, uint32_t)> reaches = [&](const std::string &node,
+                                                                                 uint32_t depth) {
+                    if (depth > 32)
+                        return true;
+                    const auto found = packFeatures.find(node);
+                    if (found == packFeatures.end())
+                        return false;
+                    for (const auto &next: references(found->second)) {
+                        if (next == it->first || reaches(next, depth + 1))
+                            return true;
+                    }
+                    return false;
+                };
+                if (reaches(child, 0)) {
+                    cyclic = true;
+                    break;
+                }
+            }
+            if (cyclic) {
+                LOG_WARN(LogAreaID::Server, "Dropping pack feature %s: its feature chain is cyclic or unresolvable",
+                         it->first.c_str());
+                it = packFeatures.erase(it);
+                dropped = true;
+            } else
+                ++it;
+        }
+    }
+
     if (std::any_of(packFeatures.begin(), packFeatures.end(), [](const auto &entry) {
             return entry.second.mTemplate != nullptr;
         })) {
@@ -3612,6 +4653,32 @@ void OverworldRulePlacer::loadPacks(const std::vector<BehaviorPack> &packs) {
                 packRulesByBiome[id][(size_t) (pass - std::begin(PASSES))].push_back(&rule);
         }
     }
+}
+
+bool OverworldRulePlacer::placeTree(BlockManager &blocks, const TreeDefinition &tree, int32_t x, int32_t y, int32_t z,
+                                    std::mt19937 &random) {
+    return _placeTree(blocks, tree, x, y, z, random);
+}
+
+bool OverworldRulePlacer::placeGeode(BlockManager &blocks, const GeodeDefinition &geode, int32_t x, int32_t y,
+                                     int32_t z, std::mt19937 &random) {
+    return _placeGeode(blocks, geode, x, y, z, random);
+}
+
+bool OverworldRulePlacer::placeMultiface(BlockManager &blocks, const MultifaceDefinition &multiface, int32_t x,
+                                         int32_t y, int32_t z, std::mt19937 &random) {
+    return _placeMultiface(blocks, multiface, x, y, z, random);
+}
+
+bool OverworldRulePlacer::placeVegetationPatch(BlockManager &blocks, const VegetationPatchDefinition &patch, int32_t x,
+                                               int32_t y, int32_t z, std::mt19937 &random, int32_t &placements,
+                                               int32_t depth) {
+    return _placeVegetationPatch(blocks, patch, x, y, z, random, placements, depth);
+}
+
+bool OverworldRulePlacer::placeGrowingPlant(BlockManager &blocks, const GrowingPlantDefinition &plant, int32_t x,
+                                            int32_t y, int32_t z, std::mt19937 &random) {
+    return _placeGrowingPlant(blocks, plant, x, y, z, random);
 }
 
 bool OverworldRulePlacer::placeFeature(BlockManager &blocks, const std::string &feature, int32_t x, int32_t y,
@@ -4198,8 +5265,10 @@ bool OverworldRulePlacer::_place(BlockManager &blocks, const Placed &placed, int
         return _placeMushroom(blocks, placed.mMushroom, x, y, z);
     if (placed.mThreshold != nullptr)
         return _placeThreshold(blocks, *placed.mThreshold, x, y, z, random);
-    if (placed.mVegetationPatch != nullptr)
-        return _placeVegetationPatch(blocks, *placed.mVegetationPatch, x, y, z, random);
+    if (placed.mVegetationPatch != nullptr) {
+        int32_t placements = MAX_PACK_PLACEMENTS;
+        return _placeVegetationPatch(blocks, *placed.mVegetationPatch, x, y, z, random, placements, 0);
+    }
     if (placed.mGrowingPlant != nullptr)
         return _placeGrowingPlant(blocks, *placed.mGrowingPlant, x, y, z, random);
     if (placed.mSequence != nullptr)
@@ -4843,7 +5912,7 @@ bool OverworldRulePlacer::_placeMultiface(BlockManager &blocks, const MultifaceD
     if (_growMultiface(blocks, multiface, x, y, z, multiface.mFaces, random))
         return true;
 
-    const std::string placedName = multiface.mPlaces().toBlockState().mName;
+    const std::string placedName = (multiface.mPackPlaces ? *multiface.mPackPlaces : multiface.mPlaces().toBlockState()).mName;
     for (int32_t face: multiface.mFaces) {
         std::vector<int32_t> others;
         for (int32_t other: multiface.mFaces) {
@@ -4873,8 +5942,9 @@ bool OverworldRulePlacer::_growMultiface(BlockManager &blocks, const MultifaceDe
     static const int32_t BITS[6] = {1, 2, 16, 4, 8, 32};
     int32_t chosen = -1;
     for (int32_t face: faces) {
-        if (contains(multiface.mCanPlaceOn,
-                     blocks.getBlockAt(x + FACE_STEPS[face][0], y + FACE_STEPS[face][1], z + FACE_STEPS[face][2]))) {
+        if (multiface.mCanPlaceOn.empty()
+            || contains(multiface.mCanPlaceOn,
+                        blocks.getBlockAt(x + FACE_STEPS[face][0], y + FACE_STEPS[face][1], z + FACE_STEPS[face][2]))) {
             chosen = face;
             break;
         }
@@ -4882,7 +5952,8 @@ bool OverworldRulePlacer::_growMultiface(BlockManager &blocks, const MultifaceDe
     if (chosen < 0)
         return false;
 
-    const BlockState placedState = multiface.mPlaces().toBlockState();
+    const BlockState placedState =
+            multiface.mPackPlaces ? *multiface.mPackPlaces : multiface.mPlaces().toBlockState();
     const BlockState &current = blocks.getBlockAt(x, y, z);
     const int32_t bits = current.mName == placedState.mName ? current.mStates.getInt("multi_face_direction_bits", 0)
                                                             : 0;
@@ -5003,7 +6074,8 @@ bool OverworldRulePlacer::_snapAlong(BlockManager &blocks, const SnapOptions &sn
 }
 
 bool OverworldRulePlacer::_placeVegetationPatch(BlockManager &blocks, const VegetationPatchDefinition &patch, int32_t x,
-                                                int32_t y, int32_t z, std::mt19937 &random) {
+                                                int32_t y, int32_t z, std::mt19937 &random, int32_t &placements,
+                                                int32_t depth) {
     // two radii, then a disk of columns, corners dropped and edges kept by chance; each column
     // snaps to its own floor and the ground is laid there before any vegetation draws
     const int32_t radiusRange = patch.mRadiusMax - patch.mRadiusMin;
@@ -5015,7 +6087,7 @@ bool OverworldRulePlacer::_placeVegetationPatch(BlockManager &blocks, const Vege
     const int32_t radiusZ = radius();
 
     const int32_t step = patch.mFloor ? -1 : 1;
-    const BlockState ground = patch.mGround().toBlockState();
+    const BlockState ground = patch.mPackGround ? *patch.mPackGround : patch.mGround().toBlockState();
 
     std::vector<int32_t> columns;
     for (int32_t cx = -radiusX - 1; cx <= radiusX + 1; cx++) {
@@ -5108,8 +6180,13 @@ bool OverworldRulePlacer::_placeVegetationPatch(BlockManager &blocks, const Vege
 
     if (patch.mVegetationChance > 0.0f) {
         int32_t total = 0;
-        for (const std::pair<Block (*)(), int32_t> &weighted: patch.mVegetation)
-            total += weighted.second;
+        if (!patch.mPackVegetation.empty()) {
+            for (const std::pair<BlockState, int32_t> &weighted: patch.mPackVegetation)
+                total += weighted.second;
+        } else {
+            for (const std::pair<Block (*)(), int32_t> &weighted: patch.mVegetation)
+                total += weighted.second;
+        }
 
         for (size_t i = 0; i + 2 < columns.size(); i += 3) {
             if (patch.mVegetationChance <= nextFloat(random))
@@ -5122,10 +6199,26 @@ bool OverworldRulePlacer::_placeVegetationPatch(BlockManager &blocks, const Vege
                 _place(blocks, patch.mVegetationFeature, vx, vy, vz, random);
                 continue;
             }
-            if (patch.mVegetation.empty())
+            if (patch.mPackVegetationFeatureName) {
+                Vector3i at(vx, vy, vz);
+                placePackFeature(blocks, *patch.mPackVegetationFeatureName, at, random, placements, depth);
+                continue;
+            }
+            if (patch.mVegetation.empty() && patch.mPackVegetation.empty())
                 continue;
 
             // the moss vegetation draws its block before any test
+            if (!patch.mPackVegetation.empty()) {
+                int32_t roll = (total > 0 ? nextInt(random, total) : 0) - patch.mPackVegetation.front().second;
+                size_t index = 0;
+                while (roll >= 0 && index + 1 < patch.mPackVegetation.size())
+                    roll -= patch.mPackVegetation[++index].second;
+                if (!DecorationSupport::isAir(blocks.getBlockAt(vx, vy, vz)))
+                    continue;
+                blocks.setBlockStateAt(vx, vy, vz, patch.mPackVegetation[index].first);
+                continue;
+            }
+
             int32_t roll = (total > 0 ? nextInt(random, total) : 0) - patch.mVegetation.front().second;
             size_t index = 0;
             while (roll >= 0 && index + 1 < patch.mVegetation.size())
@@ -5596,11 +6689,12 @@ bool OverworldRulePlacer::_placeGeode(BlockManager &blocks, const GeodeDefinitio
     }
 
     static const BlockState airState = VanillaBlocks::AIR().toBlockState();
-    const BlockState fillerState = geode.mFiller().toBlockState();
-    const BlockState innerState = geode.mInnerLayer().toBlockState();
-    const BlockState alternateState = geode.mAlternateInnerLayer().toBlockState();
-    const BlockState middleState = geode.mMiddleLayer().toBlockState();
-    const BlockState outerState = geode.mOuterLayer().toBlockState();
+    const BlockState fillerState = geode.mPackFiller ? *geode.mPackFiller : geode.mFiller().toBlockState();
+    const BlockState innerState = geode.mPackInnerLayer ? *geode.mPackInnerLayer : geode.mInnerLayer().toBlockState();
+    const BlockState alternateState = geode.mPackAlternateInnerLayer ? *geode.mPackAlternateInnerLayer
+                                                                    : geode.mAlternateInnerLayer().toBlockState();
+    const BlockState middleState = geode.mPackMiddleLayer ? *geode.mPackMiddleLayer : geode.mMiddleLayer().toBlockState();
+    const BlockState outerState = geode.mPackOuterLayer ? *geode.mPackOuterLayer : geode.mOuterLayer().toBlockState();
 
     // a layer is set once the scan ends; the crack's air is set at once
     std::vector<std::pair<std::array<int32_t, 3>, const BlockState *>> layers;
@@ -5717,13 +6811,14 @@ bool OverworldRulePlacer::_placeGeode(BlockManager &blocks, const GeodeDefinitio
     // a bud on the first open face, up, down, north, south, west then east
     static const int32_t FACES[6][3] = {{0, 1, 0}, {0, -1, 0}, {0, 0, -1}, {0, 0, 1}, {-1, 0, 0}, {1, 0, 0}};
     static const char *const FACE_NAMES[6] = {"up", "down", "north", "south", "west", "east"};
-    if (geode.mInnerPlacements.empty())
+    if (geode.mInnerPlacements.empty() && geode.mPackInnerPlacements.empty())
         return placed;
 
     for (const std::array<int32_t, 3> &position: potentials) {
-        const BlockState bud =
-                geode.mInnerPlacements[(size_t) nextInt(random, (int32_t) geode.mInnerPlacements.size())]()
-                        .toBlockState();
+        const BlockState bud = geode.mPackInnerPlacements.empty()
+                ? geode.mInnerPlacements[(size_t) nextInt(random, (int32_t) geode.mInnerPlacements.size())]()
+                          .toBlockState()
+                : geode.mPackInnerPlacements[(size_t) nextInt(random, (int32_t) geode.mPackInnerPlacements.size())];
         for (size_t face = 0; face < 6; face++) {
             const int32_t budX = position[0] + FACES[face][0];
             const int32_t budY = position[1] + FACES[face][1];

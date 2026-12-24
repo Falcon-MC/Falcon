@@ -2,6 +2,7 @@
 
 #include "BuildInfo.h"
 #include "Network/Http/HttpClient.h"
+#include "Core/Threading/ThreadName.h"
 
 namespace {
     const char *const SERVICE = "https://api.falcon-mc.com/v1/telemetry";
@@ -105,6 +106,7 @@ void ServerTelemetry::recordTick(double milliseconds) {
 }
 
 void ServerTelemetry::_run() {
+    falcon::setCurrentThreadName("Falcon-Telem");
     _send("start", REPORT_TIMEOUT_MS);
 
     for (;;) {

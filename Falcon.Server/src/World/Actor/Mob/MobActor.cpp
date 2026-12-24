@@ -79,6 +79,12 @@
 #include <utility>
 
 namespace {
+    // per-mob subsystems that only tick when their component exists, so standard mobs skip the lookups
+    enum TickSystemBits : uint32_t {
+        TICK_TRANSFORMATION = 1u << 0,
+        TICK_SHAKING = 1u << 1,
+    };
+
     const float FALL_BLOCK_PROBE_DEPTH = 0.2f;
     const float FALL_BIG_DAMAGE = 4.0f;
     const char *const FALL_SOUND = "fall";
@@ -456,7 +462,11 @@ void MobActor::tick(ServerNetworkHandler &owner) {
     startDefinition(owner);
     spawnPendingRiders(owner);
 
-    _tickTransformation(owner);
+    if (mTickSystemsDirty)
+        _refreshTickSystemsMask();
+
+    if ((mTickSystemsMask & TICK_TRANSFORMATION) != 0)
+        _tickTransformation(owner);
     if (mTransformed)
         return;
 
@@ -473,6 +483,9 @@ void MobActor::tick(ServerNetworkHandler &owner) {
     _tickLifecycle(owner);
     if (aiEnabled)
         _tickSensors(owner);
+    // sensors and lifecycle events add components mid-tick: a stale mask would delay its systems a tick
+    if (mTickSystemsDirty)
+        _refreshTickSystemsMask();
     MobEquipmentChanged::tick(owner, *this);
     if (aiEnabled && !hasOwnAreaAttack())
         mAreaAttack.tick(owner, *this);
@@ -486,7 +499,8 @@ void MobActor::tick(ServerNetworkHandler &owner) {
     _tickAttackCooldown(owner);
     _tickBreathing(owner);
     _tickFlopping(owner);
-    _tickShaking(owner);
+    if ((mTickSystemsMask & TICK_SHAKING) != 0)
+        _tickShaking(owner);
     _tickCelebration(owner);
     mAnger.tick(owner, *this);
     mAngerLevel.tick(owner, *this);
@@ -2972,13 +2986,34 @@ bool MobActor::_tryHeal(ServerNetworkHandler &owner, ServerPlayer &player, const
         return false;
 
     for (const std::unique_ptr<json::Value> &item: items->mArray) {
-        // TODO: feed item effects and result_item, the parrot's cookie and the nautilus' buckets
-        if (item->get("effects") != nullptr || item->get("result_item") != nullptr
-            || !BehaviorItems(item.get()).contains(held))
+        if (!BehaviorItems(item.get()).contains(held))
             continue;
 
-        used = true;
         heal(numberIn(item.get(), "heal_amount", 0.0f));
+        const json::Value *effects = item->get("effects");
+        if (effects != nullptr && effects->isArray()) {
+            for (const std::unique_ptr<json::Value> &entry: effects->mArray) {
+                const json::Value *name = entry->get("name");
+                MobEffectId id;
+                if (name == nullptr || !parseMobEffect(name->string(), id))
+                    continue;
+                const float chance = numberIn(entry.get(), "chance", 1.0f);
+                if (chance < 1.0f && std::uniform_real_distribution<float>(0.0f, 1.0f)(lifecycleRandom()) >= chance)
+                    continue;
+                // healable effect durations are in seconds
+                owner.addEffect(*this, id, (int32_t) numberIn(entry.get(), "amplifier", 0.0f),
+                                secondsToTicks(numberIn(entry.get(), "duration", 0.0f)));
+            }
+        }
+
+        // the nautilus' buckets and the like give an emptied one back
+        const json::Value *result = item->get("result_item");
+        if (result != nullptr && BucketItem::applyResult(owner, player, held, result->string().c_str())) {
+            owner.syncActorAttributes(*this);
+            return true;
+        }
+
+        used = true;
         owner.syncActorAttributes(*this);
         return true;
     }
@@ -3496,6 +3531,7 @@ void MobActor::removeComponentGroup(const std::string &group) {
 void MobActor::_markComponentsChanged() {
     mDefinitionState->mComponentsDirty = true;
     mGoalsDirty = true;
+    mTickSystemsDirty = true;
     mBodyDirty = true;
     if (!mDefinitionSizeFallback)
         return;
@@ -3513,6 +3549,16 @@ void MobActor::_markComponentsChanged() {
 
 void MobActor::markBorn() {
     mBorn = true;
+}
+
+void MobActor::_refreshTickSystemsMask() {
+    mTickSystemsDirty = false;
+    uint32_t mask = 0;
+    if (getComponent(ComponentId::Transformation) != nullptr || mTransformationComponent != nullptr)
+        mask |= TICK_TRANSFORMATION;
+    if (getComponent(ComponentId::IsShaking) != nullptr || getFlags().get(ActorFlag::Shaking))
+        mask |= TICK_SHAKING;
+    mTickSystemsMask = mask;
 }
 
 bool MobActor::fireBlockEvent(ServerNetworkHandler &owner, const Vector3i &position, const std::string &event) {

@@ -60,6 +60,14 @@ namespace {
                 "the pack's French translation was not selected");
         require(localization.translate("es_ES", "pack.test.greeting", {"Alex"}) == "Hello Alex",
                 "the pack's English fallback was not selected");
+        for (const char *locale: {"en_US", "fr_FR", "es_MX", "pt_PT", "zh_TW"})
+            require(localization.localeName(localization.resolveLocale(locale)) == locale && localization.hasLocale(locale),
+                    "a regional language was taken for another one");
+        require(localization.localeName(localization.resolveLocale("pt-br")) == "pt_BR",
+                "another spelling of a language was not recognized");
+        require(!localization.hasLocale("xx_XX")
+                        && localization.localeName(localization.resolveLocale("xx_XX")) == Localization::DEFAULT_LOCALE,
+                "an unknown language did not fall back to the default");
         localization.loadPackTexts({});
         require(localization.translate("fr_FR", "pack.test.greeting", {}) == "pack.test.greeting",
                 "translations from an unloaded pack survived");
