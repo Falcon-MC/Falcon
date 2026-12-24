@@ -303,6 +303,50 @@ namespace {
         require(!arena.click(west, 5) && arena.at(corner) == placed, "a second vine replaced the first");
         arena.mPlayer->setGameType((int32_t) GameType::Survival);
     }
+
+    // both halves are placed and broken together, each keeping the water it was placed in
+    void smallDripleaf(Arena &arena) {
+        const char *const leaf = "minecraft:small_dripleaf_block";
+        const auto fill = [&](const Vector3i &soil, const char *name, const char *lower, const char *upper) {
+            arena.mLevel->setBlock(soil, arena.block(name), false);
+            arena.mLevel->setBlock(Vector3i(soil.x, soil.y + 1, soil.z), arena.block(lower), false);
+            arena.mLevel->setBlock(Vector3i(soil.x, soil.y + 2, soil.z), arena.block(upper), false);
+        };
+        const auto isPlaced = [&](const Vector3i &soil) {
+            const BlockState lower = arena.at(Vector3i(soil.x, soil.y + 1, soil.z));
+            const BlockState upper = arena.at(Vector3i(soil.x, soil.y + 2, soil.z));
+            return lower.mName == leaf && upper.mName == leaf && lower.mStates.getByte("upper_block_bit", 1) == 0
+                   && upper.mStates.getByte("upper_block_bit", 0) == 1
+                   && lower.mStates.getString("minecraft:cardinal_direction")
+                              == upper.mStates.getString("minecraft:cardinal_direction");
+        };
+        arena.mPlayer->setGameType((int32_t) GameType::Creative);
+        arena.hold(leaf);
+
+        const Vector3i clay(28, 100, 8);
+        fill(clay, "minecraft:clay", "minecraft:air", "minecraft:air");
+        require(arena.click(clay, 1) && isPlaced(clay), "a small dripleaf was not placed with both halves");
+        BlockActionHandler::breakBlock(arena.mOwner, *arena.mPlayer, Vector3i(clay.x, clay.y + 1, clay.z));
+        require(arena.at(Vector3i(clay.x, clay.y + 1, clay.z)).mName == "minecraft:air"
+                        && arena.at(Vector3i(clay.x, clay.y + 2, clay.z)).mName == "minecraft:air",
+                "breaking a half left the other one");
+
+        const Vector3i pond(26, 100, 8);
+        fill(pond, "minecraft:dirt", "minecraft:water", "minecraft:water");
+        require(arena.click(pond, 1) && isPlaced(pond), "a small dripleaf was not placed under water");
+        for (int32_t y = pond.y + 1; y <= pond.y + 2; ++y) {
+            const BlockState water = arena.mLevel->getBlockStateAtLayer(pond.x, y, pond.z, 1);
+            require(LiquidView(water).isWater(), "a half of the small dripleaf lost its water");
+        }
+
+        const Vector3i dry(24, 100, 8);
+        fill(dry, "minecraft:dirt", "minecraft:air", "minecraft:air");
+        require(!arena.click(dry, 1), "a small dripleaf was placed on dry dirt");
+        const Vector3i low(22, 100, 8);
+        fill(low, "minecraft:clay", "minecraft:air", "minecraft:stone");
+        require(!arena.click(low, 1), "a small dripleaf was placed without room for its top");
+        arena.mPlayer->setGameType((int32_t) GameType::Survival);
+    }
 }
 
 int main() {
@@ -322,6 +366,7 @@ int main() {
         brokenIce(arena);
         washedPlants(arena);
         vineOnTwoWalls(arena);
+        smallDripleaf(arena);
     } catch (const std::exception &error) {
         std::cout << "Plant block regression failed: " << error.what() << '\n';
         result = 1;

@@ -1674,8 +1674,13 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
     level.setBlockState(target.x, target.y, target.z, placedState);
 
     for (const BlockPlacementEntry &entry: placementBlocks) {
+        const BlockState covered = level.getBlockState(entry.mPosition.x, entry.mPosition.y, entry.mPosition.z);
         level.setBlockState(entry.mPosition.x, entry.mPosition.y, entry.mPosition.z, entry.mState);
         broadcastBlockUpdate(owner, level, entry.mPosition, entry.mState);
+        if (LiquidView(covered).isWater() && LiquidPhysicsSystem::getWaterloggingLevel(entry.mState) > 0) {
+            level.setBlockStateAtLayer(entry.mPosition.x, entry.mPosition.y, entry.mPosition.z, 1, covered);
+            broadcastBlockUpdate(owner, level, entry.mPosition, covered, 1);
+        }
     }
 
     if (waterlogsTarget || snowloggingTarget)
