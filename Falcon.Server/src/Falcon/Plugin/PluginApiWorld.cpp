@@ -261,7 +261,7 @@ namespace {
         out->maxDurability = data->mMaxDurability;
         out->toolType = (uint32_t) data->mToolType;
         out->toolTier = (uint32_t) std::max(0, data->mToolTier);
-        out->attackDamage = data->mAttackDamage;
+        out->attackDamage = std::max(0, data->mAttackDamage - ItemData::EMPTY_HAND_DAMAGE);
         out->armorSlot = (uint32_t) data->mArmorSlot;
         out->armorPoints = data->mArmorPoints;
         out->armorToughness = data->mArmorToughness;
