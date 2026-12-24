@@ -17,10 +17,24 @@ public:
 
     void tick(ServerNetworkHandler &owner, MobActor &mob) override;
 
-private:
+protected:
     float mSpeed;
     float mRange;
     BehaviorItems mItems;
+
+private:
     float mStopDistanceSquared;
     int32_t mTicksUntilRepath = 0;
+};
+
+// minecraft:behavior.float_tempt: drifts to the player, without a path nor a move control
+class FloatTemptGoal : public TemptGoal {
+public:
+    FloatTemptGoal(float speed, float range, BehaviorItems items, float stopDistance, bool vertically);
+
+    void tick(ServerNetworkHandler &owner, MobActor &mob) override;
+
+private:
+    float mStopDistance;
+    bool mVertically;
 };

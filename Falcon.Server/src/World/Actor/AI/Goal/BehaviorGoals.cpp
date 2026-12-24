@@ -26,6 +26,7 @@
 #include "World/Actor/AI/Goal/FindMountGoal.h"
 #include "World/Actor/AI/Goal/FleeSunGoal.h"
 #include "World/Actor/AI/Goal/FloatGoal.h"
+#include "World/Actor/AI/Goal/FloatWanderGoal.h"
 #include "World/Actor/AI/Goal/FollowCaravanGoal.h"
 #include "World/Actor/AI/Goal/FollowMobGoal.h"
 #include "World/Actor/AI/Goal/FollowOwnerGoal.h"
@@ -174,9 +175,6 @@ namespace {
     const float TEMPT_DEFAULT_STOP_DISTANCE = 2.5f;
     const float FOLLOW_MOB_DEFAULT_RANGE = 0.0f;
     const float FOLLOW_MOB_DEFAULT_STOP_DISTANCE = 2.0f;
-    const float FLOAT_WANDER_DEFAULT_XZ_DISTANCE = 10.0f;
-    const float FLOAT_WANDER_DEFAULT_Y_DISTANCE = 7.0f;
-    const float FLOAT_WANDER_DEFAULT_DURATION = 5.0f;
     const float AVOID_DEFAULT_DISTANCE = 3.0f;
     const float AVOID_DEFAULT_SPRINT_DISTANCE = 7.0f;
     const float EAT_DEFAULT_SECONDS = 1.8f;
@@ -647,22 +645,26 @@ namespace {
         return settings;
     }
 
-    RandomHoverGoal::Settings floatWanderSettings(const MobActor &mob, const json::Value &component, float speed) {
-        RandomHoverGoal::Settings settings;
-        settings.mSpeed = speed;
-        settings.mHorizontalRange = (int32_t) numberOf(component, "surface_xz_dist", FLOAT_WANDER_DEFAULT_XZ_DISTANCE);
-        settings.mVerticalRange = (int32_t) numberOf(component, "surface_y_dist", FLOAT_WANDER_DEFAULT_Y_DISTANCE);
+    FloatWanderGoal::Settings floatWanderSettings(const MobActor &mob, const json::Value &component) {
+        FloatWanderGoal::Settings settings;
+        settings.mHorizontalRange = numberOf(component, "xz_dist", settings.mHorizontalRange);
+        settings.mVerticalRange = numberOf(component, "y_dist", settings.mVerticalRange);
+        settings.mVerticalOffset = numberOf(component, "y_offset", settings.mVerticalOffset);
         settings.mHomeRadius = isFlagSet(component, "use_home_position_restriction") ? randomMovementRadius(mob) : 0.0f;
+        settings.mSurfaceHorizontalRange = (int32_t) numberOf(component, "surface_xz_dist", 0.0f);
+        settings.mSurfaceVerticalRange = (int32_t) numberOf(component, "surface_y_dist", 0.0f);
+        settings.mRandomReselect = isFlagSet(component, "random_reselect");
+        settings.mMustReach = isFlagSet(component, "must_reach");
+        settings.mAroundSurface = isFlagSet(component, "navigate_around_surface");
+        settings.mThroughLiquids = isFlagSet(component, "allow_navigating_through_liquids");
+        const json::Value *hasMoveControl = component.get("float_wander_has_move_control");
+        settings.mHasMoveControl = hasMoveControl == nullptr || hasMoveControl->boolean(true);
 
-        float minimum = FLOAT_WANDER_DEFAULT_DURATION;
-        float maximum = FLOAT_WANDER_DEFAULT_DURATION;
         const json::Value *duration = component.get("float_duration");
         if (duration != nullptr && duration->isArray() && duration->mArray.size() >= 2) {
-            minimum = (float) duration->mArray[0]->number(minimum);
-            maximum = (float) duration->mArray[1]->number(maximum);
+            settings.mMinDuration = (float) duration->mArray[0]->number(0.0);
+            settings.mMaxDuration = (float) duration->mArray[1]->number(0.0);
         }
-        settings.mMinDurationTicks = secondsToTicks(minimum);
-        settings.mMaxDurationTicks = secondsToTicks(maximum);
         return settings;
     }
 
@@ -1264,9 +1266,13 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
 
     if (behavior == "tempt" || behavior == "float_tempt") {
         const float range = numberOf(component, "within_radius", 0.0f);
-        return std::make_unique<TemptGoal>(speed, range > 0.0f ? range : TEMPT_DEFAULT_RANGE,
-                                           BehaviorItems(component.get("items")),
-                                           numberOf(component, "stop_distance", TEMPT_DEFAULT_STOP_DISTANCE));
+        const float reach = range > 0.0f ? range : TEMPT_DEFAULT_RANGE;
+        const float stopDistance = numberOf(component, "stop_distance", TEMPT_DEFAULT_STOP_DISTANCE);
+        BehaviorItems items(component.get("items"));
+        if (behavior == "float_tempt")
+            return std::make_unique<FloatTemptGoal>(speed, reach, std::move(items), stopDistance,
+                                                    isFlagSet(component, "can_tempt_vertically"));
+        return std::make_unique<TemptGoal>(speed, reach, std::move(items), stopDistance);
     }
 
     if (behavior == "follow_mob") {
@@ -1300,7 +1306,7 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
                 (int32_t) numberOf(component, "search_range", 0.0f), numberOf(component, "stop_distance", 2.0f));
 
     if (behavior == "float_wander")
-        return std::make_unique<RandomHoverGoal>(floatWanderSettings(mob, component, speed));
+        return std::make_unique<FloatWanderGoal>(floatWanderSettings(mob, component));
 
     if (behavior == "run_around_like_crazy")
         return std::make_unique<RunAroundLikeCrazyGoal>(speed);
