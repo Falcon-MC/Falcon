@@ -862,7 +862,9 @@ std::vector<ItemStack> BlockActionHandler::blockDrops(ServerNetworkHandler &owne
     };
 
     std::vector<BlockDrop> classDrops;
-    if (brokenBlock != nullptr && brokenBlock->getDrops(brokenState, tool, fortuneLevel, classDrops)) {
+    if (brokenBlock != nullptr
+        && ((level != nullptr && brokenBlock->getDropsAt(*level, position, tool, classDrops))
+            || brokenBlock->getDrops(brokenState, tool, fortuneLevel, classDrops))) {
         for (const BlockDrop &drop: classDrops)
             addDrop(furnaceDropIdentifier(drop.mIdentifier), drop.mCount);
         return drops;
