@@ -446,10 +446,23 @@ void LiquidPhysicsSystem::_trySpreadTo(LiquidMaterial self, const Vector3i &targ
         const LiquidProperties extra = LiquidProperties::of(layer1);
         if (extra.reaction == LiquidReaction::Popped && !extra.air)
             _popResources(target, layer1);
+
+        // the other half of a tall plant goes with this one, before it hears of it and drops a second time
+        const Block *washed = waterlog ? nullptr : _blockOf(layer0);
+        if (washed != nullptr) {
+            for (const Vector3i &half: washed->getAffectedBlocks(mLevel, target, layer0))
+                _write(half, 0, air(), true);
+        }
     }
 
     _write(target, waterlog ? 1 : 0, flowing, true);
     mTicks.add(target, _stillBlock(self), getTickDelay(self));
+
+    // what rested on the block falls: the write itself only tells the liquids and the blocks with queued ticks
+    if (!replaced.air && !waterlog) {
+        mLevel.updateAround(target);
+        _forgetChunks();
+    }
 }
 
 // `from` is the side index walked in, never walked back
