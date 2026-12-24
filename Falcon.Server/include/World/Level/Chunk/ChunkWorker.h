@@ -46,6 +46,10 @@ struct ChunkTask {
     std::vector<int64_t> mEntityIds;
     std::shared_ptr<std::promise<bool>> mEntityEraseResult;
     bool mPrepareDecoration = false;
+    // a prepare that failed once: ranks below loads so a missing dependency cannot spin ahead of them
+    bool mRetry = false;
+    // a /pregen request: ranks below barriers, players never wait behind it
+    bool mPregen = false;
     std::shared_ptr<SavedPortalSearch> mPortalSearch;
 };
 
@@ -95,8 +99,9 @@ public:
         return mQueues.size();
     }
 
-    // `parked`: feature blocks spilled in while absent, applied before lighting
-    bool requestLoad(int32_t chunkX, int32_t chunkZ, std::vector<GeneratedBlockChange> &parked);
+    // `parked`: feature blocks spilled in while absent, applied before lighting; `pregen`: low-priority
+    // pre-generation, only ever queued when no player is waiting
+    bool requestLoad(int32_t chunkX, int32_t chunkZ, std::vector<GeneratedBlockChange> &parked, bool pregen = false);
 
     void requestSave(std::unique_ptr<LevelChunk> chunk);
 
@@ -125,6 +130,10 @@ public:
     bool waitForSaves();
 
     void discardPendingGeneration();
+
+    // drops queued but unstarted load/populate/prepare tasks for the chunk; generation credits return,
+    // parked blocks come back through drainCompleted(); running tasks and saves are not touched
+    void cancelPending(int32_t chunkX, int32_t chunkZ);
 
     std::vector<ChunkLoadResult> drainCompleted();
 

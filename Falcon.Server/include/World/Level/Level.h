@@ -368,6 +368,10 @@ public:
         return mBonusChestEnabled && !mBonusChestSpawned;
     }
 
+    bool hasBeenLoadedInCreative() const {
+        return mLoadedInCreative;
+    }
+
     void markBonusChestSpawned() {
         mBonusChestSpawned = true;
     }
@@ -421,6 +425,9 @@ public:
     void registerChunkLoader(uint64_t loaderId, int32_t chunkX, int32_t chunkZ);
 
     bool unregisterChunkLoader(uint64_t loaderId, int32_t chunkX, int32_t chunkZ);
+
+    // drops the async request for the chunk unless another loader or streaming player still wants it
+    void cancelChunkRequest(int32_t chunkX, int32_t chunkZ);
 
     void unregisterAllChunkLoaders(uint64_t loaderId);
 
@@ -478,6 +485,30 @@ public:
 
     bool requestChunkAsync(int32_t chunkX, int32_t chunkZ);
 
+    // /pregen: walks a spiral out of the centre, loading each chunk through the normal backpressure but
+    // only while no player is waiting for one; chunks land in the map and are saved by the unload pass
+    bool startPregen(int32_t centerChunkX, int32_t centerChunkZ, int32_t radius);
+
+    void stopPregen();
+
+    bool isPregenActive() const {
+        return mPregenActive;
+    }
+
+    // chunks issued vs chunks the spiral covers
+    uint32_t getPregenRequested() const {
+        return mPregenRequested;
+    }
+
+    uint32_t getPregenTotal() const {
+        return mPregenTotal;
+    }
+
+private:
+    void _tickPregen();
+
+public:
+
     std::future<std::vector<Vector3i>> requestSavedPortals(const Vector3i &origin,
                                                           std::vector<std::pair<int32_t, int32_t>> columns);
 
@@ -513,6 +544,8 @@ public:
     bool isSolidAt(int32_t x, int32_t y, int32_t z);
 
     std::vector<AxisAlignedBB> getCollisionBoxes(const AxisAlignedBB &area, const Actor *actor = nullptr);
+
+    void getCollisionBoxes(const AxisAlignedBB &area, const Actor *actor, std::vector<AxisAlignedBB> &out);
 
     // told of every block set through the level, either layer, once it is in place; one watcher at a time,
     // an empty one to stop
@@ -754,6 +787,8 @@ private:
     bool mHasDefaultSpawnPosition = false;
     bool mBonusChestEnabled = false;
     bool mBonusChestSpawned = false;
+    // the world was last saved while the server ran in creative; the client then hides its achievements
+    bool mLoadedInCreative = false;
     bool mEducationFeaturesEnabled = false;
     int32_t mEducationOffer = 0;
     uint32_t mWorldStartCount = DEFAULT_WORLD_START_COUNT;
@@ -810,6 +845,18 @@ private:
     ClientSideGeneration::StructureGuard mStructureGuard;
 
     std::unordered_set<int64_t> mPendingChunks;
+    // pregen requests in flight; kept so cancelChunkRequest never drops them: they are outside every
+    // player's radius by definition
+    std::unordered_set<int64_t> mPregenKeys;
+    // spiral cursor of the running pregen; main thread only
+    int32_t mPregenCenterX = 0;
+    int32_t mPregenCenterZ = 0;
+    int32_t mPregenRadius = 0;
+    int32_t mPregenRing = 0;
+    int32_t mPregenIndex = 0;
+    bool mPregenActive = false;
+    uint32_t mPregenRequested = 0;
+    uint32_t mPregenTotal = 0;
     std::unordered_set<int64_t> mActiveColumns;
     // sorted by z, then x: block ticks run chunk by chunk in this order
     std::vector<int64_t> mActiveColumnOrder;
