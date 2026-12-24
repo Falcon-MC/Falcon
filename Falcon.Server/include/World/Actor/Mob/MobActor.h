@@ -138,9 +138,9 @@ public:
         return 40.0f;
     }
 
-    // held still while it rears: neither its controls nor its weight move it
+    // held still while it rears, once on the ground: neither its controls nor a push move it
     bool isImmobile() const {
-        return getFlags().get(ActorFlag::Rearing);
+        return getFlags().get(ActorFlag::Rearing) && isOnGround() && !isJumping();
     }
 
     // false for a mob whose body never turns by itself
