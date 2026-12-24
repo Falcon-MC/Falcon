@@ -220,16 +220,20 @@ const std::vector<ActorPropertyDescription> *ServerPlayer::getPropertySchema() {
 
 EntityProperties ServerPlayer::getNetworkProperties() const {
     const std::vector<ActorPropertyDescription> *schema = getPropertySchema();
-    return schema == nullptr ? EntityProperties() : mPropertyValues.toNetwork(*schema);
+    return schema == nullptr ? EntityProperties() : mPropertyComponent->mValues.toNetwork(*schema);
 }
 
 void ServerPlayer::_copyComponentsTo(entt::handle destination) const {
     destination.emplace<PlayerInventoryComponent>(_entity().get<PlayerInventoryComponent>());
     destination.emplace<BreathableComponent>(*mBreathable);
+    destination.emplace<PropertyComponent>(*mPropertyComponent);
+    destination.emplace<DynamicPropertiesComponent>(*mDynamicPropertiesComponent);
 }
 
 void ServerPlayer::_bindComponents() noexcept {
     mBreathable = &_entity().get<BreathableComponent>();
+    mPropertyComponent = &_entity().get<PropertyComponent>();
+    mDynamicPropertiesComponent = &_entity().get<DynamicPropertiesComponent>();
 }
 
 ServerPlayer::ServerPlayer(const NetworkIdentifier &id, uint64_t runtimeId, PacketSender *sender)
@@ -239,6 +243,8 @@ ServerPlayer::ServerPlayer(const NetworkIdentifier &id, uint64_t runtimeId, Pack
     _addKind<PlayerComponent>();
     _updatePortalTimers();
     mBreathable = &_entity().emplace<BreathableComponent>(MAX_AIR_SUPPLY);
+    mPropertyComponent = &_entity().emplace<PropertyComponent>();
+    mDynamicPropertiesComponent = &_entity().emplace<DynamicPropertiesComponent>();
     getEffects().setEventCallback([this](const MobEffectInstance &effect, MobEffectEvent event) {
         if (mSender == nullptr || !mEffectsNetworkReady)
             return;
@@ -1150,12 +1156,12 @@ Tag ServerPlayer::saveNbt(const std::string &levelName) const {
     data.put(TAG_ACTIVE_EFFECTS, activeEffects);
 
     if (const auto *schema = getPropertySchema()) {
-        Tag properties = mPropertyValues.toNbt(*schema);
+        Tag properties = mPropertyComponent->mValues.toNbt(*schema);
         if (!properties.getKeys().empty())
             data.put("properties", std::move(properties));
     }
 
-    data.put("DynamicProperties", serializeDynamicProperties(mDynamicProperties));
+    data.put("DynamicProperties", serializeDynamicProperties(mDynamicPropertiesComponent->mValues));
     saveTags(data);
     mRecipeUnlocks.save(data);
     FogStack::save(mFogStack, data);
@@ -1166,15 +1172,15 @@ Tag ServerPlayer::saveNbt(const std::string &levelName) const {
 void ServerPlayer::loadNbt(const Tag &data, const PacketCodecContext &context) {
     const Tag *dynamicProperties = data.get("DynamicProperties");
     if (dynamicProperties != nullptr)
-        deserializeDynamicProperties(*dynamicProperties, mDynamicProperties);
+        deserializeDynamicProperties(*dynamicProperties, mDynamicPropertiesComponent->mValues);
 
     if (data.getType() != Tag::Type::Compound)
         return;
 
-    mPropertyValues = ActorPropertyValues();
+    mPropertyComponent->mValues = ActorPropertyValues();
     const auto *properties = data.get("properties");
     if (const auto *schema = getPropertySchema(); properties != nullptr && properties->isCompound() && schema != nullptr)
-        mPropertyValues.loadNbt(*properties, *schema);
+        mPropertyComponent->mValues.loadNbt(*properties, *schema);
 
     if (data.contains("UniqueID"))
         setUniqueId(data.getLong("UniqueID"));

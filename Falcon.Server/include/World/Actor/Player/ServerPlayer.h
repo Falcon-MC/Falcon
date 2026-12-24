@@ -6,12 +6,12 @@
 
 #include "World/Actor/Actor.h"
 #include "World/Actor/Component/BreathableComponent.h"
-#include "World/Actor/ActorPropertyValues.h"
+#include "World/Actor/Component/DynamicPropertiesComponent.h"
+#include "World/Actor/Component/PropertyComponent.h"
 #include "World/Actor/Movement/BlockCollisionEngine.h"
 #include "World/Actor/Movement/ServerPlayerMovementComponent.h"
 #include "World/Actor/Movement/PlayerMovementValidator.h"
 #include "World/Actor/Movement/Components/SwimAmountComponent.h"
-#include "World/Actor/DynamicPropertyValue.h"
 #include "Core/Math/Vector3i.h"
 #include "Core/NBT/Tag.h"
 #include "World/Inventory/InventoryManager.h"
@@ -777,15 +777,15 @@ public:
     }
 
     std::unordered_map<std::string, DynamicPropertyValue> &getDynamicProperties() {
-        return mDynamicProperties;
+        return mDynamicPropertiesComponent->mValues;
     }
 
     ActorPropertyValues &getPropertyValues() {
-        return mPropertyValues;
+        return mPropertyComponent->mValues;
     }
 
     const ActorPropertyValues &getPropertyValues() const {
-        return mPropertyValues;
+        return mPropertyComponent->mValues;
     }
 
     // a behavior pack's player.json replaces the vanilla properties
@@ -1482,8 +1482,8 @@ private:
     std::string mName;
     std::optional<std::string> mPluginNameTag;
     std::string mUuid;
-    std::unordered_map<std::string, DynamicPropertyValue> mDynamicProperties;
-    ActorPropertyValues mPropertyValues;
+    DynamicPropertiesComponent *mDynamicPropertiesComponent;
+    PropertyComponent *mPropertyComponent;
     int64_t mLastItemUseTick = -1000;
     std::string mXuid;
     std::string mPlayFabId;
