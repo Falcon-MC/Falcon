@@ -741,6 +741,10 @@ void MovementHandler::handlePlayerAuthInput(ServerNetworkHandler &owner, const N
     } else if (startsUsingItem) {
         owner._useHeldItem(player);
     }
+    if (hasItemUse && packet.mItemUseTransaction.mActionType == 3) {
+        const ActiveHandScope hand(owner, player, packet.mItemUseTransaction.mHand);
+        InventoryHandler::useItemAsAttack(owner, player);
+    }
     // the input starting a use also stops the sprint: flags sent before the use clear UsingItem and the client
     // drops the use it just began
     if (flagsChanged)

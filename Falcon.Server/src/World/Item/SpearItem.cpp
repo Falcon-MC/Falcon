@@ -16,6 +16,8 @@ FALCON_REGISTER_ITEM(SpearItem, 80);
 #include "Protocol/Types/ItemDefinition.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "World/Actor/Movement/MovementConstants.h"
+#include "World/Level/Level.h"
+#include "World/Level/World.h"
 
 #include <algorithm>
 #include <cmath>
@@ -147,6 +149,8 @@ Actor *SpearItem::findTarget(ServerNetworkHandler &owner, ServerPlayer &player, 
         if (candidate.isCreative()
             || candidate.isSpectator())
             continue;
+        if (!owner.getWorldFor(candidate).getOverworld().getGameRules().getBool("pvp"))
+            continue;
 
         consider(candidate, PLAYER_WIDTH, PLAYER_HEIGHT);
     }
@@ -221,6 +225,8 @@ Actor *SpearItem::findSweepTarget(ServerNetworkHandler &owner, ServerPlayer &pla
         if (candidate.isCreative()
             || candidate.isSpectator())
             continue;
+        if (!owner.getWorldFor(candidate).getOverworld().getGameRules().getBool("pvp"))
+            continue;
 
         consider(candidate, PLAYER_WIDTH, PLAYER_HEIGHT);
     }
@@ -293,27 +299,23 @@ void SpearItem::applyLunge(ServerNetworkHandler &owner, ServerPlayer &player, co
 }
 
 bool SpearItem::onStartUsing(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item) const {
+    (void) item;
     owner.playLevelSound(owner.getLevelFor(player), "item." + mTierName + ".use", player.getPosition(),
                          "minecraft:player");
-    stab(owner, player, item);
 
     // staying in the using state drives the sweep in onUsingTick
     return true;
 }
 
-void SpearItem::stab(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item) const {
+// the jab, standing or running; Lunge goes with it
+bool SpearItem::onUseAsAttack(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item) const {
     if (player.hasItemCooldown(item, owner.getCurrentTick()))
-        return;
+        return true;
 
     player.startItemCooldown(item, owner.getCurrentTick());
     applyLunge(owner, player, item);
 
     Level &level = owner.getLevelFor(player);
-    if (movementSpeedOf(player) < MINIMUM_SPEED || !player.getFlags().get(ActorFlag::Sprinting)) {
-        owner.playLevelSound(level, "item." + mTierName + ".attack_miss", player.getPosition(), "minecraft:player");
-        return;
-    }
-
     Actor *target = findTarget(owner, player, MAX_STAB_DISTANCE);
     if (target != nullptr) {
         applySpearDamage(owner, player, *target, getJabDamage(item));
@@ -323,6 +325,7 @@ void SpearItem::stab(ServerNetworkHandler &owner, ServerPlayer &player, const It
     }
 
     owner.damagePlayerHeldItem(player, 1);
+    return true;
 }
 
 void SpearItem::onUsingTick(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
@@ -354,6 +357,6 @@ bool SpearItem::onStopUsing(ServerNetworkHandler &owner, ServerPlayer &player, c
     (void) item;
     (void) elapsedTicks;
 
-    // the jab ran when the spear was raised; releasing only ends the sweep
+    // releasing only ends the sweep
     return true;
 }

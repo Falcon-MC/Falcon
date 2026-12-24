@@ -130,6 +130,14 @@ public:
         return true;
     }
 
+    // the attack button of an item that attacks by itself, at a block, an entity or nothing; false: a plain swing
+    virtual bool onUseAsAttack(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item) const {
+        (void) owner;
+        (void) player;
+        (void) item;
+        return false;
+    }
+
     virtual bool onStartUsing(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item) const {
         (void) owner;
         (void) player;
