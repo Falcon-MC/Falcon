@@ -1498,6 +1498,7 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         move.mSearchRange = (int32_t) std::clamp(numberOf(component, "search_range", 0.0f), 0.0f, 32.0f);
         move.mSearchHeight = (int32_t) std::clamp(numberOf(component, "search_height", 1.0f), 1.0f, 16.0f);
         move.mGoalRadius = std::clamp(numberOf(component, "goal_radius", 0.5f), 0.25f, 4.0f);
+        move.mPathEndRadius = 0.1f;
         std::vector<std::string> supports;
         const auto *blocks = component.get("target_blocks");
         if (blocks != nullptr && blocks->isArray()) {
@@ -1961,6 +1962,7 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         // the game's dig search is its own: each retry tries up to ten positions
         move.mSampleRolls = RandomGroundPosition::DEFAULT_ATTEMPTS;
         move.mGoalRadius = std::clamp(numberOf(component, "goal_radius", 2.0f), 0.25f, 4.0f);
+        move.mPathEndRadius = 0.5f;
 
         SearchAndDigGoal::DigSettings dig;
         for (const auto &block: blocks->mArray) {

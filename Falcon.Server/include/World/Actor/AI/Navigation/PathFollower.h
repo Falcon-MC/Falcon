@@ -30,6 +30,8 @@ public:
         std::optional<Vector3i> &mDestination;
         // read when first asked: most ticks do not need them
         std::optional<LiquidContact> mLiquids;
+        // what its goal asked for the last point of a walk
+        float mEndRadius = 0.0f;
 
         bool isInWater();
 

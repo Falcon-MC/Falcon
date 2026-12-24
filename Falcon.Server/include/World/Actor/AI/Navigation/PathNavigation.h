@@ -10,6 +10,7 @@
 #include <optional>
 #include <utility>
 
+class Actor;
 class MobActor;
 class MoveControl;
 class ServerNetworkHandler;
@@ -17,8 +18,12 @@ class ServerNetworkHandler;
 class PathNavigation {
 public:
     // the path is searched on the navigation's next tick; the mob keeps following the one it has until then, and after
-    // when there is no way to the target
-    void moveTo(const Vector3f &target, float speed);
+    // when there is no way to the target; endRadius: how close to its last point the path is over, 0 for the reach of
+    // the other points
+    void moveTo(const Vector3f &target, float speed, float endRadius = 0.0f);
+
+    // where it is now; a flier goes for the middle of it
+    void moveTo(const Actor &target, float speed);
 
     void stop(MobActor &mob);
 
@@ -71,7 +76,10 @@ private:
     const PathFollower *mFollower = nullptr;
     Vector3f mTarget;
     float mTargetSpeed = 0.0f;
+    float mTargetEndRadius = 0.0f;
+    bool mTargetIsActor = false;
     float mSpeed = 0.0f;
+    float mEndRadius = 0.0f;
     bool mNeedsPath = false;
     bool mSuspendsGravity = false;
     std::optional<Vector3i> mDestination;

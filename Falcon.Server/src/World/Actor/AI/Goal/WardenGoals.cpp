@@ -464,7 +464,7 @@ void SonicBoomGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     Actor *target = mob.getTarget(owner);
     if (target == nullptr)
         return;
-    mob.getNavigation().moveTo(target->getPosition(), mSettings.mSpeed);
+    mob.getNavigation().moveTo(*target, mSettings.mSpeed);
     if (mAttackTick.has_value() && owner.getCurrentTick() <= *mAttackTick)
         return;
     _boom(owner, mob, *target);

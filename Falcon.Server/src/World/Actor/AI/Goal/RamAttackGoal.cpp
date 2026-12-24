@@ -11,6 +11,8 @@
 #include <utility>
 
 namespace {
+    // it starts its run from where it chose to
+    const float PATH_END_RADIUS = 0.1f;
     // degrees a tick
     const float LOOK_PITCH_RATE = 80.0f;
     const int32_t PREPARE_TICKS = 20;
@@ -96,7 +98,7 @@ void RamAttackGoal::_tickApproach(ServerNetworkHandler &owner, MobActor &mob, co
     const float directionZ = distance > MIN_DIRECTION_LENGTH ? dz / distance : 0.0f;
     mob.getNavigation().moveTo(
             Vector3f(targetPosition.x + directionX * wanted, targetPosition.y, targetPosition.z + directionZ * wanted),
-            mSettings.mRunSpeed);
+            mSettings.mRunSpeed, PATH_END_RADIUS);
 }
 
 void RamAttackGoal::_tickPrepare(MobActor &mob, const Actor &target) {
@@ -115,7 +117,7 @@ void RamAttackGoal::_tickPrepare(MobActor &mob, const Actor &target) {
     const float distance = std::sqrt(dx * dx + dz * dz);
     mRamDirection = distance > MIN_DIRECTION_LENGTH ? Vector3f(dx / distance, 0.0f, dz / distance)
                                                     : Vector3f(1.0f, 0.0f, 0.0f);
-    mob.getNavigation().moveTo(targetPosition, mSettings.mRamSpeed);
+    mob.getNavigation().moveTo(target, mSettings.mRamSpeed);
     mPhase = Phase::Charge;
     mPhaseTicks = 0;
 }

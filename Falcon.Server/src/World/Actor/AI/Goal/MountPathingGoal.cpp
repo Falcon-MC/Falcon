@@ -37,7 +37,7 @@ void MountPathingGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
     mRepathTicks = 0;
     const Actor *target = _riderTarget(owner, mob);
     if (target != nullptr)
-        mob.getNavigation().moveTo(target->getPosition(), mSpeed);
+        mob.getNavigation().moveTo(*target, mSpeed);
 }
 
 void MountPathingGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
@@ -55,5 +55,5 @@ void MountPathingGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
         return;
 
     mRepathTicks = REPATH_INTERVAL;
-    mob.getNavigation().moveTo(target->getPosition(), mSpeed);
+    mob.getNavigation().moveTo(*target, mSpeed);
 }

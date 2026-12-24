@@ -61,7 +61,7 @@ void MeleeAttackGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     if (mTicksUntilRepath > 0)
         mTicksUntilRepath--;
     if (moved || (mTicksUntilRepath == 0 && mob.getNavigation().isDone())) {
-        mob.getNavigation().moveTo(targetPosition, mSpeed);
+        mob.getNavigation().moveTo(*target, mSpeed);
         mTicksUntilRepath = MobActor::randomRange(MIN_REPATH_TICKS, MAX_REPATH_TICKS);
         mLastTargetX = blockX;
         mLastTargetY = blockY;

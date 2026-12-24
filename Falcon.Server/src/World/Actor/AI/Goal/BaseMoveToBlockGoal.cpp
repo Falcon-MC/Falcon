@@ -75,7 +75,7 @@ Vector3f BaseMoveToBlockGoal::targetPoint() const {
 }
 
 void BaseMoveToBlockGoal::moveToTarget(MobActor &mob) {
-    mob.getNavigation().moveTo(targetPoint(), mSettings.mSpeed);
+    mob.getNavigation().moveTo(targetPoint(), mSettings.mSpeed, mSettings.mPathEndRadius);
 }
 
 float BaseMoveToBlockGoal::pathEndRadiusSquared() const {

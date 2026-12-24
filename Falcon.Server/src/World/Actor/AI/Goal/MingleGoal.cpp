@@ -85,5 +85,5 @@ void MingleGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     if (--mRepathTicks > 0)
         return;
     mRepathTicks = REPATH_INTERVAL;
-    mob.getNavigation().moveTo(partner->getPosition(), mSettings.mSpeed);
+    mob.getNavigation().moveTo(*partner, mSettings.mSpeed);
 }

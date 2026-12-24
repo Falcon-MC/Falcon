@@ -3,6 +3,7 @@
 #include "World/Actor/AI/Navigation/PathFinder.h"
 #include "World/Actor/AI/Navigation/PathTerrain.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Core/Math/VectorMath.h"
@@ -21,10 +22,22 @@ namespace {
     }
 }
 
-void PathNavigation::moveTo(const Vector3f &target, float speed) {
+void PathNavigation::moveTo(const Vector3f &target, float speed, float endRadius) {
     mTarget = target;
     mTargetSpeed = speed;
+    mTargetEndRadius = endRadius;
+    mTargetIsActor = false;
     mNeedsPath = true;
+}
+
+void PathNavigation::moveTo(const Actor &target, float speed) {
+    Vector3f point = target.getPosition();
+    if (mOptions.mCanFly) {
+        const AxisAlignedBB box = ActorPushSystem::boundingBoxOf(target);
+        point.y = (box.mMinY + box.mMaxY) * 0.5f;
+    }
+    moveTo(point, speed);
+    mTargetIsActor = true;
 }
 
 void PathNavigation::stop(MobActor &mob) {
@@ -47,7 +60,7 @@ void PathNavigation::_tick(ServerNetworkHandler &owner, MobActor &mob, MoveContr
     if (mFollower == nullptr)
         mFollower = &PathFollower::of(mob);
 
-    PathFollower::Step step{owner, owner.getLevelFor(mob), mob, mOptions, mPath, mDestination, std::nullopt};
+    PathFollower::Step step{owner, owner.getLevelFor(mob), mob, mOptions, mPath, mDestination, std::nullopt, mEndRadius};
     if (mNeedsPath)
         _search(step);
     mFollower->prepare(step);
@@ -88,7 +101,7 @@ void PathNavigation::_search(PathFollower::Step &step) {
     mNeedsPath = false;
     Path path;
     if (mob.getFlags().get(ActorFlag::PlayingDead)
-        || !PathFinder::get().findPath(step.mLevel, mob, mTarget, mOptions, path))
+        || !PathFinder::get().findPath(step.mLevel, mob, mTarget, mOptions, path, mTargetIsActor))
         return;
 
     // the same path again: the mob keeps its place on it
@@ -100,6 +113,8 @@ void PathNavigation::_search(PathFollower::Step &step) {
         return;
 
     mSpeed = mTargetSpeed;
+    mEndRadius = mTargetEndRadius;
+    step.mEndRadius = mEndRadius;
     mCheckTick = mTick;
     mCheckPosition = mFollower->position(step);
 }

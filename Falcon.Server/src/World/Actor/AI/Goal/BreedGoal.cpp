@@ -150,7 +150,7 @@ void BreedGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
 
     mob.getLookControl().setLookAt(*partner);
     if (mLoveTime % REPATH_INTERVAL == 0)
-        mob.getNavigation().moveTo(partner->getPosition(), mSpeed);
+        mob.getNavigation().moveTo(*partner, mSpeed);
 
     // three seconds together, then every three seconds until they touch
     ++mLoveTime;

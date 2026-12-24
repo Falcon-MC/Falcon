@@ -146,7 +146,7 @@ void MakeLoveGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     villager.getLookControl().setLookAt(*partner, LookControl::DEFAULT_YAW_RATE, LOOK_PITCH_RATE);
     // the partner only walks up from 3 blocks away: the initiator closes the rest
     if (villager.distanceSquaredTo(*partner) > BREED_DISTANCE_SQUARED)
-        villager.getNavigation().moveTo(partner->getPosition(), WALK_SPEED_MULTIPLIER);
+        villager.getNavigation().moveTo(*partner, WALK_SPEED_MULTIPLIER);
     if (mLoveTicks == 0 && partner->getFlags().get(ActorFlag::InLove)
         && villager.distanceSquaredTo(*partner) <= BREED_DISTANCE_SQUARED)
         _spawnBaby(owner, villager, *partner);

@@ -106,7 +106,7 @@ void SnackGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
             }
             if (--mUntilRepath <= 0) {
                 mUntilRepath = REPATH_INTERVAL;
-                mob.getNavigation().moveTo(item->getPosition(), mSpeed);
+                mob.getNavigation().moveTo(*item, mSpeed);
             }
             return;
         }

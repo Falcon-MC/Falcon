@@ -129,7 +129,9 @@ bool WalkFollower::_advance(Step &step, const Vector3f &position, float radiusSq
     for (size_t index = path.getIndex(); index < end; ++index) {
         if (_isHeldByDoor(step, index))
             return true;
-        if (distanceSquared(path.at(index), position) < radiusSquared)
+        const bool endsHere = index + 1 == path.size() && step.mEndRadius > 0.0f;
+        if (distanceSquared(path.at(index), position)
+            < (endsHere ? step.mEndRadius * step.mEndRadius : radiusSquared))
             path.setIndex(index + 1);
     }
 

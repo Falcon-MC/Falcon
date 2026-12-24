@@ -78,9 +78,10 @@ bool PathFinder::tryReserveSearch(int64_t tick) {
 }
 
 bool PathFinder::findPath(Level &level, const MobActor &mob, const Vector3f &target, const PathOptions &options,
-                          Path &path) {
+                          Path &path, bool exactTarget) {
     Limits limits;
     limits.mMaxDistance = mob.getFollowRange();
+    limits.mExactTarget = exactTarget;
     return findPath(level, mob, mob.getSize(), target, options, limits, path);
 }
 
@@ -89,8 +90,11 @@ bool PathFinder::findPath(Level &level, const Actor &actor, const ActorSize &siz
     path.clear();
     _reset();
 
-    const Vector3f aim((float) floored(target.x) + BLOCK_CENTER, (float) floored(target.y) + BLOCK_FLOOR,
-                       (float) floored(target.z) + BLOCK_CENTER);
+    const Vector3f aim = limits.mExactTarget
+                                 ? target
+                                 : Vector3f((float) floored(target.x) + BLOCK_CENTER,
+                                            (float) floored(target.y) + BLOCK_FLOOR,
+                                            (float) floored(target.z) + BLOCK_CENTER);
     mEvaluator.prepare(level, actor, size, aim, options);
     mMaxDistanceSquared = limits.mMaxDistance >= 0.0f ? (int64_t) (limits.mMaxDistance * limits.mMaxDistance) : -1;
 

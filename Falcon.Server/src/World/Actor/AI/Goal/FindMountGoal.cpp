@@ -93,5 +93,5 @@ void FindMountGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
 
     mPathIssued = true;
     mRepathTicks = REPATH_INTERVAL;
-    mob.getNavigation().moveTo(mount->getPosition(), mSpeed);
+    mob.getNavigation().moveTo(*mount, mSpeed);
 }

@@ -125,7 +125,7 @@ void ShareItemsGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
     mob.getEquipment().setSlot(MobEquipment::MAINHAND, mItem);
     mob.getEquipment().broadcast(owner, mob);
     mThrowTicks = THROW_DELAY_TICKS;
-    mob.getNavigation().moveTo(target->getPosition(), mSettings.mSpeed);
+    mob.getNavigation().moveTo(*target, mSettings.mSpeed);
 }
 
 void ShareItemsGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {

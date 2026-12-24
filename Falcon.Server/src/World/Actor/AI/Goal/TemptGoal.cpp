@@ -50,7 +50,7 @@ void TemptGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
         return;
 
     mTicksUntilRepath = REPATH_INTERVAL;
-    mob.getNavigation().moveTo(tempter->getPosition(), mSpeed);
+    mob.getNavigation().moveTo(*tempter, mSpeed);
 }
 
 FloatTemptGoal::FloatTemptGoal(float speed, float range, BehaviorItems items, float stopDistance, bool vertically)

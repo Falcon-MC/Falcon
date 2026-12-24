@@ -73,5 +73,8 @@ void FollowOwnerGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
         return;
 
     mTicksUntilRepath = REPATH_INTERVAL;
-    mob.getNavigation().moveTo(*target, mSpeed);
+    if (player != nullptr)
+        mob.getNavigation().moveTo(*player, mSpeed);
+    else
+        mob.getNavigation().moveTo(*target, mSpeed);
 }
