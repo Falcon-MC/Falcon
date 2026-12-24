@@ -183,3 +183,7 @@ bool CandleBlock::onInteract(ServerNetworkHandler &owner, ServerPlayer &player, 
     extinguish(owner, level, position, state, &player);
     return true;
 }
+
+int32_t CandleBlock::getResourceCount(const BlockState &state) const {
+    return std::clamp(state.mStates.getInt(CANDLES, 0), 0, CANDLES_MAX) + 1;
+}

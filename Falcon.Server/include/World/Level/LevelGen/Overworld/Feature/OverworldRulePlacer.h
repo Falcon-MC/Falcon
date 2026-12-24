@@ -115,8 +115,9 @@ private:
         Block (*mMushroom)() = nullptr;
         // beehive_search_feature
         bool mBeehiveSearch = false;
-        // the game's own huge_mushroom_feature, of a random type
+        // the game's own huge mushroom features, the cap null for a random type
         bool mHugeMushroom = false;
+        Block (*mHugeMushroomCap)() = nullptr;
         const ThresholdDefinition *mThreshold = nullptr;
         const SnapDefinition *mSnap = nullptr;
         const BlobDefinition *mBlob = nullptr;
@@ -201,7 +202,8 @@ private:
 
     static bool _placeBeehiveSearch(BlockManager &blocks, int32_t x, int32_t y, int32_t z, std::mt19937 &random);
 
-    static bool _placeHugeMushroom(BlockManager &blocks, int32_t x, int32_t y, int32_t z, std::mt19937 &random);
+    static bool _placeHugeMushroom(BlockManager &blocks, Block (*cap)(), int32_t x, int32_t y, int32_t z,
+                                   std::mt19937 &random);
 
     static bool _place(BlockManager &blocks, const Placed &placed, int32_t x, int32_t y, int32_t z,
                        std::mt19937 &random);

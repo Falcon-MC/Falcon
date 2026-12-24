@@ -2776,7 +2776,40 @@ OverworldRulePlacer::Feature OverworldRulePlacer::_find(const BiomeFeatureEntry 
             placed.mFunction = place;
             return placed;
         };
+        // what bone meal grows. Smaller patches than the caves' ones: radius 1 or 2, vegetation on 60% of the ground
+        static const auto hugeMushroom = [](Block (*cap)()) {
+            Placed placed;
+            placed.mHugeMushroom = true;
+            placed.mHugeMushroomCap = cap;
+            return placed;
+        };
+        static const VegetationPatchDefinition MOSS_BONE_MEAL = [] {
+            VegetationPatchDefinition patch = MOSS_PATCH;
+            patch.mIdentifier = "minecraft:moss_patch_bonemeal_feature";
+            patch.mExtraEdgeChance = 0.75f;
+            patch.mRadiusMin = 1;
+            patch.mRadiusMax = 3;
+            patch.mVegetationChance = 0.6f;
+            return patch;
+        }();
+        static const VegetationPatchDefinition PALE_MOSS_BONE_MEAL = [] {
+            VegetationPatchDefinition patch = MOSS_BONE_MEAL;
+            patch.mIdentifier = "minecraft:pale_moss_patch_bonemeal_feature";
+            patch.mGround = &VanillaBlocks::PALE_MOSS_BLOCK;
+            patch.mVegetation = {{&VanillaBlocks::PALE_MOSS_CARPET, 25},
+                                 {&VanillaBlocks::SHORT_GRASS, 25},
+                                 {&VanillaBlocks::TALL_GRASS, 10}};
+            return patch;
+        }();
         static const std::pair<const char *, Placed> NAMED_FEATURES[] = {
+                {"minecraft:huge_brown_mushroom_feature", hugeMushroom(&VanillaBlocks::BROWN_MUSHROOM_BLOCK)},
+                {"minecraft:huge_red_mushroom_feature", hugeMushroom(&VanillaBlocks::RED_MUSHROOM_BLOCK)},
+                {MOSS_BONE_MEAL.mIdentifier, vegetationPatch(MOSS_BONE_MEAL)},
+                {PALE_MOSS_BONE_MEAL.mIdentifier, vegetationPatch(PALE_MOSS_BONE_MEAL)},
+                {"minecraft:mangrove_tree_feature", tree(MANGROVE_TREES[0])},
+                {"minecraft:tall_mangrove_tree_feature", tree(MANGROVE_TREES[1])},
+                {MANGROVES_WITH_BEENEST[0].mIdentifier, aggregate(MANGROVES_WITH_BEENEST[0])},
+                {MANGROVES_WITH_BEENEST[1].mIdentifier, aggregate(MANGROVES_WITH_BEENEST[1])},
                 {OAK_SAPLING.mIdentifier, weightedOf(OAK_SAPLING)},
                 {OAK_SAPLING_NEST.mIdentifier, weightedOf(OAK_SAPLING_NEST)},
                 {BIRCH_NEST.mIdentifier, aggregate(BIRCH_NEST)},
@@ -5288,15 +5321,15 @@ bool OverworldRulePlacer::_place(BlockManager &blocks, const Placed &placed, int
     if (placed.mLegacyFlower != nullptr)
         return _placeLegacyFlower(blocks, *placed.mLegacyFlower, x, y, z, random);
     if (placed.mHugeMushroom)
-        return _placeHugeMushroom(blocks, x, y, z, random);
+        return _placeHugeMushroom(blocks, placed.mHugeMushroomCap, x, y, z, random);
     return _placeBeehiveSearch(blocks, x, y, z, random);
 }
 
-bool OverworldRulePlacer::_placeHugeMushroom(BlockManager &blocks, int32_t x, int32_t y, int32_t z,
+bool OverworldRulePlacer::_placeHugeMushroom(BlockManager &blocks, Block (*type)(), int32_t x, int32_t y, int32_t z,
                                              std::mt19937 &random) {
     // HugeMushroomFeature of the random type: brown or red, 4 to 6 tall and
     // twice as tall one time in 12, all drawn before any test
-    const bool red = nextInt(random, 2) > 0;
+    const bool red = type == nullptr ? nextInt(random, 2) > 0 : type == &VanillaBlocks::RED_MUSHROOM_BLOCK;
     int32_t height = nextInt(random, 3) + 4;
     if (nextInt(random, 12) == 0)
         height *= 2;
