@@ -2230,8 +2230,10 @@ namespace {
         int32_t level = 0;
         if (argc < 1 || JS_ToInt32(ctx, &level, argv[0]) != 0 || level < 0 || level > 4)
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
-        // one operator rank here: GameDirectors and above are operators
-        target.mApi->host().setPlayerOp(*target.mPlayer, level >= 1);
+        static const CommandPermission levels[] = {CommandPermission::Any, CommandPermission::GameDirectors,
+                                                   CommandPermission::Admin, CommandPermission::Host,
+                                                   CommandPermission::Owner};
+        target.mApi->host().setPlayerOpLevel(*target.mPlayer, levels[level]);
         return JS_UNDEFINED;
     }
 

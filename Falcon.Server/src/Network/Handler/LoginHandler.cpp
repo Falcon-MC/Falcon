@@ -944,7 +944,7 @@ PlayerAbilityData LoginHandler::buildAbilities(ServerNetworkHandler &owner, cons
     data.mUniqueActorId = player.getUniqueId();
     data.mPlayerPermission = (uint8_t) (player.isOp() ? PlayerPermission::Operator
                                                       : owner.getProperties().getDefaultPlayerPermissionLevel());
-    data.mCommandPermission = (uint8_t) (player.isOp() ? CommandPermission::GameDirectors : CommandPermission::Any);
+    data.mCommandPermission = (uint8_t) player.getOpLevel();
     data.mAbilityLayers.push_back(layer);
     return data;
 }
@@ -1688,8 +1688,11 @@ void LoginHandler::sendAvailableCommands(ServerNetworkHandler &owner, ServerPlay
     AvailableCommandsPacket availableCommands;
 
     for (Command *command: owner.getCommands().getCommands()) {
-        const auto group = owner.getPluginManager().getPermissions().commandPermission(player, *command);
-        if (!group.value_or(player.getCommandPermission() >= command->getRequiredPermission()))
+        auto &permissions = owner.getPluginManager().getPermissions();
+        const auto group = permissions.commandPermission(player, *command);
+        const CommandPermission effective =
+                std::max(player.getCommandPermission(), permissions.groupLevelGrant(player));
+        if (!group.value_or(effective >= command->getRequiredPermission()))
             continue;
 
         CommandData data;

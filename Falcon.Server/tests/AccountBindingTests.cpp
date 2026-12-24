@@ -82,18 +82,41 @@ namespace {
         }
 
         OpList ops(path);
-        require(!ops.isOp("1001") && !ops.isOp(""), "a name-only entry granted operator");
+        require(!ops.isOp("Steve", "1001"), "a name-only entry granted a verified account");
+        require(ops.isOp("Steve", ""), "a name-only entry did not cover an offline session");
+        require(!ops.isOp("Alex", ""), "a name-only entry matched another name");
         ops.addOp("Steve", "1001");
-        require(ops.isOp("1001"), "the recorded account lost its rank");
-        require(!ops.isOp("2002") && !ops.isOp(""), "another session inherited the rank");
-        ops.addOp("Steve", "");
-        require(ops.isOp("1001"), "a transient operator grant cleared the verified account");
+        require(ops.isOp("Steve", "1001"), "the recorded account lost its rank");
+        // recording the verified account withdraws the name-only coverage
+        require(!ops.isOp("Alex", "2002") && !ops.isOp("Steve", ""), "another session inherited the rank");
 
         OpList reloaded(path);
-        require(reloaded.isOp("1001") && !reloaded.isOp("2002"),
+        require(reloaded.isOp("Steve", "1001") && !reloaded.isOp("Alex", "2002"),
                 "the recorded account did not survive a reload");
         reloaded.removeOp("Renamed", "1001");
-        require(!reloaded.isOp("1001"), "revoking a renamed account left its rank active");
+        require(!reloaded.isOp("Steve", "1001"), "revoking a renamed account left its rank active");
+    }
+
+    void operatorsCarryTheirRank(const std::filesystem::path &directory) {
+        const std::string path = (directory / "ops.txt").string();
+        {
+            std::ofstream file(path);
+            file << "Steve\t1001\tadmin\nAlex\t1002\tgibberish\n";
+        }
+
+        OpList ops(path);
+        require(ops.getLevel("Steve", "1001") == CommandPermission::Admin,
+                "an admin entry lost its rank");
+        // an unknown rank name reads as the file default
+        require(ops.getLevel("Alex", "1002") == CommandPermission::GameDirectors,
+                "an unreadable rank did not fall back to the default");
+
+        ops.addOp("Steve", "1001", CommandPermission::Owner);
+        OpList saved(path);
+        require(saved.getLevel("Steve", "1001") == CommandPermission::Owner,
+                "a rank change did not survive the file round trip");
+        require(saved.getLevel("Alex", "1002") == CommandPermission::GameDirectors,
+                "saving another operator rewrote unrelated lines");
     }
 
     void bansFollowTheAccount(const std::filesystem::path &directory) {
@@ -205,6 +228,7 @@ int main() {
         transportIdentityMatchesLoginKey();
         rakNetEndpointIsPartOfSessionIdentity();
         operatorsFollowTheAccount(directory);
+        operatorsCarryTheirRank(directory);
         bansFollowTheAccount(directory);
         playerNamesNeverLeaveTheDirectory(directory);
         compressedSavesAreIndependent(directory);
