@@ -41,6 +41,9 @@ BuoyancySettings BuoyancySystem::read(const json::Value *component) {
     const json::Value *gravity = component->get("apply_gravity");
     settings.mApplyGravity = gravity == nullptr || gravity->boolean(true);
 
+    const json::Value *steps = component->get("can_auto_step_from_liquid");
+    settings.mStepsFromLiquid = steps != nullptr && steps->boolean(false);
+
     const json::Value *waves = component->get("simulate_waves");
     settings.mMovement = waves == nullptr || waves->boolean(true) ? BuoyancyMovement::Waves : BuoyancyMovement::None;
     const json::Value *movement = component->get("movement_type");
@@ -80,7 +83,7 @@ BuoyancyContact BuoyancySystem::contact(Level &level, const Vector3f &position, 
     const BlockState *above = level.peekBlockPtr(x, y + 1, z);
     const bool liquidAbove = above != nullptr && _isFloatLiquid(settings, *above);
     result.mSubmerged = liquidAbove;
-    // liquid height starts at 1/9 for source blocks; match LiquidBlocksFetch so equilibrium stays inside the block
+    // liquid height starts at 1/9 for source blocks: match LiquidBlocksFetch to keep equilibrium inside the block
     const float liquidTop = (float) y + 1.0f - (LiquidView(*feet).getFluidHeightPercent() - 0.1111111f);
     result.mSurface = !liquidAbove && position.y < liquidTop;
     return result;
