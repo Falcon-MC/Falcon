@@ -12,6 +12,8 @@
 #include "World/Actor/DamageCause.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/KnockbackRules.h"
+#include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Mob/Neutral/PufferfishActor.h"
 #include "World/Actor/Player/ArmorProtection.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Projectile/ProjectileActor.h"
@@ -501,7 +503,7 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
     if (!isSpawned() || isDead() || isSpectator())
         return false;
 
-    interruptShieldForAttack(owner);
+    lowerShieldForSwing();
 
     ServerPlayer *victim = nullptr;
     for (auto &entry: owner.getPlayers()) {
@@ -621,12 +623,10 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
 
     damage = _applyAttackerModifiers(damage + victim->getMeleeEnchantmentBonus(held));
 
-    const bool axe = data != nullptr && data->mToolType == ToolType::Axe;
     const float effectiveDamage = victim->getNoDamageTicks() > 0 ? damage - victim->getLastDamageAmount() : damage;
     const float armorEfficiency = heldType == nullptr ? 1.0f : heldType->getArmorEfficiency(held);
     const ActorDamageSource source = ActorDamageSource::attack("death.attack.player", victim->getName(), *this,
                                                                getName(), getPosition())
-                                             .disablingShield(axe)
                                              .withArmorEfficiency(armorEfficiency)
                                              .withKnockbackLevel(knockbackLevelOf(*this, held));
 
@@ -665,133 +665,146 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
 
 namespace {
     const char *const SHIELD = "minecraft:shield";
-    const char *const SHIELD_COOLDOWN_CATEGORY = "shield";
-    const int32_t SHIELD_TRANSITION_TICKS = 2;
-    const int32_t SHIELD_ATTACK_REENABLE_TICKS = 6;
-    const int32_t SHIELD_DISABLE_TICKS = 100;
-    const float SHIELD_MIN_DURABILITY_DAMAGE = 3.0f;
-    const KnockbackPreset SHIELD_KNOCKBACK{0.6f, 0.6f, 0.4f, 0.5f};
+    // the shield notes a tick late that it is up, then takes five more to stop anything
+    const int32_t SHIELD_RAISE_TICKS = 6;
+    // what a stopped hit does to the one who struck: harder than a plain hit
+    const KnockbackPreset SHIELD_KNOCKBACK = {0.6f, 0.6f, 0.4f, 0.5f};
 
     bool isShield(const ItemStack &item) {
         return !item.isAir() && item.mDefinition != nullptr && item.mDefinition->getIdentifier() == SHIELD;
     }
+
+    // attacks, projectiles, explosions, thorns, fireworks and the spines of a pufferfish; magic, sonic booms and the
+    // rest go through
+    bool stopsAtShields(const ActorDamageSource &source) {
+        if (source.mCause.empty())
+            return !DamageCause::matches("magic", source) && !DamageCause::matches("sonic_boom", source)
+                   && source.mDeathMessageKey != "death.attack.indirectMagic";
+        if (source.mCause == "contact")
+            return dynamic_cast<const PufferfishActor *>(source.mAttacker) != nullptr;
+        for (const char *cause: {"entity_attack", "projectile", "entity_explosion", "block_explosion", "thorns",
+                                 "fireworks"}) {
+            if (source.mCause == cause)
+                return true;
+        }
+        return false;
+    }
+
+    bool holdsAxe(const Actor &attacker) {
+        const ItemStack *held = nullptr;
+        if (attacker.isPlayer())
+            held = &static_cast<const ServerPlayer &>(attacker).getInventory().getItemInHand();
+        else if (const auto *mob = dynamic_cast<const MobActor *>(&attacker))
+            held = &mob->getEquipment().getSlot(MobEquipment::MAINHAND);
+        if (held == nullptr || held->isAir() || held->mDefinition == nullptr)
+            return false;
+        const ItemData *data = ItemDataTable::find(held->mDefinition->getIdentifier());
+        return data != nullptr && data->mToolType == ToolType::Axe;
+    }
 }
 
-bool ServerPlayer::_hasShieldReady(int64_t currentTick) const {
-    if (currentTick < mShieldDisabledUntilTick)
-        return false;
-
-    return isShield(mInventory.getItemInHand()) || isShield(mInventory.getOffhand());
+const ItemStack *ServerPlayer::_findShield() const {
+    const PlayerInventory &inventory = mInventory;
+    if (isShield(inventory.getOffhand()))
+        return &inventory.getOffhand();
+    return isShield(inventory.getItemInHand()) ? &inventory.getItemInHand() : nullptr;
 }
 
 bool ServerPlayer::_shouldRaiseShield(int64_t currentTick) const {
-    return isSpawned() && !isDead() && getFlags().get(ActorFlag::Sneaking) && mShieldInterruptTicks <= 0
-           && !isSpectator() && _hasShieldReady(currentTick);
+    const ActorFlags &flags = getFlags();
+    if (!isSpawned() || isDead() || isSpectator() || mSwingTicks > 0 || flags.get(ActorFlag::UsingItem)
+        || flags.get(ActorFlag::Swimming))
+        return false;
+
+    // a rider holds it up all the time
+    const bool onScaffolding = flags.get(ActorFlag::InScaffolding) || flags.get(ActorFlag::OverScaffolding);
+    if (!isRiding() && (!flags.get(ActorFlag::Sneaking) || onScaffolding))
+        return false;
+
+    const ItemStack *shield = _findShield();
+    return shield != nullptr && !hasItemCooldown(*shield, currentTick);
 }
 
 bool ServerPlayer::isBlockingWithShield() const {
-    return getFlags().get(ActorFlag::Blocking);
-}
-
-void ServerPlayer::_setShieldFlags(ServerNetworkHandler &owner, bool blocking, bool transition) {
-    if (getFlags().get(ActorFlag::Blocking) == blocking && getFlags().get(ActorFlag::TransitionBlocking) == transition)
-        return;
-
-    getFlags().set(ActorFlag::Blocking, blocking);
-    getFlags().set(ActorFlag::TransitionBlocking, transition);
-    owner._sendEntityData(*this);
+    return getFlags().get(ActorFlag::Blocking) && mShieldTicks >= SHIELD_RAISE_TICKS && _findShield() != nullptr;
 }
 
 void ServerPlayer::tickShield(ServerNetworkHandler &owner) {
-    const int64_t currentTick = owner.getCurrentTick();
+    ActorFlags &flags = getFlags();
+    const int64_t previousBits = flags.getHighBits();
+    const bool wasBlocking = flags.get(ActorFlag::Blocking);
+    const int32_t previousTicks = mShieldTicks;
+    mShieldTicks = wasBlocking ? previousTicks + 1 : 0;
 
-    if (mShieldTransitionTicks > 0) {
-        --mShieldTransitionTicks;
-        if (mShieldTransitionTicks == 0 && getFlags().get(ActorFlag::TransitionBlocking))
-            _setShieldFlags(owner, getFlags().get(ActorFlag::Blocking), false);
-    }
+    // a hit on the shield shows for one tick
+    flags.set(ActorFlag::BlockedUsingShield, false);
+    flags.set(ActorFlag::BlockedUsingDamagedShield, false);
 
-    if (mShieldInterruptTicks > 0) {
-        --mShieldInterruptTicks;
-        if (mShieldInterruptTicks > 0)
-            return;
+    const bool blocking = _shouldRaiseShield(owner.getCurrentTick());
+    const bool noted = mShieldTicks == 1 || (mShieldTicks == 0 && previousTicks > 0);
+    flags.set(ActorFlag::TransitionBlocking, noted || (blocking && !wasBlocking));
+    flags.set(ActorFlag::Blocking, blocking);
+    if (mSwingTicks > 0)
+        --mSwingTicks;
 
-        if (!mShieldReblockAfterAttack)
-            return;
-
-        mShieldReblockAfterAttack = false;
-    }
-
-    const bool raise = _shouldRaiseShield(currentTick);
-    if (raise == isBlockingWithShield())
-        return;
-
-    mShieldTransitionTicks = SHIELD_TRANSITION_TICKS;
-    _setShieldFlags(owner, raise, true);
+    if (flags.getHighBits() != previousBits)
+        owner._sendEntityData(*this);
 }
 
-void ServerPlayer::interruptShieldForAttack(ServerNetworkHandler &owner) {
-    if (mShieldInterruptTicks > 0 || !getFlags().get(ActorFlag::Sneaking) || !_hasShieldReady(owner.getCurrentTick()))
-        return;
+bool ServerPlayer::_damageShield(ServerNetworkHandler &owner, float damage) {
+    if (isCreative())
+        return false;
 
-    mShieldReblockAfterAttack = true;
-    mShieldInterruptTicks = SHIELD_ATTACK_REENABLE_TICKS;
-    mShieldTransitionTicks = SHIELD_TRANSITION_TICKS;
-    _setShieldFlags(owner, false, true);
-}
+    const bool offhand = isShield(mInventory.getOffhand());
+    ItemStack shield = offhand ? mInventory.getOffhand() : mInventory.getItemInHand();
+    if (!ItemDurability::apply(this, shield, 1 + (int32_t) std::floor(damage)))
+        return false;
 
-void ServerPlayer::_damageShield(ServerNetworkHandler &owner, float damage) {
-    if (damage < SHIELD_MIN_DURABILITY_DAMAGE || isCreative())
-        return;
-
-    const int amount = 1 + (int) std::floor(damage);
-    if (isShield(mInventory.getItemInHand())) {
+    if (shield.isAir())
+        owner.playLevelSound(owner.getLevelFor(*this), LevelSoundEvent::BREAK, getPosition(), PLAYER_IDENTIFIER);
+    if (offhand) {
+        mInventory.setOffhand(std::move(shield));
+        mInventoryManager.syncSlot(InventoryManager::InventoryId::Offhand, 0);
+    } else {
         const int slot = mInventory.getSelectedSlot();
-        ItemStack shield = mInventory.getItemInHand();
-        if (!ItemDurability::apply(this, shield, amount))
-            return;
-
         mInventory.setItem(slot, std::move(shield));
         mInventoryManager.syncSlot(InventoryManager::InventoryId::Inventory, slot);
-        return;
     }
-
-    ItemStack shield = mInventory.getOffhand();
-    if (!ItemDurability::apply(this, shield, amount))
-        return;
-
-    mInventory.setOffhand(std::move(shield));
-    mInventoryManager.syncSlot(InventoryManager::InventoryId::Offhand, 0);
+    return true;
 }
 
-bool ServerPlayer::blockWithShield(ServerNetworkHandler &owner, const Vector3f &source, float damage, Actor *attacker,
-                                   bool disablesShield) {
-    if (!isBlockingWithShield() || !_hasShieldReady(owner.getCurrentTick()))
+bool ServerPlayer::blockWithShield(ServerNetworkHandler &owner, float damage, const ActorDamageSource &source) {
+    if (!source.mOrigin.has_value() || !isBlockingWithShield() || !stopsAtShields(source))
         return false;
 
+    // a projectile is stopped by the side its shooter stands on
     const Vector3f position = getPosition();
-    const float yaw = getRotation().y * MathConstants::PI_F / 180.0f;
-    const float towardX = source.x - position.x;
-    const float towardZ = source.z - position.z;
-    if (-std::sin(yaw) * towardX + std::cos(yaw) * towardZ <= 0.0f)
+    const Vector3f from = source.mProjectile && source.mAttacker != nullptr ? source.mAttacker->getPosition()
+                                                                            : *source.mOrigin;
+    const float yaw = getRotation().y * MathConstants::DEGREES_TO_RADIANS_F;
+    if (-std::sin(yaw) * (from.x - position.x) + std::cos(yaw) * (from.z - position.z) <= 0.0f)
         return false;
 
-    owner.playNamedSound(owner.getLevelFor(*this), PlaySoundName::SHIELD_BLOCK, position, 1.0f, 1.0f);
-    _damageShield(owner, damage);
+    Level &level = owner.getLevelFor(*this);
+    owner.playNamedSound(level, PlaySoundName::SHIELD_BLOCK, position, 1.0f, 1.0f);
 
-    if (attacker != nullptr) {
-        const Vector3f attackerPosition = attacker->getPosition();
-        owner.knockBack(*attacker, attackerPosition.x - position.x, attackerPosition.z - position.z, SHIELD_KNOCKBACK);
+    if (!source.mProjectile && source.mAttacker != nullptr) {
+        const Vector3f attacker = source.mAttacker->getPosition();
+        owner.knockBack(*source.mAttacker, attacker.x - position.x, attacker.z - position.z, SHIELD_KNOCKBACK);
+        const ItemStack *shield = _findShield();
+        if (shield != nullptr && holdsAxe(*source.mAttacker)) {
+            owner.playLevelSound(level, LevelSoundEvent::BREAK, getEyePosition(), PLAYER_IDENTIFIER);
+            startItemCooldown(*shield, owner.getCurrentTick());
+        }
     }
 
-    if (disablesShield) {
-        mShieldDisabledUntilTick = owner.getCurrentTick() + SHIELD_DISABLE_TICKS;
-        owner.startPlayerItemCooldown(*this, SHIELD_COOLDOWN_CATEGORY, SHIELD_DISABLE_TICKS);
-        mShieldTransitionTicks = 0;
-        _setShieldFlags(owner, false, false);
-    }
+    getFlags().set(ActorFlag::BlockedUsingShield, true);
+    if (_damageShield(owner, damage))
+        getFlags().set(ActorFlag::BlockedUsingDamagedShield, true);
+    owner._sendEntityData(*this);
 
-    return true;
+    const auto *projectile = source.mProjectile ? dynamic_cast<const ServerActor *>(source.mDamager) : nullptr;
+    return projectile == nullptr || projectile->getProjectileData().mPiercingLevel <= 0;
 }
 
 void ServerPlayer::startSpinAttack(ServerNetworkHandler &owner, int32_t ticks) {

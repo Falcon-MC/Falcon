@@ -213,6 +213,7 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
 
     // a mob's own hit, its evoker fangs, or its projectile when that scales: the game scales it before the
     // invulnerability window and armor
+    const float unscaledAmount = amount;
     const MobActor *mobAttacker = dynamic_cast<const MobActor *>(source.mAttacker);
     // nothing a mob does reaches a player on peaceful
     if (mobAttacker != nullptr && mProperties.getDifficulty() == Difficulty::Peaceful)
@@ -248,11 +249,9 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
             return DamageResult::Ignored;
     }
 
-    if (source.mOrigin.has_value()) {
-        Actor *knockedBack = source.mProjectile ? nullptr : source.mAttacker;
-        if (player.blockWithShield(*this, *source.mOrigin, amount, knockedBack, source.mDisablesShield))
-            return DamageResult::Blocked;
-    }
+    // no invulnerability window after it: every hit wears the shield
+    if (player.blockWithShield(*this, unscaledAmount, source))
+        return DamageResult::Blocked;
 
     const bool cooling = player.getNoDamageTicks() > 0 && !DamageCause::ignoresHurtTime(source);
 

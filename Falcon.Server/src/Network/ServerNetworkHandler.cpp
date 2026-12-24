@@ -2722,6 +2722,7 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const AnimatePack
 
     if (packet.mAction != AnimatePacket::Action::SwingArm)
         return;
+    player->lowerShieldForSwing();
     const std::string source = swingSourceName(packet.mSwingSource);
     // an attack waits for the input of its tick: a miss or a hit entity reports the same swing
     if (source == "Attack")

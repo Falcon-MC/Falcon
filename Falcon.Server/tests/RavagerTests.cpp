@@ -49,12 +49,15 @@ namespace {
             return player;
         }
 
-        // a shield in the off hand, raised toward +z
+        // a shield in the off hand, up toward +z for long enough to stop a hit
         ServerPlayer &blocker(uint64_t runtimeId, const Vector3f &position) {
             ServerPlayer &player = this->player(runtimeId, position);
             player.getInventory().setOffhand(mOwner.createItemStack("minecraft:shield", 1));
             player.setRotation(Vector3f(0.0f, 0.0f, 0.0f));
-            player.getFlags().set(ActorFlag::Blocking, true);
+            player.getFlags().set(ActorFlag::Sneaking, true);
+            for (int32_t tick = 0; tick < 10; tick++)
+                player.tickShield(mOwner);
+            require(player.isBlockingWithShield(), "a sneaking player did not raise its shield");
             return player;
         }
 
@@ -136,14 +139,13 @@ namespace {
             player.setPosition(Vector3f(0.5f, 64.0f, 0.5f));
             player.setRotation(Vector3f(0.0f, yaw, yaw));
             player.setMotion(Vector3f(0.0f, 0.0f, 0.0f));
-            // the player's own tick: without it the invulnerability window of the first block never ends
-            player.tickCombat(1);
+            // the player's own tick puts down the flag of the last hit on the shield
+            player.tickShield(arena.mOwner);
             if (ravager.getTarget(arena.mOwner) == nullptr)
                 ravager.setTarget(arena.mOwner, player.getRuntimeId());
             arena.tick();
             require(player.getHealth() == health, "a blocked bite hurt the player");
-            // a bite that reached the shield pushes
-            bites += player.getMotion().x != 0.0f || player.getMotion().z != 0.0f ? 1 : 0;
+            bites += player.getFlags().get(ActorFlag::BlockedUsingShield) ? 1 : 0;
         }
         require(ravager.hasComponentGroup("stunned"),
                 "no blocked bite ever stunned the ravager, " + std::to_string(bites) + " bites");
@@ -152,7 +154,8 @@ namespace {
         require(ravager.getFlags().get(ActorFlag::Stunned), "the stunned flag was not shown");
 
         // the stunned group's timer: two seconds, then the roar
-        player.getFlags().set(ActorFlag::Blocking, false);
+        player.getFlags().set(ActorFlag::Sneaking, false);
+        player.tickShield(arena.mOwner);
         for (int32_t tick = 0; tick < 2 * TICKS_PER_SECOND + 2 && !ravager.hasComponentGroup("roaring"); tick++)
             arena.tick();
         require(ravager.hasComponentGroup("roaring") && !ravager.hasComponentGroup("stunned"),

@@ -54,6 +54,7 @@
 #include <unordered_set>
 #include <unordered_map>
 
+class ActorDamageSource;
 class CameraInstructionPacket;
 struct BrushEffectsCooldownComponent;
 class SharedPacket;
@@ -1444,14 +1445,18 @@ public:
         mHasChunkPosition = false;
     }
 
+    // up long enough to stop a hit
     bool isBlockingWithShield() const;
 
     void tickShield(ServerNetworkHandler &owner);
 
-    void interruptShieldForAttack(ServerNetworkHandler &owner);
+    // the arm swings: the shield goes down for as long
+    void lowerShieldForSwing() {
+        mSwingTicks = SWING_TICKS;
+    }
 
-    bool blockWithShield(ServerNetworkHandler &owner, const Vector3f &source, float damage, Actor *attacker,
-                         bool disablesShield);
+    // damage before the difficulty; false when the hit goes through, a piercing bolt after wearing the shield
+    bool blockWithShield(ServerNetworkHandler &owner, float damage, const ActorDamageSource &source);
 
 protected:
     void _copyComponentsTo(entt::handle destination) const override;
@@ -1477,13 +1482,13 @@ private:
 
     void _setAwaitingTeleport(bool awaiting);
 
-    bool _hasShieldReady(int64_t currentTick) const;
+    // the offhand's first, null without one
+    const ItemStack *_findShield() const;
 
     bool _shouldRaiseShield(int64_t currentTick) const;
 
-    void _setShieldFlags(ServerNetworkHandler &owner, bool blocking, bool transition);
-
-    void _damageShield(ServerNetworkHandler &owner, float damage);
+    // true when it wore
+    bool _damageShield(ServerNetworkHandler &owner, float damage);
 
     static const int MAX_PACK_CHUNK_REQUESTS = 3;
 
@@ -1656,10 +1661,10 @@ private:
     uint32_t mInputLocks = 0;
     DebugHud mDebugHud;
     ActorItemCooldownsComponent *mCooldowns = nullptr;
-    int32_t mShieldTransitionTicks = 0;
-    int32_t mShieldInterruptTicks = 0;
-    bool mShieldReblockAfterAttack = false;
-    int64_t mShieldDisabledUntilTick = 0;
+    static constexpr int32_t SWING_TICKS = 6;
+    int32_t mSwingTicks = 0;
+    // since the shield went up
+    int32_t mShieldTicks = 0;
     WardenSpawnTrackerComponent *mWardenTracker = nullptr;
     bool mDeathExperienceTaken = false;
 };
