@@ -38,6 +38,9 @@ public:
 
     static LiquidContact liquidAround(Level &level, const MobActor &mob);
 
+    // pulled down in a liquid; without navigation can_sink, only with air half its height above or below its feet
+    static bool sinks(Level &level, const MobActor &mob);
+
     // currents, the jump asked, then the push of what the controls ask for
     static void beforeMove(Level &level, MobActor &mob, const PhysicsComponent &physics, const MobTravel &travel,
                            Vector3f &motion);
@@ -71,8 +74,6 @@ private:
 
     static float _pull(Level &level, MobActor &mob, const PhysicsComponent &physics, const MobTravel &travel,
                        float gravity, const Vector3f &motion);
-
-    static bool _sinks(Level &level, const MobActor &mob, const PhysicsComponent &physics);
 
     static void _applyFriction(const MobActor &mob, const PhysicsComponent &physics, const MobTravel &travel,
                                Vector3f &motion);

@@ -270,16 +270,15 @@ void MobTravelSystem::_applyVertical(Level &level, MobActor &mob, const PhysicsC
     else if (!climbs)
         motion.y -= _pull(level, mob, physics, travel, gravity, motion);
 
-    // TODO: no drag for a mob without gravity once the flying controls stop its climb themselves
     if (!isImmersed(travel) && !climbs && !mob.discardsFriction())
-        motion.y *= MobMovementFrictionSystem::verticalDrag(physics.mUniformAirDrag || !physics.mHasGravity,
-                                                            physics.mHasGravity, physics.mAirDragModifier);
+        motion.y *= MobMovementFrictionSystem::verticalDrag(physics.mUniformAirDrag, physics.mHasGravity,
+                                                            physics.mAirDragModifier);
 }
 
 float MobTravelSystem::_pull(Level &level, MobActor &mob, const PhysicsComponent &physics, const MobTravel &travel,
                              float gravity, const Vector3f &motion) {
     if (isImmersed(travel))
-        return _sinks(level, mob, physics) ? LIQUID_GRAVITY : 0.0f;
+        return sinks(level, mob) ? LIQUID_GRAVITY : 0.0f;
     if (!physics.mHasGravity || (travel.mLavaWalking && !physics.mCanSink))
         return 0.0f;
     if (motion.y >= 0.0f || !mob.hasEffect(MobEffectId::SlowFalling))
@@ -289,9 +288,8 @@ float MobTravelSystem::_pull(Level &level, MobActor &mob, const PhysicsComponent
     return SLOW_FALLING_GRAVITY;
 }
 
-// without navigation can_sink a mob holds its height, unless air is half its height above or below its feet
-bool MobTravelSystem::_sinks(Level &level, const MobActor &mob, const PhysicsComponent &physics) {
-    if (physics.mCanSink)
+bool MobTravelSystem::sinks(Level &level, const MobActor &mob) {
+    if (mob.getNavigation().getOptions().mCanSink)
         return true;
 
     const Vector3f position = mob.getPosition();

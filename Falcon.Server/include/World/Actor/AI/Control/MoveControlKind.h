@@ -45,9 +45,6 @@ protected:
 
     static bool isInWater(ServerNetworkHandler &owner, const MobActor &mob);
 
-    // the travel pulls it down in water
-    static bool sinks(ServerNetworkHandler &owner, const MobActor &mob);
-
     // close enough to a higher point to climb to it
     static bool isNextTo(const MobActor &mob, const Vector3f &delta);
 
