@@ -510,7 +510,7 @@ Matches Falcon state:
 | `MobJumpComponent` | travel | jump state of a mob: the position of its last jump, the delay before the next [C] | `MobJumpComponent` (`mNoJumpDelay`); the player still has `ServerPlayer::mJumpDelay`, the pipeline's `StateVectorComponent::jumpDelay` | same name |
 | `MobTravelComponent` | travel | travel inputs of a mob: the wish relative to its yaw, the speed of its medium, the position before the move, the friction under it [C] | `MobTravel`, local to the travel (`MobTravelSystem`) | to create |
 | `MoveRequestComponent` | travel | per tick: the move asked this tick; removed at the end of the tick [C] | `ActorMovementSystem` | to create |
-| `MoveTowardsClosestSpaceFlagComponent` | travel | per tick: pushed to the closest free space; removed at the end of the tick [C] | `MoveTowardsClosestSpaceSystem` | to create |
+| `MoveTowardsClosestSpaceFlagComponent` | travel | per tick: pushed to the closest free space, for physics with `push_towards_closest_space`: the player alone in vanilla [C] | `MoveTowardsClosestSpaceSystem` | not needed: asked and answered in the same function |
 | `MovementAttributesComponent` | travel | movement speeds taken from the attributes [N] | `MobActor::mRolledMovementSpeed` | to create |
 | `MovementEffectsComponent` | travel | effects on movement (speed, slowness, levitation) [N] | `MobEffectManager::movementSpeedMultiplier` | to create |
 | `MovementSpeedComponent` | travel | the speed the mob's controls ask for [C] | `MovementSpeedComponent` (`mSpeed`) | same name |
@@ -531,7 +531,7 @@ Nothing in Falcon yet:
 - **collision**
   - `AxisAlignedComponent`: keeps the box axis aligned [N]. To create.
   - `CustomDepenetrationMagnitudeComponent`: how hard the actor is pushed out of blocks [N]. To create.
-  - `DepenetrationComponent`: pushing out of blocks [N]. To create.
+  - `DepenetrationComponent`: whether the last moves were inside a shape: two in a row and the actor is no longer pushed out; whether it never is, always is, or is pushed to the closest space instead [C]. Same name, on players and, while they are inside a shape, on mobs.
   - `IgnoresEntityInsideFlagComponent`: per tick: block contact ignored; removed at the end of the tick [C]. To create.
   - `InsideBlockWithPosComponent<WaterlilyBlockFlag>`: per tick: on a lily pad; removed at the end of the tick [C]. To create.
   - `InsideOnewayBlockComponent`: per tick: inside a one-way block; removed at the end of the tick [C]. To create.

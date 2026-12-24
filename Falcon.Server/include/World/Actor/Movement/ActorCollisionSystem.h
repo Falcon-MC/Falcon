@@ -14,6 +14,8 @@ struct ActorMoveResult {
     bool mCollidedZ = false;
     bool mOnGround = false;
     bool mStepped = false;
+    // the box overlapped a shape before it moved: nothing here pushes it out
+    bool mStartedInside = false;
 };
 
 // one axis at a time, optional step-up; shared by player simulation and actor physics
@@ -24,5 +26,6 @@ public:
                                 bool wasOnGround, const Actor *actor);
 
 private:
-    static Vector3f _resolve(Level &level, AxisAlignedBB &box, const Vector3f &delta, const Actor *actor);
+    static Vector3f _resolve(Level &level, AxisAlignedBB &box, const Vector3f &delta, const Actor *actor,
+                             bool *startsInside = nullptr);
 };

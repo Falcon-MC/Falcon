@@ -3,9 +3,11 @@
 #include "World/Actor/Movement/ActorCollisionSystem.h"
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Component/ActorKindComponents.h"
+#include "World/Actor/Component/DepenetrationComponent.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Movement/Systems/BlockClimberSystem.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
+#include "World/Actor/Movement/BlockCollisionEngine.h"
 #include "World/Actor/Movement/BuoyancySystem.h"
 #include "World/Actor/Movement/MobMovementFrictionSystem.h"
 #include "World/Actor/Movement/MobTravelSystem.h"
@@ -21,6 +23,9 @@
 #include "World/Level/Block/Systems/LiquidSplashSystem.h"
 #include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
+
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -101,6 +106,7 @@ void ActorMovementSystem::_travelMob(ServerNetworkHandler &owner, MobActor &mob)
         const bool steps = travel.mGrounded || travel.mLavaWalking
                            || (physics.mBuoyancy.mStepsFromLiquid && buoyancy.floats());
         result = ActorCollisionSystem::move(level, box, motion, physics.mStepHeight, steps, &mob);
+        _pushOutOfShapes(level, mob, travel.mStart, physics.mStepHeight, steps, box, result);
         if (result.mStepped)
             mob.markAutoStepped();
     } else {
@@ -128,6 +134,31 @@ void ActorMovementSystem::_travelMob(ServerNetworkHandler &owner, MobActor &mob)
         mob.setBuoyancyTimer(
                 BuoyancySystem::advanceTimer(mob.getBuoyancyTimer(), physics.mBuoyancy, after, _random()));
     _finish(owner, mob, physics, landingFallDistance);
+}
+
+void ActorMovementSystem::_pushOutOfShapes(Level &level, MobActor &mob, const AxisAlignedBB &start, float stepHeight,
+                                           bool steps, AxisAlignedBB &box, ActorMoveResult &result) {
+    const entt::handle entity = mob.getLevelEntity();
+    if (!entity)
+        return;
+    if (!result.mStartedInside) {
+        entity.remove<DepenetrationComponent>();
+        return;
+    }
+
+    auto &recovery = entity.get_or_emplace<DepenetrationComponent>();
+    if (!BlockCollisionEngine::pushesOut(recovery))
+        return;
+    const BlockCollisionEngine::Result moved = BlockCollisionEngine::move(
+            level, start, result.mRequested, stepHeight, steps, false, false, false, recovery, &mob);
+    box = moved.mBox;
+    result.mRequested = moved.mRequested;
+    result.mMoved = moved.mMoved;
+    result.mCollidedX = moved.mCollidedX;
+    result.mCollidedY = moved.mCollidedY;
+    result.mCollidedZ = moved.mCollidedZ;
+    result.mOnGround = moved.mOnGround;
+    result.mStepped = moved.mStepped;
 }
 
 void ActorMovementSystem::_travel(ServerNetworkHandler &owner, ServerActor &actor, bool worldStep) {
