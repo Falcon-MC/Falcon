@@ -10,6 +10,7 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Item/EnchantmentData.h"
 #include "World/Item/ItemEnchantments.h"
+#include "World/Item/VanillaItems.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
@@ -120,6 +121,46 @@ namespace {
         InventoryHandler::handleTransaction(owner, player, attack);
         require(player.getMotion().z == 0.0f, "lunge pushed again during the cooldown");
     }
+
+    // whether a sprinting player holding the charge hurts a pig that far ahead, after that many ticks of use
+    bool chargeHurts(float pigDistance, float step, int32_t elapsedTicks) {
+        ServerNetworkHandler owner("Charge", "", 1);
+        Level &level = owner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
+        level.setOwner(&owner);
+        level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+
+        const float z = 6.5f;
+        auto *pig = dynamic_cast<MobActor *>(
+                owner.spawnActor(level, "minecraft:pig", Vector3f(8.5f, 64.0f, z + step + pigDistance)));
+        require(pig != nullptr, "pig did not spawn");
+
+        const NetworkIdentifier id("charge", 100);
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 100).first->second;
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.moveToLevel(level);
+        player.setRotation(Vector3f(17.5f, 0.0f, 0.0f));
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        const ItemStack spear = owner.createItemStack("minecraft:iron_spear", 1);
+        player.getInventory().setItemInHand(spear);
+        player.setPosition(Vector3f(8.5f, 64.0f, z));
+        player.keepPreviousPosition();
+        player.setPosition(Vector3f(8.5f, 64.0f, z + step));
+
+        const float health = pig->getHealth();
+        VanillaItems::fromIdentifier("minecraft:iron_spear")->onUsingTick(owner, player, spear, elapsedTicks);
+        return pig->getHealth() < health;
+    }
+
+    // the iron spear charges after 12 ticks, for 225, from 2 to 4.5 blocks, at 4.6 blocks a second or more
+    void chargeWithSpear() {
+        const float sprint = 0.28f;
+        require(chargeHurts(3.7f, sprint, 20), "a charge missed a pig in its reach");
+        require(!chargeHurts(6.0f, sprint, 20), "a charge reached past 4.5 blocks");
+        require(!chargeHurts(0.6f, sprint, 20), "a charge hit closer than 2 blocks");
+        require(!chargeHurts(3.7f, 0.21f, 20), "a walking player charged");
+        require(!chargeHurts(3.7f, sprint, 5), "a charge hurt before its delay");
+        require(!chargeHurts(3.7f, sprint, 300), "a charge hurt past its time");
+    }
 }
 
 int main() {
@@ -134,6 +175,7 @@ int main() {
         EntityDefinitions::initialize();
         attackFromInsideBox();
         jabWithSpear();
+        chargeWithSpear();
         std::cout << "player attack facing checks passed\n";
     } catch (const std::exception &error) {
         std::cout << error.what() << '\n';
