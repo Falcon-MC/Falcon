@@ -357,8 +357,11 @@ void ServerNetworkHandler::changePlayerLevel(ServerPlayer &player, Level &destin
     if (sameDimension) {
         _clearWorldView(player);
     } else {
-        player.getVisibleActors().clear();
-        player.getVisiblePlayers().clear();
+        // viewers of the old dimension cannot follow the player through the transition
+        despawnPlayerForViewers(player);
+        _clearVisibleActors(player);
+        _clearPlayerVisiblePlayers(player);
+        _invalidatePlayerVisibility(player);
         player.setAwaitingDimensionAck(true);
     }
 
@@ -422,8 +425,8 @@ void ServerNetworkHandler::_clearWorldView(ServerPlayer &player) {
             removed.push_back(item->getUniqueId());
     }
 
-    player.getVisiblePlayers().clear();
-    player.getVisibleActors().clear();
+    _clearPlayerVisiblePlayers(player);
+    _clearVisibleActors(player);
     _invalidatePlayerVisibility(player);
     despawnPlayerForViewers(player);
 
@@ -457,4 +460,9 @@ void ServerNetworkHandler::onPlayerDimensionChangeAck(ServerPlayer &player) {
     player.setAwaitingDimensionAck(false);
     player.teleport(*this, player.getPosition(), MovePlayerTeleportationCause::Behavior);
     ItemActorHandler::sendItemActorsTo(*this, player);
+    // a respawn that changed dimension defers its spawn to the viewers until this ack
+    for (auto &entry: mPlayers) {
+        if (&entry.second != &player)
+            spawnPlayerTo(entry.second, player);
+    }
 }

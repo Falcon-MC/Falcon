@@ -5,6 +5,7 @@
 #include "World/Actor/Mob/Component/MobShooter.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Projectile/ProjectileActor.h"
+#include "World/Actor/Projectile/ProjectileOnHit.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
@@ -124,8 +125,12 @@ namespace {
 
         const std::vector<ArrowActor *> arrows = field.all<ArrowActor>();
         require(arrows.size() == 1, "one arrow");
-        const ProjectileData &data = arrows.front()->getProjectileData();
-        require(data.mImpactDamage == -1 && data.mBaseDamage == 2.0f, "mob_arrow damage scales with speed by 2");
+        const auto onHit = arrows.front()->getProjectileComponent().mOnHit;
+        require(onHit != nullptr && onHit->mImpactDamage.has_value()
+                        && onHit->mImpactDamage->mPowerMultiplier == 2.0f
+                        && onHit->mImpactDamage->mRandomization
+                                   == ProjectileOnHit::DifficultyRandomization::Multiplicative,
+                "mob_arrow damage scales with speed by 2 and the difficulty");
         require(arrows.front()->getPosition().z > 1.0f, "spawned a block toward the target");
 
         // the gaussian spread scales a single shot's speed: average many
@@ -149,7 +154,10 @@ namespace {
 
         const std::vector<ThrownTridentActor *> tridents = field.all<ThrownTridentActor>();
         require(tridents.size() == 1, "one trident");
-        require(tridents.front()->getProjectileData().mImpactDamage == 8, "thrown_trident impact damage 8");
+        const auto onHit = tridents.front()->getProjectileComponent().mOnHit;
+        require(onHit != nullptr && onHit->mImpactDamage.has_value() && onHit->mImpactDamage->mMinimum == 8.0f
+                        && onHit->mImpactDamage->mMaximum == 8.0f && onHit->mImpactDamage->mPowerMultiplier == 0.0f,
+                "thrown_trident impact damage 8, whatever its speed");
     }
 
     // a healthy target out of 8 blocks: the poison entry, aux 25, thrown at the shooter's power 0.75
@@ -159,7 +167,7 @@ namespace {
         MobActor &pig = field.spawn("minecraft:pig", Vector3f(0.5f, 64.0f, 5.5f));
         require(MobShooter::shootAt(field.mOwner, witch, pig), "the witch throws");
 
-        const std::vector<SplashPotionActor *> potions = field.all<SplashPotionActor>();
+        const std::vector<PotionActor *> potions = field.all<PotionActor>();
         require(potions.size() == 1, "one splash potion");
         require(potions.front()->getPotionId() == 25, "poison for a healthy target");
         require(closeTo(speedOf(*potions.front()), 0.75f, 0.01f), "the shooter's power wins");
@@ -189,7 +197,7 @@ namespace {
         require(!EntityFilter::test(*raider, field.mOwner, witch, &pig), "a pig is a raider");
 
         const auto thrown = [&field]() {
-            const std::vector<SplashPotionActor *> potions = field.all<SplashPotionActor>();
+            const std::vector<PotionActor *> potions = field.all<PotionActor>();
             require(potions.size() == 1, "one splash potion");
             const int32_t id = potions.front()->getPotionId();
             field.mOwner.removeActor(potions.front()->getUniqueId());
@@ -204,13 +212,26 @@ namespace {
     }
 
     void impactDamage() {
-        std::mt19937 random(1);
-        const std::unique_ptr<json::Value> fixed = json::parse(R"({"damage": {"min": 8, "max": 8}})");
-        const std::unique_ptr<json::Value> none = json::parse(R"({"damage": {"min": 0, "max": 0}})");
-        const std::unique_ptr<json::Value> number = json::parse(R"({"damage": 6})");
-        require(MobShooter::impactDamage(*fixed, random) == 8, "fixed range");
-        require(MobShooter::impactDamage(*none, random) == -1, "zero range falls back to speed");
-        require(MobShooter::impactDamage(*number, random) == 6, "plain number");
+        const auto read = [](const char *text) {
+            const std::unique_ptr<json::Value> onHit = json::parse(text);
+            return ProjectileOnHit::read(*onHit);
+        };
+        const ProjectileOnHit range = read(R"({"impact_damage": {"damage": {"min": 3, "max": 8}, "knockback": true}})");
+        require(range.mImpactDamage.has_value() && range.mImpactDamage->mMinimum == 3.0f
+                        && range.mImpactDamage->mMaximum == 8.0f && range.mImpactDamage->mKnockback,
+                "a damage range");
+        const ProjectileOnHit number = read(R"({"impact_damage": {"damage": 6, "filter": "blaze"}})");
+        require(number.mImpactDamage.has_value() && number.mImpactDamage->mMinimum == 6.0f
+                        && number.mImpactDamage->mMaximum == 6.0f && !number.mImpactDamage->mKnockback
+                        && number.mImpactDamage->mFilter == "minecraft:blaze",
+                "a plain number, for one kind of actor");
+        require(!read(R"({"impact_damage": null, "remove_on_hit": {}})").mImpactDamage.has_value(),
+                "a null impact_damage hurts");
+        // seconds in the definition, ticks here
+        const ProjectileOnHit cloud = read(R"({"spawn_aoe_cloud": {"duration": 30, "reapplication_delay": 40}})");
+        require(cloud.mAoeCloud.has_value() && cloud.mAoeCloud->mDuration == 600
+                        && cloud.mAoeCloud->mReapplicationDelay == 40,
+                "a cloud of 30 seconds");
     }
 
     void vanillaDefinitions() {

@@ -35,7 +35,8 @@ public:
         Ageable, Breedable, IsBaby, LookedAt, Variant, MarkVariant, SkinId, SpawnEntity,
         Rideable, EffectAura, Teleport, Heartbeat, AmbientSoundInterval, BandwidthOptimization,
         ItemControllable, InputGroundControlled, FreeCameraControlled, UnderwaterMovement,
-        FlyingSpeed, ControlledByPlayer, CanPowerJump, DashAction, OnEquipmentChanged, Trail, Scale, Count
+        FlyingSpeed, ControlledByPlayer, CanPowerJump, DashAction, OnEquipmentChanged, Trail, Scale, ScaleByAge,
+        Count
     };
 
     struct NumericValue {

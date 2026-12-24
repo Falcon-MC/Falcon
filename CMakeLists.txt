@@ -23,13 +23,25 @@ endif()
 
 include(FetchContent)
 
-FetchContent_Declare(
-    entt
-    GIT_REPOSITORY https://github.com/skypjack/entt.git
-    GIT_TAG v3.16.0
-    GIT_SHALLOW TRUE
-)
-FetchContent_MakeAvailable(entt)
+# only under Conan, which sets it: a copy that happens to be installed on the machine is never picked up
+option(FALCON_USE_CONAN "Take EnTT, snappy, stb, zlib and OpenSSL from Conan" OFF)
+
+if(FALCON_USE_CONAN)
+    find_package(EnTT CONFIG REQUIRED)
+    find_package(Snappy CONFIG REQUIRED)
+    if(TARGET Snappy::snappy AND NOT TARGET snappy)
+        add_library(snappy ALIAS Snappy::snappy)
+    endif()
+    find_package(stb CONFIG REQUIRED)
+else()
+    FetchContent_Declare(
+        entt
+        GIT_REPOSITORY https://github.com/skypjack/entt.git
+        GIT_TAG v3.16.0
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_MakeAvailable(entt)
+endif()
 
 set(LEVELDB_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(LEVELDB_BUILD_BENCHMARKS OFF CACHE BOOL "" FORCE)
@@ -112,13 +124,15 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(falcon_bedrock_data)
 
 # png decoding for image maps: one public domain header, built with only its png reader
-FetchContent_Declare(
-    stb_image
-    URL https://raw.githubusercontent.com/nothings/stb/4e9b368bfc071e97206ea5c6adba68dd0cbf8897/stb_image.h
-    URL_HASH SHA256=594c2fe35d49488b4382dbfaec8f98366defca819d916ac95becf3e75f4200b3
-    DOWNLOAD_NO_EXTRACT TRUE
-)
-FetchContent_MakeAvailable(stb_image)
+if(NOT FALCON_USE_CONAN)
+    FetchContent_Declare(
+        stb_image
+        URL https://raw.githubusercontent.com/nothings/stb/4e9b368bfc071e97206ea5c6adba68dd0cbf8897/stb_image.h
+        URL_HASH SHA256=594c2fe35d49488b4382dbfaec8f98366defca819d916ac95becf3e75f4200b3
+        DOWNLOAD_NO_EXTRACT TRUE
+    )
+    FetchContent_MakeAvailable(stb_image)
+endif()
 
 set(FALCON_PLUGIN_API_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(

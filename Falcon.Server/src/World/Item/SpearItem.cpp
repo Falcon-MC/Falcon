@@ -8,68 +8,94 @@ FALCON_REGISTER_ITEM(SpearItem, 80);
 #include "World/Level/Block/Systems/LiquidBlocksFetch.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
-#include "Core/Math/MathConstants.h"
+#include "Core/Math/AxisAlignedBB.h"
 #include "World/Item/EnchantmentData.h"
 #include "World/Item/ItemEnchantments.h"
+#include "World/Item/ItemNetworkIdTable.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Protocol/Types/ItemDefinition.h"
 #include "Protocol/Types/StartGameTypes.h"
-#include "World/Actor/Movement/MovementConstants.h"
+#include "World/Actor/Movement/ActorPushSystem.h"
+#include "World/Level/Explosion.h"
+#include "World/Level/Level.h"
+#include "World/Level/World.h"
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
+#include <utility>
 
 namespace {
-    const float MINIMUM_SPEED = 0.13f;
     const float MINIMUM_LUNGE_FOOD = 6.0f;
-    const int32_t SWEEP_INTERVAL_TICKS = 5;
-    const float MAX_STAB_DISTANCE = 5.0f;
-    const float MINIMUM_AIM_DOT = 0.866f;
-    const float SWEEP_REACH = 1.5f;
-    const float SWEEP_EXPAND_HORIZONTAL = 1.5f;
-    const float SWEEP_EXPAND_VERTICAL = 1.0f;
-    using MovementPhysics::PLAYER_EYE_HEIGHT;
-    const float PLAYER_WIDTH = 0.6f;
-    const float PLAYER_HEIGHT = 1.8f;
-
-    float eyeHeightOf(float height) {
-        return std::min(height * 0.5f + 0.1f, height);
-    }
-
-    const float BASE_MOVEMENT_SPEED = 0.1f;
-    const float SPRINT_SPEED_MULTIPLIER = 1.3f;
-
-    float movementSpeedOf(const ServerPlayer &player) {
-        float speed = BASE_MOVEMENT_SPEED * player.getMovementSpeedMultiplier();
-        if (player.getFlags().get(ActorFlag::Sprinting))
-            speed *= SPRINT_SPEED_MULTIPLIER;
-        return speed;
-    }
-
-    // the game's kinetic_weapon damage conditions per tier: the charge hurts only after its delay, for a limited
-    // time, and only an entity the holder closes in on at 4.6 blocks a second or more
-    const float MIN_RELATIVE_SPEED = 4.6f;
     const float TICKS_PER_SECOND = 20.0f;
+    // the farthest reach of the item data, creative included
+    const float SEARCH_RADIUS = 7.5f;
+    const float SIGHT_STEP = 0.25f;
 
-    struct ChargeTiming {
-        const char *mIdentifier;
-        int32_t mDelayTicks;
-        int32_t mDamageTicks;
-    };
+    const Tag *itemComponent(const std::string &identifier, const char *name) {
+        const ItemNetworkIdEntry *entry = ItemNetworkIdTable::find(identifier);
+        const Tag *components = entry == nullptr ? nullptr : entry->mComponents.get("components");
+        return components == nullptr ? nullptr : components->get(name);
+    }
 
-    const ChargeTiming CHARGE_TIMINGS[] = {{"minecraft:wooden_spear", 15, 300},  {"minecraft:stone_spear", 14, 275},
-                                           {"minecraft:copper_spear", 13, 250},  {"minecraft:iron_spear", 12, 225},
-                                           {"minecraft:golden_spear", 14, 275},  {"minecraft:diamond_spear", 10, 200},
-                                           {"minecraft:netherite_spear", 8, 175}};
-
-    const ChargeTiming *chargeTimingOf(const std::string &identifier) {
-        for (const ChargeTiming &timing: CHARGE_TIMINGS) {
-            if (identifier == timing.mIdentifier)
-                return &timing;
+    SpearItem::Reach readReach(const Tag *component) {
+        SpearItem::Reach reach;
+        if (component == nullptr)
+            return reach;
+        reach.mMargin = component->getFloat("hitbox_margin", reach.mMargin);
+        if (const Tag *range = component->get("reach"); range != nullptr) {
+            reach.mMin = range->getFloat("min", reach.mMin);
+            reach.mMax = range->getFloat("max", reach.mMax);
         }
-        return nullptr;
+        if (const Tag *range = component->get("creative_reach"); range != nullptr) {
+            reach.mCreativeMin = range->getFloat("min", reach.mCreativeMin);
+            reach.mCreativeMax = range->getFloat("max", reach.mCreativeMax);
+        }
+        return reach;
+    }
+
+    SpearItem::Charge readCharge(const std::string &identifier) {
+        const char *const name = "minecraft:kinetic_weapon";
+        SpearItem::Charge charge;
+        const Tag *component = itemComponent(identifier, name);
+        // the game wraps it in a compound of its own name
+        if (component != nullptr && component->get(name) != nullptr)
+            component = component->get(name);
+        charge.mReach = readReach(component);
+        if (component == nullptr)
+            return charge;
+        charge.mDelayTicks = component->getShort("delay", 0);
+        charge.mDamageMultiplier = component->getFloat("damage_multiplier", charge.mDamageMultiplier);
+        charge.mDamageModifier = component->getFloat("damage_modifier", charge.mDamageModifier);
+        if (const Tag *conditions = component->get("damage_conditions"); conditions != nullptr) {
+            charge.mDamageTicks = conditions->getShort("max_duration", 0);
+            charge.mMinRelativeSpeed = conditions->getFloat("min_relative_speed", charge.mMinRelativeSpeed);
+        }
+        return charge;
+    }
+
+    // how far along the ray it enters the box, negative when it misses; 0 from inside
+    float rayEntry(const AxisAlignedBB &box, const Vector3f &from, const Vector3f &direction, float length) {
+        const float origin[3] = {from.x, from.y, from.z};
+        const float ray[3] = {direction.x, direction.y, direction.z};
+        const float low[3] = {box.mMinX, box.mMinY, box.mMinZ};
+        const float high[3] = {box.mMaxX, box.mMaxY, box.mMaxZ};
+        float enter = 0.0f;
+        float leave = length;
+        for (int axis = 0; axis < 3; ++axis) {
+            if (std::fabs(ray[axis]) < 1.0e-6f) {
+                if (origin[axis] < low[axis] || origin[axis] > high[axis])
+                    return -1.0f;
+                continue;
+            }
+            const float first = (low[axis] - origin[axis]) / ray[axis];
+            const float second = (high[axis] - origin[axis]) / ray[axis];
+            enter = std::max(enter, std::min(first, second));
+            leave = std::min(leave, std::max(first, second));
+            if (enter > leave)
+                return -1.0f;
+        }
+        return enter;
     }
 
     std::string tierNameOf(const std::string &identifier) {
@@ -78,7 +104,10 @@ namespace {
     }
 }
 
-SpearItem::SpearItem(const Item &base) : Item(base), mTierName(tierNameOf(base.getIdentifier())) {}
+SpearItem::SpearItem(const Item &base)
+        : Item(base), mTierName(tierNameOf(base.getIdentifier())),
+          mJabReach(readReach(itemComponent(base.getIdentifier(), "minecraft:piercing_weapon"))),
+          mCharge(readCharge(base.getIdentifier())) {}
 
 bool SpearItem::matches(const std::string &identifier) {
     static const std::string suffix = "_spear";
@@ -90,76 +119,73 @@ float SpearItem::getKineticDamage(float speed) const {
     return (float) getAttackDamage() * 1.5f + speed * 3.0f;
 }
 
+float SpearItem::getChargeDamage(float speed) const {
+    return (float) getAttackDamage() + speed * mCharge.mDamageMultiplier + mCharge.mDamageModifier;
+}
+
 float SpearItem::getJabDamage(const ItemStack &item) const {
     const int32_t lungeLevel = ItemEnchantments::getLevel(item, EnchantmentIds::LUNGE);
     return (float) getAttackDamage() + (float) lungeLevel * 1.5f;
 }
 
-Actor *SpearItem::findTarget(ServerNetworkHandler &owner, ServerPlayer &player, float maxDistance) const {
-    const Vector3f playerPosition = player.getPosition();
-    const Vector3f eyePosition(playerPosition.x, playerPosition.y + PLAYER_EYE_HEIGHT, playerPosition.z);
-    const Vector3f direction = player.getLookDirection();
+std::vector<uint64_t> SpearItem::findTargets(ServerNetworkHandler &owner, ServerPlayer &player,
+                                             const Reach &reach) const {
+    const float nearest = player.isCreative() ? reach.mCreativeMin : reach.mMin;
+    const float farthest = player.isCreative() ? reach.mCreativeMax : reach.mMax;
+    const Vector3f eye = player.getEyePosition();
+    const Vector3f look = player.getLookDirection();
+    // the reach starts away from the eye: what stands closer is not hit
+    const Vector3f from(eye.x + look.x * nearest, eye.y + look.y * nearest, eye.z + look.z * nearest);
 
-    Actor *best = nullptr;
-    float bestScore = -1.0f;
-
-    const auto consider = [&](Actor &candidate, float width, float height) {
-        (void) width;
-        if (!candidate.sharesLevelWith(player))
+    std::vector<std::pair<float, uint64_t>> found;
+    const auto consider = [&](const Actor &candidate) {
+        const AxisAlignedBB box =
+                ActorPushSystem::boundingBoxOf(candidate).expand(reach.mMargin, reach.mMargin, reach.mMargin);
+        const float entry = rayEntry(box, from, look, farthest - nearest);
+        if (entry < 0.0f)
             return;
-
-        const Vector3f candidatePosition = candidate.getPosition();
-        const Vector3f target(candidatePosition.x, candidatePosition.y + eyeHeightOf(height) * 0.5f,
-                              candidatePosition.z);
-
-        const float dx = target.x - eyePosition.x;
-        const float dy = target.y - eyePosition.y;
-        const float dz = target.z - eyePosition.z;
-        const float distance = std::sqrt(dx * dx + dy * dy + dz * dz);
-        if (distance <= 0.0f || distance > maxDistance)
+        const float distance = nearest + entry;
+        if (Explosion::isRayCollidingWithBlocks(owner.getLevelFor(player), eye.x, eye.y, eye.z,
+                                                eye.x + look.x * distance, eye.y + look.y * distance,
+                                                eye.z + look.z * distance, SIGHT_STEP))
             return;
-
-        const float dot = (direction.x * dx + direction.y * dy + direction.z * dz) / distance;
-        if (dot < MINIMUM_AIM_DOT)
-            return;
-
-        const float score = dot - (distance / maxDistance) * 0.1f;
-        if (score <= bestScore)
-            return;
-
-        bestScore = score;
-        best = &candidate;
+        found.emplace_back(entry, candidate.getRuntimeId());
     };
 
-    for (auto &entry: owner.getActorMap()) {
-        ServerActor &candidate = *entry.second;
-        if (!candidate.isAlive() || candidate.isDead() || candidate.isProjectile())
-            continue;
-
-        const ActorSize size = candidate.getSize();
-        consider(candidate, size.mWidth, size.mHeight);
-    }
+    owner.forEachActorNear(player.getPosition(), SEARCH_RADIUS, [&](ServerActor &candidate) {
+        if (candidate.isAlive() && !candidate.isDead() && !candidate.isProjectile() && candidate.sharesLevelWith(player)
+            && !(player.isRiding() && candidate.getUniqueId() == player.getVehicleId()))
+            consider(candidate);
+    });
 
     for (auto &entry: owner.getPlayers()) {
         ServerPlayer &candidate = entry.second;
-        if (&candidate == &player || !candidate.isSpawned() || candidate.isDead())
+        if (&candidate == &player || !candidate.isSpawned() || candidate.isDead() || candidate.isCreative()
+            || candidate.isSpectator() || !candidate.sharesLevelWith(player))
             continue;
-        if (candidate.isCreative()
-            || candidate.isSpectator())
+        if (!owner.getWorldFor(candidate).getOverworld().getGameRules().getBool("pvp"))
             continue;
-
-        consider(candidate, PLAYER_WIDTH, PLAYER_HEIGHT);
+        consider(candidate);
     }
 
-    return best;
+    std::sort(found.begin(), found.end(),
+              [](const auto &left, const auto &right) { return left.first < right.first; });
+    std::vector<uint64_t> targets;
+    targets.reserve(found.size());
+    for (const auto &entry: found)
+        targets.push_back(entry.second);
+    return targets;
 }
 
 float SpearItem::closingSpeedOf(ServerNetworkHandler &owner, const ServerPlayer &player, const Actor &target) const {
-    // a rider charges at its mount's speed
+    // a rider charges at its mount's speed; a player at the way made this tick, their velocity already slowed by the
+    // ground
     const ServerActor *vehicle = player.isRiding() ? owner.getActor(player.getVehicleId()) : nullptr;
-    const Vector3f holder = vehicle != nullptr               ? vehicle->getMotion()
-                            : player.hasSimulatedVelocity() ? player.getSimulatedVelocity()
-                                                            : player.getMotion();
+    const Vector3f &position = player.getPosition();
+    const Vector3f &previous = player.getPreviousPosition();
+    const Vector3f holder = vehicle != nullptr ? vehicle->getMotion()
+                                               : Vector3f(position.x - previous.x, position.y - previous.y,
+                                                          position.z - previous.z);
     const Vector3f other = target.getMotion();
     const Vector3f direction = player.getLookDirection();
     return ((holder.x - other.x) * direction.x + (holder.y - other.y) * direction.y
@@ -167,68 +193,18 @@ float SpearItem::closingSpeedOf(ServerNetworkHandler &owner, const ServerPlayer 
            * TICKS_PER_SECOND;
 }
 
-Actor *SpearItem::findSweepTarget(ServerNetworkHandler &owner, ServerPlayer &player) const {
-    const Vector3f direction = player.getLookDirection();
-    const Vector3f playerPosition = player.getPosition();
-
-    const float minX = playerPosition.x - PLAYER_WIDTH * 0.5f - SWEEP_EXPAND_HORIZONTAL + direction.x * SWEEP_REACH;
-    const float maxX = playerPosition.x + PLAYER_WIDTH * 0.5f + SWEEP_EXPAND_HORIZONTAL + direction.x * SWEEP_REACH;
-    const float minY = playerPosition.y - SWEEP_EXPAND_VERTICAL + direction.y * SWEEP_REACH;
-    const float maxY = playerPosition.y + PLAYER_HEIGHT + SWEEP_EXPAND_VERTICAL + direction.y * SWEEP_REACH;
-    const float minZ = playerPosition.z - PLAYER_WIDTH * 0.5f - SWEEP_EXPAND_HORIZONTAL + direction.z * SWEEP_REACH;
-    const float maxZ = playerPosition.z + PLAYER_WIDTH * 0.5f + SWEEP_EXPAND_HORIZONTAL + direction.z * SWEEP_REACH;
-
-    Actor *best = nullptr;
-    float closestDistance = std::numeric_limits<float>::max();
-
-    const auto consider = [&](Actor &candidate, float width, float height) {
-        if (!candidate.sharesLevelWith(player))
-            return;
-
-        const Vector3f candidatePosition = candidate.getPosition();
-        const float half = width * 0.5f;
-        if (candidatePosition.x + half < minX || candidatePosition.x - half > maxX)
-            return;
-        if (candidatePosition.y + height < minY || candidatePosition.y > maxY)
-            return;
-        if (candidatePosition.z + half < minZ || candidatePosition.z - half > maxZ)
-            return;
-
-        const float dx = candidatePosition.x - playerPosition.x;
-        const float dy = candidatePosition.y - playerPosition.y;
-        const float dz = candidatePosition.z - playerPosition.z;
-        const float distance = dx * dx + dy * dy + dz * dz;
-        if (distance >= closestDistance)
-            return;
-
-        closestDistance = distance;
-        best = &candidate;
-    };
-
-    for (auto &entry: owner.getActorMap()) {
-        ServerActor &candidate = *entry.second;
-        if (!candidate.isAlive() || candidate.isDead() || candidate.isProjectile())
-            continue;
-
-        const ActorSize size = candidate.getSize();
-        consider(candidate, size.mWidth, size.mHeight);
-    }
-
+// what the ids still name: a hit can remove an actor or add one
+Actor *SpearItem::resolveTarget(ServerNetworkHandler &owner, uint64_t runtimeId) const {
+    if (ServerActor *actor = owner.getActorByRuntimeId(runtimeId); actor != nullptr)
+        return actor->isAlive() ? actor : nullptr;
     for (auto &entry: owner.getPlayers()) {
-        ServerPlayer &candidate = entry.second;
-        if (&candidate == &player || !candidate.isSpawned() || candidate.isDead())
-            continue;
-        if (candidate.isCreative()
-            || candidate.isSpectator())
-            continue;
-
-        consider(candidate, PLAYER_WIDTH, PLAYER_HEIGHT);
+        if (entry.second.getRuntimeId() == runtimeId)
+            return entry.second.isDead() ? nullptr : &entry.second;
     }
-
-    return best;
+    return nullptr;
 }
 
-void SpearItem::applySpearDamage(ServerNetworkHandler &owner, ServerPlayer &attacker, Actor &target,
+bool SpearItem::applySpearDamage(ServerNetworkHandler &owner, ServerPlayer &attacker, Actor &target,
                                  float damage) const {
     bool hurt = false;
     if (ServerPlayer *victim = dynamic_cast<ServerPlayer *>(&target)) {
@@ -244,6 +220,7 @@ void SpearItem::applySpearDamage(ServerNetworkHandler &owner, ServerPlayer &atta
     }
     if (hurt)
         attacker.exhaust(attacker.getExhaustionCosts().mAttack);
+    return hurt;
 }
 
 bool SpearItem::getLungeImpulse(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
@@ -293,58 +270,57 @@ void SpearItem::applyLunge(ServerNetworkHandler &owner, ServerPlayer &player, co
 }
 
 bool SpearItem::onStartUsing(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item) const {
+    (void) item;
     owner.playLevelSound(owner.getLevelFor(player), "item." + mTierName + ".use", player.getPosition(),
                          "minecraft:player");
-    stab(owner, player, item);
 
     // staying in the using state drives the sweep in onUsingTick
     return true;
 }
 
-void SpearItem::stab(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item) const {
+// the jab, standing or running; Lunge goes with it
+bool SpearItem::onUseAsAttack(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item) const {
     if (player.hasItemCooldown(item, owner.getCurrentTick()))
-        return;
+        return true;
 
     player.startItemCooldown(item, owner.getCurrentTick());
     applyLunge(owner, player, item);
 
     Level &level = owner.getLevelFor(player);
-    if (movementSpeedOf(player) < MINIMUM_SPEED || !player.getFlags().get(ActorFlag::Sprinting)) {
-        owner.playLevelSound(level, "item." + mTierName + ".attack_miss", player.getPosition(), "minecraft:player");
-        return;
-    }
-
-    Actor *target = findTarget(owner, player, MAX_STAB_DISTANCE);
-    if (target != nullptr) {
-        applySpearDamage(owner, player, *target, getJabDamage(item));
+    const std::vector<uint64_t> targets = findTargets(owner, player, mJabReach);
+    if (!targets.empty()) {
+        for (const uint64_t id: targets) {
+            if (Actor *target = resolveTarget(owner, id))
+                applySpearDamage(owner, player, *target, getJabDamage(item));
+        }
         owner.playLevelSound(level, "item." + mTierName + ".attack_hit", player.getPosition(), "minecraft:player");
     } else {
         owner.playLevelSound(level, "item." + mTierName + ".attack_miss", player.getPosition(), "minecraft:player");
     }
 
     owner.damagePlayerHeldItem(player, 1);
+    return true;
 }
 
 void SpearItem::onUsingTick(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
                             int32_t elapsedTicks) const {
-    const ChargeTiming *timing = chargeTimingOf(getIdentifier());
-    if (timing == nullptr || elapsedTicks < timing->mDelayTicks
-        || elapsedTicks > timing->mDelayTicks + timing->mDamageTicks)
-        return;
-    if ((elapsedTicks - timing->mDelayTicks) % SWEEP_INTERVAL_TICKS != 0)
+    (void) item;
+    if (elapsedTicks < mCharge.mDelayTicks || elapsedTicks > mCharge.mDelayTicks + mCharge.mDamageTicks)
         return;
 
-    const float speed = movementSpeedOf(player);
-    if (speed < MINIMUM_SPEED)
-        return;
-
-    Actor *target = findSweepTarget(owner, player);
-    if (target == nullptr || closingSpeedOf(owner, player, *target) < MIN_RELATIVE_SPEED)
-        return;
-
-    applySpearDamage(owner, player, *target, getKineticDamage(speed));
-    owner.playLevelSound(owner.getLevelFor(player), "item." + mTierName + ".attack_hit", player.getPosition(),
-                         "minecraft:player");
+    bool struck = false;
+    for (const uint64_t id: findTargets(owner, player, mCharge.mReach)) {
+        Actor *target = resolveTarget(owner, id);
+        // the one just hit is left alone for its half second
+        if (target == nullptr || target->getNoDamageTicks() > 0)
+            continue;
+        const float speed = closingSpeedOf(owner, player, *target);
+        if (speed >= mCharge.mMinRelativeSpeed)
+            struck = applySpearDamage(owner, player, *target, getChargeDamage(speed)) || struck;
+    }
+    if (struck)
+        owner.playLevelSound(owner.getLevelFor(player), "item." + mTierName + ".attack_hit", player.getPosition(),
+                             "minecraft:player");
 }
 
 bool SpearItem::onStopUsing(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
@@ -354,6 +330,6 @@ bool SpearItem::onStopUsing(ServerNetworkHandler &owner, ServerPlayer &player, c
     (void) item;
     (void) elapsedTicks;
 
-    // the jab ran when the spear was raised; releasing only ends the sweep
+    // releasing only ends the sweep
     return true;
 }

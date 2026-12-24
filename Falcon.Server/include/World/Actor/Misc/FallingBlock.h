@@ -80,6 +80,9 @@ private:
 
     Vector3i _restingPosition() const;
 
+    // a boat, an armor stand or a shulker in its box
+    bool _meetsBreaker(const Level &level) const;
+
     void _destroy(ServerNetworkHandler &owner, const Vector3i &position, bool dropItem);
 
     void _land(ServerNetworkHandler &owner, const Vector3i &position);

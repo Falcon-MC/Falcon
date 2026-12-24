@@ -268,9 +268,13 @@ void OverworldTerrainFiller::_sampleCorners(int32_t chunkX, int32_t chunkZ, Corn
     const int32_t quartZ = chunkZ * 4;
     const float start[3] = {static_cast<float>(quartX), static_cast<float>(MIN_CELL_Y), static_cast<float>(quartZ)};
 
-    std::vector<float> main((size_t) CORNER_COUNT, 0.0f);
-    std::vector<float> minLimit((size_t) CORNER_COUNT, 0.0f);
-    std::vector<float> maxLimit((size_t) CORNER_COUNT, 0.0f);
+    // one worker thread builds one chunk at a time: the noise buffers keep their capacity across chunks
+    thread_local std::vector<float> main((size_t) CORNER_COUNT, 0.0f);
+    thread_local std::vector<float> minLimit((size_t) CORNER_COUNT, 0.0f);
+    thread_local std::vector<float> maxLimit((size_t) CORNER_COUNT, 0.0f);
+    std::fill(main.begin(), main.end(), 0.0f);
+    std::fill(minLimit.begin(), minLimit.end(), 0.0f);
+    std::fill(maxLimit.begin(), maxLimit.end(), 0.0f);
 
     float frequency = 1.0f;
     for (const LatticeNoise &octave: mMainNoise) {
@@ -387,7 +391,8 @@ void OverworldTerrainFiller::_fill(int32_t chunkX, int32_t chunkZ, LevelChunk *c
     const int32_t baseX = chunkX << 4;
     const int32_t baseZ = chunkZ << 4;
 
-    Corners corners;
+    // per worker: the corner vectors keep their capacity across chunks; every field is refilled below
+    thread_local Corners corners;
     _sampleCorners(chunkX, chunkZ, corners, !HeightsOnly);
 
     CellInterpolator density;

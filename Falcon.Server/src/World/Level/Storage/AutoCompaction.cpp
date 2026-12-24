@@ -1,6 +1,7 @@
 #include "World/Level/Storage/AutoCompaction.h"
 
 #include "Core/Debug/BedrockLog.h"
+#include "Core/Threading/ThreadName.h"
 #include "World/Level/Level.h"
 #include "World/Level/Storage/LevelStorage.h"
 
@@ -35,6 +36,7 @@ namespace {
     }
 
     void run(int intervalSeconds) {
+        falcon::setCurrentThreadName("Falcon-Compact");
         std::unique_lock<std::mutex> lock(gMutex);
         if (waitOrStop(lock, intervalSeconds))
             return;

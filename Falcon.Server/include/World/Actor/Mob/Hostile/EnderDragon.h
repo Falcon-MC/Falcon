@@ -95,6 +95,10 @@ public:
         return false;
     }
 
+    bool isFishable() const override {
+        return false;
+    }
+
     int32_t getDeathDuration() const override {
         return 200;
     }

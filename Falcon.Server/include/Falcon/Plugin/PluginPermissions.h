@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Falcon/Plugin/LoadedPlugin.h"
+#include "Protocol/Types/AdventureSettingData.h"
 
 #include <falcon/falcon_api.h>
 
@@ -43,6 +44,9 @@ public:
     bool updateGroups(const std::vector<std::string> &arguments);
     std::vector<std::string> groupNames() const;
     std::optional<bool> commandPermission(const ServerPlayer &player, const Command &command) const;
+
+    // the highest rank granted through falcon.level.<rank> nodes, Any when none holds
+    CommandPermission groupLevelGrant(const ServerPlayer &player) const;
 
 private:
     using Attachments = std::unordered_map<std::string, std::unordered_map<LoadedPlugin *, bool>>;

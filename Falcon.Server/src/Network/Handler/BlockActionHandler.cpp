@@ -923,7 +923,7 @@ bool BlockActionHandler::canHarvest(const BlockData &block, const ItemStack &too
 void BlockActionHandler::destroyBlock(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                       const BlockState &brokenState, bool dropItems, const ItemStack &tool,
                                       const Actor *entitySource, const Vector3i *blockSource,
-                                      const BlockState *remains) {
+                                      const BlockState *remains, bool withEffects) {
     // the hash a state keeps once asked, its class the one kept on the state: an explosion breaks
     // thousands of blocks a tick
     const int32_t brokenHash = brokenState.getHash();
@@ -942,7 +942,8 @@ void BlockActionHandler::destroyBlock(ServerNetworkHandler &owner, Level &level,
             if (affectedState.mName == BlockNames::AIR)
                 continue;
 
-            destroyBlock(owner, level, affected, affectedState, false, ItemStack::air());
+            destroyBlock(owner, level, affected, affectedState, false, ItemStack::air(), nullptr, nullptr, nullptr,
+                         withEffects);
         }
     }
 
@@ -960,7 +961,8 @@ void BlockActionHandler::destroyBlock(ServerNetworkHandler &owner, Level &level,
 
     const Vector3f center((float) position.x + 0.5f, (float) position.y + 0.5f, (float) position.z + 0.5f);
     broadcastToViewers(owner, level, center, update);
-    owner.broadcastLevelEvent(level, LevelEventPacket::Event::ParticleDestroy, center, brokenHash);
+    if (withEffects)
+        owner.broadcastLevelEvent(level, LevelEventPacket::Event::ParticleDestroy, center, brokenHash);
 
     if (brokenBlock != nullptr)
         brokenBlock->onBroken(owner, level, position, brokenState);
@@ -1033,12 +1035,18 @@ void BlockActionHandler::startBreakingBlock(ServerNetworkHandler &owner, ServerP
         owner.getEventBus().after().mPlayerStartBreakingBlock.emit(event);
     }
 
-    owner.broadcastLevelEvent(level, LevelEventPacket::Event::BlockStartBreak,
-                              Vector3f((float) position.x + 0.5f, (float) position.y + 0.5f, (float) position.z + 0.5f),
-                              breakSpeedEventData(breakSpeed));
+    const Vector3f center((float) position.x + 0.5f, (float) position.y + 0.5f, (float) position.z + 0.5f);
 
-    if (creative)
-        completeBreakingBlock(owner, player, position);
+    // creative breaks in one hit: the game sends no start/stop break events, only the swing and the break
+    if (creative) {
+        player.stopBreakingBlock();
+        broadcastArmSwing(owner, player, center);
+        breakBlock(owner, player, position);
+        return;
+    }
+
+    owner.broadcastLevelEvent(level, LevelEventPacket::Event::BlockStartBreak, center,
+                              breakSpeedEventData(breakSpeed));
 }
 
 void BlockActionHandler::continueBreakingBlock(ServerNetworkHandler &owner, ServerPlayer &player) {

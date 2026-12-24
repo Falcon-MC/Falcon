@@ -21,10 +21,7 @@ namespace {
     const int32_t FLAME_ARROW_FIRE_TICKS = 5 * 20;
 
     void applyBowEnchantments(const ItemStack &bow, ProjectileData &data) {
-        const int32_t power = ItemEnchantments::getLevel(bow, EnchantmentIds::POWER);
-        if (power > 0)
-            data.mBaseDamage += (float) power * 0.5f + 0.5f;
-
+        data.mPowerLevel = ItemEnchantments::getLevel(bow, EnchantmentIds::POWER);
         data.mPunchLevel = ItemEnchantments::getLevel(bow, EnchantmentIds::PUNCH);
 
         if (ItemEnchantments::getLevel(bow, EnchantmentIds::FLAME) > 0)
@@ -69,8 +66,8 @@ bool BowItem::onStopUsing(ServerNetworkHandler &owner, ServerPlayer &player, con
         return false;
 
     ProjectileData &data = arrow->getProjectileData();
-    data.mBaseDamage = ARROW_BASE_DAMAGE;
     data.mCritical = draw >= 1.0f;
+    arrow->getFlags().set(ActorFlag::Critical, data.mCritical);
     if (arrowSlot >= 0) {
         data.mPickupItem = arrowAt(player, arrowSlot);
         data.mPickupItem.mCount = 1;
