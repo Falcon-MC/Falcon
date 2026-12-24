@@ -59,6 +59,8 @@ public:
     static bool isClimbing(Level &level, const ServerActor &actor, const PhysicsComponent &physics);
 
 private:
+    static void _updateSoulSpeed(Level &level, MobActor &mob);
+
     static void _pushByLiquid(Level &level, const MobTravel &travel, Vector3f &motion);
 
     static void _jump(Level &level, MobActor &mob, const PhysicsComponent &physics, const MobTravel &travel,
