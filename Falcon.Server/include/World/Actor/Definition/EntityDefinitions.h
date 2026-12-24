@@ -285,9 +285,20 @@ public:
             std::optional<Vector3f> mPosition;
             int32_t mMinimumRiders = 0;
             std::optional<int32_t> mMaximumRiders;
+            // how far its rider turns away from the seat, in degrees; without it, as far as it likes
+            std::optional<float> mRotationLimit;
+            // where the seat faces from the front of the vehicle: a number, or a molang expression on the rider
+            std::optional<float> mRotation;
+            std::string mRotationExpression;
+            std::optional<float> mCameraRadius;
+            std::optional<float> mCameraSmoothing;
         };
 
+        // the one at this place among those for that many riders, null without any
+        const Seat *seatFor(size_t index, size_t riderCount) const;
+
         std::vector<Seat> mSeats;
+        size_t mSeatCount = 1;
         std::optional<std::string> mOnRiderEnter;
         std::optional<std::string> mOnRiderExit;
         bool mSingleSeat = false;
@@ -444,6 +455,9 @@ public:
 
     struct ControlledByPlayer {
         float mMountSpeedMultiplier = 1.0f;
+        // of the way to the rider's yaw, turned in one tick, and the most of it in degrees
+        float mFractionalRotation = 0.5f;
+        float mFractionalRotationLimit = 5.0f;
     };
 
     struct DashAction {
@@ -481,6 +495,8 @@ public:
     };
 
     static const CompiledDefinition *findCompiled(const json::Value *definition);
+
+    static std::shared_ptr<const Rideable> compileRideable(const json::Value &data);
 
     static void initialize();
 

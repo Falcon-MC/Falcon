@@ -146,9 +146,7 @@ public:
     }
 
     // held still while it rears, once on the ground: neither its controls nor a push move it
-    bool isImmobile() const {
-        return getFlags().get(ActorFlag::Rearing) && isOnGround() && !isJumping();
-    }
+    bool isImmobile() const;
 
     // false for a mob whose body never turns by itself
     virtual bool hasBodyControl() const {
@@ -230,6 +228,8 @@ public:
     void upgradeDefinition(ServerNetworkHandler &owner, bool loaded);
 
     static int randomRange(int minimum, int maximum);
+
+    static constexpr float HUMANOID_RIDING_HEIGHT = -0.5f;
 
     void dropLoot(ServerNetworkHandler &owner, Level &level, const ServerPlayer *killer, int32_t lootingLevel) const;
 
@@ -777,6 +777,13 @@ public:
 
     Vector3f getSeatOffset(size_t index, size_t passengerCount) const override;
 
+    const EntityDefinitions::Rideable::Seat *getSeat(size_t index, size_t passengerCount) const override;
+
+    // how far over its seat it rides once grown up; a humanoid sits half a block lower, its legs down the sides
+    virtual float getAdultRidingHeight() const {
+        return 0.0f;
+    }
+
     Vector3f getDismountPosition(size_t index, size_t passengerCount) const override;
 
     void onPassengerAdded(ServerNetworkHandler &owner, Actor &passenger) override;
@@ -784,8 +791,6 @@ public:
     void onPassengerRemoved(ServerNetworkHandler &owner, Actor &passenger) override;
 
     bool isMountTaming() const;
-
-    void attemptMountTame(ServerNetworkHandler &owner, ServerPlayer &rider);
 
     // the success of minecraft:tameable or minecraft:tamemount; false when untameable, tamed or cancelled
     bool tameTo(ServerNetworkHandler &owner, Actor &tamer, const char *component, bool showEffects);
@@ -795,8 +800,9 @@ public:
 
     float getJumpStrength() const;
 
-    virtual float getRideSprintMultiplier() const {
-        return 1.0f;
+    // camels run when their rider sprints
+    virtual bool sprintsUnderRider() const {
+        return false;
     }
 
     virtual bool canSpawnNaturally(Level &level, const Vector3i &position, int32_t biomeId, int32_t light,
@@ -820,6 +826,10 @@ public:
     }
 
     RideControlState &getRideControl() {
+        return mRideControl;
+    }
+
+    const RideControlState &getRideControl() const {
         return mRideControl;
     }
 
@@ -1100,7 +1110,12 @@ private:
 
     const EntityDefinitions::Rideable *_rideable() const;
 
-    const EntityDefinitions::Rideable::Seat *_seatFor(size_t index, size_t passengerCount) const;
+    void _tickMountTaming(ServerNetworkHandler &owner);
+
+    int32_t &_temper(const json::Value &tamemount);
+
+    // the riders its definition no longer has a seat for get off
+    void _dropSeatlessRiders(ServerNetworkHandler &owner);
 
     float _rolledValue(const EntityDefinitions::NumericValue *component, float &rolled, float fallback) const;
 
@@ -1220,9 +1235,8 @@ private:
     MobJumpComponent *mJump;
     // the game has no component for it: it stays with the ride code
     RideControlState mRideControl;
+    size_t mSeatCount = 0;
     ActorEquipmentComponent *mEquipment;
-    // the saved strength of a mount's chest; the game's StrengthComponent, not moved yet
-    int32_t mLoadedStrength = -1;
     MobEconomy mEconomy;
     bool _isMountInventory() const;
     int _equippableSlotCount() const;

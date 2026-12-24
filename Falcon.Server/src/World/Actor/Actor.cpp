@@ -19,7 +19,7 @@
 #include "World/Actor/Component/VehicleComponent.h"
 #include "World/Actor/Mob/Component/PostMoveMobAiRequestComponent.h"
 #include "World/Actor/Movement/ActorMovementTickNeededComponent.h"
-#include "World/Actor/Movement/BoatMovementInputComponent.h"
+#include "World/Actor/Component/VehicleInputIntentComponent.h"
 #include "World/Actor/Component/PushActorsRequestComponent.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/ServerActor.h"
@@ -375,7 +375,7 @@ void Actor::setDimension(DimensionType dimension) {
 void Actor::_changeDimension(DimensionType dimension) {
     const entt::handle entity = _entity();
     // requests queued in the old dimension go, as they do when the actor changes registry
-    entity.remove<PostMoveMobAiRequestComponent, PushActorsRequestComponent, BoatMovementInputComponent,
+    entity.remove<PostMoveMobAiRequestComponent, PushActorsRequestComponent, VehicleInputIntentComponent,
                   ActorMovementTickNeededComponent, HasTeleportedFlagComponent, ForceSendMotionPacketComponent>();
     entity.replace<DimensionTypeComponent>(dimension);
 }

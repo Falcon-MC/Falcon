@@ -62,6 +62,7 @@ class ActorDamageSource;
 class CameraInstructionPacket;
 struct BrushEffectsCooldownComponent;
 struct FallFlyTicksComponent;
+struct JumpRidingScaleComponent;
 struct ScanForDolphinTimerComponent;
 enum class ControlScheme;
 enum class MovementEffectType : int32_t;
@@ -635,6 +636,9 @@ public:
     }
 
     DepenetrationComponent &getCollisionRecovery();
+
+    // how far it has charged the jump of its mount
+    JumpRidingScaleComponent &getJumpRidingScale();
 
     void clearMovementSimulation() {
         mHasSimulatedBox = false;

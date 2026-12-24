@@ -483,7 +483,7 @@ void MinecartActor::_pullInMobs(ServerNetworkHandler &owner) {
         if (rider != nullptr || mob == nullptr || !mob->isAlive() || mob->isRiding() || mob->hasPassengers()
             || &owner.getLevelFor(*mob) != &level)
             return;
-        if (ActorPushSystem::boundingBoxOf(*mob).intersectsWith(reach))
+        if (RideSystem::climbsIn(*mob, *this, ActorPushSystem::boundingBoxOf(*mob).intersectsWith(reach)))
             rider = mob;
     });
     if (rider != nullptr)

@@ -3,6 +3,7 @@
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Movement/PlayerMovementSimulator.h"
 #include "World/Actor/Movement/MovementConstants.h"
+#include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Movement/RideControlSystem.h"
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/Vehicle/BoatActor.h"
@@ -67,6 +68,12 @@ namespace {
         const int32_t respiration = ItemEnchantments::getLevel(
                 player.getInventory().getArmor(PlayerInventory::ARMOR_HEAD), EnchantmentIds::RESPIRATION);
         return respiration <= 0 || std::rand() % (respiration + 1) == 0;
+    }
+
+    // minecraft:underwater_mount_breathing
+    bool mountHoldsAir(ServerNetworkHandler &owner, const ServerPlayer &player) {
+        const auto *mount = dynamic_cast<const MobActor *>(RideSystem::resolve(owner, player.getVehicleId()));
+        return mount != nullptr && mount->getComponent("minecraft:underwater_mount_breathing") != nullptr;
     }
 
     void freezeWaterUnderfoot(ServerNetworkHandler &owner, Level &level, ServerPlayer &player,
@@ -392,12 +399,22 @@ void MovementHandler::tickBreathing(ServerNetworkHandler &owner, ServerPlayer &p
     if (invulnerable)
         breathing = true;
 
+    const bool protectedFromWater = player.hasEffect(MobEffectId::WaterBreathing)
+                                    || player.hasEffect(MobEffectId::ConduitPower);
+    // on a nautilus the air of its rider stands still under water: neither spent nor refilled
+    const bool holdsAir = !breathing && !protectedFromWater && mountHoldsAir(owner, player);
+    if (holdsAir)
+        breathing = true;
+
     const bool breathingChanged = player.getFlags().get(ActorFlag::Breathing) != breathing;
     player.getFlags().set(ActorFlag::Breathing, breathing);
 
     const int previousAir = player.getAirSupply();
-    const bool protectedFromWater = player.hasEffect(MobEffectId::WaterBreathing)
-                                    || player.hasEffect(MobEffectId::ConduitPower);
+    if (holdsAir) {
+        if (breathingChanged)
+            owner._sendEntityData(player);
+        return;
+    }
 
     if (!protectedFromWater && eyeInWater) {
         if (invulnerable) {

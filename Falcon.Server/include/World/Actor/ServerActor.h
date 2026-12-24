@@ -8,6 +8,7 @@
 #include "World/Actor/ActorPropertySchema.h"
 #include "World/Actor/ActorSize.h"
 #include "World/Actor/ActorDamageSource.h"
+#include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Movement/PhysicsComponent.h"
 #include "World/Actor/Projectile/ProjectileComponent.h"
 #include "Core/Math/Vector3f.h"
@@ -19,6 +20,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -140,10 +142,19 @@ public:
         return getSeatOffset();
     }
 
+    // what the definition says of that seat, null when it has none
+    virtual const EntityDefinitions::Rideable::Seat *getSeat(size_t index, size_t passengerCount) const {
+        (void) index;
+        (void) passengerCount;
+        return nullptr;
+    }
+
     virtual Vector3f getDismountPosition(size_t index, size_t passengerCount) const {
         const Vector3f seat = getSeatOffset(index, passengerCount);
         const Vector3f position = getPosition();
-        return Vector3f(position.x + seat.x, position.y + seat.y, position.z + seat.z);
+        const float yaw = getRotation().y * 0.017453292f;
+        return Vector3f(position.x + seat.x * std::cos(yaw) - seat.z * std::sin(yaw), position.y + seat.y,
+                        position.z + seat.x * std::sin(yaw) + seat.z * std::cos(yaw));
     }
 
     virtual void onPassengerAdded(ServerNetworkHandler &owner, Actor &passenger) {

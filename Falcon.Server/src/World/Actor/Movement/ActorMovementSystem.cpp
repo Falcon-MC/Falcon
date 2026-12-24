@@ -14,6 +14,7 @@
 #include "World/Actor/Movement/PostMoveTravelVelocitySystem.h"
 #include "World/Actor/Movement/PreMoveTravelVelocitySystem.h"
 #include "World/Actor/Movement/RestitutionSystem.h"
+#include "World/Actor/Movement/RideControlSystem.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Level/Block/Block.h"
 #include "World/Level/Block/Components/BlockBehavior.h"
@@ -46,18 +47,13 @@ namespace {
 
 void ActorMovementSystem::tick(ServerNetworkHandler &owner, ServerActor &actor) {
     if (actor.hasKind<MobFlagComponent>()) {
-        auto &mob = static_cast<MobActor &>(actor);
-        if (!mob.getRideControl().mSteered) {
-            _travelMob(owner, mob);
-            return;
-        }
-        LiquidSplashSystem::tick(owner, mob, MobTravelSystem::liquidAround(owner.getLevelFor(mob), mob),
-                                 mob.getSize().mHeight);
+        _travelMob(owner, static_cast<MobActor &>(actor), true);
+        return;
     }
-    _travel(owner, actor, true);
+    _travel(owner, actor);
 }
 
-void ActorMovementSystem::_travelMob(ServerNetworkHandler &owner, MobActor &mob) {
+void ActorMovementSystem::_travelMob(ServerNetworkHandler &owner, MobActor &mob, bool worldStep) {
     if (mob.isImmobile()) {
         mob.setJumping(false);
         mob.clearLocalMoveVelocity();
@@ -66,7 +62,7 @@ void ActorMovementSystem::_travelMob(ServerNetworkHandler &owner, MobActor &mob)
         return;
     }
 
-    const PhysicsComponent physics = mob.getPhysics();
+    const PhysicsComponent physics = RideControlSystem::physicsOf(mob);
     // the game leaves out an actor whose chunk is not loaded: there is nothing to stand on yet
     const Vector3f &at = mob.getPosition();
     if (physics.mHasCollision
@@ -74,7 +70,7 @@ void ActorMovementSystem::_travelMob(ServerNetworkHandler &owner, MobActor &mob)
         return;
 
     // a push callback can move the mob: where it stands is read after it
-    if (physics.mPushable && !owner._queuePostMoveMobPush(mob)) {
+    if (worldStep && physics.mPushable && !owner._queuePostMoveMobPush(mob)) {
         const Vector3f push = ActorPushSystem::computePush(owner, mob, mob.getMotion());
         Vector3f &pushed = mob._movementState().mPositionDelta;
         pushed.x += push.x;
@@ -83,7 +79,8 @@ void ActorMovementSystem::_travelMob(ServerNetworkHandler &owner, MobActor &mob)
 
     Level &level = owner.getLevelFor(mob);
     const MobTravel travel = MobTravelSystem::sense(level, mob, physics);
-    LiquidSplashSystem::tick(owner, mob, travel.mLiquid, mob.getSize().mHeight);
+    if (worldStep)
+        LiquidSplashSystem::tick(owner, mob, travel.mLiquid, mob.getSize().mHeight);
     const BuoyancyContact buoyancy = BuoyancySystem::contact(level, mob.getPosition(), physics.mBuoyancy);
     if (travel.mLiquid.lava)
         mob.resetFallDistance();
@@ -99,11 +96,12 @@ void ActorMovementSystem::_travelMob(ServerNetworkHandler &owner, MobActor &mob)
     if (isStuck)
         motion = Vector3f(motion.x * stuck.x, motion.y * stuck.y, motion.z * stuck.z);
 
+    const bool wasOnGround = mob.isOnGround();
     AxisAlignedBB box = travel.mStart;
     ActorMoveResult result;
     if (physics.mHasCollision) {
         // a lava walker holds its height in lava: it steps onto the bank as from the ground
-        const bool steps = travel.mGrounded || travel.mLavaWalking
+        const bool steps = wasOnGround || travel.mLavaWalking
                            || (physics.mBuoyancy.mStepsFromLiquid && buoyancy.floats());
         result = ActorCollisionSystem::move(level, box, motion, physics.mStepHeight, steps, &mob);
         _pushOutOfShapes(level, mob, travel.mStart, physics.mStepHeight, steps, box, result);
@@ -123,12 +121,16 @@ void ActorMovementSystem::_travelMob(ServerNetworkHandler &owner, MobActor &mob)
     PostMoveTravelVelocitySystem::_resetCollisionMotion(mob, isStuck ? Vector3f() : motion, result);
     mob.setHorizontalCollision(result.mCollidedX || result.mCollidedZ);
     const float landingFallDistance =
-            PostMoveTravelVelocitySystem::_updateFallDistance(mob, physics, travel.mLiquid);
+            PostMoveTravelVelocitySystem::_updateFallDistance(mob, physics, travel.mLiquid, worldStep);
 
     Vector3f after = mob.getMotion();
     after = Vector3f(after.x + restitution.x, after.y + restitution.y, after.z + restitution.z);
     MobTravelSystem::afterMove(owner, mob, physics, travel, buoyancy, gravity, after);
     mob.setMotion(after);
+    if (!wasOnGround && mob.isOnGround() && mob.hasPassengers())
+        RideControlSystem::land(mob);
+    if (!worldStep)
+        return;
 
     if (physics.mBuoyancy.mEnabled)
         mob.setBuoyancyTimer(
@@ -161,10 +163,10 @@ void ActorMovementSystem::_pushOutOfShapes(Level &level, MobActor &mob, const Ax
     result.mStepped = moved.mStepped;
 }
 
-void ActorMovementSystem::_travel(ServerNetworkHandler &owner, ServerActor &actor, bool worldStep) {
+void ActorMovementSystem::_travel(ServerNetworkHandler &owner, ServerActor &actor) {
     Level &level = owner.getLevelFor(actor);
     PhysicsComponent physics = actor.getPhysics();
-    if (!worldStep || (physics.mPushable && owner._queuePostMoveMobPush(actor)))
+    if (physics.mPushable && owner._queuePostMoveMobPush(actor))
         physics.mPushable = false;
     const Vector3f position = actor._movementState().mPosition;
 
@@ -223,7 +225,7 @@ void ActorMovementSystem::_travel(ServerNetworkHandler &owner, ServerActor &acto
         current = Vector3f(current.x + restitution.x, current.y + restitution.y, current.z + restitution.z);
     }
     const float landingFallDistance =
-            PostMoveTravelVelocitySystem::_updateFallDistance(actor, physics, feet, worldStep);
+            PostMoveTravelVelocitySystem::_updateFallDistance(actor, physics, feet);
 
     if (physics.mGravityAfterMove && !isStuck) {
         auto &state = actor._movementState();
@@ -243,7 +245,7 @@ void ActorMovementSystem::_travel(ServerNetworkHandler &owner, ServerActor &acto
     if (physics.mDefinitionFriction && !isStuck && !feet.water && !feet.lava)
         _applyMovementFriction(level, actor, physics);
 
-    if (worldStep && physics.mBuoyancy.mEnabled)
+    if (physics.mBuoyancy.mEnabled)
         actor.setBuoyancyTimer(BuoyancySystem::advanceTimer(actor.getBuoyancyTimer(), physics.mBuoyancy,
                                                             actor._movementState().mPositionDelta, _random()));
 
@@ -258,8 +260,7 @@ void ActorMovementSystem::_travel(ServerNetworkHandler &owner, ServerActor &acto
         }
     }
 
-    if (worldStep)
-        _finish(owner, actor, physics, landingFallDistance);
+    _finish(owner, actor, physics, landingFallDistance);
 }
 
 void ActorMovementSystem::_finish(ServerNetworkHandler &owner, ServerActor &actor, const PhysicsComponent &physics,

@@ -865,6 +865,7 @@ void ServerNetworkHandler::_sendActorSpawn(ServerPlayer &player, ServerActor &ac
     packet.mAttributes = actor.getAttributes().getAll();
     RideSystem::appendLinks(actor, packet.mActorLinks);
     actor.fillSpawnMetadata(packet.mMetadata);
+    RideSystem::appendSeatData(*this, actor, packet.mMetadata);
     if (actor.getLimitedLifeTicks() > 0) {
         const int32_t ENTITY_DATA_LIFETIME_TICKS = 78;
         EntityDataEntry lifetime;

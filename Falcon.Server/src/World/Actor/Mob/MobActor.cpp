@@ -15,9 +15,11 @@
 #include "World/Actor/Component/AmbientSoundServerComponent.h"
 #include "World/Actor/Component/AngerLevelComponent.h"
 #include "World/Actor/Component/AngryComponent.h"
+#include "World/Actor/Component/BoostableComponent.h"
 #include "World/Actor/Component/BreakDoorAnnotationComponent.h"
 #include "World/Actor/Component/BribeableComponent.h"
 #include "World/Actor/Component/CanSeeInvisibleFlagComponent.h"
+#include "World/Actor/Component/DashCooldownTimerComponent.h"
 #include "World/Actor/Component/DryingOutTimerComponent.h"
 #include "World/Actor/Component/GeneticsComponent.h"
 #include "World/Actor/Component/GiveableComponent.h"
@@ -32,6 +34,9 @@
 #include "World/Actor/Component/TransformationComponent.h"
 #include "World/Actor/Component/TrustComponent.h"
 #include "World/Actor/Component/GoalSelectorComponent.h"
+#include "World/Actor/Component/HorseStandCounterComponent.h"
+#include "World/Actor/Component/JumpPendingScaleComponent.h"
+#include "World/Actor/Component/JumpRidingScaleComponent.h"
 #include "World/Actor/Component/JumpTicksComponent.h"
 #include "World/Actor/Component/MaxAutoStepComponent.h"
 #include "World/Actor/Component/MobIsJumpingFlagComponent.h"
@@ -49,6 +54,7 @@
 #include "World/Actor/Mob/MobEntitySpawner.h"
 #include "World/Actor/Mob/MobOffspring.h"
 #include "World/Actor/Component/SpawnActorComponent.h"
+#include "World/Actor/Component/StrengthComponent.h"
 #include "World/Actor/Component/MobEffectComponent.h"
 #include "World/Actor/Movement/BuoyancySystem.h"
 #include "World/Actor/RideSystem.h"
@@ -282,7 +288,7 @@ namespace {
     const char *const PLAYER_FAMILY = "player";
     const char *const MAD_SOUND = "mad";
     const int32_t DEFAULT_TEMPER_ATTEMPT_MOD = 5;
-    const int32_t TAME_FAILED_REARING_TICKS = 20;
+    const int32_t TAMING_TICKS = 60;
     const float DEFAULT_JUMP_STRENGTH = 0.7f;
     const char *const TAG_TEMPER = "Temper";
     const char *const TAG_TARGET_CAPTAIN = "TargetCaptainID";
@@ -542,17 +548,21 @@ void MobActor::tick(ServerNetworkHandler &owner) {
     mDweller.tick(owner, *this);
     mEconomy.tick(owner, *this);
 
+    _dropSeatlessRiders(owner);
+    _tickMountTaming(owner);
+    const bool wasSteered = mRideControl.mSteered;
     mRideControl.mSteered = RideControlSystem::tick(owner, *this);
     _updateMaxAutoStep(owner.getLevelFor(*this));
     if (mRideControl.mSteered) {
-        // its rider moves it: what its own controls last asked for would add up
-        clearLocalMoveVelocity();
+        if (!wasSteered)
+            getNavigation().stop(*this);
         ServerActor::tick(owner);
         mTrail.tick(owner, *this);
         MovementGameEvents::track(owner, *this);
         RideSystem::syncPassengerPositions(owner, *this);
         if (aiEnabled && mGoalSelector != nullptr)
             mGoalSelector->tickSteered(owner, *this);
+        getJumpControl().tick(owner, *this);
         return;
     }
 
@@ -1275,6 +1285,14 @@ void MobActor::_copyComponentsTo(entt::handle destination) const {
     destination.emplace<MobJumpComponent>(*mJump);
     if (isJumping())
         destination.emplace<MobIsJumpingFlagComponent>();
+    if (const auto *cooldown = source.try_get<DashCooldownTimerComponent>())
+        destination.emplace<DashCooldownTimerComponent>(*cooldown);
+    if (const auto *stand = source.try_get<HorseStandCounterComponent>())
+        destination.emplace<HorseStandCounterComponent>(*stand);
+    if (const auto *strength = source.try_get<StrengthComponent>())
+        destination.emplace<StrengthComponent>(*strength);
+    if (const auto *boost = source.try_get<BoostableComponent>())
+        destination.emplace<BoostableComponent>(*boost);
     if (const auto *hop = source.try_get<JumpTicksComponent>()) {
         destination.emplace<JumpTicksComponent>(*hop);
         destination.emplace<ActorDataJumpDurationComponent>(source.get<ActorDataJumpDurationComponent>());
@@ -1349,6 +1367,11 @@ void MobActor::sizeChanged() {
 void MobActor::setLocalMoveVelocity(std::optional<float> side, std::optional<float> up, std::optional<float> forward) {
     Vector3f &velocity = mLocalMoveVelocity->mValue;
     velocity = Vector3f(side.value_or(velocity.x), up.value_or(velocity.y), forward.value_or(velocity.z));
+}
+
+bool MobActor::isImmobile() const {
+    return getFlags().get(ActorFlag::Rearing) && isOnGround() && !isJumping()
+           && !_entity().all_of<JumpPendingScaleComponent>();
 }
 
 bool MobActor::isJumping() const {
@@ -1828,9 +1851,8 @@ Container *MobActor::getEntityContainer() {
 int MobActor::getInventoryStrength() const {
     const auto *strength = _fields<EntityDefinitions::Strength>(ComponentId::Strength);
     const int maximum = strength == nullptr ? 5 : std::clamp((int) strength->mMaximum, 0, 255);
-    const int32_t loaded = mLoadedStrength;
-    if (loaded >= 0)
-        return std::min(loaded, maximum);
+    if (const auto *loaded = _entity().try_get<StrengthComponent>())
+        return std::clamp(loaded->mValue, 0, maximum);
     const int value = strength == nullptr ? 0 : (int) strength->mValue;
     return std::clamp(value, 0, maximum);
 }
@@ -2099,7 +2121,8 @@ void MobActor::playDefinitionSounds(ServerNetworkHandler &owner, const json::Val
 // in the game's order: only the first interaction the mob has for the player happens
 bool MobActor::onInteract(ServerNetworkHandler &owner, ServerPlayer &player) {
     const ItemStack held = player.getInventory().getItemInHand();
-    if (_tryDye(owner, player, held) || _tryTieLeads(owner, player) || _tryInteract(owner, player)
+    if (_tryDye(owner, player, held) || ActorLeash::cutLeads(owner, player, *this) || _tryTieLeads(owner, player)
+        || _tryInteract(owner, player)
         || _tryBucket(owner, player, held) || _tryTame(owner, player, held))
         return true;
 
@@ -2227,7 +2250,7 @@ bool MobActor::_tryLeash(ServerNetworkHandler &owner, ServerPlayer &player, cons
         if (mLeash.getHolderId() != player.getUniqueId())
             return false;
 
-        mLeash.detach(owner, *this, !player.isCreative());
+        mLeash.detach(owner, *this, !player.isCreative(), true);
         return true;
     }
 
@@ -2276,7 +2299,7 @@ bool MobActor::_tryFeedMount(ServerNetworkHandler &owner, const ItemStack &held,
             continue;
 
         const int32_t maximum = (int32_t) numberIn(tamemount, "max_temper", 100.0f);
-        int32_t &temper = mMountTamingComponent->mTemper;
+        int32_t &temper = _temper(*tamemount);
         temper = std::min(maximum, temper + (int32_t) numberIn(entry.get(), "temper_mod", 0.0f));
         used = true;
         owner.playLevelSound(owner.getLevelFor(*this), "eat", getPosition(), getIdentifier());
@@ -2340,27 +2363,28 @@ const EntityDefinitions::Rideable *MobActor::_rideable() const {
     return fields == nullptr ? nullptr : fields->get();
 }
 
-const EntityDefinitions::Rideable::Seat *MobActor::_seatFor(size_t index, size_t passengerCount) const {
+const EntityDefinitions::Rideable::Seat *MobActor::getSeat(size_t index, size_t passengerCount) const {
     const auto *rideable = _rideable();
-    if (rideable == nullptr)
-        return nullptr;
+    return rideable == nullptr ? nullptr : rideable->seatFor(index, passengerCount);
+}
 
-    if (rideable->mSingleSeat)
-        return &rideable->mSeats.front();
+void MobActor::_dropSeatlessRiders(ServerNetworkHandler &owner) {
+    const auto *rideable = _rideable();
+    const size_t seats = rideable == nullptr ? 0 : rideable->mSeatCount;
+    const bool lost = seats < mSeatCount;
+    mSeatCount = seats;
+    if (!lost || getPassengers().size() <= seats)
+        return;
 
-    const auto count = (int32_t) passengerCount;
-    for (const auto &seat: rideable->mSeats) {
-        if (count < seat.mMinimumRiders || (seat.mMaximumRiders && count > *seat.mMaximumRiders))
-            continue;
-
-        if (index-- == 0)
-            return &seat;
+    const std::vector<int64_t> passengers = getPassengers();
+    for (size_t index = seats; index < passengers.size(); ++index) {
+        if (Actor *passenger = RideSystem::resolve(owner, passengers[index]))
+            RideSystem::dismount(owner, *passenger, false);
     }
-    return nullptr;
 }
 
 Vector3f MobActor::getSeatOffset(size_t index, size_t passengerCount) const {
-    const auto *seat = _seatFor(index, passengerCount);
+    const auto *seat = getSeat(index, passengerCount);
     if (seat == nullptr || !seat->mPosition)
         return ServerActor::getSeatOffset(index, passengerCount);
 
@@ -2380,6 +2404,8 @@ Vector3f MobActor::getDismountPosition(size_t index, size_t passengerCount) cons
 
 void MobActor::onPassengerAdded(ServerNetworkHandler &owner, Actor &passenger) {
     RideControlSystem::reset(*this);
+    if (passenger.isPlayer())
+        static_cast<ServerPlayer &>(passenger).getJumpRidingScale() = JumpRidingScaleComponent();
     getNavigation().stop(*this);
 
     const auto *rideable = _rideable();
@@ -2389,7 +2415,7 @@ void MobActor::onPassengerAdded(ServerNetworkHandler &owner, Actor &passenger) {
 
 void MobActor::onPassengerRemoved(ServerNetworkHandler &owner, Actor &passenger) {
     RideControlSystem::reset(*this);
-    _setFlag(owner, ActorFlag::Rearing, false);
+    RideControlSystem::stopRearing(*this);
 
     const auto *rideable = _rideable();
     if (rideable != nullptr && rideable->mOnRiderExit)
@@ -2400,23 +2426,42 @@ bool MobActor::isMountTaming() const {
     return getComponent(TAMEMOUNT_COMPONENT) != nullptr && !isTamed();
 }
 
-void MobActor::attemptMountTame(ServerNetworkHandler &owner, ServerPlayer &rider) {
-    const json::Value *tamemount = getComponent(TAMEMOUNT_COMPONENT);
-    if (tamemount == nullptr || isTamed())
+int32_t &MobActor::_temper(const json::Value &tamemount) {
+    int32_t &temper = mMountTamingComponent->mTemper;
+    if (temper < 0)
+        temper = randomRange((int32_t) numberIn(&tamemount, "min_temper", 0.0f),
+                             (int32_t) numberIn(&tamemount, "max_temper", 100.0f) - 1);
+    return temper;
+}
+
+// every three seconds under a player it either lets itself be tamed or throws its riders off, a little calmer
+void MobActor::_tickMountTaming(ServerNetworkHandler &owner) {
+    int32_t &ticks = mMountTamingComponent->mTicks;
+    if (!hasPassengers()) {
+        ticks = 0;
+        return;
+    }
+    if (!isMountTaming())
         return;
 
-    const int32_t maximum = (int32_t) numberIn(tamemount, "max_temper", 100.0f);
-    int32_t &temper = mMountTamingComponent->mTemper;
-    if (maximum > 0 && std::uniform_int_distribution<int32_t>(0, maximum - 1)(lifecycleRandom()) < temper) {
-        tameTo(owner, rider, TAMEMOUNT_COMPONENT, true);
+    Actor *rider = RideSystem::resolve(owner, getPassengers().front());
+    if (rider == nullptr || !rider->isPlayer() || ++ticks < TAMING_TICKS)
+        return;
+
+    ticks = 0;
+    const json::Value *tamemount = getComponent(TAMEMOUNT_COMPONENT);
+    int32_t &temper = _temper(*tamemount);
+    if (randomRange((int32_t) numberIn(tamemount, "min_temper", 0.0f),
+                    (int32_t) numberIn(tamemount, "max_temper", 100.0f) - 1) < temper) {
+        tameTo(owner, *rider, TAMEMOUNT_COMPONENT, true);
         return;
     }
 
-    const int32_t modifier = (int32_t) numberIn(tamemount, "attempt_temper_mod", (float) DEFAULT_TEMPER_ATTEMPT_MOD);
-    temper = std::min(maximum, temper + modifier);
-    RideSystem::dismount(owner, rider, false);
-    getRideControl().mRearingTicks = TAME_FAILED_REARING_TICKS;
-    _setFlag(owner, ActorFlag::Rearing, true);
+    temper += (int32_t) numberIn(tamemount, "attempt_temper_mod", (float) DEFAULT_TEMPER_ATTEMPT_MOD);
+    RideSystem::ejectAll(owner, *this);
+    // a llama is as angry, but stays on its feet
+    if (_component(ComponentId::JumpStrength) != nullptr)
+        RideControlSystem::rear(*this);
     owner.broadcastActorEvent(*this, EntityEventType::TamingFailed);
     owner.playLevelSound(owner.getLevelFor(*this), MAD_SOUND, getPosition(), getIdentifier());
 }
@@ -3621,7 +3666,7 @@ void MobActor::addComponentGroup(const std::string &group) {
 
     const json::Value *added = getDefinition() == nullptr ? nullptr : mDefinitionState->findGroup(group);
     if (added != nullptr && added->get("minecraft:strength") != nullptr)
-        mLoadedStrength = -1;
+        _entity().remove<StrengthComponent>();
     if (added != nullptr && added->get("minecraft:variant") != nullptr)
         mInheritedVariant.reset();
     if (added != nullptr && added->get("minecraft:ageable") != nullptr)
@@ -3974,12 +4019,13 @@ Tag MobActor::saveNbt() const {
     data.putByte("IsBaby", getComponent("minecraft:is_baby") != nullptr ? 1 : 0);
     data.putByte("IsTamed", getComponent("minecraft:is_tamed") != nullptr || mOwnerless ? 1 : 0);
     data.putByte("Saddled", getComponent("minecraft:is_saddled") != nullptr ? 1 : 0);
-    if (getComponent("minecraft:strength") != nullptr || mLoadedStrength >= 0)
+    if (getComponent("minecraft:strength") != nullptr || _entity().all_of<StrengthComponent>())
         data.putInt("Strength", getInventoryStrength());
     data.putByte("Chested", getComponent("minecraft:is_chested") != nullptr ? 1 : 0);
     data.putByte("Sheared", getComponent("minecraft:is_sheared") != nullptr ? 1 : 0);
     data.putInt("InLove", mBreedableComponent->mLoveTicks);
-    data.putInt(TAG_TEMPER, mMountTamingComponent->mTemper);
+    if (mMountTamingComponent->mTemper >= 0)
+        data.putInt(TAG_TEMPER, mMountTamingComponent->mTemper);
     DefinitionTimer::save(_entity(), data);
     if (mTargetCaptainId != 0)
         data.putLong(TAG_TARGET_CAPTAIN, mTargetCaptainId);
@@ -4056,8 +4102,11 @@ void MobActor::loadNbt(const Tag &data) {
     if (data.contains(TAG_COLOR))
         mColor = (int32_t) data.getByte(TAG_COLOR, 0);
     mBreedableComponent->mLoveTicks = std::max(0, data.getInt("InLove", 0));
-    mMountTamingComponent->mTemper = data.getInt(TAG_TEMPER, 0);
-    mLoadedStrength = data.getInt("Strength", -1);
+    mMountTamingComponent->mTemper = data.getInt(TAG_TEMPER, -1);
+    if (const int32_t strength = data.getInt("Strength", -1); strength >= 0)
+        _entity().emplace_or_replace<StrengthComponent>(strength);
+    else
+        _entity().remove<StrengthComponent>();
     mTargetCaptainId = data.getLong(TAG_TARGET_CAPTAIN, 0);
     mEconomy.loadNbt(data);
     mDweller.loadNbt(data);

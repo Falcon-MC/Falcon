@@ -410,6 +410,13 @@ namespace {
         const auto *maximum = seat.get("max_rider_count");
         if (const auto count = number(maximum); count && !std::isnan(*count))
             result.mMaximumRiders = truncatedCount(maximum, 0);
+        result.mRotationLimit = number(seat.get("lock_rider_rotation"));
+        if (const auto *rotation = seat.get("rotate_rider_by"); rotation != nullptr && rotation->isString())
+            result.mRotationExpression = rotation->mString;
+        else
+            result.mRotation = number(rotation);
+        result.mCameraRadius = number(seat.get("third_person_camera_radius"));
+        result.mCameraSmoothing = number(seat.get("camera_relax_distance_smoothing"));
         return result;
     }
 
@@ -521,28 +528,6 @@ namespace {
         return angry;
     }
 
-    std::shared_ptr<const EntityDefinitions::Rideable> compileRideable(const json::Value &data) {
-        auto rideable = std::make_shared<EntityDefinitions::Rideable>();
-        if (const auto *mode = data.get("dismount_mode"))
-            rideable->mDismountOnTop = mode->string() == "on_top_center";
-        if (const auto *event = data.get("on_rider_enter_event"))
-            rideable->mOnRiderEnter = event->string();
-        if (const auto *event = data.get("on_rider_exit_event"))
-            rideable->mOnRiderExit = event->string();
-
-        if (const auto *seats = data.get("seats")) {
-            if (seats->isArray()) {
-                rideable->mSeats.reserve(seats->mArray.size());
-                for (const auto &seat: seats->mArray)
-                    rideable->mSeats.push_back(compileSeat(*seat));
-            } else {
-                rideable->mSingleSeat = true;
-                rideable->mSeats.push_back(compileSeat(*seats));
-            }
-        }
-        return rideable;
-    }
-
     BandwidthOptimization::Values bandwidthValues(const json::Value &section) {
         BandwidthOptimization::Values values;
         values.mMaxOptimizedDistance = number(section.get("max_optimized_distance")).value_or(
@@ -624,6 +609,10 @@ namespace {
                 auto &control = result.mFields.emplace<EntityDefinitions::ControlledByPlayer>();
                 control.mMountSpeedMultiplier =
                         number(data.get("mount_speed_multiplier")).value_or(control.mMountSpeedMultiplier);
+                control.mFractionalRotation =
+                        number(data.get("fractional_rotation")).value_or(control.mFractionalRotation);
+                control.mFractionalRotationLimit =
+                        number(data.get("fractional_rotation_limit")).value_or(control.mFractionalRotationLimit);
                 break;
             }
             case ComponentId::DashAction: {
@@ -644,7 +633,7 @@ namespace {
                 break;
             }
             case ComponentId::Rideable:
-                result.mFields = compileRideable(data);
+                result.mFields = EntityDefinitions::compileRideable(data);
                 break;
             case ComponentId::Trail:
                 result.mFields = compileTrail(data);
@@ -1073,6 +1062,44 @@ void EntityDefinitions::loadPacks(const std::vector<BehaviorPack> &packs) {
         packComponents.emplace(definition.get(), compileDefinition(*definition));
         EntityFilter::compilePackDefinition(*definition);
     }
+}
+
+std::shared_ptr<const EntityDefinitions::Rideable> EntityDefinitions::compileRideable(const json::Value &data) {
+    auto rideable = std::make_shared<EntityDefinitions::Rideable>();
+    if (const auto *mode = data.get("dismount_mode"))
+        rideable->mDismountOnTop = mode->string() == "on_top_center";
+    rideable->mSeatCount = (size_t) std::max(0, truncatedCount(data.get("seat_count"), 1));
+    if (const auto *event = data.get("on_rider_enter_event"))
+        rideable->mOnRiderEnter = event->string();
+    if (const auto *event = data.get("on_rider_exit_event"))
+        rideable->mOnRiderExit = event->string();
+
+    if (const auto *seats = data.get("seats")) {
+        if (seats->isArray()) {
+            rideable->mSeats.reserve(seats->mArray.size());
+            for (const auto &seat: seats->mArray)
+                rideable->mSeats.push_back(compileSeat(*seat));
+        } else {
+            rideable->mSingleSeat = true;
+            rideable->mSeats.push_back(compileSeat(*seats));
+        }
+    }
+    return rideable;
+}
+
+const EntityDefinitions::Rideable::Seat *EntityDefinitions::Rideable::seatFor(size_t index, size_t riderCount) const {
+    if (mSingleSeat)
+        return &mSeats.front();
+
+    const auto count = (int32_t) riderCount;
+    for (const Seat &seat: mSeats) {
+        if (count < seat.mMinimumRiders || (seat.mMaximumRiders && count > *seat.mMaximumRiders))
+            continue;
+
+        if (index-- == 0)
+            return &seat;
+    }
+    return nullptr;
 }
 
 const EntityDefinitions::CompiledDefinition *EntityDefinitions::findCompiled(const json::Value *definition) {
