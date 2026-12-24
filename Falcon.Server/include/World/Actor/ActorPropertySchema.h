@@ -9,9 +9,12 @@
 struct ActorPropertyDescription {
     enum class Type { Int, Float, Bool, Enum };
 
+    static constexpr int32_t NOT_SENT = -1;
+
     std::string mName;
     Type mType = Type::Int;
-    int32_t mIndex = 0;
+    // its place among the client_sync ones, the only ones clients know; NOT_SENT for the others
+    int32_t mIndex = NOT_SENT;
     int32_t mMinInt = 0;
     int32_t mMaxInt = 0;
     int32_t mDefaultInt = 0;
