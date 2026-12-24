@@ -818,7 +818,7 @@ Nothing in Falcon yet:
   - `InteractPreventDefaultFlagComponent`: flag of players, armor stands and falling anvils: a click on one does not go on to use the held item [C]. read by the client before it sends the click. Not needed: client side.
   - `IsChasingDuringPlayFlagComponent`: flag: chasing while playing [N]. To create.
   - `JoinRaidQueuedFlagComponent`: flag: queued to join a raid [N]. To create.
-  - `ManagedWanderingTraderComponent`: the wandering trader the level manages [N]. To create.
+  - `ManagedWanderingTraderComponent`: flag: the trader the schedule sent [C]. `WanderingTraderSchedule` keeps the unique id of its trader. Not needed: the game only adds it, nothing reads it.
   - `MingleComponent`: villagers mingling [N]. To create.
   - `OfferFlowerTickComponent`: iron golem flower offering [N]. To create.
   - `OnUseItemComponent`: reacts to an item used on it [N]. To create.
