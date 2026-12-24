@@ -24,6 +24,9 @@ namespace ScriptActorActions {
     // the eyes of a player as its pose sets them
     float eyeHeight(const ServerPlayer &player);
 
+    // degrees, taken as they are; nothing is sent
+    void turn(Actor &actor, float pitch, float yaw);
+
     // degrees, wrapped; viewers see the actor turn
     void setRotation(ServerNetworkHandler &host, Actor &actor, float pitch, float yaw);
 

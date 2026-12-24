@@ -25,6 +25,7 @@
 #include "World/Actor/AI/Goal/SwimUpForBreathGoal.h"
 #include "World/Actor/AI/Goal/SwimWithEntityGoal.h"
 #include "World/Actor/AI/Goal/TimerFlagGoal.h"
+#include "Scripting/Binding/ScriptActorActions.h"
 #include "World/Actor/AI/Navigation/PathFinder.h"
 #include "World/Actor/Component/GoalSelectorComponent.h"
 #include "World/Actor/Component/SpawnActorComponent.h"
@@ -1396,6 +1397,27 @@ namespace {
         EntityDefinitions::loadPacks({});
     }
 
+    void turningKeepsTheHead(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 0.5f));
+        cow.setRotation(Vector3f(0.0f, 30.0f, 30.0f));
+        ScriptActorActions::setRotation(arena.mOwner, cow, 0.0f, -90.0f);
+        require(closeTo(cow.getRotation().y, -90.0f) && closeTo(cow.getRotation().z, 30.0f),
+                "turning an entity moved its head");
+
+        cow.getLookControl().clear();
+        cow.getLookControl().tick(cow);
+        require(closeTo(cow.getRotation().z, 20.0f), "the head did not turn back towards the body");
+        for (int tick = 0; tick < 12; ++tick)
+            cow.getLookControl().tick(cow);
+        require(closeTo(cow.getRotation().z, -90.0f), "the head did not come back over the body");
+
+        cow.getLookControl().setLookAt(Vector3f(0.5f, 100.0f, 10.5f));
+        cow.getLookControl().tick(cow);
+        require(closeTo(cow.getRotation().z, 0.0f) && closeTo(cow.getRotation().y, -90.0f),
+                "looking at something turned the body");
+    }
+
     void entitySpawnCountdownFollowsTheActor(const std::filesystem::path &directory) {
         const auto packRoot = directory / "spawner-pack";
         std::filesystem::create_directories(packRoot / "entities");
@@ -1594,6 +1616,7 @@ int main() {
         snifferContinuesAfterComponentChange(directory);
         breedablePackRules(directory);
         gravityFollowsTheDefinition(directory);
+        turningKeepsTheHead(directory);
         entitySpawnCountdownFollowsTheActor(directory);
         std::cout << "mob component checks passed\n";
     } catch (const std::exception &error) {

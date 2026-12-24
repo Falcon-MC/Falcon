@@ -67,8 +67,14 @@ float ScriptActorActions::eyeHeight(const ServerPlayer &player) {
     return 1.62001f;
 }
 
+void ScriptActorActions::turn(Actor &actor, float pitch, float yaw) {
+    // the game turns the body only: the head keeps its yaw. A player's head is its view
+    const bool player = dynamic_cast<const ServerPlayer *>(&actor) != nullptr;
+    actor.setRotation(Vector3f(pitch, yaw, player ? yaw : actor.getRotation().z));
+}
+
 void ScriptActorActions::setRotation(ServerNetworkHandler &host, Actor &actor, float pitch, float yaw) {
-    actor.setRotation(Vector3f(VectorMath::wrapDegrees(pitch), VectorMath::wrapDegrees(yaw), 0.0f));
+    turn(actor, VectorMath::wrapDegrees(pitch), VectorMath::wrapDegrees(yaw));
     if (ServerPlayer *player = dynamic_cast<ServerPlayer *>(&actor))
         player->teleport(host, player->getPosition());
     else if (ServerActor *server = dynamic_cast<ServerActor *>(&actor))

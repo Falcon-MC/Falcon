@@ -956,7 +956,7 @@ namespace {
 
         ServerNetworkHandler &host = target.mApi->host();
         if (rotate)
-            target.mActor->setRotation(rotation);
+            ScriptActorActions::turn(*target.mActor, rotation.x, rotation.y);
         // the level change places the entity itself; an actor may even be unloaded by it
         if (!target.mActor->isIn(*destination)) {
             host.changeActorLevel(*target.mActor, *destination, position);

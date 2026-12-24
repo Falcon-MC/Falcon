@@ -1,11 +1,14 @@
 #include "World/Actor/AI/Control/LookControl.h"
 
+#include "Core/Math/VectorMath.h"
 #include "World/Actor/Mob/MobActor.h"
 
 #include <cmath>
 
 namespace {
     const float RADIANS_TO_DEGREES = 57.29577951308232f;
+    // degrees a tick; the usual value, not read in the client
+    const float HEAD_RETURN = 10.0f;
 }
 
 void LookControl::setLookAt(const Vector3f &position) {
@@ -25,6 +28,10 @@ void LookControl::tick(MobActor &mob) {
         rotation.z = yawTowards(position, mLookAt);
         if (mPitchEnabled)
             rotation.x = pitchTowards(position, mLookAt);
+    } else {
+        // with nothing to look at, the head comes back over the body
+        const float turn = VectorMath::wrapDegrees(rotation.y - rotation.z);
+        rotation.z = std::fabs(turn) <= HEAD_RETURN ? rotation.y : rotation.z + std::copysign(HEAD_RETURN, turn);
     }
 
     if (!mPitchEnabled)
