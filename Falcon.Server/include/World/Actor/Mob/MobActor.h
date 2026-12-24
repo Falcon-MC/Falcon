@@ -74,6 +74,7 @@ class LootTable;
 class MobEntitySpawner;
 class ServerNetworkHandler;
 class ServerPlayer;
+struct LiquidInfo;
 
 // how a water animal throws itself about on land
 struct MobFlop {
@@ -520,6 +521,12 @@ public:
         return mSitComponent->mSitting;
     }
 
+    // the owner's order, and the pose with it
+    void setSitting(ServerNetworkHandler &owner, bool sitting);
+
+    // its eyes under the surface, or in a bubble column
+    bool isHeadInWater(Level &level) const;
+
     // a bell rang close by: it hides until its hide goal is done with it
     bool heardBell() const {
         return mHeardBell;
@@ -965,6 +972,8 @@ private:
     void _startCelebration(ServerNetworkHandler &owner, const json::Value &component);
 
     void _tickShaking(ServerNetworkHandler &owner);
+
+    LiquidInfo _liquidAtHead(Level &level) const;
 
     void _tickBreathing(ServerNetworkHandler &owner);
 

@@ -477,8 +477,8 @@ Matches Falcon state:
 | `ServerPlayerCurrentMovementComponent` | input | per tick: the input played this tick; removed at the end of the tick [C] | `ServerPlayerMovementComponent::takeNext` | to create |
 | `ServerPlayerMovementComponent` | input | the player's input timeline [N] | `ServerPlayer::mMovementInputs` (class `ServerPlayerMovementComponent`) | same name, not in the registry |
 | `SneakingComponent` | input | sneaking [N] | `PlayerPoseComponent::mSneaking`, `ActorFlag::Sneaking` | to create |
-| `ActorHeadInWaterFlagComponent` | travel | the eyes are under water this tick [N] | eye-in-water checks of `MovementHandler` and `MobActor` breathing | to create |
-| `ActorHeadWasInWaterFlagComponent` | travel | the eyes were under water last tick [N] | breathing code of `MobActor` and `ServerPlayer` | to create |
+| `ActorHeadInWaterFlagComponent` | travel | flag: the eyes are under water this tick [C] | `MobActor::isHeadInWater`, `ServerPlayer`'s own probe | not needed: read at most twice a tick, looked up where it is read |
+| `ActorHeadWasInWaterFlagComponent` | travel | flag: the eyes were under water last tick, only read by the splash pass [C] | nothing | not needed: Falcon's splash does not look at the eyes |
 | `ActorIsImmobileFlagComponent` | travel | the actor cannot move [N] | `isImmobile` checks of `MobActor` | to create |
 | `AirSpeedComponent` | travel | flying speed in the air [N] | the flying speed of the abilities | to create |
 | `ApplyGravityComponent` | travel | gravity applies [N] | `PhysicsComponent::mHasGravity` (Falcon's, built by `getPhysics`) | to create |

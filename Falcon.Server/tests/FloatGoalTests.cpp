@@ -12,6 +12,7 @@
 #include "World/Actor/AI/Goal/PlayDeadGoal.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/RideSystem.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
@@ -139,7 +140,7 @@ namespace {
         require(goal.canUse(arena.mOwner, sheep), "the float goal did not run in lava");
     }
 
-    void reservesMovementInLiquid() {
+    void reservesJumpingInLiquid() {
         Arena arena;
         arena.fill(-2, FLOOR_Y, -2, 2, FLOOR_Y, 2, block("minecraft:stone"));
         arena.fill(POOL_X - 2, POOL_BOTTOM, -2, POOL_X + 2, POOL_BOTTOM, 2, block("minecraft:stone"));
@@ -160,12 +161,39 @@ namespace {
 
         sheep.setPosition(Vector3f((float) POOL_X + 0.5f, 97.0f, 0.5f));
         selector.tick(arena.mOwner, sheep);
-        require(!mover.mRunning && jumper.mRunning, "the default float goal did not reserve just movement");
+        require(mover.mRunning && !jumper.mRunning, "the default float goal did not reserve just the jump");
 
         sheep.setPosition(Vector3f(0.5f, 100.0f, 0.5f));
         selector.tick(arena.mOwner, sheep);
-        require(mover.mRunning && jumper.mRunning, "leaving the water did not release movement");
+        require(mover.mRunning && jumper.mRunning, "leaving the water did not release the jump");
         selector.stopAll(arena.mOwner, sheep);
+    }
+
+    void dismountsSubmergedPassengers() {
+        Arena arena;
+        arena.fill(POOL_X - 2, POOL_BOTTOM, -2, POOL_X + 2, POOL_BOTTOM, 2, block("minecraft:stone"));
+        arena.fill(POOL_X - 2, POOL_BOTTOM + 1, -2, POOL_X + 2, FLOOR_Y, 2, block("minecraft:water"));
+        const Vector3f bottom((float) POOL_X + 0.5f, (float) POOL_BOTTOM + 1.0f, 0.5f);
+        MobActor &horse = arena.spawn("minecraft:horse", bottom);
+        MobActor &rider = arena.spawn("minecraft:chicken", bottom);
+        require(RideSystem::mount(arena.mOwner, rider, horse, false), "the fixture's rider did not mount");
+
+        FloatGoal::Settings settings;
+        settings.mChance = 0.0f;
+        settings.mTicksToDismount = 3;
+        FloatGoal goal(settings);
+        for (int32_t tick = 0; tick < 3; ++tick)
+            goal.tick(arena.mOwner, horse);
+        require(horse.hasPassengers(), "a horse let its rider go before its time under water");
+
+        horse.setPosition(Vector3f(0.5f, 100.0f, 0.5f));
+        goal.tick(arena.mOwner, horse);
+        horse.setPosition(bottom);
+        for (int32_t tick = 0; tick < 3; ++tick)
+            goal.tick(arena.mOwner, horse);
+        require(horse.hasPassengers(), "a horse kept its time under water once out of it");
+        goal.tick(arena.mOwner, horse);
+        require(!horse.hasPassengers() && !rider.isRiding(), "a horse kept its rider under water");
     }
 
     struct SelectorProbe {
@@ -550,7 +578,8 @@ int main() {
         ServerPaths::setRoot(directory);
         EntityDefinitions::initialize();
         onlyInLiquid();
-        reservesMovementInLiquid();
+        reservesJumpingInLiquid();
+        dismountsSubmergedPassengers();
         selectorRunsTargetThenBehaviorGoals();
         selectorRevalidatesGoalsBeforeStartingNewOnes();
         interruptionCanBlockAcrossMasksAndCategories();

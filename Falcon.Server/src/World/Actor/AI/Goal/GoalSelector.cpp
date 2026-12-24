@@ -13,6 +13,11 @@ void GoalSelector::tick(ServerNetworkHandler &owner, MobActor &mob) {
     GoalSelectorSystem::tick(owner, mob, *this);
 }
 
+void GoalSelector::tickSteered(ServerNetworkHandler &owner, MobActor &mob) {
+    for (auto &entry: mGoals)
+        entry.mGoal->tickSteered(owner, mob);
+}
+
 void GoalSelectorSystem::tick(ServerNetworkHandler &owner, MobActor &mob, GoalSelector &selector) {
     const bool playingDead = mob.getFlags().get(ActorFlag::PlayingDead);
     if (playingDead)
