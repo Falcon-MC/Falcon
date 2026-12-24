@@ -318,6 +318,8 @@ void ServerNetworkHandler::_tickPlayer(ServerPlayer &player) {
         _sendEntityData(player);
 
     _tickItemUse(player);
+    // the move of this tick has been read: the next one counts from here
+    player.keepPreviousPosition();
 
     if (player.isSpawned()) {
         MapHandler::tickPlayer(*this, player);

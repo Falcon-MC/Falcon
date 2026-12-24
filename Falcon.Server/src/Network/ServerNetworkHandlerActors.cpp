@@ -357,9 +357,12 @@ void ServerNetworkHandler::_unregisterActor(int64_t uniqueId) {
         for (auto &bucket: mActorIndex)
             std::replace(bucket.second.begin(), bucket.second.end(), removed, (ServerActor *) nullptr);
     }
+    // a caller may have skipped its own remove broadcast: the id is unresolvable after the erase
+    broadcastActorRemove(*removed);
     mActors.erase(it);
     mActorIndexDirty = true;
     ++mActorSetSerial;
+    ++mActorIndexSerial;
 }
 
 void ServerNetworkHandler::_refreshActorIndex() {
@@ -367,6 +370,7 @@ void ServerNetworkHandler::_refreshActorIndex() {
         return;
 
     mActorIndexDirty = false;
+    ++mActorIndexSerial;
     // buckets cleared, not freed: no reallocation per tick; empty ones dropped
     for (auto it = mActorIndex.begin(); it != mActorIndex.end();) {
         if (it->second.empty()) {
@@ -380,13 +384,82 @@ void ServerNetworkHandler::_refreshActorIndex() {
     mActorIndexWidestBox = 0.0f;
     mCollidableActors.clear();
     for (auto &entry: mActors) {
-        if (entry.second->getFlags().get(ActorFlag::Collidable))
-            mCollidableActors.push_back(entry.second.get());
-        const Vector3f position = entry.second->getPosition();
+        ServerActor *actor = entry.second.get();
+        if (actor->getFlags().get(ActorFlag::Collidable))
+            mCollidableActors.push_back(actor);
+        const Vector3f position = actor->getPosition();
         const int32_t chunkX = (int32_t) std::floor(position.x) >> 4;
         const int32_t chunkZ = (int32_t) std::floor(position.z) >> 4;
-        mActorIndex[_actorIndexKey(chunkX, chunkZ)].push_back(entry.second.get());
-        mActorIndexWidestBox = std::max(mActorIndexWidestBox, entry.second->getSize().mWidth * 0.5f);
+        const int64_t key = _actorIndexKey(chunkX, chunkZ);
+        auto &bucket = mActorIndex[key];
+        actor->mActorIndexTracked = true;
+        actor->mActorIndexKey = key;
+        actor->mActorIndexSlot = bucket.size();
+        bucket.push_back(actor);
+        mActorIndexWidestBox = std::max(mActorIndexWidestBox, actor->getSize().mWidth * 0.5f);
+    }
+}
+
+void ServerNetworkHandler::_syncActorIndexEntry(ServerActor &actor) {
+    if (mActorIndexDirty || mActorIndexWalks > 0)
+        return;
+
+    const Vector3f position = actor.getPosition();
+    const int32_t chunkX = (int32_t) std::floor(position.x) >> 4;
+    const int32_t chunkZ = (int32_t) std::floor(position.z) >> 4;
+    const int64_t newKey = _actorIndexKey(chunkX, chunkZ);
+    if (actor.mActorIndexTracked && actor.mActorIndexKey == newKey)
+        return;
+
+    if (actor.mActorIndexTracked) {
+        const auto oldIt = mActorIndex.find(actor.mActorIndexKey);
+        if (oldIt != mActorIndex.end()) {
+            auto &oldBucket = oldIt->second;
+            const size_t slot = actor.mActorIndexSlot;
+            if (slot < oldBucket.size() && oldBucket[slot] == &actor) {
+                ServerActor *moved = oldBucket.back();
+                oldBucket[slot] = moved;
+                if (moved != nullptr)
+                    moved->mActorIndexSlot = slot;
+                oldBucket.pop_back();
+            } else {
+                const auto found = std::find(oldBucket.begin(), oldBucket.end(), &actor);
+                if (found != oldBucket.end()) {
+                    const size_t idx = (size_t) (found - oldBucket.begin());
+                    ServerActor *moved = oldBucket.back();
+                    oldBucket[idx] = moved;
+                    if (moved != nullptr)
+                        moved->mActorIndexSlot = idx;
+                    oldBucket.pop_back();
+                }
+            }
+        }
+    }
+
+    auto &newBucket = mActorIndex[newKey];
+    actor.mActorIndexTracked = true;
+    actor.mActorIndexKey = newKey;
+    actor.mActorIndexSlot = newBucket.size();
+    newBucket.push_back(&actor);
+    ++mActorIndexSerial;
+}
+
+void ServerNetworkHandler::_syncActorIndexPositions() {
+    if (mActorIndexDirty) {
+        _refreshActorIndex();
+        return;
+    }
+    if (mActorIndexWalks > 0)
+        return;
+    // the flag and the size of an actor change after its spawn: a mob gets them on its first tick, or grows
+    mActorIndexWidestBox = 0.0f;
+    mCollidableActors.clear();
+    for (auto &entry: mActors) {
+        ServerActor &actor = *entry.second;
+        _syncActorIndexEntry(actor);
+        if (actor.getFlags().get(ActorFlag::Collidable))
+            mCollidableActors.push_back(&actor);
+        mActorIndexWidestBox = std::max(mActorIndexWidestBox, actor.getSize().mWidth * 0.5f);
     }
 }
 
@@ -827,39 +900,13 @@ void ServerNetworkHandler::_sendActorSpawn(ServerPlayer &player, ServerActor &ac
         actor.sendEquipmentTo(*this, player);
 }
 
-void ServerNetworkHandler::_sendActorRemove(ServerPlayer &player, const ServerActor &actor) {
+void ServerNetworkHandler::_sendActorRemove(ServerPlayer &player, ServerActor &actor) {
     RemoveActorPacket packet;
     packet.mUniqueActorId = actor.getUniqueId();
 
+    // the viewer is gone: drop its move-throttle entry before it leaks
+    actor.getMovesSent().erase(player.getRuntimeId());
     mNetworkHandler->send(player.getNetworkIdentifier(), packet, mCodecContext);
-}
-
-void ServerNetworkHandler::refreshContainerViewers(const Vector3i &position, const ServerPlayer *except) {
-    for (auto &entry: mPlayers) {
-        ServerPlayer &player = entry.second;
-        if (&player == except)
-            continue;
-
-        if (player.isSpawned())
-            player.getInventoryManager().refreshOpenContainer(position);
-    }
-}
-
-void ServerNetworkHandler::refreshEntityContainerViewers(int64_t actorId, const ServerPlayer *except) {
-    for (auto &entry: mPlayers) {
-        ServerPlayer &player = entry.second;
-        if (&player != except && player.isSpawned())
-            player.getInventoryManager().refreshEntityContainer(actorId);
-    }
-}
-
-void ServerNetworkHandler::refreshVirtualContainerViewers(const VirtualContainer &container,
-                                                          const ServerPlayer *except) {
-    for (auto &entry: mPlayers) {
-        ServerPlayer &player = entry.second;
-        if (&player != except && player.getInventoryManager().getVirtualContainer() == &container)
-            player.getInventoryManager().refreshVirtualContainer();
-    }
 }
 
 std::vector<ServerPlayer *> ServerNetworkHandler::getVirtualContainerViewers(const VirtualContainer &container) {
@@ -871,6 +918,15 @@ std::vector<ServerPlayer *> ServerNetworkHandler::getVirtualContainerViewers(con
     return viewers;
 }
 
+// the player stops seeing actors: drop it from every actor's viewer list before the set is cleared
+void ServerNetworkHandler::_clearVisibleActors(ServerPlayer &player) {
+    for (const uint64_t runtimeId: player.getVisibleActors()) {
+        if (ServerActor *actor = getActorByRuntimeId(runtimeId))
+            actor->removeViewer(&player);
+    }
+    player.getVisibleActors().clear();
+}
+
 void ServerNetworkHandler::broadcastActorSpawn(ServerActor &actor) {
     for (auto &entry: mPlayers) {
         ServerPlayer &player = entry.second;
@@ -880,6 +936,7 @@ void ServerNetworkHandler::broadcastActorSpawn(ServerActor &actor) {
         if (!player.getVisibleActors().insert(actor.getRuntimeId()).second)
             continue;
 
+        actor.addViewer(&player);
         _sendActorSpawn(player, actor);
     }
 }
@@ -890,18 +947,22 @@ void ServerNetworkHandler::updateActorVisibility() {
     static const int32_t WINDOW = 2 * RANGE_CHUNKS + 1;
     static std::vector<uint64_t> seenIds;
 
-    mActorIndexDirty = true;
-    _refreshActorIndex();
+    _syncActorIndexPositions();
     ItemActorHandler::indexForViewers(*this);
     for (auto &entry: mPlayers) {
         ServerPlayer &player = entry.second;
         const bool refreshItems = ItemActorHandler::viewerNeedsRefresh(*this, player);
-        if (!player.isSpawned())
+        if (!player.isSpawned()) {
+            player.mActorView.mValid = false;
             continue;
+        }
 
         const Vector3f position = player.getPosition();
         const int32_t centreX = (int32_t) std::floor(position.x) >> 4;
         const int32_t centreZ = (int32_t) std::floor(position.z) >> 4;
+        const uint32_t worldId = player.getWorldId();
+        const DimensionType dimension = player.getDimension();
+        auto &view = player.mActorView;
         // each column around the player is looked up once, however many actors stand in it
         std::array<std::optional<bool>, WINDOW * WINDOW> columns;
         const auto showsColumn = [&](int32_t chunkX, int32_t chunkZ) {
@@ -919,12 +980,26 @@ void ServerNetworkHandler::updateActorVisibility() {
         };
 
         std::unordered_set<uint64_t> &visible = player.getVisibleActors();
+        // only these inputs decide canPlayerSeeActor: with all of them unchanged since the last
+        // pass, neither hide nor show can flip any outcome (a plugin-drawn flip bumps the serial)
+        const bool scanStale = !view.mValid || view.mWorld != worldId || view.mDimension != dimension
+                               || view.mChunkX != centreX || view.mChunkZ != centreZ
+                               || view.mIndexSerial != mActorIndexSerial
+                               || view.mSentChunkCount != player.getSentChunks().size()
+                               || view.mVisibleCount != visible.size();
+
+        if (!scanStale && !refreshItems) {
+            ItemActorHandler::updateChangedItemsForViewer(*this, player);
+            continue;
+        }
+
         const auto hideActorIfOutOfView = [&](ServerActor &actor) {
             // an autonomous actor stays known once sent, wherever it goes
             const bool kept = actor.isAutonomous() && player.sharesLevelWith(actor);
             if ((actor.isAlive() || actor.isDead()) && (kept || sees(actor)))
                 return;
             visible.erase(actor.getRuntimeId());
+            actor.removeViewer(&player);
             _sendActorRemove(player, actor);
         };
 
@@ -949,8 +1024,10 @@ void ServerNetworkHandler::updateActorVisibility() {
 
         if (!refreshItems) {
             ItemActorHandler::updateChangedItemsForViewer(*this, player);
-            if (mActorIndex.empty())
+            if (mActorIndex.empty()) {
+                player.mActorView.mValid = false;
                 continue;
+            }
         }
 
         for (int32_t chunkX = centreX - RANGE_CHUNKS; chunkX <= centreX + RANGE_CHUNKS; chunkX++) {
@@ -968,24 +1045,39 @@ void ServerNetworkHandler::updateActorVisibility() {
                         continue;
 
                     visible.insert(actor->getRuntimeId());
+                    actor->addViewer(&player);
                     _sendActorSpawn(player, *actor);
                 }
             }
         }
+        view.mWorld = worldId;
+        view.mDimension = dimension;
+        view.mChunkX = centreX;
+        view.mChunkZ = centreZ;
+        view.mIndexSerial = mActorIndexSerial;
+        view.mVisibleCount = visible.size();
+        view.mSentChunkCount = player.getSentChunks().size();
+        view.mValid = true;
     }
 }
 
+void ServerNetworkHandler::invalidateActorVisibility() {
+    ++mActorIndexSerial;
+}
+
 void ServerNetworkHandler::sendActorsTo(ServerPlayer &player) {
-    for (auto &entry: mActors) {
-        ServerActor &actor = *entry.second;
+    _syncActorIndexPositions();
+    // canPlayerSeeActor caps at the actor range: the index window only misses actors outside it
+    forEachActorNear(player.getPosition(), 80.0f, [&](ServerActor &actor) {
         if (!actor.isAlive() || !canPlayerSeeActor(player, actor))
-            continue;
+            return;
 
         if (!player.getVisibleActors().insert(actor.getRuntimeId()).second)
-            continue;
+            return;
 
+        actor.addViewer(&player);
         _sendActorSpawn(player, actor);
-    }
+    });
 }
 
 void ServerNetworkHandler::broadcastActorRemove(ServerActor &actor) {
@@ -994,6 +1086,7 @@ void ServerNetworkHandler::broadcastActorRemove(ServerActor &actor) {
         if (player.getVisibleActors().erase(actor.getRuntimeId()) == 0)
             continue;
 
+        actor.removeViewer(&player);
         _sendActorRemove(player, actor);
     }
 }
@@ -1362,24 +1455,11 @@ void ServerNetworkHandler::_sendToViewers(const ServerActor &actor, const Packet
     // kept between calls: a crowd sends one packet an actor a tick
     static std::vector<NetworkIdentifier> viewers;
     viewers.clear();
-    const auto consider = [&](ServerPlayer &player) {
-        if (!player.isSpawned() || &player == except)
-            return;
-
-        const std::unordered_set<uint64_t> &visible = player.getVisibleActors();
-        if (visible.find(actor.getRuntimeId()) != visible.end() && (!accept || accept(player)))
-            viewers.push_back(player.getNetworkIdentifier());
-    };
-    if (actor.isAutonomous()) {
-        // known wherever it goes: its viewers can be anywhere
-        for (auto &entry: mPlayers)
-            consider(entry.second);
-    } else {
-        // a viewer was in range at the last visibility pass: one chunk more covers the move since
-        static const int32_t VIEWER_CHUNKS = 6;
-        const Vector3f position = actor.getPosition();
-        forEachPlayerAroundChunk((int32_t) std::floor(position.x) >> 4, (int32_t) std::floor(position.z) >> 4,
-                                 VIEWER_CHUNKS, consider);
+    for (ServerPlayer *player: actor.getViewers()) {
+        if (!player->isSpawned() || player == except)
+            continue;
+        if (!accept || accept(*player))
+            viewers.push_back(player->getNetworkIdentifier());
     }
     mNetworkHandler->sendToMany(viewers, packet, mCodecContext);
 }
@@ -1388,7 +1468,7 @@ void ServerNetworkHandler::playActorAnimation(ServerActor &actor, const std::str
     AnimateEntityPacket packet;
     packet.mAnimation = animation;
     packet.mRuntimeActorIds.push_back(actor.getRuntimeId());
-    broadcastToSpawned(packet);
+    _sendToViewers(actor, packet);
 }
 
 void ServerNetworkHandler::broadcastToSpawned(const Packet &packet) {
@@ -1862,8 +1942,7 @@ void ServerNetworkHandler::_applyPostMoveMobPushes() {
         return;
 
     ProfilerScopedSection physics(mProfiler, ProfilerSection::ActorPhysics, true);
-    // earlier queries may have indexed actors before they crossed a chunk boundary
-    mActorIndexDirty = true;
+    _syncActorIndexPositions();
     for (const ActorTickMembership &queued: mPostMoveMobPushes) {
         auto *mob = _resolvePostMoveMob(queued);
         if (mob != nullptr && mob->isAlive() && !mob->isExpired())
@@ -1877,7 +1956,7 @@ void ServerNetworkHandler::_applyPostMovePlayerPushes() {
         return;
 
     ProfilerScopedSection physics(mProfiler, ProfilerSection::ActorPhysics, true);
-    mActorIndexDirty = true;
+    _syncActorIndexPositions();
     const auto getPendingPlayer = [this](const PlayerPushMembership &queued) -> ServerPlayer * {
         auto *player = _getPlayer(queued.mNetworkId);
         if (player == nullptr || player->getUniqueId() != queued.mActor.mUniqueId)
@@ -1922,7 +2001,7 @@ void ServerNetworkHandler::_applyPostMoveMobAi(std::vector<int64_t> &expired) {
     if (mPostMoveMobAi.empty())
         return;
 
-    mActorIndexDirty = true;
+    _syncActorIndexPositions();
     using Request = const PostMoveMobAiRequestComponent;
     using Controls = const MoveControlComponent;
     using RequestView = decltype(std::declval<const entt::registry &>().view<Request, const ActorOwnerComponent,
@@ -2003,7 +2082,7 @@ void ServerNetworkHandler::_applyPostMoveMobAi(std::vector<int64_t> &expired) {
 }
 
 void ServerNetworkHandler::tickActors() {
-    mActorIndexDirty = true;
+    _syncActorIndexPositions();
     mTickingActors = true;
     mPostMoveMobPushes.clear();
     mPostMoveMobAiLevels.clear();
@@ -2011,9 +2090,11 @@ void ServerNetworkHandler::tickActors() {
     ++mPostMoveMobAiRun;
     // the moves of a crowd leave together at the end of the pass
     mNetworkHandler->cork();
-    std::vector<int64_t> expired;
+    static std::vector<int64_t> expired;
+    expired.clear();
 
-    std::vector<int64_t> tickOrder;
+    static std::vector<int64_t> tickOrder;
+    tickOrder.clear();
     tickOrder.reserve(mActors.size());
     for (auto &entry: mActors)
         tickOrder.push_back(entry.first);

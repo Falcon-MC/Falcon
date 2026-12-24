@@ -611,11 +611,16 @@ add.mMetadata.mEntries.push_back(flags3);
                 return false;
             if (owner.getScriptEngine().beforeEntityItemPickup(player, actor, pickedItem))
                 return actor.isRemoved();
+
+            // a hook may have shrunk the entity's stack or filled the inventory: clamp to what is actually there
+            pickedItem.mCount = std::min(pickedItem.mCount, actor.getItem().mCount);
+            if (pickedItem.mCount <= 0)
+                return false;
         }
 
         std::vector<int> touchedSlots;
         const int remaining = inventory.addItemPartial(pickedItem, touchedSlots);
-        const int collectedCount = pickupCount - remaining;
+        const int collectedCount = pickedItem.mCount - remaining;
         if (collectedCount <= 0)
             return false;
         pickedItem.mCount = collectedCount;
@@ -1110,11 +1115,33 @@ void ItemActorHandler::saveItemsInChunk(ServerNetworkHandler &owner, Level &leve
 }
 
 void ItemActorHandler::unloadItemsInChunk(ServerNetworkHandler &owner, Level &level, int32_t chunkX, int32_t chunkZ) {
+    ensureViewerIndex();
+    // the viewer index is keyed by column alone: two levels can share one, the level test below keeps this honest
+    const auto bucket = itemsByColumn.find(ChunkStreamHandler::packChunk(chunkX, chunkZ));
+    if (bucket == itemsByColumn.end())
+        return;
+
+    std::unordered_set<const ItemActor *> removed;
+    for (const ItemActor *item: bucket->second) {
+        if (!isItemInChunk(*item, level, chunkX, chunkZ))
+            continue;
+        broadcastItemActorRemove(owner, *item);
+        removed.insert(item);
+    }
+    if (removed.empty())
+        return;
+
     std::vector<std::unique_ptr<ItemActor>> &actors = owner.getItemEntities();
     std::erase_if(actors, [&](const std::unique_ptr<ItemActor> &actor) {
-        if (!isItemInChunk(*actor, level, chunkX, chunkZ))
-            return false;
-        broadcastItemActorRemove(owner, *actor);
-        return true;
+        return removed.contains(actor.get());
     });
+    // the index outlives this tick: no dangling pointer may survive in it
+    for (auto it = bucket->second.begin(); it != bucket->second.end();) {
+        if (removed.contains(*it))
+            it = bucket->second.erase(it);
+        else
+            ++it;
+    }
+    for (const ItemActor *item: removed)
+        itemsById.erase(item->getRuntimeId());
 }

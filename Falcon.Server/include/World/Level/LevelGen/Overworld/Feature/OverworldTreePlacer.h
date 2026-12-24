@@ -120,6 +120,14 @@ public:
         const Mangrove *mMangrove = nullptr;
         const Cherry *mCherry = nullptr;
         const Poplar *mPoplar = nullptr;
+        // a data-driven tree's may_replace, may_grow_on and may_grow_through block names;
+        // the vanilla sets when null
+        const std::vector<std::string> *mPackMayReplace = nullptr;
+        const std::vector<std::string> *mPackMayGrowOn = nullptr;
+        const std::vector<std::string> *mPackMayGrowThrough = nullptr;
+        // its trunk and leaves over the vanilla blocks
+        const BlockState *mPackLog = nullptr;
+        const BlockState *mPackLeaves = nullptr;
     };
 
     // fancy_trunk and fancy_canopy of fancy_oak_tree_feature
@@ -232,7 +240,8 @@ private:
     static bool _megaCanopy(BlockManager &blocks, const Definition &tree, const MegaCanopy &canopy, int32_t width,
                             int32_t x, int32_t y, int32_t z, std::mt19937 &random);
 
-    static void _baseCluster(BlockManager &blocks, const Mega &mega, int32_t x, int32_t y, int32_t z);
+    static void _baseCluster(BlockManager &blocks, const Definition &tree, const Mega &mega, int32_t x, int32_t y,
+                             int32_t z);
 
     static bool _acaciaTrunk(BlockManager &blocks, const Definition &tree, const Acacia &acacia, int32_t x, int32_t y,
                              int32_t z, int32_t height, std::mt19937 &random);

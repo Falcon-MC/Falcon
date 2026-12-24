@@ -18,19 +18,22 @@ public:
     BlockState(const std::string &name, const Tag &states) : mName(name), mStates(states) {}
 
     int32_t getHash() const {
-        if (!mHashValid) {
-            mHash = BlockStateHasher::hash(mName, mStates);
-            mHashValid = true;
+        int32_t hash = mHash.mValue.load(std::memory_order_relaxed);
+        if (hash == 0) {
+            hash = BlockStateHasher::hash(mName, mStates);
+            // a race between two computers stores the same value twice; 0 only means "air never hashes
+            // to it in practice", and would just recompute every call
+            mHash.mValue.store(hash, std::memory_order_relaxed);
         }
-        return mHash;
+        return hash;
     }
 
     int32_t getCachedLightProperties() const {
-        return mLightProperties;
+        return mLightProperties.mValue.load(std::memory_order_relaxed);
     }
 
     void cacheLightProperties(int32_t properties) const {
-        mLightProperties = properties;
+        mLightProperties.mValue.store(properties, std::memory_order_relaxed);
     }
 
     // packed LiquidProperties, 0 until computed; generation threads read it too
@@ -43,16 +46,17 @@ public:
     }
 
     bool hasResolvedBlock(uint32_t generation) const {
-        return mResolved.mGeneration == generation;
+        return mResolved.mGeneration.load(std::memory_order_acquire) == generation;
     }
 
     const Block *getResolvedBlock() const {
-        return mResolved.mBlock;
+        return mResolved.mBlock.load(std::memory_order_acquire);
     }
 
     void cacheResolvedBlock(const Block *block, uint32_t generation) const {
-        mResolved.mBlock = block;
-        mResolved.mGeneration = generation;
+        // the generation is the release mark: a reader that sees it must also see the block stored before it
+        mResolved.mBlock.store(block, std::memory_order_relaxed);
+        mResolved.mGeneration.store(generation, std::memory_order_release);
     }
 
     // a block the server does not know: played as this state, saved back as the tag it was read from
@@ -84,6 +88,35 @@ public:
     Tag mStates;
 
 private:
+    // 0 means not computed; not copied, for the same reason as ResolvedBlock; a race only computes the
+    // same value twice
+    struct HashCache {
+        HashCache() = default;
+
+        HashCache(const HashCache &) {}
+
+        HashCache &operator=(const HashCache &) {
+            mValue.store(0, std::memory_order_relaxed);
+            return *this;
+        }
+
+        std::atomic<int32_t> mValue{0};
+    };
+
+    // -1 means not computed
+    struct LightCache {
+        LightCache() = default;
+
+        LightCache(const LightCache &) {}
+
+        LightCache &operator=(const LightCache &) {
+            mValue.store(-1, std::memory_order_relaxed);
+            return *this;
+        }
+
+        std::atomic<int32_t> mValue{-1};
+    };
+
     // not copied: a copy may get its name changed in place and would point at the wrong block
     struct ResolvedBlock {
         ResolvedBlock() = default;
@@ -91,17 +124,16 @@ private:
         ResolvedBlock(const ResolvedBlock &) {}
 
         ResolvedBlock &operator=(const ResolvedBlock &) {
-            mBlock = nullptr;
-            mGeneration = 0;
+            mBlock.store(nullptr, std::memory_order_relaxed);
+            mGeneration.store(0, std::memory_order_relaxed);
             return *this;
         }
 
-        const Block *mBlock = nullptr;
-        uint32_t mGeneration = 0;
+        std::atomic<const Block *> mBlock{nullptr};
+        std::atomic<uint32_t> mGeneration{0};
     };
 
-    mutable int32_t mHash = 0;
-    mutable bool mHashValid = false;
+    mutable HashCache mHash;
     // not copied, for the same reason as ResolvedBlock; a race only computes the same value twice
     struct LiquidCache {
         LiquidCache() = default;
@@ -130,7 +162,7 @@ private:
         const Tag *mTag = nullptr;
     };
 
-    mutable int32_t mLightProperties = -1;
+    mutable LightCache mLightProperties;
     mutable ResolvedBlock mResolved;
     PreservedTag mPreserved;
     mutable LiquidCache mLiquidProperties;
