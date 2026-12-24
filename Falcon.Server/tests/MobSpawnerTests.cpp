@@ -723,7 +723,7 @@ namespace {
         LootDrop potion;
         potion.mIdentifier = "minecraft:lingering_potion";
         potion.mData = 5;
-        auto *potionActor = dynamic_cast<LingeringPotionActor *>(
+        auto *potionActor = dynamic_cast<PotionActor *>(
                 TrialSpawnerBlockActor::spawnOminousProjectile(arena.mOwner, *arena.mLevel, position, potion));
         require(potionActor != nullptr && potionActor->getPotionId() == potion.mData,
                 "ominous potion lost its effect");

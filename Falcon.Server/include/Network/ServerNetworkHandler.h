@@ -81,6 +81,7 @@ class NetherNetInstance;
 class PluginManager;
 class PlayerMovementRegistry;
 class VirtualContainer;
+struct BlockClipHit;
 struct KnockbackPreset;
 struct ActorRegistryLifetime;
 
@@ -452,14 +453,6 @@ public:
     // a projectile's rotation along its flight; set it before the spawn packet goes out
     static void faceMotion(ServerActor &actor, const Vector3f &motion);
 
-    bool onThrownProjectileHit(ServerActor &projectile, Vector3f hitPosition, ServerPlayer *hitPlayer);
-
-    bool onThrownProjectileHitActor(ServerActor &projectile, Vector3f hitPosition, ServerActor &hitActor);
-
-    bool onArrowProjectileHitTarget(ServerActor &projectile, const Vector3f &hitPosition, Actor &target);
-
-    static float computeProjectileDamage(ServerActor &projectile);
-
     // a projectile's hit: its owner attacks, else it names itself in the death message; impact_damage's death message
     // key replaces deathMessageKey and its scale_damage_with_difficulty is kept
     ActorDamageSource projectileHitSource(ServerActor &projectile, const Actor &victim,
@@ -467,9 +460,8 @@ public:
 
     void returnProjectileToOwner(ServerPlayer &player, ServerActor &projectile);
 
-
-    void plantProjectile(ServerActor &projectile, const Vector3i &block);
-
+    // stuck in the block at the point it struck; it quivers for shakeTicks
+    void plantProjectile(ServerActor &projectile, const Vector3i &block, const Vector3f &position, int32_t shakeTicks);
 
     bool tickPlantedProjectile(ServerActor &projectile, Level &level);
 
@@ -487,7 +479,8 @@ public:
 
     void tickWeather();
 
-    void applyPotionEffects(ServerPlayer &player, int32_t potionId, float durationScale);
+    // instantScale: the share of an instant health or damage
+    void applyPotionEffects(ServerPlayer &player, int32_t potionId, float durationScale, float instantScale = 1.0f);
 
     void addEffect(Actor &actor, MobEffectId effect, int32_t amplifier, int32_t durationTicks);
 
@@ -496,9 +489,7 @@ public:
     // the hunger, saturation and effects of a food item; false for anything else
     bool applyFood(ServerPlayer &player, const ItemStack &item);
 
-    void applyPotionEffects(ServerActor &actor, int32_t potionId, float durationScale);
-
-    void spawnLingeringCloud(Level &level, const Vector3f &position, int32_t potionId);
+    void applyPotionEffects(ServerActor &actor, int32_t potionId, float durationScale, float instantScale = 1.0f);
 
     struct AreaEffectCloudSettings {
         int32_t mPotionId = -1;
@@ -1046,6 +1037,23 @@ public:
     void _syncActorIndexPositions();
 
     void _flushExplosions();
+
+    // true once the projectile is used up, picked up, expired or lost
+    bool _tickProjectile(ServerActor &projectile, Level &level);
+
+    bool _tickReturningProjectile(ServerActor &projectile);
+
+    // what a projectile meets along `way`, nearest first, by unique id; margin: how much larger their boxes are to it
+    std::vector<int64_t> _actorsOnWay(const ServerActor &projectile, const Vector3f &from, const Vector3f &way,
+                                      float margin);
+
+    bool _strikeBlock(ServerActor &projectile, Level &level, const BlockClipHit &blockHit, const Vector3f &from);
+
+    bool _strikeActor(ServerActor &projectile, Level &level, Actor &target, const Vector3f &position);
+
+    static bool _isInPickupReach(const ServerActor &projectile, const ServerPlayer &player);
+
+    void _sendProjectileTaken(ServerActor &projectile, const ServerPlayer &player);
 
     // only players the actor was spawned for; others get the state with the spawn
     // accept: empty sends to every viewer
@@ -1639,6 +1647,8 @@ private:
         uint32_t mWorldId = 0;
         int64_t mOwnerUniqueId = -1;
         std::optional<std::vector<MobEffectInstance>> mEffects;
+        // the age from which it can reach each one again
+        std::unordered_map<int64_t, int32_t> mNextVictims;
     };
 
     std::unordered_map<int64_t, LingeringCloud> mLingeringClouds;

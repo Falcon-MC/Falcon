@@ -390,17 +390,16 @@ namespace {
         skull->setProjectile(true);
         const int64_t id = skull->getUniqueId();
 
-        // a thrown projectile only hits from its third tick
         for (int32_t tick = 0; tick < 2; ++tick) {
             skull->setMotion(Vector3f(0.0f, 0.0f, 0.0f));
             skull->setPosition(Vector3f(0.5f, 120.5f, 30.5f));
             arena.mOwner.tickActors();
         }
         skull->setMotion(Vector3f(0.0f, 0.0f, 1.0f));
-        for (int32_t tick = 0; tick < 10 && !skull->isHeldAfterHit(); ++tick)
+        for (int32_t tick = 0; tick < 10 && !skull->getProjectileData().mHeldAfterHit; ++tick)
             arena.mOwner.tickActors();
 
-        require(skull->isHeldAfterHit(), "the skull flew through the dirt");
+        require(skull->getProjectileData().mHeldAfterHit, "the skull flew through the dirt");
         require(arena.mOwner.getActors().count(id) == 1, "the skull left on its hit");
         require(dirtLeft() == 18, "the skull exploded on the tick of its hit");
         const Vector3f motion = skull->getMotion();

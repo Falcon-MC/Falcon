@@ -27,7 +27,7 @@ Measure every step against `dev` with the benchmark at the end of this page.
   standalone `Level`, as the tests build, owns its own registry.
 - **Every actor has its entity from its construction.** The `Actor` constructor creates it in the registry of the
   actors outside any world (just created, loading, prototypes) and emplaces the base components; `ServerActor`,
-  `MobActor`, `ServerPlayer` and `FishingHookActor` emplace theirs in their constructors and keep pointers to the ones
+  `MobActor` and `ServerPlayer` emplace theirs in their constructors and keep pointers to the ones
   they read often. `getLevelEntity()` stays null until the actor enters a world. A dimension change inside a world
   replaces `DimensionTypeComponent` and drops the per-tick requests; entering a world, changing world or leaving every
   world (`setDimension`, a world closing) copies the components to a new entity of the other registry

@@ -1,10 +1,8 @@
 #pragma once
 
-#include "Core/Json/Json.h"
 #include "Core/Math/Vector3f.h"
 
 #include <cstdint>
-#include <random>
 #include <string>
 
 class Actor;
@@ -26,7 +24,4 @@ public:
     static float aimPitch(float horizontal, float height, float power, float gravity);
 
     static float uncertainty(float base, float multiplier, int32_t difficulty);
-
-    // impact_damage.damage: a number or a min/max range; -1 when it gives no fixed damage
-    static int32_t impactDamage(const json::Value &impact, std::mt19937 &random);
 };
