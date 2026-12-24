@@ -669,10 +669,10 @@ Matches Falcon state:
 | `AdmireItemComponent` | ai | `minecraft:admire_item` [J] | `MobActor::mAdmiration` (`MobAdmiration`) | replace `MobAdmiration` |
 | `AgeableComponent` | ai | `minecraft:ageable`: the age, negative while the mob grows, and whether a golden dandelion paused it [C] | `AgeableComponent` (`mAgeTicks`, which counts up, `mPaused`) | same name |
 | `AmbientSoundServerComponent` | ai | `minecraft:ambient_sound_interval`: the events with a condition, copied from the definition, and the ticks before the server names the event again; the client plays the sounds on its own [C] | `AmbientSoundServerComponent` (`mSource`, `mEvent`, `mTicks`), run by `MobAmbientSounds` | same name |
-| `AngerLevelComponent` | ai | `minecraft:anger_level` [J] | `MobActor::mAngerLevel` (`MobAngerLevel`) | replace `MobAngerLevel` |
+| `AngerLevelComponent` | ai | `minecraft:anger_level`: how angry the mob is at each actor that disturbed it, highest first, the level `query.anger_level` reads and the next tick it goes down [C] | `AngerLevelComponent` (`mAngerLevel`, a `MobAngerLevel`), present on a mob something disturbed | same name |
 | `AngryComponent` | ai | `minecraft:angry`: the ticks of anger left, whether it already called the others, the tick of its next sound; the rest is copied from the definition [C] | `AngryComponent` (`mSource`, `mDuration`, `mHasBroadcast`, `mNextSoundTick`), run by `MobAnger` | same name |
 | `BarterComponent` | ai | `minecraft:barter` [J] | piglin bartering | to create |
-| `BreakBlocksComponent` | ai | `minecraft:break_blocks` [J] | `MobActor::mBreakableBlocks` | to create |
+| `BreakBlocksComponent` | ai | `minecraft:break_blocks`: the blocks, copied from the definition [C] | `PathOptions::mBreakableBlocks`, for the paths and for `MobActor::_tickBreakBlocks` | not needed: it holds nothing that changes |
 | `BreakDoorAnnotationComponent` | ai | `minecraft:annotation.break_door`: the time and the difficulty, copied from the definition, the target, the ticks spent, the door and the point of the path [C] | `BreakDoorAnnotationComponent` (`mTargetId`, `mElapsedTicks`, `mDoor`, `mHasDoor`, `mPoint`), run by `DoorAnnotations`; the settings are in `PathOptions` | same name |
 | `BreedableComponent` | ai | `minecraft:breedable`: the love time, the cooldown, the cooldown a breeding sets, the player who fed it [C] | `BreedableComponent` (`mLoveTicks`, `mBreedCooldown`, `mLoveCause`); the cooldown to set is read in the definition | same name |
 | `CelebrateHuntComponent` | ai | `minecraft:celebrate_hunt` [J] | `MobActor::mCelebrationTicks`, `mCelebrationSoundTicks` | to create |
@@ -687,16 +687,16 @@ Matches Falcon state:
 | `HomeComponent` | ai | `minecraft:home`: the position and its dimension, both saved, the ticks before the block of `home_block_list` is looked at; the restriction is copied from the definition [C] | `HomeComponent` (`mPosition`, `mDimension`, `mCheckTicks`); the restriction is in `PathOptions` and the goals | same name |
 | `InstantDespawnComponent` | ai | flag: `minecraft:instant_despawn` is active [C] | read in the definition by `MobActor::_tickInstantDespawn` | not needed: an empty flag of the definition |
 | `InteractComponent` | ai | `minecraft:interact`: the ticks before the next interaction that has a cooldown, and the interactions of the definition [C] | `InteractComponent` (`mCooldownCounter`); the interactions are read in the definition | same name |
-| `IsPanickingFlagComponent` | ai | flag: panicking [N] | `MobActor::mPanicking` | to create |
+| `IsPanickingFlagComponent` | ai | flag: the mob panics, for the `is_panicking` filter [C] | present while `PanicGoal` runs | same name |
 | `LegacyTradeableComponent` | ai | `minecraft:trade_table` [J] | trade code (Trade) | to create |
 | `LookedAtComponent` | ai | `minecraft:looked_at`: the definition, the ticks before the next look and the ticks something has looked at the mob [C] | `LookedAtComponent` (`mSource`, `mCooldown`, `mLookTicks`) | same name |
 | `NoActionTimeComponent` | ai | the ticks since something hurt the mob or a player came within its despawn distance; a monster in the light counts three a tick [C] | `NoActionTimeComponent` (`mTicks`) | same name |
 | `NpcComponent` | ai | `minecraft:npc` [J] | NPC dialogue code | to create |
 | `OpenDoorAnnotationComponent` | ai | `minecraft:annotation.open_door`: the doors to swing back, the oldest first [C] | `OpenDoorAnnotationComponent` (`mDoors`), run by `DoorAnnotations` | same name |
-| `PersistentComponent` | ai | `minecraft:persistent` [J] | `ServerActor::mPersistent` | to create |
+| `PersistentComponent` | ai | flag: the actor does not despawn: `minecraft:persistent`, or it was tamed, named, picked something up [C] | present on every actor but those the natural spawner makes; `minecraft:persistent` is read in the definition | same name |
 | `RaidBossComponent` | ai | the raid boss bar [N] | raids | to create |
 | `RaidTriggerComponent` | ai | `minecraft:raid_trigger` [J] | the active component of `ServerPlayer::getDefinition`, read by `PlayerRaidState` | to create |
-| `RemoveInPeacefulFlagComponent` | ai | flag: removed in peaceful [N] | `MobActor::shouldRemoveInPeaceful` | to create |
+| `RemoveInPeacefulFlagComponent` | ai | flag: removed in peaceful [N] | `MobActor::shouldRemoveInPeaceful`, from the class or `minecraft:remove_in_peaceful` | not needed: an empty flag of the definition |
 | `SchedulerComponent` | ai | `minecraft:scheduler`: the scheduled event whose filters hold [C] | `SchedulerComponent` (`mSource`, `mScheduledEvent`) | same name |
 | `SetHomePositionRequestComponent` | ai | per tick: set the home; removed at the end of the tick [C] | `MobActor::mHomePosition` | to create |
 | `ShareableComponent` | ai | `minecraft:shareables` [J] | `MobShareables` (stateless, reads the definition) | to create |
@@ -704,7 +704,7 @@ Matches Falcon state:
 | `SneezeComponent` | ai | panda sneeze [N] | `SneezeGoal` | to create |
 | `SpawnActorComponent` | ai | `minecraft:spawn_entity`: per entry, the ticks before the next spawn and whether a single use is spent [C] | `SpawnActorComponent` (`MobEntitySpawner`, shared as a spawn can move the mob to another world) | same name |
 | `SphericalLookControlComponent` | ai | `minecraft:spherical_look_control` [J], a beta component no vanilla mob has: turns the head along one arc | none: not read from packs | to create |
-| `SuspectTrackingComponent` | ai | warden suspects [N] | `MobActor::mSuspectPosition`, `mSuspectTick` | to create |
+| `SuspectTrackingComponent` | ai | `minecraft:suspect_tracking`: the block something last disturbed the mob from, and the tick [C] | `SuspectTrackingComponent` (`mPosition`, `mTick`), present while there is a suspect | same name |
 | `TameableComponent` | ai | `minecraft:tameable`: the chance and the items, copied from the definition [C] | read in the definition by `MobActor::_tryTame`; the owner is synched actor data | not needed: it holds nothing that changes |
 | `TargetNearbyComponent` | ai | `minecraft:target_nearby_sensor`: whether the target was in range, out of range and in sight on the previous tick, and how far it was [C] | `TargetNearbyComponent` (`mInsideRange`, `mOutsideRange`, `mSeen`), present while the mob has a target | same name |
 | `TeleportComponent` | ai | `minecraft:teleport`: its settings, copied from the definition, and the ticks before the next random teleport [C] | `TeleportComponent` (`mCountdown`); the settings are read in the definition | same name |

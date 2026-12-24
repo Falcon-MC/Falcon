@@ -13,14 +13,17 @@
 #include "World/Actor/AI/Navigation/DoorAnnotations.h"
 #include "World/Actor/Component/ActorDataJumpDurationComponent.h"
 #include "World/Actor/Component/AmbientSoundServerComponent.h"
+#include "World/Actor/Component/AngerLevelComponent.h"
 #include "World/Actor/Component/AngryComponent.h"
 #include "World/Actor/Component/BreakDoorAnnotationComponent.h"
 #include "World/Actor/Component/BribeableComponent.h"
 #include "World/Actor/Component/GeneticsComponent.h"
 #include "World/Actor/Component/GiveableComponent.h"
 #include "World/Actor/Component/HeartbeatServerComponent.h"
+#include "World/Actor/Component/IsPanickingFlagComponent.h"
 #include "World/Actor/Component/OnEquipmentChangedComponent.h"
 #include "World/Actor/Component/OpenDoorAnnotationComponent.h"
+#include "World/Actor/Component/SuspectTrackingComponent.h"
 #include "World/Actor/Component/TargetNearbyComponent.h"
 #include "World/Actor/Component/TransformationComponent.h"
 #include "World/Actor/Component/TrustComponent.h"
@@ -125,7 +128,6 @@ namespace {
     const float MINIMUM_BOX_SIDE = 0.005f;
     const int32_t BOX_DATA_IDS[] = {ActorFlags::SCALE_DATA_ID, ActorFlags::WIDTH_DATA_ID, ActorFlags::HEIGHT_DATA_ID};
     const char *const SPAWNED_EVENT = "minecraft:entity_spawned";
-    const char *const PERSISTENT = "minecraft:persistent";
     const char *const BORN_EVENT = "minecraft:entity_born";
     const char *const TRANSFORMED_EVENT = "minecraft:entity_transformed";
     // the villagers a cure reaches: a box 16 blocks out on every axis
@@ -507,7 +509,8 @@ void MobActor::tick(ServerNetworkHandler &owner) {
     _tickShaking(owner);
     _tickCelebration(owner);
     MobAnger::tick(owner, *this);
-    mAngerLevel.tick(owner, *this);
+    if (_component(ComponentId::AngerLevel) != nullptr)
+        getAngerLevel().tick(owner, *this);
     MobAmbientSounds::tick(owner, *this);
     MobEffectAura{}.tick(owner, *this);
     if (aiEnabled) {
@@ -1148,19 +1151,9 @@ void MobActor::_fireDamageTrigger(ServerNetworkHandler &owner, const json::Value
 }
 
 void MobActor::_tickBreakBlocks(ServerNetworkHandler &owner) {
-    const json::Value *component = getComponent(ComponentId::BreakBlocks);
-    if (component != mBreakBlocksComponent) {
-        mBreakBlocksComponent = component;
-        mBreakableBlocks.clear();
-        const json::Value *list = component == nullptr ? nullptr : component->get("breakable_blocks");
-        if (list != nullptr && list->isArray()) {
-            for (const std::unique_ptr<json::Value> &name: list->mArray) {
-                if (name->isString())
-                    mBreakableBlocks.insert(BlockStateUpgrades::currentName(name->mString));
-            }
-        }
-    }
-    if (mBreakableBlocks.empty())
+    // its paths go through the same blocks
+    const std::unordered_set<std::string> &breakable = getNavigation().getOptions().mBreakableBlocks;
+    if (breakable.empty())
         return;
 
     Level &level = owner.getLevelFor(*this);
@@ -1179,7 +1172,7 @@ void MobActor::_tickBreakBlocks(ServerNetworkHandler &owner) {
         for (int32_t z = (int32_t) std::floor(box.mMinZ); z <= maxZ; z++) {
             for (int32_t y = (int32_t) std::floor(box.mMinY); y <= maxY; y++) {
                 const BlockState *state = level.peekBlockPtr(x, y, z);
-                if (state == nullptr || mBreakableBlocks.count(state->mName) == 0)
+                if (state == nullptr || breakable.count(state->mName) == 0)
                     continue;
                 // no outline shapes here: a block without collision counts as its whole cell
                 AxisAlignedBB shape = BlockShape::getShapeAt(*state, x, y, z, this);
@@ -1216,6 +1209,12 @@ void MobActor::_copyComponentsTo(entt::handle destination) const {
         destination.emplace<HeartbeatServerComponent>(*heartbeat);
     if (const auto *home = source.try_get<HomeComponent>())
         destination.emplace<HomeComponent>(*home);
+    if (const auto *anger = source.try_get<AngerLevelComponent>())
+        destination.emplace<AngerLevelComponent>(*anger);
+    if (const auto *suspect = source.try_get<SuspectTrackingComponent>())
+        destination.emplace<SuspectTrackingComponent>(*suspect);
+    if (isPanicking())
+        destination.emplace<IsPanickingFlagComponent>();
     if (const auto *transformation = source.try_get<TransformationComponent>())
         destination.emplace<TransformationComponent>(*transformation);
     if (const auto *opened = source.try_get<OpenDoorAnnotationComponent>())
@@ -3592,6 +3591,45 @@ void MobActor::_markComponentsChanged() {
         markDataDirty(ActorFlags::HEIGHT_DATA_ID);
 }
 
+bool MobActor::isPanicking() const {
+    return _entity().all_of<IsPanickingFlagComponent>();
+}
+
+void MobActor::setPanicking(bool panicking) {
+    if (panicking)
+        _entity().emplace_or_replace<IsPanickingFlagComponent>();
+    else
+        _entity().remove<IsPanickingFlagComponent>();
+}
+
+MobAngerLevel &MobActor::getAngerLevel() {
+    return _entity().get_or_emplace<AngerLevelComponent>().mAngerLevel;
+}
+
+const MobAngerLevel &MobActor::getAngerLevel() const {
+    static const MobAngerLevel CALM{};
+    const auto *component = _entity().try_get<AngerLevelComponent>();
+    return component == nullptr ? CALM : component->mAngerLevel;
+}
+
+std::optional<Vector3i> MobActor::getSuspectPosition() const {
+    const auto *suspect = _entity().try_get<SuspectTrackingComponent>();
+    return suspect == nullptr ? std::nullopt : std::optional<Vector3i>(suspect->mPosition);
+}
+
+int64_t MobActor::getSuspectTick() const {
+    const auto *suspect = _entity().try_get<SuspectTrackingComponent>();
+    return suspect == nullptr ? 0 : suspect->mTick;
+}
+
+void MobActor::setSuspectPosition(const Vector3i &position, int64_t tick) {
+    _entity().emplace_or_replace<SuspectTrackingComponent>(SuspectTrackingComponent{position, tick});
+}
+
+void MobActor::clearSuspectPosition() {
+    _entity().remove<SuspectTrackingComponent>();
+}
+
 void MobActor::setHomePosition(const Vector3f &position) {
     _entity().emplace_or_replace<HomeComponent>(HomeComponent{position, getDimension()});
 }
@@ -3702,7 +3740,7 @@ Tag MobActor::saveNbt() const {
     Tag data = ServerActor::saveNbt();
 
     mDefinitionState->saveGroups(data, getTypeId());
-    mAngerLevel.save(data);
+    getAngerLevel().save(data);
     data.putInt(TAG_AGE, mAgeableComponent->mAgeTicks);
     // written only when set
     if (mActorVersion != 0)
@@ -3791,7 +3829,10 @@ Tag MobActor::saveNbt() const {
 
 void MobActor::loadNbt(const Tag &data) {
     ServerActor::loadNbt(data);
-    mAngerLevel.load(data);
+    MobAngerLevel anger;
+    anger.load(data);
+    if (!anger.getNuisances().empty())
+        getAngerLevel() = std::move(anger);
 
     auto &spawnEvent = _definitionIdentifier().mInitEvent;
     spawnEvent = data.getString(TAG_SPAWN_EVENT, spawnEvent);
@@ -4194,5 +4235,5 @@ void MobActor::dropLoot(ServerNetworkHandler &owner, Level &level, const ServerP
 }
 
 bool MobActor::isPersistent() const {
-    return ServerActor::isPersistent() || getComponent(PERSISTENT) != nullptr;
+    return ServerActor::isPersistent() || _component(ComponentId::Persistent) != nullptr;
 }

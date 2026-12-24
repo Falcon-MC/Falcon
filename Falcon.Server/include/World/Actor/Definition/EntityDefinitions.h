@@ -36,7 +36,7 @@ public:
         Rideable, EffectAura, Teleport, Heartbeat, AmbientSoundInterval, BandwidthOptimization,
         ItemControllable, InputGroundControlled, FreeCameraControlled, UnderwaterMovement,
         FlyingSpeed, ControlledByPlayer, CanPowerJump, DashAction, OnEquipmentChanged, Trail, Scale, Despawn, Angry,
-        Home, Count
+        Home, Persistent, AngerLevel, Count
     };
 
     struct NumericValue {

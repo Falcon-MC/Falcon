@@ -52,7 +52,7 @@ namespace {
                                       "minecraft:behavior.controlled_by_player", "minecraft:can_power_jump",
                                       "minecraft:dash_action", "minecraft:on_equipment_changed",
                                       "minecraft:trail", "minecraft:scale", "minecraft:despawn", "minecraft:angry",
-                                      "minecraft:home"};
+                                      "minecraft:home", "minecraft:persistent", "minecraft:anger_level"};
     static_assert(BUILTIN_NAMES.size() == (size_t) ComponentId::Count);
 
     struct ComponentIds {

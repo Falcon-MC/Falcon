@@ -566,13 +566,9 @@ public:
         mHeardBell = heard;
     }
 
-    bool isPanicking() const {
-        return mPanicking;
-    }
+    bool isPanicking() const;
 
-    void setPanicking(bool panicking) {
-        mPanicking = panicking;
-    }
+    void setPanicking(bool panicking);
 
     bool isAvoidingMobs() const {
         return mAvoidingMobs;
@@ -726,31 +722,19 @@ public:
         return mEconomy;
     }
 
-    MobAngerLevel &getAngerLevel() {
-        return mAngerLevel;
-    }
+    MobAngerLevel &getAngerLevel();
 
-    const MobAngerLevel &getAngerLevel() const {
-        return mAngerLevel;
-    }
+    const MobAngerLevel &getAngerLevel() const;
 
     // minecraft:suspect_tracking: the block something last disturbed the mob from, and the tick it did
-    const std::optional<Vector3i> &getSuspectPosition() const {
-        return mSuspectPosition;
-    }
+    std::optional<Vector3i> getSuspectPosition() const;
 
-    int64_t getSuspectTick() const {
-        return mSuspectTick;
-    }
+    // 0 without a suspect
+    int64_t getSuspectTick() const;
 
-    void setSuspectPosition(const Vector3i &position, int64_t tick) {
-        mSuspectPosition = position;
-        mSuspectTick = tick;
-    }
+    void setSuspectPosition(const Vector3i &position, int64_t tick);
 
-    void clearSuspectPosition() {
-        mSuspectPosition.reset();
-    }
+    void clearSuspectPosition();
 
     // 0 without minecraft:inventory
     int getInventoryCapacity() const;
@@ -1173,8 +1157,6 @@ private:
     // the mob a transformation replaces, until the new one's first event ran
     MobActor *mTransformedFrom = nullptr;
     bool mEquipmentInherited = false;
-    const json::Value *mBreakBlocksComponent = nullptr;
-    std::unordered_set<std::string> mBreakableBlocks;
     bool mTransformed = false;
     bool mConvertsOnDeath = false;
     // the transformation the last hit's damage sensor added, until the end of the tick
@@ -1231,9 +1213,6 @@ private:
     float mMovementModifier = 0.0f;
     float mSoulSpeedBonus = 0.0f;
     mutable float mRolledJumpStrength = -1.0f;
-    MobAngerLevel mAngerLevel;
-    std::optional<Vector3i> mSuspectPosition;
-    int64_t mSuspectTick = 0;
     MobDweller mDweller;
     MobTrail mTrail;
     MobAddRider mAddRider;
@@ -1244,7 +1223,6 @@ private:
     int32_t mCelebrationTicks = 0;
     int32_t mCelebrationSoundTicks = 0;
     BreathableComponent *mBreathing = nullptr;
-    bool mPanicking = false;
     bool mAvoidingMobs = false;
     NoActionTimeComponent *mNoActionTime = nullptr;
     const json::Value *mCelebrationComponent = nullptr;
