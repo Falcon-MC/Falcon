@@ -286,6 +286,23 @@ namespace {
                 "a flower washed from above kept a half");
         require(arena.dropped("minecraft:sunflower") == 2, "a flower washed from above did not drop once");
     }
+
+    // the vine of one wall keeps the block to itself: the second wall gets none and the first loses nothing
+    void vineOnTwoWalls(Arena &arena) {
+        arena.mPlayer->setGameType((int32_t) GameType::Creative);
+        arena.hold("minecraft:vine");
+        const Vector3i corner(28, 102, 4);
+        const Vector3i north(corner.x, corner.y, corner.z - 1);
+        const Vector3i west(corner.x - 1, corner.y, corner.z);
+        arena.mLevel->setBlock(north, arena.block("minecraft:stone"), false);
+        arena.mLevel->setBlock(west, arena.block("minecraft:stone"), false);
+        require(arena.click(north, 3), "no vine could be placed on a wall");
+        const BlockState placed = arena.at(corner);
+        require(placed.mName == "minecraft:vine" && placed.mStates.getInt("vine_direction_bits", 0) == 4,
+                "the vine does not hold to the wall that was clicked");
+        require(!arena.click(west, 5) && arena.at(corner) == placed, "a second vine replaced the first");
+        arena.mPlayer->setGameType((int32_t) GameType::Survival);
+    }
 }
 
 int main() {
@@ -304,6 +321,7 @@ int main() {
         lilyPads(arena);
         brokenIce(arena);
         washedPlants(arena);
+        vineOnTwoWalls(arena);
     } catch (const std::exception &error) {
         std::cout << "Plant block regression failed: " << error.what() << '\n';
         result = 1;
