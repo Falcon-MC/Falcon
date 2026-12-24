@@ -23,12 +23,14 @@ server: the protocol, storage, gameplay and networking are implemented in this o
 
 ## Required reading
 
+**Read [RULE.md](RULE.md) first, before doing anything else.** It is mandatory.
+
 | File                               | Read it for                                                        |
 |------------------------------------|--------------------------------------------------------------------|
+| [RULE.md](RULE.md)                 | **Mandatory, read first.** Rule of project                         |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | **Mandatory.** Contribution rules, AI disclosure, closing reasons. |
 | [SECURITY.md](SECURITY.md)         | What counts as a vulnerability and how to report one privately.    |
 | [README.md](README.md)             | Project overview and supported versions.                           |
-| [RULE.md](RULE.md)                 | Rule of project                                                    |
 
 ---
 
