@@ -18,7 +18,7 @@ public:
 
     const ItemStack &getContainerItem(int slot) const override;
 
-    void setContainerItem(int slot, ItemStack item) override;
+    void _setContainerItem(int slot, ItemStack item) override;
 
     bool isEmpty() const;
 
@@ -42,7 +42,7 @@ public:
 
     const ItemStack &getContainerItem(int slot) const override;
 
-    void setContainerItem(int slot, ItemStack item) override;
+    void _setContainerItem(int slot, ItemStack item) override;
 
     bool wraps(const ChestInventory &left, const ChestInventory &right) const {
         return &mLeft == &left && &mRight == &right;

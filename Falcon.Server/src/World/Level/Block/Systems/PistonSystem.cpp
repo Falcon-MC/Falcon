@@ -42,16 +42,8 @@ namespace {
     };
 
     void closeViewersAt(ServerNetworkHandler &owner, Level &level, const Vector3i &position) {
-        for (auto &entry: owner.getPlayers()) {
-            if (&owner.getLevelFor(entry.second) != &level)
-                continue;
-
-            InventoryManager &manager = entry.second.getInventoryManager();
-            if (manager.isContainerOpen() && manager.getContainerPosition() == position)
-                manager.onClientRemoveWindow(manager.getContainerWindowId());
-            if (manager.isFurnaceOpen() && manager.getFurnacePosition() == position)
-                manager.onClientRemoveWindow(manager.getFurnaceWindowId());
-        }
+        // closes the double-chest twin too: a piston moving one half must not leave a window open on a broken pair
+        owner.closeContainersAt(level, position);
     }
 
     // per level: worlds share dimension ids

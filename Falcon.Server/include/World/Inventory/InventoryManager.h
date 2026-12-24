@@ -52,6 +52,17 @@ public:
 
     static const int UI_SLOT_CURSOR = 0;
 
+    // the one open screen: the game shows a single window at a time, the virtual container runs its own protocol
+    enum class WindowKind : int {
+        None,
+        MainInventory,
+        CraftingTable,
+        Anvil,
+        BlockContainer,
+        Trade,
+        Furnace
+    };
+
     // item stack requests one player runs in a tick: each one works on a copy of the inventory and of the open
     // container, far more than a client sends even after a stall
     static constexpr int MAX_REQUESTS_PER_TICK = 32;
@@ -114,7 +125,7 @@ public:
     bool isStonecutterOpen() const;
 
     int getStonecutterWindowId() const {
-        return isStonecutterOpen() ? mAnvilWindowId : CONTAINER_ID_NONE;
+        return isStonecutterOpen() ? mWindowId : CONTAINER_ID_NONE;
     }
 
     // index into StonecutterRecipes::validRecipes of the input
@@ -145,7 +156,7 @@ public:
     bool openContainer(ContainerType type, const Vector3i &position);
 
     bool isCraftingTableOpen() const {
-        return mCraftingTableWindowId != CONTAINER_ID_NONE;
+        return mWindowKind == WindowKind::CraftingTable;
     }
 
     bool isCraftingTableOpenIn(const Level &level) const {
@@ -157,15 +168,15 @@ public:
     }
 
     bool isFurnaceOpen() const {
-        return mFurnaceWindowId != CONTAINER_ID_NONE;
+        return mWindowKind == WindowKind::Furnace;
     }
 
     int getCraftingTableWindowId() const {
-        return mCraftingTableWindowId;
+        return mWindowKind == WindowKind::CraftingTable ? mWindowId : CONTAINER_ID_NONE;
     }
 
     int getFurnaceWindowId() const {
-        return mFurnaceWindowId;
+        return mWindowKind == WindowKind::Furnace ? mWindowId : CONTAINER_ID_NONE;
     }
 
     const Vector3i &getFurnacePosition() const {
@@ -241,7 +252,7 @@ public:
     bool openTrade(int64_t traderId, UpdateTradePacket &packet);
 
     bool isTradeOpen() const {
-        return mTradeWindowId != CONTAINER_ID_NONE;
+        return mWindowKind == WindowKind::Trade;
     }
 
     // the trader of the open trade screen, -1 for none
@@ -255,10 +266,8 @@ public:
     }
 
     // resends the open entity container after a change made outside the window
-    void refreshEntityContainer(int64_t actorId);
-
     bool isContainerOpen() const {
-        return mContainerWindowId != CONTAINER_ID_NONE;
+        return mWindowKind == WindowKind::BlockContainer;
     }
 
     // a plugin window belongs to no world
@@ -267,7 +276,7 @@ public:
     }
 
     int getContainerWindowId() const {
-        return mContainerWindowId;
+        return mWindowKind == WindowKind::BlockContainer ? mWindowId : CONTAINER_ID_NONE;
     }
 
     const Vector3i &getContainerPosition() const {
@@ -313,7 +322,11 @@ public:
 
     Container *getContainer();
 
-    void refreshOpenContainer(const Vector3i &position);
+    // sends the open window's content if a mutation marked it dirty this tick; the flag is
+    // cleared separately by clearDirtyContainer so viewers sharing a container all get the sync
+    void flushDirtyContainer();
+
+    void clearDirtyContainer();
 
     void syncCraftingTableState(const std::vector<ItemStack> &recipeOutputs,
                                 const std::vector<uint32_t> &recipeSourceIndices);
@@ -331,19 +344,7 @@ public:
     void dispatchPluginClose();
 
     int getCurrentWindowId() const {
-        if (mTradeWindowId != CONTAINER_ID_NONE)
-            return mTradeWindowId;
-        return mFurnaceWindowId != CONTAINER_ID_NONE
-                       ? mFurnaceWindowId
-                       : (mCraftingTableWindowId != CONTAINER_ID_NONE
-                                  ? mCraftingTableWindowId
-                                  : (mAnvilWindowId != CONTAINER_ID_NONE
-                                             ? mAnvilWindowId
-                                             : (mContainerWindowId != CONTAINER_ID_NONE
-                                                        ? mContainerWindowId
-                                                        : (mMainInventoryWindowId != CONTAINER_ID_NONE
-                                                                   ? mMainInventoryWindowId
-                                                                   : mLastInventoryNetworkId))));
+        return mWindowId != CONTAINER_ID_NONE ? mWindowId : mLastInventoryNetworkId;
     }
 
 private:
@@ -402,25 +403,22 @@ private:
     ServerNetworkHandler *mOwner = nullptr;
     int mLastInventoryNetworkId;
     ContainerType mCurrentWindowType;
-    int mMainInventoryWindowId;
-    int mCraftingTableWindowId;
+    int mWindowId = CONTAINER_ID_NONE;
+    WindowKind mWindowKind = WindowKind::None;
     Vector3i mCraftingTablePosition;
     const Level *mCraftingTableLevel = nullptr;
-    int mAnvilWindowId = CONTAINER_ID_NONE;
     ContainerType mAnvilWindowType = ContainerType::Anvil;
     Vector3i mAnvilPosition;
     // the world the workbench window was opened in
     const Level *mWorkbenchLevel = nullptr;
     CartographyLock mClientMapLock;
     int32_t mStonecutterSelectedRecipe = 0;
-    int mContainerWindowId = CONTAINER_ID_NONE;
     Vector3i mContainerPosition;
     // the world a block container was opened in: the same position in another one is another block
     const Level *mContainerLevel = nullptr;
     int64_t mContainerActorId = -1;
     std::shared_ptr<Container> mPluginWindow;
     std::function<void(int)> mPluginWindowClosed;
-    int mTradeWindowId = CONTAINER_ID_NONE;
     int64_t mTradeActorId = -1;
     std::vector<std::pair<const Level *, int64_t>> mTouchedColumns;
     std::string mEnchantInputId;
@@ -429,7 +427,6 @@ private:
     Tag mEnchantInputTag;
     int32_t mEnchantSeed = 0;
     std::vector<int32_t> mEnchantOptionIds;
-    int mFurnaceWindowId;
     Vector3i mFurnacePosition;
     const Level *mFurnaceLevel = nullptr;
     FurnaceKind mFurnaceKind;

@@ -203,7 +203,10 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
 
         sent.clear();
         engine.emitScriptEvent("virtual:edit", "");
-        require(sentOf<InventoryContentPacket>(owner, sent).size() == 2, "a script change did not reach the screen");
+        // container sync is batched at the end of the tick: both edits flush as one content packet
+        player.getInventoryManager().flushDirtyContainer();
+        player.getInventoryManager().clearDirtyContainer();
+        require(sentOf<InventoryContentPacket>(owner, sent).size() == 1, "a script change did not reach the screen");
 
         sent.clear();
         engine.emitScriptEvent("virtual:close", "");

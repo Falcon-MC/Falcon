@@ -29,7 +29,19 @@ public:
 
     virtual const ItemStack &getContainerItem(int slot) const = 0;
 
-    virtual void setContainerItem(int slot, ItemStack item) = 0;
+    // every mutation funnels through here so the dirty flag can drive the end-of-tick viewer sync
+    void setContainerItem(int slot, ItemStack item) {
+        _setContainerItem(slot, item);
+        mDirty = true;
+    }
+
+    bool isDirty() const {
+        return mDirty;
+    }
+
+    void clearDirty() {
+        mDirty = false;
+    }
 
     virtual bool canHold(const ItemStack &item) const {
         (void) item;
@@ -40,6 +52,15 @@ public:
     virtual bool canHoldInSlot(int slot, const ItemStack &item) const {
         (void) slot;
         return canHold(item);
+    }
+
+    // slot rules keyed by the request's slot type: armor, loom, beacon and enchanting slots take
+    // only their kind of item, as the game's screens do
+    virtual bool canHoldInSlotType(ContainerSlotType container, int slot, const ItemStack &item) const {
+        (void) container;
+        (void) slot;
+        (void) item;
+        return true;
     }
 
     // whether a hopper may take the item out of the slot
@@ -53,4 +74,10 @@ public:
         (void) slot;
         return false;
     }
+
+protected:
+    virtual void _setContainerItem(int slot, ItemStack item) = 0;
+
+private:
+    bool mDirty = false;
 };

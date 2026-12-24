@@ -18,7 +18,7 @@ public:
 
     const ItemStack &getContainerItem(int slot) const override;
 
-    void setContainerItem(int slot, ItemStack item) override;
+    void _setContainerItem(int slot, ItemStack item) override;
 
     bool canHold(const ItemStack &item) const override;
 

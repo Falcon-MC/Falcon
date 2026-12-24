@@ -333,6 +333,9 @@ namespace {
             chestRefreshed = false;
             owner.getNetworkHandler().setOutboundFilter(capture);
             InventoryHandler::handleItemStackRequest(owner, id, player, request);
+            // container sync is batched at the end of the tick: flush then clear, like the tick does
+            player.getInventoryManager().flushDirtyContainer();
+            player.getInventoryManager().clearDirtyContainer();
             owner.getNetworkHandler().setOutboundFilter(nullptr);
         };
         send();
