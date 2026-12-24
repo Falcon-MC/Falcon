@@ -7,6 +7,7 @@
 #include "World/Actor/Misc/PrimedTntActor.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Level/Block/BlockState.h"
+#include "World/Level/Block/TntBlock.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Explosion.h"
@@ -150,6 +151,18 @@ namespace {
         const AxisAlignedBB sky(-7.9f, 200.2f, 8.1f, 30.1f, 230.8f, 8.9f);
         require(level.isFreeOfColliders(sky, nullptr) && level.getCollisionBoxes(sky, nullptr).empty(),
                 "the open sky was not called free");
+
+        // a primed tnt leaves its block: the lever on it falls
+        const Vector3i lit(9, (int32_t) FLOOR + 20, 9);
+        BlockState lever("minecraft:lever");
+        lever.mStates = Tag::ofCompound();
+        lever.mStates.putString("lever_direction", "up_north_south");
+        lever.mStates.putByte("open_bit", 0);
+        level.setBlockState(lit.x, lit.y, lit.z, BlockState("minecraft:tnt"));
+        level.setBlockState(lit.x, lit.y + 1, lit.z, lever);
+        TntBlock::prime(owner, level, lit, 1000);
+        require(level.getBlockState(lit.x, lit.y, lit.z).mName == "minecraft:air", "the lit tnt stayed a block");
+        require(level.getBlockState(lit.x, lit.y + 1, lit.z).mName == "minecraft:air", "a lever hangs from lit tnt");
 
         // explosions that break nothing settled all at once on every core: far apart, each target hears of
         // one explosion only and gets exactly the push of the per ray reading
