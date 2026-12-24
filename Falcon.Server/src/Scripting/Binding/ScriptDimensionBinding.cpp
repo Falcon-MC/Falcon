@@ -1,4 +1,5 @@
 #include "Scripting/Binding/ScriptApi.h"
+#include "Scripting/Binding/ScriptActorActions.h"
 #include "Scripting/Binding/ScriptBlockActions.h"
 
 #include "Network/Handler/BlockActionHandler.h"
@@ -232,22 +233,16 @@ namespace {
         if (argc < 1 || !readBlockLocation(ctx, argv[0], at))
             return typeError(ctx);
         Level &level = levelOf(ctx, thisVal);
-        const auto inside = [&](const Vector3f &position) {
+        const auto inside = [&at](Actor &candidate) {
+            const Vector3f &position = candidate.getPosition();
             return (int32_t) std::floor(position.x) == at.x && (int32_t) std::floor(position.y) == at.y
                    && (int32_t) std::floor(position.z) == at.z;
         };
         JSValue array = JS_NewArray(ctx);
         uint32_t index = 0;
-        for (auto &entry: api->host().getActorMap()) {
-            ServerActor &actor = *entry.second;
-            if (actor.isAlive() && actor.isIn(level) && inside(actor.getPosition()))
-                JS_SetPropertyUint32(ctx, array, index++, api->makeActor(actor));
-        }
-        for (auto &entry: api->host().getPlayers()) {
-            ServerPlayer &player = entry.second;
-            if (player.isSpawned() && player.isIn(level) && inside(player.getPosition()))
-                JS_SetPropertyUint32(ctx, array, index++, api->makePlayer(player));
-        }
+        for (Actor *entity: ScriptActorActions::select(api->host(), &level, ScriptActorActions::Scope::EntitiesAndItems,
+                                                       ScriptActorActions::Area(), inside))
+            JS_SetPropertyUint32(ctx, array, index++, api->makeEntity(*entity));
         return array;
     }
 

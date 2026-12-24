@@ -4,15 +4,16 @@
 #include "Core/Json/Json.h"
 #include "LanguageFiles.h"
 #include "Scripting/BehaviorPackManager.h"
+#include "Server/ServerPaths.h"
 
 #include <algorithm>
 #include <cctype>
-#include <filesystem>
 #include <fstream>
 #include <iterator>
-#include <memory>
 
 namespace {
+    constexpr size_t MAX_RESOLVED_LOCALES = 256;
+
     std::string trim(const std::string &value) {
         size_t start = 0;
         size_t end = value.size();
@@ -25,9 +26,23 @@ namespace {
         return value.substr(start, end - start);
     }
 
+    std::string normalizeLocale(std::string_view locale) {
+        std::string normalized(locale);
+        for (char &character: normalized) {
+            character = (char) std::tolower((unsigned char) character);
+            if (character == '-')
+                character = '_';
+        }
+        return normalized;
+    }
+
+    std::string languageOf(std::string_view locale) {
+        const size_t separator = locale.find('_');
+        return separator == std::string_view::npos ? std::string(locale) : std::string(locale.substr(0, separator));
+    }
+
     std::string languageOf(const std::string &locale) {
-        const size_t separator = locale.find_first_of("_-");
-        return separator == std::string::npos ? locale : locale.substr(0, separator);
+        return languageOf(std::string_view(locale));
     }
 }
 
@@ -37,6 +52,24 @@ Localization &Localization::getInstance() {
     static Localization instance;
     return instance;
 }
+
+Localization::Localization() {
+    mLocaleNames.reserve(std::size(FalconLanguageData::kLanguages));
+    mEmbedded.resize(std::size(FalconLanguageData::kLanguages));
+    mEmbeddedSource.resize(std::size(FalconLanguageData::kLanguages), -1);
+
+    for (size_t index = 0; index < std::size(FalconLanguageData::kLanguages); ++index) {
+        const FalconLanguageData::EmbeddedLanguage &language = FalconLanguageData::kLanguages[index];
+        mLocaleIds.emplace(normalizeLocale(language.mLocale), (LocaleId) index);
+        mLocaleNames.push_back(language.mLocale);
+        mEmbeddedSource[index] = (int32_t) index;
+    }
+
+    mFallbacks.resize(std::size(FalconLanguageData::kLanguages));
+    _embeddedEntries(resolveLocale(DEFAULT_LOCALE));
+}
+
+Localization::~Localization() = default;
 
 void Localization::loadPackTexts(const std::vector<BehaviorPack> &packs) {
     namespace fs = std::filesystem;
@@ -52,11 +85,33 @@ void Localization::loadPackTexts(const std::vector<BehaviorPack> &packs) {
             if (!file)
                 continue;
             const std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-            auto &locale = mPackLanguages[entry->path().stem().string()];
-            for (auto &[key, value]: _parse(content))
-                locale.insert_or_assign(key, std::move(value));
+            _mergeContent(mPackLanguages, normalizeLocale(entry->path().stem().string()), content);
         }
     }
+
+    _loadOverrides(ServerPaths::file("languages"));
+}
+
+void Localization::_loadOverrides(const std::filesystem::path &directory) {
+    namespace fs = std::filesystem;
+    mDiskLanguages.clear();
+    std::error_code error;
+    for (fs::directory_iterator entry(directory, error), end; !error && entry != end; entry.increment(error)) {
+        if (!entry->is_regular_file(error) || entry->path().extension() != ".lang")
+            continue;
+
+        std::ifstream file(entry->path(), std::ios::binary);
+        if (!file)
+            continue;
+        const std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        _mergeContent(mDiskLanguages, normalizeLocale(entry->path().stem().string()), content);
+    }
+}
+
+void Localization::_mergeContent(LocaleEntries &target, const std::string &locale, const std::string &content) {
+    Entries &entries = target[locale];
+    for (auto &[key, value]: _parse(content))
+        entries.insert_or_assign(key, std::move(value));
 }
 
 void Localization::setServerLocale(const std::string &locale) {
@@ -72,57 +127,133 @@ std::string Localization::translate(const std::string &key, const std::vector<st
 }
 
 bool Localization::hasLocale(const std::string &locale) const {
-    return mLanguages.find(locale) != mLanguages.end();
+    return mLocaleIds.find(normalizeLocale(locale)) != mLocaleIds.end();
 }
 
 std::vector<std::string> Localization::getLocales() const {
-    std::vector<std::string> locales;
-    locales.reserve(mLanguages.size());
-
-    for (const auto &entry: mLanguages)
-        locales.push_back(entry.first);
-
+    std::vector<std::string> locales = mLocaleNames;
     std::sort(locales.begin(), locales.end());
     return locales;
 }
 
 std::string Localization::getLanguageName(const std::string &locale) const {
-    const auto entries = mLanguages.find(locale);
-    if (entries == mLanguages.end())
-        return locale;
+    const LocaleId id = resolveLocale(locale);
+    const Entries *entries = _embeddedEntries(id);
+    if (entries == nullptr)
+        return localeName(id);
 
-    const auto name = entries->second.find(LANGUAGE_NAME_KEY);
-    return name == entries->second.end() ? locale : name->second;
+    const auto name = entries->find(LANGUAGE_NAME_KEY);
+    return name == entries->end() ? localeName(id) : name->second;
 }
 
-Localization::Localization() {
-    for (const FalconLanguageData::EmbeddedLanguage &language: FalconLanguageData::kLanguages)
-        mLanguages[language.mLocale] = _parse(language.mContent);
+Localization::LocaleId Localization::resolveLocale(const std::string_view locale) const {
+    if (locale.empty())
+        return resolveLocale(DEFAULT_LOCALE);
 
-    const std::unique_ptr<json::Value> vanilla = json::parse(FalconLanguageData::kCommandTranslationsJson);
-    if (vanilla == nullptr || !vanilla->isObject())
-        return;
+    const auto cached = mResolvedLocales.find(locale);
+    if (cached != mResolvedLocales.end())
+        return cached->second;
 
-    for (auto &language: mLanguages) {
-        const json::Value *texts = vanilla->get(language.first);
-        if (texts == nullptr || !texts->isObject())
-            continue;
+    const std::string normalized = normalizeLocale(locale);
+    LocaleId resolved = kInvalidLocale;
+    if (const auto exact = mLocaleIds.find(normalized); exact != mLocaleIds.end())
+        resolved = exact->second;
 
-        for (const std::string &key: texts->mKeys)
-            language.second.emplace(key, texts->get(key)->string());
+    if (resolved == kInvalidLocale) {
+        // "fr_CA" style input for a locale we only ship as "fr_FR" (or vice versa)
+        const std::string language = languageOf(normalized);
+        for (size_t index = 0; index < mLocaleNames.size(); ++index) {
+            if (languageOf(mLocaleNames[index]) == language) {
+                resolved = (LocaleId) index;
+                break;
+            }
+        }
     }
+
+    if (resolved == kInvalidLocale)
+        resolved = resolveLocale(DEFAULT_LOCALE);
+
+    // the string comes from the client: only as many as a server could ever need are kept
+    if (mResolvedLocales.size() < MAX_RESOLVED_LOCALES)
+        mResolvedLocales.emplace(std::string(locale), resolved);
+    return resolved;
+}
+
+const std::string &Localization::localeName(const LocaleId id) const {
+    static const std::string empty;
+    return id < mLocaleNames.size() ? mLocaleNames[id] : empty;
+}
+
+const std::vector<Localization::LocaleId> &Localization::fallbackChain(const LocaleId id) const {
+    if (id >= mLocaleNames.size())
+        return fallbackChain(resolveLocale(DEFAULT_LOCALE));
+
+    std::unique_ptr<std::vector<LocaleId>> &chain = mFallbacks[id];
+    if (chain != nullptr)
+        return *chain;
+
+    auto built = std::make_unique<std::vector<LocaleId>>();
+    built->push_back(id);
+    const std::string language = languageOf(mLocaleNames[id]);
+    if (LocaleId sibling = resolveLocale(language + "_" + language); sibling != id && sibling != kInvalidLocale)
+        built->push_back(sibling);
+    else {
+        for (size_t index = 0; index < mLocaleNames.size(); ++index) {
+            if (index != id && languageOf(mLocaleNames[index]) == language) {
+                built->push_back((LocaleId) index);
+                break;
+            }
+        }
+    }
+
+    if (const auto english = mLocaleIds.find(normalizeLocale(DEFAULT_LOCALE)); english != mLocaleIds.end() && english->second != id
+        && std::find(built->begin(), built->end(), english->second) == built->end())
+        built->push_back(english->second);
+
+    chain = std::move(built);
+    return *chain;
+}
+
+const Localization::Entries *Localization::_embeddedEntries(const LocaleId id) const {
+    if (id >= mLocaleNames.size())
+        return nullptr;
+
+    std::unique_ptr<Entries> &entries = mEmbedded[id];
+    if (entries != nullptr)
+        return entries.get();
+
+    entries = std::make_unique<Entries>(_parse(FalconLanguageData::kLanguages[mEmbeddedSource[id]].mContent));
+
+    if (mCommandTranslations == nullptr) {
+        mCommandTranslations = json::parse(FalconLanguageData::kCommandTranslationsJson);
+        if (mCommandTranslations == nullptr || !mCommandTranslations->isObject())
+            mCommandTranslations = std::make_unique<json::Value>();
+    }
+
+    if (const json::Value *texts = mCommandTranslations->get(mLocaleNames[id]); texts != nullptr && texts->isObject()) {
+        for (const std::string &key: texts->mKeys)
+            entries->emplace(key, texts->get(key)->string());
+    }
+
+    return entries.get();
+}
+
+std::string Localization::translate(const LocaleId locale, const std::string_view key,
+                                     const std::span<const std::string_view> parameters) const {
+    const std::string *text = _findText(locale, key);
+    if (text == nullptr)
+        text = _findText(resolveLocale(DEFAULT_LOCALE), key);
+
+    return _format(locale, text == nullptr ? std::string_view(key) : std::string_view(*text), parameters);
 }
 
 std::string Localization::translate(const std::string &locale, const std::string &key,
                                     const std::vector<std::string> &parameters) const {
-    const std::string *text = _findText(locale, key);
-    if (text == nullptr)
-        text = _findText(DEFAULT_LOCALE, key);
-
-    return _format(locale, text == nullptr ? key : *text, parameters);
+    std::vector<std::string_view> views(parameters.begin(), parameters.end());
+    return translate(resolveLocale(locale), key, views);
 }
 
-std::string Localization::_inlineKey(const std::string &locale, const std::string &text, size_t start,
+std::string Localization::_inlineKey(const LocaleId locale, const std::string_view text, const size_t start,
                                      size_t &end) const {
     end = start;
     while (end < text.size()
@@ -135,41 +266,35 @@ std::string Localization::_inlineKey(const std::string &locale, const std::strin
     if (end == start)
         return std::string();
 
-    const std::string key = text.substr(start, end - start);
+    const std::string key(text.substr(start, end - start));
     const std::string *found = _findText(locale, key);
     if (found == nullptr)
-        found = _findText(DEFAULT_LOCALE, key);
+        found = _findText(resolveLocale(DEFAULT_LOCALE), key);
     return found == nullptr ? std::string() : *found;
 }
 
-const Localization::Entries *Localization::_findEntries(const std::string &locale) const {
-    const auto exact = mLanguages.find(locale);
-    if (exact != mLanguages.end())
-        return &exact->second;
+const std::string *Localization::_findText(const LocaleId id, const std::string_view key) const {
+    for (const LocaleId candidate: fallbackChain(id)) {
+        // the disk and pack texts are kept by normalized locale, the registry keeps the canonical case
+        const std::string name = normalizeLocale(localeName(candidate));
 
-    const std::string language = languageOf(locale);
-    for (const auto &entry: mLanguages) {
-        if (languageOf(entry.first) == language)
-            return &entry.second;
+        if (const auto disk = mDiskLanguages.find(name); disk != mDiskLanguages.end()) {
+            if (const auto text = disk->second.find(key); text != disk->second.end())
+                return &text->second;
+        }
+
+        if (const auto pack = mPackLanguages.find(name); pack != mPackLanguages.end()) {
+            if (const auto text = pack->second.find(key); text != pack->second.end())
+                return &text->second;
+        }
+
+        if (const Entries *embedded = _embeddedEntries(candidate); embedded != nullptr) {
+            if (const auto text = embedded->find(key); text != embedded->end())
+                return &text->second;
+        }
     }
 
     return nullptr;
-}
-
-const std::string *Localization::_findText(const std::string &locale, const std::string &key) const {
-    const auto packLocale = mPackLanguages.find(locale);
-    if (packLocale != mPackLanguages.end()) {
-        const auto text = packLocale->second.find(key);
-        if (text != packLocale->second.end())
-            return &text->second;
-    }
-
-    const Entries *entries = _findEntries(locale);
-    if (entries == nullptr)
-        return nullptr;
-
-    const auto text = entries->find(key);
-    return text == entries->end() ? nullptr : &text->second;
 }
 
 Localization::Entries Localization::_parse(const std::string &content) {
@@ -202,8 +327,8 @@ Localization::Entries Localization::_parse(const std::string &content) {
     return entries;
 }
 
-std::string Localization::_format(const std::string &locale, const std::string &text,
-                                  const std::vector<std::string> &parameters, bool expandKeys) const {
+std::string Localization::_format(const LocaleId locale, const std::string_view text,
+                                  const std::span<const std::string_view> parameters, const bool expandKeys) const {
     std::string result;
     result.reserve(text.size());
     size_t nextParameter = 0;

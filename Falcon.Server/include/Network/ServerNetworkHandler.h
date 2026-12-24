@@ -189,6 +189,8 @@ public:
 
     double getMillisecondsPerTick() const;
 
+    double getLastTickMilliseconds() const;
+
     Profiler &getProfiler() {
         return mProfiler;
     }
@@ -530,12 +532,6 @@ public:
 
     void broadcastActorSpawn(ServerActor &actor);
 
-    void refreshContainerViewers(const Vector3i &position, const ServerPlayer *except = nullptr);
-
-    void refreshEntityContainerViewers(int64_t actorId, const ServerPlayer *except = nullptr);
-
-    void refreshVirtualContainerViewers(const VirtualContainer &container, const ServerPlayer *except = nullptr);
-
     // the players whose screen shows the virtual container, closing ones included
     std::vector<ServerPlayer *> getVirtualContainerViewers(const VirtualContainer &container);
 
@@ -544,6 +540,10 @@ public:
     void broadcastActorRemove(ServerActor &actor);
 
     void updateActorVisibility();
+
+    // forces the next visibility pass of every player: for flips of canPlayerSeeActor inputs
+    // no pass notices on its own (a plugin actor becoming drawable again)
+    void invalidateActorVisibility();
 
     // same dimension and within the actor range of the viewer, whatever the chunks sent
     bool canPlayerSeePlayer(ServerPlayer &viewer, const ServerPlayer &target);
@@ -746,7 +746,7 @@ public:
     void removeSimulatedPlayer(const NetworkIdentifier &id);
 
     // pick block: selects the stack in the hotbar, swaps it in from the inventory, or puts it there in creative
-    void pickItem(ServerPlayer &player, ItemStack item, int hotbarSlot);
+    void pickItem(ServerPlayer &player, ItemStack item, int shownSlots);
 
     // a simulated player's dead: the respawn a client asks for
     void respawnSimulatedPlayer(ServerPlayer &player);
@@ -787,7 +787,11 @@ public:
 
     void setPlayerGameMode(ServerPlayer &player, int gameMode);
 
-    void setPlayerOp(ServerPlayer &player, bool isOp);
+    void setPlayerOp(ServerPlayer &player, bool isOp) {
+        setPlayerOpLevel(player, isOp ? CommandPermission::GameDirectors : CommandPermission::Any);
+    }
+
+    void setPlayerOpLevel(ServerPlayer &player, CommandPermission level);
 
     OpList &getOpList() {
         return mOps;
@@ -871,6 +875,9 @@ public:
 
     bool changeGameRule(World &world, const std::string &name, const std::string &value);
 
+    // a script knows a single world: every loaded one takes the rule, and the ones opened later too
+    void changeScriptGameRule(const std::string &name, const std::string &value);
+
     void setDefaultGameType(GameType gameType);
 
     void setDifficulty(const std::string &difficulty);
@@ -886,6 +893,10 @@ public:
 
     ItemActor *dropItem(Level &level, Vector3f position, const ItemStack &item, Vector3f motion,
                         int pickupDelay);
+
+    // closes the windows opened on the container at that block, its double-chest twin included; call before
+    // dropping a container's contents or moving it
+    void closeContainersAt(Level &level, const Vector3i &position);
 
     // what dropItem and spawnExperienceOrbs keep in place of spawning while a capture is set: a death gathers its
     // drops so plugins see them before they fall
@@ -992,7 +1003,7 @@ public:
 
     void _sendActorSpawn(ServerPlayer &player, ServerActor &actor);
 
-    void _sendActorRemove(ServerPlayer &player, const ServerActor &actor);
+    void _sendActorRemove(ServerPlayer &player, ServerActor &actor);
 
     static int64_t _actorIndexKey(int32_t chunkX, int32_t chunkZ) {
         return ((int64_t) chunkX << 32) | (uint32_t) chunkZ;
@@ -1030,6 +1041,10 @@ public:
 
     void _refreshActorIndex();
 
+    void _syncActorIndexEntry(ServerActor &actor);
+
+    void _syncActorIndexPositions();
+
     void _flushExplosions();
 
     // only players the actor was spawned for; others get the state with the spawn
@@ -1059,6 +1074,12 @@ public:
     void _sendPlayerRemove(ServerPlayer &viewer, const ServerPlayer &target);
 
     void _invalidatePlayerVisibility(const ServerPlayer &viewer);
+
+    void _clearPlayerVisiblePlayers(ServerPlayer &player);
+
+    void _clearVisibleActors(ServerPlayer &player);
+
+    void _rebuildPlayerViewers();
 
     void _broadcastEntityEvent(const Actor &entity, uint8_t eventId);
 
@@ -1214,6 +1235,8 @@ private:
     void handle(const NetworkIdentifier &id, const LoginPacket &packet) override;
 
     void handle(const NetworkIdentifier &id, const ClientToServerHandshakePacket &packet) override;
+
+    void handle(const NetworkIdentifier &id, const DisconnectPacket &packet) override;
 
     void handle(const NetworkIdentifier &id, const ResourcePackClientResponsePacket &packet) override;
 
@@ -1428,6 +1451,9 @@ private:
 
     void _tickVillages(Level &level);
 
+    // changes, sends and saves the rule without telling the scripts
+    bool _applyGameRule(World &world, const std::string &name, const std::string &value);
+
     void _sendWorldState(ServerPlayer &player);
 
     void _clearWorldView(ServerPlayer &player);
@@ -1437,6 +1463,7 @@ private:
     World &_openWorld(const std::string &name, int64_t seed, bool starting = false);
     void _dispatchWorldOpen(World &world, bool created);
     std::vector<std::pair<uint32_t, bool>> mStartingWorlds;
+    std::unordered_set<std::string> mScriptGameRules;
 
     WorldManager mWorlds;
     BiomeRegistry mBiomes;
@@ -1503,9 +1530,11 @@ private:
         size_t mVisibleCount = 0;
     };
     std::unordered_map<uint64_t, PlayerVisibilityState> mPlayerVisibility;
+    bool mPlayerViewersValid = false;
     bool mPlayerIndexDirty = true;
     int32_t mPlayerIndexWalks = 0;
     uint64_t mActorSetSerial = 0;
+    uint64_t mActorIndexSerial = 1;
 
     struct PendingExplosion {
         Level *mLevel;

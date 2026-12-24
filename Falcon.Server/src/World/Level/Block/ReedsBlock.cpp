@@ -46,3 +46,27 @@ void ReedsBlock::onRandomTick(ServerNetworkHandler &owner, Level &level, const V
     BlockChangeSystem::change(level, top, VanillaBlocks::REEDS().toBlockState(), BlockChangeCause::Grow, true);
     resetAge(level, position, state);
 }
+
+bool ReedsBlock::onFertilizedBy(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                const BlockState &state, ServerPlayer *player, bool rapid) const {
+    (void) owner;
+    (void) state;
+    (void) rapid;
+
+    Vector3i foot = position;
+    while (matches(stateAt(level, below(foot)).mName))
+        foot = below(foot);
+
+    bool grown = false;
+    for (int32_t height = 1; height < MAX_REEDS_HEIGHT; ++height) {
+        const Vector3i at(foot.x, foot.y + height, foot.z);
+        if (matches(stateAt(level, at).mName))
+            continue;
+        if (!isInRange(level, at) || !isAirAt(level, at)
+            || !BlockChangeSystem::change(level, at, VanillaBlocks::REEDS().toBlockState(), BlockChangeCause::Grow,
+                                          true, player))
+            break;
+        grown = true;
+    }
+    return grown;
+}

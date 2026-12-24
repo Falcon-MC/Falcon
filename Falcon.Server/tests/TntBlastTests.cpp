@@ -3,10 +3,13 @@
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/Packets/LevelEventPacket.h"
 #include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Misc/PrimedTntActor.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Level/Block/BlockState.h"
+#include "World/Level/Block/TntBlock.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Explosion.h"
@@ -131,8 +134,35 @@ namespace {
             for (int32_t z = -1; z <= 1; z++)
                 level.setBlockState(x, (int32_t) FLOOR + 1, z + 4, BlockState("minecraft:dirt"));
         }
+        // the explosion has its own effects: a player near it is not sent those of each block
+        const NetworkIdentifier viewerId("viewer", 1);
+        ServerPlayer &viewer = owner.getPlayers().try_emplace(viewerId, viewerId, 1).first->second;
+        viewer.moveToLevel(level);
+        viewer.setPosition(Vector3f(8.5f, FLOOR + 40.0f, 8.5f));
+        viewer.setLoginState(ServerPlayer::LoginState::Spawned);
+        viewer.rememberSentChunk(0);
+        int32_t brokenBlockEffects = 0;
+        owner.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &, std::string &bytes) {
+            ReadOnlyBinaryStream header(bytes);
+            unsigned char sender = 0, recipient = 0;
+            if (Packet::peekId(header, sender, recipient) != MinecraftPacketIds::LevelEvent)
+                return false;
+            ReadOnlyBinaryStream body(bytes);
+            LevelEventPacket packet;
+            packet.readHeader(body);
+            packet.read(body, owner.getCodecContext());
+            brokenBlockEffects += packet.mEventId == LevelEventPacket::Event::ParticleDestroy ? 1 : 0;
+            return false;
+        });
         Explosion breaking(owner, level, Vector3f(0.5f, FLOOR + 1.5f, 2.5f), SIZE, nullptr, true);
         require(breaking.explode(), "the breaking explosion did not run");
+        require(brokenBlockEffects == 0, "an explosion sent the effects of a block broken by hand");
+        BlockActionHandler::destroyBlock(owner, level, Vector3i(2, (int32_t) FLOOR - 1, 2),
+                                         level.getBlockState(2, (int32_t) FLOOR - 1, 2), false, ItemStack::air());
+        require(brokenBlockEffects == 1, "a broken block has no effects left");
+        level.setBlockState(2, (int32_t) FLOOR - 1, 2, BlockState("minecraft:obsidian"));
+        owner.getNetworkHandler().setOutboundFilter(nullptr);
+        owner.getPlayers().erase(viewerId);
         require(level.getBlockState(0, (int32_t) FLOOR + 1, 4).mName == "minecraft:air", "the dirt survived");
         require(level.getBlockState(0, (int32_t) FLOOR - 1, 2).mName == "minecraft:obsidian", "the obsidian broke");
 
@@ -150,6 +180,18 @@ namespace {
         const AxisAlignedBB sky(-7.9f, 200.2f, 8.1f, 30.1f, 230.8f, 8.9f);
         require(level.isFreeOfColliders(sky, nullptr) && level.getCollisionBoxes(sky, nullptr).empty(),
                 "the open sky was not called free");
+
+        // a primed tnt leaves its block: the lever on it falls
+        const Vector3i lit(9, (int32_t) FLOOR + 20, 9);
+        BlockState lever("minecraft:lever");
+        lever.mStates = Tag::ofCompound();
+        lever.mStates.putString("lever_direction", "up_north_south");
+        lever.mStates.putByte("open_bit", 0);
+        level.setBlockState(lit.x, lit.y, lit.z, BlockState("minecraft:tnt"));
+        level.setBlockState(lit.x, lit.y + 1, lit.z, lever);
+        TntBlock::prime(owner, level, lit, 1000);
+        require(level.getBlockState(lit.x, lit.y, lit.z).mName == "minecraft:air", "the lit tnt stayed a block");
+        require(level.getBlockState(lit.x, lit.y + 1, lit.z).mName == "minecraft:air", "a lever hangs from lit tnt");
 
         // explosions that break nothing settled all at once on every core: far apart, each target hears of
         // one explosion only and gets exactly the push of the per ray reading

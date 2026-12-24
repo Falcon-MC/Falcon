@@ -35,7 +35,8 @@ namespace {
             throw std::runtime_error(message);
     }
 
-    void placeSnow(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position, float clickX) {
+    // clicks the top of the block at position with the held item
+    void placeHeld(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position, float clickX) {
         ItemUseTransaction use;
         use.mBlockFace = 1;
         use.mHotbarSlot = player.getInventory().getSelectedSlot();
@@ -44,7 +45,7 @@ namespace {
         use.mPlayerPosition = player.getPosition();
         use.mClickPosition = Vector3f(clickX, 0.5f, 0.5f);
         use.mClientInteractPrediction = ItemUsePredictedResult::Success;
-        require(BlockActionHandler::placeBlock(owner, player, use), "snow placement was not handled");
+        require(BlockActionHandler::placeBlock(owner, player, use), "the placement was not handled");
     }
 
     BlockState withStates(const std::string &name, const std::string &key, const std::string &value) {
@@ -52,6 +53,30 @@ namespace {
         state.mStates = Tag::ofCompound();
         state.mStates.putString(key, value);
         return state;
+    }
+
+    // a block clicked on either half of tall grass takes the place of that half, and the other half goes
+    void checkTallGrass(ServerNetworkHandler &owner, Level &level, ServerPlayer &player) {
+        player.getInventory().setItem(0, owner.createItemStack("minecraft:stone", 1));
+        player.setPosition(Vector3f(10.5f, 100.0f, 9.4f));
+        for (const int32_t half: {0, 1}) {
+            const Vector3i grass(10, 100, 11);
+            level.setBlockState(grass.x, grass.y - 1, grass.z, BlockState("minecraft:dirt"));
+            for (const int32_t y: {0, 1}) {
+                BlockState state("minecraft:tall_grass");
+                state.mStates = Tag::ofCompound();
+                state.mStates.putByte("upper_block_bit", (int8_t) y);
+                level.setBlockState(grass.x, grass.y + y, grass.z, state);
+            }
+            placeHeld(owner, player, Vector3i(grass.x, grass.y + half, grass.z), 0.5f);
+            require(level.getBlockState(grass.x, grass.y + half, grass.z).mName == "minecraft:stone",
+                    "a block did not replace tall grass");
+            require(level.getBlockState(grass.x, grass.y + 1 - half, grass.z).mName == "minecraft:air",
+                    "the other half of replaced tall grass stayed");
+            require(level.getBlockState(grass.x, grass.y + 2, grass.z).mName == "minecraft:air",
+                    "a block was placed next to tall grass");
+            level.setBlockState(grass.x, grass.y + half, grass.z, BlockState("minecraft:air"));
+        }
     }
 
     BlockState snowLayer(int32_t height) {
@@ -344,7 +369,7 @@ namespace {
         player.getInventory().setItem(0, owner.createItemStack("minecraft:snow_layer", 1));
 
         for (int32_t height = 0; height <= 7; ++height) {
-            placeSnow(owner, player, plant, 0.1f + (float) height * 0.1f);
+            placeHeld(owner, player, plant, 0.1f + (float) height * 0.1f);
             const BlockState base = level.getBlockState(plant.x, plant.y, plant.z);
             const BlockState overlay = level.getBlockStateAtLayer(plant.x, plant.y, plant.z, 1);
             require(base.mName == "minecraft:snow_layer", "snow was not stored in layer 0");
@@ -353,7 +378,7 @@ namespace {
                     "snow layer height did not grow to " + std::to_string(height));
         }
 
-        placeSnow(owner, player, plant, 0.95f);
+        placeHeld(owner, player, plant, 0.95f);
         const BlockState fullSnow = level.getBlockState(plant.x, plant.y, plant.z);
         require(fullSnow.mName == "minecraft:snow_layer" && fullSnow.mStates.getInt("height", 0) == 7,
                 "a full snow layer grew past its maximum height");
@@ -365,11 +390,12 @@ namespace {
         const Vector3i stone(8, 100, 8);
         level.setBlockState(stone.x, stone.y, stone.z, BlockState("minecraft:stone"));
         player.setPosition(Vector3f(8.5f, 100.0f, 7.4f));
-        placeSnow(owner, player, stone, 0.35f);
+        placeHeld(owner, player, stone, 0.35f);
         const BlockState ordinarySnow = level.getBlockState(stone.x, stone.y + 1, stone.z);
         require(ordinarySnow.mName == "minecraft:snow_layer", "snow placement on a solid block changed");
         require(level.getBlockState(stone.x, stone.y, stone.z).mName == "minecraft:stone",
                 "ordinary snow placement changed its support block");
+        checkTallGrass(owner, level, player);
 
         // falling snow covers a snowloggable plant in its own block, the plant kept in the second layer
         level.dropChunk(1, 0);

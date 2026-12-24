@@ -76,11 +76,11 @@ namespace {
         ServerNetworkHandler &host = api.host();
         for (auto &entry: host.getActorMap()) {
             ServerActor &actor = *entry.second;
-            if (actor.isAlive() && actor.isIn(level))
+            if (actor.isAlive() && !actor.isRemoved() && actor.isIn(level))
                 visit(static_cast<Actor &>(actor), api.makeActor(actor));
         }
         for (std::unique_ptr<ItemActor> &item: host.getItemEntities()) {
-            if (item != nullptr && item->isAlive() && item->isIn(level))
+            if (item != nullptr && item->isAlive() && !item->isRemoved() && item->isIn(level))
                 visit(static_cast<Actor &>(*item), api.makeEntity(*item));
         }
         for (auto &entry: host.getPlayers()) {

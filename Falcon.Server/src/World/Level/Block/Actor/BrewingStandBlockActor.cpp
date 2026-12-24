@@ -170,7 +170,6 @@ void BrewingStandBlockActor::_restockFuel(ServerNetworkHandler &owner) {
     mFuelTotal = fuelTime;
     _sendProperty(owner, PROPERTY_FUEL_AMOUNT, mFuelAmount);
     _sendProperty(owner, PROPERTY_FUEL_TOTAL, mFuelTotal);
-    owner.refreshContainerViewers(mPosition, nullptr);
 }
 
 void BrewingStandBlockActor::_brew(ServerNetworkHandler &owner) {
@@ -224,7 +223,6 @@ void BrewingStandBlockActor::_brew(ServerNetworkHandler &owner) {
     --mFuelAmount;
     _sendProperty(owner, PROPERTY_FUEL_AMOUNT, mFuelAmount);
     _sendProperty(owner, PROPERTY_FUEL_TOTAL, mFuelTotal);
-    owner.refreshContainerViewers(mPosition, nullptr);
     if (mixed)
         owner.playLevelSound(*mLevel, LevelSoundEvent::POTION_BREWED, centerOf(mPosition));
 }

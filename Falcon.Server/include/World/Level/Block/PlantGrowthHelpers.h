@@ -6,7 +6,9 @@
 
 #include <cstdint>
 
+class Block;
 class Level;
+class ServerPlayer;
 
 namespace PlantGrowthHelpers {
     extern const char *AGE;
@@ -39,4 +41,9 @@ namespace PlantGrowthHelpers {
     int32_t opposite(int32_t face);
 
     void resetAge(Level &level, const Vector3i &position, const BlockState &state);
+
+    // puts `plant` on one of the four sides of `position` that can carry it, drawn at random: over air, or over a
+    // plant that gives way as well
+    bool spreadBeside(Level &level, const Vector3i &position, const Block &plant, bool overPlants,
+                      ServerPlayer *player);
 }

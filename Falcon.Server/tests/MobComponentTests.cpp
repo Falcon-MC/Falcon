@@ -540,6 +540,7 @@ namespace {
         const char *bushType = "minecraft:sweet_berry_bush";
         BlockState bush(bushType);
         bush.mStates.putInt("growth", 3);
+        arena.mLevel->setBlockState(4, 99, 2, BlockState("minecraft:grass_block"));
         arena.mLevel->setBlockState(4, 100, 2, bush);
         MobActor &fox = arena.spawn("minecraft:fox", Vector3f(2.5f, 100.0f, 2.5f));
         fox.setOnGround(true);

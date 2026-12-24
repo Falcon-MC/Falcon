@@ -170,6 +170,7 @@
 #include "World/Item/CraftingRecipeTable.h"
 #include "World/Item/ItemNetworkIdTable.h"
 #include "World/Item/ItemData.h"
+#include "World/Item/ItemProperties.h"
 #include "World/Item/VanillaItems.h"
 #include "World/Item/ItemEnchantments.h"
 #include "World/Item/ChorusFruitItem.h"
@@ -547,9 +548,17 @@ void ServerNetworkHandler::erasePlayer(const NetworkIdentifier &id) {
     const auto player = mPlayers.find(id);
     if (player != mPlayers.end()) {
         BlockActionHandler::invalidateViewerBatch();
-        mPlayerMovementRegistry->remove(player->second.getRuntimeId());
+        _clearPlayerVisiblePlayers(player->second);
+        const uint64_t runtimeId = player->second.getRuntimeId();
+        for (ServerPlayer *viewer: player->second.getViewers()) {
+            if (viewer != nullptr)
+                viewer->getVisiblePlayers().erase(runtimeId);
+        }
+        player->second.clearViewers();
+        mPlayerVisibility.erase(runtimeId);
+        mPlayerMovementRegistry->remove(runtimeId);
         // out of the index now: a walk in progress would visit a freed player
-        mPlayersByRuntimeId.erase(player->second.getRuntimeId());
+        mPlayersByRuntimeId.erase(runtimeId);
         for (auto &bucket: mPlayerIndex) {
             std::vector<ServerPlayer *> &players = bucket.second;
             players.erase(std::remove(players.begin(), players.end(), &player->second), players.end());
@@ -918,6 +927,12 @@ void ServerNetworkHandler::stopServerListening() {
     };
     finish([this]() { mScriptEngine.shutdown(); });
     finish([this]() { mPluginManager->dispatchServerState(FALCON_EVENT_SERVER_STOPPING); });
+    // the chunk workers read the plugin block registries: nothing may be generated while the plugins go. The
+    // players and the worlds are still there for what a plugin does in onDisable
+    finish([this]() {
+        for (Level *level: getLevels())
+            level->finishGeneration();
+    });
     finish([this]() { mPluginManager->disableAll(); });
 
     if (!mPlayers.empty()) {
@@ -1130,7 +1145,8 @@ void ServerNetworkHandler::tick(bool paused) {
 
     if (!mChunkEncodeAheadMade) {
         mChunkEncodeAheadMade = true;
-        if (mProperties.getChunkEncodeThreads() > 0) {
+        // chunks sent section by section are not encoded whole
+        if (mProperties.getChunkEncodeThreads() > 0 && !mProperties.getSubChunkRequestsEnabled()) {
             try {
                 mChunkEncodeAhead =
                         std::make_unique<ChunkEncodeAhead>((unsigned) mProperties.getChunkEncodeThreads());
@@ -1354,6 +1370,13 @@ void ServerNetworkHandler::tick(bool paused) {
             _rejectBadPacket(removal.mId, "client check " + std::to_string(removal.mCheck));
         }
     }
+
+    mNetworkHandler->cork();
+    for (auto &entry: mPlayers) {
+        if (entry.second.isSpawned())
+            entry.second.getInventoryManager().flushOpenContainer();
+    }
+    mNetworkHandler->uncork();
 
     mProfiler.endSection(ProfilerSection::ClientMaintenance);
 
@@ -1680,6 +1703,8 @@ void ServerNetworkHandler::_closeSession(const NetworkIdentifier &id, Disconnect
                 broadcastTranslation("multiplayer.player.left", {player->getName()});
             else if (!leaveMessage.mMessage.empty())
                 broadcastSystemMessage(leaveMessage.mMessage);
+            // the despawn goes out first: the client drops a player entry it no longer sees
+            despawnPlayerForViewers(*player);
             _removeFromPlayerList(*player);
 
             PlayerLeaveAfterEvent leaveEvent(player->getName(), player);
@@ -1689,7 +1714,10 @@ void ServerNetworkHandler::_closeSession(const NetworkIdentifier &id, Disconnect
     }
 
     if (player != nullptr) {
+        // idempotent: it also clears viewer bookkeeping of a player that never spawned
         despawnPlayerForViewers(*player);
+        // the player object dies below: no actor may keep a dangling viewer pointer
+        _clearVisibleActors(*player);
         getLevelFor(*player).unregisterAllChunkLoaders(player->getRuntimeId());
     }
 
@@ -1735,6 +1763,10 @@ double ServerNetworkHandler::getMillisecondsPerTick() const {
         total += sample;
 
     return total / (double) mTickDurationSamples.size();
+}
+
+double ServerNetworkHandler::getLastTickMilliseconds() const {
+    return mTickDurationSamples.empty() ? 0.0 : mTickDurationSamples.back();
 }
 
 double ServerNetworkHandler::getPeakMillisecondsPerTick() const {
@@ -2279,6 +2311,12 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const ClientToSer
     LoginHandler::handleClientToServerHandshake(*this, id, *player);
 }
 
+void ServerNetworkHandler::handle(const NetworkIdentifier &id, const DisconnectPacket &packet) {
+    // the client announces its own departure: close now instead of waiting for the transport timeout
+    onConnectionClosed(id, DisconnectFailReason::Disconnected, packet.mKickMessage);
+    mNetworkHandler->closeConnection(id);
+}
+
 void ServerNetworkHandler::onEncryptionEnabled(const NetworkIdentifier &id, bool usesAccountKey) {
     if (ServerPlayer *player = _getPlayer(id))
         LoginHandler::encryptionEnabled(*player, usesAccountKey);
@@ -2481,14 +2519,14 @@ void ServerNetworkHandler::kickNotAllowListedPlayers() {
     }
 }
 
-void ServerNetworkHandler::setPlayerOp(ServerPlayer &player, bool isOp) {
-    player.setOp(isOp);
+void ServerNetworkHandler::setPlayerOpLevel(ServerPlayer &player, CommandPermission level) {
+    player.setOpLevel(level);
     _sendAbilities(player);
 
     if (player.isSpawned())
         _sendAvailableCommands(player);
 
-    if (isOp)
+    if (level != CommandPermission::Any)
         player.sendTranslation("commands.op.success", {player.getName()});
     else
         player.sendTranslation("commands.deop.success", {player.getName()});
@@ -3021,13 +3059,31 @@ namespace {
         return data;
     }
 
-    void putPickedItem(ServerPlayer &player, ItemStack item, int hotbarSlot) {
+    // the held slot when it is empty, else the first empty one of the hotbar slots the client shows, else the held one
+    int pickSlotOf(const PlayerInventory &inventory, int shownSlots) {
+        const int held = inventory.getSelectedSlot();
+        if (inventory.getItem(held).isAir())
+            return held;
+
+        const int slots = shownSlots > 0 && shownSlots < PlayerInventory::HOTBAR_SIZE ? shownSlots
+                                                                                      : PlayerInventory::HOTBAR_SIZE;
+        for (int slot = 0; slot < slots; ++slot) {
+            if (inventory.getItem(slot).isAir())
+                return slot;
+        }
+        return held;
+    }
+
+    void putPickedItem(ServerPlayer &player, ItemStack item, int shownSlots) {
         if (item.isAir() || item.mCount <= 0)
             return;
 
         PlayerInventory &inventory = player.getInventory();
         int existingSlot = -1;
         for (int index = 0; index < PlayerInventory::CONTAINER_SIZE; index++) {
+            // a slot-locked item cannot leave its slot, not even by the swap below
+            if (ItemProperties::getLockMode(inventory.getItem(index)) == ItemLockMode::LockInSlot)
+                continue;
             if (PlayerInventory::canStack(inventory.getItem(index), item)) {
                 existingSlot = index;
                 break;
@@ -3039,12 +3095,14 @@ namespace {
                 inventory.setSelectedSlot(existingSlot);
                 player.getInventoryManager().syncSelectedHotbarSlot();
             } else {
-                const int selectedSlot = inventory.getSelectedSlot();
-                ItemStack held = inventory.getItem(selectedSlot);
-                inventory.setItem(selectedSlot, inventory.getItem(existingSlot));
-                inventory.setItem(existingSlot, std::move(held));
-                player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, selectedSlot);
+                const int slot = pickSlotOf(inventory, shownSlots);
+                ItemStack replaced = inventory.getItem(slot);
+                inventory.setItem(slot, inventory.getItem(existingSlot));
+                inventory.setItem(existingSlot, std::move(replaced));
+                inventory.setSelectedSlot(slot);
+                player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, slot);
                 player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, existingSlot);
+                player.getInventoryManager().syncSelectedHotbarSlot();
             }
             return;
         }
@@ -3052,8 +3110,11 @@ namespace {
         if (!player.isCreative())
             return;
 
-        const int slot = hotbarSlot >= 0 && hotbarSlot < PlayerInventory::HOTBAR_SIZE ? hotbarSlot
-                                                                                      : inventory.getSelectedSlot();
+        const int slot = pickSlotOf(inventory, shownSlots);
+
+        // no locked item is clobbered, whatever its lock mode
+        if (ItemProperties::getLockMode(inventory.getItem(slot)) != ItemLockMode::None)
+            return;
 
         item.mCount = 1;
         inventory.setItem(slot, std::move(item));
@@ -3063,8 +3124,8 @@ namespace {
     }
 }
 
-void ServerNetworkHandler::pickItem(ServerPlayer &player, ItemStack item, int hotbarSlot) {
-    putPickedItem(player, std::move(item), hotbarSlot);
+void ServerNetworkHandler::pickItem(ServerPlayer &player, ItemStack item, int shownSlots) {
+    putPickedItem(player, std::move(item), shownSlots);
 }
 
 void ServerNetworkHandler::handle(const NetworkIdentifier &id, const BlockActorDataPacket &packet) {
@@ -3196,7 +3257,7 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const BlockPickRe
         if (event.isCancelled())
             return;
     }
-    putPickedItem(*player, std::move(picked), packet.mHotbarSlot);
+    putPickedItem(*player, std::move(picked), packet.mMaxSlots);
 }
 
 void ServerNetworkHandler::handle(const NetworkIdentifier &id, const ActorPickRequestPacket &packet) {
@@ -3238,7 +3299,7 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const ActorPickRe
         if (event.isCancelled())
             return;
     }
-    putPickedItem(*player, std::move(picked), packet.mHotbarSlot);
+    putPickedItem(*player, std::move(picked), packet.mMaxSlots);
 }
 
 ItemActor *ServerNetworkHandler::dropItem(Level &level, Vector3f position, const ItemStack &item,
@@ -3322,6 +3383,27 @@ void ServerNetworkHandler::broadcastWorldTime(World &world) {
 }
 
 bool ServerNetworkHandler::changeGameRule(World &world, const std::string &name, const std::string &value) {
+    if (!_applyGameRule(world, name, value))
+        return false;
+
+    const GameRules::Rule *rule = world.getOverworld().getGameRules().find(name);
+    mScriptEngine.onGameRuleChange(rule->mName, rule->mType == GameRuleData::Type::Bool, rule->mBoolValue,
+                                   rule->mIntValue);
+    return true;
+}
+
+void ServerNetworkHandler::changeScriptGameRule(const std::string &name, const std::string &value) {
+    World &defaultWorld = mWorlds.getDefault();
+    for (World *world: mWorlds.getWorlds()) {
+        if (world != &defaultWorld)
+            _applyGameRule(*world, name, value);
+    }
+    // last: its change event fires once, with every world up to date
+    if (changeGameRule(defaultWorld, name, value))
+        mScriptGameRules.insert(name);
+}
+
+bool ServerNetworkHandler::_applyGameRule(World &world, const std::string &name, const std::string &value) {
     Level &overworld = world.getOverworld();
     GameRules &rules = overworld.getGameRules();
     EventSignal<GameRuleChangeBeforeEvent> &gameRuleChange = mEventBus.before().mGameRuleChange;
@@ -3349,8 +3431,6 @@ bool ServerNetworkHandler::changeGameRule(World &world, const std::string &name,
                 InventoryHandler::sendArmorContent(*this, entry.second);
         }
     }
-    mScriptEngine.onGameRuleChange(rule->mName, rule->mType == GameRuleData::Type::Bool, rule->mBoolValue,
-                                   rule->mIntValue);
     return true;
 }
 

@@ -26,6 +26,13 @@ World &ServerNetworkHandler::_openWorld(const std::string &name, int64_t seed, b
     AutoCompaction::track(world.getOverworld());
     LOG_INFO(LogAreaID::Server, "Loaded world %s", name.c_str());
 
+    if (!mScriptGameRules.empty()) {
+        Level &overworld = world.getOverworld();
+        for (const std::string &rule: mScriptGameRules)
+            overworld.getGameRules().copyRule(mWorlds.getDefault().getOverworld().getGameRules(), rule);
+        overworld.saveGameRules();
+    }
+
     if (starting)
         mStartingWorlds.emplace_back(world.getId(), newWorld);
     else
@@ -56,11 +63,12 @@ World *ServerNetworkHandler::loadWorld(const std::string &name, bool create, int
     if (!WorldManager::isValidName(name))
         return nullptr;
 
-    if (!create && !WorldManager::exists(name))
+    const std::string stored = WorldManager::findOnDisk(name);
+    if (!create && stored.empty())
         return nullptr;
 
     try {
-        return &_openWorld(name, seed);
+        return &_openWorld(stored.empty() ? name : stored, seed);
     } catch (const std::exception &exception) {
         LOG_ERROR(LogAreaID::Server, "Could not load world %s: %s", name.c_str(), exception.what());
         return nullptr;

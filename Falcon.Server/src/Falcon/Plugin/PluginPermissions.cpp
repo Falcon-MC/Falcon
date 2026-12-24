@@ -4,6 +4,7 @@
 #include "Core/Debug/BedrockLog.h"
 #include "Core/Json/Json.h"
 #include "Server/Commands/Command.h"
+#include "Server/OpList.h"
 #include "Server/ServerPaths.h"
 
 #include <algorithm>
@@ -119,8 +120,24 @@ namespace {
 
     bool validKey(const std::string &value) {
         return !value.empty()
-               && value.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._:-")
+               && value.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._:-*")
                           == std::string::npos;
+    }
+
+    // exact match first, then the longest wildcard prefix: "falcon.command.give" beats
+    // "falcon.command.*" beats "*"; a denial at any specificity wins over an allowance
+    std::optional<bool> nodeDecision(const std::map<std::string, bool> &nodes, const std::string &node) {
+        const auto exact = nodes.find(node);
+        if (exact != nodes.end())
+            return exact->second;
+        for (size_t end = node.rfind('.'); end != std::string::npos;
+             end = end == 0 ? std::string::npos : node.rfind('.', end - 1)) {
+            const auto wildcard = nodes.find(node.substr(0, end + 1) + '*');
+            if (wildcard != nodes.end())
+                return wildcard->second;
+        }
+        const auto all = nodes.find("*");
+        return all == nodes.end() ? std::nullopt : std::optional<bool>(all->second);
     }
 
     bool readNames(const json::Value *value, std::set<std::string> &names) {
@@ -340,9 +357,8 @@ std::optional<bool> PluginPermissions::_groupPermission(const ServerPlayer &play
         if (!visited.insert(name).second)
             continue;
         const Group &group = mGroups.mGroups.at(name);
-        const auto permission = group.mNodes.find(node);
-        if (permission != group.mNodes.end()) {
-            if (!permission->second)
+        if (const auto decision = nodeDecision(group.mNodes, node)) {
+            if (!*decision)
                 return false;
             allowed = true;
         }
@@ -352,8 +368,37 @@ std::optional<bool> PluginPermissions::_groupPermission(const ServerPlayer &play
 }
 
 std::optional<bool> PluginPermissions::commandPermission(const ServerPlayer &player, const Command &command) const {
-    // a group never grants server management: op status does
-    if (command.getRequiredPermission() > CommandPermission::GameDirectors || command.managesServer())
+    // a group never grants server management nor the console's own commands: op status does
+    if (command.managesServer() || command.getRequiredPermission() >= CommandPermission::Internal)
         return std::nullopt;
     return _groupPermission(player, "falcon.command." + command.getName());
+}
+
+CommandPermission PluginPermissions::groupLevelGrant(const ServerPlayer &player) const {
+    std::vector<std::string> pending;
+    const auto assigned = mGroups.mPlayers.find(player.getXuid());
+    if (assigned != mGroups.mPlayers.end())
+        pending.insert(pending.end(), assigned->second.begin(), assigned->second.end());
+    else if (!mGroups.mDefault.empty())
+        pending.push_back(mGroups.mDefault);
+
+    static const std::string prefix = "falcon.level.";
+    std::set<std::string> visited;
+    CommandPermission level = CommandPermission::Any;
+    while (!pending.empty()) {
+        std::string name = std::move(pending.back());
+        pending.pop_back();
+        if (!visited.insert(name).second)
+            continue;
+        const Group &group = mGroups.mGroups.at(name);
+        for (const auto &[node, enabled]: group.mNodes) {
+            if (!enabled || node.rfind(prefix, 0) != 0)
+                continue;
+            const auto granted = opLevelFromName(node.substr(prefix.size()));
+            if (granted && *granted > level)
+                level = *granted;
+        }
+        pending.insert(pending.end(), group.mParents.begin(), group.mParents.end());
+    }
+    return level;
 }

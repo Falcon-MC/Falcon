@@ -261,11 +261,18 @@ namespace {
         }
     }
 
-    void updateChunkSendingQueue(ChunkStreamState &state, ServerPlayer &player) {
+    void updateChunkSendingQueue(ChunkStreamState &state, ServerPlayer &player, Level &level) {
         const std::unordered_set<int64_t> &sent = player.getSentChunks();
 
         // an overlapping view can keep its pending requests and packets
-        std::erase_if(state.mWaitingForLoad, [&state](int64_t hash) { return !state.mInRadius.contains(hash); });
+        std::erase_if(state.mWaitingForLoad, [&state, &level](int64_t hash) {
+            if (state.mInRadius.contains(hash))
+                return false;
+
+            level.cancelChunkRequest(ChunkStreamHandler::unpackChunkX(hash),
+                                     ChunkStreamHandler::unpackChunkZ(hash));
+            return true;
+        });
         std::unordered_set<int64_t> pending(state.mReadyToSend.begin(), state.mReadyToSend.end());
         pending.insert(state.mWaitingForLoad.begin(), state.mWaitingForLoad.end());
         state.mSendQueue.clear();
@@ -285,9 +292,10 @@ namespace {
         for (const int64_t hash: queue) {
             if (state.mInRadius.find(hash) != state.mInRadius.end())
                 kept.push_back(hash);
-            else
-                level.unregisterChunkLoader(loaderId, ChunkStreamHandler::unpackChunkX(hash),
-                                            ChunkStreamHandler::unpackChunkZ(hash));
+            else if (level.unregisterChunkLoader(loaderId, ChunkStreamHandler::unpackChunkX(hash),
+                                                 ChunkStreamHandler::unpackChunkZ(hash)))
+                level.cancelChunkRequest(ChunkStreamHandler::unpackChunkX(hash),
+                                         ChunkStreamHandler::unpackChunkZ(hash));
         }
 
         queue.swap(kept);
@@ -390,6 +398,12 @@ namespace {
         const ChunkPacketCache::Key key{&level, hash, &context};
         owner.getNetworkHandler().sendShared(
                 id, owner.getChunkPacketCache().get(key, stamp, owner.getChunkStreamTick(), [&]() {
+                    const LevelChunk *anchor =
+                            owner.getProperties().getSubChunkRequestsEnabled() ? level.peekChunkPtr(chunkX, chunkZ)
+                                                                               : nullptr;
+                    if (anchor != nullptr)
+                        return ChunkStreamHandler::writeChunkAnchorPacket(*anchor, level.getDimensionId(), context);
+
                     const uint32_t subChunks = (uint32_t) level.getChunkSubChunkCount(chunkX, chunkZ);
                     return ChunkStreamHandler::writeChunkPacket(
                             chunkX, chunkZ, level.getDimensionId(), subChunks,
@@ -513,6 +527,23 @@ ChunkPacketCache::Stamp ChunkStreamHandler::chunkStamp(ServerNetworkHandler &own
     return stamp;
 }
 
+std::string ChunkStreamHandler::writeChunkAnchorPacket(const LevelChunk &chunk, int32_t dimension,
+                                                       const PacketCodecContext &context) {
+    LevelChunkPacket packet;
+    packet.mChunkX = chunk.getX();
+    packet.mChunkZ = chunk.getZ();
+    packet.mDimension = dimension;
+    packet.mCachingEnabled = false;
+    packet.mSubChunksLength = 0;
+    packet.mRequestSubChunks = true;
+    packet.mSubChunkLimit = chunk.getNetworkSubChunkCount();
+    packet.mData = chunk.encodeNetworkAnchor();
+
+    BinaryStream stream;
+    packet.writeWithHeader(stream, context);
+    return stream.getBuffer();
+}
+
 std::string ChunkStreamHandler::writeChunkPacket(int32_t chunkX, int32_t chunkZ, int32_t dimension, uint32_t subChunks,
                                                  std::string data, const PacketCodecContext &context) {
     LevelChunkPacket chunk;
@@ -613,7 +644,7 @@ namespace {
         // The chunks left to the client go back through the decision with the rest of the queue.
         state.mClientBuilt.clear();
         state.mClientBuiltCursor = 0;
-        updateChunkSendingQueue(state, player);
+        updateChunkSendingQueue(state, player, owner.getLevelFor(player));
     }
 
     // Chunks left to the client are sent once the server holds them for another reason, like the publisher
@@ -725,7 +756,7 @@ void ChunkStreamHandler::tick(ServerNetworkHandler &owner, ServerPlayer &player)
                                  state.mComparatorChunkZ);
             removeOutOfRadiusChunks(state, owner, player);
             pruneQueueOutOfRadius(state, state.mReadyToSend, owner.getLevelFor(player), player.getRuntimeId());
-            updateChunkSendingQueue(state, player);
+            updateChunkSendingQueue(state, player, owner.getLevelFor(player));
         }
     }
 
@@ -771,7 +802,7 @@ void ChunkStreamHandler::handleTeleport(ServerNetworkHandler &owner, ServerPlaye
     removeOutOfRadiusChunks(state, owner, player);
 
     pruneQueueOutOfRadius(state, state.mReadyToSend, owner.getLevelFor(player), player.getRuntimeId());
-    updateChunkSendingQueue(state, player);
+    updateChunkSendingQueue(state, player, owner.getLevelFor(player));
 
     state.mDestinationPriorityUntil =
             player.getSentChunks().size() < SPAWN_CHUNK_COUNT
@@ -808,5 +839,5 @@ void ChunkStreamHandler::handleViewDistanceChange(ServerNetworkHandler &owner, S
     removeOutOfRadiusChunks(state, owner, player);
     pruneQueueOutOfRadius(state, state.mSendQueue, owner.getLevelFor(player), player.getRuntimeId());
     pruneQueueOutOfRadius(state, state.mReadyToSend, owner.getLevelFor(player), player.getRuntimeId());
-    updateChunkSendingQueue(state, player);
+    updateChunkSendingQueue(state, player, owner.getLevelFor(player));
 }

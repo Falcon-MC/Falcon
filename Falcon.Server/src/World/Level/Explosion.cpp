@@ -1,6 +1,7 @@
 #include "World/Level/Explosion.h"
 
 #include "Core/Threading/CpuCount.h"
+#include "Core/Threading/ThreadName.h"
 
 #include "World/Actor/ActorClassRegistry.h"
 #include "World/Actor/DamageCause.h"
@@ -300,6 +301,7 @@ namespace {
             mActive.store(helpers, std::memory_order_relaxed);
             for (unsigned index = 0; index < helpers; ++index)
                 mThreads.emplace_back([this, index] {
+                    falcon::setCurrentThreadName(("Falcon-Expl-" + std::to_string(index)).c_str());
 #ifdef __APPLE__
                     // a share held by a thread pushed off its core stalls the tick: these rank with the
                     // threads a user is waiting on, above background work
@@ -1070,7 +1072,7 @@ void Explosion::_destroyBlocks() {
 
         const bool keepsContents = (kind->second & KEEPS_CONTENTS) != 0;
         BlockActionHandler::destroyBlock(mOwner, mLevel, position, state, keepsContents || nextDouble() * 100.0 < yield,
-                                         noTool, mSourceActor);
+                                         noTool, mSourceActor, nullptr, nullptr, false);
         mDestroyed.push_back(position);
         mOwner.getScriptEngine().onBlockExplode(mLevel, position, state, mSourceActor);
     }
@@ -1966,6 +1968,7 @@ namespace {
             const unsigned helpers = cores > 1 ? std::min(cores - 1, 15u) : 0;
             for (unsigned index = 0; index < helpers; ++index)
                 mThreads.emplace_back([this, index] {
+                    falcon::setCurrentThreadName(("Falcon-Expl-" + std::to_string(index)).c_str());
 #ifdef __APPLE__
                     // short bursts the tick waits on: they rank above background work, as the tick thread does
                     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
