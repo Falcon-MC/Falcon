@@ -1,6 +1,7 @@
 #include "Network/Acme/AcmeManager.h"
 
 #include "Core/Debug/BedrockLog.h"
+#include "Core/Threading/ThreadName.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -302,6 +303,7 @@ namespace acme {
     }
 
     void Manager::_run() {
+        falcon::setCurrentThreadName("Falcon-Acme");
         std::unique_lock<std::mutex> lock(mMutex);
         while (!mStopping.load()) {
             const int64_t remaining = mNextAttempt - now();

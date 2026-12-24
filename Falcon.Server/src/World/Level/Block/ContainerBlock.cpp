@@ -732,6 +732,8 @@ void ContainerBlock::onBroken(ServerNetworkHandler &owner, Level &level, const V
     if (definition == nullptr)
         return;
 
+    owner.closeContainersAt(level, position);
+
     if (definition->mDropsContentsOnBreak) {
         ContainerBlockActor *actor = level.getBlockActors().find<ContainerBlockActor>(position);
         if (actor != nullptr) {

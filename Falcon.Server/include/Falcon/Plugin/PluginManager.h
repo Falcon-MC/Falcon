@@ -147,6 +147,15 @@ private:
 
     void _disable(LoadedPlugin &plugin);
 
+    // one more grace wait after the scheduler gave up; false: a job is still running inside the plugin
+    bool _awaitStuckJobs(LoadedPlugin &plugin);
+
+    // keep a plugin whose teardown was abandoned with a running job alive forever
+    void _detain(LoadedPlugin &plugin);
+
+    // move plugins marked detained out of mPlugins/mRetired into the leak-on-exit store
+    void _purgeDetained();
+
     void _closeWindows(LoadedPlugin &plugin);
     void _dispatchPluginState(FalconEventType type, LoadedPlugin &plugin);
 

@@ -1033,12 +1033,18 @@ void BlockActionHandler::startBreakingBlock(ServerNetworkHandler &owner, ServerP
         owner.getEventBus().after().mPlayerStartBreakingBlock.emit(event);
     }
 
-    owner.broadcastLevelEvent(level, LevelEventPacket::Event::BlockStartBreak,
-                              Vector3f((float) position.x + 0.5f, (float) position.y + 0.5f, (float) position.z + 0.5f),
-                              breakSpeedEventData(breakSpeed));
+    const Vector3f center((float) position.x + 0.5f, (float) position.y + 0.5f, (float) position.z + 0.5f);
 
-    if (creative)
-        completeBreakingBlock(owner, player, position);
+    // creative breaks in one hit: the game sends no start/stop break events, only the swing and the break
+    if (creative) {
+        player.stopBreakingBlock();
+        broadcastArmSwing(owner, player, center);
+        breakBlock(owner, player, position);
+        return;
+    }
+
+    owner.broadcastLevelEvent(level, LevelEventPacket::Event::BlockStartBreak, center,
+                              breakSpeedEventData(breakSpeed));
 }
 
 void BlockActionHandler::continueBreakingBlock(ServerNetworkHandler &owner, ServerPlayer &player) {

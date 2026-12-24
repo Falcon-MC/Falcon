@@ -13,6 +13,7 @@
 #include "World/Inventory/BundleInventory.h"
 #include "World/Inventory/ItemStackRequestHandler.h"
 #include "World/Inventory/PlayerInventory.h"
+#include "World/Inventory/TemporaryContainer.h"
 #include "World/Item/ItemData.h"
 #include "World/Item/MapItem.h"
 #include "World/Item/PackShooter.h"
@@ -426,21 +427,17 @@ namespace {
                && left.mDamage == right.mDamage && left.mTag == right.mTag;
     }
 
-    // after the request: each slot it changed is an event for the container's scripts, then the other viewers'
-    // screens follow
+    // after the request: each slot it changed is an event for the container's scripts; the viewers'
+    // screens follow from the end-of-tick dirty flush
     void emitVirtualContainerChanges(ServerNetworkHandler &owner, ServerPlayer &player,
                                      const std::shared_ptr<VirtualContainer> &container,
                                      const std::vector<ItemStack> &before) {
-        bool changed = false;
         for (int slot = 0; slot < container->getContainerSize() && (size_t) slot < before.size(); ++slot) {
             const ItemStack after = container->getContainerItem(slot);
             if (sameStack(after, before[(size_t) slot]))
                 continue;
-            changed = true;
             owner.getScriptEngine().onVirtualContainerItemChange(player, container, slot, before[(size_t) slot], after);
         }
-        if (changed)
-            owner.refreshVirtualContainerViewers(*container, &player);
     }
 }
 
@@ -660,21 +657,48 @@ void InventoryHandler::handleItemStackRequest(ServerNetworkHandler &owner, const
         MerchantOffers *tradeOffers = trader == nullptr ? nullptr : trader->getEconomy().getOffers(owner, *trader);
         if (tradeOffers != nullptr)
             tradeOffers->mUnlockedTier = trader->getEconomy().getTier();
-        ItemStackResponseEntry entry = ItemStackRequestHandler::execute(
-                inventory, request, owner.getCreativeItems(), owner.getRecipeOutputs(), owner.getRecipeSourceIndices(),
-                player.getInventoryManager().isCraftingTableOpen(), player.getInventoryManager().isFurnaceOpen(),
-                enchantingOpen ? nullptr : player.getInventoryManager().getContainer(), &droppedItems,
-                &owner.getCodecContext(), &bundles,
-                player.getExperience().getXpLevel(), creativeMode, &enchantLevelsConsumed, anvilOpen,
-                &anvilLevelsConsumed, &anvilUsed, cartographyOpen ? &cartographyMaps : nullptr, &cartographyLock,
-                stonecutterOpen ? &owner.getStonecutterRecipeIndices() : nullptr, &craftedRecipeItem, tradeOffers,
-                &trade, smithingOpen ? &owner.getCachedCraftingData() : nullptr,
-                player.getCodec() ? player.getCodec()->getProtocolVersion() : 0,
-                grindstoneOpen && !leftGrindstone && gameType != (int32_t) GameType::Spectator, &grindstoneXpCost,
-                beacon == nullptr ? -1 : beacon->getLevels(), &beaconChoice,
-                loomOpen && !leftLoom && gameType != (int32_t) GameType::Spectator,
-                cartographyOpen ? nullptr : &cartographyMaps, &cartographyExpansion, &player, &owner.getEventBus(),
-                chemistryTable, &labTableCombine, hasOffhandParity(owner, player));
+        ItemStackRequestContext requestContext;
+        requestContext.mInventory = &inventory;
+        requestContext.mCreativeItems = &owner.getCreativeItems();
+        requestContext.mRecipeOutputs = &owner.getRecipeOutputs();
+        requestContext.mRecipeSourceIndices = &owner.getRecipeSourceIndices();
+        requestContext.mCraftingTableOpen = manager.isCraftingTableOpen();
+        requestContext.mFurnaceOpen = manager.isFurnaceOpen();
+        requestContext.mOpenContainer = enchantingOpen ? nullptr : manager.getContainer();
+        requestContext.mOutDroppedItems = &droppedItems;
+        requestContext.mCodecContext = &owner.getCodecContext();
+        requestContext.mOutBundles = &bundles;
+        requestContext.mPlayerXpLevel = player.getExperience().getXpLevel();
+        requestContext.mCreativeMode = creativeMode;
+        requestContext.mOutEnchantLevelsConsumed = &enchantLevelsConsumed;
+        requestContext.mAnvilOpen = anvilOpen;
+        requestContext.mOutAnvilLevelsConsumed = &anvilLevelsConsumed;
+        requestContext.mOutAnvilUsed = &anvilUsed;
+        requestContext.mCartographyMaps = cartographyOpen ? &cartographyMaps : nullptr;
+        requestContext.mOutCartographyLock = &cartographyLock;
+        requestContext.mStonecutterRecipes = stonecutterOpen ? &owner.getStonecutterRecipeIndices() : nullptr;
+        requestContext.mOutCraftedRecipeItem = &craftedRecipeItem;
+        requestContext.mTradeOffers = tradeOffers;
+        requestContext.mOutTrade = &trade;
+        requestContext.mSmithingRecipes = smithingOpen ? &owner.getCachedCraftingData() : nullptr;
+        requestContext.mClientProtocol = player.getCodec() ? player.getCodec()->getProtocolVersion() : 0;
+        requestContext.mGrindstoneOpen = grindstoneOpen && !leftGrindstone && gameType != (int32_t) GameType::Spectator;
+        requestContext.mOutGrindstoneXpCost = &grindstoneXpCost;
+        requestContext.mBeaconLevels = beacon == nullptr ? -1 : beacon->getLevels();
+        requestContext.mOutBeacon = &beaconChoice;
+        requestContext.mLoomOpen = loomOpen && !leftLoom && gameType != (int32_t) GameType::Spectator;
+        requestContext.mCraftingMaps = cartographyOpen ? nullptr : &cartographyMaps;
+        requestContext.mOutCartographyExpansion = &cartographyExpansion;
+        requestContext.mEventPlayer = &player;
+        requestContext.mEventBus = &owner.getEventBus();
+        requestContext.mChemistryTable = chemistryTable;
+        requestContext.mOutLabTableCombine = &labTableCombine;
+        requestContext.mOffhandParity = hasOffhandParity(owner, player);
+        const bool synced = manager.isOpenContainerSynced();
+        ItemStackResponseEntry entry = ItemStackRequestHandler::execute(requestContext, request);
+        // the response tells this player what their request changed: only the other viewers get the content again
+        if (synced)
+            manager.markOpenContainerSynced();
 
         if (entry.mResult == ItemStackRequestHandler::RESULT_OK && labTableCombine.mCombined)
             ChemistryTableBlock::react(owner, level, manager.getContainerPosition(), labTableCombine.mReaction);
@@ -823,10 +847,6 @@ void InventoryHandler::handleItemStackRequest(ServerNetworkHandler &owner, const
     if (mount != nullptr)
         mount->onEquippableItemsChanged(owner, mountEquipment, &player);
 
-    if (player.getInventoryManager().getContainerActorId() != -1)
-        owner.refreshEntityContainerViewers(player.getInventoryManager().getContainerActorId(), &player);
-    else if (player.getInventoryManager().isContainerOpen())
-        owner.refreshContainerViewers(player.getInventoryManager().getContainerPosition(), &player);
     if (virtualContainer != nullptr)
         emitVirtualContainerChanges(owner, player, virtualContainer, virtualBefore);
 
@@ -841,11 +861,8 @@ void InventoryHandler::handleItemStackRequest(ServerNetworkHandler &owner, const
         manager.syncGrindstoneInputs();
         manager.syncLoomInputs();
     }
-    if (!leftContainer && (needsResync || renumberedBundles)) {
-        manager.refreshOpenContainer(manager.getContainerPosition());
-        manager.refreshEntityContainer(manager.getContainerActorId());
-        manager.refreshVirtualContainer();
-    }
+    if (!leftContainer && (needsResync || renumberedBundles))
+        manager.sendOpenContainer();
     if (renumberedBundles)
         manager.syncBundles();
 }
@@ -1083,6 +1100,14 @@ void InventoryHandler::handleTransaction(ServerNetworkHandler &owner, ServerPlay
             player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, sourceSlot);
             return;
         }
+
+        // a hook may have swapped or shrunk the slot: re-resolve it, dropping the stale stack would dupe
+        item = inventory.resolveSlot(ContainerSlotType::Inventory, sourceSlot);
+        if (item == nullptr || item->isAir() || item->mDefinition != thrown.mDefinition
+            || item->mCount < droppedCount) {
+            player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, sourceSlot);
+            return;
+        }
     }
 
     // a drop interrupts the meal or the draw, whatever is dropped
@@ -1152,77 +1177,8 @@ void InventoryHandler::handleContainerClose(ServerPlayer &player, const Containe
 
 void InventoryHandler::resetInventory(ServerNetworkHandler &owner, ServerPlayer &player) {
     PlayerInventory &inventory = player.getInventory();
-    std::vector<ItemStack> returned;
-
-    for (int slot = 0; slot < PlayerInventory::CRAFTING_SIZE; ++slot) {
-        if (!inventory.getCraftingItem(slot).isAir())
-            returned.push_back(inventory.getCraftingItem(slot));
-        inventory.setCraftingItem(slot, ItemStack::air());
-    }
-
-    for (int slot = 0; slot < PlayerInventory::CRAFTING_TABLE_SIZE; ++slot) {
-        if (!inventory.getCraftingTableItem(slot).isAir())
-            returned.push_back(inventory.getCraftingTableItem(slot));
-        inventory.setCraftingTableItem(slot, ItemStack::air());
-    }
-
-    for (ItemStack &item: inventory.takeChemistryItems())
-        returned.push_back(std::move(item));
-
-    // the anvil keeps nothing: leaving with it open returns the input and material
-    for (int slot = 0; slot < PlayerInventory::ANVIL_SIZE; ++slot) {
-        if (!inventory.getAnvilItem(slot).isAir())
-            returned.push_back(inventory.getAnvilItem(slot));
-        inventory.setAnvilItem(slot, ItemStack::air());
-    }
-
-    for (int slot = 0; slot < PlayerInventory::CARTOGRAPHY_SIZE; ++slot) {
-        if (!inventory.getCartographyItem(slot).isAir())
-            returned.push_back(inventory.getCartographyItem(slot));
-        inventory.setCartographyItem(slot, ItemStack::air());
-    }
-
-    for (int index = 0; index < PlayerInventory::SMITHING_SIZE; ++index) {
-        const ItemStack &item = inventory.getSmithingItem(index);
-        if (!item.isAir())
-            returned.push_back(item);
-        inventory.setSmithingItem(index, ItemStack::air());
-    }
-
-    for (int index = 0; index < PlayerInventory::GRINDSTONE_SIZE; ++index) {
-        const ItemStack &item = inventory.getGrindstoneItem(index);
-        if (!item.isAir())
-            returned.push_back(item);
-        inventory.setGrindstoneItem(index, ItemStack::air());
-    }
-
-    for (int index = 0; index < PlayerInventory::LOOM_SIZE; ++index) {
-        const ItemStack &item = inventory.getLoomItem(index);
-        if (!item.isAir())
-            returned.push_back(item);
-        inventory.setLoomItem(index, ItemStack::air());
-    }
-
-    if (!inventory.getStonecutterInput().isAir())
-        returned.push_back(inventory.getStonecutterInput());
-    inventory.setStonecutterInput(ItemStack::air());
-
-    if (!inventory.getBeaconPayment().isAir())
-        returned.push_back(inventory.getBeaconPayment());
-    inventory.setBeaconPayment(ItemStack::air());
-
-    if (!inventory.getCursor().isAir())
-        returned.push_back(inventory.getCursor());
-    inventory.setCursor(ItemStack::air());
-
-    for (const ContainerSlotType type: {ContainerSlotType::EnchantingInput, ContainerSlotType::EnchantingMaterial}) {
-        ItemStack *slot = inventory.resolveSlot(type, 0);
-        if (slot == nullptr || slot->isAir())
-            continue;
-
-        returned.push_back(*slot);
-        *slot = ItemStack::air();
-    }
+    std::vector<ItemStack> returned =
+            TemporaryContainer::takeAll(inventory, TemporaryContainer::Scope::PlayerLeft);
 
     for (ItemStack &item: returned) {
         returnToInventory(player, item);

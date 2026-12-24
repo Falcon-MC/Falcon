@@ -53,7 +53,6 @@ namespace {
             return 0;
 
         container->setContainerItem((int) slot, std::move(value));
-        owner().refreshContainerViewers(toVector3i(position));
         return 1;
     }
 
