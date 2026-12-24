@@ -6,7 +6,10 @@
 
 #include "World/Actor/DynamicPropertyStore.h"
 #include "World/Actor/ActorClassRegistry.h"
+#include "World/Actor/DamageCause.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
+#include "World/Actor/Definition/KnockbackRules.h"
+#include "World/Actor/Player/ArmorProtection.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Projectile/ProjectileActor.h"
 #include "World/Level/Block/Inventory/EnderChestInventoryStore.h"
@@ -27,6 +30,7 @@
 #include "Protocol/Packets/SetHudPacket.h"
 #include "Protocol/Packets/UpdateClientInputLocksPacket.h"
 #include "Protocol/Packets/ActorEventPacket.h"
+#include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Protocol/Packets/PlaySoundPacket.h"
 #include "Protocol/Packets/PlayerStartItemCooldownPacket.h"
 #include "Protocol/Packets/SetActorMotionPacket.h"
@@ -123,7 +127,7 @@ namespace {
     constexpr float FACING_MIN_DISTANCE = 1.0e-4f;
     constexpr float SPIN_ATTACK_DAMAGE = 8.0f;
     constexpr float SPIN_ATTACK_REACH = 1.0f;
-    constexpr int ATTACK_COOLDOWN_TICKS = 10;
+    constexpr float KNOCKBACK_PER_ENCHANTMENT_LEVEL = 1.15f;
 
     void broadcastEvent(ServerNetworkHandler &owner, const Actor &actor, EntityEventType eventType) {
         ActorEventPacket packet;
@@ -145,45 +149,37 @@ namespace {
         owner.sendToActorViewers(actor, packet, true);
     }
 
-    void sendMotion(ServerNetworkHandler &owner, const ServerPlayer &player) {
-        SetActorMotionPacket packet;
-        packet.mRuntimeActorId = player.getRuntimeId();
-        packet.mMotion = player.getMotion();
-        packet.mTick = (uint64_t) owner.getCurrentTick();
+    // sprinting pushes as one level of the enchantment would
+    float knockbackLevelOf(const ServerPlayer &attacker, const ItemStack &weapon) {
+        return KNOCKBACK_PER_ENCHANTMENT_LEVEL * (float) ItemEnchantments::getLevel(weapon, EnchantmentIds::KNOCKBACK)
+               + (attacker.getFlags().get(ActorFlag::Sprinting) ? 1.0f : 0.0f);
+    }
+}
 
-        owner.sendToActorViewers(player, packet, true);
+void ServerPlayer::wearArmor(ServerNetworkHandler &owner, float amount, const ActorDamageSource &source) {
+    if (!DamageCause::isReducedByArmor(source))
+        return;
+
+    bool changed = false;
+    for (int slot = 0; slot < PlayerInventory::ARMOR_SIZE; ++slot) {
+        ItemStack armor = getInventory().getArmor(slot);
+        if (!ArmorProtection::isWornBy(armor, source))
+            continue;
+
+        const bool head = slot == PlayerInventory::ARMOR_HEAD && DamageCause::fallsOnHead(source);
+        const int wear = ArmorProtection::wearOf(amount) + (head ? ArmorProtection::helmetWearOf(amount) : 0);
+        if (!ItemDurability::apply(this, armor, wear))
+            continue;
+
+        if (armor.isAir())
+            owner.playLevelSound(owner.getLevelFor(*this), LevelSoundEvent::BREAK, getPosition(), "minecraft:player");
+        getInventory().setArmor(slot, std::move(armor));
+        changed = true;
     }
 
-    void damageArmor(ServerNetworkHandler &owner, ServerPlayer &victim, float baseDamage) {
-        const int durability = std::max(1, (int) std::floor(baseDamage / 4.0f));
-        bool changed = false;
-        PlayerInventory &inventory = victim.getInventory();
-        for (int slot = 0; slot < PlayerInventory::ARMOR_SIZE; ++slot) {
-            ItemStack armor = inventory.getArmor(slot);
-            if (armor.isAir() || !ItemDurability::apply(&victim, armor, durability))
-                continue;
-            inventory.setArmor(slot, std::move(armor));
-            changed = true;
-        }
-
-        if (changed) {
-            victim.getInventoryManager().syncContents(InventoryManager::InventoryId::Armor);
-            InventoryHandler::sendArmorContent(owner, victim);
-        }
-    }
-
-    void damageHeldItem(ServerPlayer &attacker) {
-        if (attacker.isCreative())
-            return;
-
-        PlayerInventory &inventory = attacker.getInventory();
-        const int slot = inventory.getSelectedSlot();
-        ItemStack held = inventory.getItemInHand();
-        if (!ItemDurability::apply(&attacker, held, 1))
-            return;
-
-        inventory.setItem(slot, std::move(held));
-        attacker.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, slot);
+    if (changed) {
+        getInventoryManager().syncContents(InventoryManager::InventoryId::Armor);
+        InventoryHandler::sendArmorContent(owner, *this);
     }
 }
 
@@ -208,6 +204,13 @@ float ServerPlayer::getArmorKnockbackResistance() const {
     for (int slot = 0; slot < PlayerInventory::ARMOR_SIZE; ++slot)
         resistance += ItemProperties::getArmorKnockbackResistance(getInventory().getArmor(slot));
     return resistance;
+}
+
+int ServerPlayer::getArmorFireProtection() const {
+    int levels = 0;
+    for (int slot = 0; slot < PlayerInventory::ARMOR_SIZE; ++slot)
+        levels += ItemEnchantments::getLevel(getInventory().getArmor(slot), EnchantmentIds::FIRE_PROTECTION);
+    return levels;
 }
 
 const std::vector<ActorPropertyDescription> *ServerPlayer::getPropertySchema() {
@@ -269,13 +272,8 @@ std::string ServerPlayer::localize(const std::string &key, const std::vector<std
     return Localization::getInstance().translate(mLocale, key, parameters);
 }
 
-float ServerPlayer::_applyAttackerModifiers(float baseDamage, float damage) const {
-    if (const MobEffectInstance *strength = getEffect(MobEffectId::Strength))
-        damage += baseDamage * 0.3f * (float) strength->level();
-    if (const MobEffectInstance *weakness = getEffect(MobEffectId::Weakness))
-        damage -= baseDamage * 0.2f * (float) weakness->level();
-    damage = std::max(0.0f, damage);
-
+float ServerPlayer::_applyAttackerModifiers(float damage) const {
+    damage = applyAttackEffects(damage);
     if (_isCriticalHit())
         damage += damage * 0.5f;
 
@@ -412,13 +410,11 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
             const Item *weaponType = weapon.isAir() || weapon.mDefinition == nullptr
                                              ? nullptr
                                              : VanillaItems::fromIdentifier(weapon.mDefinition->getIdentifier());
-            const float baseDamage = weaponBaseDamage(weapon, weaponData);
-            float attackDamage = baseDamage;
+            float attackDamage = weaponBaseDamage(weapon, weaponData);
             if (weaponType != nullptr)
                 attackDamage = std::max(0.0f, attackDamage + weaponType->getAttackDamageBonus(weapon, *this));
 
-            attackDamage = _applyAttackerModifiers(baseDamage,
-                                                   attackDamage + target.getMeleeEnchantmentBonus(weapon));
+            attackDamage = _applyAttackerModifiers(attackDamage + target.getMeleeEnchantmentBonus(weapon));
 
             const bool critical = _isCriticalHit();
             const bool magic = target.getMeleeEnchantmentBonus(weapon) > 0.0f;
@@ -427,7 +423,8 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
             owner.damageActor(
                     target, attackDamage,
                     ActorDamageSource::attack("death.attack.player", target.getName(), *this, getName(), getPosition())
-                            .withArmorEfficiency(armorEfficiency));
+                            .withArmorEfficiency(armorEfficiency)
+                            .withKnockbackLevel(knockbackLevelOf(*this, weapon)));
             const bool hurt = target.getHealth() < healthBefore;
             if (hurt && critical)
                 broadcastAnimation(owner, target, AnimatePacket::Action::CriticalHit);
@@ -478,22 +475,21 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
     const Item *heldType = held.isAir() || held.mDefinition == nullptr
                                    ? nullptr
                                    : VanillaItems::fromIdentifier(held.mDefinition->getIdentifier());
-    const float baseDamage = weaponBaseDamage(held, data);
-    float damage = baseDamage;
+    float damage = weaponBaseDamage(held, data);
 
     if (heldType != nullptr)
         damage = std::max(0.0f, damage + heldType->getAttackDamageBonus(held, *this));
 
-    damage = _applyAttackerModifiers(baseDamage, damage + victim->getMeleeEnchantmentBonus(held));
+    damage = _applyAttackerModifiers(damage + victim->getMeleeEnchantmentBonus(held));
 
     const bool axe = data != nullptr && data->mToolType == ToolType::Axe;
-    const bool coldTarget = victim->getAttackTime() <= 0;
     const float effectiveDamage = victim->getNoDamageTicks() > 0 ? damage - victim->getLastDamageAmount() : damage;
     const float armorEfficiency = heldType == nullptr ? 1.0f : heldType->getArmorEfficiency(held);
     const ActorDamageSource source = ActorDamageSource::attack("death.attack.player", victim->getName(), *this,
                                                                getName(), getPosition())
                                              .disablingShield(axe)
-                                             .withArmorEfficiency(armorEfficiency);
+                                             .withArmorEfficiency(armorEfficiency)
+                                             .withKnockbackLevel(knockbackLevelOf(*this, held));
 
     const DamageResult result = owner.hurt(*victim, damage, source);
     if (result == DamageResult::Ignored)
@@ -517,54 +513,11 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
     if (victim->isDead())
         return true;
 
-    if (coldTarget)
-        victim->setAttackTime(ATTACK_COOLDOWN_TICKS);
-
-    if (coldTarget) {
-        victim->knockBack(delta.x, delta.z, 0.4f);
-        const int knockback = ItemEnchantments::getLevel(held, EnchantmentIds::KNOCKBACK);
-        if (knockback > 0)
-            victim->knockBack(delta.x, delta.z, 0.5f * (float) knockback);
-        sendMotion(owner, *victim);
-    }
-
-    const int fireAspect = ItemEnchantments::getLevel(held, EnchantmentIds::FIRE_ASPECT);
     const bool wasOnFire = victim->isOnFire();
-    if (fireAspect > 0 && !victim->hasEffect(MobEffectId::FireResistance))
-        victim->setFireTicks(std::max(victim->getFireTicks(), fireAspect * 4 * 20));
+    victim->onMeleeEnchantmentHit(held);
     if (wasOnFire != victim->isOnFire())
         owner._sendEntityData(*victim);
 
-    // a hit a worn item absorbed never reaches the armor: nothing wears and thorns stay still
-    const bool reachedArmor = result != DamageResult::Absorbed;
-    if (reachedArmor)
-        damageArmor(owner, *victim, effectiveDamage);
-
-    int thornsDamage = 0;
-    for (int slot = 0; reachedArmor && slot < PlayerInventory::ARMOR_SIZE; ++slot) {
-        ItemStack armor = victim->getInventory().getArmor(slot);
-        const int thorns = ItemEnchantments::getLevel(armor, EnchantmentIds::THORNS);
-        if (thorns <= 0)
-            continue;
-
-        int itemDamage = 1;
-        if ((std::rand() % 100) < std::min(100, thorns * 15)) {
-            itemDamage = 3;
-            thornsDamage += thorns > 10 ? thorns - 10 : 1 + std::rand() % 4;
-        }
-        if (ItemDurability::apply(victim, armor, itemDamage))
-            victim->getInventory().setArmor(slot, std::move(armor));
-    }
-    if (thornsDamage > 0) {
-        ActorDamageSource thornsSource = ActorDamageSource::environment("death.attack.thorns", getName());
-        thornsSource.mDeathMessageParameters.push_back(victim->getName());
-        thornsSource.mAttacker = victim;
-        owner.hurt(*this, (float) thornsDamage, thornsSource.withoutArmor().withoutCooldown());
-    }
-    victim->getInventoryManager().syncContents(InventoryManager::InventoryId::Armor);
-    InventoryHandler::sendArmorContent(owner, *victim);
-
-    damageHeldItem(*this);
     exhaust(0.1f);
     owner._sendAttributes(*this);
 
@@ -582,7 +535,7 @@ namespace {
     const int32_t SHIELD_ATTACK_REENABLE_TICKS = 6;
     const int32_t SHIELD_DISABLE_TICKS = 100;
     const float SHIELD_MIN_DURABILITY_DAMAGE = 3.0f;
-    const float SHIELD_KNOCKBACK = 0.4f;
+    const KnockbackPreset SHIELD_KNOCKBACK{0.6f, 0.6f, 0.4f, 0.5f};
 
     bool isShield(const ItemStack &item) {
         return !item.isAir() && item.mDefinition != nullptr && item.mDefinition->getIdentifier() == SHIELD;
@@ -745,8 +698,7 @@ void ServerPlayer::tickSpinAttack(ServerNetworkHandler &owner) {
         if (reaches(target.getPosition(), size.mWidth, size.mHeight))
             owner.damageActor(
                     target, SPIN_ATTACK_DAMAGE,
-                    ActorDamageSource::attack("death.attack.player", target.getName(), *this, getName(), position)
-                            .withoutArmor());
+                    ActorDamageSource::attack("death.attack.player", target.getName(), *this, getName(), position));
     }
 
     for (auto &entry: owner.getPlayers()) {
@@ -759,9 +711,7 @@ void ServerPlayer::tickSpinAttack(ServerNetworkHandler &owner) {
 
         if (reaches(target.getPosition(), target.getBodyWidth(), target.getBodyHeight()))
             owner.hurt(target, SPIN_ATTACK_DAMAGE,
-                       ActorDamageSource::attack("death.attack.player", target.getName(), *this, getName(), position)
-                               .withoutArmor()
-                               .withoutCooldown());
+                       ActorDamageSource::attack("death.attack.player", target.getName(), *this, getName(), position));
     }
 
     --mSpinAttackTicks;

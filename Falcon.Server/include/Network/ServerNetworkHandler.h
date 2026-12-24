@@ -602,6 +602,12 @@ public:
 
     void knockBack(Actor &actor, float deltaX, float deltaZ, const KnockbackPreset &preset);
 
+    // the push of a hit, by the knockback rules of whoever or whatever dealt it
+    void knockBackFrom(Actor &victim, const ActorDamageSource &source, float damage);
+
+    // the thorns of the armor worn, back on whoever struck
+    void strikeThorns(Actor &victim, const ActorDamageSource &source);
+
     void pushFrom(Actor &actor, const Vector3f &origin, float strength, float lift);
 
     void playActorAnimation(ServerActor &actor, const std::string &animation);

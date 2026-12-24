@@ -2,6 +2,7 @@
 
 #include "World/Actor/Component/ActorOwnerComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
+#include "World/Actor/Component/ActorIsKnockedBackOnDeathFlagComponent.h"
 #include "World/Actor/Component/ActorLimitedLifetimeComponent.h"
 #include "World/Actor/Component/BlockMovementSlowdownMultiplierComponent.h"
 #include "World/Actor/Component/DeathTickingComponent.h"
@@ -36,8 +37,11 @@
 #include <map>
 
 namespace {
-    // the game lifts a knocked back mob by 1.2 times the vertical power; players take another path there
+    // the game lifts a knocked back actor by 1.2 times the vertical power
     const float VERTICAL_KNOCKBACK_FACTOR = 1.2f;
+    const float DEFAULT_KNOCKBACK_SLOWDOWN = 0.5f;
+    const float FIRE_PROTECTION_SHARE = 0.15f;
+    const int32_t FIRE_ASPECT_SECONDS = 4;
     const char *const UNDEAD_ACTORS[] = {"minecraft:bogged",
                                          "minecraft:drowned",
                                          "minecraft:husk",
@@ -159,6 +163,13 @@ void Actor::setFireTicks(int fireTicks) {
     getFlags().set(ActorFlag::OnFire, ticks > 0);
 }
 
+void Actor::burnFor(int seconds) {
+    const float share = std::max(0.0f, 1.0f - FIRE_PROTECTION_SHARE * (float) getArmorFireProtection());
+    const int ticks = (int) std::lround((float) (seconds * 20) * share);
+    if (ticks > getFireTicks())
+        setFireTicks(ticks);
+}
+
 void Actor::extinguish() {
     mRegistry->remove<OnFireComponent>(mEntity);
     getFlags().set(ActorFlag::OnFire, false);
@@ -186,6 +197,8 @@ bool Actor::isDead() const {
 
 void Actor::setDead(bool isDead) {
     setFlagComponent<IsDeadFlagComponent>(*mRegistry, mEntity, isDead);
+    if (!isDead)
+        mRegistry->remove<ActorIsKnockedBackOnDeathFlagComponent>(mEntity);
 }
 
 bool Actor::isHandledBySculkCatalyst() const {
@@ -305,7 +318,8 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
         destination.emplace<FallDistanceComponent>(entity, *mFallDistance);
         destination.emplace<MobHurtTimeComponent>(entity, *mHurtTimeComponent);
         destination.emplace<PortalCooldownDurationComponent>(entity, *mPortalCooldown);
-        copyKinds<IsDeadFlagComponent, WasHandledBySculkCatalystFlagComponent>(source, mEntity, destination, entity);
+        copyKinds<IsDeadFlagComponent, WasHandledBySculkCatalystFlagComponent,
+                  ActorIsKnockedBackOnDeathFlagComponent>(source, mEntity, destination, entity);
         copyComponent<OnFireComponent>(source, mEntity, destination, entity);
         copyComponent<BlockMovementSlowdownMultiplierComponent>(source, mEntity, destination, entity);
         destination.emplace<AABBShapeComponent>(entity, size);
@@ -547,46 +561,34 @@ void Actor::tickCombat(int tickDiff) {
         return;
 
     clearKnockbackOverride();
-    mNoDamageTicks = std::max(0, mNoDamageTicks - tickDiff);
     mHurtTimeComponent->mHurtTime = std::max(0, mHurtTimeComponent->mHurtTime - tickDiff);
-    if (mNoDamageTicks == 0)
+    if (mHurtTimeComponent->mHurtTime == 0)
         mLastDamageAmount = 0.0f;
 }
 
 void Actor::knockBack(float x, float z, float force, float verticalLimit) {
-    if (mKnockbackOverride) {
-        if (mKnockbackOverrideUsed)
-            return;
-        mKnockbackOverrideUsed = true;
-        force = mKnockbackHorizontal;
-        verticalLimit = mKnockbackVertical;
-    }
-    const float length = std::sqrt(x * x + z * z);
-    if (length <= 0.0f || force <= 0.0f)
-        return;
+    knockBack(x, z, force, force, verticalLimit, DEFAULT_KNOCKBACK_SLOWDOWN);
+}
 
-    // a negative resistance pushes harder
-    const float resistance = getAttributes().get("minecraft:knockback_resistance") + getArmorKnockbackResistance();
-    const float base = force * std::max(1.0f - resistance, 0.0f);
-    if (base <= 0.0f)
-        return;
-
-    const float inverse = 1.0f / length;
-    Vector3f motion = getMotion();
-    motion.x = motion.x * 0.5f + x * inverse * base;
-    const float lift = isPlayer() ? base : base * VERTICAL_KNOCKBACK_FACTOR;
-    motion.y = std::min(motion.y * 0.5f + lift, verticalLimit);
-    motion.z = motion.z * 0.5f + z * inverse * base;
-    setMotion(motion);
-    if (isPlayer())
-        static_cast<ServerPlayer *>(this)->scheduleKnockback(motion);
+bool Actor::isKnockedBackOnDeath() const {
+    return mRegistry->all_of<ActorIsKnockedBackOnDeathFlagComponent>(mEntity);
 }
 
 void Actor::knockBack(float x, float z, float horizontalPower, float verticalPower, float verticalCap,
                       float slowdownScale) {
+    if (mKnockbackOverride) {
+        if (mKnockbackOverrideUsed)
+            return;
+        mKnockbackOverrideUsed = true;
+        horizontalPower = mKnockbackHorizontal;
+        verticalPower = mKnockbackHorizontal;
+        verticalCap = mKnockbackVertical;
+    }
     // a negative resistance pushes harder; the game weakens both powers alike
     const float resistance = getAttributes().get("minecraft:knockback_resistance") + getArmorKnockbackResistance();
     const float kept = std::max(1.0f - resistance, 0.0f);
+    if (kept <= 0.0f)
+        return;
     const float horizontal = horizontalPower * kept;
     const float vertical = verticalPower * kept;
     const float slowdown = std::min(std::max(slowdownScale, 0.0f), 1.0f);
@@ -597,10 +599,11 @@ void Actor::knockBack(float x, float z, float horizontalPower, float verticalPow
 
     Vector3f motion = getMotion();
     motion.x = motion.x * slowdown + directionX * horizontal;
-    const float lift = isPlayer() ? vertical : vertical * VERTICAL_KNOCKBACK_FACTOR;
-    motion.y = std::min(lift + motion.y * slowdown, verticalCap);
+    motion.y = std::min(vertical * VERTICAL_KNOCKBACK_FACTOR + motion.y * slowdown, verticalCap);
     motion.z = motion.z * slowdown + directionZ * horizontal;
     setMotion(motion);
+    if (!isAlive())
+        mRegistry->emplace_or_replace<ActorIsKnockedBackOnDeathFlagComponent>(mEntity);
     if (isPlayer())
         static_cast<ServerPlayer *>(this)->scheduleKnockback(motion);
 }
@@ -747,7 +750,23 @@ float Actor::getMeleeEnchantmentBonus(const ItemStack &weapon) const {
     return bonus;
 }
 
+float Actor::applyAttackEffects(float damage) const {
+    if (const MobEffectInstance *strength = getEffect(MobEffectId::Strength)) {
+        for (int32_t level = 0; level < strength->level(); ++level)
+            damage = damage * 1.3f + 1.0f;
+    }
+    if (const MobEffectInstance *weakness = getEffect(MobEffectId::Weakness)) {
+        for (int32_t level = 0; level < weakness->level() && damage > 0.0f; ++level)
+            damage = damage * 0.8f - 0.5f;
+    }
+    return std::max(0.0f, damage);
+}
+
 void Actor::onMeleeEnchantmentHit(const ItemStack &weapon) {
+    const int32_t fireAspect = ItemEnchantments::getLevel(weapon, EnchantmentIds::FIRE_ASPECT);
+    if (fireAspect > 0)
+        burnFor(fireAspect * FIRE_ASPECT_SECONDS);
+
     const int32_t baneOfArthropods = ItemEnchantments::getLevel(weapon, EnchantmentIds::BANE_OF_ARTHROPODS);
     if (baneOfArthropods <= 0 || !isArthropod())
         return;
@@ -885,7 +904,6 @@ void Actor::kill() {
     _healthChanged(previous);
     setMotion(Vector3f(0.0f, 0.0f, 0.0f));
     resetFallDistance();
-    mNoDamageTicks = 0;
     mHurtTimeComponent->mHurtTime = 0;
     mLastDamageAmount = 0.0f;
 }
@@ -899,6 +917,9 @@ float Actor::reduceHealth(float amount) {
         const float absorbed = std::min(absorption, amount);
         getAttributes().setClamped("minecraft:absorption", absorption - absorbed);
         amount -= absorbed;
+        // the effect ends with its last heart
+        if (absorbed >= absorption)
+            removeEffect(MobEffectId::Absorption);
     }
 
     const float previous = getHealth();

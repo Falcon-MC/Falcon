@@ -235,9 +235,7 @@ void SpearItem::applySpearDamage(ServerNetworkHandler &owner, ServerPlayer &atta
     if (victim != nullptr) {
         owner.hurt(*victim, damage,
                    ActorDamageSource::attack("death.attack.player", victim->getName(), attacker, attacker.getName(),
-                                             attacker.getPosition())
-                           .withoutArmor()
-                           .withoutCooldown());
+                                             attacker.getPosition()));
         return;
     }
 
@@ -245,8 +243,7 @@ void SpearItem::applySpearDamage(ServerNetworkHandler &owner, ServerPlayer &atta
     if (actor != nullptr)
         owner.damageActor(*actor, damage,
                           ActorDamageSource::attack("death.attack.player", actor->getName(), attacker,
-                                                    attacker.getName(), attacker.getPosition())
-                                  .withoutArmor());
+                                                    attacker.getName(), attacker.getPosition()));
 }
 
 bool SpearItem::getLungeImpulse(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,

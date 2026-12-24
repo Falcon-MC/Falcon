@@ -989,9 +989,7 @@ void ServerNetworkHandler::applyPotionEffects(ServerPlayer &player, int32_t poti
                 player.heal(4.0f * (float) (1 << effect.mAmplifier));
             } else if (effect.mId == MobEffectId::InstantDamage) {
                 hurt(player, 6.0f * (float) (1 << effect.mAmplifier),
-                     ActorDamageSource::environment("death.attack.magic", player.getName())
-                             .withoutArmor()
-                             .withoutCooldown());
+                     ActorDamageSource::environment("death.attack.magic", player.getName()));
             }
             continue;
         }
@@ -1022,7 +1020,7 @@ void ServerNetworkHandler::applyPotionEffects(ServerActor &actor, int32_t potion
             syncActorAttributes(actor);
         } else {
             damageActor(actor, 6.0f * (float) (1 << effect.mAmplifier),
-                        ActorDamageSource::environment("death.attack.magic", actor.getName()).withoutArmor());
+                        ActorDamageSource::environment("death.attack.magic", actor.getName()));
         }
     }
 }
@@ -1033,7 +1031,7 @@ void ServerNetworkHandler::_applyCloudEffects(ServerPlayer &player, const std::v
             player.heal(std::ldexp(4.0f, std::min(effect.mAmplifier, 30)));
         } else if (effect.mId == MobEffectId::InstantDamage) {
             hurt(player, std::ldexp(6.0f, std::min(effect.mAmplifier, 30)),
-                 ActorDamageSource::environment("death.attack.magic", player.getName()).withoutArmor().withoutCooldown());
+                 ActorDamageSource::environment("death.attack.magic", player.getName()));
         } else {
             player.addEffect(effect);
         }
@@ -1053,7 +1051,7 @@ void ServerNetworkHandler::_applyCloudEffects(ServerActor &actor, const std::vec
                 syncActorAttributes(actor);
             } else {
                 damageActor(actor, std::ldexp(6.0f, std::min(effect.mAmplifier, 30)),
-                            ActorDamageSource::environment("death.attack.magic", actor.getName()).withoutArmor());
+                            ActorDamageSource::environment("death.attack.magic", actor.getName()));
             }
         }
     }
@@ -2365,6 +2363,9 @@ void ServerNetworkHandler::tickActors() {
         if (actor.isDead()) {
             actor.addDeathTick();
             actor.tickDeath(*this);
+            // the body the fatal hit pushed flies and falls
+            if (actor.isKnockedBackOnDeath() && !actor.isExpired())
+                actor.tickMovement(*this);
             if (actor.getDeathTicks() >= actor.getDeathDuration() || actor.isExpired())
                 expired.push_back(actorId);
             continue;

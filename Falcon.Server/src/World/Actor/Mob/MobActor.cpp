@@ -57,6 +57,7 @@
 #include "Protocol/Types/StartGameTypes.h"
 #include "World/Item/BucketItem.h"
 #include "World/Item/CraftingRecipeTable.h"
+#include "World/Item/ItemEnchantments.h"
 #include "World/Item/ItemProperties.h"
 #include "World/Item/MobBucket.h"
 #include "World/Item/SpawnEggItem.h"
@@ -179,12 +180,15 @@ namespace {
     const char *const TAG_AIR = "Air";
 
     const char *const DAMAGE_SENSOR_COMPONENT = "minecraft:damage_sensor";
+    const char *const NO_CAUSE = "none";
+    const int32_t HURT_TICKS = 10;
     const char *const BODY_ROTATION_BLOCKED_COMPONENT = "minecraft:body_rotation_blocked";
     const char *const IS_ILLAGER_CAPTAIN_COMPONENT = "minecraft:is_illager_captain";
     const char *const IS_STUNNED_COMPONENT = "minecraft:is_stunned";
     const char *const RAVAGER_BLOCKED_COMPONENT = "minecraft:ravager_blocked";
     // knockback strengths are scaled to motion, as for the roar
     const float BLOCKED_KNOCKBACK_SCALE = 0.4f;
+    const float DEFAULT_BLOCKED_KNOCKBACK = 3.0f;
     const char *const KNOCKBACK_RESISTANCE_COMPONENT = "minecraft:knockback_resistance";
     const char *const KNOCKBACK_RESISTANCE_ATTRIBUTE = "minecraft:knockback_resistance";
     const char *const BOUNCINESS_COMPONENT = "minecraft:bounciness";
@@ -386,6 +390,13 @@ float MobActor::getArmorKnockbackResistance() const {
     for (int slot = MobEquipment::HEAD; slot <= MobEquipment::BODY; ++slot)
         resistance += ItemProperties::getArmorKnockbackResistance(getEquipment().getSlot(slot));
     return resistance;
+}
+
+int MobActor::getArmorFireProtection() const {
+    int levels = 0;
+    for (int slot = MobEquipment::HEAD; slot <= MobEquipment::BODY; ++slot)
+        levels += ItemEnchantments::getLevel(getEquipment().getSlot(slot), EnchantmentIds::FIRE_PROTECTION);
+    return levels;
 }
 
 bool MobActor::canStandOnPowderSnow() const {
@@ -940,61 +951,111 @@ namespace {
         const json::Value *into = transformation == nullptr ? nullptr : transformation->get("into");
         return into != nullptr && into->isString() ? into->mString : std::string();
     }
+
+    MobActor::DealsDamage dealsDamage(const json::Value &trigger) {
+        const json::Value *deals = trigger.get("deals_damage");
+        if (deals == nullptr)
+            return MobActor::DealsDamage::Yes;
+        if (!deals->isString())
+            return deals->boolean(true) ? MobActor::DealsDamage::Yes : MobActor::DealsDamage::No;
+        if (deals->mString == "no")
+            return MobActor::DealsDamage::No;
+        if (deals->mString == "no_but_side_effects_apply")
+            return MobActor::DealsDamage::SideEffects;
+        if (deals->mString == "no_but_entity_effects_apply")
+            return MobActor::DealsDamage::EntityEffects;
+        return MobActor::DealsDamage::Yes;
+    }
 }
 
+// a refusing trigger answers every hit, the window after the last one included; the others wait for the damage
 bool MobActor::senseDamage(ServerNetworkHandler &owner, float &amount, const ActorDamageSource &source) {
     mHitTransformation.clear();
-    const std::string before = transformationTarget(getComponent(ComponentId::Transformation));
-    const bool dealsDamage = _senseDamage(owner, amount, source);
-    const std::string after = transformationTarget(getComponent(ComponentId::Transformation));
-    if (after != before)
-        mHitTransformation = after;
-    return dealsDamage;
-}
-
-bool MobActor::_senseDamage(ServerNetworkHandler &owner, float &amount, const ActorDamageSource &source) {
-    const json::Value *sensor = getComponent(DAMAGE_SENSOR_COMPONENT);
-    const json::Value *triggers = sensor == nullptr ? nullptr : sensor->get("triggers");
-    if (triggers == nullptr)
+    const json::Value *trigger = _damageTrigger(owner, amount, source);
+    mSensedDamage = trigger == nullptr ? DealsDamage::Yes : dealsDamage(*trigger);
+    if (mSensedDamage == DealsDamage::Yes)
         return true;
 
-    std::vector<const json::Value *> entries;
-    if (triggers->isArray()) {
-        for (const std::unique_ptr<json::Value> &entry: triggers->mArray)
-            entries.push_back(entry.get());
-    } else {
-        entries.push_back(triggers);
-    }
+    _fireDamageTrigger(owner, *trigger, amount, source);
+    return false;
+}
+
+bool MobActor::onDamageRefused(ServerNetworkHandler &owner, float amount, const ActorDamageSource &source) {
+    const DealsDamage sensed = std::exchange(mSensedDamage, DealsDamage::Yes);
+    if (sensed != DealsDamage::EntityEffects)
+        return sensed == DealsDamage::SideEffects;
+    if (!isAlive() || getNoDamageTicks() > 0)
+        return false;
+
+    setNoDamageTicks(HURT_TICKS);
+    setLastDamageAmount(0.0f);
+    owner.strikeThorns(*this, source);
+    owner.knockBackFrom(*this, source, amount);
+    owner.broadcastActorEvent(*this, EntityEventType::HurtWithoutDamage);
+    return true;
+}
+
+float MobActor::adjustDamage(ServerNetworkHandler &owner, float amount, const ActorDamageSource &source) {
+    const json::Value *trigger = amount > 0.0f ? _damageTrigger(owner, amount, source) : nullptr;
+    if (trigger == nullptr)
+        return amount;
+
+    const float modified = amount + numberIn(trigger, "damage_modifier", 0.0f);
+    if (modified <= 0.0f)
+        return 0.0f;
+    // what the modifier leaves never falls under one
+    return std::max(1.0f, modified * numberIn(trigger, "damage_multiplier", 1.0f));
+}
+
+void MobActor::onDamageLanding(ServerNetworkHandler &owner, float amount, const ActorDamageSource &source) {
+    const json::Value *trigger = _damageTrigger(owner, amount, source);
+    if (trigger != nullptr)
+        _fireDamageTrigger(owner, *trigger, amount, source);
+}
+
+const json::Value *MobActor::_damageTrigger(ServerNetworkHandler &owner, float amount,
+                                            const ActorDamageSource &source) {
+    const json::Value *sensor = getComponent(DAMAGE_SENSOR_COMPONENT);
+    const json::Value *triggers = sensor == nullptr ? nullptr : sensor->get("triggers");
+    if (triggers == nullptr || DamageCause::matches("self_destruct", source))
+        return nullptr;
 
     Actor *other = source.mAttacker != nullptr ? source.mAttacker : source.mDamager;
     const EntityFilter::DamageScope damageScope(source, amount);
-    bool dealsDamage = true;
-    for (const json::Value *trigger: entries) {
-        const json::Value *cause = trigger->get("cause");
-        if (cause != nullptr && !DamageCause::matches(cause->string(), source))
-            continue;
+    const auto answers = [&](const json::Value &trigger) {
+        const json::Value *cause = trigger.get("cause");
+        if (cause != nullptr && cause->string() != NO_CAUSE && !DamageCause::matches(cause->string(), source))
+            return false;
 
-        const json::Value *onDamage = trigger->get("on_damage");
+        const json::Value *onDamage = trigger.get("on_damage");
         const json::Value *filters = onDamage == nullptr ? nullptr : onDamage->get("filters");
-        if (filters != nullptr && !EntityFilter::test(*filters, owner, *this, other))
-            continue;
+        return filters == nullptr || EntityFilter::test(*filters, owner, *this, other);
+    };
+    if (!triggers->isArray())
+        return answers(*triggers) ? triggers : nullptr;
 
-        amount = std::max(0.0f, amount * numberIn(trigger, "damage_multiplier", 1.0f)
-                                        + numberIn(trigger, "damage_modifier", 0.0f));
-
-        const json::Value *deals = trigger->get("deals_damage");
-        if (deals != nullptr && (deals->isString() ? deals->mString != "yes" : !deals->boolean(true)))
-            dealsDamage = false;
-
-        const json::Value *sound = trigger->get("on_damage_sound_event");
-        if (sound != nullptr)
-            playDefinitionSound(owner, sound->string());
-
-        EntityEvents::fireTrigger(owner, *this, onDamage, other);
-        break;
+    for (const std::unique_ptr<json::Value> &entry: triggers->mArray) {
+        if (entry != nullptr && answers(*entry))
+            return entry.get();
     }
+    return nullptr;
+}
 
-    return dealsDamage;
+void MobActor::_fireDamageTrigger(ServerNetworkHandler &owner, const json::Value &trigger, float amount,
+                                  const ActorDamageSource &source) {
+    const json::Value *sound = trigger.get("on_damage_sound_event");
+    const std::string soundEvent = sound == nullptr ? std::string() : sound->string();
+    const std::string before = transformationTarget(getComponent(ComponentId::Transformation));
+    {
+        const EntityFilter::DamageScope damageScope(source, amount);
+        EntityEvents::fireTrigger(owner, *this, trigger.get("on_damage"),
+                                  source.mAttacker != nullptr ? source.mAttacker : source.mDamager);
+    }
+    const std::string after = transformationTarget(getComponent(ComponentId::Transformation));
+    if (after != before)
+        mHitTransformation = after;
+    if (!soundEvent.empty())
+        playDefinitionSound(owner, soundEvent);
 }
 
 void MobActor::_tickSpellEffects() {
@@ -3528,21 +3589,20 @@ void MobActor::onAttackBlocked(ServerNetworkHandler &owner, Actor &blocker) {
     if (blocked == nullptr)
         return;
 
-    // one reaction per blocked bite: a choice with a value fires it (the ravager's stun), the one without
-    // pushes the blocker off
+    // one reaction per blocked bite: a choice with a value fires it (the ravager's stun) and halves the push
     const json::Value *choices = blocked->get("reaction_choices");
     const json::Value *reaction = choices != nullptr && choices->isArray() && !choices->mArray.empty()
                                           ? weightedPick(*choices).get("value")
                                           : nullptr;
+    float strength = numberIn(blocked, "knockback_strength", DEFAULT_BLOCKED_KNOCKBACK) * BLOCKED_KNOCKBACK_SCALE;
     if (reaction != nullptr) {
         EntityEvents::fireTrigger(owner, *this, reaction, &blocker);
-        return;
+        strength *= 0.5f;
     }
 
     const Vector3f self = getPosition();
     const Vector3f other = blocker.getPosition();
-    owner.knockBack(blocker, other.x - self.x, other.z - self.z,
-                    numberIn(blocked, "knockback_strength", 0.0f) * BLOCKED_KNOCKBACK_SCALE);
+    owner.knockBack(blocker, other.x - self.x, other.z - self.z, strength);
 }
 
 float MobActor::getAttackDamage() const {
@@ -3947,6 +4007,10 @@ int MobActor::randomRange(int minimum, int maximum) {
 void MobActor::kill(ServerNetworkHandler &owner, ServerPlayer *source, int32_t lootingLevel) {
     if (isDead())
         return;
+
+    // its body walks and jumps no more
+    clearLocalMoveVelocity();
+    setJumping(false);
 
     // only the transformation the fatal hit's damage sensor added (villager_v2 become_zombie) carries on:
     // the game keeps ticking transformations of a dying actor until it is flagged removed;

@@ -63,6 +63,8 @@ public:
 
     float getArmorKnockbackResistance() const override;
 
+    int getArmorFireProtection() const override;
+
     // world the player was saved in; one player data file is shared by every world
     static constexpr const char *TAG_LEVEL = "Level";
 
@@ -749,6 +751,9 @@ public:
     const PlayerInventory &getInventory() const {
         return mInventory;
     }
+
+    // the armor worn under a hit; the amount is the damage before any protection
+    void wearArmor(ServerNetworkHandler &owner, float amount, const ActorDamageSource &source);
 
     void recordHurtBy(uint64_t runtimeId, int64_t tick) {
         mLastHurtByRuntimeId = runtimeId;
@@ -1447,7 +1452,7 @@ protected:
 
 private:
     std::optional<float> mWindImpulseHeight;
-    float _applyAttackerModifiers(float baseDamage, float damage) const;
+    float _applyAttackerModifiers(float damage) const;
 
     bool _isCriticalHit() const;
 

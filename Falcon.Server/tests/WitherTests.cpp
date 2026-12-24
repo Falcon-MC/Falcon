@@ -102,7 +102,7 @@ namespace {
     }
 
     ActorDamageSource generic() {
-        return ActorDamageSource::environment("death.attack.generic", "Wither").withoutArmor().withoutCooldown();
+        return ActorDamageSource::environment("death.attack.generic", "Wither").withCause("override");
     }
 
     // the armor below half health only stops a hit from an arrow
