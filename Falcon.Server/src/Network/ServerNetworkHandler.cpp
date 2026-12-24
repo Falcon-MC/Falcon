@@ -2507,14 +2507,14 @@ void ServerNetworkHandler::kickNotAllowListedPlayers() {
     }
 }
 
-void ServerNetworkHandler::setPlayerOp(ServerPlayer &player, bool isOp) {
-    player.setOp(isOp);
+void ServerNetworkHandler::setPlayerOpLevel(ServerPlayer &player, CommandPermission level) {
+    player.setOpLevel(level);
     _sendAbilities(player);
 
     if (player.isSpawned())
         _sendAvailableCommands(player);
 
-    if (isOp)
+    if (level != CommandPermission::Any)
         player.sendTranslation("commands.op.success", {player.getName()});
     else
         player.sendTranslation("commands.deop.success", {player.getName()});
@@ -3515,6 +3515,10 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const TextPacket 
         return;
 
     if (packet.mType != TextPacket::Type::Chat || !_allowPacket(id, RateLimitedPacket::Chat))
+        return;
+
+    // clients may forge the source name or xuid to spoof another player: accept only their own
+    if (packet.mSourceName != player->getName() || (!packet.mXuid.empty() && packet.mXuid != player->getXuid()))
         return;
 
     player->markActive(mCurrentTick);

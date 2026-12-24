@@ -781,7 +781,11 @@ public:
 
     void setPlayerGameMode(ServerPlayer &player, int gameMode);
 
-    void setPlayerOp(ServerPlayer &player, bool isOp);
+    void setPlayerOp(ServerPlayer &player, bool isOp) {
+        setPlayerOpLevel(player, isOp ? CommandPermission::GameDirectors : CommandPermission::Any);
+    }
+
+    void setPlayerOpLevel(ServerPlayer &player, CommandPermission level);
 
     OpList &getOpList() {
         return mOps;

@@ -371,11 +371,19 @@ public:
     Vector3f getLookDirection() const;
 
     bool isOp() const {
-        return mIsOp;
+        return mOpLevel != CommandPermission::Any;
     }
 
     void setOp(bool isOp) {
-        mIsOp = isOp;
+        mOpLevel = isOp ? CommandPermission::GameDirectors : CommandPermission::Any;
+    }
+
+    CommandPermission getOpLevel() const {
+        return mOpLevel;
+    }
+
+    void setOpLevel(CommandPermission level) {
+        mOpLevel = level;
     }
 
     bool isFlying() const {
@@ -734,7 +742,7 @@ public:
     }
 
     CommandPermission getCommandPermission() const {
-        return mIsOp ? CommandPermission::GameDirectors : CommandPermission::Any;
+        return mOpLevel;
     }
 
     int64_t getFirstPlayed() const {
@@ -1646,7 +1654,7 @@ private:
     JoinTraits mJoinTraits;
     Vector3f mLastInputRotation;
     int64_t mFirstPlayed = 0;
-    bool mIsOp = false;
+    CommandPermission mOpLevel = CommandPermission::Any;
     bool mFlying = false;
     std::optional<bool> mAllowFlight;
     float mFlySpeed = MovementPhysics::FLY_SPEED;
