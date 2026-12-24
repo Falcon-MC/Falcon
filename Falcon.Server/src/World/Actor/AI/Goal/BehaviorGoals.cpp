@@ -839,9 +839,16 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
     if (std::unique_ptr<Goal> warden = WardenGoals::create(mob, behavior, component))
         return warden;
 
-    if (behavior == "float")
-        return std::make_unique<FloatGoal>(controlFlagsOf(component),
-                                           numberOf(component, "chance_per_tick_to_float", FloatGoal::DEFAULT_CHANCE));
+    if (behavior == "float") {
+        FloatGoal::Settings settings;
+        if (const uint8_t flags = controlFlagsOf(component))
+            settings.mControlFlags = flags;
+        settings.mChance = numberOf(component, "chance_per_tick_to_float", settings.mChance);
+        settings.mSinksWithPassengers = isFlagSet(component, "sink_with_passengers");
+        settings.mTicksToDismount = (int32_t) std::ceil(
+                numberOf(component, "time_under_water_to_dismount_passengers", 0.0f) * (float) TICKS_PER_SECOND);
+        return std::make_unique<FloatGoal>(settings);
+    }
 
     if (behavior == "player_ride_tamed")
         return std::make_unique<PlayerRideTamedGoal>();

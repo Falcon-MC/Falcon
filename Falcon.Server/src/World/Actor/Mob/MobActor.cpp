@@ -169,7 +169,8 @@ namespace {
     const char *const PHYSICS_COMPONENT = "minecraft:physics";
     const char *const MOB_EFFECT_IMMUNITY_COMPONENT = "minecraft:mob_effect_immunity";
     const char *const SLOWDOWN_IMMUNITY_COMPONENT = "minecraft:block_movement_slowdown_immunity";
-    const float EYE_HEIGHT_RATIO = 0.85f;
+    // a liquid's height counts down from its top: this much is a full block
+    const float FULL_LIQUID_HEIGHT = 0.1111111f;
     const int32_t AIR_REFILL_PER_TICK = 5;
     const int32_t DROWNING_AIR = MobActor::MIN_AIR_SUPPLY;
     const float DROWNING_DAMAGE = 2.0f;
@@ -509,6 +510,8 @@ void MobActor::tick(ServerNetworkHandler &owner) {
         mTrail.tick(owner, *this);
         MovementGameEvents::track(owner, *this);
         RideSystem::syncPassengerPositions(owner, *this);
+        if (aiEnabled && mGoalSelector != nullptr)
+            mGoalSelector->tickSteered(owner, *this);
         return;
     }
 
@@ -1344,6 +1347,21 @@ int32_t MobActor::getMaxAirSupply() const {
     return std::get<EntityDefinitions::Breathable>(source->mFields).mTotalSupplyTicks;
 }
 
+LiquidInfo MobActor::_liquidAtHead(Level &level) const {
+    const Vector3f position = getPosition();
+    const float eyes = position.y + getOffsets().mBreathing.y;
+    const float block = std::floor(eyes);
+    const LiquidInfo info = level.getLiquidInfo((int32_t) std::floor(position.x), (int32_t) block,
+                                                (int32_t) std::floor(position.z));
+    // a bubble column fills its block, a liquid stops at its surface
+    return info.bubble || eyes < block + 1.0f - (info.height - FULL_LIQUID_HEIGHT) ? info : LiquidInfo();
+}
+
+bool MobActor::isHeadInWater(Level &level) const {
+    const LiquidInfo info = _liquidAtHead(level);
+    return info.water || info.bubble;
+}
+
 void MobActor::_tickBreathing(ServerNetworkHandler &owner) {
     const auto *source = _component(ComponentId::Breathable);
     if (source == nullptr)
@@ -1354,16 +1372,13 @@ void MobActor::_tickBreathing(ServerNetworkHandler &owner) {
     if (mBreathing->mAirSupply == BreathableComponent::UNSET_AIR_SUPPLY || mBreathing->mAirSupply > totalSupply)
         mBreathing->mAirSupply = totalSupply;
 
-    Level &level = owner.getLevelFor(*this);
-    const Vector3f position = getPosition();
-    const Vector3f eyes(position.x, position.y + getSize().mHeight * EYE_HEIGHT_RATIO, position.z);
-    const LiquidContact eyeContact = LiquidBlocksFetch::at(level, eyes);
+    const LiquidInfo around = _liquidAtHead(owner.getLevelFor(*this));
 
     bool breathing;
-    if (eyeContact.water)
+    if (around.water && !around.bubble)
         breathing = breathable.mBreathesWater || hasEffect(MobEffectId::WaterBreathing)
                     || hasEffect(MobEffectId::ConduitPower);
-    else if (eyeContact.lava)
+    else if (around.lava)
         breathing = breathable.mBreathesLava;
     else
         breathing = breathable.mBreathesAir;
@@ -2871,13 +2886,17 @@ bool MobActor::_trySit(ServerNetworkHandler &owner, ServerPlayer &player) {
     if (getComponent("minecraft:sittable") == nullptr || !isOwnedBy(player))
         return false;
 
-    const bool sits = !mSitComponent->mSitting;
-    mSitComponent->mSitting = sits;
-    _setFlag(owner, ActorFlag::Sitting, sits);
+    const bool sits = !isSitting();
+    setSitting(owner, sits);
     EntityEvents::fireTrigger(owner, *this,
                               getComponent("minecraft:sittable")->get(sits ? "sit_event" : "stand_event"), &player);
     owner.getLevelFor(*this).postGameEvent(GameEvents::ENTITY_INTERACT, getPosition(), &player);
     return true;
+}
+
+void MobActor::setSitting(ServerNetworkHandler &owner, bool sitting) {
+    mSitComponent->mSitting = sitting;
+    _setFlag(owner, ActorFlag::Sitting, sitting);
 }
 
 bool MobActor::_tryDye(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &held) {

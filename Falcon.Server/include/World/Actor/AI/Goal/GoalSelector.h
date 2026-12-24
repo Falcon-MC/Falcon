@@ -41,6 +41,8 @@ public:
 
     void tick(ServerNetworkHandler &owner, MobActor &mob);
 
+    void tickSteered(ServerNetworkHandler &owner, MobActor &mob);
+
     void stopAll(ServerNetworkHandler &owner, MobActor &mob);
 
     void clear(ServerNetworkHandler &owner, MobActor &mob);
