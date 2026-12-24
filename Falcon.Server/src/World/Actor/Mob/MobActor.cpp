@@ -38,6 +38,7 @@
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/Block.h"
+#include "World/Level/Block/BlockClip.h"
 #include "World/Level/Block/BlockState.h"
 #include "World/Level/Block/CropBlock.h"
 #include "World/Level/Block/VanillaBlocks.h"
@@ -247,7 +248,6 @@ namespace {
                                                    ComponentId::MovementJump, ComponentId::MovementGlide,
                                                    ComponentId::MovementFly, ComponentId::MovementHover,
                                                    ComponentId::MovementAmphibious, ComponentId::MovementDolphin};
-    const double SIGHT_STEP = 0.25;
     const float SIGHT_EYE_RATIO = 0.85f;
     using MovementPhysics::PLAYER_EYE_HEIGHT;
     const char *const RIDEABLE_COMPONENT = "minecraft:rideable";
@@ -937,7 +937,7 @@ float MobActor::getJumpPower() const {
 }
 
 bool MobActor::canSee(ServerNetworkHandler &owner, const Actor &other) const {
-    // the ray marches every 0.25 block: target goals ask about the same pair several times a tick
+    // target goals ask about the same pair several times a tick
     const int64_t tick = owner.getCurrentTick();
     if (mSightCache.mTick == tick && mSightCache.mTargetId == other.getRuntimeId())
         return mSightCache.mVisible;
@@ -954,9 +954,11 @@ bool MobActor::_traceSight(ServerNetworkHandler &owner, const Actor &other) cons
     const ServerActor *otherActor = dynamic_cast<const ServerActor *>(&other);
     const float otherEyes = other.isPlayer() || otherActor == nullptr ? PLAYER_EYE_HEIGHT
                                                                       : otherActor->getSize().mHeight * SIGHT_EYE_RATIO;
-    return !Explosion::isRayCollidingWithBlocks(owner.getLevelFor(*this), from.x,
-                                                from.y + getSize().mHeight * SIGHT_EYE_RATIO, from.z, to.x,
-                                                to.y + otherEyes, to.z, SIGHT_STEP);
+    // the whole line, not points along it: a door or a pane is thinner than any step worth taking
+    BlockClipHit hit;
+    return !BlockClip::clip(owner.getLevelFor(*this),
+                            Vector3f(from.x, from.y + getSize().mHeight * SIGHT_EYE_RATIO, from.z),
+                            Vector3f(to.x, to.y + otherEyes, to.z), nullptr, hit);
 }
 
 void MobActor::causeFallDamage(ServerNetworkHandler &owner, float distance) {
