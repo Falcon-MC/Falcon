@@ -1072,7 +1072,7 @@ void Explosion::_destroyBlocks() {
 
         const bool keepsContents = (kind->second & KEEPS_CONTENTS) != 0;
         BlockActionHandler::destroyBlock(mOwner, mLevel, position, state, keepsContents || nextDouble() * 100.0 < yield,
-                                         noTool, mSourceActor);
+                                         noTool, mSourceActor, nullptr, nullptr, false);
         mDestroyed.push_back(position);
         mOwner.getScriptEngine().onBlockExplode(mLevel, position, state, mSourceActor);
     }
