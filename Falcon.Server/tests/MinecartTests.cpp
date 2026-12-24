@@ -1,5 +1,6 @@
 #include "Network/ServerNetworkHandler.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
+#include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Movement/PushableByEntity.h"
 #include "World/Actor/Vehicle/MinecartActor.h"
 #include "World/Item/MinecartItem.h"
@@ -152,6 +153,22 @@ namespace {
             command = command || (entry.mId == 71 && entry.mStringValue == "say hi");
         require(command, "the command block minecart does not carry its command");
     }
+
+    // an item dropped beside a hopper minecart goes in at once, one that lies further stays
+    void hopperMinecartTakesItems() {
+        Fixture fixture;
+        ServerActor *minecart = fixture.mOwner.spawnActor(fixture.mLevel, "minecraft:hopper_minecart",
+                                                          Vector3f(8.5f, 64.0f, 8.5f));
+        require(minecart != nullptr, "the hopper minecart did not spawn");
+        const ItemStack stone = fixture.mOwner.createItemStack("minecraft:stone", 3);
+        const ItemActor *beside = fixture.mOwner.dropItem(fixture.mLevel, Vector3f(9.3f, 64.0f, 8.5f), stone,
+                                                          Vector3f(), 0);
+        const ItemActor *away = fixture.mOwner.dropItem(fixture.mLevel, Vector3f(9.5f, 64.0f, 8.5f), stone,
+                                                        Vector3f(), 0);
+        minecart->tick(fixture.mOwner);
+        require(beside->isRemoved() && !away->isRemoved(), "the reach of a hopper minecart is wrong");
+        require(minecart->getEntityContainer()->getContainerItem(0).mCount == 3, "the hopper minecart lost what it took");
+    }
 }
 
 int main() {
@@ -164,6 +181,7 @@ int main() {
         dispenserPutsAMinecartOnTheRail();
         lavaLightsATntMinecart();
         commandBlockMinecartShowsItsCommand();
+        hopperMinecartTakesItems();
     } catch (const std::exception &error) {
         std::clog << "Minecart regression failed: " << error.what() << '\n';
         return 1;

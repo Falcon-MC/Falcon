@@ -747,13 +747,13 @@ Matches Falcon state:
 | `OnEquipmentChangedComponent` | equipment | `minecraft:on_equipment_changed`: the event when equipment changes [J] | `MobEquipmentChangedComponent::mItems` | rename from `MobEquipmentChangedComponent` |
 | `SlotDropChancesComponent` | equipment | equipment drop chances [N] | `MobEquipment` drop chances | to create |
 | `NameableComponent` | identity | `minecraft:nameable`: the name actions, whether the name always shows, whether a name tag works; naming a mob makes it persistent [C] | the definition, read by `MobActor::_tryNameTag`, and `ServerActor::mNameTag` | not needed: the definition holds it |
-| `ContainerComponent` | inventory | `minecraft:inventory` [J] | mob inventories (chested mounts, `MountInventory`) | to create |
+| `ContainerComponent` | inventory | `minecraft:inventory`: the container of the actor; the hopper pass fills it [C] | `ServerActor::getEntityContainer`: `VehicleChest` on minecarts and boats, `MountInventory` on chested mounts | not needed: the class holds it |
 | `ArmorStandPoseIndexComponent` | kind | the armor stand pose [N] | `ArmorStand` actor class | to create |
 | `HangingActorFlagComponent` | kind | flag: hanging actor [N] | `PaintingActor` | to create |
 | `MonsterFlagComponent` | kind | flag: monster [N] | `ActorCategory` | to create |
 | `VillagerV2FlagComponent` | kind | flag: villager [N] | villager classes | to create |
 | `CommandBlockComponent` | other | the command block of a command block minecart [N] | `CommandBlockMinecart` actor class | to create |
-| `HopperComponent` | other | the hopper of a hopper minecart [N] | hopper minecart class | to create |
+| `HopperComponent` | other | `minecraft:item_hopper`: the wait before the next item, back to 0 on another block, and its length; its own pass takes from the container above, else picks items up [C] | `MinecartActor::mHopperCooldown`, `_tickHopper`. Left: composters above it, and the component on a mob of a pack | not needed: only the minecart has one |
 | `ActorDataControllingSeatIndexComponent` | vehicle | the seat that steers, sent as actor data [N] | `RideSystem` seat logic | to create |
 | `ActorDataHorseFlagComponent` | vehicle | horse flags sent as actor data [N] | horse state of `MobActor` (tamed, saddled, chested) | to create |
 | `ActorDataHorseTypeComponent` | vehicle | horse variant sent as actor data [N] | definition variants of `MobActor` | to create |
