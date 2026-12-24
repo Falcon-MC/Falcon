@@ -606,7 +606,7 @@ Matches Falcon state:
 | Component | Domain | Holds | In Falcon today | Status |
 |---|---|---|---|---|
 | `RiptideTridentSpinAttackComponent` | combat | the riptide spin attack [N] | `ServerPlayer::mSpinAttackTicks` | to create |
-| `ShieldFlickerComponent` | combat | shield flicker [N] | `ServerPlayer` shield members | to create |
+| `ShieldFlickerComponent` | combat | the flicker of the shield of the wither, drawn with its overlay and swell [C] | the client draws it; the shield of a player has no component of its own: `ServerPlayer::tickShield` | not needed: drawing only |
 | `SpinAttackResultsComponent` | combat | results of a spin attack [N] | `ServerPlayer::tickSpinAttack` | to create |
 | `ClientInputLockComponent` | input | inputs locked by /inputpermission [N] | `ServerPlayer` input permissions | to create |
 | `ControlSchemeComponent` | input | the player's control scheme [N] | `ServerPlayer::mControlScheme` | to create |

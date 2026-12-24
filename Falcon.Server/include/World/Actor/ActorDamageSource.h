@@ -49,11 +49,6 @@ public:
         return *this;
     }
 
-    ActorDamageSource &disablingShield(bool disables) {
-        mDisablesShield = disables;
-        return *this;
-    }
-
     ActorDamageSource &withArmorEfficiency(float efficiency) {
         mArmorEfficiency = efficiency;
         return *this;
@@ -96,7 +91,6 @@ public:
     std::optional<Vector3f> mOrigin;
     std::optional<Vector3i> mBlock;
     bool mProjectile = false;
-    bool mDisablesShield = false;
     bool mScalesWithDifficulty = false;
     float mArmorEfficiency = 1.0f;
     // the one hurt is pushed away from whoever or whatever hurts it
