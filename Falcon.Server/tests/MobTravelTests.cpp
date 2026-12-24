@@ -180,12 +180,17 @@ namespace {
     void holdsARearingHorse() {
         Arena arena;
         MobActor &horse = arena.standing("minecraft:horse");
-        horse.setPosition(Vector3f(0.5f, 65.0f, 0.5f));
-        horse.setMotion(Vector3f(0.1f, 0.2f, 0.0f));
+        horse.setMotion(Vector3f(0.1f, 0.0f, 0.0f));
         horse.getFlags().set(ActorFlag::Rearing, true);
         horse.tickMovement(arena.mOwner);
-        require(horse.getPosition() == Vector3f(0.5f, 65.0f, 0.5f) && horse.getMotion() == Vector3f(),
+        require(horse.getPosition() == Vector3f(0.5f, 64.0f, 0.5f) && horse.getMotion() == Vector3f(),
                 "a rearing horse kept moving");
+
+        horse.setPosition(Vector3f(0.5f, 66.0f, 0.5f));
+        horse.setOnGround(false);
+        horse.tickMovement(arena.mOwner);
+        horse.tickMovement(arena.mOwner);
+        require(horse.getPosition().y < 66.0f, "a rearing horse hung in the air");
     }
 
     // 0.8 kept and 0.02 pulled a tick: 0.1 at the end; asking to jump lifts by 0.04

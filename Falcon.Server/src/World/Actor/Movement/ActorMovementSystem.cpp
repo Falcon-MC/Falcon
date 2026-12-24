@@ -50,7 +50,6 @@ void ActorMovementSystem::tick(ServerNetworkHandler &owner, ServerActor &actor) 
 }
 
 void ActorMovementSystem::_travelMob(ServerNetworkHandler &owner, MobActor &mob) {
-    // it does not even fall
     if (mob.isImmobile()) {
         mob.setJumping(false);
         mob.clearLocalMoveVelocity();
