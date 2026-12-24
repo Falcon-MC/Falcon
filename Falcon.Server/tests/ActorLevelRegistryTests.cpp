@@ -23,6 +23,7 @@
 #include "World/Actor/Component/OnFireComponent.h"
 #include "World/Actor/Component/OnGroundFlagComponent.h"
 #include "World/Actor/Component/PassengerComponent.h"
+#include "World/Actor/Component/PlayerFlagComponents.h"
 #include "World/Actor/Component/PortalCooldownDurationComponent.h"
 #include "World/Actor/Component/TagsComponent.h"
 #include "World/Actor/Component/VehicleComponent.h"
@@ -1939,6 +1940,29 @@ namespace {
         player.moveToLevel(other);
         require(player.getAirSupply() == -3 && player.getLevelEntity().get<BreathableComponent>().mAirSupply == -3,
                 "a world change lost the player's air supply");
+
+        player.setGameType((int32_t) GameType::Creative);
+        player.setFlying(true);
+        player.setXuid("2535400000000001");
+        player.startCooldown("shield", 10, 100);
+        player.setSleeping(Vector3i(1, 2, 3));
+        player.gainRaidOmenAt(Vector3i(4, 5, 6));
+        player.gainRaidOmenAt(Vector3i(7, 8, 9));
+        player.getFogStack().push_back({"minecraft:fog_hell", "tag"});
+        player.getWardenSpawnTracker().increase();
+        player.moveToLevel(level);
+        const entt::handle self = player.getLevelEntity();
+        require(self.get<ActorGameTypeComponent>().mGameType == player.getGameType() && player.isCreative()
+                        && self.get<AbilitiesComponent>().mFlying && player.isFlying()
+                        && self.get<UserEntityIdentifierComponent>().mXuid == player.getXuid()
+                        && player.getCooldownRemaining("minecraft:shield", 60) == 50 && player.isSleeping()
+                        && player.getFogStack().size() == 1 && player.getWardenSpawnTracker().mLevel == 1,
+                "a world change lost some of the player's state");
+        player.clearSleeping();
+        require(!self.all_of<PlayerIsSleepingFlagComponent>() && !player.isWatchingEndCredits(),
+                "a woken player kept its sleeping flag");
+        require(player.takeRaidOmenPosition() == Vector3i(4, 5, 6) && !player.takeRaidOmenPosition().has_value(),
+                "the raid omen lost its first position or gave it twice");
 
         ServerActor shot(53, "test:shot");
         shot.setProjectile(true);

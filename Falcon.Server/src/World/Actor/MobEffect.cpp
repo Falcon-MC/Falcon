@@ -177,8 +177,8 @@ void RaidOmenMobEffect::onAdd(Actor &actor, const MobEffectInstance &) const {
         return;
 
     const Vector3f &position = player->getPosition();
-    player->getRaidState().onRaidOmenAdded(Vector3i((int32_t) std::floor(position.x), (int32_t) std::floor(position.y),
-                                                    (int32_t) std::floor(position.z)));
+    player->gainRaidOmenAt(Vector3i((int32_t) std::floor(position.x), (int32_t) std::floor(position.y),
+                                    (int32_t) std::floor(position.z)));
 }
 
 // any removal asks for the raid, milk and death included: the game does not check for expiry

@@ -1504,7 +1504,6 @@ namespace {
         if (!cooldownOf(data, category, ticks) || ticks <= 0 || !api->toItemStack(data, stack))
             return JS_UNDEFINED;
         player->startItemCooldown(stack, api->host().getCurrentTick(), ticks);
-        api->host().startPlayerItemCooldown(*player, category.empty() ? data.mTypeId : category, ticks);
         return JS_UNDEFINED;
     }
 

@@ -55,6 +55,9 @@ Measure every step against `dev` with the benchmark at the end of this page.
 - **Identity is in components**: `RuntimeIDComponent`, `ActorUniqueIDComponent` and, on server actors,
   `ActorDefinitionIdentifierComponent` (the identifier and the mob's spawn event). `getRuntimeId`, `getUniqueId`,
   `getIdentifier`, `getTypeId` and `getSpawnEvent` read them through cached pointers.
+- **A player's state** that the game keeps in components is in the same ones: the game mode, the flight, the item in
+  use, the cooldowns, the sleep, the fog stack, the unlocked recipes, the warden warnings and the ids of the account.
+  Session, inventory and interface state are `ServerPlayer` members.
 - **`ActorOwnerComponent` links the entity to its actor** (`Actor *mActor`), as the game's does; the shooter or owner
   of a projectile is `ServerActor::getOwnerUniqueId`, a member, as the game keeps it in synched actor data.
 - **Few systems use views.** `ServerNetworkHandler::_applyPostMoveMobAi` walks a view of
@@ -95,16 +98,18 @@ state into it.
 - Requests (`...RequestComponent`) are added by whoever asks and removed by the system that serves them, or at the end
   of the tick as the game does for most of them (listed in [components.md](components.md#per-tick-components)).
 - `static constexpr bool in_place_delete = true;` when code keeps a pointer to the component while other entities of
-  the same storage can be destroyed (today: `AABBShapeComponent`, `ActorDataBoundingBoxComponent`,
+  the same storage can be destroyed (today: `AABBShapeComponent`, `AbilitiesComponent`, `ActorDataBoundingBoxComponent`,
   `ActorDataDirtyFlagsComponent`, `ActorDataFlagComponent`, `ActorDefinitionIdentifierComponent`,
-  `ActorEquipmentComponent`, `ActorHeadRotationComponent`, `ActorRotationComponent`, `ActorUniqueIDComponent`,
-  `AgeableComponent`, `AttributesComponent`, `BodyControlComponent`, `BreathableComponent`, `BreedableComponent`,
-  `DimensionTypeComponent`, `DynamicPropertiesComponent`, `FallDistanceComponent`, `InteractComponent`,
-  `JumpControlComponent`, `LocalMoveVelocityComponent`, `LookControlComponent`, `MobBodyRotationComponent`,
-  `MobEffectsComponent`, `MobHurtTimeComponent`, `MobJumpComponent`, `MountTamingComponent`, `MoveControlComponent`,
-  `MovementSpeedComponent`, `NavigationComponent`, `OffsetsComponent`, `PortalCooldownDurationComponent`,
-  `ProjectileComponent`, `PropertyComponent`, `RuntimeIDComponent`, `SitComponent`, `StateVectorComponent`,
-  `TagsComponent<IDType<LevelTagSetIDType>>`, which the classes reach through a cached pointer).
+  `ActorEquipmentComponent`, `ActorGameTypeComponent`, `ActorHeadRotationComponent`, `ActorItemCooldownsComponent`,
+  `ActorRotationComponent`, `ActorUniqueIDComponent`, `AgeableComponent`, `AttributesComponent`, `BodyControlComponent`,
+  `BreathableComponent`, `BreedableComponent`, `DimensionTypeComponent`, `DynamicPropertiesComponent`,
+  `FallDistanceComponent`, `FogCommandComponent`, `InteractComponent`, `ItemInUseComponent`, `JumpControlComponent`,
+  `LocalMoveVelocityComponent`, `LookControlComponent`, `MobBodyRotationComponent`, `MobEffectsComponent`,
+  `MobHurtTimeComponent`, `MobJumpComponent`, `MountTamingComponent`, `MoveControlComponent`, `MovementSpeedComponent`,
+  `NavigationComponent`, `OffsetsComponent`, `PortalCooldownDurationComponent`, `ProjectileComponent`,
+  `PropertyComponent`, `RuntimeIDComponent`, `SitComponent`, `SleepCounterComponent`, `StateVectorComponent`,
+  `TagsComponent<IDType<LevelTagSetIDType>>`, `UnlockedRecipesServerComponent`, `UserEntityIdentifierComponent`,
+  `WardenSpawnTrackerComponent`, which the classes reach through a cached pointer).
 - A component may point at shared read-only data, such as the `const EntityDefinitions::Component *mSource` of
   `DamageOverTimeComponent`; it never owns a network or session object.
 

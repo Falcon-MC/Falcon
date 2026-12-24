@@ -615,29 +615,30 @@ Matches Falcon state:
 | `ServerPlayerComponent` | kind | flag: server player [N] | `ServerPlayer` class | to create |
 | `SimulatedPlayerFlagComponent` | kind | flag: gametest simulated player [N] | `ServerPlayer::isSimulated` (`mSimulated`) | to create |
 | `ServerPlayerMovementSyncComponent` | network | movement sync state [N] | `ServerPlayer` pending move members | to create |
-| `AbilitiesComponent` | player | the player's abilities and their layers (fly, build, mine, operator) [N] | `ServerPlayer` abilities and permission members, `ServerPlayer::mFlying` | to create |
+| `AbilitiesComponent` | player | the abilities in layers, the top one that sets an ability wins: base, spectator, loading screen and others [C] | `AbilitiesComponent`: the flight, the flight a plugin allows and the flying speed; `LoginHandler::buildAbilities` works the other abilities out from the game mode and the operator status | same name |
 | `AbilitiesDirtyComponent` | player | flag: abilities changed and must be sent [N] | abilities packets sent on change by `ServerNetworkHandler` | to create |
 | `AbilitiesRequestComponent` | player | request: the client asked for an ability change [N] | `RequestAbility` handling, `ServerPlayer::setFlying` | to create |
-| `ActorGameTypeComponent` | player | a game mode set on the actor [N] | `ServerPlayer::getGameType` and `setGameType` | to create |
-| `ActorItemCooldownsComponent` | player | item cooldowns by category [N] | `ServerPlayer::tickItemCooldowns` and its cooldown map | to create |
+| `ActorGameTypeComponent` | player | the game mode [C] | `ActorGameTypeComponent` | same name |
+| `ActorItemCooldownsComponent` | player | by category, always with a namespace: the ticks left and the whole duration, all counted down each tick [C] | `ActorItemCooldownsComponent`, with the tick each category ends on | same name |
 | `ArmorFlyEnabledFlagComponent` | player | flag: the armor allows gliding [N] | `ElytraItem::tickGliding` | to create |
 | `ArmorVisibilityChangeRequestComponent` | player | request: show or hide armor [N] | `InventoryHandler::tickHiddenArmor`, `ServerPlayer::mArmorRevealEndTick` | to create |
+| `BrushEffectsCooldownComponent` | player | the tick brushing sounds and shows again after, eight past the last time [C] | `BrushEffectsCooldownComponent` | same name |
 | `ExhaustionComponent` | player | food exhaustion [N] | `Actor::getExhaustion`, exhaust (attribute) | to create |
-| `FogCommandComponent` | player | the /fog stack [N] | `ServerPlayer` fog entries (`FogEntry`) | to create |
-| `GainedRaidOmenAtPositionComponent` | player | where the raid omen was gained [N] | `ServerPlayer::mRaidState` | to create |
-| `IsShowingCreditsFlagComponent` | player | flag: watching the end credits [N] | `ServerPlayer::isWatchingEndCredits` | to create |
-| `ItemInUseComponent` | player | the item being used [N] | `ServerNetworkHandler::startItemUse` and `stopItemUse` | to create |
+| `FogCommandComponent` | player | the /fog stack [N] | `FogCommandComponent`, `ServerPlayer::getFogStack` | same name |
+| `GainedRaidOmenAtPositionComponent` | player | where the raid omen was gained; the raid takes it and removes the component [C] | `GainedRaidOmenAtPositionComponent` | same name |
+| `IsShowingCreditsFlagComponent` | player | flag: watching the end credits [C] | `IsShowingCreditsFlagComponent` | same name |
+| `ItemInUseComponent` | player | the item in use and its ticks left; there only while it is used [C] | `ItemInUseComponent`: the item, its slot and hand and the tick it started on; always there, the `UsingItem` flag says whether it is used | same name |
 | `LoadingStateComponent` | player | loading state of the player [N] | `ServerPlayer::mLoginState` | to create |
 | `PermissionFlyFlagComponent` | player | flag: may fly by permission [N] | `ServerPlayer` abilities | to create |
 | `PlayerChangeDimensionRequestComponent` | player | request: change dimension [N] | `ServerNetworkHandlerDimensions.cpp` | to create |
 | `PlayerDestroyProgressCacheComponent` | player | block breaking progress [N] | `ServerPlayer` breaking members, `BlockActionHandler` | to create |
-| `PlayerIsSleepingFlagComponent` | player | flag: sleeping [N] | `ServerPlayer` sleeping members | to create |
+| `PlayerIsSleepingFlagComponent` | player | flag: sleeping [C] | `PlayerIsSleepingFlagComponent` | same name |
 | `ServerPlayerInitialLoadingComponent` | player | loading after the login [N] | `ServerPlayer::mLoginState` | to create |
-| `ServerPlayerTeleportingFlagComponent` | player | flag: teleport not acknowledged yet [N] | `ServerPlayer::mAwaitingTeleport` | to create |
-| `SleepCounterComponent` | player | sleep ticks [N] | `ServerPlayer` sleeping members | to create |
-| `UnlockedRecipesServerComponent` | player | unlocked recipes [N] | `RecipeUnlockSystem` | to create |
-| `UserEntityIdentifierComponent` | player | the player's identity [N] | `ServerPlayer` uuid and xuid | to create |
-| `WardenSpawnTrackerComponent` | player | warden threat level [N] | `ServerPlayer::mWardenSpawnTracker` | to create |
+| `ServerPlayerTeleportingFlagComponent` | player | flag: teleported, the chunk of the destination not there yet [N] | `ServerPlayerTeleportingFlagComponent`: the client did not acknowledge the teleport yet | same name |
+| `SleepCounterComponent` | player | ticks asleep up to 100, now and before; awake it goes on to 110 for the fade of the screen, then 0 [C] | `SleepCounterComponent`, asleep only | same name |
+| `UnlockedRecipesServerComponent` | player | the unlocked recipes [N] | `UnlockedRecipesServerComponent::mUnlocks` (`PlayerRecipeUnlocks`) | same name |
+| `UserEntityIdentifierComponent` | player | the network id, the uuid, the xuid and the other ids of the account [N] | `UserEntityIdentifierComponent`; the network id is the key of the session | same name |
+| `WardenSpawnTrackerComponent` | player | the warning level, the ticks before it may rise again (200) and before it falls (12000) [C] | `WardenSpawnTrackerComponent::mTracker` | same name |
 
 Nothing in Falcon yet:
 
@@ -649,7 +650,6 @@ Nothing in Falcon yet:
   - `PlayerPositionModeComponent`: how the next position is sent [N]. To create.
 
 - **player**
-  - `BrushEffectsCooldownComponent`: cooldown of brushing effects [N]. To create.
   - `ItemStackNetManagerEnabledComponent`: server-authoritative inventory on [N]. To create.
   - `PlayerDimensionTransferSaveSuspensionComponent`: saves held during a dimension change [N]. To create.
   - `PlayerSaveSuspensionComponent`: saves held [N]. To create.

@@ -1513,16 +1513,13 @@ namespace {
         return JS_UNDEFINED;
     }
 
-    JSValue playerGetItemCooldown(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
+    JSValue playerGetItemCooldown(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
+        const EntityTarget target = entityOf(ctx, thisVal);
         if (argc < 1)
             return JS_NewInt32(ctx, 0);
 
-        const std::string category = toString(ctx, argv[0]);
-        for (const CustomItemDefinition &definition: CustomContentRegistry::getInstance().getItems()) {
-            if (!definition.mCooldownCategory.empty() && definition.mCooldownCategory == category)
-                return JS_NewInt32(ctx, definition.mCooldownTicks);
-        }
-        return JS_NewInt32(ctx, 0);
+        return JS_NewInt32(ctx, target.mPlayer->getCooldownRemaining(toString(ctx, argv[0]),
+                                                                     target.mApi->host().getCurrentTick()));
     }
 
     JSValue playerStartItemCooldown(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
