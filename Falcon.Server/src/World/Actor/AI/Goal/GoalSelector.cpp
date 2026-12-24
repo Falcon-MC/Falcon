@@ -1,8 +1,32 @@
 #include "World/Actor/AI/Goal/GoalSelector.h"
 
+#include "Network/ServerNetworkHandler.h"
 #include "World/Actor/Mob/MobActor.h"
 
 #include <algorithm>
+
+namespace {
+    // same deferral model as PathFinder's search budget: a mob that misses the allowance keeps
+    // its goals stopped this tick and re-evaluates next one; running goals are never deferred.
+    // generous on purpose: only new goal starts pay, tune after measuring
+    constexpr int32_t MAX_TRANSITIONS_PER_TICK = 256;
+
+    bool tryReserveTransition(int64_t tick) {
+        static int64_t currentTick = -1;
+        static int32_t used = 0;
+
+        if (tick != currentTick) {
+            currentTick = tick;
+            used = 0;
+        }
+
+        if (used >= MAX_TRANSITIONS_PER_TICK)
+            return false;
+
+        used++;
+        return true;
+    }
+}
 
 void GoalSelector::addGoal(int32_t priority, std::unique_ptr<Goal> goal, const json::Value *component) {
     mKeepsAfloat = mKeepsAfloat || goal->keepsAfloat();
@@ -36,7 +60,7 @@ void GoalSelector::_tickCategory(ServerNetworkHandler &owner, MobActor &mob, Goa
                 continue;
             _stop(owner, mob, entry);
         }
-        if (_isCompatible(entry) && entry.mGoal->canUse(owner, mob)) {
+        if (_isCompatible(entry) && tryReserveTransition(owner.getCurrentTick()) && entry.mGoal->canUse(owner, mob)) {
             entry.mRunning = true;
             entry.mPendingStart = true;
             selected = true;
