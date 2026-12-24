@@ -6,6 +6,7 @@
 #include "World/Actor/Component/DeathTickingComponent.h"
 #include "World/Actor/Component/DiscardFrictionFlagComponent.h"
 #include "World/Actor/Component/ForceSendMotionPacketComponent.h"
+#include "World/Actor/Component/HasAutoSteppedComponent.h"
 #include "World/Actor/Component/HasTeleportedFlagComponent.h"
 #include "World/Actor/DamageCause.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
@@ -202,11 +203,19 @@ void ServerActor::markMovementSynced() {
     mSyncedPosition = getPosition();
     mSyncedRotation = getRotation();
     mMovementSynced = true;
-    _entity().remove<HasTeleportedFlagComponent, ForceSendMotionPacketComponent>();
+    _entity().remove<HasTeleportedFlagComponent, HasAutoSteppedComponent, ForceSendMotionPacketComponent>();
 }
 
 bool ServerActor::hasTeleported() const {
     return _entity().all_of<HasTeleportedFlagComponent>();
+}
+
+bool ServerActor::hasAutoStepped() const {
+    return _entity().all_of<HasAutoSteppedComponent>();
+}
+
+void ServerActor::markAutoStepped() {
+    _entity().emplace_or_replace<HasAutoSteppedComponent>();
 }
 
 bool ServerActor::discardsFriction() const {

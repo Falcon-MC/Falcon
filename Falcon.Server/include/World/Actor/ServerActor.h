@@ -79,6 +79,11 @@ public:
         mCollisionScale = scale;
     }
 
+    // since its last move was sent
+    bool hasAutoStepped() const;
+
+    void markAutoStepped();
+
     // the ground's friction is left out, as in the air: a long jump keeps its speed
     bool discardsFriction() const;
 

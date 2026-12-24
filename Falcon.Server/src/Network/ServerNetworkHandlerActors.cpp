@@ -1628,14 +1628,15 @@ bool ServerNetworkHandler::broadcastActorMove(ServerActor &actor, bool teleporte
     farViewers.clear();
     const int64_t tick = getCurrentTick();
     const bool onGround = actor.isOnGround();
+    const bool stepped = actor.hasAutoStepped();
     const Vector3f position = actor.getPosition();
     std::unordered_map<uint64_t, ServerActor::MoveSent> &sent = actor.getMovesSent();
     bool everyone = true;
     _sendToViewers(actor, move, except, [&](ServerPlayer &player) {
         ServerActor::MoveSent &last = sent[player.getRuntimeId()];
         int64_t gap = 0;
-        // a landing or a lift-off goes out at once
-        if (last.mOnGround == onGround) {
+        // a landing, a lift-off or a step climbed goes out at once
+        if (last.mOnGround == onGround && !stepped) {
             const Vector3f &viewer = player.getPosition();
             const float dx = position.x - viewer.x;
             const float dy = position.y - viewer.y;

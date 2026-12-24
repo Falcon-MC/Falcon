@@ -97,6 +97,8 @@ void ActorMovementSystem::_travelMob(ServerNetworkHandler &owner, MobActor &mob)
         const bool steps = travel.mGrounded || travel.mLavaWalking
                            || (physics.mBuoyancy.mStepsFromLiquid && buoyancy.floats());
         result = ActorCollisionSystem::move(level, box, motion, physics.mStepHeight, steps, &mob);
+        if (result.mStepped)
+            mob.markAutoStepped();
     } else {
         box = box.offset(motion.x, motion.y, motion.z);
         result.mRequested = motion;
@@ -166,6 +168,8 @@ void ActorMovementSystem::_travel(ServerNetworkHandler &owner, ServerActor &acto
         const bool steps = actor.isOnGround() || (physics.mWalksInLava && feet.lava)
                            || (physics.mBuoyancy.mStepsFromLiquid && buoyancy.floats());
         result = ActorCollisionSystem::move(level, box, motion, physics.mStepHeight, steps, &actor);
+        if (result.mStepped)
+            actor.markAutoStepped();
     } else {
         box = box.offset(motion.x, motion.y, motion.z);
         result.mRequested = motion;

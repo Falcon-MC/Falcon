@@ -13,6 +13,7 @@ struct ActorMoveResult {
     bool mCollidedY = false;
     bool mCollidedZ = false;
     bool mOnGround = false;
+    bool mStepped = false;
 };
 
 // one axis at a time, optional step-up; shared by player simulation and actor physics

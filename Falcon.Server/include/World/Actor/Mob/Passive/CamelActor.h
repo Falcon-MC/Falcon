@@ -8,8 +8,6 @@ public:
 
     using PassiveActor::PassiveActor;
 
-    static constexpr float CAMEL_STEP_HEIGHT = 1.5625f;
-
     static constexpr float RIDE_SPRINT_MULTIPLIER = 2.5f;
 
     float getRideSprintMultiplier() const override {
@@ -18,12 +16,6 @@ public:
 
     ActorSize getSize() const override {
         return definitionSize({1.7f, 2.375f});
-    }
-
-    PhysicsComponent getPhysics() const override {
-        PhysicsComponent physics = PassiveActor::getPhysics();
-        physics.mStepHeight = CAMEL_STEP_HEIGHT;
-        return physics;
     }
 
     float getDefaultMaxHealth() const override {

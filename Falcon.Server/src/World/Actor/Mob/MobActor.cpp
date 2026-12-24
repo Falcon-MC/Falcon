@@ -16,6 +16,7 @@
 #include "World/Actor/Component/OnEquipmentChangedComponent.h"
 #include "World/Actor/Component/TrustComponent.h"
 #include "World/Actor/Component/GoalSelectorComponent.h"
+#include "World/Actor/Component/MaxAutoStepComponent.h"
 #include "World/Actor/Component/MobIsJumpingFlagComponent.h"
 #include "World/Actor/AI/Goal/BehaviorItems.h"
 #include "World/Actor/DamageCause.h"
@@ -518,6 +519,7 @@ void MobActor::tick(ServerNetworkHandler &owner) {
     mEconomy.tick(owner, *this);
 
     mRideControl.mSteered = RideControlSystem::tick(owner, *this);
+    _updateMaxAutoStep(owner.getLevelFor(*this));
     if (mRideControl.mSteered) {
         // its rider moves it: what its own controls last asked for would add up
         clearLocalMoveVelocity();
@@ -1508,6 +1510,18 @@ void MobActor::_tickBreathing(ServerNetworkHandler &owner) {
         hurt(owner, DROWNING_DAMAGE, ActorDamageSource::environment("death.attack.drown", getName()));
 }
 
+void MobActor::_updateMaxAutoStep(Level &level) {
+    const DefinitionPhysics &definition = _getDefinitionPhysics();
+    if (!definition.mHasAutoStep)
+        return;
+
+    float step = mRideControl.mSteered ? definition.mControlledAutoStep : definition.mAutoStep;
+    // a block that holds the jumps back holds the steps too
+    if (isOnGround() && MovementPhysics::jumpFactor(level, getPosition()) < 1.0f)
+        step = definition.mJumpPreventedAutoStep;
+    _entity().get_or_emplace<MaxAutoStepComponent>().mMaxStep = step;
+}
+
 void MobActor::_tickFlopping(ServerNetworkHandler &owner) {
     const std::optional<MobFlop> flop = getFlop();
     if (!flop.has_value())
@@ -1649,8 +1663,10 @@ PhysicsComponent MobActor::getPhysics() const {
     physics.mFrictionModifier = definition.mFrictionModifier;
     physics.mAirDragModifier = definition.mAirDragModifier;
     physics.mUniformAirDrag = definition.mUniformAirDrag;
-    if (definition.mHasAutoStep)
-        physics.mStepHeight = getPassengers().empty() ? definition.mAutoStep : definition.mControlledAutoStep;
+    if (definition.mHasAutoStep) {
+        const auto *step = _entity().try_get<MaxAutoStepComponent>();
+        physics.mStepHeight = step == nullptr ? definition.mAutoStep : step->mMaxStep;
+    }
     physics.mBuoyancy = definition.mBuoyancy;
     physics.mAirSpeed = definition.mAirSpeed;
     physics.mUnderwaterSpeed = definition.mUnderwaterSpeed;
@@ -1719,11 +1735,11 @@ const MobActor::DefinitionPhysics &MobActor::_getDefinitionPhysics() const {
     definition.mAirDragModifier = numberIn(airDrag, "value", definition.mAirDragModifier);
     definition.mUniformAirDrag = getComponent(UNIFORM_AIR_DRAG_COMPONENT) != nullptr;
 
-    // jump_prevented_value is not read: nothing here prevents a mob's jump
     if (const json::Value *step = getComponent(AUTO_STEP_COMPONENT)) {
         definition.mHasAutoStep = true;
-        definition.mAutoStep = numberIn(step, "base_value", PhysicsComponent::LIVING_STEP_HEIGHT);
-        definition.mControlledAutoStep = numberIn(step, "controlled_value", definition.mAutoStep);
+        definition.mAutoStep = numberIn(step, "base_value", definition.mAutoStep);
+        definition.mControlledAutoStep = numberIn(step, "controlled_value", definition.mControlledAutoStep);
+        definition.mJumpPreventedAutoStep = numberIn(step, "jump_prevented_value", definition.mJumpPreventedAutoStep);
     }
 
     definition.mAirSpeed = numberIn(getComponent(FLYING_SPEED_COMPONENT), "value", definition.mAirSpeed);

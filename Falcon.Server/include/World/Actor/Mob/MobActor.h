@@ -913,8 +913,9 @@ private:
         float mAirDragModifier = 1.0f;
         bool mUniformAirDrag = false;
         bool mHasAutoStep = false;
-        float mAutoStep = 0.0f;
-        float mControlledAutoStep = 0.0f;
+        float mAutoStep = PhysicsComponent::LIVING_STEP_HEIGHT;
+        float mControlledAutoStep = PhysicsComponent::LIVING_STEP_HEIGHT;
+        float mJumpPreventedAutoStep = PhysicsComponent::LIVING_STEP_HEIGHT;
         float mAirSpeed = PhysicsComponent::DEFAULT_MEDIUM_SPEED;
         float mUnderwaterSpeed = PhysicsComponent::DEFAULT_MEDIUM_SPEED;
         float mLavaSpeed = PhysicsComponent::DEFAULT_MEDIUM_SPEED;
@@ -1005,6 +1006,8 @@ private:
     void _tickBreathing(ServerNetworkHandler &owner);
 
     void _tickFlopping(ServerNetworkHandler &owner);
+
+    void _updateMaxAutoStep(Level &level);
 
     void _tickSpellEffects();
 
