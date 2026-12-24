@@ -14,8 +14,8 @@ class Level;
 class ServerActor;
 class ServerNetworkHandler;
 
-// the burst of a wind charge: minecraft:explode with no damage and no broken block, pushing what it reaches
-// and working the doors, levers and bells its rays meet
+// the burst of a wind charge or of the wind burst enchantment: minecraft:explode with no damage and no broken block,
+// pushing what it reaches and working the doors, levers and bells its rays meet
 class WindBurst {
 public:
     struct Settings {
