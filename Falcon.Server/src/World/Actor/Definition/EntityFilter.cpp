@@ -23,6 +23,7 @@
 #include "World/Level/LevelGen/Biome/BiomeChunkGenDataRegistry.h"
 #include "World/Level/LevelGen/Overworld/Biome/ClimateAttributes.h"
 #include "World/Level/Level.h"
+#include "World/Level/LightSystem.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Types/ItemDefinition.h"
@@ -38,7 +39,6 @@
 namespace {
     const int64_t DAY_LENGTH = Level::TICKS_PER_DAY;
     const int64_t DAYTIME_END = 12000;
-    const float MAX_LIGHT = 15.0f;
     const char *const EFFECT_COMPONENT_PREFIX = "minecraft:effect.";
 
     std::mt19937 &filterRandom() {
@@ -855,13 +855,9 @@ namespace {
                                           : position.y;
                 return applyBoolean(LiquidView(level.getBlockState(position.x, y, position.z)).isWater(), filter);
             }
-            case FilterTestType::IsBrightness: {
-                const int32_t blockLight = level.getBlockLightAt(position.x, position.y, position.z);
-                const int32_t skyLight = level.getSkyLightAt(position.x, position.y, position.z)
-                                         - level.getSkyLightSubtracted();
-                const float brightness = (float) std::max(blockLight, skyLight) / MAX_LIGHT;
-                return hasValue(filter) && compareFloats(brightness, numberOf(filter), filter.mOperator);
-            }
+            case FilterTestType::IsBrightness:
+                return hasValue(filter)
+                       && compareFloats(LightSystem::brightnessAt(level, position), numberOf(filter), filter.mOperator);
             case FilterTestType::IsUnderground:
                 return applyBoolean(position.y < level.getHeightAt(position.x, position.z), filter);
             case FilterTestType::IsSnowCovered:

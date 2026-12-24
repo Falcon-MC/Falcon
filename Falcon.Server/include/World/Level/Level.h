@@ -17,6 +17,7 @@
 #include "World/Level/LevelGen/ChunkGenerator.h"
 #include "World/Level/LevelGen/Overworld/OverworldGenerator.h"
 #include "World/Level/GameRules.h"
+#include "World/Level/LightSystem.h"
 #include "World/Level/NamedTickQueue.h"
 #include "World/Level/NeighborChangeQueue.h"
 #include "World/Level/Storage/LevelStorage.h"
@@ -464,6 +465,8 @@ public:
 
     void updateBlockLight();
 
+    void updateSkyLight();
+
     int32_t getHeightAt(int32_t x, int32_t z);
 
     // above the top solid block, without water or leaves;
@@ -873,6 +876,7 @@ private:
     std::vector<Tag> mGeneratedEntities;
     PacketBroadcaster mPacketBroadcaster;
     std::unordered_set<int64_t> mBlockLightQueue;
+    SkyLightQueue mSkyLightQueue;
 
     Level(const std::string &name, int viewDistance, int64_t seed, DimensionType dimension,
           std::unique_ptr<entt::registry> ownedActorRegistry, entt::registry *actorRegistry);
