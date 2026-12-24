@@ -3,9 +3,11 @@
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Movement/MovementConstants.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Actor/RideSystem.h"
 #include "World/Level/Block/BedBlock.h"
 #include "World/Level/Level.h"
 #include "Protocol/Packets/AnimatePacket.h"
+#include "Protocol/Packets/LevelEventGenericPacket.h"
 
 #include <cmath>
 
@@ -16,7 +18,7 @@ namespace {
     const float BED_SLEEP_HEIGHT = 0.90625f;
 
     bool countsForSleep(const ServerPlayer &player, const Level &level) {
-        return player.isSpawned() && player.isIn(level) && !player.isSpectator();
+        return player.isSpawned() && !player.isDead() && player.isIn(level) && !player.isSpectator();
     }
 }
 
@@ -32,6 +34,11 @@ bool ServerNetworkHandler::sleepOn(ServerPlayer &player, const Vector3i &head) {
         if (&other != &player && other.isSleeping() && other.getSleepingPosition() == head)
             return false;
     }
+
+    if (player.isRiding())
+        RideSystem::dismount(*this, player, false);
+    RideSystem::ejectAll(*this, player);
+    player.getFlags().set(ActorFlag::Gliding, false);
 
     player.setSleeping(head);
     player.resetSleepCounter();
@@ -85,6 +92,7 @@ void ServerNetworkHandler::stopSleep(ServerPlayer &player) {
         Vector3i found;
         if (BedBlock::findStandUpPosition(level, head, player.getBedEnterPosition(), found))
             standUp = found;
+        BedBlock::breakStrawBed(*this, level, head, player);
     }
     player.teleport(*this, Vector3f((float) standUp.x + 0.5f, (float) standUp.y + 0.1f, (float) standUp.z + 0.5f));
 }
@@ -111,15 +119,36 @@ void ServerNetworkHandler::_updateSleepingPlayerList(World &world) {
     }
 
     const int32_t percentage = level.getGameRules().getInt("playerssleepingpercentage");
-    world.mEnoughPlayersSleeping = players > 0 && sleeping >= getRequiredSleepers(players, percentage);
+    const int32_t required = getRequiredSleepers(players, percentage);
+    world.mEnoughPlayersSleeping = players > 0 && sleeping >= required;
+
+    // the count a sleeper reads on its bed screen
+    LevelEventGenericPacket packet;
+    packet.mEventId = LevelEventGenericPacket::Event::SleepingPlayers;
+    packet.mData.putInt("sleepingPlayerCount", sleeping);
+    packet.mData.putInt("requiredSleepingPlayerCount", required);
+    packet.mData.putInt("ableToSleep", percentage <= 100 ? 1 : 0);
+    for (auto &entry: mPlayers) {
+        if (entry.second.isSpawned() && &getWorldFor(entry.second) == &world)
+            sendPacketTo(entry.first, packet);
+    }
 }
 
 void ServerNetworkHandler::_tickSleep() {
     for (auto &entry: mPlayers) {
-        if (entry.second.isSleeping())
-            entry.second.tickSleepCounter();
-        if (entry.second.isSpawned())
-            entry.second.tickInsomnia(getLevelFor(entry.second).getGameRules().getBool("doinsomnia"));
+        ServerPlayer &player = entry.second;
+        if (player.isSleeping()) {
+            // the morning, the end of the storm or a bed gone wakes up
+            const Vector3i &bed = player.getSleepingPosition();
+            Level &level = getLevelFor(player);
+            if (level.getSkyLightSubtracted() < BedBlock::MIN_SLEEP_SKY_DARKEN
+                || !BedBlock::matches(level.getBlockState(bed.x, bed.y, bed.z).mName))
+                stopSleep(player);
+            else
+                player.tickSleepCounter();
+        }
+        if (player.isSpawned())
+            player.tickInsomnia(getLevelFor(player).getGameRules().getBool("doinsomnia"));
     }
 
     for (World *world: mWorlds.getWorlds())
@@ -153,6 +182,12 @@ void ServerNetworkHandler::_tickSleep(World &world) {
 
     level.setTime(level.getTime() + DAY_LENGTH_TICKS - level.getDayTime());
     broadcastWorldTime(world);
+    if (level.getGameRules().getBool("doweathercycle")) {
+        if (level.isThundering())
+            setThundering(world, false);
+        if (level.isRaining())
+            setRaining(world, false);
+    }
 
     for (auto &entry: mPlayers) {
         if (entry.second.isSleeping() && entry.second.isIn(level))

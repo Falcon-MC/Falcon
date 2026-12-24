@@ -8,7 +8,8 @@ public:
     static const MinecraftPacketIds ID = MinecraftPacketIds::LevelEventGeneric;
 
     enum Event : int32_t {
-        ParticleBlockExplode = 2026
+        ParticleBlockExplode = 2026,
+        SleepingPlayers = 9801
     };
 
     LevelEventGenericPacket();

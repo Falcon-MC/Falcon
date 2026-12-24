@@ -18,9 +18,12 @@
 #include "World/Level/Block/Systems/RedstoneSystem.h"
 #include "World/Level/Explosion.h"
 #include "World/Level/Level.h"
+#include "World/Level/Vibration/GameEvent.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "World/Level/Block/BlockNames.h"
+#include "Protocol/BlockStateHasher.h"
+#include "Protocol/Packets/LevelEventPacket.h"
 
 namespace {
     const char *HEAD_PIECE_BIT = "head_piece_bit";
@@ -28,7 +31,6 @@ namespace {
     const char *DIRECTION = "direction";
     const char *CARDINAL_DIRECTION = "cardinal_direction";
     const double BED_EXPLOSION_SIZE = 5.0;
-    const int32_t MIN_SLEEP_SKY_DARKEN = 4;
 
     struct StandUpOffset {
         int32_t mX;
@@ -174,6 +176,22 @@ void BedBlock::setOccupied(ServerNetworkHandler &owner, Level &level, const Vect
         level.setBlockState(part.x, part.y, part.z, updated);
         BlockActionHandler::broadcastBlockUpdate(owner, level, part, updated);
     }
+}
+
+void BedBlock::breakStrawBed(ServerNetworkHandler &owner, Level &level, const Vector3i &head, ServerPlayer &sleeper) {
+    const BlockState state = level.getBlockState(head.x, head.y, head.z);
+    if (state.mName != BlockNames::STRAW_BED)
+        return;
+
+    const Vector3f corner((float) head.x, (float) head.y, (float) head.z);
+    owner.broadcastLevelEvent(level, LevelEventPacket::Event::ParticleDestroyNoSound, corner,
+                              BlockStateHasher::hash(state.mName, state.mStates));
+    const std::vector<Vector3i> others = otherPiece(level, head, state);
+    level.setBlock(head, BlockState(BlockNames::AIR), true);
+    for (const Vector3i &other: others)
+        level.setBlock(other, BlockState(BlockNames::AIR), true);
+    level.postGameEvent(GameEvents::BLOCK_DESTROY, corner, &sleeper, &state);
+    owner.playLevelSound(level, "straw_bed.break_leave", corner);
 }
 
 bool BedBlock::use(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,
