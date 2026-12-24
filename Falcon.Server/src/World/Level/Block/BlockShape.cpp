@@ -25,8 +25,10 @@ bool BlockShape::hasCollision(const BlockState &state, const Actor *actor) {
         return shape.mMaxY > shape.mMinY;
 
     const BlockData *data = BlockDataTable::find(state.mName.c_str());
-    if (data == nullptr)
-        return false;
+    if (data == nullptr) {
+        const CustomBlockDefinition *custom = CustomContentRegistry::getInstance().findBlock(state.mName);
+        return custom != nullptr && custom->traitsOf(state.getHash()).mCollision.mEnabled;
+    }
 
     return data->mSolid;
 }
