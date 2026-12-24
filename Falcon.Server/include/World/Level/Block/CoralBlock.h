@@ -27,6 +27,9 @@ public:
     void onNeighbourChanged(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                             const BlockState &state) const override;
 
+    // a plant stands on the block below, a coral block needs none
+    bool canSurvive(Level &level, const Vector3i &position, const BlockState &state) const override;
+
 private:
     static bool isWater(Level &level, const Vector3i &position, int layer);
 
