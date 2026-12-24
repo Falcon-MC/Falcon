@@ -11,10 +11,12 @@
 #include <random>
 
 namespace {
-    // the block a path ends on: a walking path stops on the middle of it, the target is its corner
+    // the block a path ends on: a walking path stops on the middle of it, the target is its corner; a path over
+    // lava ends in the lava
     Vector3f endBlockOf(const Path &path) {
         const Vector3f &last = path.last();
-        return Vector3f(std::floor(last.x), std::floor(last.y), std::floor(last.z));
+        const float sunk = path.getType(path.size() - 1) == PathNodeType::Lava ? 1.0f : 0.0f;
+        return Vector3f(std::floor(last.x), std::floor(last.y) - sunk, std::floor(last.z));
     }
 
     const int32_t MAX_TRAVEL_TICKS = 1200;

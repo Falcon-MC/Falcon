@@ -119,7 +119,7 @@ std::vector<AttributeData> ActorAttributes::getPlayerUpdate(bool sprinting) cons
 void ActorAttributes::resetToDefault(const std::string &name) {
     for (AttributeData &attribute: mAttributes) {
         if (attribute.mName == name) {
-            attribute.mValue = attribute.mDefaultValue;
+            _assign(attribute.mValue, attribute.mDefaultValue);
             return;
         }
     }

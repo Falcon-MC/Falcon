@@ -599,7 +599,13 @@ void MobActor::_registerGoals(ServerNetworkHandler &owner) {
 
     mGoalGroups = groups;
     PathOptions options = PathOptions::read(*this);
-    getMoveControl().setDefinition(_getDefinitionPhysics().mMovement);
+    const std::optional<EntityDefinitions::MovementControl> &movement = _getDefinitionPhysics().mMovement;
+    getMoveControl().setDefinition(movement);
+    // a control that is gone no longer takes back what it asked for: a sulfur cube fed in a hop would slide away
+    if (!movement.has_value()) {
+        setTravelSpeed(0.0f);
+        clearLocalMoveVelocity();
+    }
     getNavigation().setOptions(std::move(options));
 
     GoalSelector next;

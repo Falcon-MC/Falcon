@@ -109,6 +109,11 @@ namespace {
         Arena arena(DimensionType::Nether);
         arena.player(1, Vector3f(-6.5f, 64.0f, -6.5f));
         arena.mLevel.setBlockState(0, 64, 0, BlockState(block));
+        // it runs for a point 8 blocks further: over the void there would be no path to it
+        for (int32_t x = 9; x <= 12; x++) {
+            for (int32_t z = -8; z <= 8; z++)
+                arena.mLevel.setBlockState(x, 63, z, BlockState("minecraft:stone"));
+        }
         MobActor &hoglin = arena.spawn("minecraft:hoglin", Vector3f(2.5f, 64.0f, 0.5f), "spawn_adult");
         arena.ticks(3 * TICKS_PER_SECOND);
         const Vector3f position = hoglin.getPosition();

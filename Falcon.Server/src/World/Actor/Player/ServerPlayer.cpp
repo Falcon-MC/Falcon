@@ -424,7 +424,9 @@ void ServerPlayer::clearSleeping() {
 }
 
 void ServerPlayer::gainRaidOmenAt(const Vector3i &position) {
-    _entity().get_or_emplace<GainedRaidOmenAtPositionComponent>(position);
+    const entt::handle entity = _entity();
+    if (!entity.all_of<GainedRaidOmenAtPositionComponent>())
+        entity.emplace<GainedRaidOmenAtPositionComponent>(position);
 }
 
 std::optional<Vector3i> ServerPlayer::takeRaidOmenPosition() {

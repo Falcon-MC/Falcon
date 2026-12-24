@@ -48,7 +48,7 @@ private:
 
     void _move(MobActor &mob, const Actor &target, float distanceSquared);
 
-    void _follow(MobActor &mob, const Vector3f &targetPosition);
+    void _follow(MobActor &mob, const Actor &target);
 
     void _tickCharge(ServerNetworkHandler &owner, MobActor &mob, bool canSee);
 

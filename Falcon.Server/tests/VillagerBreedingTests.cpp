@@ -369,7 +369,9 @@ namespace {
         const Vector3i farmland(64, 63, 44);
         arena.mLevel->setBlockState(farmland.x, farmland.y, farmland.z, stateOf(BlockNames::FARMLAND));
         arena.mLevel->setBlockState(farmland.x, farmland.y + 1, farmland.z, wheat(0));
-        VillagerV2Actor &farmer = arena.adult(Vector3f(64.5f, 64.0f, 45.5f), "behavior_peasant");
+        // it works from the field: next to it on a full block, the game finds no path that gets it closer
+        arena.mLevel->setBlockState(farmland.x, farmland.y, farmland.z + 1, stateOf(BlockNames::FARMLAND));
+        VillagerV2Actor &farmer = arena.adult(Vector3f(64.5f, 63.9375f, 45.5f), "behavior_peasant");
 
         FertilizeFarmBlockGoal goal(farmSettings(1, 9), 1, 160);
         require(!goal.canUse(arena.mOwner, farmer), "a farmer without bone meal fertilized");
