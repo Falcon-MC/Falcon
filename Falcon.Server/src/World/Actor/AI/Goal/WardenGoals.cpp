@@ -139,10 +139,7 @@ namespace {
         const Vector3f position = actor.getPosition();
         const Vector3i block = blockOf(position);
         const float rain = level.isRaining() ? (float) level.getSkyLightSubtracted() / MAX_LIGHT : 0.0f;
-        const float brightness =
-                (float) std::max(0, level.getSkyLightAt(block.x, block.y, block.z) - level.getSkyLightSubtracted())
-                / MAX_LIGHT;
-        if (brightness - rain <= DAYLIGHT_BRIGHTNESS)
+        if (actor.getBrightness(level) - rain <= DAYLIGHT_BRIGHTNESS)
             return false;
         const int32_t top = (int32_t) std::round(position.y + actor.getSize().mHeight);
         return top >= level.getHeightAt(block.x, block.z);
