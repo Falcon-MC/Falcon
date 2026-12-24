@@ -48,10 +48,6 @@ public:
         return 50;
     }
 
-    bool hasGravity() const override {
-        return false;
-    }
-
     // the game sets the movement attribute to 0.6 once the spawn frames are over
     float getMovementSpeed() const override;
 

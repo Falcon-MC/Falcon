@@ -23,8 +23,4 @@ public:
     bool preventsSleep() const override {
         return false;
     }
-
-    bool hasGravity() const override {
-        return false;
-    }
 };

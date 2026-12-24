@@ -19,8 +19,4 @@ public:
     MobOffsets getOffsets() const override {
         return {0.0f, 0.5f, 0.45f, 0.2f};
     }
-
-    bool hasGravity() const override {
-        return false;
-    }
 };
