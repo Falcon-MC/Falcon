@@ -8,8 +8,6 @@
 #include <vector>
 
 class Actor;
-struct ActorPropertyDescription;
-class ActorPropertyValues;
 class Level;
 class ServerNetworkHandler;
 class ServerPlayer;
@@ -24,6 +22,9 @@ namespace ScriptActorActions {
     // the eyes of a player as its pose sets them
     float eyeHeight(const ServerPlayer &player);
 
+    // degrees, taken as they are; nothing is sent
+    void turn(Actor &actor, float pitch, float yaw);
+
     // degrees, wrapped; viewers see the actor turn
     void setRotation(ServerNetworkHandler &host, Actor &actor, float pitch, float yaw);
 
@@ -31,16 +32,6 @@ namespace ScriptActorActions {
     void lookAt(ServerNetworkHandler &host, Actor &actor, const Vector3f &target);
 
     void setMotion(ServerNetworkHandler &host, Actor &actor, const Vector3f &motion);
-
-    // the property schema and values of a player or a server actor; null values for anything else
-    struct PropertyStore {
-        const std::vector<ActorPropertyDescription> *mSchema = nullptr;
-        ActorPropertyValues *mValues = nullptr;
-
-        const ActorPropertyDescription *find(const std::string &name) const;
-    };
-
-    PropertyStore properties(Actor &actor);
 
     void syncProperties(ServerNetworkHandler &host, Actor &actor);
 

@@ -16,6 +16,8 @@ struct RiderInput {
 
 struct RideControlState {
     RiderInput mInput;
+    // on this tick its rider moves it, not its own controls
+    bool mSteered = false;
     int32_t mJumpChargeTicks = -1;
     int32_t mDashChargeTicks = -1;
     bool mWaterDashStartedInWater = false;

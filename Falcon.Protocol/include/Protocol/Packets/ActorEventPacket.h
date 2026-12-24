@@ -21,6 +21,7 @@ enum class EntityEventType : int {
     EnderDragonDeath = 37,
     EatingItem = 57,
     ConsumeTotem = 65,
+    HurtWithoutDamage = 81,
     Respawn = 18,
 };
 

@@ -9,7 +9,7 @@ public:
     using NeutralActor::NeutralActor;
 
     ActorSize getSize() const override {
-        return nominalSizeOr({0.6f, 1.9f});
+        return definitionSize({0.6f, 1.9f});
     }
 
     static constexpr int MINIMUM_HEALTH = 15;
@@ -18,6 +18,10 @@ public:
 
     float getDefaultMaxHealth() const override {
         return (float) MINIMUM_HEALTH;
+    }
+
+    AABBRelativeSizeUpdateComponent getPointShares() const override {
+        return ANIMAL_POINTS;
     }
 
     float resolveMaxHealth(Difficulty difficulty) const override {

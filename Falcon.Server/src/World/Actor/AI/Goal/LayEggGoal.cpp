@@ -2,6 +2,8 @@
 
 #include "Core/Math/VectorMath.h"
 #include "Network/ServerNetworkHandler.h"
+#include "World/Actor/AI/Navigation/Path.h"
+#include "World/Actor/AI/Navigation/PathFinder.h"
 #include "World/Actor/Definition/EntityEvents.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Level/Block/BlockNames.h"
@@ -12,6 +14,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 
 namespace {
     void setLaying(ServerNetworkHandler &owner, MobActor &mob, bool laying) {
@@ -23,9 +26,9 @@ namespace {
 }
 
 LayEggGoal::LayEggGoal(Settings movement, std::string egg, std::vector<std::string> supports, int32_t layTicks,
-                      std::string sound, std::shared_ptr<json::Value> onLay, bool animate)
+                      std::string sound, std::shared_ptr<json::Value> onLay, bool animate, bool laysFromBelow)
         : BaseMoveToBlockGoal(movement), mEgg(std::move(egg)), mSupports(std::move(supports)), mLayTicks(layTicks),
-          mSound(std::move(sound)), mOnLay(std::move(onLay)), mAnimate(animate) {}
+          mSound(std::move(sound)), mOnLay(std::move(onLay)), mAnimate(animate), mLaysFromBelow(laysFromBelow) {}
 
 bool LayEggGoal::isValidTarget(ServerNetworkHandler &owner, MobActor &mob, const Vector3i &position) {
     Level &level = owner.getLevelFor(mob);
@@ -39,6 +42,21 @@ bool LayEggGoal::isValidTarget(ServerNetworkHandler &owner, MobActor &mob, const
 
     const auto *support = level.peekBlockPtr(position.x, position.y, position.z);
     return support != nullptr && std::find(mSupports.begin(), mSupports.end(), support->mName) != mSupports.end();
+}
+
+bool LayEggGoal::canReach(ServerNetworkHandler &owner, MobActor &mob, const Vector3i &position) const {
+    const Vector3f above((float) position.x, (float) position.y + 1.0f, (float) position.z);
+    Path path;
+    if (!PathFinder::get().findPath(owner.getLevelFor(mob), mob, above, mob.getNavigation().getOptions(), path)
+        || path.isEmpty())
+        return false;
+    if (path.reachesTarget())
+        return true;
+
+    const Vector3f &last = path.last();
+    return mLaysFromBelow
+           && Vector3i((int32_t) std::floor(last.x), (int32_t) std::floor(last.y), (int32_t) std::floor(last.z))
+                      == position;
 }
 
 bool LayEggGoal::canContinueToUse(ServerNetworkHandler &owner, MobActor &mob) {
@@ -91,5 +109,6 @@ void LayEggGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
         FrogSpawnBlock::scheduleHatch(level, position);
     if (!mSound.empty())
         owner.playLevelSound(level, mSound, VectorMath::centerOf(position));
+    mob.setPregnant(owner, false);
     EntityEvents::fireTrigger(owner, mob, mOnLay.get());
 }

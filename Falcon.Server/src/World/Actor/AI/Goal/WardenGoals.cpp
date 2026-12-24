@@ -255,7 +255,7 @@ void RoarGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
 
 void RoarGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     if (const Actor *target = owner.getEntity(mTargetId))
-        mob.getLookControl().setLookAt(eyesOf(*target));
+        mob.getLookControl().setLookAt(LookControl::headOf(*target));
 }
 
 // done roaring: the one it roared at becomes its target, angrier still
@@ -455,7 +455,7 @@ void SonicBoomGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
     const int64_t now = owner.getCurrentTick();
     mAttackTick = now + mSettings.mAttackDelayTicks;
     mEndTick = now + mSettings.mDurationTicks;
-    mob.getLookControl().setLookAt(eyesOf(*target));
+    mob.getLookControl().setLookAt(LookControl::headOf(*target));
     if (mSettings.mChargeSound != SILENT_SOUND && !mob.getFlags().get(ActorFlag::Silent))
         mob.playDefinitionSound(owner, mSettings.mChargeSound);
 }
@@ -464,7 +464,7 @@ void SonicBoomGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     Actor *target = mob.getTarget(owner);
     if (target == nullptr)
         return;
-    mob.getNavigation().moveTo(target->getPosition(), mSettings.mSpeed);
+    mob.getNavigation().moveTo(*target, mSettings.mSpeed);
     if (mAttackTick.has_value() && owner.getCurrentTick() <= *mAttackTick)
         return;
     _boom(owner, mob, *target);
@@ -519,6 +519,7 @@ void SonicBoomGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
 
 std::unique_ptr<Goal> WardenGoals::create(const MobActor &mob, const std::string &behavior,
                                           const json::Value &component) {
+    (void) mob;
     if (behavior == "emerge") {
         EmergeGoal::Settings settings;
         settings.mDurationTicks = ticksOf(numberOf(component, "duration", 0.0f));
@@ -559,7 +560,7 @@ std::unique_ptr<Goal> WardenGoals::create(const MobActor &mob, const std::string
 
     if (behavior == "investigate_suspicious_location")
         return std::make_unique<InvestigateSuspiciousLocationGoal>(
-                mob.getMovementSpeed() * numberOf(component, "speed_multiplier", 1.0f),
+                numberOf(component, "speed_multiplier", 1.0f),
                 numberOf(component, "goal_radius", INVESTIGATE_DEFAULT_GOAL_RADIUS));
 
     if (behavior == "sonic_boom") {
@@ -568,7 +569,7 @@ std::unique_ptr<Goal> WardenGoals::create(const MobActor &mob, const std::string
         settings.mAttackDelayTicks =
                 ticksOf(numberOf(component, "duration_until_attack_sound", SONIC_DEFAULT_SOUND_DELAY));
         settings.mCooldownTicks = ticksOf(numberOf(component, "attack_cooldown", 0.0f));
-        settings.mSpeed = mob.getMovementSpeed() * numberOf(component, "speed_multiplier", 1.0f);
+        settings.mSpeed = numberOf(component, "speed_multiplier", 1.0f);
         settings.mDamage = numberOf(component, "attack_damage", 0.0f);
         settings.mRangeHorizontal = numberOf(component, "attack_range_horizontal", SONIC_DEFAULT_RANGE_HORIZONTAL);
         settings.mRangeVertical = numberOf(component, "attack_range_vertical", SONIC_DEFAULT_RANGE_VERTICAL);

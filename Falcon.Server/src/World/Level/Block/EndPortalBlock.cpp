@@ -4,7 +4,6 @@
 #include "World/Level/Block/BlockClassRegistry.h"
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/BlockState.h"
-#include "World/Level/Block/PortalBlock.h"
 #include "World/Level/Block/PortalHelpers.h"
 #include "World/Level/Level.h"
 #include "Network/Handler/BlockActionHandler.h"
@@ -71,7 +70,7 @@ void EndPortalBlock::onActorInside(ServerNetworkHandler &owner, Actor &actor, co
         Level &end = world.getLevel(DimensionType::TheEnd);
         spawnObsidianPlatform(end, Vector3i(END_PLATFORM_X, END_PLATFORM_Y, END_PLATFORM_Z), &owner);
 
-        actor.setPortalCooldown(PortalBlock::PORTAL_COOLDOWN_TICKS);
+        actor.restartPortalCooldown();
         owner.changeActorLevel(
                 actor, end,
                 Vector3f((float) END_PLATFORM_X + 0.5f, (float) END_PLATFORM_Y + 1.0f, (float) END_PLATFORM_Z + 0.5f),
@@ -79,7 +78,7 @@ void EndPortalBlock::onActorInside(ServerNetworkHandler &owner, Actor &actor, co
         return;
     }
 
-    actor.setPortalCooldown(PortalBlock::PORTAL_COOLDOWN_TICKS);
+    actor.restartPortalCooldown();
     if (ServerPlayer *player = dynamic_cast<ServerPlayer *>(&actor)) {
         owner.leaveTheEnd(*player);
         return;

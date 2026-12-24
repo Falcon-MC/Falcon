@@ -7,6 +7,11 @@ struct PhysicsComponent {
 
     static constexpr float LIVING_STEP_HEIGHT = 0.5625f;
 
+    // the speed of the air, the water and the lava for a mob that declares none
+    static constexpr float DEFAULT_MEDIUM_SPEED = 0.02f;
+
+    static constexpr float DEFAULT_WATER_DRAG = 0.8f;
+
     bool mHasGravity = true;
     bool mHasCollision = true;
     bool mPushable = true;
@@ -28,9 +33,23 @@ struct PhysicsComponent {
     float mFrictionModifier = 1.0f;
     float mAirDragModifier = 1.0f;
     bool mUniformAirDrag = false;
-    // navigation can_walk_in_lava: in lava the game drops the lava drag for ground friction; without can_sink
-    // there is no gravity either and the mob holds its height
+    // navigation can_walk_in_lava: in lava the game drops the lava drag for ground friction
     bool mWalksInLava = false;
-    bool mSinksInLava = true;
+    // navigation can_sink: without it a mob deep in a liquid holds its height
+    bool mCanSink = true;
+    // the magma cube moves in lava as in the air
+    bool mIgnoresLava = false;
+    // minecraft:navigation.float: the mob moves by its motion alone, its controls write it
+    bool mFloatNavigation = false;
+    // the vex slows evenly on the three axes, whatever is under it
+    bool mEvenDrag = false;
+    // the chicken and the parrot fall slowly
+    bool mFlapsWings = false;
+    // minecraft:water_movement drag_factor: the horizontal speed kept per tick in water
+    float mWaterDrag = DEFAULT_WATER_DRAG;
+    // minecraft:flying_speed, underwater_movement and lava_movement: what one tick of travel adds at full input
+    float mAirSpeed = DEFAULT_MEDIUM_SPEED;
+    float mUnderwaterSpeed = DEFAULT_MEDIUM_SPEED;
+    float mLavaSpeed = DEFAULT_MEDIUM_SPEED;
     BuoyancySettings mBuoyancy;
 };

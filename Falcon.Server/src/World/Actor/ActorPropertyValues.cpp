@@ -24,6 +24,8 @@ void ActorPropertyValues::reset(const ActorPropertyDescription &descriptor) {
 EntityProperties ActorPropertyValues::toNetwork(const std::vector<ActorPropertyDescription> &schema) const {
     EntityProperties properties;
     for (const ActorPropertyDescription &descriptor: schema) {
+        if (!descriptor.mClientSync)
+            continue;
         if (descriptor.mType == ActorPropertyDescription::Type::Float) {
             FloatEntityProperty property;
             property.mIndex = descriptor.mIndex;

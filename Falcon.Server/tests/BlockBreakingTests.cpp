@@ -4,6 +4,7 @@
 #include "Server/PropertiesSettings.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Level.h"
 
 #include <chrono>
@@ -121,8 +122,16 @@ namespace {
         };
 
         checkEffect(MobEffectId::Haste, 1, 2.016, 1.4);
-        checkEffect(MobEffectId::ConduitPower, 0, 1.44, 1.4);
+        checkEffect(MobEffectId::ConduitPower, 0, 1.44, 1.2);
         checkEffect(MobEffectId::MiningFatigue, 2, 0.009261, 0.027);
+
+        // the eyes under water slow the digging, not the swimming pose
+        player.getFlags().set(ActorFlag::Swimming, true);
+        require(std::abs(breakSpeed() / baseSpeed - 1.0) < 1e-6, "Swimming out of the water slowed the digging");
+        player.getFlags().set(ActorFlag::Swimming, false);
+        owner.getLevelFor(player).setBlockState(0, 251, 0, VanillaBlocks::WATER().toBlockState());
+        require(std::abs(breakSpeed() / baseSpeed - 0.2) < 1e-6, "Eyes under water did not slow the digging");
+        owner.getLevelFor(player).setBlockState(0, 251, 0, BlockState("minecraft:air"));
     }
 
     void checkMining(const std::filesystem::path &directory) {

@@ -63,7 +63,7 @@ void FollowParentGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     mTicksUntilRepath = REPATH_INTERVAL;
     const ServerActor *parent = owner.getActor(mParentId);
     if (parent != nullptr)
-        mob.getNavigation().moveTo(parent->getPosition(), mSpeed);
+        mob.getNavigation().moveTo(*parent, mSpeed);
 }
 
 MobActor *FollowParentGoal::_findParent(ServerNetworkHandler &owner, const MobActor &mob) const {

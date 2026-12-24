@@ -9,18 +9,18 @@ public:
     using HostileActor::HostileActor;
 
     ActorSize getSize() const override {
-        return nominalSizeOr({4.0f, 4.0f});
+        return definitionSize({4.0f, 4.0f});
     }
 
     float getDefaultMaxHealth() const override {
         return 10.0f;
     }
 
-    bool preventsSleep() const override {
-        return false;
+    AABBRelativeSizeUpdateComponent getPointShares() const override {
+        return {0.0f, 0.5f, 0.5f, 0.2f};
     }
 
-    bool hasGravity() const override {
+    bool preventsSleep() const override {
         return false;
     }
 };

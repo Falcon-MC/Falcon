@@ -13,6 +13,8 @@
 #include <utility>
 
 namespace {
+    // degrees a tick
+    const float LOOK_RATE = 30.0f;
     // the village hears of the work on the first tick at the site, then every minute of it
     const int32_t WORK_RECORD_INTERVAL = 1200;
     const float RAIN_LEVEL_THRESHOLD = 0.2f;
@@ -72,7 +74,8 @@ void WorkGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
 
 void WorkGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     const Vector3i &site = getTargetBlock();
-    mob.getLookControl().setLookAt(Vector3f((float) site.x + 0.5f, (float) site.y + 1.5f, (float) site.z + 0.5f));
+    mob.getLookControl().setLookAt(Vector3f((float) site.x + 0.5f, (float) site.y + 1.5f, (float) site.z + 0.5f),
+                                   LOOK_RATE, LOOK_RATE);
 
     MoveToPoiGoal::tick(owner, mob);
     if (!isReached())

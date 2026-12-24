@@ -41,21 +41,23 @@ Measure every step against `dev` with the benchmark at the end of this page.
   in `MobEffectsComponent`; `getEffects` returns the actor's `MobEffectManager`, a member that runs them, keeps the
   event callback and Falcon's derived state, and looks the component up again after every hook or event it runs. The
   combat state is in `OnFireComponent` (present while burning), `IsDeadFlagComponent`,
-  `WasHandledBySculkCatalystFlagComponent` and `MobHurtTimeComponent`; the parts with no game component (no-damage
-  ticks, spawn invulnerability, last damage, the knockback override, the freezing block tick) are `Actor` members. On
+  `WasHandledBySculkCatalystFlagComponent` and `MobHurtTimeComponent`; the parts with no game component (spawn
+  invulnerability, last damage, the knockback override, the freezing block tick) are `Actor` members. On
   server actors, `ActorLimitedLifetimeComponent` is present while a limited life runs and `DeathTickingComponent` from
   the first tick dead; the age (`getLifetimeTicks`) is a `ServerActor` member. The tags are in
   `TagsComponent<IDType<LevelTagSetIDType>>`, as strings until a level tag set exists (`IDType` and `LevelTagSetIDType`
   are only declared, to spell the game's name). `PassengerComponent` (the vehicle ridden) is present while the actor
   rides, `VehicleComponent` (the passengers) while it carries some. `PortalCooldownDurationComponent` holds the portal
-  cooldown; the portal search and contact ticks are `Actor` members until the dimension work names them
-  (`DimensionTransitionComponent`).
+  timers; the portal search and the last contact tick are `Actor` members, with no game component.
 - **Kinds are empty tag components** (`ActorKindComponents.h`: `PlayerComponent`, `MobFlagComponent`,
   `ProjectileFlagComponent`, ...), emplaced by each class's constructor (`_addKind`) and read with `Actor::hasKind`.
   Kinds the game has no tag for (an arrow, a thrown projectile) are asked of the class.
 - **Identity is in components**: `RuntimeIDComponent`, `ActorUniqueIDComponent` and, on server actors,
   `ActorDefinitionIdentifierComponent` (the identifier and the mob's spawn event). `getRuntimeId`, `getUniqueId`,
   `getIdentifier`, `getTypeId` and `getSpawnEvent` read them through cached pointers.
+- **A player's state** that the game keeps in components is in the same ones: the game mode, the flight, the item in
+  use, the cooldowns, the sleep, the fog stack, the unlocked recipes, the warden warnings and the ids of the account.
+  Session, inventory and interface state are `ServerPlayer` members.
 - **`ActorOwnerComponent` links the entity to its actor** (`Actor *mActor`), as the game's does; the shooter or owner
   of a projectile is `ServerActor::getOwnerUniqueId`, a member, as the game keeps it in synched actor data.
 - **Few systems use views.** `ServerNetworkHandler::_applyPostMoveMobAi` walks a view of
@@ -96,14 +98,18 @@ state into it.
 - Requests (`...RequestComponent`) are added by whoever asks and removed by the system that serves them, or at the end
   of the tick as the game does for most of them (listed in [components.md](components.md#per-tick-components)).
 - `static constexpr bool in_place_delete = true;` when code keeps a pointer to the component while other entities of
-  the same storage can be destroyed (today: `AABBShapeComponent`, `ActorDataFlagComponent`,
-  `ActorDefinitionIdentifierComponent`, `ActorEquipmentComponent`, `ActorHeadRotationComponent`,
+  the same storage can be destroyed (today: `AABBShapeComponent`, `AbilitiesComponent`, `ActorDataBoundingBoxComponent`,
+  `ActorDataDirtyFlagsComponent`, `ActorDataFlagComponent`, `ActorDefinitionIdentifierComponent`,
+  `ActorEquipmentComponent`, `ActorGameTypeComponent`, `ActorHeadRotationComponent`, `ActorItemCooldownsComponent`,
   `ActorRotationComponent`, `ActorUniqueIDComponent`, `AgeableComponent`, `AttributesComponent`, `BodyControlComponent`,
-  `BreathableComponent`, `BreedableComponent`, `DimensionTypeComponent`, `FallDistanceComponent`,
-  `JumpControlComponent`, `LookControlComponent`, `MobBodyRotationComponent`, `MobEffectsComponent`,
-  `MobHurtTimeComponent`, `MountTamingComponent`, `MoveControlComponent`, `NavigationComponent`,
-  `PortalCooldownDurationComponent`, `ProjectileComponent`, `RuntimeIDComponent`, `SitComponent`,
-  `StateVectorComponent`, `TagsComponent<IDType<LevelTagSetIDType>>`, which the classes reach through a cached pointer).
+  `BreathableComponent`, `BreedableComponent`, `DimensionTypeComponent`, `DynamicPropertiesComponent`,
+  `ExhaustionComponent`, `FallDistanceComponent`, `FogCommandComponent`, `InteractComponent`, `ItemInUseComponent`,
+  `JumpControlComponent`, `LocalMoveVelocityComponent`, `LookControlComponent`, `MobBodyRotationComponent`,
+  `MobEffectsComponent`, `MobHurtTimeComponent`, `MobJumpComponent`, `MountTamingComponent`, `MoveControlComponent`,
+  `MovementSpeedComponent`, `NavigationComponent`, `OffsetsComponent`, `PortalCooldownDurationComponent`,
+  `ProjectileComponent`, `PropertyComponent`, `RuntimeIDComponent`, `SitComponent`, `SleepCounterComponent`,
+  `StateVectorComponent`, `TagsComponent<IDType<LevelTagSetIDType>>`, `UnlockedRecipesServerComponent`,
+  `UserEntityIdentifierComponent`, `WardenSpawnTrackerComponent`, which the classes reach through a cached pointer).
 - A component may point at shared read-only data, such as the `const EntityDefinitions::Component *mSource` of
   `DamageOverTimeComponent`; it never owns a network or session object.
 
@@ -138,8 +144,9 @@ state into it.
    keep their tag names and formats and go through the accessors. Loading runs before the actor enters a world, on
    its entity in the registry of the actors outside any world.
 4. **Network**: `ServerNetworkHandler::_sendEntityData`, `syncActorFlags`, `_sendAttributes` and `broadcastActorMove`
-   read the accessors; nothing changes for them. When `SynchedActorDataComponent` and `ActorDataDirtyFlagsComponent`
-   land, a setter marks the item dirty and the send reads the dirty items.
+   read the accessors; nothing changes for them. What a change has to send leaves at the end of the tick
+   (`ServerNetworkHandler::_sendActorChanges`): a setter marks its actor data item (`ServerActor::markDataDirty`), and
+   the class that holds it writes the item in `_appendDirtyData`. The flags and the attributes mark themselves.
 5. **World changes**: copy the component in the class's `_copyComponentsTo`, take a cached pointer again in
    `_bindComponents`, and extend `tests/ActorLevelRegistryTests.cpp`.
 6. Delete the old member and the replaced Falcon component. No compatibility alias.

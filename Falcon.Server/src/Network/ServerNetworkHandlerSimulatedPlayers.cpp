@@ -98,14 +98,12 @@ ServerPlayer *ServerNetworkHandler::spawnSimulatedPlayer(const std::string &name
     player.setXuid("");
     player.setSkin(simulatedSkin(name));
     player.getFlags().applyPlayerDefaults();
-    player.getAttributes() = ActorAttributes::createPlayerDefaults();
+    player.initializeAttributes();
     player.setUniqueId(allocateActorUniqueId());
     player.moveToLevel(level);
     player.setPosition(position);
     player.setRotation(Vector3f(0.0f, yaw, yaw));
     player.setGameType(gameType);
-    if (player.isSpectator())
-        player.setFlying(true);
     player.setHungerEnabled(player.isSurvival() || player.isAdventure());
     player.setLoggedInTick(mCurrentTick);
     player.setSessionInspected();

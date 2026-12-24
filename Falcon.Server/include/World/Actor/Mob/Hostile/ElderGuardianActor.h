@@ -13,11 +13,19 @@ public:
     void tick(ServerNetworkHandler &owner) override;
 
     ActorSize getSize() const override {
-        return nominalSizeOr({1.99f, 1.99f});
+        return definitionSize({1.99f, 1.99f});
     }
 
     float getDefaultMaxHealth() const override {
         return 80.0f;
+    }
+
+    float getMaxHeadPitch() const override {
+        return 180.0f;
+    }
+
+    std::optional<MobFlop> getFlop() const override {
+        return MobFlop{0.5f, 0.4f, false};
     }
 
     int getExperienceDrop() const override {

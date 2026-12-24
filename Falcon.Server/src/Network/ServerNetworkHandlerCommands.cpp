@@ -21,6 +21,7 @@
 #include "Server/Commands/DifficultyCommand.h"
 #include "Server/Commands/EffectCommand.h"
 #include "Server/Commands/EnchantCommand.h"
+#include "Server/Commands/EventCommand.h"
 #include "Server/Commands/ExecuteCommand.h"
 #include "Server/Commands/FillCommand.h"
 #include "Server/Commands/GameModeCommand.h"
@@ -453,6 +454,7 @@ void ServerNetworkHandler::_registerCommands() {
     mCommands.registerCommand(std::make_shared<StopSoundCommand>(*this));
     mCommands.registerCommand(std::make_shared<ParticleCommand>(*this));
     mCommands.registerCommand(std::make_shared<DamageCommand>(*this));
+    mCommands.registerCommand(std::make_shared<EventCommand>(*this));
     mCommands.registerCommand(std::make_shared<DialogueCommand>(*this));
     mCommands.registerCommand(std::make_shared<DayLockCommand>(*this));
     mCommands.registerCommand(std::make_shared<TestForCommand>(*this));
@@ -658,16 +660,17 @@ void ServerNetworkHandler::setPlayerGameMode(ServerPlayer &player, int gameMode)
         player.setAllowFlight(std::nullopt);
     }
 
+    const bool wasFlying = player.isFlying();
     player.setGameType(gameMode);
     player.setHungerEnabled(gameMode == (int32_t) GameType::Survival || gameMode == (int32_t) GameType::Adventure);
 
-    if (previousGameMode != gameMode && !player.canToggleFlight() && player.isFlying()) {
+    // spectating leaves the flight of the mode before as it was: creative finds it again, up or down
+    if (previousGameMode != gameMode && !player.isSpectator() && !player.canToggleFlight())
         player.setFlying(false);
+    if (wasFlying && !player.isFlying())
         player.setOnGround(MovementHandler::checkGroundState(getLevelFor(player), player.getPosition(), &player));
-    }
 
     if (gameMode == (int32_t) GameType::Spectator) {
-        player.setFlying(true);
         player.setOnGround(false);
         player.getInventoryManager().closeVirtualContainer(VirtualContainerCloseReason::PlayerSpectating);
     }

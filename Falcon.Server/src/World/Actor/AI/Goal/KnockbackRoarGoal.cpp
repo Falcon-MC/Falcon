@@ -76,7 +76,8 @@ void KnockbackRoarGoal::_strike(ServerNetworkHandler &owner, MobActor &mob, Acto
     const ActorDamageSource source =
             ActorDamageSource::attack(DamageCause::findDeathMessageKey(ROAR_CAUSE), target.getName(), mob,
                                       mob.getName(), mob.getPosition())
-                    .withCause(ROAR_CAUSE);
+                    .withCause(ROAR_CAUSE)
+                    .withoutKnockback();
     if (ServerPlayer *player = dynamic_cast<ServerPlayer *>(&target))
         owner.hurt(*player, (float) mSettings.mDamage, source);
     else if (ServerActor *actor = dynamic_cast<ServerActor *>(&target))

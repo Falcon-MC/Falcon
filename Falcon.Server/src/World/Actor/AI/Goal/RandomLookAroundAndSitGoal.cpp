@@ -10,6 +10,9 @@
 #include <random>
 
 namespace {
+    // degrees a tick: the game lets the head turn there at once
+    const float LOOK_RATE = 180.0f;
+
     std::mt19937 &sitRandom() {
         static std::mt19937 random(std::random_device{}());
         return random;
@@ -52,7 +55,7 @@ bool RandomLookAroundAndSitGoal::canContinueToUse(ServerNetworkHandler &owner, M
 }
 
 void RandomLookAroundAndSitGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
-    mFacing = mob.getRotation().y;
+    mFacing = mob.getBodyRotation();
     mLooksRemaining = std::uniform_int_distribution<int32_t>(mSettings.mMinLookCount,
                                                              mSettings.mMaxLookCount)(sitRandom());
     mLookTime = 0;
@@ -78,7 +81,6 @@ void RandomLookAroundAndSitGoal::tick(ServerNetworkHandler &, MobActor &mob) {
         mOffsetZ = std::cos(angle);
     }
     --mLookTime;
-    const Vector3f &position = mob.getPosition();
-    mob.getLookControl().setLookAt({position.x + mOffsetX, position.y + mob.getSize().mHeight * 0.85f,
-                                   position.z + mOffsetZ});
+    const Vector3f head = LookControl::headOf(mob);
+    mob.getLookControl().setLookAt(Vector3f(head.x + mOffsetX, head.y, head.z + mOffsetZ), LOOK_RATE, LOOK_RATE);
 }

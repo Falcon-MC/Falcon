@@ -40,11 +40,19 @@ public:
     }
 
     ActorSize getSize() const override {
-        return nominalSizeOr({0.99f, 0.99f});
+        return definitionSize({0.99f, 0.99f});
     }
 
     float getDefaultMaxHealth() const override {
         return 30.0f;
+    }
+
+    float getMaxHeadPitch() const override {
+        return 180.0f;
+    }
+
+    bool hasBodyControl() const override {
+        return false;
     }
 
     bool preventsSleep() const override {

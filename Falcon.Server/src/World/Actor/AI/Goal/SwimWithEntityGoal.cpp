@@ -84,7 +84,6 @@ void SwimWithEntityGoal::start(ServerNetworkHandler &, MobActor &) {
 void SwimWithEntityGoal::stop(ServerNetworkHandler &, MobActor &mob) {
     mCompanion = 0;
     mob.getNavigation().stop(mob);
-    mob.getLookControl().clear();
 }
 
 void SwimWithEntityGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
@@ -122,6 +121,5 @@ void SwimWithEntityGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
         return;
     }
     const float multiplier = mMatchingDirection ? mSettings.mCatchUpMultiplier : mSettings.mSpeedMultiplier;
-    mob.getNavigation().moveTo(destination, mob.getMovementSpeed() * multiplier);
-    mob.getLookControl().setLookAt(destination);
+    mob.getNavigation().moveTo(destination, multiplier);
 }

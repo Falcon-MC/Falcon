@@ -4,10 +4,10 @@
 #include "World/Actor/AI/Goal/FollowCaravanGoal.h"
 #include "World/Actor/AI/Navigation/PathNavigation.h"
 #include "World/Actor/ActorDamageSource.h"
+#include "World/Actor/ActorPropertyStore.h"
 #include "World/Actor/DamageCause.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/MobActor.h"
-#include "World/Actor/Mob/Passive/FoxActor.h"
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/Block.h"
@@ -81,8 +81,6 @@ namespace {
         return value.isNumber() ? value.integer(-1) : difficultyOf(value.string());
     }
 
-    const char *const PLAYER_FAMILY = "player";
-
     Vector3i blockPosition(const Actor &actor) {
         const Vector3f position = actor.getPosition();
         return Vector3i((int32_t) std::floor(position.x), (int32_t) std::floor(position.y),
@@ -123,7 +121,7 @@ namespace {
     }
 
     // only a mob has a target
-    const Actor *targetOf(ServerNetworkHandler &owner, const ServerActor &self) {
+    const Actor *targetOf(ServerNetworkHandler &owner, const Actor &self) {
         const MobActor *mob = mobOf(self);
         return mob == nullptr ? nullptr : mob->getTarget(owner);
     }
@@ -795,7 +793,7 @@ namespace {
         return (int64_t) filter.mNumber;
     }
 
-    bool testBlock(const FilterTest &filter, ServerNetworkHandler &owner, const ServerActor &self) {
+    bool testBlock(const FilterTest &filter, ServerNetworkHandler &owner, const Actor &self) {
         const MobActor *mob = mobOf(self);
         if (mob == nullptr || !mob->hasEventBlock())
             return false;
@@ -926,36 +924,34 @@ namespace {
     }
 
     bool testProperty(const FilterTest &filter, const Actor &target) {
-        const ServerActor *actor = serverActorOf(target);
-        const ActorPropertyDescription *descriptor = actor == nullptr || !filter.mHasDomain
-                                                             ? nullptr
-                                                             : actor->findPropertyDescription(filter.mDomain);
+        const ActorPropertyStore properties = ActorPropertyStore::of(target);
+        const ActorPropertyDescription *descriptor = filter.mHasDomain ? properties.find(filter.mDomain) : nullptr;
         if (descriptor == nullptr)
             return false;
 
         const std::string &name = descriptor->mName;
+        const ActorPropertyValues &values = *properties.mValues;
         switch (filter.mType) {
             case FilterTestType::BoolProperty:
-                return applyBoolean(actor->getIntProperty(name, descriptor->mDefaultInt) != 0, filter);
+                return applyBoolean(values.getInt(name, descriptor->mDefaultInt) != 0, filter);
             case FilterTestType::EnumProperty: {
-                const int32_t index = actor->getIntProperty(name, descriptor->mDefaultInt);
+                const int32_t index = values.getInt(name, descriptor->mDefaultInt);
                 const bool result = descriptor->mType == ActorPropertyDescription::Type::Enum && hasValue(filter)
                                     && index == descriptor->findEnumIndex(filter.mText);
                 return applyNegation(result, filter);
             }
             case FilterTestType::FloatProperty:
                 return hasValue(filter)
-                       && compareFloats(actor->getFloatProperty(name, descriptor->mDefaultFloat), numberOf(filter),
+                       && compareFloats(values.getFloat(name, descriptor->mDefaultFloat), numberOf(filter),
                                         filter.mOperator);
             default:
                 return hasValue(filter)
-                       && compareNumbers(actor->getIntProperty(name, descriptor->mDefaultInt), wholeOf(filter),
+                       && compareNumbers(values.getInt(name, descriptor->mDefaultInt), wholeOf(filter),
                                          filter.mOperator);
         }
     }
 
-    bool testOne(const FilterTest &filter, ServerNetworkHandler &owner, const ServerActor &self,
-                    const Actor *other) {
+    bool testOne(const FilterTest &filter, ServerNetworkHandler &owner, const Actor &self, const Actor *other) {
         if (!filter.mHasTest)
             return true;
 
@@ -1084,9 +1080,12 @@ namespace {
                 if (filter.mEffectComponent)
                     return applyNegation(filter.mHasEffect && target->hasEffect(filter.mEffect), filter);
 
-                const MobActor *mob = mobOf(*target);
-                return applyNegation(mob != nullptr && hasValue(filter) && mob->getComponent(filter.mText) != nullptr,
-                                     filter);
+                const json::Value *component = nullptr;
+                if (const MobActor *mob = mobOf(*target))
+                    component = mob->getComponent(filter.mText);
+                else if (const ServerPlayer *player = playerOf(*target))
+                    component = player->getDefinition().getComponent(filter.mText);
+                return applyNegation(hasValue(filter) && component != nullptr, filter);
             }
             case FilterTestType::IsPanicking: {
                 const MobActor *mob = mobOf(*target);
@@ -1135,7 +1134,8 @@ namespace {
             case FilterTestType::IsSprinting:
                 return applyBoolean(target->getFlags().get(ActorFlag::Sprinting), filter);
             case FilterTestType::IsMoving: {
-                const Vector3f motion = target->getMotion();
+                // a player has no MOVING flag here yet
+                const Vector3f motion = target->isPlayer() ? target->getMotion() : Vector3f();
                 const bool moving = target->getFlags().get(ActorFlag::Moving)
                                     || motion.x * motion.x + motion.z * motion.z > 1.0e-6f;
                 return applyBoolean(moving, filter);
@@ -1165,8 +1165,8 @@ namespace {
                 return applyBoolean(selfMob != nullptr && selfMob->isOwnedBy(*target), filter);
             }
             case FilterTestType::Trusts: {
-                const auto *fox = dynamic_cast<const FoxActor *>(&self);
-                return applyBoolean(fox != nullptr && fox->trusts(*target), filter);
+                const MobActor *selfMob = mobOf(self);
+                return applyBoolean(selfMob != nullptr && selfMob->trusts(*target), filter);
             }
             case FilterTestType::WasLastHurtBy: {
                 const MobActor *selfMob = mobOf(self);
@@ -1271,7 +1271,7 @@ namespace {
         }
     }
 
-    bool testNode(const FilterNode &node, ServerNetworkHandler &owner, const ServerActor &self, const Actor *other) {
+    bool testNode(const FilterNode &node, ServerNetworkHandler &owner, const Actor &self, const Actor *other) {
         switch (node.mMode) {
             case FilterMode::All:
                 for (const FilterNode &child: node.mChildren) {
@@ -1298,9 +1298,10 @@ namespace {
 }
 
 bool EntityFilter::hasFamily(const Actor &actor, const std::string &family) {
-    if (actor.isPlayer())
-        return family == PLAYER_FAMILY;
-
+    if (const ServerPlayer *player = playerOf(actor)) {
+        const auto &families = player->getDefinition().getTypeFamilies();
+        return std::find(families.begin(), families.end(), family) != families.end();
+    }
     if (const MobActor *mob = mobOf(actor)) {
         const auto &families = mob->getTypeFamilies();
         return std::find(families.begin(), families.end(), family) != families.end();
@@ -1351,13 +1352,12 @@ void EntityFilter::compilePackDefinition(const json::Value &definition) {
     compileTree(definition, &packFilters());
 }
 
-bool EntityFilter::test(const Group &filter, ServerNetworkHandler &owner, const ServerActor &self,
-                        const Actor *other) {
+bool EntityFilter::test(const Group &filter, ServerNetworkHandler &owner, const Actor &self, const Actor *other) {
     return testNode(filter, owner, self, other);
 }
 
 // runs for every candidate of every scan: the filter was compiled with its definition
-bool EntityFilter::test(const json::Value &filter, ServerNetworkHandler &owner, const ServerActor &self,
+bool EntityFilter::test(const json::Value &filter, ServerNetworkHandler &owner, const Actor &self,
                         const Actor *other) {
     const std::unordered_map<const json::Value *, FilterNode> &filters = compiledFilters();
     const auto found = filters.find(&filter);

@@ -4,7 +4,11 @@
 #include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Scripting/Content/CustomContentRegistry.h"
 #include "World/Actor/MobEffect.h"
+#include "World/Item/EnchantmentData.h"
+#include "World/Item/ItemData.h"
+#include "World/Item/ItemEnchantments.h"
 
 #include <algorithm>
 
@@ -12,25 +16,65 @@ namespace {
     const char *const DEATH_MESSAGE = "death.attack.mob";
     const char *const ATTACK_COMPONENT = "minecraft:attack";
     const float TICKS_PER_SECOND = 20.0f;
+    const float KNOCKBACK_PER_ENCHANTMENT_LEVEL = 1.15f;
+
+    // the vanilla table counts the 1 of an empty hand, which a mob does not have
+    float weaponDamage(const ItemStack &weapon) {
+        if (weapon.isAir() || weapon.mDefinition == nullptr)
+            return 0.0f;
+
+        const std::string &identifier = weapon.mDefinition->getIdentifier();
+        const ItemData *data = ItemDataTable::find(identifier);
+        if (data != nullptr)
+            return data->mAttackDamage > 0 ? (float) (data->mAttackDamage - 1) : 0.0f;
+        const CustomItemDefinition *custom = CustomContentRegistry::getInstance().findItem(identifier);
+        return custom == nullptr ? 0.0f : (float) custom->mDamage;
+    }
 }
 
-bool MobAttack::hit(ServerNetworkHandler &owner, MobActor &mob, Actor &target, float damage) {
+float MobAttack::damageOf(const MobActor &mob, const Actor &target) {
+    const float damage = mob.getAttackDamage();
+    if (damage <= 0.0f)
+        return 0.0f;
+
+    const ItemStack &weapon = mob.getEquipment().getSlot(MobEquipment::MAINHAND);
+    return mob.applyAttackEffects(damage + weaponDamage(weapon) + target.getMeleeEnchantmentBonus(weapon));
+}
+
+bool MobAttack::hit(ServerNetworkHandler &owner, MobActor &mob, Actor &target, float damage, bool knocksBack) {
     if (damage <= 0.0f)
         return false;
 
+    const ItemStack weapon = mob.getEquipment().getSlot(MobEquipment::MAINHAND);
+    ActorDamageSource source = ActorDamageSource::attack(DEATH_MESSAGE, target.getName(), mob, mob.getName(),
+                                                         mob.getPosition());
+    source.withKnockbackLevel(KNOCKBACK_PER_ENCHANTMENT_LEVEL
+                                      * (float) ItemEnchantments::getLevel(weapon, EnchantmentIds::KNOCKBACK)
+                              + (mob.getFlags().get(ActorFlag::Sprinting) ? 1.0f : 0.0f));
+    if (!knocksBack)
+        source.withoutKnockback();
+
     bool landed = false;
     if (ServerPlayer *player = dynamic_cast<ServerPlayer *>(&target)) {
-        const DamageResult result = owner.hurt(
-                *player, damage,
-                ActorDamageSource::attack(DEATH_MESSAGE, player->getName(), mob, mob.getName(), mob.getPosition()));
+        const DamageResult result = owner.hurt(*player, damage, source);
+        if (result == DamageResult::Blocked) {
+            mob.onAttackBlocked(owner, *player);
+            return false;
+        }
         landed = result == DamageResult::Dealt || result == DamageResult::Absorbed;
     } else if (ServerActor *actor = dynamic_cast<ServerActor *>(&target)) {
-        landed = owner.damageActor(*actor, damage, &mob);
+        landed = owner.damageActor(*actor, damage, source);
     }
 
     if (!landed)
         return false;
 
+    if (target.isAlive() && !target.isDead()) {
+        const bool wasOnFire = target.isOnFire();
+        target.onMeleeEnchantmentHit(weapon);
+        if (auto *player = dynamic_cast<ServerPlayer *>(&target); player != nullptr && !wasOnFire && player->isOnFire())
+            owner._sendEntityData(*player);
+    }
     mob.getAnger().onAttack(owner, mob, target);
     applyAttackEffect(owner, mob, target);
     return true;

@@ -1,12 +1,13 @@
 #pragma once
 
+#include "World/Actor/Component/ActorDataDirtyFlagsComponent.h"
 #include "World/Actor/Component/ActorDefinitionIdentifierComponent.h"
+#include "World/Actor/Component/DynamicPropertiesComponent.h"
+#include "World/Actor/Component/PropertyComponent.h"
 #include "World/Actor/Actor.h"
 #include "World/Actor/ActorPropertySchema.h"
-#include "World/Actor/ActorPropertyValues.h"
 #include "World/Actor/ActorSize.h"
 #include "World/Actor/ActorDamageSource.h"
-#include "World/Actor/DynamicPropertyValue.h"
 #include "World/Actor/Movement/PhysicsComponent.h"
 #include "World/Actor/Projectile/ProjectileComponent.h"
 #include "Core/Math/Vector3f.h"
@@ -17,6 +18,7 @@
 #include "Protocol/Types/ItemStack.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -78,14 +80,15 @@ public:
         mCollisionScale = scale;
     }
 
-    // the ground's friction is left out, as in the air: a long jump keeps its speed
-    bool discardsFriction() const {
-        return mDiscardsFriction;
-    }
+    // since its last move was sent
+    bool hasAutoStepped() const;
 
-    void setDiscardsFriction(bool discards) {
-        mDiscardsFriction = discards;
-    }
+    void markAutoStepped();
+
+    // the ground's friction is left out, as in the air: a long jump keeps its speed
+    bool discardsFriction() const;
+
+    void setDiscardsFriction(bool discards);
 
     virtual bool isExpired() const {
         return false;
@@ -227,11 +230,34 @@ public:
         (void) distance;
     }
 
+    // asked of every hit, before the window after the last one is looked at; false refuses it
     virtual bool senseDamage(ServerNetworkHandler &owner, float &amount, const ActorDamageSource &source) {
         (void) owner;
         (void) amount;
         (void) source;
         return true;
+    }
+
+    // a hit senseDamage refused, true when it counts as one all the same: whoever dealt it goes on as if it had hurt
+    virtual bool onDamageRefused(ServerNetworkHandler &owner, float amount, const ActorDamageSource &source) {
+        (void) owner;
+        (void) amount;
+        (void) source;
+        return false;
+    }
+
+    // the last word of the senses on a damage armor and effects have softened
+    virtual float adjustDamage(ServerNetworkHandler &owner, float amount, const ActorDamageSource &source) {
+        (void) owner;
+        (void) source;
+        return amount;
+    }
+
+    // the damage is about to be taken from the health
+    virtual void onDamageLanding(ServerNetworkHandler &owner, float amount, const ActorDamageSource &source) {
+        (void) owner;
+        (void) amount;
+        (void) source;
     }
 
     virtual float absorbDamage(float amount, const ActorDamageSource &source) const {
@@ -285,9 +311,27 @@ public:
         return false;
     }
 
+    // far enough from the last move sent, turned enough, or teleported
     bool needsMovementSync() const;
 
     void markMovementSynced();
+
+    // since the last move sent
+    bool hasTeleported() const;
+
+    // at the end of the tick: MOVING says whether the actor moved in it
+    void updateMovingFlag();
+
+    // sent at the end of the tick with the other items that changed
+    void markDataDirty(int32_t id) {
+        mDirtyData->mDirty.set((size_t) id);
+    }
+
+    // the actor data that changed since the last send, taken: nothing when it did not change
+    void takeChangedData(EntityDataMap &metadata);
+
+    // the viewers have the flags as they are
+    void markFlagsSynced();
 
     // the last move packet each viewer got, by its runtime id
     struct MoveSent {
@@ -337,27 +381,27 @@ public:
     }
 
     void setIntProperty(const std::string &name, int32_t value) {
-        mPropertyValues.setInt(name, value);
+        mPropertyComponent->mValues.setInt(name, value);
     }
 
     void setFloatProperty(const std::string &name, float value) {
-        mPropertyValues.setFloat(name, value);
+        mPropertyComponent->mValues.setFloat(name, value);
     }
 
     bool hasIntProperty(const std::string &name) const {
-        return mPropertyValues.hasInt(name);
+        return mPropertyComponent->mValues.hasInt(name);
     }
 
     bool hasFloatProperty(const std::string &name) const {
-        return mPropertyValues.hasFloat(name);
+        return mPropertyComponent->mValues.hasFloat(name);
     }
 
     int32_t getIntProperty(const std::string &name, int32_t fallback = 0) const {
-        return mPropertyValues.getInt(name, fallback);
+        return mPropertyComponent->mValues.getInt(name, fallback);
     }
 
     float getFloatProperty(const std::string &name, float fallback = 0.0f) const {
-        return mPropertyValues.getFloat(name, fallback);
+        return mPropertyComponent->mValues.getFloat(name, fallback);
     }
 
     const std::vector<ActorPropertyDescription> *getPropertySchema() const;
@@ -366,14 +410,12 @@ public:
 
     void initializeProperties();
 
-    bool assignProperty(const ActorPropertyDescription &descriptor, const json::Value &value);
-
     ActorPropertyValues &getPropertyValues() {
-        return mPropertyValues;
+        return mPropertyComponent->mValues;
     }
 
     std::unordered_map<std::string, DynamicPropertyValue> &getDynamicProperties() {
-        return mDynamicProperties;
+        return mDynamicPropertiesComponent->mValues;
     }
 
     void setOwnerUniqueId(int64_t owner) {
@@ -484,13 +526,9 @@ public:
     }
 
     // the minecraft:buoyant wave phase
-    double getBuoyancyTimer() const {
-        return mBuoyancyTimer;
-    }
+    double getBuoyancyTimer() const;
 
-    void setBuoyancyTimer(double timer) {
-        mBuoyancyTimer = timer;
-    }
+    void setBuoyancyTimer(double timer);
 
     // the last minecraft:pushable_by_entity kick sound
     int64_t getPushSoundTick() const {
@@ -512,6 +550,12 @@ public:
 protected:
     void _copyComponentsTo(entt::handle destination) const override;
     void _bindComponents() noexcept override;
+
+    bool _isDataDirty(int32_t id) const {
+        return mDirtyData->mDirty.test((size_t) id);
+    }
+
+    virtual void _appendDirtyData(EntityDataMap &metadata) const;
 
     ActorDefinitionIdentifierComponent &_definitionIdentifier() {
         return *mDefinitionIdentifier;
@@ -549,11 +593,11 @@ private:
     ProjectileComponent &_projectileConfig() const;
 
     ActorDefinitionIdentifierComponent *mDefinitionIdentifier;
+    ActorDataDirtyFlagsComponent *mDirtyData;
+    std::array<int64_t, 3> mSyncedFlags{};
     // the actor's age in ticks; no game component holds it
     int32_t mLifetimeTicks = 0;
     float mCollisionScale = 1.0f;
-    bool mDiscardsFriction = false;
-    double mBuoyancyTimer = 0.0;
     int64_t mPushSoundTick = INT64_MIN / 2;
     Vector3f mSyncedPosition;
     Vector3f mSyncedRotation;
@@ -577,8 +621,8 @@ private:
     int32_t mDeathExperience = 0;
     bool mDeathDropsHeld = false;
 
-    ActorPropertyValues mPropertyValues;
-    std::unordered_map<std::string, DynamicPropertyValue> mDynamicProperties;
+    PropertyComponent *mPropertyComponent;
+    DynamicPropertiesComponent *mDynamicPropertiesComponent;
 
     friend class ServerNetworkHandler;
     bool mActorIndexTracked = false;

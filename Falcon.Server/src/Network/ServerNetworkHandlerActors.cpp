@@ -1,4 +1,5 @@
 #include <cstring>
+#include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/ServerAnimations.h"
 #include "World/Actor/Definition/EntityEvents.h"
 
@@ -42,6 +43,7 @@
 #include "Protocol/Packets/AddActorPacket.h"
 #include "Protocol/Packets/AnimateEntityPacket.h"
 #include "Protocol/Packets/MoveActorAbsolutePacket.h"
+#include "Protocol/Packets/MoveActorDeltaPacket.h"
 #include "Protocol/Packets/PlaySoundPacket.h"
 #include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Protocol/Packets/LevelEventPacket.h"
@@ -82,12 +84,14 @@
 #include <entt/entity/registry.hpp>
 
 #include <algorithm>
+#include <array>
 #include "Network/Handler/ChunkStreamHandler.h"
 #include "World/Actor/Movement/MovementConstants.h"
 
 #include <cmath>
 #include <stdexcept>
 #include <limits>
+#include <optional>
 #include <utility>
 
 namespace {
@@ -115,6 +119,8 @@ namespace {
     }
 
     const int32_t ACTOR_DATA_SCALE = 38;
+    // the ticks a client slides an actor over when a move does not ask for more
+    const int64_t CLIENT_MOVE_TICKS = 3;
     const float ARROW_KNOCKBACK = 0.3f;
     const float PUNCH_KNOCKBACK_PER_LEVEL = 0.5f;
     const float IMPALING_DAMAGE_PER_LEVEL = 2.5f;
@@ -150,6 +156,17 @@ namespace {
         const float half = width * 0.5f + PROJECTILE_HIT_GROW;
         return AxisAlignedBB(position.x - half, position.y - PROJECTILE_HIT_GROW, position.z - half,
                              position.x + half, position.y + height + PROJECTILE_HIT_GROW, position.z + half);
+    }
+
+    // the ender dragon, the creaking of a heart, arrows, fireballs, fishing hooks
+    bool isDimensionBound(const ServerActor &actor) {
+        const char *const DIMENSION_BOUND = "minecraft:dimension_bound";
+        if (const auto *mob = dynamic_cast<const MobActor *>(&actor))
+            return mob->getComponent(DIMENSION_BOUND) != nullptr;
+
+        const json::Value *definition = EntityDefinitions::find(actor.getTypeId());
+        const json::Value *components = definition == nullptr ? nullptr : definition->get("components");
+        return components != nullptr && components->get(DIMENSION_BOUND) != nullptr;
     }
 
     EntityProperties buildActorProperties(ServerActor &actor) {
@@ -240,26 +257,9 @@ ServerActor *ServerNetworkHandler::spawnBabyActor(Level &level, const std::strin
         mob->markBorn();
 
     baby->getFlags().set(ActorFlag::Baby, true);
-
-    EntityDataMap metadata;
-    const int32_t flagIds[] = {ActorFlags::FLAGS_DATA_ID, ActorFlags::FLAGS_2_DATA_ID, ActorFlags::FLAGS_3_DATA_ID};
-    const int64_t flagValues[] = {baby->getFlags().getLowBits(), baby->getFlags().getHighBits(),
-                                  baby->getFlags().getExtendedBits()};
-    for (int index = 0; index < 3; index++) {
-        EntityDataEntry entry;
-        entry.mId = flagIds[index];
-        entry.mFormat = EntityDataFormat::Long;
-        entry.mLongValue = flagValues[index];
-        metadata.mEntries.push_back(entry);
-    }
-
-    EntityDataEntry scaleEntry;
-    scaleEntry.mId = ACTOR_DATA_SCALE;
-    scaleEntry.mFormat = EntityDataFormat::Float;
-    scaleEntry.mFloatValue = scale;
-    metadata.mEntries.push_back(scaleEntry);
-
-    sendActorMetadata(*baby, metadata);
+    syncActorFlags(*baby);
+    // until its first event gives it the scale of its definition
+    syncActorScale(*baby, scale);
     return baby;
 }
 
@@ -359,6 +359,9 @@ ServerActor *ServerNetworkHandler::_registerActor(std::unique_ptr<ServerActor> a
         actor->setUniqueId(allocateActorUniqueId());
 
     ServerActor *result = actor.get();
+    result->markFlagsSynced();
+    result->getAttributes().takeChanged();
+    result->keepPreviousPosition();
     mActorUniqueIdsByRuntimeId[result->getRuntimeId()] = result->getUniqueId();
     mActors[result->getUniqueId()] = std::move(actor);
     mActorIndexDirty = true;
@@ -411,11 +414,8 @@ void ServerNetworkHandler::_refreshActorIndex() {
         ++it;
     }
 
-    mActorIndexWidestHalf = 0.0f;
     mActorIndexWidestBox = 0.0f;
     mCollidableActors.clear();
-    const std::string *lastType = nullptr;
-    float lastHalf = 0.0f;
     for (auto &entry: mActors) {
         ServerActor *actor = entry.second.get();
         if (actor->getFlags().get(ActorFlag::Collidable))
@@ -1063,9 +1063,7 @@ void ServerNetworkHandler::applyPotionEffects(ServerPlayer &player, int32_t poti
                 player.heal(4.0f * (float) (1 << effect.mAmplifier));
             } else if (effect.mId == MobEffectId::InstantDamage) {
                 hurt(player, 6.0f * (float) (1 << effect.mAmplifier),
-                     ActorDamageSource::environment("death.attack.magic", player.getName())
-                             .withoutArmor()
-                             .withoutCooldown());
+                     ActorDamageSource::environment("death.attack.magic", player.getName()));
             }
             continue;
         }
@@ -1096,7 +1094,7 @@ void ServerNetworkHandler::applyPotionEffects(ServerActor &actor, int32_t potion
             syncActorAttributes(actor);
         } else {
             damageActor(actor, 6.0f * (float) (1 << effect.mAmplifier),
-                        ActorDamageSource::environment("death.attack.magic", actor.getName()).withoutArmor());
+                        ActorDamageSource::environment("death.attack.magic", actor.getName()));
         }
     }
 }
@@ -1107,7 +1105,7 @@ void ServerNetworkHandler::_applyCloudEffects(ServerPlayer &player, const std::v
             player.heal(std::ldexp(4.0f, std::min(effect.mAmplifier, 30)));
         } else if (effect.mId == MobEffectId::InstantDamage) {
             hurt(player, std::ldexp(6.0f, std::min(effect.mAmplifier, 30)),
-                 ActorDamageSource::environment("death.attack.magic", player.getName()).withoutArmor().withoutCooldown());
+                 ActorDamageSource::environment("death.attack.magic", player.getName()));
         } else {
             player.addEffect(effect);
         }
@@ -1127,7 +1125,7 @@ void ServerNetworkHandler::_applyCloudEffects(ServerActor &actor, const std::vec
                 syncActorAttributes(actor);
             } else {
                 damageActor(actor, std::ldexp(6.0f, std::min(effect.mAmplifier, 30)),
-                            ActorDamageSource::environment("death.attack.magic", actor.getName()).withoutArmor());
+                            ActorDamageSource::environment("death.attack.magic", actor.getName()));
             }
         }
     }
@@ -1159,22 +1157,30 @@ void ServerNetworkHandler::removeActor(int64_t uniqueId) {
     _unregisterActor(uniqueId);
 }
 
+namespace {
+    // an actor goes out with its chunk: one in a chunk this client has not received floats in the void; and only
+    // chunks the server holds fully loaded hand out their actors
+    bool showsActorsOf(const ServerPlayer &player, Level &level, int32_t chunkX, int32_t chunkZ) {
+        return player.getSentChunks().count(ChunkStreamHandler::packChunk(chunkX, chunkZ)) != 0
+               && level.isChunkPopulated(chunkX, chunkZ);
+    }
+
+    // showsColumn(chunkX, chunkZ) answers showsActorsOf for the player
+    template<typename ShowsColumn>
+    bool isActorInView(const ServerPlayer &player, const Actor &actor, const ShowsColumn &showsColumn) {
+        if (!player.isSpawned() || !player.sharesLevelWith(actor))
+            return false;
+
+        const Vector3f position = actor.getPosition();
+        return ChunkStreamHandler::isInActorRange(player.getPosition(), position)
+               && showsColumn((int32_t) std::floor(position.x) >> 4, (int32_t) std::floor(position.z) >> 4);
+    }
+}
+
 bool ServerNetworkHandler::canPlayerSeeActor(ServerPlayer &player, const Actor &actor) {
-    if (!player.isSpawned() || !player.sharesLevelWith(actor))
-        return false;
-
-    const Vector3f position = actor.getPosition();
-    if (!ChunkStreamHandler::isInActorRange(player.getPosition(), position))
-        return false;
-
-    const int32_t chunkX = (int32_t) std::floor(position.x) >> 4;
-    const int32_t chunkZ = (int32_t) std::floor(position.z) >> 4;
-    // an actor goes out with its chunk: one in a chunk this client has not received floats in the void
-    if (player.getSentChunks().count(ChunkStreamHandler::packChunk(chunkX, chunkZ)) == 0)
-        return false;
-
-    // only chunks the server holds fully loaded hand out their actors
-    if (!getLevelFor(actor).isChunkPopulated(chunkX, chunkZ))
+    if (!isActorInView(player, actor, [&](int32_t chunkX, int32_t chunkZ) {
+            return showsActorsOf(player, getLevelFor(actor), chunkX, chunkZ);
+        }))
         return false;
 
     // a plugin draws it itself: never in a visible set, so no spawn, move or data of Falcon's goes out for it
@@ -1281,6 +1287,7 @@ void ServerNetworkHandler::broadcastActorSpawn(ServerActor &actor) {
 void ServerNetworkHandler::updateActorVisibility() {
     // every offset the range table holds fits in this many chunks
     static const int32_t RANGE_CHUNKS = 4;
+    static const int32_t WINDOW = 2 * RANGE_CHUNKS + 1;
     static std::vector<uint64_t> seenIds;
 
     _syncActorIndexPositions();
@@ -1299,6 +1306,22 @@ void ServerNetworkHandler::updateActorVisibility() {
         const uint32_t worldId = player.getWorldId();
         const DimensionType dimension = player.getDimension();
         auto &view = player.mActorView;
+        // each column around the player is looked up once, however many actors stand in it
+        std::array<std::optional<bool>, WINDOW * WINDOW> columns;
+        const auto showsColumn = [&](int32_t chunkX, int32_t chunkZ) {
+            const int32_t x = chunkX - centreX + RANGE_CHUNKS;
+            const int32_t z = chunkZ - centreZ + RANGE_CHUNKS;
+            if (x < 0 || x >= WINDOW || z < 0 || z >= WINDOW)
+                return showsActorsOf(player, getLevelFor(player), chunkX, chunkZ);
+            std::optional<bool> &shown = columns[(size_t) (x * WINDOW + z)];
+            if (!shown.has_value())
+                shown = showsActorsOf(player, getLevelFor(player), chunkX, chunkZ);
+            return *shown;
+        };
+        const auto sees = [&](const ServerActor &actor) {
+            return !actor.isDrawnByPlugin() && isActorInView(player, actor, showsColumn);
+        };
+
         std::unordered_set<uint64_t> &visible = player.getVisibleActors();
         // only these inputs decide canPlayerSeeActor: with all of them unchanged since the last
         // pass, neither hide nor show can flip any outcome (a plugin-drawn flip bumps the serial)
@@ -1314,13 +1337,9 @@ void ServerNetworkHandler::updateActorVisibility() {
         }
 
         const auto hideActorIfOutOfView = [&](ServerActor &actor) {
-            // an autonomous actor stays known past the actor range, but still goes out with its chunk
-            const Vector3f actorPosition = actor.getPosition();
-            const int64_t actorChunk = ChunkStreamHandler::packChunk((int32_t) std::floor(actorPosition.x) >> 4,
-                                                                     (int32_t) std::floor(actorPosition.z) >> 4);
-            const bool kept = actor.isAutonomous() && player.sharesLevelWith(actor)
-                              && player.getSentChunks().count(actorChunk) != 0;
-            if ((actor.isAlive() || actor.isDead()) && (kept || canPlayerSeeActor(player, actor)))
+            // an autonomous actor stays known once sent, wherever it goes
+            const bool kept = actor.isAutonomous() && player.sharesLevelWith(actor);
+            if ((actor.isAlive() || actor.isDead()) && (kept || sees(actor)))
                 return;
             visible.erase(actor.getRuntimeId());
             actor.removeViewer(&player);
@@ -1365,7 +1384,7 @@ void ServerNetworkHandler::updateActorVisibility() {
 
                 for (ServerActor *actor: bucket->second) {
                     if (actor == nullptr || !actor->isAlive() || visible.find(actor->getRuntimeId()) != visible.end()
-                        || !canPlayerSeeActor(player, *actor))
+                        || !sees(*actor))
                         continue;
 
                     visible.insert(actor->getRuntimeId());
@@ -1431,18 +1450,18 @@ void ServerNetworkHandler::changeActorLevel(Actor &actor, Level &destination, co
     }
 
     ServerActor *traveller = dynamic_cast<ServerActor *>(&actor);
-    if (traveller == nullptr)
-        return;
-
-    const MobActor *mob = dynamic_cast<const MobActor *>(traveller);
-    if (mob != nullptr && mob->getComponent("minecraft:dimension_bound") != nullptr)
+    if (traveller == nullptr || isDimensionBound(*traveller))
         return;
 
     // a copy: the caller can pass the actor's own position, which a world change moves
     const Vector3f arrival = position;
+    if (traveller->isRiding())
+        RideSystem::dismount(*this, *traveller, false);
+    RideSystem::ejectAll(*this, *traveller);
     broadcastActorRemove(*traveller);
     traveller->moveToLevel(destination);
     traveller->setPosition(arrival);
+    traveller->keepPreviousPosition();
     traveller->setMotion(Vector3f(0.0f, 0.0f, 0.0f));
     traveller->resetFallDistance();
     detachActorIfUnloaded(*traveller, destination);
@@ -1474,6 +1493,7 @@ void ServerNetworkHandler::syncActorAttributes(ServerActor &actor) {
     packet.mAttributes = actor.getAttributes().getAll();
 
     _sendToViewers(actor, packet);
+    actor.getAttributes().takeChanged();
 }
 
 void ServerNetworkHandler::syncActorScale(ServerActor &actor, float scale) {
@@ -1533,6 +1553,28 @@ void ServerNetworkHandler::syncActorFlags(ServerActor &actor) {
     packet.mProperties = buildActorProperties(actor);
 
     _sendToViewers(actor, packet);
+    actor.markFlagsSynced();
+}
+
+void ServerNetworkHandler::_sendActorChanges() {
+    SetActorDataPacket packet;
+    packet.mTick = (int64_t) mCurrentTick;
+    for (auto &entry: mActors) {
+        ServerActor &actor = *entry.second;
+        // a skipped far viewer keeps the move owed: the next tick tries again
+        if (actor.hasKind<MobFlagComponent>() && actor.needsMovementSync() && broadcastActorMove(actor))
+            actor.markMovementSynced();
+        actor.updateMovingFlag();
+        if (actor.getAttributes().takeChanged())
+            syncActorAttributes(actor);
+        packet.mMetadata.mEntries.clear();
+        actor.takeChangedData(packet.mMetadata);
+        if (packet.mMetadata.mEntries.empty())
+            continue;
+
+        packet.mRuntimeActorId = (int64_t) actor.getRuntimeId();
+        _sendToViewers(actor, packet);
+    }
 }
 
 void ServerNetworkHandler::syncActorFirework(ServerActor &actor) {
@@ -1558,9 +1600,9 @@ void ServerNetworkHandler::syncActorProperties(ServerActor &actor) {
     broadcastToSpawned(packet);
 }
 
-void ServerNetworkHandler::queueActorCommand(ServerActor &actor, const std::string &command, bool useActorAsExecutor) {
+void ServerNetworkHandler::queueActorCommand(Actor &actor, const std::string &command) {
     QueuedActorCommand queued;
-    queued.mExecutor = useActorAsExecutor ? actor.getRuntimeId() : 0;
+    queued.mExecutor = actor.getRuntimeId();
     queued.mLevel = &getLevelFor(actor);
     queued.mPosition = actor.getPosition();
     queued.mRotation = actor.getRotation();
@@ -1578,9 +1620,8 @@ void ServerNetworkHandler::runQueuedActorCommands() {
     // pack content: game director level, never the console's
     ServerCommandOrigin base(this, CommandPermission::GameDirectors);
     for (const QueuedActorCommand &entry: queued) {
-        ServerActor *executor = entry.mExecutor == 0 ? nullptr : getActorByRuntimeId(entry.mExecutor);
-        if (executor == nullptr && entry.mExecutor != 0)
-            continue;
+        // an actor gone since still has its command run, @s then finds nobody
+        Actor *executor = MobActor::findActor(*this, entry.mExecutor);
         ExecuteCommandOrigin origin(base, executor, entry.mPosition, entry.mRotation, entry.mLevel);
         mCommands.dispatch(origin, entry.mCommand);
     }
@@ -1643,11 +1684,11 @@ void ServerNetworkHandler::pushFrom(Actor &actor, const Vector3f &origin, float 
     sendActorMotion(actor);
 }
 
-void ServerNetworkHandler::broadcastActorEvent(ServerActor &actor, EntityEventType eventType) {
+void ServerNetworkHandler::broadcastActorEvent(ServerActor &actor, EntityEventType eventType, int32_t data) {
     ActorEventPacket packet;
     packet.mRuntimeActorId = actor.getRuntimeId();
     packet.mEventId = (uint8_t) eventType;
-    packet.mEventData = 0;
+    packet.mEventData = data;
     packet.mHasFirePosition = false;
 
     broadcastToSpawned(packet);
@@ -1686,6 +1727,7 @@ void ServerNetworkHandler::hurtActor(Actor &actor, float amount, const std::stri
 }
 
 bool ServerNetworkHandler::broadcastActorMove(ServerActor &actor, bool teleported, const ServerPlayer *except) {
+    teleported = teleported || actor.hasTeleported();
     MoveActorAbsolutePacket move;
     move.mRuntimeActorId = (int64_t) actor.getRuntimeId();
     move.mPosition = actor.getPosition();
@@ -1697,19 +1739,25 @@ bool ServerNetworkHandler::broadcastActorMove(ServerActor &actor, bool teleporte
     BandwidthOptimization::Values values;
     if (teleported || !BandwidthOptimization::valuesOf(*this, actor, values)) {
         _sendToViewers(actor, move, except);
+        if (teleported)
+            actor.markMovementSynced();
         return true;
     }
 
+    // the viewers whose next move comes later than their client expects, with the ticks until then
+    static std::vector<std::pair<ServerPlayer *, int64_t>> farViewers;
+    farViewers.clear();
     const int64_t tick = getCurrentTick();
     const bool onGround = actor.isOnGround();
+    const bool stepped = actor.hasAutoStepped();
     const Vector3f position = actor.getPosition();
     std::unordered_map<uint64_t, ServerActor::MoveSent> &sent = actor.getMovesSent();
     bool everyone = true;
     _sendToViewers(actor, move, except, [&](ServerPlayer &player) {
         ServerActor::MoveSent &last = sent[player.getRuntimeId()];
         int64_t gap = 0;
-        // a landing or a lift-off goes out at once
-        if (last.mOnGround == onGround) {
+        // a landing, a lift-off or a step climbed goes out at once
+        if (last.mOnGround == onGround && !stepped) {
             const Vector3f &viewer = player.getPosition();
             const float dx = position.x - viewer.x;
             const float dy = position.y - viewer.y;
@@ -1722,8 +1770,26 @@ bool ServerNetworkHandler::broadcastActorMove(ServerActor &actor, bool teleporte
         }
         last.mTick = tick;
         last.mOnGround = onGround;
-        return true;
+        if (gap <= CLIENT_MOVE_TICKS)
+            return true;
+        farViewers.emplace_back(&player, gap);
+        return false;
     });
+    for (const auto &[player, gap]: farViewers) {
+        MoveActorDeltaPacket slow;
+        slow.mRuntimeActorId = actor.getRuntimeId();
+        slow.mHasX = slow.mHasY = slow.mHasZ = true;
+        slow.mX = move.mPosition.x;
+        slow.mY = move.mPosition.y;
+        slow.mZ = move.mPosition.z;
+        slow.mHasPitch = slow.mHasYaw = slow.mHasHeadYaw = true;
+        slow.mPitch = move.mRotation.x;
+        slow.mYaw = move.mRotation.y;
+        slow.mHeadYaw = move.mRotation.z;
+        slow.mOnGround = onGround;
+        slow.mTicks = (uint64_t) gap;
+        mNetworkHandler->send(player->getNetworkIdentifier(), slow, mCodecContext);
+    }
     return everyone;
 }
 
@@ -2344,16 +2410,13 @@ void ServerNetworkHandler::_applyPostMoveMobAi(std::vector<int64_t> &expired) {
     runControlPhase([this](MobActor &mob) {
         MoveControl move = mob.getMoveControl();
         JumpControl jump = mob.getJumpControl();
-        move._tick(*this, mob, jump, mob.getNavigation().getOptions());
+        move.tick(*this, mob, jump);
         mob.getMoveControl() = move;
         mob.getJumpControl() = jump;
     });
     runControlPhase([this](MobActor &mob) { mob.getJumpControl().tick(*this, mob); });
     runControlPhase([](MobActor &mob) { mob.getLookControl().tick(mob); });
-    runControlPhase([this](MobActor &mob) {
-        mob._tickBodyControl(mob.getMoveControl(), mob.getLookControl());
-        mob._syncMoveControl(*this, mob.getMoveControl());
-    });
+    runControlPhase([](MobActor &mob) { mob._tickBodyControl(); });
     for (const MobAiEntry &queued: mPostMoveMobAi) {
         const auto *mob = resolve(queued);
         if (mob != nullptr && mob->isExpired()
@@ -2410,6 +2473,9 @@ void ServerNetworkHandler::tickActors() {
         if (actor.isDead()) {
             actor.addDeathTick();
             actor.tickDeath(*this);
+            // the body the fatal hit pushed flies and falls
+            if (actor.isKnockedBackOnDeath() && !actor.isExpired())
+                actor.tickMovement(*this);
             if (actor.getDeathTicks() >= actor.getDeathDuration() || actor.isExpired())
                 expired.push_back(actorId);
             continue;
@@ -2654,7 +2720,7 @@ void ServerNetworkHandler::tickActors() {
                         && candidate.getUniqueId() == actor.getOwnerUniqueId())
                         return;
 
-                    const ActorSize size = ActorClassRegistry::getSize(candidate.getTypeId());
+                    const ActorSize size = candidate.getSize();
                     const auto *painting = candidate.hasKind<PaintingFlagComponent>()
                                                    ? static_cast<const PaintingActor *>(&candidate)
                                                    : nullptr;
@@ -2671,7 +2737,7 @@ void ServerNetworkHandler::tickActors() {
                     _refreshActorIndex();
                     const Vector3f middle((low.x + high.x) * 0.5f, sweepEnd.y, (low.z + high.z) * 0.5f);
                     const float reach = std::max(high.x - low.x, high.z - low.z) * 0.5f
-                                        + std::max(mActorIndexWidestHalf, mActorIndexWidestBox) + PROJECTILE_HIT_GROW;
+                                        + mActorIndexWidestBox + PROJECTILE_HIT_GROW;
                     forEachActorNear(middle, reach, consider);
                 } else {
                     for (auto &actorEntry: mActors)
@@ -3013,6 +3079,7 @@ void ServerNetworkHandler::tickActors() {
     mTickingActors = false;
     // the block updates and drops of the explosions leave with the moves, in one go
     _flushExplosions();
+    _sendActorChanges();
     mNetworkHandler->uncork();
 
     for (const int64_t uniqueId: expiredClouds) {

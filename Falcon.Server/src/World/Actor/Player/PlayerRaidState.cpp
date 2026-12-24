@@ -1,20 +1,18 @@
 #include "World/Actor/Player/PlayerRaidState.h"
 
-#include "World/Actor/MobEffect.h"
+#include "World/Actor/Definition/EntityEvents.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Level.h"
 #include "World/Village/Raid.h"
 #include "World/Village/Village.h"
 #include "World/Village/VillageManager.h"
 #include "Network/ServerNetworkHandler.h"
-#include "Protocol/Packets/OnScreenTextureAnimationPacket.h"
 
 #include <cmath>
 
 namespace {
-    // player.json: gain_raid_omen adds 30 seconds of raid_omen with the on screen animation and removes bad_omen;
-    // no amplifier given: the bad omen level isn't carried over
-    const int32_t RAID_OMEN_DURATION_TICKS = 600;
+    const std::string TRIGGER_RAID_EVENT = "minecraft:trigger_raid";
+    const std::string RAID_TRIGGER_COMPONENT = "minecraft:raid_trigger";
 
     // RaidBossComponent
     const char *const BAR_NAME = "raid.name";
@@ -33,47 +31,26 @@ namespace {
     }
 }
 
-void PlayerRaidState::onRaidOmenAdded(const Vector3i &position) {
-    if (mHasOmenPosition)
-        return;
-
-    mHasOmenPosition = true;
-    mOmenPosition = position;
-}
-
 void PlayerRaidState::tick(ServerNetworkHandler &owner, ServerPlayer &player) {
     if (!player.isSpawned())
         return;
 
-    _tickBadOmen(owner, player);
     _tickTrigger(owner, player);
     _tickBossBar(owner, player);
 }
 
-void PlayerRaidState::_tickBadOmen(ServerNetworkHandler &owner, ServerPlayer &player) {
-    if (!player.hasEffect(MobEffectId::BadOmen))
-        return;
-
-    VillageManager &villages = owner.getLevelFor(player).getVillageManager();
-    if (villages.getClosestVillage(floored(player.getPosition()), 0) == nullptr)
-        return;
-
-    player.removeEffect(MobEffectId::BadOmen);
-    owner.addEffect(player, MobEffectId::RaidOmen, 0, RAID_OMEN_DURATION_TICKS);
-
-    OnScreenTextureAnimationPacket animation;
-    animation.mEffectId = (uint32_t) MobEffectId::RaidOmen;
-    owner.sendPacketTo(player.getNetworkIdentifier(), animation);
-}
-
 void PlayerRaidState::_tickTrigger(ServerNetworkHandler &owner, ServerPlayer &player) {
-    if (!mTriggerPending)
+    if (mTriggerPending) {
+        mTriggerPending = false;
+        EntityEvents::fire(owner, player, TRIGGER_RAID_EVENT);
+    }
+    const json::Value *trigger = player.getDefinition().getComponent(RAID_TRIGGER_COMPONENT);
+    if (trigger == nullptr)
         return;
 
     // the omen position is used once, then the player's own position until a village takes the raid:
     // player.json only drops raid_trigger through its triggered_event
-    const Vector3i position = mHasOmenPosition ? mOmenPosition : floored(player.getPosition());
-    mHasOmenPosition = false;
+    const Vector3i position = player.takeRaidOmenPosition().value_or(floored(player.getPosition()));
 
     const std::shared_ptr<Village> village = owner.getLevelFor(player).getVillageManager().getClosestVillage(position,
                                                                                                              0);
@@ -81,7 +58,7 @@ void PlayerRaidState::_tickTrigger(ServerNetworkHandler &owner, ServerPlayer &pl
         return;
 
     village->tryStartRaid(owner);
-    mTriggerPending = false;
+    EntityEvents::fireTrigger(owner, player, trigger->get("triggered_event"));
 }
 
 void PlayerRaidState::_tickBossBar(ServerNetworkHandler &owner, ServerPlayer &player) {

@@ -54,14 +54,13 @@ void StalkAndPounceGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
 
     const Vector3f &position = mob.getPosition();
     const Vector3f &goal = target->getPosition();
-    mob.getLookControl().setLookAt(goal);
     const bool inRange = mob.distanceSquaredTo(*target) <= mSettings.mPounceRange * mSettings.mPounceRange;
     if (!inRange || !mob.canSee(owner, *target)) {
         if (mPhase != Phase::Stalking)
             _setPhase(owner, mob, Phase::Stalking);
         if (--mUntilRepath <= 0) {
             mUntilRepath = 10;
-            mob.getNavigation().moveTo(goal, mSettings.mSpeed);
+            mob.getNavigation().moveTo(*target, mSettings.mSpeed);
         }
         return;
     }

@@ -2,6 +2,13 @@
 
 #include "Protocol/NetworkPacketHandler.h"
 
+namespace {
+    // through an int: a negative angle converted straight to a byte is undefined, 0 on arm
+    unsigned char angleByte(float degrees) {
+        return (unsigned char) (int) (degrees * 256.0f / 360.0f);
+    }
+}
+
 MoveActorDeltaPacket::MoveActorDeltaPacket() = default;
 
 void MoveActorDeltaPacket::write(BinaryStream &stream, const PacketCodecContext &context) const {
@@ -21,15 +28,15 @@ void MoveActorDeltaPacket::write(BinaryStream &stream, const PacketCodecContext 
 
     stream.putOptionalPresent(mHasPitch);
     if (mHasPitch)
-        stream.putByte((unsigned char) (mPitch * 256.0f / 360.0f));
+        stream.putByte(angleByte(mPitch));
 
     stream.putOptionalPresent(mHasYaw);
     if (mHasYaw)
-        stream.putByte((unsigned char) (mYaw * 256.0f / 360.0f));
+        stream.putByte(angleByte(mYaw));
 
     stream.putOptionalPresent(mHasHeadYaw);
     if (mHasHeadYaw)
-        stream.putByte((unsigned char) (mHeadYaw * 256.0f / 360.0f));
+        stream.putByte(angleByte(mHeadYaw));
 
     stream.putBool(mOnGround);
     stream.putBool(mForceMove);

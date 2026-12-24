@@ -11,6 +11,8 @@
 #include <random>
 
 namespace {
+    // it stops right over the egg
+    const float PATH_END_RADIUS = 0.1f;
     const int32_t STOMP_INTERVAL = 20;
     const int32_t REPATH_INTERVAL = 10;
 
@@ -77,7 +79,7 @@ void StompTurtleEggGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
     (void) owner;
     mStompTicks = 0;
     mRepathTicks = 0;
-    mob.getNavigation().moveTo(bottomCenterOf(mEgg), mSpeed);
+    mob.getNavigation().moveTo(bottomCenterOf(mEgg), mSpeed, PATH_END_RADIUS);
 }
 
 void StompTurtleEggGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
@@ -95,7 +97,7 @@ void StompTurtleEggGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
         mStompTicks = 0;
         if (--mRepathTicks <= 0) {
             mRepathTicks = REPATH_INTERVAL;
-            mob.getNavigation().moveTo(target, mSpeed);
+            mob.getNavigation().moveTo(target, mSpeed, PATH_END_RADIUS);
         }
         return;
     }

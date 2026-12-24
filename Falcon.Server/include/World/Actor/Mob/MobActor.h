@@ -1,14 +1,20 @@
 #pragma once
 
+#include "World/Actor/Component/AABBRelativeSizeUpdateComponent.h"
+#include "World/Actor/Component/ActorDataBoundingBoxComponent.h"
 #include "World/Actor/Component/ActorEquipmentComponent.h"
 #include "World/Actor/Component/AttackCooldownComponent.h"
 #include "World/Actor/Component/BodyControlComponent.h"
 #include "World/Actor/Component/BreathableComponent.h"
 #include "World/Actor/Component/DamageOverTimeComponent.h"
 #include "World/Actor/Component/JumpControlComponent.h"
+#include "World/Actor/Component/LocalMoveVelocityComponent.h"
 #include "World/Actor/Component/LookControlComponent.h"
+#include "World/Actor/Component/MobJumpComponent.h"
 #include "World/Actor/Component/MoveControlComponent.h"
+#include "World/Actor/Component/MovementSpeedComponent.h"
 #include "World/Actor/Component/NavigationComponent.h"
+#include "World/Actor/Component/OffsetsComponent.h"
 #include "World/Actor/Component/SchedulerComponent.h"
 #include "World/Actor/Component/TeleportComponent.h"
 #include "World/Actor/Component/TimerComponent.h"
@@ -28,6 +34,8 @@
 #include "World/Actor/Component/LookedAtComponent.h"
 #include "World/Actor/Component/AgeableComponent.h"
 #include "World/Actor/Component/BreedableComponent.h"
+#include "World/Actor/Component/GrowsCropComponent.h"
+#include "World/Actor/Component/InteractComponent.h"
 #include "World/Actor/Component/MountTamingComponent.h"
 #include "World/Actor/Component/SitComponent.h"
 #include "World/Actor/Mob/Component/MobEquipmentChanged.h"
@@ -67,6 +75,15 @@ class LootTable;
 class MobEntitySpawner;
 class ServerNetworkHandler;
 class ServerPlayer;
+struct LiquidInfo;
+
+// how a water animal throws itself about on land
+struct MobFlop {
+    float mVertical = 0.5f;
+    float mHorizontal = 0.2f;
+    // declared without gravity, the fish still fall wherever no water covers them
+    bool mFallsUncovered = true;
+};
 
 class MobActor : public ServerActor {
 public:
@@ -87,6 +104,8 @@ public:
 
     float getArmorKnockbackResistance() const override;
 
+    int getArmorFireProtection() const override;
+
     virtual ActorCategory getCategory() const = 0;
 
     virtual bool preventsSleep() const {
@@ -105,10 +124,44 @@ public:
 
     ActorSize getSize() const override = 0;
 
-    // minecraft:collision_box of the active groups
+    // where the head and the breathing point of its class are in its box
+    virtual AABBRelativeSizeUpdateComponent getPointShares() const {
+        return {};
+    }
+
+    const OffsetsComponent &getOffsets() const {
+        return *mOffsets;
+    }
+
+    // degrees per tick: how fast the head tilts when a goal gives no rate
+    virtual float getMaxHeadPitch() const {
+        return 40.0f;
+    }
+
+    // held still while it rears, once on the ground: neither its controls nor a push move it
+    bool isImmobile() const {
+        return getFlags().get(ActorFlag::Rearing) && isOnGround() && !isJumping();
+    }
+
+    // false for a mob whose body never turns by itself
+    virtual bool hasBodyControl() const {
+        return true;
+    }
+
+    // minecraft:collision_box of the active groups, times their minecraft:scale
     ActorSize definitionSize(const ActorSize &fallback) const;
 
     PhysicsComponent getPhysics() const override;
+
+    // the points of the mob follow the size just stored
+    void sizeChanged();
+
+    // minecraft:physics has_gravity
+    bool hasGravity() const override;
+
+    virtual std::optional<MobFlop> getFlop() const {
+        return std::nullopt;
+    }
 
     // minecraft:mob_effect_immunity refuses the effects it lists
     bool canBeAffected(MobEffectId id) const override;
@@ -179,9 +232,44 @@ public:
 
     MoveControl &getMoveControl();
 
+    // the game sets the movement control of a few mobs in code: their definition declares none
+    virtual std::optional<EntityDefinitions::MovementControl> getBuiltInMovement() const {
+        return std::nullopt;
+    }
+
     LookControl &getLookControl();
 
     JumpControl &getJumpControl();
+
+    // the travel turns it by the mob's yaw; an axis left out keeps its value
+    const Vector3f &getLocalMoveVelocity() const {
+        return mLocalMoveVelocity->mValue;
+    }
+
+    void setLocalMoveVelocity(std::optional<float> side, std::optional<float> up, std::optional<float> forward);
+
+    void clearLocalMoveVelocity() {
+        mLocalMoveVelocity->mValue = Vector3f(0.0f, 0.0f, 0.0f);
+    }
+
+    float getTravelSpeed() const {
+        return mTravelSpeed->mSpeed;
+    }
+
+    // the game also asks the travel to go forward at that speed
+    void setTravelSpeed(float speed);
+
+    // asked by the jump control for the next travel
+    bool isJumping() const;
+
+    // the ticks its viewers draw the hop it starts over
+    void startHopAnimation(int8_t ticks);
+
+    void setJumping(bool jumping);
+
+    MobJumpComponent &getJump() {
+        return *mJump;
+    }
 
     // spawnWithoutBehaviors stops every goal for good
     void removeBehaviors(ServerNetworkHandler &owner);
@@ -215,7 +303,17 @@ public:
         return MobTeleport{}.randomTeleport(owner, *this);
     }
 
+    // what minecraft:damage_sensor answers a hit: hurt, not at all, no damage but the hit counts for whoever dealt
+    // it, or no damage but the mob is struck and pushed
+    enum class DealsDamage { Yes, No, SideEffects, EntityEffects };
+
     bool senseDamage(ServerNetworkHandler &owner, float &amount, const ActorDamageSource &source) override;
+
+    bool onDamageRefused(ServerNetworkHandler &owner, float amount, const ActorDamageSource &source) override;
+
+    float adjustDamage(ServerNetworkHandler &owner, float amount, const ActorDamageSource &source) override;
+
+    void onDamageLanding(ServerNetworkHandler &owner, float amount, const ActorDamageSource &source) override;
 
     void causeFallDamage(ServerNetworkHandler &owner, float distance) override;
 
@@ -273,6 +371,11 @@ public:
         mMovementModifier = modifier;
     }
 
+    // the same, of the soul speed of its boots
+    void setSoulSpeedBonus(float bonus) {
+        mSoulSpeedBonus = bonus;
+    }
+
     // how far its targets are kept: minecraft:follow_range, 16 without it; the game sets a few mobs' in code
     virtual float getFollowRange() const;
 
@@ -290,8 +393,6 @@ public:
 
     // a shield stopped this mob's melee hit: minecraft:ravager_blocked either reacts (the stun) or pushes the blocker off
     void onAttackBlocked(ServerNetworkHandler &owner, Actor &blocker);
-
-    void playDefinitionSound(ServerNetworkHandler &owner, const std::string &sound);
 
     void playDefinitionSounds(ServerNetworkHandler &owner, const json::Value &sounds);
 
@@ -369,6 +470,11 @@ public:
         _setFlag(owner, ActorFlag::Resting, resting);
     }
 
+    // a pregnant mob does not fall in love again before it laid its eggs
+    void setPregnant(ServerNetworkHandler &owner, bool pregnant) {
+        _setFlag(owner, ActorFlag::Pregnant, pregnant);
+    }
+
     void setSneakingFlag(ServerNetworkHandler &owner, bool sneaking) {
         _setFlag(owner, ActorFlag::Sneaking, sneaking);
     }
@@ -401,10 +507,6 @@ public:
     // the drowning damage hits once the air falls to this
     static constexpr int32_t MIN_AIR_SUPPLY = -20;
 
-    void setVariant(int32_t variant);
-
-    void inheritVariant(const MobActor &firstParent, const MobActor &secondParent);
-
     // minecraft:color or minecraft:is_dyeable say whether the mob has a color: the value is the one its last color
     // group or dye gave
     bool hasColor() const;
@@ -418,6 +520,12 @@ public:
 
     // minecraft:breedable inherit_tamed, before the baby's definition starts: its born event tests is_tamed
     void inheritOwner(ServerNetworkHandler &owner, const MobActor &firstParent, const MobActor &secondParent);
+
+    // the players whose food made the parents breed
+    void inheritTrust(const MobActor &firstParent, const MobActor *secondParent);
+
+    // minecraft:trust: the players a fox was bred by
+    bool trusts(const Actor &actor) const;
 
     bool isTamed() const {
         return mOwnerId != NO_OWNER || !mLegacyOwnerName.empty() || mOwnerless;
@@ -436,6 +544,12 @@ public:
     bool isSitting() const {
         return mSitComponent->mSitting;
     }
+
+    // the owner's order, and the pose with it
+    void setSitting(ServerNetworkHandler &owner, bool sitting);
+
+    // its eyes under the surface, or in a bubble column
+    bool isHeadInWater(Level &level) const;
 
     // a bell rang close by: it hides until its hide goal is done with it
     bool heardBell() const {
@@ -522,6 +636,10 @@ public:
         return true;
     }
 
+    bool hasTarget() const {
+        return mTargetRuntimeId != 0;
+    }
+
     Actor *getTarget(ServerNetworkHandler &owner) const;
 
     bool canTarget(const Actor &actor) const;
@@ -538,7 +656,7 @@ public:
     float getMaxTurn() const;
 
     // from minecraft:jump.static; negative without it
-    float getJumpPower() const;
+    virtual float getJumpPower() const;
 
     // no block on the eye-to-eye ray
     bool canSee(ServerNetworkHandler &owner, const Actor &other) const;
@@ -706,6 +824,7 @@ public:
 protected:
     void _copyComponentsTo(entt::handle destination) const override;
     void _bindComponents() noexcept override;
+    void _appendDirtyData(EntityDataMap &metadata) const override;
 
     virtual void registerGoals(GoalSelector &goalSelector) {
         (void) goalSelector;
@@ -729,6 +848,7 @@ protected:
 private:
     friend class BandwidthOptimization;
     friend class MobAmbientSounds;
+    friend class MobOffspring;
     friend class ServerNetworkHandler;
     friend class MobEffectAura;
     friend class MobTeleport;
@@ -736,9 +856,9 @@ private:
     friend class LookedAtSensor;
     friend class MobEntitySpawner;
 
+    OffsetsComponent _offsetsIn(const ActorSize &size) const;
     void _tickGoalSelector(ServerNetworkHandler &owner);
-    void _tickBodyControl(const MoveControl &moveControl, const LookControl &lookControl);
-    void _syncMoveControl(ServerNetworkHandler &owner, const MoveControl &moveControl);
+    void _tickBodyControl();
 
     // the minecraft:inventory slots of the mob's equipment, as a container the UI can show
     class InventoryView : public Container {
@@ -779,22 +899,30 @@ private:
 
     // read by getPhysics() every tick: resolved once per component change
     struct DefinitionPhysics {
+        bool mHasGravity = true;
         bool mHasCollision = true;
         bool mSwims = false;
         bool mWalks = true;
-        EntityDefinitions::MovementControl mMovement;
+        std::optional<EntityDefinitions::MovementControl> mMovement;
         EntityDefinitions::StaticJump mJump;
         bool mClimbsLadders = false;
         bool mClimbsWalls = false;
         bool mBlockClimber = false;
+        bool mYawFollowsHead = false;
         bool mDefinitionFriction = false;
         float mBounciness = 0.0f;
         float mFrictionModifier = 1.0f;
         float mAirDragModifier = 1.0f;
         bool mUniformAirDrag = false;
         bool mHasAutoStep = false;
-        float mAutoStep = 0.0f;
-        float mControlledAutoStep = 0.0f;
+        float mAutoStep = PhysicsComponent::LIVING_STEP_HEIGHT;
+        float mControlledAutoStep = PhysicsComponent::LIVING_STEP_HEIGHT;
+        float mJumpPreventedAutoStep = PhysicsComponent::LIVING_STEP_HEIGHT;
+        float mAirSpeed = PhysicsComponent::DEFAULT_MEDIUM_SPEED;
+        float mUnderwaterSpeed = PhysicsComponent::DEFAULT_MEDIUM_SPEED;
+        float mLavaSpeed = PhysicsComponent::DEFAULT_MEDIUM_SPEED;
+        float mWaterDrag = PhysicsComponent::DEFAULT_WATER_DRAG;
+        bool mFloatNavigation = false;
         BuoyancySettings mBuoyancy;
     };
 
@@ -810,8 +938,7 @@ private:
         const auto &state = *mDefinitionState;
         if (state.mComponentsDirty) [[unlikely]]
             _rebuildComponents();
-        const auto index = (uint32_t) id;
-        return index < state.mActiveComponents.size() ? state.mActiveComponents[index] : nullptr;
+        return state.find((uint32_t) id);
     }
 
     template<class Fields>
@@ -832,8 +959,17 @@ private:
     void _markComponentsChanged();
     void _refreshTickSystemsMask();
     ActorSize _resolveDefinitionSize(const ActorSize &fallback) const;
+    void _appendBoxData(EntityDataMap &metadata, int32_t id) const;
 
     void _tickLifecycle(ServerNetworkHandler &owner);
+
+    void _tickLove(ServerNetworkHandler &owner);
+
+    void _tickGrowth(ServerNetworkHandler &owner);
+
+    void _syncGrowsCrop();
+
+    void _tickGrowsCrop(ServerNetworkHandler &owner);
 
     void _tickSensors(ServerNetworkHandler &owner);
 
@@ -847,8 +983,6 @@ private:
 
     int32_t _countSensedEntities(ServerNetworkHandler &owner, const EntityDefinitions::EntitySensor &sensor,
                                  const EntityDefinitions::EntitySensor::Subsensor &subsensor);
-
-    void _tickTimer(ServerNetworkHandler &owner);
 
     void _tickBreakBlocks(ServerNetworkHandler &owner);
     void _tickDamageOverTime(ServerNetworkHandler &owner);
@@ -867,15 +1001,23 @@ private:
 
     void _tickShaking(ServerNetworkHandler &owner);
 
+    LiquidInfo _liquidAtHead(Level &level) const;
+
     void _tickBreathing(ServerNetworkHandler &owner);
 
     void _tickFlopping(ServerNetworkHandler &owner);
 
-    void _tickSpellEffects();
+    void _updateMaxAutoStep(Level &level);
+
+    void _tickHopAnimation();
 
     void _tickTransformation(ServerNetworkHandler &owner);
 
-    bool _senseDamage(ServerNetworkHandler &owner, float &amount, const ActorDamageSource &source);
+    // the first trigger of minecraft:damage_sensor that takes the hit
+    const json::Value *_damageTrigger(ServerNetworkHandler &owner, float amount, const ActorDamageSource &source);
+
+    void _fireDamageTrigger(ServerNetworkHandler &owner, const json::Value &trigger, float amount,
+                            const ActorDamageSource &source);
 
     bool _traceSight(ServerNetworkHandler &owner, const Actor &other) const;
 
@@ -894,14 +1036,27 @@ private:
 
     void _setFlag(ServerNetworkHandler &owner, ActorFlag flag, bool value);
 
+    bool _tryBucket(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &held);
+
     bool _tryTame(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &held);
 
-    // the feeding steps set used when they take the held item: onInteract uses it up once for all of them
-    bool _tryFeedBaby(ServerNetworkHandler &owner, const ItemStack &held, bool &used);
+    // the held item used up and eaten, with the result_item of its entry in items given back
+    void _eatFromHand(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &held,
+                      const json::Value *items);
+
+    bool _tryFeedBaby(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &held);
+
+    void _setGrowthPaused(ServerNetworkHandler &owner, bool paused, const json::Value &ageable);
 
     bool _trySpawnEggBaby(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &held);
 
-    bool _tryStartLove(ServerNetworkHandler &owner, const ItemStack &held, bool &used);
+    bool _tryStartLove(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &held);
+
+    bool _tryBribe(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &held);
+
+    bool _tryTrust(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &held);
+
+    bool _tryGive(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &held);
 
     bool _trySit(ServerNetworkHandler &owner, ServerPlayer &player);
 
@@ -951,11 +1106,16 @@ private:
 
     void _dropEquipmentSlot(ServerNetworkHandler &owner, const std::string &slotName, float yOffset);
 
-    void _spawnLoot(ServerNetworkHandler &owner, Level &level, const std::string &path);
+    void _spawnLoot(ServerNetworkHandler &owner, Level &level, const std::string &path, float yOffset);
 
     void _givePlayerItem(ServerNetworkHandler &owner, ServerPlayer &player, ItemStack item);
 
-    void _emitInteractParticle(ServerNetworkHandler &owner, const ServerPlayer &player, const json::Value &particle);
+    // for the viewers and the player: its client does not know that the click did something
+    static void _swingArm(ServerNetworkHandler &owner, const ServerPlayer &player);
+
+    // held: what the player clicked with, before the interaction used it up
+    void _emitInteractParticle(ServerNetworkHandler &owner, const ServerPlayer &player, const json::Value &particle,
+                               const ItemStack &held);
 
     // true when an attribute the client must hear about changed
     bool _syncMovementAttributes();
@@ -971,7 +1131,9 @@ private:
     bool mTargetEscaped = false;
     BreedableComponent *mBreedableComponent = nullptr;
     AgeableComponent *mAgeableComponent = nullptr;
-    int32_t mInteractCooldown = 0;
+    InteractComponent *mInteract = nullptr;
+    // only while minecraft:grows_crop is active
+    GrowsCropComponent *mGrowsCrop = nullptr;
     SitComponent *mSitComponent = nullptr;
     MountTamingComponent *mMountTamingComponent = nullptr;
     // the game sends the owner as synched actor data, with no component
@@ -980,6 +1142,8 @@ private:
     bool mOwnerless = false;
     int64_t mSyncedOwnerId = NO_OWNER;
     std::optional<int32_t> mColor;
+    // the variant of its parents, for a baby whose groups give it none
+    std::optional<int32_t> mInheritedVariant;
     bool mHeardBell = false;
     bool mGoalsRegistered = false;
     bool mGoalsDirty = false;
@@ -987,14 +1151,14 @@ private:
     uint32_t mTickSystemsMask = 0;
     bool mBehaviorsRemoved = false;
     bool mBodyDirty = true;
-    float mScale = 1.0f;
+    ActorDataBoundingBoxComponent *mBoxData;
+    OffsetsComponent *mOffsets;
     bool mDefinitionStarted = false;
     bool mBorn = false;
     int32_t mActorVersion = 0;
     // the mob a transformation replaces, until the new one's first event ran
     MobActor *mTransformedFrom = nullptr;
     bool mEquipmentInherited = false;
-    const json::Value *mSpellEffectsComponent = nullptr;
     const json::Value *mBreakBlocksComponent = nullptr;
     std::unordered_set<std::string> mBreakableBlocks;
     const json::Value *mTransformationComponent = nullptr;
@@ -1004,6 +1168,7 @@ private:
     // the transformation the last hit's damage sensor added, until the end of the tick
     // the target, not a pointer: the component table is rebuilt when groups change
     std::string mHitTransformation;
+    DealsDamage mSensedDamage = DealsDamage::Yes;
     struct SightCache {
         int64_t mTick = -1;
         uint64_t mTargetId = 0;
@@ -1041,6 +1206,9 @@ private:
     LookControlComponent *mLookControl;
     JumpControlComponent *mJumpControl;
     BodyControlComponent *mBodyControl;
+    LocalMoveVelocityComponent *mLocalMoveVelocity;
+    MovementSpeedComponent *mTravelSpeed;
+    MobJumpComponent *mJump;
     // the game has no component for it: it stays with the ride code
     RideControlState mRideControl;
     ActorEquipmentComponent *mEquipment;
@@ -1052,6 +1220,7 @@ private:
     InventoryView mInventoryView{*this};
     mutable float mRolledMovementSpeed = -1.0f;
     float mMovementModifier = 0.0f;
+    float mSoulSpeedBonus = 0.0f;
     mutable float mRolledJumpStrength = -1.0f;
     MobAnger mAnger;
     MobAngerLevel mAngerLevel;

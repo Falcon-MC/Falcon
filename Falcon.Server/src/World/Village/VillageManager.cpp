@@ -83,6 +83,7 @@ void VillageManager::tick(ServerNetworkHandler &owner, Level &level, int64_t cur
 
     _removeVillages(level);
     _scanNextDweller(owner, level);
+    mTraderSchedule.tick(owner, level);
 
     for (size_t index = 0; index < mFound.size(); ++index) {
         if (mFound[index]->mType != PoiType::Bed)

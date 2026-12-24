@@ -71,12 +71,24 @@ namespace {
         require(player.getItemCooldownRemaining(diamond, 217) == 0,
                 "the shared spear cooldown did not expire at the copper spear duration");
     }
+
+    // what a script starts by name and what an item starts are one cooldown, namespace or not
+    void categoriesTakeTheMinecraftNamespace() {
+        ServerPlayer player(NetworkIdentifier{}, 102);
+        player.startCooldown("shield", 300, 40);
+        require(player.getItemCooldownRemaining(stack("minecraft:shield"), 310) == 30
+                        && player.getCooldownRemaining("minecraft:shield", 310) == 30,
+                "a category without namespace started another cooldown");
+        player.tickItemCooldowns(340);
+        require(player.getCooldownRemaining("shield", 310) == 0, "an ended cooldown was kept");
+    }
 }
 
 int main() {
     try {
         cooldownMetadataMatchesVanilla();
         spearTiersShareCooldownCategory();
+        categoriesTakeTheMinecraftNamespace();
         std::cout << "item cooldown regressions passed\n";
         return 0;
     } catch (const std::exception &error) {

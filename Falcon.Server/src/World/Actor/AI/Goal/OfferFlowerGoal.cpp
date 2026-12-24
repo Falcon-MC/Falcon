@@ -1,16 +1,22 @@
 #include "World/Actor/AI/Goal/OfferFlowerGoal.h"
 
 #include "Core/Math/AxisAlignedBB.h"
+#include "World/Actor/Component/OfferFlowerTickComponent.h"
 #include "World/Actor/Definition/EntityFilter.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
 #include "Network/ServerNetworkHandler.h"
+
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
 
 #include <algorithm>
 #include <random>
 #include <utility>
 
 namespace {
+    // degrees a tick, the default max_rotation_x and max_head_rotation_y
+    const float LOOK_RATE = 30.0f;
     const char *const TAKE_FLOWER_BEHAVIOR = "minecraft:behavior.take_flower";
     // the actor events the client shows and hides the golem's flower with
     const EntityEventType OFFER_FLOWER_EVENT = (EntityEventType) 19;
@@ -50,23 +56,26 @@ bool OfferFlowerGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
 }
 
 bool OfferFlowerGoal::canContinueToUse(ServerNetworkHandler &owner, MobActor &mob) {
-    (void) mob;
     const ServerActor *target = owner.getActor(mTargetId);
-    return target != nullptr && target->isAlive() && owner.getCurrentTick() < mEndTick;
+    const auto *offer = mob.getLevelEntity().try_get<OfferFlowerTickComponent>();
+    return target != nullptr && target->isAlive() && offer != nullptr && offer->mTicks < mSettings.mDurationTicks;
 }
 
 void OfferFlowerGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
-    mEndTick = owner.getCurrentTick() + mSettings.mDurationTicks;
+    mob.getLevelEntity().emplace_or_replace<OfferFlowerTickComponent>();
     owner.broadcastActorEvent(mob, OFFER_FLOWER_EVENT);
 }
 
 void OfferFlowerGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
+    mob.getLevelEntity().remove<OfferFlowerTickComponent>();
     owner.broadcastActorEvent(mob, WITHDRAW_FLOWER_EVENT);
     mob.getLookControl().clear();
     mTargetId = 0;
 }
 
 void OfferFlowerGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
+    if (auto *offer = mob.getLevelEntity().try_get<OfferFlowerTickComponent>())
+        ++offer->mTicks;
     if (const ServerActor *target = owner.getActor(mTargetId))
-        mob.getLookControl().setLookAt(target->getPosition());
+        mob.getLookControl().setLookAt(*target, LOOK_RATE, LOOK_RATE);
 }

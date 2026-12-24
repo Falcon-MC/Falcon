@@ -172,6 +172,8 @@ namespace {
         const float gravity = 0.08f;
         const float floor = (float) FLOOR_Y + 1.0f;
         const float velocityY = state.mVelocityY;
+        // the friction is the one of the ground the move starts from
+        const float friction = state.mOnGround ? 0.6f : 1.0f;
         float moved = velocityY;
         bool collided = false;
         if (state.mY + velocityY < floor) {
@@ -198,10 +200,10 @@ namespace {
         }
         vy -= pull;
 
-        const float friction = state.mOnGround ? 0.6f : 1.0f;
-        const float factor = keep((1.0f - friction) * frictionModifier) * keep(0.089999974f * airDragModifier);
+        const float drag = keep(0.089999974f * airDragModifier);
+        const float factor = keep((1.0f - friction) * frictionModifier) * drag;
         state.mVelocityX = std::fabs(state.mVelocityX) <= 0.00000011920929f ? 0.0f : state.mVelocityX * factor;
-        state.mVelocityY = std::fabs(vy) <= 0.00000011920929f ? 0.0f : vy * factor;
+        state.mVelocityY = vy * drag;
     }
 
     void approx(float actual, float expected, const std::string &message) {
@@ -228,6 +230,8 @@ namespace {
             MobActor &mob = fixture.cube(Vector3f(0.5f, 66.0f, 0.5f));
             fixture.feed(mob, test.mBlock);
             require(archetypeOf(mob) == test.mArchetype, std::string(test.mBlock) + " archetype for the physics case");
+            // the move control goes with its group on the next tick, and what it asked for with it
+            mob.tick(fixture.mOwner);
             const PhysicsComponent physics = mob.getPhysics();
             require(physics.mDefinitionFriction && physics.mUniformAirDrag, "the cube moves by its attributes");
             approx(physics.mBounciness, test.mBounciness, "bounciness from the group");
@@ -245,6 +249,7 @@ namespace {
                 const std::string at = std::string(test.mArchetype) + " tick " + std::to_string(tick);
                 approx(mob.getPosition().y, expected.mY, at + " height");
                 approx(mob.getPosition().x, expected.mX, at + " distance");
+                approx(mob.getPosition().z, 0.5f, at + " drift");
                 approx(mob.getMotion().y, expected.mVelocityY, at + " vertical speed");
                 approx(mob.getMotion().x, expected.mVelocityX, at + " horizontal speed");
             }
@@ -426,10 +431,11 @@ namespace {
     // BuoyancyFloat with the bobbing timer of
     void checkBuoyancy() {
         const auto component = json::parse(R"({"base_buoyancy":1.0,"apply_gravity":false,"movement_type":"bobbing",
+            "can_auto_step_from_liquid":true,
             "liquid_blocks":["minecraft:water","minecraft:flowing_water","minecraft:lava","minecraft:flowing_lava"]})");
         const BuoyancySettings settings = BuoyancySystem::read(component.get());
         require(settings.mEnabled && settings.mWater && settings.mLava && !settings.mApplyGravity
-                        && settings.mMovement == BuoyancyMovement::Bobbing,
+                        && settings.mMovement == BuoyancyMovement::Bobbing && settings.mStepsFromLiquid,
                 "the buoyant component parses");
 
         std::mt19937 random(1);

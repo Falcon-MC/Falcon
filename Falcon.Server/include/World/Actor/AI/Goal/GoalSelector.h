@@ -17,7 +17,6 @@ public:
     // what the behavior goals read from the mob besides their own component: a goal built from the same component
     // with the same inputs is the same goal
     struct BuildInputs {
-        float mMovementSpeed = 0.0f;
         float mFollowRange = 0.0f;
         const json::Value *mAttack = nullptr;
         const json::Value *mHome = nullptr;
@@ -41,6 +40,8 @@ public:
     }
 
     void tick(ServerNetworkHandler &owner, MobActor &mob);
+
+    void tickSteered(ServerNetworkHandler &owner, MobActor &mob);
 
     void stopAll(ServerNetworkHandler &owner, MobActor &mob);
 

@@ -12,6 +12,9 @@ public:
 
     static int32_t nextMeltDelay();
 
+    BlockState getStateLeftByPlayer(Level &level, const ServerPlayer &player, const Vector3i &position,
+                                    const ItemStack &tool) const override;
+
     bool isIceMaterial() const override {
         return true;
     }

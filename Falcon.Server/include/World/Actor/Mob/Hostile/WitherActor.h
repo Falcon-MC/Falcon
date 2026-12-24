@@ -32,10 +32,12 @@ public:
 
     static constexpr int32_t DEATH_FRAMES = 200;
 
+    static constexpr float DIVE_AIR_SPEED = 15.0f;
+
     WitherActor(uint64_t runtimeId, const std::string &identifier);
 
     ActorSize getSize() const override {
-        return nominalSizeOr({1.0f, 3.0f});
+        return definitionSize({1.0f, 3.0f});
     }
 
     float getDefaultMaxHealth() const override {
@@ -44,12 +46,15 @@ public:
 
     float resolveMaxHealth(Difficulty difficulty) const override;
 
-    int getExperienceDrop() const override {
-        return 50;
+    PhysicsComponent getPhysics() const override {
+        PhysicsComponent physics = HostileActor::getPhysics();
+        if (mFlyingToAttackPosition)
+            physics.mAirSpeed *= DIVE_AIR_SPEED;
+        return physics;
     }
 
-    bool hasGravity() const override {
-        return false;
+    int getExperienceDrop() const override {
+        return 50;
     }
 
     // the game sets the movement attribute to 0.6 once the spawn frames are over

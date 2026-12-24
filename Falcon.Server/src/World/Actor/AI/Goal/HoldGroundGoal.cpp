@@ -74,7 +74,7 @@ void HoldGroundGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     if (target == nullptr)
         return;
 
-    mob.getLookControl().setLookAt(target->getPosition());
+    mob.getLookControl().setLookAt(LookControl::headOf(*target));
     if (MobActor::randomRange(0, AMBIENT_SOUND_CHANCE - 1) == 0)
         mob.playDefinitionSound(owner, "ambient");
 }

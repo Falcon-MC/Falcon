@@ -62,11 +62,15 @@ public:
     }
 
     ActorSize getSize() const override {
-        return nominalSizeOr({13.0f, 4.0f});
+        return definitionSize({13.0f, 4.0f});
     }
 
     float getDefaultMaxHealth() const override {
         return 200.0f;
+    }
+
+    AABBRelativeSizeUpdateComponent getPointShares() const override {
+        return {-0.4375f, 0.25f, 0.0f, 0.25f};
     }
 
     bool preventsSleep() const override {

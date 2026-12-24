@@ -9,11 +9,15 @@ public:
     using PassiveActor::PassiveActor;
 
     ActorSize getSize() const override {
-        return nominalSizeOr({0.9f, 1.3f});
+        return definitionSize({0.9f, 1.3f});
     }
 
     float getDefaultMaxHealth() const override {
         return 8.0f;
+    }
+
+    AABBRelativeSizeUpdateComponent getPointShares() const override {
+        return ANIMAL_POINTS;
     }
 
     // a dispenser's shears: the game names the event and the loot table in its code, not in the definition

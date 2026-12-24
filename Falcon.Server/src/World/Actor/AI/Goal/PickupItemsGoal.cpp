@@ -12,6 +12,8 @@
 #include <algorithm>
 
 namespace {
+    // degrees a tick
+    const float LOOK_RATE = 30.0f;
     const int32_t REPATH_INTERVAL = 10;
 
     using VectorMath::distanceSquared;
@@ -93,6 +95,7 @@ void PickupItemsGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     if (item == nullptr)
         return;
 
+    mob.getLookControl().setLookAt(*item, LOOK_RATE, LOOK_RATE);
     if (distanceSquared(item->getPosition(), mob.getPosition()) <= mGoalRadius * mGoalRadius) {
         _pickUp(owner, mob, *item);
         return;
@@ -102,7 +105,7 @@ void PickupItemsGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
         return;
 
     mRepathTicks = REPATH_INTERVAL;
-    mob.getNavigation().moveTo(item->getPosition(), mSpeed);
+    mob.getNavigation().moveTo(*item, mSpeed);
 }
 
 int PickupItemsGoal::_matchingPickupCount(const MobActor &mob, const ItemActor &item) const {

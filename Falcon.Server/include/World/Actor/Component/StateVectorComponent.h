@@ -8,4 +8,6 @@ struct StateVectorComponent {
     Vector3f mPosition;
     // the motion: what the next move adds to the position
     Vector3f mPositionDelta;
+    // where the last tick left it
+    Vector3f mPreviousPosition;
 };

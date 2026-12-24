@@ -8,6 +8,7 @@
 class Actor;
 class Block;
 class Level;
+class ItemStack;
 
 namespace MovementPhysics {
     float mojangSin(float radians);
@@ -30,6 +31,12 @@ namespace MovementPhysics {
     AxisAlignedBB boxAt(const Vector3f &feet, float height, float width = PLAYER_WIDTH);
 
     const Block *blockAt(Level &level, float x, float y, float z);
+
+    // honey in or under the feet shortens a jump
+    float jumpFactor(Level &level, const Vector3f &feet);
+
+    // what soul speed boots add to the movement attribute over that block
+    float soulSpeedBonus(const ItemStack &boots, const Block &under);
 
     void moveRelative(Vector3f &velocity, float sideways, float forward, float speed, float yawDegrees);
 

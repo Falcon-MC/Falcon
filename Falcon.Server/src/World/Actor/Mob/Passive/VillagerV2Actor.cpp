@@ -18,6 +18,11 @@ namespace {
     }
 }
 
+void VillagerV2Actor::tickMovement(ServerNetworkHandler &owner) {
+    if (!getFlags().get(ActorFlag::Sleeping))
+        PassiveActor::tickMovement(owner);
+}
+
 bool VillagerV2Actor::onInteract(ServerNetworkHandler &owner, ServerPlayer &player) {
     if (!getFlags().get(ActorFlag::Sleeping))
         return MobActor::onInteract(owner, player);

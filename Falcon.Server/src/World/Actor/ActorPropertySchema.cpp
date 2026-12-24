@@ -32,13 +32,14 @@ std::vector<ActorPropertyDescription> ActorPropertySchema::parse(const json::Val
 
         ActorPropertyDescription descriptor;
         descriptor.mName = name;
-        descriptor.mIndex = index++;
 
         const std::string type = property->get("type") != nullptr ? property->get("type")->string() : "int";
         const json::Value *range = property->get("range");
         const json::Value *defaultValue = property->get("default");
         descriptor.mClientSync = property->get("client_sync") != nullptr
                                  && property->get("client_sync")->boolean(false);
+        if (descriptor.mClientSync)
+            descriptor.mIndex = index++;
 
         if (type == "bool") {
             descriptor.mType = ActorPropertyDescription::Type::Bool;

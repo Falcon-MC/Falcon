@@ -191,9 +191,7 @@ bool EnderPearlActor::onHit(ServerNetworkHandler &owner, const Vector3f &hitPosi
         owner.broadcastLevelEvent(level, LEVEL_EVENT_SOUND_TELEPORT, from, 0);
         owner.broadcastLevelEvent(level, LEVEL_EVENT_SOUND_TELEPORT, shooter.getPosition(), 0);
         owner.hurt(shooter, ENDER_PEARL_DAMAGE,
-                   ActorDamageSource::environment(ENDER_PEARL_DEATH_MESSAGE, shooter.getName())
-                           .withoutArmor()
-                           .withoutCooldown());
+                   ActorDamageSource::environment(ENDER_PEARL_DEATH_MESSAGE, shooter.getName()));
         break;
     }
 

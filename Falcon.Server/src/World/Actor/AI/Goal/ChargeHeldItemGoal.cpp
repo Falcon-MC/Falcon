@@ -45,9 +45,6 @@ void ChargeHeldItemGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
 }
 
 void ChargeHeldItemGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
-    if (const Actor *target = mob.getTarget(owner))
-        mob.getLookControl().setLookAt(target->getPosition());
-
     if (--mTicks > 0)
         return;
 

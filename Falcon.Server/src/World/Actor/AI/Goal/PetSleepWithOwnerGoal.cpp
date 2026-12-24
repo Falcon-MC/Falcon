@@ -14,6 +14,8 @@
 #include <cmath>
 
 namespace {
+    // it climbs onto the middle of the bed
+    const float PATH_END_RADIUS = 0.1f;
     const char *const ON_WAKE_COMPONENT = "minecraft:on_wake_with_owner";
 
     // on the bed the pet brakes and turns to it for the first three quarters of these ticks, then lies down
@@ -67,7 +69,7 @@ bool PetSleepWithOwnerGoal::canContinueToUse(ServerNetworkHandler &owner, MobAct
 void PetSleepWithOwnerGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
     (void) owner;
     mPhase = Phase::Walking;
-    mob.getNavigation().moveTo(mBedCenter, mSettings.mSpeed);
+    mob.getNavigation().moveTo(mBedCenter, mSettings.mSpeed, std::min(PATH_END_RADIUS, mSettings.mGoalRadius));
 }
 
 void PetSleepWithOwnerGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {

@@ -1,17 +1,26 @@
 #pragma once
 
+#include "World/Actor/Definition/EntityDefinitions.h"
 #include "Core/Math/Vector3f.h"
+
+#include <memory>
+#include <optional>
+#include <utility>
 
 class JumpControl;
 class MobActor;
+class MoveControlKind;
 class ServerNetworkHandler;
-struct PathOptions;
 
+// what a mob wants to reach; its minecraft:movement.* component says how it gets there
 class MoveControl {
 public:
+    // speed multiplies minecraft:movement; some kinds forget the position after one tick
     void setWantedPosition(const Vector3f &position, float speed);
 
-    void stop();
+    void stop() {
+        mHasWanted = false;
+    }
 
     bool hasWanted() const {
         return mHasWanted;
@@ -21,34 +30,51 @@ public:
         return mWantedPosition;
     }
 
-    bool isMoving() const {
-        return mMoving;
+    float getSpeed() const {
+        return mSpeed;
     }
 
-    void setFlying(bool flying) {
-        mFlying = flying;
+    void setSpeed(float speed) {
+        mSpeed = speed;
     }
+
+    // degrees per tick
+    float getMaxTurn() const {
+        return mDefinition.has_value() ? mDefinition->mMaxTurn : EntityDefinitions::MovementControl().mMaxTurn;
+    }
+
+    // a dolphin leaps out of the water on its next tick
+    void requestBreach() {
+        mBreachRequested = true;
+    }
+
+    bool takeBreachRequest() {
+        return std::exchange(mBreachRequested, false);
+    }
+
+    // the speed a walk has worked up to
+    float getPace() const {
+        return mPace;
+    }
+
+    void setPace(float pace) {
+        mPace = pace;
+    }
+
+    // nothing here moves a mob without a movement component: its goals push it, or nothing does
+    void setDefinition(const std::optional<EntityDefinitions::MovementControl> &definition);
 
     void tick(ServerNetworkHandler &owner, MobActor &mob, JumpControl &jumpControl);
 
+    // minecraft:movement with the effects and the modifiers the mob has
+    static float movementOf(const MobActor &mob);
+
 private:
-    friend class ServerNetworkHandler;
-
-    void _tick(ServerNetworkHandler &owner, MobActor &mob, JumpControl &jumpControl, const PathOptions &navigation);
-
-    void _tryJump(ServerNetworkHandler &owner, MobActor &mob, JumpControl &jumpControl, float dx, float dz) const;
-
-    void _tickFlying(MobActor &mob);
-
-    void _tickSwimming(MobActor &mob);
-
-    static float _lavaSpeedRatio(const MobActor &mob);
-
-    void _steerTowards(MobActor &mob, float cruise);
-
+    std::optional<EntityDefinitions::MovementControl> mDefinition;
+    std::shared_ptr<MoveControlKind> mKind;
     Vector3f mWantedPosition;
     float mSpeed = 0.0f;
+    float mPace = 0.0f;
     bool mHasWanted = false;
-    bool mMoving = false;
-    bool mFlying = false;
+    bool mBreachRequested = false;
 };

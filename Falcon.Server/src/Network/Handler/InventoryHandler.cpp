@@ -812,6 +812,7 @@ void InventoryHandler::handleItemStackRequest(ServerNetworkHandler &owner, const
         }
 
         if (!cancelled) {
+            owner.stopItemUse(player);
             owner._throwItem(player, dropped);
             continue;
         }
@@ -1103,6 +1104,8 @@ void InventoryHandler::handleTransaction(ServerNetworkHandler &owner, ServerPlay
         }
     }
 
+    // a drop interrupts the meal or the draw, whatever is dropped
+    owner.stopItemUse(player);
     item->mCount -= droppedCount;
     if (item->mCount <= 0)
         *item = ItemStack::air();

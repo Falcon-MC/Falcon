@@ -6,6 +6,9 @@
 #include <cmath>
 
 struct AxisAlignedBB {
+    // a box rebuilt from its actor's position is off by a rounding: this deep, two boxes still only touch
+    static constexpr float CONTACT_TOLERANCE = 1.0e-3f;
+
     float mMinX = 0.0f;
     float mMinY = 0.0f;
     float mMinZ = 0.0f;
@@ -63,42 +66,21 @@ struct AxisAlignedBB {
     }
 
     float calculateXOffset(const AxisAlignedBB &other, float x) const {
-        if (other.mMaxY <= mMinY || other.mMinY >= mMaxY || other.mMaxZ <= mMinZ || other.mMinZ >= mMaxZ)
+        if (_passesBy(other.mMinY, other.mMaxY, mMinY, mMaxY) || _passesBy(other.mMinZ, other.mMaxZ, mMinZ, mMaxZ))
             return x;
-
-        if (x > 0.0f && other.mMaxX <= mMinX)
-            return std::min(x, mMinX - other.mMaxX);
-
-        if (x < 0.0f && other.mMinX >= mMaxX)
-            return std::max(x, mMaxX - other.mMinX);
-
-        return x;
+        return _clip(other.mMinX, other.mMaxX, mMinX, mMaxX, x);
     }
 
     float calculateYOffset(const AxisAlignedBB &other, float y) const {
-        if (other.mMaxX <= mMinX || other.mMinX >= mMaxX || other.mMaxZ <= mMinZ || other.mMinZ >= mMaxZ)
+        if (_passesBy(other.mMinX, other.mMaxX, mMinX, mMaxX) || _passesBy(other.mMinZ, other.mMaxZ, mMinZ, mMaxZ))
             return y;
-
-        if (y > 0.0f && other.mMaxY <= mMinY)
-            return std::min(y, mMinY - other.mMaxY);
-
-        if (y < 0.0f && other.mMinY >= mMaxY)
-            return std::max(y, mMaxY - other.mMinY);
-
-        return y;
+        return _clip(other.mMinY, other.mMaxY, mMinY, mMaxY, y);
     }
 
     float calculateZOffset(const AxisAlignedBB &other, float z) const {
-        if (other.mMaxX <= mMinX || other.mMinX >= mMaxX || other.mMaxY <= mMinY || other.mMinY >= mMaxY)
+        if (_passesBy(other.mMinX, other.mMaxX, mMinX, mMaxX) || _passesBy(other.mMinY, other.mMaxY, mMinY, mMaxY))
             return z;
-
-        if (z > 0.0f && other.mMaxZ <= mMinZ)
-            return std::min(z, mMinZ - other.mMaxZ);
-
-        if (z < 0.0f && other.mMinZ >= mMaxZ)
-            return std::max(z, mMaxZ - other.mMinZ);
-
-        return z;
+        return _clip(other.mMinZ, other.mMaxZ, mMinZ, mMaxZ, z);
     }
 
     bool isVectorInside(float x, float y, float z) const {
@@ -125,5 +107,19 @@ struct AxisAlignedBB {
 
     float getAverageEdgeLength() const {
         return ((mMaxX - mMinX) + (mMaxY - mMinY) + (mMaxZ - mMinZ)) / 3.0f;
+    }
+
+private:
+    static bool _passesBy(float moverMin, float moverMax, float min, float max) {
+        return moverMax <= min + CONTACT_TOLERANCE || moverMin >= max - CONTACT_TOLERANCE;
+    }
+
+    // how much of the move is left before the mover touches this side; a box already inside is not held
+    static float _clip(float moverMin, float moverMax, float min, float max, float move) {
+        if (move > 0.0f && moverMax <= min + CONTACT_TOLERANCE)
+            return std::min(move, std::max(min - moverMax, 0.0f));
+        if (move < 0.0f && moverMin >= max - CONTACT_TOLERANCE)
+            return std::max(move, std::min(max - moverMin, 0.0f));
+        return move;
     }
 };

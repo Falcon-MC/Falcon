@@ -21,8 +21,4 @@ public:
     }
 
     BlockState updateShape(Level &level, const Vector3i &position, const BlockState &state) const override;
-
-    PathHazard getPathHazard() const override {
-        return PathHazard::Damaging;
-    }
 };

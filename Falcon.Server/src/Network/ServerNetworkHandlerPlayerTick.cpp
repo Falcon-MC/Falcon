@@ -335,6 +335,7 @@ void ServerNetworkHandler::_tickPlayer(ServerPlayer &player) {
         _sendEntityData(player);
     }
 
+    player.tickDefinition(*this);
     player.getRaidState().tick(*this, player);
     player.getDebugHud().tick(*this, player);
     player.getBossBars().tick(*this, player);
@@ -370,7 +371,7 @@ void ServerNetworkHandler::_tickPlayer(ServerPlayer &player) {
 
     if (player.consumeStarveDamage())
         hurt(player, 1.0f,
-             ActorDamageSource::environment("death.attack.starve", player.getName()).withoutArmor().withoutCooldown());
+             ActorDamageSource::environment("death.attack.starve", player.getName()));
     if (wasSprinting != player.getFlags().get(ActorFlag::Sprinting))
         _sendEntityData(player);
 

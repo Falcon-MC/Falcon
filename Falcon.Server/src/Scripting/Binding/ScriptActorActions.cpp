@@ -4,8 +4,6 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Server/Commands/CommandMap.h"
 #include "Server/Commands/ScriptCommandOrigin.h"
-#include "World/Actor/ActorPropertySchema.h"
-#include "World/Actor/ActorPropertyValues.h"
 #include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/ServerActor.h"
@@ -67,8 +65,14 @@ float ScriptActorActions::eyeHeight(const ServerPlayer &player) {
     return 1.62001f;
 }
 
+void ScriptActorActions::turn(Actor &actor, float pitch, float yaw) {
+    // the game turns the body only: the head keeps its yaw. A player's head is its view
+    const bool player = dynamic_cast<const ServerPlayer *>(&actor) != nullptr;
+    actor.setRotation(Vector3f(pitch, yaw, player ? yaw : actor.getRotation().z));
+}
+
 void ScriptActorActions::setRotation(ServerNetworkHandler &host, Actor &actor, float pitch, float yaw) {
-    actor.setRotation(Vector3f(VectorMath::wrapDegrees(pitch), VectorMath::wrapDegrees(yaw), 0.0f));
+    turn(actor, VectorMath::wrapDegrees(pitch), VectorMath::wrapDegrees(yaw));
     if (ServerPlayer *player = dynamic_cast<ServerPlayer *>(&actor))
         player->teleport(host, player->getPosition());
     else if (ServerActor *server = dynamic_cast<ServerActor *>(&actor))
@@ -91,22 +95,6 @@ void ScriptActorActions::lookAt(ServerNetworkHandler &host, Actor &actor, const 
 void ScriptActorActions::setMotion(ServerNetworkHandler &host, Actor &actor, const Vector3f &motion) {
     actor.setMotion(motion);
     host.sendActorMotion(actor);
-}
-
-const ActorPropertyDescription *ScriptActorActions::PropertyStore::find(const std::string &name) const {
-    return mSchema == nullptr ? nullptr : ActorPropertySchema::find(*mSchema, name);
-}
-
-ScriptActorActions::PropertyStore ScriptActorActions::properties(Actor &actor) {
-    PropertyStore store;
-    if (ServerPlayer *player = dynamic_cast<ServerPlayer *>(&actor)) {
-        store.mSchema = ServerPlayer::getPropertySchema();
-        store.mValues = &player->getPropertyValues();
-    } else if (ServerActor *server = dynamic_cast<ServerActor *>(&actor)) {
-        store.mSchema = server->getPropertySchema();
-        store.mValues = &server->getPropertyValues();
-    }
-    return store;
 }
 
 void ScriptActorActions::syncProperties(ServerNetworkHandler &host, Actor &actor) {

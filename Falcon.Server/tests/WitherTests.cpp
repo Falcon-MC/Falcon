@@ -102,7 +102,7 @@ namespace {
     }
 
     ActorDamageSource generic() {
-        return ActorDamageSource::environment("death.attack.generic", "Wither").withoutArmor().withoutCooldown();
+        return ActorDamageSource::environment("death.attack.generic", "Wither").withCause("override");
     }
 
     // the armor below half health only stops a hit from an arrow
@@ -146,8 +146,15 @@ namespace {
     // minecraft:can_fly lets its walk navigation leave the ground, and the game gives it a follow range of 70:
     // without either it never reaches the point of a dive and loses a player past 16 blocks
     void flight(WitherActor &wither) {
-        require(PathOptions::read(wither).isVolumetric(), "the wither's navigation keeps to the ground");
+        const PathOptions options = PathOptions::read(wither);
+        require(options.mCanFly && options.mCanWalk, "the wither's navigation keeps to the ground or never takes it");
         require(wither.getFollowRange() == 70.0f, "the wither's follow range is not 70");
+
+        const float airSpeed = wither.getPhysics().mAirSpeed;
+        wither.setFlyingToAttackPosition(true);
+        require(wither.getPhysics().mAirSpeed == airSpeed * 15.0f, "a dive is not 15 times as fast");
+        wither.setFlyingToAttackPosition(false);
+        require(wither.getPhysics().mAirSpeed == airSpeed, "a wither kept the speed of its dive");
     }
 
     void spawnFrames(Arena &arena, WitherActor &wither) {

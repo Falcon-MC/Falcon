@@ -5,14 +5,14 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Types/StartGameTypes.h"
 
-#include <algorithm>
-#include <cmath>
 #include <random>
 
 namespace {
     constexpr int32_t ACTOR_DATA_VARIANT = 2;
-    constexpr int32_t ACTOR_DATA_WIDTH = 53;
-    constexpr int32_t ACTOR_DATA_HEIGHT = 54;
+    constexpr int32_t ACTOR_DATA_SQUISH = 24;
+    constexpr const char *LANDING_SOUND = "slime_landing";
+    constexpr const char *BIG_SQUISH_SOUND = "squish.big";
+    constexpr const char *SMALL_SQUISH_SOUND = "squish.small";
     constexpr const char *TAG_VARIANT = "Variant";
     constexpr int32_t ATTACK_COOLDOWN_TICKS = 10;
     constexpr float ATTACK_RANGE = 0.15f;
@@ -20,13 +20,6 @@ namespace {
     constexpr float PLAYER_HEIGHT = 1.8f;
     constexpr int MIN_SPLIT_COUNT = 2;
     constexpr int MAX_SPLIT_COUNT = 4;
-    constexpr const char *MOVEMENT_JUMP_COMPONENT = "minecraft:movement.jump";
-    constexpr float DEFAULT_JUMP_DELAY_MIN = 0.5f;
-    constexpr float DEFAULT_JUMP_DELAY_MAX = 1.5f;
-    constexpr float AGGRESSIVE_DELAY_DIVISOR = 3.0f;
-    constexpr float TICKS_PER_SECOND = 20.0f;
-    constexpr float HOP_SPEED_FACTOR = 0.33f;
-    constexpr float DEGREES_TO_RADIANS = 0.017453292f;
 
     std::mt19937 &slimeRandom() {
         static std::mt19937 generator(std::random_device{}());
@@ -45,19 +38,12 @@ namespace {
         entry.mIntValue = value;
         metadata.mEntries.push_back(entry);
     }
-
-    void pushEntry(EntityDataMap &metadata, int32_t id, float value) {
-        EntityDataEntry entry;
-        entry.mId = id;
-        entry.mFormat = EntityDataFormat::Float;
-        entry.mFloatValue = value;
-        metadata.mEntries.push_back(entry);
-    }
 }
 
 void AbstractSlimeActor::setSizeVariant(int variant) {
     mSizeVariant = isValidSize(variant) ? variant : LARGE_SIZE;
     setNominalSize(getSizeForVariant(mSizeVariant));
+    sizeChanged();
 }
 
 ActorSize AbstractSlimeActor::getSizeForVariant(int variant) {
@@ -105,65 +91,33 @@ void AbstractSlimeActor::_split(ServerNetworkHandler &owner, Level &level) {
     }
 }
 
-int32_t AbstractSlimeActor::_nextJumpDelay() const {
-    const json::Value *jump = getComponent(MOVEMENT_JUMP_COMPONENT);
-    const json::Value *delay = jump == nullptr ? nullptr : jump->get("jump_delay");
-    float minimum = DEFAULT_JUMP_DELAY_MIN;
-    float maximum = DEFAULT_JUMP_DELAY_MAX;
-    if (delay != nullptr && delay->isArray() && delay->mArray.size() >= 2) {
-        minimum = (float) delay->mArray[0]->number(minimum);
-        maximum = (float) delay->mArray[1]->number(minimum);
-    }
-
-    float seconds = maximum > minimum ? std::uniform_real_distribution<float>(minimum, maximum)(slimeRandom())
-                                      : minimum;
-    if (mAggressive)
-        seconds /= AGGRESSIVE_DELAY_DIVISOR;
-    return std::max(1, (int32_t) std::lround(seconds * TICKS_PER_SECOND));
-}
-
-void AbstractSlimeActor::hop() {
-    Vector3f motion = getMotion();
-    motion.y = getHopPower();
-    setMotion(motion);
-    setOnGround(false);
-}
-
-void AbstractSlimeActor::_tickHop(ServerNetworkHandler &owner) {
-    (void) owner;
-    Vector3f rotation = getRotation();
-    rotation.y = mHopYaw;
-    setRotation(rotation);
-
-    if (mHopSpeed <= 0.0f)
+void AbstractSlimeActor::_setSquish(Squish squish) {
+    if (mSquish == squish)
         return;
+    mSquish = squish;
+    markDataDirty(ACTOR_DATA_SQUISH);
+}
 
-    const float yaw = mHopYaw * DEGREES_TO_RADIANS;
-    const float speed = getMovementSpeed() * mHopSpeed * HOP_SPEED_FACTOR;
-    Vector3f motion = getMotion();
+void AbstractSlimeActor::_landed(ServerNetworkHandler &owner) {
+    _setSquish(Squish::Landed);
+    owner.playLevelSound(owner.getLevelFor(*this), LANDING_SOUND, getPosition(), getTypeId());
+}
 
-    if (isOnGround()) {
-        if (--mJumpDelay > 0) {
-            motion.x = 0.0f;
-            motion.z = 0.0f;
-            setMotion(motion);
-            return;
-        }
-
-        mJumpDelay = _nextJumpDelay();
-        hop();
-        motion = getMotion();
-    }
-
-    motion.x = -std::sin(yaw) * speed;
-    motion.z = std::cos(yaw) * speed;
-    setMotion(motion);
-    mHopSpeed = 0.0f;
+void AbstractSlimeActor::_tookOff(ServerNetworkHandler &owner) {
+    _setSquish(Squish::TookOff);
+    owner.playLevelSound(owner.getLevelFor(*this), mSizeVariant >= MEDIUM_SIZE ? BIG_SQUISH_SOUND : SMALL_SQUISH_SOUND,
+                         getPosition(), getTypeId());
 }
 
 void AbstractSlimeActor::tick(ServerNetworkHandler &owner) {
-    _tickHop(owner);
+    const bool wasOnGround = isOnGround();
     HostileActor::tick(owner);
+    if (isAlive() && isOnGround() != wasOnGround) {
+        if (wasOnGround)
+            _tookOff(owner);
+        else
+            _landed(owner);
+    }
 
     if (mAttackCooldown > 0)
         --mAttackCooldown;
@@ -203,10 +157,19 @@ void AbstractSlimeActor::_attackTouchingPlayers(ServerNetworkHandler &owner) {
 void AbstractSlimeActor::fillSpawnMetadata(EntityDataMap &metadata) const {
     HostileActor::fillSpawnMetadata(metadata);
 
-    const ActorSize size = getSize();
     pushEntry(metadata, ACTOR_DATA_VARIANT, (int32_t) mSizeVariant);
-    pushEntry(metadata, ACTOR_DATA_WIDTH, size.mWidth);
-    pushEntry(metadata, ACTOR_DATA_HEIGHT, size.mHeight);
+}
+
+void AbstractSlimeActor::_appendDirtyData(EntityDataMap &metadata) const {
+    HostileActor::_appendDirtyData(metadata);
+    if (!_isDataDirty(ACTOR_DATA_SQUISH))
+        return;
+
+    EntityDataEntry entry;
+    entry.mId = ACTOR_DATA_SQUISH;
+    entry.mFormat = EntityDataFormat::Byte;
+    entry.mByteValue = (int8_t) mSquish;
+    metadata.mEntries.push_back(entry);
 }
 
 Tag AbstractSlimeActor::saveNbt() const {

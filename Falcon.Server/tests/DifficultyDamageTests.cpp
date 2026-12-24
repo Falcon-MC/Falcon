@@ -103,10 +103,11 @@ namespace {
             MobAttack::hit(arena.mOwner, zombie, player, zombie.getAttackDamage());
             require(20.0f - player.getHealth() == entry.mDealt,
                     "zombie hit on difficulty " + name + " dealt " + std::to_string(20.0f - player.getHealth()));
-            // a hit scaled to nothing still lands: it starts the hurt window like any 0 hit
-            require(player.getNoDamageTicks() > 0, "zombie hit on difficulty " + name + " did not land");
+            // on peaceful a mob does not even touch a player
+            require((player.getNoDamageTicks() > 0) == (entry.mDifficulty != Difficulty::Peaceful),
+                    "zombie hit on difficulty " + name + (entry.mDealt > 0.0f ? " did not land" : " landed"));
 
-            // the scaling sits in the player's hurt: peaceful zeroes a hit handed straight to it too
+            // the scaling sits in the player's hurt: a hit handed straight to it scales too
             require(arena.hitBy(player, zombie, 3.0f, false) == entry.mDealt,
                     "mob source on difficulty " + name + " not scaled");
         }

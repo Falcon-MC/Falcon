@@ -24,7 +24,6 @@ FALCON_REGISTER_ITEM(SpearItem, 80);
 namespace {
     const float MINIMUM_SPEED = 0.13f;
     const float MINIMUM_LUNGE_FOOD = 6.0f;
-    const float BASE_LUNGE_EXHAUST = 4.0f;
     const int32_t SWEEP_INTERVAL_TICKS = 5;
     const float MAX_STAB_DISTANCE = 5.0f;
     const float MINIMUM_AIM_DOT = 0.866f;
@@ -231,22 +230,20 @@ Actor *SpearItem::findSweepTarget(ServerNetworkHandler &owner, ServerPlayer &pla
 
 void SpearItem::applySpearDamage(ServerNetworkHandler &owner, ServerPlayer &attacker, Actor &target,
                                  float damage) const {
-    ServerPlayer *victim = dynamic_cast<ServerPlayer *>(&target);
-    if (victim != nullptr) {
-        owner.hurt(*victim, damage,
-                   ActorDamageSource::attack("death.attack.player", victim->getName(), attacker, attacker.getName(),
-                                             attacker.getPosition())
-                           .withoutArmor()
-                           .withoutCooldown());
-        return;
+    bool hurt = false;
+    if (ServerPlayer *victim = dynamic_cast<ServerPlayer *>(&target)) {
+        const DamageResult result =
+                owner.hurt(*victim, damage,
+                           ActorDamageSource::attack("death.attack.player", victim->getName(), attacker,
+                                                     attacker.getName(), attacker.getPosition()));
+        hurt = result == DamageResult::Dealt || result == DamageResult::Absorbed;
+    } else if (ServerActor *actor = dynamic_cast<ServerActor *>(&target)) {
+        hurt = owner.damageActor(*actor, damage,
+                                 ActorDamageSource::attack("death.attack.player", actor->getName(), attacker,
+                                                           attacker.getName(), attacker.getPosition()));
     }
-
-    ServerActor *actor = dynamic_cast<ServerActor *>(&target);
-    if (actor != nullptr)
-        owner.damageActor(*actor, damage,
-                          ActorDamageSource::attack("death.attack.player", actor->getName(), attacker,
-                                                    attacker.getName(), attacker.getPosition())
-                                  .withoutArmor());
+    if (hurt)
+        attacker.exhaust(attacker.getExhaustionCosts().mAttack);
 }
 
 bool SpearItem::getLungeImpulse(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
@@ -292,7 +289,7 @@ void SpearItem::applyLunge(ServerNetworkHandler &owner, ServerPlayer &player, co
                                         : (lungeLevel == 2 ? LevelSoundEvent::LUNGE_2 : LevelSoundEvent::LUNGE_1);
     owner.playLevelSound(owner.getLevelFor(player), sound, player.getPosition(), "minecraft:player");
 
-    player.exhaust(BASE_LUNGE_EXHAUST * (float) lungeLevel);
+    player.exhaust(player.getExhaustionCosts().mLunge * (float) lungeLevel);
 }
 
 bool SpearItem::onStartUsing(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item) const {

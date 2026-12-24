@@ -9,10 +9,14 @@ public:
     using NeutralActor::NeutralActor;
 
     ActorSize getSize() const override {
-        return nominalSizeOr({1.3f, 1.4f});
+        return definitionSize({1.3f, 1.4f});
     }
 
     float getDefaultMaxHealth() const override {
         return 30.0f;
+    }
+
+    AABBRelativeSizeUpdateComponent getPointShares() const override {
+        return ANIMAL_POINTS;
     }
 };

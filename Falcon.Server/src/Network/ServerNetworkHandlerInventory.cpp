@@ -11,7 +11,6 @@
 #include "World/Item/StringToItemParser.h"
 #include "Network/Handler/InventoryHandler.h"
 #include "Protocol/Packets/LevelSoundEventPacket.h"
-#include "Protocol/Packets/PlayerStartItemCooldownPacket.h"
 #include "Protocol/Types/StartGameTypes.h"
 
 #include <algorithm>
@@ -21,10 +20,7 @@
 
 void ServerNetworkHandler::startPlayerItemCooldown(ServerPlayer &player, const std::string &category,
                                                    int32_t durationTicks) {
-    PlayerStartItemCooldownPacket packet;
-    packet.mItemCategory = category;
-    packet.mCooldownDuration = durationTicks;
-    mNetworkHandler->send(player.getNetworkIdentifier(), packet, mCodecContext);
+    player.startCooldown(category, mCurrentTick, durationTicks);
 }
 
 ItemStack ServerNetworkHandler::createItemStack(const std::string &identifier, int32_t count) {

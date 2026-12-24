@@ -1,56 +1,56 @@
 #include "World/Actor/AI/Goal/FloatGoal.h"
 
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/RideSystem.h"
 #include "World/Level/Block/Systems/LiquidBlocksFetch.h"
 #include "Network/ServerNetworkHandler.h"
 
 #include <random>
 
 namespace {
-    const float EYE_HEIGHT_RATIO = 0.85f;
-    const float STRONG_BOB_FACTOR = 0.8f;
-    const float BOB_FACTOR = 0.6f;
-    const int32_t STRONG_BOB_ROLLS = 4;
-
     std::mt19937 &floatRandom() {
         static std::mt19937 generator(std::random_device{}());
         return generator;
     }
 }
 
-FloatGoal::FloatGoal() : FloatGoal(0) {}
-
-FloatGoal::FloatGoal(uint8_t controlFlags) {
-    setRequiredControlFlags(controlFlags == 0 ? (uint8_t) GoalControlFlag::Move : controlFlags);
+FloatGoal::FloatGoal(const Settings &settings) : mSettings(settings) {
+    setRequiredControlFlags(settings.mControlFlags);
 }
+
 bool FloatGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
     const LiquidContact contact =
             LiquidBlocksFetch::at(owner.getLevelFor(mob), mob.getPosition(), false, mob.getSize().mHeight);
-    return contact.water || contact.lava;
+    if (!contact.water && !contact.lava)
+        return false;
+
+    // a pet told to sit gets up to swim
+    if (mob.isSitting())
+        mob.setSitting(owner, false);
+    return true;
+}
+
+void FloatGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
+    (void) owner;
+    (void) mob;
+    mSubmergedTicks = 0;
 }
 
 void FloatGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
-    Level &level = owner.getLevelFor(mob);
-    const Vector3f position = mob.getPosition();
-    const float floatingHeight = mob.getSize().mHeight * EYE_HEIGHT_RATIO;
-    const bool eyesInWater =
-            LiquidBlocksFetch::at(level, Vector3f(position.x, position.y + floatingHeight, position.z)).water;
+    const bool sinks = mSettings.mSinksWithPassengers && mob.hasPassengers();
+    if (std::uniform_real_distribution<float>(0.0f, 1.0f)(floatRandom()) < mSettings.mChance && !sinks)
+        mob.getJumpControl().jump();
+    tickSteered(owner, mob);
+}
 
-    if (eyesInWater) {
-        mEyesWereInWater = true;
+void FloatGoal::tickSteered(ServerNetworkHandler &owner, MobActor &mob) {
+    if (!mob.hasPassengers() || !mob.isHeadInWater(owner.getLevelFor(mob))) {
+        mSubmergedTicks = 0;
         return;
     }
-
-    if (!mEyesWereInWater)
+    if (mSubmergedTicks++ < mSettings.mTicksToDismount)
         return;
 
-    mEyesWereInWater = false;
-    if (!LiquidBlocksFetch::at(level, position).water)
-        return;
-
-    const bool strong = std::uniform_int_distribution<int32_t>(0, STRONG_BOB_ROLLS - 1)(floatRandom())
-                        == STRONG_BOB_ROLLS - 1;
-    Vector3f motion = mob.getMotion();
-    motion.y += floatingHeight * (strong ? STRONG_BOB_FACTOR : BOB_FACTOR);
-    mob.setMotion(motion);
+    mSubmergedTicks = 0;
+    RideSystem::ejectAll(owner, mob);
 }

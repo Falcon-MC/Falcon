@@ -8,15 +8,23 @@ public:
 
     using PassiveActor::PassiveActor;
 
+    void tick(ServerNetworkHandler &owner) override;
+
     ActorSize getSize() const override {
-        return nominalSizeOr({0.5f, 1.0f});
+        return definitionSize({0.5f, 1.0f});
     }
 
     float getDefaultMaxHealth() const override {
         return 6.0f;
     }
 
-    bool hasGravity() const override {
-        return false;
+    AABBRelativeSizeUpdateComponent getPointShares() const override {
+        return ANIMAL_POINTS;
+    }
+
+    PhysicsComponent getPhysics() const override {
+        PhysicsComponent physics = PassiveActor::getPhysics();
+        physics.mFlapsWings = true;
+        return physics;
     }
 };

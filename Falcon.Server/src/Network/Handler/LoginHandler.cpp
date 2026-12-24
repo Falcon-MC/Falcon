@@ -185,6 +185,8 @@ namespace {
     Tag propertySchemaTag(const std::string &identifier, const std::vector<ActorPropertyDescription> &schema) {
         Tag properties = Tag::ofList(Tag::Type::Compound);
         for (const ActorPropertyDescription &property: schema) {
+            if (!property.mClientSync)
+                continue;
             Tag entry = Tag::ofCompound();
             entry.putString("name", property.mName);
 
@@ -223,7 +225,8 @@ namespace {
 
     void sendPropertySchema(ServerNetworkHandler &owner, const ServerPlayer &player, const std::string &identifier,
                             const std::vector<ActorPropertyDescription> &schema) {
-        if (schema.empty())
+        if (std::none_of(schema.begin(), schema.end(),
+                         [](const ActorPropertyDescription &property) { return property.mClientSync; }))
             return;
 
         SyncActorPropertyPacket packet;
@@ -743,13 +746,11 @@ void LoginHandler::sendStartGame(ServerNetworkHandler &owner, ServerPlayer &play
     const NetworkIdentifier &id = player.getNetworkIdentifier();
 
     player.getFlags().applyPlayerDefaults();
-    player.getAttributes() = ActorAttributes::createPlayerDefaults();
+    player.initializeAttributes();
     player.setGameType((int32_t) owner.getProperties().getGameType());
     owner._loadPlayerData(player);
     if (owner.getProperties().getForceGameType())
         player.setGameType((int32_t) owner.getProperties().getGameType());
-    if (player.isSpectator())
-        player.setFlying(true);
     player.setHungerEnabled(player.isSurvival()
                             || player.isAdventure());
 
@@ -887,7 +888,6 @@ PlayerAbilityData LoginHandler::buildAbilities(ServerNetworkHandler &owner, cons
     const int32_t gameType = player.getGameType();
     const bool isCreative = gameType == (int32_t) GameType::Creative;
     const bool isSpectator = gameType == (int32_t) GameType::Spectator;
-    const bool isAdventure = gameType == (int32_t) GameType::Adventure;
 
     const uint32_t abilitiesSet = (1u << ((int) PlayerAbility::VerticalFlySpeed + 1)) - 1u;
 
@@ -905,26 +905,17 @@ PlayerAbilityData LoginHandler::buildAbilities(ServerNetworkHandler &owner, cons
         abilityValues |= 1u << (int) PlayerAbility::DoorsAndSwitches;
         abilityValues |= 1u << (int) PlayerAbility::OpenContainers;
         abilityValues |= 1u << (int) PlayerAbility::AttackMobs;
+        abilityValues |= 1u << (int) PlayerAbility::AttackPlayers;
 
-        if (!isAdventure)
-            abilityValues |= 1u << (int) PlayerAbility::AttackPlayers;
-
-        if (isCreative)
+        if (isCreative) {
             abilityValues |= 1u << (int) PlayerAbility::Instabuild;
+            abilityValues |= 1u << (int) PlayerAbility::Invulnerable;
+        }
     }
 
     if (player.isOp()) {
         abilityValues |= 1u << (int) PlayerAbility::OperatorCommands;
         abilityValues |= 1u << (int) PlayerAbility::Teleport;
-
-        if (!isSpectator) {
-            abilityValues |= 1u << (int) PlayerAbility::Build;
-            abilityValues |= 1u << (int) PlayerAbility::Mine;
-            abilityValues |= 1u << (int) PlayerAbility::DoorsAndSwitches;
-            abilityValues |= 1u << (int) PlayerAbility::OpenContainers;
-            abilityValues |= 1u << (int) PlayerAbility::AttackPlayers;
-            abilityValues |= 1u << (int) PlayerAbility::AttackMobs;
-        }
     }
 
     if (player.canToggleFlight())
@@ -1009,8 +1000,14 @@ void LoginHandler::sendItemComponents(ServerNetworkHandler &owner, ServerPlayer 
                     entry.mComponentBased = definition->isComponentBased();
 
                     const ItemNetworkIdEntry *source = ItemNetworkIdTable::find(definition->getIdentifier());
-                    entry.mItemVersion = source != nullptr ? source->mVersion
-                                                           : (definition->isComponentBased() ? 1 : 0);
+                    // 0 for an item of the game's code, 1 for one made of components, 2 for the item of a block
+                    if (source != nullptr)
+                        entry.mItemVersion = source->mVersion;
+                    else if (definition->isComponentBased())
+                        entry.mItemVersion = 1;
+                    else
+                        entry.mItemVersion =
+                                CustomContentRegistry::getInstance().findBlock(entry.mIdentifier) != nullptr ? 2 : 0;
 
                     entry.mComponentData = definition->getComponentData();
                     components.mEntries.push_back(entry);
@@ -1792,6 +1789,7 @@ void LoginHandler::handleSetLocalPlayerAsInitialized(ServerNetworkHandler &owner
     ItemActorHandler::sendItemActorsTo(owner, player);
     owner.sendActorsTo(player);
     owner.sendWeatherTo(player);
+    owner._updateSleepingPlayerList(owner.getWorldFor(player));
     // the fog the player kept from /fog before it left
     if (!player.getFogStack().empty())
         FogStack::send(owner, player);

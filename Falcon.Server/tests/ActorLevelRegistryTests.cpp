@@ -23,6 +23,7 @@
 #include "World/Actor/Component/OnFireComponent.h"
 #include "World/Actor/Component/OnGroundFlagComponent.h"
 #include "World/Actor/Component/PassengerComponent.h"
+#include "World/Actor/Component/PlayerFlagComponents.h"
 #include "World/Actor/Component/PortalCooldownDurationComponent.h"
 #include "World/Actor/Component/TagsComponent.h"
 #include "World/Actor/Component/VehicleComponent.h"
@@ -36,6 +37,7 @@
 #include "World/Actor/Movement/ActorMovementTickNeededComponent.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Actor/Movement/BoatMovementInputComponent.h"
+#include "World/Actor/Movement/MobMovementFrictionSystem.h"
 #include "World/Actor/Component/PushActorsRequestComponent.h"
 #include "World/Actor/Movement/PostMoveTravelVelocitySystem.h"
 
@@ -402,7 +404,6 @@ namespace {
         TestActor actor(10);
         actor.getAttributes() = ActorAttributes::createActorDefaults();
         actor.setNoDamageTicks(7);
-        actor.setAttackTime(12);
         actor.setLastDamageAmount(4.0f);
         actor.setFireTicks(40);
         actor.grantSpawnInvulnerability();
@@ -411,14 +412,14 @@ namespace {
         actor.setKnockbackOverride(0.75f, 0.25f);
 
         const entt::handle outside = actor.entity();
-        require(outside.get<OnFireComponent>().mFireTicks == 40 && outside.get<MobHurtTimeComponent>().mHurtTime == 12
+        require(outside.get<OnFireComponent>().mFireTicks == 40 && outside.get<MobHurtTimeComponent>().mHurtTime == 7
                         && outside.all_of<WasHandledBySculkCatalystFlagComponent>()
                         && !outside.all_of<IsDeadFlagComponent>(),
                 "the combat accessors did not write the components outside any world");
 
         actor.moveToLevel(first);
         const auto original = actor.getLevelEntity();
-        require(original.get<OnFireComponent>().mFireTicks == 40 && original.get<MobHurtTimeComponent>().mHurtTime == 12
+        require(original.get<OnFireComponent>().mFireTicks == 40 && original.get<MobHurtTimeComponent>().mHurtTime == 7
                         && original.all_of<WasHandledBySculkCatalystFlagComponent>() && actor.getNoDamageTicks() == 7
                         && actor.getLastDamageAmount() == 4.0f && actor.touchedFreezingBlock(90),
                 "attachment did not carry the combat components and the actor's combat state");
@@ -436,8 +437,8 @@ namespace {
             require(actor.getMotion() == pushed, "transfer allowed a consumed knockback override to be used twice");
             actor.tickCombat(2);
             actor.tickSpawnInvulnerability();
-            require(actor.getNoDamageTicks() == 5 && actor.getAttackTime() == 10 && actor.getLastDamageAmount() == 4.0f
-                            && actor.getLevelEntity().get<MobHurtTimeComponent>().mHurtTime == 10
+            require(actor.getNoDamageTicks() == 5 && actor.getLastDamageAmount() == 4.0f
+                            && actor.getLevelEntity().get<MobHurtTimeComponent>().mHurtTime == 5
                             && actor.isSpawnInvulnerable() && actor.isOnFire(),
                     "combat and spawn immunity did not advance independently of fire");
             actor.knockBack(1.0f, 0.0f);
@@ -452,12 +453,12 @@ namespace {
         require(actor.isDead() && actor.isAlive() && actor.entity().all_of<IsDeadFlagComponent>(),
                 "setting the death marker changed health-based alive semantics");
         actor.tickCombat(5);
-        require(actor.getNoDamageTicks() == 0 && actor.getAttackTime() == 5 && actor.getLastDamageAmount() == 0.0f,
+        require(actor.getNoDamageTicks() == 0 && actor.getLastDamageAmount() == 0.0f,
                 "detached combat did not clear last damage when immunity ended");
         actor.kill();
         require(actor.isDead() && !actor.isAlive() && !actor.isOnFire() && actor.getFireTicks() == 0
-                        && actor.getAttackTime() == 0 && !actor.entity().all_of<OnFireComponent>(),
-                "killing a detached actor did not clear its health, fire and attack time");
+                        && actor.getNoDamageTicks() == 0 && !actor.entity().all_of<OnFireComponent>(),
+                "killing a detached actor did not clear its health, fire and hurt time");
         actor.setDead(false);
         require(!actor.isDead() && !actor.entity().all_of<IsDeadFlagComponent>(), "clearing death left its flag");
     }
@@ -1044,10 +1045,11 @@ namespace {
         auto &pusher = addMovingPushMob(owner, level, 72, 35.1f, observations);
         pusher.mReceivesPushes = false;
         receiver.setMotion(Vector3f(0.25f, 0.0f, 0.0f));
-        pusher.setMotion(Vector3f(-20.0f, 0.0f, 0.0f));
+        pusher.setMotion(Vector3f(-19.0f, 0.0f, 0.0f));
 
         owner.tickActors();
-        const float travel = 0.25f * PreMoveTravelVelocitySystem::AIR_FRICTION;
+        const float travel = 0.25f;
+        const float kept = travel * MobMovementFrictionSystem::factor(1.0f, 1.0f, 1.0f);
         require(observations.mFinishedBeforeFirstContact == 2 && observations.mContacts.size() == 2,
                 "normal push missed a pusher that crossed chunks or fired before the move pass finished");
         const auto &contact = observations.mContacts.back();
@@ -1057,7 +1059,7 @@ namespace {
         const float gap = pusher.getPosition().x - receiver.getPosition().x;
         const float impulse = std::sqrt(gap) * 0.05f;
         const auto motion = receiver.getMotion();
-        require(contact.mMotion == motion && std::fabs(motion.x - (travel - impulse)) < 0.00001f
+        require(contact.mMotion == motion && std::fabs(motion.x - (kept - impulse)) < 0.00001f
                         && motion.z == 0.0f,
                 "normal push did not add its horizontal impulse to the finalized velocity");
     }
@@ -1173,7 +1175,7 @@ namespace {
                         && std::fabs(right.getMotion().x - 0.0375f) < 0.000001f
                         && std::fabs(left.getMotion().z + 0.01875f) < 0.000001f
                         && std::fabs(right.getMotion().z - 0.01875f) < 0.000001f
-                        && left.getMotion().y == 0.25f * PreMoveTravelVelocitySystem::AIR_FRICTION
+                        && left.getMotion().y == 0.25f
                         && right.getMotion().y == 0.0f,
                 "the reverse pair did not add its own candidate-scaled horizontal impulse");
     }
@@ -1464,7 +1466,7 @@ namespace {
             mob.getNavigation().moveTo(target, 0.25f);
             mob.getMoveControl().setWantedPosition(target, 0.25f);
             mob.getLookControl().setLookAt(target);
-            mob.getJumpControl().jump(1.0f);
+            mob.getJumpControl().jump();
 
             // the controls are values on the entity: the accessors follow it, the ride control stays in the mob
             const auto verify = [&] {
@@ -1544,11 +1546,11 @@ namespace {
         void tick(ServerNetworkHandler &owner, MobActor &mob) override {
             mPhases.push_back(MobPhase::Goals);
             if (auto *peer = static_cast<MobActor *>(owner.getActor(mPeer)))
-                require(!peer->getMoveControl().isMoving(),
-                        "another mob ran a control before all goals finished");
+                require(peer->getRotation().y == 0.0f, "another mob ran a control before all goals finished");
             const auto position = mob.getPosition();
-            mob.getMoveControl().setWantedPosition(Vector3f(position.x + 0.1f, position.y, position.z), 1.0f);
-            mob.getJumpControl().jump(0.3f);
+            // east and one step up: the move control turns the mob, then asks how high it can step
+            mob.getMoveControl().setWantedPosition(Vector3f(position.x + 0.9f, position.y + 1.0f, position.z), 1.0f);
+            mob.getJumpControl().jump();
             if (mAction)
                 mAction(owner, mob);
         }
@@ -1567,16 +1569,16 @@ namespace {
         }
 
         PhysicsComponent getPhysics() const override {
+            if (mOnPhysicsCheck)
+                mOnPhysicsCheck();
             PhysicsComponent physics;
             physics.mHasGravity = false;
             physics.mHasCollision = false;
             return physics;
         }
 
-        bool hasGravity() const override {
-            if (mOnGravityCheck)
-                mOnGravityCheck();
-            return false;
+        std::optional<EntityDefinitions::MovementControl> getBuiltInMovement() const override {
+            return EntityDefinitions::MovementControl();
         }
 
         void tickMovement(ServerNetworkHandler &owner) override {
@@ -1592,7 +1594,7 @@ namespace {
 
         Level *mDestination = nullptr;
         OrderedGoal::Action mOnGoal;
-        std::function<void()> mOnGravityCheck;
+        std::function<void()> mOnPhysicsCheck;
 
     protected:
         void registerGoals(GoalSelector &selector) override {
@@ -1623,7 +1625,7 @@ namespace {
 
             owner.tickActors();
             if (transfer) {
-                require(first.getDimension() == DimensionType::Nether && !first.getMoveControl().isMoving(),
+                require(first.getDimension() == DimensionType::Nether && first.getRotation().y == 0.0f,
                         "a mob transferred in the push phase still ran an AI control");
                 require(std::count(phases.begin(), phases.end(), MobPhase::Goals) == 1,
                         "the AI queue ran a goal for an invalidated level membership");
@@ -1634,12 +1636,11 @@ namespace {
                                           MobPhase::Goals, MobPhase::Goals},
                     "managed mob goals ran before the finalized movement and push phase");
             require(first.getPosition().x == 2.0f && second.getPosition().x == 2.3f
-                            && first.getMotion().y > 0.0f && second.getMotion().y > 0.0f,
+                            && first.isJumping() && second.isJumping(),
                     "controls changed the previous phase's displacement or skipped the jump request");
-            require(first.getRotation().y == 0.0f && !first.getMoveControl().hasWanted(),
-                    "body control ran before move control cleared its reached destination");
-            require(first.getFlags().get(ActorFlag::Moving) && second.getFlags().get(ActorFlag::Moving),
-                    "managed movement did not publish the MoveControl state");
+            // east is -90 degrees, 30 at most on each tick
+            require(first.getRotation().y == -30.0f && second.getRotation().y == -30.0f,
+                    "the move control did not turn the mobs towards their destination");
         }
     }
 
@@ -1657,7 +1658,7 @@ namespace {
                                         : world.getLevel(DimensionType::Nether);
         bool inControlPhase = false;
         mob.mOnGoal = [&](ServerNetworkHandler &, MobActor &) { inControlPhase = true; };
-        mob.mOnGravityCheck = [&] {
+        mob.mOnPhysicsCheck = [&] {
             if (inControlPhase) {
                 inControlPhase = false;
                 mob.moveToLevel(destination);
@@ -1670,10 +1671,9 @@ namespace {
                         && mob.getLevelEntity().registry() == &destination.getActorRegistry()
                         && &mob.getMoveControl() == &mob.getLevelEntity().get<MoveControlComponent>().mMoveControl,
                 "move control lost its component during a synchronous level transfer");
-        require(mob.getMoveControl().isMoving() && mob.getMotion().x > 0.0f,
+        require(!inControlPhase && mob.getMoveControl().hasWanted() && mob.getRotation().y == -30.0f,
                 "transfer interrupted the in-progress move control");
-        require(mob.getMotion().y == 0.0f && !mob.getFlags().get(ActorFlag::Moving),
-                "a transferred mob still ran jump control or moving-flag sync in its old request");
+        require(!mob.isJumping(), "a transferred mob still ran jump control in its old request");
     }
 
     void managedMobWithoutGoalsStillRunsTargetSyncAndControls() {
@@ -1698,12 +1698,12 @@ namespace {
         auto &mob = static_cast<MobWithoutGoals &>(ActorLevelRegistryProbe::addActor(owner, std::move(actor)));
         ServerActor *target = owner.spawnActor(level, "minecraft:pig", Vector3f(8.0f, 100.0f, 0.5f));
         require(target != nullptr && mob.setTarget(owner, target->getRuntimeId()), "the target fixture did not start");
-        mob.getJumpControl().jump(0.3f);
+        mob.getJumpControl().jump();
 
         owner.tickActors();
 
         require(!mob.getLevelEntity().all_of<GoalSelectorComponent>(), "the fixture created a goal selector");
-        require(mob.mTargetChecks == 1 && mob.getMotion().y > 0.0f,
+        require(mob.mTargetChecks == 1 && mob.isJumping(),
                 "a queued mob without goals skipped target sync or jump control");
     }
 
@@ -1771,12 +1771,12 @@ namespace {
             require(goals == expected, "AI requests changed the actor order or survived an invalidated membership");
             if (mutation == Mutation::MoveLevel) {
                 require(victim.getLevelEntity() == before && before.registry() == &moved.getActorRegistry()
-                                && victim.getMotion().y > 0.0f,
+                                && victim.isJumping(),
                         "moving a level cancelled the requests of its transferred registry");
             } else if (mutation == Mutation::Remove) {
                 require(owner.getActor(victimId) == nullptr, "the goal callback did not remove the actor");
             } else {
-                require(victim.getMotion().y == 0.0f, "an invalidated AI request still ran jump control");
+                require(!victim.isJumping(), "an invalidated AI request still ran jump control");
                 if (mutation == Mutation::Extract)
                     require(!extracted.empty() && victim.getLevelEntity() == before,
                             "the ownership fixture did not retain the extracted actor's level membership");
@@ -1792,6 +1792,7 @@ namespace {
         AiOrderMob mob(83, phases, 0);
         mob.setPosition(Vector3f(2.0f, 100.0f, 0.5f));
         mob.moveToLevel(owner.getWorlds().getDefault().getOverworld());
+        mob.setOnGround(true);
 
         mob.tick(owner);
         require(phases == std::vector{MobPhase::Goals, MobPhase::Movement} && mob.getPosition().y > 100.0f
@@ -1939,6 +1940,32 @@ namespace {
         player.moveToLevel(other);
         require(player.getAirSupply() == -3 && player.getLevelEntity().get<BreathableComponent>().mAirSupply == -3,
                 "a world change lost the player's air supply");
+
+        player.setGameType((int32_t) GameType::Creative);
+        player.setFlying(true);
+        player.setXuid("2535400000000001");
+        player.startCooldown("shield", 10, 100);
+        player.setSleeping(Vector3i(1, 2, 3));
+        player.gainRaidOmenAt(Vector3i(4, 5, 6));
+        player.gainRaidOmenAt(Vector3i(7, 8, 9));
+        player.getFogStack().push_back({"minecraft:fog_hell", "tag"});
+        player.getWardenSpawnTracker().increase();
+        player.moveToLevel(level);
+        const entt::handle self = player.getLevelEntity();
+        require(self.get<ActorGameTypeComponent>().mGameType == player.getGameType() && player.isCreative()
+                        && self.get<AbilitiesComponent>().mFlying && player.isFlying()
+                        && self.get<UserEntityIdentifierComponent>().mXuid == player.getXuid()
+                        && player.getCooldownRemaining("minecraft:shield", 60) == 50 && player.isSleeping()
+                        && player.getFogStack().size() == 1 && player.getWardenSpawnTracker().mLevel == 1,
+                "a world change lost some of the player's state");
+        player.clearSleeping();
+        require(!self.all_of<PlayerIsSleepingFlagComponent>() && !player.isWatchingEndCredits(),
+                "a woken player kept its sleeping flag");
+        require(player.takeRaidOmenPosition() == Vector3i(4, 5, 6) && !player.takeRaidOmenPosition().has_value(),
+                "the raid omen lost its first position or gave it twice");
+        player.setGameType((int32_t) GameType::Spectator);
+        player.setFlying(false);
+        require(player.isFlying() && !player.canToggleFlight(), "a spectator could land");
 
         ServerActor shot(53, "test:shot");
         shot.setProjectile(true);

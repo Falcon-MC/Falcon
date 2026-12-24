@@ -1,17 +1,15 @@
 #include "World/Actor/AI/Goal/MeleeAttackGoal.h"
 
 #include "World/Actor/AI/Goal/MobAttack.h"
-#include "World/Actor/Definition/KnockbackRules.h"
 #include "World/Actor/Mob/MobActor.h"
-#include "World/Actor/Player/ServerPlayer.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/ActorEventPacket.h"
 
 #include <cmath>
 
 namespace {
-    const float ATTACK_KNOCKBACK = 0.3f;
-    const char *DEATH_MESSAGE = "death.attack.mob";
+    // degrees a tick, the default x_max_rotation and y_max_head_rotation
+    const float LOOK_RATE = 30.0f;
     // the game's min_path_time and max_path_time defaults, 0.2 and 0.55 seconds
     const int32_t MIN_REPATH_TICKS = 4;
     const int32_t MAX_REPATH_TICKS = 11;
@@ -30,17 +28,16 @@ bool MeleeAttackGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
 
 void MeleeAttackGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
     (void) owner;
+    (void) mob;
     mTicksSinceAttack = 0;
     mTicksUntilRepath = 0;
     mHasLastTarget = false;
-    mob.getLookControl().setPitchEnabled(true);
 }
 
 void MeleeAttackGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
     (void) owner;
     mob.getNavigation().stop(mob);
     mob.getLookControl().clear();
-    mob.getLookControl().setPitchEnabled(false);
 }
 
 void MeleeAttackGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
@@ -60,7 +57,7 @@ void MeleeAttackGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     if (mTicksUntilRepath > 0)
         mTicksUntilRepath--;
     if (moved || (mTicksUntilRepath == 0 && mob.getNavigation().isDone())) {
-        mob.getNavigation().moveTo(targetPosition, mSpeed);
+        mob.getNavigation().moveTo(*target, mSpeed);
         mTicksUntilRepath = MobActor::randomRange(MIN_REPATH_TICKS, MAX_REPATH_TICKS);
         mLastTargetX = blockX;
         mLastTargetY = blockY;
@@ -68,7 +65,7 @@ void MeleeAttackGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
         mHasLastTarget = true;
     }
 
-    mob.getLookControl().setLookAt(targetPosition);
+    mob.getLookControl().setLookAt(*target, LOOK_RATE, LOOK_RATE);
     _tryAttack(owner, mob, *target);
 }
 
@@ -78,40 +75,12 @@ void MeleeAttackGoal::_tryAttack(ServerNetworkHandler &owner, MobActor &mob, Act
 }
 
 void MeleeAttackGoal::_attack(ServerNetworkHandler &owner, MobActor &mob, Actor &target) {
-    const float damage = mob.getAttackDamage();
+    const float damage = MobAttack::damageOf(mob, target);
     if (damage <= 0.0f)
         return;
 
-    // a hit that lands pushes even when armor or resistance took all of it
-    bool landed = false;
-    if (ServerPlayer *player = dynamic_cast<ServerPlayer *>(&target)) {
-        const ActorDamageSource source = ActorDamageSource::attack(DEATH_MESSAGE, player->getName(), mob, mob.getName(),
-                                                                   mob.getPosition());
-        const DamageResult result = owner.hurt(*player, damage, source);
-        if (result == DamageResult::Blocked) {
-            owner.broadcastActorEvent(mob, EntityEventType::ArmSwing);
-            mTicksSinceAttack = 0;
-            mob.onAttackBlocked(owner, *player);
-            return;
-        }
-        landed = result == DamageResult::Dealt || result == DamageResult::Absorbed;
-    } else if (ServerActor *actor = dynamic_cast<ServerActor *>(&target)) {
-        landed = owner.damageActor(*actor, damage, &mob);
-    }
-
-    if (!landed)
-        return;
-
-    mob.getAnger().onAttack(owner, mob, target);
-    MobAttack::applyAttackEffect(owner, mob, target);
-
-    const Vector3f mobPosition = mob.getPosition();
-    const Vector3f targetPosition = target.getPosition();
-    KnockbackPreset preset;
-    if (KnockbackRules::select(owner, mob, target, preset))
-        owner.knockBack(target, targetPosition.x - mobPosition.x, targetPosition.z - mobPosition.z, preset);
-    else
-        owner.knockBack(target, targetPosition.x - mobPosition.x, targetPosition.z - mobPosition.z, ATTACK_KNOCKBACK);
-    owner.broadcastActorEvent(mob, EntityEventType::ArmSwing);
+    // the swing and the wait come whether or not the hit lands
     mTicksSinceAttack = 0;
+    owner.broadcastActorEvent(mob, EntityEventType::ArmSwing);
+    MobAttack::hit(owner, mob, target, damage);
 }

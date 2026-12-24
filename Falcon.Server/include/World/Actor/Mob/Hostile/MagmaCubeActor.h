@@ -10,11 +10,20 @@ public:
 
     float getContactDamage() const override;
 
-    float getHopPower() const override {
-        return BASE_HOP_POWER + (float) getSizeVariant() * SIZE_HOP_BONUS;
+    float getJumpPower() const override {
+        return AbstractSlimeActor::getJumpPower() + (float) getSizeVariant() * SIZE_JUMP_BONUS;
     }
 
-    static constexpr float SIZE_HOP_BONUS = 0.1f;
+    static constexpr float SIZE_JUMP_BONUS = 0.1f;
+
+    PhysicsComponent getPhysics() const override {
+        PhysicsComponent physics = AbstractSlimeActor::getPhysics();
+        physics.mIgnoresLava = true;
+        return physics;
+    }
 
     const LootTable *getLootTable() const override;
+
+protected:
+    void _tookOff(ServerNetworkHandler &owner) override;
 };

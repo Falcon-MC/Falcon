@@ -59,7 +59,7 @@ void ChargeAttackGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
     const Actor *target = mob.getTarget(owner);
     if (target == nullptr)
         return;
-    mob.getMoveControl().setWantedPosition(eyesOf(*target), mob.getMovementSpeed() * mSettings.mSpeedMultiplier);
+    mob.getMoveControl().setWantedPosition(eyesOf(*target), mSettings.mSpeedMultiplier);
     setCharging(owner, mob, true);
     owner.playLevelSound(owner.getLevelFor(mob), CHARGE_SOUND, mob.getPosition());
 }
@@ -74,10 +74,10 @@ void ChargeAttackGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
         return;
     // touching: the strike ends the charge; close enough still: the aim follows the eyes
     if (MobAttack::isTouching(mob, *target, 0.0f)) {
-        MobAttack::hit(owner, mob, *target, mob.getAttackDamage());
+        MobAttack::hit(owner, mob, *target, MobAttack::damageOf(mob, *target));
         setCharging(owner, mob, false);
         return;
     }
     if (mob.distanceSquaredTo(*target) < mSettings.mMaxDistance * mSettings.mMaxDistance)
-        mob.getMoveControl().setWantedPosition(eyesOf(*target), mob.getMovementSpeed() * mSettings.mSpeedMultiplier);
+        mob.getMoveControl().setWantedPosition(eyesOf(*target), mSettings.mSpeedMultiplier);
 }

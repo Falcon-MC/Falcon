@@ -9,14 +9,16 @@ public:
     using HostileActor::HostileActor;
 
     ActorSize getSize() const override {
-        return nominalSizeOr({0.4f, 0.8f});
+        return definitionSize({0.4f, 0.8f});
     }
 
     float getDefaultMaxHealth() const override {
         return 14.0f;
     }
 
-    bool hasGravity() const override {
-        return false;
+    PhysicsComponent getPhysics() const override {
+        PhysicsComponent physics = HostileActor::getPhysics();
+        physics.mEvenDrag = true;
+        return physics;
     }
 };

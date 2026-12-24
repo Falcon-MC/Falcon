@@ -192,9 +192,7 @@ void ServerNetworkHandler::strikeLightning(Level &level, const Vector3f &positio
             continue;
 
         hurt(player, (float) LIGHTNING_DAMAGE,
-             ActorDamageSource::environment("death.attack.lightningBolt", player.getName())
-                     .withoutArmor()
-                     .withoutCooldown());
+             ActorDamageSource::environment("death.attack.lightningBolt", player.getName()));
         player.setFireTicks((int) LIGHTNING_FIRE_TICKS);
         player.setOnFire(true);
     }
@@ -214,8 +212,8 @@ void ServerNetworkHandler::strikeLightning(Level &level, const Vector3f &positio
         actor.onStruckByLightning(*this);
         damageActor(actor, (float) LIGHTNING_DAMAGE,
                     ActorDamageSource::environment("death.attack.lightningBolt", actor.getName())
-                            .withoutArmor()
-                            .withDamager(bolt));
+                            .withDamager(bolt)
+                            .withoutKnockback());
         actor.setFireTicks((int) LIGHTNING_FIRE_TICKS);
         actor.setOnFire(true);
     }

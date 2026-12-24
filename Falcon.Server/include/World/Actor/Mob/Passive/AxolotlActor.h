@@ -13,10 +13,14 @@ public:
     using PassiveActor::PassiveActor;
 
     ActorSize getSize() const override {
-        return nominalSizeOr({0.75f, 0.42f});
+        return definitionSize({0.75f, 0.42f});
     }
 
     float getDefaultMaxHealth() const override {
         return 14.0f;
+    }
+
+    AABBRelativeSizeUpdateComponent getPointShares() const override {
+        return ANIMAL_POINTS;
     }
 };

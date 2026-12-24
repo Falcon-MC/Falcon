@@ -4,14 +4,7 @@
 
 #include <cstdint>
 
-class AbstractSlimeActor;
-
-class SlimeGoal : public Goal {
-protected:
-    static AbstractSlimeActor *slimeOf(MobActor &mob);
-};
-
-class SlimeFloatGoal : public SlimeGoal {
+class SlimeFloatGoal : public Goal {
 public:
     SlimeFloatGoal();
 
@@ -24,7 +17,7 @@ public:
     }
 };
 
-class SlimeKeepOnJumpingGoal : public SlimeGoal {
+class SlimeKeepOnJumpingGoal : public Goal {
 public:
     SlimeKeepOnJumpingGoal();
 
@@ -33,7 +26,7 @@ public:
     void tick(ServerNetworkHandler &owner, MobActor &mob) override;
 };
 
-class SlimeRandomDirectionGoal : public SlimeGoal {
+class SlimeRandomDirectionGoal : public Goal {
 public:
     SlimeRandomDirectionGoal();
 
@@ -43,9 +36,10 @@ public:
 
 private:
     int32_t mNextChange = 0;
+    float mYaw = 0.0f;
 };
 
-class SlimeAttackGoal : public SlimeGoal {
+class SlimeAttackGoal : public Goal {
 public:
     SlimeAttackGoal();
 

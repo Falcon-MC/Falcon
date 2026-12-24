@@ -84,7 +84,7 @@ void FreezingSystem::tick(ServerNetworkHandler &owner, Actor &actor) {
     if (damage <= 0.0f || !level.getGameRules().getBool("freezedamage"))
         return;
     const ActorDamageSource source =
-            ActorDamageSource::environment("death.attack.freeze", actor.getName()).withoutArmor();
+            ActorDamageSource::environment("death.attack.freeze", actor.getName());
     if (auto *player = dynamic_cast<ServerPlayer *>(&actor))
         owner.hurt(*player, damage, source);
     else if (auto *mob = dynamic_cast<ServerActor *>(&actor))

@@ -48,14 +48,11 @@ void CircleAroundAnchorGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
     mAnchorTargetId = 0;
     _updateAnchor(owner, mob);
     _selectNext();
-    mob.getLookControl().setPitchEnabled(true);
 }
 
 void CircleAroundAnchorGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
     (void) owner;
     mob.getMoveControl().stop();
-    mob.getLookControl().clear();
-    mob.getLookControl().setPitchEnabled(false);
 }
 
 void CircleAroundAnchorGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
@@ -94,7 +91,6 @@ void CircleAroundAnchorGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     }
 
     mob.getMoveControl().setWantedPosition(mMoveTarget, mSettings.mSpeed);
-    mob.getLookControl().setLookAt(mMoveTarget);
 }
 
 void CircleAroundAnchorGoal::_updateAnchor(ServerNetworkHandler &owner, const MobActor &mob) {

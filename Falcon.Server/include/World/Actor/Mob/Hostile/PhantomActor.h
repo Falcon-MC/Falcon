@@ -9,15 +9,11 @@ public:
     using HostileActor::HostileActor;
 
     ActorSize getSize() const override {
-        return nominalSizeOr({0.9f, 0.5f});
+        return definitionSize({0.9f, 0.5f});
     }
 
     float getDefaultMaxHealth() const override {
         return 20.0f;
-    }
-
-    bool hasGravity() const override {
-        return false;
     }
 
     // the game's insomnia: the spot only counts near a player under open sky who has not slept for days; the

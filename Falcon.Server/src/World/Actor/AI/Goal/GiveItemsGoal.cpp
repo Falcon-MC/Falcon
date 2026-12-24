@@ -68,7 +68,6 @@ void GiveItemsGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     if (!target.has_value() || slot < 0)
         return;
 
-    mob.getLookControl().setLookAt(*target);
     if (VectorMath::distanceSquared(mob.getPosition(), *target) > mReachSquared) {
         mob.getNavigation().moveTo(*target, mSpeed);
         return;
@@ -100,5 +99,4 @@ void GiveItemsGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
 
 void GiveItemsGoal::stop(ServerNetworkHandler &, MobActor &mob) {
     mob.getNavigation().stop(mob);
-    mob.getLookControl().clear();
 }

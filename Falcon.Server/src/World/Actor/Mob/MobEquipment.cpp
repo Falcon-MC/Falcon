@@ -1,5 +1,6 @@
 #include "World/Actor/Mob/MobEquipment.h"
 
+#include "World/Actor/DamageCause.h"
 #include "World/Actor/Player/ArmorProtection.h"
 #include "World/Actor/ActorDamageSource.h"
 #include "World/Actor/Mob/MobActor.h"
@@ -355,8 +356,7 @@ bool MobEquipment::dropSlot(ServerNetworkHandler &owner, Level &level, const Vec
 }
 
 float MobEquipment::absorbDamage(float amount, const ActorDamageSource &source) const {
-    return ArmorProtection::apply(&mSlots[HEAD], BODY - HEAD + 1, amount, source.mDeathMessageKey,
-                                  source.mArmorEfficiency);
+    return ArmorProtection::apply(&mSlots[HEAD], BODY - HEAD + 1, amount, source);
 }
 
 bool MobEquipment::_wearsOnHit(const ItemStack &item) {
@@ -372,19 +372,22 @@ bool MobEquipment::_wearsOnHit(const ItemStack &item) {
 
 void MobEquipment::hurtArmor(ServerNetworkHandler &owner, MobActor &mob, float amount,
                              const ActorDamageSource &source) {
-    if (!ArmorProtection::isReducedByArmor(source.mDeathMessageKey))
+    if (!DamageCause::isReducedByArmor(source))
         return;
 
-    const int32_t wear = std::max(1, (int32_t) amount / 4);
     bool changed = false;
     for (int slot = HEAD; slot <= BODY; ++slot) {
-        if (!_wearsOnHit(mob.getEquipment().mSlots[(size_t) slot]))
+        const ItemStack &piece = mob.getEquipment().mSlots[(size_t) slot];
+        if (!_wearsOnHit(piece) || !ArmorProtection::isWornBy(piece, source))
             continue;
 
         ItemStack item = mob.getEquipment().mSlots[(size_t) slot];
         const BodyArmorData *body = BodyArmor::find(item);
         const char *breakSound = body != nullptr && body->mBreakSound != nullptr ? body->mBreakSound
                                                                                  : LevelSoundEvent::BREAK;
+        const int32_t wear = ArmorProtection::wearOf(amount)
+                             + (slot == HEAD && DamageCause::fallsOnHead(source) ? ArmorProtection::helmetWearOf(amount)
+                                                                                 : 0);
         const bool worn = ItemDurability::apply(nullptr, item, wear, true, &owner.getEventBus());
         mob.getEquipment().mSlots[(size_t) slot] = std::move(item);
         if (!worn)
