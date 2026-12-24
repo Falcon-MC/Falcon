@@ -59,6 +59,9 @@ public:
         return nominalSizeOr({DEFAULT_WIDTH, DEFAULT_HEIGHT});
     }
 
+    // the light the actor stands in, 0 to 1, read two thirds up its box: its feet may be inside the ground
+    float getBrightness(Level &level) const;
+
     // the listener an entity carries for game events, as a block actor can
     virtual GameEventListener *getGameEventListener() {
         return nullptr;
