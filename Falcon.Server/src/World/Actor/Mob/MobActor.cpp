@@ -1354,6 +1354,12 @@ PhysicsComponent MobActor::getPhysics() const {
     return physics;
 }
 
+bool MobActor::hasGravity() const {
+    const DefinitionPhysics &definition = _getDefinitionPhysics();
+    // the game's fish declare no gravity either, yet fall and flop out of the water
+    return definition.mHasGravity || (definition.mSwims && !definition.mWalks);
+}
+
 const MobActor::DefinitionPhysics &MobActor::_getDefinitionPhysics() const {
     if (mDefinitionState->mComponentsDirty)
         _rebuildComponents();
@@ -1366,6 +1372,8 @@ const MobActor::DefinitionPhysics &MobActor::_getDefinitionPhysics() const {
     const json::Value *physics = getComponent(PHYSICS_COMPONENT);
     const json::Value *collision = physics == nullptr ? nullptr : physics->get("has_collision");
     definition.mHasCollision = collision == nullptr || collision->boolean(true);
+    const json::Value *gravity = physics == nullptr ? nullptr : physics->get("has_gravity");
+    definition.mHasGravity = gravity == nullptr || gravity->boolean(true);
     for (const ComponentId kind: MOVEMENT_COMPONENTS) {
         if (const auto *movement = _fields<EntityDefinitions::MovementControl>(kind)) {
             definition.mMovement = *movement;
