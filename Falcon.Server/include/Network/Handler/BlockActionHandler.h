@@ -57,16 +57,20 @@ public:
 
     static void broadcastBlockActorData(ServerNetworkHandler &owner, Level &level, const BlockActor &blockActor);
 
+    // a block changing there may decide where the player's next inputs take it
+    static bool isNearPlayer(const ServerPlayer &player, const Vector3f &position);
+
     static int32_t breakSpeedEventData(double speed);
 
     static void breakBlock(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position);
 
     // entitySource: who broke it, blockSource: the piston that did, for the custom block onBreak hook;
-    // remains: what takes the place of the block, air when null
+    // remains: what takes the place of the block, air when null; withEffects: the particles and the sound of a broken
+    // block, which an explosion leaves out
     static void destroyBlock(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                              const BlockState &brokenState, bool dropItems, const ItemStack &tool,
                              const Actor *entitySource = nullptr, const Vector3i *blockSource = nullptr,
-                             const BlockState *remains = nullptr);
+                             const BlockState *remains = nullptr, bool withEffects = true);
 
     static void spawnBlockDrops(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                 const BlockState &brokenState, const ItemStack &tool);

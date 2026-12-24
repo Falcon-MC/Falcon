@@ -11,7 +11,7 @@ void PlayerLiquidContactSystem::tick(PlayerMovementContext &context) {
     const float scale = context.player.getScale();
     const float bodyHeight = context.pose.mSneaking ? PLAYER_SNEAKING_HEIGHT : PLAYER_HEIGHT;
 
-    contact.liquid = LiquidBlocksFetch::at(context.level, state.start,
+    contact.liquid = LiquidBlocksFetch::at(context.blocks, state.start,
                                            (abilities.swimming || abilities.gliding || context.pose.mCrawling),
                                            bodyHeight, scale);
     context.liquidTravel.lava = !abilities.flying && contact.liquid.lava;

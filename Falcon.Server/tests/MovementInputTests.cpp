@@ -1,12 +1,14 @@
+#include "World/Actor/Component/FallFlyTicksComponent.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/Passive/CowActor.h"
 #include "World/Actor/Movement/ActorMovementSystem.h"
 #include "World/Actor/Movement/ActorMovementTickNeededComponent.h"
-#include "World/Actor/Movement/BoatMovementInputComponent.h"
+#include "World/Actor/Component/VehicleInputIntentComponent.h"
 #include "World/Actor/Movement/MobMovementFrictionSystem.h"
 #include "World/Actor/Movement/ServerPlayerMovementComponent.h"
 #include "World/Actor/Movement/PlayerMovementSimulator.h"
 #include "World/Actor/Movement/PlayerMovementContext.h"
+#include "World/Actor/Movement/Systems/DolphinBoostSystem.h"
 #include "World/Actor/Movement/Systems/MovementInputSystem.h"
 #include "World/Actor/Movement/Systems/SwimControlSystem.h"
 #include "World/Actor/Movement/Systems/WaterTravelSystem.h"
@@ -29,6 +31,7 @@
 #include "World/Level/Block/Systems/LiquidBlocksFetch.h"
 #include "World/Item/ItemEnchantments.h"
 #include "World/Item/ElytraItem.h"
+#include "Protocol/Packets/MovementEffectPacket.h"
 #include "Protocol/Packets/PlayerAuthInputPacket.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "Core/Debug/BedrockLog.h"
@@ -728,7 +731,7 @@ namespace {
         require(owner.spawnActor(level, "minecraft:dolphin", Vector3f(5.5f, 250.0f, 2.5f)) != nullptr,
                 "the dolphin could not be spawned for the water travel test");
 
-        const PlayerAuthInputPacket packet;
+        PlayerAuthInputPacket packet;
         auto &registry = owner.getPlayerMovementRegistry();
         Vector3f feet(2.5f, 250.0f, 2.5f);
         registry.prepare(player.getRuntimeId(), packet, feet, player.getMovementValidator(), false);
@@ -736,18 +739,30 @@ namespace {
         context.state.start = feet;
         context.waterTravel.active = true;
         context.abilities.swimming = true;
-        WaterTravelSystem::tick(context);
+        const auto swim = [&](int ticks) {
+            for (int tick = 0; tick < ticks; ++tick) {
+                ++packet.mTick;
+                DolphinBoostSystem::tick(context);
+                WaterTravelSystem::tick(context);
+            }
+        };
+        swim(59);
         const float baseline = context.travel.acceleration;
-        require(baseline > 0.0f, "the swimmer had no acceleration before the boost");
+        require(std::fabs(baseline - 0.02f) < 0.000002f, "the dolphin was found before three seconds of swimming");
+        swim(1);
+        require(std::fabs(context.travel.acceleration - baseline * 1.4f) < 0.000002f,
+                "a nearby dolphin did not boost the swimmer");
+        context.abilities.swimming = false;
+        WaterTravelSystem::tick(context);
+        require(std::fabs(context.travel.acceleration - baseline) < 0.000002f, "a player that walks in water was boosted");
 
-        context.abilities.sprinting = true;
-        WaterTravelSystem::tick(context);
-        require(std::fabs(context.travel.acceleration - baseline * 2.0f) < 0.000002f,
-                "a nearby dolphin did not double sprint-swimming acceleration");
+        context.abilities.swimming = true;
         context.state.start.x += 20.0f;
-        WaterTravelSystem::tick(context);
-        require(std::fabs(context.travel.acceleration - baseline) < 0.000002f,
-                "a distant dolphin affected sprint-swimming acceleration");
+        swim(59);
+        require(std::fabs(context.travel.acceleration - baseline * 1.4f) < 0.000002f,
+                "the boost ended with the dolphin instead of lasting three seconds");
+        swim(1);
+        require(std::fabs(context.travel.acceleration - baseline) < 0.000002f, "a distant dolphin boosted the swimmer");
     }
 
     void checkAnalogInputSlowdown() {
@@ -790,6 +805,31 @@ namespace {
         context.state.velocity.y = 0.1f;
         SwimControlSystem::tick(context);
         require(context.state.velocity.y == 0.1f, "Swim control ran despite the jumping exclusion");
+
+        ItemStack leggings = owner.createItemStack("minecraft:diamond_leggings", 1);
+        ItemEnchantments::write(leggings, {{EnchantmentIds::SWIFT_SNEAK, 3}});
+        player.getInventory().setArmor(PlayerInventory::ARMOR_LEGS, leggings);
+        player.getFlags().set(ActorFlag::Sneaking, true);
+        context.abilities.swimming = false;
+        packet.mMotionX = 0.0f;
+        packet.mMotionY = 1.0f;
+        MovementInputSystem::tick(context);
+        require(std::fabs(context.input.forward - 0.294f) < 0.000002f, "Swift sneak did not wait for the next input");
+        MovementInputSystem::tick(context);
+        require(std::fabs(context.input.forward - 0.735f) < 0.000002f, "Swift sneak did not raise the sneaking speed");
+
+        player.setInputLocked(9, true);
+        player.setInputLocked(11, true);
+        packet.mMotionX = 0.2f;
+        packet.mMotionY = 0.4f;
+        MovementInputSystem::tick(context);
+        require(context.input.sideways == 0.0f && context.input.forward == 0.0f,
+                "A player walked forward or left with these inputs locked");
+        packet.mMotionX = -0.2f;
+        packet.mMotionY = -0.4f;
+        MovementInputSystem::tick(context);
+        require(context.input.sideways < 0.0f && context.input.forward < 0.0f,
+                "Locking forward and left locked the other ways too");
     }
 
     void checkConfinedSwimmingPose() {
@@ -1509,7 +1549,7 @@ namespace {
             require(boat.getLifetimeTicks() == 1
                             && std::fabs(rider.getPosition().x - boat.getPosition().x) < BoatActor::WIDTH
                             && !boat.getLevelEntity().any_of<ActorMovementTickNeededComponent,
-                                                            BoatMovementInputComponent>(),
+                                                            VehicleInputIntentComponent>(),
                     "Boat catch-up repeated a world tick, left a passenger behind or kept a request");
         }
     }
@@ -1996,6 +2036,29 @@ namespace {
         require(gliding->getSimulatedVelocity().z < 0.01f, "Persistent gliding fell back to air walking");
         step(*gliding, {(int32_t) PlayerAuthInputData::StopGliding});
         require(gliding->getSimulatedVelocity().y < -0.1f, "StopGliding did not restore gravity");
+
+        auto boosted = makePlayer(false);
+        boosted->getInventory().setArmor(PlayerInventory::ARMOR_TORSO,
+                                         owner.createItemStack(ElytraItem::IDENTIFIER, 1));
+        // the steps all carry client tick 1
+        boosted->startMovementEffect(owner, MovementEffectType::GlideBoost, 1, 0);
+        step(*boosted, {(int32_t) PlayerAuthInputData::StartGliding});
+        close(boosted->getSimulatedVelocity().z, 0.842391f, "A rocket did not carry the glider");
+        close(boosted->getSimulatedVelocity().y, -0.00882f, "A rocket did not hold the glider's height");
+        require(!boosted->hasMovementEffect(MovementEffectType::GlideBoost, 2), "A rocket carried on after its time");
+
+        auto lifted = makePlayer(false);
+        lifted->getInventory().setArmor(PlayerInventory::ARMOR_TORSO,
+                                        owner.createItemStack(ElytraItem::IDENTIFIER, 1));
+        lifted->setGameType((int32_t) GameType::Creative);
+        lifted->getFallFlyTicks().mTicks = 10;
+        const std::vector<int32_t> liftFlags = {(int32_t) PlayerAuthInputData::StartGliding,
+                                                (int32_t) PlayerAuthInputData::Jumping};
+        step(*lifted, liftFlags);
+        close(lifted->getSimulatedVelocity().y, -0.01764f, "A creative glider was lifted too early");
+        lifted->setSimulatedVelocity(Vector3f(0, 0, 0));
+        step(*lifted, liftFlags);
+        close(lifted->getSimulatedVelocity().y, 0.0784f, "The jump key did not lift a creative glider");
 
         auto initial = makePlayer(false);
         initial->clearSimulatedVelocity();

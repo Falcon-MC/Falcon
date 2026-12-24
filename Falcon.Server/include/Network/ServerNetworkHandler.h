@@ -81,6 +81,7 @@ class NetherNetInstance;
 class PluginManager;
 class PlayerMovementRegistry;
 class VirtualContainer;
+struct BlockClipHit;
 struct KnockbackPreset;
 struct ActorRegistryLifetime;
 
@@ -188,6 +189,8 @@ public:
     double getTicksPerSecond() const;
 
     double getMillisecondsPerTick() const;
+
+    double getLastTickMilliseconds() const;
 
     Profiler &getProfiler() {
         return mProfiler;
@@ -450,14 +453,6 @@ public:
     // a projectile's rotation along its flight; set it before the spawn packet goes out
     static void faceMotion(ServerActor &actor, const Vector3f &motion);
 
-    bool onThrownProjectileHit(ServerActor &projectile, Vector3f hitPosition, ServerPlayer *hitPlayer);
-
-    bool onThrownProjectileHitActor(ServerActor &projectile, Vector3f hitPosition, ServerActor &hitActor);
-
-    bool onArrowProjectileHitTarget(ServerActor &projectile, const Vector3f &hitPosition, Actor &target);
-
-    static float computeProjectileDamage(ServerActor &projectile);
-
     // a projectile's hit: its owner attacks, else it names itself in the death message; impact_damage's death message
     // key replaces deathMessageKey and its scale_damage_with_difficulty is kept
     ActorDamageSource projectileHitSource(ServerActor &projectile, const Actor &victim,
@@ -465,9 +460,8 @@ public:
 
     void returnProjectileToOwner(ServerPlayer &player, ServerActor &projectile);
 
-
-    void plantProjectile(ServerActor &projectile, const Vector3i &block);
-
+    // stuck in the block at the point it struck; it quivers for shakeTicks
+    void plantProjectile(ServerActor &projectile, const Vector3i &block, const Vector3f &position, int32_t shakeTicks);
 
     bool tickPlantedProjectile(ServerActor &projectile, Level &level);
 
@@ -485,7 +479,8 @@ public:
 
     void tickWeather();
 
-    void applyPotionEffects(ServerPlayer &player, int32_t potionId, float durationScale);
+    // instantScale: the share of an instant health or damage
+    void applyPotionEffects(ServerPlayer &player, int32_t potionId, float durationScale, float instantScale = 1.0f);
 
     void addEffect(Actor &actor, MobEffectId effect, int32_t amplifier, int32_t durationTicks);
 
@@ -494,9 +489,7 @@ public:
     // the hunger, saturation and effects of a food item; false for anything else
     bool applyFood(ServerPlayer &player, const ItemStack &item);
 
-    void applyPotionEffects(ServerActor &actor, int32_t potionId, float durationScale);
-
-    void spawnLingeringCloud(Level &level, const Vector3f &position, int32_t potionId);
+    void applyPotionEffects(ServerActor &actor, int32_t potionId, float durationScale, float instantScale = 1.0f);
 
     struct AreaEffectCloudSettings {
         int32_t mPotionId = -1;
@@ -530,12 +523,6 @@ public:
 
     void broadcastActorSpawn(ServerActor &actor);
 
-    void refreshContainerViewers(const Vector3i &position, const ServerPlayer *except = nullptr);
-
-    void refreshEntityContainerViewers(int64_t actorId, const ServerPlayer *except = nullptr);
-
-    void refreshVirtualContainerViewers(const VirtualContainer &container, const ServerPlayer *except = nullptr);
-
     // the players whose screen shows the virtual container, closing ones included
     std::vector<ServerPlayer *> getVirtualContainerViewers(const VirtualContainer &container);
 
@@ -544,6 +531,10 @@ public:
     void broadcastActorRemove(ServerActor &actor);
 
     void updateActorVisibility();
+
+    // forces the next visibility pass of every player: for flips of canPlayerSeeActor inputs
+    // no pass notices on its own (a plugin actor becoming drawable again)
+    void invalidateActorVisibility();
 
     // same dimension and within the actor range of the viewer, whatever the chunks sent
     bool canPlayerSeePlayer(ServerPlayer &viewer, const ServerPlayer &target);
@@ -790,7 +781,11 @@ public:
 
     void setPlayerGameMode(ServerPlayer &player, int gameMode);
 
-    void setPlayerOp(ServerPlayer &player, bool isOp);
+    void setPlayerOp(ServerPlayer &player, bool isOp) {
+        setPlayerOpLevel(player, isOp ? CommandPermission::GameDirectors : CommandPermission::Any);
+    }
+
+    void setPlayerOpLevel(ServerPlayer &player, CommandPermission level);
 
     OpList &getOpList() {
         return mOps;
@@ -892,6 +887,10 @@ public:
 
     ItemActor *dropItem(Level &level, Vector3f position, const ItemStack &item, Vector3f motion,
                         int pickupDelay);
+
+    // closes the windows opened on the container at that block, its double-chest twin included; call before
+    // dropping a container's contents or moving it
+    void closeContainersAt(Level &level, const Vector3i &position);
 
     // what dropItem and spawnExperienceOrbs keep in place of spawning while a capture is set: a death gathers its
     // drops so plugins see them before they fall
@@ -998,7 +997,7 @@ public:
 
     void _sendActorSpawn(ServerPlayer &player, ServerActor &actor);
 
-    void _sendActorRemove(ServerPlayer &player, const ServerActor &actor);
+    void _sendActorRemove(ServerPlayer &player, ServerActor &actor);
 
     static int64_t _actorIndexKey(int32_t chunkX, int32_t chunkZ) {
         return ((int64_t) chunkX << 32) | (uint32_t) chunkZ;
@@ -1036,7 +1035,28 @@ public:
 
     void _refreshActorIndex();
 
+    void _syncActorIndexEntry(ServerActor &actor);
+
+    void _syncActorIndexPositions();
+
     void _flushExplosions();
+
+    // true once the projectile is used up, picked up, expired or lost
+    bool _tickProjectile(ServerActor &projectile, Level &level);
+
+    bool _tickReturningProjectile(ServerActor &projectile);
+
+    // what a projectile meets along `way`, nearest first, by unique id; margin: how much larger their boxes are to it
+    std::vector<int64_t> _actorsOnWay(const ServerActor &projectile, const Vector3f &from, const Vector3f &way,
+                                      float margin);
+
+    bool _strikeBlock(ServerActor &projectile, Level &level, const BlockClipHit &blockHit, const Vector3f &from);
+
+    bool _strikeActor(ServerActor &projectile, Level &level, Actor &target, const Vector3f &position);
+
+    static bool _isInPickupReach(const ServerActor &projectile, const ServerPlayer &player);
+
+    void _sendProjectileTaken(ServerActor &projectile, const ServerPlayer &player);
 
     // only players the actor was spawned for; others get the state with the spawn
     // accept: empty sends to every viewer
@@ -1065,6 +1085,12 @@ public:
     void _sendPlayerRemove(ServerPlayer &viewer, const ServerPlayer &target);
 
     void _invalidatePlayerVisibility(const ServerPlayer &viewer);
+
+    void _clearPlayerVisiblePlayers(ServerPlayer &player);
+
+    void _clearVisibleActors(ServerPlayer &player);
+
+    void _rebuildPlayerViewers();
 
     void _broadcastEntityEvent(const Actor &entity, uint8_t eventId);
 
@@ -1221,6 +1247,8 @@ private:
 
     void handle(const NetworkIdentifier &id, const ClientToServerHandshakePacket &packet) override;
 
+    void handle(const NetworkIdentifier &id, const DisconnectPacket &packet) override;
+
     void handle(const NetworkIdentifier &id, const ResourcePackClientResponsePacket &packet) override;
 
     void handle(const NetworkIdentifier &id, const ResourcePackChunkRequestPacket &packet) override;
@@ -1358,7 +1386,10 @@ private:
 
     void _handleSuffocationDamage(ServerPlayer &player);
 
-    bool _isEyeInsideSolidBlock(Level &level, const Vector3f &position, float height);
+    bool _isInWall(Level &level, const Vector3f &point);
+
+    // called once a tick: the breathing point has to stay in a wall for a few of them
+    bool _suffocates(Actor &actor, const Vector3f &breathingPoint);
 
     void _dropInventoryOnDeath(ServerPlayer &player);
     void _killPlayerWithListeners(EventSignal<PlayerDeathBeforeEvent> &death, ServerPlayer &player,
@@ -1513,9 +1544,11 @@ private:
         size_t mVisibleCount = 0;
     };
     std::unordered_map<uint64_t, PlayerVisibilityState> mPlayerVisibility;
+    bool mPlayerViewersValid = false;
     bool mPlayerIndexDirty = true;
     int32_t mPlayerIndexWalks = 0;
     uint64_t mActorSetSerial = 0;
+    uint64_t mActorIndexSerial = 1;
 
     struct PendingExplosion {
         Level *mLevel;
@@ -1620,6 +1653,8 @@ private:
         uint32_t mWorldId = 0;
         int64_t mOwnerUniqueId = -1;
         std::optional<std::vector<MobEffectInstance>> mEffects;
+        // the age from which it can reach each one again
+        std::unordered_map<int64_t, int32_t> mNextVictims;
     };
 
     std::unordered_map<int64_t, LingeringCloud> mLingeringClouds;

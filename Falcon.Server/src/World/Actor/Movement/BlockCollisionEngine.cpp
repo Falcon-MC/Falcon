@@ -268,8 +268,9 @@ namespace {
     }
 
     // unloaded chunks first, then the terrain one column at a time, then actors that collide like blocks
-    bool gatherShapes(Level &level, const Box &region, const AxisAlignedBB &mover, bool descending,
+    bool gatherShapes(const BlockView &blocks, const Box &region, const AxisAlignedBB &mover, bool descending,
                       const Actor *actor, std::vector<Box> &shapes) {
+        Level &level = blocks.getLevel();
         bool unloaded = false;
         const int32_t minChunkX = (floorCoordinate(region[0]) - 8) >> 4;
         const int32_t minChunkZ = (floorCoordinate(region[2]) - 8) >> 4;
@@ -297,8 +298,8 @@ namespace {
         const int32_t minY = std::max(lowest, floorCoordinate(rounded(region[1] - 1.0f)));
         const int32_t maxY = std::min(highest, floorCoordinate(rounded(region[4] + 1.0f)));
         if (minY < maxY) {
-            const BlockShape::Neighbours neighbours = [&level](int32_t x, int32_t y, int32_t z) {
-                return level.peekBlockPtr(x, y, z);
+            const BlockShape::Neighbours neighbours = [&blocks](int32_t x, int32_t y, int32_t z) {
+                return blocks.peekBlockPtr(x, y, z);
             };
             const int32_t minX = floorCoordinate(rounded(region[0] - 1.0f));
             const int32_t maxX = floorCoordinate(rounded(region[3] + 1.0f));
@@ -310,7 +311,7 @@ namespace {
                     if (level.peekChunkPtr(x >> 4, z >> 4) == nullptr)
                         continue;
                     for (int32_t y = minY; y <= maxY; ++y) {
-                        const BlockState *state = level.peekBlockPtr(x, y, z);
+                        const BlockState *state = blocks.peekBlockPtr(x, y, z);
                         if (state == nullptr)
                             continue;
                         cell.clear();
@@ -347,14 +348,14 @@ namespace {
     }
 }
 
-BlockCollisionEngine::Result BlockCollisionEngine::move(Level &level, const AxisAlignedBB &start, const Vector3f &delta,
-                                                        float stepHeight, bool wasOnGround, bool flying,
-                                                        bool pushedToClosestSpace, bool descending,
+BlockCollisionEngine::Result BlockCollisionEngine::move(const BlockView &blocks, const AxisAlignedBB &start,
+                                                        const Vector3f &delta, float stepHeight, bool wasOnGround,
+                                                        bool flying, bool pushedToClosestSpace, bool descending,
                                                         DepenetrationComponent &recovery, const Actor *actor) {
     const Box box = toBox(start);
     const Search search = searchMovement(box, {delta.x, delta.y, delta.z}, stepHeight);
     std::vector<Box> shapes;
-    const bool unloaded = gatherShapes(level, search.region, start, descending, actor, shapes);
+    const bool unloaded = gatherShapes(blocks, search.region, start, descending, actor, shapes);
 
     const Vector &requested = search.movement;
     const Vector limits = recoveryLimits(recovery);

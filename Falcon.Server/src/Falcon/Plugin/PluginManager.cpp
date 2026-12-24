@@ -15,17 +15,31 @@
 #include "Falcon/Plugin/WasmHost.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <filesystem>
+#include <thread>
 #include <functional>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
 namespace {
-    PluginManager *gInstance = nullptr;
+    // atomic: read by plugin threads calling the ANY_THREAD api while the manager can be destroyed
+    std::atomic<PluginManager *> gInstance = nullptr;
 
     // the last id the api defines; raise it with every new event type
     constexpr FalconEventType LAST_EVENT_TYPE = FALCON_EVENT_PLAYER_EXHAUST;
+
+    // a second wait after stopPlugin timed out: most stuck jobs finish here, without detaining the plugin
+    constexpr std::chrono::seconds STUCK_JOB_GRACE{10};
+
+    // intentionally leaked: a plugin whose teardown was abandoned with a job still running stays alive
+    // here, so the detached worker's pointers into it (callbacks, name, userdata) remain valid forever
+    std::vector<std::unique_ptr<LoadedPlugin>> &detainedPlugins() {
+        static auto *detained = new std::vector<std::unique_ptr<LoadedPlugin>>();
+        return *detained;
+    }
 
     // CUSTOM goes through subscribeCustom; 109, 114 and 115 were never assigned
     bool isSubscribable(FalconEventType type) {
@@ -43,7 +57,7 @@ namespace {
 }
 
 PluginManager::PluginManager(ServerNetworkHandler &owner) : mOwner(owner) {
-    gInstance = this;
+    gInstance.store(this, std::memory_order_release);
     PluginApiGuard::markMainThread();
     _hookEventBus();
     mPermissions = std::make_unique<PluginPermissions>();
@@ -62,18 +76,20 @@ PluginManager::~PluginManager() {
     mScheduler.shutdown();
     mSubscriptions.clear();
     _unhookBusEvents();
+    _purgeDetained();
     mPlugins.clear();
     mRetired.clear();
-    if (gInstance == this)
-        gInstance = nullptr;
+    if (gInstance.load(std::memory_order_acquire) == this)
+        gInstance.store(nullptr, std::memory_order_release);
 }
 
 PluginManager &PluginManager::getInstance() {
-    return *gInstance;
+    return *gInstance.load(std::memory_order_acquire);
 }
 
 PluginManager *PluginManager::findWithSubscribers(FalconEventType type) {
-    return gInstance != nullptr && gInstance->hasSubscribers(type) ? gInstance : nullptr;
+    PluginManager *instance = gInstance.load(std::memory_order_acquire);
+    return instance != nullptr && instance->hasSubscribers(type) ? instance : nullptr;
 }
 
 LoadedPlugin *PluginManager::fromHandle(FalconPlugin *plugin) {
@@ -210,6 +226,8 @@ void PluginManager::loadAll(const std::string &directory) {
     }
 
     InternalPluginLoader::refresh();
+    // after the loads: mPlugins held null slots until the swap above, so no purge could run earlier
+    _purgeDetained();
 }
 
 bool PluginManager::_loadNative(LoadedPlugin &plugin) {
@@ -377,6 +395,7 @@ void PluginManager::enableAll() {
         LOG_INFO(LogAreaID::Server, "Enabled plugin %s %s", name.c_str(), plugin->mDescription.mVersion.c_str());
         _dispatchPluginState(FALCON_EVENT_PLUGIN_ENABLE, *plugin);
     }
+    _purgeDetained();
 }
 
 void PluginManager::dispatchServerState(FalconEventType type) {
@@ -398,6 +417,7 @@ void PluginManager::disableAll() {
         if ((*it)->mEnabled)
             _disable(**it);
     }
+    _purgeDetained();
 }
 
 void PluginManager::_disable(LoadedPlugin &plugin) {
@@ -407,8 +427,12 @@ void PluginManager::_disable(LoadedPlugin &plugin) {
 
     // before onDisable: it may release what the close callbacks and the completions use
     _closeWindows(plugin);
-    mScheduler.stopPlugin(plugin, wasEnabled);
+    const bool jobsSettled = mScheduler.stopPlugin(plugin, wasEnabled);
     plugin.mEnabled = false;
+    if (!jobsSettled && !_awaitStuckJobs(plugin)) {
+        _detain(plugin);
+        return;
+    }
 
     if (wasEnabled && plugin.mCallbacks.onDisable != nullptr) {
         try {
@@ -440,7 +464,11 @@ void PluginManager::_closeWindows(LoadedPlugin &plugin) {
 
 void PluginManager::_release(LoadedPlugin &plugin) {
     // tasks onDisable scheduled, or everything of a load that failed
-    mScheduler.stopPlugin(plugin, false);
+    const bool jobsSettled = mScheduler.stopPlugin(plugin, false);
+    if (!jobsSettled && !_awaitStuckJobs(plugin)) {
+        _detain(plugin);
+        return;
+    }
     _closeWindows(plugin);
 
     for (const std::string &command: plugin.mCommands)
@@ -464,6 +492,51 @@ void PluginManager::_retire(std::unique_ptr<LoadedPlugin> plugin) {
     mRetired.push_back(std::move(plugin));
 }
 
+// true once no job of the plugin runs inside its own code any more
+bool PluginManager::_awaitStuckJobs(LoadedPlugin &plugin) {
+    if (plugin.mRunningJobs.load(std::memory_order_acquire) == 0)
+        return true;
+
+    const auto deadline = std::chrono::steady_clock::now() + STUCK_JOB_GRACE;
+    while (plugin.mRunningJobs.load(std::memory_order_acquire) != 0) {
+        if (std::chrono::steady_clock::now() >= deadline)
+            return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    return true;
+}
+
+// a job outlived both waits: the plugin keeps its code, callbacks and userdata alive for the worker
+// instead of being torn down under it; it is never enabled again and never destroyed
+void PluginManager::_detain(LoadedPlugin &plugin) {
+    plugin.mEnabled = false;
+    plugin.mStopping = true;
+    plugin.mStopped = true;
+    plugin.mDetained = true;
+    LOG_ERROR(LogAreaID::Server, "[%s] An asynchronous task never finished: the plugin is kept loaded until the server exits",
+              plugin.mDescription.mName.c_str());
+}
+
+void PluginManager::_purgeDetained() {
+    auto &detained = detainedPlugins();
+    for (auto it = mPlugins.begin(); it != mPlugins.end();) {
+        if ((**it).mDetained.load(std::memory_order_acquire)) {
+            detained.push_back(std::move(*it));
+            it = mPlugins.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (auto it = mRetired.begin(); it != mRetired.end();) {
+        if ((**it).mDetained.load(std::memory_order_acquire)) {
+            detained.push_back(std::move(*it));
+            it = mRetired.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
 void PluginManager::_updateSubscribedTypes() {
     std::bitset<MAX_EVENT_TYPES> types;
     for (const auto &[type, list]: mSubscriptions) {
@@ -483,7 +556,13 @@ void PluginManager::_updateSubscribedTypes() {
 
     // a send from another thread goes out untouched: plugin handlers run on the main thread only
     mOwner.getNetworkHandler().setOutboundFilter([this](const NetworkIdentifier &id, std::string &data) {
-        return !PluginApiGuard::onMainThread() || PluginPackets::onSend(*this, id, data);
+        if (!PluginApiGuard::onMainThread())
+            return true;
+        bool rewritten = false;
+        if (!PluginPackets::onSend(*this, id, data, &rewritten))
+            return false;
+        PluginPackets::followBlocks(mOwner, id, data, rewritten);
+        return true;
     });
 }
 

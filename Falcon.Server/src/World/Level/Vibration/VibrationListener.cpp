@@ -2,9 +2,13 @@
 
 #include "Core/Json/Json.h"
 #include "Network/ServerNetworkHandler.h"
+#include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
+#include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/ServerActor.h"
+#include "World/Level/Block/Block.h"
+#include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Level.h"
 #include "World/Level/Particle/VibrationSignalParticle.h"
 #include "World/Level/Vibration/VibrationProperties.h"
@@ -66,6 +70,15 @@ namespace {
 
     // runs for every listener on every posted event: looked up without copying the name
     bool isDamper(const Actor &actor) {
+        // a dropped wool or carpet is as quiet as its block
+        if (actor.hasKind<ItemActorFlagComponent>()) {
+            const ItemStack &item = static_cast<const ItemActor &>(actor).getItem();
+            const Block *block = item.mDefinition == nullptr
+                                         ? nullptr
+                                         : VanillaBlocks::fromIdentifier(item.mDefinition->getIdentifier());
+            return block != nullptr && (block->getVibrationProperties() & VibrationProperties::DAMPENS) != 0;
+        }
+
         static std::unordered_map<std::string, bool, NameHash, std::equal_to<>> cache;
         const std::string_view identifier = actor.getIdentifier();
         auto found = cache.find(identifier);

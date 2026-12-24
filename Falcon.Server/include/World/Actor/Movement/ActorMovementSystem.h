@@ -20,10 +20,11 @@ public:
 private:
     friend class RideControlSystem;
 
-    // the travel of what is no mob, and of a mount under its rider's control
-    static void _travel(ServerNetworkHandler &owner, ServerActor &actor, bool worldStep);
+    // the travel of what is no mob
+    static void _travel(ServerNetworkHandler &owner, ServerActor &actor);
 
-    static void _travelMob(ServerNetworkHandler &owner, MobActor &mob);
+    // outside the world step a mount catches up with inputs of its rider: it only moves
+    static void _travelMob(ServerNetworkHandler &owner, MobActor &mob, bool worldStep);
 
     // a block or a solid actor that comes to stand where the mob is pushes it out along its shallowest side; after two
     // moves inside, the mob stays there

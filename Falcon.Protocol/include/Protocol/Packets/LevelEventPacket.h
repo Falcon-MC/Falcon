@@ -9,6 +9,8 @@ public:
 
     enum Event : int32_t {
         SoundGhastFireball = 1008,
+        SoundZombieWoodenDoor = 1010,
+        SoundZombieDoorCrash = 1012,
         SoundItemFrameAddItem = 1040,
         SoundItemFrameBreak = 1041,
         SoundItemFramePlace = 1042,

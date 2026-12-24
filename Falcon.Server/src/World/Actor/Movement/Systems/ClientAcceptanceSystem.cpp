@@ -50,7 +50,7 @@ void ClientAcceptanceSystem::tick(PlayerMovementContext &context) {
     const float spent = std::fabs(accepted.x) + std::fabs(accepted.y) + std::fabs(accepted.z);
     if (spent > minimum) {
         // the game collision-tests acceptance separately; physical velocity untouched
-        const auto moved = ActorCollisionSystem::move(context.level, travel.box, accepted, 0.0f, state.onGround,
+        const auto moved = ActorCollisionSystem::move(context.blocks, travel.box, accepted, 0.0f, state.onGround,
                                                       &context.player);
         travel.accepted = moved.mMoved;
         travel.moved.mMoved.x += moved.mMoved.x;

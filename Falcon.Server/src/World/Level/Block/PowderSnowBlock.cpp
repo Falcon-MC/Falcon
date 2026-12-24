@@ -70,8 +70,8 @@ bool PowderSnowBlock::matches(const std::string &identifier) {
 void PowderSnowBlock::onActorInside(ServerNetworkHandler &owner, Actor &actor, const Vector3i &position,
                                     const BlockState &state) const {
     (void) position;
-    (void) state;
-    actor.makeStuckInBlock(STUCK_MULTIPLIER);
+    if (!actor.ignoresMovementSlowdown(state.mName))
+        actor.makeStuckInBlock(STUCK_MULTIPLIER);
     actor.markInFreezingBlock(owner.getCurrentTick());
     if (!actor.isOnFire())
         return;

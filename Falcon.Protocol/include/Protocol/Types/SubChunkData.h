@@ -25,6 +25,7 @@ enum class HeightMapDataType : int {
 
 struct SubChunkData {
     static const size_t HEIGHT_MAP_LENGTH = 256;
+    static const size_t HEIGHT_MAP_ROW_LENGTH = 16;
 
     Vector3i mPosition;
     SubChunkRequestResult mResult;

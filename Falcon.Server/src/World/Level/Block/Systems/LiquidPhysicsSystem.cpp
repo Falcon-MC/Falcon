@@ -9,6 +9,7 @@
 #include "World/Level/Block/LavaBlock.h"
 #include "World/Level/Block/LiquidBlock.h"
 #include "World/Level/Block/LiquidView.h"
+#include "World/Level/Block/ShownBlocks.h"
 #include "World/Level/Block/Systems/BlockChangeSystem.h"
 #include "World/Level/Block/Systems/RandomTickSystem.h"
 #include "World/Level/Block/VanillaBlocks.h"
@@ -60,6 +61,11 @@ void LiquidPhysicsSystem::moveStateFrom(LiquidPhysicsSystem &&other) {
 
 const BlockState &LiquidPhysicsSystem::_stateAt(int32_t x, int32_t y, int32_t z, int layer) {
     static const BlockState bedrock("minecraft:bedrock");
+
+    if (mShown != nullptr) {
+        if (const BlockState *shown = mShown->find(x, y, z, layer))
+            return *shown;
+    }
 
     const LevelChunk *chunk = y < LevelChunk::MIN_Y || y > LevelChunk::MAX_Y ? nullptr : _chunkAt(x >> 4, z >> 4);
     // unloaded: a solid wall on layer 0; fluids never flow into or decide from non-resident terrain
@@ -790,16 +796,17 @@ void LiquidPhysicsSystem::_migrate(LevelChunk &chunk) {
     chunk.markDirty();
 }
 
-LiquidInfo LiquidPhysicsSystem::getLiquidInfo(int32_t x, int32_t y, int32_t z) {
+LiquidInfo LiquidPhysicsSystem::getLiquidInfo(int32_t x, int32_t y, int32_t z, const ShownBlocks *shown) {
     LiquidInfo result;
     if (y < LevelChunk::MIN_Y || y > LevelChunk::MAX_Y)
         return result;
 
     const LevelChunk *chunk = mLevel.peekChunkPtr(x >> 4, z >> 4);
-    if (chunk == nullptr || chunk->getSubChunk(LevelChunk::subChunkIndexFor(y)).isEmpty())
+    if (chunk == nullptr || (shown == nullptr && chunk->getSubChunk(LevelChunk::subChunkIndexFor(y)).isEmpty()))
         return result;
 
     const Scope scope(*this);
+    const ShownScope shownScope(*this, shown);
     const Vector3i position(x, y, z);
     const BlockState &layer0 = _stateAt(position);
     const LiquidView block(LiquidView(layer0).isBubbleColumn() ? layer0 : *_liquidAt(position).state);
@@ -823,8 +830,9 @@ bool LiquidPhysicsSystem::_blocksMotion(const BlockState &state) const {
     return data == nullptr || data->mSolid;
 }
 
-Vector3f LiquidPhysicsSystem::getFlowVector(const Vector3i &position) {
+Vector3f LiquidPhysicsSystem::getFlowVector(const Vector3i &position, const ShownBlocks *shown) {
     const Scope scope(*this);
+    const ShownScope shownScope(*this, shown);
     const LiquidMaterial material = _liquidPropertiesAt(position).material;
     if (material == LiquidMaterial::None)
         return Vector3f();

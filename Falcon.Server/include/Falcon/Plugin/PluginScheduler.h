@@ -32,7 +32,8 @@ public:
 
     // before the plugin's onDisable: its tasks stop, its unrun jobs are dropped and the running one is awaited;
     // the completions it is owed then run here when runCompletions is set, so none runs after onDisable
-    void stopPlugin(LoadedPlugin &plugin, bool runCompletions);
+    // false when a job was still running after the wait: the caller must not tear the plugin down under it
+    bool stopPlugin(LoadedPlugin &plugin, bool runCompletions);
 
     void tick();
 

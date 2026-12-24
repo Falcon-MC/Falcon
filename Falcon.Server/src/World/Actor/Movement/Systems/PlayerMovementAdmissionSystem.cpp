@@ -19,7 +19,7 @@ bool PlayerMovementAdmissionSystem::prepare(PlayerMovementContext &context) {
     const ItemStack &boots = context.player.getInventory().getArmor(PlayerInventory::ARMOR_FEET);
     state.start = context.player.hasSimulatedPosition() ? context.player.getSimulatedPosition()
                                                         : context.player.getPosition();
-    const Block *soulSupport = blockAt(context.level, state.start.x, state.start.y - SUPPORT_PROBE_DEPTH,
+    const Block *soulSupport = blockAt(context.blocks, state.start.x, state.start.y - SUPPORT_PROBE_DEPTH,
                                        state.start.z);
     // the modifier stays over air while jumping, refreshed on the next non-air block
     if (soulSupport != nullptr && soulSupport->getTypeId() != BlockTypeIds::AIR) {

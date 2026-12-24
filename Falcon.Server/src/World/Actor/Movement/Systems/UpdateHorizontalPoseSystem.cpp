@@ -13,13 +13,13 @@ using namespace MovementPhysics;
 
 namespace MovementPhysics {
 
-    bool fits(Level &level, const Vector3f &feet, float height, float scale) {
+    bool fits(const BlockView &blocks, const Vector3f &feet, float height, float scale) {
         // PlayerBoundingBoxStateUpdateSystem insets fit probes by 0.01
         const float inset = std::min(0.01f, PLAYER_WIDTH * scale * 0.5f);
-        return !collides(level, boxAt(feet, height * scale, PLAYER_WIDTH * scale).expand(-inset, -inset, -inset));
+        return !collides(blocks, boxAt(feet, height * scale, PLAYER_WIDTH * scale).expand(-inset, -inset, -inset));
     }
 
-    PlayerPoseComponent resolvePose(Level &level, const Vector3f &feet, const PlayerAuthInputPacket &packet,
+    PlayerPoseComponent resolvePose(const BlockView &blocks, const Vector3f &feet, const PlayerAuthInputPacket &packet,
                                     bool wasSneaking, bool wasCrawling, float scale) {
         const bool sneakDown = packet.hasInputFlag((int32_t) PlayerAuthInputData::SneakDown);
         const bool startSneaking = packet.hasInputFlag((int32_t) PlayerAuthInputData::StartSneaking);
@@ -32,23 +32,23 @@ namespace MovementPhysics {
         if (startSneaking) {
             pose.mSneaking = true;
         } else if (stopSneaking) {
-            pose.mSneaking = !pose.mCrawling && !fits(level, feet, PLAYER_HEIGHT, scale);
+            pose.mSneaking = !pose.mCrawling && !fits(blocks, feet, PLAYER_HEIGHT, scale);
         } else if (pose.mCrawling) {
             pose.mSneaking = false;
         } else if (sneakDown) {
             pose.mSneaking = true;
         } else {
-            pose.mSneaking = pose.mSneaking && !fits(level, feet, PLAYER_HEIGHT, scale);
+            pose.mSneaking = pose.mSneaking && !fits(blocks, feet, PLAYER_HEIGHT, scale);
         }
 
         if (packet.hasInputFlag((int32_t) PlayerAuthInputData::StartCrawling)) {
-            if (!fits(level, feet, PLAYER_HEIGHT, scale)) {
+            if (!fits(blocks, feet, PLAYER_HEIGHT, scale)) {
                 pose.mCrawling = true;
                 pose.mSneaking = false;
             }
         } else if (packet.hasInputFlag((int32_t) PlayerAuthInputData::StopCrawling)) {
             const float target = wantSneak ? PLAYER_SNEAKING_HEIGHT : PLAYER_HEIGHT;
-            if (fits(level, feet, target, scale)) {
+            if (fits(blocks, feet, target, scale)) {
                 pose.mCrawling = false;
                 pose.mSneaking = wantSneak;
             }
@@ -67,11 +67,11 @@ void UpdateHorizontalPoseSystem::tick(PlayerMovementContext &context) {
     auto &input = context.input;
     auto &abilities = context.abilities;
     const float scale = context.player.getScale();
-    context.pose = resolvePose(context.level, state.start, input.getPacket(), context.player.isSimulatedSneaking(),
+    context.pose = resolvePose(context.blocks, state.start, input.getPacket(), context.player.isSimulatedSneaking(),
                                context.player.isSimulatedCrawling(), scale);
-    const auto fitsPose = [&](float height) { return fits(context.level, state.start, height, scale); };
+    const auto fitsPose = [&](float height) { return fits(context.blocks, state.start, height, scale); };
     // the client stops swimming once out of water: a StartSwimming outside it isn't trusted
-    if (abilities.swimming && !LiquidBlocksFetch::at(context.level, state.start, true, PLAYER_HEIGHT, scale).water)
+    if (abilities.swimming && !LiquidBlocksFetch::at(context.blocks, state.start, true, PLAYER_HEIGHT, scale).water)
         abilities.swimming = false;
     // PlayerBoundingBoxStateUpdateSystem, SneakTriggerIntentSystem: horizontal pose
     // kept when neither standing nor crouching fits
@@ -81,7 +81,7 @@ void UpdateHorizontalPoseSystem::tick(PlayerMovementContext &context) {
                                             || context.player.getFlags().get(ActorFlag::Gliding)
                                             || context.player.isSimulatedCrawling();
             const float previousHeight = context.player.isSimulatedSneaking() ? PLAYER_SNEAKING_HEIGHT : PLAYER_HEIGHT;
-            const LiquidContact previousContact = LiquidBlocksFetch::at(context.level, state.start, previousHorizontal,
+            const LiquidContact previousContact = LiquidBlocksFetch::at(context.blocks, state.start, previousHorizontal,
                                                                         previousHeight, scale);
             abilities.swimming = previousContact.water;
             context.pose.mCrawling = !abilities.swimming;

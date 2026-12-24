@@ -7,13 +7,13 @@
 #include "World/Level/Level.h"
 
 #include <cmath>
+#include <optional>
 #include <random>
 
 FALCON_REGISTER_ACTOR(PhantomActor, PhantomActor::IDENTIFIER);
 
 namespace {
-    // minecraft:insomnia days_until_insomnia of player.json, in ticks
-    const int32_t INSOMNIA_TICKS = 3 * 24000;
+    const float TICKS_PER_DAY = 24000.0f;
     const float PLAYER_REACH_SQUARED = 100.0f * 100.0f;
     const float CROWD_RANGE = 48.0f;
     // more phantoms than this around the spot calls the spawn off
@@ -66,8 +66,9 @@ bool PhantomActor::placeNaturalSpawn(ServerNetworkHandler &owner, Level &level, 
         if (dx * dx + dy * dy + dz * dz >= PLAYER_REACH_SQUARED || !underOpenSky(level, at))
             continue;
 
-        // the longer awake, the likelier: no chance before three days
-        if (nextInt(random, player.getTimeSinceRest()) < INSOMNIA_TICKS)
+        // the longer awake, the likelier: no chance before the player's days of insomnia, three in vanilla
+        const std::optional<float> days = player.getDefinition().getDaysUntilInsomnia();
+        if (!days || (float) nextInt(random, player.getTimeSinceRest()) < *days * TICKS_PER_DAY)
             continue;
 
         const int32_t offsetX = nextInt(random, 21) - 10;

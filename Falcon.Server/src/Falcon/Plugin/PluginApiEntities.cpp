@@ -397,6 +397,8 @@ namespace {
         // whoever saw it drawn by Falcon forgets it; the next visibility pass shows it again when Falcon draws it
         if (pluginDrawn != 0)
             owner().broadcastActorRemove(*actor);
+        else
+            owner().invalidateActorVisibility();
         actor->setDrawnByPlugin(pluginDrawn != 0);
         return 1;
     }

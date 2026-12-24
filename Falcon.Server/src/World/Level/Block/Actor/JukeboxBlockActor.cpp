@@ -120,7 +120,7 @@ const ItemStack &JukeboxBlockActor::getContainerItem(int slot) const {
     return slot == 0 ? mRecord : AIR;
 }
 
-void JukeboxBlockActor::setContainerItem(int slot, ItemStack item) {
+void JukeboxBlockActor::_setContainerItem(int slot, ItemStack item) {
     if (slot == 0)
         setRecord(std::move(item), true);
 }
@@ -259,7 +259,6 @@ void JukeboxBlockActor::_advancePlaylist(ServerNetworkHandler &owner) {
             continue;
         ItemStack next = source->getContainerItem(slot);
         source->setContainerItem(slot, mRecord);
-        owner.refreshContainerViewers(Vector3i(mPosition.x, mPosition.y + 1, mPosition.z));
         mPlaylistPosition = slot;
         _playFromPlaylist(owner, std::move(next));
         return;

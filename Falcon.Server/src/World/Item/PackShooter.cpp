@@ -8,8 +8,8 @@
 #include "World/Actor/ServerActor.h"
 #include "World/Inventory/ItemStackNbt.h"
 #include "World/Item/EnchantmentData.h"
+#include "World/Item/ItemData.h"
 #include "World/Item/ItemEnchantments.h"
-#include "World/Item/ItemNetworkIdTable.h"
 #include "World/Item/RangedWeaponHelpers.h"
 
 #include <algorithm>
@@ -66,15 +66,12 @@ namespace {
             return true;
         }
 
-        const ItemNetworkIdEntry *entry = ItemNetworkIdTable::find(item);
-        const Tag *components = entry == nullptr ? nullptr : entry->mComponents.get("components");
-        const Tag *projectile = components == nullptr ? nullptr : components->get("minecraft:projectile");
+        const auto *projectile = ItemDataTable::getComponents(item).get<ProjectileItemComponent>();
         if (projectile == nullptr)
             return false;
 
-        out.mEntity = entityOf(projectile->getString("projectile_entity"));
-        const Tag *critical = projectile->get("minimum_critical_power");
-        out.mMinimumCriticalPower = critical == nullptr ? 0.0f : critical->asFloat();
+        out.mEntity = projectile->getProjectileType();
+        out.mMinimumCriticalPower = projectile->getMinimumCriticalPower();
         return !out.mEntity.empty();
     }
 
@@ -171,17 +168,19 @@ namespace {
     ServerActor *launch(ServerNetworkHandler &owner, ServerPlayer &player, const std::string &entity, float power,
                         float minimumCriticalPower, float verticalOffset, float yawOffset = 0.0f) {
         ServerActor *projectile = owner.spawnProjectile(player, entity, power, verticalOffset, nullptr, yawOffset);
-        if (projectile != nullptr)
-            projectile->getProjectileData().mCritical = minimumCriticalPower >= 0.0f && power >= minimumCriticalPower;
+        if (projectile != nullptr) {
+            const bool critical = minimumCriticalPower >= 0.0f && power >= minimumCriticalPower;
+            projectile->getProjectileData().mCritical = critical;
+            projectile->getFlags().set(ActorFlag::Critical, critical);
+        }
         return projectile;
     }
 
-    void applyEnchantments(const ItemStack &weapon, ProjectileData &data) {
-        const int32_t power = ItemEnchantments::getLevel(weapon, EnchantmentIds::POWER);
-        if (power > 0)
-            data.mBaseDamage += (float) power * 0.5f + 0.5f;
+    void applyEnchantments(const ItemStack &weapon, ServerActor &projectile) {
+        projectile.setPiercing(ItemEnchantments::getLevel(weapon, EnchantmentIds::PIERCING));
+        ProjectileData &data = projectile.getProjectileData();
+        data.mPowerLevel = ItemEnchantments::getLevel(weapon, EnchantmentIds::POWER);
         data.mPunchLevel = ItemEnchantments::getLevel(weapon, EnchantmentIds::PUNCH);
-        data.mPiercingLevel = ItemEnchantments::getLevel(weapon, EnchantmentIds::PIERCING);
         if (ItemEnchantments::getLevel(weapon, EnchantmentIds::FLAME) > 0)
             data.mFlameTicks = std::max(data.mFlameTicks, FLAME_FIRE_TICKS);
     }
@@ -223,12 +222,11 @@ namespace {
             if (dynamic_cast<ArrowActor *>(projectile) != nullptr) {
                 ItemStack pickup = ammo.mStack;
                 pickup.mCount = 1;
-                data.mBaseDamage = ARROW_BASE_DAMAGE;
                 data.mPotionId = pickup.mDamage - 1;
                 data.mPickupItem = pickup;
                 data.mPickupCreativeOnly = player.isCreative() || unpaid || (multishot && index != 1);
             }
-            applyEnchantments(weapon, data);
+            applyEnchantments(weapon, *projectile);
         }
 
         owner.damagePlayerHeldItem(player, 1);

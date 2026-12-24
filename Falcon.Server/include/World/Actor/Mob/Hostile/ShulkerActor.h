@@ -33,7 +33,7 @@ public:
     // a teleport lands within this many blocks on each axis
     static constexpr int32_t TELEPORT_RANGE = 8;
 
-    using HostileActor::HostileActor;
+    ShulkerActor(uint64_t runtimeId, const std::string &identifier);
 
     bool shouldRemoveInPeaceful() const override {
         return MobActor::shouldRemoveInPeaceful();
@@ -42,6 +42,9 @@ public:
     ActorSize getSize() const override {
         return definitionSize({0.99f, 0.99f});
     }
+
+    // the shell opens away from the face it is stuck to, up to a block
+    Vector3f getBoxStretch() const override;
 
     float getDefaultMaxHealth() const override {
         return 30.0f;
@@ -99,8 +102,13 @@ public:
         return mAttached;
     }
 
+protected:
+    void _copyComponentsTo(entt::handle destination) const override;
+
 private:
     void _tickPeek(ServerNetworkHandler &owner);
+
+    void _tickPeekAmount();
 
     void _setPeek(ServerNetworkHandler &owner, int32_t peek);
 
@@ -129,8 +137,6 @@ private:
     int8_t mAttachFace = FACE_DOWN;
     bool mAttached = false;
     int32_t mPeek = PEEK_CLOSED;
-    int32_t mPeekDuration = 0;
-    bool mHadTarget = false;
     // the damage being taken comes from a shulker bullet
     bool mHitByBullet = false;
 };

@@ -295,7 +295,7 @@ void SetupWizard::selectLanguage(const std::string &language) {
     const Localization &localization = Localization::getInstance();
 
     if (!language.empty() && localization.hasLocale(language)) {
-        mLocale = language;
+        mLocale = localization.localeName(localization.resolveLocale(language));
         accept(tr("language.selected", {localization.getLanguageName(mLocale)}));
         return;
     }

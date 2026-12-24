@@ -44,6 +44,11 @@ public:
         return mRole;
     }
 
+    // the profession a villager works in or last worked in, empty for one that never had any
+    const std::string &getPreferredProfession() const {
+        return mPreferredProfession;
+    }
+
     std::shared_ptr<Village> getVillage() const {
         return mVillage.lock();
     }
@@ -67,6 +72,7 @@ private:
 
     const json::Value *mComponent = nullptr;
     DwellerRole mRole = DwellerRole::None;
+    std::string mPreferredProfession;
     bool mCanFindPoi = false;
     bool mCanMigrate = false;
     bool mHasJoinedVillage = false;

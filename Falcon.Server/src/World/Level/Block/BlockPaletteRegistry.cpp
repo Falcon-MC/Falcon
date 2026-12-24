@@ -8,6 +8,7 @@
 #include "Core/Utility/ReadOnlyBinaryStream.h"
 #include "Protocol/BlockStateHasher.h"
 #include "World/Level/Block/BlockNames.h"
+#include "World/Level/Block/BlockState.h"
 
 #include <algorithm>
 #include <future>
@@ -288,6 +289,28 @@ const std::vector<Tag> *BlockPaletteRegistry::getPermutations(const std::string 
         return nullptr;
 
     return &found->second;
+}
+
+bool BlockPaletteRegistry::findState(int32_t networkId, BlockState &out) const {
+    if (!mLoaded)
+        return false;
+
+    using Permutation = std::pair<const std::string *, const Tag *>;
+    // the whole palette is hashed at the first question: few servers ever ask one
+    static const std::unordered_map<int32_t, Permutation> byNetworkId = [this] {
+        std::unordered_map<int32_t, Permutation> index;
+        for (const auto &entry: mPermutations) {
+            for (const Tag &states: entry.second)
+                index.emplace(BlockStateHasher::hash(entry.first, states), Permutation(&entry.first, &states));
+        }
+        return index;
+    }();
+    const auto found = byNetworkId.find(networkId);
+    if (found == byNetworkId.end())
+        return false;
+
+    out = BlockState(*found->second.first, *found->second.second);
+    return true;
 }
 
 bool BlockPaletteRegistry::getDefaultNetworkId(const std::string &identifier, int32_t &out) const {

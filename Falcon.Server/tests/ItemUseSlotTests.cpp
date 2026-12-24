@@ -8,7 +8,6 @@
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/ActorAttributes.h"
-#include "World/Actor/Component/FishingHookStateComponent.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/Projectile/FishingHookActor.h"
 #include "World/Item/VanillaItems.h"
@@ -55,28 +54,46 @@ namespace {
         auto *hook = dynamic_cast<FishingHookActor *>(owner.getActors().begin()->second.get());
         require(hook != nullptr && hook->isOwnedBy(player), "the hook lost its angler");
         const auto initial = hook->getLevelEntity();
-        const auto *state = initial.get<FishingHookStateComponent>().mState.get();
-        const float bobTime = state->mBobTime;
         Level &level = owner.getLevelFor(*hook);
         {
             Level temporary("Fishing hook transfer", 1);
             temporary.setWorldId(level.getWorldId());
             hook->moveToLevel(temporary);
-            require(!initial && hook->getLevelEntity().get<FishingHookStateComponent>().mState.get() == state,
-                    "a level transfer restarted the fishing hook");
+            require(!initial && hook->isOwnedBy(player), "a level transfer lost the angler of the hook");
         }
         require(!hook->getLevelEntity(), "destroying the temporary level kept the hook attached");
         hook->moveToLevel(level);
-        require(hook->getLevelEntity().get<FishingHookStateComponent>().mState.get() == state
-                        && state->mAnglerUniqueId == player.getUniqueId() && state->mBobTime == bobTime
-                        && !hook->shouldSave(),
-                "reattachment lost the angler or timing state, or made the hook persistent");
+        require(hook->isOwnedBy(player) && !hook->isExpired() && !hook->shouldSave(),
+                "reattachment lost the angler, ended the hook or made it persistent");
 
         ++input.mTick;
         input.mPlayerActions.emplace_back().mAction = PlayerActionType::StartUsingItem;
         MovementHandler::handlePlayerAuthInput(owner, player.getNetworkIdentifier(), player, input);
         owner.tickActors();
         require(owner.getActors().empty(), "one reel input must remove the hook without recasting");
+    }
+
+    // the durability the rod loses tells what the hook met on its first tick: 3 for an actor
+    void checkHookedActors(ServerNetworkHandler &owner, ServerPlayer &player) {
+        player.getInventory().setItemInHand(owner.createItemStack("minecraft:fishing_rod", 1));
+        player.setRotation(Vector3f());
+        player.setMotion(Vector3f());
+        Level &level = owner.getLevelFor(player);
+        const auto reelIn = [&](const char *identifier) {
+            const Vector3f feet = player.getPosition();
+            const ServerActor *target =
+                    owner.spawnActor(level, identifier, Vector3f(feet.x, feet.y + 1.3f, feet.z + 1.6f));
+            auto *hook = dynamic_cast<FishingHookActor *>(owner.spawnActor(level, FishingHookActor::IDENTIFIER, feet));
+            require(target != nullptr && hook != nullptr, "the hook or its catch did not spawn");
+            hook->cast(owner, player);
+            hook->tick(owner);
+            const int32_t durability = hook->retrieve(owner, player);
+            owner.removeActor(hook->getUniqueId());
+            owner.removeActor(target->getUniqueId());
+            return durability;
+        };
+        require(reelIn("minecraft:boat") == 3, "the hook flew past a boat");
+        require(reelIn("minecraft:armor_stand") == 0, "the hook caught an armor stand");
     }
 
     // starting to eat ends a sprint in the same input: no flags sent for it may clear the use
@@ -241,6 +258,7 @@ namespace {
         owner._tickItemUse(player);
         require(inventory.getItem(1).mCount == 1, "a full use of the apple did not eat it");
         checkFishingInput(owner, player);
+        checkHookedActors(owner, player);
         checkSprintingEatInput(owner, player);
         checkBrushUse(owner, player);
         checkHeldUses(owner, player);

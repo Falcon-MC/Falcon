@@ -84,6 +84,10 @@ public:
     // a block actor of no registered class lives as long as the block it was loaded with
     void onBlockReplaced(const Vector3i &position);
 
+    std::size_t size() const {
+        return mBlockActors.size() + mUnknownBlockActors.size();
+    }
+
     template <typename Visitor>
     void forEachInChunk(int32_t chunkX, int32_t chunkZ, Visitor &&visit) {
         const std::unordered_set<int64_t> *positions = _positionsIn(chunkX, chunkZ);

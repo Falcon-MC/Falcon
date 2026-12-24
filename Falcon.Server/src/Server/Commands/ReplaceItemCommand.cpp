@@ -624,7 +624,6 @@ bool ReplaceItemCommand::execute(CommandOrigin &sender, const std::vector<std::s
             return false;
         }
 
-        mHandler.refreshContainerViewers(position);
         sender.sendTranslation("commands.replaceitem.success", {BLOCK_SLOT, slotId, amount, request.mItemName});
         return true;
     }

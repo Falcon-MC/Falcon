@@ -103,12 +103,10 @@ namespace {
         }
     }
 
-    bool isNearPlayer(const ServerPlayer &player, const Vector3f &position) {
-        const Vector3f &feet = player.getPosition();
-        const float dx = position.x - feet.x;
-        const float dy = position.y - feet.y;
-        const float dz = position.z - feet.z;
-        return dx * dx + dy * dy + dz * dz <= MOVEMENT_BLOCK_RANGE * MOVEMENT_BLOCK_RANGE;
+    // the client is sent the real block; plugins filtering the packets may hold this one back: they follow it then
+    void forgetShownBlock(const NetworkHandler &network, ServerPlayer &player, const UpdateBlockPacket &update) {
+        if (!network.hasOutboundFilter())
+            player.getShownBlocks().forget(update.mBlockPosition, update.mDataLayer);
     }
 
     int64_t blockViewerColumn(const Vector3f &position) {
@@ -437,9 +435,10 @@ namespace {
         update.mFlags = UpdateBlockPacket::Flag::All;
         update.mDataLayer = 0;
         // a correction for the requester only: a broadcast would let one client flood every viewer
+        forgetShownBlock(owner.getNetworkHandler(), player, update);
         owner.getNetworkHandler().send(player.getNetworkIdentifier(), update, owner.getCodecContext());
-        if (isNearPlayer(player,
-                         Vector3f((float) position.x + 0.5f, (float) position.y + 0.5f, (float) position.z + 0.5f)))
+        if (BlockActionHandler::isNearPlayer(player, Vector3f((float) position.x + 0.5f, (float) position.y + 0.5f,
+                                                              (float) position.z + 0.5f)))
             player.awaitMovementChange();
     }
 
@@ -489,6 +488,7 @@ namespace {
                 update.mRuntimeId = (uint32_t) BlockStateHasher::hash(state.mName, state.mStates);
                 update.mFlags = UpdateBlockPacket::Flag::All;
                 update.mDataLayer = layer;
+                forgetShownBlock(owner.getNetworkHandler(), player, update);
                 owner.getNetworkHandler().send(player.getNetworkIdentifier(), update, owner.getCodecContext());
             }
         }
@@ -556,11 +556,15 @@ void BlockActionHandler::broadcastToViewers(ServerNetworkHandler &owner, Level &
     }
 
     NetworkHandler &network = owner.getNetworkHandler();
+    const UpdateBlockPacket *update = packet.getId() == MinecraftPacketIds::UpdateBlock
+                                              ? static_cast<const UpdateBlockPacket *>(&packet)
+                                              : nullptr;
     const bool individualHooks = network.hasSendHook();
     if (except == nullptr && !individualHooks && !network.hasOutboundFilter()) {
         if (const ColumnViewers *viewers = findBlockViewers(owner, level, key)) {
-            if (packet.getId() == MinecraftPacketIds::UpdateBlock) {
+            if (update != nullptr) {
                 for (ServerPlayer *viewer: viewers->mPlayers) {
+                    forgetShownBlock(network, *viewer, *update);
                     if (isNearPlayer(*viewer, position))
                         viewer->awaitMovementChange();
                 }
@@ -580,11 +584,13 @@ void BlockActionHandler::broadcastToViewers(ServerNetworkHandler &owner, Level &
         if (!watchesBlockColumn(entry.second, level, key))
             continue;
 
+        if (update != nullptr)
+            forgetShownBlock(network, entry.second, *update);
         if (individualHooks)
             owner.getNetworkHandler().send(entry.first, packet, owner.getCodecContext());
         else
             viewers.emplace_back(entry.first);
-        if (packet.getId() == MinecraftPacketIds::UpdateBlock && isNearPlayer(entry.second, position))
+        if (update != nullptr && isNearPlayer(entry.second, position))
             entry.second.awaitMovementChange();
     }
     if (!individualHooks)
@@ -611,6 +617,14 @@ void BlockActionHandler::broadcastBlockActorData(ServerNetworkHandler &owner, Le
     data.mData = blockActor.getSpawnCompound();
     broadcastToViewers(owner, level,
                        Vector3f((float) position.x + 0.5f, (float) position.y + 0.5f, (float) position.z + 0.5f), data);
+}
+
+bool BlockActionHandler::isNearPlayer(const ServerPlayer &player, const Vector3f &position) {
+    const Vector3f &feet = player.getPosition();
+    const float dx = position.x - feet.x;
+    const float dy = position.y - feet.y;
+    const float dz = position.z - feet.z;
+    return dx * dx + dy * dy + dz * dz <= MOVEMENT_BLOCK_RANGE * MOVEMENT_BLOCK_RANGE;
 }
 
 // per-tick progress as a fraction of 65535: the client animates the crack at the server's pace
@@ -862,7 +876,9 @@ std::vector<ItemStack> BlockActionHandler::blockDrops(ServerNetworkHandler &owne
     };
 
     std::vector<BlockDrop> classDrops;
-    if (brokenBlock != nullptr && brokenBlock->getDrops(brokenState, tool, fortuneLevel, classDrops)) {
+    if (brokenBlock != nullptr
+        && ((level != nullptr && brokenBlock->getDropsAt(*level, position, tool, classDrops))
+            || brokenBlock->getDrops(brokenState, tool, fortuneLevel, classDrops))) {
         for (const BlockDrop &drop: classDrops)
             addDrop(furnaceDropIdentifier(drop.mIdentifier), drop.mCount);
         return drops;
@@ -921,7 +937,7 @@ bool BlockActionHandler::canHarvest(const BlockData &block, const ItemStack &too
 void BlockActionHandler::destroyBlock(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                       const BlockState &brokenState, bool dropItems, const ItemStack &tool,
                                       const Actor *entitySource, const Vector3i *blockSource,
-                                      const BlockState *remains) {
+                                      const BlockState *remains, bool withEffects) {
     // the hash a state keeps once asked, its class the one kept on the state: an explosion breaks
     // thousands of blocks a tick
     const int32_t brokenHash = brokenState.getHash();
@@ -940,7 +956,8 @@ void BlockActionHandler::destroyBlock(ServerNetworkHandler &owner, Level &level,
             if (affectedState.mName == BlockNames::AIR)
                 continue;
 
-            destroyBlock(owner, level, affected, affectedState, false, ItemStack::air());
+            destroyBlock(owner, level, affected, affectedState, false, ItemStack::air(), nullptr, nullptr, nullptr,
+                         withEffects);
         }
     }
 
@@ -958,7 +975,8 @@ void BlockActionHandler::destroyBlock(ServerNetworkHandler &owner, Level &level,
 
     const Vector3f center((float) position.x + 0.5f, (float) position.y + 0.5f, (float) position.z + 0.5f);
     broadcastToViewers(owner, level, center, update);
-    owner.broadcastLevelEvent(level, LevelEventPacket::Event::ParticleDestroy, center, brokenHash);
+    if (withEffects)
+        owner.broadcastLevelEvent(level, LevelEventPacket::Event::ParticleDestroy, center, brokenHash);
 
     if (brokenBlock != nullptr)
         brokenBlock->onBroken(owner, level, position, brokenState);
@@ -1031,12 +1049,18 @@ void BlockActionHandler::startBreakingBlock(ServerNetworkHandler &owner, ServerP
         owner.getEventBus().after().mPlayerStartBreakingBlock.emit(event);
     }
 
-    owner.broadcastLevelEvent(level, LevelEventPacket::Event::BlockStartBreak,
-                              Vector3f((float) position.x + 0.5f, (float) position.y + 0.5f, (float) position.z + 0.5f),
-                              breakSpeedEventData(breakSpeed));
+    const Vector3f center((float) position.x + 0.5f, (float) position.y + 0.5f, (float) position.z + 0.5f);
 
-    if (creative)
-        completeBreakingBlock(owner, player, position);
+    // creative breaks in one hit: the game sends no start/stop break events, only the swing and the break
+    if (creative) {
+        player.stopBreakingBlock();
+        broadcastArmSwing(owner, player, center);
+        breakBlock(owner, player, position);
+        return;
+    }
+
+    owner.broadcastLevelEvent(level, LevelEventPacket::Event::BlockStartBreak, center,
+                              breakSpeedEventData(breakSpeed));
 }
 
 void BlockActionHandler::continueBreakingBlock(ServerNetworkHandler &owner, ServerPlayer &player) {

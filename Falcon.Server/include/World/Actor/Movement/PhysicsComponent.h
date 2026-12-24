@@ -43,6 +43,8 @@ struct PhysicsComponent {
     bool mFloatNavigation = false;
     // the vex slows evenly on the three axes, whatever is under it
     bool mEvenDrag = false;
+    // a rider flies it by its camera: it travels as in the air on the ground too, slowed evenly on the three axes
+    bool mFreeCamera = false;
     // the chicken and the parrot fall slowly
     bool mFlapsWings = false;
     // minecraft:water_movement drag_factor: the horizontal speed kept per tick in water

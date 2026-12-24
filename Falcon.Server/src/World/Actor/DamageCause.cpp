@@ -66,7 +66,7 @@ namespace {
                                  {"fly_into_wall", "death.attack.flyIntoWall", UNARMORED},
                                  {"wither", "death.attack.wither", UNARMORED},
                                  {"self_destruct", "death.attack.suicide", 0},
-                                 {"mace_smash", "death.attack.player", SOFTENED | UNTOLD},
+                                 {"mace_smash", "death.attack.maceSmash.player", SOFTENED},
                                  {"ram_attack", "death.attack.mob", SOFTENED | UNTOLD},
                                  {"campfire", GENERIC_DEATH, SOFTENED | UNTOLD},
                                  {"soul_campfire", GENERIC_DEATH, SOFTENED | UNTOLD},

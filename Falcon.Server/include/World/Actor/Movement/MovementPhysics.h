@@ -4,6 +4,7 @@
 #include "Core/Math/AxisAlignedBB.h"
 #include "Core/Math/Vector3f.h"
 #include "Protocol/Packets/PlayerAuthInputPacket.h"
+#include "World/Level/Block/BlockView.h"
 
 class Actor;
 class Block;
@@ -26,14 +27,14 @@ namespace MovementPhysics {
 
     bool chunkLoaded(Level &level, const Vector3f &position);
 
-    bool collides(Level &level, const AxisAlignedBB &box, const Actor *actor = nullptr);
+    bool collides(const BlockView &blocks, const AxisAlignedBB &box, const Actor *actor = nullptr);
 
     AxisAlignedBB boxAt(const Vector3f &feet, float height, float width = PLAYER_WIDTH);
 
-    const Block *blockAt(Level &level, float x, float y, float z);
+    const Block *blockAt(const BlockView &blocks, float x, float y, float z);
 
     // honey in or under the feet shortens a jump
-    float jumpFactor(Level &level, const Vector3f &feet);
+    float jumpFactor(const BlockView &blocks, const Vector3f &feet);
 
     // what soul speed boots add to the movement attribute over that block
     float soulSpeedBonus(const ItemStack &boots, const Block &under);

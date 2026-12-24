@@ -15,6 +15,9 @@ public:
 
     bool canSurvive(Level &level, const Vector3i &position, const BlockState &state) const override;
 
+    bool onFertilizedBy(ServerNetworkHandler &owner, Level &level, const Vector3i &position, const BlockState &state,
+                        ServerPlayer *player, bool rapid) const override;
+
     BlockState applyPlacementOrientation(const BlockState &state, const BlockPlacementContext &context) const override;
 
     void onRandomTick(ServerNetworkHandler &owner, Level &level, const Vector3i &position,

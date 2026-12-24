@@ -21,7 +21,7 @@ const ItemStack &ChestInventory::getContainerItem(int slot) const {
     return mItems[(size_t) slot];
 }
 
-void ChestInventory::setContainerItem(int slot, ItemStack item) {
+void ChestInventory::_setContainerItem(int slot, ItemStack item) {
     if (slot < 0 || slot >= SIZE)
         return;
 
@@ -77,7 +77,7 @@ const ItemStack &DoubleChestInventory::getContainerItem(int slot) const {
     return mRight.getContainerItem(slot - ChestInventory::SIZE);
 }
 
-void DoubleChestInventory::setContainerItem(int slot, ItemStack item) {
+void DoubleChestInventory::_setContainerItem(int slot, ItemStack item) {
     if (slot < ChestInventory::SIZE) {
         mLeft.setContainerItem(slot, std::move(item));
         return;

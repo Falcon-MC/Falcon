@@ -1,4 +1,5 @@
 #include "Core/Debug/BedrockLog.h"
+#include "Core/Threading/ThreadName.h"
 
 #include <algorithm>
 #include <condition_variable>
@@ -115,6 +116,7 @@ namespace BedrockLog {
             }
 
             void _run() {
+                falcon::setCurrentThreadName("Falcon-Log");
                 std::deque<LogDetails> batch;
 
                 while (true) {

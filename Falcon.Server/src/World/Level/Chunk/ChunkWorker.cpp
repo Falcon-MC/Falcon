@@ -1,6 +1,8 @@
 #include "World/Level/Chunk/ChunkWorker.h"
 #include "World/Level/Chunk/ChunkWorkerLimits.h"
 
+#include "Server/WorldGenMetrics.h"
+#include "Core/Threading/ThreadName.h"
 #include "World/Level/Block/PortalBlock.h"
 #include "World/Level/LevelGen/GeneratorChunkSource.h"
 #include "World/Level/LevelGen/ChunkGenerator.h"
@@ -114,6 +116,35 @@ void ChunkWorker::discardPendingGeneration() {
     mDiscardGeneration.store(true);
 }
 
+void ChunkWorker::cancelPending(int32_t chunkX, int32_t chunkZ) {
+    if (mQueues.empty())
+        return;
+
+    const int64_t key = _packChunk(chunkX, chunkZ);
+    for (std::unique_ptr<TaskQueue<ChunkTask>> &queue: mQueues) {
+        // promises must keep their futures: saves, barriers, persist changes and entity erases stay
+        std::vector<ChunkTask> dropped = queue->removeIf([key](const ChunkTask &task) {
+            return (task.mKind == ChunkTask::Kind::Load || task.mKind == ChunkTask::Kind::Populate
+                    || task.mKind == ChunkTask::Kind::Prepare)
+                   && _packChunk(task.mX, task.mZ) == key;
+        });
+
+        for (ChunkTask &task: dropped) {
+            // parked blocks of a dropped load exist nowhere else: back to the main thread for the final
+            // save; the result returns the generation credit like any drained one
+            if (task.mKind == ChunkTask::Kind::Load && !task.mChanges.empty()) {
+                ChunkLoadResult result;
+                result.mX = task.mX;
+                result.mZ = task.mZ;
+                result.mSpilledChanges = std::move(task.mChanges);
+                mCompleted.push(std::move(result));
+            } else if (task.mKind != ChunkTask::Kind::Prepare) {
+                mOutstandingGeneration.fetch_sub(1);
+            }
+        }
+    }
+}
+
 void ChunkWorker::stop() {
     if (!mRunning.load())
         return;
@@ -147,6 +178,29 @@ size_t ChunkWorker::_queueIndexFor(int32_t chunkX, int32_t chunkZ) const {
     return (size_t) (key % mQueues.size());
 }
 
+// pop order within a queue: quick storage ops so a load or a waiting future never sits behind a heavy
+// decoration, then dependency prep, streaming loads, decoration; retries and barriers keep their place,
+// a barrier only means everything queued before it ran; equal ranks load nearest a player first
+static int rankFor(const ChunkTask &task) {
+    switch (task.mKind) {
+        case ChunkTask::Kind::Save:
+        case ChunkTask::Kind::PersistChanges:
+        case ChunkTask::Kind::EraseEntities:
+            return 0;
+        case ChunkTask::Kind::Prepare:
+            return task.mRetry ? 4 : 1;
+        case ChunkTask::Kind::Load:
+            return 2;
+        case ChunkTask::Kind::Populate:
+            return 3;
+        case ChunkTask::Kind::Barrier:
+            return 5;
+        case ChunkTask::Kind::SearchSavedPortals:
+            return 3;
+    }
+    return 3;
+}
+
 bool ChunkWorker::_reserveGeneration() {
     if (!mRunning.load() || mDiscardGeneration.load())
         return false;
@@ -160,7 +214,8 @@ bool ChunkWorker::_reserveGeneration() {
     return false;
 }
 
-bool ChunkWorker::requestLoad(int32_t chunkX, int32_t chunkZ, std::vector<GeneratedBlockChange> &parked) {
+bool ChunkWorker::requestLoad(int32_t chunkX, int32_t chunkZ, std::vector<GeneratedBlockChange> &parked,
+                              int32_t priority) {
     if (mQueues.empty() || !_reserveGeneration())
         return false;
 
@@ -169,6 +224,7 @@ bool ChunkWorker::requestLoad(int32_t chunkX, int32_t chunkZ, std::vector<Genera
     task.mX = chunkX;
     task.mZ = chunkZ;
     task.mChanges = std::move(parked);
+    task.mPriority = priority;
     parked.clear();
     mQueues[_queueIndexFor(chunkX, chunkZ)]->push(std::move(task));
     return true;
@@ -349,14 +405,23 @@ void ChunkWorker::_processLoad(ChunkTask &task, size_t sourceIndex) {
     std::unique_ptr<LevelChunk> chunk(new LevelChunk(task.mX, task.mZ));
     chunk->setDimension(mGenerator.getDimensionType());
 
-    if (mStorage.isOpen() && mStorage.loadChunk(*chunk)) {
-        mLoadedCount.fetch_add(1);
-        _finishChunk(std::move(chunk), sourceIndex, false, false, std::move(task.mChanges));
-        return;
+    if (mStorage.isOpen()) {
+        const auto start = std::chrono::steady_clock::now();
+        const bool loaded = mStorage.loadChunk(*chunk);
+        WorldGenMetrics::addDiskLoad(
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+        if (loaded) {
+            mLoadedCount.fetch_add(1);
+            _finishChunk(std::move(chunk), sourceIndex, false, false, std::move(task.mChanges));
+            return;
+        }
     }
 
+    const auto start = std::chrono::steady_clock::now();
     mGeneratedCount.fetch_add(1);
     _finishChunk(std::move(chunk), sourceIndex, false, true, std::move(task.mChanges));
+    WorldGenMetrics::addGeneration(
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
 }
 
 void ChunkWorker::_finishChunk(std::unique_ptr<LevelChunk> chunk, size_t sourceIndex, bool replacesResident,
@@ -486,12 +551,17 @@ void ChunkWorker::_processPersistChanges(ChunkTask &task) {
 }
 
 void ChunkWorker::_run(size_t queueIndex) {
+    falcon::setCurrentThreadName(("Falcon-ChunkW-" + std::to_string(queueIndex)).c_str());
     lowerCurrentThreadPriority();
 
     TaskQueue<ChunkTask> &queue = *mQueues[queueIndex];
     ChunkTask task;
 
-    while (queue.waitPop(task)) {
+    while (queue.waitPopLowest(task, [](const ChunkTask &left, const ChunkTask &right) {
+        const int leftRank = rankFor(left);
+        const int rightRank = rankFor(right);
+        return leftRank != rightRank ? leftRank < rightRank : left.mPriority < right.mPriority;
+    })) {
         if (task.mKind == ChunkTask::Kind::Barrier) {
             task.mBarrier->set_value();
             task.mBarrier.reset();
@@ -508,6 +578,7 @@ void ChunkWorker::_run(size_t queueIndex) {
                 // behind the rest of the queue; alone, after the next decoration ends instead of spinning
                 if (queue.empty())
                     mTerrainCache->awaitDecoration(PREPARE_RETRY);
+                task.mRetry = true;
                 queue.push(std::move(task));
                 task = ChunkTask();
             }

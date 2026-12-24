@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cstdint>
-#include <unordered_map>
 
 namespace json {
     struct Value;
@@ -9,7 +8,7 @@ namespace json {
 
 struct LookedAtComponent {
     const json::Value *mSource = nullptr;
-    int64_t mNextScanTick = 0;
-    bool mStopped = false;
-    std::unordered_map<uint64_t, int32_t> mLookTicks;
+    int32_t mCooldown = 0;
+    // the ticks in a row something looked at the mob, whoever it was
+    int32_t mLookTicks = 0;
 };

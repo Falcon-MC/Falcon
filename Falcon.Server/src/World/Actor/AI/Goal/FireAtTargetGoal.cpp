@@ -45,7 +45,7 @@ namespace {
 }
 
 FireAtTargetGoal::FireAtTargetGoal(Settings settings) : mSettings(std::move(settings)) {
-    setRequiredControlFlags((uint8_t) GoalControlFlag::Look);
+    setRequiredControlFlags((uint8_t) GoalControlFlag::Move | (uint8_t) GoalControlFlag::Look);
 }
 
 Vector3f FireAtTargetGoal::anchorPoint(const Actor &actor, Anchor anchor, const Vector3f &offset) {

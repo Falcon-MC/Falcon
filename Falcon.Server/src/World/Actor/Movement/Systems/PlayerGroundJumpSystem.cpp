@@ -12,11 +12,11 @@
 using namespace MovementPhysics;
 
 namespace MovementPhysics {
-    float jumpFactor(Level &level, const Vector3f &feet) {
-        const Block *inside = blockAt(level, feet.x, feet.y, feet.z);
+    float jumpFactor(const BlockView &blocks, const Vector3f &feet) {
+        const Block *inside = blockAt(blocks, feet.x, feet.y, feet.z);
         if (inside != nullptr && inside->getJumpFactor() != 1.0f)
             return inside->getJumpFactor();
-        const Block *below = blockAt(level, feet.x, feet.y - JUMP_PROBE_DEPTH, feet.z);
+        const Block *below = blockAt(blocks, feet.x, feet.y - JUMP_PROBE_DEPTH, feet.z);
         return below == nullptr ? 1.0f : below->getJumpFactor();
     }
 }
@@ -39,7 +39,7 @@ void PlayerGroundJumpSystem::tick(PlayerMovementContext &context) {
         const MobEffectInstance *jumpBoost = context.player.getEffects().get(MobEffectId::JumpBoost);
         const float jumpBonus = jumpBoost == nullptr ? 0.0f : JUMP_BOOST_PER_LEVEL * (float) jumpBoost->level();
         const float jumpHeight = JUMP_VELOCITY + jumpBonus;
-        state.velocity.y = std::max(jumpHeight * jumpFactor(context.level, state.start), state.velocity.y);
+        state.velocity.y = std::max(jumpHeight * jumpFactor(context.blocks, state.start), state.velocity.y);
         state.jumpDelay = JUMP_DELAY_TICKS;
         if (abilities.sprinting) {
             // the game indexes the sine table directly in degrees
