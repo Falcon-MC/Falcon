@@ -1651,7 +1651,6 @@ namespace {
         if (JS_IsException(refused))
             return refused;
         crafter->getInventory().setContainerItem((int) slot, std::move(stack));
-        at.mApi->host().refreshContainerViewers(at.mPosition);
         RedstoneSystem::queueRedstoneNotification(*at.mLevel, at.mPosition);
         return JS_UNDEFINED;
     }

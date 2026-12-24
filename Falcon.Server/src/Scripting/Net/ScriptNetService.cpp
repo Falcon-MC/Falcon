@@ -1,5 +1,6 @@
 #include "Scripting/Net/ScriptNetService.h"
 
+#include "Core/Threading/ThreadName.h"
 ScriptNetService::~ScriptNetService() {
     for (std::unique_ptr<Job> &job: mJobs)
         job->mStream.abort();
@@ -15,6 +16,7 @@ void ScriptNetService::startRequest(uint32_t id, HttpsClient::Request request) {
     Job *job = mJobs.back().get();
     job->mId = id;
     job->mThread = std::thread([job, request]() {
+        falcon::setCurrentThreadName("Falcon-Script");
         job->mResponse = HttpsClient::perform(request, job->mStream);
         job->mStream.close();
         job->mDone.store(true);

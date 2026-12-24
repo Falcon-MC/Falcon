@@ -42,6 +42,7 @@
 #include "Server/Commands/PlaySoundCommand.h"
 #include "Server/Commands/PluginsCommand.h"
 #include "Server/Commands/ProfilerCommand.h"
+#include "Server/Commands/PregenCommand.h"
 #include "Server/Commands/ReplaceItemCommand.h"
 #include "Server/Commands/SaveCommand.h"
 #include "Server/Commands/ScoreboardCommand.h"
@@ -382,6 +383,7 @@ namespace {
 
 void ServerNetworkHandler::_registerCommands() {
     mCommands.registerCommand(std::make_shared<PermissionGroupsCommand>(*this));
+    mCommands.registerCommand(std::make_shared<PregenCommand>(*this));
     mCommands.registerCommand(std::make_shared<GameModeCommand>(*this));
     mCommands.registerCommand(std::make_shared<OpCommand>(*this));
     mCommands.registerCommand(std::make_shared<DeopCommand>(*this));
