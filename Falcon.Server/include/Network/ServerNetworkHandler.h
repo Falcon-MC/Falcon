@@ -871,6 +871,9 @@ public:
 
     bool changeGameRule(World &world, const std::string &name, const std::string &value);
 
+    // a script knows a single world: every loaded one takes the rule, and the ones opened later too
+    void changeScriptGameRule(const std::string &name, const std::string &value);
+
     void setDefaultGameType(GameType gameType);
 
     void setDifficulty(const std::string &difficulty);
@@ -1428,6 +1431,9 @@ private:
 
     void _tickVillages(Level &level);
 
+    // changes, sends and saves the rule without telling the scripts
+    bool _applyGameRule(World &world, const std::string &name, const std::string &value);
+
     void _sendWorldState(ServerPlayer &player);
 
     void _clearWorldView(ServerPlayer &player);
@@ -1437,6 +1443,7 @@ private:
     World &_openWorld(const std::string &name, int64_t seed, bool starting = false);
     void _dispatchWorldOpen(World &world, bool created);
     std::vector<std::pair<uint32_t, bool>> mStartingWorlds;
+    std::unordered_set<std::string> mScriptGameRules;
 
     WorldManager mWorlds;
     BiomeRegistry mBiomes;

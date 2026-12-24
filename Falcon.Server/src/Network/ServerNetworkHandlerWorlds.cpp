@@ -26,6 +26,13 @@ World &ServerNetworkHandler::_openWorld(const std::string &name, int64_t seed, b
     AutoCompaction::track(world.getOverworld());
     LOG_INFO(LogAreaID::Server, "Loaded world %s", name.c_str());
 
+    if (!mScriptGameRules.empty()) {
+        Level &overworld = world.getOverworld();
+        for (const std::string &rule: mScriptGameRules)
+            overworld.getGameRules().copyRule(mWorlds.getDefault().getOverworld().getGameRules(), rule);
+        overworld.saveGameRules();
+    }
+
     if (starting)
         mStartingWorlds.emplace_back(world.getId(), newWorld);
     else

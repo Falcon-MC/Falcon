@@ -3322,6 +3322,27 @@ void ServerNetworkHandler::broadcastWorldTime(World &world) {
 }
 
 bool ServerNetworkHandler::changeGameRule(World &world, const std::string &name, const std::string &value) {
+    if (!_applyGameRule(world, name, value))
+        return false;
+
+    const GameRules::Rule *rule = world.getOverworld().getGameRules().find(name);
+    mScriptEngine.onGameRuleChange(rule->mName, rule->mType == GameRuleData::Type::Bool, rule->mBoolValue,
+                                   rule->mIntValue);
+    return true;
+}
+
+void ServerNetworkHandler::changeScriptGameRule(const std::string &name, const std::string &value) {
+    World &defaultWorld = mWorlds.getDefault();
+    for (World *world: mWorlds.getWorlds()) {
+        if (world != &defaultWorld)
+            _applyGameRule(*world, name, value);
+    }
+    // last: its change event fires once, with every world up to date
+    if (changeGameRule(defaultWorld, name, value))
+        mScriptGameRules.insert(name);
+}
+
+bool ServerNetworkHandler::_applyGameRule(World &world, const std::string &name, const std::string &value) {
     Level &overworld = world.getOverworld();
     GameRules &rules = overworld.getGameRules();
     EventSignal<GameRuleChangeBeforeEvent> &gameRuleChange = mEventBus.before().mGameRuleChange;
@@ -3349,8 +3370,6 @@ bool ServerNetworkHandler::changeGameRule(World &world, const std::string &name,
                 InventoryHandler::sendArmorContent(*this, entry.second);
         }
     }
-    mScriptEngine.onGameRuleChange(rule->mName, rule->mType == GameRuleData::Type::Bool, rule->mBoolValue,
-                                   rule->mIntValue);
     return true;
 }
 

@@ -137,6 +137,13 @@ bool GameRules::setFromString(const std::string &name, const std::string &value)
     return true;
 }
 
+void GameRules::copyRule(const GameRules &source, const std::string &name) {
+    const Rule *from = source.find(name);
+    Rule *to = _find(name);
+    if (from != nullptr && to != nullptr)
+        *to = *from;
+}
+
 std::vector<std::string> GameRules::getNames() const {
     std::vector<std::string> names;
     names.reserve(mRules.size());

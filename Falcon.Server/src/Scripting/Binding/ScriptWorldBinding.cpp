@@ -244,9 +244,8 @@ namespace {
     }
 
     JSValue gameRulesSet(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv, int magic) {
-        World &world = defaultWorld(ctx);
         const std::string key = gameRuleKey(magic);
-        const GameRules::Rule *rule = world.getOverworld().getGameRules().find(key);
+        const GameRules::Rule *rule = defaultWorld(ctx).getOverworld().getGameRules().find(key);
         if (rule == nullptr || argc < 1)
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
 
@@ -261,7 +260,7 @@ namespace {
                 return JS_ThrowTypeError(ctx, "Native type conversion failed.");
             value = std::to_string(number);
         }
-        ScriptApi::fromContext(ctx)->host().changeGameRule(world, key, value);
+        ScriptApi::fromContext(ctx)->host().changeScriptGameRule(key, value);
         return JS_UNDEFINED;
     }
 
@@ -277,8 +276,7 @@ namespace {
         const std::string mode = argc >= 1 && JS_IsString(argv[0]) ? toString(ctx, argv[0]) : std::string();
         if (mode != "Off" && mode != "Everyone")
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
-        World &world = defaultWorld(ctx);
-        ScriptApi::fromContext(ctx)->host().changeGameRule(world, "playerwaypoints", mode == "Off" ? "0" : "1");
+        ScriptApi::fromContext(ctx)->host().changeScriptGameRule("playerwaypoints", mode == "Off" ? "0" : "1");
         return JS_UNDEFINED;
     }
 
