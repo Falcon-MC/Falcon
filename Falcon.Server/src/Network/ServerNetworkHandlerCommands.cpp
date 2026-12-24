@@ -21,6 +21,7 @@
 #include "Server/Commands/DifficultyCommand.h"
 #include "Server/Commands/EffectCommand.h"
 #include "Server/Commands/EnchantCommand.h"
+#include "Server/Commands/EventCommand.h"
 #include "Server/Commands/ExecuteCommand.h"
 #include "Server/Commands/FillCommand.h"
 #include "Server/Commands/GameModeCommand.h"
@@ -451,6 +452,7 @@ void ServerNetworkHandler::_registerCommands() {
     mCommands.registerCommand(std::make_shared<StopSoundCommand>(*this));
     mCommands.registerCommand(std::make_shared<ParticleCommand>(*this));
     mCommands.registerCommand(std::make_shared<DamageCommand>(*this));
+    mCommands.registerCommand(std::make_shared<EventCommand>(*this));
     mCommands.registerCommand(std::make_shared<DialogueCommand>(*this));
     mCommands.registerCommand(std::make_shared<DayLockCommand>(*this));
     mCommands.registerCommand(std::make_shared<TestForCommand>(*this));

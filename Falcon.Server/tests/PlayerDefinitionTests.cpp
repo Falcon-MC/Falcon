@@ -102,7 +102,7 @@ namespace {
             "test:start_timer":{"add":{"component_groups":["timed"]}},
             "test:timed_out":{"add":{"component_groups":["late"]}},
             "test:bless":{"add":{"component_groups":["blessed"]}},
-            "test:command":{"queue_command":{"command":["tag @s add marked"]}},
+            "test:command":{"queue_command":{"command":["tag @s add marked","event entity @s test:commanded"]}},
             "test:commanded":{"add":{"component_groups":["commanded"]}})";
 
     void componentGroups(const std::filesystem::path &directory) {
@@ -178,6 +178,7 @@ namespace {
         fire("test:command");
         owner.runQueuedActorCommands();
         require(player.hasTag("marked"), "@s of a queued command is not the player");
+        require(player.getDefinition().hasComponentGroup("commanded"), "/event did not reach the player");
         EntityDefinitions::loadPacks({});
     }
 }
