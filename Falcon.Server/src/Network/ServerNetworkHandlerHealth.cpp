@@ -234,7 +234,7 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
         if (ServerPlayer *attacker = dynamic_cast<ServerPlayer *>(source.mAttacker))
             attacker->recordAttacked(player.getRuntimeId(), mCurrentTick);
         else if (MobActor *mob = dynamic_cast<MobActor *>(source.mAttacker))
-            mob->setLastHurtMob(player.getRuntimeId());
+            mob->setLastHurtMob(player.getRuntimeId(), mCurrentTick);
     }
 
     // a hit from an attacker pushes: listeners see the game's push and may change it

@@ -124,6 +124,18 @@ namespace {
         }
     }
 
+    void readBreakDoor(const json::Value &component, PathOptions &options) {
+        constexpr float TICKS_PER_SECOND = 20.0f;
+        const char *const DIFFICULTIES[] = {"peaceful", "easy", "normal", "hard"};
+        options.mBreaksDoors = true;
+        options.mBreakDoorTicks = (int32_t) (numberIn(component, "break_time", 12.0f) * TICKS_PER_SECOND);
+        const json::Value *difficulty = component.get("min_difficulty");
+        for (int32_t index = 0; difficulty != nullptr && index < 4; ++index) {
+            if (difficulty->string() == DIFFICULTIES[index])
+                options.mBreakDoorDifficulty = index;
+        }
+    }
+
     // the other restrictions only hold the goals that pick a random position
     void readHome(const json::Value &component, PathOptions &options) {
         const json::Value *type = component.get("restriction_type");
@@ -167,7 +179,8 @@ PathOptions PathOptions::read(const MobActor &mob) {
     }
 
     options.mOpensDoors = mob.getComponent(OPEN_DOOR_ANNOTATION) != nullptr;
-    options.mBreaksDoors = mob.getComponent(BREAK_DOOR_ANNOTATION) != nullptr;
+    if (const json::Value *breakDoor = mob.getComponent(BREAK_DOOR_ANNOTATION))
+        readBreakDoor(*breakDoor, options);
 
     if (mob.getComponent(FLEE_SUN_BEHAVIOR) != nullptr)
         options.mAvoidSun = true;

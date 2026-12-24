@@ -26,9 +26,12 @@ namespace {
         return nullptr;
     }
 
+    const float ARMOR_PIECE_COVER = 0.25f;
+    const float MIN_ARMOR_COVER = 0.1f;
+
     // a player wearing the mob's own head is seen from half as far; the target goal leaves the wither skeleton's
     // skull out
-    float disguiseFactorSquared(const MobActor &mob, const Actor &candidate) {
+    float disguiseFactor(const MobActor &mob, const Actor &candidate) {
         const auto *player = dynamic_cast<const ServerPlayer *>(&candidate);
         if (player == nullptr)
             return 1.0f;
@@ -38,7 +41,20 @@ namespace {
         const ItemStack &helmet = player->getInventory().getArmor(PlayerInventory::ARMOR_HEAD);
         if (helmet.isAir() || helmet.mDefinition == nullptr || std::string(helmet.mDefinition->getIdentifier()) != head)
             return 1.0f;
-        return 0.25f;
+        return 0.5f;
+    }
+
+    // what is left to see of an invisible target
+    float armorCover(const Actor &candidate) {
+        int pieces = 0;
+        if (const auto *player = dynamic_cast<const ServerPlayer *>(&candidate)) {
+            for (int slot = 0; slot < PlayerInventory::ARMOR_SIZE; ++slot)
+                pieces += player->getInventory().getArmor(slot).isAir() ? 0 : 1;
+        } else if (const auto *mob = dynamic_cast<const MobActor *>(&candidate)) {
+            const MobEquipment &equipment = mob->getEquipment();
+            pieces = equipment.getArmorCount() + (equipment.getSlot(MobEquipment::BODY).isAir() ? 0 : 1);
+        }
+        return std::max(MIN_ARMOR_COVER, (float) pieces * ARMOR_PIECE_COVER);
     }
 
     std::mt19937 &targetScanRandom() {
@@ -124,19 +140,28 @@ void NearestAttackableTargetGoal::stop(ServerNetworkHandler &owner, MobActor &mo
     mob.clearTarget();
 }
 
+float NearestAttackableTargetGoal::_visibilitySquared(const MobActor &mob, const Actor &candidate) const {
+    float factor = disguiseFactor(mob, candidate);
+    if (candidate.getFlags().get(ActorFlag::Sneaking))
+        factor *= mSight.mSneakMultiplier;
+    if (candidate.getFlags().get(ActorFlag::Invisible) && !mob.canSeeInvisible())
+        factor *= armorCover(candidate) * mSight.mInvisibleMultiplier;
+    return factor * factor;
+}
+
 bool NearestAttackableTargetGoal::_matches(ServerNetworkHandler &owner, MobActor &mob, const Actor &candidate) const {
     const float distance = mob.distanceSquaredTo(candidate);
     if (distance > mMaxRangeSquared || !mob.canTarget(candidate))
         return false;
 
-    const float disguise = disguiseFactorSquared(mob, candidate);
+    const float visibility = _visibilitySquared(mob, candidate);
     if (mEntries.empty())
-        return candidate.isPlayer() && distance <= mRangeSquared * disguise
+        return candidate.isPlayer() && distance <= mRangeSquared * visibility
                && (!mSight.mMustSee || mob.canSee(owner, candidate));
 
     for (const Entry &entry: mEntries) {
         const float limit = entry.mMaxDistance > 0.0f ? entry.mMaxDistance * entry.mMaxDistance : mRangeSquared;
-        if (distance > limit * disguise)
+        if (distance > limit * visibility)
             continue;
         if (entry.mFilters != nullptr && !EntityFilter::test(*entry.mFilters, owner, mob, &candidate))
             continue;

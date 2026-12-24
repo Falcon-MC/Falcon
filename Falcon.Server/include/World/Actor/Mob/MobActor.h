@@ -14,6 +14,7 @@
 #include "World/Actor/Component/MoveControlComponent.h"
 #include "World/Actor/Component/MovementSpeedComponent.h"
 #include "World/Actor/Component/NavigationComponent.h"
+#include "World/Actor/Component/NoActionTimeComponent.h"
 #include "World/Actor/Component/OffsetsComponent.h"
 #include "World/Actor/Component/SchedulerComponent.h"
 #include "World/Actor/Component/TeleportComponent.h"
@@ -35,6 +36,7 @@
 #include "World/Actor/Component/AgeableComponent.h"
 #include "World/Actor/Component/BreedableComponent.h"
 #include "World/Actor/Component/GrowsCropComponent.h"
+#include "World/Actor/Component/HomeComponent.h"
 #include "World/Actor/Component/InteractComponent.h"
 #include "World/Actor/Component/MountTamingComponent.h"
 #include "World/Actor/Component/SitComponent.h"
@@ -110,6 +112,11 @@ public:
 
     virtual bool preventsSleep() const {
         return false;
+    }
+
+    // a monster in a bright place counts as left alone three times faster
+    virtual bool idlesFasterInLight() const {
+        return getCategory() == ActorCategory::Hostile;
     }
 
     // a zombie villager: its cure lowers the prices of the villager it becomes and of the villagers around
@@ -412,18 +419,17 @@ public:
         return _definitionIdentifier().mInitEvent;
     }
 
-    void setHomePosition(const Vector3f &position) {
-        mHomePosition = position;
-        mHasHome = true;
-    }
+    // in the dimension the mob is in
+    void setHomePosition(const Vector3f &position);
 
-    bool hasHome() const {
-        return mHasHome;
-    }
+    // where it stands, for a mob that never had a home
+    void settleHome();
 
-    const Vector3f &getHomePosition() const {
-        return mHomePosition;
-    }
+    // false in another dimension than its home's
+    bool hasHome() const;
+
+    // only with a home
+    const Vector3f &getHomePosition() const;
 
     void setEventBlock(const Vector3i &position) {
         mEventBlock = position;
@@ -521,6 +527,9 @@ public:
     // minecraft:breedable inherit_tamed, before the baby's definition starts: its born event tests is_tamed
     void inheritOwner(ServerNetworkHandler &owner, const MobActor &firstParent, const MobActor &secondParent);
 
+    // by a thrown water bottle
+    void onWaterSplashed(ServerNetworkHandler &owner);
+
     // the players whose food made the parents breed
     void inheritTrust(const MobActor &firstParent, const MobActor *secondParent);
 
@@ -560,13 +569,17 @@ public:
         mHeardBell = heard;
     }
 
-    bool isPanicking() const {
-        return mPanicking;
-    }
+    bool isPanicking() const;
 
-    void setPanicking(bool panicking) {
-        mPanicking = panicking;
-    }
+    void setPanicking(bool panicking);
+
+    // the guardians: an invisible target is no harder to find
+    bool canSeeInvisible() const;
+
+    // a child running after the friend it picked: no other child picks it
+    bool isChasingDuringPlay() const;
+
+    void setChasingDuringPlay(bool chasing);
 
     bool isAvoidingMobs() const {
         return mAvoidingMobs;
@@ -577,7 +590,7 @@ public:
     }
 
     int32_t getInactivityTicks() const {
-        return mInactivityTicks;
+        return mNoActionTime->mTicks;
     }
 
     ServerPlayer *getOwner(ServerNetworkHandler &owner) const;
@@ -610,8 +623,13 @@ public:
         return mLastHurtMob;
     }
 
-    void setLastHurtMob(uint64_t runtimeId) {
+    int64_t getLastHurtMobTick() const {
+        return mLastHurtMobTick;
+    }
+
+    void setLastHurtMob(uint64_t runtimeId, int64_t tick) {
         mLastHurtMob = runtimeId;
+        mLastHurtMobTick = tick;
     }
 
     // unique id of the leader minecraft:behavior.follow_target_leader follows, 0 for none
@@ -679,6 +697,10 @@ public:
         return mLeash;
     }
 
+    const ActorLeash &getLeash() const {
+        return mLeash;
+    }
+
     ActorLeash *getActorLeash() override {
         return &mLeash;
     }
@@ -711,39 +733,19 @@ public:
         return mEconomy;
     }
 
-    MobAnger &getAnger() {
-        return mAnger;
-    }
+    MobAngerLevel &getAngerLevel();
 
-    MobAngerLevel &getAngerLevel() {
-        return mAngerLevel;
-    }
-
-    const MobAngerLevel &getAngerLevel() const {
-        return mAngerLevel;
-    }
-
-    const MobAmbientSounds &getAmbientSounds() const {
-        return mDefinitionState->mAmbientSounds;
-    }
+    const MobAngerLevel &getAngerLevel() const;
 
     // minecraft:suspect_tracking: the block something last disturbed the mob from, and the tick it did
-    const std::optional<Vector3i> &getSuspectPosition() const {
-        return mSuspectPosition;
-    }
+    std::optional<Vector3i> getSuspectPosition() const;
 
-    int64_t getSuspectTick() const {
-        return mSuspectTick;
-    }
+    // 0 without a suspect
+    int64_t getSuspectTick() const;
 
-    void setSuspectPosition(const Vector3i &position, int64_t tick) {
-        mSuspectPosition = position;
-        mSuspectTick = tick;
-    }
+    void setSuspectPosition(const Vector3i &position, int64_t tick);
 
-    void clearSuspectPosition() {
-        mSuspectPosition.reset();
-    }
+    void clearSuspectPosition();
 
     // 0 without minecraft:inventory
     int getInventoryCapacity() const;
@@ -847,7 +849,9 @@ protected:
 
 private:
     friend class BandwidthOptimization;
+    friend class DoorAnnotations;
     friend class MobAmbientSounds;
+    friend class MobAnger;
     friend class MobOffspring;
     friend class ServerNetworkHandler;
     friend class MobEffectAura;
@@ -948,7 +952,6 @@ private:
     }
 
     EntitySensorComponent &_entitySensor();
-    EntitySensorComponent *_findEntitySensor();
 
     void _registerGoals(ServerNetworkHandler &owner);
 
@@ -979,10 +982,17 @@ private:
 
     void _tickHurtOnCondition(ServerNetworkHandler &owner);
 
-    void _tickInactivity(ServerNetworkHandler &owner);
+    void _tickNoActionTime(ServerNetworkHandler &owner);
 
-    int32_t _countSensedEntities(ServerNetworkHandler &owner, const EntityDefinitions::EntitySensor &sensor,
-                                 const EntityDefinitions::EntitySensor::Subsensor &subsensor);
+    // true when minecraft:despawn took the mob away
+    bool _tickDespawn(ServerNetworkHandler &owner);
+
+    bool _shouldDespawn(ServerNetworkHandler &owner, const EntityDefinitions::Despawn &despawn);
+
+    // empty when require_all is not met
+    std::optional<int32_t> _countSensedEntities(ServerNetworkHandler &owner,
+                                                const EntityDefinitions::EntitySensor &sensor,
+                                                const EntityDefinitions::EntitySensor::Subsensor &subsensor);
 
     void _tickBreakBlocks(ServerNetworkHandler &owner);
     void _tickDamageOverTime(ServerNetworkHandler &owner);
@@ -1022,6 +1032,12 @@ private:
     bool _traceSight(ServerNetworkHandler &owner, const Actor &other) const;
 
     bool _tickInstantDespawn(ServerNetworkHandler &owner);
+
+    void _tickHome(ServerNetworkHandler &owner);
+
+    void _tickDryingOut(ServerNetworkHandler &owner);
+
+    void _tickInsideBlockNotifier(ServerNetworkHandler &owner);
 
     std::shared_ptr<MobEntitySpawner> _findEntitySpawner() const;
     void _storeEntitySpawner(const std::shared_ptr<MobEntitySpawner> &state);
@@ -1159,10 +1175,6 @@ private:
     // the mob a transformation replaces, until the new one's first event ran
     MobActor *mTransformedFrom = nullptr;
     bool mEquipmentInherited = false;
-    const json::Value *mBreakBlocksComponent = nullptr;
-    std::unordered_set<std::string> mBreakableBlocks;
-    const json::Value *mTransformationComponent = nullptr;
-    int32_t mTransformationTicks = 0;
     bool mTransformed = false;
     bool mConvertsOnDeath = false;
     // the transformation the last hit's damage sensor added, until the end of the tick
@@ -1178,8 +1190,6 @@ private:
     mutable const json::Value *mSlowdownImmunityComponent = nullptr;
     mutable std::vector<std::string> mSlowdownImmuneBlocks;
     uint64_t mParentRuntimeId = 0;
-    Vector3f mHomePosition;
-    bool mHasHome = false;
     Vector3i mEventBlock;
     bool mHasEventBlock = false;
     BlockState mCarriedBlock;
@@ -1194,6 +1204,7 @@ private:
     int64_t mLastHurtTick = INT64_MIN / 2;
     uint64_t mLastHurtBy = 0;
     uint64_t mLastHurtMob = 0;
+    int64_t mLastHurtMobTick = INT64_MIN / 2;
     int64_t mTargetCaptainId = 0;
     ActorDamageSource mLastHurtSource;
     uint32_t mHurtCount = 0;
@@ -1220,10 +1231,6 @@ private:
     float mMovementModifier = 0.0f;
     float mSoulSpeedBonus = 0.0f;
     mutable float mRolledJumpStrength = -1.0f;
-    MobAnger mAnger;
-    MobAngerLevel mAngerLevel;
-    std::optional<Vector3i> mSuspectPosition;
-    int64_t mSuspectTick = 0;
     MobDweller mDweller;
     MobTrail mTrail;
     MobAddRider mAddRider;
@@ -1234,9 +1241,8 @@ private:
     int32_t mCelebrationTicks = 0;
     int32_t mCelebrationSoundTicks = 0;
     BreathableComponent *mBreathing = nullptr;
-    bool mPanicking = false;
     bool mAvoidingMobs = false;
-    int32_t mInactivityTicks = 0;
+    NoActionTimeComponent *mNoActionTime = nullptr;
     const json::Value *mCelebrationComponent = nullptr;
     mutable DefinitionPhysics mDefinitionPhysics;
     mutable bool mDefinitionPhysicsStale = true;

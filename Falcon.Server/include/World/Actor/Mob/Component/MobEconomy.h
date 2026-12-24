@@ -43,6 +43,9 @@ public:
         return mOffers.get();
     }
 
+    // offers not made yet count as in stock
+    bool hasSupply(const MobActor &mob) const;
+
     // every use comes back; a save not read yet is resupplied once it is
     void resupply();
 

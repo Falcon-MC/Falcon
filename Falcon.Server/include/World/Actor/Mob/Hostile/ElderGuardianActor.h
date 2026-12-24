@@ -3,12 +3,13 @@
 #include "World/Actor/Mob/Hostile/HostileActor.h"
 
 #include <cstdint>
+#include <string>
 
 class ElderGuardianActor : public HostileActor {
 public:
     static constexpr const char *IDENTIFIER = "minecraft:elder_guardian";
 
-    using HostileActor::HostileActor;
+    ElderGuardianActor(uint64_t runtimeId, const std::string &identifier);
 
     void tick(ServerNetworkHandler &owner) override;
 

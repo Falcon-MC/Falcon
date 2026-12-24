@@ -13,6 +13,7 @@
 #include "World/Actor/Component/DynamicPropertiesComponent.h"
 #include "World/Actor/Component/ExhaustionComponent.h"
 #include "World/Actor/Component/FogCommandComponent.h"
+#include "World/Actor/Component/InsomniaComponent.h"
 #include "World/Actor/Component/ItemInUseComponent.h"
 #include "World/Actor/Component/PropertyComponent.h"
 #include "World/Actor/Component/SleepCounterComponent.h"
@@ -1040,18 +1041,18 @@ public:
 
     // ticks since the player last slept: past three days, phantoms may spawn above it
     int32_t getTimeSinceRest() const {
-        return mTimeSinceRest;
+        return mInsomnia->mTicks;
     }
 
     void setTimeSinceRest(int32_t ticks) {
-        mTimeSinceRest = ticks;
+        mInsomnia->mTicks = ticks;
     }
 
     // one tick more awake; back to 1 asleep or with doinsomnia off; a spectator's stays as it is
     void tickInsomnia(bool doInsomnia) {
         if (isSpectator())
             return;
-        mTimeSinceRest = doInsomnia && !isSleeping() ? mTimeSinceRest + 1 : 1;
+        mInsomnia->mTicks = doInsomnia && !isSleeping() ? mInsomnia->mTicks + 1 : 1;
     }
 
     const Vector3i &getSleepingPosition() const {
@@ -1609,7 +1610,7 @@ private:
     bool mSeenEndCredits = false;
     static constexpr int16_t DEEP_SLEEP_TICKS = 100;
 
-    int32_t mTimeSinceRest = 1;
+    InsomniaComponent *mInsomnia = nullptr;
     SleepCounterComponent *mSleepCounter = nullptr;
     Vector3i mSleepingPosition;
     Vector3f mBedEnterPosition;

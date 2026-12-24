@@ -73,6 +73,8 @@ enum class ActorFlag : int {
     WantsToWake = 77,
     // a trader holds up what it would give for the item a player holds
     TradeInterest = 78,
+    // at a door, minecraft:annotation.break_door
+    BreakingObstruction = 80,
     IsIllagerCaptain = 82,
     Stunned = 83,
     Roaring = 84,

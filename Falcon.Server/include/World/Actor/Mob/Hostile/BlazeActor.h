@@ -22,6 +22,10 @@ public:
         return 10;
     }
 
+    bool idlesFasterInLight() const override {
+        return false;
+    }
+
     void tickMovement(ServerNetworkHandler &owner) override;
 
 private:

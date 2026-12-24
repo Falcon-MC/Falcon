@@ -2,6 +2,7 @@
 
 #include "World/Actor/Definition/EntityFilter.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Level/Block/BlockState.h"
 #include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
@@ -51,8 +52,9 @@ void BlockSensor::_sense(ServerNetworkHandler &owner, MobActor &mob, const json:
     const float radius = radiusValue == nullptr ? DEFAULT_SENSOR_RADIUS
                                                 : (float) radiusValue->number(DEFAULT_SENSOR_RADIUS);
     const Vector3f mobPosition = mob.getPosition();
+    const AxisAlignedBB box = ActorPushSystem::boundingBoxOf(mob);
     const float dx = (float) position.x + 0.5f - mobPosition.x;
-    const float dy = (float) position.y + 0.5f - mobPosition.y;
+    const float dy = (float) position.y + 0.5f - (box.mMinY + box.mMaxY) / 2.0f;
     const float dz = (float) position.z + 0.5f - mobPosition.z;
     if (dx * dx + dy * dy + dz * dz > radius * radius || !_matchesSource(owner, mob, sensor, source))
         return;
