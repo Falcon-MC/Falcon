@@ -9,7 +9,6 @@
 #include <vector>
 
 struct BehaviorPack;
-struct Translatable;
 namespace json {
     class Value;
 }
@@ -28,11 +27,6 @@ public:
     // also loads languages/*.lang overrides from the server root (highest priority)
     void loadPackTexts(const std::vector<BehaviorPack> &packs);
 
-    // plugins register whole .lang contents under their own namespace; a namespace
-    // re-registering the same locale replaces it
-    void registerSource(uint32_t namespaceId, const std::string &locale, const std::string &content);
-    void unregisterSource(uint32_t namespaceId);
-
     static void setServerLocale(const std::string &locale);
 
     static const std::string &getServerLocale();
@@ -46,12 +40,6 @@ public:
 
     std::string translate(LocaleId locale, std::string_view key,
                           std::span<const std::string_view> parameters = {}) const;
-
-    // recursive Translatable resolution; nested client-side keys expand inline, depth-capped
-    std::string resolveTranslatable(const Translatable &translatable, LocaleId locale) const;
-    // flattens params for a client-side TextPacket::Translation: raw text, %nested keys,
-    // server-side nested keys resolved in the locale
-    std::vector<std::string> clientParameters(const Translatable &translatable, LocaleId locale) const;
 
     std::string translate(const std::string &locale, const std::string &key,
                           const std::vector<std::string> &parameters = {}) const;
@@ -89,9 +77,6 @@ private:
 
     const Entries *_embeddedEntries(LocaleId id) const;
     const std::string *_findText(LocaleId id, std::string_view key) const;
-    const std::string *_findText(const std::string &locale, const std::string &key) const;
-
-    std::string _resolveTranslatable(const Translatable &translatable, LocaleId locale, int depth) const;
 
     void _loadOverrides(const std::filesystem::path &directory);
 
@@ -117,7 +102,6 @@ private:
 
     LocaleEntries mPackLanguages;
     LocaleEntries mDiskLanguages;
-    std::unordered_map<uint32_t, LocaleEntries> mPluginSources;
 
     static std::string sServerLocale;
 };

@@ -626,12 +626,6 @@ add.mMetadata.mEntries.push_back(flags3);
             EntityItemPickupAfterEvent pickupEvent(player, pickedItem.mDefinition->getIdentifier(), collectedCount);
             owner.getEventBus().after().mEntityItemPickup.emit(pickupEvent);
             owner.getScriptEngine().onEntityItemPickup(player, pickedItem);
-
-            const std::string &pickedId = pickedItem.mDefinition->getIdentifier();
-            if (pickedId.find("log") != std::string::npos || pickedId.find("wood") != std::string::npos)
-                player.awardAchievement("gettingWood");
-            else if (pickedId == "minecraft:diamond")
-                player.awardAchievement("diamonds");
         }
 
         for (int slot: touchedSlots)

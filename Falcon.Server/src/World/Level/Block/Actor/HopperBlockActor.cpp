@@ -283,7 +283,6 @@ bool HopperBlockActor::tick(ServerNetworkHandler &owner) {
 
     if (changed) {
         mTransferCooldown = COOLDOWN_TICKS;
-
     }
     return true;
 }

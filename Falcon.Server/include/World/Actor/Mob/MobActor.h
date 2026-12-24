@@ -1194,8 +1194,6 @@ private:
     int64_t mLastHurtTick = INT64_MIN / 2;
     uint64_t mLastHurtBy = 0;
     uint64_t mLastHurtMob = 0;
-    // the player whose item started a cure, kept until the cure transforms
-    int64_t mCurerId = -1;
     int64_t mTargetCaptainId = 0;
     ActorDamageSource mLastHurtSource;
     uint32_t mHurtCount = 0;

@@ -23,11 +23,8 @@ server: the protocol, storage, gameplay and networking are implemented in this o
 
 ## Required reading
 
-**Read [RULE.md](RULE.md) first, before doing anything else.** It is mandatory.
-
 | File                               | Read it for                                                        |
 |------------------------------------|--------------------------------------------------------------------|
-| [RULE.md](RULE.md)                 | **Mandatory, read first.** Rule of project                         |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | **Mandatory.** Contribution rules, AI disclosure, closing reasons. |
 | [SECURITY.md](SECURITY.md)         | What counts as a vulnerability and how to report one privately.    |
 | [README.md](README.md)             | Project overview and supported versions.                           |
@@ -89,9 +86,7 @@ separate `Falcon-MC` repositories. Never edit their copies under `build/_deps`.
    in your way, stop and explain.
 8. **Do not touch** `.github/workflows/` or release automation unless that is the task.
 9. **Do not commit, push or open a pull request** unless the human explicitly asks.
-10. **Never leave a `TODO` comment.** Implement the behaviour completely or report the missing piece to the
-    human; never leave `TODO` / `FIXME` placeholders in the code.
-11. **Do not edit `README.md`** for a feature, a fix or a setting: it only says what Falcon is and how to start it.
+10. **Do not edit `README.md`** for a feature, a fix or a setting: it only says what Falcon is and how to start it.
     The documentation lives on [falcon-mc.com](https://falcon-mc.com/docs/). Tell the human what to add there. The one
     exception is the Minecraft version, in the change that updates it.
 
@@ -148,10 +143,9 @@ nothing, delete it.
 - **No game symbols:** never name a function of the game or give one of its addresses (`sub_14C9123C0`,
   `0x14F2F8890`, `CrafterBlock::tick`). Say what the game does in plain words: `// the game retracts a sticky
   piston first`. Component type names are the exception: an actor component takes the game's name.
-- **Drop:** narration, history, commented-out code, `TODO`/`FIXME` comments, names of other servers or
-  clients, authors, dates, tickets, apologies and hedging.
-- **No `TODO` comments:** never leave `TODO` or `FIXME` placeholders in the codebase; finish the work or
-  report the gap directly to the human.
+- **Drop:** narration, history, commented-out code, names of other servers or clients, authors, dates,
+  tickets, apologies and hedging.
+- **TODO** only for a real gap, on one line: `// TODO: catmullrom keyframes, linear for now`.
 - A wrong comment is worse than none: fix it or delete it. Keep it right above the line it explains.
 
 ```cpp

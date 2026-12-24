@@ -77,8 +77,9 @@ public:
     static bool placeMultiface(BlockManager &blocks, const MultifaceDefinition &multiface, int32_t x, int32_t y,
                                int32_t z, std::mt19937 &random);
 
+    // placements, depth: what is left of the pack feature that placed the patch, for its own vegetation feature
     static bool placeVegetationPatch(BlockManager &blocks, const VegetationPatchDefinition &patch, int32_t x,
-                                     int32_t y, int32_t z, std::mt19937 &random);
+                                     int32_t y, int32_t z, std::mt19937 &random, int32_t &placements, int32_t depth);
 
     static bool placeGrowingPlant(BlockManager &blocks, const GrowingPlantDefinition &plant, int32_t x, int32_t y,
                                   int32_t z, std::mt19937 &random);
@@ -252,7 +253,7 @@ private:
     static bool _placeKelp(BlockManager &blocks, int32_t x, int32_t y, int32_t z, std::mt19937 &random);
 
     static bool _placeVegetationPatch(BlockManager &blocks, const VegetationPatchDefinition &patch, int32_t x,
-                                      int32_t y, int32_t z, std::mt19937 &random);
+                                      int32_t y, int32_t z, std::mt19937 &random, int32_t &placements, int32_t depth);
 
     static bool _placeGrowingPlant(BlockManager &blocks, const GrowingPlantDefinition &plant, int32_t x, int32_t y,
                                    int32_t z, std::mt19937 &random);

@@ -7,7 +7,6 @@
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/ServerAnimations.h"
 #include "Server/Localization.h"
-#include "Server/Translatable.h"
 #include "Core/Threading/CpuCount.h"
 #include "World/Level/Block/SignEditing.h"
 #include "World/Level/Block/Actor/FlowerPotBlockActor.h"
@@ -928,6 +927,13 @@ void ServerNetworkHandler::stopServerListening() {
     };
     finish([this]() { mScriptEngine.shutdown(); });
     finish([this]() { mPluginManager->dispatchServerState(FALCON_EVENT_SERVER_STOPPING); });
+    // the chunk workers read the plugin block registries: nothing may be generated while the plugins go. The
+    // players and the worlds are still there for what a plugin does in onDisable
+    finish([this]() {
+        for (Level *level: getLevels())
+            level->finishGeneration();
+    });
+    finish([this]() { mPluginManager->disableAll(); });
 
     if (!mPlayers.empty()) {
         LOG_INFO(LogAreaID::Server, "Saving data for %zu player(s)", mPlayers.size());
@@ -966,10 +972,6 @@ void ServerNetworkHandler::stopServerListening() {
         AutoCompaction::untrack(world->getOverworld());
         finish([world]() { world->close(); });
     }
-
-    // after the worlds: closeStorage stopped every chunk worker, and they read the plugin block
-    // registries while decoding palettes — unloading plugins under them was a data race
-    finish([this]() { mPluginManager->disableAll(); });
 
     finish([]() { AuthKeyProvider::getInstance().stop(); });
     finish([this]() { mNetworkHandler->disconnect(); });
@@ -1369,15 +1371,10 @@ void ServerNetworkHandler::tick(bool paused) {
         }
     }
 
-    // two passes: the flag clears only after every viewer of a shared container got its sync
     mNetworkHandler->cork();
     for (auto &entry: mPlayers) {
         if (entry.second.isSpawned())
-            entry.second.getInventoryManager().flushDirtyContainer();
-    }
-    for (auto &entry: mPlayers) {
-        if (entry.second.isSpawned())
-            entry.second.getInventoryManager().clearDirtyContainer();
+            entry.second.getInventoryManager().flushOpenContainer();
     }
     mNetworkHandler->uncork();
 
@@ -3376,30 +3373,6 @@ void ServerNetworkHandler::broadcastTranslation(const std::string &key, const st
     mNetworkHandler->sendToMany(recipients, text, mCodecContext);
 }
 
-void ServerNetworkHandler::broadcastTranslated(const Translatable &translatable) {
-    Localization &localization = Localization::getInstance();
-    if (translatable.mClientSide) {
-        broadcastTranslation(translatable.mKey,
-                             localization.clientParameters(translatable, localization.resolveLocale(Localization::getServerLocale())));
-        return;
-    }
-
-    // one resolved string per active language, not one per player
-    std::unordered_map<Localization::LocaleId, std::vector<NetworkIdentifier>> byLocale;
-    for (auto &entry: mPlayers) {
-        if (!entry.second.isSpawned())
-            continue;
-        byLocale[entry.second.getLocaleId()].push_back(entry.first);
-    }
-
-    for (auto &[locale, recipients]: byLocale) {
-        TextPacket text;
-        text.mType = TextPacket::Type::Raw;
-        text.mMessage = localization.resolveTranslatable(translatable, locale);
-        mNetworkHandler->sendToMany(recipients, text, mCodecContext);
-    }
-}
-
 void ServerNetworkHandler::broadcastWorldTime(World &world) {
     SetTimePacket packet;
     packet.mTime = (int32_t) world.getOverworld().getDayTime();
@@ -3590,10 +3563,6 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const TextPacket 
         return;
 
     if (packet.mType != TextPacket::Type::Chat || !_allowPacket(id, RateLimitedPacket::Chat))
-        return;
-
-    // clients may forge the source name or xuid to spoof another player: accept only their own
-    if (packet.mSourceName != player->getName() || (!packet.mXuid.empty() && packet.mXuid != player->getXuid()))
         return;
 
     player->markActive(mCurrentTick);

@@ -23,8 +23,17 @@ endif()
 
 include(FetchContent)
 
-find_package(EnTT CONFIG QUIET)
-if(NOT TARGET EnTT::EnTT)
+# only under Conan, which sets it: a copy that happens to be installed on the machine is never picked up
+option(FALCON_USE_CONAN "Take EnTT, snappy, stb, zlib and OpenSSL from Conan" OFF)
+
+if(FALCON_USE_CONAN)
+    find_package(EnTT CONFIG REQUIRED)
+    find_package(Snappy CONFIG REQUIRED)
+    if(TARGET Snappy::snappy AND NOT TARGET snappy)
+        add_library(snappy ALIAS Snappy::snappy)
+    endif()
+    find_package(stb CONFIG REQUIRED)
+else()
     FetchContent_Declare(
         entt
         GIT_REPOSITORY https://github.com/skypjack/entt.git
@@ -32,11 +41,6 @@ if(NOT TARGET EnTT::EnTT)
         GIT_SHALLOW TRUE
     )
     FetchContent_MakeAvailable(entt)
-endif()
-
-find_package(Snappy CONFIG QUIET)
-if(TARGET Snappy::snappy AND NOT TARGET snappy)
-    add_library(snappy ALIAS Snappy::snappy)
 endif()
 
 set(LEVELDB_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -120,8 +124,7 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(falcon_bedrock_data)
 
 # png decoding for image maps: one public domain header, built with only its png reader
-find_package(stb CONFIG QUIET)
-if(NOT TARGET stb::stb)
+if(NOT FALCON_USE_CONAN)
     FetchContent_Declare(
         stb_image
         URL https://raw.githubusercontent.com/nothings/stb/4e9b368bfc071e97206ea5c6adba68dd0cbf8897/stb_image.h
@@ -188,5 +191,4 @@ if(FALCON_BUILD_INTERNAL_PLUGINS)
         message(FATAL_ERROR "The pinned PluginAPI has no internal plugin support")
     endif()
     add_subdirectory("${falcon_plugin_api_SOURCE_DIR}/examples/internal" "${CMAKE_BINARY_DIR}/InternalPlugins")
-    add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/plugins/spark "${CMAKE_BINARY_DIR}/SparkPlugin")
 endif()

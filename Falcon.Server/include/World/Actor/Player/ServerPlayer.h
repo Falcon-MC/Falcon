@@ -39,7 +39,6 @@
 #include "World/Actor/MobEffect.h"
 #include "World/Actor/Player/PlayerAcknowledgements.h"
 #include "Server/Debug/DebugHud.h"
-#include "Server/Localization.h"
 #include "World/Actor/Player/PlayerBossBars.h"
 #include "World/Actor/Player/PlayerDefinition.h"
 #include "World/Actor/Player/PlayerRaidState.h"
@@ -317,14 +316,8 @@ public:
         return mLocale;
     }
 
-    // cached canonical id for mLocale; invalid until setLocale runs (login)
-    Localization::LocaleId getLocaleId() const {
-        return mLocaleId;
-    }
-
     void setLocale(const std::string &locale) {
         mLocale = locale;
-        mLocaleId = Localization::getInstance().resolveLocale(locale);
     }
 
     std::string localize(const std::string &key, const std::vector<std::string> &parameters = {}) const;
@@ -893,9 +886,6 @@ public:
 
     void sendTranslation(const std::string &key, const std::vector<std::string> &parameters = {});
 
-    // vanilla keys go out as TextPacket::Translation (client translates), the rest resolve here
-    void sendTranslatable(const Translatable &translatable);
-
     void sendTip(const std::string &message);
 
     void sendPopup(const std::string &message);
@@ -999,13 +989,6 @@ public:
     void markEndCreditsSeen() {
         mSeenEndCredits = true;
     }
-
-    bool hasAchievement(const std::string &id) const {
-        return mAchievements.count(id) != 0;
-    }
-
-    // records a vanilla achievement when its prerequisites are earned; the client tracks its own display
-    void awardAchievement(const std::string &id);
 
     bool isAwaitingDimensionAck() const {
         return mAwaitingDimensionAck;
@@ -1588,14 +1571,12 @@ private:
     int32_t mMapNameIndex = 0;
     MapRequestQueue mMapRequests;
     std::string mLocale;
-    Localization::LocaleId mLocaleId = Localization::kInvalidLocale;
     ItemInUseComponent *mItemInUse = nullptr;
     ExhaustionComponent *mExhaustionCosts = nullptr;
     int32_t mSpinAttackTicks = 0;
     ChunkStreamState mChunkStreamState;
     bool mAwaitingDimensionAck = false;
     bool mSeenEndCredits = false;
-    std::unordered_set<std::string> mAchievements;
     static constexpr int16_t DEEP_SLEEP_TICKS = 100;
 
     int32_t mTimeSinceRest = 1;

@@ -8,7 +8,6 @@
 !/conanfile.py
 !/README.md
 !/AGENTS.md
-!/RULE.md
 !/CONTRIBUTING.md
 !/SECURITY.md
 !/CODE_OF_CONDUCT.md
@@ -26,15 +25,11 @@
 !/Falcon.Server/**
 !/Falcon.Shared
 !/Falcon.Shared/**
-!/plugins
-!/plugins/**
 /Falcon.Server/allowlist.json
 /Falcon.Server/banned-ips.json
 /Falcon.Server/banned-players.json
 /Falcon.Server/benchmarks/
 /Falcon.Server/docs/
-# local working notes, not part of the repository
-/docs/PLAN_*.md
 # local tools, kept out of the repository
 /Falcon.Server/tools/NetworkBenchmark/
 /Falcon.Server/tools/BlockMaterials/

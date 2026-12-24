@@ -694,7 +694,11 @@ void InventoryHandler::handleItemStackRequest(ServerNetworkHandler &owner, const
         requestContext.mChemistryTable = chemistryTable;
         requestContext.mOutLabTableCombine = &labTableCombine;
         requestContext.mOffhandParity = hasOffhandParity(owner, player);
+        const bool synced = manager.isOpenContainerSynced();
         ItemStackResponseEntry entry = ItemStackRequestHandler::execute(requestContext, request);
+        // the response tells this player what their request changed: only the other viewers get the content again
+        if (synced)
+            manager.markOpenContainerSynced();
 
         if (entry.mResult == ItemStackRequestHandler::RESULT_OK && labTableCombine.mCombined)
             ChemistryTableBlock::react(owner, level, manager.getContainerPosition(), labTableCombine.mReaction);
@@ -857,6 +861,8 @@ void InventoryHandler::handleItemStackRequest(ServerNetworkHandler &owner, const
         manager.syncGrindstoneInputs();
         manager.syncLoomInputs();
     }
+    if (!leftContainer && (needsResync || renumberedBundles))
+        manager.sendOpenContainer();
     if (renumberedBundles)
         manager.syncBundles();
 }

@@ -201,14 +201,10 @@ namespace {
                     + " destination=" + std::to_string((int) decoded.mRequests[0].mActions[0].mDestination.mContainerName.mContainer)
                     + ":" + std::to_string(decoded.mRequests[0].mActions[0].mDestination.mSlot)
                     + " expected=" + std::to_string(expected));
-            // container sync is batched at the end of the tick: flush every viewer, then clear, like the tick does
+            // the viewers get the change at the end of the tick
             for (auto &entry: mOwner.getPlayers()) {
                 if (entry.second.isSpawned())
-                    entry.second.getInventoryManager().flushDirtyContainer();
-            }
-            for (auto &entry: mOwner.getPlayers()) {
-                if (entry.second.isSpawned())
-                    entry.second.getInventoryManager().clearDirtyContainer();
+                    entry.second.getInventoryManager().flushOpenContainer();
             }
         }
     };

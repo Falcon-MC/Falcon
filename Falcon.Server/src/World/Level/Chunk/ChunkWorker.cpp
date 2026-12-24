@@ -181,7 +181,7 @@ size_t ChunkWorker::_queueIndexFor(int32_t chunkX, int32_t chunkZ) const {
 // pop order within a queue: quick storage ops so a load or a waiting future never sits behind a heavy
 // decoration, then dependency prep, streaming loads, decoration; retries and barriers keep their place,
 // a barrier only means everything queued before it ran; equal ranks load nearest a player first
-int _rankFor(const ChunkTask &task) {
+static int rankFor(const ChunkTask &task) {
     switch (task.mKind) {
         case ChunkTask::Kind::Save:
         case ChunkTask::Kind::PersistChanges:
@@ -190,7 +190,7 @@ int _rankFor(const ChunkTask &task) {
         case ChunkTask::Kind::Prepare:
             return task.mRetry ? 4 : 1;
         case ChunkTask::Kind::Load:
-            return task.mPregen ? 5 : 2;
+            return 2;
         case ChunkTask::Kind::Populate:
             return 3;
         case ChunkTask::Kind::Barrier:
@@ -215,7 +215,7 @@ bool ChunkWorker::_reserveGeneration() {
 }
 
 bool ChunkWorker::requestLoad(int32_t chunkX, int32_t chunkZ, std::vector<GeneratedBlockChange> &parked,
-                              bool pregen, int32_t priority) {
+                              int32_t priority) {
     if (mQueues.empty() || !_reserveGeneration())
         return false;
 
@@ -224,7 +224,6 @@ bool ChunkWorker::requestLoad(int32_t chunkX, int32_t chunkZ, std::vector<Genera
     task.mX = chunkX;
     task.mZ = chunkZ;
     task.mChanges = std::move(parked);
-    task.mPregen = pregen;
     task.mPriority = priority;
     parked.clear();
     mQueues[_queueIndexFor(chunkX, chunkZ)]->push(std::move(task));
@@ -559,8 +558,8 @@ void ChunkWorker::_run(size_t queueIndex) {
     ChunkTask task;
 
     while (queue.waitPopLowest(task, [](const ChunkTask &left, const ChunkTask &right) {
-        const int leftRank = _rankFor(left);
-        const int rightRank = _rankFor(right);
+        const int leftRank = rankFor(left);
+        const int rightRank = rankFor(right);
         return leftRank != rightRank ? leftRank < rightRank : left.mPriority < right.mPriority;
     })) {
         if (task.mKind == ChunkTask::Kind::Barrier) {

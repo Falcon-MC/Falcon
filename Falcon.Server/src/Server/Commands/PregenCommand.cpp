@@ -6,7 +6,7 @@
 #include <cmath>
 
 namespace {
-    // in chunks; a ring of 256 already covers over half a million chunks
+    // in chunks: 263,169 of them at 256
     constexpr int32_t MAX_RADIUS = 256;
 }
 

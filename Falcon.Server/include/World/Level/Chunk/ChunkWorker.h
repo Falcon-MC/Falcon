@@ -52,8 +52,6 @@ struct ChunkTask {
     bool mPrepareDecoration = false;
     // a prepare that failed once: ranks below loads so a missing dependency cannot spin ahead of them
     bool mRetry = false;
-    // a /pregen request: ranks below barriers, players never wait behind it
-    bool mPregen = false;
     // squared chunk distance to the nearest player at queue time, LOAD_PRIORITY_ANY when nobody waits;
     // breaks rank ties so chunks ahead of a player load before the view-distance edge
     int32_t mPriority = LOAD_PRIORITY_ANY;
@@ -106,9 +104,8 @@ public:
         return mQueues.size();
     }
 
-    // `parked`: feature blocks spilled in while absent, applied before lighting; `pregen`: low-priority
-    // pre-generation, only ever queued when no player is waiting
-    bool requestLoad(int32_t chunkX, int32_t chunkZ, std::vector<GeneratedBlockChange> &parked, bool pregen = false,
+    // `parked`: feature blocks spilled in while absent, applied before lighting
+    bool requestLoad(int32_t chunkX, int32_t chunkZ, std::vector<GeneratedBlockChange> &parked,
                      int32_t priority = LOAD_PRIORITY_ANY);
 
     void requestSave(std::unique_ptr<LevelChunk> chunk);

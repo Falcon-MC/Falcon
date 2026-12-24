@@ -265,7 +265,6 @@ public:
         return mContainerActorId;
     }
 
-    // resends the open entity container after a change made outside the window
     bool isContainerOpen() const {
         return mWindowKind == WindowKind::BlockContainer;
     }
@@ -322,11 +321,16 @@ public:
 
     Container *getContainer();
 
-    // sends the open window's content if a mutation marked it dirty this tick; the flag is
-    // cleared separately by clearDirtyContainer so viewers sharing a container all get the sync
-    void flushDirtyContainer();
+    // the open window's content, when the container changed since this player was last told
+    void flushOpenContainer();
 
-    void clearDirtyContainer();
+    // the open window's content, changed or not: the client may show what the server refused
+    void sendOpenContainer();
+
+    // whether this player was told of everything the open container holds
+    bool isOpenContainerSynced();
+
+    void markOpenContainerSynced();
 
     void syncCraftingTableState(const std::vector<ItemStack> &recipeOutputs,
                                 const std::vector<uint32_t> &recipeSourceIndices);
@@ -416,6 +420,9 @@ private:
     Vector3i mContainerPosition;
     // the world a block container was opened in: the same position in another one is another block
     const Level *mContainerLevel = nullptr;
+    // the container this player was last sent, and its revision then; only compared, never read through
+    const Container *mSyncedContainer = nullptr;
+    uint64_t mSyncedRevision = 0;
     int64_t mContainerActorId = -1;
     std::shared_ptr<Container> mPluginWindow;
     std::function<void(int)> mPluginWindowClosed;

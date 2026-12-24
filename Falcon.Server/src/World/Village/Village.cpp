@@ -598,8 +598,7 @@ void Village::_claimJobSite(ServerNetworkHandler &owner, int64_t id) {
         return;
 
     // a villager having traded only takes its preferred profession's job site
-    const std::string preferred = mob->getEconomy().hasTraded() ? mob->getEconomy().professionFromTable()
-                                                                : std::string();
+    const std::string preferred = mob->getEconomy().hasTraded() ? dweller.getPreferredProfession() : std::string();
     PoiQueue &queue = mUnclaimed[(size_t) PoiType::JobSite];
     std::vector<std::shared_ptr<PoiInstance>> candidates;
     uint32_t totalWeight = 0;
@@ -619,7 +618,9 @@ void Village::_claimJobSite(ServerNetworkHandler &owner, int64_t id) {
         ++it;
     }
 
-    // the queue now holds exactly the candidates: the rolled index works on both
+    if (candidates.empty())
+        return;
+
     int32_t roll = (int32_t) nextInt(totalWeight);
     for (size_t index = 0; index < candidates.size(); ++index) {
         roll -= (int32_t) candidates[index]->mWeight;
@@ -628,7 +629,7 @@ void Village::_claimJobSite(ServerNetworkHandler &owner, int64_t id) {
 
         _claim(owner, id, candidates[index]);
         if (isFull(*candidates[index]))
-            queue.erase(queue.begin() + (std::ptrdiff_t) index);
+            std::erase_if(queue, [&](const auto &waiting) { return waiting.lock() == candidates[index]; });
         return;
     }
 }

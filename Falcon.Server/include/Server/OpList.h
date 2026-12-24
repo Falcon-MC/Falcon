@@ -13,10 +13,11 @@ class OpList {
 public:
     explicit OpList(const std::string &path);
 
-    bool isOp(const std::string &name, const std::string &xuid) const;
+    // by the verified account only: anyone can take a name
+    bool isOp(const std::string &xuid) const;
 
     // the rank of the recorded account, Any when the account is not an operator
-    CommandPermission getLevel(const std::string &name, const std::string &xuid) const;
+    CommandPermission getLevel(const std::string &xuid) const;
 
     std::vector<std::string> getNames() const;
 
@@ -32,8 +33,8 @@ private:
     void _save() const;
 
     struct Entry {
-        std::string xuid;
-        CommandPermission level = CommandPermission::GameDirectors;
+        std::string mXuid;
+        CommandPermission mLevel = CommandPermission::GameDirectors;
     };
 
     std::string mPath;

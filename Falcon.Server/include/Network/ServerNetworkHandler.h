@@ -23,7 +23,6 @@
 #include "Network/PacketSender.h"
 #include "Protocol/Types/CommandOriginData.h"
 #include "Server/AllowList.h"
-#include "Server/Translatable.h"
 #include "Server/BanList.h"
 #include "Server/OpList.h"
 #include "Core/Event/EventBus.h"
@@ -871,10 +870,6 @@ public:
     void broadcastSystemMessage(const std::string &message);
 
     void broadcastTranslation(const std::string &key, const std::vector<std::string> &parameters = {});
-
-    // client-side keys reuse broadcastTranslation's single encoding; server-side keys
-    // group recipients by locale: one translation + one encoding per active language
-    void broadcastTranslated(const Translatable &translatable);
 
     void broadcastWorldTime(World &world);
 

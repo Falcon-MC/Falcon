@@ -374,7 +374,9 @@ void Level::saveLevelDat() {
     mStorage.writeLevelDat(mName, spawn.x, spawn.y, spawn.z, 0, 1, mSeed, mTime, mWorldTick, mBonusChestEnabled,
                            mBonusChestSpawned,
                            (int64_t) (uint32_t) (mWorldStartCount - 1),
-                           mOwner != nullptr && mOwner->getProperties().getGameType() == GameType::Creative);
+                           mLoadedInCreative
+                                   || (mOwner != nullptr
+                                       && mOwner->getProperties().getGameType() == GameType::Creative));
 }
 
 bool Level::attachStorage(Level &overworld) {
@@ -588,6 +590,16 @@ std::vector<Tag> Level::loadBlockEntities(int32_t chunkX, int32_t chunkZ) {
         return std::vector<Tag>();
 
     return mStorage.loadBlockEntities(chunkX, chunkZ);
+}
+
+void Level::finishGeneration() {
+    mPregenActive = false;
+    mPregenKeys.clear();
+    if (mChunkWorker == nullptr || !mChunkWorker->isRunning())
+        return;
+
+    mChunkWorker->discardPendingGeneration();
+    mChunkWorker->waitForSaves();
 }
 
 void Level::closeStorage() {
@@ -1331,33 +1343,33 @@ void Level::_tickPregen() {
 
     // half the generation credits at most, a few starts per tick
     for (int issued = 0; issued < 16;) {
+        if (mPregenRing > mPregenRadius) {
+            mPregenActive = false;
+            return;
+        }
+
         int32_t chunkX = 0;
         int32_t chunkZ = 0;
         pregenPosition(mPregenRing, mPregenIndex, mPregenCenterX, mPregenCenterZ, chunkX, chunkZ);
-
-        // advance first: a resident chunk asks nothing, a refused one is skipped
-        const bool ringDone = ++mPregenIndex >= (mPregenRing == 0 ? 1 : 8 * mPregenRing);
-        if (ringDone) {
-            mPregenIndex = 0;
-            mPregenRing++;
-            if (mPregenRing > mPregenRadius) {
-                mPregenActive = false;
+        const int64_t key = _packChunk(chunkX, chunkZ);
+        if (mPendingChunks.count(key) == 0) {
+            // the workers are full: this chunk again next tick
+            const bool resident = requestChunkAsync(chunkX, chunkZ);
+            const bool requested = mPendingChunks.count(key) != 0;
+            if (!resident && !requested)
                 return;
-            }
+
+            // a resident chunk leaves no request to protect
+            if (requested)
+                mPregenKeys.insert(key);
+            issued++;
         }
 
         mPregenRequested++;
-        const int64_t key = _packChunk(chunkX, chunkZ);
-        if (mPendingChunks.count(key) != 0 || mPregenKeys.count(key) != 0)
-            continue;
-
-        if (!requestChunkAsync(chunkX, chunkZ))
-            return;
-
-        // true: already resident; no request to protect
-        if (mPendingChunks.count(key) != 0)
-            mPregenKeys.insert(key);
-        issued++;
+        if (++mPregenIndex >= (mPregenRing == 0 ? 1 : 8 * mPregenRing)) {
+            mPregenIndex = 0;
+            mPregenRing++;
+        }
     }
 }
 
@@ -1866,7 +1878,7 @@ bool Level::requestChunkAsync(int32_t chunkX, int32_t chunkZ) {
         }
     }
 
-    if (!mChunkWorker->requestLoad(chunkX, chunkZ, parked, false, priority)) {
+    if (!mChunkWorker->requestLoad(chunkX, chunkZ, parked, priority)) {
         mPendingChunks.erase(key);
         if (parkedCount != 0)
             pending->second.swap(parked);

@@ -484,8 +484,16 @@ void ServerNetworkHandler::_syncActorIndexPositions() {
     }
     if (mActorIndexWalks > 0)
         return;
-    for (auto &entry: mActors)
-        _syncActorIndexEntry(*entry.second);
+    // the flag and the size of an actor change after its spawn: a mob gets them on its first tick, or grows
+    mActorIndexWidestBox = 0.0f;
+    mCollidableActors.clear();
+    for (auto &entry: mActors) {
+        ServerActor &actor = *entry.second;
+        _syncActorIndexEntry(actor);
+        if (actor.getFlags().get(ActorFlag::Collidable))
+            mCollidableActors.push_back(&actor);
+        mActorIndexWidestBox = std::max(mActorIndexWidestBox, actor.getSize().mWidth * 0.5f);
+    }
 }
 
 void ServerNetworkHandler::_resolvePendingRides() {

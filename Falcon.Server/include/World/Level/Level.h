@@ -488,11 +488,14 @@ public:
 
     bool requestChunkAsync(int32_t chunkX, int32_t chunkZ);
 
-    // /pregen: walks a spiral out of the centre, loading each chunk through the normal backpressure but
-    // only while no player is waiting for one; chunks land in the map and are saved by the unload pass
+    // /pregen: walks a spiral out of the centre, a few chunks a tick and only while no player waits for one; a
+    // chunk lands in the map and is saved by the unload pass
     bool startPregen(int32_t centerChunkX, int32_t centerChunkZ, int32_t radius);
 
     void stopPregen();
+
+    // ends every generation queued or running: the workers only save from here on
+    void finishGeneration();
 
     bool isPregenActive() const {
         return mPregenActive;
@@ -506,11 +509,6 @@ public:
     uint32_t getPregenTotal() const {
         return mPregenTotal;
     }
-
-private:
-    void _tickPregen();
-
-public:
 
     std::future<std::vector<Vector3i>> requestSavedPortals(const Vector3i &origin,
                                                           std::vector<std::pair<int32_t, int32_t>> columns);
@@ -744,6 +742,8 @@ private:
 
     void _tickNeighborChanges();
 
+    void _tickPregen();
+
     // sky columns relit once at the end of a liquid tick instead of once a write
     void _flushLightBatch();
 
@@ -794,7 +794,7 @@ private:
     bool mHasDefaultSpawnPosition = false;
     bool mBonusChestEnabled = false;
     bool mBonusChestSpawned = false;
-    // the world was last saved while the server ran in creative; the client then hides its achievements
+    // stays set once the world ran in creative; the client then hides its achievements
     bool mLoadedInCreative = false;
     bool mEducationFeaturesEnabled = false;
     int32_t mEducationOffer = 0;

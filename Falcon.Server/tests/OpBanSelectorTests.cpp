@@ -70,12 +70,12 @@ namespace {
         OpCommand op(owner);
         require(run(op, {"@a"}) == "commands.op.success|Steve", "op @a did not report Steve");
         require(player.isOp(), "op @a did not op the online player");
-        require(owner.getOpList().isOp("Steve", "1000"), "op @a did not keep Steve in the op list");
+        require(owner.getOpList().isOp("1000"), "op @a did not keep Steve in the op list");
         require(owner.getOpList().getNames() == std::vector<std::string>{"steve"}, "op @a kept a player named \"@a\"");
 
         DeopCommand deop(owner);
         require(run(deop, {"@a"}) == "commands.deop.success|Steve", "deop @a did not report Steve");
-        require(!player.isOp() && !owner.getOpList().isOp("Steve", "1000"), "deop @a left Steve an operator");
+        require(!player.isOp() && !owner.getOpList().isOp("1000"), "deop @a left Steve an operator");
 
         // a selector matching nobody changes nothing
         require(run(op, {"@e[type=cow]"}) == "commands.generic.noTargetMatch", "op of nobody did not say so");
@@ -94,7 +94,7 @@ namespace {
                 "the console did not grant transient operator permission");
         require(run(deop, {"Steve"}) == "commands.deop.success|Steve" && !player.isOp(),
                 "the console did not revoke transient operator permission");
-        require(owner.getOpList().isOp("Steve", "1000"), "modifying a transient grant changed the account's rank");
+        require(owner.getOpList().isOp("1000"), "modifying a transient grant changed the account's rank");
         owner.getOpList().removeOp("Steve", "1000");
     }
 

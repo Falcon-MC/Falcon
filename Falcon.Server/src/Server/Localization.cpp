@@ -5,7 +5,6 @@
 #include "LanguageFiles.h"
 #include "Scripting/BehaviorPackManager.h"
 #include "Server/ServerPaths.h"
-#include "Server/Translatable.h"
 
 #include <algorithm>
 #include <cctype>
@@ -13,6 +12,8 @@
 #include <iterator>
 
 namespace {
+    constexpr size_t MAX_RESOLVED_LOCALES = 256;
+
     std::string trim(const std::string &value) {
         size_t start = 0;
         size_t end = value.size();
@@ -59,7 +60,7 @@ Localization::Localization() {
 
     for (size_t index = 0; index < std::size(FalconLanguageData::kLanguages); ++index) {
         const FalconLanguageData::EmbeddedLanguage &language = FalconLanguageData::kLanguages[index];
-        mLocaleIds.emplace(language.mLocale, (LocaleId) index);
+        mLocaleIds.emplace(normalizeLocale(language.mLocale), (LocaleId) index);
         mLocaleNames.push_back(language.mLocale);
         mEmbeddedSource[index] = (int32_t) index;
     }
@@ -111,14 +112,6 @@ void Localization::_mergeContent(LocaleEntries &target, const std::string &local
     Entries &entries = target[locale];
     for (auto &[key, value]: _parse(content))
         entries.insert_or_assign(key, std::move(value));
-}
-
-void Localization::registerSource(const uint32_t namespaceId, const std::string &locale, const std::string &content) {
-    _mergeContent(mPluginSources[namespaceId], normalizeLocale(locale), content);
-}
-
-void Localization::unregisterSource(const uint32_t namespaceId) {
-    mPluginSources.erase(namespaceId);
 }
 
 void Localization::setServerLocale(const std::string &locale) {
@@ -180,7 +173,9 @@ Localization::LocaleId Localization::resolveLocale(const std::string_view locale
     if (resolved == kInvalidLocale)
         resolved = resolveLocale(DEFAULT_LOCALE);
 
-    mResolvedLocales.emplace(std::string(locale), resolved);
+    // the string comes from the client: only as many as a server could ever need are kept
+    if (mResolvedLocales.size() < MAX_RESOLVED_LOCALES)
+        mResolvedLocales.emplace(std::string(locale), resolved);
     return resolved;
 }
 
@@ -211,7 +206,7 @@ const std::vector<Localization::LocaleId> &Localization::fallbackChain(const Loc
         }
     }
 
-    if (const auto english = mLocaleIds.find(DEFAULT_LOCALE); english != mLocaleIds.end() && english->second != id
+    if (const auto english = mLocaleIds.find(normalizeLocale(DEFAULT_LOCALE)); english != mLocaleIds.end() && english->second != id
         && std::find(built->begin(), built->end(), english->second) == built->end())
         built->push_back(english->second);
 
@@ -258,42 +253,6 @@ std::string Localization::translate(const std::string &locale, const std::string
     return translate(resolveLocale(locale), key, views);
 }
 
-std::string Localization::resolveTranslatable(const Translatable &translatable, const LocaleId locale) const {
-    return _resolveTranslatable(translatable, locale, 0);
-}
-
-std::vector<std::string> Localization::clientParameters(const Translatable &translatable, const LocaleId locale) const {
-    std::vector<std::string> parameters;
-    parameters.reserve(translatable.mParams.size());
-    for (const TranslatableParam &param: translatable.mParams) {
-        if (param.mNested == nullptr)
-            parameters.push_back(param.mText);
-        else if (param.mNested->mClientSide)
-            parameters.push_back("%" + param.mNested->mKey);
-        else
-            parameters.push_back(resolveTranslatable(*param.mNested, locale));
-    }
-    return parameters;
-}
-
-std::string Localization::_resolveTranslatable(const Translatable &translatable, const LocaleId locale,
-                                                const int depth) const {
-    // cyclic keys must not hang the tick; the game caps nested translations the same way
-    if (depth > 8)
-        return translatable.mKey;
-
-    std::vector<std::string> storage;
-    std::vector<std::string_view> parameters;
-    storage.reserve(translatable.mParams.size());
-    parameters.reserve(translatable.mParams.size());
-    for (const TranslatableParam &param: translatable.mParams) {
-        storage.push_back(param.mNested == nullptr ? param.mText : _resolveTranslatable(*param.mNested, locale, depth + 1));
-        parameters.push_back(storage.back());
-    }
-
-    return translate(locale, translatable.mKey, parameters);
-}
-
 std::string Localization::_inlineKey(const LocaleId locale, const std::string_view text, const size_t start,
                                      size_t &end) const {
     end = start;
@@ -316,8 +275,8 @@ std::string Localization::_inlineKey(const LocaleId locale, const std::string_vi
 
 const std::string *Localization::_findText(const LocaleId id, const std::string_view key) const {
     for (const LocaleId candidate: fallbackChain(id)) {
-        // the disk/pack/plugin maps are keyed by the normalized locale, the registry keeps the canonical case
-        const std::string &name = normalizeLocale(localeName(candidate));
+        // the disk and pack texts are kept by normalized locale, the registry keeps the canonical case
+        const std::string name = normalizeLocale(localeName(candidate));
 
         if (const auto disk = mDiskLanguages.find(name); disk != mDiskLanguages.end()) {
             if (const auto text = disk->second.find(key); text != disk->second.end())
@@ -329,13 +288,6 @@ const std::string *Localization::_findText(const LocaleId id, const std::string_
                 return &text->second;
         }
 
-        for (const auto &[namespaceId, entries]: mPluginSources) {
-            if (const auto plugin = entries.find(name); plugin != entries.end()) {
-                if (const auto text = plugin->second.find(key); text != plugin->second.end())
-                    return &text->second;
-            }
-        }
-
         if (const Entries *embedded = _embeddedEntries(candidate); embedded != nullptr) {
             if (const auto text = embedded->find(key); text != embedded->end())
                 return &text->second;
@@ -343,10 +295,6 @@ const std::string *Localization::_findText(const LocaleId id, const std::string_
     }
 
     return nullptr;
-}
-
-const std::string *Localization::_findText(const std::string &locale, const std::string &key) const {
-    return _findText(resolveLocale(locale), key);
 }
 
 Localization::Entries Localization::_parse(const std::string &content) {

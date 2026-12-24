@@ -44,6 +44,11 @@ public:
 
     void _setContainerItem(int slot, ItemStack item) override;
 
+    // each half has its own view of the pair: what changes through one shows through the other
+    uint64_t getRevision() const override {
+        return mLeft.getRevision() + mRight.getRevision();
+    }
+
     bool wraps(const ChestInventory &left, const ChestInventory &right) const {
         return &mLeft == &left && &mRight == &right;
     }

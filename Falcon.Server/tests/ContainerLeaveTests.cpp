@@ -307,18 +307,13 @@ namespace {
             return false;
         });
 
-        // the tick's two passes: every viewer flushes while the flag is still up, then it clears once
-        require(chest.getContainer()->isDirty(), "the hopper write did not mark the chest dirty");
-        first.getInventoryManager().flushDirtyContainer();
-        require(chest.getContainer()->isDirty(), "the first viewer's flush cleared the shared flag");
-        second.getInventoryManager().flushDirtyContainer();
+        // each viewer knows by itself what it was last told
+        first.getInventoryManager().flushOpenContainer();
+        second.getInventoryManager().flushOpenContainer();
         require(syncs == 2, "a viewer of the shared chest missed the hopper's slot change");
-        first.getInventoryManager().clearDirtyContainer();
-        second.getInventoryManager().clearDirtyContainer();
-        require(!chest.getContainer()->isDirty(), "clearing the viewers left the chest dirty");
-        first.getInventoryManager().flushDirtyContainer();
-        second.getInventoryManager().flushDirtyContainer();
-        require(syncs == 2, "a clean chest was synced again");
+        first.getInventoryManager().flushOpenContainer();
+        second.getInventoryManager().flushOpenContainer();
+        require(syncs == 2, "a chest that did not change was synced again");
         owner.getNetworkHandler().setOutboundFilter(nullptr);
 
         first.getInventoryManager().closeAllWindows();
@@ -439,9 +434,6 @@ namespace {
             chestRefreshed = false;
             owner.getNetworkHandler().setOutboundFilter(capture);
             InventoryHandler::handleItemStackRequest(owner, id, player, request);
-            // container sync is batched at the end of the tick: flush then clear, like the tick does
-            player.getInventoryManager().flushDirtyContainer();
-            player.getInventoryManager().clearDirtyContainer();
             owner.getNetworkHandler().setOutboundFilter(nullptr);
         };
         send();

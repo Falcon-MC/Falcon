@@ -29,10 +29,8 @@ struct MerchantOffer {
         return mMaxUses >= 0 && mUses >= mMaxUses;
     }
 
-    // cure discounts are the villager's, already clamped; heroAmplifier counts only with hero;
-    // gossipDiscount is already scaled by this offer's own price multiplier
-    void updatePrice(int32_t lowCureDiscount, int32_t highCureDiscount, bool hero, int32_t heroAmplifier,
-                     int32_t gossipDiscount = 0);
+    // cure discounts are the villager's, already clamped; heroAmplifier counts only with hero
+    void updatePrice(int32_t lowCureDiscount, int32_t highCureDiscount, bool hero, int32_t heroAmplifier);
 
     // demand grows with the uses past half the maximum, then every use comes back
     void resupply();

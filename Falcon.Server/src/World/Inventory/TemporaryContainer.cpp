@@ -67,15 +67,14 @@ std::vector<ItemStack> TemporaryContainer::take(PlayerInventory &inventory, Cont
 
 std::vector<ItemStack> TemporaryContainer::takeAll(PlayerInventory &inventory, Scope scope) {
     std::vector<ItemStack> taken;
-    const auto takeGrid = [&taken, &inventory](const std::vector<ItemStack> &grid) {
-        for (const ItemStack &item: grid) {
-            if (!item.isAir())
-                taken.push_back(item);
-        }
-    };
-
-    takeGrid(inventory.getCraftingContents());
-    takeGrid(inventory.getCraftingTableContents());
+    for (int slot = 0; slot < PlayerInventory::CRAFTING_SIZE; ++slot) {
+        collect(inventory.getCraftingItem(slot), taken);
+        inventory.setCraftingItem(slot, ItemStack::air());
+    }
+    for (int slot = 0; slot < PlayerInventory::CRAFTING_TABLE_SIZE; ++slot) {
+        collect(inventory.getCraftingTableItem(slot), taken);
+        inventory.setCraftingTableItem(slot, ItemStack::air());
+    }
     for (const ContainerType type:
          {ContainerType::Anvil, ContainerType::Cartography, ContainerType::CompoundCreator,
           ContainerType::ElementConstructor, ContainerType::MaterialReducer, ContainerType::Grindstone,

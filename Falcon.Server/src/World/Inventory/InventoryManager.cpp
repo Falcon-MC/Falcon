@@ -208,6 +208,10 @@ void InventoryManager::_sendContentPackets(int containerId, const Container &con
     content.mContainerNameData.mContainer = ContainerSlotType::AnvilInput;
     content.mStorageItem = ItemStack::air();
     mSender->sendPacketTo(mPlayer->getNetworkIdentifier(), content);
+    if (mWindowKind == WindowKind::BlockContainer && containerId == mWindowId) {
+        mSyncedContainer = &container;
+        mSyncedRevision = container.getRevision();
+    }
 }
 
 void InventoryManager::_sendContentPackets(int containerId, InventoryId inventory) {
@@ -1374,40 +1378,36 @@ void InventoryManager::clearEnchantOptions() {
     mEnchantInputTag = Tag();
 }
 
-void InventoryManager::flushDirtyContainer() {
+void InventoryManager::flushOpenContainer() {
+    if ((mVirtualContainer != nullptr || mWindowKind == WindowKind::BlockContainer) && !isOpenContainerSynced())
+        sendOpenContainer();
+}
+
+void InventoryManager::sendOpenContainer() {
     if (mPlayer == nullptr || mSender == nullptr)
         return;
 
     if (mVirtualContainer != nullptr) {
-        if (!mVirtualClosing && mVirtualContainer->isDirty())
-            refreshVirtualContainer();
+        refreshVirtualContainer();
         return;
     }
 
+    // the block window, the plugin window and the entity window alike
     if (mWindowKind != WindowKind::BlockContainer)
         return;
-
-    // covers the block position window, the plugin window and the entity window alike
-    Container *container = getContainer();
-    if (container != nullptr && container->isDirty())
+    if (const Container *container = getContainer())
         _sendContentPackets(mWindowId, *container);
 }
 
-void InventoryManager::clearDirtyContainer() {
-    if (mPlayer == nullptr)
-        return;
+bool InventoryManager::isOpenContainerSynced() {
+    const Container *container = getContainer();
+    return container == nullptr
+           || (container == mSyncedContainer && container->getRevision() == mSyncedRevision);
+}
 
-    if (mVirtualContainer != nullptr) {
-        if (!mVirtualClosing)
-            mVirtualContainer->clearDirty();
-        return;
-    }
-
-    if (mWindowKind != WindowKind::BlockContainer)
-        return;
-
-    if (Container *container = getContainer())
-        container->clearDirty();
+void InventoryManager::markOpenContainerSynced() {
+    mSyncedContainer = getContainer();
+    mSyncedRevision = mSyncedContainer == nullptr ? 0 : mSyncedContainer->getRevision();
 }
 
 Container *InventoryManager::getContainer() {
@@ -1637,6 +1637,7 @@ VirtualContainerOpenResult InventoryManager::openVirtualContainer(
     for (int slot = 0; slot < mVirtualContainer->getContainerSize(); ++slot)
         open.mSlots.push_back(mVirtualContainer->getContainerItem(slot));
     mSender->sendPacketTo(mPlayer->getNetworkIdentifier(), open);
+    markOpenContainerSynced();
     return VirtualContainerOpenResult::Opened;
 }
 
@@ -1681,6 +1682,7 @@ void InventoryManager::refreshVirtualContainer() {
     content.mContainerNameData.mContainer = ContainerSlotType::VirtualContainer;
     content.mStorageItem = ItemStack::air();
     mSender->sendPacketTo(mPlayer->getNetworkIdentifier(), content);
+    markOpenContainerSynced();
 }
 
 void InventoryManager::_finishVirtualContainer(VirtualContainerCloseReason reason) {

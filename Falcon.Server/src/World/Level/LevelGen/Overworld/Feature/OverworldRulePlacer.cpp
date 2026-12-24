@@ -4297,7 +4297,7 @@ namespace {
                                                               {pos.x, pos.y, pos.z + 1},
                                                               {pos.x - 1, pos.y, pos.z},
                                                               {pos.x + 1, pos.y, pos.z}};
-            const auto sideMatches = [&](const std::array<int32_t, 3> &side) {
+            const auto directionMatches = [&](const std::array<int32_t, 3> &side) {
                 if (side[2] == pos.z - 1)
                     return matches(feature.mAttachNorth, side[0], side[1], side[2]);
                 if (side[2] == pos.z + 1)
@@ -4306,20 +4306,16 @@ namespace {
                     return matches(feature.mAttachWest, side[0], side[1], side[2]);
                 return matches(feature.mAttachEast, side[0], side[1], side[2]);
             };
-            if (feature.mMinSidesAttach >= 0) {
-                int32_t attached = 0;
-                for (const auto &side: SIDES) {
-                    if (sideMatches(side))
-                        attached++;
-                }
-                if (attached < feature.mMinSidesAttach)
+            // every direction named on its own must match; of the sides rule, min_sides_must_attach of them
+            int32_t attached = 0;
+            for (const auto &side: SIDES) {
+                if (!directionMatches(side))
                     return false;
-            } else {
-                for (const auto &side: SIDES) {
-                    if (!sideMatches(side) || !matches(feature.mAttachSides, side[0], side[1], side[2]))
-                        return false;
-                }
+                if (matches(feature.mAttachSides, side[0], side[1], side[2]))
+                    attached++;
             }
+            if (attached < (feature.mMinSidesAttach >= 0 ? feature.mMinSidesAttach : (int32_t) SIDES.size()))
+                return false;
             const std::array<int32_t, 3> ALL[6]{{pos.x, pos.y + 1, pos.z}, {pos.x, pos.y - 1, pos.z},
                                                 {pos.x, pos.y, pos.z - 1}, {pos.x, pos.y, pos.z + 1},
                                                 {pos.x - 1, pos.y, pos.z}, {pos.x + 1, pos.y, pos.z}};
@@ -4373,7 +4369,8 @@ namespace {
         if (feature.mType == Type::Multiface)
             return OverworldRulePlacer::placeMultiface(blocks, *feature.mMultiface, pos.x, pos.y, pos.z, random);
         if (feature.mType == Type::VegetationPatch)
-            return OverworldRulePlacer::placeVegetationPatch(blocks, *feature.mPatch, pos.x, pos.y, pos.z, random);
+            return OverworldRulePlacer::placeVegetationPatch(blocks, *feature.mPatch, pos.x, pos.y, pos.z, random,
+                                                             placements, depth + 1);
         if (feature.mType == Type::GrowingPlant)
             return OverworldRulePlacer::placeGrowingPlant(blocks, *feature.mPlant, pos.x, pos.y, pos.z, random);
         if (feature.mType == Type::Search) {
@@ -4426,19 +4423,16 @@ namespace {
                 variables.setWorld(axis, origin[axis]);
             bool placed = false;
             for (const auto &[child, condition]: feature.mConditions) {
-                if (condition != nullptr && condition->evaluate(variables) == 0.0f) {
-                    if (feature.mEarlyOut == "condition_success")
-                        return false;
+                if (condition != nullptr && condition->evaluate(variables) == 0.0f)
                     continue;
-                }
                 Vector3i next = pos;
-                if (placePackFeature(blocks, child, next, random, placements, depth + 1)) {
+                const bool success = placePackFeature(blocks, child, next, random, placements, depth + 1);
+                if (success) {
                     pos = next;
                     placed = true;
                 }
-                if (feature.mEarlyOut == "placement_success")
-                    return placed;
-                if (feature.mEarlyOut == "condition_success")
+                // the list ends on the first condition that passed, or on the first feature placed
+                if (feature.mEarlyOut == "condition_success" || (success && feature.mEarlyOut == "placement_success"))
                     return placed;
             }
             return placed;
@@ -4591,6 +4585,8 @@ void OverworldRulePlacer::loadPacks(const std::vector<BehaviorPack> &packs) {
             names.push_back(child.first);
         for (const auto &entry: feature.mConditions)
             names.push_back(entry.first);
+        if (feature.mPatch != nullptr && feature.mPatch->mPackVegetationFeatureName != nullptr)
+            names.push_back(*feature.mPatch->mPackVegetationFeatureName);
         return names;
     };
     bool dropped = true;
@@ -4675,8 +4671,9 @@ bool OverworldRulePlacer::placeMultiface(BlockManager &blocks, const MultifaceDe
 }
 
 bool OverworldRulePlacer::placeVegetationPatch(BlockManager &blocks, const VegetationPatchDefinition &patch, int32_t x,
-                                               int32_t y, int32_t z, std::mt19937 &random) {
-    return _placeVegetationPatch(blocks, patch, x, y, z, random);
+                                               int32_t y, int32_t z, std::mt19937 &random, int32_t &placements,
+                                               int32_t depth) {
+    return _placeVegetationPatch(blocks, patch, x, y, z, random, placements, depth);
 }
 
 bool OverworldRulePlacer::placeGrowingPlant(BlockManager &blocks, const GrowingPlantDefinition &plant, int32_t x,
@@ -5268,8 +5265,10 @@ bool OverworldRulePlacer::_place(BlockManager &blocks, const Placed &placed, int
         return _placeMushroom(blocks, placed.mMushroom, x, y, z);
     if (placed.mThreshold != nullptr)
         return _placeThreshold(blocks, *placed.mThreshold, x, y, z, random);
-    if (placed.mVegetationPatch != nullptr)
-        return _placeVegetationPatch(blocks, *placed.mVegetationPatch, x, y, z, random);
+    if (placed.mVegetationPatch != nullptr) {
+        int32_t placements = MAX_PACK_PLACEMENTS;
+        return _placeVegetationPatch(blocks, *placed.mVegetationPatch, x, y, z, random, placements, 0);
+    }
     if (placed.mGrowingPlant != nullptr)
         return _placeGrowingPlant(blocks, *placed.mGrowingPlant, x, y, z, random);
     if (placed.mSequence != nullptr)
@@ -6075,7 +6074,8 @@ bool OverworldRulePlacer::_snapAlong(BlockManager &blocks, const SnapOptions &sn
 }
 
 bool OverworldRulePlacer::_placeVegetationPatch(BlockManager &blocks, const VegetationPatchDefinition &patch, int32_t x,
-                                                int32_t y, int32_t z, std::mt19937 &random) {
+                                                int32_t y, int32_t z, std::mt19937 &random, int32_t &placements,
+                                                int32_t depth) {
     // two radii, then a disk of columns, corners dropped and edges kept by chance; each column
     // snaps to its own floor and the ground is laid there before any vegetation draws
     const int32_t radiusRange = patch.mRadiusMax - patch.mRadiusMin;
@@ -6200,9 +6200,8 @@ bool OverworldRulePlacer::_placeVegetationPatch(BlockManager &blocks, const Vege
                 continue;
             }
             if (patch.mPackVegetationFeatureName) {
-                int32_t budget = MAX_PACK_PLACEMENTS;
                 Vector3i at(vx, vy, vz);
-                placePackFeature(blocks, *patch.mPackVegetationFeatureName, at, random, budget);
+                placePackFeature(blocks, *patch.mPackVegetationFeatureName, at, random, placements, depth);
                 continue;
             }
             if (patch.mVegetation.empty() && patch.mPackVegetation.empty())
@@ -6812,7 +6811,7 @@ bool OverworldRulePlacer::_placeGeode(BlockManager &blocks, const GeodeDefinitio
     // a bud on the first open face, up, down, north, south, west then east
     static const int32_t FACES[6][3] = {{0, 1, 0}, {0, -1, 0}, {0, 0, -1}, {0, 0, 1}, {-1, 0, 0}, {1, 0, 0}};
     static const char *const FACE_NAMES[6] = {"up", "down", "north", "south", "west", "east"};
-    if (geode.mInnerPlacements.empty())
+    if (geode.mInnerPlacements.empty() && geode.mPackInnerPlacements.empty())
         return placed;
 
     for (const std::array<int32_t, 3> &position: potentials) {

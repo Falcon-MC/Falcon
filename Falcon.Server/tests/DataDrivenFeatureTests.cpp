@@ -305,6 +305,91 @@ namespace {
         })";
         writeRule(pack, "cond", "cond", "before_sky_pass", 12, "query.heightmap(variable.worldx, variable.worldz)");
 
+        // condition_success skips what fails and ends on the first condition that passes
+        for (const auto &[name, block]: {std::pair<std::string, std::string>{"never", "purple_wool"},
+                                         std::pair<std::string, std::string>{"passed", "purpur_block"},
+                                         std::pair<std::string, std::string>{"behind", "pink_wool"}}) {
+            std::ofstream(pack / "features" / (name + ".json")) << R"({
+                "format_version": "1.21.20",
+                "minecraft:single_block_feature": {
+                    "description": {"identifier": "example:)" << name << R"("},
+                    "places_block": "minecraft:)" << block << R"("
+                }
+            })";
+        }
+        std::ofstream(pack / "features" / "cond_first.json") << R"({
+            "format_version": "1.26.50",
+            "minecraft:conditional_list": {
+                "description": {"identifier": "example:cond_first"},
+                "early_out_scheme": "condition_success",
+                "conditional_features": [
+                    {"places_feature": "example:never", "condition": "0"},
+                    {"places_feature": "example:passed", "condition": "1"},
+                    {"places_feature": "example:behind", "condition": "1"}
+                ]
+            }
+        })";
+        writeRule(pack, "cond_first", "cond_first", "final_pass", 1, "300");
+
+        // one side of bedrock asked, none in the sky: not placed
+        std::ofstream(pack / "features" / "sided.json") << R"({
+            "format_version": "1.21.40",
+            "minecraft:single_block_feature": {
+                "description": {"identifier": "example:sided"},
+                "places_block": "minecraft:cyan_wool",
+                "may_attach_to": {"min_sides_must_attach": 1, "sides": ["minecraft:bedrock"]}
+            }
+        })";
+        writeRule(pack, "sided", "sided", "final_pass", 2, "300");
+
+        // a patch whose vegetation is the patch itself
+        std::ofstream(pack / "features" / "loop_patch.json") << R"({
+            "format_version": "1.21.20",
+            "minecraft:vegetation_patch_feature": {
+                "description": {"identifier": "example:loop_patch"},
+                "replaceable_blocks": ["minecraft:grass_block", "minecraft:dirt", "minecraft:stone", "minecraft:sand",
+                                 "minecraft:gravel", "minecraft:netherite_block"],
+                "ground_block": "minecraft:netherite_block",
+                "vegetation_feature": "example:loop_patch",
+                "surface": "floor",
+                "depth": {"range_min": 1, "range_max": 2},
+                "horizontal_radius": {"range_min": 2, "range_max": 3},
+                "extra_edge_column_chance": 0.5,
+                "vertical_range": 10,
+                "vegetation_chance": 1.0
+            }
+        })";
+        writeRule(pack, "loop_patch", "loop_patch", "final_pass", 8,
+                  "query.heightmap(variable.worldx, variable.worldz)");
+
+        // a geode with buds on the inside
+        std::ofstream(pack / "features" / "budding.json") << R"({
+            "format_version": "1.21.20",
+            "minecraft:geode_feature": {
+                "description": {"identifier": "example:budding"},
+                "filler": "minecraft:air",
+                "inner_layer": "minecraft:red_wool",
+                "alternate_inner_layer": "minecraft:red_wool",
+                "middle_layer": "minecraft:orange_wool",
+                "outer_layer": "minecraft:yellow_wool",
+                "inner_placements": ["minecraft:large_amethyst_bud"],
+                "use_potential_placements_chance": 1.0,
+                "use_alternate_layer0_chance": 0.0,
+                "placements_require_layer0_alternate": false,
+                "invalid_blocks_threshold": 64,
+                "min_outer_wall_distance": 4,
+                "max_outer_wall_distance": 7,
+                "min_distribution_points": 3,
+                "max_distribution_points": 5,
+                "min_point_offset": 1,
+                "max_point_offset": 3,
+                "max_radius": 6,
+                "crack_point_offset": 2.0,
+                "noise_multiplier": 0.025
+            }
+        })";
+        writeRule(pack, "budding", "budding", "underground_pass", 8, "-20");
+
         // multipart_block_column: a base, a frustum and the tip on top
         std::ofstream(pack / "features" / "column.json") << R"({
             "format_version": "1.13.0",
@@ -506,6 +591,13 @@ int main() {
         require(chunkContains(chunk, "minecraft:diamond_ore") || chunkContains(chunk, "minecraft:gold_ore"),
                 "the weighted random picked neither ore");
         require(chunkContains(chunk, "minecraft:melon"), "the conditional list did not place its first entry");
+        require(!chunkContains(chunk, "minecraft:purple_wool") && chunkContains(chunk, "minecraft:purpur_block")
+                        && !chunkContains(chunk, "minecraft:pink_wool"),
+                "condition_success did not end on the first condition that passed");
+        require(!chunkContains(chunk, "minecraft:cyan_wool"), "a block with no side to attach to was placed");
+        require(!chunkContains(chunk, "minecraft:netherite_block"), "a patch growing on itself was not dropped");
+        require(chunkContains(chunk, "minecraft:red_wool") && chunkContains(chunk, "minecraft:large_amethyst_bud"),
+                "the geode did not place its inner blocks");
         require(chunkContains(chunk, "minecraft:glowstone"), "the block column did not place its tip");
         require(chunkContains(chunk, "minecraft:hay_block"), "the denylisted single block was not placed");
         require(!chunkContains(chunk, "minecraft:lime_wool"),

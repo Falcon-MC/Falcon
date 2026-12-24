@@ -311,12 +311,6 @@ void ServerNetworkHandler::changePlayerLevel(ServerPlayer &player, Level &destin
     const DimensionType dimension = destinationLevel.getDimensionType();
     const bool sameDimension = player.getDimension() == dimension;
     const bool otherWorld = player.getWorldId() != destinationLevel.getWorldId();
-    if (!sameDimension) {
-        if (dimension == DimensionType::Nether)
-            player.awardAchievement("intoTheNether");
-        else if (dimension == DimensionType::TheEnd)
-            player.awardAchievement("theEndQuestion");
-    }
 
     Vector3f destination = position;
     EventSignal<PlayerLevelChangeBeforeEvent> &changeDimension = mEventBus.before().mPlayerChangeDimension;

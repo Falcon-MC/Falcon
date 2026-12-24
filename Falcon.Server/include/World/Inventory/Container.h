@@ -3,6 +3,9 @@
 #include "Protocol/Types/ItemStack.h"
 #include "Protocol/Types/ContainerSlotType.h"
 
+#include <cstdint>
+#include <utility>
+
 class Container {
 public:
     virtual ~Container() = default;
@@ -29,18 +32,15 @@ public:
 
     virtual const ItemStack &getContainerItem(int slot) const = 0;
 
-    // every mutation funnels through here so the dirty flag can drive the end-of-tick viewer sync
+    // every change goes through here: the count tells each player whether the content they were sent is behind
     void setContainerItem(int slot, ItemStack item) {
-        _setContainerItem(slot, item);
-        mDirty = true;
+        _setContainerItem(slot, std::move(item));
+        ++mRevision;
     }
 
-    bool isDirty() const {
-        return mDirty;
-    }
-
-    void clearDirty() {
-        mDirty = false;
+    // moves on with every change
+    virtual uint64_t getRevision() const {
+        return mRevision;
     }
 
     virtual bool canHold(const ItemStack &item) const {
@@ -79,5 +79,5 @@ protected:
     virtual void _setContainerItem(int slot, ItemStack item) = 0;
 
 private:
-    bool mDirty = false;
+    uint64_t mRevision = 0;
 };

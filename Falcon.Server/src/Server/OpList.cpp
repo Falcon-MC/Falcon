@@ -63,35 +63,30 @@ void OpList::reload() {
         Entry entry;
         if (separator != std::string::npos) {
             const size_t levelStart = line.find('\t', separator + 1);
-            entry.xuid = levelStart == std::string::npos
+            entry.mXuid = levelStart == std::string::npos
                                  ? line.substr(separator + 1)
                                  : line.substr(separator + 1, levelStart - separator - 1);
             if (levelStart != std::string::npos) {
                 const CommandPermission parsed = opLevelFromName(StringUtil::toLowerCase(
                         line.substr(levelStart + 1))).value_or(CommandPermission::GameDirectors);
-                entry.level = parsed;
+                entry.mLevel = parsed;
             }
         }
         mEntries[name] = entry;
     }
 }
 
-CommandPermission OpList::getLevel(const std::string &name, const std::string &xuid) const {
-    if (!xuid.empty()) {
-        const auto found = std::find_if(mEntries.begin(), mEntries.end(),
-                                        [&xuid](const auto &entry) { return entry.second.xuid == xuid; });
-        return found == mEntries.end() ? CommandPermission::Any : found->second.level;
-    }
+CommandPermission OpList::getLevel(const std::string &xuid) const {
+    if (xuid.empty())
+        return CommandPermission::Any;
 
-    // no xuid (offline account): the name can be borrowed, so only entries recorded without one match
-    const auto found = mEntries.find(StringUtil::toLowerCase(name));
-    return found == mEntries.end() || !found->second.xuid.empty()
-                   ? CommandPermission::Any
-                   : found->second.level;
+    const auto found = std::find_if(mEntries.begin(), mEntries.end(),
+                                    [&xuid](const auto &entry) { return entry.second.mXuid == xuid; });
+    return found == mEntries.end() ? CommandPermission::Any : found->second.mLevel;
 }
 
-bool OpList::isOp(const std::string &name, const std::string &xuid) const {
-    return getLevel(name, xuid) != CommandPermission::Any;
+bool OpList::isOp(const std::string &xuid) const {
+    return getLevel(xuid) != CommandPermission::Any;
 }
 
 std::vector<std::string> OpList::getNames() const {
@@ -105,12 +100,12 @@ std::vector<std::string> OpList::getNames() const {
 }
 
 void OpList::addOp(const std::string &name, const std::string &xuid, CommandPermission level) {
+    if (xuid.empty())
+        return;
+
     const std::string lowered = StringUtil::toLowerCase(name);
-    // the name is on record under a verified account: a rankless grant must not overwrite it
     const auto found = mEntries.find(lowered);
-    // the name is on record under a verified account: a rankless grant must not overwrite it
-    if (found != mEntries.end() && (found->second.xuid != xuid && !found->second.xuid.empty()
-                                    || (found->second.xuid == xuid && found->second.level == level)))
+    if (found != mEntries.end() && found->second.mXuid == xuid && found->second.mLevel == level)
         return;
 
     mEntries[lowered] = {xuid, level};
@@ -120,7 +115,7 @@ void OpList::addOp(const std::string &name, const std::string &xuid, CommandPerm
 void OpList::removeOp(const std::string &name, const std::string &xuid) {
     const std::string lowered = StringUtil::toLowerCase(name);
     if (std::erase_if(mEntries, [&](const auto &entry) {
-            return xuid.empty() ? entry.first == lowered : entry.second.xuid == xuid;
+            return xuid.empty() ? entry.first == lowered : entry.second.mXuid == xuid;
         }) != 0)
         _save();
 }
@@ -132,11 +127,13 @@ void OpList::_save() const {
 
     for (const auto &entry: mEntries) {
         file << entry.first;
-        if (!entry.second.xuid.empty())
-            file << '\t' << entry.second.xuid;
-        const std::optional<std::string> level = opLevelName(entry.second.level);
+        const std::optional<std::string> level = opLevelName(entry.second.mLevel);
         // gamedirectors is the file default: keep the historical two-column lines when it holds
-        if (level && entry.second.level != CommandPermission::GameDirectors)
+        const bool ranked = level && entry.second.mLevel != CommandPermission::GameDirectors;
+        // the rank is the third column: the xuid keeps its own, even empty
+        if (ranked || !entry.second.mXuid.empty())
+            file << '\t' << entry.second.mXuid;
+        if (ranked)
             file << '\t' << *level;
         file << "\n";
     }
