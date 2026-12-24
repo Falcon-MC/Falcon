@@ -398,6 +398,12 @@ namespace {
         const ChunkPacketCache::Key key{&level, hash, &context};
         owner.getNetworkHandler().sendShared(
                 id, owner.getChunkPacketCache().get(key, stamp, owner.getChunkStreamTick(), [&]() {
+                    const LevelChunk *anchor =
+                            owner.getProperties().getSubChunkRequestsEnabled() ? level.peekChunkPtr(chunkX, chunkZ)
+                                                                               : nullptr;
+                    if (anchor != nullptr)
+                        return ChunkStreamHandler::writeChunkAnchorPacket(*anchor, level.getDimensionId(), context);
+
                     const uint32_t subChunks = (uint32_t) level.getChunkSubChunkCount(chunkX, chunkZ);
                     return ChunkStreamHandler::writeChunkPacket(
                             chunkX, chunkZ, level.getDimensionId(), subChunks,
@@ -519,6 +525,23 @@ ChunkPacketCache::Stamp ChunkStreamHandler::chunkStamp(ServerNetworkHandler &own
     stamp.mBlockActors =
             stored != nullptr ? *stored : BlockActorStore::encodeNetwork(level.loadBlockEntities(chunkX, chunkZ));
     return stamp;
+}
+
+std::string ChunkStreamHandler::writeChunkAnchorPacket(const LevelChunk &chunk, int32_t dimension,
+                                                       const PacketCodecContext &context) {
+    LevelChunkPacket packet;
+    packet.mChunkX = chunk.getX();
+    packet.mChunkZ = chunk.getZ();
+    packet.mDimension = dimension;
+    packet.mCachingEnabled = false;
+    packet.mSubChunksLength = 0;
+    packet.mRequestSubChunks = true;
+    packet.mSubChunkLimit = chunk.getNetworkSubChunkCount();
+    packet.mData = chunk.encodeNetworkAnchor();
+
+    BinaryStream stream;
+    packet.writeWithHeader(stream, context);
+    return stream.getBuffer();
 }
 
 std::string ChunkStreamHandler::writeChunkPacket(int32_t chunkX, int32_t chunkZ, int32_t dimension, uint32_t subChunks,

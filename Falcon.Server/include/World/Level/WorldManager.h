@@ -18,6 +18,7 @@ public:
 
     void remove(uint32_t id);
 
+    // the exact name first, then any case
     World *find(const std::string &name);
 
     World *find(uint32_t id);
@@ -36,6 +37,10 @@ public:
     static std::vector<std::string> listOnDisk();
 
     static bool exists(const std::string &name);
+
+    // the folder of a world whatever the case of its name, the exact one first; empty when there is none. Two names
+    // that differ by case are one folder on Windows and macOS: opening both would open its database twice
+    static std::string findOnDisk(const std::string &name);
 
     static bool isValidName(const std::string &name);
 

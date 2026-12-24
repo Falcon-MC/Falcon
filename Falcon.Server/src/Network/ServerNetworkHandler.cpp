@@ -1143,7 +1143,8 @@ void ServerNetworkHandler::tick(bool paused) {
 
     if (!mChunkEncodeAheadMade) {
         mChunkEncodeAheadMade = true;
-        if (mProperties.getChunkEncodeThreads() > 0) {
+        // chunks sent section by section are not encoded whole
+        if (mProperties.getChunkEncodeThreads() > 0 && !mProperties.getSubChunkRequestsEnabled()) {
             try {
                 mChunkEncodeAhead =
                         std::make_unique<ChunkEncodeAhead>((unsigned) mProperties.getChunkEncodeThreads());
@@ -3061,7 +3062,22 @@ namespace {
         return data;
     }
 
-    void putPickedItem(ServerPlayer &player, ItemStack item, int hotbarSlot) {
+    // the held slot when it is empty, else the first empty one of the hotbar slots the client shows, else the held one
+    int pickSlotOf(const PlayerInventory &inventory, int shownSlots) {
+        const int held = inventory.getSelectedSlot();
+        if (inventory.getItem(held).isAir())
+            return held;
+
+        const int slots = shownSlots > 0 && shownSlots < PlayerInventory::HOTBAR_SIZE ? shownSlots
+                                                                                      : PlayerInventory::HOTBAR_SIZE;
+        for (int slot = 0; slot < slots; ++slot) {
+            if (inventory.getItem(slot).isAir())
+                return slot;
+        }
+        return held;
+    }
+
+    void putPickedItem(ServerPlayer &player, ItemStack item, int shownSlots) {
         if (item.isAir() || item.mCount <= 0)
             return;
 
@@ -3082,12 +3098,14 @@ namespace {
                 inventory.setSelectedSlot(existingSlot);
                 player.getInventoryManager().syncSelectedHotbarSlot();
             } else {
-                const int selectedSlot = inventory.getSelectedSlot();
-                ItemStack held = inventory.getItem(selectedSlot);
-                inventory.setItem(selectedSlot, inventory.getItem(existingSlot));
-                inventory.setItem(existingSlot, std::move(held));
-                player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, selectedSlot);
+                const int slot = pickSlotOf(inventory, shownSlots);
+                ItemStack replaced = inventory.getItem(slot);
+                inventory.setItem(slot, inventory.getItem(existingSlot));
+                inventory.setItem(existingSlot, std::move(replaced));
+                inventory.setSelectedSlot(slot);
+                player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, slot);
                 player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, existingSlot);
+                player.getInventoryManager().syncSelectedHotbarSlot();
             }
             return;
         }
@@ -3095,8 +3113,7 @@ namespace {
         if (!player.isCreative())
             return;
 
-        const int slot = hotbarSlot >= 0 && hotbarSlot < PlayerInventory::HOTBAR_SIZE ? hotbarSlot
-                                                                                      : inventory.getSelectedSlot();
+        const int slot = pickSlotOf(inventory, shownSlots);
 
         // no locked item is clobbered, whatever its lock mode
         if (ItemProperties::getLockMode(inventory.getItem(slot)) != ItemLockMode::None)
@@ -3110,8 +3127,8 @@ namespace {
     }
 }
 
-void ServerNetworkHandler::pickItem(ServerPlayer &player, ItemStack item, int hotbarSlot) {
-    putPickedItem(player, std::move(item), hotbarSlot);
+void ServerNetworkHandler::pickItem(ServerPlayer &player, ItemStack item, int shownSlots) {
+    putPickedItem(player, std::move(item), shownSlots);
 }
 
 void ServerNetworkHandler::handle(const NetworkIdentifier &id, const BlockActorDataPacket &packet) {
@@ -3243,7 +3260,7 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const BlockPickRe
         if (event.isCancelled())
             return;
     }
-    putPickedItem(*player, std::move(picked), packet.mHotbarSlot);
+    putPickedItem(*player, std::move(picked), packet.mMaxSlots);
 }
 
 void ServerNetworkHandler::handle(const NetworkIdentifier &id, const ActorPickRequestPacket &packet) {
@@ -3285,7 +3302,7 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const ActorPickRe
         if (event.isCancelled())
             return;
     }
-    putPickedItem(*player, std::move(picked), packet.mHotbarSlot);
+    putPickedItem(*player, std::move(picked), packet.mMaxSlots);
 }
 
 ItemActor *ServerNetworkHandler::dropItem(Level &level, Vector3f position, const ItemStack &item,
@@ -3393,6 +3410,27 @@ void ServerNetworkHandler::broadcastWorldTime(World &world) {
 }
 
 bool ServerNetworkHandler::changeGameRule(World &world, const std::string &name, const std::string &value) {
+    if (!_applyGameRule(world, name, value))
+        return false;
+
+    const GameRules::Rule *rule = world.getOverworld().getGameRules().find(name);
+    mScriptEngine.onGameRuleChange(rule->mName, rule->mType == GameRuleData::Type::Bool, rule->mBoolValue,
+                                   rule->mIntValue);
+    return true;
+}
+
+void ServerNetworkHandler::changeScriptGameRule(const std::string &name, const std::string &value) {
+    World &defaultWorld = mWorlds.getDefault();
+    for (World *world: mWorlds.getWorlds()) {
+        if (world != &defaultWorld)
+            _applyGameRule(*world, name, value);
+    }
+    // last: its change event fires once, with every world up to date
+    if (changeGameRule(defaultWorld, name, value))
+        mScriptGameRules.insert(name);
+}
+
+bool ServerNetworkHandler::_applyGameRule(World &world, const std::string &name, const std::string &value) {
     Level &overworld = world.getOverworld();
     GameRules &rules = overworld.getGameRules();
     EventSignal<GameRuleChangeBeforeEvent> &gameRuleChange = mEventBus.before().mGameRuleChange;
@@ -3420,8 +3458,6 @@ bool ServerNetworkHandler::changeGameRule(World &world, const std::string &name,
                 InventoryHandler::sendArmorContent(*this, entry.second);
         }
     }
-    mScriptEngine.onGameRuleChange(rule->mName, rule->mType == GameRuleData::Type::Bool, rule->mBoolValue,
-                                   rule->mIntValue);
     return true;
 }
 

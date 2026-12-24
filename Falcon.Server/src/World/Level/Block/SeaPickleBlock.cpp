@@ -6,6 +6,8 @@ FALCON_REGISTER_BLOCK(SeaPickleBlock, 100);
 
 #include "Network/Handler/BlockActionHandler.h"
 #include "World/Level/Block/BlockNames.h"
+#include "World/Level/Block/BlockSupport.h"
+#include "World/Level/Block/Components/PlacementOrientation.h"
 #include "World/Level/Block/CoralBlock.h"
 #include "World/Level/Block/LiquidView.h"
 #include "World/Level/Block/Systems/BlockChangeSystem.h"
@@ -66,4 +68,9 @@ bool SeaPickleBlock::onFertilized(ServerNetworkHandler &owner, Level &level, con
     states.putInt(STATE_CLUSTER, MAX_CLUSTER);
     BlockChangeSystem::change(level, position, BlockState(state.mName, states), BlockChangeCause::Grow, true);
     return true;
+}
+
+bool SeaPickleBlock::canSurvive(Level &level, const Vector3i &position, const BlockState &state) const {
+    (void) state;
+    return BlockSupport::isHeldFrom(level, position, PlacementOrientation::FACE_DOWN);
 }

@@ -1,4 +1,5 @@
 #include "World/Level/Block/BambooBlock.h"
+#include "World/Level/Block/BambooSaplingBlock.h"
 #include "World/Level/Block/BlockRandomOffset.h"
 
 #include "World/Level/Block/BlockClassRegistry.h"
@@ -101,4 +102,11 @@ bool BambooBlock::getCollisionShapeAt(const BlockState &state, const Vector3i &p
     shape = AxisAlignedBB(0.5f + offset.x, 0.0f, 0.5f + offset.z, 0.5f + width + offset.x, 1.0f,
                           0.5f + width + offset.z);
     return true;
+}
+
+bool BambooBlock::canSurvive(Level &level, const Vector3i &position, const BlockState &state) const {
+    (void) state;
+    const std::string under = stateAt(level, below(position)).mName;
+    return matches(under) || BambooSaplingBlock::matches(under)
+           || PlantBlock::isSupported(level, position, PlantSupport::Bamboo);
 }

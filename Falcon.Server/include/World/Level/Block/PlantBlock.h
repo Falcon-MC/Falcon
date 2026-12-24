@@ -14,7 +14,11 @@ enum class PlantSupport {
     Mushroom,
     Reeds,
     Cactus,
-    CactusFlower
+    CactusFlower,
+    NetherSoil,
+    DirtClay,
+    Bamboo,
+    AnyFloor
 };
 
 class PlantBlock : public Block {
@@ -26,6 +30,9 @@ public:
     bool canBeReplaced(const BlockState &state) const override;
 
     bool canPlaceAt(Level &level, const Vector3i &position, int blockFace) const override;
+
+    // whether the block under `position`, and the liquid in it for some, suits such a plant
+    static bool isSupported(Level &level, const Vector3i &position, PlantSupport support);
 
     bool canSurvive(Level &level, const Vector3i &position, const BlockState &state) const override;
 

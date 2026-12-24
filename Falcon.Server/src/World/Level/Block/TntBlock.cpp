@@ -47,7 +47,8 @@ bool TntBlock::matches(const std::string &identifier) {
 }
 
 void TntBlock::primeByExplosion(ServerNetworkHandler &owner, Level &level, const Vector3i &position, int32_t fuse) {
-    const bool underwater = level.getBlockState(position.x, position.y, position.z).mName == UNDERWATER_TNT;
+    const BlockState previous = level.getBlockState(position.x, position.y, position.z);
+    const bool underwater = previous.mName == UNDERWATER_TNT;
     const BlockState air("minecraft:air");
     level.setBlockState(position.x, position.y, position.z, air);
     BlockActionHandler::broadcastBlockUpdate(owner, level, position,
@@ -56,6 +57,8 @@ void TntBlock::primeByExplosion(ServerNetworkHandler &owner, Level &level, const
     const Vector3f spawnPosition((float) position.x + 0.5f, (float) position.y, (float) position.z + 0.5f);
     owner.spawnPrimedTnt(level, spawnPosition, primeMotion(), fuse, underwater);
     owner.playNamedSound(level, PlaySoundName::FUSE, spawnPosition, 1.0f, 1.0f);
+    // what the tnt held up falls
+    level.onBlockBroken(position, previous);
 }
 
 void TntBlock::prime(ServerNetworkHandler &owner, Level &level, const Vector3i &position, int32_t fuse,

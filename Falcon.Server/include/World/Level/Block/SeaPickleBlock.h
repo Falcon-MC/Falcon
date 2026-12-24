@@ -11,6 +11,8 @@ public:
 
     static bool matches(const std::string &identifier);
 
+    bool canSurvive(Level &level, const Vector3i &position, const BlockState &state) const override;
+
     bool onFertilized(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                       const BlockState &state) const override;
 };
