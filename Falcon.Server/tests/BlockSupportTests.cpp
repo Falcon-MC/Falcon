@@ -12,6 +12,7 @@
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/Components/PlacementOrientation.h"
 #include "World/Level/Block/VanillaBlocks.h"
+#include "World/Level/Block/WaterBlock.h"
 #include "World/Level/BlockTickingQueue.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
@@ -341,6 +342,29 @@ namespace {
         arena.take(wall);
         require(arena.at(placed).mName == "minecraft:oak_hanging_sign", "a hanging sign fell from its bracket");
     }
+    // a block put on either half of tall seagrass takes its place, and the other half goes with it
+    void placedInSeagrass(Arena &arena) {
+        int32_t x = 42;
+        for (const int32_t clicked: {100, 101}) {
+            x += 2;
+            const Vector3i lower(x, 100, 8);
+            const Vector3i upper(x, 101, 8);
+            arena.set(Vector3i(x, 99, 8), arena.block("minecraft:dirt"));
+            for (const Vector3i &half: {lower, upper}) {
+                BlockState grass = arena.block("minecraft:seagrass");
+                grass.mStates.putString("sea_grass_type", half.y == 100 ? "double_bot" : "double_top");
+                arena.mLevel->setBlockState(half.x, half.y, half.z, grass);
+                arena.mLevel->setBlockStateAtLayer(half.x, half.y, half.z, 1, WaterBlock::source());
+            }
+            const Vector3i target(x, clicked, 8);
+            arena.mPlayer->getInventory().setItemInHand(arena.mOwner.createItemStack("minecraft:stone", 1));
+            require(arena.click(target, FACE_UP), "a block was not placed in seagrass");
+            arena.tick(3);
+            require(arena.at(target).mName == "minecraft:stone", "a block went next to the seagrass clicked");
+            require(arena.at(clicked == 100 ? upper : lower).mName != "minecraft:seagrass",
+                    "the other half of the seagrass stayed");
+        }
+    }
 }
 
 int main() {
@@ -360,6 +384,7 @@ int main() {
         columns(arena);
         stacks(arena);
         placedOnWalls(arena);
+        placedInSeagrass(arena);
     } catch (const std::exception &error) {
         std::cout << "Block support regression failed: " << error.what() << '\n';
         result = 1;
