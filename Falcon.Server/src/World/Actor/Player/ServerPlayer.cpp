@@ -4,6 +4,7 @@
 #include "World/Actor/Component/BrushEffectsCooldownComponent.h"
 #include "World/Actor/Component/GainedRaidOmenAtPositionComponent.h"
 #include "World/Actor/Component/PlayerFlagComponents.h"
+#include "World/Actor/Component/ActorKindComponents.h"
 #include "Network/ConnectionRequest.h"
 #include "World/Actor/Movement/MovementConstants.h"
 
@@ -177,8 +178,11 @@ namespace {
             destination.emplace<Component>(*component);
     }
 
-    constexpr float SPIN_ATTACK_DAMAGE = 8.0f;
     constexpr float SPIN_ATTACK_REACH = 1.0f;
+    constexpr float SPIN_ATTACK_BOUNCE = -0.2f;
+    // the spin ends on the twentieth tick, or from the sixth once on the ground
+    constexpr int32_t SPIN_ATTACK_LAST_TICK = 19;
+    constexpr int32_t SPIN_ATTACK_LANDING_TICK = 5;
     constexpr float KNOCKBACK_PER_ENCHANTMENT_LEVEL = 1.15f;
 
     void broadcastEvent(ServerNetworkHandler &owner, const Actor &actor, EntityEventType eventType) {
@@ -807,66 +811,68 @@ bool ServerPlayer::blockWithShield(ServerNetworkHandler &owner, float damage, co
     return projectile == nullptr || projectile->getProjectileData().mPiercingLevel <= 0;
 }
 
-void ServerPlayer::startSpinAttack(ServerNetworkHandler &owner, int32_t ticks) {
-    mSpinAttackTicks = ticks;
+void ServerPlayer::startSpinAttack(ServerNetworkHandler &owner) {
+    mSpinAttackTicks = 0;
     getFlags().set(ActorFlag::SpinAttack, true);
     resetFallDistance();
     owner._sendEntityData(*this);
 }
 
 void ServerPlayer::tickSpinAttack(ServerNetworkHandler &owner) {
-    if (mSpinAttackTicks <= 0)
+    if (!getFlags().get(ActorFlag::SpinAttack))
         return;
 
     resetFallDistance();
 
-    if (isDead()) {
-        mSpinAttackTicks = 0;
-        getFlags().set(ActorFlag::SpinAttack, false);
-        owner._sendEntityData(*this);
+    const size_t hits = isDead() ? 0 : _hitSpinTargets(owner);
+    if (hits > 0) {
+        // thrown back the way it came, a fifth as fast, once per actor hit
+        Vector3f motion = mHasSimulatedVelocity ? mSimulatedVelocity : getMotion();
+        for (size_t hit = 0; hit < hits; ++hit)
+            motion = Vector3f(motion.x * SPIN_ATTACK_BOUNCE, motion.y * SPIN_ATTACK_BOUNCE,
+                              motion.z * SPIN_ATTACK_BOUNCE);
+        applyServerMotion(owner, motion);
+    }
+
+    const int32_t elapsed = mSpinAttackTicks++;
+    if (!isDead() && hits == 0 && !hasHorizontalCollision() && elapsed < SPIN_ATTACK_LAST_TICK
+        && (elapsed < SPIN_ATTACK_LANDING_TICK || !isOnGround()))
         return;
-    }
 
-    const Vector3f position = getPosition();
+    getFlags().set(ActorFlag::SpinAttack, false);
+    owner._sendEntityData(*this);
+}
 
-    const auto reaches = [this, &position](const Vector3f &target, float width, float height) {
-        const float halfWidth = (width + getBodyWidth()) * 0.5f + SPIN_ATTACK_REACH;
-        if (std::fabs(target.x - position.x) > halfWidth || std::fabs(target.z - position.z) > halfWidth)
-            return false;
-        return target.y + height >= position.y && target.y <= position.y + getBodyHeight();
+// a plain attack with the item in hand on every mob and player in the box around the spin
+size_t ServerPlayer::_hitSpinTargets(ServerNetworkHandler &owner) {
+    const auto boxOf = [](const Vector3f &feet, float width, float height) {
+        const float half = width * 0.5f;
+        return AxisAlignedBB(feet.x - half, feet.y, feet.z - half, feet.x + half, feet.y + height, feet.z + half);
     };
+    const AxisAlignedBB reach = boxOf(getPosition(), getBodyWidth(), getBodyHeight())
+                                        .expand(SPIN_ATTACK_REACH, SPIN_ATTACK_REACH, SPIN_ATTACK_REACH);
 
-    for (auto &entry: owner.getActorMap()) {
-        ServerActor &target = *entry.second;
-        if (!target.isAlive() || target.isDead() || target.isProjectile() || target.getNoDamageTicks() > 0
-            || !target.sharesLevelWith(*this))
+    // first the list: a hit can remove an actor or add one
+    std::vector<uint64_t> targets;
+    for (const auto &entry: owner.getActorMap()) {
+        const ServerActor &target = *entry.second;
+        if (!target.isAlive() || !target.hasKind<MobFlagComponent>() || !target.sharesLevelWith(*this))
             continue;
-
         const ActorSize size = target.getSize();
-        if (reaches(target.getPosition(), size.mWidth, size.mHeight))
-            owner.damageActor(
-                    target, SPIN_ATTACK_DAMAGE,
-                    ActorDamageSource::attack("death.attack.player", target.getName(), *this, getName(), position));
+        if (boxOf(target.getPosition(), size.mWidth, size.mHeight).intersectsWith(reach))
+            targets.push_back(target.getRuntimeId());
+    }
+    for (const auto &entry: owner.getPlayers()) {
+        const ServerPlayer &target = entry.second;
+        if (&target != this && target.isSpawned() && !target.isDead() && !target.isSpectator()
+            && target.sharesLevelWith(*this)
+            && boxOf(target.getPosition(), target.getBodyWidth(), target.getBodyHeight()).intersectsWith(reach))
+            targets.push_back(target.getRuntimeId());
     }
 
-    for (auto &entry: owner.getPlayers()) {
-        ServerPlayer &target = entry.second;
-        if (&target == this || !target.isSpawned() || target.isDead() || target.getNoDamageTicks() > 0)
-            continue;
-        if (target.isCreative()
-            || target.isSpectator())
-            continue;
-
-        if (reaches(target.getPosition(), target.getBodyWidth(), target.getBodyHeight()))
-            owner.hurt(target, SPIN_ATTACK_DAMAGE,
-                       ActorDamageSource::attack("death.attack.player", target.getName(), *this, getName(), position));
-    }
-
-    --mSpinAttackTicks;
-    if (mSpinAttackTicks <= 0) {
-        getFlags().set(ActorFlag::SpinAttack, false);
-        owner._sendEntityData(*this);
-    }
+    for (const uint64_t target: targets)
+        attackActor(owner, target, false);
+    return targets.size();
 }
 
 void ServerPlayer::teleport(ServerNetworkHandler &owner, const Vector3f &position, MovePlayerTeleportationCause cause) {

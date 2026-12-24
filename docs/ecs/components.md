@@ -605,9 +605,9 @@ Matches Falcon state:
 
 | Component | Domain | Holds | In Falcon today | Status |
 |---|---|---|---|---|
-| `RiptideTridentSpinAttackComponent` | combat | the riptide spin attack [N] | `ServerPlayer::mSpinAttackTicks` | to create |
+| `RiptideTridentSpinAttackComponent` | combat | request: the level of the trident just released; the same tick pushes the player and starts the spin [C] | `TridentItem::applyRiptide`, at once; the ticks of the spin are `ServerPlayer::mSpinAttackTicks` | not needed: nothing waits for a pass |
 | `ShieldFlickerComponent` | combat | the flicker of the shield of the wither, drawn with its overlay and swell [C] | the client draws it; the shield of a player has no component of its own: `ServerPlayer::tickShield` | not needed: drawing only |
-| `SpinAttackResultsComponent` | combat | results of a spin attack [N] | `ServerPlayer::tickSpinAttack` | to create |
+| `SpinAttackResultsComponent` | combat | per tick: the mobs in the box of the spin, one block larger than the player; the hits and the bounce read it [C] | `ServerPlayer::tickSpinAttack` lists them and hits them in one go | not needed: a list between two passes |
 | `ClientInputLockComponent` | input | inputs locked by /inputpermission [N] | `ServerPlayer` input permissions | to create |
 | `ControlSchemeComponent` | input | the player's control scheme [N] | `ServerPlayer::mControlScheme` | to create |
 | `PlayerActionComponent` | input | the player actions of this tick [N] | `PlayerAction` packet handling | to create |

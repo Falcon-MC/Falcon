@@ -1092,11 +1092,7 @@ public:
             mTicksSinceInAir = 0;
     }
 
-    bool isSpinAttacking() const {
-        return mSpinAttackTicks > 0;
-    }
-
-    void startSpinAttack(ServerNetworkHandler &owner, int32_t ticks);
+    void startSpinAttack(ServerNetworkHandler &owner);
 
     void tickSpinAttack(ServerNetworkHandler &owner);
 
@@ -1475,6 +1471,8 @@ private:
     bool _attackCancelled(ServerNetworkHandler &owner, Actor &target);
 
     void _reportAttackSwing(ServerNetworkHandler &owner);
+
+    size_t _hitSpinTargets(ServerNetworkHandler &owner);
 
     void _emitHitEntity(ServerNetworkHandler &owner, Actor &target);
 
