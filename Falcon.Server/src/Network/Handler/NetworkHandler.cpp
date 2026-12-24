@@ -382,7 +382,9 @@ void NetworkHandler::send(const NetworkIdentifier &id, const Packet &packet, con
     if (mSendHook && !mSendHook({id}, packet.getId()))
         return;
 
-    BinaryStream stream;
+    // reused across calls: reset() keeps the buffer capacity, one allocation serves every send
+    static thread_local BinaryStream stream;
+    stream.reset();
     packet.writeWithHeader(stream, session);
 
     const std::shared_ptr<const OutboundFilter> filter = _outboundFilter();
@@ -444,7 +446,9 @@ void NetworkHandler::_sendToMany(const Recipients &ids, const Packet &packet, co
         if (encoding == encoded.end()) {
             std::shared_ptr<const std::string> payload;
             if (session.getCodec().supports(packetId)) {
-                BinaryStream stream;
+                // reused across broadcasts: reset() keeps the buffer capacity
+                static thread_local BinaryStream stream;
+                stream.reset();
                 packet.writeWithHeader(stream, session);
                 payload = std::make_shared<const std::string>(stream.getBuffer());
                 if (corked) {
