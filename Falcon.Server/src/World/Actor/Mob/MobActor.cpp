@@ -3454,8 +3454,11 @@ void MobActor::_tickBodyControl() {
     // the game brings every mob's angles back to [-180, 180) here
     const Vector3f rotation = getRotation();
     const float body = VectorMath::wrapDegrees(getBodyRotation());
-    setRotation(Vector3f(VectorMath::wrapDegrees(rotation.x), VectorMath::wrapDegrees(rotation.y),
-                         VectorMath::wrapDegrees(rotation.z)));
+    float yaw = VectorMath::wrapDegrees(rotation.y);
+    // kept on the nearest axis; the game does it at the start of its next tick
+    if (getFlags().get(ActorFlag::RotationAxisAligned))
+        yaw = std::copysign(std::floor((std::fabs(yaw) + 45.0f) / 90.0f) * 90.0f, yaw);
+    setRotation(Vector3f(VectorMath::wrapDegrees(rotation.x), yaw, VectorMath::wrapDegrees(rotation.z)));
     setBodyRotation(body);
 }
 
