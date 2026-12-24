@@ -231,6 +231,7 @@ namespace {
     const float NO_PLAYER_DISTANCE = 1.0e9f;
     const int32_t TICKS_PER_SECOND = 20;
 
+    // its damager is the projectile that hit, other is who shot it
     const ActorDamageSource *activeDamage = nullptr;
     float activeDamageAmount = 0.0f;
 
@@ -406,7 +407,7 @@ struct EntityFilter::Test {
 
     enum class Operator : uint8_t { Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual };
 
-    enum class Subject : uint8_t { Self, Other, Target, Block };
+    enum class Subject : uint8_t { Self, Other, Damager, Target, Block };
 
     bool mHasTest = false;
     Type mType = Type::Unknown;
@@ -569,8 +570,10 @@ namespace {
         const std::string &subject = enumName(value, NUMERIC_SUBJECTS,
                                               sizeof(NUMERIC_SUBJECTS) / sizeof(NUMERIC_SUBJECTS[0]),
                                               NUMERIC_SUBJECTS[0]);
-        if (subject == "other" || subject == "damager" || subject == "player")
+        if (subject == "other" || subject == "player")
             return FilterSubject::Other;
+        if (subject == "damager")
+            return FilterSubject::Damager;
         if (subject == "target")
             return FilterSubject::Target;
         if (subject == "block")
@@ -960,6 +963,8 @@ namespace {
         const Actor *target = &self;
         if (filter.mSubject == FilterSubject::Other)
             target = other;
+        else if (filter.mSubject == FilterSubject::Damager)
+            target = activeDamage != nullptr && activeDamage->mDamager != nullptr ? activeDamage->mDamager : other;
         else if (filter.mSubject == FilterSubject::Target)
             target = targetOf(owner, self);
 

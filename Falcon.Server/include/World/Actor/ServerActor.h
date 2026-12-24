@@ -86,7 +86,7 @@ public:
         (void) pusherId;
     }
 
-    // the collision box against blocks, scaled around its middle; the jump of behavior.jump_around_target shrinks it
+    // the collision box against blocks, on the feet; the jump of behavior.jump_around_target shrinks it
     float getCollisionScale() const {
         return mCollisionScale;
     }

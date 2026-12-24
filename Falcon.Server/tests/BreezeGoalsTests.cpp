@@ -1,11 +1,14 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Server/ServerPaths.h"
+#include "World/Actor/ActorDamageSource.h"
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/AI/Goal/FireAtTargetGoal.h"
 #include "Core/Math/AxisAlignedBB.h"
 #include "World/Actor/AI/Goal/JumpAroundTargetGoal.h"
+#include "World/Actor/AI/Goal/MoveAroundTargetGoal.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
@@ -18,6 +21,7 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <unordered_set>
 
 // a test server does not listen, so its tick returns at once: the clock is moved by hand
 class ServerTickProbe {
@@ -45,8 +49,11 @@ namespace {
 
         Arena() {
             for (int32_t x = -2; x <= 1; x++) {
-                for (int32_t z = -2; z <= 1; z++)
+                for (int32_t z = -2; z <= 1; z++) {
+                    // a chunk the opened world already generated would win the insert
+                    mLevel.dropChunk(x, z);
                     mLevel.insertChunk(LevelChunk(x, z)).setPopulated(true);
+                }
             }
         }
 
@@ -206,6 +213,11 @@ namespace {
         require(breeze.getMotion().y > 0.0f, "the breeze did not leap");
         require(breeze.getCollisionScale() == 0.7f, "the box was not shrunk for the jump");
         require(breeze.discardsFriction(), "the ground friction was kept during the jump");
+        require(!goal.canBeInterrupted(), "a leap can be cut short");
+        // the box shrinks around its middle: its feet rise by half of what its height loses
+        const float feet = 100.0f + breeze.getSize().mHeight * 0.15f;
+        require(near(breeze.getPosition().y, feet), "the shrunk box is not around the middle of the full one");
+        require(near(ActorPushSystem::boundingBoxOf(breeze).mMinY, feet), "the breeze is not at the feet of its box");
 
         breeze.setOnGround(true);
         goal.tick(arena.mOwner, breeze);
@@ -213,6 +225,7 @@ namespace {
         goal.stop(arena.mOwner, breeze);
         require(!breeze.getFlags().get(ActorFlag::JumpGoalJump), "the jump flag stayed set");
         require(breeze.getCollisionScale() == 1.0f && !breeze.discardsFriction(), "the jump did not restore the breeze");
+        require(near(ActorPushSystem::boundingBoxOf(breeze).mMinY, feet), "the breeze landed with its feet in the ground");
         require(!goal.canUse(arena.mOwner, breeze), "jumped again inside jump_cooldown_duration");
 
         // no room overhead: no jump
@@ -220,6 +233,74 @@ namespace {
         arena.mLevel.setBlockState(0, 102, 0, BlockState("minecraft:stone"));
         for (int32_t attempt = 0; attempt < 20; attempt++)
             require(!goal.canUse(arena.mOwner, breeze), "jumped without required_vertical_space");
+    }
+
+    void walks() {
+        const Vector3f near4 = MoveAroundTargetGoal::pointBefore(Vector3f(), Vector3f(10.0f, 0.0f, 0.0f), 4.0f);
+        require(near(near4.x, 6.0f) && near(near4.z, 0.0f), "the breeze does not stop 4 blocks before its target");
+        const Vector3f back = MoveAroundTargetGoal::pointBefore(Vector3f(), Vector3f(0.0f, 0.0f, 2.0f), 4.0f);
+        require(near(back.z, -2.0f), "a breeze too close to its target does not back away");
+    }
+
+    // whole server ticks: it shoots, leaps after its shots, and stands on the ground it comes down on
+    void fights() {
+        Arena arena;
+        arena.floor(99, 28);
+        MobActor &breeze = arena.spawn("minecraft:breeze", Vector3f(0.5f, 100.0f, 8.5f));
+        MobActor &pig = arena.spawn("minecraft:pig", Vector3f(0.5f, 100.0f, 0.5f));
+        const int64_t breezeId = breeze.getUniqueId();
+        const Vector3f standing = pig.getPosition();
+        std::unordered_set<int64_t> shots;
+        int32_t leaps = 0;
+        bool leaping = false;
+        for (int32_t tick = 0; tick < 3000 && (shots.size() < 3 || leaps < 3); tick++) {
+            pig.setPosition(standing);
+            pig.setMotion(Vector3f());
+            pig.setHealth(pig.getMaxHealth());
+            breeze.setHealth(breeze.getMaxHealth());
+            require(breeze.setTarget(arena.mOwner, pig.getRuntimeId()), "the breeze could not target the pig");
+            arena.mLevel.tickTime();
+            ServerTickProbe::advance(arena.mOwner, 1);
+            arena.mOwner.tickActors();
+
+            require(arena.mOwner.getActors().count(breezeId) == 1, "the breeze is gone");
+            require(breeze.getPosition().y > 99.99f,
+                    "the breeze sank into the ground, to " + std::to_string(breeze.getPosition().y));
+            for (const auto &entry: arena.mOwner.getActors()) {
+                if (entry.second->getTypeId() == WIND_CHARGE)
+                    shots.insert(entry.first);
+            }
+            const bool inTheAir = breeze.getCollisionScale() < 1.0f;
+            if (inTheAir && !leaping)
+                leaps++;
+            leaping = inTheAir;
+        }
+        require(shots.size() >= 3, "the breeze shot " + std::to_string(shots.size()) + " times in 3000 ticks");
+        require(leaps >= 3, "the breeze leapt " + std::to_string(leaps) + " times in 3000 ticks");
+    }
+
+    // its damage sensor asks what the projectile is, not who threw it
+    void wounds() {
+        Arena arena;
+        MobActor &breeze = arena.spawn("minecraft:breeze", Vector3f(0.5f, 100.0f, 0.5f));
+        MobActor &pig = arena.spawn("minecraft:pig", Vector3f(8.5f, 100.0f, 0.5f));
+        const auto lostTo = [&](const char *identifier) {
+            ServerActor *projectile = arena.mOwner.spawnActor(arena.mLevel, identifier, Vector3f(0.5f, 110.0f, 0.5f));
+            require(projectile != nullptr, std::string(identifier) + " did not spawn");
+            ActorDamageSource source = ActorDamageSource::environment("death.attack.arrow", breeze.getName());
+            source.mAttacker = &pig;
+            source.asProjectile().withDamager(projectile);
+            breeze.setNoDamageTicks(0);
+            const float before = breeze.getHealth();
+            breeze.hurt(arena.mOwner, 1.0f, source);
+            return before - breeze.getHealth();
+        };
+        require(lostTo("minecraft:wind_charge_projectile") == 1.0f, "a wind charge does not hurt a breeze");
+        require(lostTo("minecraft:arrow") == 0.0f, "an arrow hurts a breeze");
+
+        const float before = breeze.getHealth();
+        breeze.causeFallDamage(arena.mOwner, 40.0f);
+        require(breeze.getHealth() == before, "a fall hurts a breeze");
     }
 }
 
@@ -238,6 +319,9 @@ int main() {
         trajectories();
         landings();
         jumps();
+        walks();
+        fights();
+        wounds();
         std::cout << "breeze goal checks passed\n";
     } catch (const std::exception &error) {
         std::cout << error.what() << '\n';

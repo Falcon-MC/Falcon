@@ -159,7 +159,7 @@ namespace ItemStackRequests {
     void markTouched(std::vector<TouchedSlot> &touched, const FullContainerName &name, int slot);
     void appendResponseSlot(std::vector<ItemStackResponseContainer> &containers, const FullContainerName &container,
                             int slot, const ItemStack &item);
-    bool acceptsBundleWeight(RequestContext &context, const std::vector<ItemStack> &projected);
+    bool acceptsBundleWeight(RequestContext &context, const BundleView &view, const std::vector<ItemStack> &projected);
     bool checkBundleCapacity(PlayerInventory &inventory, RequestContext &context, const FullContainerName &destination,
                              int slot, const ItemStack &source, int count);
     bool checkBundleSwap(PlayerInventory &inventory, RequestContext &context, const FullContainerName &destination,
