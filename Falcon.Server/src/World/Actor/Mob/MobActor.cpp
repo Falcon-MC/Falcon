@@ -10,7 +10,11 @@
 #include "Network/Handler/BlockActionHandler.h"
 #include "World/Actor/AI/Control/BodyControl.h"
 #include "World/Actor/AI/Goal/BehaviorGoals.h"
+#include "World/Actor/Component/BribeableComponent.h"
+#include "World/Actor/Component/GeneticsComponent.h"
+#include "World/Actor/Component/GiveableComponent.h"
 #include "World/Actor/Component/OnEquipmentChangedComponent.h"
+#include "World/Actor/Component/TrustComponent.h"
 #include "World/Actor/Component/GoalSelectorComponent.h"
 #include "World/Actor/Component/MobIsJumpingFlagComponent.h"
 #include "World/Actor/AI/Goal/BehaviorItems.h"
@@ -22,6 +26,7 @@
 #include "World/Actor/Definition/Molang.h"
 #include "World/Actor/Mob/Hostile/WitherActor.h"
 #include "World/Actor/Mob/MobEntitySpawner.h"
+#include "World/Actor/Mob/MobOffspring.h"
 #include "World/Actor/Component/SpawnActorComponent.h"
 #include "World/Actor/Component/MobEffectComponent.h"
 #include "World/Actor/Movement/BuoyancySystem.h"
@@ -48,6 +53,7 @@
 #include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/ActorEventPacket.h"
+#include "Protocol/Packets/AnimatePacket.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "World/Item/CraftingRecipeTable.h"
 #include "World/Item/ItemProperties.h"
@@ -72,11 +78,17 @@ namespace {
 
     struct InteractParticle {
         const char *mType;
-        const char *mEffect;
+        int32_t mParticle;
     };
 
-    const InteractParticle INTERACT_PARTICLES[] = {{"smoke", "minecraft:basic_smoke_particle"},
-                                                   {"largeexplode", "minecraft:large_explosion"}};
+    const InteractParticle INTERACT_PARTICLES[] = {{"smoke", 5}, {"largeexplode", 16}};
+    // not a particle of its own: the crumbs of the held item
+    const char *const FOOD_PARTICLE = "food";
+    // the level event that shows the particle its data names
+    const int32_t PARTICLE_EVENT = 2009;
+    const int32_t PAUSE_GROWTH_PARTICLE = 99;
+    const int32_t RESET_GROWTH_PARTICLE = 100;
+    const int32_t DYE_EVENT = 1065;
 
     struct CopperInteractEvent {
         const char *mName;
@@ -105,6 +117,18 @@ namespace {
     const char *const TAG_AGE = "AgeTicks";
     const char *const TAG_ACTOR_VERSION = "ActorVersion";
     const char *const TAG_BREED_COOLDOWN = "BreedCooldown";
+    const char *const TAG_GROWTH_PAUSED = "FalconGrowthPaused";
+    const char *const TAG_LOVE_CAUSE = "LoveCause";
+    // what foxes were saved with before every mob kept its love cause
+    const char *const TAG_LEGACY_LOVE_CAUSE = "FalconFedBy";
+    const char *const TAG_TRUSTED_COUNT = "TrustedPlayersAmount";
+    const char *const TAG_TRUSTED_PLAYER = "TrustedPlayer";
+    const char *const TAG_TRUSTING = "IsTrusting";
+    const char *const TAG_PREGNANT = "IsPregnant";
+    const char *const TAG_BRIBE_TIME = "BribeTime";
+    const char *const TAG_GENES = "GeneArray";
+    const char *const TAG_MAIN_ALLELE = "MainAllele";
+    const char *const TAG_HIDDEN_ALLELE = "HiddenAllele";
     const char *const TAG_TAMED_BY = "TamedBy";
     const char *const TAG_OWNER = "OwnerNew";
     const char *const TAG_SITTING = "Sitting";
@@ -115,7 +139,9 @@ namespace {
     const float DEFAULT_MOVEMENT_SPEED = 0.25f;
     const float DEFAULT_FOLLOW_RANGE = 16.0f;
     const int32_t LOVE_TICKS = 600;
-    const int32_t BREED_COOLDOWN_TICKS = 6000;
+    const int32_t LOVE_HEARTS_INTERVAL = 16;
+    // a bribed mob refuses more for ten seconds
+    const int32_t BRIBE_TICKS = 200;
     const int32_t TICKS_PER_SECOND = 20;
     const char *const LOOT_TABLE_PREFIX = "loot_tables/";
     const int64_t OWNER_SYNC_INTERVAL = 20;
@@ -130,8 +156,6 @@ namespace {
     const char *const HEALABLE_COMPONENT = "minecraft:healable";
     const char *const DYE_SUFFIX = "_dye";
     const char *const TAG_COLOR = "Color";
-    // the size a hatched baby is sent with, as a bred one is
-    const float BABY_SCALE = 0.5f;
     const char *const LEASHABLE_COMPONENT = "minecraft:leashable";
     const char *const NAME_TAG_ITEM = "minecraft:name_tag";
     const char *const LEAD_ITEM = "minecraft:lead";
@@ -194,6 +218,8 @@ namespace {
             {"minecraft:air_drag_modifier", "minecraft:air_drag_modifier", 0.0f, 256.0f, 1.0f}};
     const char *const LEGACY_ZOMBIE_PIGMAN = "minecraft:pig_zombie";
     const char *const ZOMBIE_PIGMAN = "minecraft:zombie_pigman";
+    // bounds the players a save lists
+    const int32_t MAX_TRUSTED_PLAYERS = 64;
     // bounds the slots a pack lists
     const int32_t MAX_EQUIPPABLE_SLOTS = 64;
     const float INACTIVITY_PLAYER_RANGE_SQUARED = 32.0f * 32.0f;
@@ -249,6 +275,13 @@ namespace {
     bool flagIn(const json::Value &component, const char *key) {
         const json::Value *value = component.get(key);
         return value != nullptr && value->boolean(false);
+    }
+
+    // the id over the damage: what the client reads in an eating event
+    int32_t itemEventData(const ItemStack &item) {
+        if (item.mDefinition == nullptr)
+            return 0;
+        return (int32_t) (((item.mDefinition->getRuntimeId() & 0xffff) << 16) | (item.mDamage & 0xffff));
     }
 
     int32_t secondsToTicks(float seconds) {
@@ -325,6 +358,14 @@ namespace {
         return false;
     }
 
+    // the name an anvil gave it, empty without one
+    std::string itemNameOf(const ItemStack &item) {
+        const Tag *display = item.mTag.isCompound() ? item.mTag.get(ITEM_DISPLAY_TAG) : nullptr;
+        return display == nullptr || !display->isCompound()
+                       ? std::string()
+                       : display->getString(ITEM_DISPLAY_NAME_TAG, std::string());
+    }
+
     std::mt19937 &experienceRandom() {
         static std::mt19937 generator(0x9E3779B9u);
         return generator;
@@ -368,6 +409,7 @@ MobActor::MobActor(uint64_t runtimeId, const std::string &identifier)
     const entt::handle entity = _entity();
     mBreedableComponent = &entity.emplace<BreedableComponent>();
     mAgeableComponent = &entity.emplace<AgeableComponent>();
+    mInteract = &entity.emplace<InteractComponent>();
     mSitComponent = &entity.emplace<SitComponent>();
     mMountTamingComponent = &entity.emplace<MountTamingComponent>();
     mBreathing = &entity.emplace<BreathableComponent>();
@@ -392,6 +434,7 @@ void MobActor::startDefinition(ServerNetworkHandler &owner) {
         else
             fireEvent(owner, !spawnEvent.empty() ? spawnEvent : mBorn ? BORN_EVENT : SPAWNED_EVENT);
         mTransformedFrom = nullptr;
+        MobOffspring::expressGenes(owner, *this);
         if (!mEquipmentInherited)
             getEquipment().equipFromTable(owner, *this);
     }
@@ -559,22 +602,46 @@ void MobActor::_setFlag(ServerNetworkHandler &owner, ActorFlag flag, bool value)
 }
 
 void MobActor::_tickLifecycle(ServerNetworkHandler &owner) {
-    int32_t &breedCooldown = mBreedableComponent->mBreedCooldown;
-    if (breedCooldown > 0)
-        --breedCooldown;
+    _tickLove(owner);
 
-    if (mInteractCooldown > 0)
-        mInteractCooldown--;
+    if (mInteract->mCooldownCounter > 0)
+        --mInteract->mCooldownCounter;
+
+    if (getFlags().get(ActorFlag::Bribed)) {
+        auto *bribe = _entity().try_get<BribeableComponent>();
+        if (bribe != nullptr && --bribe->mBribeTicks <= 0)
+            _entity().remove<BribeableComponent>();
+    }
 
     if (isTamed() && owner.getCurrentTick() % OWNER_SYNC_INTERVAL == 0)
         _syncOwner(owner);
 
-    int32_t &loveTicks = mBreedableComponent->mLoveTicks;
-    if (loveTicks > 0 && --loveTicks == 0)
-        _setFlag(owner, ActorFlag::InLove, false);
+    _tickGrowth(owner);
+}
 
+void MobActor::_tickLove(ServerNetworkHandler &owner) {
+    int32_t &love = mBreedableComponent->mLoveTicks;
+    int32_t &cooldown = mBreedableComponent->mBreedCooldown;
+    const auto *breedable = getBreedable();
+    // a baby able to breed waits a whole cooldown once it is grown
+    if (breedable != nullptr && _component(ComponentId::IsBaby) != nullptr)
+        cooldown = breedable->mCooldownTicks;
+    else if (cooldown > 0)
+        --cooldown;
+    if (love <= 0)
+        return;
+
+    if (love % LOVE_HEARTS_INTERVAL == 0)
+        owner.broadcastActorEvent(*this, EntityEventType::LoveHearts);
+    love = cooldown > 0 ? 0 : love - 1;
+    if (love == 0)
+        _setFlag(owner, ActorFlag::InLove, false);
+}
+
+void MobActor::_tickGrowth(ServerNetworkHandler &owner) {
     const auto *ageable = _fields<EntityDefinitions::Ageable>(ComponentId::Ageable);
-    if (ageable == nullptr || _component(ComponentId::IsBaby) == nullptr)
+    // a duration of -1 never grows
+    if (ageable == nullptr || ageable->mDurationTicks < 0.0f || mAgeableComponent->mGrown || mAgeableComponent->mPaused)
         return;
 
     int32_t &ageTicks = mAgeableComponent->mAgeTicks;
@@ -582,7 +649,23 @@ void MobActor::_tickLifecycle(ServerNetworkHandler &owner) {
         return;
 
     ageTicks = 0;
+    mAgeableComponent->mGrown = true;
+    // before the event: it can take the component away
+    const json::Value *drops = _component(ComponentId::Ageable)->mJson->get("drop_items");
+    std::vector<ItemStack> dropped;
+    if (drops != nullptr && drops->isArray()) {
+        for (const std::unique_ptr<json::Value> &item: drops->mArray) {
+            LootDrop drop;
+            LegacyItemMapper::splitData(item->string(), drop.mIdentifier, drop.mData);
+            dropped.push_back(LootItems::toItemStack(owner, drop));
+        }
+    }
     EntityEvents::fireTrigger(owner, *this, ageable->mGrowUp);
+    for (const ItemStack &item: dropped) {
+        if (!item.isAir())
+            owner.dropItem(owner.getLevelFor(*this), getPosition(), item, ItemActorHandler::randomDropMotion(),
+                           ItemActorHandler::DROP_PICKUP_DELAY);
+    }
 }
 
 void MobActor::_fireComponentEvent(ServerNetworkHandler &owner, const char *component) {
@@ -1049,6 +1132,15 @@ void MobActor::_copyComponentsTo(entt::handle destination) const {
     destination.emplace<ActorDataBoundingBoxComponent>(*mBoxData);
     destination.emplace<BreedableComponent>(*mBreedableComponent);
     destination.emplace<AgeableComponent>(*mAgeableComponent);
+    destination.emplace<InteractComponent>(*mInteract);
+    if (const auto *bribe = source.try_get<BribeableComponent>())
+        destination.emplace<BribeableComponent>(*bribe);
+    if (const auto *giveable = source.try_get<GiveableComponent>())
+        destination.emplace<GiveableComponent>(*giveable);
+    if (const auto *trust = source.try_get<TrustComponent>())
+        destination.emplace<TrustComponent>(*trust);
+    if (const auto *genetics = source.try_get<GeneticsComponent>())
+        destination.emplace<GeneticsComponent>(*genetics);
     destination.emplace<SitComponent>(*mSitComponent);
     destination.emplace<MountTamingComponent>(*mMountTamingComponent);
     destination.emplace<BreathableComponent>(*mBreathing);
@@ -1100,6 +1192,7 @@ void MobActor::_bindComponents() noexcept {
     mBoxData = &entity.get<ActorDataBoundingBoxComponent>();
     mBreedableComponent = &entity.get<BreedableComponent>();
     mAgeableComponent = &entity.get<AgeableComponent>();
+    mInteract = &entity.get<InteractComponent>();
     mSitComponent = &entity.get<SitComponent>();
     mMountTamingComponent = &entity.get<MountTamingComponent>();
     mBreathing = &entity.get<BreathableComponent>();
@@ -1821,26 +1914,32 @@ void MobActor::playDefinitionSounds(ServerNetworkHandler &owner, const json::Val
         playDefinitionSound(owner, entry->string());
 }
 
+// in the game's order: only the first interaction the mob has for the player happens
 bool MobActor::onInteract(ServerNetworkHandler &owner, ServerPlayer &player) {
     const ItemStack held = player.getInventory().getItemInHand();
-    if (_tryNameTag(owner, player, held) || _tryTieLeads(owner, player) || _tryLeash(owner, player, held)
-        || _tryBalloon(owner, player, held)
-        || _tryInteract(owner, player)
-        || _trySpawnEggBaby(owner, player, held) || _tryTame(owner, player, held) || _tryDye(owner, player, held))
+    if (_tryDye(owner, player, held) || _tryTieLeads(owner, player) || _tryInteract(owner, player)
+        || _tryTame(owner, player, held))
         return true;
 
-    // one food does all it can at once, as feeding a hurt foal heals it, ages it and adds temper; love comes before
-    // the heal, so require_full_health still sees the hurt
     bool used = false;
-    bool fed = _tryFeedBaby(owner, held, used);
-    fed = _tryStartLove(owner, held, used) || fed;
-    fed = _tryHeal(owner, player, held, used) || fed;
-    if (!fed && _trySit(owner, player))
+    if (_tryHeal(owner, player, held, used)) {
+        const json::Value *healable = getComponent(HEALABLE_COMPONENT);
+        if (used)
+            _eatFromHand(owner, player, held, healable == nullptr ? nullptr : healable->get("items"));
         return true;
-    fed = _tryFeedMount(owner, held, used) || fed;
-    if (used)
-        player.consumeOneHeldItem();
-    if (fed || _tryMount(owner, player) || _tryTrade(owner, player))
+    }
+
+    if (_tryTrust(owner, player, held) || _tryFeedBaby(owner, player, held) || _tryBalloon(owner, player, held)
+        || _tryStartLove(owner, player, held) || _tryBribe(owner, player, held) || _tryLeash(owner, player, held)
+        || _tryNameTag(owner, player, held) || _trySpawnEggBaby(owner, player, held))
+        return true;
+
+    if (_tryFeedMount(owner, held, used)) {
+        if (used)
+            player.consumeOneHeldItem();
+        return true;
+    }
+    if (_tryMount(owner, player) || _trySit(owner, player) || _tryGive(owner, player, held) || _tryTrade(owner, player))
         return true;
 
     return ServerActor::onInteract(owner, player);
@@ -1852,8 +1951,15 @@ bool MobActor::_trySpawnEggBaby(ServerNetworkHandler &owner, ServerPlayer &playe
         || SpawnEggItem::spawnedActorOf(held.mDefinition->getIdentifier()) != getIdentifier())
         return false;
 
-    if (owner.spawnBabyActor(owner.getLevelFor(*this), getIdentifier(), getPosition(), BABY_SCALE) == nullptr)
+    MobActor *baby = MobOffspring::create(owner, *this, *this, MobOffspring::babyTypeOf(*this, *this));
+    if (baby == nullptr)
         return false;
+    const std::string name = itemNameOf(held);
+    if (!name.empty()) {
+        baby->setNameTag(name);
+        owner.sendActorNameTag(*baby);
+        baby->_setFlag(owner, ActorFlag::CanShowName, true);
+    }
     player.consumeOneHeldItem();
     return true;
 }
@@ -1885,10 +1991,7 @@ bool MobActor::_tryNameTag(ServerNetworkHandler &owner, ServerPlayer &player, co
     if (renaming != nullptr && !renaming->boolean(true))
         return false;
 
-    const Tag *display = held.mTag.isCompound() ? held.mTag.get(ITEM_DISPLAY_TAG) : nullptr;
-    const std::string name = display == nullptr || !display->isCompound()
-                                     ? std::string()
-                                     : display->getString(ITEM_DISPLAY_NAME_TAG, std::string());
+    const std::string name = itemNameOf(held);
     if (name.empty())
         return false;
 
@@ -2137,7 +2240,7 @@ void MobActor::attemptMountTame(ServerNetworkHandler &owner, ServerPlayer &rider
 
 bool MobActor::_tryInteract(ServerNetworkHandler &owner, ServerPlayer &player) {
     const json::Value *interact = getComponent("minecraft:interact");
-    if (interact == nullptr || mInteractCooldown > 0)
+    if (interact == nullptr)
         return false;
 
     const json::Value *list = interact->get("interactions");
@@ -2149,7 +2252,12 @@ bool MobActor::_tryInteract(ServerNetworkHandler &owner, ServerPlayer &player) {
         interactions.push_back(list != nullptr ? list : interact);
     }
 
+    const ItemStack clicked = player.getInventory().getItemInHand();
     for (const json::Value *interaction: interactions) {
+        const int32_t cooldown = (int32_t) (numberIn(interaction, "cooldown", 0.0f) * TICKS_PER_SECOND);
+        if (cooldown > 0 && mInteract->mCooldownCounter > 0)
+            continue;
+
         const json::Value *onInteract = interaction->get("on_interact");
         const json::Value *filters = onInteract == nullptr ? nullptr : onInteract->get("filters");
         if (filters != nullptr && !EntityFilter::test(*filters, owner, *this, &player))
@@ -2211,7 +2319,7 @@ bool MobActor::_tryInteract(ServerNetworkHandler &owner, ServerPlayer &player) {
         const json::Value *spawnItems = interaction->get("spawn_items");
         const json::Value *table = spawnItems == nullptr ? nullptr : spawnItems->get("table");
         if (table != nullptr)
-            _spawnLoot(owner, level, table->string());
+            _spawnLoot(owner, level, table->string(), numberIn(spawnItems, "y_offset", 0.0f));
 
         if (dropSlot != nullptr && !swaps)
             _dropEquipmentSlot(owner, dropSlot->string(), numberIn(interaction, "drop_item_y_offset", 0.0f));
@@ -2242,8 +2350,15 @@ bool MobActor::_tryInteract(ServerNetworkHandler &owner, ServerPlayer &player) {
             LootDrop drop;
             LegacyItemMapper::splitData(transform->mString, drop.mIdentifier, drop.mData);
             const ItemStack converted = LootItems::toItemStack(owner, drop);
-            if (!converted.isAir())
+            // the last bucket becomes the milk even in creative, where it was not used up
+            if (!converted.isAir() && clicked.mCount <= 1) {
+                PlayerInventory &inventory = player.getInventory();
+                inventory.setItemInHand(converted);
+                player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory,
+                                                      inventory.getSelectedSlot());
+            } else if (!converted.isAir()) {
                 _givePlayerItem(owner, player, converted);
+            }
         }
 
         const json::Value *addItems = interaction->get("add_items");
@@ -2253,9 +2368,26 @@ bool MobActor::_tryInteract(ServerNetworkHandler &owner, ServerPlayer &player) {
                 _givePlayerItem(owner, player, std::move(stack));
         }
 
+        const json::Value *spawned = interaction->get("spawn_entities");
+        if (spawned != nullptr && spawned->isArray()) {
+            for (const std::unique_ptr<json::Value> &entity: spawned->mArray)
+                owner.spawnActor(level, entity->string(), getPosition());
+        } else if (spawned != nullptr && spawned->isString()) {
+            owner.spawnActor(level, spawned->mString, getPosition());
+        }
+
         const json::Value *particle = interaction->get("particle_on_start");
         if (particle != nullptr)
-            _emitInteractParticle(owner, player, *particle);
+            _emitInteractParticle(owner, player, *particle, clicked);
+
+        // the player's client does not know the interaction: it is told to swing too
+        if (flagIn(*interaction, "swing")) {
+            AnimatePacket swing;
+            swing.mAction = AnimatePacket::Action::SwingArm;
+            swing.mRuntimeActorId = player.getRuntimeId();
+            swing.mData = 0.0f;
+            owner.sendToActorViewers(player, swing, true);
+        }
 
         const json::Value *sound = interaction->get("play_sounds");
         if (sound != nullptr && sound->isString())
@@ -2272,7 +2404,8 @@ bool MobActor::_tryInteract(ServerNetworkHandler &owner, ServerPlayer &player) {
         if (gameEvent != nullptr)
             level.postGameEvent(*gameEvent, getPosition(), &player);
 
-        mInteractCooldown = (int32_t) (numberIn(interaction, "cooldown", 0.0f) * TICKS_PER_SECOND);
+        if (cooldown > 0)
+            mInteract->mCooldownCounter = (int16_t) std::min(cooldown, (int32_t) INT16_MAX);
 
         EntityEvents::fireTrigger(owner, *this, onInteract, &player);
         return true;
@@ -2393,20 +2526,32 @@ std::vector<ItemStack> MobActor::rollLoot(ServerNetworkHandler &owner, const std
     return stacks;
 }
 
-void MobActor::_spawnLoot(ServerNetworkHandler &owner, Level &level, const std::string &path) {
-    const Vector3f position = getPosition();
-    for (const ItemStack &stack: rollLoot(owner, path))
-        owner.dropItem(level, position, stack, ItemActorHandler::randomDropMotion(),
-                       ItemActorHandler::DROP_PICKUP_DELAY);
+void MobActor::_spawnLoot(ServerNetworkHandler &owner, Level &level, const std::string &path, float yOffset) {
+    Vector3f position = getPosition();
+    position.y += yOffset;
+    std::uniform_real_distribution<float> roll(0.0f, 1.0f);
+    for (const ItemStack &stack: rollLoot(owner, path)) {
+        // shorn wool jumps a bit further than other drops
+        Vector3f motion = ItemActorHandler::randomDropMotion();
+        motion.x += (roll(lootRandom()) - roll(lootRandom())) * 0.1f;
+        motion.y += roll(lootRandom()) * 0.05f;
+        motion.z += (roll(lootRandom()) - roll(lootRandom())) * 0.1f;
+        owner.dropItem(level, position, stack, motion, ItemActorHandler::DROP_PICKUP_DELAY);
+    }
 }
 
 void MobActor::_emitInteractParticle(ServerNetworkHandler &owner, const ServerPlayer &player,
-                                     const json::Value &particle) {
+                                     const json::Value &particle, const ItemStack &held) {
     const json::Value *type = particle.get("particle_type");
-    const char *effect = nullptr;
+    if (type != nullptr && type->string() == FOOD_PARTICLE) {
+        owner.broadcastActorEvent(*this, EntityEventType::EatingItem, itemEventData(held));
+        return;
+    }
+
+    int32_t shown = 0;
     for (const InteractParticle &entry: INTERACT_PARTICLES) {
         if (type != nullptr && type->string() == entry.mType)
-            effect = entry.mEffect;
+            shown = entry.mParticle;
     }
     const json::Value *copper = particle.get("copper_event");
     int32_t copperEvent = 0;
@@ -2414,22 +2559,24 @@ void MobActor::_emitInteractParticle(ServerNetworkHandler &owner, const ServerPl
         if (copper != nullptr && copper->string() == entry.mName)
             copperEvent = entry.mLevelEvent;
     }
-    if (effect == nullptr && copperEvent == 0)
+    if (shown == 0 && copperEvent == 0)
         return;
 
     Vector3f position = getPosition();
     position.y += getSize().mHeight * 0.5f + numberIn(&particle, "particle_y_offset", 0.0f);
 
+    // one block towards the player's eyes
     const json::Value *towards = particle.get("particle_offset_towards_interactor");
     if (towards != nullptr && towards->boolean(false)) {
-        const Vector3f target = player.getPosition();
-        const float dx = target.x - position.x;
-        const float dz = target.z - position.z;
-        const float length = std::sqrt(dx * dx + dz * dz);
-        const float reach = getSize().mWidth * 0.5f;
-        if (length > 0.0f) {
-            position.x += dx / length * reach;
-            position.z += dz / length * reach;
+        const Vector3f eyes = player.getEyePosition();
+        const float dx = eyes.x - position.x;
+        const float dy = eyes.y - position.y;
+        const float dz = eyes.z - position.z;
+        const float length = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (length >= 0.0001f) {
+            position.x += dx / length;
+            position.y += dy / length;
+            position.z += dz / length;
         }
     }
 
@@ -2437,8 +2584,8 @@ void MobActor::_emitInteractParticle(ServerNetworkHandler &owner, const ServerPl
     // the copper event goes out before the particle, as the game sends them
     if (copperEvent != 0)
         owner.broadcastLevelEvent(level, copperEvent, position, 0);
-    if (effect != nullptr)
-        owner.spawnParticleEffect(level, effect, position);
+    if (shown != 0)
+        owner.broadcastLevelEvent(level, PARTICLE_EVENT, position, shown);
 }
 
 void MobActor::_givePlayerItem(ServerNetworkHandler &owner, ServerPlayer &player, ItemStack item) {
@@ -2460,12 +2607,34 @@ void MobActor::_givePlayerItem(ServerNetworkHandler &owner, ServerPlayer &player
                    ItemActorHandler::DROP_PICKUP_DELAY);
 }
 
+void MobActor::_eatFromHand(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &held,
+                            const json::Value *items) {
+    const json::Value *result = nullptr;
+    if (items != nullptr && items->isArray()) {
+        for (const std::unique_ptr<json::Value> &entry: items->mArray) {
+            if (result == nullptr && entry->isObject() && BehaviorItems(entry.get()).contains(held))
+                result = entry->get("result_item");
+        }
+    }
+
+    player.consumeOneHeldItem();
+    if (result != nullptr && result->isString() && !player.isCreative()) {
+        LootDrop drop;
+        LegacyItemMapper::splitData(result->mString, drop.mIdentifier, drop.mData);
+        const ItemStack left = LootItems::toItemStack(owner, drop);
+        if (!left.isAir())
+            _givePlayerItem(owner, player, left);
+    }
+    owner.broadcastActorEvent(*this, EntityEventType::EatingItem, itemEventData(held));
+    owner.getLevelFor(*this).postGameEvent(GameEvents::ENTITY_INTERACT, getPosition(), &player);
+}
+
 bool MobActor::_tryTame(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &held) {
     const json::Value *tameable = getComponent("minecraft:tameable");
     if (tameable == nullptr || isTamed() || !BehaviorItems(tameable->get("tame_items")).contains(held))
         return false;
 
-    player.consumeOneHeldItem();
+    _eatFromHand(owner, player, held, tameable->get("tame_items"));
     const float probability = numberIn(tameable, "probability", 1.0f);
     if (std::uniform_real_distribution<float>(0.0f, 1.0f)(lifecycleRandom()) >= probability) {
         owner.broadcastActorEvent(*this, EntityEventType::TamingFailed);
@@ -2515,40 +2684,153 @@ bool MobActor::tameWithoutOwner(ServerNetworkHandler &owner, const char *compone
     return true;
 }
 
-bool MobActor::_tryFeedBaby(ServerNetworkHandler &owner, const ItemStack &held, bool &used) {
-    const auto *ageable = _fields<EntityDefinitions::Ageable>(ComponentId::Ageable);
-    if (ageable == nullptr || _component(ComponentId::IsBaby) == nullptr
-        || ageable->mFeedItems == nullptr || !ageable->mFeedItems->contains(held))
+bool MobActor::_tryFeedBaby(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &held) {
+    const auto *component = _component(ComponentId::Ageable);
+    const auto *fields = _fields<EntityDefinitions::Ageable>(ComponentId::Ageable);
+    // an angry mob takes nothing
+    if (held.isAir() || fields == nullptr || fields->mDurationTicks < 0.0f || mAgeableComponent->mGrown
+        || getFlags().get(ActorFlag::Angry))
         return false;
 
-    used = true;
-    mAgeableComponent->mAgeTicks += (int32_t) (ageable->mDurationTicks * DEFAULT_FEED_GROWTH);
-    owner.broadcastActorEvent(*this, EntityEventType::BabyAge);
+    const json::Value &ageable = *component->mJson;
+    const json::Value *filters = ageable.get("interact_filters");
+    if (filters != nullptr && !EntityFilter::test(*filters, owner, *this, &player))
+        return false;
+
+    const bool paused = mAgeableComponent->mPaused;
+    if (BehaviorItems(ageable.get(paused ? "reset_growth_items" : "pause_growth_items")).contains(held)) {
+        _eatFromHand(owner, player, held, nullptr);
+        _setGrowthPaused(owner, !paused, ageable);
+        return true;
+    }
+
+    if (fields->mFeedItems == nullptr || !fields->mFeedItems->contains(held))
+        return false;
+
+    float growth = DEFAULT_FEED_GROWTH;
+    const json::Value *items = ageable.get("feed_items");
+    if (items != nullptr && items->isArray()) {
+        for (const std::unique_ptr<json::Value> &entry: items->mArray) {
+            if (entry->isObject() && BehaviorItems(entry.get()).contains(held)) {
+                growth = numberIn(entry.get(), "growth", DEFAULT_FEED_GROWTH);
+                break;
+            }
+        }
+    }
+    const int32_t duration = (int32_t) fields->mDurationTicks;
+    int32_t &age = mAgeableComponent->mAgeTicks;
+    age = std::min(duration, age + (int32_t) ((float) duration * growth));
+    _eatFromHand(owner, player, held, items);
+    if (!mAgeableComponent->mPaused)
+        owner.broadcastActorEvent(*this, EntityEventType::BabyAge);
     return true;
 }
 
-bool MobActor::_tryStartLove(ServerNetworkHandler &owner, const ItemStack &held, bool &used) {
+// either way the growth starts over
+void MobActor::_setGrowthPaused(ServerNetworkHandler &owner, bool paused, const json::Value &ageable) {
+    mAgeableComponent->mPaused = paused;
+    mAgeableComponent->mAgeTicks = 0;
+
+    Level &level = owner.getLevelFor(*this);
+    Vector3f center = getPosition();
+    center.y += getSize().mHeight * 0.5f;
+    owner.broadcastLevelEvent(level, PARTICLE_EVENT, center, paused ? PAUSE_GROWTH_PARTICLE : RESET_GROWTH_PARTICLE);
+    owner.playLevelSound(level, paused ? "pause_growth" : "reset_growth", getPosition(), getIdentifier());
+    EntityEvents::fireTrigger(owner, *this, ageable.get(paused ? "on_pause_growth" : "on_reset_growth"));
+}
+
+bool MobActor::_tryStartLove(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &held) {
     const auto *breedable = getBreedable();
     if (breedable == nullptr || _component(ComponentId::IsBaby) != nullptr || isInLove()
-        || mBreedableComponent->mBreedCooldown > 0 || !breedable->mBreedItems.contains(held))
+        || getFlags().get(ActorFlag::Pregnant) || getComponent("minecraft:is_pregnant") != nullptr
+        || mBreedableComponent->mBreedCooldown > 0
+        || !breedable->mBreedItems.contains(held))
         return false;
 
-    if ((breedable->mRequireTame && !isTamed()) || (breedable->mRequireFullHealth && getHealth() < getMaxHealth()))
+    if ((breedable->mRequireTame && !isTamed()) || (breedable->mRequireFullHealth && getHealth() < getMaxHealth())
+        || (breedable->mLoveFilter != nullptr && !EntityFilter::test(*breedable->mLoveFilter, owner, *this, &player)))
         return false;
 
-    used = true;
+    _eatFromHand(owner, player, held, _component(ComponentId::Breedable)->mJson->get("breed_items"));
     mBreedableComponent->mLoveTicks = LOVE_TICKS;
+    mBreedableComponent->mLoveCause = player.getUniqueId();
     _setFlag(owner, ActorFlag::InLove, true);
     owner.broadcastActorEvent(*this, EntityEventType::InLoveHearts);
     return true;
+}
+
+bool MobActor::_tryBribe(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &held) {
+    const json::Value *bribeable = getComponent("minecraft:bribeable");
+    if (bribeable == nullptr || _entity().all_of<BribeableComponent>()
+        || !BehaviorItems(bribeable->get("bribe_items")).contains(held))
+        return false;
+
+    _eatFromHand(owner, player, held, nullptr);
+    if (!getFlags().get(ActorFlag::Bribed)) {
+        _entity().emplace<BribeableComponent>().mBribeTicks = BRIBE_TICKS;
+        _setFlag(owner, ActorFlag::Bribed, true);
+    }
+    return true;
+}
+
+bool MobActor::_tryTrust(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &held) {
+    const json::Value *trusting = getComponent("minecraft:trusting");
+    if (trusting == nullptr || getFlags().get(ActorFlag::Trusting)
+        || !BehaviorItems(trusting->get("trust_items")).contains(held))
+        return false;
+
+    _eatFromHand(owner, player, held, nullptr);
+    if (std::uniform_real_distribution<float>(0.0f, 1.0f)(lifecycleRandom())
+        >= numberIn(trusting, "probability", 1.0f)) {
+        owner.broadcastActorEvent(*this, EntityEventType::TamingFailed);
+        return true;
+    }
+
+    setPersistent(true);
+    _setFlag(owner, ActorFlag::Trusting, true);
+    owner.broadcastActorEvent(*this, EntityEventType::TamingSucceeded);
+    EntityEvents::fireTrigger(owner, *this, trusting->get("trust_event"), &player);
+    return true;
+}
+
+// minecraft:giveable: the panda takes bamboo it has no use for as food, and snacks on it
+bool MobActor::_tryGive(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &held) {
+    const json::Value *giveable = getComponent("minecraft:giveable");
+    const json::Value *triggers = giveable == nullptr ? nullptr : giveable->get("triggers");
+    if (triggers == nullptr || held.isAir() || !getEquipment().getSlot(MobEquipment::MAINHAND).isAir())
+        return false;
+
+    const int64_t now = owner.getCurrentTick();
+    auto &nextGives = _entity().get_or_emplace<GiveableComponent>().mNextGives;
+    const size_t count = triggers->isArray() ? triggers->mArray.size() : 1;
+    nextGives.resize(count, 0);
+    for (size_t index = 0; index < count; ++index) {
+        const json::Value &trigger = triggers->isArray() ? *triggers->mArray[index] : *triggers;
+        if (now < nextGives[index] || !BehaviorItems(trigger.get("items")).contains(held))
+            continue;
+
+        nextGives[index] = now + (int64_t) (numberIn(&trigger, "cooldown", 0.0f) * (float) TICKS_PER_SECOND);
+        ItemStack given = held;
+        given.mCount = 1;
+        getEquipment().setSlot(MobEquipment::MAINHAND, std::move(given));
+        getEquipment().broadcast(owner, *this);
+        player.consumeOneHeldItem();
+        EntityEvents::fireTrigger(owner, *this, trigger.get("on_give"), &player);
+        return true;
+    }
+    return false;
 }
 
 bool MobActor::_trySit(ServerNetworkHandler &owner, ServerPlayer &player) {
     if (getComponent("minecraft:sittable") == nullptr || !isOwnedBy(player))
         return false;
 
-    mSitComponent->mSitting = !mSitComponent->mSitting;
-    _setFlag(owner, ActorFlag::Sitting, mSitComponent->mSitting);
+    const bool sits = !mSitComponent->mSitting;
+    mSitComponent->mSitting = sits;
+    _setFlag(owner, ActorFlag::Sitting, sits);
+    EntityEvents::fireTrigger(owner, *this,
+                              getComponent("minecraft:sittable")->get(sits ? "sit_event" : "stand_event"), &player);
+    owner.getLevelFor(*this).postGameEvent(GameEvents::ENTITY_INTERACT, getPosition(), &player);
     return true;
 }
 
@@ -2562,6 +2844,9 @@ bool MobActor::_tryDye(ServerNetworkHandler &owner, ServerPlayer &player, const 
 
     setColor(owner, (int32_t) color);
     player.consumeOneHeldItem();
+    Level &level = owner.getLevelFor(*this);
+    level.postGameEvent(GameEvents::ENTITY_INTERACT, getPosition(), &player);
+    owner.broadcastLevelEvent(level, DYE_EVENT, getPosition(), 0);
     return true;
 }
 
@@ -2674,68 +2959,36 @@ void MobActor::inheritOwner(ServerNetworkHandler &owner, const MobActor &firstPa
 
 int32_t MobActor::getVariant() const {
     const auto *variant = getDefinitionVariant(ComponentId::Variant);
-    return variant == nullptr ? 0 : variant->mDataValue;
+    return mInheritedVariant.value_or(variant == nullptr ? 0 : variant->mDataValue);
 }
 
 const EntityDefinitions::VariantValue *MobActor::getDefinitionVariant(ComponentId kind) const {
     return _fields<EntityDefinitions::VariantValue>(kind);
 }
 
-void MobActor::setVariant(int32_t variant) {
-    const json::Value *definition = getDefinition();
-    const json::Value *groups = definition == nullptr ? nullptr : definition->get("component_groups");
-    if (groups == nullptr || !groups->isObject())
-        return;
-
-    std::string match;
-    for (const std::string &name: groups->mKeys) {
-        const json::Value *component = groups->get(name)->get("minecraft:variant");
-        if (component == nullptr)
-            continue;
-
-        if ((int32_t) numberIn(component, "value", 0.0f) == variant)
-            match = name;
-        else
-            removeComponentGroup(name);
+void MobActor::inheritTrust(const MobActor &firstParent, const MobActor *secondParent) {
+    std::vector<int64_t> &trusted = _entity().get_or_emplace<TrustComponent>().mTrustedPlayers;
+    trusted.clear();
+    for (const MobActor *parent: {&firstParent, secondParent}) {
+        const int64_t player = parent == nullptr ? NO_OWNER : parent->mBreedableComponent->mLoveCause;
+        if (player != NO_OWNER && std::find(trusted.begin(), trusted.end(), player) == trusted.end())
+            trusted.push_back(player);
     }
-
-    if (!match.empty())
-        addComponentGroup(match);
+    if (!trusted.empty())
+        setPersistent(true);
 }
 
-void MobActor::inheritVariant(const MobActor &firstParent, const MobActor &secondParent) {
-    const json::Value *offspring = getComponent("minecraft:offspring");
-    const json::Value *breedable = getComponent("minecraft:breedable");
-    const json::Value *deny = offspring == nullptr ? nullptr : offspring->get("deny_parents_variant");
-    if (deny == nullptr && breedable != nullptr)
-        deny = breedable->get("deny_parents_variant");
-    if (deny == nullptr)
-        return;
-
-    const int32_t firstVariant = firstParent.getVariant();
-    const int32_t secondVariant = secondParent.getVariant();
-    int32_t variant = std::uniform_int_distribution<int32_t>(0, 1)(lifecycleRandom()) == 0 ? firstVariant
-                                                                                           : secondVariant;
-
-    if (firstVariant == secondVariant
-        && std::uniform_real_distribution<float>(0.0f, 1.0f)(lifecycleRandom()) < numberIn(deny, "chance", 0.0f)) {
-        const int32_t minimum = (int32_t) numberIn(deny, "min_variant", 0.0f);
-        const int32_t maximum = (int32_t) numberIn(deny, "max_variant", 0.0f);
-        std::vector<int32_t> candidates;
-        for (int32_t candidate = minimum; candidate <= maximum; ++candidate) {
-            if (candidate != firstVariant)
-                candidates.push_back(candidate);
-        }
-        if (!candidates.empty())
-            variant = candidates[std::uniform_int_distribution<size_t>(0, candidates.size() - 1)(lifecycleRandom())];
-    }
-
-    setVariant(variant);
+bool MobActor::trusts(const Actor &actor) const {
+    const auto *trust = _entity().try_get<TrustComponent>();
+    return trust != nullptr && actor.isPlayer()
+           && std::find(trust->mTrustedPlayers.begin(), trust->mTrustedPlayers.end(), actor.getUniqueId())
+                      != trust->mTrustedPlayers.end();
 }
 
 void MobActor::finishBreeding(ServerNetworkHandler &owner) {
+    const auto *breedable = getBreedable();
     mBreedableComponent->mLoveTicks = 0;
-    mBreedableComponent->mBreedCooldown = BREED_COOLDOWN_TICKS;
+    mBreedableComponent->mBreedCooldown = breedable == nullptr ? 0 : breedable->mCooldownTicks;
     _setFlag(owner, ActorFlag::InLove, false);
 }
 
@@ -2853,7 +3106,9 @@ void MobActor::_appendDefinitionData(EntityDataMap &metadata) const {
         metadata.mEntries.push_back(entry);
     };
 
-    if (const auto *variant = getDefinitionVariant(ComponentId::Variant))
+    if (mInheritedVariant)
+        pushInt(ActorFlags::VARIANT_DATA_ID, *mInheritedVariant);
+    else if (const auto *variant = getDefinitionVariant(ComponentId::Variant))
         pushInt(ActorFlags::VARIANT_DATA_ID, variant->mDataValue);
     if (const auto *mark = getDefinitionVariant(ComponentId::MarkVariant))
         pushInt(ActorFlags::MARK_VARIANT_DATA_ID, mark->mDataValue);
@@ -3123,6 +3378,10 @@ void MobActor::addComponentGroup(const std::string &group) {
     const json::Value *added = groups == nullptr ? nullptr : groups->get(group);
     if (added != nullptr && added->get("minecraft:strength") != nullptr)
         mLoadedStrength = -1;
+    if (added != nullptr && added->get("minecraft:variant") != nullptr)
+        mInheritedVariant.reset();
+    if (added != nullptr && added->get("minecraft:ageable") != nullptr)
+        *mAgeableComponent = AgeableComponent();
     // only an added group sets the color: one loaded back keeps the saved, maybe dyed, color
     if (const json::Value *color = added == nullptr ? nullptr : added->get(COLOR_COMPONENT))
         mColor = (int32_t) numberIn(color, "value", 0.0f);
@@ -3254,7 +3513,32 @@ Tag MobActor::saveNbt() const {
     // written only when set
     if (mActorVersion != 0)
         data.putInt(TAG_ACTOR_VERSION, mActorVersion);
+    if (mAgeableComponent->mPaused)
+        data.putByte(TAG_GROWTH_PAUSED, 1);
     data.putInt(TAG_BREED_COOLDOWN, mBreedableComponent->mBreedCooldown);
+    if (mBreedableComponent->mLoveCause != NO_OWNER)
+        data.putLong(TAG_LOVE_CAUSE, mBreedableComponent->mLoveCause);
+    if (getFlags().get(ActorFlag::Trusting))
+        data.putByte(TAG_TRUSTING, 1);
+    if (getFlags().get(ActorFlag::Pregnant))
+        data.putByte(TAG_PREGNANT, 1);
+    if (const auto *bribe = _entity().try_get<BribeableComponent>())
+        data.putInt(TAG_BRIBE_TIME, bribe->mBribeTicks);
+    if (const auto *trust = _entity().try_get<TrustComponent>()) {
+        data.putInt(TAG_TRUSTED_COUNT, (int32_t) trust->mTrustedPlayers.size());
+        for (size_t index = 0; index < trust->mTrustedPlayers.size(); ++index)
+            data.putLong(TAG_TRUSTED_PLAYER + std::to_string(index), trust->mTrustedPlayers[index]);
+    }
+    if (const auto *genetics = _entity().try_get<GeneticsComponent>()) {
+        std::vector<Tag> genes;
+        for (const GeneticsComponent::Gene &gene: genetics->mGenes) {
+            Tag entry = Tag::ofCompound();
+            entry.putInt(TAG_MAIN_ALLELE, gene.mMainAllele);
+            entry.putInt(TAG_HIDDEN_ALLELE, gene.mHiddenAllele);
+            genes.push_back(std::move(entry));
+        }
+        data.put(TAG_GENES, Tag::ofList(Tag::Type::Compound, std::move(genes)));
+    }
     data.putLong(TAG_OWNER, mOwnerId);
     if (!mLegacyOwnerName.empty())
         data.putString(TAG_TAMED_BY, mLegacyOwnerName);
@@ -3273,7 +3557,7 @@ Tag MobActor::saveNbt() const {
     data.putByte("IsBaby", getComponent("minecraft:is_baby") != nullptr ? 1 : 0);
     data.putByte("IsTamed", getComponent("minecraft:is_tamed") != nullptr || mOwnerless ? 1 : 0);
     data.putByte("Saddled", getComponent("minecraft:is_saddled") != nullptr ? 1 : 0);
-    if (getComponent("minecraft:strength") != nullptr)
+    if (getComponent("minecraft:strength") != nullptr || mLoadedStrength >= 0)
         data.putInt("Strength", getInventoryStrength());
     data.putByte("Chested", getComponent("minecraft:is_chested") != nullptr ? 1 : 0);
     data.putByte("Sheared", getComponent("minecraft:is_sheared") != nullptr ? 1 : 0);
@@ -3335,7 +3619,28 @@ void MobActor::loadNbt(const Tag &data) {
 
     mAgeableComponent->mAgeTicks = data.getInt(TAG_AGE, 0);
     mActorVersion = data.getInt(TAG_ACTOR_VERSION, 0);
+    mAgeableComponent->mPaused = data.getByte(TAG_GROWTH_PAUSED, 0) != 0;
     mBreedableComponent->mBreedCooldown = data.getInt(TAG_BREED_COOLDOWN, 0);
+    mBreedableComponent->mLoveCause = data.getLong(TAG_LOVE_CAUSE, data.getLong(TAG_LEGACY_LOVE_CAUSE, NO_OWNER));
+    getFlags().set(ActorFlag::Trusting, data.getByte(TAG_TRUSTING, 0) != 0);
+    getFlags().set(ActorFlag::Pregnant, data.getByte(TAG_PREGNANT, 0) != 0);
+    const int32_t bribeTicks = data.getInt(TAG_BRIBE_TIME, 0);
+    if (bribeTicks > 0) {
+        entity.emplace_or_replace<BribeableComponent>().mBribeTicks = bribeTicks;
+        getFlags().set(ActorFlag::Bribed, true);
+    }
+    const int32_t trustedCount = std::clamp(data.getInt(TAG_TRUSTED_COUNT, 0), 0, MAX_TRUSTED_PLAYERS);
+    if (trustedCount > 0) {
+        auto &trusted = entity.emplace_or_replace<TrustComponent>().mTrustedPlayers;
+        for (int32_t index = 0; index < trustedCount; ++index)
+            trusted.push_back(data.getLong(TAG_TRUSTED_PLAYER + std::to_string(index), NO_OWNER));
+    }
+    const Tag *genes = data.get(TAG_GENES);
+    if (genes != nullptr && genes->isList()) {
+        auto &carried = entity.emplace_or_replace<GeneticsComponent>().mGenes;
+        for (const Tag &gene: genes->getList())
+            carried.push_back({gene.getInt(TAG_MAIN_ALLELE, 0), gene.getInt(TAG_HIDDEN_ALLELE, 0)});
+    }
     mOwnerId = data.getLong(TAG_OWNER, NO_OWNER);
     mLegacyOwnerName = mOwnerId == NO_OWNER ? data.getString(TAG_TAMED_BY, std::string()) : std::string();
     // the game keeps an ownerless tame only as IsTamed
@@ -3405,6 +3710,9 @@ void MobActor::loadNbt(const Tag &data) {
 
     mDefinitionStarted = true;
     _markComponentsChanged();
+    const int32_t variant = data.getInt("Variant", 0);
+    if (variant != 0 && getDefinitionVariant(ComponentId::Variant) == nullptr)
+        mInheritedVariant = variant;
     const json::Value *idleSit = getComponent("minecraft:behavior.random_look_around_and_sit");
     if (idleSit != nullptr && flagIn(*idleSit, "continue_sitting_on_reload")
         && getComponent("minecraft:sittable") == nullptr)

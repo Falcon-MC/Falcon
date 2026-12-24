@@ -47,10 +47,13 @@ enum class ActorFlag : int {
     SpinAttack = 56,
     Swimming = 57,
     Bribed = 58,
+    Pregnant = 59,
     LayingEgg = 60,
     Scared = 68,
     Sneezing = 65,
     Eating = 63,
+    // an ocelot a player won over with fish
+    Trusting = 66,
     Rolling = 67,
     LyingDown = 64,
     // set for minecraft:block_climber: scaffolding at the feet layer, then the layer below

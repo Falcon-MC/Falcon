@@ -7,7 +7,6 @@
 #include "World/Actor/DamageCause.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/MobActor.h"
-#include "World/Actor/Mob/Passive/FoxActor.h"
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/Block.h"
@@ -1166,8 +1165,8 @@ namespace {
                 return applyBoolean(selfMob != nullptr && selfMob->isOwnedBy(*target), filter);
             }
             case FilterTestType::Trusts: {
-                const auto *fox = dynamic_cast<const FoxActor *>(&self);
-                return applyBoolean(fox != nullptr && fox->trusts(*target), filter);
+                const MobActor *selfMob = mobOf(self);
+                return applyBoolean(selfMob != nullptr && selfMob->trusts(*target), filter);
             }
             case FilterTestType::WasLastHurtBy: {
                 const MobActor *selfMob = mobOf(self);

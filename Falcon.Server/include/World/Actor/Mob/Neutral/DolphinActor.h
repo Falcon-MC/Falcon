@@ -8,8 +8,6 @@ public:
 
     using NeutralActor::NeutralActor;
 
-    bool onInteract(ServerNetworkHandler &owner, ServerPlayer &player) override;
-
     std::optional<EntityDefinitions::MovementControl> getBuiltInMovement() const override {
         EntityDefinitions::MovementControl movement;
         movement.mKind = EntityDefinitions::MovementControl::Kind::Dolphin;

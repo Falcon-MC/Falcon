@@ -283,7 +283,7 @@ namespace {
         require(puppy->getColor() == ORANGE, "red and yellow collars did not mix into orange");
     }
 
-    // one wheat heals a hurt horse and adds its temper, taken once
+    // one click does one thing: wheat heals a hurt horse, and only adds temper to a healthy one
     void horseFeeding() {
         Arena arena;
         ServerPlayer &player = arena.player(7351);
@@ -293,8 +293,61 @@ namespace {
         arena.hold(player, "minecraft:wheat", 2);
         arena.interact(player, horse);
         require(horse.getHealth() == max - 3.0f, "wheat did not heal the hurt horse by 2");
-        require(horse.saveNbt().getInt("Temper", 0) == 3, "healing the horse cut its temper");
+        require(horse.saveNbt().getInt("Temper", 0) == 0, "healing the horse also added temper");
         require(arena.held(player) == 1, "one feeding took more than one wheat");
+        require(arena.events(horse, EntityEventType::EatingItem) == 1, "nobody saw the horse eat");
+
+        horse.setHealth(max);
+        arena.interact(player, horse);
+        require(horse.saveNbt().getInt("Temper", 0) == 3 && arena.held(player) == 0,
+                "a healthy horse did not take the wheat for its temper");
+    }
+
+    void horseAndDonkeyHaveMule() {
+        Arena arena;
+        ServerPlayer &player = arena.player(7371);
+        MobActor &mother = arena.spawn("minecraft:horse", "minecraft:spawn_adult");
+        MobActor &father = arena.spawn("minecraft:donkey", "minecraft:spawn_adult");
+        mother.tameTo(arena.mOwner, player, "minecraft:tamemount", false);
+        father.tameTo(arena.mOwner, player, "minecraft:tamemount", false);
+        for (MobActor *parent: {&mother, &father}) {
+            arena.hold(player, "minecraft:golden_carrot", 1);
+            parent->setHealth(parent->getMaxHealth());
+            arena.interact(player, *parent);
+            require(parent->isInLove(), "a golden carrot did not put a tame mount in love");
+        }
+
+        BreedGoal goal(1.0f);
+        require(goal.canUse(arena.mOwner, mother), "the horse did not look for the donkey");
+        goal.start(arena.mOwner, mother);
+        for (int tick = 0; tick < 60; ++tick)
+            goal.tick(arena.mOwner, mother);
+        const MobActor *foal = arena.babyOf(mother);
+        require(foal != nullptr && foal->getTypeId() == "minecraft:mule", "a horse and a donkey had no mule");
+        require(!mother.isInLove() && mother.saveNbt().getInt("BreedCooldown", 0) == 1200,
+                "the parents do not wait a minute before they breed again");
+    }
+
+    // a foal takes the coat of one of its parents, or a random one now and then; hay ages it more than wheat
+    void foalGrowth() {
+        Arena arena;
+        ServerPlayer &player = arena.player(7381);
+        MobActor &foal = arena.spawn("minecraft:horse", "minecraft:entity_born");
+        foal.setHealth(foal.getMaxHealth());
+        arena.hold(player, "minecraft:hay_block", 1);
+        arena.interact(player, foal);
+        const int32_t aged = foal.saveNbt().getInt("AgeTicks", 0);
+        require(aged == 3600, "hay did not age the foal by 15% of its twenty minutes");
+
+        arena.hold(player, "minecraft:golden_dandelion", 2);
+        arena.interact(player, foal);
+        require(foal.saveNbt().getInt("AgeTicks", -1) == 0, "the golden dandelion did not start the growth over");
+        foal.tick(arena.mOwner);
+        require(foal.saveNbt().getInt("AgeTicks", -1) == 0, "a paused foal still grew");
+        arena.interact(player, foal);
+        foal.tick(arena.mOwner);
+        require(foal.saveNbt().getInt("AgeTicks", -1) == 1 && arena.held(player) == 0,
+                "a second golden dandelion did not let the foal grow again");
     }
 
     // horses set inherit_tamed false in minecraft:offspring: the foal of tamed parents stays wild
@@ -498,6 +551,8 @@ int main() {
         wolfHealing();
         wolfBreeding();
         horseFeeding();
+        horseAndDonkeyHaveMule();
+        foalGrowth();
         horseFoalStaysWild();
         wolfDefendsOwner();
         wolfPersistence();

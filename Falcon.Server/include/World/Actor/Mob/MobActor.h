@@ -32,6 +32,7 @@
 #include "World/Actor/Component/LookedAtComponent.h"
 #include "World/Actor/Component/AgeableComponent.h"
 #include "World/Actor/Component/BreedableComponent.h"
+#include "World/Actor/Component/InteractComponent.h"
 #include "World/Actor/Component/MountTamingComponent.h"
 #include "World/Actor/Component/SitComponent.h"
 #include "World/Actor/Mob/Component/MobEquipmentChanged.h"
@@ -435,6 +436,11 @@ public:
         _setFlag(owner, ActorFlag::Resting, resting);
     }
 
+    // a pregnant mob does not fall in love again before it laid its eggs
+    void setPregnant(ServerNetworkHandler &owner, bool pregnant) {
+        _setFlag(owner, ActorFlag::Pregnant, pregnant);
+    }
+
     void setSneakingFlag(ServerNetworkHandler &owner, bool sneaking) {
         _setFlag(owner, ActorFlag::Sneaking, sneaking);
     }
@@ -467,10 +473,6 @@ public:
     // the drowning damage hits once the air falls to this
     static constexpr int32_t MIN_AIR_SUPPLY = -20;
 
-    void setVariant(int32_t variant);
-
-    void inheritVariant(const MobActor &firstParent, const MobActor &secondParent);
-
     // minecraft:color or minecraft:is_dyeable say whether the mob has a color: the value is the one its last color
     // group or dye gave
     bool hasColor() const;
@@ -484,6 +486,12 @@ public:
 
     // minecraft:breedable inherit_tamed, before the baby's definition starts: its born event tests is_tamed
     void inheritOwner(ServerNetworkHandler &owner, const MobActor &firstParent, const MobActor &secondParent);
+
+    // the players whose food made the parents breed
+    void inheritTrust(const MobActor &firstParent, const MobActor *secondParent);
+
+    // minecraft:trust: the players a fox was bred by
+    bool trusts(const Actor &actor) const;
 
     bool isTamed() const {
         return mOwnerId != NO_OWNER || !mLegacyOwnerName.empty() || mOwnerless;
@@ -799,6 +807,7 @@ protected:
 private:
     friend class BandwidthOptimization;
     friend class MobAmbientSounds;
+    friend class MobOffspring;
     friend class ServerNetworkHandler;
     friend class MobEffectAura;
     friend class MobTeleport;
@@ -911,6 +920,10 @@ private:
 
     void _tickLifecycle(ServerNetworkHandler &owner);
 
+    void _tickLove(ServerNetworkHandler &owner);
+
+    void _tickGrowth(ServerNetworkHandler &owner);
+
     void _tickSensors(ServerNetworkHandler &owner);
 
     void _tickEntitySensor(ServerNetworkHandler &owner);
@@ -972,12 +985,23 @@ private:
 
     bool _tryTame(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &held);
 
-    // the feeding steps set used when they take the held item: onInteract uses it up once for all of them
-    bool _tryFeedBaby(ServerNetworkHandler &owner, const ItemStack &held, bool &used);
+    // the held item used up and eaten, with the result_item of its entry in items given back
+    void _eatFromHand(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &held,
+                      const json::Value *items);
+
+    bool _tryFeedBaby(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &held);
+
+    void _setGrowthPaused(ServerNetworkHandler &owner, bool paused, const json::Value &ageable);
 
     bool _trySpawnEggBaby(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &held);
 
-    bool _tryStartLove(ServerNetworkHandler &owner, const ItemStack &held, bool &used);
+    bool _tryStartLove(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &held);
+
+    bool _tryBribe(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &held);
+
+    bool _tryTrust(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &held);
+
+    bool _tryGive(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &held);
 
     bool _trySit(ServerNetworkHandler &owner, ServerPlayer &player);
 
@@ -1027,11 +1051,13 @@ private:
 
     void _dropEquipmentSlot(ServerNetworkHandler &owner, const std::string &slotName, float yOffset);
 
-    void _spawnLoot(ServerNetworkHandler &owner, Level &level, const std::string &path);
+    void _spawnLoot(ServerNetworkHandler &owner, Level &level, const std::string &path, float yOffset);
 
     void _givePlayerItem(ServerNetworkHandler &owner, ServerPlayer &player, ItemStack item);
 
-    void _emitInteractParticle(ServerNetworkHandler &owner, const ServerPlayer &player, const json::Value &particle);
+    // held: what the player clicked with, before the interaction used it up
+    void _emitInteractParticle(ServerNetworkHandler &owner, const ServerPlayer &player, const json::Value &particle,
+                               const ItemStack &held);
 
     // true when an attribute the client must hear about changed
     bool _syncMovementAttributes();
@@ -1047,7 +1073,7 @@ private:
     bool mTargetEscaped = false;
     BreedableComponent *mBreedableComponent = nullptr;
     AgeableComponent *mAgeableComponent = nullptr;
-    int32_t mInteractCooldown = 0;
+    InteractComponent *mInteract = nullptr;
     SitComponent *mSitComponent = nullptr;
     MountTamingComponent *mMountTamingComponent = nullptr;
     // the game sends the owner as synched actor data, with no component
@@ -1056,6 +1082,8 @@ private:
     bool mOwnerless = false;
     int64_t mSyncedOwnerId = NO_OWNER;
     std::optional<int32_t> mColor;
+    // the variant of its parents, for a baby whose groups give it none
+    std::optional<int32_t> mInheritedVariant;
     bool mHeardBell = false;
     bool mGoalsRegistered = false;
     bool mGoalsDirty = false;

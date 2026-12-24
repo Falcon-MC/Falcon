@@ -585,7 +585,7 @@ public:
 
     void sendActorNameTag(ServerActor &actor);
 
-    void broadcastActorEvent(ServerActor &actor, EntityEventType eventType);
+    void broadcastActorEvent(ServerActor &actor, EntityEventType eventType, int32_t data = 0);
 
     bool damageActor(ServerActor &actor, float amount, Actor *attacker, int32_t lootingLevel = -1);
 
