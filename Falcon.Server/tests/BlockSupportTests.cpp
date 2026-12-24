@@ -96,15 +96,16 @@ namespace {
             return count;
         }
 
-        // the item in hand used on a face of a block
-        bool click(const Vector3i &position, int32_t face) {
+        // the item in hand used on a face of a block, from within reach
+        bool click(const Vector3i &position, int32_t face, float across = 0.5f) {
+            mPlayer->setPosition(Vector3f((float) position.x + 0.5f, 100.0f, (float) position.z + 4.5f));
             ItemUseTransaction use;
             use.mBlockFace = face;
             use.mHotbarSlot = mPlayer->getInventory().getSelectedSlot();
             use.mItemInHand = mPlayer->getInventory().getItemInHand();
             use.mBlockPosition = position;
             use.mPlayerPosition = mPlayer->getPosition();
-            use.mClickPosition = Vector3f(0.5f, 0.5f, 0.5f);
+            use.mClickPosition = Vector3f(across, 0.5f, 0.5f);
             use.mClientInteractPrediction = ItemUsePredictedResult::Success;
             return BlockActionHandler::placeBlock(mOwner, *mPlayer, use);
         }
@@ -279,6 +280,40 @@ namespace {
                 "a chorus flower without support stayed or dropped");
     }
 
+    // four of them fit in one block, and all come back when it breaks; turtle eggs go one by one
+    void stacks(Arena &arena) {
+        const char *const items[] = {"minecraft:candle", "minecraft:sea_pickle", "minecraft:pink_petals",
+                                     "minecraft:wildflowers", "minecraft:leaf_litter", "minecraft:turtle_egg"};
+        int32_t x = 20;
+        for (const char *item: items) {
+            const Vector3i floor(x += 2, 99, -4);
+            const Vector3i placed(x, 100, -4);
+            arena.set(floor, arena.block("minecraft:grass_block"));
+            arena.mPlayer->getInventory().setItemInHand(arena.mOwner.createItemStack(item, 5));
+            require(arena.click(floor, FACE_UP), std::string(item) + " was not placed");
+            // the same click twice in a row counts once
+            for (int32_t more = 1; more <= 3; ++more)
+                require(arena.click(placed, FACE_UP, 0.1f * (float) more), std::string(item) + " did not add up");
+            require(!arena.click(placed, FACE_UP, 0.4f), std::string(item) + " went past four");
+            require(arena.at(placed).mName == item
+                            && arena.at(Vector3i(x, 101, -4)).mName == "minecraft:air",
+                    std::string(item) + " did not stay in its block");
+            require(arena.mPlayer->getInventory().getItemInHand().mCount == 1,
+                    std::string(item) + " did not use an item for each");
+
+            arena.mPlayer->getInventory().setItemInHand(ItemStack::air());
+            const int32_t before = arena.dropped(item);
+            BlockActionHandler::breakBlock(arena.mOwner, *arena.mPlayer, placed);
+            if (item != std::string("minecraft:turtle_egg")) {
+                require(arena.at(placed).mName == "minecraft:air" && arena.dropped(item) == before + 4,
+                        std::string(item) + " did not give its four back");
+                continue;
+            }
+            require(arena.at(placed).mStates.getString("turtle_egg_count", "") == "three_egg",
+                    "a player took more than one turtle egg");
+        }
+    }
+
     // against a wall the item gives the block that holds on to that wall
     void placedOnWalls(Arena &arena) {
         Vector3i wall(28, 100, 0);
@@ -323,6 +358,7 @@ int main() {
         heldByNothing(arena);
         plants(arena);
         columns(arena);
+        stacks(arena);
         placedOnWalls(arena);
     } catch (const std::exception &error) {
         std::cout << "Block support regression failed: " << error.what() << '\n';
