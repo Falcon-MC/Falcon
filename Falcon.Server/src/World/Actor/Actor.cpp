@@ -11,6 +11,7 @@
 #include "World/Actor/Component/HasTeleportedFlagComponent.h"
 #include "World/Actor/Component/HorizontalCollisionFlagComponent.h"
 #include "World/Actor/Component/IsDeadFlagComponent.h"
+#include "World/Actor/Component/LiquidFlagComponents.h"
 #include "World/Actor/Component/OnFireComponent.h"
 #include "World/Actor/Component/WasHandledBySculkCatalystFlagComponent.h"
 #include "World/Actor/Component/OnGroundFlagComponent.h"
@@ -315,7 +316,8 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
         destination.emplace<TagsComponent<IDType<LevelTagSetIDType>>>(entity, *mTags);
         if (mBodyRotation != nullptr)
             destination.emplace<MobBodyRotationComponent>(entity, *mBodyRotation);
-        copyKinds<OnGroundFlagComponent, HorizontalCollisionFlagComponent>(source, mEntity, destination, entity);
+        copyKinds<OnGroundFlagComponent, HorizontalCollisionFlagComponent, WasInWaterFlagComponent,
+                  WasInLavaFlagComponent, ActorHeadWasInWaterFlagComponent>(source, mEntity, destination, entity);
         destination.emplace<FallDistanceComponent>(entity, *mFallDistance);
         destination.emplace<MobHurtTimeComponent>(entity, *mHurtTimeComponent);
         destination.emplace<PortalCooldownDurationComponent>(entity, *mPortalCooldown);

@@ -18,6 +18,7 @@
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Block/Systems/BlockContactSystem.h"
 #include "World/Level/Block/Systems/LiquidBlocksFetch.h"
+#include "World/Level/Block/Systems/LiquidSplashSystem.h"
 #include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
 
@@ -45,6 +46,8 @@ void ActorMovementSystem::tick(ServerNetworkHandler &owner, ServerActor &actor) 
             _travelMob(owner, mob);
             return;
         }
+        LiquidSplashSystem::tick(owner, mob, MobTravelSystem::liquidAround(owner.getLevelFor(mob), mob),
+                                 mob.getSize().mHeight);
     }
     _travel(owner, actor, true);
 }
@@ -75,6 +78,7 @@ void ActorMovementSystem::_travelMob(ServerNetworkHandler &owner, MobActor &mob)
 
     Level &level = owner.getLevelFor(mob);
     const MobTravel travel = MobTravelSystem::sense(level, mob, physics);
+    LiquidSplashSystem::tick(owner, mob, travel.mLiquid, mob.getSize().mHeight);
     const BuoyancyContact buoyancy = BuoyancySystem::contact(level, mob.getPosition(), physics.mBuoyancy);
     if (travel.mLiquid.lava)
         mob.resetFallDistance();

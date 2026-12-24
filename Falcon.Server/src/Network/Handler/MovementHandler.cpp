@@ -14,6 +14,7 @@
 #include "World/Level/Block/Systems/LavaResetFallDistanceSystem.h"
 #include "World/Level/Block/Systems/FireBlocksFetch.h"
 #include "World/Level/Block/Systems/LiquidBlocksFetch.h"
+#include "World/Level/Block/Systems/LiquidSplashSystem.h"
 #include "World/Level/Block/Systems/WaterMoveSystem.h"
 #include "World/Level/Level.h"
 #include "World/Level/Vibration/MovementGameEvents.h"
@@ -341,6 +342,7 @@ bool MovementHandler::tickFluidEffects(ServerNetworkHandler &owner, ServerPlayer
 
     const LiquidContact contact = liquidContact(owner.getLevelFor(player), player, player.getPosition());
     const FireContact fireContact = FireBlocksFetch::at(owner.getLevelFor(player), player.getPosition());
+    LiquidSplashSystem::tick(owner, player, contact, player.getBodyHeight());
     WaterMoveSystem::tick(player, contact);
     LavaResetFallDistanceSystem::tick(player, contact);
 
