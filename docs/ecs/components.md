@@ -616,8 +616,8 @@ Matches Falcon state:
 | `SimulatedPlayerFlagComponent` | kind | flag: gametest simulated player [N] | `ServerPlayer::isSimulated` (`mSimulated`) | to create |
 | `ServerPlayerMovementSyncComponent` | network | movement sync state [N] | `ServerPlayer` pending move members | to create |
 | `AbilitiesComponent` | player | the abilities in layers, the top one that sets an ability wins: base, spectator, loading screen and others [C] | `AbilitiesComponent`: the flight, the flight a plugin allows and the flying speed; `LoginHandler::buildAbilities` works the other abilities out from the game mode and the operator status | same name |
-| `AbilitiesDirtyComponent` | player | flag: abilities changed and must be sent [N] | abilities packets sent on change by `ServerNetworkHandler` | to create |
-| `AbilitiesRequestComponent` | player | request: the client asked for an ability change [N] | `RequestAbility` handling, `ServerPlayer::setFlying` | to create |
+| `AbilitiesDirtyComponent` | player | flag: abilities changed and must be sent [N] | `ServerNetworkHandler` sends the abilities where it changes them | not needed: nothing waits for a pass |
+| `AbilitiesRequestComponent` | player | request: the client asked for an ability change [N] | the `RequestAbility` handler checks and sets the flight at once | not needed: nothing waits for a pass |
 | `ActorGameTypeComponent` | player | the game mode [C] | `ActorGameTypeComponent` | same name |
 | `ActorItemCooldownsComponent` | player | by category, always with a namespace: the ticks left and the whole duration, all counted down each tick [C] | `ActorItemCooldownsComponent`, with the tick each category ends on | same name |
 | `ArmorFlyEnabledFlagComponent` | player | flag: the armor allows gliding [N] | `ElytraItem::tickGliding` | to create |
@@ -629,7 +629,7 @@ Matches Falcon state:
 | `IsShowingCreditsFlagComponent` | player | flag: watching the end credits [C] | `IsShowingCreditsFlagComponent` | same name |
 | `ItemInUseComponent` | player | the item in use and its ticks left; there only while it is used [C] | `ItemInUseComponent`: the item, its slot and hand and the tick it started on; always there, the `UsingItem` flag says whether it is used | same name |
 | `LoadingStateComponent` | player | loading state of the player [N] | `ServerPlayer::mLoginState` | to create |
-| `PermissionFlyFlagComponent` | player | flag: may fly by permission [N] | `ServerPlayer` abilities | to create |
+| `PermissionFlyFlagComponent` | player | flag: may fly by permission [N] | `ServerPlayer::canToggleFlight`, from the game mode and the plugin's choice | not needed: a copy of the mayfly ability |
 | `PlayerChangeDimensionRequestComponent` | player | request: change dimension [N] | `ServerNetworkHandlerDimensions.cpp` | to create |
 | `PlayerDestroyProgressCacheComponent` | player | block breaking progress [N] | `ServerPlayer` breaking members, `BlockActionHandler` | to create |
 | `PlayerIsSleepingFlagComponent` | player | flag: sleeping [C] | `PlayerIsSleepingFlagComponent` | same name |

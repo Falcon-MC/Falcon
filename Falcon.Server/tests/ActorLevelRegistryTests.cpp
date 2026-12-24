@@ -1963,6 +1963,9 @@ namespace {
                 "a woken player kept its sleeping flag");
         require(player.takeRaidOmenPosition() == Vector3i(4, 5, 6) && !player.takeRaidOmenPosition().has_value(),
                 "the raid omen lost its first position or gave it twice");
+        player.setGameType((int32_t) GameType::Spectator);
+        player.setFlying(false);
+        require(player.isFlying() && !player.canToggleFlight(), "a spectator could land");
 
         ServerActor shot(53, "test:shot");
         shot.setProjectile(true);

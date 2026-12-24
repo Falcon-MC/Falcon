@@ -123,7 +123,8 @@ void ServerNetworkHandler::_sendHealth(ServerPlayer &player) {
 }
 
 void ServerNetworkHandler::_handleFallDamage(ServerPlayer &player, const Block *supportBlock) {
-    if (player.isFlying() || player.isDead())
+    // allowed to fly is enough, on the wing or not
+    if (player.isFlying() || player.canToggleFlight() || player.isDead())
         return;
 
     const float multiplier = supportBlock == nullptr ? 1.0f : supportBlock->getFallDistanceMultiplier();
@@ -205,7 +206,13 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
     if (gameType == (int32_t) GameType::Creative || gameType == (int32_t) GameType::Spectator)
         return DamageResult::Ignored;
 
-    if (player.isSpawnInvulnerable() && key != "death.attack.suicide")
+    // out of reach too while the loading screen of a dimension change is up
+    if ((player.isSpawnInvulnerable() || player.isAwaitingDimensionAck()) && key != "death.attack.suicide")
+        return DamageResult::Ignored;
+
+    // on peaceful nothing but a player hurts a player: no flinch, no push
+    const Difficulty difficulty = mProperties.getDifficulty();
+    if (difficulty == Difficulty::Peaceful && source.mAttacker != nullptr && !source.mAttacker->isPlayer())
         return DamageResult::Ignored;
 
     if (isDamageDisabledByGameRule(getWorldFor(player).getOverworld().getGameRules(), source))
@@ -215,11 +222,8 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
     // invulnerability window and armor
     const float unscaledAmount = amount;
     const MobActor *mobAttacker = dynamic_cast<const MobActor *>(source.mAttacker);
-    // nothing a mob does reaches a player on peaceful
-    if (mobAttacker != nullptr && mProperties.getDifficulty() == Difficulty::Peaceful)
-        return DamageResult::Ignored;
     if (mobAttacker != nullptr && (!source.mProjectile || source.mScalesWithDifficulty))
-        amount = DamageCause::scaleForDifficulty(amount, mProperties.getDifficulty());
+        amount = DamageCause::scaleForDifficulty(amount, difficulty);
 
     if (mScriptEngine.beforeEntityHurt(player, amount, source) || amount < 0.0f)
         return DamageResult::Ignored;
@@ -312,7 +316,7 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
 
     // a burning mob's own hit, never its projectile
     if (source.mAttacker != nullptr && !source.mProjectile
-        && player.catchFireFrom(*source.mAttacker, mProperties.getDifficulty()))
+        && player.catchFireFrom(*source.mAttacker, difficulty))
         _sendEntityData(player);
 
     _sendHealth(player);

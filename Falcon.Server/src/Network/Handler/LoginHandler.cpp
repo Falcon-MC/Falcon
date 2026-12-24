@@ -751,8 +751,6 @@ void LoginHandler::sendStartGame(ServerNetworkHandler &owner, ServerPlayer &play
     owner._loadPlayerData(player);
     if (owner.getProperties().getForceGameType())
         player.setGameType((int32_t) owner.getProperties().getGameType());
-    if (player.isSpectator())
-        player.setFlying(true);
     player.setHungerEnabled(player.isSurvival()
                             || player.isAdventure());
 
@@ -889,7 +887,6 @@ PlayerAbilityData LoginHandler::buildAbilities(ServerNetworkHandler &owner, cons
     const int32_t gameType = player.getGameType();
     const bool isCreative = gameType == (int32_t) GameType::Creative;
     const bool isSpectator = gameType == (int32_t) GameType::Spectator;
-    const bool isAdventure = gameType == (int32_t) GameType::Adventure;
 
     const uint32_t abilitiesSet = (1u << ((int) PlayerAbility::VerticalFlySpeed + 1)) - 1u;
 
@@ -907,26 +904,17 @@ PlayerAbilityData LoginHandler::buildAbilities(ServerNetworkHandler &owner, cons
         abilityValues |= 1u << (int) PlayerAbility::DoorsAndSwitches;
         abilityValues |= 1u << (int) PlayerAbility::OpenContainers;
         abilityValues |= 1u << (int) PlayerAbility::AttackMobs;
+        abilityValues |= 1u << (int) PlayerAbility::AttackPlayers;
 
-        if (!isAdventure)
-            abilityValues |= 1u << (int) PlayerAbility::AttackPlayers;
-
-        if (isCreative)
+        if (isCreative) {
             abilityValues |= 1u << (int) PlayerAbility::Instabuild;
+            abilityValues |= 1u << (int) PlayerAbility::Invulnerable;
+        }
     }
 
     if (player.isOp()) {
         abilityValues |= 1u << (int) PlayerAbility::OperatorCommands;
         abilityValues |= 1u << (int) PlayerAbility::Teleport;
-
-        if (!isSpectator) {
-            abilityValues |= 1u << (int) PlayerAbility::Build;
-            abilityValues |= 1u << (int) PlayerAbility::Mine;
-            abilityValues |= 1u << (int) PlayerAbility::DoorsAndSwitches;
-            abilityValues |= 1u << (int) PlayerAbility::OpenContainers;
-            abilityValues |= 1u << (int) PlayerAbility::AttackPlayers;
-            abilityValues |= 1u << (int) PlayerAbility::AttackMobs;
-        }
     }
 
     if (player.canToggleFlight())
