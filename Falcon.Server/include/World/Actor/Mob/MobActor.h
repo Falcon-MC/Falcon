@@ -212,6 +212,11 @@ public:
 
     MoveControl &getMoveControl();
 
+    // the game sets the movement control of a few mobs in code: their definition declares none
+    virtual std::optional<EntityDefinitions::MovementControl> getBuiltInMovement() const {
+        return std::nullopt;
+    }
+
     LookControl &getLookControl();
 
     JumpControl &getJumpControl();
@@ -602,7 +607,7 @@ public:
     float getMaxTurn() const;
 
     // from minecraft:jump.static; negative without it
-    float getJumpPower() const;
+    virtual float getJumpPower() const;
 
     // no block on the eye-to-eye ray
     bool canSee(ServerNetworkHandler &owner, const Actor &other) const;
@@ -847,7 +852,7 @@ private:
         bool mHasCollision = true;
         bool mSwims = false;
         bool mWalks = true;
-        EntityDefinitions::MovementControl mMovement;
+        std::optional<EntityDefinitions::MovementControl> mMovement;
         EntityDefinitions::StaticJump mJump;
         bool mClimbsLadders = false;
         bool mClimbsWalls = false;

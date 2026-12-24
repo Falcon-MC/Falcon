@@ -7,11 +7,6 @@ void JumpControl::jump() {
     mPower.reset();
 }
 
-void JumpControl::jump(float height) {
-    if (height > PhysicsComponent::LIVING_STEP_HEIGHT)
-        jump();
-}
-
 void JumpControl::hop(float power) {
     mJumping = true;
     mPower = power;
@@ -23,7 +18,6 @@ float JumpControl::getPower(const MobActor &mob) const {
 
 void JumpControl::tick(ServerNetworkHandler &owner, MobActor &mob) {
     (void) owner;
-    mCoolDown = mJumping ? 0 : mCoolDown + 1;
     mob.setJumping(mJumping);
     mJumping = false;
 }

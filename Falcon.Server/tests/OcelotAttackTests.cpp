@@ -52,16 +52,15 @@ namespace {
     OcelotAttackGoal::Settings settingsFor(const MobActor &mob) {
         const json::Value *component = mob.getComponent("minecraft:behavior.ocelotattack");
         require(component != nullptr, "the mob has no ocelotattack");
-        const float base = mob.getMovementSpeed();
         OcelotAttackGoal::Settings settings;
         settings.mCoolDownTicks = (int32_t) (component->get("cooldown_time")->number(0.0) * 20.0);
         settings.mMaxDistance = (float) component->get("max_distance")->number(0.0);
         settings.mMaxSneakRange = (float) component->get("max_sneak_range")->number(0.0);
         settings.mMaxSprintRange = (float) component->get("max_sprint_range")->number(0.0);
         settings.mReachMultiplier = (float) component->get("reach_multiplier")->number(0.0);
-        settings.mWalkSpeed = base * (float) component->get("walk_speed_multiplier")->number(0.0);
-        settings.mSneakSpeed = base * (float) component->get("sneak_speed_multiplier")->number(0.0);
-        settings.mSprintSpeed = base * (float) component->get("sprint_speed_multiplier")->number(0.0);
+        settings.mWalkSpeed = (float) component->get("walk_speed_multiplier")->number(0.0);
+        settings.mSneakSpeed = (float) component->get("sneak_speed_multiplier")->number(0.0);
+        settings.mSprintSpeed = (float) component->get("sprint_speed_multiplier")->number(0.0);
         return settings;
     }
 

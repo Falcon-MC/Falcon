@@ -1,7 +1,6 @@
 #include "World/Actor/AI/Control/BodyControl.h"
 
 #include "World/Actor/AI/Control/LookControl.h"
-#include "World/Actor/AI/Control/MoveControl.h"
 #include "World/Actor/Mob/MobActor.h"
 
 #include <algorithm>
@@ -58,14 +57,4 @@ void BodyControl::tick(MobActor &mob) {
     }
     if (canTurn)
         mob.setBodyRotation(turned);
-}
-
-void BodyControl::faceMove(MobActor &mob, const MoveControl &moveControl) {
-    if (!moveControl.hasWanted() || mob.getFlags().get(ActorFlag::BodyRotationBlocked))
-        return;
-
-    Vector3f rotation = mob.getRotation();
-    const float wanted = LookControl::yawTowards(mob.getPosition(), moveControl.getWantedPosition());
-    rotation.y = LookControl::turnTowards(rotation.y, wanted, mob.getMaxTurn());
-    mob.setRotation(rotation);
 }

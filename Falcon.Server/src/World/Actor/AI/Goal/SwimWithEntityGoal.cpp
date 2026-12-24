@@ -121,5 +121,5 @@ void SwimWithEntityGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
         return;
     }
     const float multiplier = mMatchingDirection ? mSettings.mCatchUpMultiplier : mSettings.mSpeedMultiplier;
-    mob.getNavigation().moveTo(destination, mob.getMovementSpeed() * multiplier);
+    mob.getNavigation().moveTo(destination, multiplier);
 }

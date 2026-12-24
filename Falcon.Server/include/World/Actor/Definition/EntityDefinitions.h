@@ -30,7 +30,8 @@ public:
         Breathable, IsShaking, BurnsInDaylight, CanStandOnPowderSnow, Equippable, PushableByEntity, PushThrough,
         EntitySensor, EnvironmentSensor, HurtOnCondition, TargetNearbySensor,
         MovementBasic, MovementAmphibious, MovementFly, MovementGeneric, MovementHover, MovementJump, MovementSkip,
-        MovementSway, StaticJump, NavigationGeneric, NavigationWalk, NavigationSwim, NavigationClimb,
+        MovementSway, MovementGlide, MovementDolphin, StaticJump,
+        NavigationGeneric, NavigationWalk, NavigationSwim, NavigationClimb,
         Ageable, Breedable, IsBaby, LookedAt, Variant, MarkVariant, SkinId, SpawnEntity,
         Rideable, EffectAura, Teleport, Heartbeat, AmbientSoundInterval, BandwidthOptimization,
         ItemControllable, InputGroundControlled, FreeCameraControlled, UnderwaterMovement,
@@ -191,7 +192,23 @@ public:
     };
 
     struct MovementControl {
+        // a definition with several keeps the first in this order
+        enum class Kind : uint8_t { Basic, Generic, Sway, Skip, Jump, Glide, Fly, Hover, Amphibious, Dolphin };
+
+        Kind mKind = Kind::Basic;
+        // degrees per tick
         float mMaxTurn = 30.0f;
+        // jump: seconds between two hops
+        float mMinimumJumpDelay = 0.0f;
+        float mMaximumJumpDelay = 0.0f;
+        // glide
+        float mStartSpeed = 0.1f;
+        float mTurningSpeed = 0.2f;
+        // sway
+        float mSwayAmplitude = 0.05f;
+        float mSwayFrequency = 0.5f;
+
+        bool operator==(const MovementControl &) const = default;
     };
 
     struct StaticJump {

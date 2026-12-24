@@ -409,20 +409,19 @@ namespace {
         return std::max(1, (int32_t) std::lround(seconds * TICKS_PER_SECOND));
     }
 
-    std::vector<AvoidMobTypeGoal::Entry> avoidEntries(const MobActor &mob, const json::Value &component) {
+    std::vector<AvoidMobTypeGoal::Entry> avoidEntries(const json::Value &component) {
         std::vector<AvoidMobTypeGoal::Entry> entries;
         const json::Value *types = component.get("entity_types");
         if (types == nullptr)
             return entries;
 
-        const float movement = mob.getMovementSpeed();
         for (const std::unique_ptr<json::Value> &type: types->mArray) {
             AvoidMobTypeGoal::Entry entry;
             if (const json::Value *filters = type->get("filters"))
                 entry.mFilters = std::shared_ptr<json::Value>(filters->clone());
             entry.mMaxDistance = numberOf(*type, "max_dist", AVOID_DEFAULT_DISTANCE);
-            entry.mWalkSpeed = movement * numberOf(*type, "walk_speed_multiplier", 1.0f);
-            entry.mSprintSpeed = movement * numberOf(*type, "sprint_speed_multiplier", 1.0f);
+            entry.mWalkSpeed = numberOf(*type, "walk_speed_multiplier", 1.0f);
+            entry.mSprintSpeed = numberOf(*type, "sprint_speed_multiplier", 1.0f);
             entry.mSprintDistance = numberOf(*type, "sprint_distance", AVOID_DEFAULT_SPRINT_DISTANCE);
             const json::Value *outnumbered = type->get("check_if_outnumbered");
             entry.mCheckIfOutnumbered = outnumbered != nullptr && outnumbered->boolean(false);
@@ -672,9 +671,9 @@ namespace {
         return (int32_t) (numberOf(component, key, fallback) * TICKS_PER_SECOND);
     }
 
-    WorkGoal::Settings workSettings(const MobActor &mob, const json::Value &component) {
+    WorkGoal::Settings workSettings(const json::Value &component) {
         WorkGoal::Settings settings;
-        settings.mSpeed = mob.getMovementSpeed() * numberOf(component, "speed_multiplier", WORK_DEFAULT_SPEED);
+        settings.mSpeed = numberOf(component, "speed_multiplier", WORK_DEFAULT_SPEED);
         settings.mActiveTicks = (int32_t) numberOf(component, "active_time", 0.0f);
         settings.mCanWorkInRain = isFlagSet(component, "can_work_in_rain");
         settings.mRainToleranceTicks = (int32_t) numberOf(component, "work_in_rain_tolerance", -1.0f);
@@ -800,7 +799,7 @@ namespace {
 
 void BehaviorGoals::build(MobActor &mob, GoalSelector &selector) {
     const std::string prefix = BEHAVIOR_PREFIX;
-    selector.setBuildInputs({mob.getMovementSpeed(), mob.getFollowRange(), mob.getComponent("minecraft:attack"),
+    selector.setBuildInputs({mob.getFollowRange(), mob.getComponent("minecraft:attack"),
                              mob.getComponent(HOME_COMPONENT)});
 
     for (const auto &entry: mob.getComponents()) {
@@ -827,7 +826,7 @@ void BehaviorGoals::build(MobActor &mob, GoalSelector &selector) {
 
 std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::string &behavior,
                                              const json::Value &component) {
-    const float speed = mob.getMovementSpeed() * numberOf(component, "speed_multiplier", 1.0f);
+    const float speed = numberOf(component, "speed_multiplier", 1.0f);
 
     if (behavior.rfind("dragon", 0) == 0)
         return DragonGoals::create(mob, behavior, component);
@@ -911,7 +910,7 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
 
     if (behavior == "eat_mob") {
         return std::make_unique<EatMobGoal>(
-                mob.getMovementSpeed() * numberOf(component, "run_speed", 2.0f), followRange(mob),
+                numberOf(component, "run_speed", 2.0f), followRange(mob),
                 numberOf(component, "reach_mob_distance", 1.75f), numberOf(component, "pull_in_force", 0.75f),
                 std::max(1, secondsToTicks(numberOf(component, "eat_animation_time", 0.3f))),
                 stringOf(component, "eat_mob_sound"), stringOf(component, "loot_table"));
@@ -919,7 +918,7 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
 
     if (behavior == "stalk_and_pounce_on_target") {
         StalkAndPounceGoal::Settings settings;
-        settings.mSpeed = mob.getMovementSpeed() * numberOf(component, "stalk_speed", 1.2f);
+        settings.mSpeed = numberOf(component, "stalk_speed", 1.2f);
         settings.mStalkRange = numberOf(component, "max_stalk_dist", settings.mStalkRange);
         settings.mPounceRange = numberOf(component, "pounce_max_dist", settings.mPounceRange);
         settings.mStrikeRange = numberOf(component, "strike_dist", settings.mStrikeRange);
@@ -933,16 +932,15 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
     }
 
     if (behavior == "ocelotattack") {
-        const float base = mob.getMovementSpeed();
         OcelotAttackGoal::Settings settings;
         settings.mCoolDownTicks = meleeCoolDown(component);
         settings.mMaxDistance = numberOf(component, "max_distance", settings.mMaxDistance);
         settings.mMaxSneakRange = numberOf(component, "max_sneak_range", settings.mMaxSneakRange);
         settings.mMaxSprintRange = numberOf(component, "max_sprint_range", settings.mMaxSprintRange);
         settings.mReachMultiplier = numberOf(component, "reach_multiplier", settings.mReachMultiplier);
-        settings.mWalkSpeed = base * numberOf(component, "walk_speed_multiplier", OCELOT_WALK_SPEED);
-        settings.mSneakSpeed = base * numberOf(component, "sneak_speed_multiplier", OCELOT_SNEAK_SPEED);
-        settings.mSprintSpeed = base * numberOf(component, "sprint_speed_multiplier", OCELOT_SPRINT_SPEED);
+        settings.mWalkSpeed = numberOf(component, "walk_speed_multiplier", OCELOT_WALK_SPEED);
+        settings.mSneakSpeed = numberOf(component, "sneak_speed_multiplier", OCELOT_SNEAK_SPEED);
+        settings.mSprintSpeed = numberOf(component, "sprint_speed_multiplier", OCELOT_SPRINT_SPEED);
         return std::make_unique<OcelotAttackGoal>(settings);
     }
 
@@ -1020,8 +1018,8 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
 
     if (behavior == "ram_attack") {
         RamAttackGoal::Settings settings;
-        settings.mRunSpeed = mob.getMovementSpeed() * numberOf(component, "run_speed", 1.0f);
-        settings.mRamSpeed = mob.getMovementSpeed() * numberOf(component, "ram_speed", 1.0f);
+        settings.mRunSpeed = numberOf(component, "run_speed", 1.0f);
+        settings.mRamSpeed = numberOf(component, "ram_speed", 1.0f);
         settings.mMinRamDistance = numberOf(component, "min_ram_distance", 0.0f);
         settings.mRamDistance = numberOf(component, "ram_distance", 0.0f);
         settings.mKnockbackForce = numberOf(component, "knockback_force", 0.0f);
@@ -1223,8 +1221,8 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
 
     if (behavior == "follow_caravan")
         return std::make_unique<FollowCaravanGoal>(
-                mob.getMovementSpeed(), numberOf(component, "speed_multiplier", 1.0f),
-                (int32_t) numberOf(component, "entity_count", CARAVAN_DEFAULT_ENTITY_COUNT), firstFilters(component));
+                speed, (int32_t) numberOf(component, "entity_count", CARAVAN_DEFAULT_ENTITY_COUNT),
+                firstFilters(component));
 
     if (behavior == "take_block") {
         TakeBlockGoal::Settings settings;
@@ -1316,7 +1314,7 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         return std::make_unique<FollowParentGoal>(speed);
 
     if (behavior == "avoid_mob_type") {
-        std::vector<AvoidMobTypeGoal::Entry> entries = avoidEntries(mob, component);
+        std::vector<AvoidMobTypeGoal::Entry> entries = avoidEntries(component);
         if (entries.empty())
             return nullptr;
 
@@ -1334,7 +1332,7 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         settings.mTickInterval = (int32_t) numberOf(component, "tick_interval", 1.0f);
         settings.mSearchRange = (int32_t) numberOf(component, "search_range", 0.0f);
         settings.mSearchHeight = (int32_t) numberOf(component, "search_height", 0.0f);
-        settings.mSprintSpeed = mob.getMovementSpeed() * numberOf(component, "sprint_speed_modifier", 1.0f);
+        settings.mSprintSpeed = numberOf(component, "sprint_speed_modifier", 1.0f);
         const json::Value *selection = component.get("target_selection_method");
         settings.mRandomTarget = selection != nullptr && selection->string() == "random";
         settings.mBlocks = blockNames(component.get("target_blocks"));
@@ -1379,7 +1377,7 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         const bool noteBlock = behavior == "go_and_give_items_to_noteblock";
         const json::Value *sound = component.get("throw_sound");
         return std::make_unique<GiveItemsGoal>(
-                mob.getMovementSpeed() * numberOf(component, "run_speed", 1.0f),
+                numberOf(component, "run_speed", 1.0f),
                 numberOf(component, noteBlock ? "reach_block_distance" : "reach_mob_distance", 3.0f),
                 numberOf(component, "throw_force", 0.2f),
                 numberOf(component, "vertical_throw_mul", 1.5f), sound == nullptr ? "charge" : sound->string(),
@@ -1524,7 +1522,7 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         const auto liquid = material == "water" ? LiquidMaterial::Water
                           : material == "lava" ? LiquidMaterial::Lava : LiquidMaterial::None;
         return std::make_unique<SwimUpForBreathGoal>(
-                mob.getMovementSpeed() * std::clamp(numberOf(component, "speed_mod", 1.4f), 0.0f, 16.0f),
+                std::clamp(numberOf(component, "speed_mod", 1.4f), 0.0f, 16.0f),
                 (int32_t) std::clamp(numberOf(component, "search_radius", 4.0f), 0.0f, 16.0f),
                 (int32_t) std::clamp(numberOf(component, "search_height", 16.0f), 1.0f, 64.0f), liquid);
     }
@@ -1631,7 +1629,7 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
                                                         : FollowOwnerGoal::Destination::OwnerUnlessNoteBlock);
 
     if (behavior == "stay_near_noteblock")
-        return std::make_unique<FollowOwnerGoal>(mob.getMovementSpeed() * numberOf(component, "speed", 1.0f),
+        return std::make_unique<FollowOwnerGoal>(numberOf(component, "speed", 1.0f),
                 numberOf(component, "start_distance", 10.0f), numberOf(component, "stop_distance", 2.0f),
                 FollowOwnerGoal::Destination::NoteBlock);
 
@@ -1829,7 +1827,7 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
     }
 
     if (behavior == "work")
-        return std::make_unique<WorkGoal>(workSettings(mob, component));
+        return std::make_unique<WorkGoal>(workSettings(component));
 
     if (behavior == "look_at_trading_player")
         return std::make_unique<LookAtTradingPlayerGoal>();
@@ -1900,7 +1898,7 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         composting.mCanEmpty = canEmpty == nullptr || canEmpty->boolean(true);
         const json::Value *canFill = component.get("can_fill_composter");
         composting.mCanFill = canFill == nullptr || canFill->boolean(true);
-        return std::make_unique<WorkComposterGoal>(workSettings(mob, component), composting);
+        return std::make_unique<WorkComposterGoal>(workSettings(component), composting);
     }
 
     // the game refuses these goals on anything but a villager
@@ -1965,7 +1963,7 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
 
     if (behavior == "harvest_farm_block") {
         BaseMoveToBlockGoal::Settings settings;
-        settings.mSpeed = mob.getMovementSpeed() * numberOf(component, "speed_multiplier", HARVEST_DEFAULT_SPEED);
+        settings.mSpeed = numberOf(component, "speed_multiplier", HARVEST_DEFAULT_SPEED);
         settings.mSearchRange = (int32_t) numberOf(component, "search_range", HARVEST_DEFAULT_RANGE);
         settings.mSearchHeight = (int32_t) numberOf(component, "search_height", HARVEST_DEFAULT_HEIGHT);
         settings.mSearchCount = (int32_t) numberOf(component, "search_count", 0.0f);
@@ -1981,7 +1979,7 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
 
     if (behavior == "fertilize_farm_block") {
         BaseMoveToBlockGoal::Settings settings;
-        settings.mSpeed = mob.getMovementSpeed() * numberOf(component, "speed_multiplier", FERTILIZE_DEFAULT_SPEED);
+        settings.mSpeed = numberOf(component, "speed_multiplier", FERTILIZE_DEFAULT_SPEED);
         settings.mSearchRange = (int32_t) numberOf(component, "search_range", FERTILIZE_DEFAULT_RANGE);
         settings.mSearchHeight = (int32_t) numberOf(component, "search_height", FERTILIZE_DEFAULT_HEIGHT);
         settings.mSearchCount = (int32_t) numberOf(component, "search_count", FERTILIZE_DEFAULT_COUNT);
