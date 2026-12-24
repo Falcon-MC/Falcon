@@ -1791,6 +1791,7 @@ void LoginHandler::handleSetLocalPlayerAsInitialized(ServerNetworkHandler &owner
     ItemActorHandler::sendItemActorsTo(owner, player);
     owner.sendActorsTo(player);
     owner.sendWeatherTo(player);
+    owner._updateSleepingPlayerList(owner.getWorldFor(player));
     // the fog the player kept from /fog before it left
     if (!player.getFogStack().empty())
         FogStack::send(owner, player);

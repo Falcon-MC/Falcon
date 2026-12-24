@@ -984,6 +984,9 @@ public:
 
     void _loadPlayerData(ServerPlayer &player);
 
+    // counts the sleepers of a world and tells its players
+    void _updateSleepingPlayerList(World &world);
+
     void _sendHealth(ServerPlayer &player);
 
     void _sendActorSpawn(ServerPlayer &player, ServerActor &actor);
@@ -1359,8 +1362,6 @@ private:
 
     // anchor: the respawn anchor to spend a charge from once the respawn goes through
     Vector3f _respawnPositionFor(ServerPlayer &player, Level *&destination, std::optional<Vector3i> &anchor);
-
-    void _updateSleepingPlayerList(World &world);
 
     void _tickSleep();
 

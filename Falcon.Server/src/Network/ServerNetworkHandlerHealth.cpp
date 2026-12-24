@@ -253,6 +253,12 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
     if (player.blockWithShield(*this, unscaledAmount, source))
         return DamageResult::Blocked;
 
+    if (player.isSleeping()) {
+        if (DamageCause::matches("suffocation", source))
+            return DamageResult::Ignored;
+        stopSleep(player);
+    }
+
     const bool cooling = player.getNoDamageTicks() > 0 && !DamageCause::ignoresHurtTime(source);
 
     // a worn minecraft:damage_absorption item takes what is left of the hit, all of it: before armor and
