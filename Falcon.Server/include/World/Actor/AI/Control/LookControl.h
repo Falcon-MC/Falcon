@@ -23,6 +23,9 @@ public:
 
     void clear();
 
+    // does nothing, kept for the goals of internal plugins: the pitch now always follows the look
+    void setPitchEnabled(bool) {}
+
     bool hasLookAt() const {
         return mHasLookAt;
     }
