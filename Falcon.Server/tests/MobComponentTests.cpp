@@ -27,6 +27,7 @@
 #include "World/Actor/AI/Goal/TimerFlagGoal.h"
 #include "Scripting/Binding/ScriptActorActions.h"
 #include "World/Actor/AI/Navigation/PathFinder.h"
+#include "World/Actor/AI/Navigation/PathFollower.h"
 #include "World/Actor/Component/GoalSelectorComponent.h"
 #include "World/Actor/Component/SpawnActorComponent.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
@@ -62,6 +63,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -237,6 +239,7 @@ namespace {
         dolphin.setAirSupply(149);
         require(goal.canUse(arena.mOwner, dolphin), "a submerged dolphin with low air did not try to surface");
         goal.start(arena.mOwner, dolphin);
+        PathFinder::tryReserveSearch(-1);
         dolphin.getNavigation().tick(arena.mOwner, dolphin);
         require(dolphin.getNavigation().getPath() != nullptr, "a dolphin found no path toward open air");
         dolphin.setAirSupply(dolphin.getMaxAirSupply());
@@ -264,6 +267,7 @@ namespace {
         }
         require(goal.canUse(arena.mOwner, dolphin), "a dolphin did not find the surface from deep water");
         goal.start(arena.mOwner, dolphin);
+        PathFinder::tryReserveSearch(-1);
         dolphin.getNavigation().tick(arena.mOwner, dolphin);
         require(dolphin.getNavigation().getPath() != nullptr, "the dolphin found no path to the breach point");
         goal.stop(arena.mOwner, dolphin);
@@ -647,6 +651,7 @@ namespace {
                 arena.mLevel->setBlockState(x, 99, z, BlockState("minecraft:stone"));
         }
         MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 1.5f));
+        cow.setOnGround(true);
         cow.getNavigation().setOptions(PathOptions());
         BaseMoveToBlockGoal::Settings move;
         move.mSpeed = 1.0f;
@@ -663,6 +668,104 @@ namespace {
         require(cow.getNavigation().getPath() != nullptr, "the walk repathed before its 100th travel tick");
         goal.tick(arena.mOwner, cow);
         require(cow.getNavigation().getPath() == nullptr, "the walk did not repath on its 100th travel tick");
+    }
+
+    // a path made by hand, followed for one tick
+    struct HandmadePath {
+        Path mPath;
+        PathOptions mOptions;
+        std::optional<Vector3i> mDestination;
+
+        size_t follow(Arena &arena, MobActor &mob) {
+            const PathFollower &follower = PathFollower::of(mob);
+            PathFollower::Step step{arena.mOwner, *arena.mLevel, mob, mOptions, mPath, mDestination, std::nullopt};
+            follower.update(step, follower.position(step));
+            return mPath.getIndex();
+        }
+
+        std::optional<Vector3f> aim(Arena &arena, MobActor &mob) {
+            PathFollower::Step step{arena.mOwner, *arena.mLevel, mob, mOptions, mPath, mDestination, std::nullopt};
+            return PathFollower::of(mob).aim(step);
+        }
+    };
+
+    void walkersCutTheirCorners(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 0; x <= 4; ++x) {
+            for (int32_t z = 0; z <= 4; ++z)
+                arena.mLevel->setBlockState(x, 99, z, BlockState("minecraft:stone"));
+        }
+        HandmadePath corner;
+        corner.mPath.add(Vector3f(0.5f, 100.0f, 1.5f));
+        corner.mPath.add(Vector3f(1.5f, 100.0f, 1.5f));
+        corner.mPath.add(Vector3f(1.5f, 100.0f, 2.5f));
+
+        // open ground all the way: a walker still goes from point to point
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 1.5f));
+        require(corner.follow(arena, cow) == 1, "a cow skipped a point of its path it only saw");
+
+        // half a block from the corner, under the 0.6 a narrow mob accepts a point from
+        cow.setPosition(Vector3f(1.0f, 100.0f, 1.5f));
+        require(corner.follow(arena, cow) == 2, "a cow half a block from the corner still walked to its middle");
+        const std::optional<Vector3f> aim = corner.aim(arena, cow);
+        require(aim.has_value() && *aim == Vector3f(1.5f, 100.0f, 2.5f), "a cow past the corner aimed off its path");
+    }
+
+    void wideMobsAcceptPointsFromFarther(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        const Vector3f spot(2.65f, 100.0f, 2.0f);
+        HandmadePath narrow;
+        narrow.mPath.add(Vector3f(2.0f, 100.0f, 2.0f));
+        narrow.mPath.add(Vector3f(4.0f, 100.0f, 2.0f));
+        HandmadePath wide = narrow;
+
+        // 0.65 from the point: over the 0.6 of a cow, under the half width of a golem 1.4 wide
+        require(narrow.follow(arena, arena.spawn("minecraft:cow", spot)) == 0, "a cow accepted a point past 0.6 blocks");
+        require(wide.follow(arena, arena.spawn("minecraft:iron_golem", spot)) == 1,
+                "an iron golem did not accept a point within half its width");
+    }
+
+    void swimmersCutStraightThroughWater(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 0; x <= 7; ++x) {
+            for (int32_t z = 0; z <= 2; ++z) {
+                for (int32_t y = 100; y <= 102; ++y)
+                    arena.mLevel->setBlockState(x, y, z, BlockState("minecraft:water"));
+            }
+        }
+        MobActor &dolphin = arena.spawn("minecraft:dolphin", Vector3f(1.5f, 101.0f, 1.5f));
+        dolphin.startDefinition(arena.mOwner);
+        HandmadePath open;
+        for (int32_t x = 1; x <= 5; ++x)
+            open.mPath.add(Vector3f((float) x + 0.5f, 101.0f, 1.5f), PathNodeType::Water);
+        HandmadePath blocked = open;
+        require(open.follow(arena, dolphin) == 4, "a dolphin did not swim straight to the last point in open water");
+
+        arena.mLevel->setBlockState(4, 101, 1, BlockState("minecraft:stone"));
+        require(blocked.follow(arena, dolphin) == 2, "a dolphin did not stop its cut at the last point before a stone");
+    }
+
+    void stuckWalksEnd(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 0; x <= 10; ++x) {
+            for (int32_t z = 0; z <= 2; ++z)
+                arena.mLevel->setBlockState(x, 99, z, BlockState("minecraft:stone"));
+        }
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 1.5f));
+        cow.setOnGround(true);
+        PathNavigation &navigation = cow.getNavigation();
+        navigation.setOptions(PathOptions());
+        navigation.moveTo(Vector3f(8.5f, 100.0f, 1.5f), 1.0f);
+        PathFinder::tryReserveSearch(-1);
+        navigation.tick(arena.mOwner, cow);
+        require(navigation.getPath() != nullptr, "the walk found no path");
+
+        // the cow never moves: the navigation looks at it once more than 100 ticks went by
+        for (int32_t tick = 1; tick <= 100; ++tick)
+            navigation.tick(arena.mOwner, cow);
+        require(!navigation.isDone(), "a stuck walk ended before its check");
+        navigation.tick(arena.mOwner, cow);
+        require(navigation.isDone() && !cow.getMoveControl().hasWanted(), "a stuck walk went on past its check");
     }
 
     void breedingMobsCanReachEggSitesFromUnderwater(const std::filesystem::path &directory) {
@@ -687,6 +790,7 @@ namespace {
         LayEggGoal turtleEggs(move, "minecraft:turtle_egg", {"minecraft:sand"}, 2, {}, {});
         require(turtleEggs.canUse(arena.mOwner, turtle), "the underwater turtle did not find the sandy bank");
         turtleEggs.start(arena.mOwner, turtle);
+        PathFinder::tryReserveSearch(-1);
         turtle.getNavigation().tick(arena.mOwner, turtle);
         const Path *shorePath = turtle.getNavigation().getPath();
         require(shorePath != nullptr && !shorePath->isEmpty() && shorePath->reachesTarget() && shorePath->last().y >= 100.0f,
@@ -843,6 +947,7 @@ namespace {
         require(!finder.findPath(*arena.mLevel, cow, outside, PathOptions(), path),
                 "a mob's path kept nodes at its follow range from the target");
 
+        cow.setOnGround(true);
         cow.getNavigation().setOptions(PathOptions());
         cow.getNavigation().moveTo(outside, 1.0f);
         PathFinder::tryReserveSearch(-1);
@@ -1670,6 +1775,10 @@ int main() {
         pandaRollsForwardInTimedBounces(directory);
         frogLaysOverSourceWater(directory);
         moveToBlockRepathsEveryHundredTicks(directory);
+        walkersCutTheirCorners(directory);
+        wideMobsAcceptPointsFromFarther(directory);
+        swimmersCutStraightThroughWater(directory);
+        stuckWalksEnd(directory);
         lazyPandaRestingPoses(directory);
         frogspawnHatches(directory);
         effectImmunity(directory);
