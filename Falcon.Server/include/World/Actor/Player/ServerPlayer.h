@@ -1625,6 +1625,7 @@ private:
         int32_t mChunkZ = 0;
         uint64_t mIndexSerial = 0;
         size_t mVisibleCount = 0;
+        uint32_t mSentChunkCount = 0;
         bool mValid = false;
     };
     ActorViewState mActorView;

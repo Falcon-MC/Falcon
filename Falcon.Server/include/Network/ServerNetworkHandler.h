@@ -542,6 +542,10 @@ public:
 
     void updateActorVisibility();
 
+    // forces the next visibility pass of every player: for flips of canPlayerSeeActor inputs
+    // no pass notices on its own (a plugin actor becoming drawable again)
+    void invalidateActorVisibility();
+
     // same dimension and within the actor range of the viewer, whatever the chunks sent
     bool canPlayerSeePlayer(ServerPlayer &viewer, const ServerPlayer &target);
 
