@@ -89,7 +89,7 @@ namespace MovementGameEvents {
         if (player != nullptr && player->isSpectator())
             return;
 
-        MovementGameEventState &state = actor.getMovementGameEventState();
+        GameEventMovementTrackingComponent &state = actor.getMovementTracking();
         const Vector3f position = actor.getPosition();
         if (!state.mStarted) {
             state.mStarted = true;

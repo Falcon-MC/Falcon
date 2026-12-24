@@ -4,6 +4,7 @@
 #include "Network/ServerNetworkHandler.h"
 #include "World/Actor/ActorPropertyStore.h"
 #include "World/Actor/Component/GeneticsComponent.h"
+#include "World/Actor/Component/StrengthComponent.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/EntityEvents.h"
 #include "World/Actor/Mob/MobActor.h"
@@ -245,7 +246,7 @@ void MobOffspring::_inheritVariants(MobActor &baby, const MobActor &mother, cons
 void MobOffspring::_inheritStrength(MobActor &baby, const MobActor &mother, const MobActor &father) {
     const int strength = (coin() ? mother : father).getInventoryStrength();
     if (strength > 0)
-        baby.mLoadedStrength = strength + (chance(STRONGER_CHANCE) ? 1 : 0);
+        baby._entity().emplace_or_replace<StrengthComponent>(strength + (chance(STRONGER_CHANCE) ? 1 : 0));
 }
 
 void MobOffspring::_blendAttributes(ServerNetworkHandler &owner, MobActor &baby, const MobActor &mother,

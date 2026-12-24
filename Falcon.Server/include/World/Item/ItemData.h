@@ -8,6 +8,8 @@
 #include <string>
 
 struct ItemData {
+    static constexpr int32_t EMPTY_HAND_DAMAGE = 1;
+
     int32_t mTypeId;
     const char *mIdentifier;
     const char *mName;
@@ -16,13 +18,12 @@ struct ItemData {
     ToolType mToolType;
     int32_t mToolTier;
     int32_t mHarvestLevel;
+    // of a hit with the item: its own and the 1 of the hand; 0 for an item that adds none
     int32_t mAttackDamage;
     ArmorSlot mArmorSlot;
     int32_t mArmorTier;
     int32_t mArmorPoints;
     int32_t mArmorToughness;
-    int32_t mNutrition;
-    float mSaturation;
 };
 
 class ItemDataTable {

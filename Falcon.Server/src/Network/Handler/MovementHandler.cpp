@@ -3,6 +3,7 @@
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Movement/PlayerMovementSimulator.h"
 #include "World/Actor/Movement/MovementConstants.h"
+#include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Movement/RideControlSystem.h"
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/Vehicle/BoatActor.h"
@@ -67,6 +68,12 @@ namespace {
         const int32_t respiration = ItemEnchantments::getLevel(
                 player.getInventory().getArmor(PlayerInventory::ARMOR_HEAD), EnchantmentIds::RESPIRATION);
         return respiration <= 0 || std::rand() % (respiration + 1) == 0;
+    }
+
+    // minecraft:underwater_mount_breathing
+    bool mountHoldsAir(ServerNetworkHandler &owner, const ServerPlayer &player) {
+        const auto *mount = dynamic_cast<const MobActor *>(RideSystem::resolve(owner, player.getVehicleId()));
+        return mount != nullptr && mount->getComponent("minecraft:underwater_mount_breathing") != nullptr;
     }
 
     void freezeWaterUnderfoot(ServerNetworkHandler &owner, Level &level, ServerPlayer &player,
@@ -255,6 +262,23 @@ bool MovementHandler::checkLoadedGroundState(Level &level, const Vector3f &feetP
     return columnsResident(level, feetPosition, halfWidth) && checkGroundState(level, feetPosition, actor);
 }
 
+void MovementHandler::trackFall(ServerPlayer &player, bool wasOnGround, float climbed) {
+    if (player.isOnGround() || player.isFlying() || player.isRiding() || player.hasEffect(MobEffectId::SlowFalling)) {
+        player.resetFallDistance();
+        return;
+    }
+
+    // no simulated velocity: the motion is the client's own delta; it can't clear a fall
+    if (wasOnGround || climbed > 0.0f || (player.hasSimulatedVelocity() && player.getMotion().y > 0.0f))
+        player.resetFallDistance();
+
+    const float y = player.getPosition().y;
+    if (y > player.getHighestPosition())
+        player.setHighestPosition(y);
+
+    player.updateFallDistance();
+}
+
 void MovementHandler::handleMovement(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3f &feetPosition,
                                      const Vector3f &rotation) {
     if (player.isRiding()) {
@@ -314,24 +338,16 @@ void MovementHandler::handleMovement(ServerNetworkHandler &owner, ServerPlayer &
                 owner._handleFallDamage(player, hasSupport ? &supportBlock : nullptr);
 
             BlockContactSystem::land(owner, player, player.getFallDistance());
-            player.setWindImpulseHeight(std::nullopt);
         }
 
         player.resetFallDistance();
     } else {
-        // no simulated velocity: the motion is the client's own delta; it can't clear a fall
-        if (wasOnGround || requestedY > 0.0f || (player.hasSimulatedVelocity() && player.getMotion().y > 0.0f))
-            player.resetFallDistance();
-
-        if (feetPosition.y > player.getHighestPosition())
-            player.setHighestPosition(feetPosition.y);
-
-        player.updateFallDistance();
+        trackFall(player, wasOnGround, requestedY);
     }
 
     // a teleport is no step: the tracking starts again from where it lands
     if (player.wasRecentlyTeleported())
-        player.getMovementGameEventState().mLast = feetPosition;
+        player.getMovementTracking().mLast = feetPosition;
     else
         MovementGameEvents::track(owner, player);
 }
@@ -382,12 +398,22 @@ void MovementHandler::tickBreathing(ServerNetworkHandler &owner, ServerPlayer &p
     if (invulnerable)
         breathing = true;
 
+    const bool protectedFromWater = player.hasEffect(MobEffectId::WaterBreathing)
+                                    || player.hasEffect(MobEffectId::ConduitPower);
+    // on a nautilus the air of its rider stands still under water: neither spent nor refilled
+    const bool holdsAir = !breathing && !protectedFromWater && mountHoldsAir(owner, player);
+    if (holdsAir)
+        breathing = true;
+
     const bool breathingChanged = player.getFlags().get(ActorFlag::Breathing) != breathing;
     player.getFlags().set(ActorFlag::Breathing, breathing);
 
     const int previousAir = player.getAirSupply();
-    const bool protectedFromWater = player.hasEffect(MobEffectId::WaterBreathing)
-                                    || player.hasEffect(MobEffectId::ConduitPower);
+    if (holdsAir) {
+        if (breathingChanged)
+            owner._sendEntityData(player);
+        return;
+    }
 
     if (!protectedFromWater && eyeInWater) {
         if (invulnerable) {
@@ -546,7 +572,10 @@ void MovementHandler::handlePlayerAuthInput(ServerNetworkHandler &owner, const N
     if (packet.hasInputFlag((int32_t) PlayerAuthInputData::StopSneaking))
         sneaking = false;
     std::optional<PlayerAuthInputPacket> adjustedPose;
-    if (sneaking != wasSneaking && !allowPlayerState(before.mPlayerToggleSneak, player, sneaking, sneakPressed)) {
+    // movement (2) or sneaking (5) locked
+    const bool sneakLocked = sneaking && (player.isInputLocked(2) || player.isInputLocked(5));
+    if (sneaking != wasSneaking
+        && (sneakLocked || !allowPlayerState(before.mPlayerToggleSneak, player, sneaking, sneakPressed))) {
         adjustedPose = packet;
         std::erase_if(adjustedPose->mInputData, [](int32_t flag) {
             return flag == (int32_t) PlayerAuthInputData::Sneaking || flag == (int32_t) PlayerAuthInputData::SneakDown
@@ -740,6 +769,10 @@ void MovementHandler::handlePlayerAuthInput(ServerNetworkHandler &owner, const N
         }
     } else if (startsUsingItem) {
         owner._useHeldItem(player);
+    }
+    if (hasItemUse && packet.mItemUseTransaction.mActionType == 3) {
+        const ActiveHandScope hand(owner, player, packet.mItemUseTransaction.mHand);
+        InventoryHandler::useItemAsAttack(owner, player);
     }
     // the input starting a use also stops the sprint: flags sent before the use clear UsingItem and the client
     // drops the use it just began

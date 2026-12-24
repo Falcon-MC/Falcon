@@ -446,7 +446,12 @@ void PluginServerApi::fillItems(FalconServerApi &api) {
     api.itemCreate = FALCON_API_GUARD(itemCreate);
     api.itemNetworkId = FALCON_API_GUARD(itemNetworkId);
     api.itemCopy = FALCON_API_GUARD(itemCopy);
-    api.itemDestroy = FALCON_API_ANY_THREAD(itemDestroy);
+    // no handle check: isLive walks the events' lent items, whose contents the main thread mutates while
+    // this runs on any thread; release() alone already refuses anything the plugin does not own
+    api.itemDestroy = [](FalconItem *handle) {
+        if (handle != nullptr && !PluginApiGuard::release(handle))
+            PluginApiGuard::refuse("itemDestroy", PluginApiGuard::Refusal::NotOwner);
+    };
     api.itemIsEmpty = FALCON_API_GUARD_OR(itemIsEmpty, 1);
     api.itemIdentifier = FALCON_API_GUARD(itemIdentifier);
     api.itemCount = FALCON_API_GUARD(itemCount);

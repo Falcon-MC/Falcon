@@ -9,6 +9,9 @@
 #include "World/Actor/ActorDamageSource.h"
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Component/ActorKindComponents.h"
+#include "World/Actor/Component/BoatMovementComponent.h"
+#include "World/Actor/Component/BoatPaddleComponent.h"
+#include "World/Actor/Component/VehicleInputIntentComponent.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Movement/ActorCollisionSystem.h"
@@ -147,10 +150,26 @@ namespace {
     }
 }
 
-BoatActor::BoatActor(uint64_t runtimeId, const std::string &identifier) : ServerActor(runtimeId, identifier) {
+BoatActor::BoatActor(uint64_t runtimeId, const std::string &identifier)
+        : ServerActor(runtimeId, identifier), mPaddle(&_entity().emplace<BoatPaddleComponent>()),
+          mMovement(&_entity().emplace<BoatMovementComponent>()) {
     _addKind<BoatFlagComponent>();
+    _addKind<BreaksFallingBlocksFlagComponent>();
     if (identifier == CHEST_BOAT)
         mChest = std::make_unique<VehicleChest>(identifier);
+}
+
+void BoatActor::_copyComponentsTo(entt::handle destination) const {
+    ServerActor::_copyComponentsTo(destination);
+    destination.emplace<BoatPaddleComponent>(*mPaddle);
+    destination.emplace<BoatMovementComponent>(*mMovement);
+}
+
+void BoatActor::_bindComponents() noexcept {
+    ServerActor::_bindComponents();
+    const auto entity = _entity();
+    mPaddle = &entity.get<BoatPaddleComponent>();
+    mMovement = &entity.get<BoatMovementComponent>();
 }
 
 int32_t BoatActor::variantOfItem(const std::string &item) {
@@ -177,38 +196,32 @@ ActorSize BoatActor::getSize() const {
     return nominalSizeOr({WIDTH, HEIGHT});
 }
 
-// the seats of the can_ride group the spawn event adds by variant; a sunk boat has none
+const EntityDefinitions::Rideable *BoatActor::_rideable() const {
+    const json::Value *source = groupComponent(
+            getTypeId(), mVariant == RAFT_VARIANT ? "minecraft:can_ride_bamboo" : "minecraft:can_ride_default", RIDEABLE);
+    if (source != mRideableSource) {
+        mRideableSource = source;
+        mRideable = source == nullptr ? nullptr : EntityDefinitions::compileRideable(*source);
+    }
+    return mRideable.get();
+}
+
+// a sunk boat has no seat
 size_t BoatActor::_seatCount() const {
     if (mWater == Water::Sunk)
         return 0;
-    const json::Value *rideable = groupComponent(
-            getTypeId(), mVariant == RAFT_VARIANT ? "minecraft:can_ride_bamboo" : "minecraft:can_ride_default", RIDEABLE);
-    return (size_t) std::max(0.0f, numberIn(rideable, "seat_count", 1.0f));
+    const auto *rideable = _rideable();
+    return rideable == nullptr ? 1 : rideable->mSeatCount;
+}
+
+const EntityDefinitions::Rideable::Seat *BoatActor::getSeat(size_t index, size_t passengerCount) const {
+    const auto *rideable = _rideable();
+    return rideable == nullptr ? nullptr : rideable->seatFor(index, passengerCount);
 }
 
 Vector3f BoatActor::getSeatOffset(size_t index, size_t passengerCount) const {
-    const json::Value *rideable = groupComponent(
-            getTypeId(), mVariant == RAFT_VARIANT ? "minecraft:can_ride_bamboo" : "minecraft:can_ride_default", RIDEABLE);
-    const json::Value *seats = rideable == nullptr ? nullptr : rideable->get("seats");
-    if (seats == nullptr || !seats->isArray())
-        return ServerActor::getSeatOffset(index, passengerCount);
-
-    size_t applicable = 0;
-    for (const std::unique_ptr<json::Value> &seat: seats->mArray) {
-        const int32_t minimum = (int32_t) numberIn(seat.get(), "min_rider_count", 0.0f);
-        const int32_t maximum = (int32_t) numberIn(seat.get(), "max_rider_count", (float) passengerCount);
-        if ((int32_t) passengerCount < minimum || (int32_t) passengerCount > maximum)
-            continue;
-        if (applicable++ != index)
-            continue;
-
-        const json::Value *position = seat->get("position");
-        if (position == nullptr || !position->isArray() || position->mArray.size() < 3)
-            break;
-        return Vector3f((float) position->mArray[0]->number(0.0), (float) position->mArray[1]->number(0.0),
-                        (float) position->mArray[2]->number(0.0));
-    }
-    return ServerActor::getSeatOffset(index, passengerCount);
+    const auto *seat = getSeat(index, passengerCount);
+    return seat == nullptr || !seat->mPosition ? ServerActor::getSeatOffset(index, passengerCount) : *seat->mPosition;
 }
 
 bool BoatActor::_canSeat(float riderWidth) const {
@@ -229,7 +242,8 @@ Container *BoatActor::getEntityContainer() {
 bool BoatActor::onInteract(ServerNetworkHandler &owner, ServerPlayer &player) {
     if (mExpired)
         return false;
-    if (ActorLeash::tieHeldLeads(owner, player, *this) || _useLead(owner, player))
+    if (ActorLeash::cutLeads(owner, player, *this) || ActorLeash::tieHeldLeads(owner, player, *this)
+        || _useLead(owner, player))
         return true;
     if (mChest != nullptr && player.getFlags().get(ActorFlag::Sneaking))
         return mChest->open(owner, player, *this);
@@ -256,7 +270,7 @@ bool BoatActor::_useLead(ServerNetworkHandler &owner, ServerPlayer &player) {
     if (mLeash.isLeashed()) {
         if (mLeash.getHolderId() != player.getUniqueId())
             return false;
-        mLeash.detach(owner, *this, !player.isCreative());
+        mLeash.detach(owner, *this, !player.isCreative(), true);
         return true;
     }
 
@@ -403,9 +417,14 @@ void BoatActor::followController(ServerNetworkHandler &owner, ServerPlayer &play
         return;
 
     const float yaw = packet.mHasVehicleRotation ? packet.mVehicleRotationY : boat.getRotation().y;
-    const BoatMovementInputComponent input{player.getUniqueId(), true, _readRider(packet), feetPosition, yaw,
-                                           packet.mTick};
-    if (auto *pending = entity ? entity.try_get<BoatMovementInputComponent>() : nullptr) {
+    boat._readRider(packet);
+    VehicleInputIntentComponent input;
+    input.mRiderId = player.getUniqueId();
+    input.mReceived = true;
+    input.mYaw = yaw;
+    input.mFeetPosition = feetPosition;
+    input.mClientTick = packet.mTick;
+    if (auto *pending = entity ? entity.try_get<VehicleInputIntentComponent>() : nullptr) {
         if (pending->mRiderId == player.getUniqueId())
             *pending = input;
         return;
@@ -414,14 +433,13 @@ void BoatActor::followController(ServerNetworkHandler &owner, ServerPlayer &play
 }
 
 void BoatActor::_applyControllerMovement(ServerNetworkHandler &owner, ServerPlayer &player,
-                                         const BoatMovementInputComponent &input, bool pushActors) {
+                                         const VehicleInputIntentComponent &input, bool pushActors) {
     const auto &feetPosition = input.mFeetPosition;
     const float yaw = input.mYaw;
     const bool finite = std::isfinite(yaw) && std::isfinite(feetPosition.x) && std::isfinite(feetPosition.y)
                         && std::isfinite(feetPosition.z);
 
     const Vector3f before = getPosition();
-    mRider = input.mPaddles;
     _paddle();
     _step(owner, true, pushActors);
     if (!finite) {
@@ -461,7 +479,7 @@ void BoatActor::_correct(ServerNetworkHandler &owner, ServerPlayer &player, int6
     correction.mDelta = getMotion();
     correction.mVehicleRotation = Vector2f(getRotation().x, getRotation().y);
     correction.mHasVehicleAngularVelocity = true;
-    correction.mVehicleAngularVelocity = mAngularVelocity;
+    correction.mVehicleAngularVelocity = mMovement->mAngularVelocity;
     correction.mOnGround = isOnGround();
     correction.mTick = (uint64_t) tick;
     owner.getNetworkHandler().send(player.getNetworkIdentifier(), correction, owner.getCodecContext());
@@ -469,15 +487,15 @@ void BoatActor::_correct(ServerNetworkHandler &owner, ServerPlayer &player, int6
 
 // the passenger paddle input: keyboard, gamepad and the touch stick steer by the move vector; the touch paddle
 // buttons press each paddle on its own
-BoatPaddleInput BoatActor::_readRider(const PlayerAuthInputPacket &packet) {
-    BoatPaddleInput input;
+void BoatActor::_readRider(const PlayerAuthInputPacket &packet) {
+    BoatPaddleComponent &input = *mPaddle;
     const bool left = packet.hasInputFlag((int32_t) PlayerAuthInputData::PaddleLeft);
     const bool right = packet.hasInputFlag((int32_t) PlayerAuthInputData::PaddleRight);
     input.mAnalog = packet.mInputMode != PlayerInputMode::Touch || !(left || right);
     input.mPressed = {left, right};
     input.mAnalogForce = {0.0f, 0.0f};
     if (!input.mAnalog)
-        return input;
+        return;
 
     const float forward = std::clamp(packet.mMotionY, -1.0f, 1.0f);
     const float strafe = packet.mMotionX;
@@ -490,36 +508,36 @@ BoatPaddleInput BoatActor::_readRider(const PlayerAuthInputPacket &packet) {
     const float leftShare = turn > 1.0f ? 0.0f : turn > 0.0f ? 1.0f - turn : 1.0f;
     const float rightShare = turn > 0.0f ? 1.0f : turn > -1.0f ? turn + 1.0f : 1.0f;
     input.mAnalogForce = {magnitude * leftShare, magnitude * rightShare};
-    return input;
 }
 
 // the vehicle paddle input: the force each paddle pushes with this tick
 void BoatActor::_paddle() {
-    for (size_t side = 0; side < mPaddles.size(); ++side) {
-        Paddle &paddle = mPaddles[side];
-        if (mRider.mAnalog) {
-            const float input = mRider.mAnalogForce[side];
+    const int64_t tick = mPaddle->mTick++;
+    for (size_t side = 0; side < mPaddle->mPaddles.size(); ++side) {
+        BoatPaddleComponent::Paddle &paddle = mPaddle->mPaddles[side];
+        if (mPaddle->mAnalog) {
+            const float input = mPaddle->mAnalogForce[side];
             const float stroke = STROKE_FORCE * input;
             if (input == 0.0f) {
                 paddle.mForce = 0.0f;
-            } else if (mPaddleTick - paddle.mPressTick >= STROKE_TICKS) {
+            } else if (tick - paddle.mPressTick >= STROKE_TICKS) {
                 paddle.mForce = stroke;
-                paddle.mPressTick = mPaddleTick;
+                paddle.mPressTick = tick;
             } else {
                 const float eased = std::max(0.0f, std::fabs(stroke) - ANALOG_EASE);
                 paddle.mForce = input < 0.0f ? -eased : eased;
             }
-        } else if (mRider.mPressed[side]) {
+        } else if (mPaddle->mPressed[side]) {
             if (paddle.mPressTick >= 0) {
-                paddle.mForce = mPaddleTick - paddle.mPressTick >= STROKE_TICKS
+                paddle.mForce = tick - paddle.mPressTick >= STROKE_TICKS
                                         ? std::max(HELD_FORCE, paddle.mForce - HELD_FADE)
                                         : STROKE_FORCE;
             } else {
-                paddle.mForce = mPaddleTick - paddle.mReleaseTick < STROKE_TICKS
+                paddle.mForce = tick - paddle.mReleaseTick < STROKE_TICKS
                                         ? std::max(HELD_FORCE, paddle.mForce - HELD_FADE)
                                         : STROKE_FORCE;
-                paddle.mTime = 0.0f;
-                paddle.mPressTick = mPaddleTick;
+                _setRowTime(side, 0.0f);
+                paddle.mPressTick = tick;
             }
         } else {
             if (paddle.mPressTick >= 0) {
@@ -529,39 +547,46 @@ void BoatActor::_paddle() {
             paddle.mForce = paddle.mForce <= RELEASED_STOP ? 0.0f : paddle.mForce * RELEASED_FADE;
         }
     }
-    ++mPaddleTick;
+}
+
+void BoatActor::_setRowTime(size_t side, float time) {
+    float &rowed = mPaddle->mPaddles[side].mTime;
+    if (rowed == time)
+        return;
+    rowed = time;
+    markDataDirty(side == 0 ? ActorFlags::ROW_TIME_LEFT_DATA_ID : ActorFlags::ROW_TIME_RIGHT_DATA_ID);
 }
 
 // the move control: the paddles push the boat forward and turn it, left paddle to the right
 void BoatActor::_steer(Vector3f &motion, float momentum) {
-    if (mSubmergedTicks > MAX_SUBMERGED_TICKS)
+    if (mMovement->mSubmergedTicks > MAX_SUBMERGED_TICKS)
         return;
 
     float forward = 0.0f;
     float turn = 0.0f;
-    for (size_t side = 0; side < mPaddles.size(); ++side) {
-        Paddle &paddle = mPaddles[side];
+    for (size_t side = 0; side < mPaddle->mPaddles.size(); ++side) {
+        BoatPaddleComponent::Paddle &paddle = mPaddle->mPaddles[side];
         const float push = paddle.mForce * PADDLE_SCALE;
         if (push == 0.0f) {
-            paddle.mTime = 0.0f;
+            _setRowTime(side, 0.0f);
             paddle.mPressTick = -1;
             continue;
         }
-        if (!mOutOfControl) {
+        if (!mMovement->mOutOfControl) {
             forward += push;
             turn += side == 0 ? PADDLE_TURN * push : -PADDLE_TURN * push;
         }
-        paddle.mTime += push;
-        if (paddle.mTime > PADDLE_TIME_WRAP)
-            paddle.mTime -= PADDLE_TIME_WRAP;
+        const float time = paddle.mTime + push;
+        _setRowTime(side, time > PADDLE_TIME_WRAP ? time - PADDLE_TIME_WRAP : time);
     }
 
     if (motion.x * motion.x + motion.z * motion.z < STILL_SPEED_SQUARED && turn != 0.0f) {
         forward *= momentum;
         turn *= STILL_TURN_BOOST;
     }
-    mAngularVelocity = (turn * TURN_SCALE + mAngularVelocity) * momentum;
-    const float yaw = getRotation().y + mAngularVelocity;
+    float &spin = mMovement->mAngularVelocity;
+    spin = (turn * TURN_SCALE + spin) * momentum;
+    const float yaw = getRotation().y + spin;
     setRotation(Vector3f(getRotation().x, yaw, yaw));
 
     const float heading = (90.0f - yaw) * DEGREES_TO_RADIANS;
@@ -621,7 +646,7 @@ void BoatActor::_pullInMobs(ServerNetworkHandler &owner) {
         if (rider != nullptr || mob == nullptr || !mob->isAlive() || mob->isRiding() || mob->hasPassengers()
             || &owner.getLevelFor(*mob) != &level || !_canSeat(mob->getSize().mWidth))
             return;
-        if (ActorPushSystem::boundingBoxOf(*mob).intersectsWith(reach))
+        if (RideSystem::climbsIn(*mob, *this, ActorPushSystem::boundingBoxOf(*mob).intersectsWith(reach)))
             rider = mob;
     });
     if (rider != nullptr)
@@ -642,21 +667,21 @@ float BoatActor::_friction(Level &level) {
     water.mEnabled = mWater != Water::Sunk;
     const BuoyancyContact contact = BuoyancySystem::contact(level, position, water);
     if (contact.mSurface || contact.mSubmerged) {
-        mSubmergedTicks = contact.mSurface ? 0 : mSubmergedTicks + 1;
-        mOutOfControl = column;
+        mMovement->mSubmergedTicks = contact.mSurface ? 0 : mMovement->mSubmergedTicks + 1;
+        mMovement->mOutOfControl = column;
         return WATER_MOMENTUM;
     }
 
-    mOutOfControl = true;
+    mMovement->mOutOfControl = true;
     const BlockState *at = level.peekBlockPtr(x, y, z);
     if (at != nullptr && at->mName != BlockNames::AIR) {
         if (isWater(at)) {
-            mOutOfControl = column;
+            mMovement->mOutOfControl = column;
             return WATER_MOMENTUM;
         }
         if (!isOnGround())
             return 1.0f;
-        mOutOfControl = column;
+        mMovement->mOutOfControl = column;
         // a block without a shape at the boat's feet lends the friction of the one under it
         const AxisAlignedBB cell((float) x, (float) y, (float) z, (float) x + 1.0f, (float) y + 1.0f, (float) z + 1.0f);
         if (!collides(level, cell, this)) {
@@ -670,12 +695,12 @@ float BoatActor::_friction(Level &level) {
     if (below == nullptr)
         return 1.0f;
     if (isOnGround()) {
-        mOutOfControl = column;
+        mMovement->mOutOfControl = column;
         return Block(*below).getFrictionFactor();
     }
     if (!isWater(below))
         return 1.0f;
-    mOutOfControl = column;
+    mMovement->mOutOfControl = column;
     return WATER_MOMENTUM;
 }
 
@@ -686,8 +711,10 @@ void BoatActor::tickMovement(ServerNetworkHandler &owner) {
         return;
     }
 
-    for (Paddle &paddle: mPaddles)
-        paddle.mForce = 0.0f;
+    for (size_t side = 0; side < mPaddle->mPaddles.size(); ++side) {
+        mPaddle->mPaddles[side].mForce = 0.0f;
+        _setRowTime(side, 0.0f);
+    }
     _step(owner, false);
     _syncRidersAndMovement(owner, nullptr);
 }
@@ -698,10 +725,10 @@ void BoatActor::tickMovementCatchup(ServerNetworkHandler &owner) {
         return;
 
     const DimensionType dimension = getDimension();
-    BoatMovementInputComponent input{};
-    if (const auto *request = entity.try_get<BoatMovementInputComponent>())
+    VehicleInputIntentComponent input;
+    if (const auto *request = entity.try_get<VehicleInputIntentComponent>())
         input = *request;
-    entity.remove<BoatMovementInputComponent>();
+    entity.remove<VehicleInputIntentComponent>();
 
     const int64_t uniqueId = getUniqueId();
     auto *controller = _controller(owner);
@@ -733,7 +760,7 @@ void BoatActor::_step(ServerNetworkHandler &owner, bool steered, bool pushActors
     const float momentum = _friction(level);
     motion.x *= momentum;
     motion.z *= momentum;
-    mAngularVelocity *= momentum;
+    mMovement->mAngularVelocity *= momentum;
     if (steered)
         _steer(motion, momentum);
 
@@ -767,6 +794,21 @@ void BoatActor::_step(ServerNetworkHandler &owner, bool steered, bool pushActors
     setMotion(motion);
     if (buoyancy.mEnabled)
         setBuoyancyTimer(BuoyancySystem::advanceTimer(getBuoyancyTimer(), buoyancy, motion, waveRandom()));
+}
+
+void BoatActor::_appendDirtyData(EntityDataMap &metadata) const {
+    ServerActor::_appendDirtyData(metadata);
+    const int32_t ids[] = {ActorFlags::ROW_TIME_LEFT_DATA_ID, ActorFlags::ROW_TIME_RIGHT_DATA_ID};
+    for (size_t side = 0; side < mPaddle->mPaddles.size(); ++side) {
+        if (!_isDataDirty(ids[side]))
+            continue;
+
+        EntityDataEntry entry;
+        entry.mId = ids[side];
+        entry.mFormat = EntityDataFormat::Float;
+        entry.mFloatValue = mPaddle->mPaddles[side].mTime;
+        metadata.mEntries.push_back(entry);
+    }
 }
 
 void BoatActor::fillSpawnMetadata(EntityDataMap &metadata) const {

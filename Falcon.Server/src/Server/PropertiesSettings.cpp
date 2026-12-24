@@ -89,6 +89,7 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
             {"level-seed", "", PropertyKind::String, 0, 0, nullptr},
             {"worlds-autoload", "", PropertyKind::String, 0, 0, nullptr},
             {"default-player-permission-level", "member", PropertyKind::Enum, 0, 0, "visitor,member,operator"},
+            {"op-permission-level", "operator", PropertyKind::Enum, 0, 0, "operator,admin,host,owner"},
             {"texturepack-required", "false", PropertyKind::Bool, 0, 0, nullptr},
             {"content-log-file-enabled", "false", PropertyKind::Bool, 0, 0, nullptr},
             {"content-log-console-output-enabled", "false", PropertyKind::Bool, 0, 0, nullptr},
@@ -524,6 +525,20 @@ PlayerPermission PropertiesSettings::getDefaultPlayerPermissionLevel() const {
         return PlayerPermission::Operator;
 
     return PlayerPermission::Member;
+}
+
+// the highest rank /op may grant; a rank above it stays reachable by hand-editing the op list
+CommandPermission PropertiesSettings::getMaxOpPermissionLevel() const {
+    const std::string value = getString("op-permission-level");
+
+    if (value == "admin")
+        return CommandPermission::Admin;
+    if (value == "host")
+        return CommandPermission::Host;
+    if (value == "owner")
+        return CommandPermission::Owner;
+
+    return CommandPermission::GameDirectors;
 }
 
 ContentLogLevel PropertiesSettings::getContentLogLevel() const {

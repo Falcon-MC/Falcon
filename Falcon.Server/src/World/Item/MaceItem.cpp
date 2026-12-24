@@ -8,7 +8,6 @@ FALCON_REGISTER_ITEM_CUSTOM(
 
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
-#include "Core/Math/MathConstants.h"
 #include "World/Item/EnchantmentData.h"
 #include "World/Item/ItemEnchantments.h"
 #include "Network/Handler/BlockActionHandler.h"
@@ -16,86 +15,81 @@ FALCON_REGISTER_ITEM_CUSTOM(
 #include "Protocol/Packets/LevelEventPacket.h"
 #include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Protocol/Types/ItemStack.h"
-#include "World/Actor/Movement/MovementConstants.h"
+#include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Movement/ActorPushSystem.h"
+#include "World/Level/Block/BlockNames.h"
+#include "World/Level/Block/Systems/LiquidBlocksFetch.h"
+#include "World/Level/Level.h"
+#include "World/Level/WindBurst.h"
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 namespace {
     const float SMASH_MINIMUM_FALL = 1.5f;
-    const float SMASH_PARTICLE_DAMAGE = 7.0f;
-    const float SMASH_HEAVY_DAMAGE = 16.0f;
-    const float WIND_BURST_RADIUS = 2.5f;
-    const float WIND_BURST_MAX_FALL = 7.5f;
-    using MovementPhysics::PLAYER_EYE_HEIGHT;
+    const float SMASH_HEAVY_FALL = 5.0f;
+    const float SMASH_PUSH_RADIUS = 2.5f;
+    const float SMASH_PUSH_STRENGTH = 0.6f;
+    const float SMASH_PUSH_LIFT = 0.6f;
+    const char *const SMASH_CAUSE = "mace_smash";
+    const float WIND_BURST_POWER = 3.0f;
     const char *WIND_BURST_PARTICLE = "minecraft:wind_explosion_emitter";
 
-    float rise(const Actor &actor) {
-        return actor.getHighestPosition() - actor.getPosition().y;
+    // the launch of each level; the base game stops at three, commands go beyond
+    float windBurstPush(int32_t level) {
+        if (level <= 1)
+            return 1.1f;
+        if (level == 2)
+            return 1.63f;
+        return 2.06f + 0.35f * (float) (level - 3);
     }
 
-    void gustActor(ServerNetworkHandler &owner, Actor &target, const Vector3f &origin, int32_t level) {
-        const Vector3f position = target.getPosition();
-        Vector3f direction(position.x - origin.x, position.y - origin.y, position.z - origin.z);
-        const float length = std::sqrt(direction.x * direction.x + direction.y * direction.y
-                                       + direction.z * direction.z);
-        if (length <= 0.0f || length > WIND_BURST_RADIUS)
-            return;
+    // the game measures from the eyes of a player, from the feet of a mob
+    Vector3f originOf(const Actor &actor) {
+        return actor.isPlayer() ? static_cast<const ServerPlayer &>(actor).getEyePosition() : actor.getPosition();
+    }
 
-        direction.x /= length;
-        direction.y /= length;
-        direction.z /= length;
+    // a victim in the air raises none
+    bool raisesDust(Level &level, const Actor &victim) {
+        if (victim.isOnGround())
+            return true;
 
-        const float strength = 0.6f + 0.15f * (float) level;
-        Vector3f motion = target.getMotion();
-        motion.x += direction.x * strength;
-        motion.y += direction.y * strength;
-        motion.z += direction.z * strength;
-        motion.y = std::max(motion.y, 0.4f + 0.1f * (float) level);
+        const Vector3f feet = victim.getPosition();
+        const LiquidContact liquid = LiquidBlocksFetch::at(level, feet);
+        if (liquid.water || liquid.lava)
+            return true;
 
-        target.setMotion(motion);
-        owner.sendActorMotion(target);
-        owner.spawnParticleEffect(owner.getLevelFor(target), WIND_BURST_PARTICLE,
-                                  Vector3f(position.x, position.y + PLAYER_EYE_HEIGHT * 0.6f, position.z));
+        const BlockState *state = level.peekBlockPtr((int32_t) std::floor(feet.x), (int32_t) std::floor(feet.y),
+                                                     (int32_t) std::floor(feet.z));
+        return state != nullptr && state->mName == BlockNames::POWDER_SNOW;
     }
 }
 
 MaceItem::MaceItem(const Item &base) : Item(base) {}
 
-int32_t MaceItem::computeSmashDamage(int32_t fallHeight) {
-    if ((float) fallHeight < SMASH_MINIMUM_FALL)
-        return BASE_ATTACK_DAMAGE;
+float MaceItem::computeSmashDamage(float fallDistance) {
+    if (fallDistance <= SMASH_MINIMUM_FALL)
+        return 0.0f;
 
-    // fall height from the client-reported highest position: clamped, or an unbounded value is summed block by
-    // block on the tick thread
-    if (fallHeight > MAX_SMASH_FALL)
-        fallHeight = MAX_SMASH_FALL;
-
-    // closed form of the per-block tiers (4 for the first three blocks, 2 up to the eighth, 1 beyond):
-    // cost doesn't grow with the height
-    if (fallHeight <= 2)
-        return 4 * (fallHeight + 1);
-    if (fallHeight <= 7)
-        return 12 + 2 * (fallHeight - 2);
-    return 15 + fallHeight;
+    // 4 a block for the first three, 2 up to the eighth, 1 beyond
+    if (fallDistance <= 3.0f)
+        return 4.0f * fallDistance;
+    if (fallDistance <= 8.0f)
+        return 12.0f + 2.0f * (fallDistance - 3.0f);
+    return 22.0f + (fallDistance - 8.0f);
 }
 
 float MaceItem::getAttackDamageBonus(const ItemStack &item, ServerPlayer &attacker) const {
-    // highest position is client-reported: clamp before it drives damage
-    const float height = std::min(rise(attacker), (float) MAX_SMASH_FALL);
-    const int32_t flooredHeight = (int32_t) std::floor(height);
-    attacker.updateFallDistance();
-
-    float bonus = (float) computeSmashDamage(flooredHeight) - (float) BASE_ATTACK_DAMAGE;
-
+    // the fall is client-reported: clamp before it drives damage
+    const float fall = std::clamp(attacker.getFallDistance(), 0.0f, (float) MAX_SMASH_FALL);
+    // rounded down as every enchantment bonus; density also counts a fall too short to smash
     const int32_t density = ItemEnchantments::getLevel(item, EnchantmentIds::DENSITY);
-    if (density > 0 && height >= SMASH_MINIMUM_FALL)
-        bonus += height * 0.5f * (float) density;
+    return computeSmashDamage(fall) + std::floor(0.5f * (float) density * fall);
+}
 
-    if ((float) flooredHeight >= SMASH_MINIMUM_FALL)
-        attacker.resetFallDistance();
-
-    return bonus;
+const char *MaceItem::getAttackCause(const ServerPlayer &attacker) const {
+    return attacker.getFallDistance() > SMASH_MINIMUM_FALL ? SMASH_CAUSE : nullptr;
 }
 
 float MaceItem::getArmorEfficiency(const ItemStack &item) const {
@@ -108,67 +102,86 @@ float MaceItem::getArmorEfficiency(const ItemStack &item) const {
 
 void MaceItem::onPostAttack(ServerNetworkHandler &owner, ServerPlayer &attacker, Actor &victim, float damage,
                             const ItemStack &item) const {
-    if (damage >= SMASH_PARTICLE_DAMAGE) {
-        const Vector3f position = victim.getPosition();
+    (void) damage;
+    if (attacker.getFallDistance() <= SMASH_MINIMUM_FALL)
+        return;
 
-        Level &world = owner.getLevelFor(attacker);
-        owner.broadcastLevelEvent(world, LevelEventPacket::Event::ParticleSmashAttackGroundDust, position, 0);
-
-        owner.playLevelSound(world,
-                             damage >= SMASH_HEAVY_DAMAGE ? LevelSoundEvent::MACE_HEAVY_SMASH_GROUND
-                                                          : LevelSoundEvent::MACE_SMASH_GROUND,
-                             position);
-    }
+    if (!attacker.getFlags().get(ActorFlag::Gliding))
+        smash(owner, attacker, victim);
 
     const int32_t windBurst = ItemEnchantments::getLevel(item, EnchantmentIds::WIND_BURST);
     if (windBurst > 0)
         applyWindBurst(owner, attacker, windBurst);
 }
 
-void MaceItem::applyWindBurst(ServerNetworkHandler &owner, ServerPlayer &attacker, int32_t level) {
-    const Vector3f origin = attacker.getPosition();
-    const Vector3f attackerMotion = attacker.getMotion();
+void MaceItem::smash(ServerNetworkHandler &owner, ServerPlayer &attacker, Actor &victim) {
+    const Vector3f position = attacker.getPosition();
+    Level &world = owner.getLevelFor(attacker);
+    const char *sound = !victim.isOnGround()                             ? LevelSoundEvent::MACE_SMASH_AIR
+                        : attacker.getFallDistance() > SMASH_HEAVY_FALL ? LevelSoundEvent::MACE_HEAVY_SMASH_GROUND
+                                                                         : LevelSoundEvent::MACE_SMASH_GROUND;
+    owner.playLevelSound(world, sound, position);
+    if (raisesDust(world, victim))
+        owner.broadcastLevelEvent(world, LevelEventPacket::Event::ParticleSmashAttackGroundDust, victim.getPosition(),
+                                  0);
 
-    float fallDistance = std::max(attacker.getFallDistance(), rise(attacker));
-    if (fallDistance < SMASH_MINIMUM_FALL && attackerMotion.y < -0.08f)
-        fallDistance = std::max(fallDistance, std::min(2.5f, -attackerMotion.y * 4.0f));
+    // the blow stops the attacker in the air: its landing counts from here
+    Vector3f motion = attacker.getVelocityToPush();
+    motion.y = 0.0f;
+    attacker.applyServerMotion(owner, motion);
+    attacker.setWindImpulseHeight(std::min(attacker.getWindImpulseHeight().value_or(position.y), position.y));
 
-    if (fallDistance < SMASH_MINIMUM_FALL)
-        return;
+    pushNearby(owner, attacker, victim);
+}
 
-    const float clampedFall = std::min(fallDistance, WIND_BURST_MAX_FALL);
-    float verticalBoost = 0.72f + clampedFall * 0.10f;
-    if (level == 2)
-        verticalBoost += 0.55f;
-    else if (level >= 3)
-        verticalBoost += 1.3f;
-
-    const float yaw = attacker.getRotation().y * MathConstants::PI_F / 180.0f;
-    const float forwardBoost = 0.08f + 0.02f * (float) level;
-
-    Vector3f motion(-std::sin(yaw) * forwardBoost, verticalBoost, std::cos(yaw) * forwardBoost);
-    attacker.resetFallDistance();
-    attacker.setMotion(motion);
-    owner.sendActorMotion(attacker);
+void MaceItem::pushNearby(ServerNetworkHandler &owner, const ServerPlayer &attacker, const Actor &victim) {
+    const AxisAlignedBB area = ActorPushSystem::boundingBoxOf(victim).expand(SMASH_PUSH_RADIUS, SMASH_PUSH_RADIUS,
+                                                                             SMASH_PUSH_RADIUS);
+    const Vector3f center = originOf(victim);
+    const auto isNear = [&](const Actor &target) {
+        return &target != &victim && target.sharesLevelWith(victim)
+               && ActorPushSystem::boundingBoxOf(target).intersectsWith(area);
+    };
+    const auto pushed = [&](const Actor &target, const Vector3f &motion) {
+        const Vector3f at = originOf(target);
+        const Vector3f away(at.x - center.x, at.y - center.y, at.z - center.z);
+        const float distance = std::sqrt(away.x * away.x + away.y * away.y + away.z * away.z);
+        const float share = distance < 0.0001f ? 0.0f
+                                               : (SMASH_PUSH_RADIUS - distance) * SMASH_PUSH_STRENGTH / distance;
+        return Vector3f(motion.x + away.x * share, motion.y + SMASH_PUSH_LIFT, motion.z + away.z * share);
+    };
 
     for (auto &entry: owner.getActorMap()) {
-        ServerActor &target = *entry.second;
-        if (!target.isAlive() || target.isProjectile() || !target.sharesLevelWith(attacker))
+        auto *mob = dynamic_cast<MobActor *>(entry.second.get());
+        if (mob == nullptr || !mob->isAlive() || mob->isOwnedBy(attacker) || !isNear(*mob))
             continue;
 
-        gustActor(owner, target, origin, level);
+        mob->setMotion(pushed(*mob, mob->getMotion()));
+        owner.sendActorMotion(*mob);
     }
 
     for (auto &entry: owner.getPlayers()) {
-        ServerPlayer &target = entry.second;
-        if (&target == &attacker || !target.isSpawned() || target.isDead() || !target.sharesLevelWith(attacker))
+        ServerPlayer &player = entry.second;
+        if (&player == &attacker || !player.isSpawned() || player.isDead() || player.isSpectator() || !isNear(player))
             continue;
 
-        gustActor(owner, target, origin, level);
+        player.applyServerMotion(owner, pushed(player, player.getVelocityToPush()));
     }
+}
+
+void MaceItem::applyWindBurst(ServerNetworkHandler &owner, ServerPlayer &attacker, int32_t level) {
+    // unlike the smash and a wind charge, the launch spares no landing: only the next hit does
+    attacker.setWindImpulseHeight(std::nullopt);
+
+    WindBurst::Settings settings;
+    settings.mPower = WIND_BURST_POWER;
+    settings.mKnockbackScaling = windBurstPush(level);
+    settings.mTogglesBlocks = true;
+    settings.mAllowUnderwater = true;
 
     Level &world = owner.getLevelFor(attacker);
-    owner.spawnParticleEffect(world, WIND_BURST_PARTICLE,
-                              Vector3f(origin.x, origin.y + PLAYER_EYE_HEIGHT * 0.6f, origin.z));
-    owner.playLevelSound(world, LevelSoundEvent::MACE_SMASH_AIR, origin);
+    const Vector3f center = attacker.getPosition();
+    WindBurst::burst(owner, world, center, settings, nullptr);
+    owner.spawnParticleEffect(world, WIND_BURST_PARTICLE, center);
+    owner.playLevelSound(world, LevelSoundEvent::WIND_CHARGE_BURST, center);
 }

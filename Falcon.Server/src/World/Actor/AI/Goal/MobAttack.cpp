@@ -75,7 +75,7 @@ bool MobAttack::hit(ServerNetworkHandler &owner, MobActor &mob, Actor &target, f
         if (auto *player = dynamic_cast<ServerPlayer *>(&target); player != nullptr && !wasOnFire && player->isOnFire())
             owner._sendEntityData(*player);
     }
-    mob.getAnger().onAttack(owner, mob, target);
+    MobAnger::restart(mob);
     applyAttackEffect(owner, mob, target);
     return true;
 }

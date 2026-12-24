@@ -261,12 +261,13 @@ namespace {
         out->maxDurability = data->mMaxDurability;
         out->toolType = (uint32_t) data->mToolType;
         out->toolTier = (uint32_t) std::max(0, data->mToolTier);
-        out->attackDamage = data->mAttackDamage;
+        out->attackDamage = std::max(0, data->mAttackDamage - ItemData::EMPTY_HAND_DAMAGE);
         out->armorSlot = (uint32_t) data->mArmorSlot;
         out->armorPoints = data->mArmorPoints;
         out->armorToughness = data->mArmorToughness;
-        out->nutrition = data->mNutrition;
-        out->saturation = data->mSaturation;
+        const auto *food = ItemDataTable::getComponents(data->mIdentifier).get<FoodItemComponent>();
+        out->nutrition = food == nullptr ? 0 : food->getNutrition();
+        out->saturation = food == nullptr ? 0.0f : food->getSaturation();
         return 1;
     }
 

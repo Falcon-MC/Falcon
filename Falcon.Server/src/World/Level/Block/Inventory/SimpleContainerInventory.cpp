@@ -30,7 +30,7 @@ bool SimpleContainerInventory::canHold(const ItemStack &item) const {
     return !mRejectsShulkerBoxes || !ContainerBlock::isShulkerBoxItem(item);
 }
 
-void SimpleContainerInventory::setContainerItem(int slot, ItemStack item) {
+void SimpleContainerInventory::_setContainerItem(int slot, ItemStack item) {
     if (slot < 0 || (size_t) slot >= mItems.size())
         return;
 

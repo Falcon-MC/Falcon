@@ -91,6 +91,8 @@ namespace {
                 return 12;
             case ArmorTier::Iron:
                 return 9;
+            case ArmorTier::Copper:
+                return 8;
             case ArmorTier::Gold:
                 return 25;
             case ArmorTier::Diamond:
@@ -107,6 +109,8 @@ namespace {
                 return 15;
             case ToolTier::Stone:
                 return 5;
+            case ToolTier::Copper:
+                return 13;
             case ToolTier::Iron:
                 return 14;
             case ToolTier::Gold:
@@ -234,12 +238,19 @@ int32_t EnchantmentHelper::getEnchantability(const std::string &identifier) {
     if (const CustomItemDefinition *custom = CustomContentRegistry::getInstance().findItem(identifier))
         return custom->mEnchantableValue;
 
+    if (const auto *enchantable = ItemDataTable::getComponents(identifier).get<EnchantableItemComponent>())
+        return enchantable->getValue();
+
     if (identifier == BOOK || identifier == "minecraft:bow" || identifier == "minecraft:crossbow"
-        || identifier == "minecraft:fishing_rod")
+        || identifier == "minecraft:fishing_rod" || identifier == "minecraft:trident")
         return 1;
 
     if (identifier == "minecraft:turtle_helmet")
         return 9;
+
+    // the game makes it of the diamond tier
+    if (identifier == "minecraft:mace")
+        return toolEnchantability(ToolTier::Diamond);
 
     const ItemData *data = ItemDataTable::find(identifier);
     if (data == nullptr)

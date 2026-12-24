@@ -20,6 +20,7 @@
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace {
     std::atomic<std::thread::id> gMainThread{};
@@ -45,6 +46,11 @@ namespace {
         static auto *set = new LiveSet<ItemStack>();
         return *set;
     }
+
+    // items a plugin destroyed off the main thread: deleting them at once would free memory a main-thread
+    // caller may still be reading, so release() parks them here and the plugin tick drains the queue
+    std::mutex gRetiredItemsMutex;
+    std::vector<ItemStack *> gRetiredItems;
 
     LiveSet<CommandOrigin> &senders() {
         static auto *set = new LiveSet<CommandOrigin>();
@@ -167,10 +173,10 @@ namespace PluginApiGuard {
 
     bool release(FalconItem *item) {
         ItemStack *value = PluginApiHelpers::item(item);
-        if (!ownedItems().contains(value))
+        if (!ownedItems().take(value))
             return false;
-        ownedItems().remove(value);
-        delete value;
+        std::lock_guard<std::mutex> lock(gRetiredItemsMutex);
+        gRetiredItems.push_back(value);
         return true;
     }
 }
@@ -198,6 +204,13 @@ namespace PluginApiHelpers {
     }
 
     void releaseHeld() {
+        std::vector<ItemStack *> retired;
+        {
+            std::lock_guard<std::mutex> lock(gRetiredItemsMutex);
+            retired.swap(gRetiredItems);
+        }
+        for (ItemStack *item: retired)
+            delete item;
         gHeld.clear();
     }
 }

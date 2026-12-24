@@ -11,6 +11,10 @@ public:
 
     using HostileActor::HostileActor;
 
+    float getAdultRidingHeight() const override {
+        return 0.2f;
+    }
+
     ActorSize getSize() const override {
         return definitionSize({0.4f, 0.3f});
     }

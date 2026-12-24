@@ -1,8 +1,15 @@
+#include "Network/ServerNetworkHandler.h"
+#include "Protocol/Packets/ActorPickRequestPacket.h"
 #include "World/Actor/ActorClassRegistry.h"
 #include "World/Actor/Misc/CushionActor.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Vehicle/BoatActor.h"
+#include "World/Inventory/PlayerInventory.h"
 #include "World/Item/SpawnEggItem.h"
+#include "World/Level/Chunk/LevelChunk.h"
+#include "World/Level/Level.h"
+#include "World/Level/WorldManager.h"
 
 #include <iostream>
 #include <memory>
@@ -59,12 +66,38 @@ namespace {
         std::unique_ptr<ServerActor> cushion = ActorClassRegistry::create(100, CushionActor::IDENTIFIER);
         require(cushion->getPickItem() == "minecraft:white_cushion", "cushion pick");
     }
+
+    // the client names the entity by its unique id, which never equals the runtime one
+    void clientPicksMob() {
+        ServerNetworkHandler server("Entity pick", "", 1);
+        Level &level = server.getWorlds().getDefault().getOverworld();
+        level.insertChunk(LevelChunk(0, 0));
+        const NetworkIdentifier id;
+        ServerPlayer &player = server.getPlayers().try_emplace(id, id, 4107).first->second;
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.moveToLevel(level);
+        player.setPosition(Vector3f(4.5f, 100.0f, 4.5f));
+        player.setGameType(1);
+
+        const ServerActor *pig = server.spawnActor(level, "minecraft:pig", Vector3f(6.5f, 100.0f, 4.5f));
+        require(pig != nullptr, "no pig spawned");
+        require(pig->getUniqueId() != (int64_t) pig->getRuntimeId(), "both ids of the pig are the same");
+        ActorPickRequestPacket packet;
+        packet.mUniqueActorId = pig->getUniqueId();
+        packet.mMaxSlots = PlayerInventory::HOTBAR_SIZE;
+        packet.handle(id, server);
+
+        const ItemStack held = player.getInventory().getItemInHand();
+        require(!held.isAir() && held.mDefinition->getIdentifier() == "minecraft:pig_spawn_egg",
+                "a middle click on a pig did not give its spawn egg");
+    }
 }
 
 int main() {
     try {
         eggOfActor();
         actorPickItems();
+        clientPicksMob();
         std::cout << "spawn egg pick checks passed\n";
     } catch (const std::exception &error) {
         std::cout << error.what() << '\n';

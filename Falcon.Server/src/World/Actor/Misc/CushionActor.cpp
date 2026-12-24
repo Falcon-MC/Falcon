@@ -1,6 +1,7 @@
 #include "World/Actor/Misc/CushionActor.h"
 
 #include "World/Actor/ActorClassRegistry.h"
+#include "World/Actor/Component/CushionSurvivalComponent.h"
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/BlockState.h"
@@ -14,7 +15,11 @@
 #include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Protocol/Types/StartGameTypes.h"
 
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
+
 #include <cmath>
+#include <random>
 
 FALCON_REGISTER_ACTOR(CushionActor, CushionActor::IDENTIFIER);
 
@@ -28,6 +33,13 @@ namespace {
     constexpr const char *WOOL_SUFFIX = "_wool";
 
     constexpr float SUPPORT_PROBE_DEPTH = 0.015625f;
+    constexpr int32_t MIN_CHECK_TICKS = 80;
+    constexpr int32_t CHECK_TICKS_SPREAD = 40;
+
+    std::mt19937 &checkRandom() {
+        static std::mt19937 generator(std::random_device{}());
+        return generator;
+    }
 }
 
 CushionActor::CushionActor(uint64_t runtimeId, const std::string &identifier) : ServerActor(runtimeId, identifier) {
@@ -49,7 +61,12 @@ void CushionActor::tick(ServerNetworkHandler &owner) {
     if (mExpired)
         return;
 
-    if (getLifetimeTicks() % SUPPORT_CHECK_PERIOD == 0 && !hasSupportingBlock(owner))
+    int32_t &ticksToCheck = _entity().get_or_emplace<CushionSurvivalComponent>().mTicksToCheck;
+    if (ticksToCheck-- > 0)
+        return;
+
+    ticksToCheck = MIN_CHECK_TICKS + std::uniform_int_distribution<int32_t>(0, CHECK_TICKS_SPREAD)(checkRandom());
+    if (!hasSupportingBlock(owner))
         breakCushion(owner, true);
 }
 

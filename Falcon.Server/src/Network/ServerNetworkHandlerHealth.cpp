@@ -2,6 +2,7 @@
 #include "Network/Handler/InventoryHandler.h"
 
 #include "World/Level/Vibration/GameEvent.h"
+#include "World/Actor/Component/ActorInWallDetectionComponent.h"
 #include "World/Actor/Mob/Hostile/WitherActor.h"
 #include "World/Actor/DamageCause.h"
 #include "World/Actor/Definition/KnockbackRules.h"
@@ -19,6 +20,7 @@
 #include "Core/Math/MathConstants.h"
 #include "World/Actor/Mob/MobEquipment.h"
 #include "World/Inventory/InventoryManager.h"
+#include "World/Inventory/TemporaryContainer.h"
 #include "World/Item/DamageAbsorption.h"
 #include "World/Item/ItemData.h"
 #include "World/Item/ItemDurability.h"
@@ -36,6 +38,10 @@
 #include "Protocol/Packets/SetHealthPacket.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "World/Actor/Movement/MovementConstants.h"
+#include "World/Actor/Movement/PostImpulseFallDamageSystem.h"
+
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
 
 #include <algorithm>
 #include <array>
@@ -52,7 +58,8 @@ namespace {
     const int THROW_PICKUP_DELAY = 40;
     const float ITEM_DROP_HEIGHT = 1.3f;
     const float EYE_HEIGHT_FACTOR = 0.9f;
-    const float SUFFOCATION_DAMAGE = 1.0f;
+    const float SUFFOCATION_DAMAGE = 2.0f;
+    const int32_t SUFFOCATION_DELAY_TICKS = 6;
     const int32_t HURT_TIME = 10;
     const float LEAST_DIFFERENCE = 0.00001f;
     const float EXTRA_KNOCKBACK_HORIZONTAL = 0.4f;
@@ -128,12 +135,7 @@ void ServerNetworkHandler::_handleFallDamage(ServerPlayer &player, const Block *
         return;
 
     const float multiplier = supportBlock == nullptr ? 1.0f : supportBlock->getFallDistanceMultiplier();
-    float distance = player.getFallDistance();
-    if (const std::optional<float> &impulse = player.getWindImpulseHeight(); impulse.has_value()) {
-        const float landing = player.getPosition().y;
-        distance = landing <= *impulse ? std::min(*impulse - landing, distance) : 0.0f;
-    }
-    float damage = player.computeFallDamage(distance * multiplier);
+    float damage = player.computeFallDamage(PostImpulseFallDamageSystem::fallDistance(player) * multiplier);
     if (supportBlock != nullptr) {
         const std::optional<float> blockDamage = supportBlock->getFallDamage(player, damage);
         if (blockDamage.has_value())
@@ -156,11 +158,10 @@ void ServerNetworkHandler::_handleVoidDamage(ServerPlayer &player) {
     hurt(player, 10.0f, ActorDamageSource::environment("death.attack.outOfWorld", player.getName()));
 }
 
-bool ServerNetworkHandler::_isEyeInsideSolidBlock(Level &level, const Vector3f &position, float height) {
-    const float eyeY = position.y + height * EYE_HEIGHT_FACTOR;
-    const int32_t blockX = (int32_t) std::floor(position.x);
-    const int32_t blockY = (int32_t) std::floor(eyeY);
-    const int32_t blockZ = (int32_t) std::floor(position.z);
+bool ServerNetworkHandler::_isInWall(Level &level, const Vector3f &point) {
+    const int32_t blockX = (int32_t) std::floor(point.x);
+    const int32_t blockY = (int32_t) std::floor(point.y);
+    const int32_t blockZ = (int32_t) std::floor(point.z);
 
     if (blockY < level.getMinY() || blockY > level.getMaxY())
         return false;
@@ -173,7 +174,18 @@ bool ServerNetworkHandler::_isEyeInsideSolidBlock(Level &level, const Vector3f &
     if (data == nullptr || !data->mSolid || data->mTransparent)
         return false;
 
-    return BlockShape::isPositionInside(*state, blockX, blockY, blockZ, position.x, eyeY, position.z);
+    return BlockShape::isPositionInside(*state, blockX, blockY, blockZ, point.x, point.y, point.z);
+}
+
+bool ServerNetworkHandler::_suffocates(Actor &actor, const Vector3f &breathingPoint) {
+    const entt::handle entity = actor.getLevelEntity();
+    if (!entity)
+        return false;
+    if (!_isInWall(getLevelFor(actor), breathingPoint)) {
+        entity.remove<ActorInWallDetectionComponent>();
+        return false;
+    }
+    return ++entity.get_or_emplace<ActorInWallDetectionComponent>().mTicksInWall > SUFFOCATION_DELAY_TICKS;
 }
 
 void ServerNetworkHandler::_handleSuffocationDamage(ServerPlayer &player) {
@@ -184,13 +196,9 @@ void ServerNetworkHandler::_handleSuffocationDamage(ServerPlayer &player) {
     if (gameType == (int32_t) GameType::Creative || gameType == (int32_t) GameType::Spectator)
         return;
 
-    const ActorFlags &flags = player.getFlags();
-    const float height = flags.get(ActorFlag::Swimming) || flags.get(ActorFlag::Gliding)
-                                 || flags.get(ActorFlag::Crawling)
-                                 ? MovementPhysics::PLAYER_CRAWLING_HEIGHT
-                         : flags.get(ActorFlag::Sneaking) ? MovementPhysics::PLAYER_SNEAKING_HEIGHT
-                                                          : MovementPhysics::PLAYER_HEIGHT;
-    if (!_isEyeInsideSolidBlock(getLevelFor(player), player.getPosition(), height * player.getScale()))
+    Vector3f eyes = player.getPosition();
+    eyes.y += player.getPoseHeight() * EYE_HEIGHT_FACTOR;
+    if (!_suffocates(player, eyes))
         return;
 
     hurt(player, SUFFOCATION_DAMAGE, ActorDamageSource::environment("death.attack.inWall", player.getName()));
@@ -233,7 +241,7 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
         if (ServerPlayer *attacker = dynamic_cast<ServerPlayer *>(source.mAttacker))
             attacker->recordAttacked(player.getRuntimeId(), mCurrentTick);
         else if (MobActor *mob = dynamic_cast<MobActor *>(source.mAttacker))
-            mob->setLastHurtMob(player.getRuntimeId());
+            mob->setLastHurtMob(player.getRuntimeId(), mCurrentTick);
     }
 
     // a hit from an attacker pushes: listeners see the game's push and may change it
@@ -586,12 +594,16 @@ void ServerNetworkHandler::_dropInventoryOnDeath(ServerPlayer &player) {
     const Vector3f position = player.getPosition();
     const Vector3f dropPosition(position.x, position.y + ITEM_DROP_HEIGHT, position.z);
 
+    // everything is gathered first and dropped only once the inventory is cleared: dropping while extracting
+    // would leave both the world copy and the saved copy on any interruption in between
+    std::vector<ItemStack> toDrop;
     const auto dropOnDeath = [&](const ItemStack &item) {
+        if (item.isAir() || item.mCount <= 0)
+            return;
         if (ItemEnchantments::getLevel(item, EnchantmentIds::VANISHING) > 0)
             return;
 
-        dropItem(level, dropPosition, item, ItemActorHandler::randomDropAroundMotion(),
-                 ItemActorHandler::DEATH_DROP_PICKUP_DELAY);
+        toDrop.push_back(item);
     };
 
     std::vector<std::pair<int, ItemStack>> keptItems;
@@ -622,66 +634,8 @@ void ServerNetworkHandler::_dropInventoryOnDeath(ServerPlayer &player) {
         dropOnDeath(bodyArmor);
     dropOnDeath(inventory.getCursor());
 
-    for (int slot = 0; slot < PlayerInventory::CRAFTING_SIZE; ++slot)
-        dropOnDeath(inventory.getCraftingItem(slot));
-
-    for (int slot = 0; slot < PlayerInventory::CRAFTING_TABLE_SIZE; ++slot)
-        dropOnDeath(inventory.getCraftingTableItem(slot));
-
-    for (int slot = 0; slot < PlayerInventory::ANVIL_SIZE; ++slot) {
-        dropOnDeath(inventory.getAnvilItem(slot));
-        inventory.setAnvilItem(slot, ItemStack::air());
-    }
-
-    for (int slot = 0; slot < PlayerInventory::CARTOGRAPHY_SIZE; ++slot) {
-        dropOnDeath(inventory.getCartographyItem(slot));
-        inventory.setCartographyItem(slot, ItemStack::air());
-    }
-
-    for (const ItemStack &item: inventory.takeChemistryItems())
+    for (const ItemStack &item: TemporaryContainer::takeAll(inventory, TemporaryContainer::Scope::PlayerDied))
         dropOnDeath(item);
-
-    for (int slot = 0; slot < PlayerInventory::TRADE_SIZE; ++slot) {
-        dropOnDeath(inventory.getTradeItem(slot));
-        inventory.setTradeItem(slot, ItemStack::air());
-    }
-
-    for (int index = 0; index < PlayerInventory::GRINDSTONE_SIZE; ++index) {
-        const ItemStack &item = inventory.getGrindstoneItem(index);
-        if (!item.isAir())
-            dropOnDeath(item);
-        inventory.setGrindstoneItem(index, ItemStack::air());
-    }
-
-    for (int index = 0; index < PlayerInventory::SMITHING_SIZE; ++index) {
-        const ItemStack &item = inventory.getSmithingItem(index);
-        if (!item.isAir())
-            dropOnDeath(item);
-        inventory.setSmithingItem(index, ItemStack::air());
-    }
-
-    for (int index = 0; index < PlayerInventory::LOOM_SIZE; ++index) {
-        const ItemStack &item = inventory.getLoomItem(index);
-        if (!item.isAir())
-            dropOnDeath(item);
-        inventory.setLoomItem(index, ItemStack::air());
-    }
-
-    dropOnDeath(inventory.getStonecutterInput());
-    inventory.setStonecutterInput(ItemStack::air());
-
-    dropOnDeath(inventory.getBeaconPayment());
-    inventory.setBeaconPayment(ItemStack::air());
-
-    // clear() leaves the enchanting slots alone
-    for (const ContainerSlotType type: {ContainerSlotType::EnchantingInput, ContainerSlotType::EnchantingMaterial}) {
-        ItemStack *slot = inventory.resolveSlot(type, 0);
-        if (slot == nullptr)
-            continue;
-
-        dropOnDeath(*slot);
-        *slot = ItemStack::air();
-    }
 
     inventory.clear();
     inventory.setSelectedSlot(0);
@@ -694,6 +648,10 @@ void ServerNetworkHandler::_dropInventoryOnDeath(ServerPlayer &player) {
         inventory.setOffhand(offhand);
     if (keepBodyArmor)
         inventory.setBodyArmor(bodyArmor);
+
+    for (const ItemStack &item: toDrop)
+        dropItem(level, dropPosition, item, ItemActorHandler::randomDropAroundMotion(),
+                 ItemActorHandler::DEATH_DROP_PICKUP_DELAY);
 
     _sendInventory(player);
 }
@@ -789,9 +747,12 @@ void ServerNetworkHandler::_respawnPlayer(ServerPlayer &player) {
     // the other players still show the dead body, red and lying down: they get the player again, alive at the
     // spawn
     despawnPlayerForViewers(player);
-    for (auto &entry: mPlayers) {
-        if (&entry.second != &player)
-            spawnPlayerTo(entry.second, player);
+    // on a cross-dimension respawn the spawn waits for the client's dimension ack like the player's own view
+    if (!player.isAwaitingDimensionAck()) {
+        for (auto &entry: mPlayers) {
+            if (&entry.second != &player)
+                spawnPlayerTo(entry.second, player);
+        }
     }
 
     const Vector3f eyePosition(spawn.x, spawn.y + PLAYER_BASE_OFFSET, spawn.z);

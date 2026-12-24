@@ -1,8 +1,6 @@
 #include "World/Actor/AI/Goal/RunAroundLikeCrazyGoal.h"
 
 #include "World/Actor/Mob/MobActor.h"
-#include "World/Actor/RideSystem.h"
-#include "World/Actor/Player/ServerPlayer.h"
 #include "Network/ServerNetworkHandler.h"
 
 #include <cmath>
@@ -11,7 +9,6 @@
 namespace {
     const int32_t HORIZONTAL_RANGE = 5;
     const int32_t VERTICAL_RANGE = 4;
-    const int32_t TAME_ATTEMPT_CHANCE = 50;
 
     std::mt19937 &crazyRandom() {
         static std::mt19937 generator(std::random_device{}());
@@ -49,18 +46,6 @@ void RunAroundLikeCrazyGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
 void RunAroundLikeCrazyGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
     (void) owner;
     mob.getNavigation().stop(mob);
-}
-
-void RunAroundLikeCrazyGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
-    if (!mob.isMountTaming() || !mob.hasPassengers())
-        return;
-
-    if (std::uniform_int_distribution<int32_t>(0, TAME_ATTEMPT_CHANCE - 1)(crazyRandom()) != 0)
-        return;
-
-    ServerPlayer *rider = dynamic_cast<ServerPlayer *>(RideSystem::resolve(owner, mob.getPassengers().front()));
-    if (rider != nullptr)
-        mob.attemptMountTame(owner, *rider);
 }
 
 void RunAroundLikeCrazyGoal::_pickTarget(const MobActor &mob) {

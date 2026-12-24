@@ -1,5 +1,9 @@
 #include "World/Level/Block/WaterlilyBlock.h"
 
+#include "Network/Handler/BlockActionHandler.h"
+#include "Network/ServerNetworkHandler.h"
+#include "Protocol/Types/ItemStack.h"
+#include "World/Actor/Actor.h"
 #include "World/Level/Block/BlockClassRegistry.h"
 #include "World/Level/Block/BlockMaterial.h"
 #include "World/Level/Block/BlockNames.h"
@@ -11,6 +15,8 @@
 FALCON_REGISTER_BLOCK(WaterlilyBlock, 334);
 
 namespace {
+    const float BOAT_MOTION_KEPT = 0.5f;
+
     // still water, in a plant or a slab too, or ice by its material: packed and blue ice are solids to the game
     bool canRestAt(Level &level, const Vector3i &position) {
         const LiquidInfo liquid = level.getLiquidInfo(position.x, position.y - 1, position.z);
@@ -43,4 +49,16 @@ bool WaterlilyBlock::canPlaceAt(Level &level, const Vector3i &position, int bloc
 bool WaterlilyBlock::canSurvive(Level &level, const Vector3i &position, const BlockState &state) const {
     (void) state;
     return canRestAt(level, position);
+}
+
+// a boat goes through the pads and breaks them
+void WaterlilyBlock::onActorInside(ServerNetworkHandler &owner, Actor &actor, const Vector3i &position,
+                                   const BlockState &state) const {
+    if (!actor.hasKind<BoatFlagComponent>())
+        return;
+
+    const Vector3f motion = actor.getMotion();
+    actor.setMotion(Vector3f(motion.x * BOAT_MOTION_KEPT, motion.y * BOAT_MOTION_KEPT, motion.z * BOAT_MOTION_KEPT));
+    const BlockState broken = state;
+    BlockActionHandler::destroyBlock(owner, owner.getLevelFor(actor), position, broken, true, ItemStack::air(), &actor);
 }

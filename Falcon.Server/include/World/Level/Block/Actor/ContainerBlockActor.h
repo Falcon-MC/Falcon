@@ -4,6 +4,8 @@
 #include "World/Level/Block/Inventory/SimpleContainerInventory.h"
 
 #include <memory>
+#include <string>
+#include <vector>
 
 class ContainerBlockActor : public BlockActor {
 public:
@@ -293,6 +295,10 @@ public:
         return BLOCK_ACTOR_ID;
     }
 
+    // how the pot moves on the client when an item goes in or is refused
+    enum class Wobble : int8_t { None = 0, Refused = 1, Inserted = 2 };
+
+    // the item under "item", as the game saves it; Falcon used to write the list of a container
     Tag saveNbt() const override;
 
     Tag getSpawnCompound() const override;
@@ -308,8 +314,24 @@ public:
         mSherds = sherds;
     }
 
+    // the four items the pot falls into: its sherds, a brick for each plain face
+    std::vector<std::string> getShards() const;
+
+    // one item of the stack, into an empty pot or on top of the same items; false when the pot refuses it
+    bool insertOne(const ItemStack &held);
+
+    const ItemStack &getItem() const {
+        return mInventory.getContainerItem(0);
+    }
+
+    // sent with the next spawn data; back to None afterwards, or a player who comes later sees the pot move
+    void setWobble(Wobble wobble) {
+        mWobble = wobble;
+    }
+
 private:
     Tag mSherds;
+    Wobble mWobble = Wobble::None;
 };
 
 class LecternBlockActor final : public ContainerBlockActor {

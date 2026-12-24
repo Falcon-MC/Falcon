@@ -25,6 +25,9 @@ public:
 
     static const ItemNetworkIdEntry *find(const std::string &identifier);
 
+    // one component of the game's item data; nullptr for an item without it
+    static const Tag *findComponent(const std::string &identifier, const char *name);
+
     // empty for anything but a slab, double slab or stairs; an older client lacking the variant shows this block
     static std::string getVariantBase(const std::string &identifier);
 

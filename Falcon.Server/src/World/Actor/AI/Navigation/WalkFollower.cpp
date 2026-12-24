@@ -1,16 +1,14 @@
 #include "World/Actor/AI/Navigation/WalkFollower.h"
 
+#include "World/Actor/AI/Navigation/DoorAnnotations.h"
 #include "World/Actor/AI/Navigation/Path.h"
 #include "World/Actor/AI/Navigation/PathOptions.h"
 #include "World/Actor/AI/Navigation/PathTerrain.h"
 #include "World/Actor/Mob/MobActor.h"
-#include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Actor/RideSystem.h"
-#include "World/Level/Block/BlockShape.h"
 #include "World/Level/Block/CauldronBlock.h"
 #include "World/Level/Block/ComposterBlock.h"
 #include "World/Level/Block/DoorBlock.h"
-#include "World/Level/Block/DoorOrientationBlock.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
@@ -18,7 +16,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <vector>
 
 namespace {
     using VectorMath::distanceSquared;
@@ -31,25 +28,7 @@ namespace {
     const int32_t MIN_WAY_WIDTH = 2;
     // a climber stops within its width scaled by the square root of that
     const float CLIMB_REACH_FACTOR = 0.75f;
-    const float DOOR_PANEL_LIMIT = 0.5f;
     const char *const AMPHIBIOUS_MOVEMENT = "minecraft:movement.amphibious";
-
-    // the sides of a block, in the order a door's direction counts them
-    enum Side : int32_t { North = 0, East = 1, South = 2, West = 3 };
-
-    int32_t sideOf(const AxisAlignedBB &panel, const Vector3i &block) {
-        if (panel.mMaxX - panel.mMinX < DOOR_PANEL_LIMIT)
-            return panel.mMinX - (float) block.x < DOOR_PANEL_LIMIT ? West : East;
-        return panel.mMinZ - (float) block.z < DOOR_PANEL_LIMIT ? North : South;
-    }
-
-    int32_t sideTowards(const Vector3f &from, const Vector3f &to) {
-        const float dx = to.x - from.x;
-        const float dz = to.z - from.z;
-        if (std::fabs(dx) > std::fabs(dz))
-            return dx > 0.0f ? East : West;
-        return dz > 0.0f ? South : North;
-    }
 
     // over the liquid the mob is in, at most that many blocks up
     float surfaceOver(Level &level, const Vector3f &feet, bool lava) {
@@ -172,31 +151,10 @@ bool WalkFollower::_isHeldByDoor(Step &step, size_t index) {
     Level &level = step.mLevel;
     const Vector3i block = PathTerrain::blockOfPoint(path.at(index), mob.getSize().mWidth);
     const BlockState *state = level.peekBlockPtr(block.x, block.y, block.z);
-    if (state == nullptr || dynamic_cast<const DoorOrientationBlock *>(VanillaBlocks::fromState(*state)) == nullptr
-        || !DoorBlock::isOpenableByHand(state->mName))
+    if (state == nullptr || !DoorAnnotations::isDoor(*state) || !DoorBlock::isOpenableByHand(state->mName)
+        || (!options.mOpensDoors && !DoorAnnotations::canBreak(step.mOwner, level, options, *state)))
         return false;
-    if (!options.mOpensDoors
-        && (step.mOwner.getProperties().getDifficulty() != Difficulty::Hard
-            || !level.getGameRules().getBool("mobgriefing")))
-        return false;
-
-    std::vector<AxisAlignedBB> panels;
-    BlockShape::appendShapesAt(*state, block.x, block.y, block.z, &mob,
-                               [&level](int32_t x, int32_t y, int32_t z) { return level.peekBlockPtr(x, y, z); },
-                               panels);
-    if (panels.empty())
-        return false;
-
-    const int32_t panel = sideOf(panels.front(), block);
-    const int32_t way = sideTowards(path.at(index), path.at(index + 1));
-    if (panel == way)
-        return true;
-    if (((panel + 2) & 3) != way)
-        return false;
-    // the panel is where the mob comes in: behind it once it stands in the door's block
-    const AxisAlignedBB cell((float) block.x, (float) block.y, (float) block.z, (float) block.x + 1.0f,
-                             (float) block.y + 1.0f, (float) block.z + 1.0f);
-    return !cell.intersectsWith(ActorPushSystem::boundingBoxOf(mob), 0.0f);
+    return DoorAnnotations::blocksWay(level, mob, block, *state, path.at(index), path.at(index + 1));
 }
 
 bool WalkFollower::_isWayClear(Step &step, const Vector3f &from, const Vector3f &to) {

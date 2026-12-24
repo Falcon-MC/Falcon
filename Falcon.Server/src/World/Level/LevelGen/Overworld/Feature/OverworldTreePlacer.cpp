@@ -51,9 +51,23 @@ namespace {
         return isAir(state) || isLeaves(state) || GROUND_COVER.contains(state);
     }
 
-    // may_grow_on of the vanilla trees, the dirt tag
-    bool mayGrowOn(const BlockState &state) {
-        return IFeature::isSupportDirt(state);
+    bool packNames(const std::vector<std::string> &names, const BlockState &state) {
+        return std::find(names.begin(), names.end(), state.mName) != names.end();
+    }
+
+    // may_grow_on of the vanilla trees, the dirt tag; a data-driven tree names its own
+    bool mayGrowOn(const OverworldTreePlacer::Definition &tree, const BlockState &state) {
+        return tree.mPackMayGrowOn != nullptr ? packNames(*tree.mPackMayGrowOn, state)
+                                              : IFeature::isSupportDirt(state);
+    }
+
+    // a data-driven tree's trunk and leaves over the vanilla blocks
+    BlockState treeLog(const OverworldTreePlacer::Definition &tree) {
+        return tree.mPackLog != nullptr ? *tree.mPackLog : tree.mLog().toBlockState();
+    }
+
+    BlockState treeLeaves(const OverworldTreePlacer::Definition &tree) {
+        return tree.mPackLeaves != nullptr ? *tree.mPackLeaves : tree.mLeaves().toBlockState();
     }
 
     bool isWater(const BlockState &state) {
@@ -78,6 +92,9 @@ namespace {
             return isAir(state) || isLeaves(state);
         if (tree.mMangrove != nullptr && isMangroveCover(state))
             return true;
+        // a data-driven tree replaces only what its may_replace names
+        if (tree.mPackMayReplace != nullptr)
+            return packNames(*tree.mPackMayReplace, state);
         return mayReplace(state) || (tree.mInWater && isWater(state));
     }
 
@@ -92,7 +109,9 @@ namespace {
 
     // the trunk's room list (+104 of the tree): may_replace and, without water among it, may_grow_through
     bool roomFor(const OverworldTreePlacer::Definition &tree, const BlockState &state) {
-        return replaces(tree, state) || (!tree.mInWater && mayGrowOn(state));
+        if (tree.mPackMayGrowThrough != nullptr)
+            return replaces(tree, state) || packNames(*tree.mPackMayGrowThrough, state);
+        return replaces(tree, state) || (!tree.mInWater && mayGrowOn(tree, state));
     }
 
     // the leaves of the simple and spruce canopies go into air, leaves (material types 0 and 7) and replaceable
@@ -224,7 +243,7 @@ bool OverworldTreePlacer::_canPlace(BlockManager &blocks, const Definition &tree
     // game's list holds both, the dirt shown by the trees standing against slopes in its worlds
     if (y <= LevelChunk::MIN_Y || y + height >= LevelChunk::MAX_Y + 1)
         return false;
-    if (!mayGrowOn(blocks.getBlockAt(x, y - 1, z)))
+    if (!mayGrowOn(tree, blocks.getBlockAt(x, y - 1, z)))
         return false;
 
     for (int32_t at = y; at <= y + height + 1; at++) {
@@ -252,7 +271,7 @@ bool OverworldTreePlacer::_simpleTrunk(BlockManager &blocks, const Definition &t
     if (total <= 0)
         return false;
 
-    const BlockState log = tree.mLog().toBlockState();
+    const BlockState log = treeLog(tree);
     bool placed = false;
     int32_t top = y;
     for (int32_t step = 0; step < total; step++) {
@@ -284,7 +303,7 @@ bool OverworldTreePlacer::_fancyTrunk(BlockManager &blocks, const Definition &tr
                                       int32_t y, int32_t z, int32_t height, std::mt19937 &random) {
     // the trunk's column up to the height must hold only blocks of the room
     // list; the first other block cuts the tree there, or fails it at the base height or lower
-    if (!mayGrowOn(blocks.getBlockAt(x, y - 1, z)))
+    if (!mayGrowOn(tree, blocks.getBlockAt(x, y - 1, z)))
         return false;
     for (int32_t step = 0; step < height; step++) {
         if (roomFor(tree, blocks.getBlockAt(x, y + step, z)))
@@ -374,7 +393,7 @@ bool OverworldTreePlacer::_fancyTrunk(BlockManager &blocks, const Definition &tr
         }
     }
 
-    const BlockState log = tree.mLog().toBlockState();
+    const BlockState log = treeLog(tree);
     for (int32_t offsetX = 0; offsetX < fancy.mTrunkWidth; offsetX++) {
         for (int32_t offsetZ = 0; offsetZ < fancy.mTrunkWidth; offsetZ++)
             logLine(blocks, log, x + offsetX, y, z + offsetZ, 0, trunkHeight, 0);
@@ -395,7 +414,7 @@ bool OverworldTreePlacer::_fancyTrunk(BlockManager &blocks, const Definition &tr
 void OverworldTreePlacer::_fancyLayer(BlockManager &blocks, const Definition &tree, int32_t x, int32_t y, int32_t z,
                                       int32_t radius) {
     // a disc whose cells are within radius from their far corner
-    const BlockState leaves = tree.mLeaves().toBlockState();
+    const BlockState leaves = treeLeaves(tree);
     const auto limit = static_cast<double>(radius * radius);
     for (int32_t offsetX = -radius; offsetX <= radius; offsetX++) {
         const float cornerX = static_cast<float>(std::abs(offsetX)) + 0.5f;
@@ -453,7 +472,7 @@ bool OverworldTreePlacer::_fallenTrunk(BlockManager &blocks, const Definition &t
         unsupported = supported ? 0 : unsupported + 1;
     }
 
-    const BlockState log = tree.mLog().toBlockState();
+    const BlockState log = treeLog(tree);
     if (fits) {
         const BlockState lying = withAxis(log, stepX != 0 ? "x" : "z");
         for (int32_t step = 0; step < logs; step++) {
@@ -487,7 +506,7 @@ bool OverworldTreePlacer::_megaTrunk(BlockManager &blocks, const Definition &tre
                                      int32_t y, int32_t z, int32_t height, std::mt19937 &random) {
     if (y <= LevelChunk::MIN_Y || y + height >= LevelChunk::MAX_Y + 1)
         return false;
-    if (!mayGrowOn(blocks.getBlockAt(x, y - 1, z)))
+    if (!mayGrowOn(tree, blocks.getBlockAt(x, y - 1, z)))
         return false;
 
     // room for the trunk: a ring of max(|width - 1|, 1) on the ground layer and of the width up to two above it,
@@ -501,7 +520,7 @@ bool OverworldTreePlacer::_megaTrunk(BlockManager &blocks, const Definition &tre
         for (int32_t offsetX = -radius; offsetX <= radius; offsetX++) {
             for (int32_t offsetZ = -radius; offsetZ <= radius; offsetZ++) {
                 const BlockState &state = blocks.getBlockAt(x + offsetX, at, z + offsetZ);
-                if (!mayReplace(state) && !mayGrowOn(state))
+                if (!roomFor(tree, state))
                     return false;
             }
         }
@@ -514,7 +533,7 @@ bool OverworldTreePlacer::_megaTrunk(BlockManager &blocks, const Definition &tre
     if (mega.mBranchLength > 0 && _megaBranches(blocks, tree, mega, x, y, z, height, random))
         placed = true;
 
-    const BlockState log = tree.mLog().toBlockState();
+    const BlockState log = treeLog(tree);
     const auto placeLog = [&](int32_t logX, int32_t logY, int32_t logZ) {
         if (!mayReplace(blocks.getBlockAt(logX, logY, logZ)))
             return false;
@@ -564,7 +583,7 @@ bool OverworldTreePlacer::_megaTrunk(BlockManager &blocks, const Definition &tre
         for (int32_t offsetX = -radius; offsetX <= radius; offsetX++) {
             for (int32_t offsetZ = -radius; offsetZ <= radius; offsetZ++) {
                 if (std::abs(offsetX) != radius || std::abs(offsetZ) != radius)
-                    _baseCluster(blocks, mega, centreX + offsetX, y - 1, centreZ + offsetZ);
+                    _baseCluster(blocks, tree, mega, centreX + offsetX, y - 1, centreZ + offsetZ);
             }
         }
     };
@@ -590,7 +609,7 @@ bool OverworldTreePlacer::_megaBranches(BlockManager &blocks, const Definition &
     const int32_t lowest = y + static_cast<int32_t>(mega.mBranchAltitudeMin * size);
     int32_t branchY = static_cast<int32_t>(mega.mBranchAltitudeMax * size) + y
                       - drawRange(random, mega.mBranchInterval);
-    const BlockState log = tree.mLog().toBlockState();
+    const BlockState log = treeLog(tree);
     bool placed = false;
     while (branchY > lowest) {
         const float turn = nextFloat(random);
@@ -623,7 +642,7 @@ bool OverworldTreePlacer::_megaCanopy(BlockManager &blocks, const Definition &tr
 
     const int32_t core = canopy.mCoreWidth > 0 ? canopy.mCoreWidth : 1;
     const int32_t span = canopy.mCoreWidth > 0 ? canopy.mCoreWidth : width;
-    const BlockState leaves = tree.mLeaves().toBlockState();
+    const BlockState leaves = treeLeaves(tree);
     bool placed = false;
     for (int32_t offsetY = 1 - height; offsetY <= 0; offsetY++) {
         const int32_t radius = core / 2 + canopy.mBaseRadius - offsetY;
@@ -649,7 +668,8 @@ bool OverworldTreePlacer::_megaCanopy(BlockManager &blocks, const Definition &tr
     return placed;
 }
 
-void OverworldTreePlacer::_baseCluster(BlockManager &blocks, const Mega &mega, int32_t x, int32_t y, int32_t z) {
+void OverworldTreePlacer::_baseCluster(BlockManager &blocks, const Definition &tree, const Mega &mega,
+                                       int32_t x, int32_t y, int32_t z) {
     // from two above down to three below, the first block of the dirt tag becomes the base block,
     // and a base block already there ends the search
     const BlockState base = mega.mBaseBlock().toBlockState();
@@ -657,7 +677,7 @@ void OverworldTreePlacer::_baseCluster(BlockManager &blocks, const Mega &mega, i
         const BlockState &state = blocks.getBlockAt(x, y + offsetY, z);
         if (state.mName == base.mName)
             return;
-        if (!mayGrowOn(state))
+        if (!mayGrowOn(tree, state))
             continue;
 
         blocks.setBlockStateAt(x, y + offsetY, z, base);
@@ -671,7 +691,7 @@ bool OverworldTreePlacer::_megaPineCanopy(BlockManager &blocks, const Definition
     // growing with the depth below the top, widened by one on even layers keeping the previous radius
     const int32_t height = drawRange(random, mega.mCanopyHeight);
     const int32_t core = mega.mCoreWidth;
-    const BlockState leaves = tree.mLeaves().toBlockState();
+    const BlockState leaves = treeLeaves(tree);
     bool placed = false;
     int32_t previous = 0;
     for (int32_t leafY = y - height; leafY <= y; leafY++) {
@@ -723,7 +743,7 @@ bool OverworldTreePlacer::_simpleCanopy(BlockManager &blocks, const Definition &
     // centre of a layer of radius 0 among them, is skipped at its layer's variation chance
     const SimpleCanopy &shape = tree.mSimpleCanopy != nullptr ? *tree.mSimpleCanopy
                                                               : vanillaCanopy(tree.mCanopyMinWidth);
-    const BlockState leaves = tree.mLeaves().toBlockState();
+    const BlockState leaves = treeLeaves(tree);
     const int32_t base = shape.mMinWidth + static_cast<int32_t>(static_cast<float>(shape.mMaxOffset) * shape.mSlope);
     bool placed = false;
     for (int32_t offsetY = shape.mMinOffset; offsetY <= shape.mMaxOffset; offsetY++) {
@@ -758,7 +778,7 @@ void OverworldTreePlacer::_hangCanopyVines(BlockManager &blocks, const Definitio
     // z - 1 then z + 1; a vine goes into air and hangs down through air
     static const int32_t SIDES[4][3] = {{-1, 0, 8}, {1, 0, 2}, {0, -1, 1}, {0, 1, 4}};
     static const BlockState vine = VanillaBlocks::VINE().toBlockState();
-    const std::string leaves = tree.mLeaves().getIdentifier();
+    const std::string leaves = treeLeaves(tree).mName;
     const auto numerator = static_cast<uint32_t>(tree.mCanopyVineNumerator);
     const auto denominator = static_cast<uint32_t>(tree.mCanopyVineDenominator);
     for (int32_t offsetY = shape.mMinOffset; offsetY <= shape.mMaxOffset; offsetY++) {
@@ -796,7 +816,7 @@ bool OverworldTreePlacer::_spruceCanopy(BlockManager &blocks, const Definition &
     // from the ground under the trunk, layers widening by one, back to 0
     // or 1 at each threshold; the threshold grows up to the radius
     int32_t ground = y;
-    while (!mayGrowOn(blocks.getBlockAt(x, ground - 1, z))) {
+    while (!mayGrowOn(tree, blocks.getBlockAt(x, ground - 1, z))) {
         if (ground <= LevelChunk::MIN_Y)
             return false;
         ground--;
@@ -811,7 +831,7 @@ bool OverworldTreePlacer::_spruceCanopy(BlockManager &blocks, const Definition &
     if (layers == 0)
         return false;
 
-    const BlockState leaves = tree.mLeaves().toBlockState();
+    const BlockState leaves = treeLeaves(tree);
     int32_t threshold = tree.mMaxRadius.mMax - 1 - tree.mMaxRadius.mMin;
     int32_t reset = 0;
     bool placed = false;
@@ -847,7 +867,7 @@ bool OverworldTreePlacer::_pineCanopy(BlockManager &blocks, const Definition &tr
     const int32_t height = drawRange(random, tree.mUpperOffset);
     const int32_t limit = tree.mBaseRadius + nextInt(random, height + 1);
 
-    const BlockState leaves = tree.mLeaves().toBlockState();
+    const BlockState leaves = treeLeaves(tree);
     bool placed = false;
     int32_t radius = 0;
     for (int32_t offsetY = 1; offsetY >= 1 - height; offsetY--) {
@@ -916,7 +936,7 @@ bool OverworldTreePlacer::_acaciaTrunk(BlockManager &blocks, const Definition &t
     int32_t leanSteps = drawRange(random, acacia.mLeanSteps);
     const int32_t leanLength = drawRange(random, acacia.mLeanLength);
 
-    const BlockState log = tree.mLog().toBlockState();
+    const BlockState log = treeLog(tree);
     int32_t leanX = x;
     int32_t leanY = y;
     int32_t leanZ = z;
@@ -1083,7 +1103,7 @@ void OverworldTreePlacer::_mangroveTrunk(BlockManager &blocks, const Definition 
     const auto inclusive = [&](const Range &range) {
         return range.mMax > range.mMin ? range.mMin + nextInt(random, range.mMax - range.mMin + 1) : range.mMin;
     };
-    const BlockState log = tree.mLog().toBlockState();
+    const BlockState log = treeLog(tree);
     std::vector<std::array<int32_t, 3>> attachments;
     for (int32_t step = 0; step < height; step++) {
         const int32_t logY = y + step;
@@ -1143,7 +1163,7 @@ void OverworldTreePlacer::_mangroveCanopy(BlockManager &blocks, const Definition
     };
     const int32_t height = inclusive(mangrove.mCanopyHeight);
     const int32_t radius = inclusive(mangrove.mCanopyRadius);
-    const BlockState leaves = tree.mLeaves().toBlockState();
+    const BlockState leaves = treeLeaves(tree);
     std::vector<std::array<int32_t, 3>> placed;
     for (const std::array<int32_t, 3> &at: attachments) {
         for (int32_t attempt = 0; attempt < mangrove.mLeafAttempts; attempt++) {
@@ -1243,7 +1263,7 @@ void OverworldTreePlacer::_cherryTrunk(BlockManager &blocks, const Definition &t
     const int32_t direction = nextInt(random, 4);
 
     const int32_t trunk = type == 2 ? height : (type <= 0 ? first : std::max(first, second)) + 1;
-    const BlockState log = tree.mLog().toBlockState();
+    const BlockState log = treeLog(tree);
     for (int32_t step = 0; step < trunk; step++) {
         if (logReplaces(tree, blocks.getBlockAt(x, y + step, z)))
             blocks.setBlockStateAt(x, y + step, z, log);
@@ -1276,9 +1296,9 @@ std::array<int32_t, 3> OverworldTreePlacer::_cherryBranch(BlockManager &blocks, 
     const int32_t length = inclusive(cherry.mBranchLength);
     extend = extend || end < start;
 
-    BlockState sideways = tree.mLog().toBlockState();
+    BlockState sideways = treeLog(tree);
     sideways = withAxis(sideways, stepZ != 0 ? "z" : "x");
-    const BlockState log = tree.mLog().toBlockState();
+    const BlockState log = treeLog(tree);
     int32_t atX = x + stepX;
     int32_t atY = y + start;
     int32_t atZ = z + stepZ;
@@ -1338,7 +1358,7 @@ void OverworldTreePlacer::_cherryRow(BlockManager &blocks, const Definition &tre
     const auto chance = [&](float percent) {
         return percent >= 100.0f || (percent > 0.0f && percent > nextFloat(random) * 100.0f);
     };
-    const BlockState leaves = tree.mLeaves().toBlockState();
+    const BlockState leaves = treeLeaves(tree);
     for (int32_t offsetX = -radius; offsetX <= radius; offsetX++) {
         const int32_t alongX = std::abs(offsetX);
         for (int32_t offsetZ = -radius; offsetZ <= radius; offsetZ++) {
@@ -1416,7 +1436,7 @@ bool OverworldTreePlacer::_diagonalAcaciaTrunk(BlockManager &blocks, const Defin
     int32_t leanSteps = drawRange(random, acacia.mLeanSteps);
     const int32_t leanLength = drawRange(random, acacia.mLeanLength);
 
-    const BlockState log = tree.mLog().toBlockState();
+    const BlockState log = treeLog(tree);
     static const bool SIDES[4] = {true, false, true, false};
     int32_t leanX = x;
     int32_t leanY = y;
@@ -1533,7 +1553,7 @@ void OverworldTreePlacer::_roofedCanopy(BlockManager &blocks, const Definition &
                                         int32_t y, int32_t z, std::mt19937 &random) {
     // two rings around the core below and above the layers, the core
     // capped one time in two, then the layers; its leaves only go into air (material 0)
-    const BlockState leaves = tree.mLeaves().toBlockState();
+    const BlockState leaves = treeLeaves(tree);
     const auto leaf = [&](int32_t leafX, int32_t leafY, int32_t leafZ) {
         if (isAir(blocks.getBlockAt(leafX, leafY, leafZ)))
             blocks.setBlockStateAt(leafX, leafY, leafZ, leaves);
@@ -1588,7 +1608,7 @@ void OverworldTreePlacer::_acaciaCanopy(BlockManager &blocks, const Definition &
                                         int32_t x, int32_t y, int32_t z) {
     // a top layer one above, then a disc without its corners, the leaves
     // replacing may_replace only
-    const BlockState leaves = tree.mLeaves().toBlockState();
+    const BlockState leaves = treeLeaves(tree);
     const auto leaf = [&](int32_t leafX, int32_t leafY, int32_t leafZ) {
         if (replaces(tree, blocks.getBlockAt(leafX, leafY, leafZ)))
             blocks.setBlockStateAt(leafX, leafY, leafZ, leaves);
@@ -1638,7 +1658,7 @@ bool OverworldTreePlacer::_poplarTrunk(BlockManager &blocks, const Definition &t
         blocks.setBlockStateAt(x, y - 1, z, VanillaBlocks::DIRT().toBlockState());
 
     const int32_t remaining = drawInclusive(random, poplar.mRemainingHeight);
-    const BlockState log = tree.mLog().toBlockState();
+    const BlockState log = treeLog(tree);
     for (int32_t step = 0; step < height; step++) {
         if (replaces(tree, blocks.getBlockAt(x, y + step, z)))
             blocks.setBlockStateAt(x, y + step, z, log);
@@ -1703,7 +1723,7 @@ void OverworldTreePlacer::_poplarCanopy(BlockManager &blocks, const Definition &
         _poplarLayer(blocks, tree, poplar, x, y, z, height, radius, offsetY, flip, random);
 
     // the support branches crossing under the top, along x and z where the canopy reaches 4 further
-    const BlockState branch = tree.mLog().toBlockState();
+    const BlockState branch = treeLog(tree);
     for (int32_t offsetX = -radius; offsetX <= radius; offsetX++) {
         for (int32_t offsetZ = -radius; offsetZ <= radius; offsetZ++) {
             if ((radius - std::abs(offsetZ) < 4 || offsetX != 0) && (radius - std::abs(offsetX) < 4 || offsetZ != 0))
@@ -1725,7 +1745,7 @@ void OverworldTreePlacer::_poplarLayer(BlockManager &blocks, const Definition &t
                                        std::mt19937 &random) {
     // a diamond, the two top layers without their edge rows and one smaller; a cell reaches one
     // further past the side hole chance and in its two quadrants
-    const BlockState leaves = tree.mLeaves().toBlockState();
+    const BlockState leaves = treeLeaves(tree);
     const bool top = offsetY == height - 1 || offsetY == height - 2;
     for (int32_t offsetX = -radius; offsetX <= radius; offsetX++) {
         for (int32_t offsetZ = -radius; offsetZ <= radius; offsetZ++) {

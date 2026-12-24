@@ -45,7 +45,9 @@ namespace {
             return static_cast<const PaintingActor &>(actor).getPaintingBounds();
         const ActorSize size = actor.getSize();
         const float scale = actor.getCollisionScale();
-        return boxAround(position, size.mWidth * scale, size.mHeight * scale);
+        const Vector3f stretch = actor.getBoxStretch();
+        return boxAround(position, size.mWidth * scale, size.mHeight * scale)
+                .addCoord(stretch.x, stretch.y, stretch.z);
     }
     ServerActor *resolveContact(ServerNetworkHandler &owner, int64_t uniqueId, const entt::registry *registry,
                                 entt::entity expected, DimensionType dimension) {
@@ -142,7 +144,8 @@ void ActorPushSystem::applyAfterMove(ServerNetworkHandler &owner, MobActor &acto
     std::vector<Contact> contacts;
     // a committed box takes no predicted displacement; the impulse feeds the next move
     const Vector3f push = _computePush(owner, actor, Vector3f(0.0f, 0.0f, 0.0f), &contacts);
-    if (push.x != 0.0f || push.z != 0.0f)
+    // a warden, a bat or a vex pushes and feels who touches it, but has no minecraft:pushable_by_entity to move it
+    if ((push.x != 0.0f || push.z != 0.0f) && actor.getPushPresets().mComponent != nullptr)
         addHorizontalPush(actor, push.x, push.z);
 
     MobActor *initiator = &actor;
