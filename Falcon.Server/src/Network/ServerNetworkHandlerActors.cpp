@@ -140,7 +140,7 @@ namespace {
     // ActorEvent shake, with 7 as its data: the arrow quivers where it lands
     const uint8_t ACTOR_EVENT_SHAKE = 39;
     const int32_t ARROW_SHAKE_TIME = 7;
-    const float ACTOR_SUFFOCATION_DAMAGE = 1.0f;
+    const float ACTOR_SUFFOCATION_DAMAGE = 2.0f;
     const int32_t LINGERING_CLOUD_WAIT_TIME = 10;
     const int32_t LINGERING_CLOUD_DURATION = 600;
     const int32_t LINGERING_CLOUD_APPLY_INTERVAL = 10;
@@ -167,6 +167,11 @@ namespace {
         const json::Value *definition = EntityDefinitions::find(actor.getTypeId());
         const json::Value *components = definition == nullptr ? nullptr : definition->get("components");
         return components != nullptr && components->get(DIMENSION_BOUND) != nullptr;
+    }
+
+    Vector3f breathingPointOf(const MobActor &mob) {
+        const Vector3f &feet = mob.getPosition();
+        return Vector3f(feet.x, feet.y + mob.getOffsets().mBreathing.y, feet.z);
     }
 
     EntityProperties buildActorProperties(ServerActor &actor) {
@@ -2416,11 +2421,11 @@ void ServerNetworkHandler::tickActors() {
         }
 
         if (!actor.isProjectile()) {
-            const ActorSize size = actor.getSize();
-            // nothing hurts an invulnerable actor: where its eyes are is not even looked at; an actor without
+            // nothing hurts an invulnerable actor: where it breathes is not even looked at; an actor without
             // collision is meant to be inside blocks
-            if (!actor.isInvulnerable() && actor.getPhysics().mHasCollision
-                && _isEyeInsideSolidBlock(level, actor.getPosition(), size.mHeight))
+            if (actor.hasKind<MobFlagComponent>() && !actor.isInvulnerable() && actor.getPhysics().mHasCollision
+                && _suffocates(actor, breathingPointOf(static_cast<const MobActor &>(actor)))
+                && !RideSystem::carriesPlayer(*this, actor))
                 actor.hurt(*this, ACTOR_SUFFOCATION_DAMAGE,
                            ActorDamageSource::environment("death.attack.inWall", actor.getName()));
 

@@ -441,7 +441,7 @@ Matches Falcon state:
 
 | Component | Domain | Holds | In Falcon today | Status |
 |---|---|---|---|---|
-| `ActorInWallDetectionComponent` | collision | settings of the inside-a-wall check [N] | `ServerNetworkHandler::_isEyeInsideSolidBlock` in `tickActors` | to create |
+| `ActorInWallDetectionComponent` | collision | how the mob looks for a wall (its breathing point, or the block in front of a shulker), whether it is in one and for how many ticks: it suffocates from the seventh in a row, never under a player [C] | `ActorInWallDetectionComponent` (`mTicksInWall`), present while the breathing point is in a wall; a shulker has no way of its own | same name |
 | `BlockCollisionEvaluationQueueComponent` | collision | blocks left to test for contact [N] | `BlockContactSystem` | to create |
 | `BlockCollisionsSystem::BlockCollisionResolutionVectorComponent` | collision | results of the block collisions of a move [N] | `BlockCollisionEngine` | to create |
 | `BlockMovementSlowdownAppliedComponent` | collision | per tick: a block slowed the actor: its fall starts again; taken off a wither and a player that flies in creative; removed at the end of the tick [C] | `Actor::makeStuckInBlock` | not needed: the fall starts again where the block slows |
@@ -464,7 +464,7 @@ Matches Falcon state:
 | `PushedByComponent` | collision | what pushed it [N] | `ActorPushSystem` | to create |
 | `WasOnGroundFlagComponent` | collision | flag: was on the ground [N] | `ServerPlayer::mTicksSinceInAir` | to create |
 | `FallDamageResultComponent` | combat | per tick: fall damage computed by the move; removed at the end of the tick [C] | `Actor::computeFallDamage` | to create |
-| `MobIsSuffocatingFlagComponent` | combat | flag: suffocating in a block [N] | `ServerNetworkHandler::_isEyeInsideSolidBlock` | to create |
+| `MobIsSuffocatingFlagComponent` | combat | flag: in a wall for long enough: hurt by 2 in the same tick [C] | `ServerNetworkHandler::_suffocates` | not needed: asked and answered in the same tick |
 | `PostImpulseFallDamagePreventionComponent` | combat | no fall damage after an impulse [N] | `ServerPlayer::mWindImpulseHeight` | to create |
 | `AntiCheatRewindFlagComponent` | input | flag: the server rewinds this player's movement [N] | `PlayerMovementValidator` | to create |
 | `ClientAcceptanceThresholdsComponent` | input | how far the server accepts the client's position [N] | Movement/Components/`ClientAcceptanceThresholdsComponent.h` (`mBudget`, `mCooldown`) | same name, not in the registry |

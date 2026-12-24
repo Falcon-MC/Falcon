@@ -23,6 +23,8 @@ public:
 
     static Actor *resolve(ServerNetworkHandler &owner, int64_t uniqueId);
 
+    static bool carriesPlayer(ServerNetworkHandler &owner, const Actor &vehicle);
+
     // RIDER_SEAT_POSITION: the vehicle seat raised by the passenger's height offset
     static Vector3f syncedSeatOf(const Actor &vehicle, const Actor &passenger, size_t index, size_t passengerCount);
 
