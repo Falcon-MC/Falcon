@@ -25,6 +25,14 @@ public:
         return mObjects.count(object) != 0;
     }
 
+    // removes and reports ownership in one lock: contains() then remove() would let two threads both win
+    bool take(const T *object) {
+        if (object == nullptr)
+            return false;
+        std::lock_guard<std::mutex> lock(mMutex);
+        return mObjects.erase(object) != 0;
+    }
+
     template <typename Predicate>
     bool any(Predicate predicate) const {
         std::lock_guard<std::mutex> lock(mMutex);
