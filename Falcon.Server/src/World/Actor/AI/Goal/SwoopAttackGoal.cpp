@@ -62,7 +62,7 @@ void SwoopAttackGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     if (!MobAttack::isTouching(mob, *target, mDamageReach))
         return;
 
-    MobAttack::hit(owner, mob, *target, mob.getAttackDamage());
+    MobAttack::hit(owner, mob, *target, MobAttack::damageOf(mob, *target));
     mDone = true;
 }
 
