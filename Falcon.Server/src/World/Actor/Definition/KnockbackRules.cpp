@@ -27,13 +27,14 @@ namespace {
         return value != nullptr && value->isNumber() ? (float) value->number() : fallback;
     }
 
-    // a player and a projectile have the rules of their base components
+    // a projectile has the rules of its base components
     const json::Value *rulesOf(const Actor &attacker) {
         if (const auto *mob = dynamic_cast<const MobActor *>(&attacker))
             return mob->getComponent(APPLY_KNOCKBACK_RULES_COMPONENT);
+        if (const auto *player = dynamic_cast<const ServerPlayer *>(&attacker))
+            return player->getDefinition().getComponent(APPLY_KNOCKBACK_RULES_COMPONENT);
 
-        const json::Value *definition = EntityDefinitions::find(
-                attacker.isPlayer() ? std::string("minecraft:player") : std::string(attacker.getIdentifier()));
+        const json::Value *definition = EntityDefinitions::find(attacker.getIdentifier());
         const json::Value *components = definition == nullptr ? nullptr : definition->get("components");
         return components == nullptr ? nullptr : components->get(APPLY_KNOCKBACK_RULES_COMPONENT);
     }
@@ -61,17 +62,12 @@ bool KnockbackRules::select(ServerNetworkHandler &owner, const Actor &attacker, 
     if (presets == nullptr || !presets->isArray())
         return false;
 
-    // a filter is tested by an entity: the target stands for a player, whose rules only look at the other
-    const auto *self = dynamic_cast<const ServerActor *>(&attacker);
-    if (self == nullptr)
-        self = dynamic_cast<const ServerActor *>(&target);
-
     for (const std::unique_ptr<json::Value> &entry: presets->mArray) {
         if (entry == nullptr || !entry->isObject())
             continue;
 
         const json::Value *filter = entry->get("filter");
-        if (filter != nullptr && (self == nullptr || !EntityFilter::test(*filter, owner, *self, &target)))
+        if (filter != nullptr && !EntityFilter::test(*filter, owner, attacker, &target))
             continue;
 
         // the first matching preset decides: one asking for a target in water falls back to the usual knockback

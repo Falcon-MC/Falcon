@@ -8,8 +8,6 @@
 #include <vector>
 
 class Actor;
-struct ActorPropertyDescription;
-class ActorPropertyValues;
 class Level;
 class ServerNetworkHandler;
 class ServerPlayer;
@@ -34,16 +32,6 @@ namespace ScriptActorActions {
     void lookAt(ServerNetworkHandler &host, Actor &actor, const Vector3f &target);
 
     void setMotion(ServerNetworkHandler &host, Actor &actor, const Vector3f &motion);
-
-    // the property schema and values of a player or a server actor; null values for anything else
-    struct PropertyStore {
-        const std::vector<ActorPropertyDescription> *mSchema = nullptr;
-        ActorPropertyValues *mValues = nullptr;
-
-        const ActorPropertyDescription *find(const std::string &name) const;
-    };
-
-    PropertyStore properties(Actor &actor);
 
     void syncProperties(ServerNetworkHandler &host, Actor &actor);
 

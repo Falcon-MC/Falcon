@@ -537,6 +537,17 @@ void Actor::setMaxHealth(float maxHealth) {
     getAttributes().setBaseMaximum(ATTRIBUTE_HEALTH, maxHealth);
 }
 
+void Actor::playDefinitionSound(ServerNetworkHandler &owner, const std::string &sound) {
+    if (sound.empty())
+        return;
+
+    Level &level = owner.getLevelFor(*this);
+    if (sound.find('.') != std::string::npos)
+        owner.playNamedSound(level, sound, getPosition(), 1.0f, 1.0f);
+    else
+        owner.playLevelSound(level, sound, getPosition(), getIdentifier());
+}
+
 bool Actor::catchFireFrom(const Actor &attacker, Difficulty difficulty) {
     if (!attacker.isOnFire() || attacker.isPlayer() || hasEffect(MobEffectId::FireResistance))
         return false;

@@ -2,7 +2,7 @@
 
 #include "Core/Json/Json.h"
 #include "Network/ServerNetworkHandler.h"
-#include "World/Actor/ActorPropertySchema.h"
+#include "World/Actor/ActorPropertyStore.h"
 #include "World/Actor/Component/GeneticsComponent.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/EntityEvents.h"
@@ -187,8 +187,8 @@ void MobOffspring::_inheritProperties(ServerNetworkHandler &owner, MobActor &bab
         const json::Value *mutations = rule->get("mutation_values");
         if (mutations != nullptr && mutations->isArray() && !mutations->mArray.empty()
             && chance(numberIn(rule, "mutation_chance", 0.0f))) {
-            baby.assignProperty(*property,
-                                *mutations->mArray[(size_t) rollBelow(0, (int32_t) mutations->mArray.size())]);
+            ActorPropertyStore::of(baby).assign(
+                    *property, *mutations->mArray[(size_t) rollBelow(0, (int32_t) mutations->mArray.size())], baby);
             continue;
         }
 

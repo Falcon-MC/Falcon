@@ -1,6 +1,8 @@
 #include "World/Actor/Definition/Molang.h"
 
+#include "World/Actor/ActorPropertyStore.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/ServerActor.h"
 
 #include <algorithm>
@@ -35,7 +37,7 @@ namespace {
 
     class Parser {
     public:
-        Parser(const std::string &source, const ServerActor *actor, const MolangContext &context)
+        Parser(const std::string &source, const Actor *actor, const MolangContext &context)
                 : mSource(source), mActor(actor), mContext(context) {}
 
         MolangValue parse() {
@@ -407,8 +409,10 @@ namespace {
                 return MolangValue::ofNumber(mContext.mAnyAnimationFinished);
             if (query == "all_animations_finished")
                 return MolangValue::ofNumber(mContext.mAllAnimationsFinished);
-            if (query == "life_time")
-                return MolangValue::ofNumber(mActor->getLifetimeTicks() / 20.0);
+            if (query == "life_time") {
+                const auto *serverActor = dynamic_cast<const ServerActor *>(mActor);
+                return MolangValue::ofNumber(serverActor == nullptr ? 0.0 : serverActor->getLifetimeTicks() / 20.0);
+            }
             if (query == "is_on_ground")
                 return MolangValue::ofNumber(mActor->isOnGround());
             if (query == "is_alive")
@@ -426,17 +430,23 @@ namespace {
                 return _property(argument);
 
             if (query == "has_property")
-                return MolangValue::ofNumber(mActor->findPropertyDescription(argument) != nullptr ? 1.0 : 0.0);
+                return MolangValue::ofNumber(ActorPropertyStore::of(*mActor).find(argument) != nullptr ? 1.0 : 0.0);
 
             const MobActor *mob = dynamic_cast<const MobActor *>(mActor);
+            const ServerPlayer *player = dynamic_cast<const ServerPlayer *>(mActor);
             if (query == "had_component_group")
-                return MolangValue::ofNumber(mob != nullptr && mob->hasComponentGroup(argument) ? 1.0 : 0.0);
+                return MolangValue::ofNumber((mob != nullptr && mob->hasComponentGroup(argument))
+                                                             || (player != nullptr
+                                                                 && player->getDefinition().hasComponentGroup(argument))
+                                                     ? 1.0
+                                                     : 0.0);
 
             if (query == "last_hit_by_player")
                 return MolangValue::ofNumber(mContext.mLastHitByPlayer ? 1.0 : 0.0);
 
             if (query == "player_level")
-                return MolangValue::ofNumber((double) mContext.mPlayerLevel);
+                return MolangValue::ofNumber(player != nullptr ? (double) player->getExperience().getXpLevel()
+                                                               : (double) mContext.mPlayerLevel);
 
             if (query == "is_baby")
                 return MolangValue::ofNumber(mob != nullptr && mob->getComponent("minecraft:is_baby") != nullptr ? 1.0
@@ -455,14 +465,15 @@ namespace {
         }
 
         MolangValue _property(const std::string &name) const {
-            const ActorPropertyDescription *descriptor = mActor->findPropertyDescription(name);
+            const ActorPropertyStore properties = ActorPropertyStore::of(*mActor);
+            const ActorPropertyDescription *descriptor = properties.find(name);
             if (descriptor == nullptr)
                 return MolangValue::ofNumber(0.0);
 
             if (descriptor->mType == ActorPropertyDescription::Type::Float)
-                return MolangValue::ofNumber(mActor->getFloatProperty(name, descriptor->mDefaultFloat));
+                return MolangValue::ofNumber(properties.mValues->getFloat(name, descriptor->mDefaultFloat));
 
-            const int32_t value = mActor->getIntProperty(name, descriptor->mDefaultInt);
+            const int32_t value = properties.mValues->getInt(name, descriptor->mDefaultInt);
             if (descriptor->mType != ActorPropertyDescription::Type::Enum)
                 return MolangValue::ofNumber((double) value);
 
@@ -489,7 +500,7 @@ namespace {
         }
 
         const std::string &mSource;
-        const ServerActor *mActor;
+        const Actor *mActor;
         const MolangContext &mContext;
         bool mEvaluate = true;
         std::unordered_map<std::string, MolangValue> mTemporary;
@@ -514,11 +525,11 @@ bool MolangValue::isTrue() const {
     return mIsString ? !mString.empty() : mNumber != 0.0;
 }
 
-MolangValue Molang::evaluate(const std::string &expression, const ServerActor &actor) {
+MolangValue Molang::evaluate(const std::string &expression, const Actor &actor) {
     return evaluate(expression, actor, MolangContext());
 }
 
-MolangValue Molang::evaluate(const std::string &expression, const ServerActor &actor, const MolangContext &context) {
+MolangValue Molang::evaluate(const std::string &expression, const Actor &actor, const MolangContext &context) {
     Parser parser(expression, &actor, context);
     return parser.parse();
 }

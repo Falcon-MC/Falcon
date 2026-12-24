@@ -101,6 +101,9 @@ public:
 
     bool catchFireFrom(const Actor &attacker, Difficulty difficulty);
 
+    // a sound as a definition names it: a level sound event, or a sound of sound_definitions.json with its dots
+    void playDefinitionSound(ServerNetworkHandler &owner, const std::string &sound);
+
     // minecraft:block_movement_slowdown_immunity: the block leaves this actor's speed alone
     virtual bool ignoresMovementSlowdown(const std::string &blockName) const {
         (void) blockName;

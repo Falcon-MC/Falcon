@@ -4,6 +4,7 @@
 #include "World/Actor/Component/BrushEffectsCooldownComponent.h"
 #include "World/Actor/Component/GainedRaidOmenAtPositionComponent.h"
 #include "World/Actor/Component/PlayerFlagComponents.h"
+#include "World/Actor/Component/TimerComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
 #include "Network/ConnectionRequest.h"
 #include "World/Actor/Movement/MovementConstants.h"
@@ -11,7 +12,9 @@
 #include "World/Actor/DynamicPropertyStore.h"
 #include "World/Actor/ActorClassRegistry.h"
 #include "World/Actor/DamageCause.h"
+#include "World/Actor/Definition/DefinitionTimer.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
+#include "World/Actor/Definition/EntityEvents.h"
 #include "World/Actor/Definition/KnockbackRules.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Mob/Neutral/PufferfishActor.h"
@@ -65,29 +68,8 @@ namespace {
     constexpr const char *PLAYER_IDENTIFIER = "minecraft:player";
     constexpr float VANILLA_UNARMED_DAMAGE = 1.0f;
 
-    const std::string HEALTH_ATTRIBUTE = "minecraft:health";
-    // the components of a player's definition that set an attribute; ExperienceManager keeps the level and its progress
-    const std::string ATTRIBUTE_COMPONENTS[] = {
-            HEALTH_ATTRIBUTE, "minecraft:player.hunger", "minecraft:player.saturation", "minecraft:player.exhaustion",
-            "minecraft:movement", "minecraft:underwater_movement", "minecraft:lava_movement",
-            "minecraft:knockback_resistance", "minecraft:absorption"};
-
-    // a component of the player's definition, a behavior pack's player.json included
-    const json::Value *definitionComponent(const std::string &name) {
-        const json::Value *definition = EntityDefinitions::find(PLAYER_IDENTIFIER);
-        const json::Value *components = definition == nullptr ? nullptr : definition->get("components");
-        return components == nullptr ? nullptr : components->get(name);
-    }
-
-    float unarmedDamage() {
-        const json::Value *attack = definitionComponent("minecraft:attack");
-        const json::Value *damage = attack == nullptr ? nullptr : attack->get("damage");
-        return damage == nullptr ? VANILLA_UNARMED_DAMAGE : (float) damage->number(VANILLA_UNARMED_DAMAGE);
-    }
-
     // the vanilla table already counts the vanilla empty hand; minecraft:damage adds to it
-    float weaponBaseDamage(const ItemStack &weapon, const ItemData *data) {
-        const float unarmed = unarmedDamage();
+    float weaponBaseDamage(float unarmed, const ItemStack &weapon, const ItemData *data) {
         if (data != nullptr && data->mAttackDamage > 0)
             return unarmed + (float) data->mAttackDamage - VANILLA_UNARMED_DAMAGE;
         const CustomItemDefinition *custom = weapon.isAir() || weapon.mDefinition == nullptr
@@ -155,30 +137,6 @@ namespace {
 
     constexpr float MAX_REACH = 8.0f;
     constexpr float FACING_MIN_DISTANCE = 1.0e-4f;
-
-    // minecraft:exhaustion_values
-    ExhaustionComponent exhaustionCosts() {
-        ExhaustionComponent costs;
-        const json::Value *values = definitionComponent("minecraft:exhaustion_values");
-        if (values == nullptr)
-            return costs;
-
-        const auto read = [values](const char *name, float &cost) {
-            const json::Value *value = values->get(name);
-            if (value != nullptr)
-                cost = (float) value->number(cost);
-        };
-        read("heal", costs.mHeal);
-        read("jump", costs.mJump);
-        read("sprint_jump", costs.mSprintJump);
-        read("mine", costs.mMine);
-        read("attack", costs.mAttack);
-        read("walk", costs.mWalk);
-        read("sprint", costs.mSprint);
-        read("swim", costs.mSwim);
-        read("lunge", costs.mLunge);
-        return costs;
-    }
 
     template <typename Flag>
     void setFlag(entt::handle entity, bool value) {
@@ -290,23 +248,45 @@ int ServerPlayer::getArmorFireProtection() const {
     return levels;
 }
 
-ActorAttributes ServerPlayer::createDefinitionAttributes() {
-    ActorAttributes attributes = ActorAttributes::createPlayerDefaults();
-    for (const std::string &name: ATTRIBUTE_COMPONENTS) {
-        const json::Value *component = definitionComponent(name);
-        if (component == nullptr)
-            continue;
+void ServerPlayer::initializeAttributes() {
+    getAttributes() = ActorAttributes::createPlayerDefaults();
+    mDefinition.applyAttributes(getAttributes());
+}
 
-        const auto read = [component](const char *key, float fallback) {
-            const json::Value *value = component->get(key);
-            return value == nullptr ? fallback : (float) value->number(fallback);
-        };
-        const float value = read("value", attributes.getDefault(name));
-        // a health without a max is full at its value, as the llama's is
-        const float maximum = name == HEALTH_ATTRIBUTE ? value : std::max(attributes.getMaximum(name), value);
-        attributes.define(name, read("min", attributes.getMinimum(name)), read("max", maximum), value);
+void ServerPlayer::addComponentGroup(const std::string &group) {
+    if (mDefinition.addComponentGroup(group) != nullptr)
+        *mExhaustionCosts = mDefinition.getExhaustionCosts();
+}
+
+void ServerPlayer::removeComponentGroup(const std::string &group) {
+    const json::Value *removed = mDefinition.removeComponentGroup(group);
+    if (removed == nullptr)
+        return;
+
+    *mExhaustionCosts = mDefinition.getExhaustionCosts();
+    if (removed->get("minecraft:timer") != nullptr)
+        DefinitionTimer::restart(_entity());
+}
+
+void ServerPlayer::tickDefinition(ServerNetworkHandler &owner) {
+    if (!isSpawned() || isDead())
+        return;
+
+    if (!mDefinitionStarted) {
+        mDefinitionStarted = true;
+        EntityEvents::fire(owner, *this, "minecraft:entity_spawned");
     }
-    return attributes;
+    if (const auto *sensor = mDefinition.getFields<EntityDefinitions::EnvironmentSensor>(
+                EntityDefinitions::ComponentId::EnvironmentSensor))
+        EntityEvents::fireSensor(owner, *this, *sensor);
+
+    // once a tick, as the game does: a group an event swaps for another never shows between the two
+    if (mDefinition.hasAddedGroups()) {
+        mDefinition.applyAddedAttributes(getAttributes());
+        getEffects().refreshDerivedAttributes();
+    }
+    mDefinition.tickSpellEffects(owner, *this);
+    DefinitionTimer::tick(owner, *this, _entity(), mDefinition.findComponent(EntityDefinitions::ComponentId::Timer));
 }
 
 const std::vector<ActorPropertyDescription> *ServerPlayer::getPropertySchema() {
@@ -340,6 +320,7 @@ void ServerPlayer::_copyComponentsTo(entt::handle destination) const {
     destination.emplace<WardenSpawnTrackerComponent>(*mWardenTracker);
     copyOptional<BrushEffectsCooldownComponent>(source, destination);
     copyOptional<GainedRaidOmenAtPositionComponent>(source, destination);
+    copyOptional<TimerComponent>(source, destination);
     copyFlags<IsShowingCreditsFlagComponent, PlayerIsSleepingFlagComponent, ServerPlayerTeleportingFlagComponent>(
             source, destination);
 }
@@ -373,7 +354,7 @@ ServerPlayer::ServerPlayer(const NetworkIdentifier &id, uint64_t runtimeId, Pack
     entity.emplace<UserEntityIdentifierComponent>();
     entity.emplace<ActorGameTypeComponent>();
     entity.emplace<AbilitiesComponent>();
-    entity.emplace<ExhaustionComponent>(exhaustionCosts());
+    entity.emplace<ExhaustionComponent>(mDefinition.getExhaustionCosts());
     entity.emplace<ItemInUseComponent>();
     entity.emplace<ActorItemCooldownsComponent>();
     entity.emplace<SleepCounterComponent>();
@@ -595,7 +576,7 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
             const Item *weaponType = weapon.isAir() || weapon.mDefinition == nullptr
                                              ? nullptr
                                              : VanillaItems::fromIdentifier(weapon.mDefinition->getIdentifier());
-            float attackDamage = weaponBaseDamage(weapon, weaponData);
+            float attackDamage = weaponBaseDamage(mDefinition.getUnarmedDamage(), weapon, weaponData);
             if (weaponType != nullptr)
                 attackDamage = std::max(0.0f, attackDamage + weaponType->getAttackDamageBonus(weapon, *this));
 
@@ -662,7 +643,7 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
     const Item *heldType = held.isAir() || held.mDefinition == nullptr
                                    ? nullptr
                                    : VanillaItems::fromIdentifier(held.mDefinition->getIdentifier());
-    float damage = weaponBaseDamage(held, data);
+    float damage = weaponBaseDamage(mDefinition.getUnarmedDamage(), held, data);
 
     if (heldType != nullptr)
         damage = std::max(0.0f, damage + heldType->getAttackDamageBonus(held, *this));
@@ -1233,6 +1214,8 @@ Tag ServerPlayer::saveNbt(const std::string &levelName) const {
     const Vector3f rotation = getRotation();
     data.put(TAG_ROTATION, floatList(rotation.x, rotation.y, rotation.z));
 
+    mDefinition.saveNbt(data);
+    DefinitionTimer::save(_entity(), data);
     data.putFloat(TAG_HEALTH, getAttributes().get("minecraft:health"));
     data.putInt(TAG_AIR, getAirSupply());
     mWardenTracker->mTracker.save(data);
@@ -1358,6 +1341,12 @@ void ServerPlayer::loadNbt(const Tag &data, const PacketCodecContext &context) {
 
     setDimension(Dimension::fromId(data.getInt("DimensionId", 0)));
 
+    // before the health: a group can raise its maximum
+    mDefinitionStarted = true;
+    mDefinition.loadNbt(data);
+    DefinitionTimer::load(_entity(), data);
+    initializeAttributes();
+    *mExhaustionCosts = mDefinition.getExhaustionCosts();
     const float storedHealth = data.getFloat(TAG_HEALTH, getHealth());
     getAttributes().set("minecraft:health", storedHealth);
     setAirSupply(std::clamp(data.getInt(TAG_AIR, MAX_AIR_SUPPLY), -20, MAX_AIR_SUPPLY));

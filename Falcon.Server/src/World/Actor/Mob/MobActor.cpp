@@ -22,11 +22,13 @@
 #include "World/Actor/Component/MobIsJumpingFlagComponent.h"
 #include "World/Actor/AI/Goal/BehaviorItems.h"
 #include "World/Actor/DamageCause.h"
+#include "World/Actor/Definition/DefinitionTimer.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/EntityEvents.h"
 #include "World/Actor/Definition/EntityFilter.h"
 #include "World/Actor/Definition/LookedAtSensor.h"
 #include "World/Actor/Definition/Molang.h"
+#include "World/Actor/Definition/SpellEffects.h"
 #include "World/Actor/Mob/Hostile/WitherActor.h"
 #include "World/Actor/Mob/MobEntitySpawner.h"
 #include "World/Actor/Mob/MobOffspring.h"
@@ -122,8 +124,6 @@ namespace {
     const int32_t CURE_VILLAGE_SEARCH = 1000;
     const int32_t CURE_STANDING = 5;
     const char *const TAG_COMPONENT_GROUPS = "ComponentGroups";
-    const char *const TAG_DEFINITIONS = "definitions";
-    const std::string DEFINITION_ADDED_PREFIX = "+";
     const char *const TAG_AGE = "AgeTicks";
     const char *const TAG_ACTOR_VERSION = "ActorVersion";
     const char *const TAG_BREED_COOLDOWN = "BreedCooldown";
@@ -143,9 +143,6 @@ namespace {
     const char *const TAG_OWNER = "OwnerNew";
     const char *const TAG_SITTING = "Sitting";
     const char *const TAG_HOME = "HomePos";
-    // the tick of the world the timer runs out on, as the game saves it
-    const char *const TAG_TIMER_STAMP = "TimeStamp";
-    const char *const TAG_TIMER_EXECUTED = "HasExecuted";
     const float DEFAULT_MOVEMENT_SPEED = 0.25f;
     const float DEFAULT_FOLLOW_RANGE = 16.0f;
     const int32_t LOVE_TICKS = 600;
@@ -326,26 +323,6 @@ namespace {
         return (int32_t) (fields.mSecondsBetweenHurt * 20.0f);
     }
 
-    int32_t timerTicks(const EntityDefinitions::Timer &timer) {
-        if (!timer.mChoices.empty()) {
-            const int64_t total = timer.mChoices.back().mEndWeight;
-            if (total == 0)
-                return secondsToTicks(timer.mChoices.front().mSeconds);
-
-            const int64_t roll = total <= INT32_MAX
-                                 ? std::uniform_int_distribution<int32_t>(0, (int32_t) total - 1)(lifecycleRandom())
-                                 : std::uniform_int_distribution<int64_t>(0, total - 1)(lifecycleRandom());
-            const auto choice = std::upper_bound(timer.mChoices.begin(), timer.mChoices.end(), roll,
-                    [](int64_t value, const auto &entry) { return value < entry.mEndWeight; });
-            return secondsToTicks(choice->mSeconds);
-        }
-
-        if (timer.mMaximumSeconds <= timer.mMinimumSeconds)
-            return secondsToTicks(timer.mMinimumSeconds);
-        return secondsToTicks(std::uniform_real_distribution<float>(
-                timer.mMinimumSeconds, timer.mMaximumSeconds)(lifecycleRandom()));
-    }
-
     int32_t transformationTicks(const json::Value &transformation) {
         const json::Value *delay = transformation.get("delay");
         if (delay == nullptr)
@@ -501,8 +478,8 @@ void MobActor::tick(ServerNetworkHandler &owner) {
         mAreaAttack.tick(owner, *this);
     if (!mExplode.tick(owner, *this))
         return;
-    _tickSpellEffects();
-    _tickTimer(owner);
+    SpellEffects::tick(owner, *this, *mDefinitionState, getComponent(ComponentId::SpellEffects));
+    DefinitionTimer::tick(owner, *this, _entity(), _component(ComponentId::Timer));
     _tickBreakBlocks(owner);
     _tickDamageOverTime(owner);
     _tickScheduler(owner);
@@ -763,14 +740,8 @@ void MobActor::_tickSensors(ServerNetworkHandler &owner) {
     _tickHurtOnCondition(owner);
     _tickInactivity(owner);
 
-    const auto *sensor = _fields<EntityDefinitions::EnvironmentSensor>(ComponentId::EnvironmentSensor);
-    if (sensor == nullptr)
-        return;
-
-    for (const auto &trigger: sensor->mTriggers) {
-        if (trigger.mFilter == nullptr || EntityFilter::test(*trigger.mFilter, owner, *this))
-            EntityEvents::fireTrigger(owner, *this, trigger.mTrigger);
-    }
+    if (const auto *sensor = _fields<EntityDefinitions::EnvironmentSensor>(ComponentId::EnvironmentSensor))
+        EntityEvents::fireSensor(owner, *this, *sensor);
 }
 
 EntitySensorComponent &MobActor::_entitySensor() {
@@ -1113,92 +1084,6 @@ void MobActor::_fireDamageTrigger(ServerNetworkHandler &owner, const json::Value
         mHitTransformation = after;
     if (!soundEvent.empty())
         playDefinitionSound(owner, soundEvent);
-}
-
-void MobActor::_tickSpellEffects() {
-    const json::Value *spellEffects = getComponent(ComponentId::SpellEffects);
-    if (spellEffects == mSpellEffectsComponent)
-        return;
-
-    mSpellEffectsComponent = spellEffects;
-    if (spellEffects == nullptr)
-        return;
-
-    std::vector<const json::Value *> removals;
-    if (const json::Value *remove = spellEffects->get("remove_effects")) {
-        if (remove->isArray()) {
-            for (const std::unique_ptr<json::Value> &entry: remove->mArray)
-                removals.push_back(entry.get());
-        } else {
-            removals.push_back(remove);
-        }
-    }
-
-    for (const json::Value *removal: removals) {
-        MobEffectId effect;
-        if (parseDefinitionMobEffect(removal->string(), effect))
-            removeEffect(effect);
-    }
-
-    const json::Value *additions = spellEffects->get("add_effects");
-    if (additions == nullptr || !additions->isArray())
-        return;
-
-    for (const std::unique_ptr<json::Value> &addition: additions->mArray) {
-        const json::Value *name = addition->get("effect");
-        MobEffectInstance instance;
-        if (name == nullptr || !parseDefinitionMobEffect(name->string(), instance.mId))
-            continue;
-
-        instance.mDuration = (int32_t) std::lround(numberIn(addition.get(), "duration", 0.0f) * TICKS_PER_SECOND);
-        instance.mAmplifier = (int32_t) numberIn(addition.get(), "amplifier", 0.0f);
-        const json::Value *ambient = addition->get("ambient");
-        instance.mAmbient = ambient != nullptr && ambient->boolean(false);
-        const json::Value *visible = addition->get("visible");
-        instance.mParticles = visible == nullptr || visible->boolean(true);
-        addEffect(instance);
-    }
-}
-
-void MobActor::_tickTimer(ServerNetworkHandler &owner) {
-    const auto *source = _component(ComponentId::Timer);
-    const auto entity = _entity();
-    auto *state = entity.try_get<TimerComponent>();
-    if (source == nullptr) {
-        if (state != nullptr) {
-            state->mSource = nullptr;
-            if (!state->mLoaded)
-                entity.remove<TimerComponent>();
-        }
-        return;
-    }
-    if (state == nullptr)
-        state = &entity.emplace<TimerComponent>();
-
-    const auto &timer = *std::get<std::shared_ptr<const EntityDefinitions::Timer>>(source->mFields);
-    if (source != state->mSource) {
-        state->mSource = source;
-        // a loaded timer keeps its saved stamp; any other start rolls a new duration
-        if (!state->mLoaded) {
-            state->mStamp = owner.getWorldFor(*this).getOverworld().getWorldTick() + timerTicks(timer);
-            state->mExecuted = false;
-        }
-        state->mLoaded = false;
-    }
-    if (state->mExecuted)
-        return;
-
-    // the overworld clock also advances while the mob is outside a ticking chunk
-    const int64_t now = owner.getWorldFor(*this).getOverworld().getWorldTick();
-    if (now < state->mStamp)
-        return;
-
-    if (timer.mLooping)
-        state->mStamp = now + timerTicks(timer);
-    else
-        state->mExecuted = true;
-
-    EntityEvents::fireTrigger(owner, *this, timer.mTrigger);
 }
 
 void MobActor::_tickBreakBlocks(ServerNetworkHandler &owner) {
@@ -2088,17 +1973,6 @@ void MobActor::_passTradesTo(ServerNetworkHandler &owner, MobActor &into, bool k
     EntityDataMap metadata;
     into.mEconomy.appendMetadata(metadata);
     owner.sendActorMetadata(into, metadata);
-}
-
-void MobActor::playDefinitionSound(ServerNetworkHandler &owner, const std::string &sound) {
-    if (sound.empty())
-        return;
-
-    Level &level = owner.getLevelFor(*this);
-    if (sound.find('.') != std::string::npos)
-        owner.playNamedSound(level, sound, getPosition(), 1.0f, 1.0f);
-    else
-        owner.playLevelSound(level, sound, getPosition(), getIdentifier());
 }
 
 // one sound or a list of them, each played
@@ -3467,38 +3341,17 @@ void MobActor::_syncOwner(ServerNetworkHandler &owner) {
 }
 
 const json::Value *MobActor::getDefinition() const {
-    auto &state = *mDefinitionState;
-    if (!state.mDefinitionResolved) {
-        state.mDefinition = EntityDefinitions::find(getIdentifier());
-        state.mDefinitionResolved = true;
-    }
-    return state.mDefinition;
+    return mDefinitionState->resolve(getTypeId());
 }
 
 void MobActor::_rebuildComponents() const {
     auto &state = *mDefinitionState;
     state.mComponents.clear();
-    state.mComponentsDirty = false;
     mDefinitionPhysicsStale = true;
-    const auto *definition = EntityDefinitions::findCompiled(getDefinition());
-    if (definition == nullptr) {
-        state.mActiveComponents.clear();
-        return;
-    }
-
-    state.mActiveComponents.assign(definition->mComponentSlots, nullptr);
-    const auto apply = [&](const EntityDefinitions::ComponentGroup &group) {
-        for (const auto &component: group) {
-            state.mActiveComponents[component.mId] = &component;
-            // equal-priority goal order depends on the original map population order
-            state.mComponents[EntityDefinitions::getComponentName(component.mId)] = component.mJson;
-        }
-    };
-    apply(definition->mBase);
-    for (const auto &name: state.mComponentGroups) {
-        if (const auto group = definition->mGroups.find(name); group != definition->mGroups.end())
-            apply(group->second);
-    }
+    state.rebuild(getTypeId(), [&state](const EntityDefinitions::Component &component) {
+        // equal-priority goal order depends on the original map population order
+        state.mComponents[EntityDefinitions::getComponentName(component.mId)] = component.mJson;
+    });
 }
 
 const std::unordered_map<std::string, const json::Value *> &MobActor::getComponents() const {
@@ -3603,20 +3456,16 @@ float MobActor::_rolledValue(const EntityDefinitions::NumericValue *component, f
 }
 
 bool MobActor::hasComponentGroup(const std::string &group) const {
-    const auto &groups = mDefinitionState->mComponentGroups;
-    return std::find(groups.begin(), groups.end(), group) != groups.end();
+    return mDefinitionState->hasGroup(group);
 }
 
 void MobActor::addComponentGroup(const std::string &group) {
-    if (hasComponentGroup(group))
+    if (!mDefinitionState->addGroup(group))
         return;
 
-    mDefinitionState->mComponentGroups.push_back(group);
     _markComponentsChanged();
 
-    const json::Value *definition = getDefinition();
-    const json::Value *groups = definition == nullptr ? nullptr : definition->get("component_groups");
-    const json::Value *added = groups == nullptr ? nullptr : groups->get(group);
+    const json::Value *added = getDefinition() == nullptr ? nullptr : mDefinitionState->findGroup(group);
     if (added != nullptr && added->get("minecraft:strength") != nullptr)
         mLoadedStrength = -1;
     if (added != nullptr && added->get("minecraft:variant") != nullptr)
@@ -3634,22 +3483,14 @@ void MobActor::addComponentGroup(const std::string &group) {
 }
 
 void MobActor::removeComponentGroup(const std::string &group) {
-    auto &groups = mDefinitionState->mComponentGroups;
-    const auto found = std::find(groups.begin(), groups.end(), group);
-    if (found == groups.end())
+    if (!mDefinitionState->removeGroup(group))
         return;
 
-    groups.erase(found);
     _markComponentsChanged();
 
-    // removing the timer drops its count: adding it back in the same event starts it over
-    const json::Value *definition = getDefinition();
-    const json::Value *definedGroups = definition == nullptr ? nullptr : definition->get("component_groups");
-    const json::Value *removed = definedGroups == nullptr ? nullptr : definedGroups->get(group);
-    if (removed != nullptr && removed->get(TIMER_COMPONENT) != nullptr) {
-        if (auto *timer = _entity().try_get<TimerComponent>())
-            timer->mSource = nullptr;
-    }
+    const json::Value *removed = getDefinition() == nullptr ? nullptr : mDefinitionState->findGroup(group);
+    if (removed != nullptr && removed->get(TIMER_COMPONENT) != nullptr)
+        DefinitionTimer::restart(_entity());
 }
 
 void MobActor::_markComponentsChanged() {
@@ -3744,11 +3585,7 @@ float MobActor::getAttackDamage() const {
 Tag MobActor::saveNbt() const {
     Tag data = ServerActor::saveNbt();
 
-    std::vector<Tag> definitions;
-    definitions.push_back(Tag::ofString(DEFINITION_ADDED_PREFIX + getTypeId()));
-    for (const std::string &group: mDefinitionState->mComponentGroups)
-        definitions.push_back(Tag::ofString(DEFINITION_ADDED_PREFIX + group));
-    data.put(TAG_DEFINITIONS, Tag::ofList(Tag::Type::String, std::move(definitions)));
+    mDefinitionState->saveGroups(data, getTypeId());
     mAngerLevel.save(data);
     data.putInt(TAG_AGE, mAgeableComponent->mAgeTicks);
     // written only when set
@@ -3804,11 +3641,7 @@ Tag MobActor::saveNbt() const {
     data.putByte("Sheared", getComponent("minecraft:is_sheared") != nullptr ? 1 : 0);
     data.putInt("InLove", mBreedableComponent->mLoveTicks);
     data.putInt(TAG_TEMPER, mMountTamingComponent->mTemper);
-    const auto *timer = _entity().try_get<TimerComponent>();
-    if (timer != nullptr && (timer->mSource != nullptr || timer->mLoaded)) {
-        data.putLong(TAG_TIMER_STAMP, timer->mStamp);
-        data.putByte(TAG_TIMER_EXECUTED, timer->mExecuted ? 1 : 0);
-    }
+    DefinitionTimer::save(_entity(), data);
     if (mTargetCaptainId != 0)
         data.putLong(TAG_TARGET_CAPTAIN, mTargetCaptainId);
     if (mBreathing->mAirSupply != BreathableComponent::UNSET_AIR_SUPPLY)
@@ -3846,17 +3679,7 @@ void MobActor::loadNbt(const Tag &data) {
     auto &spawnEvent = _definitionIdentifier().mInitEvent;
     spawnEvent = data.getString(TAG_SPAWN_EVENT, spawnEvent);
     const auto entity = _entity();
-    auto *timer = entity.try_get<TimerComponent>();
-    const bool timerLoaded = data.contains(TAG_TIMER_STAMP);
-    if (timerLoaded && timer == nullptr)
-        timer = &entity.emplace<TimerComponent>();
-    if (timer != nullptr) {
-        timer->mLoaded = timerLoaded;
-        if (timerLoaded) {
-            timer->mStamp = data.getLong(TAG_TIMER_STAMP, 0);
-            timer->mExecuted = data.getByte(TAG_TIMER_EXECUTED, 0) != 0;
-        }
-    }
+    DefinitionTimer::load(entity, data);
 
     mAgeableComponent->mAgeTicks = data.getInt(TAG_AGE, 0);
     mActorVersion = data.getInt(TAG_ACTOR_VERSION, 0);
@@ -3925,26 +3748,16 @@ void MobActor::loadNbt(const Tag &data) {
     mLeash.loadNbt(data);
     getFlags().set(ActorFlag::Leashed, mLeash.isLeashed());
 
-    auto &groups = mDefinitionState->mComponentGroups;
-    const Tag *definitions = data.get(TAG_DEFINITIONS);
+    const bool groupsLoaded = mDefinitionState->loadGroups(data, getTypeId());
     const Tag *legacyGroups = data.get(TAG_COMPONENT_GROUPS);
-    if (definitions != nullptr && definitions->getType() == Tag::Type::List) {
-        groups.clear();
-        for (const Tag &entry: definitions->getList()) {
-            const std::string definition = entry.asString();
-            if (definition.size() < 2 || definition[0] != DEFINITION_ADDED_PREFIX[0])
-                continue;
-
-            const std::string group = definition.substr(1);
-            if (group != getTypeId())
-                groups.push_back(group);
-        }
-    } else if (legacyGroups != nullptr && legacyGroups->getType() == Tag::Type::List) {
+    if (!groupsLoaded && legacyGroups != nullptr && legacyGroups->getType() == Tag::Type::List) {
+        auto &groups = mDefinitionState->mComponentGroups;
         groups.clear();
         for (const Tag &group: legacyGroups->getList())
             groups.push_back(group.asString());
-    } else if (!data.contains(FalconDataVersion::TAG, Tag::Type::Long)
-               || !data.contains("UniqueID", Tag::Type::Long)) {
+    } else if (!groupsLoaded
+               && (!data.contains(FalconDataVersion::TAG, Tag::Type::Long)
+                   || !data.contains("UniqueID", Tag::Type::Long))) {
         // chunk generation also loads actor tags here, before their first spawn
         return;
     }

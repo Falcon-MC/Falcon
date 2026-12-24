@@ -1481,9 +1481,9 @@ void ServerNetworkHandler::syncActorProperties(ServerActor &actor) {
     broadcastToSpawned(packet);
 }
 
-void ServerNetworkHandler::queueActorCommand(ServerActor &actor, const std::string &command, bool useActorAsExecutor) {
+void ServerNetworkHandler::queueActorCommand(Actor &actor, const std::string &command) {
     QueuedActorCommand queued;
-    queued.mExecutor = useActorAsExecutor ? actor.getRuntimeId() : 0;
+    queued.mExecutor = actor.getRuntimeId();
     queued.mLevel = &getLevelFor(actor);
     queued.mPosition = actor.getPosition();
     queued.mRotation = actor.getRotation();
@@ -1501,9 +1501,8 @@ void ServerNetworkHandler::runQueuedActorCommands() {
     // pack content: game director level, never the console's
     ServerCommandOrigin base(this, CommandPermission::GameDirectors);
     for (const QueuedActorCommand &entry: queued) {
-        ServerActor *executor = entry.mExecutor == 0 ? nullptr : getActorByRuntimeId(entry.mExecutor);
-        if (executor == nullptr && entry.mExecutor != 0)
-            continue;
+        // an actor gone since still has its command run, @s then finds nobody
+        Actor *executor = MobActor::findActor(*this, entry.mExecutor);
         ExecuteCommandOrigin origin(base, executor, entry.mPosition, entry.mRotation, entry.mLevel);
         mCommands.dispatch(origin, entry.mCommand);
     }

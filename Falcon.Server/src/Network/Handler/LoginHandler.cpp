@@ -746,7 +746,7 @@ void LoginHandler::sendStartGame(ServerNetworkHandler &owner, ServerPlayer &play
     const NetworkIdentifier &id = player.getNetworkIdentifier();
 
     player.getFlags().applyPlayerDefaults();
-    player.getAttributes() = ServerPlayer::createDefinitionAttributes();
+    player.initializeAttributes();
     player.setGameType((int32_t) owner.getProperties().getGameType());
     owner._loadPlayerData(player);
     if (owner.getProperties().getForceGameType())

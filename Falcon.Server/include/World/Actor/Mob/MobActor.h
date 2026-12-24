@@ -394,8 +394,6 @@ public:
     // a shield stopped this mob's melee hit: minecraft:ravager_blocked either reacts (the stun) or pushes the blocker off
     void onAttackBlocked(ServerNetworkHandler &owner, Actor &blocker);
 
-    void playDefinitionSound(ServerNetworkHandler &owner, const std::string &sound);
-
     void playDefinitionSounds(ServerNetworkHandler &owner, const json::Value &sounds);
 
     void setParent(uint64_t runtimeId) {
@@ -940,8 +938,7 @@ private:
         const auto &state = *mDefinitionState;
         if (state.mComponentsDirty) [[unlikely]]
             _rebuildComponents();
-        const auto index = (uint32_t) id;
-        return index < state.mActiveComponents.size() ? state.mActiveComponents[index] : nullptr;
+        return state.find((uint32_t) id);
     }
 
     template<class Fields>
@@ -986,8 +983,6 @@ private:
     int32_t _countSensedEntities(ServerNetworkHandler &owner, const EntityDefinitions::EntitySensor &sensor,
                                  const EntityDefinitions::EntitySensor::Subsensor &subsensor);
 
-    void _tickTimer(ServerNetworkHandler &owner);
-
     void _tickBreakBlocks(ServerNetworkHandler &owner);
     void _tickDamageOverTime(ServerNetworkHandler &owner);
 
@@ -1014,8 +1009,6 @@ private:
     void _updateMaxAutoStep(Level &level);
 
     void _tickHopAnimation();
-
-    void _tickSpellEffects();
 
     void _tickTransformation(ServerNetworkHandler &owner);
 
@@ -1163,7 +1156,6 @@ private:
     // the mob a transformation replaces, until the new one's first event ran
     MobActor *mTransformedFrom = nullptr;
     bool mEquipmentInherited = false;
-    const json::Value *mSpellEffectsComponent = nullptr;
     const json::Value *mBreakBlocksComponent = nullptr;
     std::unordered_set<std::string> mBreakableBlocks;
     const json::Value *mTransformationComponent = nullptr;

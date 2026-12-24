@@ -11,8 +11,7 @@
 #include "Falcon/Plugin/PluginApiHelpers.h"
 #include "Scripting/Binding/ScriptActorActions.h"
 #include "Scripting/Binding/ScriptApi.h"
-#include "World/Actor/ActorPropertySchema.h"
-#include "World/Actor/ActorPropertyValues.h"
+#include "World/Actor/ActorPropertyStore.h"
 #include "World/Actor/Mob/MobActor.h"
 
 #include <algorithm>
@@ -495,7 +494,7 @@ namespace {
     const char *entityProperty(FalconEntity *target, const char *name) {
         if (target == nullptr || name == nullptr)
             return nullptr;
-        const ScriptActorActions::PropertyStore store = ScriptActorActions::properties(*entity(target));
+        const ActorPropertyStore store = ActorPropertyStore::of(*entity(target));
         const ActorPropertyDescription *descriptor = store.mValues == nullptr ? nullptr : store.find(name);
         if (descriptor == nullptr)
             return nullptr;
@@ -528,7 +527,7 @@ namespace {
         if (target == nullptr || name == nullptr || value == nullptr)
             return 0;
         Actor &actor = *entity(target);
-        const ScriptActorActions::PropertyStore store = ScriptActorActions::properties(actor);
+        const ActorPropertyStore store = ActorPropertyStore::of(actor);
         const ActorPropertyDescription *descriptor = store.mValues == nullptr ? nullptr : store.find(name);
         if (descriptor == nullptr)
             return 0;
@@ -575,7 +574,7 @@ namespace {
         if (target == nullptr || name == nullptr)
             return 0;
         Actor &actor = *entity(target);
-        const ScriptActorActions::PropertyStore store = ScriptActorActions::properties(actor);
+        const ActorPropertyStore store = ActorPropertyStore::of(actor);
         const ActorPropertyDescription *descriptor = store.mValues == nullptr ? nullptr : store.find(name);
         if (descriptor == nullptr)
             return 0;

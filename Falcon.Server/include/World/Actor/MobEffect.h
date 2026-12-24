@@ -223,6 +223,8 @@ public:
 
     float movementSpeedMultiplier() const;
     void setMovementSpeedBonus(float bonus);
+    // what the effects change on the actor, from the default attributes
+    void refreshDerivedAttributes();
     float advanceFreezing(bool rising);
     void resetFreezing();
     int32_t getFreezingTicks() const {
@@ -241,7 +243,6 @@ public:
 private:
     static std::unique_ptr<MobEffect> create(MobEffectId id);
     const MobEffect &effect(MobEffectId id) const;
-    void refreshDerivedAttributes();
     // looked up at each use: a hook or an event can move the actor to another world, which moves its effects
     std::unordered_map<int32_t, MobEffectInstance> &_effects() const;
     void emit(const MobEffectInstance &instance, MobEffectEvent event) const;
