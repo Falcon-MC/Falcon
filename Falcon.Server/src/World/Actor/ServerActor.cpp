@@ -34,6 +34,13 @@ namespace {
     const int32_t INVULNERABILITY_TICKS = 10;
     const float ATTACK_KNOCKBACK = 0.4f;
     const float FIRE_TICK_DAMAGE = 1.0f;
+
+    const std::array<int32_t, 3> FLAG_WORD_IDS = {ActorFlags::FLAGS_DATA_ID, ActorFlags::FLAGS_2_DATA_ID,
+                                                  ActorFlags::FLAGS_3_DATA_ID};
+
+    std::array<int64_t, 3> flagWords(const ActorFlags &flags) {
+        return {flags.getLowBits(), flags.getHighBits(), flags.getExtendedBits()};
+    }
 }
 
 namespace {
@@ -78,7 +85,8 @@ namespace {
 
 ServerActor::ServerActor(uint64_t runtimeId, const std::string &identifier)
         : Actor(runtimeId),
-          mDefinitionIdentifier(&_entity().emplace<ActorDefinitionIdentifierComponent>(identifier)) {}
+          mDefinitionIdentifier(&_entity().emplace<ActorDefinitionIdentifierComponent>(identifier)),
+          mDirtyData(&_entity().emplace<ActorDataDirtyFlagsComponent>()) {}
 
 void ServerActor::setLimitedLife(int32_t ticks) {
     if (ticks >= 0)
@@ -108,12 +116,14 @@ void ServerActor::addDeathTick() {
 
 void ServerActor::_copyComponentsTo(entt::handle destination) const {
     destination.emplace<ActorDefinitionIdentifierComponent>(*mDefinitionIdentifier);
+    destination.emplace<ActorDataDirtyFlagsComponent>(*mDirtyData);
     if (mProjectile != nullptr)
         destination.emplace<ProjectileComponent>(*mProjectile);
 }
 
 void ServerActor::_bindComponents() noexcept {
     mDefinitionIdentifier = &_entity().get<ActorDefinitionIdentifierComponent>();
+    mDirtyData = &_entity().get<ActorDataDirtyFlagsComponent>();
     mProjectile = _entity().try_get<ProjectileComponent>();
 }
 
@@ -155,6 +165,38 @@ void ServerActor::markMovementSynced() {
     mSyncedPosition = getPosition();
     mSyncedRotation = getRotation();
     mMovementSynced = true;
+}
+
+void ServerActor::takeChangedData(EntityDataMap &metadata) {
+    const std::array<int64_t, 3> words = flagWords(getFlags());
+    for (size_t index = 0; index < words.size(); ++index) {
+        if (words[index] != mSyncedFlags[index])
+            markDataDirty(FLAG_WORD_IDS[index]);
+    }
+    if (mDirtyData->mDirty.none())
+        return;
+
+    _appendDirtyData(metadata);
+    mDirtyData->mDirty.reset();
+    mSyncedFlags = words;
+}
+
+void ServerActor::markFlagsSynced() {
+    mSyncedFlags = flagWords(getFlags());
+}
+
+void ServerActor::_appendDirtyData(EntityDataMap &metadata) const {
+    const std::array<int64_t, 3> words = flagWords(getFlags());
+    for (size_t index = 0; index < words.size(); ++index) {
+        if (!_isDataDirty(FLAG_WORD_IDS[index]))
+            continue;
+
+        EntityDataEntry entry;
+        entry.mId = FLAG_WORD_IDS[index];
+        entry.mFormat = EntityDataFormat::Long;
+        entry.mLongValue = words[index];
+        metadata.mEntries.push_back(entry);
+    }
 }
 
 void ServerActor::tickFire(ServerNetworkHandler &owner) {

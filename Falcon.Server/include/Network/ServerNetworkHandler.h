@@ -1027,6 +1027,8 @@ public:
     void _sendToViewers(const ServerActor &actor, const Packet &packet, const ServerPlayer *except = nullptr,
                         const std::function<bool(ServerPlayer &)> &accept = {});
 
+    void _sendChangedActorData();
+
     ServerActor *_registerActor(std::unique_ptr<ServerActor> actor);
 
     void _unloadWorldNow(uint32_t id, const std::string &name);

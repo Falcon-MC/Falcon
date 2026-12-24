@@ -1,5 +1,6 @@
 #pragma once
 
+#include "World/Actor/Component/ActorDataDirtyFlagsComponent.h"
 #include "World/Actor/Component/ActorDefinitionIdentifierComponent.h"
 #include "World/Actor/Actor.h"
 #include "World/Actor/ActorPropertySchema.h"
@@ -16,6 +17,7 @@
 #include "Protocol/Types/EntityDataMap.h"
 #include "Protocol/Types/ItemStack.h"
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -288,6 +290,17 @@ public:
 
     void markMovementSynced();
 
+    // sent at the end of the tick with the other items that changed
+    void markDataDirty(int32_t id) {
+        mDirtyData->mDirty.set((size_t) id);
+    }
+
+    // the actor data that changed since the last send, taken: nothing when it did not change
+    void takeChangedData(EntityDataMap &metadata);
+
+    // the viewers have the flags as they are
+    void markFlagsSynced();
+
     // the last move packet each viewer got, by its runtime id
     struct MoveSent {
         int64_t mTick = 0;
@@ -491,6 +504,12 @@ protected:
     void _copyComponentsTo(entt::handle destination) const override;
     void _bindComponents() noexcept override;
 
+    bool _isDataDirty(int32_t id) const {
+        return mDirtyData->mDirty.test((size_t) id);
+    }
+
+    virtual void _appendDirtyData(EntityDataMap &metadata) const;
+
     ActorDefinitionIdentifierComponent &_definitionIdentifier() {
         return *mDefinitionIdentifier;
     }
@@ -527,6 +546,8 @@ private:
     ProjectileComponent &_projectileConfig() const;
 
     ActorDefinitionIdentifierComponent *mDefinitionIdentifier;
+    ActorDataDirtyFlagsComponent *mDirtyData;
+    std::array<int64_t, 3> mSyncedFlags{};
     // the actor's age in ticks; no game component holds it
     int32_t mLifetimeTicks = 0;
     float mCollisionScale = 1.0f;
