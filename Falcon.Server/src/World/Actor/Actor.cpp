@@ -6,6 +6,7 @@
 #include "World/Actor/Component/ActorLimitedLifetimeComponent.h"
 #include "World/Actor/Component/BlockMovementSlowdownMultiplierComponent.h"
 #include "World/Actor/Component/DeathTickingComponent.h"
+#include "World/Actor/Component/ExhaustionComponent.h"
 #include "World/Actor/Component/ForceSendMotionPacketComponent.h"
 #include "World/Actor/Component/HasTeleportedFlagComponent.h"
 #include "World/Actor/Component/HorizontalCollisionFlagComponent.h"
@@ -779,7 +780,7 @@ void Actor::onMeleeEnchantmentHit(const ItemStack &weapon) {
 }
 
 void Actor::exhaust(float amount) {
-    if (!mHungerEnabled || mDifficulty == DIFFICULTY_PEACEFUL || hasEffect(MobEffectId::Saturation))
+    if (!mHungerEnabled)
         return;
 
     if (isPlayer() && mEventBus != nullptr && mEventBus->before().mPlayerExhaust.hasSubscribers()) {
@@ -790,23 +791,21 @@ void Actor::exhaust(float amount) {
         amount = event.mAmount;
     }
 
-    float exhaustion = getExhaustion() + amount;
+    setExhaustion(getExhaustion() + amount);
+}
 
-    while (exhaustion >= EXHAUSTION_PER_UNIT) {
-        exhaustion -= EXHAUSTION_PER_UNIT;
+void Actor::_tickExhaustion(int difficulty) {
+    const float exhaustion = getExhaustion();
+    if (exhaustion < EXHAUSTION_PER_UNIT)
+        return;
 
-        const float saturation = getSaturation();
-        if (saturation > 0.0f) {
-            setSaturation(std::max(0.0f, saturation - 1.0f));
-            continue;
-        }
-
-        const float food = getFood();
-        if (food > 0.0f)
-            _changeFood(std::max(0.0f, food - 1.0f));
-    }
-
-    setExhaustion(exhaustion);
+    // one unit a tick however much is owed; peaceful only spends the saturation
+    setExhaustion(exhaustion - EXHAUSTION_PER_UNIT);
+    const float saturation = getSaturation();
+    if (saturation > 0.0f)
+        setSaturation(saturation - 1.0f);
+    else if (difficulty != DIFFICULTY_PEACEFUL && getFood() > 0.0f)
+        _changeFood(std::max(0.0f, getFood() - 1.0f));
 }
 
 void Actor::_changeFood(float food) {
@@ -831,9 +830,9 @@ void Actor::consumeFood(int nutrition, float saturation) {
 }
 
 void Actor::resetHunger() {
-    getAttributes().setClamped(ATTRIBUTE_HUNGER, getMaxFood());
-    getAttributes().setClamped(ATTRIBUTE_SATURATION, getAttributes().getMaximum(ATTRIBUTE_SATURATION));
-    getAttributes().setClamped(ATTRIBUTE_EXHAUSTION, 0.0f);
+    getAttributes().resetToDefault(ATTRIBUTE_HUNGER);
+    getAttributes().resetToDefault(ATTRIBUTE_SATURATION);
+    getAttributes().resetToDefault(ATTRIBUTE_EXHAUSTION);
     mFoodTickTimer = 0;
     mPendingStarveDamage = false;
 }
@@ -845,8 +844,6 @@ void Actor::resetHungerAndExperience() {
 }
 
 bool Actor::tickHunger(int tickDiff, int difficulty, bool naturalRegeneration) {
-    mDifficulty = difficulty;
-
     if (!isAlive() || !mHungerEnabled)
         return false;
 
@@ -855,7 +852,9 @@ bool Actor::tickHunger(int tickDiff, int difficulty, bool naturalRegeneration) {
     const float previousExhaustion = getExhaustion();
     const float previousHealth = getHealth();
 
-    float food = previousFood;
+    _tickExhaustion(difficulty);
+
+    float food = getFood();
     const float maxHealth = getMaxHealth();
 
     mHungerTicks += tickDiff;
@@ -879,7 +878,8 @@ bool Actor::tickHunger(int tickDiff, int difficulty, bool naturalRegeneration) {
         mFoodTickTimer = 0;
         if (regenerating) {
             heal(1.0f, HealCause::SelfHeal);
-            exhaust(6.0f);
+            if (const auto *costs = mRegistry->try_get<ExhaustionComponent>(mEntity))
+                exhaust(costs->mHeal);
         } else if ((difficulty == DIFFICULTY_EASY && health > 10.0f) || (difficulty == DIFFICULTY_NORMAL && health > 1.0f)
                    || difficulty == DIFFICULTY_HARD) {
             mPendingStarveDamage = true;

@@ -18,6 +18,8 @@ public:
 
     void set(const std::string &name, float value);
 
+    void resetToDefault(const std::string &name);
+
     void addMaximum(const std::string &name, float amount);
 
     void setBaseMaximum(const std::string &name, float maximum);

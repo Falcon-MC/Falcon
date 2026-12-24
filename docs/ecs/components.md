@@ -623,7 +623,7 @@ Matches Falcon state:
 | `ArmorFlyEnabledFlagComponent` | player | flag: the armor allows gliding [N] | `ElytraItem::tickGliding` | to create |
 | `ArmorVisibilityChangeRequestComponent` | player | request: show or hide armor [N] | `InventoryHandler::tickHiddenArmor`, `ServerPlayer::mArmorRevealEndTick` | to create |
 | `BrushEffectsCooldownComponent` | player | the tick brushing sounds and shows again after, eight past the last time [C] | `BrushEffectsCooldownComponent` | same name |
-| `ExhaustionComponent` | player | food exhaustion [N] | `Actor::getExhaustion`, exhaust (attribute) | to create |
+| `ExhaustionComponent` | player | `minecraft:exhaustion_values`: what healing, a jump, a sprint jump, mining, an attack, a block walked, sprinted or swum and a lunge cost; its damage value is read by nothing [C] | `ExhaustionComponent`; the exhaustion itself is an attribute | same name |
 | `FogCommandComponent` | player | the /fog stack [N] | `FogCommandComponent`, `ServerPlayer::getFogStack` | same name |
 | `GainedRaidOmenAtPositionComponent` | player | where the raid omen was gained; the raid takes it and removes the component [C] | `GainedRaidOmenAtPositionComponent` | same name |
 | `IsShowingCreditsFlagComponent` | player | flag: watching the end credits [C] | `IsShowingCreditsFlagComponent` | same name |

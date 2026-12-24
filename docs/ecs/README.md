@@ -103,13 +103,13 @@ state into it.
   `ActorEquipmentComponent`, `ActorGameTypeComponent`, `ActorHeadRotationComponent`, `ActorItemCooldownsComponent`,
   `ActorRotationComponent`, `ActorUniqueIDComponent`, `AgeableComponent`, `AttributesComponent`, `BodyControlComponent`,
   `BreathableComponent`, `BreedableComponent`, `DimensionTypeComponent`, `DynamicPropertiesComponent`,
-  `FallDistanceComponent`, `FogCommandComponent`, `InteractComponent`, `ItemInUseComponent`, `JumpControlComponent`,
-  `LocalMoveVelocityComponent`, `LookControlComponent`, `MobBodyRotationComponent`, `MobEffectsComponent`,
-  `MobHurtTimeComponent`, `MobJumpComponent`, `MountTamingComponent`, `MoveControlComponent`, `MovementSpeedComponent`,
-  `NavigationComponent`, `OffsetsComponent`, `PortalCooldownDurationComponent`, `ProjectileComponent`,
-  `PropertyComponent`, `RuntimeIDComponent`, `SitComponent`, `SleepCounterComponent`, `StateVectorComponent`,
-  `TagsComponent<IDType<LevelTagSetIDType>>`, `UnlockedRecipesServerComponent`, `UserEntityIdentifierComponent`,
-  `WardenSpawnTrackerComponent`, which the classes reach through a cached pointer).
+  `ExhaustionComponent`, `FallDistanceComponent`, `FogCommandComponent`, `InteractComponent`, `ItemInUseComponent`,
+  `JumpControlComponent`, `LocalMoveVelocityComponent`, `LookControlComponent`, `MobBodyRotationComponent`,
+  `MobEffectsComponent`, `MobHurtTimeComponent`, `MobJumpComponent`, `MountTamingComponent`, `MoveControlComponent`,
+  `MovementSpeedComponent`, `NavigationComponent`, `OffsetsComponent`, `PortalCooldownDurationComponent`,
+  `ProjectileComponent`, `PropertyComponent`, `RuntimeIDComponent`, `SitComponent`, `SleepCounterComponent`,
+  `StateVectorComponent`, `TagsComponent<IDType<LevelTagSetIDType>>`, `UnlockedRecipesServerComponent`,
+  `UserEntityIdentifierComponent`, `WardenSpawnTrackerComponent`, which the classes reach through a cached pointer).
 - A component may point at shared read-only data, such as the `const EntityDefinitions::Component *mSource` of
   `DamageOverTimeComponent`; it never owns a network or session object.
 
