@@ -1,6 +1,7 @@
 #include "World/Level/Block/Systems/RedstoneSystem.h"
 #include "World/Level/Block/Circuit/CircuitSystem.h"
 #include "Scripting/Content/CustomContentRegistry.h"
+#include "World/Level/Block/BellBlock.h"
 #include "World/Level/Block/BlockIdentifier.h"
 #include "World/Level/Block/DetectorRailBlock.h"
 #include "World/Level/Block/LightningRodBlock.h"
@@ -183,6 +184,27 @@ namespace {
     template <typename T>
     bool isA(const BlockState &state) {
         return blockAs<T>(state) != nullptr;
+    }
+
+    bool isWire(const BlockState &state) {
+        return dynamic_cast<const RedStoneWireBlock *>(VanillaBlocks::fromState(state)) != nullptr;
+    }
+
+    // dust joins dust one block up or down past an edge, where no neighbour update reaches it
+    void reshapeDiagonalWires(Level &level, const Vector3i &position) {
+        for (int face = RedstoneFace::NORTH; face <= RedstoneFace::EAST; ++face) {
+            const Vector3i side = RedstoneFace::relative(position, face);
+            for (const int32_t y: {side.y + 1, side.y - 1}) {
+                const BlockState *held = level.peekBlockPtr(side.x, y, side.z);
+                if (held == nullptr || !isWire(*held))
+                    continue;
+
+                const Vector3i wire(side.x, y, side.z);
+                const BlockState shaped = VanillaBlocks::fromState(*held)->updateShape(level, wire, *held);
+                if (!(shaped == *held))
+                    level.setBlock(wire, shaped, false);
+            }
+        }
     }
 
     bool isChunkReady(Level &level, const Vector3i &position) {
@@ -965,13 +987,23 @@ bool RedstoneSystem::canConnectWireTo(Level &level, const Vector3i &position, in
     const BlockState state = stateAt(level, position);
     if (isA<RedStoneWireBlock>(state))
         return true;
+    if (side == RedstoneFace::NONE)
+        return false;
 
-    if (isA<RedstoneDiodeBlock>(state)) {
+    // a repeater by its two ends, a comparator by its sides too
+    if (isA<RedstoneRepeaterBlock>(state)) {
         const int facing = cardinalFacing(state);
         return facing == side || RedstoneFace::opposite(facing) == side;
     }
+    // the output, behind it
+    if (isA<ObserverBlock>(state))
+        return observerFacing(state) == side;
+    // all but the head
+    if (PistonSystem::isPiston(state.mName))
+        return PistonSystem::getPistonFace(state) != RedstoneFace::opposite(side);
 
-    return isPowerSource(state) && side != RedstoneFace::NONE;
+    // an unlit torch gives no power and still draws the dust to it
+    return isPowerSource(state) || isA<RedstoneTorchBlock>(state) || isA<BellBlock>(state);
 }
 
 bool RedstoneSystem::isPowerSource(const BlockState &state) {
@@ -1114,6 +1146,9 @@ void RedstoneSystem::updateAroundRedstone(ServerNetworkHandler &owner, Level &le
 
 void RedstoneSystem::onBlockChanged(Level &level, const Vector3i &position, const BlockState &previous,
                                     const BlockState &current) {
+    if (previous.mName != current.mName && (isWire(previous) || isWire(current)))
+        reshapeDiagonalWires(level, position);
+
     if (const ServerNetworkHandler *owner = level.getOwner(); owner != nullptr && !owner->isRedstoneEnabled())
         return;
     for (int face = 0; face < RedstoneFace::COUNT; ++face) {
