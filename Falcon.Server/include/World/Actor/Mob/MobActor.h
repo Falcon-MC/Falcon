@@ -317,6 +317,8 @@ public:
 
     void causeFallDamage(ServerNetworkHandler &owner, float distance) override;
 
+    void onPushedBy(ServerNetworkHandler &owner, int64_t pusherId) override;
+
     float absorbDamage(float amount, const ActorDamageSource &source) const override {
         return getEquipment().absorbDamage(amount, source);
     }

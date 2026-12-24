@@ -873,11 +873,26 @@ namespace {
             if (data == nullptr)
                 return;
             out.reserve(data->mKeys.size());
-            for (const auto &name: data->mKeys) {
+            const auto add = [&](std::string_view name, const json::Value &component) {
                 const uint32_t id = componentIds().intern(name);
-                out.push_back(compileComponent(id, *data->mObject.at(name)));
+                out.push_back(compileComponent(id, component));
                 result.mComponentSlots = std::max(result.mComponentSlots, (size_t) id + 1);
-            }
+            };
+            for (const auto &name: data->mKeys)
+                add(name, *data->mObject.at(name));
+
+            // the older minecraft:pushable stands for the two components that took its place
+            const json::Value *pushable = data->get("minecraft:pushable");
+            if (pushable == nullptr)
+                return;
+            static const std::unique_ptr<json::Value> plain = json::Value::ofObject();
+            const auto stands = [&](const char *setting, const char *component) {
+                const json::Value *value = pushable->get(setting);
+                if ((value == nullptr || value->boolean(true)) && data->get(component) == nullptr)
+                    add(component, *plain);
+            };
+            stands("is_pushable", "minecraft:pushable_by_entity");
+            stands("is_pushable_by_piston", "minecraft:pushable_by_block");
         };
         compileGroup(definition.get("components"), result.mBase);
         const auto bandwidth = std::find_if(result.mBase.begin(), result.mBase.end(), [](const auto &component) {

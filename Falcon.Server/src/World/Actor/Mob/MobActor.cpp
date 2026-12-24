@@ -15,6 +15,7 @@
 #include "World/Actor/Component/GeneticsComponent.h"
 #include "World/Actor/Component/GiveableComponent.h"
 #include "World/Actor/Component/OnEquipmentChangedComponent.h"
+#include "World/Actor/Component/PushedByComponent.h"
 #include "World/Actor/Component/TrustComponent.h"
 #include "World/Actor/Component/GoalSelectorComponent.h"
 #include "World/Actor/Component/JumpTicksComponent.h"
@@ -943,6 +944,11 @@ bool MobActor::_traceSight(ServerNetworkHandler &owner, const Actor &other) cons
     return !Explosion::isRayCollidingWithBlocks(owner.getLevelFor(*this), from.x,
                                                 from.y + getSize().mHeight * SIGHT_EYE_RATIO, from.z, to.x,
                                                 to.y + otherEyes, to.z, SIGHT_STEP);
+}
+
+void MobActor::onPushedBy(ServerNetworkHandler &owner, int64_t pusherId) {
+    (void) owner;
+    _entity().emplace_or_replace<PushedByComponent>(pusherId);
 }
 
 void MobActor::causeFallDamage(ServerNetworkHandler &owner, float distance) {

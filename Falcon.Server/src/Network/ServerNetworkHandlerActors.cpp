@@ -28,6 +28,7 @@
 #include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Actor/Movement/BandwidthOptimization.h"
 #include "World/Actor/Component/PushActorsRequestComponent.h"
+#include "World/Actor/Component/PushedByComponent.h"
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Misc/PaintingActor.h"
@@ -2352,7 +2353,7 @@ void ServerNetworkHandler::_applyPostMoveMobAi(std::vector<int64_t> &expired) {
     }
     for (const auto &level: mPostMoveMobAiLevels) {
         if (!level.mLifetime.expired())
-            level.mRegistry->clear<PostMoveMobAiRequestComponent>();
+            level.mRegistry->clear<PostMoveMobAiRequestComponent, PushedByComponent>();
     }
     mPostMoveMobAiLevels.clear();
     mPostMoveMobAi.clear();

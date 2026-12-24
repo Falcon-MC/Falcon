@@ -446,8 +446,8 @@ Matches Falcon state:
 | `BlockCollisionsSystem::BlockCollisionResolutionVectorComponent` | collision | results of the block collisions of a move [N] | `BlockCollisionEngine` | to create |
 | `BlockMovementSlowdownAppliedComponent` | collision | per tick: a block slowed the actor: its fall starts again; taken off a wither and a player that flies in creative; removed at the end of the tick [C] | `Actor::makeStuckInBlock` | not needed: the fall starts again where the block slows |
 | `BlockMovementSlowdownImmunityComponent` | collision | `minecraft:block_movement_slowdown_immunity`: the webs, the powder snow or the berry bushes that do not slow the mob [J] | `Actor::ignoresMovementSlowdown`, `MobActor::mSlowdownImmuneBlocks`; every block for the wither | not needed: read from the definition by the three blocks |
-| `CollidableMobFlagComponent` | collision | flag: other actors collide with it (boats, shulkers) [N] | `ActorPushSystem` | to create |
-| `CollidableMobNearFlagComponent` | collision | flag: a collidable mob is near [N] | `ActorPushSystem` | to create |
+| `CollidableMobFlagComponent` | collision | flag: `minecraft:is_collidable`: others collide with its box as with a block: boats, a shulker, a happy ghast that holds still [C] | `ActorFlag::Collidable` on mobs, walked by `ServerNetworkHandler::forEachCollidableActor`; a boat does not have it, so nobody can stand on one | not needed: the actor data flag says it, and the client needs that one |
+| `CollidableMobNearFlagComponent` | collision | flag: a collidable actor is in reach of the move [C] | `Level::appendCollidableActorBoxes` | not needed: the few collidable actors are walked for each move |
 | `CollisionFlagComponent` | collision | has collision [N] | `PhysicsComponent::mHasCollision` | to create |
 | `InsideBlockComponent` | collision | the last cactus or berry bush the actor was inside, asked for its contact damage on the next tick [C] | `CactusBlock`, `SweetBerryBushBlock` | not needed: the block hurts when the contact finds it |
 | `InsideBlockWithPosAndBlockComponent<CactusBlockFlag>` | collision | per tick: the cacti the box overlaps; removed at the end of the tick [C] | `CactusBlock::onActorInside` | not needed: the walk of `BlockContactSystem` hands each block to its class |
@@ -458,10 +458,10 @@ Matches Falcon state:
 | `InsideBlockWithPosAndBlockComponent<WebBlockFlag>` | collision | per tick: the webs the box overlaps; removed at the end of the tick [C] | `CobwebBlock::onActorInside` | not needed: the walk of `BlockContactSystem` hands each block to its class |
 | `InsideGenericBlockComponent` | collision | per tick: every other block but air the box overlaps, the box trimmed by 0.001 on every side or one of the actor's own [C] | `BlockContactSystem`, for the blocks that say they hear actors inside | not needed: the walk of `BlockContactSystem` hands each block to its class |
 | `InsideSlowingSweetBerryBushBlockComponent` | collision | per tick: a mob or a player is in a berry bush of any age: items, boats and minecarts are not slowed; removed at the end of the tick [C] | `SweetBerryBushBlock::onActorInside` | not needed: asked and answered in the same function |
-| `PushActorsRequestComponent` | collision | request: push the actors around [N] | `PlayerPushRequestComponent` (`mTick`, `mPosition`) | rename from `PlayerPushRequestComponent` |
-| `PushableByBlockComponent` | collision | pushed by pistons [N] | `PhysicsComponent::mPushable` | to create |
-| `PushableByEntityComponent` | collision | `minecraft:pushable` [J] | `PushableByEntity.h`, `MobActor::getPushPresets` | to create |
-| `PushedByComponent` | collision | what pushed it [N] | `ActorPushSystem` | to create |
+| `PushActorsRequestComponent` | collision | request: push the actors around, once the move is made [C] | `PushActorsRequestComponent` on players, with the tick and the position it was asked for: Falcon drops a stale one by them; mobs wait in `ServerNetworkHandler::mPostMoveMobPushes` | same name |
+| `PushableByBlockComponent` | collision | flag: `minecraft:pushable_by_block`, or the older `minecraft:pushable` with its piston half: a piston moves the actor, and hurts the ones without it [C] | `PistonSystem`, for mobs: it reads the definition; items, boats and minecarts are not moved, nothing is hurt | not needed: read from the definition |
+| `PushableByEntityComponent` | collision | `minecraft:pushable_by_entity`, or the older `minecraft:pushable`: its presets and the tick of its last sound; an actor without it pushes the others and is not pushed [C] | `PushableByEntityPresets`, compiled with the definition, `MobActor::getPushPresets` | not needed: read from the definition |
+| `PushedByComponent` | collision | per tick: the last actor that pushed it, for `minecraft:behavior.target_when_pushed` [C] | `PushedByComponent` (`mPusherId`), on mobs; cleared after the goals | same name |
 | `WasOnGroundFlagComponent` | collision | flag: was on the ground [N] | `ServerPlayer::mTicksSinceInAir` | to create |
 | `FallDamageResultComponent` | combat | per tick: the fall that hurt and where it ended, for telemetry and the checks of a player's move; removed at the end of the tick [C] | `Actor::computeFallDamage` | not needed: the landing hurts at once |
 | `MobIsSuffocatingFlagComponent` | combat | flag: in a wall for long enough: hurt by 2 in the same tick [C] | `ServerNetworkHandler::_suffocates` | not needed: asked and answered in the same tick |
@@ -530,13 +530,13 @@ Nothing in Falcon yet:
 
 - **collision**
   - `AxisAlignedComponent`: keeps the box axis aligned [N]. To create.
-  - `CustomDepenetrationMagnitudeComponent`: how hard the actor is pushed out of blocks [N]. To create.
+  - `CustomDepenetrationMagnitudeComponent`: how far a solid actor pushes out of its box in a tick, in place of 0.1: a boat 0.1 sideways and 2 upwards [C]. To create with `IsSolidMobComponent`.
   - `DepenetrationComponent`: whether the last moves were inside a shape: two in a row and the actor is no longer pushed out; whether it never is, always is, or is pushed to the closest space instead [C]. Same name, on players and, while they are inside a shape, on mobs.
   - `IgnoresEntityInsideFlagComponent`: per tick: a spectator: no block it is inside does anything, portals included; removed at the end of the tick [C]. Not needed: `BlockContactSystem` leaves spectators out.
   - `InsideBlockWithPosComponent<WaterlilyBlockFlag>`: per tick: the lily pads a boat overlaps: each halves its motion and is broken; removed at the end of the tick [C]. Not needed: `WaterlilyBlock::onActorInside`.
   - `InsideOnewayBlockComponent`: per tick: inside a one-way block; removed at the end of the tick [C]. To create.
-  - `IsSolidMobComponent`: other actors stand on it [N]. To create.
-  - `IsSolidMobNearbyComponent`: a solid mob is near [N]. To create.
+  - `IsSolidMobComponent`: an actor with `minecraft:is_collidable` or `minecraft:is_stackable`: which of the two, and how far it pushes out of its box in a tick, 0.1 by default [C]. To create: Falcon pushes out of such a box as out of a block; how the client mixes the two for a player was not read.
+  - `IsSolidMobNearbyComponent`: the solid actors around, looked for before the move [C]. To create with `IsSolidMobComponent`.
   - `RewindCollisionShapesComponent`: per tick: collision shapes for a rewind; removed at the end of the tick [C]. To create.
   - `VerticalCollisionFlagComponent`: hit something vertically [N]. To create.
 
