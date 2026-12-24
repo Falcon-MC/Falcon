@@ -11,12 +11,17 @@
 #include "World/Actor/AI/Control/BodyControl.h"
 #include "World/Actor/AI/Goal/BehaviorGoals.h"
 #include "World/Actor/Component/ActorDataJumpDurationComponent.h"
+#include "World/Actor/Component/BoostableComponent.h"
 #include "World/Actor/Component/BribeableComponent.h"
+#include "World/Actor/Component/DashCooldownTimerComponent.h"
 #include "World/Actor/Component/GeneticsComponent.h"
 #include "World/Actor/Component/GiveableComponent.h"
 #include "World/Actor/Component/OnEquipmentChangedComponent.h"
 #include "World/Actor/Component/TrustComponent.h"
 #include "World/Actor/Component/GoalSelectorComponent.h"
+#include "World/Actor/Component/HorseStandCounterComponent.h"
+#include "World/Actor/Component/JumpPendingScaleComponent.h"
+#include "World/Actor/Component/JumpRidingScaleComponent.h"
 #include "World/Actor/Component/JumpTicksComponent.h"
 #include "World/Actor/Component/MaxAutoStepComponent.h"
 #include "World/Actor/Component/MobIsJumpingFlagComponent.h"
@@ -252,7 +257,6 @@ namespace {
     const char *const PLAYER_FAMILY = "player";
     const char *const MAD_SOUND = "mad";
     const int32_t DEFAULT_TEMPER_ATTEMPT_MOD = 5;
-    const int32_t TAME_FAILED_REARING_TICKS = 20;
     const float DEFAULT_JUMP_STRENGTH = 0.7f;
     const char *const TAG_TEMPER = "Temper";
     const char *const TAG_TARGET_CAPTAIN = "TargetCaptainID";
@@ -498,17 +502,19 @@ void MobActor::tick(ServerNetworkHandler &owner) {
     mDweller.tick(owner, *this);
     mEconomy.tick(owner, *this);
 
+    const bool wasSteered = mRideControl.mSteered;
     mRideControl.mSteered = RideControlSystem::tick(owner, *this);
     _updateMaxAutoStep(owner.getLevelFor(*this));
     if (mRideControl.mSteered) {
-        // its rider moves it: what its own controls last asked for would add up
-        clearLocalMoveVelocity();
+        if (!wasSteered)
+            getNavigation().stop(*this);
         ServerActor::tick(owner);
         mTrail.tick(owner, *this);
         MovementGameEvents::track(owner, *this);
         RideSystem::syncPassengerPositions(owner, *this);
         if (aiEnabled && mGoalSelector != nullptr)
             mGoalSelector->tickSteered(owner, *this);
+        getJumpControl().tick(owner, *this);
         return;
     }
 
@@ -1169,6 +1175,12 @@ void MobActor::_copyComponentsTo(entt::handle destination) const {
     destination.emplace<MobJumpComponent>(*mJump);
     if (isJumping())
         destination.emplace<MobIsJumpingFlagComponent>();
+    if (const auto *cooldown = source.try_get<DashCooldownTimerComponent>())
+        destination.emplace<DashCooldownTimerComponent>(*cooldown);
+    if (const auto *stand = source.try_get<HorseStandCounterComponent>())
+        destination.emplace<HorseStandCounterComponent>(*stand);
+    if (const auto *boost = source.try_get<BoostableComponent>())
+        destination.emplace<BoostableComponent>(*boost);
     if (const auto *hop = source.try_get<JumpTicksComponent>()) {
         destination.emplace<JumpTicksComponent>(*hop);
         destination.emplace<ActorDataJumpDurationComponent>(source.get<ActorDataJumpDurationComponent>());
@@ -1240,6 +1252,11 @@ void MobActor::sizeChanged() {
 void MobActor::setLocalMoveVelocity(std::optional<float> side, std::optional<float> up, std::optional<float> forward) {
     Vector3f &velocity = mLocalMoveVelocity->mValue;
     velocity = Vector3f(side.value_or(velocity.x), up.value_or(velocity.y), forward.value_or(velocity.z));
+}
+
+bool MobActor::isImmobile() const {
+    return getFlags().get(ActorFlag::Rearing) && isOnGround() && !isJumping()
+           && !_entity().all_of<JumpPendingScaleComponent>();
 }
 
 bool MobActor::isJumping() const {
@@ -2268,6 +2285,8 @@ Vector3f MobActor::getDismountPosition(size_t index, size_t passengerCount) cons
 
 void MobActor::onPassengerAdded(ServerNetworkHandler &owner, Actor &passenger) {
     RideControlSystem::reset(*this);
+    if (passenger.isPlayer())
+        static_cast<ServerPlayer &>(passenger).getJumpRidingScale() = JumpRidingScaleComponent();
     getNavigation().stop(*this);
 
     const auto *rideable = _rideable();
@@ -2277,7 +2296,7 @@ void MobActor::onPassengerAdded(ServerNetworkHandler &owner, Actor &passenger) {
 
 void MobActor::onPassengerRemoved(ServerNetworkHandler &owner, Actor &passenger) {
     RideControlSystem::reset(*this);
-    _setFlag(owner, ActorFlag::Rearing, false);
+    RideControlSystem::stopRearing(*this);
 
     const auto *rideable = _rideable();
     if (rideable != nullptr && rideable->mOnRiderExit)
@@ -2303,8 +2322,7 @@ void MobActor::attemptMountTame(ServerNetworkHandler &owner, ServerPlayer &rider
     const int32_t modifier = (int32_t) numberIn(tamemount, "attempt_temper_mod", (float) DEFAULT_TEMPER_ATTEMPT_MOD);
     temper = std::min(maximum, temper + modifier);
     RideSystem::dismount(owner, rider, false);
-    getRideControl().mRearingTicks = TAME_FAILED_REARING_TICKS;
-    _setFlag(owner, ActorFlag::Rearing, true);
+    RideControlSystem::rear(*this);
     owner.broadcastActorEvent(*this, EntityEventType::TamingFailed);
     owner.playLevelSound(owner.getLevelFor(*this), MAD_SOUND, getPosition(), getIdentifier());
 }

@@ -373,6 +373,9 @@ public:
 
     struct ControlledByPlayer {
         float mMountSpeedMultiplier = 1.0f;
+        // of the way to the rider's yaw, turned in one tick, and the most of it in degrees
+        float mFractionalRotation = 0.5f;
+        float mFractionalRotationLimit = 5.0f;
     };
 
     struct DashAction {

@@ -139,9 +139,7 @@ public:
     }
 
     // held still while it rears, once on the ground: neither its controls nor a push move it
-    bool isImmobile() const {
-        return getFlags().get(ActorFlag::Rearing) && isOnGround() && !isJumping();
-    }
+    bool isImmobile() const;
 
     // false for a mob whose body never turns by itself
     virtual bool hasBodyControl() const {
@@ -793,8 +791,9 @@ public:
 
     float getJumpStrength() const;
 
-    virtual float getRideSprintMultiplier() const {
-        return 1.0f;
+    // camels run when their rider sprints
+    virtual bool sprintsUnderRider() const {
+        return false;
     }
 
     virtual bool canSpawnNaturally(Level &level, const Vector3i &position, int32_t biomeId, int32_t light,
@@ -818,6 +817,10 @@ public:
     }
 
     RideControlState &getRideControl() {
+        return mRideControl;
+    }
+
+    const RideControlState &getRideControl() const {
         return mRideControl;
     }
 

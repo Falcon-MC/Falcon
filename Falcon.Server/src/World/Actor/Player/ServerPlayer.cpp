@@ -4,6 +4,7 @@
 #include "World/Actor/Component/BrushEffectsCooldownComponent.h"
 #include "World/Actor/Component/DepenetrationComponent.h"
 #include "World/Actor/Component/GainedRaidOmenAtPositionComponent.h"
+#include "World/Actor/Component/JumpRidingScaleComponent.h"
 #include "World/Actor/Component/PlayerFlagComponents.h"
 #include "World/Actor/Component/TimerComponent.h"
 #include "World/Actor/Component/ActorKindComponents.h"
@@ -226,6 +227,10 @@ bool ServerPlayer::canStandOnPowderSnow() const {
 
 DepenetrationComponent &ServerPlayer::getCollisionRecovery() {
     return _entity().get_or_emplace<DepenetrationComponent>();
+}
+
+JumpRidingScaleComponent &ServerPlayer::getJumpRidingScale() {
+    return _entity().get_or_emplace<JumpRidingScaleComponent>();
 }
 
 float ServerPlayer::getBodyHeight() const {

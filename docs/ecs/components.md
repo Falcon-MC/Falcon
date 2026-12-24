@@ -147,7 +147,6 @@ Data and code stay as they are; only the name and the split change. Their logic 
 | `MobEntitySpawnerComponent` | `SpawnActorComponent` | `minecraft:spawn_entity` |
 | `MobEquipmentChangedComponent` | `OnEquipmentChangedComponent` | |
 | `PlayerPushRequestComponent` | `PushActorsRequestComponent` | |
-| `BoatMovementInputComponent` | `VehicleInputIntentComponent` (rider, received, feet, yaw, client tick), `BoatPaddleComponent` (`mPaddles`) | the game clears `VehicleInputIntentComponent` at the end of the tick |
 | `FishingHookStateComponent` | `FishingHookFlagComponent` | the hook's state goes back into `FishingHookActor` |
 | `MobDefinitionComponent` | none; `AmbientSoundServerComponent` for `MobDefinitionState::mAmbientSounds` | the definition state goes back into `MobActor` |
 | `PlayerInventoryComponent` | none | the inventory goes back into `ServerPlayer` |
@@ -394,10 +393,10 @@ Matches Falcon state:
 | `StateVectorComponent` | transform | position, previous position and position delta [C: in every movement view] | `StateVectorComponent`; the pipeline's own state vector is `SimulatedStateVector` | same name |
 | `TeleportToRequestComponent` | transform | request: teleport at the start of the next movement tick, before the passengers are placed [C] | `Actor::teleport`, at once | not needed: nothing waits for a pass |
 | `ActorMovementTickNeededComponent` | travel | flag: takes part in this tick's movement; removed at the end of the tick [C] | emplaced on a driven mount in `ServerNetworkHandlerPlayerTick.cpp` | same name |
-| `BoatPaddleComponent` | vehicle | paddle state: pressed, analog force [N] | `BoatMovementInputComponent::mPaddles` | split from `BoatMovementInputComponent` |
+| `BoatPaddleComponent` | vehicle | the two paddles of a boat: press and release ticks, row time, force; the row times go out as actor data 13 and 14 [C] | `BoatPaddleComponent`, with what the rider asks of them | same name |
 | `PassengerComponent` | vehicle | the vehicle ridden [N] | `ActorRideComponent::State::mVehicleId` | split from `ActorRideComponent` |
 | `VehicleComponent` | vehicle | the passengers [N] | `ActorRideComponent::State::mPassengers` | split from `ActorRideComponent` |
-| `VehicleInputIntentComponent` | vehicle | the rider's input; removed at the end of the tick [C] | `BoatMovementInputComponent` (`mRiderId`, `mReceived`, `mFeetPosition`, `mYaw`, `mClientTick`) | split from `BoatMovementInputComponent` |
+| `VehicleInputIntentComponent` | vehicle | the input of the rider in control as its vehicle takes it: which way it steers, the charge of a jump, pitch, yaw, move; removed at the end of the tick [C] | `VehicleInputIntentComponent` on mounts and boats, gone once the travel took it | same name |
 | `ActorChunkMoveFlagComponent` | world | per tick: crossed into another chunk; removed at the end of the tick [C] | the actor chunk index is built again each tick | not needed: nothing reads a crossing |
 | `BlockSourceComponent` | world | the block access of the entity's dimension [N] | `ServerNetworkHandler::getLevelFor` | not needed: the level of an actor is one call away |
 | `ChunkPositionComponent` | world | the chunk the actor is in [C: beside `ActorChunkMoveFlagComponent`] | worked out from the position where the index is built | not needed: the index holds it |
@@ -763,19 +762,19 @@ Matches Falcon state:
 | `AddRiderComponent` | vehicle | `minecraft:addrider` [J] | `MobActor::mAddRider` (`MobAddRider`) | replace `MobAddRider` |
 | `AddToLeashedEntitiesRequestComponent` | vehicle | request: join a leash holder's list [N] | `ActorLeash` (`MobActor::mLeash`) | to create |
 | `AdultRidingHeightOffsetComponent` | vehicle | riding height offset of adults [N] | `RideSystem` offsets | to create |
-| `BoatMovementComponent` | vehicle | boat movement state [N] | `BoatMovementInputComponent`, `BoatActor` members | split from `BoatMovementInputComponent` |
+| `BoatMovementComponent` | vehicle | how a boat moves on: its spin, how long it has been under water, whether it can be steered [N]; 20 bytes, the friction last [C] | `BoatMovementComponent` | same name |
 | `CuttableLeashComponent` | vehicle | the leash can be cut [N] | `ActorLeash` | to create |
-| `DashActionComponent` | vehicle | `minecraft:dash_action` [J] | the definition's `DashAction` field | to create |
+| `DashActionComponent` | vehicle | `minecraft:dash_action`: cooldown in ticks, the two momentums, under water, the way of the rider or of the mount [C] | `EntityDefinitions::DashAction`, the definition's field | not needed: it holds nothing that changes |
 | `EjectedByActivatorRailFlagComponent` | vehicle | flag: thrown out by an activator rail [N] | minecart classes | to create |
 | `EquippableComponent` | vehicle | `minecraft:equippable`: saddle and armor slots [J] | the definition's Equippable field, `MountInventory` | to create |
-| `JumpPendingScaleComponent` | vehicle | a mount's charged jump [N] | `RideControlSystem` | to create |
-| `JumpRidingScaleComponent` | vehicle | a mount's jump power [N] | `RideControlSystem` | to create |
+| `JumpPendingScaleComponent` | vehicle | the jump or dash a mount still has to give, 0 without one: 0.4 to 1 [C] | `JumpPendingScaleComponent`, there while one waits | same name |
+| `JumpRidingScaleComponent` | vehicle | how far the rider has charged it: a tenth a tick for ten ticks, back towards 0.8 after that [C] | `JumpRidingScaleComponent` on the player, with the ticks the game keeps in its input state | same name |
 | `LeashableComponent` | vehicle | `minecraft:leashable` [J] | `MobActor::mLeash` (`ActorLeash`) | to create |
 | `LeashableToComponent` | vehicle | what it can be leashed to [N] | `ActorLeash` | to create |
 | `LeashedEntitiesComponent` | vehicle | the actors this one holds on a leash [N] | `ActorLeash` | to create |
-| `MobOnPlayerJumpRequestComponent` | vehicle | request: the rider jumped [N] | `RideControlSystem` | to create |
+| `MobOnPlayerJumpRequestComponent` | vehicle | request: the charge of a released jump, from 0 to 100: a mount turns it into 0.4 to 1, a horse rears [C] | `RideControlSystem::_askJump`, at once | not needed: nothing waits for a pass |
 | `MountTamingComponent` | vehicle | `minecraft:tamemount` [J] | `MobTamingStateComponent::mTemper` | split from `MobTamingStateComponent` |
-| `OutOfControlComponent` | vehicle | a boat out of control [N] | `BoatActor` | to create |
+| `OutOfControlComponent` | vehicle | `minecraft:out_of_control`: a boat over a bubble column cannot be steered [J] | `BoatMovementComponent::mOutOfControl`, from the water the boat is in | not needed: the boat's class swaps its own groups |
 | `PassengerYRotLimitComponent` | vehicle | yaw limit of a passenger [N] | `RideSystem` | to create |
 | `PassengersToPositionComponent` | vehicle | passengers to place this tick [N] | `RideSystem` | to create |
 | `PositionPassengerRequestComponent` | vehicle | per tick: place the passengers; removed at the end of the tick [C] | `RideSystem` | to create |
@@ -894,26 +893,26 @@ Nothing in Falcon yet:
   - `WingFlapVerticalDragComponent`: flag: falls at 0.6 of its speed in the air: chickens and parrots [C]. Not needed: `PhysicsComponent::mFlapsWings`.
 
 - **vehicle**
-  - `BoostableComponent`: `minecraft:boostable` [J]. To create.
+  - `BoostableComponent`: the boost of a pig or a strider: running or not, ticks, duration, speed multiplier [C]. Same name, there while it runs.
   - `CanBeHijackedByPassengerComponent`: a passenger can take the controls [N]. To create.
-  - `CanVehicleSprintFlagComponent`: flag: the vehicle can sprint [N]. To create.
-  - `DashCooldownTimerComponent`: cooldown of the camel dash [N]. To create.
-  - `DashJumpFlagComponent`: per tick: a camel dash jump; removed at the end of the tick [C]. To create.
+  - `CanVehicleSprintFlagComponent`: flag: runs 0.1 faster when its rider sprints: camels, from their constructor [C]. Not needed: `MobActor::sprintsUnderRider`.
+  - `DashCooldownTimerComponent`: the ticks left before a mount can dash again; a sound at the end [C]. Same name, there while they run.
+  - `DashJumpFlagComponent`: per tick: a dash is given; removed at the end of the tick [C]. Not needed: `RideControlSystem::releaseJump` gives it where it finds it out.
   - `DismountModeLookDirectionComponent`: dismount where the rider looks [N]. To create.
   - `DismountModeOnTopCenterComponent`: dismount on top of the vehicle [N]. To create.
   - `DoesServerAuthOnlyDismountFlagComponent`: flag: only the server dismounts [N]. To create.
   - `ExitFromPassengerFlagComponent`: flag: leaving a vehicle [N]. To create.
   - `HijackMountNavigationComponent`: a rider steers the mount's navigation [N]. To create.
-  - `HorseLandedOnGroundFlagComponent`: flag: the horse landed [N]. To create.
-  - `HorseStandCounterComponent`: rearing counter [N]. To create.
-  - `HorseWasOnGroundPreTravelComponent`: per tick: on the ground before the travel; removed at the end of the tick [C]. To create.
+  - `HorseLandedOnGroundFlagComponent`: flag: the horse came down on this tick: it stops rearing [C]. Not needed: `RideControlSystem::land`, at once.
+  - `HorseStandCounterComponent`: the ticks a horse has been rearing, over at 20 [C]. Same name, there while it rears.
+  - `HorseWasOnGroundPreTravelComponent`: per tick: on the ground before the travel; removed at the end of the tick [C]. Not needed: a local of the travel.
   - `KeepRidingEvenIfTooLargeForVehicleFlagComponent`: flag: stays mounted when too large [N]. To create.
   - `MinecartPreNormalTickBlockPosComponent`: per tick: block position before the normal tick; removed at the end of the tick [C]. To create.
   - `PassengerOfBlockChangedComponent`: the block sat on changed [N]. To create.
   - `PassengerOfBlockComponent`: sitting on a block [N]. To create.
   - `PassengersChangedFlagComponent`: flag: passengers changed [N]. To create.
   - `PendingRemovePassengersComponent`: passengers to remove [N]. To create.
-  - `PowerJumpFlagComponent`: per tick: a charged jump; removed at the end of the tick [C]. To create.
+  - `PowerJumpFlagComponent`: per tick: a charged jump is given; removed at the end of the tick [C]. Not needed: `RideControlSystem::releaseJump` gives it where it finds it out.
   - `RidingPrevIDComponent`: the vehicle ridden before [N]. To create.
   - `SwitchingVehiclesFlagComponent`: flag: switching vehicles [N]. To create.
   - `UnderWaterMountBreathingComponent`: a mount breathing under water [N]. To create.

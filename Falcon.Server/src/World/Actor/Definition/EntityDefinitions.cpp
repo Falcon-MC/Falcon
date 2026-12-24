@@ -554,6 +554,10 @@ namespace {
                 auto &control = result.mFields.emplace<EntityDefinitions::ControlledByPlayer>();
                 control.mMountSpeedMultiplier =
                         number(data.get("mount_speed_multiplier")).value_or(control.mMountSpeedMultiplier);
+                control.mFractionalRotation =
+                        number(data.get("fractional_rotation")).value_or(control.mFractionalRotation);
+                control.mFractionalRotationLimit =
+                        number(data.get("fractional_rotation_limit")).value_or(control.mFractionalRotationLimit);
                 break;
             }
             case ComponentId::DashAction: {

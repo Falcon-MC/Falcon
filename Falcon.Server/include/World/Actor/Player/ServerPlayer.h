@@ -58,6 +58,7 @@
 class ActorDamageSource;
 class CameraInstructionPacket;
 struct BrushEffectsCooldownComponent;
+struct JumpRidingScaleComponent;
 class SharedPacket;
 class ServerNetworkHandler;
 
@@ -598,6 +599,9 @@ public:
     }
 
     DepenetrationComponent &getCollisionRecovery();
+
+    // how far it has charged the jump of its mount
+    JumpRidingScaleComponent &getJumpRidingScale();
 
     void clearMovementSimulation() {
         mHasSimulatedBox = false;

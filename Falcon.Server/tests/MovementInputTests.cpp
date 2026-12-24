@@ -2,7 +2,7 @@
 #include "World/Actor/Mob/Passive/CowActor.h"
 #include "World/Actor/Movement/ActorMovementSystem.h"
 #include "World/Actor/Movement/ActorMovementTickNeededComponent.h"
-#include "World/Actor/Movement/BoatMovementInputComponent.h"
+#include "World/Actor/Component/VehicleInputIntentComponent.h"
 #include "World/Actor/Movement/MobMovementFrictionSystem.h"
 #include "World/Actor/Movement/ServerPlayerMovementComponent.h"
 #include "World/Actor/Movement/PlayerMovementSimulator.h"
@@ -1509,7 +1509,7 @@ namespace {
             require(boat.getLifetimeTicks() == 1
                             && std::fabs(rider.getPosition().x - boat.getPosition().x) < BoatActor::WIDTH
                             && !boat.getLevelEntity().any_of<ActorMovementTickNeededComponent,
-                                                            BoatMovementInputComponent>(),
+                                                            VehicleInputIntentComponent>(),
                     "Boat catch-up repeated a world tick, left a passenger behind or kept a request");
         }
     }

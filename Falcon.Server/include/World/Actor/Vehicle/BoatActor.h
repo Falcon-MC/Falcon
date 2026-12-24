@@ -3,16 +3,17 @@
 #include "World/Actor/ActorLeash.h"
 #include "World/Actor/Movement/PushableByEntity.h"
 #include "World/Actor/ServerActor.h"
-#include "World/Actor/Movement/BoatMovementInputComponent.h"
 #include "World/Actor/Vehicle/VehicleChest.h"
 
-#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
 
 class Level;
 class PlayerAuthInputPacket;
+struct BoatMovementComponent;
+struct BoatPaddleComponent;
+struct VehicleInputIntentComponent;
 
 // minecraft:boat and minecraft:chest_boat; the bamboo raft is the boat of variant 7
 class BoatActor final : public ServerActor {
@@ -95,6 +96,11 @@ public:
 
     void loadEquipment(const Tag &data, const PacketCodecContext &context) override;
 
+protected:
+    void _copyComponentsTo(entt::handle destination) const override;
+    void _bindComponents() noexcept override;
+    void _appendDirtyData(EntityDataMap &metadata) const override;
+
 private:
     // the component groups the definition swaps in and out
     enum class Water : uint8_t { Floating, ColumnUp, ColumnDown, Sunk };
@@ -124,10 +130,10 @@ private:
 
     void _step(ServerNetworkHandler &owner, bool steered, bool pushActors = true);
 
-    static BoatPaddleInput _readRider(const PlayerAuthInputPacket &packet);
+    void _readRider(const PlayerAuthInputPacket &packet);
 
     void _applyControllerMovement(ServerNetworkHandler &owner, ServerPlayer &player,
-                                  const BoatMovementInputComponent &input, bool pushActors);
+                                  const VehicleInputIntentComponent &input, bool pushActors);
 
     void _syncRidersAndMovement(ServerNetworkHandler &owner, const ServerPlayer *controller);
 
@@ -135,14 +141,10 @@ private:
 
     void _steer(Vector3f &motion, float momentum);
 
-    void _correct(ServerNetworkHandler &owner, ServerPlayer &player, int64_t tick);
+    // where its viewers draw the paddles
+    void _setRowTime(size_t side, float time);
 
-    struct Paddle {
-        int64_t mReleaseTick = -1;
-        int64_t mPressTick = -1;
-        float mTime = 0.0f;
-        float mForce = 0.0f;
-    };
+    void _correct(ServerNetworkHandler &owner, ServerPlayer &player, int64_t tick);
 
     int32_t mVariant = 0;
     std::unique_ptr<VehicleChest> mChest;
@@ -154,11 +156,6 @@ private:
     int32_t mHurtDirection = 1;
     float mDamage = 0.0f;
     bool mExpired = false;
-    // left then right
-    std::array<Paddle, 2> mPaddles;
-    BoatPaddleInput mRider;
-    int64_t mPaddleTick = 0;
-    float mAngularVelocity = 0.0f;
-    bool mOutOfControl = true;
-    int32_t mSubmergedTicks = 0;
+    BoatPaddleComponent *mPaddle;
+    BoatMovementComponent *mMovement;
 };

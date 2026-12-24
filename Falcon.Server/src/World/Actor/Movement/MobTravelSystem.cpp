@@ -10,6 +10,7 @@
 #include "World/Actor/Movement/MobMovementFrictionSystem.h"
 #include "World/Actor/Movement/MovementPhysics.h"
 #include "World/Actor/Movement/PhysicsComponent.h"
+#include "World/Actor/Movement/RideControlSystem.h"
 #include "World/Actor/Movement/Systems/BubbleColumnMovementSystem.h"
 #include "World/Actor/Movement/Systems/ClimbOutOfLiquidSystem.h"
 #include "World/Item/EnchantmentData.h"
@@ -87,11 +88,14 @@ MobTravel MobTravelSystem::sense(Level &level, const MobActor &mob, const Physic
     travel.mInWater = travel.mLiquid.water;
     travel.mInLava = !travel.mInWater && travel.mLiquid.lava && !physics.mIgnoresLava;
     travel.mLavaWalking = travel.mInLava && physics.mWalksInLava;
-    travel.mGrounded = mob.isOnGround();
+    travel.mGrounded = mob.isOnGround() && !physics.mFreeCamera;
 
     const PathNavigation &navigation = mob.getNavigation();
     float probeDepth = GROUND_PROBE_DEPTH;
-    if (physics.mFloatNavigation) {
+    // a mount under its rider's control travels as any other mob
+    if (mob.getRideControl().mSteered) {
+        travel.mKind = MobTravelKind::Standard;
+    } else if (physics.mFloatNavigation) {
         travel.mKind = MobTravelKind::Float;
         probeDepth = FLOAT_GROUND_PROBE_DEPTH;
     } else if (travel.mInWater && navigation.getOptions().mMode == NavigationMode::Swim && !navigation.isDone()) {
@@ -116,6 +120,8 @@ void MobTravelSystem::beforeMove(Level &level, MobActor &mob, const PhysicsCompo
     _updateSoulSpeed(level, mob);
     _pushByLiquid(level, travel, motion);
     _jump(level, mob, physics, travel, motion);
+    if (mob.getRideControl().mSteered)
+        RideControlSystem::releaseJump(level, mob, travel, motion);
     _accelerate(level, mob, physics, travel, motion);
     if (travel.mKind != MobTravelKind::Standard)
         return;
@@ -193,6 +199,11 @@ void MobTravelSystem::_jump(Level &level, MobActor &mob, const PhysicsComponent 
 
 void MobTravelSystem::_accelerate(Level &level, MobActor &mob, const PhysicsComponent &physics,
                                   const MobTravel &travel, Vector3f &motion) {
+    if (const RideControlState &ride = mob.getRideControl(); ride.mSteered) {
+        moveRelative(motion, ride.mIntent, _speed(level, mob, physics, travel), mob.getRotation().y);
+        return;
+    }
+
     // the local velocity loses 2% on every tick, before it is read
     const Vector3f asked = mob.getLocalMoveVelocity();
     const Vector3f intent(asked.x * INTENT_KEEP, asked.y * INTENT_KEEP, asked.z * INTENT_KEEP);
@@ -364,7 +375,7 @@ void MobTravelSystem::_applyFriction(const MobActor &mob, const PhysicsComponent
     MobMovementFrictionSystem::apply(motion,
                                      MobMovementFrictionSystem::factor(travel.mFriction, physics.mFrictionModifier,
                                                                        physics.mAirDragModifier),
-                                     false);
+                                     physics.mFreeCamera);
 }
 
 void MobTravelSystem::_climbOutOfLiquid(Level &level, const MobActor &mob, const MobTravel &travel,
