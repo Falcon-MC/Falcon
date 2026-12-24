@@ -358,10 +358,10 @@ Matches Falcon state:
 | `ActorTickNeededComponent` | identity | flag: the actor ticks this tick [N] | every actor of `ServerNetworkHandler::mActors` ticks | to create |
 | `ActorTickedComponent` | identity | per tick: the actor ticked; removed at the end of the tick [C] | none | to create |
 | `ActorUniqueIDComponent` | identity | the unique id [N] | `Actor::mUniqueId` | to create |
-| `DynamicPropertiesComponent` | identity | script dynamic properties [N] | `ServerActor::mDynamicProperties` | to create |
+| `DynamicPropertiesComponent` | identity | the dynamic properties scripts store on the actor, saved with it [C] | `DynamicPropertiesComponent` | same name |
 | `EntityNeedsInitializeFlagComponent` | identity | flag: first initialization pending [N] | `MobActor::mDefinitionStarted`, `mBorn` | to create |
 | `EntityStorageKeyComponent` | identity | the key the actor is saved under [N] | `ServerNetworkHandler::saveActorsForChunk` | to create |
-| `PropertyComponent` | identity | the actor properties [N] | `ServerActor::mPropertyValues` | to create |
+| `PropertyComponent` | identity | the values of the entity properties and which of them changed since the last send; only the client_sync ones are sent [C] | `PropertyComponent` | same name |
 | `RuntimeIDComponent` | identity | the runtime id [N] | `Actor::mRuntimeId` | to create |
 | `TagsComponent<IDType<LevelTagSetIDType>>` | identity | the actor's tags, as an id in a tag set the level shares [N] | `ActorTagsComponent::mTags` (strings), `Actor::getTags` | rename from `ActorTagsComponent` |
 | `BoatFlagComponent` | kind | flag: boat [N] | `BoatFlagComponent` | same name |

@@ -99,7 +99,9 @@ namespace {
 ServerActor::ServerActor(uint64_t runtimeId, const std::string &identifier)
         : Actor(runtimeId),
           mDefinitionIdentifier(&_entity().emplace<ActorDefinitionIdentifierComponent>(identifier)),
-          mDirtyData(&_entity().emplace<ActorDataDirtyFlagsComponent>()) {}
+          mDirtyData(&_entity().emplace<ActorDataDirtyFlagsComponent>()),
+          mPropertyComponent(&_entity().emplace<PropertyComponent>()),
+          mDynamicPropertiesComponent(&_entity().emplace<DynamicPropertiesComponent>()) {}
 
 void ServerActor::setLimitedLife(int32_t ticks) {
     if (ticks >= 0)
@@ -130,6 +132,8 @@ void ServerActor::addDeathTick() {
 void ServerActor::_copyComponentsTo(entt::handle destination) const {
     destination.emplace<ActorDefinitionIdentifierComponent>(*mDefinitionIdentifier);
     destination.emplace<ActorDataDirtyFlagsComponent>(*mDirtyData);
+    destination.emplace<PropertyComponent>(*mPropertyComponent);
+    destination.emplace<DynamicPropertiesComponent>(*mDynamicPropertiesComponent);
     if (mProjectile != nullptr)
         destination.emplace<ProjectileComponent>(*mProjectile);
 }
@@ -137,6 +141,8 @@ void ServerActor::_copyComponentsTo(entt::handle destination) const {
 void ServerActor::_bindComponents() noexcept {
     mDefinitionIdentifier = &_entity().get<ActorDefinitionIdentifierComponent>();
     mDirtyData = &_entity().get<ActorDataDirtyFlagsComponent>();
+    mPropertyComponent = &_entity().get<PropertyComponent>();
+    mDynamicPropertiesComponent = &_entity().get<DynamicPropertiesComponent>();
     mProjectile = _entity().try_get<ProjectileComponent>();
 }
 
@@ -587,12 +593,12 @@ Tag ServerActor::saveNbt() const {
     }
 
     if (const auto *schema = getPropertySchema()) {
-        Tag properties = mPropertyValues.toNbt(*schema);
+        Tag properties = mPropertyComponent->mValues.toNbt(*schema);
         if (!properties.getKeys().empty())
             data.put("properties", std::move(properties));
     }
 
-    data.put("DynamicProperties", serializeDynamicProperties(mDynamicProperties));
+    data.put("DynamicProperties", serializeDynamicProperties(mDynamicPropertiesComponent->mValues));
 
     return data;
 }
@@ -655,7 +661,7 @@ void ServerActor::loadNbt(const Tag &data) {
 
     const Tag *properties = data.get("properties");
     if (const auto *schema = getPropertySchema(); properties != nullptr && properties->isCompound() && schema != nullptr)
-        mPropertyValues.loadNbt(*properties, *schema);
+        mPropertyComponent->mValues.loadNbt(*properties, *schema);
 
     const Tag *intProperties = data.get("IntProperties");
     if (intProperties != nullptr && intProperties->isCompound()) {
@@ -671,5 +677,5 @@ void ServerActor::loadNbt(const Tag &data) {
 
     const Tag *dynamicProperties = data.get("DynamicProperties");
     if (dynamicProperties != nullptr)
-        deserializeDynamicProperties(*dynamicProperties, mDynamicProperties);
+        deserializeDynamicProperties(*dynamicProperties, mDynamicPropertiesComponent->mValues);
 }

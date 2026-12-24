@@ -2,12 +2,12 @@
 
 #include "World/Actor/Component/ActorDataDirtyFlagsComponent.h"
 #include "World/Actor/Component/ActorDefinitionIdentifierComponent.h"
+#include "World/Actor/Component/DynamicPropertiesComponent.h"
+#include "World/Actor/Component/PropertyComponent.h"
 #include "World/Actor/Actor.h"
 #include "World/Actor/ActorPropertySchema.h"
-#include "World/Actor/ActorPropertyValues.h"
 #include "World/Actor/ActorSize.h"
 #include "World/Actor/ActorDamageSource.h"
-#include "World/Actor/DynamicPropertyValue.h"
 #include "World/Actor/Movement/PhysicsComponent.h"
 #include "World/Actor/Projectile/ProjectileComponent.h"
 #include "Core/Math/Vector3f.h"
@@ -335,27 +335,27 @@ public:
     }
 
     void setIntProperty(const std::string &name, int32_t value) {
-        mPropertyValues.setInt(name, value);
+        mPropertyComponent->mValues.setInt(name, value);
     }
 
     void setFloatProperty(const std::string &name, float value) {
-        mPropertyValues.setFloat(name, value);
+        mPropertyComponent->mValues.setFloat(name, value);
     }
 
     bool hasIntProperty(const std::string &name) const {
-        return mPropertyValues.hasInt(name);
+        return mPropertyComponent->mValues.hasInt(name);
     }
 
     bool hasFloatProperty(const std::string &name) const {
-        return mPropertyValues.hasFloat(name);
+        return mPropertyComponent->mValues.hasFloat(name);
     }
 
     int32_t getIntProperty(const std::string &name, int32_t fallback = 0) const {
-        return mPropertyValues.getInt(name, fallback);
+        return mPropertyComponent->mValues.getInt(name, fallback);
     }
 
     float getFloatProperty(const std::string &name, float fallback = 0.0f) const {
-        return mPropertyValues.getFloat(name, fallback);
+        return mPropertyComponent->mValues.getFloat(name, fallback);
     }
 
     const std::vector<ActorPropertyDescription> *getPropertySchema() const;
@@ -367,11 +367,11 @@ public:
     bool assignProperty(const ActorPropertyDescription &descriptor, const json::Value &value);
 
     ActorPropertyValues &getPropertyValues() {
-        return mPropertyValues;
+        return mPropertyComponent->mValues;
     }
 
     std::unordered_map<std::string, DynamicPropertyValue> &getDynamicProperties() {
-        return mDynamicProperties;
+        return mDynamicPropertiesComponent->mValues;
     }
 
     void setOwnerUniqueId(int64_t owner) {
@@ -582,6 +582,6 @@ private:
     int32_t mDeathExperience = 0;
     bool mDeathDropsHeld = false;
 
-    ActorPropertyValues mPropertyValues;
-    std::unordered_map<std::string, DynamicPropertyValue> mDynamicProperties;
+    PropertyComponent *mPropertyComponent;
+    DynamicPropertiesComponent *mDynamicPropertiesComponent;
 };
