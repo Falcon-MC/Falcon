@@ -23,6 +23,7 @@
 #include "Network/PacketSender.h"
 #include "Protocol/Types/CommandOriginData.h"
 #include "Server/AllowList.h"
+#include "Server/Translatable.h"
 #include "Server/BanList.h"
 #include "Server/OpList.h"
 #include "Core/Event/EventBus.h"
@@ -530,12 +531,6 @@ public:
 
     void broadcastActorSpawn(ServerActor &actor);
 
-    void refreshContainerViewers(const Vector3i &position, const ServerPlayer *except = nullptr);
-
-    void refreshEntityContainerViewers(int64_t actorId, const ServerPlayer *except = nullptr);
-
-    void refreshVirtualContainerViewers(const VirtualContainer &container, const ServerPlayer *except = nullptr);
-
     // the players whose screen shows the virtual container, closing ones included
     std::vector<ServerPlayer *> getVirtualContainerViewers(const VirtualContainer &container);
 
@@ -860,6 +855,10 @@ public:
 
     void broadcastTranslation(const std::string &key, const std::vector<std::string> &parameters = {});
 
+    // client-side keys reuse broadcastTranslation's single encoding; server-side keys
+    // group recipients by locale: one translation + one encoding per active language
+    void broadcastTranslated(const Translatable &translatable);
+
     void broadcastWorldTime(World &world);
 
     bool changeGameRule(World &world, const std::string &name, const std::string &value);
@@ -879,6 +878,10 @@ public:
 
     ItemActor *dropItem(Level &level, Vector3f position, const ItemStack &item, Vector3f motion,
                         int pickupDelay);
+
+    // closes the windows opened on the container at that block, its double-chest twin included; call before
+    // dropping a container's contents or moving it
+    void closeContainersAt(Level &level, const Vector3i &position);
 
     // what dropItem and spawnExperienceOrbs keep in place of spawning while a capture is set: a death gathers its
     // drops so plugins see them before they fall
@@ -982,7 +985,7 @@ public:
 
     void _sendActorSpawn(ServerPlayer &player, ServerActor &actor);
 
-    void _sendActorRemove(ServerPlayer &player, const ServerActor &actor);
+    void _sendActorRemove(ServerPlayer &player, ServerActor &actor);
 
     static int64_t _actorIndexKey(int32_t chunkX, int32_t chunkZ) {
         return ((int64_t) chunkX << 32) | (uint32_t) chunkZ;
@@ -1020,6 +1023,10 @@ public:
 
     void _refreshActorIndex();
 
+    void _syncActorIndexEntry(ServerActor &actor);
+
+    void _syncActorIndexPositions();
+
     void _flushExplosions();
 
     // only players the actor was spawned for; others get the state with the spawn
@@ -1046,6 +1053,12 @@ public:
     void _sendPlayerRemove(ServerPlayer &viewer, const ServerPlayer &target);
 
     void _invalidatePlayerVisibility(const ServerPlayer &viewer);
+
+    void _clearPlayerVisiblePlayers(ServerPlayer &player);
+
+    void _clearVisibleActors(ServerPlayer &player);
+
+    void _rebuildPlayerViewers();
 
     void _broadcastEntityEvent(const Actor &entity, uint8_t eventId);
 
@@ -1201,6 +1214,8 @@ private:
     void handle(const NetworkIdentifier &id, const LoginPacket &packet) override;
 
     void handle(const NetworkIdentifier &id, const ClientToServerHandshakePacket &packet) override;
+
+    void handle(const NetworkIdentifier &id, const DisconnectPacket &packet) override;
 
     void handle(const NetworkIdentifier &id, const ResourcePackClientResponsePacket &packet) override;
 
@@ -1493,9 +1508,11 @@ private:
         size_t mVisibleCount = 0;
     };
     std::unordered_map<uint64_t, PlayerVisibilityState> mPlayerVisibility;
+    bool mPlayerViewersValid = false;
     bool mPlayerIndexDirty = true;
     int32_t mPlayerIndexWalks = 0;
     uint64_t mActorSetSerial = 0;
+    uint64_t mActorIndexSerial = 1;
 
     struct PendingExplosion {
         Level *mLevel;

@@ -163,6 +163,7 @@ void Profiler::start(int64_t tick) {
     mSectionStack.clear();
     mPlayers.clear();
     mCurrent = ProfilerTickSample();
+    mMetricsStart = WorldGenMetrics::snapshot();
 }
 
 void Profiler::beginTick(int64_t tick, std::chrono::steady_clock::time_point start) {
@@ -455,6 +456,31 @@ std::string Profiler::_buildReport() const {
         << "<td class=\"n\">" << formatNumber(totalMs > 0.0 ? accounted / totalMs * 100.0 : 0.0, 1) << " %</td></tr>";
 
     out << "</tbody></table></div>";
+
+    // deltas over the capture: workers and the cache run concurrently with the tick
+    const WorldGenMetrics::Snapshot metricsEnd = WorldGenMetrics::snapshot();
+    const uint64_t lookups = metricsEnd.mCacheLookups - mMetricsStart.mCacheLookups;
+    const uint64_t hits = metricsEnd.mCacheHits - mMetricsStart.mCacheHits;
+    const uint64_t cancelled = metricsEnd.mCancelledRequests - mMetricsStart.mCancelledRequests;
+    const uint64_t diskLoads = metricsEnd.mDiskLoads - mMetricsStart.mDiskLoads;
+    const uint64_t generations = metricsEnd.mGenerations - mMetricsStart.mGenerations;
+    const double loadMs = metricsEnd.mDiskLoadMs - mMetricsStart.mDiskLoadMs;
+    const double generateMs = metricsEnd.mGenerateMs - mMetricsStart.mGenerateMs;
+
+    const double cacheHitRate = lookups > 0 ? (double) hits / (double) lookups * 100.0 : 0.0;
+    const double averageLoadMs = diskLoads > 0 ? loadMs / (double) diskLoads : 0.0;
+    const double averageGenerateMs = generations > 0 ? generateMs / (double) generations : 0.0;
+
+    out << "<h2>World generation</h2><div class=\"panel\"><table>"
+        << "<thead><tr><th>Metric</th><th class=\"n\">Value</th></tr></thead><tbody>"
+        << "<tr><td>Terrain cache hit rate</td><td class=\"n\">" << formatNumber(cacheHitRate, 1) << " % ("
+        << hits << "/" << lookups << ")</td></tr>"
+        << "<tr><td>Cancelled chunk requests</td><td class=\"n\">" << cancelled << "</td></tr>"
+        << "<tr><td>Chunk loads from disk</td><td class=\"n\">" << diskLoads << " (avg "
+        << formatNumber(averageLoadMs, 2) << " ms)</td></tr>"
+        << "<tr><td>Chunk generations</td><td class=\"n\">" << generations << " (avg "
+        << formatNumber(averageGenerateMs, 2) << " ms)</td></tr>"
+        << "</tbody></table></div>";
 
     out << "<h2>Players</h2><div class=\"panel\">";
 

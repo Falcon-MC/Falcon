@@ -7,6 +7,7 @@
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/ServerAnimations.h"
 #include "Server/Localization.h"
+#include "Server/Translatable.h"
 #include "Core/Threading/CpuCount.h"
 #include "World/Level/Block/SignEditing.h"
 #include "World/Level/Block/Actor/FlowerPotBlockActor.h"
@@ -547,9 +548,17 @@ void ServerNetworkHandler::erasePlayer(const NetworkIdentifier &id) {
     const auto player = mPlayers.find(id);
     if (player != mPlayers.end()) {
         BlockActionHandler::invalidateViewerBatch();
-        mPlayerMovementRegistry->remove(player->second.getRuntimeId());
+        _clearPlayerVisiblePlayers(player->second);
+        const uint64_t runtimeId = player->second.getRuntimeId();
+        for (ServerPlayer *viewer: player->second.getViewers()) {
+            if (viewer != nullptr)
+                viewer->getVisiblePlayers().erase(runtimeId);
+        }
+        player->second.clearViewers();
+        mPlayerVisibility.erase(runtimeId);
+        mPlayerMovementRegistry->remove(runtimeId);
         // out of the index now: a walk in progress would visit a freed player
-        mPlayersByRuntimeId.erase(player->second.getRuntimeId());
+        mPlayersByRuntimeId.erase(runtimeId);
         for (auto &bucket: mPlayerIndex) {
             std::vector<ServerPlayer *> &players = bucket.second;
             players.erase(std::remove(players.begin(), players.end(), &player->second), players.end());
@@ -918,7 +927,6 @@ void ServerNetworkHandler::stopServerListening() {
     };
     finish([this]() { mScriptEngine.shutdown(); });
     finish([this]() { mPluginManager->dispatchServerState(FALCON_EVENT_SERVER_STOPPING); });
-    finish([this]() { mPluginManager->disableAll(); });
 
     if (!mPlayers.empty()) {
         LOG_INFO(LogAreaID::Server, "Saving data for %zu player(s)", mPlayers.size());
@@ -957,6 +965,10 @@ void ServerNetworkHandler::stopServerListening() {
         AutoCompaction::untrack(world->getOverworld());
         finish([world]() { world->close(); });
     }
+
+    // after the worlds: closeStorage stopped every chunk worker, and they read the plugin block
+    // registries while decoding palettes — unloading plugins under them was a data race
+    finish([this]() { mPluginManager->disableAll(); });
 
     finish([]() { AuthKeyProvider::getInstance().stop(); });
     finish([this]() { mNetworkHandler->disconnect(); });
@@ -1355,6 +1367,18 @@ void ServerNetworkHandler::tick(bool paused) {
         }
     }
 
+    // two passes: the flag clears only after every viewer of a shared container got its sync
+    mNetworkHandler->cork();
+    for (auto &entry: mPlayers) {
+        if (entry.second.isSpawned())
+            entry.second.getInventoryManager().flushDirtyContainer();
+    }
+    for (auto &entry: mPlayers) {
+        if (entry.second.isSpawned())
+            entry.second.getInventoryManager().clearDirtyContainer();
+    }
+    mNetworkHandler->uncork();
+
     mProfiler.endSection(ProfilerSection::ClientMaintenance);
 
     if (catchup) {
@@ -1680,6 +1704,8 @@ void ServerNetworkHandler::_closeSession(const NetworkIdentifier &id, Disconnect
                 broadcastTranslation("multiplayer.player.left", {player->getName()});
             else if (!leaveMessage.mMessage.empty())
                 broadcastSystemMessage(leaveMessage.mMessage);
+            // the despawn goes out first: the client drops a player entry it no longer sees
+            despawnPlayerForViewers(*player);
             _removeFromPlayerList(*player);
 
             PlayerLeaveAfterEvent leaveEvent(player->getName(), player);
@@ -1689,7 +1715,10 @@ void ServerNetworkHandler::_closeSession(const NetworkIdentifier &id, Disconnect
     }
 
     if (player != nullptr) {
+        // idempotent: it also clears viewer bookkeeping of a player that never spawned
         despawnPlayerForViewers(*player);
+        // the player object dies below: no actor may keep a dangling viewer pointer
+        _clearVisibleActors(*player);
         getLevelFor(*player).unregisterAllChunkLoaders(player->getRuntimeId());
     }
 
@@ -2277,6 +2306,12 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const ClientToSer
     }
 
     LoginHandler::handleClientToServerHandshake(*this, id, *player);
+}
+
+void ServerNetworkHandler::handle(const NetworkIdentifier &id, const DisconnectPacket &packet) {
+    // the client announces its own departure: close now instead of waiting for the transport timeout
+    onConnectionClosed(id, DisconnectFailReason::Disconnected, packet.mKickMessage);
+    mNetworkHandler->closeConnection(id);
 }
 
 void ServerNetworkHandler::onEncryptionEnabled(const NetworkIdentifier &id, bool usesAccountKey) {
@@ -3271,6 +3306,30 @@ void ServerNetworkHandler::broadcastTranslation(const std::string &key, const st
             recipients.push_back(entry.first);
     }
     mNetworkHandler->sendToMany(recipients, text, mCodecContext);
+}
+
+void ServerNetworkHandler::broadcastTranslated(const Translatable &translatable) {
+    Localization &localization = Localization::getInstance();
+    if (translatable.mClientSide) {
+        broadcastTranslation(translatable.mKey,
+                             localization.clientParameters(translatable, localization.resolveLocale(Localization::getServerLocale())));
+        return;
+    }
+
+    // one resolved string per active language, not one per player
+    std::unordered_map<Localization::LocaleId, std::vector<NetworkIdentifier>> byLocale;
+    for (auto &entry: mPlayers) {
+        if (!entry.second.isSpawned())
+            continue;
+        byLocale[entry.second.getLocaleId()].push_back(entry.first);
+    }
+
+    for (auto &[locale, recipients]: byLocale) {
+        TextPacket text;
+        text.mType = TextPacket::Type::Raw;
+        text.mMessage = localization.resolveTranslatable(translatable, locale);
+        mNetworkHandler->sendToMany(recipients, text, mCodecContext);
+    }
 }
 
 void ServerNetworkHandler::broadcastWorldTime(World &world) {
