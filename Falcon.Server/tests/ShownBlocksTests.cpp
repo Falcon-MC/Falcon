@@ -219,6 +219,29 @@ namespace {
                 "the water layer was taken for the block layer");
     }
 
+    void pluginsShowBlocksByName() {
+        Arena arena;
+        ServerPlayer &viewer = arena.join("viewer", 8001, 2.5f);
+        const ShownBlocks &shown = viewer.getShownBlocks();
+        FalconPlayer *handle = reinterpret_cast<FalconPlayer *>(&viewer);
+        const FalconBlockPos position{2, 80, WALL_Z};
+        require(arena.mApi.playerSendBlock(handle, position, 0, "oak_log", "{\"pillar_axis\":\"x\"}") == 1
+                        && shown.find(2, 80, WALL_Z) != nullptr
+                        && shown.find(2, 80, WALL_Z)->mStates.getString("pillar_axis") == "x",
+                "the block was not shown in its state");
+        require(arena.mApi.playerSendBlock(handle, position, 1, "minecraft:water", nullptr) == 1 && shown.size() == 2,
+                "the water was not shown in the block");
+        require(arena.mApi.playerResetBlock(handle, position) == 1 && shown.isEmpty(),
+                "the real block was not shown again on both layers");
+
+        require(arena.mApi.playerSendBlock(handle, position, 0, "minecraft:not_a_block", nullptr) == 0
+                        && arena.mApi.playerSendBlock(handle, position, 2, GLASS, nullptr) == 0
+                        && arena.mApi.playerSendBlock(handle, FalconBlockPos{2, 5000, 5}, 0, GLASS, nullptr) == 0
+                        && arena.mApi.playerSendBlock(handle, FalconBlockPos{-5, 80, 5}, 0, GLASS, nullptr) == 0,
+                "a block that can't be shown was accepted");
+        require(shown.isEmpty(), "a refused block was kept");
+    }
+
     void shownBlocksAreBounded() {
         const BlockState *glass = SubChunk::intern(BlockState(GLASS));
         ShownBlocks shown;
@@ -249,6 +272,7 @@ int main() {
         shownFloorHoldsItsViewer();
         realBlocksReplaceShownOnes();
         shownBlocksInOnePacket();
+        pluginsShowBlocksByName();
         shownBlocksAreBounded();
     } catch (const std::exception &error) {
         std::cout << "FAILED: " << error.what() << std::endl;
