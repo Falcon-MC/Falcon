@@ -12,20 +12,24 @@ void ClimbOutOfLiquidSystem::tick(PlayerMovementContext &context) {
 
     const auto &state = context.state;
     // the game probes from the moved box with post-drag velocity and this input's rise
-    const float lift = 0.6f - (state.simulated.y - state.start.y) + state.velocity.y;
-    const AxisAlignedBB probe = context.travel.box.offset(state.velocity.x, lift, state.velocity.z);
-    if (MovementPhysics::collides(context.level, probe, &context.player))
-        return;
+    const float lift = RISE - (state.simulated.y - state.start.y) + state.velocity.y;
+    if (isFree(context.level, context.travel.box.offset(state.velocity.x, lift, state.velocity.z), &context.player))
+        context.state.velocity.y = SPEED;
+}
+
+bool ClimbOutOfLiquidSystem::isFree(Level &level, const AxisAlignedBB &probe, const Actor *actor) {
+    if (MovementPhysics::collides(level, probe, actor))
+        return false;
     for (int32_t x = (int32_t) std::floor(probe.mMinX); x < (int32_t) std::ceil(probe.mMaxX); ++x) {
         for (int32_t y = (int32_t) std::floor(probe.mMinY); y < (int32_t) std::ceil(probe.mMaxY); ++y) {
             for (int32_t z = (int32_t) std::floor(probe.mMinZ); z < (int32_t) std::ceil(probe.mMaxZ); ++z) {
-                if (context.level.peekBlockPtr(x, y, z) == nullptr)
-                    return;
-                const LiquidInfo liquid = context.level.getLiquidInfo(x, y, z);
+                if (level.peekBlockPtr(x, y, z) == nullptr)
+                    return false;
+                const LiquidInfo liquid = level.getLiquidInfo(x, y, z);
                 if (liquid.water || liquid.lava)
-                    return;
+                    return false;
             }
         }
     }
-    context.state.velocity.y = 0.3f;
+    return true;
 }

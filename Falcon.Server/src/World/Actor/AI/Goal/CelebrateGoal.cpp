@@ -9,8 +9,6 @@
 
 namespace {
     const float TICKS_PER_SECOND = 20.0f;
-    // the jump control asks for a full jump: the mob's own jump power
-    const float FULL_JUMP_HEIGHT = 1.0f;
 
     std::mt19937 &celebrateRandom() {
         static std::mt19937 generator(std::random_device{}());
@@ -63,7 +61,7 @@ void CelebrateGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
         return;
 
     if (!mob.isRiding())
-        mob.getJumpControl().jump(FULL_JUMP_HEIGHT);
+        mob.getJumpControl().jump();
     mJumpTicks = _rollTicks(mSettings.mJumpIntervalMin, mSettings.mJumpIntervalMax);
 }
 

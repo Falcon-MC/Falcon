@@ -172,6 +172,8 @@ namespace {
         const float gravity = 0.08f;
         const float floor = (float) FLOOR_Y + 1.0f;
         const float velocityY = state.mVelocityY;
+        // the friction is the one of the ground the move starts from
+        const float friction = state.mOnGround ? 0.6f : 1.0f;
         float moved = velocityY;
         bool collided = false;
         if (state.mY + velocityY < floor) {
@@ -198,10 +200,10 @@ namespace {
         }
         vy -= pull;
 
-        const float friction = state.mOnGround ? 0.6f : 1.0f;
-        const float factor = keep((1.0f - friction) * frictionModifier) * keep(0.089999974f * airDragModifier);
+        const float drag = keep(0.089999974f * airDragModifier);
+        const float factor = keep((1.0f - friction) * frictionModifier) * drag;
         state.mVelocityX = std::fabs(state.mVelocityX) <= 0.00000011920929f ? 0.0f : state.mVelocityX * factor;
-        state.mVelocityY = std::fabs(vy) <= 0.00000011920929f ? 0.0f : vy * factor;
+        state.mVelocityY = vy * drag;
     }
 
     void approx(float actual, float expected, const std::string &message) {

@@ -147,8 +147,9 @@ namespace {
         MobActor &strider = arena.spawn("minecraft:strider", Vector3f(0.5f, 58.0f, 0.5f), "spawn_adult");
         // the rise goal settles the feet half a block into the top lava block; held over the middle of the pool:
         // a stroll at the edge steps it onto the bank before it settles
+        // half the climb is lost on every tick: 0.01 lifts it by about 0.01 a tick, 5.2 blocks in 27 seconds
         int32_t surfaced = -1;
-        for (int32_t tick = 0; tick < 10 * TICKS_PER_SECOND && surfaced < 0; tick++) {
+        for (int32_t tick = 0; tick < 40 * TICKS_PER_SECOND && surfaced < 0; tick++) {
             const Vector3f held = strider.getPosition();
             strider.setPosition(Vector3f(0.5f, held.y, 0.5f));
             strider.setMotion(Vector3f(0.0f, strider.getMotion().y, 0.0f));

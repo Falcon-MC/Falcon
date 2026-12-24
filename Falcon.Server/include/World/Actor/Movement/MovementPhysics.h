@@ -31,6 +31,9 @@ namespace MovementPhysics {
 
     const Block *blockAt(Level &level, float x, float y, float z);
 
+    // honey in or under the feet shortens a jump
+    float jumpFactor(Level &level, const Vector3f &feet);
+
     void moveRelative(Vector3f &velocity, float sideways, float forward, float speed, float yawDegrees);
 
 }

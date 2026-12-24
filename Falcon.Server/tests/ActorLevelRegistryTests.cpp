@@ -36,6 +36,7 @@
 #include "World/Actor/Movement/ActorMovementTickNeededComponent.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Actor/Movement/BoatMovementInputComponent.h"
+#include "World/Actor/Movement/MobMovementFrictionSystem.h"
 #include "World/Actor/Component/PushActorsRequestComponent.h"
 #include "World/Actor/Movement/PostMoveTravelVelocitySystem.h"
 
@@ -1044,10 +1045,11 @@ namespace {
         auto &pusher = addMovingPushMob(owner, level, 72, 35.1f, observations);
         pusher.mReceivesPushes = false;
         receiver.setMotion(Vector3f(0.25f, 0.0f, 0.0f));
-        pusher.setMotion(Vector3f(-20.0f, 0.0f, 0.0f));
+        pusher.setMotion(Vector3f(-19.0f, 0.0f, 0.0f));
 
         owner.tickActors();
-        const float travel = 0.25f * PreMoveTravelVelocitySystem::AIR_FRICTION;
+        const float travel = 0.25f;
+        const float kept = travel * MobMovementFrictionSystem::factor(1.0f, 1.0f, 1.0f);
         require(observations.mFinishedBeforeFirstContact == 2 && observations.mContacts.size() == 2,
                 "normal push missed a pusher that crossed chunks or fired before the move pass finished");
         const auto &contact = observations.mContacts.back();
@@ -1057,7 +1059,7 @@ namespace {
         const float gap = pusher.getPosition().x - receiver.getPosition().x;
         const float impulse = std::sqrt(gap) * 0.05f;
         const auto motion = receiver.getMotion();
-        require(contact.mMotion == motion && std::fabs(motion.x - (travel - impulse)) < 0.00001f
+        require(contact.mMotion == motion && std::fabs(motion.x - (kept - impulse)) < 0.00001f
                         && motion.z == 0.0f,
                 "normal push did not add its horizontal impulse to the finalized velocity");
     }
@@ -1173,7 +1175,7 @@ namespace {
                         && std::fabs(right.getMotion().x - 0.0375f) < 0.000001f
                         && std::fabs(left.getMotion().z + 0.01875f) < 0.000001f
                         && std::fabs(right.getMotion().z - 0.01875f) < 0.000001f
-                        && left.getMotion().y == 0.25f * PreMoveTravelVelocitySystem::AIR_FRICTION
+                        && left.getMotion().y == 0.25f * MobMovementFrictionSystem::verticalDrag(true, false, 1.0f)
                         && right.getMotion().y == 0.0f,
                 "the reverse pair did not add its own candidate-scaled horizontal impulse");
     }
@@ -1548,7 +1550,7 @@ namespace {
                         "another mob ran a control before all goals finished");
             const auto position = mob.getPosition();
             mob.getMoveControl().setWantedPosition(Vector3f(position.x + 0.1f, position.y, position.z), 1.0f);
-            mob.getJumpControl().jump(0.3f);
+            mob.getJumpControl().jump();
             if (mAction)
                 mAction(owner, mob);
         }
@@ -1634,7 +1636,7 @@ namespace {
                                           MobPhase::Goals, MobPhase::Goals},
                     "managed mob goals ran before the finalized movement and push phase");
             require(first.getPosition().x == 2.0f && second.getPosition().x == 2.3f
-                            && first.getMotion().y > 0.0f && second.getMotion().y > 0.0f,
+                            && first.isJumping() && second.isJumping(),
                     "controls changed the previous phase's displacement or skipped the jump request");
             require(first.getRotation().y == 0.0f && !first.getMoveControl().hasWanted(),
                     "body control ran before move control cleared its reached destination");
@@ -1672,7 +1674,7 @@ namespace {
                 "move control lost its component during a synchronous level transfer");
         require(mob.getMoveControl().isMoving() && mob.getMotion().x > 0.0f,
                 "transfer interrupted the in-progress move control");
-        require(mob.getMotion().y == 0.0f && !mob.getFlags().get(ActorFlag::Moving),
+        require(!mob.isJumping() && !mob.getFlags().get(ActorFlag::Moving),
                 "a transferred mob still ran jump control or moving-flag sync in its old request");
     }
 
@@ -1698,12 +1700,12 @@ namespace {
         auto &mob = static_cast<MobWithoutGoals &>(ActorLevelRegistryProbe::addActor(owner, std::move(actor)));
         ServerActor *target = owner.spawnActor(level, "minecraft:pig", Vector3f(8.0f, 100.0f, 0.5f));
         require(target != nullptr && mob.setTarget(owner, target->getRuntimeId()), "the target fixture did not start");
-        mob.getJumpControl().jump(0.3f);
+        mob.getJumpControl().jump();
 
         owner.tickActors();
 
         require(!mob.getLevelEntity().all_of<GoalSelectorComponent>(), "the fixture created a goal selector");
-        require(mob.mTargetChecks == 1 && mob.getMotion().y > 0.0f,
+        require(mob.mTargetChecks == 1 && mob.isJumping(),
                 "a queued mob without goals skipped target sync or jump control");
     }
 
@@ -1771,12 +1773,12 @@ namespace {
             require(goals == expected, "AI requests changed the actor order or survived an invalidated membership");
             if (mutation == Mutation::MoveLevel) {
                 require(victim.getLevelEntity() == before && before.registry() == &moved.getActorRegistry()
-                                && victim.getMotion().y > 0.0f,
+                                && victim.isJumping(),
                         "moving a level cancelled the requests of its transferred registry");
             } else if (mutation == Mutation::Remove) {
                 require(owner.getActor(victimId) == nullptr, "the goal callback did not remove the actor");
             } else {
-                require(victim.getMotion().y == 0.0f, "an invalidated AI request still ran jump control");
+                require(!victim.isJumping(), "an invalidated AI request still ran jump control");
                 if (mutation == Mutation::Extract)
                     require(!extracted.empty() && victim.getLevelEntity() == before,
                             "the ownership fixture did not retain the extracted actor's level membership");
@@ -1792,6 +1794,7 @@ namespace {
         AiOrderMob mob(83, phases, 0);
         mob.setPosition(Vector3f(2.0f, 100.0f, 0.5f));
         mob.moveToLevel(owner.getWorlds().getDefault().getOverworld());
+        mob.setOnGround(true);
 
         mob.tick(owner);
         require(phases == std::vector{MobPhase::Goals, MobPhase::Movement} && mob.getPosition().y > 100.0f

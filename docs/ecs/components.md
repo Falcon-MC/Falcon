@@ -505,9 +505,9 @@ Matches Falcon state:
 | `LavaTravelFlagComponent` | travel | flag: lava travel this tick [N] | the pipeline's `LiquidTravelFlagComponent::lava` | split from `LiquidTravelFlagComponent` |
 | `LiquidTravelFlagComponent` | travel | flag: liquid travel this tick [N] | `PlayerMovementRegistry` pool (its lava bit is `LavaTravelFlagComponent`) | same name, not in the registry |
 | `MaxAutoStepComponent` | travel | step height [N] | `PhysicsComponent::mStepHeight` | to create |
-| `MobIsJumpingFlagComponent` | travel | flag: jumping [N] | `JumpControl` | to create |
-| `MobJumpComponent` | travel | jump state of a mob [N] | `JumpControl`, `MobActor::mRolledJumpStrength` | to create |
-| `MobTravelComponent` | travel | travel inputs of a mob [N] | `ActorMovementSystem` | to create |
+| `MobIsJumpingFlagComponent` | travel | flag: a jump was asked for the next travel [C] | `MobIsJumpingFlagComponent` | same name |
+| `MobJumpComponent` | travel | jump state of a mob: the position of its last jump, the delay before the next [C] | `MobJumpComponent` (`mNoJumpDelay`) | same name |
+| `MobTravelComponent` | travel | travel inputs of a mob: the wish relative to its yaw, the speed of its medium, the position before the move, the friction under it [C] | `MobTravel`, local to the travel (`MobTravelSystem`) | to create |
 | `MoveRequestComponent` | travel | per tick: the move asked this tick; removed at the end of the tick [C] | `ActorMovementSystem` | to create |
 | `MoveTowardsClosestSpaceFlagComponent` | travel | per tick: pushed to the closest free space; removed at the end of the tick [C] | `MoveTowardsClosestSpaceSystem` | to create |
 | `MovementAttributesComponent` | travel | movement speeds taken from the attributes [N] | `MobActor::mRolledMovementSpeed` | to create |

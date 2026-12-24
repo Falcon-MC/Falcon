@@ -101,7 +101,7 @@ state into it.
   `ActorRotationComponent`, `ActorUniqueIDComponent`, `AgeableComponent`, `AttributesComponent`, `BodyControlComponent`,
   `BreathableComponent`, `BreedableComponent`, `DimensionTypeComponent`, `FallDistanceComponent`,
   `JumpControlComponent`, `LocalMoveVelocityComponent`, `LookControlComponent`, `MobBodyRotationComponent`,
-  `MobEffectsComponent`, `MobHurtTimeComponent`, `MountTamingComponent`, `MoveControlComponent`,
+  `MobEffectsComponent`, `MobHurtTimeComponent`, `MobJumpComponent`, `MountTamingComponent`, `MoveControlComponent`,
   `MovementSpeedComponent`, `NavigationComponent`,
   `PortalCooldownDurationComponent`, `ProjectileComponent`, `RuntimeIDComponent`, `SitComponent`,
   `StateVectorComponent`, `TagsComponent<IDType<LevelTagSetIDType>>`, which the classes reach through a cached pointer).

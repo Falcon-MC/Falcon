@@ -1,0 +1,165 @@
+#include "Network/ServerNetworkHandler.h"
+#include "World/Actor/Definition/EntityDefinitions.h"
+#include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Movement/MobTravelSystem.h"
+#include "World/Level/Chunk/LevelChunk.h"
+#include "World/Level/Level.h"
+#include "World/Level/World.h"
+
+#include <cmath>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+
+namespace {
+    void require(bool condition, const std::string &message) {
+        if (!condition)
+            throw std::runtime_error(message);
+    }
+
+    void approx(float actual, float expected, const std::string &message) {
+        require(std::fabs(actual - expected) < 1.0e-4f,
+                message + ": " + std::to_string(actual) + " instead of " + std::to_string(expected));
+    }
+
+    struct Arena {
+        ServerNetworkHandler mOwner{"Mob travel", "", 1};
+        Level &mLevel = mOwner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
+
+        Arena() {
+            for (int32_t x = -1; x <= 1; x++) {
+                for (int32_t z = -1; z <= 1; z++)
+                    mLevel.insertChunk(LevelChunk(x, z)).setPopulated(true);
+            }
+            fill(63, 63, "minecraft:stone");
+        }
+
+        void fill(int32_t minY, int32_t maxY, const char *block) {
+            for (int32_t x = -4; x <= 4; x++) {
+                for (int32_t y = minY; y <= maxY; y++) {
+                    for (int32_t z = -4; z <= 4; z++)
+                        mLevel.setBlockState(x, y, z, BlockState(block));
+                }
+            }
+        }
+
+        MobActor &standing(const char *identifier) {
+            MobActor *mob = dynamic_cast<MobActor *>(mOwner.spawnActor(mLevel, identifier, Vector3f(0.5f, 64.0f, 0.5f)));
+            require(mob != nullptr, std::string(identifier) + " did not spawn");
+            mob->startDefinition(mOwner);
+            mob->setRotation(Vector3f(0.0f, 0.0f, 0.0f));
+            mob->setMotion(Vector3f(0.0f, 0.0f, 0.0f));
+            mob->setOnGround(true);
+            return *mob;
+        }
+    };
+
+    // yaw 0 faces +z; a positive side goes to the left of it
+    void turnsTheWishByTheYaw() {
+        Vector3f motion;
+        MobTravelSystem::moveRelative(motion, Vector3f(0.0f, 0.0f, 1.0f), 0.1f, 0.0f);
+        approx(motion.z, 0.1f, "forward at yaw 0");
+        MobTravelSystem::moveRelative(motion, Vector3f(1.0f, 0.0f, 0.0f), 0.1f, 0.0f);
+        approx(motion.x, 0.1f, "left at yaw 0");
+
+        motion = Vector3f();
+        MobTravelSystem::moveRelative(motion, Vector3f(0.0f, 0.0f, 1.0f), 0.1f, 90.0f);
+        approx(motion.x, -0.1f, "forward at yaw 90");
+        approx(motion.z, 0.0f, "no drift at yaw 90");
+
+        // a wish longer than 1 only gives the direction, a tiny one nothing
+        motion = Vector3f();
+        MobTravelSystem::moveRelative(motion, Vector3f(0.0f, 4.0f, 3.0f), 0.1f, 0.0f);
+        approx(motion.y, 0.08f, "the rise of a long wish");
+        approx(motion.z, 0.06f, "the advance of a long wish");
+        motion = Vector3f();
+        MobTravelSystem::moveRelative(motion, Vector3f(0.0f, 0.0f, 0.009f), 1.0f, 0.0f);
+        require(motion == Vector3f(), "a tiny wish moved the mob");
+    }
+
+    // 0.98 x 0.25 x 0.25 a tick, 0.6 x 0.91 of it kept after the move
+    void walksAtTheAskedSpeed() {
+        Arena arena;
+        MobActor &cow = arena.standing("minecraft:cow");
+        cow.setTravelSpeed(0.25f);
+        cow.tickMovement(arena.mOwner);
+        approx(cow.getPosition().z, 0.56125f, "the first step");
+        approx(cow.getMotion().z, 0.0334425f, "the speed the ground leaves");
+        approx(cow.getMotion().y, -0.0784f, "gravity after the move");
+        approx(cow.getLocalMoveVelocity().z, 0.245f, "the wish after one tick");
+
+        float before = cow.getPosition().z;
+        for (int32_t tick = 0; tick < 15; tick++) {
+            before = cow.getPosition().z;
+            cow.setTravelSpeed(0.25f);
+            cow.tickMovement(arena.mOwner);
+        }
+        approx(cow.getPosition().z - before, 0.06125f / 0.454f, "the settled step");
+    }
+
+    void slowsOnSoulSand() {
+        Arena arena;
+        MobActor &cow = arena.standing("minecraft:cow");
+        cow.setTravelSpeed(0.25f);
+        approx(MobTravelSystem::groundSpeed(arena.mLevel, cow), 0.25f, "the speed on stone");
+        arena.fill(63, 63, "minecraft:soul_sand");
+        approx(MobTravelSystem::groundSpeed(arena.mLevel, cow), 0.25f * 0.543991f, "the speed on soul sand");
+    }
+
+    void jumpsFromTheGround() {
+        Arena arena;
+        MobActor &cow = arena.standing("minecraft:cow");
+        cow.getJumpControl().jump();
+        cow.getJumpControl().tick(arena.mOwner, cow);
+        require(cow.isJumping() && cow.getMotion().y == 0.0f, "the control jumped by itself");
+        cow.tickMovement(arena.mOwner);
+        approx(cow.getPosition().y, 64.42f, "the height of the first jump tick");
+        approx(cow.getMotion().y, 0.3332f, "the speed after the first jump tick");
+
+        cow.getJumpControl().jump();
+        cow.getJumpControl().tick(arena.mOwner, cow);
+        cow.tickMovement(arena.mOwner);
+        approx(cow.getPosition().y, 64.7532f, "a second jump asked in the air");
+
+        arena.fill(63, 63, "minecraft:honey_block");
+        MobActor &stuck = arena.standing("minecraft:cow");
+        stuck.getJumpControl().jump();
+        stuck.getJumpControl().tick(arena.mOwner, stuck);
+        stuck.tickMovement(arena.mOwner);
+        approx(stuck.getPosition().y, 64.252f, "a jump from honey");
+    }
+
+    // 0.8 kept and 0.02 pulled a tick: 0.1 at the end; asking to jump lifts by 0.04
+    void sinksAndFloatsInWater() {
+        Arena arena;
+        arena.fill(40, 70, "minecraft:water");
+        MobActor &cow = arena.standing("minecraft:cow");
+        cow.setOnGround(false);
+        for (int32_t tick = 0; tick < 50; tick++)
+            cow.tickMovement(arena.mOwner);
+        approx(cow.getMotion().y, -0.1f, "the sinking speed");
+
+        for (int32_t tick = 0; tick < 50; tick++) {
+            cow.getJumpControl().jump();
+            cow.getJumpControl().tick(arena.mOwner, cow);
+            cow.tickMovement(arena.mOwner);
+        }
+        approx(cow.getMotion().y, 0.06f, "the rising speed after the drag");
+    }
+}
+
+int main() {
+    try {
+        EntityDefinitions::initialize();
+        turnsTheWishByTheYaw();
+        walksAtTheAskedSpeed();
+        slowsOnSoulSand();
+        jumpsFromTheGround();
+        sinksAndFloatsInWater();
+    } catch (const std::exception &error) {
+        std::clog << "Mob travel regression failed: " << error.what() << '\n';
+        return 1;
+    }
+    std::cout << "mob travel checks passed\n";
+    return 0;
+}

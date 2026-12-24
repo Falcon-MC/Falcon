@@ -16,5 +16,11 @@ public:
 
     static constexpr float SIZE_HOP_BONUS = 0.1f;
 
+    PhysicsComponent getPhysics() const override {
+        PhysicsComponent physics = AbstractSlimeActor::getPhysics();
+        physics.mIgnoresLava = true;
+        return physics;
+    }
+
     const LootTable *getLootTable() const override;
 };
