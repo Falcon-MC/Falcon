@@ -190,6 +190,8 @@ public:
 
     double getMillisecondsPerTick() const;
 
+    double getLastTickMilliseconds() const;
+
     Profiler &getProfiler() {
         return mProfiler;
     }
