@@ -546,7 +546,10 @@ void MovementHandler::handlePlayerAuthInput(ServerNetworkHandler &owner, const N
     if (packet.hasInputFlag((int32_t) PlayerAuthInputData::StopSneaking))
         sneaking = false;
     std::optional<PlayerAuthInputPacket> adjustedPose;
-    if (sneaking != wasSneaking && !allowPlayerState(before.mPlayerToggleSneak, player, sneaking, sneakPressed)) {
+    // movement (2) or sneaking (5) locked
+    const bool sneakLocked = sneaking && (player.isInputLocked(2) || player.isInputLocked(5));
+    if (sneaking != wasSneaking
+        && (sneakLocked || !allowPlayerState(before.mPlayerToggleSneak, player, sneaking, sneakPressed))) {
         adjustedPose = packet;
         std::erase_if(adjustedPose->mInputData, [](int32_t flag) {
             return flag == (int32_t) PlayerAuthInputData::Sneaking || flag == (int32_t) PlayerAuthInputData::SneakDown

@@ -10,6 +10,10 @@ public:
 
     bool canSurvive(Level &level, const Vector3i &position, const BlockState &state) const override;
 
+    // one more block on top, up to a height that depends on where it stands
+    bool onFertilizedBy(ServerNetworkHandler &owner, Level &level, const Vector3i &position, const BlockState &state,
+                        ServerPlayer *player, bool rapid) const override;
+
     void onRandomTick(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                       const BlockState &state) const override;
 
@@ -23,5 +27,6 @@ public:
 private:
     static int32_t countStalkBelow(Level &level, const Vector3i &position);
 
-    static void grow(Level &level, const Vector3i &position, const BlockState &state, int32_t height);
+    static bool grow(Level &level, const Vector3i &position, const BlockState &state, int32_t height,
+                     ServerPlayer *player = nullptr);
 };

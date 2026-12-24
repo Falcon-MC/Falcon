@@ -27,6 +27,7 @@
 #include "Server/Commands/GameModeCommand.h"
 #include "Server/Commands/GameRuleCommand.h"
 #include "Server/Commands/GiveCommand.h"
+#include "Server/Commands/ControlSchemeCommand.h"
 #include "Server/Commands/HudCommand.h"
 #include "Server/Commands/InputPermissionCommand.h"
 #include "Server/Commands/KickCommand.h"
@@ -389,6 +390,7 @@ void ServerNetworkHandler::_registerCommands() {
     mCommands.registerCommand(std::make_shared<DeopCommand>(*this));
     mCommands.registerCommand(std::make_shared<GiveCommand>(*this));
     mCommands.registerCommand(std::make_shared<HudCommand>(*this));
+    mCommands.registerCommand(std::make_shared<ControlSchemeCommand>(*this));
     mCommands.registerCommand(std::make_shared<InputPermissionCommand>(*this));
     mCommands.registerCommand(std::make_shared<ReplaceItemCommand>(*this));
     mCommands.registerCommand(std::make_shared<EnchantCommand>(*this));

@@ -21,6 +21,10 @@ public:
     std::vector<Vector3i> getAffectedBlocks(Level &level, const Vector3i &position,
                                             const BlockState &state) const override;
 
+    // a tall flower drops another one, the grasses take nothing
+    bool onFertilizedBy(ServerNetworkHandler &owner, Level &level, const Vector3i &position, const BlockState &state,
+                        ServerPlayer *player, bool rapid) const override;
+
     bool getDrops(const BlockState &state, const ItemStack &tool, int32_t fortuneLevel,
                   std::vector<BlockDrop> &drops) const override;
 };
