@@ -8,6 +8,7 @@
 #include "Falcon/Plugin/PluginContentRegistry.h"
 
 #include <atomic>
+#include <mutex>
 #include <string>
 #include <unordered_set>
 
@@ -53,7 +54,10 @@ Block VanillaBlocks::fromData(const BlockData &data) {
     const Tag *defaultStates = registry.getDefaultStates(identifier);
 
     if (defaultStates == nullptr) {
+        // mutex: reached from the chunk workers too
+        static std::mutex warnedMutex;
         static std::unordered_set<std::string> warnedIdentifiers;
+        std::lock_guard<std::mutex> lock(warnedMutex);
         if (warnedIdentifiers.insert(identifier).second)
             LOG_WARN(LogAreaID::Server, "Block palette has no default states for %s", identifier.c_str());
     }
