@@ -58,6 +58,7 @@
 class ActorDamageSource;
 class CameraInstructionPacket;
 struct BrushEffectsCooldownComponent;
+struct FallFlyTicksComponent;
 struct ScanForDolphinTimerComponent;
 enum class MovementEffectType : int32_t;
 class SharedPacket;
@@ -108,6 +109,13 @@ public:
     bool hasMovementEffect(MovementEffectType type, int64_t inputTick) const;
 
     ScanForDolphinTimerComponent &getDolphinScan();
+
+    FallFlyTicksComponent &getFallFlyTicks();
+
+    // the server tick the glide began on: the one given, the first time it is asked during a glide
+    int64_t trackGlideStart(int64_t currentTick);
+
+    void endGlide();
 
     const char *getIdentifier() const override {
         return "minecraft:player";

@@ -3,6 +3,8 @@
 #include "World/Actor/Player/PlayerInventoryComponent.h"
 #include "World/Actor/Component/BrushEffectsCooldownComponent.h"
 #include "World/Actor/Component/DepenetrationComponent.h"
+#include "World/Actor/Component/ElytraFlightTimeTicksComponent.h"
+#include "World/Actor/Component/FallFlyTicksComponent.h"
 #include "World/Actor/Component/GainedRaidOmenAtPositionComponent.h"
 #include "World/Actor/Component/MovementEffectsComponent.h"
 #include "World/Actor/Component/PlayerFlagComponents.h"
@@ -340,6 +342,8 @@ void ServerPlayer::_copyComponentsTo(entt::handle destination) const {
     destination.emplace<WardenSpawnTrackerComponent>(*mWardenTracker);
     destination.emplace<MovementEffectsComponent>(source.get<MovementEffectsComponent>());
     destination.emplace<ScanForDolphinTimerComponent>(source.get<ScanForDolphinTimerComponent>());
+    destination.emplace<FallFlyTicksComponent>(source.get<FallFlyTicksComponent>());
+    copyOptional<ElytraFlightTimeTicksComponent>(source, destination);
     copyOptional<BrushEffectsCooldownComponent>(source, destination);
     copyOptional<GainedRaidOmenAtPositionComponent>(source, destination);
     copyOptional<TimerComponent>(source, destination);
@@ -385,6 +389,7 @@ ServerPlayer::ServerPlayer(const NetworkIdentifier &id, uint64_t runtimeId, Pack
     entity.emplace<WardenSpawnTrackerComponent>();
     entity.emplace<MovementEffectsComponent>();
     entity.emplace<ScanForDolphinTimerComponent>();
+    entity.emplace<FallFlyTicksComponent>();
     ServerPlayer::_bindComponents();
     _updatePortalTimers();
     getEffects().setEventCallback([this](const MobEffectInstance &effect, MobEffectEvent event) {
@@ -990,6 +995,18 @@ bool ServerPlayer::hasMovementEffect(MovementEffectType type, int64_t inputTick)
 
 ScanForDolphinTimerComponent &ServerPlayer::getDolphinScan() {
     return _entity().get<ScanForDolphinTimerComponent>();
+}
+
+FallFlyTicksComponent &ServerPlayer::getFallFlyTicks() {
+    return _entity().get<FallFlyTicksComponent>();
+}
+
+int64_t ServerPlayer::trackGlideStart(int64_t currentTick) {
+    return _entity().get_or_emplace<ElytraFlightTimeTicksComponent>(currentTick).mStartTick;
+}
+
+void ServerPlayer::endGlide() {
+    _entity().remove<ElytraFlightTimeTicksComponent>();
 }
 
 void ServerPlayer::syncEffects() {

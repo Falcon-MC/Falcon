@@ -1,3 +1,4 @@
+#include "World/Actor/Component/FallFlyTicksComponent.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/Passive/CowActor.h"
 #include "World/Actor/Movement/ActorMovementSystem.h"
@@ -30,6 +31,7 @@
 #include "World/Level/Block/Systems/LiquidBlocksFetch.h"
 #include "World/Item/ItemEnchantments.h"
 #include "World/Item/ElytraItem.h"
+#include "Protocol/Packets/MovementEffectPacket.h"
 #include "Protocol/Packets/PlayerAuthInputPacket.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "Core/Debug/BedrockLog.h"
@@ -2009,6 +2011,29 @@ namespace {
         require(gliding->getSimulatedVelocity().z < 0.01f, "Persistent gliding fell back to air walking");
         step(*gliding, {(int32_t) PlayerAuthInputData::StopGliding});
         require(gliding->getSimulatedVelocity().y < -0.1f, "StopGliding did not restore gravity");
+
+        auto boosted = makePlayer(false);
+        boosted->getInventory().setArmor(PlayerInventory::ARMOR_TORSO,
+                                         owner.createItemStack(ElytraItem::IDENTIFIER, 1));
+        // the steps all carry client tick 1
+        boosted->startMovementEffect(owner, MovementEffectType::GlideBoost, 1, 0);
+        step(*boosted, {(int32_t) PlayerAuthInputData::StartGliding});
+        close(boosted->getSimulatedVelocity().z, 0.842391f, "A rocket did not carry the glider");
+        close(boosted->getSimulatedVelocity().y, -0.00882f, "A rocket did not hold the glider's height");
+        require(!boosted->hasMovementEffect(MovementEffectType::GlideBoost, 2), "A rocket carried on after its time");
+
+        auto lifted = makePlayer(false);
+        lifted->getInventory().setArmor(PlayerInventory::ARMOR_TORSO,
+                                        owner.createItemStack(ElytraItem::IDENTIFIER, 1));
+        lifted->setGameType((int32_t) GameType::Creative);
+        lifted->getFallFlyTicks().mTicks = 10;
+        const std::vector<int32_t> liftFlags = {(int32_t) PlayerAuthInputData::StartGliding,
+                                                (int32_t) PlayerAuthInputData::Jumping};
+        step(*lifted, liftFlags);
+        close(lifted->getSimulatedVelocity().y, -0.01764f, "A creative glider was lifted too early");
+        lifted->setSimulatedVelocity(Vector3f(0, 0, 0));
+        step(*lifted, liftFlags);
+        close(lifted->getSimulatedVelocity().y, 0.0784f, "The jump key did not lift a creative glider");
 
         auto initial = makePlayer(false);
         initial->clearSimulatedVelocity();

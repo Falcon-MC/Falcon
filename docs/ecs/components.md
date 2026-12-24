@@ -495,9 +495,9 @@ Matches Falcon state:
 | `CanStandOnPowderSnowFromEquipmentComponent` | travel | walks on powder snow thanks to leather boots; written when the armor changes [C] | `Actor::canStandOnPowderSnow` overrides | not needed: the boots are looked at in the same place |
 | `CurrentlyStandingOnBlockComponent` | travel | the block under the feet, only read by the step sounds [C] | `ServerPlayer::mSupportingBlock` serves another purpose | to create with the step sounds: Falcon sends none, and whether the client plays them alone is not known |
 | `DiscardFrictionFlagComponent` | travel | flag: the ground's friction is left out, as in the air: `behavior.jump_around_target` sets it for its jump [C] |  | same name |
-| `ElytraFlightTimeTicksComponent` | travel | ticks of elytra flight [N] | `ElytraItem::tickGliding` | to create |
+| `ElytraFlightTimeTicksComponent` | travel | the tick a player's glide began on: the sculk sensors hear it every tenth tick from there [C] | on a gliding player; `ElytraItem::tickGliding` also wears the elytra by it | same name |
 | `FrictionModifierOverrideComponent` | travel | per tick: a friction modifier in place of the attribute's, set by the player's movement; removed at the end of the tick [C] | `PhysicsComponent::mFrictionModifier` | not needed: no mob gets one; its value for a player was not read |
-| `GlidingTravelFlagComponent` | travel | flag: gliding travel this tick [N] | `GlideMoveSystem` | to create |
+| `GlidingTravelFlagComponent` | travel | flag: gliding travel this tick: the pass that moves the actor [C] | `MovementAbilitiesComponent::gliding`, `GlideMoveSystem` | not needed: a branch of the travel |
 | `GroundTravelFlagComponent` | travel | flag: ground travel this tick: the pass that moves the actor [C] | `MobTravel::mGrounded` for mobs, `GroundTravelSystem` for players | not needed: a branch of the travel |
 | `ImmuneToLavaDragComponent` | travel | flag: lava does not slow it: the magma cube [C] | `PhysicsComponent::mIgnoresLava` | not needed: the class answers |
 | `InsideBubbleColumnBlockComponent` | travel | per tick: in a bubble column; removed at the end of the tick [C] | `BubbleColumnMovementSystem` | not needed: asked and answered in the same function |
@@ -562,7 +562,7 @@ Nothing in Falcon yet:
   - `CanAlwaysAutoStepFlagComponent`: flag: steps up without standing: an actor that floats and has `can_auto_step_from_liquid` (horses, sulfur cubes) [C]. Not needed: the travel works it out where it moves the actor.
   - `CanStandOnBrittleIceComponent`: `minecraft:can_stand_on_brittle_ice` [J]. Not needed: `BrittleIceBlock` reads the definition.
   - `ClimbingLadderBlockComponent`: the ladder being climbed, only read by the step sounds and the camera [C]. To create with the step sounds, which Falcon does not send.
-  - `FallFlyTicksComponent`: ticks of gliding [N]. To create.
+  - `FallFlyTicksComponent`: the ticks a glide has lasted, 0 off it: from the eleventh on, the jump key lifts a creative player and stops the glide of the others; it also times the wear of the elytra [C]. Same name; the wear follows `ElytraFlightTimeTicksComponent`, which goes on without the movement simulation.
   - `FlopVelocityFactorComponent`: how high and how far a water animal throws itself on land: 0.5 and 0.2, a tadpole 0.8 and 0.1 [C]. Not needed: `MobFlop`.
   - `HasAutoSteppedComponent`: flag: a step was climbed: the move goes out to every viewer at once [C]. Same name.
   - `IsNearDolphinsFlagComponent`: flag: the search found a dolphin; the boost starts and the flag goes in the same tick [C]. Not needed: `DolphinBoostSystem` starts the boost where it finds it.
