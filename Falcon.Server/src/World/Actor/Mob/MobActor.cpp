@@ -11,6 +11,7 @@
 #include "World/Actor/AI/Control/BodyControl.h"
 #include "World/Actor/AI/Goal/BehaviorGoals.h"
 #include "World/Actor/Component/ActorDataJumpDurationComponent.h"
+#include "World/Actor/Component/AngryComponent.h"
 #include "World/Actor/Component/BribeableComponent.h"
 #include "World/Actor/Component/GeneticsComponent.h"
 #include "World/Actor/Component/GiveableComponent.h"
@@ -496,7 +497,7 @@ void MobActor::tick(ServerNetworkHandler &owner) {
     _tickFlopping(owner);
     _tickShaking(owner);
     _tickCelebration(owner);
-    mAnger.tick(owner, *this);
+    MobAnger::tick(owner, *this);
     mAngerLevel.tick(owner, *this);
     mDefinitionState->mAmbientSounds.tick(owner, *this);
     MobEffectAura{}.tick(owner, *this);
@@ -1196,6 +1197,8 @@ void MobActor::_copyComponentsTo(entt::handle destination) const {
         destination.emplace<GrowsCropComponent>(*mGrowsCrop);
     if (const auto *bribe = source.try_get<BribeableComponent>())
         destination.emplace<BribeableComponent>(*bribe);
+    if (const auto *angry = source.try_get<AngryComponent>())
+        destination.emplace<AngryComponent>(*angry);
     if (const auto *giveable = source.try_get<GiveableComponent>())
         destination.emplace<GiveableComponent>(*giveable);
     if (const auto *trust = source.try_get<TrustComponent>())
@@ -3834,7 +3837,6 @@ void MobActor::onDamaged(ServerNetworkHandler &owner, Actor *attacker) {
     mLastHurtBy = attacker != nullptr && attacker != this ? attacker->getRuntimeId() : 0;
     mHurtCount++;
     mAdmiration.abort(owner, *this);
-    mAnger.onHurt(owner, *this, attacker != this ? attacker : nullptr);
     mDweller.onHurt(owner, *this, attacker != this ? attacker : nullptr);
 
     Actor *other = attacker != this ? attacker : nullptr;

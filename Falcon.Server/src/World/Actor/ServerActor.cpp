@@ -361,7 +361,7 @@ bool ServerActor::hurt(ServerNetworkHandler &owner, float amount, const ActorDam
     if (source != nullptr)
         source->recordAttacked(getRuntimeId(), owner.getCurrentTick());
     else if (auto *mobAttacker = dynamic_cast<MobActor *>(attacker); mobAttacker != nullptr && mobAttacker != this)
-        mobAttacker->setLastHurtMob(getRuntimeId());
+        mobAttacker->setLastHurtMob(getRuntimeId(), owner.getCurrentTick());
 
     const bool cooling = getNoDamageTicks() > 0 && !DamageCause::ignoresHurtTime(damageSource);
 

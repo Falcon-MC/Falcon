@@ -35,7 +35,8 @@ public:
         Ageable, Breedable, IsBaby, LookedAt, Variant, MarkVariant, SkinId, SpawnEntity,
         Rideable, EffectAura, Teleport, Heartbeat, AmbientSoundInterval, BandwidthOptimization,
         ItemControllable, InputGroundControlled, FreeCameraControlled, UnderwaterMovement,
-        FlyingSpeed, ControlledByPlayer, CanPowerJump, DashAction, OnEquipmentChanged, Trail, Scale, Despawn, Count
+        FlyingSpeed, ControlledByPlayer, CanPowerJump, DashAction, OnEquipmentChanged, Trail, Scale, Despawn, Angry,
+        Count
     };
 
     struct NumericValue {
@@ -377,6 +378,27 @@ public:
         bool mRemovesChildren = false;
     };
 
+    struct Angry {
+        // both in seconds, a negative duration has no end
+        int32_t mDuration = 25;
+        int32_t mDurationDelta = 0;
+        int32_t mBroadcastRange = 20;
+        bool mBroadcasts = false;
+        bool mBroadcastsOnAttack = false;
+        bool mBroadcastsWhenAttacked = false;
+        bool mBroadcastsWhenDying = true;
+        // families; empty for the mob's own type
+        std::vector<std::string> mBroadcastTargets;
+        // asked of the target
+        std::shared_ptr<const EntityFilter::Group> mFilter;
+        // asked of each mob called, the angry one as its other
+        std::shared_ptr<const EntityFilter::Group> mBroadcastFilter;
+        const json::Value *mCalmEvent = nullptr;
+        std::string mSound;
+        float mMinimumSoundSeconds = 0.0f;
+        float mMaximumSoundSeconds = 0.0f;
+    };
+
     struct BandwidthSettings {
         struct Rule {
             BandwidthOptimization::Values mValues;
@@ -421,7 +443,7 @@ public:
                      std::shared_ptr<const PushableByEntityPresets>, VariantValue, SpawnEntity,
                      std::shared_ptr<const Rideable>, EffectAura, Teleport, Heartbeat, AmbientSoundInterval,
                      BandwidthSettings, ItemControllable, FreeCameraControl, ControlledByPlayer, DashAction,
-                     OnEquipmentChanged, std::shared_ptr<const Trail>, Despawn> mFields;
+                     OnEquipmentChanged, std::shared_ptr<const Trail>, Despawn, std::shared_ptr<const Angry>> mFields;
     };
 
     using ComponentGroup = std::vector<Component>;

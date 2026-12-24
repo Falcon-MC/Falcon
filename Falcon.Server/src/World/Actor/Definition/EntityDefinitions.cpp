@@ -51,7 +51,7 @@ namespace {
                                       "minecraft:underwater_movement", "minecraft:flying_speed",
                                       "minecraft:behavior.controlled_by_player", "minecraft:can_power_jump",
                                       "minecraft:dash_action", "minecraft:on_equipment_changed",
-                                      "minecraft:trail", "minecraft:scale", "minecraft:despawn"};
+                                      "minecraft:trail", "minecraft:scale", "minecraft:despawn", "minecraft:angry"};
     static_assert(BUILTIN_NAMES.size() == (size_t) ComponentId::Count);
 
     struct ComponentIds {
@@ -486,6 +486,38 @@ namespace {
         return despawn;
     }
 
+    std::shared_ptr<const EntityDefinitions::Angry> compileAngry(const json::Value &data) {
+        // the older packs, and a few of the game's own files, write the names in camel case
+        const auto field = [&data](const char *name, const char *olderName) {
+            const auto *value = data.get(name);
+            return value != nullptr ? value : data.get(olderName);
+        };
+        auto angry = std::make_shared<EntityDefinitions::Angry>();
+        angry->mDuration = truncatedCount(data.get("duration"), angry->mDuration);
+        angry->mDurationDelta = truncatedCount(field("duration_delta", "durationDelta"), 0);
+        angry->mBroadcastRange = truncatedCount(field("broadcast_range", "broadcastRange"), angry->mBroadcastRange);
+        angry->mBroadcasts = boolean(field("broadcast_anger", "broadcastAnger"), false);
+        angry->mBroadcastsOnAttack = boolean(data.get("broadcast_anger_on_attack"), false);
+        angry->mBroadcastsWhenAttacked = boolean(data.get("broadcast_anger_on_being_attacked"), false);
+        angry->mBroadcastsWhenDying = boolean(field("broadcast_anger_when_dying", "broadcastAngerWhenDying"), true);
+        if (const auto *targets = data.get("broadcast_targets"); targets != nullptr && targets->isArray()) {
+            for (const auto &family: targets->mArray)
+                angry->mBroadcastTargets.push_back(family->string());
+        }
+        angry->mFilter = EntityFilter::compile(data.get("filters"));
+        angry->mBroadcastFilter = EntityFilter::compile(field("broadcast_filters", "broadcastFilters"));
+        angry->mCalmEvent = data.get("calm_event");
+        if (const auto *sound = field("angry_sound", "angrySound"))
+            angry->mSound = sound->string();
+        if (const auto *interval = field("sound_interval", "soundInterval")) {
+            const auto *least = interval->isObject() ? interval->get("range_min") : interval;
+            const auto *most = interval->isObject() ? interval->get("range_max") : interval;
+            angry->mMinimumSoundSeconds = number(least).value_or(0.0f);
+            angry->mMaximumSoundSeconds = number(most).value_or(angry->mMinimumSoundSeconds);
+        }
+        return angry;
+    }
+
     std::shared_ptr<const EntityDefinitions::Rideable> compileRideable(const json::Value &data) {
         auto rideable = std::make_shared<EntityDefinitions::Rideable>();
         if (const auto *mode = data.get("dismount_mode"))
@@ -616,6 +648,9 @@ namespace {
                 break;
             case ComponentId::Despawn:
                 result.mFields = compileDespawn(data);
+                break;
+            case ComponentId::Angry:
+                result.mFields = compileAngry(data);
                 break;
             case ComponentId::OnEquipmentChanged: {
                 auto &events = result.mFields.emplace<EntityDefinitions::OnEquipmentChanged>();

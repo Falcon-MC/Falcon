@@ -616,8 +616,13 @@ public:
         return mLastHurtMob;
     }
 
-    void setLastHurtMob(uint64_t runtimeId) {
+    int64_t getLastHurtMobTick() const {
+        return mLastHurtMobTick;
+    }
+
+    void setLastHurtMob(uint64_t runtimeId, int64_t tick) {
         mLastHurtMob = runtimeId;
+        mLastHurtMobTick = tick;
     }
 
     // unique id of the leader minecraft:behavior.follow_target_leader follows, 0 for none
@@ -719,10 +724,6 @@ public:
 
     const MobEconomy &getEconomy() const {
         return mEconomy;
-    }
-
-    MobAnger &getAnger() {
-        return mAnger;
     }
 
     MobAngerLevel &getAngerLevel() {
@@ -858,6 +859,7 @@ protected:
 private:
     friend class BandwidthOptimization;
     friend class MobAmbientSounds;
+    friend class MobAnger;
     friend class MobOffspring;
     friend class ServerNetworkHandler;
     friend class MobEffectAura;
@@ -1207,6 +1209,7 @@ private:
     int64_t mLastHurtTick = INT64_MIN / 2;
     uint64_t mLastHurtBy = 0;
     uint64_t mLastHurtMob = 0;
+    int64_t mLastHurtMobTick = INT64_MIN / 2;
     int64_t mTargetCaptainId = 0;
     ActorDamageSource mLastHurtSource;
     uint32_t mHurtCount = 0;
@@ -1233,7 +1236,6 @@ private:
     float mMovementModifier = 0.0f;
     float mSoulSpeedBonus = 0.0f;
     mutable float mRolledJumpStrength = -1.0f;
-    MobAnger mAnger;
     MobAngerLevel mAngerLevel;
     std::optional<Vector3i> mSuspectPosition;
     int64_t mSuspectTick = 0;

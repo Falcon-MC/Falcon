@@ -670,7 +670,7 @@ Matches Falcon state:
 | `AgeableComponent` | ai | `minecraft:ageable`: the age, negative while the mob grows, and whether a golden dandelion paused it [C] | `AgeableComponent` (`mAgeTicks`, which counts up, `mPaused`) | same name |
 | `AmbientSoundServerComponent` | ai | when the next ambient sound plays [N] | `MobDefinitionState::mAmbientSounds` (`MobAmbientSounds`) | to create |
 | `AngerLevelComponent` | ai | `minecraft:anger_level` [J] | `MobActor::mAngerLevel` (`MobAngerLevel`) | replace `MobAngerLevel` |
-| `AngryComponent` | ai | `minecraft:angry` [J] | `MobActor::mAnger` (`MobAnger`) | replace `MobAnger` |
+| `AngryComponent` | ai | `minecraft:angry`: the ticks of anger left, whether it already called the others, the tick of its next sound; the rest is copied from the definition [C] | `AngryComponent` (`mSource`, `mDuration`, `mHasBroadcast`, `mNextSoundTick`), run by `MobAnger` | same name |
 | `BarterComponent` | ai | `minecraft:barter` [J] | piglin bartering | to create |
 | `BreakBlocksComponent` | ai | `minecraft:break_blocks` [J] | `MobActor::mBreakableBlocks` | to create |
 | `BreakDoorAnnotationComponent` | ai | `minecraft:annotation.break_door` [J] | door goals | to create |

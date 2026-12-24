@@ -1996,6 +1996,20 @@ namespace {
         EntityDefinitions::loadPacks({});
     }
 
+    void traderLeadsItsLlamas(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &trader = arena.spawn("minecraft:wandering_trader", Vector3f(0.5f, 100.0f, 0.5f));
+        trader.tick(arena.mOwner);
+        int32_t led = 0;
+        for (const auto &entry: arena.mOwner.getActors()) {
+            const auto *llama = dynamic_cast<const MobActor *>(entry.second.get());
+            if (llama != nullptr && llama->getTypeId() == "minecraft:trader_llama"
+                && llama->getLeash().getHolderId() == trader.getUniqueId())
+                ++led;
+        }
+        require(led == 2, "the wandering trader does not lead two llamas");
+    }
+
     void drownedKnockback(const std::filesystem::path &directory) {
         Arena arena(directory);
         MobActor &drowned = arena.spawn("minecraft:drowned", Vector3f(0.5f, 100.0f, 0.5f));
@@ -2092,6 +2106,7 @@ int main() {
         changedAttributesAreOwed(directory);
         mobsWaitForTheirChunk(directory);
         entitySpawnCountdownFollowsTheActor(directory);
+        traderLeadsItsLlamas(directory);
         std::cout << "mob component checks passed\n";
     } catch (const std::exception &error) {
         std::cout << error.what() << '\n';
