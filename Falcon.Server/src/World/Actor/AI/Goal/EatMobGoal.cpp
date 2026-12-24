@@ -64,7 +64,6 @@ void EatMobGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
         _reset(owner, mob);
         return;
     }
-    mob.getLookControl().setLookAt(target->getPosition());
     if (mRemaining-- > 0)
         return;
 

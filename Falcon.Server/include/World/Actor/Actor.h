@@ -196,6 +196,12 @@ public:
             mBodyRotation->mBodyRot = rotation.y;
     }
 
+    // the yaw and the body stay
+    void setLookRotation(float pitch, float headYaw) {
+        mActorRotation->mRotationDegree.x = pitch;
+        mHeadRotation->mHeadRot = headYaw;
+    }
+
     // a mob's body yaw; the yaw of the other actors
     float getBodyRotation() const {
         return mBodyRotation != nullptr ? mBodyRotation->mBodyRot : mActorRotation->mRotationDegree.y;

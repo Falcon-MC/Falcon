@@ -702,7 +702,7 @@ Matches Falcon state:
 | `SitComponent` | ai | `minecraft:sittable` [J] | `MobTamingStateComponent::mSitting` | split from `MobTamingStateComponent` |
 | `SneezeComponent` | ai | panda sneeze [N] | `SneezeGoal` | to create |
 | `SpawnActorComponent` | ai | `minecraft:spawn_entity` [J] | `MobEntitySpawnerComponent` (`MobEntitySpawner`) | rename from `MobEntitySpawnerComponent` |
-| `SphericalLookControlComponent` | ai | look control of flying mobs [N] | `LookControl` | to create |
+| `SphericalLookControlComponent` | ai | `minecraft:spherical_look_control` [J], a beta component no vanilla mob has: turns the head along one arc | none: not read from packs | to create |
 | `SuspectTrackingComponent` | ai | warden suspects [N] | `MobActor::mSuspectPosition`, `mSuspectTick` | to create |
 | `TameableComponent` | ai | `minecraft:tameable` [J] | `MobTamingStateComponent` (the owner id goes to synched actor data) | split from `MobTamingStateComponent` |
 | `TargetNearbyComponent` | ai | `minecraft:target_nearby_sensor` [J] | the definition's `TargetNearbySensor` field, `MobActor::mTargetAcquired`, `mTargetEscaped` | to create |

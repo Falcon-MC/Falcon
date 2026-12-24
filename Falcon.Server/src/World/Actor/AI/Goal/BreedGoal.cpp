@@ -93,7 +93,7 @@ void BreedGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     if (partner == nullptr)
         return;
 
-    mob.getLookControl().setLookAt(partner->getPosition());
+    mob.getLookControl().setLookAt(*partner);
     if (mLoveTime % REPATH_INTERVAL == 0)
         mob.getNavigation().moveTo(partner->getPosition(), mSpeed);
 

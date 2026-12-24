@@ -6,6 +6,9 @@
 #include <cmath>
 
 namespace {
+    // degrees a tick, the default x_max_rotation and y_max_head_rotation
+    const float LOOK_RATE = 30.0f;
+
     Vector3i blockOf(const Vector3f &position) {
         return Vector3i((int32_t) std::floor(position.x), (int32_t) std::floor(position.y),
                         (int32_t) std::floor(position.z));
@@ -45,7 +48,7 @@ void OcelotAttackGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
         return;
 
     const Vector3f targetPosition = target->getPosition();
-    mob.getLookControl().setLookAt(targetPosition);
+    mob.getLookControl().setLookAt(*target, LOOK_RATE, LOOK_RATE);
 
     const float reach = mob.getSize().mWidth * mSettings.mReachMultiplier;
     const float reachSquared = reach * reach;

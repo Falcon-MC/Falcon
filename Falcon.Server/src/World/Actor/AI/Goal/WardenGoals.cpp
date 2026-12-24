@@ -255,7 +255,7 @@ void RoarGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
 
 void RoarGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     if (const Actor *target = owner.getEntity(mTargetId))
-        mob.getLookControl().setLookAt(eyesOf(*target));
+        mob.getLookControl().setLookAt(LookControl::headOf(*target));
 }
 
 // done roaring: the one it roared at becomes its target, angrier still
@@ -455,7 +455,7 @@ void SonicBoomGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
     const int64_t now = owner.getCurrentTick();
     mAttackTick = now + mSettings.mAttackDelayTicks;
     mEndTick = now + mSettings.mDurationTicks;
-    mob.getLookControl().setLookAt(eyesOf(*target));
+    mob.getLookControl().setLookAt(LookControl::headOf(*target));
     if (mSettings.mChargeSound != SILENT_SOUND && !mob.getFlags().get(ActorFlag::Silent))
         mob.playDefinitionSound(owner, mSettings.mChargeSound);
 }

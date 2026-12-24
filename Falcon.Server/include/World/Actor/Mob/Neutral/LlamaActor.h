@@ -20,6 +20,10 @@ public:
         return (float) MINIMUM_HEALTH;
     }
 
+    MobOffsets getOffsets() const override {
+        return ANIMAL_OFFSETS;
+    }
+
     float resolveMaxHealth(Difficulty difficulty) const override {
         (void) difficulty;
         return (float) randomRange(MINIMUM_HEALTH, MAXIMUM_HEALTH);

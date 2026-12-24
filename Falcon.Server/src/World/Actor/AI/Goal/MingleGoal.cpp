@@ -76,7 +76,6 @@ void MingleGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     }
 
     --mTicksLeft;
-    mob.getLookControl().setLookAt(partner->getPosition());
     if (mob.distanceSquaredTo(*partner) <= mSettings.mMingleDistance * mSettings.mMingleDistance) {
         mob.getNavigation().stop(mob);
         mRepathTicks = 0;

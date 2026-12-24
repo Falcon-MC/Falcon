@@ -15,4 +15,8 @@ public:
     float getDefaultMaxHealth() const override {
         return 30.0f;
     }
+
+    MobOffsets getOffsets() const override {
+        return ANIMAL_OFFSETS;
+    }
 };

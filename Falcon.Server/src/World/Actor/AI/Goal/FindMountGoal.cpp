@@ -5,6 +5,8 @@
 #include "Network/ServerNetworkHandler.h"
 
 namespace {
+    // degrees a tick
+    const float LOOK_RATE = 30.0f;
     const float MOUNT_DISTANCE_SQUARED = 4.0f;
     const int32_t REPATH_INTERVAL = 10;
 }
@@ -76,6 +78,7 @@ void FindMountGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     if (mount == nullptr)
         return;
 
+    mob.getLookControl().setLookAt(*mount, LOOK_RATE, LOOK_RATE);
     if (mob.distanceSquaredTo(*mount) <= MOUNT_DISTANCE_SQUARED) {
         if (!RideSystem::mount(owner, mob, *mount, false))
             ++mFailedAttempts;

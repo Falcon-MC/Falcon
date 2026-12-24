@@ -43,6 +43,7 @@
 #include "World/Actor/Mob/Component/MobDweller.h"
 #include "World/Actor/Mob/Component/MobEconomy.h"
 #include "World/Actor/Mob/MobEquipment.h"
+#include "World/Actor/Mob/MobOffsets.h"
 #include "World/Actor/Movement/PushableByEntity.h"
 #include "World/Actor/Movement/RideControlState.h"
 #include "World/Actor/Movement/RideControlSystem.h"
@@ -106,6 +107,15 @@ public:
     }
 
     ActorSize getSize() const override = 0;
+
+    virtual MobOffsets getOffsets() const {
+        return {};
+    }
+
+    // degrees per tick: how fast the head tilts when a goal gives no rate
+    virtual float getMaxHeadPitch() const {
+        return 40.0f;
+    }
 
     // minecraft:collision_box of the active groups
     ActorSize definitionSize(const ActorSize &fallback) const;

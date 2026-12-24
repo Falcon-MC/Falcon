@@ -31,13 +31,11 @@ bool BegGoal::canContinueToUse(ServerNetworkHandler &owner, MobActor &mob) {
 
 void BegGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
     mLookTicks = std::uniform_int_distribution<int32_t>(mMinLookTicks, mMaxLookTicks)(begRandom());
-    mob.getLookControl().setPitchEnabled(true);
     _setInterested(owner, mob, true);
 }
 
 void BegGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
     mob.getLookControl().clear();
-    mob.getLookControl().setPitchEnabled(false);
     _setInterested(owner, mob, false);
 }
 
@@ -46,7 +44,7 @@ void BegGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     if (player == nullptr)
         return;
 
-    mob.getLookControl().setLookAt(player->getPosition());
+    mob.getLookControl().setLookAt(LookControl::headOf(*player));
     mLookTicks--;
 }
 

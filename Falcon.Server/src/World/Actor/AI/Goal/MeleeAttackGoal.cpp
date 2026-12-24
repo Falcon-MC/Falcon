@@ -10,6 +10,8 @@
 #include <cmath>
 
 namespace {
+    // degrees a tick, the default x_max_rotation and y_max_head_rotation
+    const float LOOK_RATE = 30.0f;
     const float ATTACK_KNOCKBACK = 0.3f;
     const char *DEATH_MESSAGE = "death.attack.mob";
     // the game's min_path_time and max_path_time defaults, 0.2 and 0.55 seconds
@@ -30,17 +32,16 @@ bool MeleeAttackGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
 
 void MeleeAttackGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
     (void) owner;
+    (void) mob;
     mTicksSinceAttack = 0;
     mTicksUntilRepath = 0;
     mHasLastTarget = false;
-    mob.getLookControl().setPitchEnabled(true);
 }
 
 void MeleeAttackGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
     (void) owner;
     mob.getNavigation().stop(mob);
     mob.getLookControl().clear();
-    mob.getLookControl().setPitchEnabled(false);
 }
 
 void MeleeAttackGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
@@ -68,7 +69,7 @@ void MeleeAttackGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
         mHasLastTarget = true;
     }
 
-    mob.getLookControl().setLookAt(targetPosition);
+    mob.getLookControl().setLookAt(*target, LOOK_RATE, LOOK_RATE);
     _tryAttack(owner, mob, *target);
 }
 

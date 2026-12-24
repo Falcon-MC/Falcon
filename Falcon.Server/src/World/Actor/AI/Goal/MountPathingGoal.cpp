@@ -5,6 +5,8 @@
 #include "Network/ServerNetworkHandler.h"
 
 namespace {
+    // degrees a tick
+    const float LOOK_RATE = 30.0f;
     const int32_t REPATH_INTERVAL = 10;
 }
 
@@ -48,7 +50,7 @@ void MountPathingGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     if (target == nullptr)
         return;
 
-    mob.getLookControl().setLookAt(target->getPosition());
+    mob.getLookControl().setLookAt(*target, LOOK_RATE, LOOK_RATE);
     if (!mTrackTarget || --mRepathTicks > 0)
         return;
 

@@ -10,6 +10,8 @@
 #include <random>
 
 namespace {
+    // degrees a tick
+    const float LOOK_RATE = 30.0f;
     constexpr float SEARCH_DISTANCE_SQUARED = 36.0f;
     constexpr float PICKUP_DISTANCE_SQUARED = 4.0f;
     constexpr int32_t MIN_EATING_TICKS = 101;
@@ -96,6 +98,7 @@ void SnackGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
         ItemActor *item = _currentItem(owner, mob);
         if (item == nullptr)
             return;
+        mob.getLookControl().setLookAt(*item, LOOK_RATE, LOOK_RATE);
         if (mob.distanceSquaredTo(*item) > PICKUP_DISTANCE_SQUARED) {
             if (mUntilRepath > 0 && mob.getNavigation().isDone()) {
                 mFinished = true;

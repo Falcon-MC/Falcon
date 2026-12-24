@@ -7,6 +7,8 @@
 #include <utility>
 
 namespace {
+    // degrees a tick
+    const float LOOK_YAW_RATE = 30.0f;
     const int32_t REPATH_INTERVAL = 10;
 }
 
@@ -21,15 +23,14 @@ bool TemptGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
 
 void TemptGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
     (void) owner;
+    (void) mob;
     mTicksUntilRepath = 0;
-    mob.getLookControl().setPitchEnabled(true);
 }
 
 void TemptGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
     (void) owner;
     mob.getNavigation().stop(mob);
     mob.getLookControl().clear();
-    mob.getLookControl().setPitchEnabled(false);
 }
 
 void TemptGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
@@ -37,7 +38,7 @@ void TemptGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     if (tempter == nullptr)
         return;
 
-    mob.getLookControl().setLookAt(tempter->getPosition());
+    mob.getLookControl().setLookAt(*tempter, LOOK_YAW_RATE);
     if (mob.distanceSquaredTo(*tempter) <= mStopDistanceSquared) {
         mob.getNavigation().stop(mob);
         return;

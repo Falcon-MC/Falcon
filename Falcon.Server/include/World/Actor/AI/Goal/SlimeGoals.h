@@ -43,6 +43,7 @@ public:
 
 private:
     int32_t mNextChange = 0;
+    float mYaw = 0.0f;
 };
 
 class SlimeAttackGoal : public SlimeGoal {

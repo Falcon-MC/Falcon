@@ -11,6 +11,8 @@
 #include <utility>
 
 namespace {
+    // degrees a tick
+    const float LOOK_PITCH_RATE = 80.0f;
     const int32_t PREPARE_TICKS = 20;
     const int32_t MAX_CHARGE_TICKS = 200;
     const int32_t REPATH_INTERVAL = 10;
@@ -72,7 +74,7 @@ void RamAttackGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
 void RamAttackGoal::_tickApproach(ServerNetworkHandler &owner, MobActor &mob, const Actor &target) {
     const Vector3f position = mob.getPosition();
     const Vector3f targetPosition = target.getPosition();
-    mob.getLookControl().setLookAt(targetPosition);
+    mob.getLookControl().setLookAt(LookControl::headOf(target), LookControl::DEFAULT_YAW_RATE, LOOK_PITCH_RATE);
 
     const float dx = position.x - targetPosition.x;
     const float dz = position.z - targetPosition.z;
@@ -99,11 +101,15 @@ void RamAttackGoal::_tickApproach(ServerNetworkHandler &owner, MobActor &mob, co
 
 void RamAttackGoal::_tickPrepare(MobActor &mob, const Actor &target) {
     const Vector3f targetPosition = target.getPosition();
-    mob.getLookControl().setLookAt(targetPosition);
+    const Vector3f position = mob.getPosition();
+    // it faces its target before it charges
+    Vector3f rotation = mob.getRotation();
+    rotation.y = LookControl::turnTowards(rotation.y, LookControl::yawTowards(position, targetPosition),
+                                          mob.getMaxTurn());
+    mob.setRotation(rotation);
     if (--mPhaseTicks > 0)
         return;
 
-    const Vector3f position = mob.getPosition();
     const float dx = targetPosition.x - position.x;
     const float dz = targetPosition.z - position.z;
     const float distance = std::sqrt(dx * dx + dz * dz);

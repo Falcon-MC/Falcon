@@ -53,7 +53,7 @@ void FollowMobGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     if (leader == nullptr)
         return;
 
-    mob.getLookControl().setLookAt(leader->getPosition());
+    mob.getLookControl().setLookAt(*leader);
     if (mob.distanceSquaredTo(*leader) <= mStopDistance * mStopDistance) {
         mob.getNavigation().stop(mob);
         return;

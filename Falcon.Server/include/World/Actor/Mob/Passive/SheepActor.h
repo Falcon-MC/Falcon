@@ -16,6 +16,10 @@ public:
         return 8.0f;
     }
 
+    MobOffsets getOffsets() const override {
+        return ANIMAL_OFFSETS;
+    }
+
     // a dispenser's shears: the game names the event and the loot table in its code, not in the definition
     void shearFromDispenser(ServerNetworkHandler &owner);
 };

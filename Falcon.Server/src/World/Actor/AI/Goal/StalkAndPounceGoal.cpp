@@ -54,7 +54,6 @@ void StalkAndPounceGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
 
     const Vector3f &position = mob.getPosition();
     const Vector3f &goal = target->getPosition();
-    mob.getLookControl().setLookAt(goal);
     const bool inRange = mob.distanceSquaredTo(*target) <= mSettings.mPounceRange * mSettings.mPounceRange;
     if (!inRange || !mob.canSee(owner, *target)) {
         if (mPhase != Phase::Stalking)
