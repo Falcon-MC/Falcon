@@ -1876,20 +1876,6 @@ namespace {
     const char *const CONTROL_SCHEMES[] = {"LockedPlayerRelativeStrafe", "CameraRelative", "CameraRelativeStrafe",
                                            "PlayerRelative", "PlayerRelativeStrafe"};
 
-    // the schemes each vanilla camera allows, its default first
-    std::vector<int32_t> allowedControlSchemes(const std::string &preset) {
-        if (preset == "minecraft:free")
-            return {0, 4, 3, 1, 2};
-        if (preset == "minecraft:follow_orbit")
-            return {0, 3, 1};
-        if (preset == "minecraft:fixed_boom")
-            return {0, 1, 2, 4, 3};
-        if (preset == "minecraft:first_person" || preset == "minecraft:third_person"
-            || preset == "minecraft:third_person_front")
-            return {0};
-        return {};
-    }
-
     JSValue playerGetControlScheme(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
         const int32_t scheme = entityOf(ctx, thisVal).mPlayer->getControlScheme();
         return JS_NewString(ctx, CONTROL_SCHEMES[scheme >= 0 && scheme <= 4 ? scheme : 0]);
@@ -1912,26 +1898,12 @@ namespace {
         const ServerPlayer::CameraState &camera = target.mPlayer->getCameraState();
         if (!camera.mPresent)
             return target.mApi->throwError("EngineError", "An internal engine error occurred.");
-        const std::vector<CameraPreset> &presets = CameraPresetRegistry::getPresets();
-        std::string basePreset = camera.mPreset;
-        int32_t defaultScheme = -1;
-        for (int id = CameraPresetRegistry::runtimeId(basePreset); id >= 0;
-             id = CameraPresetRegistry::runtimeId(basePreset)) {
-            const CameraPreset &preset = presets[(size_t) id];
-            if (defaultScheme < 0 && preset.mHasControlScheme)
-                defaultScheme = (int32_t) preset.mControlScheme;
-            if (preset.mParentPreset.empty())
-                break;
-            basePreset = preset.mParentPreset;
-        }
-
-        const std::vector<int32_t> allowed = allowedControlSchemes(basePreset);
+        const std::vector<ControlScheme> allowed = CameraPresetRegistry::controlSchemes(camera.mPreset);
         if (scheme < 0) {
             if (allowed.empty())
                 return target.mApi->throwError("EngineError", "An internal engine error occurred.");
-            scheme = std::find(allowed.begin(), allowed.end(), defaultScheme) == allowed.end() ? allowed.front()
-                                                                                              : defaultScheme;
-        } else if (std::find(allowed.begin(), allowed.end(), scheme) == allowed.end()) {
+            scheme = (int32_t) allowed.front();
+        } else if (std::find(allowed.begin(), allowed.end(), (ControlScheme) scheme) == allowed.end()) {
             return target.mApi->throwError("InvalidArgumentError", std::string("Invalid value passed. Control Scheme '")
                                                                            + CONTROL_SCHEMES[scheme]
                                                                            + "' is not allowed for current camera: ["

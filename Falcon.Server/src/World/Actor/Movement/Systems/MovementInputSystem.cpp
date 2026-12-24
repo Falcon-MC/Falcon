@@ -29,19 +29,16 @@ void MovementInputSystem::tick(PlayerMovementContext &context) {
     // the client already scales its move vector by the item-use slowdown (0.35 squared eating or drawing a bow):
     // don't apply it twice
     float maxImpulse = 1.0f;
-    const int32_t slowdownTicks = context.pose.mSneaking || context.pose.mCrawling
-                                          ? context.player.getSlowdownTicks() + 1
-                                          : 0;
-    context.player.setSlowdownTicks(slowdownTicks);
-    if (!abilities.flying && !abilities.swimming && (context.pose.mSneaking || context.pose.mCrawling)) {
-        float sneakMultiplier = SNEAK_INPUT;
-        if (slowdownTicks > SWIFT_SNEAK_DELAY_TICKS) {
-            const ItemStack &leggings = context.player.getInventory().getArmor(PlayerInventory::ARMOR_LEGS);
-            sneakMultiplier += SWIFT_SNEAK_PER_LEVEL
-                               * (float) ItemEnchantments::getLevel(leggings, EnchantmentIds::SWIFT_SNEAK);
-        }
-        maxImpulse *= std::clamp(sneakMultiplier, 0.0f, 1.0f);
-    }
+    SneakingComponent &sneaking = context.player.getSneakSpeed();
+    if (!abilities.flying && !abilities.swimming && (context.pose.mSneaking || context.pose.mCrawling))
+        maxImpulse *= sneaking.mInputMultiplier;
+    // for the next input, from the flags the last one left: the client's order
+    const ActorFlags &flags = context.player.getFlags();
+    int32_t swiftSneak = 0;
+    if (flags.get(ActorFlag::Sneaking) || flags.get(ActorFlag::Crawling))
+        swiftSneak = ItemEnchantments::getLevel(context.player.getInventory().getArmor(PlayerInventory::ARMOR_LEGS),
+                                                EnchantmentIds::SWIFT_SNEAK);
+    sneaking.mInputMultiplier = std::min(SNEAK_INPUT + SWIFT_SNEAK_PER_LEVEL * (float) swiftSneak, 1.0f);
     // the wire move vector is already pose-scaled (sneaking sends 0.3): the pose only bounds it, scaling again
     // would slow a sneaking player to 0.09
     const float sideways = std::clamp(input.getPacket().mMotionX, -maxImpulse, maxImpulse);
@@ -56,4 +53,13 @@ void MovementInputSystem::tick(PlayerMovementContext &context) {
         input.sideways = 0.0f;
         input.forward = 0.0f;
     }
+    // one way alone: forward (9), backward (10), left (11), right (12)
+    if (context.player.isInputLocked(9))
+        input.forward = std::min(input.forward, 0.0f);
+    if (context.player.isInputLocked(10))
+        input.forward = std::max(input.forward, 0.0f);
+    if (context.player.isInputLocked(11))
+        input.sideways = std::min(input.sideways, 0.0f);
+    if (context.player.isInputLocked(12))
+        input.sideways = std::max(input.sideways, 0.0f);
 }
