@@ -26,9 +26,7 @@ bool FarmSeedItem::matches(const std::string &identifier) {
 const Tag *FarmSeedItem::getSeedComponent(const ItemStack &item) {
     if (item.isAir() || item.mCount <= 0)
         return nullptr;
-    const ItemNetworkIdEntry *entry = ItemNetworkIdTable::find(item.mDefinition->getIdentifier());
-    const Tag *components = entry == nullptr ? nullptr : entry->mComponents.get("components");
-    return components == nullptr ? nullptr : components->get("minecraft:seed");
+    return ItemNetworkIdTable::findComponent(item.mDefinition->getIdentifier(), "minecraft:seed");
 }
 
 bool FarmSeedItem::plantsOn(const Tag &seed, const std::string &block) {

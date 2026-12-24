@@ -38,7 +38,6 @@ namespace {
     const int32_t COUNT_CHUNK_RADIUS = 4;
     const int32_t MAX_SPAWNED_MOBS = 200;
     const float HERD_OFFSET = 0.49f;
-    const int32_t TICKS_PER_SECOND = 20;
 
     int32_t poolIndex(const std::string &population) {
         for (int32_t index = 0; index < NaturalSpawner::POOL_COUNT; ++index) {
@@ -172,8 +171,6 @@ void NaturalSpawner::tick(ServerNetworkHandler &owner, Level &level) {
     }
     if (players.empty())
         return;
-
-    _despawn(owner, level, players);
 
     if (!level.getGameRules().getBool("domobspawning"))
         return;
@@ -438,59 +435,6 @@ void NaturalSpawner::_spawnCluster(ServerNetworkHandler &owner, Level &level, co
         if (site.mSurface)
             mSurfaceMobs.insert(spawned->getUniqueId());
     }
-}
-
-void NaturalSpawner::_despawn(ServerNetworkHandler &owner, Level &level, const std::vector<Vector3f> &players) {
-    std::vector<int64_t> removed;
-
-    // actors come in runs of one type: the rule of the last identifier asked is kept
-    const char *lastIdentifier = nullptr;
-    const DespawnRule *rule = nullptr;
-    for (auto &entry: owner.getActorMap()) {
-        ServerActor &actor = *entry.second;
-        const char *identifier = actor.getIdentifier();
-        if (lastIdentifier == nullptr || (identifier != lastIdentifier && std::strcmp(identifier, lastIdentifier) != 0))
-            rule = SpawnRules::getDespawnRule(identifier);
-        lastIdentifier = identifier;
-        if (rule == nullptr || !rule->mFromDistance)
-            continue;
-
-        if (!actor.isAlive() || actor.isPersistent() || !actor.isIn(level))
-            continue;
-
-        float nearest = std::numeric_limits<float>::max();
-        for (const Vector3f &player: players) {
-            const Vector3f position = actor.getPosition();
-            const float dx = position.x - player.x;
-            const float dy = position.y - player.y;
-            const float dz = position.z - player.z;
-            nearest = std::min(nearest, dx * dx + dy * dy + dz * dz);
-        }
-
-        const float distance = std::sqrt(nearest);
-        if (distance > rule->mMaxDistance) {
-            removed.push_back(entry.first);
-            continue;
-        }
-
-        if (distance <= rule->mMinDistance) {
-            actor.setFarFromPlayerTicks(0);
-            continue;
-        }
-
-        actor.setFarFromPlayerTicks(actor.getFarFromPlayerTicks() + 1);
-        if (!rule->mFromChance && !rule->mFromInactivity)
-            continue;
-        if (rule->mFromInactivity && actor.getFarFromPlayerTicks() <= rule->mInactivitySeconds * TICKS_PER_SECOND)
-            continue;
-        if (rule->mFromChance && _nextInt(rule->mRandomChance) != 0)
-            continue;
-
-        removed.push_back(entry.first);
-    }
-
-    for (const int64_t uniqueId: removed)
-        owner.removeActor(uniqueId);
 }
 
 bool NaturalSpawner::_makeSite(Level &level, const Vector3i &position, const std::vector<Vector3f> &players,

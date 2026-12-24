@@ -37,13 +37,23 @@ void FloatGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
 }
 
 void FloatGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
-    const bool sinks = mSettings.mSinksWithPassengers && mob.hasPassengers();
-    if (std::uniform_real_distribution<float>(0.0f, 1.0f)(floatRandom()) < mSettings.mChance && !sinks)
-        mob.getJumpControl().jump();
-    tickSteered(owner, mob);
+    _swimUp(mob);
+    _dropRiders(owner, mob);
 }
 
 void FloatGoal::tickSteered(ServerNetworkHandler &owner, MobActor &mob) {
+    if (canUse(owner, mob))
+        _swimUp(mob);
+    _dropRiders(owner, mob);
+}
+
+void FloatGoal::_swimUp(MobActor &mob) {
+    const bool sinks = mSettings.mSinksWithPassengers && mob.hasPassengers();
+    if (std::uniform_real_distribution<float>(0.0f, 1.0f)(floatRandom()) < mSettings.mChance && !sinks)
+        mob.getJumpControl().jump();
+}
+
+void FloatGoal::_dropRiders(ServerNetworkHandler &owner, MobActor &mob) {
     if (!mob.hasPassengers() || !mob.isHeadInWater(owner.getLevelFor(mob))) {
         mSubmergedTicks = 0;
         return;

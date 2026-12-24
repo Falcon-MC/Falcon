@@ -556,7 +556,13 @@ void PluginManager::_updateSubscribedTypes() {
 
     // a send from another thread goes out untouched: plugin handlers run on the main thread only
     mOwner.getNetworkHandler().setOutboundFilter([this](const NetworkIdentifier &id, std::string &data) {
-        return !PluginApiGuard::onMainThread() || PluginPackets::onSend(*this, id, data);
+        if (!PluginApiGuard::onMainThread())
+            return true;
+        bool rewritten = false;
+        if (!PluginPackets::onSend(*this, id, data, &rewritten))
+            return false;
+        PluginPackets::followBlocks(mOwner, id, data, rewritten);
+        return true;
     });
 }
 

@@ -251,7 +251,7 @@ namespace {
         // the blocks that do something to an actor inside them say so: the contact pass skips the others
         for (const char *name: {"minecraft:cactus", "minecraft:web", "minecraft:detector_rail", "minecraft:end_gateway",
                                 "minecraft:end_portal", "minecraft:honey_block", "minecraft:portal",
-                                "minecraft:powder_snow", "minecraft:sweet_berry_bush"}) {
+                                "minecraft:powder_snow", "minecraft:sweet_berry_bush", "minecraft:waterlily"}) {
             const Block *block = VanillaBlocks::fromIdentifier(name);
             require(block != nullptr && block->hearsActorsInside(), std::string(name) + " is not told of actors inside");
         }

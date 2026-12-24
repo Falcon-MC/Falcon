@@ -13,6 +13,7 @@
 #include "World/Actor/Component/DynamicPropertiesComponent.h"
 #include "World/Actor/Component/ExhaustionComponent.h"
 #include "World/Actor/Component/FogCommandComponent.h"
+#include "World/Actor/Component/InsomniaComponent.h"
 #include "World/Actor/Component/ItemInUseComponent.h"
 #include "World/Actor/Component/PropertyComponent.h"
 #include "World/Actor/Component/SleepCounterComponent.h"
@@ -27,6 +28,7 @@
 #include "Core/Math/Vector3i.h"
 #include "Core/NBT/Tag.h"
 #include "World/Inventory/InventoryManager.h"
+#include "World/Level/Block/ShownBlocks.h"
 #include "World/Level/Dimension/Dimension.h"
 #include "World/Level/Map/MapRequestQueue.h"
 #include "World/Inventory/PlayerInventory.h"
@@ -61,6 +63,7 @@ class ActorDamageSource;
 class CameraInstructionPacket;
 struct BrushEffectsCooldownComponent;
 struct FallFlyTicksComponent;
+struct JumpRidingScaleComponent;
 struct ScanForDolphinTimerComponent;
 enum class ControlScheme;
 enum class MovementEffectType : int32_t;
@@ -367,16 +370,6 @@ public:
         return getGameType() == (int32_t) GameType::Spectator;
     }
 
-    // where a wind burst that spares the fall threw the player from: a landing above it hurts nothing, one
-    // below counts the fall from there
-    const std::optional<float> &getWindImpulseHeight() const {
-        return mWindImpulseHeight;
-    }
-
-    void setWindImpulseHeight(std::optional<float> height) {
-        mWindImpulseHeight = height;
-    }
-
     int64_t getLastActiveTick() const {
         return mLastActiveTick;
     }
@@ -436,6 +429,9 @@ public:
     }
 
     float getBodyHeight() const;
+
+    // of the box itself: lower while sneaking, swimming, gliding or crawling
+    float getPoseHeight() const;
 
     float getEyeHeight() const {
         return MovementPhysics::PLAYER_EYE_HEIGHT * getScale();
@@ -634,6 +630,9 @@ public:
     }
 
     DepenetrationComponent &getCollisionRecovery();
+
+    // how far it has charged the jump of its mount
+    JumpRidingScaleComponent &getJumpRidingScale();
 
     void clearMovementSimulation() {
         mHasSimulatedBox = false;
@@ -1040,18 +1039,18 @@ public:
 
     // ticks since the player last slept: past three days, phantoms may spawn above it
     int32_t getTimeSinceRest() const {
-        return mTimeSinceRest;
+        return mInsomnia->mTicks;
     }
 
     void setTimeSinceRest(int32_t ticks) {
-        mTimeSinceRest = ticks;
+        mInsomnia->mTicks = ticks;
     }
 
     // one tick more awake; back to 1 asleep or with doinsomnia off; a spectator's stays as it is
     void tickInsomnia(bool doInsomnia) {
         if (isSpectator())
             return;
-        mTimeSinceRest = doInsomnia && !isSleeping() ? mTimeSinceRest + 1 : 1;
+        mInsomnia->mTicks = doInsomnia && !isSleeping() ? mInsomnia->mTicks + 1 : 1;
     }
 
     const Vector3i &getSleepingPosition() const {
@@ -1409,6 +1408,7 @@ public:
     void rememberSentChunk(int64_t column) {
         if (mSentChunks.insert(column).second)
             mItemViewChunksDirty = true;
+        mShownBlocks.forgetColumn(column);
     }
 
     bool forgetSentChunk(int64_t column) {
@@ -1420,7 +1420,17 @@ public:
 
     std::unordered_set<int64_t>::const_iterator forgetSentChunk(std::unordered_set<int64_t>::const_iterator column) {
         mItemViewChunksDirty = true;
+        mShownBlocks.forgetColumn(*column);
         return mSentChunks.erase(column);
+    }
+
+    // what plugins showed this client in place of the world's blocks: its own movement collides with these
+    ShownBlocks &getShownBlocks() {
+        return mShownBlocks;
+    }
+
+    const ShownBlocks &getShownBlocks() const {
+        return mShownBlocks;
     }
 
     std::unordered_set<uint64_t> &getVisibleActors() {
@@ -1523,6 +1533,7 @@ public:
 
     void resetChunkStreaming() {
         mSentChunks.clear();
+        mShownBlocks.clear();
         mItemView.mValid = false;
         mSentChunkCount = 0;
         mSpawnChunksReady = false;
@@ -1550,7 +1561,6 @@ protected:
 private:
     void _followDefinitionScale();
 
-    std::optional<float> mWindImpulseHeight;
     float _applyAttackerModifiers(float damage) const;
 
     bool _isCriticalHit() const;
@@ -1609,7 +1619,7 @@ private:
     bool mSeenEndCredits = false;
     static constexpr int16_t DEEP_SLEEP_TICKS = 100;
 
-    int32_t mTimeSinceRest = 1;
+    InsomniaComponent *mInsomnia = nullptr;
     SleepCounterComponent *mSleepCounter = nullptr;
     Vector3i mSleepingPosition;
     Vector3f mBedEnterPosition;
@@ -1651,6 +1661,7 @@ private:
     PlayerMovementValidator mMovementValidator;
     bool mSawNonZeroClientTick = false;
     std::unordered_set<int64_t> mSentChunks;
+    ShownBlocks mShownBlocks;
     std::unordered_set<uint64_t> mVisibleActors;
     friend class ItemActorHandler;
     struct ItemView {

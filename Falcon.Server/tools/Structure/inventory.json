@@ -94,14 +94,6 @@
       ]
     },
     {
-      "old": "Falcon.Server/include/Actor/AI/Goal/BreakDoorGoal.h",
-      "path": "Falcon.Server/include/World/Actor/AI/Goal/BreakDoorGoal.h",
-      "sha256": "bbd2d8f3924f264255a706739ce22fe6a7c6b0c893a7d1d1d3bc27236b5c42d3",
-      "classes": [
-        "BreakDoorGoal"
-      ]
-    },
-    {
       "old": "Falcon.Server/include/Actor/AI/Goal/BreedGoal.h",
       "path": "Falcon.Server/include/World/Actor/AI/Goal/BreedGoal.h",
       "sha256": "57ae1ea4247bc4d200a8f8d9c3e9a4fe16974cc405e6ed89f79c7c61012b1e03",
@@ -124,14 +116,6 @@
       "classes": [
         "CircleAroundAnchorGoal",
         "Settings"
-      ]
-    },
-    {
-      "old": "Falcon.Server/include/Actor/AI/Goal/DoorInteractGoal.h",
-      "path": "Falcon.Server/include/World/Actor/AI/Goal/DoorInteractGoal.h",
-      "sha256": "7cca4e426c3549d31c83e57ef3a735fdaaae831774ac2ad84a113869f35641bd",
-      "classes": [
-        "DoorInteractGoal"
       ]
     },
     {
@@ -337,14 +321,6 @@
       "classes": [
         "NearestAttackableTargetGoal",
         "Entry"
-      ]
-    },
-    {
-      "old": "Falcon.Server/include/Actor/AI/Goal/OpenDoorGoal.h",
-      "path": "Falcon.Server/include/World/Actor/AI/Goal/OpenDoorGoal.h",
-      "sha256": "89cb88c0346f8f734e3ec4ec9c56e0b1c8ab45cee8ca5d435d607ef674dedacf",
-      "classes": [
-        "OpenDoorGoal"
       ]
     },
     {
@@ -4104,14 +4080,6 @@
       ]
     },
     {
-      "old": "Falcon.Server/include/Item/ItemCooldowns.h",
-      "path": "Falcon.Server/include/World/Item/ItemCooldowns.h",
-      "sha256": "239074bf22d5238ea96012be6681955dc780f0f41ac10ae661aa76af65d8d42e",
-      "classes": [
-        "ItemCooldowns"
-      ]
-    },
-    {
       "old": "Falcon.Server/include/Item/ItemData.h",
       "path": "Falcon.Server/include/World/Item/ItemData.h",
       "sha256": "0f22f8dc3bbc24f5a795f94bdf0e4d0048aaaf15e9329cef54fc5aa3dd6b1c5e",
@@ -4225,14 +4193,6 @@
       ]
     },
     {
-      "old": "Falcon.Server/include/Item/Items/EnchantedGoldenAppleItem.h",
-      "path": "Falcon.Server/include/World/Item/EnchantedGoldenAppleItem.h",
-      "sha256": "edde5c7b2d5ccc1ddd75a630c0a627a5e0773be83efe456565c15d7192905508",
-      "classes": [
-        "EnchantedGoldenAppleItem"
-      ]
-    },
-    {
       "old": "Falcon.Server/include/Item/Items/EndCrystalItem.h",
       "path": "Falcon.Server/include/World/Item/EndCrystalItem.h",
       "sha256": "d27d75d238a92b1b4fb49bfa51b0478a3d220fbc09eb0b5407bacf79f5448038",
@@ -4268,14 +4228,6 @@
       "sha256": "5033de32a6cc96cced041af1682a6bc64e4aad946573466fe24b1b041e968420",
       "classes": [
         "FlintAndSteelItem"
-      ]
-    },
-    {
-      "old": "Falcon.Server/include/Item/Items/GoldenAppleItem.h",
-      "path": "Falcon.Server/include/World/Item/GoldenAppleItem.h",
-      "sha256": "924b737a860a8a1696ef24001ef21fbc32b45dd1f3e7db8d50dab9e92ad7f306",
-      "classes": [
-        "GoldenAppleItem"
       ]
     },
     {
@@ -6310,11 +6262,6 @@
       "sha256": "dc327afc4ec6cd5c2ed617ec298ff6af3b37f2cc50ca27b3d377bc91d278d294"
     },
     {
-      "old": "Falcon.Server/src/Actor/AI/Goal/BreakDoorGoal.cpp",
-      "path": "Falcon.Server/src/World/Actor/AI/Goal/BreakDoorGoal.cpp",
-      "sha256": "dbb1691fa3f2dc8bedac8fc2d2f872aff672dc58d54d78d6005469f82f207d14"
-    },
-    {
       "old": "Falcon.Server/src/Actor/AI/Goal/BreedGoal.cpp",
       "path": "Falcon.Server/src/World/Actor/AI/Goal/BreedGoal.cpp",
       "sha256": "9133df0b9321f576d095613b3ddb0660ee6113d954a28514f950e17d51e64a6a"
@@ -6328,11 +6275,6 @@
       "old": "Falcon.Server/src/Actor/AI/Goal/CircleAroundAnchorGoal.cpp",
       "path": "Falcon.Server/src/World/Actor/AI/Goal/CircleAroundAnchorGoal.cpp",
       "sha256": "8ec28125fe38ce3abf18a34b7e3b03b31bac8f5b98286ce34daa8ef460769652"
-    },
-    {
-      "old": "Falcon.Server/src/Actor/AI/Goal/DoorInteractGoal.cpp",
-      "path": "Falcon.Server/src/World/Actor/AI/Goal/DoorInteractGoal.cpp",
-      "sha256": "87ae15b6ccb390dd59d21d0796f966588349df10dbf78d7de16309874169788a"
     },
     {
       "old": "Falcon.Server/src/Actor/AI/Goal/EatBlockGoal.cpp",
@@ -6453,11 +6395,6 @@
       "old": "Falcon.Server/src/Actor/AI/Goal/NearestAttackableTargetGoal.cpp",
       "path": "Falcon.Server/src/World/Actor/AI/Goal/NearestAttackableTargetGoal.cpp",
       "sha256": "7218f011c697307692f8cea2fa1b1198b89bd7062506834874706a2563cb3580"
-    },
-    {
-      "old": "Falcon.Server/src/Actor/AI/Goal/OpenDoorGoal.cpp",
-      "path": "Falcon.Server/src/World/Actor/AI/Goal/OpenDoorGoal.cpp",
-      "sha256": "06b1ae57a37966464bfa33ed7a043462986a8516e7300a07f97363512f974e1e"
     },
     {
       "old": "Falcon.Server/src/Actor/AI/Goal/OwnerTargetGoal.cpp",
@@ -8585,11 +8522,6 @@
       "sha256": "e1dba51f70fa09778d5b826769474e82a6931def61698c744b91d34756e3afb5"
     },
     {
-      "old": "Falcon.Server/src/Item/ItemCooldowns.cpp",
-      "path": "Falcon.Server/src/World/Item/ItemCooldowns.cpp",
-      "sha256": "9d672fcec2021e41e68b48f3d8fef017ea7cbe0d4e169ddf9610881001178ee3"
-    },
-    {
       "old": "Falcon.Server/src/Item/ItemDataTable.cpp",
       "path": "Falcon.Server/src/World/Item/ItemDataTable.cpp",
       "sha256": "7234aab92f83a7b66220c858dc7b8ce52570ab053fabbd15427713c7ddb2ff91"
@@ -8650,11 +8582,6 @@
       "sha256": "1bf934b8f70d0907414e16d8c598e027494ba1c853902444c9c1a0a0e0831e85"
     },
     {
-      "old": "Falcon.Server/src/Item/Items/EnchantedGoldenAppleItem.cpp",
-      "path": "Falcon.Server/src/World/Item/EnchantedGoldenAppleItem.cpp",
-      "sha256": "44bc2915e289ba4324acb723f621eb17e3691806898b96aefda889b609b1922a"
-    },
-    {
       "old": "Falcon.Server/src/Item/Items/EndCrystalItem.cpp",
       "path": "Falcon.Server/src/World/Item/EndCrystalItem.cpp",
       "sha256": "78a95d65e055d79e9dfedd8bed1316cd68f79bd8a746745ed32ea58d4d1a03ff"
@@ -8678,11 +8605,6 @@
       "old": "Falcon.Server/src/Item/Items/FlintAndSteelItem.cpp",
       "path": "Falcon.Server/src/World/Item/FlintAndSteelItem.cpp",
       "sha256": "21f4d3b95286754ec764984e1b4a7a2ccf497895ab20cdc50eea2031a06fb099"
-    },
-    {
-      "old": "Falcon.Server/src/Item/Items/GoldenAppleItem.cpp",
-      "path": "Falcon.Server/src/World/Item/GoldenAppleItem.cpp",
-      "sha256": "7b753c39b13e24177edc7377265248d4216f120752c6fa1bb748def5c3fc393a"
     },
     {
       "old": "Falcon.Server/src/Item/Items/HoneycombItem.cpp",

@@ -3,6 +3,7 @@
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Movement/PlayerMovementSimulator.h"
 #include "World/Actor/Movement/MovementConstants.h"
+#include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Movement/RideControlSystem.h"
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/Vehicle/BoatActor.h"
@@ -31,6 +32,7 @@
 #include "Protocol/Packets/SetActorMotionPacket.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "World/Level/Block/BlockNames.h"
+#include "World/Level/Block/BlockView.h"
 
 #include <algorithm>
 #include <cmath>
@@ -67,6 +69,12 @@ namespace {
         const int32_t respiration = ItemEnchantments::getLevel(
                 player.getInventory().getArmor(PlayerInventory::ARMOR_HEAD), EnchantmentIds::RESPIRATION);
         return respiration <= 0 || std::rand() % (respiration + 1) == 0;
+    }
+
+    // minecraft:underwater_mount_breathing
+    bool mountHoldsAir(ServerNetworkHandler &owner, const ServerPlayer &player) {
+        const auto *mount = dynamic_cast<const MobActor *>(RideSystem::resolve(owner, player.getVehicleId()));
+        return mount != nullptr && mount->getComponent("minecraft:underwater_mount_breathing") != nullptr;
     }
 
     void freezeWaterUnderfoot(ServerNetworkHandler &owner, Level &level, ServerPlayer &player,
@@ -157,7 +165,8 @@ namespace {
         }
     }
 
-    bool findSupportBlock(Level &level, const Vector3f &feetPosition, float halfWidth, BlockState &support) {
+    bool findSupportBlock(const BlockView &blocks, const Vector3f &feetPosition, float halfWidth,
+                          BlockState &support) {
         const int32_t lowestY = (int32_t) std::floor(feetPosition.y - GROUND_PROBE_DEPTH);
         const int32_t highestY = (int32_t) std::floor(feetPosition.y);
         const float inset = std::min(halfWidth, AABB_EPSILON);
@@ -172,12 +181,12 @@ namespace {
 
             for (int32_t x = minX; x <= maxX; ++x) {
                 for (int32_t z = minZ; z <= maxZ; ++z) {
-                    if (!level.isSolidAt(x, y, z))
+                    const BlockState *state = blocks.peekBlockPtr(x, y, z);
+                    if (state == nullptr || !Level::isSolid(*state))
                         continue;
 
-                    const BlockState state = level.getBlockState(x, y, z);
                     if (!foundSolid)
-                        firstSolid = state;
+                        firstSolid = *state;
                     foundSolid = true;
                 }
             }
@@ -232,7 +241,9 @@ bool MovementHandler::checkGroundState(Level &level, const Vector3f &feetPositio
     const float maxZ = feetPosition.z + halfWidth - shrink;
 
     const AxisAlignedBB support(minX, feetPosition.y - AABB_EPSILON, minZ, maxX, feetPosition.y, maxZ);
-    for (const AxisAlignedBB &shape: level.getCollisionBoxes(support, actor)) {
+    // a player stands on what its client shows
+    const BlockView blocks = player == nullptr ? BlockView(level) : BlockView(level, *player);
+    for (const AxisAlignedBB &shape: blocks.getCollisionBoxes(support, actor)) {
         if (shape.intersectsWith(support))
             return true;
     }
@@ -320,7 +331,8 @@ void MovementHandler::handleMovement(ServerNetworkHandler &owner, ServerPlayer &
 
     if (onGround) {
         BlockState support;
-        const bool hasSupport = findSupportBlock(level, feetPosition, player.getBodyWidth() * 0.5f, support);
+        const bool hasSupport = findSupportBlock(BlockView(level, player), feetPosition, player.getBodyWidth() * 0.5f,
+                                                 support);
         const Block supportBlock = hasSupport ? Block(support) : Block();
 
         if (!wasOnGround) {
@@ -331,7 +343,6 @@ void MovementHandler::handleMovement(ServerNetworkHandler &owner, ServerPlayer &
                 owner._handleFallDamage(player, hasSupport ? &supportBlock : nullptr);
 
             BlockContactSystem::land(owner, player, player.getFallDistance());
-            player.setWindImpulseHeight(std::nullopt);
         }
 
         player.resetFallDistance();
@@ -341,7 +352,7 @@ void MovementHandler::handleMovement(ServerNetworkHandler &owner, ServerPlayer &
 
     // a teleport is no step: the tracking starts again from where it lands
     if (player.wasRecentlyTeleported())
-        player.getMovementGameEventState().mLast = feetPosition;
+        player.getMovementTracking().mLast = feetPosition;
     else
         MovementGameEvents::track(owner, player);
 }
@@ -392,12 +403,22 @@ void MovementHandler::tickBreathing(ServerNetworkHandler &owner, ServerPlayer &p
     if (invulnerable)
         breathing = true;
 
+    const bool protectedFromWater = player.hasEffect(MobEffectId::WaterBreathing)
+                                    || player.hasEffect(MobEffectId::ConduitPower);
+    // on a nautilus the air of its rider stands still under water: neither spent nor refilled
+    const bool holdsAir = !breathing && !protectedFromWater && mountHoldsAir(owner, player);
+    if (holdsAir)
+        breathing = true;
+
     const bool breathingChanged = player.getFlags().get(ActorFlag::Breathing) != breathing;
     player.getFlags().set(ActorFlag::Breathing, breathing);
 
     const int previousAir = player.getAirSupply();
-    const bool protectedFromWater = player.hasEffect(MobEffectId::WaterBreathing)
-                                    || player.hasEffect(MobEffectId::ConduitPower);
+    if (holdsAir) {
+        if (breathingChanged)
+            owner._sendEntityData(player);
+        return;
+    }
 
     if (!protectedFromWater && eyeInWater) {
         if (invulnerable) {

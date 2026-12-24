@@ -8,6 +8,7 @@
 #include "World/Actor/ActorPropertySchema.h"
 #include "World/Actor/ActorSize.h"
 #include "World/Actor/ActorDamageSource.h"
+#include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Movement/PhysicsComponent.h"
 #include "World/Actor/Projectile/ProjectileComponent.h"
 #include "Core/Math/Vector3f.h"
@@ -19,6 +20,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -84,7 +86,7 @@ public:
         (void) pusherId;
     }
 
-    // the collision box against blocks, scaled around its middle; the jump of behavior.jump_around_target shrinks it
+    // the collision box against blocks, on the feet; the jump of behavior.jump_around_target shrinks it
     float getCollisionScale() const {
         return mCollisionScale;
     }
@@ -140,10 +142,19 @@ public:
         return getSeatOffset();
     }
 
+    // what the definition says of that seat, null when it has none
+    virtual const EntityDefinitions::Rideable::Seat *getSeat(size_t index, size_t passengerCount) const {
+        (void) index;
+        (void) passengerCount;
+        return nullptr;
+    }
+
     virtual Vector3f getDismountPosition(size_t index, size_t passengerCount) const {
         const Vector3f seat = getSeatOffset(index, passengerCount);
         const Vector3f position = getPosition();
-        return Vector3f(position.x + seat.x, position.y + seat.y, position.z + seat.z);
+        const float yaw = getRotation().y * 0.017453292f;
+        return Vector3f(position.x + seat.x * std::cos(yaw) - seat.z * std::sin(yaw), position.y + seat.y,
+                        position.z + seat.x * std::sin(yaw) + seat.z * std::cos(yaw));
     }
 
     virtual void onPassengerAdded(ServerNetworkHandler &owner, Actor &passenger) {
@@ -521,13 +532,9 @@ public:
         mNameTag = nameTag;
     }
 
-    virtual bool isPersistent() const {
-        return mPersistent || !mNameTag.empty();
-    }
+    virtual bool isPersistent() const;
 
-    void setPersistent(bool persistent) {
-        mPersistent = persistent;
-    }
+    void setPersistent(bool persistent);
 
     // removed by a script: gone for every script now, out of the world at the start of the next tick
     bool isRemoved() const {
@@ -536,14 +543,6 @@ public:
 
     void setRemoved(bool removed) {
         mRemoved = removed;
-    }
-
-    int32_t getFarFromPlayerTicks() const {
-        return mFarFromPlayerTicks;
-    }
-
-    void setFarFromPlayerTicks(int32_t ticks) {
-        mFarFromPlayerTicks = ticks;
     }
 
     std::vector<int64_t> &getPendingPassengers() {
@@ -637,9 +636,7 @@ private:
     int32_t mPickupDelay = 0;
     mutable ProjectileComponent *mProjectile = nullptr;
     std::string mNameTag;
-    bool mPersistent = true;
     bool mRemoved = false;
-    int32_t mFarFromPlayerTicks = 0;
     std::vector<int64_t> mPendingPassengers;
     // the hit being dealt while kill() runs from hurt(): the death event reports its cause
     const ActorDamageSource *mFatalSource = nullptr;

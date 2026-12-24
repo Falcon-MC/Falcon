@@ -7,6 +7,7 @@
 #include "World/Actor/Component/ElytraFlightTimeTicksComponent.h"
 #include "World/Actor/Component/FallFlyTicksComponent.h"
 #include "World/Actor/Component/GainedRaidOmenAtPositionComponent.h"
+#include "World/Actor/Component/JumpRidingScaleComponent.h"
 #include "World/Actor/Component/MovementEffectsComponent.h"
 #include "World/Actor/Component/PlayerFlagComponents.h"
 #include "World/Actor/Component/ScanForDolphinTimerComponent.h"
@@ -246,13 +247,19 @@ DepenetrationComponent &ServerPlayer::getCollisionRecovery() {
     return _entity().get_or_emplace<DepenetrationComponent>();
 }
 
+JumpRidingScaleComponent &ServerPlayer::getJumpRidingScale() {
+    return _entity().get_or_emplace<JumpRidingScaleComponent>();
+}
+
 float ServerPlayer::getBodyHeight() const {
-    if (!hasScaleOverride())
-        return MovementPhysics::PLAYER_HEIGHT;
-    if (getFlags().get(ActorFlag::Swimming) || getFlags().get(ActorFlag::Gliding)
-        || getFlags().get(ActorFlag::Crawling))
+    return hasScaleOverride() ? getPoseHeight() : MovementPhysics::PLAYER_HEIGHT;
+}
+
+float ServerPlayer::getPoseHeight() const {
+    const ActorFlags &flags = getFlags();
+    if (flags.get(ActorFlag::Swimming) || flags.get(ActorFlag::Gliding) || flags.get(ActorFlag::Crawling))
         return MovementPhysics::PLAYER_CRAWLING_HEIGHT * getScale();
-    if (getFlags().get(ActorFlag::Sneaking))
+    if (flags.get(ActorFlag::Sneaking))
         return MovementPhysics::PLAYER_SNEAKING_HEIGHT * getScale();
     return MovementPhysics::PLAYER_HEIGHT * getScale();
 }
@@ -349,6 +356,7 @@ void ServerPlayer::_copyComponentsTo(entt::handle destination) const {
     destination.emplace<ExhaustionComponent>(*mExhaustionCosts);
     destination.emplace<ItemInUseComponent>(*mItemInUse);
     destination.emplace<ActorItemCooldownsComponent>(*mCooldowns);
+    destination.emplace<InsomniaComponent>(*mInsomnia);
     destination.emplace<SleepCounterComponent>(*mSleepCounter);
     destination.emplace<FogCommandComponent>(*mFog);
     destination.emplace<UnlockedRecipesServerComponent>(*mUnlockedRecipes);
@@ -379,6 +387,7 @@ void ServerPlayer::_bindComponents() noexcept {
     mExhaustionCosts = &entity.get<ExhaustionComponent>();
     mItemInUse = &entity.get<ItemInUseComponent>();
     mCooldowns = &entity.get<ActorItemCooldownsComponent>();
+    mInsomnia = &entity.get<InsomniaComponent>();
     mSleepCounter = &entity.get<SleepCounterComponent>();
     mFog = &entity.get<FogCommandComponent>();
     mUnlockedRecipes = &entity.get<UnlockedRecipesServerComponent>();
@@ -403,6 +412,7 @@ ServerPlayer::ServerPlayer(const NetworkIdentifier &id, uint64_t runtimeId, Pack
     entity.emplace<ExhaustionComponent>(mDefinition.getExhaustionCosts());
     entity.emplace<ItemInUseComponent>();
     entity.emplace<ActorItemCooldownsComponent>();
+    entity.emplace<InsomniaComponent>();
     entity.emplace<SleepCounterComponent>();
     entity.emplace<FogCommandComponent>();
     entity.emplace<UnlockedRecipesServerComponent>();
@@ -1334,7 +1344,7 @@ Tag ServerPlayer::saveNbt(const std::string &levelName) const {
     data.putString(TAG_LEVEL, levelName);
     data.putInt("DimensionId", Dimension::toId(getDimension()));
     data.putInt(TAG_GAME_MODE, getGameType());
-    data.putInt(TAG_TIME_SINCE_REST, mTimeSinceRest);
+    data.putInt(TAG_TIME_SINCE_REST, mInsomnia->mTicks);
     data.putBool("HasSeenCredits", mSeenEndCredits);
     data.putLong(TAG_FIRST_PLAYED, mFirstPlayed == 0 ? currentTimeMillis() : mFirstPlayed);
     data.putLong(TAG_LAST_PLAYED, currentTimeMillis());
@@ -1463,7 +1473,7 @@ void ServerPlayer::loadNbt(const Tag &data, const PacketCodecContext &context) {
     getAttributes().set("minecraft:health", storedHealth);
     setAirSupply(std::clamp(data.getInt(TAG_AIR, MAX_AIR_SUPPLY), -20, MAX_AIR_SUPPLY));
     setGameType(data.getInt(TAG_GAME_MODE, getGameType()));
-    mTimeSinceRest = data.getInt(TAG_TIME_SINCE_REST, mTimeSinceRest);
+    mInsomnia->mTicks = data.getInt(TAG_TIME_SINCE_REST, mInsomnia->mTicks);
     mSeenEndCredits = data.getBool("HasSeenCredits");
     mFirstPlayed = data.getLong(TAG_FIRST_PLAYED, 0);
 

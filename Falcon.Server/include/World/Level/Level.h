@@ -42,6 +42,7 @@ class GameEvent;
 class Packet;
 class Particle;
 class ServerNetworkHandler;
+class ShownBlocks;
 class TerrainCache;
 
 // one dimension; main thread only: loading and generation go to a ChunkWorker, back via drainCompletedChunks()
@@ -548,9 +549,14 @@ public:
 
     bool isSolidAt(int32_t x, int32_t y, int32_t z);
 
-    std::vector<AxisAlignedBB> getCollisionBoxes(const AxisAlignedBB &area, const Actor *actor = nullptr);
+    static bool isSolid(const BlockState &state);
 
-    void getCollisionBoxes(const AxisAlignedBB &area, const Actor *actor, std::vector<AxisAlignedBB> &out);
+    // shown: the blocks a player's client shows in place of these
+    std::vector<AxisAlignedBB> getCollisionBoxes(const AxisAlignedBB &area, const Actor *actor = nullptr,
+                                                 const ShownBlocks *shown = nullptr);
+
+    void getCollisionBoxes(const AxisAlignedBB &area, const Actor *actor, std::vector<AxisAlignedBB> &out,
+                           const ShownBlocks *shown = nullptr);
 
     // told of every block set through the level, either layer, once it is in place; one watcher at a time,
     // an empty one to stop
@@ -583,9 +589,9 @@ public:
 
     void setBlockStateAtLayer(int32_t x, int32_t y, int32_t z, int layer, const BlockState &state);
 
-    LiquidInfo getLiquidInfo(int32_t x, int32_t y, int32_t z);
+    LiquidInfo getLiquidInfo(int32_t x, int32_t y, int32_t z, const ShownBlocks *shown = nullptr);
 
-    Vector3f getLiquidFlowVector(const Vector3i &position);
+    Vector3f getLiquidFlowVector(const Vector3i &position, const ShownBlocks *shown = nullptr);
 
     void scheduleFluidTick(const Vector3i &position, int64_t delay = 1);
 

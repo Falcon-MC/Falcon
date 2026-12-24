@@ -34,6 +34,7 @@ struct LiquidChange {
 
 class Block;
 class Level;
+class ShownBlocks;
 
 // LiquidBlock of the game and the two block tick queues of each chunk; waterlogged water lives on block layer 1,
 // every change is recorded for callers to broadcast
@@ -46,8 +47,9 @@ public:
     // every block write lands here once the chunk holds it: place events, then neighbour updates
     void onBlockChanged(const Vector3i &position, int layer, const BlockState &previous);
 
-    LiquidInfo getLiquidInfo(int32_t x, int32_t y, int32_t z);
-    Vector3f getFlowVector(const Vector3i &position);
+    // shown: the blocks a player's client shows in place of the level's
+    LiquidInfo getLiquidInfo(int32_t x, int32_t y, int32_t z, const ShownBlocks *shown = nullptr);
+    Vector3f getFlowVector(const Vector3i &position, const ShownBlocks *shown = nullptr);
 
     // a tick for the liquid now at the position
     void schedule(const Vector3i &position, int64_t delay);
@@ -168,6 +170,21 @@ private:
         LiquidPhysicsSystem &mSystem;
     };
 
+    // the reads of one question see what a client shows; a tick never runs inside
+    struct ShownScope {
+        ShownScope(LiquidPhysicsSystem &system, const ShownBlocks *shown) : mSystem(system) {
+            mSystem.mShown = shown;
+        }
+
+        ~ShownScope() {
+            mSystem.mShown = nullptr;
+        }
+
+        ShownScope(const ShownScope &) = delete;
+        ShownScope &operator=(const ShownScope &) = delete;
+        LiquidPhysicsSystem &mSystem;
+    };
+
     struct ChunkSlot {
         int32_t mX = 0;
         int32_t mZ = 0;
@@ -252,6 +269,7 @@ private:
     std::array<ChunkSlot, CHUNK_CACHE_SIZE> mChunkCache;
     size_t mChunkCacheNext = 0;
     int mDepth = 0;
+    const ShownBlocks *mShown = nullptr;
     bool mSearching = false;
     Vector3i mSearchOrigin;
     uint32_t mSearchStamp = 0;

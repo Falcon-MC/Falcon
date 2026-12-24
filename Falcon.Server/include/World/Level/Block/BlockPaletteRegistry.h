@@ -7,6 +7,8 @@
 #include <unordered_map>
 #include <vector>
 
+class BlockState;
+
 class BlockPaletteRegistry {
 public:
     static BlockPaletteRegistry &getInstance();
@@ -22,6 +24,9 @@ public:
     const std::vector<std::string> &getBlockNames() const;
 
     const std::vector<Tag> *getPermutations(const std::string &identifier) const;
+
+    // the vanilla state clients know by this hash
+    bool findState(int32_t networkId, BlockState &out) const;
 
 private:
     BlockPaletteRegistry();

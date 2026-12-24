@@ -88,6 +88,7 @@ void StalkAndPounceGoal::_setPhase(ServerNetworkHandler &owner, MobActor &mob, P
     mob.getFlags().set(ActorFlag::Stalking, phase == Phase::Stalking);
     mob.getFlags().set(ActorFlag::Interested, phase == Phase::Interested);
     mob.getFlags().set(ActorFlag::Stunned, phase == Phase::Stuck);
+    mob.setImmuneToFallDamage(phase == Phase::Leaping);
     owner.syncActorFlags(mob);
 }
 

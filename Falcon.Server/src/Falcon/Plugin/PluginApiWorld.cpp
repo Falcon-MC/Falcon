@@ -250,6 +250,18 @@ namespace {
         return (uint32_t) state.getHash();
     }
 
+    int playerSendBlock(FalconPlayer *target, FalconBlockPos position, uint32_t layer, const char *name,
+                        const char *statesJson) {
+        BlockState state;
+        if (name == nullptr || !resolveState(withNamespace(name), statesJson, state))
+            return 0;
+        return BlockActionHandler::sendBlockTo(owner(), *player(target), toVector3i(position), state, layer) ? 1 : 0;
+    }
+
+    int playerResetBlock(FalconPlayer *target, FalconBlockPos position) {
+        return BlockActionHandler::resetBlockFor(owner(), *player(target), toVector3i(position)) ? 1 : 0;
+    }
+
     int serverItemInfo(const char *identifier, FalconItemInfo *out) {
         if (identifier == nullptr || out == nullptr)
             return 0;
@@ -261,12 +273,13 @@ namespace {
         out->maxDurability = data->mMaxDurability;
         out->toolType = (uint32_t) data->mToolType;
         out->toolTier = (uint32_t) std::max(0, data->mToolTier);
-        out->attackDamage = data->mAttackDamage;
+        out->attackDamage = std::max(0, data->mAttackDamage - ItemData::EMPTY_HAND_DAMAGE);
         out->armorSlot = (uint32_t) data->mArmorSlot;
         out->armorPoints = data->mArmorPoints;
         out->armorToughness = data->mArmorToughness;
-        out->nutrition = data->mNutrition;
-        out->saturation = data->mSaturation;
+        const auto *food = ItemDataTable::getComponents(data->mIdentifier).get<FoodItemComponent>();
+        out->nutrition = food == nullptr ? 0 : food->getNutrition();
+        out->saturation = food == nullptr ? 0.0f : food->getSaturation();
         return 1;
     }
 
@@ -629,6 +642,8 @@ void PluginServerApi::fillWorld(FalconServerApi &api) {
     api.levelGetBlockLayer = FALCON_API_GUARD(levelGetBlockLayer);
     api.levelSetBlockLayer = FALCON_API_GUARD(levelSetBlockLayer);
     api.serverBlockNetworkId = FALCON_API_GUARD(serverBlockNetworkId);
+    api.playerSendBlock = FALCON_API_GUARD(playerSendBlock);
+    api.playerResetBlock = FALCON_API_GUARD(playerResetBlock);
     api.serverItemInfo = FALCON_API_GUARD(serverItemInfo);
     api.serverBlockInfo = FALCON_API_GUARD(serverBlockInfo);
     api.levelBreakBlock = FALCON_API_GUARD(levelBreakBlock);

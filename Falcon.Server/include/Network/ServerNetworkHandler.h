@@ -594,6 +594,9 @@ public:
 
     void knockBack(Actor &actor, float deltaX, float deltaZ, const KnockbackPreset &preset);
 
+    // asks the listeners of the damage event, who may change the hit; false when it does not land
+    bool allowHit(Actor &victim, const ActorDamageSource &source, float &amount, int32_t &immunityTicks);
+
     // the push of a hit, by the knockback rules of whoever or whatever dealt it
     void knockBackFrom(Actor &victim, const ActorDamageSource &source, float damage);
 
@@ -1383,7 +1386,10 @@ private:
 
     void _handleSuffocationDamage(ServerPlayer &player);
 
-    bool _isEyeInsideSolidBlock(Level &level, const Vector3f &position, float height);
+    bool _isInWall(Level &level, const Vector3f &point);
+
+    // called once a tick: the breathing point has to stay in a wall for a few of them
+    bool _suffocates(Actor &actor, const Vector3f &breathingPoint);
 
     void _dropInventoryOnDeath(ServerPlayer &player);
     void _killPlayerWithListeners(EventSignal<PlayerDeathBeforeEvent> &death, ServerPlayer &player,

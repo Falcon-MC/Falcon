@@ -1,14 +1,22 @@
 #pragma once
 
+#include "Core/Math/Vector3f.h"
+#include "World/Actor/Movement/PhysicsComponent.h"
 #include "World/Actor/Movement/RideControlState.h"
 
+#include <cstdint>
+
+class Level;
 class MobActor;
 class PlayerAuthInputPacket;
 class ServerNetworkHandler;
 class ServerPlayer;
+struct MobTravel;
+struct VehicleInputIntentComponent;
 
 enum class RideControlType { None, Ground, Air, Water, Item };
 
+// a mount goes by its rider: it only says what the shared travel of mobs is asked for
 class RideControlSystem {
 public:
     static RideControlType controlTypeOf(const MobActor &mob);
@@ -27,6 +35,20 @@ public:
     // Advance one already staged control input and place the passengers after travel.
     static bool tickMovementCatchup(ServerNetworkHandler &owner, MobActor &mob, const ServerPlayer &expectedRider);
 
+    // the physics of the travel, with what a rider in control changes to them
+    static PhysicsComponent physicsOf(const MobActor &mob);
+
+    // the charged jump or dash, given from the ground (a dash in water too)
+    static void releaseJump(Level &level, MobActor &mob, const MobTravel &travel, Vector3f &motion);
+
+    // back on the ground: a jump still waiting is lost, and a horse stops rearing
+    static void land(MobActor &mob);
+
+    // on its hind legs for a second
+    static void rear(MobActor &mob);
+
+    static void stopRearing(MobActor &mob);
+
     static bool tryBoost(ServerNetworkHandler &owner, ServerPlayer &player);
 
     static void syncFlags(ServerNetworkHandler &owner, MobActor &mob);
@@ -36,29 +58,30 @@ public:
 private:
     friend class RideControlProbe;
 
-    static void _applyInput(ServerNetworkHandler &owner, MobActor &mob, RideControlType type);
+    static void _tickTimers(ServerNetworkHandler &owner, MobActor &mob);
+
+    static ServerPlayer *_itemController(ServerNetworkHandler &owner, const MobActor &mob);
 
     static bool _holdsControlItem(const MobActor &mob, const ServerPlayer &player);
 
-    static bool _handleJumpOrDash(ServerNetworkHandler &owner, MobActor &mob, RideControlType type);
+    static void _applyIntent(ServerNetworkHandler &owner, MobActor &mob, ServerPlayer &rider, RideControlType type);
 
-    static bool _tryDash(ServerNetworkHandler &owner, MobActor &mob, RideControlType type, float charge);
+    static void _chargeJump(ServerNetworkHandler &owner, MobActor &mob, ServerPlayer &rider, bool held);
 
-    static void _tickGround(ServerNetworkHandler &owner, MobActor &mob);
+    static void _askJump(ServerNetworkHandler &owner, MobActor &mob, int32_t charge);
 
-    static void _tickAir(MobActor &mob);
+    static void _turn(MobActor &mob, const VehicleInputIntentComponent &intent);
 
-    static void _tickWater(ServerNetworkHandler &owner, MobActor &mob);
+    static Vector3f _groundIntent(const MobActor &mob, const VehicleInputIntentComponent &intent);
 
-    static void _tickItem(MobActor &mob);
+    static Vector3f _cameraIntent(const MobActor &mob, const VehicleInputIntentComponent &intent);
 
-    static void _tickCooldowns(ServerNetworkHandler &owner, MobActor &mob);
+    static float _groundSpeed(const MobActor &mob, const VehicleInputIntentComponent &intent);
 
-    static void _applyAirRotation(MobActor &mob, float targetYaw);
+    static void _dash(MobActor &mob, float scale, float lift, Vector3f &motion);
 
-    static void _applySlipperyImpulse(MobActor &mob, float wishX, float wishZ, float strength, float cap,
-                                      float controlScale, float slipperiness);
+    // minecraft:behavior.controlled_by_player: a pig or a strider goes where its rider looks
+    static void _followRider(ServerNetworkHandler &owner, MobActor &mob, const ServerPlayer &rider);
 
-    static void _applySlipperyLookInput(MobActor &mob, float wishX, float wishZ, float strength, float cap,
-                                        float slipperiness);
+    static bool _isBlockedAhead(Level &level, const MobActor &mob, float reach, float stepHeight);
 };

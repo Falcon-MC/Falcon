@@ -8,6 +8,7 @@
 #include "World/Actor/Component/ForceSendMotionPacketComponent.h"
 #include "World/Actor/Component/HasAutoSteppedComponent.h"
 #include "World/Actor/Component/HasTeleportedFlagComponent.h"
+#include "World/Actor/Component/PersistentComponent.h"
 #include "World/Actor/DamageCause.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/Molang.h"
@@ -44,7 +45,6 @@ namespace {
     const float MOVING_FROM = 0.001f;
     // an actor at rest sends what is left of its way
     const float REST = 0.000001f;
-    const int32_t INVULNERABILITY_TICKS = 10;
     const float LEAST_DIFFERENCE = 0.00001f;
     const float FIRE_TICK_DAMAGE = 1.0f;
     // of the height
@@ -108,7 +108,21 @@ ServerActor::ServerActor(uint64_t runtimeId, const std::string &identifier)
           mDefinitionIdentifier(&_entity().emplace<ActorDefinitionIdentifierComponent>(identifier)),
           mDirtyData(&_entity().emplace<ActorDataDirtyFlagsComponent>()),
           mPropertyComponent(&_entity().emplace<PropertyComponent>()),
-          mDynamicPropertiesComponent(&_entity().emplace<DynamicPropertiesComponent>()) {}
+          mDynamicPropertiesComponent(&_entity().emplace<DynamicPropertiesComponent>()) {
+    // the natural spawner takes it back
+    _entity().emplace<PersistentComponent>();
+}
+
+bool ServerActor::isPersistent() const {
+    return _entity().all_of<PersistentComponent>() || !mNameTag.empty();
+}
+
+void ServerActor::setPersistent(bool persistent) {
+    if (persistent)
+        _entity().emplace_or_replace<PersistentComponent>();
+    else
+        _entity().remove<PersistentComponent>();
+}
 
 void ServerActor::setLimitedLife(int32_t ticks) {
     if (ticks >= 0)
@@ -147,6 +161,8 @@ void ServerActor::_copyComponentsTo(entt::handle destination) const {
         destination.emplace<BuoyancyComponent>(*buoyancy);
     if (discardsFriction())
         destination.emplace<DiscardFrictionFlagComponent>();
+    if (_entity().all_of<PersistentComponent>())
+        destination.emplace<PersistentComponent>();
 }
 
 void ServerActor::_bindComponents() noexcept {
@@ -340,28 +356,15 @@ bool ServerActor::hurt(ServerNetworkHandler &owner, float amount, const ActorDam
         || (amount <= 0.0f && !living))
         return false;
 
-    // a hit from an attacker pushes: listeners see the game's push and may change it
-    float knockbackHorizontal = 0.4f;
-    float knockbackVertical = 0.4f;
-    EventSignal<ActorDamageBeforeEvent> &damage = owner.getEventBus().before().mActorDamage;
-    if (damage.hasSubscribers()) {
-        ActorDamageBeforeEvent event(*this, damageSource, amount, knockbackHorizontal, knockbackVertical);
-        damage.emit(event);
-        if (attacker != nullptr && (knockbackHorizontal != 0.4f || knockbackVertical != 0.4f))
-            setKnockbackOverride(knockbackHorizontal, knockbackVertical);
-        if (event.isCancelled())
-            return false;
-
-        amount = event.mDamage;
-        if (amount < 0.0f || (amount <= 0.0f && !living))
-            return false;
-    }
+    int32_t immunityTicks = HIT_IMMUNITY_TICKS;
+    if (!owner.allowHit(*this, damageSource, amount, immunityTicks) || (amount <= 0.0f && !living))
+        return false;
 
     ServerPlayer *source = dynamic_cast<ServerPlayer *>(attacker);
     if (source != nullptr)
         source->recordAttacked(getRuntimeId(), owner.getCurrentTick());
     else if (auto *mobAttacker = dynamic_cast<MobActor *>(attacker); mobAttacker != nullptr && mobAttacker != this)
-        mobAttacker->setLastHurtMob(getRuntimeId());
+        mobAttacker->setLastHurtMob(getRuntimeId(), owner.getCurrentTick());
 
     const bool cooling = getNoDamageTicks() > 0 && !DamageCause::ignoresHurtTime(damageSource);
 
@@ -369,7 +372,7 @@ bool ServerActor::hurt(ServerNetworkHandler &owner, float amount, const ActorDam
     // and armor untouched
     const float remaining = cooling ? amount - getLastDamageAmount() : amount;
     if (remaining > 0.0f && absorbWithArmorSlot(owner, remaining, damageSource)) {
-        setNoDamageTicks(INVULNERABILITY_TICKS);
+        setNoDamageTicks(immunityTicks);
         setLastDamageAmount(amount);
         owner.broadcastActorEvent(*this, EntityEventType::HurtAnimation);
         owner.knockBackFrom(*this, damageSource, amount);
@@ -395,7 +398,7 @@ bool ServerActor::hurt(ServerNetworkHandler &owner, float amount, const ActorDam
         return true;
 
     reduceHealth(amount);
-    setNoDamageTicks(INVULNERABILITY_TICKS);
+    setNoDamageTicks(immunityTicks);
     setLastDamageAmount(landedAmount);
     if (auto *mob = dynamic_cast<MobActor *>(this))
         mob->setLastHurtSource(damageSource);
@@ -595,7 +598,7 @@ Tag ServerActor::saveNbt() const {
     data.put("Attributes", attributesTag(getAttributes()));
     if (!mNameTag.empty())
         data.putString("CustomName", mNameTag);
-    data.putByte("Persistent", mPersistent ? 1 : 0);
+    data.putByte("Persistent", _entity().all_of<PersistentComponent>() ? 1 : 0);
     // the game's key for any actor's owner: a mob saved after this writes its tamer over it
     data.putLong("OwnerNew", getOwnerUniqueId());
     saveTags(data);
@@ -665,7 +668,7 @@ void ServerActor::loadNbt(const Tag &data) {
     }
 
     mNameTag = data.getString("CustomName", data.getString("NameTag", mNameTag));
-    mPersistent = data.getByte("Persistent", 1) != 0;
+    setPersistent(data.getByte("Persistent", 1) != 0);
     setOwnerUniqueId(data.getLong("OwnerNew", getOwnerUniqueId()));
 
     loadTags(data);

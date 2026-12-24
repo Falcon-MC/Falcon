@@ -23,6 +23,9 @@ public:
         bool mMustSee = false;
         int32_t mForgetTicks = 0;
         bool mReselect = false;
+        // of the range, for a target that sneaks and for one an effect makes invisible
+        float mSneakMultiplier = 0.8f;
+        float mInvisibleMultiplier = 0.7f;
     };
 
     NearestAttackableTargetGoal(float range, std::vector<Entry> entries, int32_t scanInterval, Sight sight);
@@ -39,6 +42,9 @@ private:
     Actor *_findNearest(ServerNetworkHandler &owner, MobActor &mob) const;
 
     bool _matches(ServerNetworkHandler &owner, MobActor &mob, const Actor &candidate) const;
+
+    // how much of the range the target is noticed from, squared
+    float _visibilitySquared(const MobActor &mob, const Actor &candidate) const;
 
     bool _mustSee(ServerNetworkHandler &owner, MobActor &mob, const Actor &target) const;
 

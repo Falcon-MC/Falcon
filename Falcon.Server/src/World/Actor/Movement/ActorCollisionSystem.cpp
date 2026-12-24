@@ -5,8 +5,8 @@
 #include <algorithm>
 #include <vector>
 
-ActorMoveResult ActorCollisionSystem::move(Level &level, AxisAlignedBB &box, const Vector3f &delta, float stepHeight,
-                                           bool wasOnGround, const Actor *actor) {
+ActorMoveResult ActorCollisionSystem::move(const BlockView &blocks, AxisAlignedBB &box, const Vector3f &delta,
+                                           float stepHeight, bool wasOnGround, const Actor *actor) {
     ActorMoveResult result;
     result.mRequested = delta;
     if (delta.x == 0.0f && delta.y == 0.0f && delta.z == 0.0f) {
@@ -15,7 +15,7 @@ ActorMoveResult ActorCollisionSystem::move(Level &level, AxisAlignedBB &box, con
     }
 
     const AxisAlignedBB original = box;
-    Vector3f moved = _resolve(level, box, delta, actor, &result.mStartedInside);
+    Vector3f moved = _resolve(blocks, box, delta, actor, &result.mStartedInside);
 
     const bool landing = wasOnGround || (moved.y != delta.y && delta.y < 0.0f);
     const bool blockedHorizontally = moved.x != delta.x || moved.z != delta.z;
@@ -27,9 +27,9 @@ ActorMoveResult ActorCollisionSystem::move(Level &level, AxisAlignedBB &box, con
         const Vector3f flatMoved = moved;
 
         box = original;
-        const Vector3f stepped = _resolve(level, box, Vector3f(delta.x, stepHeight, delta.z), actor);
+        const Vector3f stepped = _resolve(blocks, box, Vector3f(delta.x, stepHeight, delta.z), actor);
         AxisAlignedBB steppedBox = box;
-        const Vector3f settle = _resolve(level, steppedBox, Vector3f(0.0f, -stepped.y, 0.0f), actor);
+        const Vector3f settle = _resolve(blocks, steppedBox, Vector3f(0.0f, -stepped.y, 0.0f), actor);
 
         const float flatDistance = flatMoved.x * flatMoved.x + flatMoved.z * flatMoved.z;
         const float steppedDistance = stepped.x * stepped.x + stepped.z * stepped.z;
@@ -53,10 +53,10 @@ ActorMoveResult ActorCollisionSystem::move(Level &level, AxisAlignedBB &box, con
     return result;
 }
 
-Vector3f ActorCollisionSystem::_resolve(Level &level, AxisAlignedBB &box, const Vector3f &delta, const Actor *actor,
-                                        bool *startsInside) {
+Vector3f ActorCollisionSystem::_resolve(const BlockView &blocks, AxisAlignedBB &box, const Vector3f &delta,
+                                        const Actor *actor, bool *startsInside) {
     thread_local std::vector<AxisAlignedBB> obstacles;
-    level.getCollisionBoxes(box.addCoord(delta.x, delta.y, delta.z), actor, obstacles);
+    blocks.getCollisionBoxes(box.addCoord(delta.x, delta.y, delta.z), actor, obstacles);
     if (startsInside != nullptr)
         *startsInside = std::any_of(obstacles.begin(), obstacles.end(), [&box](const AxisAlignedBB &obstacle) {
             return obstacle.intersectsWith(box, AxisAlignedBB::CONTACT_TOLERANCE);

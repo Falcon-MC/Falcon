@@ -17,8 +17,6 @@ public:
 
     void stop(ServerNetworkHandler &owner, MobActor &mob) override;
 
-    void tick(ServerNetworkHandler &owner, MobActor &mob) override;
-
 private:
     void _pickTarget(const MobActor &mob);
 

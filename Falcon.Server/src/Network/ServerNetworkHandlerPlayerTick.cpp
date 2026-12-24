@@ -7,7 +7,9 @@
 #include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Movement/ActorMovementTickNeededComponent.h"
-#include "World/Actor/Movement/BoatMovementInputComponent.h"
+#include "World/Actor/Component/VehicleInputIntentComponent.h"
+#include "World/Actor/Movement/GlidingCollisionDamageSystem.h"
+#include "World/Actor/Movement/PostImpulseFallDamageSystem.h"
 #include "World/Actor/Movement/RideControlSystem.h"
 #include "World/Actor/Vehicle/BoatActor.h"
 #include "World/Actor/Vehicle/MinecartActor.h"
@@ -202,7 +204,7 @@ void ServerNetworkHandler::_tickPlayerMovementCatchup() {
                 stagesBoatInput = entity.all_of<BoatFlagComponent>()
                                   && mount->getPassengers().front() == player->getUniqueId();
                 if (stagesBoatInput)
-                    entity.emplace_or_replace<BoatMovementInputComponent>(player->getUniqueId());
+                    entity.emplace_or_replace<VehicleInputIntentComponent>(player->getUniqueId());
             }
 
             PlayerMovementInputResult result = PlayerMovementInputResult::Empty;
@@ -216,7 +218,7 @@ void ServerNetworkHandler::_tickPlayerMovementCatchup() {
             }
             if (stagesBoatInput && result != PlayerMovementInputResult::Committed) {
                 if (auto *mount = resolveMount(vehicle))
-                    mount->getLevelEntity().remove<BoatMovementInputComponent>();
+                    mount->getLevelEntity().remove<VehicleInputIntentComponent>();
             }
             if (result == PlayerMovementInputResult::Empty)
                 return true;
@@ -253,7 +255,7 @@ void ServerNetworkHandler::_tickPlayerMovementCatchup() {
         // Remove a request whose rider dismounted or transferred after admission.
         for (const auto &move: mounts) {
             if (auto *mount = resolveMount(move.mVehicle))
-                mount->getLevelEntity().remove<ActorMovementTickNeededComponent, BoatMovementInputComponent>();
+                mount->getLevelEntity().remove<ActorMovementTickNeededComponent, VehicleInputIntentComponent>();
         }
 
         // All admitted movement is committed before the round's push pass.
@@ -308,7 +310,10 @@ void ServerNetworkHandler::_tickPlayer(ServerPlayer &player) {
     _handleVoidDamage(player);
     _handleSuffocationDamage(player);
     const bool inWater = MovementHandler::tickFluidEffects(*this, player);
+    PostImpulseFallDamageSystem::tick(*this, player);
+    GlidingCollisionDamageSystem::tick(*this, player);
     BlockContactSystem::tick(*this, player);
+    player.keepPreviousPosition();
 
     const bool fireTickDamage = !player.isDead() && player.tickFire();
 

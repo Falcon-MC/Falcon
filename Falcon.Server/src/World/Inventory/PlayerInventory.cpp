@@ -541,20 +541,15 @@ int PlayerInventory::getMaxStackSize(const ItemStack &item) {
     if (component != nullptr && component->getValue() > 0)
         return component->getValue();
 
-    const ItemData *data = ItemDataTable::find(identifier);
-    if (data == nullptr) {
-        const char *blockIdentifier = item.mBlockDefinition != nullptr ? item.mBlockDefinition->getIdentifier().c_str()
-                                                                       : identifier.c_str();
+    const char *blockIdentifier = item.mBlockDefinition != nullptr ? item.mBlockDefinition->getIdentifier().c_str()
+                                                                   : identifier.c_str();
 
-        const BlockData *blockData = BlockDataTable::find(blockIdentifier);
-        if (blockData != nullptr && blockData->mMaxStackSize > 0)
-            return blockData->mMaxStackSize;
+    const BlockData *blockData = BlockDataTable::find(blockIdentifier);
+    if (blockData != nullptr && blockData->mMaxStackSize > 0)
+        return blockData->mMaxStackSize;
 
-        const int32_t customMax = CustomContentRegistry::getInstance().getItemMaxStackSize(identifier);
-        return customMax > 0 ? customMax : DEFAULT_MAX_STACK_SIZE;
-    }
-
-    return data->mMaxStackSize > 0 ? data->mMaxStackSize : DEFAULT_MAX_STACK_SIZE;
+    const int32_t customMax = CustomContentRegistry::getInstance().getItemMaxStackSize(identifier);
+    return customMax > 0 ? customMax : DEFAULT_MAX_STACK_SIZE;
 }
 
 bool PlayerInventory::addItem(const ItemStack &item) {

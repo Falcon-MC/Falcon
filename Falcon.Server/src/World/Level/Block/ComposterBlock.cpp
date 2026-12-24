@@ -3,7 +3,7 @@
 #include "Core/Math/VectorMath.h"
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "World/Actor/Player/ServerPlayer.h"
-#include "World/Item/ItemNetworkIdTable.h"
+#include "World/Item/ItemData.h"
 #include "World/Level/Block/BlockClassRegistry.h"
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/Systems/RandomTickSystem.h"
@@ -26,7 +26,6 @@ namespace {
     const char *const FILL_SUCCESS_SOUND = "block.composter.fill_success";
     const char *const READY_SOUND = "block.composter.ready";
     const char *const BONE_MEAL = "minecraft:bone_meal";
-    const char *const COMPOSTABLE_COMPONENT = "minecraft:compostable";
     // the particles of a filled composter, as bone meal's
     const int32_t FILL_EVENT = 2005;
     const float FILL_EVENT_HEIGHT = 0.75f;
@@ -73,21 +72,6 @@ namespace {
         return CHANCES;
     }
 
-    int32_t numberIn(const Tag &value) {
-        switch (value.getType()) {
-            case Tag::Type::Byte:
-                return value.asByte();
-            case Tag::Type::Short:
-                return value.asShort();
-            case Tag::Type::Int:
-                return value.asInt();
-            case Tag::Type::Float:
-                return (int32_t) value.asFloat();
-            default:
-                return 0;
-        }
-    }
-
     // a new state: the copied one would keep the hash of its old level
     BlockState withLevel(const BlockState &state, int32_t level) {
         Tag states = state.mStates;
@@ -118,13 +102,8 @@ int32_t ComposterBlock::compostChance(const ItemStack &item) {
     if (const CustomItemDefinition *custom = CustomContentRegistry::getInstance().findItem(identifier))
         if (custom->mHasCompostable)
             return custom->mCompostingChance;
-    if (const ItemNetworkIdEntry *entry = ItemNetworkIdTable::find(identifier)) {
-        const Tag *components = entry->mComponents.get("components");
-        const Tag *compostable = components == nullptr ? nullptr : components->get(COMPOSTABLE_COMPONENT);
-        const Tag *chance = compostable == nullptr ? nullptr : compostable->get("composting_chance");
-        if (chance != nullptr)
-            return numberIn(*chance);
-    }
+    if (const auto *compostable = ItemDataTable::getComponents(identifier).get<CompostableItemComponent>())
+        return (int32_t) compostable->getChance();
 
     const std::unordered_map<std::string, int32_t> &chances = compostChances();
     if (item.mBlockDefinition != nullptr) {

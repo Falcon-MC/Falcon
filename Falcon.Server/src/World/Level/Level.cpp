@@ -17,6 +17,7 @@
 #include "World/Level/Block/BlockLightProperties.h"
 #include "World/Level/Block/BlockShape.h"
 #include "World/Level/Block/BlockSupport.h"
+#include "World/Level/Block/ShownBlocks.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "Core/Debug/BedrockLog.h"
 #include "Core/Threading/ThreadName.h"
@@ -2026,7 +2027,10 @@ bool Level::isSolidAt(int32_t x, int32_t y, int32_t z) {
     if (y < LevelChunk::MIN_Y || y > LevelChunk::MAX_Y)
         return false;
 
-    const BlockState &state = getChunk(x >> 4, z >> 4).getBlock(x & 15, y, z & 15);
+    return isSolid(getChunk(x >> 4, z >> 4).getBlock(x & 15, y, z & 15));
+}
+
+bool Level::isSolid(const BlockState &state) {
     if (state.mName == BlockNames::AIR)
         return false;
 
@@ -2110,16 +2114,21 @@ bool Level::isFreeOfColliders(const AxisAlignedBB &area, const Actor *actor) {
     return free;
 }
 
-std::vector<AxisAlignedBB> Level::getCollisionBoxes(const AxisAlignedBB &area, const Actor *actor) {
+std::vector<AxisAlignedBB> Level::getCollisionBoxes(const AxisAlignedBB &area, const Actor *actor,
+                                                    const ShownBlocks *shown) {
     std::vector<AxisAlignedBB> boxes;
-    getCollisionBoxes(area, actor, boxes);
+    getCollisionBoxes(area, actor, boxes, shown);
     return boxes;
 }
 
-void Level::getCollisionBoxes(const AxisAlignedBB &area, const Actor *actor, std::vector<AxisAlignedBB> &boxes) {
+void Level::getCollisionBoxes(const AxisAlignedBB &area, const Actor *actor, std::vector<AxisAlignedBB> &boxes,
+                              const ShownBlocks *shown) {
     boxes.clear();
     const BlockState *passable = nullptr;
-    const BlockShape::Neighbours neighbours = [this](int32_t x, int32_t y, int32_t z) { return peekBlockPtr(x, y, z); };
+    const BlockShape::Neighbours neighbours = [this, shown](int32_t x, int32_t y, int32_t z) {
+        const BlockState *state = shown == nullptr ? nullptr : shown->find(x, y, z);
+        return state != nullptr ? state : peekBlockPtr(x, y, z);
+    };
     const int32_t minX = (int32_t) std::floor(area.mMinX);
     const int32_t minY = std::max((int32_t) std::floor(area.mMinY) - 1, LevelChunk::MIN_Y);
     const int32_t minZ = (int32_t) std::floor(area.mMinZ);
@@ -2145,8 +2154,9 @@ void Level::getCollisionBoxes(const AxisAlignedBB &area, const Actor *actor, std
                 continue;
 
             for (int32_t y = minY; y <= maxY; ++y) {
-                // a long move through the sky or the sea: sections holding nothing with a shape are stepped over
-                if (((y - LevelChunk::MIN_Y) & 15) == 0 || y == minY) {
+                // a long move through the sky or the sea: sections holding nothing with a shape are stepped over;
+                // a shown block may stand in one of them
+                if (shown == nullptr && (((y - LevelChunk::MIN_Y) & 15) == 0 || y == minY)) {
                     while (y <= maxY
                            && !chunk->getSubChunk(LevelChunk::subChunkIndexFor(y))
                                        .paletteMatches(SubChunk::PaletteQuery::Shaped, mayHaveShape))
@@ -2155,7 +2165,9 @@ void Level::getCollisionBoxes(const AxisAlignedBB &area, const Actor *actor, std
                         break;
                 }
 
-                const BlockState *state = &chunk->getBlock(x & 15, y, z & 15);
+                const BlockState *state = shown == nullptr ? nullptr : shown->find(x, y, z);
+                if (state == nullptr)
+                    state = &chunk->getBlock(x & 15, y, z & 15);
                 if (state == air || state == passable || state->mName == BlockNames::AIR)
                     continue;
 
@@ -2281,12 +2293,12 @@ void Level::setBlock(int32_t x, int32_t y, int32_t z, int32_t blockHash) {
     setBlockState(x, y, z, VanillaBlocks::STONE().toBlockState());
 }
 
-LiquidInfo Level::getLiquidInfo(int32_t x, int32_t y, int32_t z) {
-    return mLiquidPhysics.getLiquidInfo(x, y, z);
+LiquidInfo Level::getLiquidInfo(int32_t x, int32_t y, int32_t z, const ShownBlocks *shown) {
+    return mLiquidPhysics.getLiquidInfo(x, y, z, shown);
 }
 
-Vector3f Level::getLiquidFlowVector(const Vector3i &position) {
-    return mLiquidPhysics.getFlowVector(position);
+Vector3f Level::getLiquidFlowVector(const Vector3i &position, const ShownBlocks *shown) {
+    return mLiquidPhysics.getFlowVector(position, shown);
 }
 
 void Level::scheduleFluidTick(const Vector3i &position, int64_t delay) {

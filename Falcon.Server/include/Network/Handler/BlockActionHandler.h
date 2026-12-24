@@ -57,6 +57,17 @@ public:
 
     static void broadcastBlockActorData(ServerNetworkHandler &owner, Level &level, const BlockActor &blockActor);
 
+    // shows a block to this player alone, whose movement collides with it from now on; false outside the world, in a
+    // chunk the client doesn't have or when a plugin holds the packet back
+    static bool sendBlockTo(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,
+                            const BlockState &state, uint32_t layer = 0);
+
+    // shows this player the world's block again, both layers
+    static bool resetBlockFor(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position);
+
+    // a block changing there may decide where the player's next inputs take it
+    static bool isNearPlayer(const ServerPlayer &player, const Vector3f &position);
+
     static int32_t breakSpeedEventData(double speed);
 
     static void breakBlock(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position);

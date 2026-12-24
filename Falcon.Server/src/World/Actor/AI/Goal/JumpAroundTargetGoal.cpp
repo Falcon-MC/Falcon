@@ -85,12 +85,19 @@ namespace {
     bool inWater(Level &level, const MobActor &mob) {
         return LiquidBlocksFetch::at(level, mob.getPosition()).water;
     }
+
+    // the box shrinks and grows around its middle: its feet, where the mob is, move by half of the change
+    void scaleBox(MobActor &mob, float scale) {
+        Vector3f position = mob.getPosition();
+        position.y += mob.getSize().mHeight * (mob.getCollisionScale() - scale) * 0.5f;
+        mob.setCollisionScale(scale);
+        mob.setPosition(position);
+    }
 }
 
 JumpAroundTargetGoal::JumpAroundTargetGoal(Settings settings)
         : mSettings(std::move(settings)), mRandom(std::random_device{}()) {
-    const uint8_t defaults = (uint8_t) GoalControlFlag::Move | (uint8_t) GoalControlFlag::Look
-                             | (uint8_t) GoalControlFlag::Jump;
+    const uint8_t defaults = (uint8_t) GoalControlFlag::Move | (uint8_t) GoalControlFlag::Look;
     setRequiredControlFlags(mSettings.mControlFlags == 0 ? defaults : mSettings.mControlFlags);
 }
 
@@ -178,9 +185,9 @@ std::optional<JumpAroundTargetGoal::Jump> JumpAroundTargetGoal::_plan(ServerNetw
     for (size_t i = 1; i < angles.size(); ++i)
         std::swap(angles[i], angles[std::uniform_int_distribution<size_t>(0, i)(mRandom)]);
 
-    // the middle of the landing block, half a block back toward the mob along x and z alike
+    // the bottom middle of the landing block, half a block back toward the mob along x and z alike
     const Vector3f position = mob.getPosition();
-    const Vector3f middle(landing.x + 0.5f, landing.y + 0.5f, landing.z + 0.5f);
+    const Vector3f middle(landing.x + 0.5f, landing.y, landing.z + 0.5f);
     const float dx = middle.x - position.x;
     const float length = std::sqrt(dx * dx + dx * dx);
     const float back = length < 0.0001f ? 0.0f : dx / length * 0.5f;
@@ -255,18 +262,18 @@ bool JumpAroundTargetGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
     }
     if (!surface.has_value())
         return false;
-    const BlockState *landingBlock = blockAt(level, surface->x, surface->y, surface->z);
-    if (landingBlock == nullptr || landingBlock->mName == LAVA || landingBlock->mName == FLOWING_LAVA)
+    const BlockState *onSurface = blockAt(level, surface->x, surface->y + 1, surface->z);
+    if (onSurface == nullptr || onSurface->mName == LAVA || onSurface->mName == FLOWING_LAVA)
         return false;
 
-    // seen just above the spot, or as high as the obstruction it may look over
-    const Vector3f low((float) surface->x, (float) (surface->y + 2), (float) surface->z);
-    const Vector3f high((float) surface->x, (float) (surface->y + 1 + mSettings.mLineOfSightIgnoredHeight),
-                        (float) surface->z);
+    // the arc aims a block above the surface; seen just over that spot, or as high as the obstruction it may look over
+    const Vector3f landing((float) surface->x, (float) (surface->y + 2), (float) surface->z);
+    const Vector3f low(landing.x, landing.y + 1.0f, landing.z);
+    const Vector3f high(landing.x, landing.y + (float) mSettings.mLineOfSightIgnoredHeight, landing.z);
     if (!sees(level, mob, low) && !sees(level, mob, high))
         return false;
 
-    mJump = _plan(owner, mob, Vector3f((float) surface->x, (float) (surface->y + 1), (float) surface->z));
+    mJump = _plan(owner, mob, landing);
     return mJump.has_value();
 }
 
@@ -296,7 +303,11 @@ void JumpAroundTargetGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
     mCooldownEnd = now + (recentlyHurt ? mSettings.mHurtCooldown : mSettings.mCooldown);
     mJump.reset();
     mob.setDiscardsFriction(mHadDiscardFriction);
-    mob.setCollisionScale(1.0f);
+    // the ground pushes the box that grew into it back up: the feet stay on it
+    if (mob.isOnGround())
+        mob.setCollisionScale(1.0f);
+    else
+        scaleBox(mob, 1.0f);
 }
 
 void JumpAroundTargetGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
@@ -309,7 +320,7 @@ void JumpAroundTargetGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
         mWaterLandingTick = now + WATER_LANDING_DELAY;
         if (mJump.has_value()) {
             mob.setDiscardsFriction(true);
-            mob.setCollisionScale(mSettings.mBoxScale);
+            scaleBox(mob, mSettings.mBoxScale);
             mob.setMotion(mJump->mVelocity);
             owner.playLevelSound(level, JUMP_SOUND, mob.getPosition(), mob.getIdentifier());
         }

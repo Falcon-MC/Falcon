@@ -926,6 +926,20 @@ namespace {
                     call.resultS32(read && target != nullptr
                                    && api().playerSendPacket(target, packetId, data.data(), (uint32_t) data.size()) != 0);
                 }},
+                {"players", "player-send-block", "Iiiiiiiiii:i", [](Call &call) {
+                    FalconPlayer *target = player(call.u64(0));
+                    std::string name;
+                    std::string states;
+                    bool hasStates = false;
+                    const bool read = call.string(5, name) && optionalString(call, 7, hasStates, states);
+                    call.resultS32(read && target != nullptr
+                                   && api().playerSendBlock(target, blockPos(call, 1), call.u32(4), name.c_str(),
+                                                            hasStates ? states.c_str() : nullptr) != 0);
+                }},
+                {"players", "player-reset-block", "Iiii:i", [](Call &call) {
+                    FalconPlayer *target = player(call.u64(0));
+                    call.resultS32(target != nullptr && api().playerResetBlock(target, blockPos(call, 1)) != 0);
+                }},
                 {"players", "player-play-sound", "IiiFFFff:", [](Call &call) {
                     FalconPlayer *target = player(call.u64(0));
                     std::string sound;
@@ -1139,6 +1153,15 @@ namespace {
                     FalconEntity *target = entity(call.u64(0));
                     if (finite(call, call.f32(1)) && target != nullptr)
                         api().entitySetHealth(target, call.f32(1));
+                }},
+                {"entities", "entity-immunity-ticks", "I:i", [](Call &call) {
+                    FalconEntity *target = entity(call.u64(0));
+                    call.resultS32(target == nullptr ? 0 : api().entityImmunityTicks(target));
+                }},
+                {"entities", "entity-set-immunity-ticks", "Ii:", [](Call &call) {
+                    FalconEntity *target = entity(call.u64(0));
+                    if (target != nullptr)
+                        api().entitySetImmunityTicks(target, call.s32(1));
                 }},
                 {"entities", "entity-is-alive", "I:i", [](Call &call) {
                     FalconEntity *target = entity(call.u64(0));
@@ -2416,6 +2439,15 @@ namespace {
                     const float vertical = call.f32(1);
                     if (current != nullptr && finite(call, horizontal) && finite(call, vertical))
                         api().eventSetKnockback(current, horizontal, vertical);
+                }},
+                {"event", "event-immunity-ticks", ":i", [](Call &call) {
+                    FalconEvent *current = event(call);
+                    call.resultS32(current == nullptr ? -1 : api().eventImmunityTicks(current));
+                }},
+                {"event", "event-set-immunity-ticks", "i:", [](Call &call) {
+                    FalconEvent *current = event(call);
+                    if (current != nullptr)
+                        api().eventSetImmunityTicks(current, call.s32(0));
                 }},
                 {"commands", "register-command", "iiiiiiii:i", [](Call &call) {
                     const uint32_t handler = call.u32(7);

@@ -51,7 +51,10 @@ namespace {
                                       "minecraft:underwater_movement", "minecraft:flying_speed",
                                       "minecraft:behavior.controlled_by_player", "minecraft:can_power_jump",
                                       "minecraft:dash_action", "minecraft:on_equipment_changed",
-                                      "minecraft:trail", "minecraft:scale", "minecraft:scale_by_age"};
+                                      "minecraft:trail", "minecraft:scale", "minecraft:scale_by_age",
+                                      "minecraft:despawn", "minecraft:angry", "minecraft:home",
+                                      "minecraft:persistent", "minecraft:anger_level", "minecraft:drying_out_timer",
+                                      "minecraft:inside_block_notifier"};
     static_assert(BUILTIN_NAMES.size() == (size_t) ComponentId::Count);
 
     struct ComponentIds {
@@ -190,15 +193,10 @@ namespace {
         sensor.mPlayersOnly = boolean(data.get("find_players_only"), false);
         sensor.mRelativeRange = boolean(data.get("relative_range"), true);
 
-        const auto *subsensors = data.get("subsensors");
-        if (subsensors == nullptr || !subsensors->isArray())
-            return sensor;
-
-        sensor.mSubsensors.reserve(subsensors->mArray.size());
-        for (const auto &subsensor: subsensors->mArray) {
+        const auto add = [&](const json::Value &subsensor, const char *rangeKey) {
             float horizontal = DEFAULT_RANGE;
             float vertical = DEFAULT_RANGE;
-            if (const auto *range = subsensor->get("range")) {
+            if (const auto *range = subsensor.get(rangeKey)) {
                 if (range->isArray() && range->mArray.size() >= 2) {
                     horizontal = number(range->mArray[0].get()).value_or(DEFAULT_RANGE);
                     vertical = number(range->mArray[1].get()).value_or(DEFAULT_RANGE);
@@ -208,14 +206,28 @@ namespace {
                 }
             }
 
-            const auto *event = subsensor->get("event");
+            const auto *event = subsensor.get("event");
             sensor.mSubsensors.push_back({
-                horizontal, vertical, number(subsensor->get("y_offset")).value_or(0.0f),
-                truncatedCount(subsensor->get("minimum_count"), 1), truncatedCount(subsensor->get("maximum_count"), -1),
-                number(subsensor->get("cooldown")).value_or(-1.0f),
+                horizontal, vertical, number(subsensor.get("y_offset")).value_or(0.0f),
+                truncatedCount(subsensor.get("minimum_count"), 1), truncatedCount(subsensor.get("maximum_count"), -1),
+                number(subsensor.get("cooldown")).value_or(-1.0f),
                 event == nullptr ? std::nullopt : std::optional(event->string()),
-                EntityFilter::compile(subsensor->get("event_filters"))});
+                EntityFilter::compile(subsensor.get("event_filters")), boolean(subsensor.get("require_all"), false)});
+        };
+
+        const auto *subsensors = data.get("subsensors");
+        if (subsensors == nullptr) {
+            // the older formats: the component is its only subsensor
+            sensor.mFiresForNobody = false;
+            add(data, "sensor_range");
+            return sensor;
         }
+        if (!subsensors->isArray())
+            return sensor;
+
+        sensor.mSubsensors.reserve(subsensors->mArray.size());
+        for (const auto &subsensor: subsensors->mArray)
+            add(*subsensor, "range");
         return sensor;
     }
 
@@ -301,10 +313,14 @@ namespace {
                                 * MathConstants::DEGREES_TO_RADIANS_F;
         sensor.mTolerance = 1.0f - std::cos(halfAngle);
         sensor.mScaleByDistance = boolean(data.get("scale_fov_by_distance"), true);
-        sensor.mInterval = std::max(1, (int32_t) std::lround(
-                number(data.get("looked_at_cooldown")).value_or(0.0f) * TICKS_PER_SECOND));
-        sensor.mMinimumTicks = (int32_t) std::lround(
-                number(data.get("min_looked_at_duration")).value_or(0.0f) * TICKS_PER_SECOND);
+        sensor.mPlayersOnly = boolean(data.get("find_players_only"), false);
+        if (const auto *cooldown = data.get("looked_at_cooldown")) {
+            const bool range = cooldown->isArray() && cooldown->mArray.size() >= 2;
+            sensor.mMinimumCooldown = number(range ? cooldown->mArray[0].get() : cooldown).value_or(0.0f);
+            sensor.mMaximumCooldown = number(range ? cooldown->mArray[1].get() : cooldown).value_or(0.0f);
+        }
+        sensor.mMinimumTicks = (int32_t) (number(data.get("min_looked_at_duration")).value_or(0.0f)
+                                          * TICKS_PER_SECOND);
         sensor.mFilter = EntityFilter::compile(data.get("filters"));
         sensor.mLookedAtEvent = data.get("looked_at_event");
         sensor.mNotLookedAtEvent = data.get("not_looked_at_event");
@@ -312,9 +328,10 @@ namespace {
         using SetTarget = EntityDefinitions::LookedAt::SetTarget;
         if (const auto *target = data.get("set_target")) {
             const std::string mode = target->string();
-            if (mode == "never")
+            // a boolean in the older formats
+            if (mode == "never" || !target->boolean(true))
                 sensor.mSetTarget = SetTarget::Never;
-            else if (mode != "once_and_stop_scanning")
+            else if (mode == "once_and_keep_scanning")
                 sensor.mSetTarget = SetTarget::IfNone;
         }
 
@@ -362,6 +379,8 @@ namespace {
             if (const auto *count = data.get("num_to_spawn"))
                 entry.mCount = std::max(1, count->integer(1));
             entry.mSingleUse = boolean(data.get("single_use"), false);
+            entry.mBorn = textOf(data, "spawn_method", "born") == "born";
+            entry.mLeashed = boolean(data.get("should_leash"), false);
             return entry;
         };
 
@@ -391,6 +410,13 @@ namespace {
         const auto *maximum = seat.get("max_rider_count");
         if (const auto count = number(maximum); count && !std::isnan(*count))
             result.mMaximumRiders = truncatedCount(maximum, 0);
+        result.mRotationLimit = number(seat.get("lock_rider_rotation"));
+        if (const auto *rotation = seat.get("rotate_rider_by"); rotation != nullptr && rotation->isString())
+            result.mRotationExpression = rotation->mString;
+        else
+            result.mRotation = number(rotation);
+        result.mCameraRadius = number(seat.get("third_person_camera_radius"));
+        result.mCameraSmoothing = number(seat.get("camera_relax_distance_smoothing"));
         return result;
     }
 
@@ -451,26 +477,55 @@ namespace {
         return trail;
     }
 
-    std::shared_ptr<const EntityDefinitions::Rideable> compileRideable(const json::Value &data) {
-        auto rideable = std::make_shared<EntityDefinitions::Rideable>();
-        if (const auto *mode = data.get("dismount_mode"))
-            rideable->mDismountOnTop = mode->string() == "on_top_center";
-        if (const auto *event = data.get("on_rider_enter_event"))
-            rideable->mOnRiderEnter = event->string();
-        if (const auto *event = data.get("on_rider_exit_event"))
-            rideable->mOnRiderExit = event->string();
-
-        if (const auto *seats = data.get("seats")) {
-            if (seats->isArray()) {
-                rideable->mSeats.reserve(seats->mArray.size());
-                for (const auto &seat: seats->mArray)
-                    rideable->mSeats.push_back(compileSeat(*seat));
-            } else {
-                rideable->mSingleSeat = true;
-                rideable->mSeats.push_back(compileSeat(*seats));
-            }
+    EntityDefinitions::Despawn compileDespawn(const json::Value &data) {
+        constexpr int32_t TICKS_PER_SECOND = 20;
+        EntityDefinitions::Despawn despawn;
+        despawn.mFilter = EntityFilter::compile(data.get("filters"));
+        despawn.mFromInactivity = boolean(data.get("despawn_from_inactivity"), true);
+        despawn.mFromChance = boolean(data.get("despawn_from_chance"), true);
+        despawn.mFromSimulationEdge = boolean(data.get("despawn_from_simulation_edge"), true);
+        despawn.mRemovesChildren = boolean(data.get("remove_child_entities"), false);
+        const int32_t seconds = truncatedCount(data.get("min_range_inactivity_timer"), 30);
+        despawn.mInactivityTicks = std::clamp(seconds, 0, INT32_MAX / TICKS_PER_SECOND) * TICKS_PER_SECOND;
+        despawn.mRandomChance = std::max(0, truncatedCount(data.get("min_range_random_chance"), 800));
+        if (const auto *distance = data.get("despawn_from_distance")) {
+            despawn.mFromDistance = true;
+            despawn.mMinimumDistance = (float) truncatedCount(distance->get("min_distance"), 32);
+            despawn.mMaximumDistance = (float) truncatedCount(distance->get("max_distance"), 128);
         }
-        return rideable;
+        return despawn;
+    }
+
+    std::shared_ptr<const EntityDefinitions::Angry> compileAngry(const json::Value &data) {
+        // the older packs, and a few of the game's own files, write the names in camel case
+        const auto field = [&data](const char *name, const char *olderName) {
+            const auto *value = data.get(name);
+            return value != nullptr ? value : data.get(olderName);
+        };
+        auto angry = std::make_shared<EntityDefinitions::Angry>();
+        angry->mDuration = truncatedCount(data.get("duration"), angry->mDuration);
+        angry->mDurationDelta = truncatedCount(field("duration_delta", "durationDelta"), 0);
+        angry->mBroadcastRange = truncatedCount(field("broadcast_range", "broadcastRange"), angry->mBroadcastRange);
+        angry->mBroadcasts = boolean(field("broadcast_anger", "broadcastAnger"), false);
+        angry->mBroadcastsOnAttack = boolean(data.get("broadcast_anger_on_attack"), false);
+        angry->mBroadcastsWhenAttacked = boolean(data.get("broadcast_anger_on_being_attacked"), false);
+        angry->mBroadcastsWhenDying = boolean(field("broadcast_anger_when_dying", "broadcastAngerWhenDying"), true);
+        if (const auto *targets = data.get("broadcast_targets"); targets != nullptr && targets->isArray()) {
+            for (const auto &family: targets->mArray)
+                angry->mBroadcastTargets.push_back(family->string());
+        }
+        angry->mFilter = EntityFilter::compile(data.get("filters"));
+        angry->mBroadcastFilter = EntityFilter::compile(field("broadcast_filters", "broadcastFilters"));
+        angry->mCalmEvent = data.get("calm_event");
+        if (const auto *sound = field("angry_sound", "angrySound"))
+            angry->mSound = sound->string();
+        if (const auto *interval = field("sound_interval", "soundInterval")) {
+            const auto *least = interval->isObject() ? interval->get("range_min") : interval;
+            const auto *most = interval->isObject() ? interval->get("range_max") : interval;
+            angry->mMinimumSoundSeconds = number(least).value_or(0.0f);
+            angry->mMaximumSoundSeconds = number(most).value_or(angry->mMinimumSoundSeconds);
+        }
+        return angry;
     }
 
     BandwidthOptimization::Values bandwidthValues(const json::Value &section) {
@@ -554,6 +609,10 @@ namespace {
                 auto &control = result.mFields.emplace<EntityDefinitions::ControlledByPlayer>();
                 control.mMountSpeedMultiplier =
                         number(data.get("mount_speed_multiplier")).value_or(control.mMountSpeedMultiplier);
+                control.mFractionalRotation =
+                        number(data.get("fractional_rotation")).value_or(control.mFractionalRotation);
+                control.mFractionalRotationLimit =
+                        number(data.get("fractional_rotation_limit")).value_or(control.mFractionalRotationLimit);
                 break;
             }
             case ComponentId::DashAction: {
@@ -574,11 +633,52 @@ namespace {
                 break;
             }
             case ComponentId::Rideable:
-                result.mFields = compileRideable(data);
+                result.mFields = EntityDefinitions::compileRideable(data);
                 break;
             case ComponentId::Trail:
                 result.mFields = compileTrail(data);
                 break;
+            case ComponentId::Despawn:
+                result.mFields = compileDespawn(data);
+                break;
+            case ComponentId::Angry:
+                result.mFields = compileAngry(data);
+                break;
+            case ComponentId::DryingOutTimer: {
+                constexpr float TICKS_PER_SECOND = 20.0f;
+                auto &timer = result.mFields.emplace<EntityDefinitions::DryingOutTimer>();
+                timer.mTotalTicks = (int32_t) (number(data.get("total_time")).value_or(0.0f) * TICKS_PER_SECOND);
+                timer.mRefillTicks =
+                        (int32_t) (number(data.get("water_bottle_refill_time")).value_or(0.0f) * TICKS_PER_SECOND);
+                timer.mDriedOutEvent = data.get("dried_out_event");
+                timer.mRecoverEvent = data.get("recover_after_dried_out_event");
+                timer.mStoppedEvent = data.get("stopped_drying_out_event");
+                break;
+            }
+            case ComponentId::InsideBlockNotifier: {
+                auto &entries = result.mFields.emplace<EntityDefinitions::InsideBlockNotifier>().mEntries;
+                if (const auto *list = data.get("block_list"); list != nullptr && list->isArray()) {
+                    for (const auto &entry: list->mArray) {
+                        const auto *block = entry->get("block");
+                        BlockPlacementFilter::Match match;
+                        if (block != nullptr
+                            && BlockPlacementFilter::parseMatch(*block, "minecraft:inside_block_notifier", match))
+                            entries.push_back({std::move(match), entry->get("entered_block_event"),
+                                               entry->get("exited_block_event")});
+                    }
+                }
+                break;
+            }
+            case ComponentId::Home: {
+                auto &blocks = result.mFields.emplace<EntityDefinitions::Home>().mBlocks;
+                if (const auto *list = data.get("home_block_list"); list != nullptr && list->isArray()) {
+                    for (const auto &block: list->mArray) {
+                        const std::string name = block->string();
+                        blocks.push_back(name.find(':') == std::string::npos ? "minecraft:" + name : name);
+                    }
+                }
+                break;
+            }
             case ComponentId::OnEquipmentChanged: {
                 auto &events = result.mFields.emplace<EntityDefinitions::OnEquipmentChanged>();
                 if (const auto *slots = data.get("slots"); slots != nullptr && slots->isArray()) {
@@ -880,11 +980,26 @@ namespace {
             if (data == nullptr)
                 return;
             out.reserve(data->mKeys.size());
-            for (const auto &name: data->mKeys) {
+            const auto add = [&](std::string_view name, const json::Value &component) {
                 const uint32_t id = componentIds().intern(name);
-                out.push_back(compileComponent(id, *data->mObject.at(name)));
+                out.push_back(compileComponent(id, component));
                 result.mComponentSlots = std::max(result.mComponentSlots, (size_t) id + 1);
-            }
+            };
+            for (const auto &name: data->mKeys)
+                add(name, *data->mObject.at(name));
+
+            // the older minecraft:pushable stands for the two components that took its place
+            const json::Value *pushable = data->get("minecraft:pushable");
+            if (pushable == nullptr)
+                return;
+            static const std::unique_ptr<json::Value> plain = json::Value::ofObject();
+            const auto stands = [&](const char *setting, const char *component) {
+                const json::Value *value = pushable->get(setting);
+                if ((value == nullptr || value->boolean(true)) && data->get(component) == nullptr)
+                    add(component, *plain);
+            };
+            stands("is_pushable", "minecraft:pushable_by_entity");
+            stands("is_pushable_by_piston", "minecraft:pushable_by_block");
         };
         compileGroup(definition.get("components"), result.mBase);
         const auto bandwidth = std::find_if(result.mBase.begin(), result.mBase.end(), [](const auto &component) {
@@ -962,6 +1077,44 @@ void EntityDefinitions::loadPacks(const std::vector<BehaviorPack> &packs) {
         packComponents.emplace(definition.get(), compileDefinition(*definition));
         EntityFilter::compilePackDefinition(*definition);
     }
+}
+
+std::shared_ptr<const EntityDefinitions::Rideable> EntityDefinitions::compileRideable(const json::Value &data) {
+    auto rideable = std::make_shared<EntityDefinitions::Rideable>();
+    if (const auto *mode = data.get("dismount_mode"))
+        rideable->mDismountOnTop = mode->string() == "on_top_center";
+    rideable->mSeatCount = (size_t) std::max(0, truncatedCount(data.get("seat_count"), 1));
+    if (const auto *event = data.get("on_rider_enter_event"))
+        rideable->mOnRiderEnter = event->string();
+    if (const auto *event = data.get("on_rider_exit_event"))
+        rideable->mOnRiderExit = event->string();
+
+    if (const auto *seats = data.get("seats")) {
+        if (seats->isArray()) {
+            rideable->mSeats.reserve(seats->mArray.size());
+            for (const auto &seat: seats->mArray)
+                rideable->mSeats.push_back(compileSeat(*seat));
+        } else {
+            rideable->mSingleSeat = true;
+            rideable->mSeats.push_back(compileSeat(*seats));
+        }
+    }
+    return rideable;
+}
+
+const EntityDefinitions::Rideable::Seat *EntityDefinitions::Rideable::seatFor(size_t index, size_t riderCount) const {
+    if (mSingleSeat)
+        return &mSeats.front();
+
+    const auto count = (int32_t) riderCount;
+    for (const Seat &seat: mSeats) {
+        if (count < seat.mMinimumRiders || (seat.mMaximumRiders && count > *seat.mMaximumRiders))
+            continue;
+
+        if (index-- == 0)
+            return &seat;
+    }
+    return nullptr;
 }
 
 const EntityDefinitions::CompiledDefinition *EntityDefinitions::findCompiled(const json::Value *definition) {

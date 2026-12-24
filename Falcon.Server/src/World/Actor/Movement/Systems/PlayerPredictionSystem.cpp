@@ -80,7 +80,7 @@ void PlayerPredictionSystem::tick(PlayerMovementContext &context) {
             // a ground jump: only from a floor out of liquid; off a boat on water or a minecart in the air the
             // client swims or falls
             const Vector3f takeOff(reported.x, reported.y - (JUMP_VELOCITY + jumpBonus), reported.z);
-            const LiquidContact liquid = LiquidBlocksFetch::at(context.level, takeOff);
+            const LiquidContact liquid = LiquidBlocksFetch::at(context.blocks, takeOff);
             if (!liquid.water && !liquid.lava
                 && MovementHandler::checkGroundState(context.level, takeOff, &context.player)) {
                 state.velocity.y = (JUMP_VELOCITY + jumpBonus - GRAVITY) * GRAVITY_MULTIPLIER;

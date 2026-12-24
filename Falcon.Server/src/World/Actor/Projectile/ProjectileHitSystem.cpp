@@ -49,6 +49,7 @@ namespace {
     // drawn with the item in the high half of the data, whose number changes with the client
     const int32_t PARTICLE_ICON_CRACK = 14;
     const int32_t DEFAULT_SPLASH_COLOR = 0x00385dc6;
+    const int32_t WATER_POTION = 0;
 
     const float POWER_BASE_SHARE = 1.25f;
     const float POWER_LEVEL_SHARE = 0.25f;
@@ -367,15 +368,19 @@ namespace {
                 reached.emplace_back(actor.getUniqueId(), share);
         });
         for (const auto &[uniqueId, share]: reached) {
-            if (Actor *actor = owner.getEntity(uniqueId))
-                givePotion(owner, *actor, potionId, share, share);
+            Actor *actor = owner.getEntity(uniqueId);
+            if (actor == nullptr)
+                continue;
+            givePotion(owner, *actor, potionId, share, share);
+            if (potionId == WATER_POTION && actor->hasKind<MobFlagComponent>())
+                static_cast<MobActor &>(*actor).onWaterSplashed(owner);
         }
     }
 
     // plain water alone, on the fire it lands in and the four beside
     void douse(Level &level, const ServerActor &projectile, const BlockClipHit &block) {
         const int32_t potionId = thrownPotionOf(projectile);
-        if (potionId != 0)
+        if (potionId != WATER_POTION)
             return;
 
         const auto putOut = [&level](const Vector3i &at) {

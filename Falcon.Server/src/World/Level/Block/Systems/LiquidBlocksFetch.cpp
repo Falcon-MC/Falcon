@@ -47,7 +47,7 @@ namespace {
         return static_cast<size_t>(hash % PROBE_CACHE_SLOTS);
     }
 
-    LiquidContact computeContact(Level &level, const Vector3f &feet, bool horizontalPose, float bodyHeight,
+    LiquidContact computeContact(const BlockView &blocks, const Vector3f &feet, bool horizontalPose, float bodyHeight,
                                  float scale) {
         LiquidContact contact;
         Vector3f waterFlow;
@@ -61,13 +61,14 @@ namespace {
         // one empty section covers all the sensing boxes, including the independent eye and feet probes
         const int32_t baseY = (int32_t) std::floor(feet.y);
         const int32_t topY = (int32_t) std::floor(feet.y + std::max(height, eyeHeight));
-        if (scale > 0.0f && height >= 0.0f && baseY >= LevelChunk::MIN_Y && topY <= LevelChunk::MAX_Y
+        if (blocks.getShownBlocks() == nullptr && scale > 0.0f && height >= 0.0f && baseY >= LevelChunk::MIN_Y
+            && topY <= LevelChunk::MAX_Y
             && LevelChunk::subChunkIndexFor(baseY) == LevelChunk::subChunkIndexFor(topY)) {
             const int32_t chunkX = (int32_t) std::floor(feet.x - halfWidth) >> 4;
             const int32_t chunkZ = (int32_t) std::floor(feet.z - halfWidth) >> 4;
             if (chunkX == ((int32_t) std::floor(feet.x + halfWidth) >> 4)
                 && chunkZ == ((int32_t) std::floor(feet.z + halfWidth) >> 4)) {
-                const LevelChunk *chunk = level.peekChunkPtr(chunkX, chunkZ);
+                const LevelChunk *chunk = blocks.getLevel().peekChunkPtr(chunkX, chunkZ);
                 if (chunk == nullptr || chunk->getSubChunk(LevelChunk::subChunkIndexFor(baseY)).isEmpty())
                     return contact;
             }
@@ -89,7 +90,7 @@ namespace {
             for (int32_t x = minX; x <= maxX; ++x) {
                 for (int32_t y = minY; y <= maxY; ++y) {
                     for (int32_t z = minZ; z <= maxZ; ++z) {
-                        const LiquidInfo info = level.getLiquidInfo(x, y, z);
+                        const LiquidInfo info = blocks.getLiquidInfo(x, y, z);
                         if (lava ? !info.lava : !info.water && !info.bubble)
                             continue;
                         if (lava) {
@@ -102,7 +103,7 @@ namespace {
                             contact.dragDown = contact.dragDown || (info.bubble && info.dragDown);
                         }
                         if (info.water || info.lava) {
-                            const Vector3f flow = level.getLiquidFlowVector(Vector3i(x, y, z));
+                            const Vector3f flow = blocks.getLiquidFlowVector(Vector3i(x, y, z));
                             Vector3f &total = lava ? lavaFlow : waterFlow;
                             total = Vector3f(total.x + flow.x, total.y + flow.y, total.z + flow.z);
                         }
@@ -127,14 +128,14 @@ namespace {
         const int32_t eyeX = (int32_t) std::floor(feet.x);
         const int32_t eyeBlockY = (int32_t) std::floor(eyeY);
         const int32_t eyeZ = (int32_t) std::floor(feet.z);
-        const LiquidInfo eye = level.getLiquidInfo(eyeX, eyeBlockY, eyeZ);
+        const LiquidInfo eye = blocks.getLiquidInfo(eyeX, eyeBlockY, eyeZ);
         const float liquidTop = eye.bubble ? (float) eyeBlockY + 1.0f
                                            : (float) eyeBlockY + 1.0f - (eye.height - 0.1111111f);
         contact.eyeSubmerged = (eye.water || eye.bubble) && eyeY < liquidTop;
         contact.eyeInWater = eye.water && !eye.bubble && eyeY < liquidTop;
 
         const int32_t feetBlockY = (int32_t) std::floor(feet.y);
-        const LiquidInfo feetInfo = level.getLiquidInfo(eyeX, feetBlockY, eyeZ);
+        const LiquidInfo feetInfo = blocks.getLiquidInfo(eyeX, feetBlockY, eyeZ);
         const float feetLiquidTop = (float) feetBlockY + 1.0f - (feetInfo.height - 0.1111111f);
         contact.feetInWater = feetInfo.water && !feetInfo.bubble && feet.y < feetLiquidTop;
         // BDS PlayerBoundingBoxStateUpdateSystem: head block liquid material in
@@ -144,10 +145,13 @@ namespace {
     }
 }
 
-LiquidContact LiquidBlocksFetch::at(Level &level, const Vector3f &feet, bool horizontalPose, float bodyHeight, float scale) {
-    // only the overworld advances mWorldTick per tick: elsewhere the key could never expire
-    if (level.getDimensionType() != DimensionType::Overworld)
-        return computeContact(level, feet, horizontalPose, bodyHeight, scale);
+LiquidContact LiquidBlocksFetch::at(const BlockView &blocks, const Vector3f &feet, bool horizontalPose,
+                                    float bodyHeight, float scale) {
+    Level &level = blocks.getLevel();
+    // only the overworld advances mWorldTick per tick: elsewhere the key could never expire. What one player's
+    // client shows is that player's alone, never kept
+    if (blocks.getShownBlocks() != nullptr || level.getDimensionType() != DimensionType::Overworld)
+        return computeContact(blocks, feet, horizontalPose, bodyHeight, scale);
 
     LiquidProbeKey key;
     key.level = &level;
@@ -163,6 +167,6 @@ LiquidContact LiquidBlocksFetch::at(Level &level, const Vector3f &feet, bool hor
         return slot.contact;
 
     slot.key = key;
-    slot.contact = computeContact(level, feet, horizontalPose, bodyHeight, scale);
+    slot.contact = computeContact(blocks, feet, horizontalPose, bodyHeight, scale);
     return slot.contact;
 }

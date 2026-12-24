@@ -1,6 +1,7 @@
 #include "World/Actor/Movement/Systems/PlayerCollisionSystem.h"
 #include "World/Actor/Movement/Systems/ClientAcceptanceSystem.h"
 #include "World/Actor/Movement/BlockCollisionEngine.h"
+#include "World/Actor/Movement/GlidingCollisionDamageSystem.h"
 #include "World/Actor/ActorFlags.h"
 #include "World/Level/Block/Block.h"
 #include "World/Level/Block/BlockShape.h"
@@ -17,12 +18,12 @@
 using namespace MovementPhysics;
 
 namespace MovementPhysics {
-    bool stuckMultiplier(Level &level, const Actor &actor, const AxisAlignedBB &box, Vector3f &multiplier) {
+    bool stuckMultiplier(const BlockView &blocks, const Actor &actor, const AxisAlignedBB &box, Vector3f &multiplier) {
         bool stuck = false;
         for (int32_t x = (int32_t) std::floor(box.mMinX); x < (int32_t) std::ceil(box.mMaxX); x++) {
             for (int32_t y = (int32_t) std::floor(box.mMinY); y < (int32_t) std::ceil(box.mMaxY); y++) {
                 for (int32_t z = (int32_t) std::floor(box.mMinZ); z < (int32_t) std::ceil(box.mMaxZ); z++) {
-                    const Block *block = blockAt(level, (float) x, (float) y, (float) z);
+                    const Block *block = blockAt(blocks, (float) x, (float) y, (float) z);
                     Vector3f blockMultiplier;
                     if (block == nullptr || !block->getStuckMultiplier(actor, blockMultiplier))
                         continue;
@@ -40,8 +41,8 @@ namespace MovementPhysics {
         return stuck;
     }
 
-    bool findSupportingBlock(Level &level, const Actor &actor, const AxisAlignedBB &probe, const Vector3f &feet,
-                             Vector3i &found) {
+    bool findSupportingBlock(const BlockView &blocks, const Actor &actor, const AxisAlignedBB &probe,
+                             const Vector3f &feet, Vector3i &found) {
         const float centerX = std::floor(feet.x) + 0.5f;
         const float centerY = std::floor(feet.y) + 0.5f;
         const float centerZ = std::floor(feet.z) + 0.5f;
@@ -50,7 +51,7 @@ namespace MovementPhysics {
         for (int32_t x = (int32_t) std::floor(probe.mMinX); x <= (int32_t) std::floor(probe.mMaxX); x++) {
             for (int32_t y = (int32_t) std::floor(probe.mMinY) - 1; y <= (int32_t) std::floor(probe.mMaxY); y++) {
                 for (int32_t z = (int32_t) std::floor(probe.mMinZ); z <= (int32_t) std::floor(probe.mMaxZ); z++) {
-                    const BlockState *state = level.peekBlockPtr(x, y, z);
+                    const BlockState *state = blocks.peekBlockPtr(x, y, z);
                     if (state == nullptr)
                         continue;
                     const AxisAlignedBB shape = BlockShape::getShapeAt(*state, x, y, z, &actor);
@@ -72,35 +73,35 @@ namespace MovementPhysics {
         return any;
     }
 
-    const BlockBehavior &behaviorAt(Level &level, int32_t x, int32_t y, int32_t z) {
+    const BlockBehavior &behaviorAt(const BlockView &blocks, int32_t x, int32_t y, int32_t z) {
         static const BlockBehavior air;
-        const BlockState *state = level.peekBlockPtr(x, y, z);
+        const BlockState *state = blocks.peekBlockPtr(x, y, z);
         return state == nullptr ? air : Block(*state).getBehavior();
     }
 
-    const BlockBehavior &behaviorUnder(Level &level, const Vector3f &feet, const ServerPlayer &player) {
+    const BlockBehavior &behaviorUnder(const BlockView &blocks, const Vector3f &feet, const ServerPlayer &player) {
         if (player.hasSupportingBlock()) {
             const Vector3i &support = player.getSupportingBlock();
-            return behaviorAt(level, support.x, support.y, support.z);
+            return behaviorAt(blocks, support.x, support.y, support.z);
         }
 
         const int32_t x = (int32_t) std::floor(feet.x);
         const int32_t y = (int32_t) std::floor(feet.y - SUPPORT_PROBE_DEPTH);
         const int32_t z = (int32_t) std::floor(feet.z);
-        const BlockState *under = level.peekBlockPtr(x, y, z);
+        const BlockState *under = blocks.peekBlockPtr(x, y, z);
         if (under == nullptr || BlockShape::hasCollision(*under, &player))
-            return behaviorAt(level, x, y, z);
+            return behaviorAt(blocks, x, y, z);
 
         const int32_t belowY = (int32_t) std::floor(feet.y) - 1;
-        const BlockState *below = level.peekBlockPtr(x, belowY, z);
+        const BlockState *below = blocks.peekBlockPtr(x, belowY, z);
         if (below != nullptr && BlockShape::hasCollision(*below, &player)
             && BlockShape::getShapeAt(*below, x, belowY, z, &player).mMaxY > (float) belowY + 1.0f)
-            return behaviorAt(level, x, belowY, z);
-        return behaviorAt(level, x, y, z);
+            return behaviorAt(blocks, x, belowY, z);
+        return behaviorAt(blocks, x, y, z);
     }
 
-    void updateSupportingBlock(Level &level, ServerPlayer &player, const AxisAlignedBB &box, const Vector3f &feet,
-                               bool onGround, const Vector3f &requested) {
+    void updateSupportingBlock(const BlockView &blocks, ServerPlayer &player, const AxisAlignedBB &box,
+                               const Vector3f &feet, bool onGround, const Vector3f &requested) {
         if (!onGround) {
             player.clearSupportingBlock();
             return;
@@ -109,8 +110,8 @@ namespace MovementPhysics {
         AxisAlignedBB probe = box;
         probe.mMinY -= SUPPORT_PROBE_MARGIN;
         Vector3i found;
-        if (findSupportingBlock(level, player, probe, feet, found)
-            || findSupportingBlock(level, player, probe.offset(-requested.x, 0.0f, -requested.z), feet, found)) {
+        if (findSupportingBlock(blocks, player, probe, feet, found)
+            || findSupportingBlock(blocks, player, probe.offset(-requested.x, 0.0f, -requested.z), feet, found)) {
             player.setSupportingBlock(found);
             return;
         }
@@ -129,24 +130,24 @@ namespace MovementPhysics {
     }
 
     // sneaking: shorten each axis, then both, until support remains under the box
-    void avoidEdge(Level &level, const Actor &actor, const AxisAlignedBB &box, Vector3f &velocity) {
+    void avoidEdge(const BlockView &blocks, const Actor &actor, const AxisAlignedBB &box, Vector3f &velocity) {
         const AxisAlignedBB support = box.expand(-EDGE_INSET, 0.0f, -EDGE_INSET);
         const float drop = -STEP_HEIGHT * 1.01f;
         float x = velocity.x;
         float z = velocity.z;
 
         int32_t iterations = 0;
-        while (x != 0.0f && !collides(level, support.offset(x, drop, 0.0f), &actor)) {
+        while (x != 0.0f && !collides(blocks, support.offset(x, drop, 0.0f), &actor)) {
             x = ++iterations >= EDGE_MAX_ITERATIONS ? 0.0f : reduceTowardEdge(x);
         }
 
         iterations = 0;
-        while (z != 0.0f && !collides(level, support.offset(0.0f, drop, z), &actor)) {
+        while (z != 0.0f && !collides(blocks, support.offset(0.0f, drop, z), &actor)) {
             z = ++iterations >= EDGE_MAX_ITERATIONS ? 0.0f : reduceTowardEdge(z);
         }
 
         iterations = 0;
-        while (x != 0.0f && z != 0.0f && !collides(level, support.offset(x, drop, z), &actor)) {
+        while (x != 0.0f && z != 0.0f && !collides(blocks, support.offset(x, drop, z), &actor)) {
             if (++iterations >= EDGE_MAX_ITERATIONS) {
                 x = 0.0f;
                 z = 0.0f;
@@ -169,11 +170,12 @@ void PlayerCollisionSystem::tick(PlayerMovementContext &context) {
 
     if (!context.player.findSimulatedBox(state.start, context.pose.mHeight, travel.box))
         travel.box = boxAt(state.start, context.pose.mHeight, context.pose.mWidth);
+    const float sidewaysSpeed = std::hypot(state.velocity.x, state.velocity.z);
     Vector3f stuck;
     // spectators and creative flight ignore cobweb, powder snow and berry bush slowdown
     const bool slowdownImmune = abilities.spectator
                                 || (abilities.flying && abilities.gameType == (int32_t) GameType::Creative);
-    travel.isStuck = !slowdownImmune && stuckMultiplier(context.level, context.player, travel.box, stuck);
+    travel.isStuck = !slowdownImmune && stuckMultiplier(context.blocks, context.player, travel.box, stuck);
     if (travel.isStuck) {
         state.velocity.x *= stuck.x;
         state.velocity.y *= stuck.y;
@@ -182,7 +184,7 @@ void PlayerCollisionSystem::tick(PlayerMovementContext &context) {
 
     if (!abilities.flying && context.pose.mSneaking && !context.pose.mCrawling && state.onGround
         && state.velocity.y <= 0.0f)
-        avoidEdge(context.level, context.player, travel.box, state.velocity);
+        avoidEdge(context.blocks, context.player, travel.box, state.velocity);
 
     bool keepsHorizontalVelocity = false;
     if (abilities.spectator) {
@@ -190,7 +192,7 @@ void PlayerCollisionSystem::tick(PlayerMovementContext &context) {
         travel.moved.mMoved = state.velocity;
     } else {
         const BlockCollisionEngine::Result moved = BlockCollisionEngine::move(
-                context.level, travel.box, state.velocity, STEP_HEIGHT, state.onGround, abilities.flying,
+                context.blocks, travel.box, state.velocity, STEP_HEIGHT, state.onGround, abilities.flying,
                 context.player.getFlags().get(ActorFlag::PushTowardsClosestSpace), context.autoClimb.scaffoldDescend,
                 context.player.getCollisionRecovery(), &context.player);
         travel.box = moved.mBox;
@@ -208,8 +210,8 @@ void PlayerCollisionSystem::tick(PlayerMovementContext &context) {
     state.onGround = travel.moved.mOnGround;
     ClientAcceptanceSystem::tick(context);
 
-    updateSupportingBlock(context.level, context.player, travel.box, state.simulated, state.onGround, state.velocity);
-    const BlockBehavior &under = behaviorUnder(context.level, state.simulated, context.player);
+    updateSupportingBlock(context.blocks, context.player, travel.box, state.simulated, state.onGround, state.velocity);
+    const BlockBehavior &under = behaviorUnder(context.blocks, state.simulated, context.player);
     travel.standsOnSlowingBlock = state.onGround && under.slowsWalking();
 
     if (travel.isStuck)
@@ -220,6 +222,10 @@ void PlayerCollisionSystem::tick(PlayerMovementContext &context) {
         state.velocity.x = 0.0f;
     if (travel.moved.mCollidedZ && !keepsHorizontalVelocity)
         state.velocity.z = 0.0f;
+    if (abilities.gliding && !context.waterTravel.active && !context.liquidTravel.lava
+        && (travel.moved.mCollidedX || travel.moved.mCollidedZ))
+        GlidingCollisionDamageSystem::hitWall(context.player, sidewaysSpeed,
+                                              std::hypot(state.velocity.x, state.velocity.z));
     if (travel.moved.mCollidedY)
         state.velocity.y = wasOnGround || state.velocity.y >= 0.0f || input.pressingSneak
                                    ? 0.0f
@@ -228,7 +234,7 @@ void PlayerCollisionSystem::tick(PlayerMovementContext &context) {
     // a wall bump on a climbable lifts after the move; that tick skips gravity and vertical drag
     if (!abilities.flying && !abilities.gliding && !context.waterTravel.active && !context.liquidTravel.lava
         && (travel.moved.mCollidedX || travel.moved.mCollidedZ)) {
-        const Block *inside = blockAt(context.level, state.simulated.x, state.simulated.y, state.simulated.z);
+        const Block *inside = blockAt(context.blocks, state.simulated.x, state.simulated.y, state.simulated.z);
         if (inside != nullptr && inside->isClimbable()) {
             state.velocity.y = CLIMB_SPEED;
             context.autoClimb.climbing = true;

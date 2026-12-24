@@ -107,6 +107,11 @@ namespace {
         return actor.hasKind<MobFlagComponent>() ? static_cast<const MobActor *>(&actor) : nullptr;
     }
 
+    bool isOnLeadOf(const Actor &actor, const Actor &holder) {
+        const MobActor *mob = mobOf(actor);
+        return mob != nullptr && mob->getLeash().isLeashed() && mob->getLeash().getHolderId() == holder.getUniqueId();
+    }
+
     const ServerPlayer *playerOf(const Actor &actor) {
         return actor.hasKind<PlayerComponent>() ? static_cast<const ServerPlayer *>(&actor)
                                                                   : nullptr;
@@ -226,6 +231,7 @@ namespace {
     const float NO_PLAYER_DISTANCE = 1.0e9f;
     const int32_t TICKS_PER_SECOND = 20;
 
+    // its damager is the projectile that hit, other is who shot it
     const ActorDamageSource *activeDamage = nullptr;
     float activeDamageAmount = 0.0f;
 
@@ -393,14 +399,15 @@ struct EntityFilter::Test {
         InCaravan,
         IsInVillage,
         IsRaider,
-        Unsupported,
+        HasTradeSupply,
+        IsLeashedTo,
         IsBlock,
         IsWaterlogged
     };
 
     enum class Operator : uint8_t { Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual };
 
-    enum class Subject : uint8_t { Self, Other, Target, Block };
+    enum class Subject : uint8_t { Self, Other, Damager, Target, Block };
 
     bool mHasTest = false;
     Type mType = Type::Unknown;
@@ -534,9 +541,9 @@ namespace {
             {"in_caravan", FilterTestType::InCaravan},
             {"is_in_village", FilterTestType::IsInVillage},
             {"is_raider", FilterTestType::IsRaider},
-            {"has_trade_supply", FilterTestType::Unsupported},
+            {"has_trade_supply", FilterTestType::HasTradeSupply},
             {"trusts", FilterTestType::Trusts},
-            {"is_leashed_to", FilterTestType::Unsupported},
+            {"is_leashed_to", FilterTestType::IsLeashedTo},
             {"is_block", FilterTestType::IsBlock},
             {"is_waterlogged", FilterTestType::IsWaterlogged}};
 
@@ -563,8 +570,10 @@ namespace {
         const std::string &subject = enumName(value, NUMERIC_SUBJECTS,
                                               sizeof(NUMERIC_SUBJECTS) / sizeof(NUMERIC_SUBJECTS[0]),
                                               NUMERIC_SUBJECTS[0]);
-        if (subject == "other" || subject == "damager" || subject == "player")
+        if (subject == "other" || subject == "player")
             return FilterSubject::Other;
+        if (subject == "damager")
+            return FilterSubject::Damager;
         if (subject == "target")
             return FilterSubject::Target;
         if (subject == "block")
@@ -954,6 +963,8 @@ namespace {
         const Actor *target = &self;
         if (filter.mSubject == FilterSubject::Other)
             target = other;
+        else if (filter.mSubject == FilterSubject::Damager)
+            target = activeDamage != nullptr && activeDamage->mDamager != nullptr ? activeDamage->mDamager : other;
         else if (filter.mSubject == FilterSubject::Target)
             target = targetOf(owner, self);
 
@@ -1260,8 +1271,12 @@ namespace {
                                             && mob->getDweller().getRole() == DwellerRole::Hostile,
                                     filter);
             }
-            case FilterTestType::Unsupported:
-                return applyBoolean(false, filter);
+            case FilterTestType::HasTradeSupply: {
+                const MobActor *mob = mobOf(*target);
+                return applyBoolean(mob != nullptr && mob->getEconomy().hasSupply(*mob), filter);
+            }
+            case FilterTestType::IsLeashedTo:
+                return applyBoolean(isOnLeadOf(self, *target) || isOnLeadOf(*target, self), filter);
             default:
                 return testAtBlock(filter, owner, *target);
         }

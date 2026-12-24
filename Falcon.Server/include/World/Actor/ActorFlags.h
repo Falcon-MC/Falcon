@@ -73,6 +73,8 @@ enum class ActorFlag : int {
     WantsToWake = 77,
     // a trader holds up what it would give for the item a player holds
     TradeInterest = 78,
+    // at a door, minecraft:annotation.break_door
+    BreakingObstruction = 80,
     IsIllagerCaptain = 82,
     Stunned = 83,
     Roaring = 84,
@@ -124,6 +126,9 @@ public:
     static const int32_t OWNER_DATA_ID = 5;
     static const int32_t TARGET_DATA_ID = 6;
     static const int32_t JUMP_DURATION_DATA_ID = 10;
+    // how far each paddle of a boat has rowed
+    static const int32_t ROW_TIME_LEFT_DATA_ID = 13;
+    static const int32_t ROW_TIME_RIGHT_DATA_ID = 14;
     static const int32_t CARRIED_BLOCK_DATA_ID = 23;
     static const int32_t SCALE_DATA_ID = 38;
     static const int32_t MARK_VARIANT_DATA_ID = 43;
