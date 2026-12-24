@@ -230,12 +230,14 @@ DepenetrationComponent &ServerPlayer::getCollisionRecovery() {
 }
 
 float ServerPlayer::getBodyHeight() const {
-    if (!hasScaleOverride())
-        return MovementPhysics::PLAYER_HEIGHT;
-    if (getFlags().get(ActorFlag::Swimming) || getFlags().get(ActorFlag::Gliding)
-        || getFlags().get(ActorFlag::Crawling))
+    return hasScaleOverride() ? getPoseHeight() : MovementPhysics::PLAYER_HEIGHT;
+}
+
+float ServerPlayer::getPoseHeight() const {
+    const ActorFlags &flags = getFlags();
+    if (flags.get(ActorFlag::Swimming) || flags.get(ActorFlag::Gliding) || flags.get(ActorFlag::Crawling))
         return MovementPhysics::PLAYER_CRAWLING_HEIGHT * getScale();
-    if (getFlags().get(ActorFlag::Sneaking))
+    if (flags.get(ActorFlag::Sneaking))
         return MovementPhysics::PLAYER_SNEAKING_HEIGHT * getScale();
     return MovementPhysics::PLAYER_HEIGHT * getScale();
 }

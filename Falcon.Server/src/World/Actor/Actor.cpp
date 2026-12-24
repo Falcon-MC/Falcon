@@ -462,7 +462,19 @@ void Actor::setHorizontalCollision(bool collision) {
 }
 
 void Actor::makeStuckInBlock(const Vector3f &multiplier) {
-    mRegistry->emplace_or_replace<BlockMovementSlowdownMultiplierComponent>(mEntity, multiplier);
+    resetFallDistance();
+    // a player's own movement looks the blocks up itself
+    if (isPlayer())
+        return;
+
+    auto *slowdown = mRegistry->try_get<BlockMovementSlowdownMultiplierComponent>(mEntity);
+    if (slowdown == nullptr) {
+        mRegistry->emplace<BlockMovementSlowdownMultiplierComponent>(mEntity, multiplier);
+        return;
+    }
+    const Vector3f &pending = slowdown->mMultiplier;
+    slowdown->mMultiplier = Vector3f(std::min(pending.x, multiplier.x), std::min(pending.y, multiplier.y),
+                                     std::min(pending.z, multiplier.z));
 }
 
 bool Actor::takeStuckMultiplier(Vector3f &multiplier) {

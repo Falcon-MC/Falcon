@@ -322,6 +322,7 @@ public:
 
     void setHorizontalCollision(bool collision);
 
+    // several blocks slow the next move by their lowest factor on each axis; the fall starts again
     void makeStuckInBlock(const Vector3f &multiplier);
 
     bool takeStuckMultiplier(Vector3f &multiplier);

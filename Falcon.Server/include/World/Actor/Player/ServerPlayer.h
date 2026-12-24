@@ -409,6 +409,9 @@ public:
 
     float getBodyHeight() const;
 
+    // of the box itself: lower while sneaking, swimming, gliding or crawling
+    float getPoseHeight() const;
+
     float getEyeHeight() const {
         return MovementPhysics::PLAYER_EYE_HEIGHT * getScale();
     }

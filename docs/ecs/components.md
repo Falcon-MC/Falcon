@@ -427,7 +427,7 @@ Nothing in Falcon yet:
   - `MobRotationComponent`: how fast the yaw turns by itself, for the ender dragon; the travel makes it fade, an immobile mob loses it [C]. In Falcon: `EnderDragon` holds it. Not needed: no other mob has it.
   - `MovedOnSpawnComponent`: per tick: a projectile was moved out from its shooter as it spawned, so it is not immobile in that tick; removed at the end of the tick [C]. In Falcon: a projectile is placed before it is added. Not needed: there is no second move.
   - `NeedSetPreviousPositionFlagComponent`: flag: a pass of the normal tick keeps the previous position of these actors (hanging ones, fireworks) [C]. In Falcon: `Actor::keepPreviousPosition` runs for every actor. Not needed: no actor is left out.
-  - `PostTickPositionDeltaComponent`: the motion as the tick left it, for what reads it before the next one; a teleport clears it [C]. In Falcon: `Actor::getMotion`. Not needed: nothing changes it between two ticks.
+  - `PostTickPositionDeltaComponent`: how far the last tick moved the actor, its position less the one before; a teleport clears it [C]. In Falcon: `StateVectorComponent::mPreviousPosition`. Not needed: worked out where it is asked, by the thorns of a berry bush.
   - `PrevPosRotSetThisTickFlagComponent`: flag: the previous position and rotation were already kept this tick, by a pass or by the actor's own code, whichever came first [C]. In Falcon: `Actor::keepPreviousPosition` runs once, at the end of the tick. Not needed: they are kept in one place.
 
 - **world**
@@ -444,20 +444,20 @@ Matches Falcon state:
 | `ActorInWallDetectionComponent` | collision | settings of the inside-a-wall check [N] | `ServerNetworkHandler::_isEyeInsideSolidBlock` in `tickActors` | to create |
 | `BlockCollisionEvaluationQueueComponent` | collision | blocks left to test for contact [N] | `BlockContactSystem` | to create |
 | `BlockCollisionsSystem::BlockCollisionResolutionVectorComponent` | collision | results of the block collisions of a move [N] | `BlockCollisionEngine` | to create |
-| `BlockMovementSlowdownAppliedComponent` | collision | per tick: a block slowed the move; removed at the end of the tick [C] | `ActorCollisionStateComponent::mStuck`, consumed by `Actor::takeStuckMultiplier` | to create |
-| `BlockMovementSlowdownImmunityComponent` | collision | `minecraft:block_movement_slowdown_immunity` [J] | `Actor::ignoresMovementSlowdown`, `MobActor::mSlowdownImmuneBlocks` | to create |
+| `BlockMovementSlowdownAppliedComponent` | collision | per tick: a block slowed the actor: its fall starts again; taken off a wither and a player that flies in creative; removed at the end of the tick [C] | `Actor::makeStuckInBlock` | not needed: the fall starts again where the block slows |
+| `BlockMovementSlowdownImmunityComponent` | collision | `minecraft:block_movement_slowdown_immunity`: the webs, the powder snow or the berry bushes that do not slow the mob [J] | `Actor::ignoresMovementSlowdown`, `MobActor::mSlowdownImmuneBlocks`; every block for the wither | not needed: read from the definition by the three blocks |
 | `CollidableMobFlagComponent` | collision | flag: other actors collide with it (boats, shulkers) [N] | `ActorPushSystem` | to create |
 | `CollidableMobNearFlagComponent` | collision | flag: a collidable mob is near [N] | `ActorPushSystem` | to create |
 | `CollisionFlagComponent` | collision | has collision [N] | `PhysicsComponent::mHasCollision` | to create |
-| `InsideBlockComponent` | collision | the blocks the actor is inside [N] | `BlockContactSystem` | to create |
-| `InsideBlockWithPosAndBlockComponent<CactusBlockFlag>` | collision | per tick: inside a cactus; removed at the end of the tick [C] | `BlockContactSystem` | to create |
-| `InsideBlockWithPosAndBlockComponent<EndPortalBlockFlag>` | collision | per tick: inside an end portal; removed at the end of the tick [C] | `EndPortalBlock` | to create |
-| `InsideBlockWithPosAndBlockComponent<HoneyBlockFlag>` | collision | per tick: against honey; removed at the end of the tick [C] | `BlockContactSystem` | to create |
-| `InsideBlockWithPosAndBlockComponent<PowderSnowBlockFlag>` | collision | per tick: inside powder snow; removed at the end of the tick [C] | `ActorCombatComponent::State::mFreezingBlockTick` | split from `ActorCombatComponent` |
-| `InsideBlockWithPosAndBlockComponent<SweetBerryBushBlockFlag>` | collision | per tick: inside a berry bush; removed at the end of the tick [C] | `BlockContactSystem` | to create |
-| `InsideBlockWithPosAndBlockComponent<WebBlockFlag>` | collision | per tick: inside a cobweb; removed at the end of the tick [C] | `BlockContactSystem`, `Actor::makeStuckInBlock` | to create |
-| `InsideGenericBlockComponent` | collision | inside another block with an inside rule [N] | `BlockContactSystem` | to create |
-| `InsideSlowingSweetBerryBushBlockComponent` | collision | per tick: slowed by a berry bush; removed at the end of the tick [C] | `BlockContactSystem` | to create |
+| `InsideBlockComponent` | collision | the last cactus or berry bush the actor was inside, asked for its contact damage on the next tick [C] | `CactusBlock`, `SweetBerryBushBlock` | not needed: the block hurts when the contact finds it |
+| `InsideBlockWithPosAndBlockComponent<CactusBlockFlag>` | collision | per tick: the cacti the box overlaps; removed at the end of the tick [C] | `CactusBlock::onActorInside` | not needed: the walk of `BlockContactSystem` hands each block to its class |
+| `InsideBlockWithPosAndBlockComponent<EndPortalBlockFlag>` | collision | per tick: the end portals the box overlaps; removed at the end of the tick [C] | `EndPortalBlock::onActorInside` | not needed: the walk of `BlockContactSystem` hands each block to its class |
+| `InsideBlockWithPosAndBlockComponent<HoneyBlockFlag>` | collision | per tick: the honey the box overlaps: 0.4 of the sideways speed is left and the fall is held at 0.12, the fall starts again against a side; not in water; removed at the end of the tick [C] | `HoneyBlock::onActorInside`, `PlayerPostTravelSystem` for a player; the particles of the slide are not sent | not needed: the walk of `BlockContactSystem` hands each block to its class |
+| `InsideBlockWithPosAndBlockComponent<PowderSnowBlockFlag>` | collision | per tick: the powder snow the box overlaps, which slows, freezes and puts out a fire; removed at the end of the tick [C] | `PowderSnowBlock::onActorInside`; `Actor::mFreezingBlockTick` tells the freezing pass | not needed: the walk of `BlockContactSystem` hands each block to its class |
+| `InsideBlockWithPosAndBlockComponent<SweetBerryBushBlockFlag>` | collision | per tick: the berry bushes the box overlaps; a grown one hurts a mob that moves sideways by more than 0.003: a player by its last move, a mob by its motion; removed at the end of the tick [C] | `SweetBerryBushBlock::onActorInside` | not needed: the walk of `BlockContactSystem` hands each block to its class |
+| `InsideBlockWithPosAndBlockComponent<WebBlockFlag>` | collision | per tick: the webs the box overlaps; removed at the end of the tick [C] | `CobwebBlock::onActorInside` | not needed: the walk of `BlockContactSystem` hands each block to its class |
+| `InsideGenericBlockComponent` | collision | per tick: every other block but air the box overlaps, the box trimmed by 0.001 on every side or one of the actor's own [C] | `BlockContactSystem`, for the blocks that say they hear actors inside | not needed: the walk of `BlockContactSystem` hands each block to its class |
+| `InsideSlowingSweetBerryBushBlockComponent` | collision | per tick: a mob or a player is in a berry bush of any age: items, boats and minecarts are not slowed; removed at the end of the tick [C] | `SweetBerryBushBlock::onActorInside` | not needed: asked and answered in the same function |
 | `PushActorsRequestComponent` | collision | request: push the actors around [N] | `PlayerPushRequestComponent` (`mTick`, `mPosition`) | rename from `PlayerPushRequestComponent` |
 | `PushableByBlockComponent` | collision | pushed by pistons [N] | `PhysicsComponent::mPushable` | to create |
 | `PushableByEntityComponent` | collision | `minecraft:pushable` [J] | `PushableByEntity.h`, `MobActor::getPushPresets` | to create |
@@ -532,8 +532,8 @@ Nothing in Falcon yet:
   - `AxisAlignedComponent`: keeps the box axis aligned [N]. To create.
   - `CustomDepenetrationMagnitudeComponent`: how hard the actor is pushed out of blocks [N]. To create.
   - `DepenetrationComponent`: whether the last moves were inside a shape: two in a row and the actor is no longer pushed out; whether it never is, always is, or is pushed to the closest space instead [C]. Same name, on players and, while they are inside a shape, on mobs.
-  - `IgnoresEntityInsideFlagComponent`: per tick: block contact ignored; removed at the end of the tick [C]. To create.
-  - `InsideBlockWithPosComponent<WaterlilyBlockFlag>`: per tick: on a lily pad; removed at the end of the tick [C]. To create.
+  - `IgnoresEntityInsideFlagComponent`: per tick: a spectator: no block it is inside does anything, portals included; removed at the end of the tick [C]. Not needed: `BlockContactSystem` leaves spectators out.
+  - `InsideBlockWithPosComponent<WaterlilyBlockFlag>`: per tick: the lily pads a boat overlaps: each halves its motion and is broken; removed at the end of the tick [C]. Not needed: `WaterlilyBlock::onActorInside`.
   - `InsideOnewayBlockComponent`: per tick: inside a one-way block; removed at the end of the tick [C]. To create.
   - `IsSolidMobComponent`: other actors stand on it [N]. To create.
   - `IsSolidMobNearbyComponent`: a solid mob is near [N]. To create.
