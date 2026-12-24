@@ -14,6 +14,7 @@
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/LiquidView.h"
 #include "World/Level/Block/VanillaBlocks.h"
+#include "World/Level/BlockTickingQueue.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
@@ -151,7 +152,8 @@ namespace {
             arena.mLevel->setBlock(vine, BlockState(name, states), false);
             require(arena.interact(vine), std::string(name) + " was not picked");
             require(arena.at(vine) == arena.block("minecraft:cave_vines"), std::string(name) + " kept its berries");
-            require(arena.dropped("minecraft:glow_berries") == before + 1, std::string(name) + " did not drop one berry");
+            require(arena.dropped("minecraft:glow_berries") == before + 1,
+                    std::string(name) + " did not drop one berry");
         }
         require(!arena.interact(vine), "a bare vine was picked");
     }
@@ -235,6 +237,55 @@ namespace {
         require(!breakOver("minecraft:ice", "minecraft:stone"), "ice broken in creative left water");
         arena.mPlayer->setGameType((int32_t) GameType::Survival);
     }
+
+    // water that reaches one block of a plant takes what stood on it too, and a tall flower drops once
+    void washedPlants(Arena &arena) {
+        arena.mLevel->setActiveColumns({BlockTickingQueue::column(2, -1), BlockTickingQueue::column(2, 0),
+                                        BlockTickingQueue::column(3, -1), BlockTickingQueue::column(3, 0)});
+        const auto flower = [&](const Vector3i &position) {
+            Tag states = arena.block("minecraft:sunflower").mStates;
+            states.putByte("upper_block_bit", 0);
+            arena.mLevel->setBlock(position, BlockState("minecraft:sunflower", states), false);
+            states.putByte("upper_block_bit", 1);
+            arena.mLevel->setBlock(Vector3i(position.x, position.y + 1, position.z),
+                                   BlockState("minecraft:sunflower", states), false);
+        };
+        const auto ground = [&](int32_t centre) {
+            for (int32_t dx = -6; dx <= 6; ++dx) {
+                for (int32_t z = -6; z <= 6; ++z)
+                    arena.mLevel->setBlock(Vector3i(centre + dx, 99, z), arena.block("minecraft:grass_block"), false);
+            }
+        };
+        const auto flood = [&](const Vector3i &source) {
+            arena.mLevel->setBlock(source, arena.block("minecraft:water"), false);
+            arena.mLevel->scheduleFluidTick(source, 5);
+            for (int32_t tick = 0; tick < 12; ++tick)
+                arena.mLevel->tick();
+        };
+
+        ground(40);
+        flower(Vector3i(41, 100, 0));
+        for (int32_t y = 100; y <= 102; ++y)
+            arena.mLevel->setBlock(Vector3i(39, y, 0), arena.block("minecraft:reeds"), false);
+        flood(Vector3i(40, 100, 0));
+        for (const int32_t x: {39, 41}) {
+            const BlockState washed = arena.at(Vector3i(x, 100, 0));
+            require(LiquidView(washed).isWater(), "the water left " + washed.mName + " in its way");
+        }
+        require(arena.at(Vector3i(41, 101, 0)).mName == "minecraft:air", "the top of the flower stayed in the air");
+        require(arena.at(Vector3i(39, 101, 0)).mName == "minecraft:air"
+                        && arena.at(Vector3i(39, 102, 0)).mName == "minecraft:air",
+                "the sugar cane stayed in the air");
+        require(arena.dropped("minecraft:sunflower") == 1, "a flower washed from below did not drop once");
+
+        ground(56);
+        flower(Vector3i(56, 100, 0));
+        flood(Vector3i(56, 102, 0));
+        require(arena.at(Vector3i(56, 100, 0)).mName != "minecraft:sunflower"
+                        && arena.at(Vector3i(56, 101, 0)).mName != "minecraft:sunflower",
+                "a flower washed from above kept a half");
+        require(arena.dropped("minecraft:sunflower") == 2, "a flower washed from above did not drop once");
+    }
 }
 
 int main() {
@@ -252,6 +303,7 @@ int main() {
         glowBerries(arena);
         lilyPads(arena);
         brokenIce(arena);
+        washedPlants(arena);
     } catch (const std::exception &error) {
         std::cout << "Plant block regression failed: " << error.what() << '\n';
         result = 1;
