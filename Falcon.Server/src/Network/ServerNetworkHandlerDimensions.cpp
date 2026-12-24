@@ -341,6 +341,7 @@ void ServerNetworkHandler::changePlayerLevel(ServerPlayer &player, Level &destin
     player.getInventoryManager().onCurrentWindowRemove();
     player.getInventoryManager().closeVirtualContainer(VirtualContainerCloseReason::ServerClosed);
 
+    stopItemUse(player);
     player.setWatchingEndCredits(false);
     BlockActionHandler::invalidateViewerBatch();
     player.moveToLevel(destinationLevel);
