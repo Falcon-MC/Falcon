@@ -21,8 +21,4 @@ public:
         physics.mEvenDrag = true;
         return physics;
     }
-
-    bool hasGravity() const override {
-        return false;
-    }
 };

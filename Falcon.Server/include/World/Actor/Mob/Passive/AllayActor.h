@@ -36,10 +36,6 @@ public:
         return 0;
     }
 
-    bool hasGravity() const override {
-        return false;
-    }
-
 private:
     bool _hearsJukebox(Level &level) const;
     bool _isInFavoriteLevel() const;

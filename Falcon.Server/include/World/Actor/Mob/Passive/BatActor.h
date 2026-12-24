@@ -19,8 +19,4 @@ public:
     int getExperienceDrop() const override {
         return 0;
     }
-
-    bool hasGravity() const override {
-        return false;
-    }
 };

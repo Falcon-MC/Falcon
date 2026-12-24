@@ -19,8 +19,4 @@ public:
     MobOffsets getOffsets() const override {
         return ANIMAL_OFFSETS;
     }
-
-    bool hasGravity() const override {
-        return false;
-    }
 };
