@@ -14,5 +14,5 @@ bool LookAtTradingPlayerGoal::canUse(ServerNetworkHandler &owner, MobActor &mob)
 
 void LookAtTradingPlayerGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     if (const ServerPlayer *player = mob.getEconomy().findTradingPlayer(owner))
-        mob.getLookControl().setLookAt(player->getPosition());
+        mob.getLookControl().setLookAt(LookControl::headOf(*player));
 }

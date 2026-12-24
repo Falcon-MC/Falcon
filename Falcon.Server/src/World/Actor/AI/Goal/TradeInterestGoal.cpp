@@ -9,6 +9,9 @@
 #include <utility>
 
 namespace {
+    // degrees a tick
+    const float LOOK_YAW_RATE = 60.0f;
+
     bool takes(const MerchantOffer &offer, const ItemStack &held) {
         return (!offer.mBuyA.isAir() && offer.mBuyA.mDefinition == held.mDefinition)
                || (!offer.mBuyB.isAir() && offer.mBuyB.mDefinition == held.mDefinition);
@@ -137,5 +140,5 @@ void TradeInterestGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
 
 void TradeInterestGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     if (const ServerPlayer *player = _player(owner))
-        mob.getLookControl().setLookAt(player->getPosition());
+        mob.getLookControl().setLookAt(*player, LOOK_YAW_RATE);
 }

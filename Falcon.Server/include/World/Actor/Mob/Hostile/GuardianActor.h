@@ -16,6 +16,10 @@ public:
         return 30.0f;
     }
 
+    float getMaxHeadPitch() const override {
+        return 180.0f;
+    }
+
     int getExperienceDrop() const override {
         return 10;
     }

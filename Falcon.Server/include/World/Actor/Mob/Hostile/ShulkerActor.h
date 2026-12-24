@@ -47,6 +47,10 @@ public:
         return 30.0f;
     }
 
+    float getMaxHeadPitch() const override {
+        return 180.0f;
+    }
+
     bool preventsSleep() const override {
         return false;
     }

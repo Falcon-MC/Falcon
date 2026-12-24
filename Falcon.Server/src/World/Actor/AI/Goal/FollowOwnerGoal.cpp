@@ -64,7 +64,11 @@ void FollowOwnerGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     if (!target.has_value())
         return;
 
-    mob.getLookControl().setLookAt(*target);
+    const ServerPlayer *player = mDestination == Destination::NoteBlock ? nullptr : mob.getOwner(owner);
+    if (player != nullptr)
+        mob.getLookControl().setLookAt(*player);
+    else
+        mob.getLookControl().setLookAt(*target);
     if (--mTicksUntilRepath > 0)
         return;
 

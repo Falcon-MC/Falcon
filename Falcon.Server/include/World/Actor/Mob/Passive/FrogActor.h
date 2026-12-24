@@ -16,6 +16,10 @@ public:
         return 10.0f;
     }
 
+    MobOffsets getOffsets() const override {
+        return ANIMAL_OFFSETS;
+    }
+
     bool syncsTargetData() const override {
         return true;
     }

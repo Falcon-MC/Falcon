@@ -10,6 +10,8 @@ namespace {
     const int32_t MIN_LOOK_TIME = 20;
     const int32_t EXTRA_LOOK_TIME = 20;
     const float TWO_PI = 6.2831855f;
+    // degrees a tick: the game lets the head turn there at once
+    const float LOOK_RATE = 180.0f;
 
     std::mt19937 &lookAroundRandom() {
         static std::mt19937 generator(std::random_device{}());
@@ -46,7 +48,6 @@ void RandomLookAroundGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     (void) owner;
     mLookTime--;
 
-    const Vector3f position = mob.getPosition();
-    mob.getLookControl().setLookAt(
-            Vector3f(position.x + mOffsetX, position.y + mob.getSize().mHeight * 0.85f, position.z + mOffsetZ));
+    const Vector3f head = LookControl::headOf(mob);
+    mob.getLookControl().setLookAt(Vector3f(head.x + mOffsetX, head.y, head.z + mOffsetZ), LOOK_RATE, LOOK_RATE);
 }

@@ -16,6 +16,10 @@ public:
         return 10.0f;
     }
 
+    MobOffsets getOffsets() const override {
+        return {0.0f, 0.5f, 0.5f, 0.2f};
+    }
+
     bool preventsSleep() const override {
         return false;
     }

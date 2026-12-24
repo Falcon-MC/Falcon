@@ -11,6 +11,8 @@
 #include <utility>
 
 namespace {
+    // degrees a tick, the default max_rotation_x and max_head_rotation_y
+    const float LOOK_RATE = 30.0f;
     const char *const TAKE_FLOWER_BEHAVIOR = "minecraft:behavior.take_flower";
     // the actor events the client shows and hides the golem's flower with
     const EntityEventType OFFER_FLOWER_EVENT = (EntityEventType) 19;
@@ -68,5 +70,5 @@ void OfferFlowerGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
 
 void OfferFlowerGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     if (const ServerActor *target = owner.getActor(mTargetId))
-        mob.getLookControl().setLookAt(target->getPosition());
+        mob.getLookControl().setLookAt(*target, LOOK_RATE, LOOK_RATE);
 }

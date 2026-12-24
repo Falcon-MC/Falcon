@@ -38,15 +38,14 @@ bool LookAtPlayerGoal::canContinueToUse(ServerNetworkHandler &owner, MobActor &m
 
 void LookAtPlayerGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
     (void) owner;
+    (void) mob;
     mTicksRunning = 0;
-    mob.getLookControl().setPitchEnabled(true);
 }
 
 void LookAtPlayerGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
     (void) owner;
     mTicksRunning = 0;
     mob.getLookControl().clear();
-    mob.getLookControl().setPitchEnabled(false);
 }
 
 void LookAtPlayerGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
@@ -54,7 +53,7 @@ void LookAtPlayerGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
 
     const ServerPlayer *player = _findNearestPlayer(owner, mob);
     if (player != nullptr)
-        mob.getLookControl().setLookAt(player->getPosition());
+        mob.getLookControl().setLookAt(LookControl::headOf(*player));
 }
 
 ServerPlayer *LookAtPlayerGoal::_findNearestPlayer(ServerNetworkHandler &owner, const MobActor &mob) const {

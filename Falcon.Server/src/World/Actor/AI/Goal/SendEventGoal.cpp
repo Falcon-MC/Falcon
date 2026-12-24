@@ -108,7 +108,7 @@ void SendEventGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
 
     const Choice &choice = mChoices[mChoice];
     if (choice.mLookAtTarget)
-        mob.getLookControl().setLookAt(receiver->getPosition());
+        mob.getLookControl().setLookAt(LookControl::headOf(*receiver));
     if (mCastTicks-- == 1) {
         setRequiredControlFlags(SpellCasting::AFTER_CAST_FLAGS);
         SpellCasting::setCasting(owner, mob, false);

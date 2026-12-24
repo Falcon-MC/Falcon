@@ -119,7 +119,7 @@ void DropItemForGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
         mDropped = true;
         _drop(owner, mob);
     }
-    mob.getLookControl().setLookAt(receiver->getPosition());
+    mob.getLookControl().setLookAt(*receiver);
 }
 
 // solid ground with air above

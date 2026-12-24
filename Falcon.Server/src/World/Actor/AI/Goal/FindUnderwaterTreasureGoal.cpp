@@ -49,7 +49,6 @@ void FindUnderwaterTreasureGoal::start(ServerNetworkHandler &owner, MobActor &mo
 
 void FindUnderwaterTreasureGoal::stop(ServerNetworkHandler &, MobActor &mob) {
     mob.getNavigation().stop(mob);
-    mob.getLookControl().clear();
 }
 
 void FindUnderwaterTreasureGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
@@ -101,10 +100,8 @@ void FindUnderwaterTreasureGoal::tick(ServerNetworkHandler &owner, MobActor &mob
         _finish(owner, mob);
         return;
     }
-    if (target.has_value()) {
+    if (target.has_value())
         mob.getNavigation().moveTo(*target, mSpeed);
-        mob.getLookControl().setLookAt(*target);
-    }
 }
 
 std::optional<Vector3f> FindUnderwaterTreasureGoal::_findChest(Level &level, const Vector3f &position) const {

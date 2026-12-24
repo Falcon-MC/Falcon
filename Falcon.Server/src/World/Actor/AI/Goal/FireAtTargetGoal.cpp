@@ -16,6 +16,8 @@ namespace {
     const float PLAYER_WIDTH = 0.6f;
     const float PLAYER_HEIGHT = 1.8f;
     const float EYE_HEIGHT_RATIO = 0.85f;
+    // degrees a tick, the default max_head_rotation_x and max_head_rotation_y
+    const float LOOK_RATE = 30.0f;
 
     ActorSize sizeOf(const Actor &actor) {
         const ServerActor *server = dynamic_cast<const ServerActor *>(&actor);
@@ -102,13 +104,12 @@ void FireAtTargetGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     if (target == nullptr)
         return;
 
-    // the body turns to the target while the head follows it
+    // the body turns to the target as fast as its move control would, while the head follows it
     Vector3f rotation = mob.getRotation();
-    rotation.y = LookControl::yawTowards(mob.getPosition(), target->getPosition());
+    const float wanted = LookControl::yawTowards(mob.getPosition(), target->getPosition());
+    rotation.y = LookControl::turnTowards(rotation.y, wanted, mob.getMaxTurn());
     mob.setRotation(rotation);
-    const Vector3f targetPosition = target->getPosition();
-    mob.getLookControl().setLookAt(
-            Vector3f(targetPosition.x, targetPosition.y + sizeOf(*target).mHeight * EYE_HEIGHT_RATIO, targetPosition.z));
+    mob.getLookControl().setLookAt(*target, LOOK_RATE, LOOK_RATE);
 
     if (mFired || owner.getCurrentTick() < mShootTick)
         return;

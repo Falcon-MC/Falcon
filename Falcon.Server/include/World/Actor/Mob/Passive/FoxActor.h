@@ -28,6 +28,10 @@ public:
         return 10.0f;
     }
 
+    MobOffsets getOffsets() const override {
+        return ANIMAL_OFFSETS;
+    }
+
 private:
     std::array<int64_t, 2> mTrustedPlayers{};
     int64_t mFedBy = 0;

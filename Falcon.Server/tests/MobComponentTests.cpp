@@ -1407,15 +1407,44 @@ namespace {
 
         cow.getLookControl().clear();
         cow.getLookControl().tick(cow);
-        require(closeTo(cow.getRotation().z, 20.0f), "the head did not turn back towards the body");
+        require(closeTo(cow.getRotation().z, -15.0f), "the head stayed further than 75 degrees from the body");
+        cow.getLookControl().tick(cow);
+        require(closeTo(cow.getRotation().z, -25.0f), "the head did not turn back towards the body");
         for (int tick = 0; tick < 12; ++tick)
             cow.getLookControl().tick(cow);
         require(closeTo(cow.getRotation().z, -90.0f), "the head did not come back over the body");
 
-        cow.getLookControl().setLookAt(Vector3f(0.5f, 100.0f, 10.5f));
+        const Vector3f south(0.5f, 100.0f, 10.5f);
+        cow.getLookControl().setLookAt(south);
         cow.getLookControl().tick(cow);
-        require(closeTo(cow.getRotation().z, 0.0f) && closeTo(cow.getRotation().y, -90.0f),
-                "looking at something turned the body");
+        require(closeTo(cow.getRotation().z, -80.0f) && closeTo(cow.getRotation().y, -90.0f),
+                "a look without a rate did not turn the head alone, by 10 degrees");
+        require(cow.getRotation().x > 0.0f, "the cow did not look down at a point below its head");
+        cow.getLookControl().setLookAt(south, 30.0f);
+        cow.getLookControl().tick(cow);
+        require(closeTo(cow.getRotation().z, -50.0f), "the head did not turn at the rate asked");
+        cow.getLookControl().tick(cow);
+        require(closeTo(cow.getRotation().z, -60.0f) && closeTo(cow.getRotation().x, 0.0f),
+                "a look was used for more than one tick");
+        cow.getLookControl().setWantedRotation(-20.0f, -90.0f, 5.0f, 8.0f);
+        cow.getLookControl().tick(cow);
+        require(closeTo(cow.getRotation().z, -65.0f) && closeTo(cow.getRotation().x, -8.0f),
+                "the head did not turn towards the angles asked");
+    }
+
+    void headFollowsTheBox(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 0.5f));
+        cow.setRotation(Vector3f(0.0f, 0.0f, 90.0f));
+        const ActorSize size = cow.getSize();
+        const Vector3f head = LookControl::headOf(cow);
+        require(closeTo(head.x, 0.5f - 0.85f * size.mWidth) && closeTo(head.z, 0.5f)
+                        && closeTo(head.y, 100.0f + 0.85f * size.mHeight),
+                "the head of a cow is not ahead of it, where it looks");
+
+        MobActor &zombie = arena.spawn("minecraft:zombie", Vector3f(4.5f, 100.0f, 0.5f));
+        const Vector3f straight = LookControl::headOf(zombie);
+        require(closeTo(straight.x, 4.5f) && closeTo(straight.z, 0.5f), "the head of a zombie is not above its feet");
     }
 
     void entitySpawnCountdownFollowsTheActor(const std::filesystem::path &directory) {
@@ -1617,6 +1646,7 @@ int main() {
         breedablePackRules(directory);
         gravityFollowsTheDefinition(directory);
         turningKeepsTheHead(directory);
+        headFollowsTheBox(directory);
         entitySpawnCountdownFollowsTheActor(directory);
         std::cout << "mob component checks passed\n";
     } catch (const std::exception &error) {

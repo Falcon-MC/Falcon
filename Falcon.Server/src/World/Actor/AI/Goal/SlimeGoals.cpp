@@ -15,6 +15,8 @@ namespace {
     const int32_t RANDOM_DIRECTION_MIN_TICKS = 40;
     const int32_t RANDOM_DIRECTION_EXTRA_TICKS = 60;
     const int32_t ATTACK_TIRED_TICKS = 300;
+    // degrees a tick, the default x_max_rotation and y_max_rotation
+    const float ATTACK_LOOK_RATE = 10.0f;
     const float FULL_TURN = 360.0f;
 
     std::mt19937 &slimeGoalRandom() {
@@ -72,13 +74,15 @@ bool SlimeRandomDirectionGoal::canUse(ServerNetworkHandler &owner, MobActor &mob
 
 void SlimeRandomDirectionGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     (void) owner;
-    if (--mNextChange > 0)
-        return;
-
-    mNextChange = RANDOM_DIRECTION_MIN_TICKS
-                  + std::uniform_int_distribution<int32_t>(0, RANDOM_DIRECTION_EXTRA_TICKS - 1)(slimeGoalRandom());
-    const float yaw = std::uniform_real_distribution<float>(0.0f, FULL_TURN)(slimeGoalRandom());
-    slimeOf(mob)->setHopDirection(yaw, false);
+    if (--mNextChange <= 0) {
+        mNextChange = RANDOM_DIRECTION_MIN_TICKS
+                      + std::uniform_int_distribution<int32_t>(0, RANDOM_DIRECTION_EXTRA_TICKS - 1)(slimeGoalRandom());
+        mYaw = std::uniform_real_distribution<float>(0.0f, FULL_TURN)(slimeGoalRandom());
+        slimeOf(mob)->setHopDirection(mYaw, false);
+    }
+    // the head leads the body by one turn
+    mob.getLookControl().setWantedRotation(0.0f, LookControl::turnTowards(mob.getRotation().y, mYaw, mob.getMaxTurn()),
+                                           FULL_TURN, FULL_TURN);
 }
 
 SlimeAttackGoal::SlimeAttackGoal() {
@@ -110,6 +114,6 @@ void SlimeAttackGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     const Vector3f targetPosition = target->getPosition();
     const float yaw = std::atan2(-(targetPosition.x - position.x), targetPosition.z - position.z)
                       / MathConstants::DEGREES_TO_RADIANS_F;
-    mob.getLookControl().setLookAt(targetPosition);
+    mob.getLookControl().setLookAt(*target, ATTACK_LOOK_RATE, ATTACK_LOOK_RATE);
     slimeOf(mob)->setHopDirection(yaw, true);
 }

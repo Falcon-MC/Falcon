@@ -13,6 +13,8 @@
 #include <utility>
 
 namespace {
+    // degrees a tick
+    const float LOOK_YAW_RATE = 90.0f;
     const std::array<float, 4> JUMP_ANGLES = {65.0f, 70.0f, 75.0f, 80.0f};
     const float DEGREES_TO_RADIANS = 0.017453292f;
     const int32_t CANDIDATE_ATTEMPTS = 20;
@@ -63,7 +65,7 @@ bool JumpToBlockGoal::canContinueToUse(ServerNetworkHandler &owner, MobActor &mo
 void JumpToBlockGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
     (void) owner;
     mob.getNavigation().stop(mob);
-    mob.getLookControl().setLookAt(mTarget);
+    mob.getLookControl().setLookAt(mTarget, LOOK_YAW_RATE);
     mob.setMotion(mMotion);
     mob.setOnGround(false);
 }

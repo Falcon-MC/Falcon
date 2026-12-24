@@ -50,13 +50,14 @@ void RaidGardenGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
 
 void RaidGardenGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     BaseMoveToBlockGoal::tick(owner, mob);
+    const Vector3i &position = getTarget();
+    mob.getLookControl().setLookAt(
+            Vector3f((float) position.x + 0.5f, (float) position.y + 1.0f, (float) position.z + 0.5f));
     if (!isReached()) {
         mTicksAtTarget = 0;
         return;
     }
-    const Vector3i &position = getTarget();
     const Vector3f hit = VectorMath::centerOf(position);
-    mob.getLookControl().setLookAt(hit);
     mob.getNavigation().stop(mob);
     if (++mTicksAtTarget < mTiming.mInitialDelay || !isValidTarget(owner, mob, position))
         return;

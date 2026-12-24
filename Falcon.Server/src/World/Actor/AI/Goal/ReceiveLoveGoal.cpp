@@ -6,6 +6,8 @@
 #include "Protocol/Packets/ActorEventPacket.h"
 
 namespace {
+    // degrees a tick
+    const float LOOK_PITCH_RATE = 30.0f;
     // closer than this the villager stops walking up
     const float WALK_DISTANCE_SQUARED = 9.0f;
     const float WALK_SPEED_MULTIPLIER = 0.25f;
@@ -28,7 +30,7 @@ void ReceiveLoveGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     if (partner == nullptr)
         return;
 
-    villager.getLookControl().setLookAt(partner->getPosition());
+    villager.getLookControl().setLookAt(*partner, LookControl::DEFAULT_YAW_RATE, LOOK_PITCH_RATE);
     if (villager.distanceSquaredTo(*partner) > WALK_DISTANCE_SQUARED)
         villager.getNavigation().moveTo(partner->getPosition(), villager.getMovementSpeed() * WALK_SPEED_MULTIPLIER);
 

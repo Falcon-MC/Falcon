@@ -69,15 +69,12 @@ void MoveToBlockGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
 void MoveToBlockGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
     (void) owner;
     mob.getNavigation().stop(mob);
-    mob.getLookControl().clear();
     mReached = false;
     mFinished = false;
     mStayTicks = 0;
 }
 
 void MoveToBlockGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
-    mob.getLookControl().setLookAt(_targetPoint());
-
     if (!mReached) {
         if (!_isReached(mob))
             return;

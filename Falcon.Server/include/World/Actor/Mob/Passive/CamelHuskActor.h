@@ -22,6 +22,10 @@ public:
         return 32.0f;
     }
 
+    MobOffsets getOffsets() const override {
+        return ANIMAL_OFFSETS;
+    }
+
     int getExperienceDrop() const override {
         return 0;
     }
