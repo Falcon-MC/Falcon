@@ -5,6 +5,7 @@
 !/.github
 !/.github/**
 !/CMakeLists.txt
+!/conanfile.py
 !/README.md
 !/AGENTS.md
 !/CONTRIBUTING.md

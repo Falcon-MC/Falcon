@@ -50,7 +50,7 @@ public:
 
     const ItemStack &getContainerItem(int slot) const override;
 
-    void setContainerItem(int slot, ItemStack item) override;
+    void _setContainerItem(int slot, ItemStack item) override;
 
     const std::vector<ItemStack> &getContents() const {
         return mContents;

@@ -378,11 +378,19 @@ public:
     Vector3f getLookDirection() const;
 
     bool isOp() const {
-        return mIsOp;
+        return mOpLevel != CommandPermission::Any;
     }
 
     void setOp(bool isOp) {
-        mIsOp = isOp;
+        mOpLevel = isOp ? CommandPermission::GameDirectors : CommandPermission::Any;
+    }
+
+    CommandPermission getOpLevel() const {
+        return mOpLevel;
+    }
+
+    void setOpLevel(CommandPermission level) {
+        mOpLevel = level;
     }
 
     // a spectator always flies, over the flight its previous mode left
@@ -740,7 +748,7 @@ public:
     }
 
     CommandPermission getCommandPermission() const {
-        return mIsOp ? CommandPermission::GameDirectors : CommandPermission::Any;
+        return mOpLevel;
     }
 
     int64_t getFirstPlayed() const {
@@ -1405,8 +1413,43 @@ public:
         return mVisiblePlayers;
     }
 
+    const std::vector<ServerPlayer *> &getViewers() const {
+        return mViewers;
+    }
+
+    void addViewer(ServerPlayer *viewer) {
+        if (viewer == nullptr || viewer == this)
+            return;
+        if (std::find(mViewers.begin(), mViewers.end(), viewer) == mViewers.end())
+            mViewers.push_back(viewer);
+    }
+
+    void removeViewer(const ServerPlayer *viewer) {
+        for (size_t i = 0; i < mViewers.size(); ++i) {
+            if (mViewers[i] == viewer) {
+                mViewers[i] = mViewers.back();
+                mViewers.pop_back();
+                return;
+            }
+        }
+    }
+
+    void clearViewers() {
+        mViewers.clear();
+    }
+
     bool hasMovedSinceBroadcast() const {
-        return getPosition() != mBroadcastPosition || getRotation() != mBroadcastRotation;
+        const Vector3f pos = getPosition();
+        const Vector3f rot = getRotation();
+        const float dx = pos.x - mBroadcastPosition.x;
+        const float dy = pos.y - mBroadcastPosition.y;
+        const float dz = pos.z - mBroadcastPosition.z;
+        if (dx * dx + dy * dy + dz * dz > 1.0e-6f)
+            return true;
+        const float drx = rot.x - mBroadcastRotation.x;
+        const float dry = rot.y - mBroadcastRotation.y;
+        const float drz = rot.z - mBroadcastRotation.z;
+        return drx * drx + dry * dry + drz * drz > 0.0625f;
     }
 
     void markMoveBroadcast() {
@@ -1596,7 +1639,21 @@ private:
     ItemView mItemView;
     bool mItemViewChunksDirty = true;
     std::unordered_set<uint64_t> mVisiblePlayers;
+    // reverse of mVisiblePlayers: viewers that currently have this player spawned
+    std::vector<ServerPlayer *> mViewers;
     std::unordered_set<std::string> mHiddenPlayers;
+    struct ActorViewState {
+        uint32_t mWorld = 0;
+        DimensionType mDimension = DimensionType::Overworld;
+        int32_t mChunkX = 0;
+        int32_t mChunkZ = 0;
+        uint64_t mIndexSerial = 0;
+        size_t mVisibleCount = 0;
+        uint32_t mSentChunkCount = 0;
+        bool mValid = false;
+    };
+    ActorViewState mActorView;
+    friend class ServerNetworkHandler;
     Vector3f mBroadcastPosition;
     Vector3f mBroadcastRotation;
     size_t mSentChunkCount = 0;
@@ -1620,7 +1677,7 @@ private:
     JoinTraits mJoinTraits;
     Vector3f mLastInputRotation;
     int64_t mFirstPlayed = 0;
-    bool mIsOp = false;
+    CommandPermission mOpLevel = CommandPermission::Any;
     AbilitiesComponent *mAbilities = nullptr;
     std::optional<float> mScale;
     InputState mInputState;
