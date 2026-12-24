@@ -1,22 +1,25 @@
 #include "World/Item/ElytraItem.h"
 
 #include "World/Actor/Player/ServerPlayer.h"
-#include "World/Item/EnchantmentData.h"
 #include "World/Item/ItemData.h"
 #include "World/Item/ItemDurability.h"
-#include "World/Item/ItemEnchantments.h"
+#include "World/Level/Level.h"
+#include "World/Level/Vibration/GameEvent.h"
 #include "Network/Handler/InventoryHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Types/ItemDefinition.h"
 #include "Protocol/Types/StartGameTypes.h"
 
-#include <cmath>
 #include <utility>
 
 namespace {
-    const float GLIDE_FALL_RESET_SPEED = 0.5f;
-    const float GLIDE_FALL_RESET_PITCH = 40.0f;
-    const int32_t GLIDE_DURABILITY_INTERVAL = 20;
+    // slower than this the glide forgets its fall, down to one block
+    const float GLIDE_FALL_RESET_SPEED = -0.5f;
+    const float GLIDE_FALL_DISTANCE = 1.0f;
+    const int64_t GAME_EVENT_INTERVAL = 10;
+    // a point on the nineteenth tick of a glide, then every second
+    const int64_t WEAR_INTERVAL = 20;
+    const int64_t WEAR_TICK = 18;
 }
 
 bool ElytraItem::isWearingElytra(const ServerPlayer &player) {
@@ -26,8 +29,10 @@ bool ElytraItem::isWearingElytra(const ServerPlayer &player) {
 }
 
 void ElytraItem::tickGliding(ServerNetworkHandler &owner, ServerPlayer &player) {
-    if (!player.getFlags().get(ActorFlag::Gliding))
+    if (!player.getFlags().get(ActorFlag::Gliding)) {
+        player.endGlide();
         return;
+    }
 
     const auto stopGliding = [&owner, &player]() {
         player.getFlags().set(ActorFlag::Gliding, false);
@@ -39,29 +44,31 @@ void ElytraItem::tickGliding(ServerNetworkHandler &owner, ServerPlayer &player) 
         return;
     }
 
-    if (std::fabs(player.getMotion().y) < GLIDE_FALL_RESET_SPEED && player.getRotation().x <= GLIDE_FALL_RESET_PITCH)
-        player.resetFallDistance();
+    const int64_t currentTick = owner.getCurrentTick();
+    const int64_t glided = currentTick - player.trackGlideStart(currentTick);
+    if (glided % GAME_EVENT_INTERVAL == 0)
+        owner.getLevelFor(player).postGameEvent(GameEvents::ELYTRA_GLIDE, player.getPosition(), &player);
 
-    if (player.isCreative())
+    if (player.getMotion().y > GLIDE_FALL_RESET_SPEED) {
+        player.setHighestPosition(player.getPosition().y + GLIDE_FALL_DISTANCE);
+        player.updateFallDistance();
+    }
+
+    if (player.isCreative() || glided % WEAR_INTERVAL != WEAR_TICK)
         return;
 
     PlayerInventory &inventory = player.getInventory();
     ItemStack chestplate = inventory.getArmor(PlayerInventory::ARMOR_TORSO);
-    const int32_t unbreaking = ItemEnchantments::getLevel(chestplate, EnchantmentIds::UNBREAKING);
-    const int64_t interval = (int64_t) GLIDE_DURABILITY_INTERVAL * (unbreaking + 1);
-    if (owner.getCurrentTick() % interval != 0)
-        return;
-
     const ItemData *data = ItemDataTable::find(chestplate.mDefinition->getIdentifier());
     if (data == nullptr || data->mMaxDurability <= 0)
         return;
 
-    if (chestplate.mDamage + 1 >= data->mMaxDurability) {
+    // the last point is never worn: with it alone the elytra no longer carries
+    const bool worn = chestplate.mDamage + 1 < data->mMaxDurability
+                      && ItemDurability::apply(&player, chestplate, 1, true);
+    if (chestplate.mDamage + 1 >= data->mMaxDurability)
         stopGliding();
-        return;
-    }
-
-    if (!ItemDurability::apply(&player, chestplate, 1, false))
+    if (!worn)
         return;
     inventory.setArmor(PlayerInventory::ARMOR_TORSO, std::move(chestplate));
     player.getInventoryManager().syncContents(InventoryManager::InventoryId::Armor);

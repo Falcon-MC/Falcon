@@ -18,6 +18,7 @@
 #include "Protocol/Types/EntityDataMap.h"
 #include "Protocol/Types/ItemStack.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -59,6 +60,19 @@ public:
 
     virtual ActorSize getSize() const {
         return nominalSizeOr({DEFAULT_WIDTH, DEFAULT_HEIGHT});
+    }
+
+    // the light the actor stands in, 0 to 1, read two thirds up its box: its feet may be inside the ground
+    float getBrightness(Level &level) const;
+
+    // a fishing hook flies past an armor stand and the ender dragon
+    virtual bool isFishable() const {
+        return true;
+    }
+
+    // how far the box goes past the size on one side, along each axis: the open shell of a shulker
+    virtual Vector3f getBoxStretch() const {
+        return Vector3f();
     }
 
     // the listener an entity carries for game events, as a block actor can
@@ -353,6 +367,27 @@ public:
         return mMovesSent;
     }
 
+    // players holding this actor spawned: kept in phase with their getVisibleActors()
+    const std::vector<ServerPlayer *> &getViewers() const {
+        return mViewers;
+    }
+
+    void addViewer(ServerPlayer *viewer) {
+        if (viewer == nullptr || std::find(mViewers.begin(), mViewers.end(), viewer) != mViewers.end())
+            return;
+        mViewers.push_back(viewer);
+    }
+
+    void removeViewer(const ServerPlayer *viewer) {
+        for (size_t i = 0; i < mViewers.size(); ++i) {
+            if (mViewers[i] == viewer) {
+                mViewers[i] = mViewers.back();
+                mViewers.pop_back();
+                return;
+            }
+        }
+    }
+
     const char *getIdentifier() const override {
         return mDefinitionIdentifier->mIdentifier.c_str();
     }
@@ -435,6 +470,9 @@ public:
 
     const ProjectileData &getProjectileData() const;
 
+    // each level lets the projectile through one more actor it hurts
+    void setPiercing(int32_t level);
+
     // read from the definition on first use; scripts may change it afterwards
     ProjectileComponent &getProjectileComponent();
 
@@ -494,20 +532,17 @@ public:
         mNameTag = nameTag;
     }
 
-    virtual bool isPersistent() const {
-        return mPersistent || !mNameTag.empty();
+    virtual bool isPersistent() const;
+
+    void setPersistent(bool persistent);
+
+    // removed by a script: gone for every script now, out of the world at the start of the next tick
+    bool isRemoved() const {
+        return mRemoved;
     }
 
-    void setPersistent(bool persistent) {
-        mPersistent = persistent;
-    }
-
-    int32_t getFarFromPlayerTicks() const {
-        return mFarFromPlayerTicks;
-    }
-
-    void setFarFromPlayerTicks(int32_t ticks) {
-        mFarFromPlayerTicks = ticks;
+    void setRemoved(bool removed) {
+        mRemoved = removed;
     }
 
     std::vector<int64_t> &getPendingPassengers() {
@@ -592,6 +627,7 @@ private:
     Vector3f mSyncedRotation;
     bool mMovementSynced = false;
     std::unordered_map<uint64_t, MoveSent> mMovesSent;
+    std::vector<ServerPlayer *> mViewers;
     const CustomActorDefinition *mDefinition = nullptr;
     // the shooter or owner: the game sends it as synched actor data, it has no component
     int64_t mOwnerUniqueId = -1;
@@ -600,8 +636,7 @@ private:
     int32_t mPickupDelay = 0;
     mutable ProjectileComponent *mProjectile = nullptr;
     std::string mNameTag;
-    bool mPersistent = true;
-    int32_t mFarFromPlayerTicks = 0;
+    bool mRemoved = false;
     std::vector<int64_t> mPendingPassengers;
     // the hit being dealt while kill() runs from hurt(): the death event reports its cause
     const ActorDamageSource *mFatalSource = nullptr;
@@ -611,4 +646,9 @@ private:
 
     PropertyComponent *mPropertyComponent;
     DynamicPropertiesComponent *mDynamicPropertiesComponent;
+
+    friend class ServerNetworkHandler;
+    bool mActorIndexTracked = false;
+    int64_t mActorIndexKey = 0;
+    size_t mActorIndexSlot = 0;
 };

@@ -94,14 +94,6 @@
       ]
     },
     {
-      "old": "Falcon.Server/include/Actor/AI/Goal/BreakDoorGoal.h",
-      "path": "Falcon.Server/include/World/Actor/AI/Goal/BreakDoorGoal.h",
-      "sha256": "bbd2d8f3924f264255a706739ce22fe6a7c6b0c893a7d1d1d3bc27236b5c42d3",
-      "classes": [
-        "BreakDoorGoal"
-      ]
-    },
-    {
       "old": "Falcon.Server/include/Actor/AI/Goal/BreedGoal.h",
       "path": "Falcon.Server/include/World/Actor/AI/Goal/BreedGoal.h",
       "sha256": "57ae1ea4247bc4d200a8f8d9c3e9a4fe16974cc405e6ed89f79c7c61012b1e03",
@@ -124,14 +116,6 @@
       "classes": [
         "CircleAroundAnchorGoal",
         "Settings"
-      ]
-    },
-    {
-      "old": "Falcon.Server/include/Actor/AI/Goal/DoorInteractGoal.h",
-      "path": "Falcon.Server/include/World/Actor/AI/Goal/DoorInteractGoal.h",
-      "sha256": "7cca4e426c3549d31c83e57ef3a735fdaaae831774ac2ad84a113869f35641bd",
-      "classes": [
-        "DoorInteractGoal"
       ]
     },
     {
@@ -337,14 +321,6 @@
       "classes": [
         "NearestAttackableTargetGoal",
         "Entry"
-      ]
-    },
-    {
-      "old": "Falcon.Server/include/Actor/AI/Goal/OpenDoorGoal.h",
-      "path": "Falcon.Server/include/World/Actor/AI/Goal/OpenDoorGoal.h",
-      "sha256": "89cb88c0346f8f734e3ec4ec9c56e0b1c8ab45cee8ca5d435d607ef674dedacf",
-      "classes": [
-        "OpenDoorGoal"
       ]
     },
     {
@@ -6310,11 +6286,6 @@
       "sha256": "dc327afc4ec6cd5c2ed617ec298ff6af3b37f2cc50ca27b3d377bc91d278d294"
     },
     {
-      "old": "Falcon.Server/src/Actor/AI/Goal/BreakDoorGoal.cpp",
-      "path": "Falcon.Server/src/World/Actor/AI/Goal/BreakDoorGoal.cpp",
-      "sha256": "dbb1691fa3f2dc8bedac8fc2d2f872aff672dc58d54d78d6005469f82f207d14"
-    },
-    {
       "old": "Falcon.Server/src/Actor/AI/Goal/BreedGoal.cpp",
       "path": "Falcon.Server/src/World/Actor/AI/Goal/BreedGoal.cpp",
       "sha256": "9133df0b9321f576d095613b3ddb0660ee6113d954a28514f950e17d51e64a6a"
@@ -6328,11 +6299,6 @@
       "old": "Falcon.Server/src/Actor/AI/Goal/CircleAroundAnchorGoal.cpp",
       "path": "Falcon.Server/src/World/Actor/AI/Goal/CircleAroundAnchorGoal.cpp",
       "sha256": "8ec28125fe38ce3abf18a34b7e3b03b31bac8f5b98286ce34daa8ef460769652"
-    },
-    {
-      "old": "Falcon.Server/src/Actor/AI/Goal/DoorInteractGoal.cpp",
-      "path": "Falcon.Server/src/World/Actor/AI/Goal/DoorInteractGoal.cpp",
-      "sha256": "87ae15b6ccb390dd59d21d0796f966588349df10dbf78d7de16309874169788a"
     },
     {
       "old": "Falcon.Server/src/Actor/AI/Goal/EatBlockGoal.cpp",
@@ -6453,11 +6419,6 @@
       "old": "Falcon.Server/src/Actor/AI/Goal/NearestAttackableTargetGoal.cpp",
       "path": "Falcon.Server/src/World/Actor/AI/Goal/NearestAttackableTargetGoal.cpp",
       "sha256": "7218f011c697307692f8cea2fa1b1198b89bd7062506834874706a2563cb3580"
-    },
-    {
-      "old": "Falcon.Server/src/Actor/AI/Goal/OpenDoorGoal.cpp",
-      "path": "Falcon.Server/src/World/Actor/AI/Goal/OpenDoorGoal.cpp",
-      "sha256": "06b1ae57a37966464bfa33ed7a043462986a8516e7300a07f97363512f974e1e"
     },
     {
       "old": "Falcon.Server/src/Actor/AI/Goal/OwnerTargetGoal.cpp",
@@ -10089,7 +10050,7 @@
     },
     {
       "old": "Falcon.Server/include/World/Actor/Movement/Components/SwimAmountComponent.h",
-      "path": "Falcon.Server/include/World/Actor/Movement/Components/SwimAmountComponent.h",
+      "path": "Falcon.Server/include/World/Actor/Component/SwimAmountComponent.h",
       "sha256": "44455cf40b4d748341de893edd2b23ffa89de889d19b96c0c5ae6b1c019a63f3",
       "classes": [
         "SwimAmountComponent"

@@ -10,13 +10,28 @@
 #include "Network/Handler/BlockActionHandler.h"
 #include "World/Actor/AI/Control/BodyControl.h"
 #include "World/Actor/AI/Goal/BehaviorGoals.h"
+#include "World/Actor/AI/Navigation/DoorAnnotations.h"
 #include "World/Actor/Component/ActorDataJumpDurationComponent.h"
+#include "World/Actor/Component/AmbientSoundServerComponent.h"
+#include "World/Actor/Component/AngerLevelComponent.h"
+#include "World/Actor/Component/AngryComponent.h"
 #include "World/Actor/Component/BoostableComponent.h"
+#include "World/Actor/Component/BreakDoorAnnotationComponent.h"
 #include "World/Actor/Component/BribeableComponent.h"
+#include "World/Actor/Component/CanSeeInvisibleFlagComponent.h"
 #include "World/Actor/Component/DashCooldownTimerComponent.h"
+#include "World/Actor/Component/DryingOutTimerComponent.h"
 #include "World/Actor/Component/GeneticsComponent.h"
 #include "World/Actor/Component/GiveableComponent.h"
+#include "World/Actor/Component/HeartbeatServerComponent.h"
+#include "World/Actor/Component/InsideBlockNotifierComponent.h"
+#include "World/Actor/Component/IsChasingDuringPlayFlagComponent.h"
+#include "World/Actor/Component/IsPanickingFlagComponent.h"
 #include "World/Actor/Component/OnEquipmentChangedComponent.h"
+#include "World/Actor/Component/OpenDoorAnnotationComponent.h"
+#include "World/Actor/Component/SuspectTrackingComponent.h"
+#include "World/Actor/Component/TargetNearbyComponent.h"
+#include "World/Actor/Component/TransformationComponent.h"
 #include "World/Actor/Component/TrustComponent.h"
 #include "World/Actor/Component/GoalSelectorComponent.h"
 #include "World/Actor/Component/HorseStandCounterComponent.h"
@@ -34,6 +49,7 @@
 #include "World/Actor/Definition/LookedAtSensor.h"
 #include "World/Actor/Definition/Molang.h"
 #include "World/Actor/Definition/SpellEffects.h"
+#include "World/Actor/Mob/Component/MobAmbientSounds.h"
 #include "World/Actor/Mob/Hostile/WitherActor.h"
 #include "World/Actor/Mob/MobEntitySpawner.h"
 #include "World/Actor/Mob/MobOffspring.h"
@@ -44,11 +60,13 @@
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/Block.h"
+#include "World/Level/Block/BlockClip.h"
 #include "World/Level/Block/BlockState.h"
 #include "World/Level/Block/CropBlock.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Block/Systems/CopperSystem.h"
 #include "World/Level/Block/Systems/LiquidBlocksFetch.h"
+#include "World/Level/Block/Systems/PrecipitationSystem.h"
 #include "World/Inventory/InventoryManager.h"
 #include "World/Inventory/PlayerInventory.h"
 #include "World/Level/Storage/BlockStateUpgrades.h"
@@ -85,6 +103,12 @@
 #include <utility>
 
 namespace {
+    // per-mob subsystems that only tick when their component exists, so standard mobs skip the lookups
+    enum TickSystemBits : uint32_t {
+        TICK_TRANSFORMATION = 1u << 0,
+        TICK_SHAKING = 1u << 1,
+    };
+
     const float FALL_BLOCK_PROBE_DEPTH = 0.2f;
     const float FALL_BIG_DAMAGE = 4.0f;
     const char *const FALL_SOUND = "fall";
@@ -122,7 +146,6 @@ namespace {
     const float MINIMUM_BOX_SIDE = 0.005f;
     const int32_t BOX_DATA_IDS[] = {ActorFlags::SCALE_DATA_ID, ActorFlags::WIDTH_DATA_ID, ActorFlags::HEIGHT_DATA_ID};
     const char *const SPAWNED_EVENT = "minecraft:entity_spawned";
-    const char *const PERSISTENT = "minecraft:persistent";
     const char *const BORN_EVENT = "minecraft:entity_born";
     const char *const TRANSFORMED_EVENT = "minecraft:entity_transformed";
     // the villagers a cure reaches: a box 16 blocks out on every axis
@@ -149,6 +172,9 @@ namespace {
     const char *const TAG_OWNER = "OwnerNew";
     const char *const TAG_SITTING = "Sitting";
     const char *const TAG_HOME = "HomePos";
+    const char *const TAG_HOME_DIMENSION = "HomeDimensionId";
+    // the block of a home is looked at every that many ticks and one more
+    const int32_t HOME_CHECK_TICKS = 100;
     const float DEFAULT_MOVEMENT_SPEED = 0.25f;
     const float DEFAULT_FOLLOW_RANGE = 16.0f;
     const int32_t LOVE_TICKS = 600;
@@ -240,14 +266,18 @@ namespace {
     const int32_t MAX_TRUSTED_PLAYERS = 64;
     // bounds the slots a pack lists
     const int32_t MAX_EQUIPPABLE_SLOTS = 64;
-    const float INACTIVITY_PLAYER_RANGE_SQUARED = 32.0f * 32.0f;
+    // a monster brighter than this at its eyes idles faster, by that much more a tick
+    const float IDLE_BRIGHTNESS = 0.5f;
+    const int32_t BRIGHT_IDLE_TICKS = 2;
+    // a simulation of that many chunks or less: whoever is that far from every player despawns
+    const int32_t SHORT_SIMULATION_CHUNKS = 4;
+    const float SHORT_SIMULATION_REACH = 44.0f;
     // a definition with several keeps the first in the game's order
     constexpr ComponentId MOVEMENT_COMPONENTS[] = {ComponentId::MovementBasic, ComponentId::MovementGeneric,
                                                    ComponentId::MovementSway, ComponentId::MovementSkip,
                                                    ComponentId::MovementJump, ComponentId::MovementGlide,
                                                    ComponentId::MovementFly, ComponentId::MovementHover,
                                                    ComponentId::MovementAmphibious, ComponentId::MovementDolphin};
-    const double SIGHT_STEP = 0.25;
     const float SIGHT_EYE_RATIO = 0.85f;
     using MovementPhysics::PLAYER_EYE_HEIGHT;
     const char *const RIDEABLE_COMPONENT = "minecraft:rideable";
@@ -329,22 +359,20 @@ namespace {
         return (int32_t) (fields.mSecondsBetweenHurt * 20.0f);
     }
 
+    // value, then a random part of the range, its top left out
     int32_t transformationTicks(const json::Value &transformation) {
         const json::Value *delay = transformation.get("delay");
         if (delay == nullptr)
             return 0;
         if (!delay->isObject())
-            return (int32_t) std::lround((float) delay->number(0.0) * (float) TICKS_PER_SECOND);
+            return (int32_t) ((float) delay->number(0.0) * (float) TICKS_PER_SECOND);
 
-        float seconds = numberIn(delay, "value", 0.0f);
-        const float rangeMin = numberIn(delay, "range_min", 0.0f);
-        const float rangeMax = numberIn(delay, "range_max", 0.0f);
-        if (rangeMax > rangeMin)
-            seconds += std::uniform_real_distribution<float>(rangeMin, rangeMax)(lifecycleRandom());
-        else
-            seconds += rangeMin;
-
-        return (int32_t) std::lround(seconds * (float) TICKS_PER_SECOND);
+        const int32_t ticks = (int32_t) (numberIn(delay, "value", 0.0f) * (float) TICKS_PER_SECOND);
+        const int32_t rangeMin = (int32_t) (numberIn(delay, "range_min", 0.0f) * (float) TICKS_PER_SECOND);
+        const int32_t rangeMax = (int32_t) (numberIn(delay, "range_max", 0.0f) * (float) TICKS_PER_SECOND);
+        if (rangeMax <= rangeMin)
+            return ticks + rangeMin;
+        return ticks + std::uniform_int_distribution<int32_t>(rangeMin, rangeMax - 1)(lifecycleRandom());
     }
 
     bool isAssistBlock(const json::Value &types, const std::string &name) {
@@ -419,6 +447,7 @@ MobActor::MobActor(uint64_t runtimeId, const std::string &identifier)
     mSitComponent = &entity.emplace<SitComponent>();
     mMountTamingComponent = &entity.emplace<MountTamingComponent>();
     mBreathing = &entity.emplace<BreathableComponent>();
+    mNoActionTime = &entity.emplace<NoActionTimeComponent>();
     _emplaceBodyRotationComponent();
     _addKind<MobFlagComponent>();
 }
@@ -462,12 +491,20 @@ void MobActor::tick(ServerNetworkHandler &owner) {
     startDefinition(owner);
     spawnPendingRiders(owner);
 
-    _tickTransformation(owner);
+    if (mTickSystemsDirty)
+        _refreshTickSystemsMask();
+
+    if ((mTickSystemsMask & TICK_TRANSFORMATION) != 0)
+        _tickTransformation(owner);
     if (mTransformed)
         return;
 
-    if (_tickInstantDespawn(owner))
+    _tickNoActionTime(owner);
+    if (_tickInstantDespawn(owner) || _tickDespawn(owner))
         return;
+    _tickHome(owner);
+    _tickDryingOut(owner);
+    _tickInsideBlockNotifier(owner);
 
     const bool aiEnabled = owner.isMobAiEnabled();
     if (!mGoalsRegistered || mGoalsDirty)
@@ -479,6 +516,9 @@ void MobActor::tick(ServerNetworkHandler &owner) {
     _tickLifecycle(owner);
     if (aiEnabled)
         _tickSensors(owner);
+    // sensors and lifecycle events add components mid-tick: a stale mask would delay its systems a tick
+    if (mTickSystemsDirty)
+        _refreshTickSystemsMask();
     MobEquipmentChanged::tick(owner, *this);
     if (aiEnabled && !hasOwnAreaAttack())
         mAreaAttack.tick(owner, *this);
@@ -492,14 +532,18 @@ void MobActor::tick(ServerNetworkHandler &owner) {
     _tickAttackCooldown(owner);
     _tickBreathing(owner);
     _tickFlopping(owner);
-    _tickShaking(owner);
+    if ((mTickSystemsMask & TICK_SHAKING) != 0)
+        _tickShaking(owner);
     _tickCelebration(owner);
-    mAnger.tick(owner, *this);
-    mAngerLevel.tick(owner, *this);
-    mDefinitionState->mAmbientSounds.tick(owner, *this);
+    MobAnger::tick(owner, *this);
+    if (_component(ComponentId::AngerLevel) != nullptr)
+        getAngerLevel().tick(owner, *this);
+    MobAmbientSounds::tick(owner, *this);
     MobEffectAura{}.tick(owner, *this);
-    if (aiEnabled)
+    if (aiEnabled) {
         MobTeleport{}.tick(owner, *this);
+        DoorAnnotations::tick(owner, *this);
+    }
     mAdmiration.tick(owner, *this);
     mDweller.tick(owner, *this);
     mEconomy.tick(owner, *this);
@@ -748,7 +792,6 @@ void MobActor::_tickSensors(ServerNetworkHandler &owner) {
     _tickEntitySensor(owner);
     _tickTargetNearbySensor(owner);
     _tickHurtOnCondition(owner);
-    _tickInactivity(owner);
 
     if (const auto *sensor = _fields<EntityDefinitions::EnvironmentSensor>(ComponentId::EnvironmentSensor))
         EntityEvents::fireSensor(owner, *this, *sensor);
@@ -758,15 +801,10 @@ EntitySensorComponent &MobActor::_entitySensor() {
     return _entity().get_or_emplace<EntitySensorComponent>();
 }
 
-EntitySensorComponent *MobActor::_findEntitySensor() {
-    return _entity().try_get<EntitySensorComponent>();
-}
-
 void MobActor::_tickEntitySensor(ServerNetworkHandler &owner) {
     const auto *sensor = _fields<EntityDefinitions::EntitySensor>(ComponentId::EntitySensor);
     if (sensor == nullptr || sensor->mSubsensors.empty()) {
-        if (auto *state = _findEntitySensor())
-            state->mEntityCooldowns.clear();
+        _entity().remove<EntitySensorComponent>();
         return;
     }
 
@@ -780,59 +818,57 @@ void MobActor::_tickEntitySensor(ServerNetworkHandler &owner) {
         }
 
         const auto &subsensor = sensor->mSubsensors[index];
-        const int32_t count = _countSensedEntities(owner, *sensor, subsensor);
-        if (count < subsensor.mMinimumCount || (subsensor.mMaximumCount >= 0 && count > subsensor.mMaximumCount))
-            continue;
-
+        // looking around costs the cooldown, whatever it finds
         if (subsensor.mCooldown > 0.0f)
             cooldown = secondsToTicks(subsensor.mCooldown);
+        const std::optional<int32_t> count = _countSensedEntities(owner, *sensor, subsensor);
+        if (!count.has_value() || *count < subsensor.mMinimumCount
+            || (subsensor.mMaximumCount >= 0 && *count > subsensor.mMaximumCount)
+            || (*count == 0 && !sensor->mFiresForNobody))
+            continue;
+
         if (subsensor.mEvent)
             fireEvent(owner, *subsensor.mEvent);
     }
 }
 
-int32_t MobActor::_countSensedEntities(ServerNetworkHandler &owner, const EntityDefinitions::EntitySensor &sensor,
-                                       const EntityDefinitions::EntitySensor::Subsensor &subsensor) {
+std::optional<int32_t> MobActor::_countSensedEntities(ServerNetworkHandler &owner,
+                                                      const EntityDefinitions::EntitySensor &sensor,
+                                                      const EntityDefinitions::EntitySensor::Subsensor &subsensor) {
     float horizontal = subsensor.mHorizontalRange;
     float vertical = subsensor.mVerticalRange;
+    Vector3f center = getPosition();
     if (sensor.mRelativeRange) {
-        const ActorSize size = getSize();
-        horizontal += size.mWidth * 0.5f;
-        vertical += size.mHeight * 0.5f;
+        const AxisAlignedBB box = ActorPushSystem::boundingBoxOf(*this);
+        center = Vector3f((box.mMinX + box.mMaxX) * 0.5f, (box.mMinY + box.mMaxY) * 0.5f,
+                          (box.mMinZ + box.mMaxZ) * 0.5f);
+        horizontal += (box.mMaxX - box.mMinX) * 0.5f;
+        vertical += (box.mMaxY - box.mMinY) * 0.5f;
     }
-
-    const Vector3f position = getPosition();
-    const Vector3f center(position.x, position.y + subsensor.mYOffset, position.z);
-
-    const auto inRange = [&](const Actor &actor) {
-        if (&actor == this || !actor.isAlive() || !actor.sharesLevelWith(*this))
-            return false;
-
-        const Vector3f other = actor.getPosition();
-        const float dx = other.x - center.x;
-        const float dz = other.z - center.z;
-        return dx * dx + dz * dz <= horizontal * horizontal && std::fabs(other.y - center.y) <= vertical;
-    };
-
-    const auto passesFilters = [&](const Actor &actor) {
-        return subsensor.mFilter == nullptr || EntityFilter::test(*subsensor.mFilter, owner, *this, &actor);
-    };
+    center.y += subsensor.mYOffset;
+    const AxisAlignedBB area(center.x - horizontal, center.y - vertical, center.z - horizontal, center.x + horizontal,
+                             center.y + vertical, center.z + horizontal);
 
     int32_t count = 0;
+    bool failed = false;
+    const auto sense = [&](const Actor &actor) {
+        if (failed || &actor == this || !actor.sharesLevelWith(*this)
+            || !area.intersectsWith(ActorPushSystem::boundingBoxOf(actor), 0.0f))
+            return;
+        if (subsensor.mFilter == nullptr || EntityFilter::test(*subsensor.mFilter, owner, *this, &actor))
+            ++count;
+        else
+            failed = subsensor.mRequireAll;
+    };
+
     owner.forEachPlayerNear(center, horizontal, [&](ServerPlayer &player) {
-        if (player.isSpawned() && inRange(player) && passesFilters(player))
-            count++;
+        if (player.isSpawned() && !player.isSpectator())
+            sense(player);
     });
-
-    if (sensor.mPlayersOnly)
-        return count;
-
     // the index holds every actor around: the exact range is checked on each
-    owner.forEachActorNear(center, horizontal, [&](ServerActor &actor) {
-        if (inRange(actor) && dynamic_cast<MobActor *>(&actor) != nullptr && passesFilters(actor))
-            count++;
-    });
-    return count;
+    if (!sensor.mPlayersOnly)
+        owner.forEachActorNear(center, horizontal, [&](ServerActor &actor) { sense(actor); });
+    return failed ? std::nullopt : std::optional<int32_t>(count);
 }
 
 // minecraft:target_nearby_sensor, as the game runs it: the range is the gap between the two collision boxes, and
@@ -844,15 +880,11 @@ void MobActor::_tickTargetNearbySensor(ServerNetworkHandler &owner) {
     const auto *sensor = _fields<EntityDefinitions::TargetNearbySensor>(ComponentId::TargetNearbySensor);
     const Actor *target = sensor == nullptr ? nullptr : getTarget(owner);
     if (target == nullptr) {
-        if (auto *state = _findEntitySensor()) {
-            state->mTargetInsideRange = false;
-            state->mTargetOutsideRange = false;
-            state->mTargetSeen = false;
-        }
+        _entity().remove<TargetNearbyComponent>();
         return;
     }
 
-    auto &state = _entitySensor();
+    auto &state = _entity().get_or_emplace<TargetNearbyComponent>();
     const float gap = boxDistanceTo(*target);
     const float gapSquared = gap * gap;
     const bool inside = gapSquared < sensor->mInsideRangeSquared;
@@ -863,16 +895,14 @@ void MobActor::_tickTargetNearbySensor(ServerNetworkHandler &owner) {
     if (sensor->mMustSee) {
         seen = canSee(owner, *target);
         if (inside && seen)
-            entered = !state.mTargetInsideRange || !state.mTargetSeen;
+            entered = !state.mInsideRange || !state.mSeen;
         else if (!seen && !outside)
-            lostSight = state.mTargetSeen;
+            lostSight = state.mSeen;
     } else {
-        entered = inside && !state.mTargetInsideRange;
+        entered = inside && !state.mInsideRange;
     }
-    const bool left = outside && !state.mTargetOutsideRange;
-    state.mTargetInsideRange = inside;
-    state.mTargetOutsideRange = outside;
-    state.mTargetSeen = seen;
+    const bool left = outside && !state.mOutsideRange;
+    state = {inside, outside, seen};
 
     // one transition at most: entering needs inside, leaving outside, and losing sight not outside
     if (entered)
@@ -898,30 +928,85 @@ void MobActor::_tickHurtOnCondition(ServerNetworkHandler &owner) {
     }
 }
 
-// ticks without a nearby player or recent damage: what the inactivity_timer despawn filter measures
-void MobActor::_tickInactivity(ServerNetworkHandler &owner) {
-    if (owner.getCurrentTick() - mLastHurtTick <= 1) {
-        mInactivityTicks = 0;
-        return;
-    }
+void MobActor::_tickNoActionTime(ServerNetworkHandler &owner) {
+    ++mNoActionTime->mTicks;
+    if (idlesFasterInLight() && getBrightness(owner.getLevelFor(*this)) > IDLE_BRIGHTNESS)
+        mNoActionTime->mTicks += BRIGHT_IDLE_TICKS;
+}
 
-    const Vector3f position = getPosition();
-    bool watched = false;
-    owner.forEachPlayerNear(position, std::sqrt(INACTIVITY_PLAYER_RANGE_SQUARED), [&](const ServerPlayer &player) {
-        if (watched || !player.isSpawned() || !player.sharesLevelWith(*this))
-            return;
+bool MobActor::_tickDespawn(ServerNetworkHandler &owner) {
+    const auto *despawn = _fields<EntityDefinitions::Despawn>(ComponentId::Despawn);
+    if (despawn == nullptr || !_shouldDespawn(owner, *despawn))
+        return false;
 
-        const Vector3f other = player.getPosition();
-        const float dx = other.x - position.x;
-        const float dy = other.y - position.y;
-        const float dz = other.z - position.z;
-        watched = dx * dx + dy * dy + dz * dz <= INACTIVITY_PLAYER_RANGE_SQUARED;
-    });
-    if (watched) {
-        mInactivityTicks = 0;
-        return;
+    mDespawned = true;
+    if (!despawn->mRemovesChildren)
+        return true;
+
+    for (const auto &entry: owner.getActorMap()) {
+        auto *child = dynamic_cast<MobActor *>(entry.second.get());
+        if (child != nullptr && child->getLeash().getHolderId() == getUniqueId() && child->sharesLevelWith(*this))
+            child->despawn();
     }
-    mInactivityTicks++;
+    return true;
+}
+
+// the odds of a mob left alone come first, then how far the players are
+bool MobActor::_shouldDespawn(ServerNetworkHandler &owner, const EntityDefinitions::Despawn &despawn) {
+    if (despawn.mFilter == nullptr && isPersistent())
+        return false;
+
+    std::optional<float> nearest;
+    for (const auto &entry: owner.getPlayers()) {
+        const ServerPlayer &player = entry.second;
+        if (!player.isSpawned() || player.isDead() || player.isSpectator() || !player.sharesLevelWith(*this))
+            continue;
+        const float distance = distanceSquaredTo(player);
+        nearest = nearest.has_value() ? std::min(*nearest, distance) : distance;
+    }
+    // nobody in the dimension: nothing goes
+    if (!nearest.has_value())
+        return false;
+    if (despawn.mFilter != nullptr)
+        return EntityFilter::test(*despawn.mFilter, owner, *this);
+    if (!despawn.mFromInactivity && !despawn.mFromChance && !despawn.mFromDistance && !despawn.mFromSimulationEdge)
+        return true;
+
+    bool leaves = despawn.mFromInactivity || despawn.mFromChance || despawn.mFromDistance;
+    if (despawn.mFromInactivity && mNoActionTime->mTicks < despawn.mInactivityTicks)
+        leaves = false;
+    if (leaves && despawn.mFromChance && randomRange(0, despawn.mRandomChance - 1) != 0)
+        leaves = false;
+    if (despawn.mFromDistance && *nearest < despawn.mMinimumDistance * despawn.mMinimumDistance) {
+        mNoActionTime->mTicks = 0;
+        return false;
+    }
+    if (leaves)
+        return true;
+    if (!despawn.mFromDistance && !despawn.mFromSimulationEdge)
+        return false;
+
+    // the simulation reaches further than that around a player, on every side
+    const float reach = std::min(SHORT_SIMULATION_REACH, despawn.mMaximumDistance);
+    if (*nearest < reach * reach)
+        return false;
+    if (despawn.mFromDistance && *nearest >= despawn.mMaximumDistance * despawn.mMaximumDistance)
+        return true;
+    if (owner.getProperties().getTickDistance() <= SHORT_SIMULATION_CHUNKS)
+        return true;
+    if (!despawn.mFromSimulationEdge)
+        return false;
+
+    const Level &level = owner.getLevelFor(*this);
+    const int32_t chunkX = (int32_t) std::floor(getPosition().x) >> 4;
+    const int32_t chunkZ = (int32_t) std::floor(getPosition().z) >> 4;
+    for (int32_t dx = -1; dx <= 1; ++dx) {
+        for (int32_t dz = -1; dz <= 1; ++dz) {
+            if (!level.isColumnActive(chunkX + dx, chunkZ + dz))
+                return true;
+        }
+    }
+    return false;
 }
 
 float MobActor::getMaxTurn() const {
@@ -933,7 +1018,7 @@ float MobActor::getJumpPower() const {
 }
 
 bool MobActor::canSee(ServerNetworkHandler &owner, const Actor &other) const {
-    // the ray marches every 0.25 block: target goals ask about the same pair several times a tick
+    // target goals ask about the same pair several times a tick
     const int64_t tick = owner.getCurrentTick();
     if (mSightCache.mTick == tick && mSightCache.mTargetId == other.getRuntimeId())
         return mSightCache.mVisible;
@@ -950,9 +1035,11 @@ bool MobActor::_traceSight(ServerNetworkHandler &owner, const Actor &other) cons
     const ServerActor *otherActor = dynamic_cast<const ServerActor *>(&other);
     const float otherEyes = other.isPlayer() || otherActor == nullptr ? PLAYER_EYE_HEIGHT
                                                                       : otherActor->getSize().mHeight * SIGHT_EYE_RATIO;
-    return !Explosion::isRayCollidingWithBlocks(owner.getLevelFor(*this), from.x,
-                                                from.y + getSize().mHeight * SIGHT_EYE_RATIO, from.z, to.x,
-                                                to.y + otherEyes, to.z, SIGHT_STEP);
+    // the whole line, not points along it: a door or a pane is thinner than any step worth taking
+    BlockClipHit hit;
+    return !BlockClip::clip(owner.getLevelFor(*this),
+                            Vector3f(from.x, from.y + getSize().mHeight * SIGHT_EYE_RATIO, from.z),
+                            Vector3f(to.x, to.y + otherEyes, to.z), nullptr, hit);
 }
 
 void MobActor::causeFallDamage(ServerNetworkHandler &owner, float distance) {
@@ -1097,19 +1184,9 @@ void MobActor::_fireDamageTrigger(ServerNetworkHandler &owner, const json::Value
 }
 
 void MobActor::_tickBreakBlocks(ServerNetworkHandler &owner) {
-    const json::Value *component = getComponent(ComponentId::BreakBlocks);
-    if (component != mBreakBlocksComponent) {
-        mBreakBlocksComponent = component;
-        mBreakableBlocks.clear();
-        const json::Value *list = component == nullptr ? nullptr : component->get("breakable_blocks");
-        if (list != nullptr && list->isArray()) {
-            for (const std::unique_ptr<json::Value> &name: list->mArray) {
-                if (name->isString())
-                    mBreakableBlocks.insert(BlockStateUpgrades::currentName(name->mString));
-            }
-        }
-    }
-    if (mBreakableBlocks.empty())
+    // its paths go through the same blocks
+    const std::unordered_set<std::string> &breakable = getNavigation().getOptions().mBreakableBlocks;
+    if (breakable.empty())
         return;
 
     Level &level = owner.getLevelFor(*this);
@@ -1128,7 +1205,7 @@ void MobActor::_tickBreakBlocks(ServerNetworkHandler &owner) {
         for (int32_t z = (int32_t) std::floor(box.mMinZ); z <= maxZ; z++) {
             for (int32_t y = (int32_t) std::floor(box.mMinY); y <= maxY; y++) {
                 const BlockState *state = level.peekBlockPtr(x, y, z);
-                if (state == nullptr || mBreakableBlocks.count(state->mName) == 0)
+                if (state == nullptr || breakable.count(state->mName) == 0)
                     continue;
                 // no outline shapes here: a block without collision counts as its whole cell
                 AxisAlignedBB shape = BlockShape::getShapeAt(*state, x, y, z, this);
@@ -1157,6 +1234,34 @@ void MobActor::_copyComponentsTo(entt::handle destination) const {
         destination.emplace<GrowsCropComponent>(*mGrowsCrop);
     if (const auto *bribe = source.try_get<BribeableComponent>())
         destination.emplace<BribeableComponent>(*bribe);
+    if (const auto *angry = source.try_get<AngryComponent>())
+        destination.emplace<AngryComponent>(*angry);
+    if (const auto *ambient = source.try_get<AmbientSoundServerComponent>())
+        destination.emplace<AmbientSoundServerComponent>(*ambient);
+    if (const auto *heartbeat = source.try_get<HeartbeatServerComponent>())
+        destination.emplace<HeartbeatServerComponent>(*heartbeat);
+    if (const auto *home = source.try_get<HomeComponent>())
+        destination.emplace<HomeComponent>(*home);
+    if (const auto *anger = source.try_get<AngerLevelComponent>())
+        destination.emplace<AngerLevelComponent>(*anger);
+    if (const auto *suspect = source.try_get<SuspectTrackingComponent>())
+        destination.emplace<SuspectTrackingComponent>(*suspect);
+    if (isPanicking())
+        destination.emplace<IsPanickingFlagComponent>();
+    if (canSeeInvisible())
+        destination.emplace<CanSeeInvisibleFlagComponent>();
+    if (isChasingDuringPlay())
+        destination.emplace<IsChasingDuringPlayFlagComponent>();
+    if (const auto *drying = source.try_get<DryingOutTimerComponent>())
+        destination.emplace<DryingOutTimerComponent>(*drying);
+    if (const auto *notifier = source.try_get<InsideBlockNotifierComponent>())
+        destination.emplace<InsideBlockNotifierComponent>(*notifier);
+    if (const auto *transformation = source.try_get<TransformationComponent>())
+        destination.emplace<TransformationComponent>(*transformation);
+    if (const auto *opened = source.try_get<OpenDoorAnnotationComponent>())
+        destination.emplace<OpenDoorAnnotationComponent>(*opened);
+    if (const auto *breaking = source.try_get<BreakDoorAnnotationComponent>())
+        destination.emplace<BreakDoorAnnotationComponent>(*breaking);
     if (const auto *giveable = source.try_get<GiveableComponent>())
         destination.emplace<GiveableComponent>(*giveable);
     if (const auto *trust = source.try_get<TrustComponent>())
@@ -1166,6 +1271,7 @@ void MobActor::_copyComponentsTo(entt::handle destination) const {
     destination.emplace<SitComponent>(*mSitComponent);
     destination.emplace<MountTamingComponent>(*mMountTamingComponent);
     destination.emplace<BreathableComponent>(*mBreathing);
+    destination.emplace<NoActionTimeComponent>(*mNoActionTime);
     destination.emplace<MobDefinitionComponent>(source.get<MobDefinitionComponent>());
     if (const auto *selector = source.try_get<GoalSelectorComponent>())
         destination.emplace<GoalSelectorComponent>(*selector);
@@ -1193,6 +1299,8 @@ void MobActor::_copyComponentsTo(entt::handle destination) const {
     }
     if (const auto *sensor = source.try_get<EntitySensorComponent>())
         destination.emplace<EntitySensorComponent>(*sensor);
+    if (const auto *nearby = source.try_get<TargetNearbyComponent>())
+        destination.emplace<TargetNearbyComponent>(*nearby);
     if (const auto *lookedAt = source.try_get<LookedAtComponent>())
         destination.emplace<LookedAtComponent>(*lookedAt);
     const auto *state = source.try_get<DamageOverTimeComponent>();
@@ -1232,6 +1340,7 @@ void MobActor::_bindComponents() noexcept {
     mSitComponent = &entity.get<SitComponent>();
     mMountTamingComponent = &entity.get<MountTamingComponent>();
     mBreathing = &entity.get<BreathableComponent>();
+    mNoActionTime = &entity.get<NoActionTimeComponent>();
     mEquipment = &entity.get<ActorEquipmentComponent>();
     mNavigation = &entity.get<NavigationComponent>();
     mMoveControl = &entity.get<MoveControlComponent>();
@@ -1804,28 +1913,26 @@ void MobActor::onEquippableItemsChanged(ServerNetworkHandler &owner, const std::
 
 void MobActor::_tickTransformation(ServerNetworkHandler &owner) {
     const json::Value *transformation = getComponent(ComponentId::Transformation);
-    if (transformation != mTransformationComponent) {
-        mTransformationComponent = transformation;
-        if (transformation == nullptr)
-            return;
+    auto *state = _entity().try_get<TransformationComponent>();
+    if (transformation == nullptr) {
+        if (state != nullptr)
+            _entity().remove<TransformationComponent>();
+        return;
+    }
 
-        mTransformationTicks = transformationTicks(*transformation);
+    if (state == nullptr || state->mSource != transformation) {
+        state = &_entity().emplace_or_replace<TransformationComponent>(
+                TransformationComponent{transformation, transformationTicks(*transformation)});
         const json::Value *sound = transformation->get("begin_transform_sound");
         if (sound != nullptr)
             playDefinitionSounds(owner, *sound);
-    }
-
-    if (transformation == nullptr)
-        return;
-
-    if (mTransformationTicks > 0) {
+    } else {
         const json::Value *delay = transformation->get("delay");
-        const int32_t assist = delay != nullptr && delay->isObject() ? _transformationAssist(owner, *delay) : 0;
-        mTransformationTicks -= 1 + assist;
-        return;
+        state->mTicks -= 1 + (delay != nullptr && delay->isObject() ? _transformationAssist(owner, *delay) : 0);
     }
 
-    _transform(owner, *transformation);
+    if (state->mTicks <= 0)
+        _transform(owner, *transformation);
 }
 
 std::shared_ptr<MobEntitySpawner> MobActor::_findEntitySpawner() const {
@@ -1866,15 +1973,16 @@ int32_t MobActor::_transformationAssist(ServerNetworkHandler &owner, const json:
 
     Level &level = owner.getLevelFor(*this);
     const Vector3f position = getPosition();
-    const int32_t originX = (int32_t) std::floor(position.x);
-    const int32_t originY = (int32_t) std::floor(position.y);
-    const int32_t originZ = (int32_t) std::floor(position.z);
+    // the game cuts the position towards zero and leaves the far side out
+    const int32_t originX = (int32_t) position.x;
+    const int32_t originY = (int32_t) position.y;
+    const int32_t originZ = (int32_t) position.z;
 
     int32_t found = 0;
     int32_t assist = 0;
-    for (int32_t x = originX - radius; x <= originX + radius && found < maximum; ++x) {
-        for (int32_t y = originY - radius; y <= originY + radius && found < maximum; ++y) {
-            for (int32_t z = originZ - radius; z <= originZ + radius && found < maximum; ++z) {
+    for (int32_t x = originX - radius; x < originX + radius && found < maximum; ++x) {
+        for (int32_t y = originY - radius; y < originY + radius && found < maximum; ++y) {
+            for (int32_t z = originZ - radius; z < originZ + radius && found < maximum; ++z) {
                 const BlockState *state = level.peekBlockPtr(x, y, z);
                 if (state == nullptr || !isAssistBlock(*types, state->mName))
                     continue;
@@ -1929,13 +2037,16 @@ void MobActor::_transform(ServerNetworkHandler &owner, const json::Value &transf
     owner.setSpawnCause("Transformed");
     ServerActor *result = owner.spawnActor(level, identifier, getPosition(), configure);
     if (result == nullptr) {
-        mTransformationTicks = transformationTicks(transformation);
+        _entity().emplace_or_replace<TransformationComponent>(
+                TransformationComponent{&transformation, transformationTicks(transformation)});
         return;
     }
 
     if (MobActor *mob = dynamic_cast<MobActor *>(result)) {
         mob->startDefinition(owner);
         _passTradesTo(owner, *mob, flagIn(transformation, "keep_level"));
+        if (mLeash.isLeashed() && mob->getLeashableComponent() != nullptr)
+            mob->getLeash().attach(owner, *mob, mLeash.getHolderId());
     }
 
     EventSignal<ActorTransformAfterEvent> &transform = owner.getEventBus().after().mActorTransform;
@@ -2093,6 +2204,7 @@ bool MobActor::_tryNameTag(ServerNetworkHandler &owner, ServerPlayer &player, co
     setNameTag(name);
     owner.sendActorNameTag(*this);
     _setFlag(owner, ActorFlag::CanShowName, true);
+    setPersistent(true);
 
     // a matching name action fires its event; any other name fires default_trigger
     const json::Value *trigger = nameable->get("default_trigger");
@@ -3017,13 +3129,34 @@ bool MobActor::_tryHeal(ServerNetworkHandler &owner, ServerPlayer &player, const
         return false;
 
     for (const std::unique_ptr<json::Value> &item: items->mArray) {
-        // TODO: feed item effects and result_item, the parrot's cookie and the nautilus' buckets
-        if (item->get("effects") != nullptr || item->get("result_item") != nullptr
-            || !BehaviorItems(item.get()).contains(held))
+        if (!BehaviorItems(item.get()).contains(held))
             continue;
 
-        used = true;
         heal(numberIn(item.get(), "heal_amount", 0.0f));
+        const json::Value *effects = item->get("effects");
+        if (effects != nullptr && effects->isArray()) {
+            for (const std::unique_ptr<json::Value> &entry: effects->mArray) {
+                const json::Value *name = entry->get("name");
+                MobEffectId id;
+                if (name == nullptr || !parseMobEffect(name->string(), id))
+                    continue;
+                const float chance = numberIn(entry.get(), "chance", 1.0f);
+                if (chance < 1.0f && std::uniform_real_distribution<float>(0.0f, 1.0f)(lifecycleRandom()) >= chance)
+                    continue;
+                // healable effect durations are in seconds
+                owner.addEffect(*this, id, (int32_t) numberIn(entry.get(), "amplifier", 0.0f),
+                                secondsToTicks(numberIn(entry.get(), "duration", 0.0f)));
+            }
+        }
+
+        // the nautilus' buckets and the like give an emptied one back
+        const json::Value *result = item->get("result_item");
+        if (result != nullptr && BucketItem::applyResult(owner, player, held, result->string().c_str())) {
+            owner.syncActorAttributes(*this);
+            return true;
+        }
+
+        used = true;
         owner.syncActorAttributes(*this);
         return true;
     }
@@ -3222,6 +3355,18 @@ ActorSize MobActor::_resolveDefinitionSize(const ActorSize &fallback) const {
     mBoxData->mWidth = size == nullptr ? fallback.mWidth : size->mWidth.value_or(fallback.mWidth);
     mBoxData->mHeight = size == nullptr ? fallback.mHeight : size->mHeight.value_or(fallback.mHeight);
     mBoxData->mScale = value == nullptr ? 1.0f : value->mValue.value_or(1.0f);
+    // worked out again when the groups change, not as the mob grows: the game does the same
+    const auto *byAge = findActive(ComponentId::ScaleByAge);
+    const auto *ageable = findActive(ComponentId::Ageable);
+    const auto *scales = byAge == nullptr ? nullptr : std::get_if<EntityDefinitions::NumericValue>(&byAge->mFields);
+    const auto *growth = ageable == nullptr ? nullptr : std::get_if<EntityDefinitions::Ageable>(&ageable->mFields);
+    if (scales != nullptr && growth != nullptr) {
+        const float start = scales->mMinimum.value_or(1.0f);
+        const float end = scales->mMaximum.value_or(1.0f);
+        const float age = (float) mAgeableComponent->mAgeTicks;
+        const float grown = growth->mDurationTicks <= 0.0f ? 0.0f : std::clamp(age / growth->mDurationTicks, 0.0f, 1.0f);
+        mBoxData->mScale = start + (end - start) * grown;
+    }
     return ActorSize{std::max(MINIMUM_BOX_SIDE, mBoxData->mWidth * mBoxData->mScale),
                      std::max(MINIMUM_BOX_SIDE, mBoxData->mHeight * mBoxData->mScale)};
 }
@@ -3301,6 +3446,15 @@ void MobActor::_appendDefinitionData(EntityDataMap &metadata) const {
         entry.mLongValue = mOwnerId;
         metadata.mEntries.push_back(entry);
     }
+
+    const json::Value *nameable = getComponent(NAMEABLE_COMPONENT);
+    if (const json::Value *shown = nameable == nullptr ? nullptr : nameable->get("always_show")) {
+        EntityDataEntry entry;
+        entry.mId = ActorFlags::ALWAYS_SHOW_NAME_TAG_DATA_ID;
+        entry.mFormat = EntityDataFormat::Byte;
+        entry.mByteValue = shown->boolean(false) ? 1 : 0;
+        metadata.mEntries.push_back(entry);
+    }
 }
 
 void MobActor::_appendBoxData(EntityDataMap &metadata, int32_t id) const {
@@ -3358,7 +3512,7 @@ void MobActor::fillSpawnMetadata(EntityDataMap &metadata) const {
 
     mLeash.appendSpawnMetadata(metadata);
     _appendDefinitionData(metadata);
-    getAmbientSounds().fillSpawnMetadata(*this, metadata);
+    MobAmbientSounds::fillSpawnMetadata(*this, metadata);
 }
 
 void MobActor::_syncOwner(ServerNetworkHandler &owner) {
@@ -3541,6 +3695,7 @@ void MobActor::removeComponentGroup(const std::string &group) {
 void MobActor::_markComponentsChanged() {
     mDefinitionState->mComponentsDirty = true;
     mGoalsDirty = true;
+    mTickSystemsDirty = true;
     mBodyDirty = true;
     if (!mDefinitionSizeFallback)
         return;
@@ -3556,8 +3711,192 @@ void MobActor::_markComponentsChanged() {
         markDataDirty(ActorFlags::HEIGHT_DATA_ID);
 }
 
+bool MobActor::isPanicking() const {
+    return _entity().all_of<IsPanickingFlagComponent>();
+}
+
+void MobActor::setPanicking(bool panicking) {
+    if (panicking)
+        _entity().emplace_or_replace<IsPanickingFlagComponent>();
+    else
+        _entity().remove<IsPanickingFlagComponent>();
+}
+
+bool MobActor::canSeeInvisible() const {
+    return _entity().all_of<CanSeeInvisibleFlagComponent>();
+}
+
+bool MobActor::isChasingDuringPlay() const {
+    return _entity().all_of<IsChasingDuringPlayFlagComponent>();
+}
+
+void MobActor::setChasingDuringPlay(bool chasing) {
+    if (chasing)
+        _entity().emplace_or_replace<IsChasingDuringPlayFlagComponent>();
+    else
+        _entity().remove<IsChasingDuringPlayFlagComponent>();
+}
+
+MobAngerLevel &MobActor::getAngerLevel() {
+    return _entity().get_or_emplace<AngerLevelComponent>().mAngerLevel;
+}
+
+const MobAngerLevel &MobActor::getAngerLevel() const {
+    static const MobAngerLevel CALM{};
+    const auto *component = _entity().try_get<AngerLevelComponent>();
+    return component == nullptr ? CALM : component->mAngerLevel;
+}
+
+std::optional<Vector3i> MobActor::getSuspectPosition() const {
+    const auto *suspect = _entity().try_get<SuspectTrackingComponent>();
+    return suspect == nullptr ? std::nullopt : std::optional<Vector3i>(suspect->mPosition);
+}
+
+int64_t MobActor::getSuspectTick() const {
+    const auto *suspect = _entity().try_get<SuspectTrackingComponent>();
+    return suspect == nullptr ? 0 : suspect->mTick;
+}
+
+void MobActor::setSuspectPosition(const Vector3i &position, int64_t tick) {
+    _entity().emplace_or_replace<SuspectTrackingComponent>(SuspectTrackingComponent{position, tick});
+}
+
+void MobActor::clearSuspectPosition() {
+    _entity().remove<SuspectTrackingComponent>();
+}
+
+void MobActor::setHomePosition(const Vector3f &position) {
+    _entity().emplace_or_replace<HomeComponent>(HomeComponent{position, getDimension()});
+}
+
+void MobActor::settleHome() {
+    if (!_entity().all_of<HomeComponent>())
+        setHomePosition(getPosition());
+}
+
+bool MobActor::hasHome() const {
+    const auto *home = _entity().try_get<HomeComponent>();
+    return home != nullptr && home->mPosition.has_value() && home->mDimension.value_or(getDimension()) == getDimension();
+}
+
+const Vector3f &MobActor::getHomePosition() const {
+    return *_entity().get<HomeComponent>().mPosition;
+}
+
+void MobActor::_tickHome(ServerNetworkHandler &owner) {
+    const auto *home = _fields<EntityDefinitions::Home>(ComponentId::Home);
+    if (home == nullptr || home->mBlocks.empty() || !hasHome())
+        return;
+    auto &state = _entity().get<HomeComponent>();
+    if (++state.mCheckTicks <= HOME_CHECK_TICKS)
+        return;
+
+    state.mCheckTicks = 0;
+    const Vector3f &position = *state.mPosition;
+    // a block not loaded is unknown: the home stays
+    const BlockState *block = owner.getLevelFor(*this).peekBlockPtr(
+            (int32_t) std::floor(position.x), (int32_t) std::floor(position.y), (int32_t) std::floor(position.z));
+    if (block != nullptr && std::find(home->mBlocks.begin(), home->mBlocks.end(), block->mName) == home->mBlocks.end())
+        state.mPosition.reset();
+}
+
+void MobActor::_tickDryingOut(ServerNetworkHandler &owner) {
+    const auto *source = _component(ComponentId::DryingOutTimer);
+    auto *state = _entity().try_get<DryingOutTimerComponent>();
+    if (source == nullptr) {
+        if (state != nullptr)
+            _entity().remove<DryingOutTimerComponent>();
+        return;
+    }
+
+    using State = DryingOutTimerComponent::State;
+    const auto &timer = std::get<EntityDefinitions::DryingOutTimer>(source->mFields);
+    if (state == nullptr || state->mSource != source->mJson)
+        state = &_entity().emplace_or_replace<DryingOutTimerComponent>(
+                DryingOutTimerComponent{source->mJson, timer.mTotalTicks});
+    if (state->mState == State::Stopped || !isAlive())
+        return;
+
+    Level &level = owner.getLevelFor(*this);
+    const Vector3f &position = getPosition();
+    const Vector3i block((int32_t) std::floor(position.x), (int32_t) std::floor(position.y),
+                         (int32_t) std::floor(position.z));
+    if (LiquidBlocksFetch::at(level, position).water || PrecipitationSystem::isRainingOn(level, block)) {
+        state->mState = State::Stopped;
+        EntityEvents::fireTrigger(owner, *this, timer.mStoppedEvent);
+        return;
+    }
+
+    if (state->mTicks > 0 && --state->mTicks > 0)
+        return;
+    if (state->mState == State::Drying) {
+        state->mState = State::Dried;
+        EntityEvents::fireTrigger(owner, *this, timer.mDriedOutEvent);
+    }
+}
+
+void MobActor::onWaterSplashed(ServerNetworkHandler &owner) {
+    const auto *timer = _fields<EntityDefinitions::DryingOutTimer>(ComponentId::DryingOutTimer);
+    auto *state = _entity().try_get<DryingOutTimerComponent>();
+    if (timer == nullptr || state == nullptr || timer->mRefillTicks == 0
+        || state->mState == DryingOutTimerComponent::State::Stopped)
+        return;
+
+    state->mTicks = std::min(timer->mTotalTicks, state->mTicks + timer->mRefillTicks);
+    if (state->mState == DryingOutTimerComponent::State::Dried) {
+        state->mState = DryingOutTimerComponent::State::Drying;
+        EntityEvents::fireTrigger(owner, *this, timer->mRecoverEvent);
+    }
+}
+
+void MobActor::_tickInsideBlockNotifier(ServerNetworkHandler &owner) {
+    const auto *source = _component(ComponentId::InsideBlockNotifier);
+    auto *state = _entity().try_get<InsideBlockNotifierComponent>();
+    if (source == nullptr) {
+        if (state != nullptr)
+            _entity().remove<InsideBlockNotifierComponent>();
+        return;
+    }
+
+    const auto &entries = std::get<EntityDefinitions::InsideBlockNotifier>(source->mFields).mEntries;
+    if (state == nullptr || state->mSource != source->mJson)
+        state = &_entity().emplace_or_replace<InsideBlockNotifierComponent>(
+                InsideBlockNotifierComponent{source->mJson, std::vector<bool>(entries.size(), false)});
+
+    Level &level = owner.getLevelFor(*this);
+    const AxisAlignedBB box = ActorPushSystem::boundingBoxOf(*this);
+    std::vector<bool> inside(entries.size(), false);
+    for (int32_t x = (int32_t) std::floor(box.mMinX); (float) x < box.mMaxX; ++x) {
+        for (int32_t y = (int32_t) std::floor(box.mMinY); (float) y < box.mMaxY; ++y) {
+            for (int32_t z = (int32_t) std::floor(box.mMinZ); (float) z < box.mMaxZ; ++z) {
+                const BlockState *block = level.peekBlockPtr(x, y, z);
+                for (size_t index = 0; block != nullptr && index < entries.size(); ++index)
+                    inside[index] = inside[index] || BlockPlacementFilter::matches(entries[index].mBlock, *block);
+            }
+        }
+    }
+
+    // kept before the events: one can move the mob, and this state with it, to another registry
+    const std::vector<bool> before = std::exchange(state->mInside, inside);
+    for (size_t index = 0; index < entries.size(); ++index) {
+        if (inside[index] != before[index])
+            EntityEvents::fireTrigger(owner, *this,
+                                      inside[index] ? entries[index].mEnteredEvent : entries[index].mExitedEvent);
+    }
+}
+
 void MobActor::markBorn() {
     mBorn = true;
+}
+
+void MobActor::_refreshTickSystemsMask() {
+    mTickSystemsDirty = false;
+    uint32_t mask = 0;
+    if (getComponent(ComponentId::Transformation) != nullptr || mTransformationComponent != nullptr)
+        mask |= TICK_TRANSFORMATION;
+    if (getComponent(ComponentId::IsShaking) != nullptr || getFlags().get(ActorFlag::Shaking))
+        mask |= TICK_SHAKING;
+    mTickSystemsMask = mask;
 }
 
 bool MobActor::fireBlockEvent(ServerNetworkHandler &owner, const Vector3i &position, const std::string &event) {
@@ -3631,7 +3970,7 @@ Tag MobActor::saveNbt() const {
     Tag data = ServerActor::saveNbt();
 
     mDefinitionState->saveGroups(data, getTypeId());
-    mAngerLevel.save(data);
+    getAngerLevel().save(data);
     data.putInt(TAG_AGE, mAgeableComponent->mAgeTicks);
     // written only when set
     if (mActorVersion != 0)
@@ -3696,12 +4035,13 @@ Tag MobActor::saveNbt() const {
         data.putFloat(TAG_MOVEMENT_SPEED, mRolledMovementSpeed);
     if (mRolledJumpStrength >= 0.0f)
         data.putFloat(TAG_JUMP_STRENGTH, mRolledJumpStrength);
-    if (mHasHome) {
+    if (const auto *state = _entity().try_get<HomeComponent>(); state != nullptr && state->mPosition.has_value()) {
         Tag home = Tag::ofList(Tag::Type::Float);
-        home.addToList(Tag::ofFloat(mHomePosition.x));
-        home.addToList(Tag::ofFloat(mHomePosition.y));
-        home.addToList(Tag::ofFloat(mHomePosition.z));
+        home.addToList(Tag::ofFloat(state->mPosition->x));
+        home.addToList(Tag::ofFloat(state->mPosition->y));
+        home.addToList(Tag::ofFloat(state->mPosition->z));
         data.put(TAG_HOME, home);
+        data.putInt(TAG_HOME_DIMENSION, (int32_t) state->mDimension.value_or(getDimension()));
     }
     if (mHasCarriedBlock)
         data.put(TAG_CARRIED_BLOCK, mCarriedBlock.toNbt());
@@ -3720,7 +4060,10 @@ Tag MobActor::saveNbt() const {
 
 void MobActor::loadNbt(const Tag &data) {
     ServerActor::loadNbt(data);
-    mAngerLevel.load(data);
+    MobAngerLevel anger;
+    anger.load(data);
+    if (!anger.getNuisances().empty())
+        getAngerLevel() = std::move(anger);
 
     auto &spawnEvent = _definitionIdentifier().mInitEvent;
     spawnEvent = data.getString(TAG_SPAWN_EVENT, spawnEvent);
@@ -3775,7 +4118,10 @@ void MobActor::loadNbt(const Tag &data) {
     const Tag *home = data.get(TAG_HOME);
     if (home != nullptr && home->isList() && home->getList().size() == 3) {
         const std::vector<Tag> &values = home->getList();
-        setHomePosition(Vector3f(values[0].asFloat(), values[1].asFloat(), values[2].asFloat()));
+        auto &state = entity.emplace_or_replace<HomeComponent>();
+        state.mPosition = Vector3f(values[0].asFloat(), values[1].asFloat(), values[2].asFloat());
+        if (data.contains(TAG_HOME_DIMENSION))
+            state.mDimension = (DimensionType) data.getInt(TAG_HOME_DIMENSION, 0);
     }
     const Tag *carried = data.get(TAG_CARRIED_BLOCK);
     if (carried != nullptr && carried->isCompound()) {
@@ -3826,10 +4172,10 @@ void MobActor::loadNbt(const Tag &data) {
 
 void MobActor::onDamaged(ServerNetworkHandler &owner, Actor *attacker) {
     mLastHurtTick = owner.getCurrentTick();
+    mNoActionTime->mTicks = 0;
     mLastHurtBy = attacker != nullptr && attacker != this ? attacker->getRuntimeId() : 0;
     mHurtCount++;
     mAdmiration.abort(owner, *this);
-    mAnger.onHurt(owner, *this, attacker != this ? attacker : nullptr);
     mDweller.onHurt(owner, *this, attacker != this ? attacker : nullptr);
 
     Actor *other = attacker != this ? attacker : nullptr;
@@ -4123,5 +4469,5 @@ void MobActor::dropLoot(ServerNetworkHandler &owner, Level &level, const ServerP
 }
 
 bool MobActor::isPersistent() const {
-    return ServerActor::isPersistent() || getComponent(PERSISTENT) != nullptr;
+    return ServerActor::isPersistent() || _component(ComponentId::Persistent) != nullptr;
 }

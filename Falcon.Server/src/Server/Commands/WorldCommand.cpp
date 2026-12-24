@@ -94,7 +94,7 @@ bool WorldCommand::_create(CommandOrigin &sender, const std::vector<std::string>
         return false;
     }
 
-    if (WorldManager::exists(name) || mHandler.getWorlds().find(name) != nullptr) {
+    if (!WorldManager::findOnDisk(name).empty() || mHandler.getWorlds().find(name) != nullptr) {
         sender.sendLocalized("falcon.commands.world.exists", {name});
         return false;
     }
@@ -116,12 +116,13 @@ bool WorldCommand::_load(CommandOrigin &sender, const std::string &name) {
         return false;
     }
 
-    if (mHandler.loadWorld(name, false, ServerNetworkHandler::randomSeed()) == nullptr) {
+    const World *world = mHandler.loadWorld(name, false, ServerNetworkHandler::randomSeed());
+    if (world == nullptr) {
         sender.sendLocalized("falcon.commands.world.notFound", {name});
         return false;
     }
 
-    sender.sendLocalized("falcon.commands.world.loaded", {name});
+    sender.sendLocalized("falcon.commands.world.loaded", {world->getName()});
     return true;
 }
 

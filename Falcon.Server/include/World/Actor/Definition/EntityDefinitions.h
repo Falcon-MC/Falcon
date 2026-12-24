@@ -35,7 +35,8 @@ public:
         Ageable, Breedable, IsBaby, LookedAt, Variant, MarkVariant, SkinId, SpawnEntity,
         Rideable, EffectAura, Teleport, Heartbeat, AmbientSoundInterval, BandwidthOptimization,
         ItemControllable, InputGroundControlled, FreeCameraControlled, UnderwaterMovement,
-        FlyingSpeed, ControlledByPlayer, CanPowerJump, DashAction, OnEquipmentChanged, Trail, Scale, Count
+        FlyingSpeed, ControlledByPlayer, CanPowerJump, DashAction, OnEquipmentChanged, Trail, Scale, ScaleByAge,
+        Despawn, Angry, Home, Persistent, AngerLevel, DryingOutTimer, InsideBlockNotifier, Count
     };
 
     struct NumericValue {
@@ -165,11 +166,15 @@ public:
             float mCooldown;
             std::optional<std::string> mEvent;
             std::shared_ptr<const EntityFilter::Group> mFilter;
+            // one actor in range that fails the filter stops the subsensor
+            bool mRequireAll;
         };
 
         std::vector<Subsensor> mSubsensors;
         bool mPlayersOnly = false;
         bool mRelativeRange = true;
+        // the format without subsensors never fires for nobody
+        bool mFiresForNobody = true;
     };
 
     struct EnvironmentSensor {
@@ -237,6 +242,7 @@ public:
             float mOffset;
         };
 
+        // the last one stops looking for as long as the mob has a target
         enum class SetTarget { Never, IfNone, OnceAndStop };
 
         std::vector<Point> mLocations;
@@ -246,9 +252,11 @@ public:
         float mRadius = 0.0f;
         float mRadiusSquared = 0.0f;
         float mTolerance = 0.0f;
-        int32_t mInterval = 1;
+        float mMinimumCooldown = 0.0f;
+        float mMaximumCooldown = 0.0f;
         int32_t mMinimumTicks = 0;
         bool mScaleByDistance = true;
+        bool mPlayersOnly = false;
         SetTarget mSetTarget = SetTarget::OnceAndStop;
     };
 
@@ -264,6 +272,9 @@ public:
             int32_t mMaximumWait = 0;
             int32_t mCount = 1;
             bool mSingleUse = false;
+            // spawn_method born: the mob gets on what it spawned when it can ride it
+            bool mBorn = true;
+            bool mLeashed = false;
         };
 
         std::vector<Entry> mEntries;
@@ -363,6 +374,66 @@ public:
         int32_t mIntervalTicks = 160;
     };
 
+    struct Despawn {
+        // decides alone when there is one
+        std::shared_ptr<const EntityFilter::Group> mFilter;
+        int32_t mInactivityTicks = 600;
+        int32_t mRandomChance = 800;
+        float mMinimumDistance = 32.0f;
+        float mMaximumDistance = 128.0f;
+        bool mFromInactivity = true;
+        bool mFromChance = true;
+        bool mFromSimulationEdge = true;
+        bool mFromDistance = false;
+        // the actors it holds on a lead leave with it
+        bool mRemovesChildren = false;
+    };
+
+    struct Angry {
+        // both in seconds, a negative duration has no end
+        int32_t mDuration = 25;
+        int32_t mDurationDelta = 0;
+        int32_t mBroadcastRange = 20;
+        bool mBroadcasts = false;
+        bool mBroadcastsOnAttack = false;
+        bool mBroadcastsWhenAttacked = false;
+        bool mBroadcastsWhenDying = true;
+        // families; empty for the mob's own type
+        std::vector<std::string> mBroadcastTargets;
+        // asked of the target
+        std::shared_ptr<const EntityFilter::Group> mFilter;
+        // asked of each mob called, the angry one as its other
+        std::shared_ptr<const EntityFilter::Group> mBroadcastFilter;
+        const json::Value *mCalmEvent = nullptr;
+        std::string mSound;
+        float mMinimumSoundSeconds = 0.0f;
+        float mMaximumSoundSeconds = 0.0f;
+    };
+
+    struct Home {
+        // home_block_list: without one of them there the home is lost
+        std::vector<std::string> mBlocks;
+    };
+
+    struct DryingOutTimer {
+        int32_t mTotalTicks = 0;
+        // what a splash of water gives back
+        int32_t mRefillTicks = 0;
+        const json::Value *mDriedOutEvent = nullptr;
+        const json::Value *mRecoverEvent = nullptr;
+        const json::Value *mStoppedEvent = nullptr;
+    };
+
+    struct InsideBlockNotifier {
+        struct Entry {
+            BlockPlacementFilter::Match mBlock;
+            const json::Value *mEnteredEvent;
+            const json::Value *mExitedEvent;
+        };
+
+        std::vector<Entry> mEntries;
+    };
+
     struct BandwidthSettings {
         struct Rule {
             BandwidthOptimization::Values mValues;
@@ -410,7 +481,8 @@ public:
                      std::shared_ptr<const PushableByEntityPresets>, VariantValue, SpawnEntity,
                      std::shared_ptr<const Rideable>, EffectAura, Teleport, Heartbeat, AmbientSoundInterval,
                      BandwidthSettings, ItemControllable, FreeCameraControl, ControlledByPlayer, DashAction,
-                     OnEquipmentChanged, std::shared_ptr<const Trail>> mFields;
+                     OnEquipmentChanged, std::shared_ptr<const Trail>, Despawn, std::shared_ptr<const Angry>,
+                     Home, DryingOutTimer, InsideBlockNotifier> mFields;
     };
 
     using ComponentGroup = std::vector<Component>;

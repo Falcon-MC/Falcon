@@ -96,6 +96,35 @@ namespace {
         require(!reloaded.isOp("1001"), "revoking a renamed account left its rank active");
     }
 
+    void operatorsCarryTheirRank(const std::filesystem::path &directory) {
+        const std::string path = (directory / "ops.txt").string();
+        {
+            std::ofstream file(path);
+            file << "Steve\t1001\tadmin\nAlex\t1002\tgibberish\nNobody\t\thost\n";
+        }
+
+        OpList ops(path);
+        require(ops.getLevel("1001") == CommandPermission::Admin,
+                "an admin entry lost its rank");
+        // an unknown rank name reads as the file default
+        require(ops.getLevel("1002") == CommandPermission::GameDirectors,
+                "an unreadable rank did not fall back to the default");
+
+        ops.addOp("Steve", "1001", CommandPermission::Owner);
+        OpList saved(path);
+        require(saved.getLevel("1001") == CommandPermission::Owner,
+                "a rank change did not survive the file round trip");
+        require(saved.getLevel("1002") == CommandPermission::GameDirectors,
+                "saving another operator rewrote unrelated lines");
+        require(!saved.isOp("host") && !saved.isOp(""), "a rank without an account was read back as one");
+
+        // the name moved to another account: the grant goes to whoever holds it now
+        ops.addOp("Steve", "3003", CommandPermission::Admin);
+        OpList moved(path);
+        require(moved.getLevel("3003") == CommandPermission::Admin && !moved.isOp("1001"),
+                "a grant did not replace the account on record");
+    }
+
     void bansFollowTheAccount(const std::filesystem::path &directory) {
         const std::string path = (directory / "banned-players.json").string();
         BanList bans(path);
@@ -205,6 +234,7 @@ int main() {
         transportIdentityMatchesLoginKey();
         rakNetEndpointIsPartOfSessionIdentity();
         operatorsFollowTheAccount(directory);
+        operatorsCarryTheirRank(directory);
         bansFollowTheAccount(directory);
         playerNamesNeverLeaveTheDirectory(directory);
         compressedSavesAreIndependent(directory);

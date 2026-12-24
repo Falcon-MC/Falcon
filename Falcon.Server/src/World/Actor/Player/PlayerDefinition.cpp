@@ -13,6 +13,7 @@ namespace {
     const std::string PLAYER_IDENTIFIER = "minecraft:player";
     const std::string SPELL_EFFECTS = "minecraft:spell_effects";
     const float DEFAULT_UNARMED_DAMAGE = 1.0f;
+    const float DEFAULT_DAYS_UNTIL_INSOMNIA = 3.0f;
 
     struct AttributeComponent {
         std::string mName;
@@ -126,6 +127,15 @@ ExhaustionComponent PlayerDefinition::getExhaustionCosts() const {
     costs.mSwim = numberIn(*values, "swim", costs.mSwim);
     costs.mLunge = numberIn(*values, "lunge", costs.mLunge);
     return costs;
+}
+
+std::optional<float> PlayerDefinition::getDaysUntilInsomnia() const {
+    const json::Value *insomnia = getComponent("minecraft:insomnia");
+    if (insomnia != nullptr)
+        return numberIn(*insomnia, "days_until_insomnia", DEFAULT_DAYS_UNTIL_INSOMNIA);
+    if (getJson() == nullptr)
+        return DEFAULT_DAYS_UNTIL_INSOMNIA;
+    return std::nullopt;
 }
 
 const json::Value *PlayerDefinition::addComponentGroup(const std::string &group) {

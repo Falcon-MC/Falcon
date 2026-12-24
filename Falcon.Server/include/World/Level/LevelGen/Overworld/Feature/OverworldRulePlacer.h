@@ -61,23 +61,41 @@ public:
                              const std::vector<std::string> &mayReplace, int32_t x, int32_t y, int32_t z,
                              std::mt19937 &random);
 
+    // one of the game's data-driven features, placed at the position with the rule's random
+    struct TreeDefinition;
+    struct GeodeDefinition;
+    struct MultifaceDefinition;
+    struct VegetationPatchDefinition;
+    struct GrowingPlantDefinition;
+
+    static bool placeTree(BlockManager &blocks, const TreeDefinition &tree, int32_t x, int32_t y, int32_t z,
+                          std::mt19937 &random);
+
+    static bool placeGeode(BlockManager &blocks, const GeodeDefinition &geode, int32_t x, int32_t y, int32_t z,
+                           std::mt19937 &random);
+
+    static bool placeMultiface(BlockManager &blocks, const MultifaceDefinition &multiface, int32_t x, int32_t y,
+                               int32_t z, std::mt19937 &random);
+
+    // placements, depth: what is left of the pack feature that placed the patch, for its own vegetation feature
+    static bool placeVegetationPatch(BlockManager &blocks, const VegetationPatchDefinition &patch, int32_t x,
+                                     int32_t y, int32_t z, std::mt19937 &random, int32_t &placements, int32_t depth);
+
+    static bool placeGrowingPlant(BlockManager &blocks, const GrowingPlantDefinition &plant, int32_t x, int32_t y,
+                                  int32_t z, std::mt19937 &random);
+
 private:
     struct DiskDefinition;
-    struct GeodeDefinition;
     struct SeagrassDefinition;
     struct ScatterDefinition;
     struct SingleBlockDefinition;
     struct WeightedDefinition;
     struct AggregateDefinition;
-    struct TreeDefinition;
     struct LegacyTreeDefinition;
     struct ThresholdDefinition;
     struct SnapDefinition;
     struct BlobDefinition;
-    struct MultifaceDefinition;
     struct LegacyFlowerDefinition;
-    struct VegetationPatchDefinition;
-    struct GrowingPlantDefinition;
     struct DripstoneDefinition;
     struct SequenceDefinition;
 
@@ -97,8 +115,9 @@ private:
         Block (*mMushroom)() = nullptr;
         // beehive_search_feature
         bool mBeehiveSearch = false;
-        // the game's own huge_mushroom_feature, of a random type
+        // the game's own huge mushroom features, the cap null for a random type
         bool mHugeMushroom = false;
+        Block (*mHugeMushroomCap)() = nullptr;
         const ThresholdDefinition *mThreshold = nullptr;
         const SnapDefinition *mSnap = nullptr;
         const BlobDefinition *mBlob = nullptr;
@@ -183,7 +202,8 @@ private:
 
     static bool _placeBeehiveSearch(BlockManager &blocks, int32_t x, int32_t y, int32_t z, std::mt19937 &random);
 
-    static bool _placeHugeMushroom(BlockManager &blocks, int32_t x, int32_t y, int32_t z, std::mt19937 &random);
+    static bool _placeHugeMushroom(BlockManager &blocks, Block (*cap)(), int32_t x, int32_t y, int32_t z,
+                                   std::mt19937 &random);
 
     static bool _place(BlockManager &blocks, const Placed &placed, int32_t x, int32_t y, int32_t z,
                        std::mt19937 &random);
@@ -235,7 +255,7 @@ private:
     static bool _placeKelp(BlockManager &blocks, int32_t x, int32_t y, int32_t z, std::mt19937 &random);
 
     static bool _placeVegetationPatch(BlockManager &blocks, const VegetationPatchDefinition &patch, int32_t x,
-                                      int32_t y, int32_t z, std::mt19937 &random);
+                                      int32_t y, int32_t z, std::mt19937 &random, int32_t &placements, int32_t depth);
 
     static bool _placeGrowingPlant(BlockManager &blocks, const GrowingPlantDefinition &plant, int32_t x, int32_t y,
                                    int32_t z, std::mt19937 &random);

@@ -93,6 +93,24 @@ namespace {
         }
         return preset;
     }
+
+    // the schemes each vanilla camera allows, its default first
+    std::vector<ControlScheme> vanillaControlSchemes(const std::string &preset) {
+        if (preset == "minecraft:free")
+            return {ControlScheme::LockedPlayerRelativeStrafe, ControlScheme::PlayerRelativeStrafe,
+                    ControlScheme::PlayerRelative, ControlScheme::CameraRelative, ControlScheme::CameraRelativeStrafe};
+        if (preset == "minecraft:follow_orbit")
+            return {ControlScheme::LockedPlayerRelativeStrafe, ControlScheme::PlayerRelative,
+                    ControlScheme::CameraRelative};
+        if (preset == "minecraft:fixed_boom")
+            return {ControlScheme::LockedPlayerRelativeStrafe, ControlScheme::CameraRelative,
+                    ControlScheme::CameraRelativeStrafe, ControlScheme::PlayerRelativeStrafe,
+                    ControlScheme::PlayerRelative};
+        if (preset == "minecraft:first_person" || preset == "minecraft:third_person"
+            || preset == "minecraft:third_person_front")
+            return {ControlScheme::LockedPlayerRelativeStrafe};
+        return {};
+    }
 }
 
 void CameraPresetRegistry::load(const std::vector<BehaviorPack> &packs) {
@@ -165,4 +183,25 @@ int CameraPresetRegistry::runtimeId(const std::string &identifier) {
         return preset.mIdentifier == identifier;
     });
     return found == entries.end() ? -1 : (int) (found - entries.begin());
+}
+
+std::vector<ControlScheme> CameraPresetRegistry::controlSchemes(const std::string &identifier) {
+    const std::vector<CameraPreset> &entries = getPresets();
+    std::string base = identifier;
+    const CameraPreset *chooser = nullptr;
+    for (int id = runtimeId(base); id >= 0; id = runtimeId(base)) {
+        const CameraPreset &preset = entries[(size_t) id];
+        if (chooser == nullptr && preset.mHasControlScheme)
+            chooser = &preset;
+        if (preset.mParentPreset.empty())
+            break;
+        base = preset.mParentPreset;
+    }
+
+    std::vector<ControlScheme> schemes = vanillaControlSchemes(base);
+    const auto brought = chooser == nullptr ? schemes.end()
+                                            : std::find(schemes.begin(), schemes.end(), chooser->mControlScheme);
+    if (brought != schemes.end())
+        std::rotate(schemes.begin(), brought, brought + 1);
+    return schemes;
 }

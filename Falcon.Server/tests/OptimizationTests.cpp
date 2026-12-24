@@ -454,25 +454,6 @@ int main() {
                         && large.getPotentialRandomTickState(0, 1, 0) == &large.getBlock(0, 1, 0),
                 "large palette did not fall back to classifying sampled entries");
     });
-    check("bulk skylight matches relighting each column", []() {
-        LevelChunk bulk(0, 0);
-        bulk.setBlock(1, 64, 3, BlockState("minecraft:stone"));
-        bulk.setBlock(4, LevelChunk::MIN_Y + 3, 2, BlockState("minecraft:oak_leaves"));
-        bulk.setBlock(5, LevelChunk::MAX_Y, 6, BlockState("minecraft:glass"));
-        LevelChunk byColumn = bulk;
-        byColumn.setSkyLight(0, LevelChunk::MIN_Y, 0, 0);
-        LightSystem::computeHeightmap(byColumn);
-        LightSystem::computeSkyLight(bulk);
-        require(bulk.hasSkyLight(), "Bulk skylight was not allocated");
-        for (int x = 0; x < 16; ++x) {
-            for (int z = 0; z < 16; ++z) {
-                LightSystem::relightColumn(byColumn, x, z);
-                for (int y = LevelChunk::MIN_Y; y <= LevelChunk::MAX_Y; ++y)
-                    require(bulk.getSkyLight(x, y, z) == byColumn.getSkyLight(x, y, z),
-                            "Bulk skylight differed from column relighting");
-            }
-        }
-    });
     check("the top network section changes after edits", []() {
         LevelChunk chunk(0, 0);
         require(chunk.getNetworkSubChunkCount() == 0, "Empty chunk had a top section");

@@ -102,12 +102,17 @@ bool ServerNetworkHandler::_applyPendingPlayerMove(ServerPlayer &player) {
                                             player.getPendingMoveRotation());
         } else {
             const Vector3f previous = player.getPosition();
+            const bool wasOnGround = player.isOnGround();
             player.setPosition(player.getPendingMovePosition());
             player.setRotation(player.getPendingMoveRotation());
             player.setOnGround(player.hasSimulatedGround()
                                        ? player.isSimulatedOnGround()
                                        : MovementHandler::checkGroundState(getLevelFor(player), previous,
                                                                            player.getPosition(), &player));
+            // no fall hurts it, its critical hits and its mace still count one
+            MovementHandler::trackFall(player, wasOnGround, player.getPosition().y - previous.y);
+            if (player.isOnGround())
+                player.setWindImpulseHeight(std::nullopt);
         }
         player.clearPendingMove();
         return true;
@@ -318,6 +323,8 @@ void ServerNetworkHandler::_tickPlayer(ServerPlayer &player) {
         _sendEntityData(player);
 
     _tickItemUse(player);
+    // the move of this tick has been read: the next one counts from here
+    player.keepPreviousPosition();
 
     if (player.isSpawned()) {
         MapHandler::tickPlayer(*this, player);

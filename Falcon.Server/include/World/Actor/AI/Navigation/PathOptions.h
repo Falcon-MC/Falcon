@@ -26,6 +26,9 @@ struct PathOptions {
     // minecraft:annotation.open_door and break_door: the mob stops at the doors of its path
     bool mOpensDoors = false;
     bool mBreaksDoors = false;
+    int32_t mBreakDoorTicks = 240;
+    // the least one, 3 is hard
+    int32_t mBreakDoorDifficulty = 3;
     bool mAvoidSun = false;
     bool mAvoidWater = false;
     bool mAvoidDamageBlocks = false;

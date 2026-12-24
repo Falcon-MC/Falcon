@@ -6,12 +6,17 @@ FALCON_REGISTER_BLOCK(SeaPickleBlock, 100);
 
 #include "Network/Handler/BlockActionHandler.h"
 #include "World/Level/Block/BlockNames.h"
+#include "World/Level/Block/BlockSupport.h"
+#include "World/Level/Block/Components/PlacementOrientation.h"
 #include "World/Level/Block/CoralBlock.h"
 #include "World/Level/Block/LiquidView.h"
+#include "World/Level/Block/PlacementHelpers.h"
 #include "World/Level/Block/Systems/BlockChangeSystem.h"
 #include "World/Level/Block/Systems/RandomTickSystem.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Level.h"
+
+#include <algorithm>
 
 namespace {
     const char *const STATE_CLUSTER = "cluster_count";
@@ -66,4 +71,28 @@ bool SeaPickleBlock::onFertilized(ServerNetworkHandler &owner, Level &level, con
     states.putInt(STATE_CLUSTER, MAX_CLUSTER);
     BlockChangeSystem::change(level, position, BlockState(state.mName, states), BlockChangeCause::Grow, true);
     return true;
+}
+
+bool SeaPickleBlock::canPlaceAt(Level &level, const Vector3i &position, int blockFace) const {
+    (void) blockFace;
+    const BlockState *below = level.peekBlockPtr(position.x, position.y - 1, position.z);
+    return below == nullptr || (!matches(below->mName) && BlockSupport::canHold(*below));
+}
+
+bool SeaPickleBlock::canSurvive(Level &level, const Vector3i &position, const BlockState &state) const {
+    (void) state;
+    return canPlaceAt(level, position, PlacementOrientation::FACE_UP);
+}
+
+PlacementMergeResult SeaPickleBlock::mergePlacement(Level &level, const Vector3i &clickedPosition, int blockFace,
+                                                    const Vector3f &clickPosition, Vector3i &position,
+                                                    BlockState &state) const {
+    (void) blockFace;
+    (void) clickPosition;
+    return PlacementHelpers::addOneMore(level, clickedPosition, getIdentifier(), STATE_CLUSTER, MAX_CLUSTER, position,
+                                        state);
+}
+
+int32_t SeaPickleBlock::getResourceCount(const BlockState &state) const {
+    return std::clamp(state.mStates.getInt(STATE_CLUSTER, 0), 0, MAX_CLUSTER) + 1;
 }

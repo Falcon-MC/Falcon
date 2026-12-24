@@ -154,6 +154,7 @@ BoatActor::BoatActor(uint64_t runtimeId, const std::string &identifier)
         : ServerActor(runtimeId, identifier), mPaddle(&_entity().emplace<BoatPaddleComponent>()),
           mMovement(&_entity().emplace<BoatMovementComponent>()) {
     _addKind<BoatFlagComponent>();
+    _addKind<BreaksFallingBlocksFlagComponent>();
     if (identifier == CHEST_BOAT)
         mChest = std::make_unique<VehicleChest>(identifier);
 }

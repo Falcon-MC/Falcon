@@ -55,9 +55,7 @@ bool GlassBottleItem::dispense(const DispenseSource &source) const {
     source.playClick();
     source.removeOne();
     const ItemStack honey = source.mOwner.createItemStack(HONEY_BOTTLE, 1);
-    if (HopperBlockActor::addOne(source.mContainer, honey))
-        source.mOwner.refreshContainerViewers(source.mBlockPosition);
-    else
+    if (!HopperBlockActor::addOne(source.mContainer, honey))
         DispenserBlock::ejectItem(source.mOwner, source.mLevel, source.mBlockPosition, source.mFace, honey);
     BeehiveBlock::setHoneyLevel(source.mLevel, block, 0);
     source.mLevel.postGameEvent(GameEvents::FLUID_PICKUP, source.mPosition);

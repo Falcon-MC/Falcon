@@ -25,16 +25,16 @@ namespace {
     const int8_t HEIGHT_TOO_LOW = -1;
     const int8_t HEIGHT_TOO_HIGH = 16;
 
-    // per-column top block relative to this sub-chunk; -1/16 mean below/above;
+    // each column's height relative to this sub-chunk; -1/16 mean below/above;
     // all columns on one side: the protocol sends just the type, no 256-byte map
-    std::string buildHeightMap(const std::vector<int32_t> &tops, int32_t baseY, HeightMapDataType &type) {
+    std::string buildHeightMap(const std::vector<int32_t> &heights, int32_t baseY, HeightMapDataType &type) {
         bool allTooLow = true;
         bool allTooHigh = true;
         std::string values;
         values.resize(SubChunkData::HEIGHT_MAP_LENGTH, (char) (unsigned char) HEIGHT_TOO_LOW);
 
-        for (size_t i = 0; i < tops.size(); i++) {
-            const int32_t relative = tops[i] - baseY;
+        for (size_t i = 0; i < heights.size(); i++) {
+            const int32_t relative = heights[i] - baseY;
             int8_t stored;
 
             if (relative < 0) {
@@ -67,6 +67,32 @@ namespace {
         return values;
     }
 
+    // consecutive sections of a column share the heights, usually entirely above or below them
+    struct ColumnHeights {
+        const std::vector<int32_t> *mHeights = nullptr;
+        int32_t mLowest = 0;
+        int32_t mHighest = 0;
+
+        void set(const std::vector<int32_t> &heights) {
+            const auto bounds = std::minmax_element(heights.begin(), heights.end());
+            mHeights = &heights;
+            mLowest = *bounds.first;
+            mHighest = *bounds.second;
+        }
+
+        std::string build(int32_t baseY, HeightMapDataType &type) const {
+            if (mHighest < baseY) {
+                type = HeightMapDataType::TooLow;
+                return std::string();
+            }
+            if (mLowest >= baseY + 16) {
+                type = HeightMapDataType::TooHigh;
+                return std::string();
+            }
+            return buildHeightMap(*mHeights, baseY, type);
+        }
+    };
+
 }
 
 void SubChunkRequestHandler::handleRequest(ServerNetworkHandler &owner, ServerPlayer &player,
@@ -86,8 +112,8 @@ void SubChunkRequestHandler::handleRequest(ServerNetworkHandler &owner, ServerPl
 
     const auto *blockIds = owner.getCodecContext(id).getBlockNetworkIds();
     const LevelChunk *previous = nullptr;
-    int32_t lowest = 0;
-    int32_t highest = 0;
+    ColumnHeights light;
+    ColumnHeights render;
     for (const Vector3i &offset: packet.mPositionOffsets) {
         if (!seen.emplace(offset.x, offset.y, offset.z).second)
             continue;
@@ -142,22 +168,14 @@ void SubChunkRequestHandler::handleRequest(ServerNetworkHandler &owner, ServerPl
         }
 
         const int32_t baseY = LevelChunk::MIN_Y + index * 16;
-        // consecutive sections of a column share the surface, usually entirely above or below them
-        const auto &tops = chunk->getTopBlockHeights();
         if (previous != chunk) {
             previous = chunk;
-            const auto bounds = std::minmax_element(tops.begin(), tops.end());
-            lowest = *bounds.first;
-            highest = *bounds.second;
+            const LevelChunkSkyHeights &heights = chunk->getSkyHeights();
+            light.set(heights.mLight);
+            render.set(heights.mRender);
         }
-        if (highest < baseY)
-            entry.mHeightMapType = HeightMapDataType::TooLow;
-        else if (lowest >= baseY + 16)
-            entry.mHeightMapType = HeightMapDataType::TooHigh;
-        else
-            entry.mHeightMapData = buildHeightMap(tops, baseY, entry.mHeightMapType);
-        entry.mRenderHeightMapType = entry.mHeightMapType;
-        entry.mRenderHeightMapData = entry.mHeightMapData;
+        entry.mHeightMapData = light.build(baseY, entry.mHeightMapType);
+        entry.mRenderHeightMapData = render.build(baseY, entry.mRenderHeightMapType);
 
         if (chunk->getSubChunk(index).isEmpty()) {
             entry.mResult = SubChunkRequestResult::SuccessAllAir;

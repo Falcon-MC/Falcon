@@ -35,6 +35,16 @@ public:
         return mNeedsPath || mPath.isDone() ? nullptr : &mPath;
     }
 
+    // the one the mob is on, a new one asked for or not
+    const Path &getFollowedPath() const {
+        return mPath;
+    }
+
+    // whatever stood at the current point is gone
+    void skipPoint() {
+        mPath.advance();
+    }
+
     void setOptions(PathOptions options) {
         mOptions = std::move(options);
         mFollower = nullptr;

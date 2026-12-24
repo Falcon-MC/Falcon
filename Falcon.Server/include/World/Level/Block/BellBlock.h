@@ -17,6 +17,12 @@ public:
 
     BlockState applyPlacementOrientation(const BlockState &state, const BlockPlacementContext &context) const override;
 
+    bool canSurvive(Level &level, const Vector3i &position, const BlockState &state) const override;
+
+    // between two walls it keeps to the one that is left
+    void onNeighbourChanged(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                            const BlockState &state) const override;
+
     // rings when the player faces the right way for its attachment
     bool onInteract(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,
                     const BlockState &state) const override;

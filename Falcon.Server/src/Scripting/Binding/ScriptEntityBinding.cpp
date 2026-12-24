@@ -196,16 +196,20 @@ namespace {
         if (!JS_IsObject(options))
             return true;
 
+        // "item" asks for "minecraft:item", as in a command selector
         const std::string typeId = target.mRef->mTypeId;
+        const std::string vanilla = "minecraft:";
+        const std::string shortId = typeId.compare(0, vanilla.size(), vanilla) == 0 ? typeId.substr(vanilla.size())
+                                                                                    : typeId;
         JSValue typeValue = JS_GetPropertyStr(ctx, options, "type");
-        const bool typeMismatch = JS_IsString(typeValue) && !toString(ctx, typeValue).empty()
-                                  && toString(ctx, typeValue) != typeId;
+        const std::string type = JS_IsString(typeValue) ? toString(ctx, typeValue) : std::string();
         JS_FreeValue(ctx, typeValue);
-        if (typeMismatch)
+        if (!type.empty() && type != typeId && type != shortId)
             return false;
 
         JSValue excludeTypes = JS_GetPropertyStr(ctx, options, "excludeTypes");
-        const bool typeExcluded = arrayContainsString(ctx, excludeTypes, typeId);
+        const bool typeExcluded = arrayContainsString(ctx, excludeTypes, typeId)
+                                  || arrayContainsString(ctx, excludeTypes, shortId);
         JS_FreeValue(ctx, excludeTypes);
         if (typeExcluded)
             return false;
@@ -682,16 +686,10 @@ namespace {
             }
             hits.emplace_back(at, value);
         };
-        for (auto &entry: host.getActorMap()) {
-            ServerActor &actor = *entry.second;
-            if (&actor != target.mActor && actor.isAlive() && actor.isIn(level))
-                consider(actor, target.mApi->makeActor(actor));
-        }
-        for (auto &entry: host.getPlayers()) {
-            ServerPlayer &player = entry.second;
-            if (&player != target.mActor && player.isSpawned() && player.isIn(level))
-                consider(player, target.mApi->makePlayer(player));
-        }
+        const auto isOther = [&target](Actor &candidate) { return &candidate != target.mActor; };
+        for (Actor *candidate: ScriptActorActions::select(host, &level, ScriptActorActions::Scope::EntitiesAndItems,
+                                                          ScriptActorActions::Area(), isOther))
+            consider(*candidate, target.mApi->makeEntity(*candidate));
 
         std::stable_sort(hits.begin(), hits.end(),
                          [](const std::pair<float, JSValue> &left, const std::pair<float, JSValue> &right) {
@@ -788,14 +786,24 @@ namespace {
         return JS_UNDEFINED;
     }
 
-    void removeActorLater(ServerNetworkHandler &host, int64_t uniqueId) {
-        host.postToMainThread([&host, uniqueId] { host.removeActor(uniqueId); });
+    // erased at the start of the next tick, a loop over the actors may be running; scripts lose it at once
+    void removeActorLater(ServerNetworkHandler &host, ServerActor &target) {
+        target.setRemoved(true);
+        const int64_t uniqueId = target.getUniqueId();
+        host.postToMainThread([&host, uniqueId] {
+            // the entityRemove before event still hands the entity out
+            if (ServerActor *actor = host.getActor(uniqueId))
+                actor->setRemoved(false);
+            host.removeActor(uniqueId);
+        });
     }
 
     JSValue entityRemove(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
         const EntityTarget target = entityOf(ctx, thisVal);
+        if (target.mPlayer != nullptr)
+            return target.mApi->throwError("UnsupportedFunctionalityError", "remove is not supported for players.");
         if (target.mServerActor != nullptr)
-            removeActorLater(target.mApi->host(), target.mServerActor->getUniqueId());
+            removeActorLater(target.mApi->host(), *target.mServerActor);
         ItemActor *item = dynamic_cast<ItemActor *>(target.mActor);
         if (item != nullptr)
             item->setRemoved(true);
@@ -1868,20 +1876,6 @@ namespace {
     const char *const CONTROL_SCHEMES[] = {"LockedPlayerRelativeStrafe", "CameraRelative", "CameraRelativeStrafe",
                                            "PlayerRelative", "PlayerRelativeStrafe"};
 
-    // the schemes each vanilla camera allows, its default first
-    std::vector<int32_t> allowedControlSchemes(const std::string &preset) {
-        if (preset == "minecraft:free")
-            return {0, 4, 3, 1, 2};
-        if (preset == "minecraft:follow_orbit")
-            return {0, 3, 1};
-        if (preset == "minecraft:fixed_boom")
-            return {0, 1, 2, 4, 3};
-        if (preset == "minecraft:first_person" || preset == "minecraft:third_person"
-            || preset == "minecraft:third_person_front")
-            return {0};
-        return {};
-    }
-
     JSValue playerGetControlScheme(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
         const int32_t scheme = entityOf(ctx, thisVal).mPlayer->getControlScheme();
         return JS_NewString(ctx, CONTROL_SCHEMES[scheme >= 0 && scheme <= 4 ? scheme : 0]);
@@ -1904,26 +1898,12 @@ namespace {
         const ServerPlayer::CameraState &camera = target.mPlayer->getCameraState();
         if (!camera.mPresent)
             return target.mApi->throwError("EngineError", "An internal engine error occurred.");
-        const std::vector<CameraPreset> &presets = CameraPresetRegistry::getPresets();
-        std::string basePreset = camera.mPreset;
-        int32_t defaultScheme = -1;
-        for (int id = CameraPresetRegistry::runtimeId(basePreset); id >= 0;
-             id = CameraPresetRegistry::runtimeId(basePreset)) {
-            const CameraPreset &preset = presets[(size_t) id];
-            if (defaultScheme < 0 && preset.mHasControlScheme)
-                defaultScheme = (int32_t) preset.mControlScheme;
-            if (preset.mParentPreset.empty())
-                break;
-            basePreset = preset.mParentPreset;
-        }
-
-        const std::vector<int32_t> allowed = allowedControlSchemes(basePreset);
+        const std::vector<ControlScheme> allowed = CameraPresetRegistry::controlSchemes(camera.mPreset);
         if (scheme < 0) {
             if (allowed.empty())
                 return target.mApi->throwError("EngineError", "An internal engine error occurred.");
-            scheme = std::find(allowed.begin(), allowed.end(), defaultScheme) == allowed.end() ? allowed.front()
-                                                                                              : defaultScheme;
-        } else if (std::find(allowed.begin(), allowed.end(), scheme) == allowed.end()) {
+            scheme = (int32_t) allowed.front();
+        } else if (std::find(allowed.begin(), allowed.end(), (ControlScheme) scheme) == allowed.end()) {
             return target.mApi->throwError("InvalidArgumentError", std::string("Invalid value passed. Control Scheme '")
                                                                            + CONTROL_SCHEMES[scheme]
                                                                            + "' is not allowed for current camera: ["
@@ -2166,8 +2146,10 @@ namespace {
         int32_t level = 0;
         if (argc < 1 || JS_ToInt32(ctx, &level, argv[0]) != 0 || level < 0 || level > 4)
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
-        // one operator rank here: GameDirectors and above are operators
-        target.mApi->host().setPlayerOp(*target.mPlayer, level >= 1);
+        static const CommandPermission levels[] = {CommandPermission::Any, CommandPermission::GameDirectors,
+                                                   CommandPermission::Admin, CommandPermission::Host,
+                                                   CommandPermission::Owner};
+        target.mApi->host().setPlayerOpLevel(*target.mPlayer, levels[level]);
         return JS_UNDEFINED;
     }
 
@@ -3201,6 +3183,16 @@ bool ScriptRayQueries::blockPassesFilter(JSContext *ctx, const BlockState &state
     return blockStatePassesFilter(ctx, state, filter);
 }
 
+bool ScriptApi::queryAccepts(Actor &actor, JSValueConst entity, JSValueConst options) {
+    EntityTarget target;
+    target.mApi = this;
+    target.mRef = native<ScriptEntityRef>(entity);
+    target.mActor = &actor;
+    target.mPlayer = dynamic_cast<ServerPlayer *>(&actor);
+    target.mServerActor = dynamic_cast<ServerActor *>(&actor);
+    return target.mRef != nullptr && matchesQuery(mContext, target, options);
+}
+
 JSValue ScriptRayQueries::blockFromRay(JSContext *ctx, Level &level, const Vector3f &origin, const Vector3f &direction,
                                        JSValueConst options, bool search) {
     ScriptApi *api = ScriptApi::fromContext(ctx);
@@ -3268,16 +3260,10 @@ JSValue ScriptRayQueries::entitiesFromRay(JSContext *ctx, Level &level, const Ve
         }
         hits.emplace_back(at, value);
     };
-    for (auto &entry: host.getActorMap()) {
-        ServerActor &actor = *entry.second;
-        if (&actor != except && actor.isAlive() && actor.isIn(level))
-            consider(actor, api->makeActor(actor));
-    }
-    for (auto &entry: host.getPlayers()) {
-        ServerPlayer &player = entry.second;
-        if (&player != except && player.isSpawned() && player.isIn(level))
-            consider(player, api->makePlayer(player));
-    }
+    const auto isOther = [except](Actor &candidate) { return &candidate != except; };
+    for (Actor *candidate: ScriptActorActions::select(host, &level, ScriptActorActions::Scope::EntitiesAndItems,
+                                                      ScriptActorActions::Area(), isOther))
+        consider(*candidate, api->makeEntity(*candidate));
 
     std::stable_sort(hits.begin(), hits.end(),
                      [](const std::pair<float, JSValue> &left, const std::pair<float, JSValue> &right) {

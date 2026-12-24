@@ -3,7 +3,11 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/LevelEventPacket.h"
 #include "World/Actor/ActorClassRegistry.h"
+#include "World/Actor/Component/CanSeeInvisibleFlagComponent.h"
 #include "World/Actor/Player/ServerPlayer.h"
+
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
 
 FALCON_REGISTER_ACTOR(ElderGuardianActor, ElderGuardianActor::IDENTIFIER);
 
@@ -14,6 +18,11 @@ namespace {
     const int32_t FATIGUE_DURATION = 6000;
     // the client shows the elder's ghost and plays its curse for this level event
     const int32_t GUARDIAN_CURSE_EVENT = 2006;
+}
+
+ElderGuardianActor::ElderGuardianActor(uint64_t runtimeId, const std::string &identifier)
+        : HostileActor(runtimeId, identifier) {
+    _entity().emplace<CanSeeInvisibleFlagComponent>();
 }
 
 void ElderGuardianActor::tick(ServerNetworkHandler &owner) {

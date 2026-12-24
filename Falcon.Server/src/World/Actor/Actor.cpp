@@ -259,6 +259,7 @@ template bool Actor::hasKind<ThrownTridentFlagComponent>() const;
 template bool Actor::hasKind<FireworksRocketFlagComponent>() const;
 template bool Actor::hasKind<MinecartFlagComponent>() const;
 template bool Actor::hasKind<BoatFlagComponent>() const;
+template bool Actor::hasKind<BreaksFallingBlocksFlagComponent>() const;
 template void Actor::_addKind<PlayerComponent>();
 template void Actor::_addKind<ItemActorFlagComponent>();
 template void Actor::_addKind<MobFlagComponent>();
@@ -269,6 +270,7 @@ template void Actor::_addKind<ThrownTridentFlagComponent>();
 template void Actor::_addKind<FireworksRocketFlagComponent>();
 template void Actor::_addKind<MinecartFlagComponent>();
 template void Actor::_addKind<BoatFlagComponent>();
+template void Actor::_addKind<BreaksFallingBlocksFlagComponent>();
 
 entt::handle Actor::_entity() const {
     return entt::handle(*mRegistry, mEntity);
@@ -301,8 +303,8 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
         destination.emplace<ActorUniqueIDComponent>(entity, *mUniqueIdComponent);
         copyKinds<PlayerComponent, ItemActorFlagComponent, MobFlagComponent, PaintingFlagComponent,
                   ExperienceOrbFlagComponent, ProjectileFlagComponent, ThrownTridentFlagComponent,
-                  FireworksRocketFlagComponent, MinecartFlagComponent, BoatFlagComponent>(source, mEntity, destination,
-                                                                                         entity);
+                  FireworksRocketFlagComponent, MinecartFlagComponent, BoatFlagComponent,
+                  BreaksFallingBlocksFlagComponent>(source, mEntity, destination, entity);
         copyComponent<ActorLimitedLifetimeComponent>(source, mEntity, destination, entity);
         copyComponent<DeathTickingComponent>(source, mEntity, destination, entity);
         copyComponent<PassengerComponent>(source, mEntity, destination, entity);

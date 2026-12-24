@@ -3,6 +3,7 @@
 #include "World/Actor/Component/ExhaustionComponent.h"
 #include "World/Actor/Definition/DefinitionState.h"
 
+#include <optional>
 #include <string>
 #include <utility>
 #include <variant>
@@ -34,6 +35,9 @@ public:
     float getUnarmedDamage() const;
 
     ExhaustionComponent getExhaustionCosts() const;
+
+    // minecraft:insomnia: the days awake before phantoms come; empty when a pack took the component away
+    std::optional<float> getDaysUntilInsomnia() const;
 
     bool hasComponentGroup(const std::string &group) const {
         return mState.hasGroup(group);
