@@ -668,7 +668,7 @@ Matches Falcon state:
 |---|---|---|---|---|
 | `AdmireItemComponent` | ai | `minecraft:admire_item` [J] | `MobActor::mAdmiration` (`MobAdmiration`) | replace `MobAdmiration` |
 | `AgeableComponent` | ai | `minecraft:ageable`: the age, negative while the mob grows, and whether a golden dandelion paused it [C] | `AgeableComponent` (`mAgeTicks`, which counts up, `mPaused`) | same name |
-| `AmbientSoundServerComponent` | ai | when the next ambient sound plays [N] | `MobDefinitionState::mAmbientSounds` (`MobAmbientSounds`) | to create |
+| `AmbientSoundServerComponent` | ai | `minecraft:ambient_sound_interval`: the events with a condition, copied from the definition, and the ticks before the server names the event again; the client plays the sounds on its own [C] | `AmbientSoundServerComponent` (`mSource`, `mEvent`, `mTicks`), run by `MobAmbientSounds` | same name |
 | `AngerLevelComponent` | ai | `minecraft:anger_level` [J] | `MobActor::mAngerLevel` (`MobAngerLevel`) | replace `MobAngerLevel` |
 | `AngryComponent` | ai | `minecraft:angry`: the ticks of anger left, whether it already called the others, the tick of its next sound; the rest is copied from the definition [C] | `AngryComponent` (`mSource`, `mDuration`, `mHasBroadcast`, `mNextSoundTick`), run by `MobAnger` | same name |
 | `BarterComponent` | ai | `minecraft:barter` [J] | piglin bartering | to create |
@@ -683,9 +683,9 @@ Matches Falcon state:
 | `EnvironmentSensorComponent` | ai | flag: `minecraft:environment_sensor` is active [C] | read in the definition by `EntityEvents::fireSensor`, for mobs and players | not needed: an empty flag of the definition |
 | `EquipItemComponent` | ai | `minecraft:equip_item` [J] | `PickupItemsGoal` and equipment code | to create |
 | `ExecuteEntityEventRequestComponent` | ai | request: run an entity event [N] | event triggers of `MobActor` | to create |
-| `HeartbeatServerComponent` | ai | `minecraft:heartbeat` [J] | the definition's Heartbeat field | to create |
-| `HomeComponent` | ai | `minecraft:home` [J] | `MobActor::mHomePosition`, `mHasHome` | to create |
-| `InstantDespawnComponent` | ai | `minecraft:instant_despawn` [J] | `MobActor::_tickInstantDespawn` | to create |
+| `HeartbeatServerComponent` | ai | `minecraft:heartbeat`: the interval the client plays the heartbeat at [C] | `HeartbeatServerComponent` (`mIntervalTicks`), run by `MobAmbientSounds` | same name |
+| `HomeComponent` | ai | `minecraft:home`: the position and its dimension, both saved, the ticks before the block of `home_block_list` is looked at; the restriction is copied from the definition [C] | `HomeComponent` (`mPosition`, `mDimension`, `mCheckTicks`); the restriction is in `PathOptions` and the goals | same name |
+| `InstantDespawnComponent` | ai | flag: `minecraft:instant_despawn` is active [C] | read in the definition by `MobActor::_tickInstantDespawn` | not needed: an empty flag of the definition |
 | `InteractComponent` | ai | `minecraft:interact`: the ticks before the next interaction that has a cooldown, and the interactions of the definition [C] | `InteractComponent` (`mCooldownCounter`); the interactions are read in the definition | same name |
 | `IsPanickingFlagComponent` | ai | flag: panicking [N] | `MobActor::mPanicking` | to create |
 | `LegacyTradeableComponent` | ai | `minecraft:trade_table` [J] | trade code (Trade) | to create |
@@ -711,7 +711,7 @@ Matches Falcon state:
 | `TimerComponent` | ai | `minecraft:timer` [J] | `TimerComponent` (`mSource`, `mStamp`, `mExecuted`, `mLoaded`) on mobs and players, run by `DefinitionTimer` | same name |
 | `TradeResupplyComponent` | ai | trade resupply [N] | `MobEconomy` | to create |
 | `TrailComponent` | ai | `minecraft:trail` [J] | `MobActor::mTrail` (`MobTrail`) | replace `MobTrail` |
-| `TransformationComponent` | ai | `minecraft:transformation` [J] | `MobActor::mTransformationTicks`, `mTransformed` | to create |
+| `TransformationComponent` | ai | `minecraft:transformation`: the ticks before the mob turns [C] | `TransformationComponent` (`mSource`, `mTicks`) | same name |
 | `VisibilityCacheComponent` | ai | line of sight cache [N] | `MobActor::mSightCache` | to create |
 | `WitherBossPreAIStepResultComponent` | ai | per tick: wither state before the AI step; removed at the end of the tick [C] | `WitherActor` | to create |
 | `ScaleByAgeComponent` | collision | `minecraft:scale_by_age` [J] | `MobActor::mScale` | to create |

@@ -812,8 +812,8 @@ void BehaviorGoals::build(MobActor &mob, GoalSelector &selector) {
             selector.addGoal((int32_t) numberOf(*entry.second, "priority", 0.0f), std::move(goal), entry.second);
     }
 
-    if (mob.getComponent(HOME_COMPONENT) != nullptr && !mob.hasHome())
-        mob.setHomePosition(mob.getPosition());
+    if (mob.getComponent(HOME_COMPONENT) != nullptr)
+        mob.settleHome();
 }
 
 std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::string &behavior,

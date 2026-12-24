@@ -3,6 +3,7 @@
 #include "Scripting/BehaviorPackManager.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
+#include "World/Actor/Mob/Component/MobAmbientSounds.h"
 #include "World/Actor/Mob/Hostile/WardenActor.h"
 #include "World/Actor/Mob/Passive/CowActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -108,19 +109,21 @@ namespace {
             warden.getAngerLevel().increase(arena.mOwner, warden, player, 1, false);
             arena.mOwner.tickActors();
         }
-        require(warden.getAmbientSounds().getHeartbeatTicks() == 10, "the heartbeat data did not follow the anger");
-        require(warden.getAmbientSounds().getAmbientEvent() == "angry", "the ambient event did not follow the anger");
+        const auto sends = [&warden](int32_t heartbeatTicks, const char *ambientEvent) {
+            EntityDataMap now;
+            MobAmbientSounds::fillSpawnMetadata(warden, now);
+            const EntityDataEntry *beat = entryOf(now, MobAmbientSounds::HEARTBEAT_INTERVAL_DATA_ID);
+            const EntityDataEntry *name = entryOf(now, MobAmbientSounds::AMBIENT_EVENT_DATA_ID);
+            return beat != nullptr && beat->mIntValue == heartbeatTicks && name != nullptr
+                   && name->mStringValue == ambientEvent;
+        };
+        require(sends(10, "angry"), "the heartbeat or the ambient event did not follow the anger");
 
-        const auto &sounds = warden.getAmbientSounds();
         auto &nether = arena.mOwner.getWorlds().getDefault().getLevel(DimensionType::Nether);
         warden.moveToLevel(nether);
-        require(&warden.getAmbientSounds() == &sounds && sounds.getHeartbeatTicks() == 10
-                        && sounds.getAmbientEvent() == "angry",
-                "a level transfer replaced the ambient runtime or lost its sampled sound");
+        require(sends(10, "angry"), "a level transfer lost the sampled sounds");
         warden.setDimension(DimensionType::Overworld);
-        require(&warden.getAmbientSounds() == &sounds && sounds.getHeartbeatTicks() == 10
-                        && sounds.getAmbientEvent() == "angry",
-                "detaching replaced the ambient runtime or lost its sampled sound");
+        require(sends(10, "angry"), "detaching lost the sampled sounds");
     }
 
     void packSounds(const std::filesystem::path &directory) {
@@ -157,12 +160,23 @@ namespace {
             CowActor cow(9290, "test:ambient");
             cow.getAttributes() = ActorAttributes::createActorDefaults();
             cow.moveToLevel(arena.mLevel);
-            MobAmbientSounds sounds;
-            sounds.tick(arena.mOwner, cow);
+            const auto sent = [&cow](int32_t id) {
+                EntityDataMap now;
+                MobAmbientSounds::fillSpawnMetadata(cow, now);
+                const EntityDataEntry *entry = entryOf(now, id);
+                return entry == nullptr ? EntityDataEntry() : *entry;
+            };
+            const auto heartbeat = [&] { return sent(MobAmbientSounds::HEARTBEAT_INTERVAL_DATA_ID).mIntValue; };
+            const auto event = [&] { return sent(MobAmbientSounds::AMBIENT_EVENT_DATA_ID).mStringValue; };
+            const auto advance = [&](int32_t ticks) {
+                for (int32_t tick = 0; tick < ticks; ++tick)
+                    MobAmbientSounds::tick(arena.mOwner, cow);
+            };
+            advance(1);
             cow.addComponentGroup("base");
 
             EntityDataMap beforeTick;
-            sounds.fillSpawnMetadata(cow, beforeTick);
+            MobAmbientSounds::fillSpawnMetadata(cow, beforeTick);
             const auto *interval = entryOf(beforeTick, MobAmbientSounds::AMBIENT_INTERVAL_DATA_ID);
             const auto *range = entryOf(beforeTick, MobAmbientSounds::AMBIENT_RANGE_DATA_ID);
             require(interval != nullptr && interval->mFloatValue == 8.0f
@@ -170,36 +184,27 @@ namespace {
                             && MobAmbientSounds::heartbeatTicksOf(cow) == 20
                             && MobAmbientSounds::ambientEventOf(cow) == "ambient",
                     "malformed pack values did not use the acoustic defaults");
-            const auto *cachedEvent = entryOf(beforeTick, MobAmbientSounds::AMBIENT_EVENT_DATA_ID);
-            require(cachedEvent != nullptr && cachedEvent->mStringValue.empty(),
-                    "a component added after the first tick was sampled as part of spawn");
-
-            for (int tick = 0; tick < 11; ++tick)
-                sounds.tick(arena.mOwner, cow);
-            require(sounds.getHeartbeatTicks() == 20 && sounds.getAmbientEvent().empty(),
-                    "the ambient deadline fired early under the default interval");
+            advance(12);
+            require(heartbeat() == 20 && event() == "ambient", "the default sounds were not sampled");
             cow.removeComponentGroup("base");
-            for (int tick = 0; tick < 25; ++tick)
-                sounds.tick(arena.mOwner, cow);
+            advance(1);
             cow.addComponentGroup("changed");
             cow.setHealth(8.0f);
             require(MobAmbientSounds::ambientEventOf(cow) == "quiet",
                     "ordered Molang conditions did not select the first qualifying name");
-            for (int tick = 0; tick < 9; ++tick)
-                sounds.tick(arena.mOwner, cow);
-            require(sounds.getHeartbeatTicks() == 8 && sounds.getAmbientEvent().empty(),
-                    "heartbeat or ambient timers changed after the component replacement");
-            sounds.tick(arena.mOwner, cow);
-            require(sounds.getAmbientEvent() == "quiet", "the paused ambient counter did not fire after tick 20");
+            advance(1);
+            require(heartbeat() == 8 && event() == "quiet", "a new component did not take over the sounds at once");
 
+            // the event is picked again on the tick after the interval, twenty ticks at least
             cow.setHealth(16.0f);
-            sounds.tick(arena.mOwner, cow);
-            require(sounds.getHeartbeatTicks() == 16 && sounds.getAmbientEvent() == "quiet"
-                            && MobAmbientSounds::ambientEventOf(cow) == "resting",
+            advance(20);
+            require(heartbeat() == 16 && event() == "quiet" && MobAmbientSounds::ambientEventOf(cow) == "resting",
                     "heartbeat and ambient expressions did not use their separate runtime cadences");
+            advance(1);
+            require(event() == "resting", "the ambient event was not picked again after its interval");
 
             EntityDataMap current;
-            sounds.fillSpawnMetadata(cow, current);
+            MobAmbientSounds::fillSpawnMetadata(cow, current);
             const auto *currentInterval = entryOf(current, MobAmbientSounds::AMBIENT_INTERVAL_DATA_ID);
             const auto *currentRange = entryOf(current, MobAmbientSounds::AMBIENT_RANGE_DATA_ID);
             require(currentInterval != nullptr && currentInterval->mFloatValue == 0.25f

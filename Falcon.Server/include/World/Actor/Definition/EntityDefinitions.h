@@ -36,7 +36,7 @@ public:
         Rideable, EffectAura, Teleport, Heartbeat, AmbientSoundInterval, BandwidthOptimization,
         ItemControllable, InputGroundControlled, FreeCameraControlled, UnderwaterMovement,
         FlyingSpeed, ControlledByPlayer, CanPowerJump, DashAction, OnEquipmentChanged, Trail, Scale, Despawn, Angry,
-        Count
+        Home, Count
     };
 
     struct NumericValue {
@@ -399,6 +399,11 @@ public:
         float mMaximumSoundSeconds = 0.0f;
     };
 
+    struct Home {
+        // home_block_list: without one of them there the home is lost
+        std::vector<std::string> mBlocks;
+    };
+
     struct BandwidthSettings {
         struct Rule {
             BandwidthOptimization::Values mValues;
@@ -443,7 +448,8 @@ public:
                      std::shared_ptr<const PushableByEntityPresets>, VariantValue, SpawnEntity,
                      std::shared_ptr<const Rideable>, EffectAura, Teleport, Heartbeat, AmbientSoundInterval,
                      BandwidthSettings, ItemControllable, FreeCameraControl, ControlledByPlayer, DashAction,
-                     OnEquipmentChanged, std::shared_ptr<const Trail>, Despawn, std::shared_ptr<const Angry>> mFields;
+                     OnEquipmentChanged, std::shared_ptr<const Trail>, Despawn, std::shared_ptr<const Angry>,
+                     Home> mFields;
     };
 
     using ComponentGroup = std::vector<Component>;

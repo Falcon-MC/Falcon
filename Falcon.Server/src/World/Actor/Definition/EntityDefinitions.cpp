@@ -51,7 +51,8 @@ namespace {
                                       "minecraft:underwater_movement", "minecraft:flying_speed",
                                       "minecraft:behavior.controlled_by_player", "minecraft:can_power_jump",
                                       "minecraft:dash_action", "minecraft:on_equipment_changed",
-                                      "minecraft:trail", "minecraft:scale", "minecraft:despawn", "minecraft:angry"};
+                                      "minecraft:trail", "minecraft:scale", "minecraft:despawn", "minecraft:angry",
+                                      "minecraft:home"};
     static_assert(BUILTIN_NAMES.size() == (size_t) ComponentId::Count);
 
     struct ComponentIds {
@@ -652,6 +653,16 @@ namespace {
             case ComponentId::Angry:
                 result.mFields = compileAngry(data);
                 break;
+            case ComponentId::Home: {
+                auto &blocks = result.mFields.emplace<EntityDefinitions::Home>().mBlocks;
+                if (const auto *list = data.get("home_block_list"); list != nullptr && list->isArray()) {
+                    for (const auto &block: list->mArray) {
+                        const std::string name = block->string();
+                        blocks.push_back(name.find(':') == std::string::npos ? "minecraft:" + name : name);
+                    }
+                }
+                break;
+            }
             case ComponentId::OnEquipmentChanged: {
                 auto &events = result.mFields.emplace<EntityDefinitions::OnEquipmentChanged>();
                 if (const auto *slots = data.get("slots"); slots != nullptr && slots->isArray()) {

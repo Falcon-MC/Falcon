@@ -36,6 +36,7 @@
 #include "World/Actor/Component/AgeableComponent.h"
 #include "World/Actor/Component/BreedableComponent.h"
 #include "World/Actor/Component/GrowsCropComponent.h"
+#include "World/Actor/Component/HomeComponent.h"
 #include "World/Actor/Component/InteractComponent.h"
 #include "World/Actor/Component/MountTamingComponent.h"
 #include "World/Actor/Component/SitComponent.h"
@@ -418,18 +419,17 @@ public:
         return _definitionIdentifier().mInitEvent;
     }
 
-    void setHomePosition(const Vector3f &position) {
-        mHomePosition = position;
-        mHasHome = true;
-    }
+    // in the dimension the mob is in
+    void setHomePosition(const Vector3f &position);
 
-    bool hasHome() const {
-        return mHasHome;
-    }
+    // where it stands, for a mob that never had a home
+    void settleHome();
 
-    const Vector3f &getHomePosition() const {
-        return mHomePosition;
-    }
+    // false in another dimension than its home's
+    bool hasHome() const;
+
+    // only with a home
+    const Vector3f &getHomePosition() const;
 
     void setEventBlock(const Vector3i &position) {
         mEventBlock = position;
@@ -732,10 +732,6 @@ public:
 
     const MobAngerLevel &getAngerLevel() const {
         return mAngerLevel;
-    }
-
-    const MobAmbientSounds &getAmbientSounds() const {
-        return mDefinitionState->mAmbientSounds;
     }
 
     // minecraft:suspect_tracking: the block something last disturbed the mob from, and the tick it did
@@ -1041,6 +1037,8 @@ private:
 
     bool _tickInstantDespawn(ServerNetworkHandler &owner);
 
+    void _tickHome(ServerNetworkHandler &owner);
+
     std::shared_ptr<MobEntitySpawner> _findEntitySpawner() const;
     void _storeEntitySpawner(const std::shared_ptr<MobEntitySpawner> &state);
 
@@ -1177,8 +1175,6 @@ private:
     bool mEquipmentInherited = false;
     const json::Value *mBreakBlocksComponent = nullptr;
     std::unordered_set<std::string> mBreakableBlocks;
-    const json::Value *mTransformationComponent = nullptr;
-    int32_t mTransformationTicks = 0;
     bool mTransformed = false;
     bool mConvertsOnDeath = false;
     // the transformation the last hit's damage sensor added, until the end of the tick
@@ -1194,8 +1190,6 @@ private:
     mutable const json::Value *mSlowdownImmunityComponent = nullptr;
     mutable std::vector<std::string> mSlowdownImmuneBlocks;
     uint64_t mParentRuntimeId = 0;
-    Vector3f mHomePosition;
-    bool mHasHome = false;
     Vector3i mEventBlock;
     bool mHasEventBlock = false;
     BlockState mCarriedBlock;
