@@ -1825,6 +1825,20 @@ namespace {
         require(!cow.getFlags().get(ActorFlag::Moving), "a cow that stopped still counts as moving");
     }
 
+    void changedAttributesAreOwed(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 0.5f));
+        cow.getAttributes().takeChanged();
+        cow.setHealth(cow.getHealth());
+        require(!cow.getAttributes().takeChanged(), "the same health was owed to the viewers");
+        cow.setHealth(cow.getHealth() - 1.0f);
+        require(cow.getAttributes().takeChanged() && !cow.getAttributes().takeChanged(),
+                "a lost health point was not owed once");
+        cow.setHealth(3.0f);
+        cow.setMaxHealth(2.0f);
+        require(cow.getHealth() == 2.0f, "a lower maximum did not bring the health down with it");
+    }
+
     void portalsWaitForPlayersOnly(const std::filesystem::path &directory) {
         Arena arena(directory);
         MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 0.5f));
@@ -2060,6 +2074,7 @@ int main() {
         boxesFollowTheDefinition(directory);
         smallMovesWait(directory);
         portalsWaitForPlayersOnly(directory);
+        changedAttributesAreOwed(directory);
         entitySpawnCountdownFollowsTheActor(directory);
         std::cout << "mob component checks passed\n";
     } catch (const std::exception &error) {
