@@ -239,6 +239,13 @@ std::string McStructure::serialize() const {
 bool McStructure::parse(const std::string &bytes, McStructure &out) {
     try {
         ReadOnlyBinaryStream stream(bytes);
+        // a pack file, not a packet: the packet limits would refuse a list of more than 1536 blocks
+        EncodingSettings settings;
+        settings.mMaxListSize = bytes.size();
+        settings.mMaxByteArraySize = bytes.size();
+        // the most a 16-bit length holds
+        settings.mMaxStringLength = 65535;
+        stream.setEncodingSettings(settings);
         return fromNbt(NbtIo::readTag(stream, NbtVariant::LittleEndian), out);
     } catch (const std::exception &) {
         return false;

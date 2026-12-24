@@ -483,6 +483,14 @@ system.runTimeout(() => world.setDynamicProperty("blocks", JSON.stringify(r)), 3
                 "the roundtrip lost blocks, layers or block entities");
         require(!McStructure::parse("not nbt", parsed), "garbage parsed as a structure");
 
+        // far more blocks than a packet may hold in a list
+        McStructure large(Vector3i(20, 20, 20));
+        large.setBlock(Vector3i(19, 19, 19), &dirt);
+        require(McStructure::parse(large.serialize(), parsed) && parsed.getSize().y == 20
+                        && parsed.getBlock(Vector3i(19, 19, 19)) != nullptr
+                        && parsed.getBlock(Vector3i(19, 19, 19))->mName == "minecraft:dirt",
+                "a structure of 8000 blocks was refused");
+
         // 4194304 * 4194304 * 1048576 wraps to 0 in 64 bits
         size_t volume = 0;
         require(!McStructure::volumeOf(Vector3i(4194304, 4194304, 1048576), volume)
