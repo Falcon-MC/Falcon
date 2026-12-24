@@ -2,6 +2,7 @@
 
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Mob/Neutral/BeeActor.h"
+#include "World/Actor/Mob/Neutral/IronGolemActor.h"
 #include "World/Actor/Mob/Passive/AllayActor.h"
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/BlockPathTraits.h"
@@ -83,10 +84,14 @@ void NodeEvaluator::prepare(Level &level, const Actor &actor, const ActorSize &s
     mMinY = level.getMinY();
     mInWater = LiquidBlocksFetch::at(level, mPosition).water;
     mAvoidsWater = options.mAvoidWater;
-    mFireImmune = actor.isFireImmune();
     mBreaksBlocks = !options.mBreakableBlocks.empty() && level.getGameRules().getBool("mobgriefing");
 
     const auto *mob = dynamic_cast<const MobActor *>(&actor);
+    mFireImmune = actor.isFireImmune();
+    // the undead and iron golems go through fire after a target
+    mCrossesFire = mFireImmune
+                   || (mob != nullptr && mob->hasTarget()
+                       && (mob->isUndead() || dynamic_cast<const IronGolemActor *>(mob) != nullptr));
     mMaxStep = mob == nullptr ? MIN_STEP : std::max(MIN_STEP, mob->getPhysics().mStepHeight);
     mSqueezesOut = dynamic_cast<const BeeActor *>(&actor) != nullptr
                    || dynamic_cast<const AllayActor *>(&actor) != nullptr;
@@ -110,9 +115,9 @@ void NodeEvaluator::prepare(Level &level, const Actor &actor, const ActorSize &s
             block.mStamp = 0;
         mStamp = 1;
     }
-    mStandsOnMagma = (_traits(Vector3i(floored(mPosition.x), floored(mPosition.y - FLOOR_ROUNDING),
-                                       floored(mPosition.z)))
-                      & MAGMA) != 0;
+    mStandsOnHot = (_traits(Vector3i(floored(mPosition.x), floored(mPosition.y - FLOOR_ROUNDING),
+                                     floored(mPosition.z)))
+                    & HOT) != 0;
 }
 
 NodeEvaluator::CachedBlock &NodeEvaluator::_block(int32_t x, int32_t y, int32_t z) {
@@ -292,7 +297,7 @@ bool NodeEvaluator::_isPathable(const Vector3i &from, const Vector3i &at, uint32
         return from.y <= at.y;
     // soul fire holds nobody back in the game
     if ((traits & FIRE) != 0 && _block(at.x, at.y, at.z).mState->mName == BlockNames::FIRE)
-        return mFireImmune;
+        return mCrossesFire;
     return (traits & PATHABLE) != 0;
 }
 
@@ -402,7 +407,7 @@ PathNodeType NodeEvaluator::bodyType(const Vector3i &from, const Vector3i &node,
     // any type is lower than this
     PathNodeType lowest = PathNodeType::Door;
     uint32_t covers = COVERING;
-    if (mFireImmune || mStandsOnMagma)
+    if (mFireImmune || mStandsOnHot)
         covers |= MAGMA;
     if (!mOptions->mAvoidPortals)
         covers |= PORTAL;
@@ -484,7 +489,7 @@ PathNodeType NodeEvaluator::settle(const Vector3i &from, Vector3i &node, PathNod
 
         const bool refused = ground == PathNodeType::Danger
                              || (ground == PathNodeType::AvoidedWater && mAvoidsWater)
-                             || (ground == PathNodeType::Hot && !mFireImmune && !mStandsOnMagma);
+                             || (ground == PathNodeType::Hot && !mFireImmune && !mStandsOnHot);
         if (refused || (mOptions->mAvoidDamageBlocks && isNearHarm(below, true))) {
             if (ground == PathNodeType::Lava)
                 return ground;
