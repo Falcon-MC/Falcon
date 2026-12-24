@@ -179,6 +179,14 @@ namespace {
         return entity(target)->getMaxHealth();
     }
 
+    int32_t entityImmunityTicks(FalconEntity *target) {
+        return entity(target)->getNoDamageTicks();
+    }
+
+    void entitySetImmunityTicks(FalconEntity *target, int32_t ticks) {
+        entity(target)->setNoDamageTicks(ticks);
+    }
+
     void entitySetHealth(FalconEntity *target, float health) {
         if (!std::isfinite(health))
             return;
@@ -389,6 +397,8 @@ namespace {
         // whoever saw it drawn by Falcon forgets it; the next visibility pass shows it again when Falcon draws it
         if (pluginDrawn != 0)
             owner().broadcastActorRemove(*actor);
+        else
+            owner().invalidateActorVisibility();
         actor->setDrawnByPlugin(pluginDrawn != 0);
         return 1;
     }
@@ -676,6 +686,8 @@ void PluginServerApi::fillEntities(FalconServerApi &api) {
     api.entityHealth = FALCON_API_GUARD(entityHealth);
     api.entityMaxHealth = FALCON_API_GUARD(entityMaxHealth);
     api.entitySetHealth = FALCON_API_GUARD(entitySetHealth);
+    api.entityImmunityTicks = FALCON_API_GUARD(entityImmunityTicks);
+    api.entitySetImmunityTicks = FALCON_API_GUARD(entitySetImmunityTicks);
     api.entityIsAlive = FALCON_API_GUARD(entityIsAlive);
     api.entityDamage = FALCON_API_GUARD(entityDamage);
     api.entityKill = FALCON_API_GUARD(entityKill);

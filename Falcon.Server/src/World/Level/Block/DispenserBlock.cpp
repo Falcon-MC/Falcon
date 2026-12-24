@@ -147,7 +147,6 @@ void DispenserBlock::onScheduledUpdate(ServerNetworkHandler &owner, Level &level
         && ComposterBlock::addItem(owner, level, front, composted)) {
         --composted.mCount;
         inventory.setContainerItem(slot, composted.mCount <= 0 ? ItemStack::air() : std::move(composted));
-        owner.refreshContainerViewers(position);
         return;
     }
 
@@ -167,7 +166,6 @@ void DispenserBlock::onScheduledUpdate(ServerNetworkHandler &owner, Level &level
     if (targetContainer != nullptr) {
         if (!HopperBlockActor::addOne(*targetContainer, item))
             return;
-        owner.refreshContainerViewers(target);
     } else {
         _eject(owner, level, position, facing, item);
     }
@@ -177,7 +175,6 @@ void DispenserBlock::onScheduledUpdate(ServerNetworkHandler &owner, Level &level
     if (remaining.mCount <= 0)
         remaining = ItemStack::air();
     inventory.setContainerItem(slot, std::move(remaining));
-    owner.refreshContainerViewers(position);
 }
 
 // a block item goes to its block, any other to its item;
@@ -234,7 +231,6 @@ void DispenseSource::removeOne() const {
     if (remaining.mCount <= 0)
         remaining = ItemStack::air();
     mContainer.setContainerItem(mSlot, std::move(remaining));
-    mOwner.refreshContainerViewers(mBlockPosition);
 }
 
 void DispenserBlock::_eject(ServerNetworkHandler &owner, Level &level, const Vector3i &position, int facing,

@@ -11,6 +11,7 @@
 #include "World/Actor/Component/AttributesComponent.h"
 #include "World/Actor/Component/DimensionTypeComponent.h"
 #include "World/Actor/Component/FallDistanceComponent.h"
+#include "World/Actor/Component/GameEventMovementTrackingComponent.h"
 #include "World/Actor/Component/MobBodyRotationComponent.h"
 #include "World/Actor/Component/MobEffectsComponent.h"
 #include "World/Actor/Component/MobHurtTimeComponent.h"
@@ -23,7 +24,6 @@
 #include "Core/Math/Vector3f.h"
 #include "Core/NBT/Tag.h"
 #include "World/Level/Dimension/Dimension.h"
-#include "World/Level/Vibration/MovementGameEvents.h"
 #include "Protocol/Types/ItemStack.h"
 
 #include <entt/entity/fwd.hpp>
@@ -322,6 +322,12 @@ public:
 
     void setHorizontalCollision(bool collision);
 
+    // the next landing is skipped: no damage, no event, nothing trampled
+    bool isImmuneToFallDamage() const;
+
+    void setImmuneToFallDamage(bool immune);
+
+    // several blocks slow the next move by their lowest factor on each axis; the fall starts again
     void makeStuckInBlock(const Vector3f &multiplier);
 
     bool takeStuckMultiplier(Vector3f &multiplier);
@@ -403,6 +409,9 @@ public:
         mHurtTimeComponent->mHurtTime = std::max(0, ticks);
     }
 
+    // the window a hit opens, unless a listener of the damage event sets another
+    static constexpr int HIT_IMMUNITY_TICKS = 10;
+
     static constexpr int SPAWN_INVULNERABILITY_TICKS = 60;
 
     bool isSpawnInvulnerable() const {
@@ -433,9 +442,8 @@ public:
 
     void setHandledBySculkCatalyst();
 
-    MovementGameEventState &getMovementGameEventState() {
-        return mMovementGameEventState;
-    }
+    // good until another actor's tracking goes away: an event posted from here can do that
+    GameEventMovementTrackingComponent &getMovementTracking();
 
     // the experience this death drops, taken: it is not dropped any more; 0 when there is none to take
     virtual int32_t takeDeathExperience(ServerNetworkHandler &owner) {
@@ -647,7 +655,6 @@ protected:
 
     void _clearSculkCatalystDeathMarker();
 
-    MovementGameEventState mMovementGameEventState;
     void _changeFood(float food);
 
     void _tickExhaustion(int difficulty);

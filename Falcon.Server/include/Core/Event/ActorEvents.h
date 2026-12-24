@@ -22,7 +22,8 @@ class ServerPlayer;
 struct MobEffectInstance;
 enum class HealCause;
 
-// a hit about to land, before shields, armor and effects; the handler may change the damage and the push
+// a hit about to land, before shields, armor and effects; the handler may change the damage, the push and the immunity
+// it leaves; the damage is 0 and stays so for a hit the mob's damage sensor lets through without its damage
 struct ActorDamageBeforeEvent : public CancellableEvent {
     Actor &mActor;
     const ActorDamageSource &mSource;
@@ -30,11 +31,13 @@ struct ActorDamageBeforeEvent : public CancellableEvent {
     // the push an attacker gives: only a source with an attacker pushes
     float &mKnockbackHorizontal;
     float &mKnockbackVertical;
+    // the ticks after the hit in which only a stronger one lands, 0 for none
+    int32_t &mImmunityTicks;
 
     ActorDamageBeforeEvent(Actor &actor, const ActorDamageSource &source, float damage, float &knockbackHorizontal,
-                           float &knockbackVertical)
+                           float &knockbackVertical, int32_t &immunityTicks)
             : mActor(actor), mSource(source), mDamage(damage), mKnockbackHorizontal(knockbackHorizontal),
-              mKnockbackVertical(knockbackVertical) {}
+              mKnockbackVertical(knockbackVertical), mImmunityTicks(immunityTicks) {}
 };
 
 // an actor just flagged dead; the drops and experience are null unless they wait for this event to drop

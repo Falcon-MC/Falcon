@@ -4,16 +4,31 @@
 
 const NetworkIdentifier INVALID_NETWORK_IDENTIFIER;
 
+namespace {
+    size_t identityHash(NetworkIdentifier::Type type, const RakNet::RakNetGUID &guid,
+                        const RakNet::SystemAddress &systemAddress, const std::string &networkID,
+                        unsigned long long connectionID) {
+        if (type == NetworkIdentifier::Type::RakNet)
+            return std::hash<unsigned long long>()(guid.g) ^ RakNet::SystemAddressHash()(systemAddress);
+        if (type == NetworkIdentifier::Type::NetherNet)
+            return std::hash<std::string>()(networkID) ^ (size_t) connectionID;
+        return RakNet::SystemAddressHash()(systemAddress);
+    }
+}
+
 NetworkIdentifier::NetworkIdentifier()
         : mGuid(RakNet::UNASSIGNED_RAKNET_GUID), mSystemAddress(RakNet::UNASSIGNED_SYSTEM_ADDRESS),
-          mConnectionID(0), mType(Type::Generic) {}
+          mConnectionID(0), mType(Type::Generic),
+          mHash(identityHash(Type::Generic, mGuid, mSystemAddress, mNetworkID, mConnectionID)) {}
 
 NetworkIdentifier::NetworkIdentifier(const RakNet::RakNetGUID &guid, const RakNet::SystemAddress &systemAddress)
-        : mGuid(guid), mSystemAddress(systemAddress), mConnectionID(0), mType(Type::RakNet) {}
+        : mGuid(guid), mSystemAddress(systemAddress), mConnectionID(0), mType(Type::RakNet),
+          mHash(identityHash(Type::RakNet, mGuid, mSystemAddress, mNetworkID, mConnectionID)) {}
 
 NetworkIdentifier::NetworkIdentifier(const std::string &networkID, unsigned long long connectionID)
         : mGuid(RakNet::UNASSIGNED_RAKNET_GUID), mSystemAddress(RakNet::UNASSIGNED_SYSTEM_ADDRESS),
-          mNetworkID(networkID), mConnectionID(connectionID), mType(Type::NetherNet) {}
+          mNetworkID(networkID), mConnectionID(connectionID), mType(Type::NetherNet),
+          mHash(identityHash(Type::NetherNet, mGuid, mSystemAddress, mNetworkID, mConnectionID)) {}
 
 std::string NetworkIdentifier::getAddress() const {
     if (mType == Type::NetherNet)
@@ -27,13 +42,7 @@ void NetworkIdentifier::setRemoteAddress(const std::string &address) {
 }
 
 size_t NetworkIdentifier::getHash() const {
-    if (mType == Type::RakNet)
-        return std::hash<unsigned long long>()(mGuid.g) ^ RakNet::SystemAddressHash()(mSystemAddress);
-
-    if (mType == Type::NetherNet)
-        return std::hash<std::string>()(mNetworkID) ^ (size_t) mConnectionID;
-
-    return RakNet::SystemAddressHash()(mSystemAddress);
+    return mHash;
 }
 
 std::string NetworkIdentifier::toString() const {

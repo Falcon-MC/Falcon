@@ -20,8 +20,11 @@
 #include "World/Level/Block/ShownBlocks.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "Core/Debug/BedrockLog.h"
+#include "Core/Threading/ThreadName.h"
+#include "Server/WorldGenMetrics.h"
 #include "Core/Threading/LiveSet.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/Types/StartGameTypes.h"
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Actor/ServerActor.h"
@@ -73,6 +76,7 @@ namespace {
         enum class State { Idle, Requested, Stopping };
 
         void run() {
+            falcon::setCurrentThreadName("Falcon-HeapTrim");
             for (;;) {
                 mState.wait(State::Idle);
                 if (mState.load() == State::Stopping)
@@ -343,6 +347,7 @@ bool Level::openStorage(const std::string &worldsDirectory) {
             mBaseGameVersion = BaseGameVersion::parse(levelDat.getString("baseGameVersion"));
             mBonusChestEnabled = levelDat.getByte("bonusChestEnabled", 0) != 0;
             mBonusChestSpawned = levelDat.getByte("bonusChestSpawned", 0) != 0;
+            mLoadedInCreative = levelDat.getByte("hasBeenLoadedInCreative", 0) != 0;
             mEducationFeaturesEnabled = levelDat.getByte("educationFeaturesEnabled", 0) != 0;
             mEducationOffer = levelDat.getInt("eduOffer", 0);
 
@@ -369,7 +374,10 @@ void Level::saveLevelDat() {
                                                       : Vector3i(0, UNSET_SPAWN_Y, 0);
     mStorage.writeLevelDat(mName, spawn.x, spawn.y, spawn.z, 0, 1, mSeed, mTime, mWorldTick, mBonusChestEnabled,
                            mBonusChestSpawned,
-                           (int64_t) (uint32_t) (mWorldStartCount - 1));
+                           (int64_t) (uint32_t) (mWorldStartCount - 1),
+                           mLoadedInCreative
+                                   || (mOwner != nullptr
+                                       && mOwner->getProperties().getGameType() == GameType::Creative));
 }
 
 bool Level::attachStorage(Level &overworld) {
@@ -585,7 +593,19 @@ std::vector<Tag> Level::loadBlockEntities(int32_t chunkX, int32_t chunkZ) {
     return mStorage.loadBlockEntities(chunkX, chunkZ);
 }
 
+void Level::finishGeneration() {
+    mPregenActive = false;
+    mPregenKeys.clear();
+    if (mChunkWorker == nullptr || !mChunkWorker->isRunning())
+        return;
+
+    mChunkWorker->discardPendingGeneration();
+    mChunkWorker->waitForSaves();
+}
+
 void Level::closeStorage() {
+    mPregenActive = false;
+    mPregenKeys.clear();
     if (mChunkWorker != nullptr) {
         mChunkWorker->discardPendingGeneration();
         mChunkWorker->stop();
@@ -762,7 +782,8 @@ LevelChunk &Level::getChunk(int32_t chunkX, int32_t chunkZ) {
                 chunk.setBlock(change.mX & 15, change.mY, change.mZ & 15, *change.mState);
         }
         if (!stored.empty()) {
-            LightSystem::computeSkyLight(chunk);
+            if (hasSkyLight())
+                LightSystem::computeHeightmap(chunk);
             LightSystem::computeBlockLight(chunk);
             mStorage.erasePendingBlockChanges(chunkX, chunkZ);
         }
@@ -993,6 +1014,8 @@ void Level::_applyGeneratedChanges(const std::vector<GeneratedBlockChange> &chan
                 continue;
         } else {
             touched.second.set((size_t) (localX * 16 + localZ));
+            if (chunk->hasSkyLight())
+                mSkyLightQueue.mBlocks.insert(LightSystem::packPosition(change.mX, change.mY, change.mZ));
         }
         addBlockLightUpdate(change.mX, change.mY, change.mZ);
     }
@@ -1004,7 +1027,8 @@ void Level::_applyGeneratedChanges(const std::vector<GeneratedBlockChange> &chan
 
         for (size_t column = 0; column < 256; ++column) {
             if (entry.second.second.test(column))
-                LightSystem::relightColumn(*entry.second.first, (int) (column / 16), (int) (column % 16));
+                LightSystem::relightColumn(*entry.second.first, (int) (column / 16), (int) (column % 16),
+                                           mSkyLightQueue);
         }
     }
 }
@@ -1204,6 +1228,150 @@ bool Level::unregisterChunkLoader(uint64_t loaderId, int32_t chunkX, int32_t chu
     mChunkLoaders.erase(entry);
     mUnloadQueue.insert(key);
     return true;
+}
+
+void Level::cancelChunkRequest(int32_t chunkX, int32_t chunkZ) {
+    const int64_t key = _packChunk(chunkX, chunkZ);
+    if (mChunkWorker == nullptr || !mChunkWorker->isRunning() || mPendingChunks.find(key) == mPendingChunks.end())
+        return;
+
+    // a ticking area or a global loader still wants it
+    if (mChunkLoaders.find(key) != mChunkLoaders.end())
+        return;
+
+    // a /pregen run wants it: it is outside every player's radius by definition
+    if (mPregenKeys.count(key) != 0)
+        return;
+
+    // another player still streams that chunk: their pending request is this one, shared in mPendingChunks
+    if (mOwner != nullptr) {
+        const int32_t radius = getViewDistance();
+        for (const auto &entry: mOwner->getPlayers()) {
+            const ServerPlayer &player = entry.second;
+            if (player.getLoginState() < ServerPlayer::LoginState::StartGameSent || !player.isIn(*this))
+                continue;
+
+            const Vector3f position = player.getPosition();
+            const int64_t playerX = (int64_t) std::floor(position.x) >> 4;
+            const int64_t playerZ = (int64_t) std::floor(position.z) >> 4;
+            const int64_t distanceX = playerX - chunkX;
+            const int64_t distanceZ = playerZ - chunkZ;
+            if (distanceX * distanceX + distanceZ * distanceZ <= (int64_t) radius * radius)
+                return;
+        }
+    }
+
+    mPendingChunks.erase(key);
+    mChunkWorker->cancelPending(chunkX, chunkZ);
+    WorldGenMetrics::addCancelledRequest();
+}
+
+bool Level::startPregen(int32_t centerChunkX, int32_t centerChunkZ, int32_t radius) {
+    if (mChunkWorker == nullptr || !mChunkWorker->isRunning())
+        return false;
+
+    mPregenCenterX = centerChunkX;
+    mPregenCenterZ = centerChunkZ;
+    mPregenRadius = std::clamp(radius, 1, 256);
+    mPregenRing = 0;
+    mPregenIndex = 0;
+    mPregenRequested = 0;
+    mPregenTotal = 1;
+    for (int32_t ring = 1; ring <= mPregenRadius; ring++)
+        mPregenTotal += (uint32_t) (8 * ring);
+    mPregenActive = true;
+    return true;
+}
+
+void Level::stopPregen() {
+    if (!mPregenActive)
+        return;
+
+    mPregenActive = false;
+    // requests in flight stay protected until cancelled here
+    for (const int64_t key: mPregenKeys) {
+        const int32_t chunkX = (int32_t) (key >> 32);
+        const int32_t chunkZ = (int32_t) (key & 0xffffffff);
+        mPendingChunks.erase(key);
+        if (mChunkWorker != nullptr)
+            mChunkWorker->cancelPending(chunkX, chunkZ);
+    }
+    mPregenKeys.clear();
+}
+
+// one ring position: side first, offset within the side second
+static void pregenPosition(int32_t ring, int32_t index, int32_t centerX, int32_t centerZ, int32_t &chunkX,
+                           int32_t &chunkZ) {
+    if (ring == 0) {
+        chunkX = centerX;
+        chunkZ = centerZ;
+        return;
+    }
+
+    const int32_t side = index / (2 * ring);
+    const int32_t offset = index % (2 * ring);
+    switch (side) {
+        case 0:
+            chunkX = centerX - ring + offset;
+            chunkZ = centerZ - ring;
+            break;
+        case 1:
+            chunkX = centerX + ring;
+            chunkZ = centerZ - ring + offset;
+            break;
+        case 2:
+            chunkX = centerX + ring - offset;
+            chunkZ = centerZ + ring;
+            break;
+        default:
+            chunkX = centerX - ring;
+            chunkZ = centerZ + ring - offset;
+            break;
+    }
+}
+
+void Level::_tickPregen() {
+    if (!mPregenActive)
+        return;
+
+    // only while nobody waits: a completed result not yet inserted, or a non-pregen request pending
+    if (!mCompletedChunks.empty() || mPendingChunks.size() != mPregenKeys.size())
+        return;
+
+    if (mChunkWorker == nullptr || !mChunkWorker->isRunning()
+        || mChunkWorker->getOutstandingGenerationCount() >= ChunkWorkerLimits::outstandingGeneration(*mGenerator) / 2)
+        return;
+
+    // half the generation credits at most, a few starts per tick
+    for (int issued = 0; issued < 16;) {
+        if (mPregenRing > mPregenRadius) {
+            mPregenActive = false;
+            return;
+        }
+
+        int32_t chunkX = 0;
+        int32_t chunkZ = 0;
+        pregenPosition(mPregenRing, mPregenIndex, mPregenCenterX, mPregenCenterZ, chunkX, chunkZ);
+        const int64_t key = _packChunk(chunkX, chunkZ);
+        if (mPendingChunks.count(key) == 0) {
+            // the workers are full: this chunk again next tick
+            const bool resident = requestChunkAsync(chunkX, chunkZ);
+            const bool requested = mPendingChunks.count(key) != 0;
+            if (!resident && !requested)
+                return;
+
+            // a resident chunk leaves no request to protect
+            if (requested)
+                mPregenKeys.insert(key);
+            issued++;
+        }
+
+        mPregenRequested++;
+        if (++mPregenIndex >= (mPregenRing == 0 ? 1 : 8 * mPregenRing)) {
+            mPregenIndex = 0;
+            mPregenRing++;
+        }
+    }
 }
 
 void Level::unregisterAllChunkLoaders(uint64_t loaderId) {
@@ -1511,8 +1679,9 @@ int Level::getSkyLightAt(int32_t x, int32_t y, int32_t z) {
     if (chunk == nullptr)
         return 0;
 
+    updateSkyLight();
     if (!chunk->hasSkyLight())
-        LightSystem::computeSkyLight(*chunk);
+        LightSystem::computeSkyLight(*this, *chunk);
 
     return chunk->getSkyLight(x & 15, y, z & 15);
 }
@@ -1531,6 +1700,10 @@ void Level::addBlockLightUpdate(int32_t x, int32_t y, int32_t z) {
 
 void Level::updateBlockLight() {
     LightSystem::updateBlockLight(*this, mBlockLightQueue);
+}
+
+void Level::updateSkyLight() {
+    LightSystem::updateSkyLight(*this, mSkyLightQueue);
 }
 
 int32_t Level::getHeightAt(int32_t x, int32_t z) {
@@ -1689,7 +1862,24 @@ bool Level::requestChunkAsync(int32_t chunkX, int32_t chunkZ) {
         parked.swap(pending->second);
     const size_t parkedCount = parked.size();
 
-    if (!mChunkWorker->requestLoad(chunkX, chunkZ, parked)) {
+    // squared chunk distance to the closest waiting player: the pop picks it before the view-distance edge
+    int32_t priority = LOAD_PRIORITY_ANY;
+    if (mOwner != nullptr) {
+        for (const auto &entry: mOwner->getPlayers()) {
+            const ServerPlayer &player = entry.second;
+            if (player.getLoginState() < ServerPlayer::LoginState::StartGameSent || !player.isIn(*this))
+                continue;
+
+            const Vector3f position = player.getPosition();
+            const int64_t distanceX = ((int64_t) std::floor(position.x) >> 4) - chunkX;
+            const int64_t distanceZ = ((int64_t) std::floor(position.z) >> 4) - chunkZ;
+            const int64_t squared = distanceX * distanceX + distanceZ * distanceZ;
+            if (squared < (int64_t) priority)
+                priority = (int32_t) squared;
+        }
+    }
+
+    if (!mChunkWorker->requestLoad(chunkX, chunkZ, parked, priority)) {
         mPendingChunks.erase(key);
         if (parkedCount != 0)
             pending->second.swap(parked);
@@ -1754,6 +1944,7 @@ size_t Level::drainCompletedChunks() {
         ChunkLoadResult &result = mCompletedChunks.front();
         const int64_t key = _packChunk(result.mX, result.mZ);
         mPendingChunks.erase(key);
+        mPregenKeys.erase(key);
 
         auto resident = mChunks.find(key);
         const bool canInsert = resident == mChunks.end();
@@ -1926,6 +2117,13 @@ bool Level::isFreeOfColliders(const AxisAlignedBB &area, const Actor *actor) {
 std::vector<AxisAlignedBB> Level::getCollisionBoxes(const AxisAlignedBB &area, const Actor *actor,
                                                     const ShownBlocks *shown) {
     std::vector<AxisAlignedBB> boxes;
+    getCollisionBoxes(area, actor, boxes, shown);
+    return boxes;
+}
+
+void Level::getCollisionBoxes(const AxisAlignedBB &area, const Actor *actor, std::vector<AxisAlignedBB> &boxes,
+                              const ShownBlocks *shown) {
+    boxes.clear();
     const BlockState *passable = nullptr;
     const BlockShape::Neighbours neighbours = [this, shown](int32_t x, int32_t y, int32_t z) {
         const BlockState *state = shown == nullptr ? nullptr : shown->find(x, y, z);
@@ -1990,7 +2188,6 @@ std::vector<AxisAlignedBB> Level::getCollisionBoxes(const AxisAlignedBB &area, c
     }
 
     appendCollidableActorBoxes(area, actor, boxes);
-    return boxes;
 }
 
 void Level::appendCollidableActorBoxes(const AxisAlignedBB &area, const Actor *actor,
@@ -2026,11 +2223,16 @@ void Level::setBlockState(int32_t x, int32_t y, int32_t z, const BlockState &sta
     }
     if (mOwner != nullptr && CustomContentRegistry::getInstance().hasNeighborListeners())
         _recordNeighborChange(x, y, z, previous, state);
-    if (mBatchLight) {
-        mBatchedLightColumns.insert(((int64_t) x << 32) | (uint32_t) z);
-        addBlockLightUpdate(x, y, z);
-    } else {
-        LightSystem::onBlockChanged(*this, x, y, z);
+    addBlockLightUpdate(x, y, z);
+    // a lamp or dust that only changes power stops as much sky light as before
+    if (BlockLightProperties::passage(BlockLightProperties::packed(previous))
+        != BlockLightProperties::passage(BlockLightProperties::packed(chunk.getBlock(x & 15, y, z & 15)))) {
+        if (chunk.hasSkyLight())
+            mSkyLightQueue.mBlocks.insert(LightSystem::packPosition(x, y, z));
+        if (mBatchLight)
+            mBatchedLightColumns.insert(((int64_t) x << 32) | (uint32_t) z);
+        else
+            LightSystem::relightColumn(chunk, x & 15, z & 15, mSkyLightQueue);
     }
     if (mBlockWatcher)
         mBlockWatcher(x, y, z);
@@ -2104,7 +2306,9 @@ void Level::scheduleFluidTick(const Vector3i &position, int64_t delay) {
 }
 
 void Level::tick() {
+    _tickPregen();
     updateBlockLight();
+    updateSkyLight();
 
     mBatchLight = true;
     mLiquidPhysics.tick(++mLiquidTick, mActiveColumnOrder);
@@ -2117,7 +2321,7 @@ void Level::_flushLightBatch() {
         const int32_t x = (int32_t) (column >> 32);
         const int32_t z = (int32_t) (column & 0xffffffff);
         if (LevelChunk *chunk = peekChunkPtr(x >> 4, z >> 4))
-            LightSystem::relightColumn(*chunk, x & 15, z & 15);
+            LightSystem::relightColumn(*chunk, x & 15, z & 15, mSkyLightQueue);
     }
     mBatchedLightColumns.clear();
 }

@@ -1,5 +1,6 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Server/ServerPaths.h"
+#include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/Components/PlacementOrientation.h"
 #include "World/Level/Block/VanillaBlocks.h"
@@ -45,6 +46,31 @@ namespace {
         bool fertilize(const Vector3i &position) {
             const BlockState state = mLevel.getBlockState(position.x, position.y, position.z);
             return VanillaBlocks::fromState(state)->onFertilized(mOwner, mLevel, position, state);
+        }
+
+        // as from a dispenser, or with the super fertilizer that never fails
+        bool feed(const Vector3i &position, bool rapid = false) {
+            const BlockState state = at(position);
+            return VanillaBlocks::fromState(state)->onFertilizedBy(mOwner, mLevel, position, state, nullptr, rapid);
+        }
+
+        BlockState at(const Vector3i &position) {
+            return mLevel.getBlockState(position.x, position.y, position.z);
+        }
+
+        int count(const std::string &name) {
+            int found = 0;
+            for (int32_t x = 0; x < 16; ++x)
+                for (int32_t y = 60; y < 90; ++y)
+                    for (int32_t z = 0; z < 16; ++z)
+                        found += mLevel.getBlockState(x, y, z).mName == name ? 1 : 0;
+            return found;
+        }
+
+        void floor(const BlockState &ground) {
+            for (int32_t x = 0; x < 16; ++x)
+                for (int32_t z = 0; z < 16; ++z)
+                    set(x, 69, z, ground);
         }
 
         int lichenFaces() {
@@ -140,6 +166,110 @@ namespace {
         arena.set(4, 70, 4, pickle);
         require(!arena.fertilize(Vector3i(4, 70, 4)), "a dead pickle took the bone meal");
     }
+
+    BlockState named(const char *identifier) {
+        const Block *block = VanillaBlocks::fromIdentifier(identifier);
+        require(block != nullptr, std::string("no block ") + identifier);
+        return block->toBlockState();
+    }
+
+    // each plant grows its own way, then keeps the bone meal once it has nothing left to grow
+    void plantsGrow() {
+        Arena arena;
+        arena.floor(named("minecraft:grass_block"));
+
+        const Vector3i cane(2, 70, 2);
+        arena.set(cane.x - 1, cane.y - 1, cane.z, named("minecraft:water"));
+        arena.set(cane.x, cane.y, cane.z, named("minecraft:reeds"));
+        require(arena.feed(cane) && arena.count("minecraft:reeds") == 3, "sugar cane did not grow to three blocks");
+        require(!arena.feed(cane), "full sugar cane took the bone meal");
+
+        const Vector3i bamboo(5, 70, 2);
+        arena.set(bamboo.x, bamboo.y, bamboo.z, named("minecraft:bamboo"));
+        int stalk = 1;
+        while (arena.feed(bamboo)) {
+            ++stalk;
+            require(arena.count("minecraft:bamboo") == stalk, "bamboo did not grow by one block");
+            require(stalk <= 16, "bamboo grew past sixteen blocks");
+        }
+        require(stalk >= 12, "bamboo stopped at " + std::to_string(stalk) + " blocks");
+
+        const Vector3i pod(8, 70, 2);
+        arena.set(pod.x, pod.y, pod.z + 1, named("minecraft:jungle_log"));
+        BlockState cocoa = named("minecraft:cocoa");
+        cocoa.mStates.putInt("direction", 0);
+        arena.set(pod.x, pod.y, pod.z, cocoa);
+        require(arena.feed(pod) && arena.feed(pod) && arena.at(pod).mStates.getInt("age", 0) == 2,
+                "cocoa did not ripen in two uses");
+        require(!arena.feed(pod), "ripe cocoa took the bone meal");
+
+        const Vector3i petals(11, 70, 2);
+        arena.set(petals.x, petals.y, petals.z, named("minecraft:pink_petals"));
+        for (int growth = 1; growth <= 3; ++growth)
+            require(arena.feed(petals) && arena.at(petals).mStates.getInt("growth", 0) == growth,
+                    "petals did not add up");
+        require(arena.feed(petals) && arena.at(petals).mStates.getInt("growth", 0) == 3,
+                "a full bed of petals did not give one more");
+
+        const Vector3i grass(2, 70, 6);
+        arena.set(grass.x, grass.y, grass.z, named("minecraft:short_grass"));
+        require(arena.feed(grass) && arena.at(grass).mName == "minecraft:tall_grass"
+                        && arena.at(Vector3i(2, 71, 6)).mStates.getByte("upper_block_bit", 0) == 1,
+                "short grass did not become tall grass");
+        require(!arena.feed(grass), "tall grass took the bone meal");
+
+        const Vector3i vine(5, 75, 6);
+        arena.set(vine.x, vine.y + 1, vine.z, named("minecraft:netherrack"));
+        arena.set(vine.x, vine.y, vine.z, named("minecraft:weeping_vines"));
+        require(arena.feed(vine) && arena.at(Vector3i(5, 74, 6)).mName == "minecraft:weeping_vines",
+                "weeping vines did not grow down");
+
+        const Vector3i leaves(8, 75, 6);
+        const Vector3i propagule(8, 74, 6);
+        arena.set(leaves.x, leaves.y, leaves.z, named("minecraft:mangrove_leaves"));
+        require(arena.feed(leaves) && arena.at(propagule).mStates.getByte("hanging", 0) == 1,
+                "mangrove leaves did not hang a propagule");
+        for (int stage = 1; stage <= 4; ++stage)
+            require(arena.feed(propagule) && arena.at(propagule).mStates.getInt("propagule_stage", 0) == stage,
+                    "a hanging propagule did not ripen");
+        require(!arena.feed(propagule), "a ripe propagule took the bone meal");
+
+        const Vector3i flower(11, 70, 10);
+        arena.set(flower.x, flower.y, flower.z, named("minecraft:allium"));
+        for (int use = 0; use < 4; ++use)
+            arena.feed(flower);
+        require(arena.count("minecraft:allium") > 1, "an allium did not spread on the grass");
+    }
+
+    // with the super fertilizer nothing is left to chance
+    void plantsBecomeTrees() {
+        struct Case {
+            const char *mPlant;
+            const char *mGround;
+            const char *mGrown;
+        };
+        const Case cases[] = {{"minecraft:red_mushroom", "minecraft:mycelium", "minecraft:red_mushroom_block"},
+                              {"minecraft:brown_mushroom", "minecraft:podzol", "minecraft:brown_mushroom_block"},
+                              {"minecraft:azalea", "minecraft:grass_block", "minecraft:oak_log"},
+                              {"minecraft:crimson_fungus", "minecraft:crimson_nylium", "minecraft:crimson_stem"}};
+        const Vector3i position(8, 70, 8);
+        for (const Case &entry: cases) {
+            Arena arena;
+            arena.floor(named(entry.mGround));
+            arena.set(position.x, position.y, position.z, named(entry.mPlant));
+            require(arena.feed(position, true) && arena.at(position).mName != entry.mPlant
+                            && arena.count(entry.mGrown) > 0,
+                    std::string(entry.mPlant) + " did not grow");
+        }
+
+        Arena arena;
+        arena.floor(named("minecraft:stone"));
+        arena.set(position.x, 69, position.z, named("minecraft:moss_block"));
+        require(arena.feed(Vector3i(position.x, 69, position.z)) && arena.count("minecraft:moss_block") > 1,
+                "moss did not spread over the stone");
+        arena.set(position.x, 70, position.z, named("minecraft:stone"));
+        require(!arena.feed(Vector3i(position.x, 69, position.z)), "covered moss took the bone meal");
+    }
 }
 
 int main() {
@@ -151,9 +281,12 @@ int main() {
     try {
         std::filesystem::create_directories(directory);
         ServerPaths::setRoot(directory);
+        EntityDefinitions::initialize();
         lichenSpreads();
         lichenBoxedIn();
         seaPickles();
+        plantsGrow();
+        plantsBecomeTrees();
         std::cout << "bone meal spread checks passed\n";
     } catch (const std::exception &error) {
         std::cout << error.what() << '\n';

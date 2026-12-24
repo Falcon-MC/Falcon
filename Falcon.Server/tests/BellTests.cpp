@@ -68,10 +68,17 @@ namespace {
             mPlayer = &player;
         }
 
-        // a bell standing on stone, facing the given direction
+        // a bell over stone, facing the given direction, with the stone its attachment needs
         Vector3i bell(int32_t x, const char *attachment, int32_t direction) {
             const Vector3i at(x, 100, 0);
             mLevel->setBlock(Vector3i(x, 99, 0), BlockState("minecraft:stone"), false);
+            // behind it, by direction: south, west, north and east bells
+            const Vector3i behind[] = {Vector3i(x, 100, -1), Vector3i(x + 1, 100, 0), Vector3i(x, 100, 1),
+                                       Vector3i(x - 1, 100, 0)};
+            if (attachment == std::string("hanging"))
+                mLevel->setBlock(Vector3i(x, 101, 0), BlockState("minecraft:stone"), false);
+            else if (attachment != std::string("standing"))
+                mLevel->setBlock(behind[direction & 3], BlockState("minecraft:stone"), false);
             BlockState state = VanillaBlocks::fromIdentifier("minecraft:bell")->toBlockState();
             state.mStates.putString("attachment", attachment);
             state.mStates.putInt("direction", direction);
@@ -136,6 +143,29 @@ namespace {
 
         const Vector3i hanging = arena.bell(24, "hanging", 1);
         require(arena.hit(hanging, 0.0f) && arena.hit(hanging, 90.0f), "a hanging bell did not always ring");
+    }
+
+    // a bell falls with what it is attached to; between two walls it keeps to the one that is left
+    void support(Arena &arena) {
+        const BlockState air("minecraft:air");
+        const Vector3i standing = arena.bell(52, "standing", 0);
+        arena.mLevel->setBlock(Vector3i(52, 99, 0), air, true);
+        require(arena.at(standing).mName == BlockNames::AIR, "a bell stayed without the block it stood on");
+
+        const Vector3i hanging = arena.bell(54, "hanging", 0);
+        arena.mLevel->setBlock(Vector3i(54, 99, 0), air, true);
+        require(arena.at(hanging).mName == BlockNames::BELL, "a hanging bell fell with the block below");
+        arena.mLevel->setBlock(Vector3i(54, 101, 0), air, true);
+        require(arena.at(hanging).mName == BlockNames::AIR, "a bell stayed without the block it hung from");
+
+        const Vector3i between = arena.bell(56, "multiple", 0);
+        arena.mLevel->setBlock(Vector3i(56, 100, 1), BlockState("minecraft:stone"), false);
+        arena.mLevel->setBlock(Vector3i(56, 100, -1), air, true);
+        const BlockState kept = arena.at(between);
+        require(kept.mStates.getString("attachment", "") == "side" && kept.mStates.getInt("direction", -1) == 2,
+                "a bell between two walls did not turn to the one that is left");
+        arena.mLevel->setBlock(Vector3i(56, 100, 1), air, true);
+        require(arena.at(between).mName == BlockNames::AIR, "a bell stayed without its last wall");
     }
 
     // a ring swings for 25 ticks
@@ -314,6 +344,7 @@ int main() {
         EntityDefinitions::initialize();
         Arena arena(directory);
         hitting(arena);
+        support(arena);
         swinging(arena);
         redstone(arena);
         projectiles(arena);

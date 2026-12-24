@@ -1,5 +1,6 @@
 #include "Core/Net/WebSocketClient.h"
 
+#include "Core/Threading/ThreadName.h"
 #include "Core/Net/NetUri.h"
 
 #include <algorithm>
@@ -251,6 +252,7 @@ bool WebSocketClient::_readFrames(std::string &buffer) {
 }
 
 void WebSocketClient::_run(std::string url, HttpsClient::Headers headers) {
+    falcon::setCurrentThreadName("Falcon-WS");
     Event failure;
     if (!_handshake(url, headers, failure)) {
         {

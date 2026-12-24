@@ -197,22 +197,31 @@ public:
         return "minecraft:food";
     }
     int32_t mNutrition = 0;
-    float mSaturation = 0.0f;
+    float mSaturationModifier = 0.0f;
     bool mCanAlwaysEat = false;
     bool mFastFood = false;
+    // as the item data names it: empty, or an item with or without its namespace
+    std::string mUsingConvertsTo;
     std::vector<FoodEffect> mEffects;
+    std::vector<int32_t> mRemovedEffects;
 
     int32_t getNutrition() const {
         return mNutrition;
     }
     float getSaturation() const {
-        return mSaturation;
+        return (float) mNutrition * mSaturationModifier * 2.0f;
     }
     float getSaturationModifier() const {
-        return mSaturation;
+        return mSaturationModifier;
+    }
+    const std::string &getUsingConvertsTo() const {
+        return mUsingConvertsTo;
     }
     const std::vector<FoodEffect> &getEffects() const {
         return mEffects;
+    }
+    const std::vector<int32_t> &getRemovedEffects() const {
+        return mRemovedEffects;
     }
     bool canAlwaysEat() const {
         return mCanAlwaysEat;
@@ -355,8 +364,12 @@ public:
         return "minecraft:projectile";
     }
     std::string mProjectileType;
+    float mMinimumCriticalPower = 0.0f;
     const std::string &getProjectileType() const {
         return mProjectileType;
+    }
+    float getMinimumCriticalPower() const {
+        return mMinimumCriticalPower;
     }
 };
 
@@ -513,8 +526,13 @@ public:
         return "minecraft:throwable";
     }
     bool mEnabled = true;
+    float mLaunchPowerScale = 1.0f;
+    float mMaxLaunchPower = 1.0f;
     bool isThrowable() const {
         return mEnabled;
+    }
+    float getLaunchPower() const {
+        return mLaunchPowerScale < mMaxLaunchPower ? mLaunchPowerScale : mMaxLaunchPower;
     }
 };
 

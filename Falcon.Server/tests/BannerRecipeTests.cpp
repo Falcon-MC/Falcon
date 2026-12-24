@@ -92,10 +92,28 @@ namespace {
 
             const std::vector<CreativeItemData> creative;
             crafted = ItemStack::air();
-            const ItemStackResponseEntry entry = ItemStackRequestHandler::execute(
-                    inventory, request, creative, mOwner.getRecipeOutputs(), mOwner.getRecipeSourceIndices(), false,
-                    false, nullptr, nullptr, &mOwner.getCodecContext(), nullptr, 0, false, nullptr, false, nullptr,
-                    nullptr, nullptr, nullptr, nullptr, &crafted);
+            ItemStackRequestContext requestContext;
+            requestContext.mInventory = &inventory;
+            requestContext.mCreativeItems = &creative;
+            requestContext.mRecipeOutputs = &mOwner.getRecipeOutputs();
+            requestContext.mRecipeSourceIndices = &mOwner.getRecipeSourceIndices();
+            requestContext.mCraftingTableOpen = false;
+            requestContext.mFurnaceOpen = false;
+            requestContext.mOpenContainer = nullptr;
+            requestContext.mOutDroppedItems = nullptr;
+            requestContext.mCodecContext = &mOwner.getCodecContext();
+            requestContext.mOutBundles = nullptr;
+            requestContext.mPlayerXpLevel = 0;
+            requestContext.mCreativeMode = false;
+            requestContext.mOutEnchantLevelsConsumed = nullptr;
+            requestContext.mAnvilOpen = false;
+            requestContext.mOutAnvilLevelsConsumed = nullptr;
+            requestContext.mOutAnvilUsed = nullptr;
+            requestContext.mCartographyMaps = nullptr;
+            requestContext.mOutCartographyLock = nullptr;
+            requestContext.mStonecutterRecipes = nullptr;
+            requestContext.mOutCraftedRecipeItem = &crafted;
+            const ItemStackResponseEntry entry = ItemStackRequestHandler::execute(requestContext, request);
             return entry.mResult == ItemStackRequestHandler::RESULT_OK;
         }
 

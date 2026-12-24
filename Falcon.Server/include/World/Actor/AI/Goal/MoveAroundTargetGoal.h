@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/Math/Vector3f.h"
 #include "World/Actor/AI/Goal/Goal.h"
 #include "World/Actor/Definition/EntityFilter.h"
 
@@ -10,7 +11,7 @@ namespace json {
     class Value;
 }
 
-// minecraft:behavior.move_around_target: the breeze walks to a spot around its target
+// minecraft:behavior.move_around_target: the breeze walks around its target, or straight to a distance of it
 class MoveAroundTargetGoal : public Goal {
 public:
     struct Settings {
@@ -30,6 +31,9 @@ public:
     void start(ServerNetworkHandler &owner, MobActor &mob) override;
 
     void stop(ServerNetworkHandler &owner, MobActor &mob) override;
+
+    // the point on the line from one spot to another that is left with that distance to go
+    static Vector3f pointBefore(const Vector3f &from, const Vector3f &to, float distance);
 
 private:
     Settings mSettings;

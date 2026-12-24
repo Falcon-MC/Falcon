@@ -2,6 +2,7 @@
 
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "Scripting/ScriptEngine.h"
+#include "World/Actor/Movement/MovementConstants.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/VanillaBlocks.h"
@@ -13,9 +14,9 @@
 
 #include <cmath>
 
+using MovementPhysics::BLOCK_CONTACT_TRIM;
+
 namespace {
-    const float PLAYER_CONTACT_WIDTH = 0.6f;
-    const float PLAYER_CONTACT_HEIGHT = 1.8f;
     const float STEP_PROBE_DEPTH = 0.01f;
 
     const Block *blockBelow(Level &level, const Vector3f &position, Vector3i &below, const BlockState *&state) {
@@ -53,7 +54,7 @@ void BlockContactSystem::tick(ServerNetworkHandler &owner, ServerPlayer &player)
     if (!player.isSpawned() || player.isDead() || player.isAwaitingDimensionAck())
         return;
 
-    touchBlocks(owner, player, ActorSize{PLAYER_CONTACT_WIDTH, PLAYER_CONTACT_HEIGHT});
+    touchBlocks(owner, player, ActorSize{player.getBodyWidth(), player.getPoseHeight()});
 }
 
 void BlockContactSystem::tick(ServerNetworkHandler &owner, ServerActor &actor) {
@@ -78,14 +79,17 @@ bool BlockContactSystem::touchInsideBlocks(ServerNetworkHandler &owner, Actor &a
     const Vector3f position = actor.getPosition();
     const float inset = size.mWidth * 0.5f;
 
-    const int32_t minX = (int32_t) std::floor(position.x - inset);
-    const int32_t maxX = (int32_t) std::floor(position.x + inset);
-    const int32_t minZ = (int32_t) std::floor(position.z - inset);
-    const int32_t maxZ = (int32_t) std::floor(position.z + inset);
-    const int32_t minY = (int32_t) std::floor(position.y);
-    const int32_t maxY = (int32_t) std::floor(position.y + size.mHeight);
+    const int32_t minX = (int32_t) std::floor(position.x - inset + BLOCK_CONTACT_TRIM);
+    const int32_t maxX = (int32_t) std::floor(position.x + inset - BLOCK_CONTACT_TRIM);
+    const int32_t minZ = (int32_t) std::floor(position.z - inset + BLOCK_CONTACT_TRIM);
+    const int32_t maxZ = (int32_t) std::floor(position.z + inset - BLOCK_CONTACT_TRIM);
+    const int32_t minY = (int32_t) std::floor(position.y + BLOCK_CONTACT_TRIM);
+    const int32_t maxY = (int32_t) std::floor(position.y + size.mHeight - BLOCK_CONTACT_TRIM);
 
-    for (int32_t x = minX; x <= maxX; ++x) {
+    const ServerPlayer *player = actor.isPlayer() ? dynamic_cast<const ServerPlayer *>(&actor) : nullptr;
+    // a spectator goes through every block, portals included
+    const bool ignoresBlocks = player != nullptr && player->isSpectator();
+    for (int32_t x = minX; !ignoresBlocks && x <= maxX; ++x) {
         for (int32_t y = minY; y <= maxY; ++y) {
             for (int32_t z = minZ; z <= maxZ; ++z) {
                 if (y < LevelChunk::MIN_Y || y > LevelChunk::MAX_Y)
@@ -105,9 +109,6 @@ bool BlockContactSystem::touchInsideBlocks(ServerNetworkHandler &owner, Actor &a
                 if (&owner.getLevelFor(actor) != &level || !actor.isAlive())
                     return false;
 
-                if (!actor.isPlayer())
-                    continue;
-                const ServerPlayer *player = dynamic_cast<const ServerPlayer *>(&actor);
                 if (player != nullptr && player->isAwaitingDimensionAck())
                     return false;
             }

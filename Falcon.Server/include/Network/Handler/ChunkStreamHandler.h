@@ -14,6 +14,7 @@
 #include <vector>
 
 class Level;
+class LevelChunk;
 class PacketCodecContext;
 class ServerNetworkHandler;
 class ServerPlayer;
@@ -79,6 +80,10 @@ public:
     // what a cached chunk packet stays valid for; main thread
     static ChunkPacketCache::Stamp chunkStamp(ServerNetworkHandler &owner, Level &level, int32_t chunkX,
                                               int32_t chunkZ);
+
+    // the biomes of a chunk alone: the client asks for its sections in SubChunkRequestPacket; main thread
+    static std::string writeChunkAnchorPacket(const LevelChunk &chunk, int32_t dimension,
+                                              const PacketCodecContext &context);
 
     // a LevelChunk packet as sent, header included; reads only its arguments: any thread
     static std::string writeChunkPacket(int32_t chunkX, int32_t chunkZ, int32_t dimension, uint32_t subChunks,

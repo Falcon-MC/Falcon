@@ -5,10 +5,10 @@
 FALCON_REGISTER_BLOCK(SaplingBlock, 280);
 
 #include "World/Level/Block/BlockIdentifier.h"
+#include "World/Level/Block/GrowthBlockManager.h"
 #include "World/Level/Block/GrowthHelpers.h"
 #include "World/Level/Block/Systems/BlockChangeSystem.h"
 #include "World/Level/Block/Systems/RandomTickSystem.h"
-#include "World/Level/LevelGen/Feature/BlockManager.h"
 #include "World/Level/LevelGen/Overworld/Feature/OverworldRulePlacer.h"
 #include "World/Level/LevelGen/Feature/Tree/BeeNestGenerator.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -67,36 +67,6 @@ namespace {
         }
         return std::nullopt;
     }
-
-    class TrackingBlockManager : public BlockManager {
-    public:
-        explicit TrackingBlockManager(Level &level) : BlockManager(level) {}
-
-        void setBlockStateAt(int32_t x, int32_t y, int32_t z, const BlockState &state) override {
-            if (!isCached(x, y, z))
-                mChanged.emplace_back(x, y, z);
-            BlockManager::setBlockStateAt(x, y, z, state);
-        }
-
-        void populateBeeNest(int32_t x, int32_t y, int32_t z, int32_t count) override {
-            mNest = Vector3i(x, y, z);
-            mBeeCount = count;
-        }
-
-        void applyBeeNest() {
-            if (mNest && getLevel().getBlockState(mNest->x, mNest->y, mNest->z).mName == "minecraft:bee_nest")
-                BlockManager::populateBeeNest(mNest->x, mNest->y, mNest->z, mBeeCount);
-        }
-
-        const std::vector<Vector3i> &getChanged() const {
-            return mChanged;
-        }
-
-    private:
-        std::vector<Vector3i> mChanged;
-        std::optional<Vector3i> mNest;
-        int32_t mBeeCount = 0;
-    };
 }
 
 bool SaplingBlock::matches(const std::string &identifier) {
@@ -112,7 +82,7 @@ namespace {
         if (feature == nullptr)
             return;
 
-        TrackingBlockManager manager(level);
+        GrowthBlockManager manager(level);
         for (int dx = 0; dx < width; ++dx) {
             for (int dz = 0; dz < width; ++dz)
                 manager.setBlockStateAt(origin.x + dx, origin.y, origin.z + dz, BlockState("minecraft:air"));

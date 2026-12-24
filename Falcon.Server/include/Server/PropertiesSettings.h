@@ -2,6 +2,7 @@
 
 #include "Network/NetworkEnums.h"
 #include "Protocol/Packets/NetworkSettingsPacket.h"
+#include "Protocol/Types/AdventureSettingData.h"
 #include "Protocol/Types/StartGameTypes.h"
 
 #include <string>
@@ -211,6 +212,8 @@ public:
 
     PlayerPermission getDefaultPlayerPermissionLevel() const;
 
+    CommandPermission getMaxOpPermissionLevel() const;
+
     bool getTexturePackRequired() const {
         return getBool("texturepack-required");
     }
@@ -250,6 +253,10 @@ public:
 
     bool getClientSideChunkGenerationEnabled() const {
         return getBool("client-side-chunk-generation-enabled");
+    }
+
+    bool getSubChunkRequestsEnabled() const {
+        return getBool("sub-chunk-requests-enabled");
     }
 
     // Comma-separated structure names, as StructureFeature registers them.

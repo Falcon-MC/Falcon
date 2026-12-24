@@ -82,7 +82,9 @@ namespace {
         MobActor &zombie = arena.spawn("minecraft:zombie", Vector3f(4.5f, 64.0f, -1.5f));
         const float vexHealth = vex.getHealth();
         const float zombieHealth = zombie.getHealth();
-        arena.ticks(30);
+        arena.ticks(6);
+        require(zombie.getHealth() == zombieHealth, "the zombie suffocated before its seventh tick in the stone");
+        arena.ticks(24);
         require(vex.getHealth() == vexHealth, "the vex suffocated inside the stone");
         require(zombie.getHealth() < zombieHealth, "the zombie inside the stone did not suffocate");
     }

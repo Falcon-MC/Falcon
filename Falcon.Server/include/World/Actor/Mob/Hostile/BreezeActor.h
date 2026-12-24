@@ -27,4 +27,7 @@ public:
     int getExperienceDrop() const override {
         return 10;
     }
+
+    // no fall hurts it: the height that would hurt another mob is only heard
+    void causeFallDamage(ServerNetworkHandler &owner, float distance) override;
 };

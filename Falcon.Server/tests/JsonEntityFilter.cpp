@@ -24,6 +24,7 @@
 #include "World/Level/LevelGen/Biome/BiomeChunkGenDataRegistry.h"
 #include "World/Level/LevelGen/Overworld/Biome/ClimateAttributes.h"
 #include "World/Level/Level.h"
+#include "World/Level/LightSystem.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Types/ItemDefinition.h"
@@ -38,7 +39,6 @@
 namespace {
     const int64_t DAY_LENGTH = Level::TICKS_PER_DAY;
     const int64_t DAYTIME_END = 12000;
-    const float MAX_LIGHT = 15.0f;
     const char *const EFFECT_COMPONENT_PREFIX = "minecraft:effect.";
 
     std::mt19937 &filterRandom() {
@@ -736,13 +736,9 @@ bool JsonEntityFilter::_testSingle(const json::Value &filter, ServerNetworkHandl
         return applyBoolean(result, value, op);
     }
 
-    if (test == "is_brightness") {
-        const int32_t blockLight = level.getBlockLightAt(position.x, position.y, position.z);
-        const int32_t skyLight = level.getSkyLightAt(position.x, position.y, position.z)
-                                 - level.getSkyLightSubtracted();
-        const float brightness = (float) std::max(blockLight, skyLight) / MAX_LIGHT;
-        return value != nullptr && compareFloats(brightness, (float) value->number(0.0), op);
-    }
+    if (test == "is_brightness")
+        return value != nullptr
+               && compareFloats(LightSystem::brightnessAt(level, position), (float) value->number(0.0), op);
 
     if (test == "is_underground")
         return applyBoolean(position.y < level.getHeightAt(position.x, position.z), value, op);
@@ -978,7 +974,20 @@ bool JsonEntityFilter::_testSingle(const json::Value &filter, ServerNetworkHandl
                             value, op);
     }
 
-    if (test == "has_trade_supply" || test == "trusts" || test == "is_leashed_to")
+    if (test == "has_trade_supply") {
+        const MobActor *mob = dynamic_cast<const MobActor *>(target);
+        return applyBoolean(mob != nullptr && mob->getEconomy().hasSupply(*mob), value, op);
+    }
+
+    if (test == "is_leashed_to") {
+        const auto holds = [](const Actor &holder, const Actor &actor) {
+            const MobActor *mob = dynamic_cast<const MobActor *>(&actor);
+            return mob != nullptr && mob->getLeash().isLeashed() && mob->getLeash().getHolderId() == holder.getUniqueId();
+        };
+        return applyBoolean(holds(*target, self) || holds(self, *target), value, op);
+    }
+
+    if (test == "trusts")
         return applyBoolean(false, value, op);
 
     return false;

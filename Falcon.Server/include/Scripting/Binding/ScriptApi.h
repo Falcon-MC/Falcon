@@ -419,8 +419,12 @@ public:
     void watchdogTerminate(const char *reason);
 
 
-    // EntityQueryOptions over spawned players and, unless playersOnly, live actors; null level: every dimension
+    // EntityQueryOptions over spawned players and, unless playersOnly, live actors and dropped items; null level:
+    // every dimension
     JSValue queryEntities(JSValueConst options, const Level *level, bool playersOnly);
+
+    // Entity.matches with the actor behind entity already known: a dropped item is slow to look up again
+    bool queryAccepts(Actor &actor, JSValueConst entity, JSValueConst options);
 
     void setPackSettings(std::vector<PackSetting> settings) {
         mPackSettings = std::move(settings);

@@ -54,6 +54,11 @@ public:
 
     bool canContinueToUse(ServerNetworkHandler &owner, MobActor &mob) override;
 
+    // a leap ends on its own, whatever else the mob would do
+    bool canBeInterrupted() const override {
+        return false;
+    }
+
     void start(ServerNetworkHandler &owner, MobActor &mob) override;
 
     void stop(ServerNetworkHandler &owner, MobActor &mob) override;

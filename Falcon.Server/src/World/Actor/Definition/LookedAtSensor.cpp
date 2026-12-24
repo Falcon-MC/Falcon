@@ -15,12 +15,22 @@
 #include <entt/entity/registry.hpp>
 
 #include <cmath>
-#include <unordered_map>
+#include <random>
 
 namespace {
     using LookedAt = EntityDefinitions::LookedAt;
     using MovementPhysics::PLAYER_EYE_HEIGHT;
     const double SIGHT_STEP = 0.25;
+    const float MOB_EYE_RATIO = 0.85f;
+    const float TICKS_PER_SECOND = 20.0f;
+    const char *const LOOKED_AT_SOUND = "stare";
+
+    int32_t cooldownTicks(const LookedAt &sensor) {
+        static std::mt19937 random{std::random_device{}()};
+        const float share = std::uniform_real_distribution<float>(0.0f, 1.0f)(random);
+        return (int32_t) ((sensor.mMinimumCooldown + (sensor.mMaximumCooldown - sensor.mMinimumCooldown) * share)
+                          * TICKS_PER_SECOND);
+    }
 
     bool canSee(Level &level, const Vector3f &eye, const Vector3f &direction, const Vector3f &point,
                 float tolerance, bool scaleByDistance) {
@@ -39,13 +49,13 @@ namespace {
         return !Explosion::isRayCollidingWithBlocks(level, eye.x, eye.y, eye.z, point.x, point.y, point.z, SIGHT_STEP);
     }
 
-    bool isLookingAt(Level &level, const MobActor &mob, const ServerPlayer &player, const LookedAt &sensor) {
-        const Vector3f &rotation = player.getRotation();
+    bool isLookingAt(Level &level, const MobActor &mob, const Actor &looker, float eyeHeight, const LookedAt &sensor) {
+        const Vector3f rotation = looker.getRotation();
         const float pitch = rotation.x * MathConstants::DEGREES_TO_RADIANS_F;
-        const float yaw = rotation.y * MathConstants::DEGREES_TO_RADIANS_F;
+        const float yaw = (looker.isPlayer() ? rotation.y : rotation.z) * MathConstants::DEGREES_TO_RADIANS_F;
         const Vector3f direction(-std::sin(yaw) * std::cos(pitch), -std::sin(pitch), std::cos(yaw) * std::cos(pitch));
-        const Vector3f feet = player.getPosition();
-        const Vector3f eye(feet.x, feet.y + PLAYER_EYE_HEIGHT, feet.z);
+        const Vector3f feet = looker.getPosition();
+        const Vector3f eye(feet.x, feet.y + eyeHeight, feet.z);
 
         const Vector3f position = mob.getPosition();
         const float height = mob.getSize().mHeight;
@@ -58,41 +68,34 @@ namespace {
         return false;
     }
 
-    ServerPlayer *findLooker(ServerNetworkHandler &owner, MobActor &mob, const LookedAt &sensor,
-                             LookedAtComponent &state) {
+    Actor *findLooker(ServerNetworkHandler &owner, MobActor &mob, const LookedAt &sensor) {
         Level &level = owner.getLevelFor(mob);
-        std::unordered_map<uint64_t, int32_t> lookTicks;
-        ServerPlayer *nearest = nullptr;
+        Actor *nearest = nullptr;
         float nearestDistance = sensor.mRadiusSquared;
-        owner.forEachPlayerNear(mob.getPosition(), sensor.mRadius, [&](ServerPlayer &player) {
-            if (!mob.canTarget(player))
+        const auto consider = [&](Actor &actor, float eyeHeight) {
+            if (!mob.canTarget(actor))
                 return;
 
-            const float distance = mob.distanceSquaredTo(player);
-            if (distance > sensor.mRadiusSquared)
+            const float distance = mob.distanceSquaredTo(actor);
+            if (distance > nearestDistance || (nearest != nullptr && distance == nearestDistance))
+                return;
+            if (sensor.mFilter != nullptr && !EntityFilter::test(*sensor.mFilter, owner, mob, &actor))
+                return;
+            if (!isLookingAt(level, mob, actor, eyeHeight, sensor))
                 return;
 
-            if (sensor.mFilter != nullptr && !EntityFilter::test(*sensor.mFilter, owner, mob, &player))
-                return;
+            nearest = &actor;
+            nearestDistance = distance;
+        };
 
-            if (!isLookingAt(level, mob, player, sensor))
-                return;
-
-            if (sensor.mMinimumTicks > 0) {
-                const auto previous = state.mLookTicks.find(player.getRuntimeId());
-                const int32_t ticks = (previous == state.mLookTicks.end() ? 0 : previous->second) + sensor.mInterval;
-                lookTicks[player.getRuntimeId()] = ticks;
-                if (ticks < sensor.mMinimumTicks)
-                    return;
-            }
-
-            if (nearest == nullptr || distance < nearestDistance) {
-                nearest = &player;
-                nearestDistance = distance;
-            }
-        });
-
-        state.mLookTicks.swap(lookTicks);
+        owner.forEachPlayerNear(mob.getPosition(), sensor.mRadius,
+                                [&](ServerPlayer &player) { consider(player, PLAYER_EYE_HEIGHT); });
+        if (!sensor.mPlayersOnly) {
+            owner.forEachActorNear(mob.getPosition(), sensor.mRadius, [&](ServerActor &actor) {
+                if (actor.hasKind<MobFlagComponent>())
+                    consider(actor, actor.getSize().mHeight * MOB_EYE_RATIO);
+            });
+        }
         return nearest;
     }
 }
@@ -111,33 +114,31 @@ void LookedAtSensor::tick(ServerNetworkHandler &owner, MobActor &mob) {
         current->mSource = source->mJson;
     }
 
-    const int64_t now = owner.getCurrentTick();
-    if (now < current->mNextScanTick)
+    if (current->mCooldown > 0) {
+        --current->mCooldown;
         return;
-
-    const auto &sensor = *std::get<std::shared_ptr<const LookedAt>>(source->mFields);
-    current->mNextScanTick = now + sensor.mInterval;
-    if (current->mStopped) {
-        if (mob.getTarget(owner) != nullptr)
-            return;
-        current->mStopped = false;
     }
 
-    ServerPlayer *looker = findLooker(owner, mob, sensor, *current);
+    const auto &sensor = *std::get<std::shared_ptr<const LookedAt>>(source->mFields);
+    const bool hasTarget = mob.getTarget(owner) != nullptr;
+    if (hasTarget && sensor.mSetTarget == LookedAt::SetTarget::OnceAndStop)
+        return;
+
+    const Actor *looker = findLooker(owner, mob, sensor);
     if (looker == nullptr) {
+        current->mLookTicks = 0;
         EntityEvents::fireTrigger(owner, mob, sensor.mNotLookedAtEvent);
         return;
     }
+    if (current->mLookTicks < sensor.mMinimumTicks && ++current->mLookTicks < sensor.mMinimumTicks)
+        return;
 
-    if (sensor.mSetTarget != LookedAt::SetTarget::Never) {
-        if (mob.getTarget(owner) == nullptr)
-            mob.setTarget(owner, looker->getRuntimeId());
-
-        // targeting can transfer the mob and move the sensor state to another registry
-        auto *state = mob._entity().try_get<LookedAtComponent>();
-        if (state != nullptr && state->mSource == source->mJson)
-            state->mStopped = sensor.mSetTarget == LookedAt::SetTarget::OnceAndStop;
-    }
-
-    EntityEvents::fireTrigger(owner, mob, sensor.mLookedAtEvent, looker);
+    // before the callbacks: targeting can move the mob, and this state with it, to another registry
+    current->mLookTicks = 0;
+    current->mCooldown = cooldownTicks(sensor);
+    if (!hasTarget && sensor.mSetTarget != LookedAt::SetTarget::Never)
+        mob.setTarget(owner, looker->getRuntimeId());
+    // the event knows no other actor
+    EntityEvents::fireTrigger(owner, mob, sensor.mLookedAtEvent);
+    mob.playDefinitionSound(owner, LOOKED_AT_SOUND);
 }

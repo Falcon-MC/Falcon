@@ -214,26 +214,6 @@ namespace {
         }
         return rule;
     }
-
-    DespawnRule readDespawn(const json::Value &component) {
-        DespawnRule rule;
-        if (const json::Value *distance = component.get("despawn_from_distance")) {
-            rule.mFromDistance = true;
-            if (const json::Value *minimum = distance->get("min_distance"))
-                rule.mMinDistance = (float) minimum->number(rule.mMinDistance);
-            if (const json::Value *maximum = distance->get("max_distance"))
-                rule.mMaxDistance = (float) maximum->number(rule.mMaxDistance);
-        }
-        if (const json::Value *chance = component.get("despawn_from_chance"))
-            rule.mFromChance = chance->boolean(true);
-        if (const json::Value *chance = component.get("min_range_random_chance"))
-            rule.mRandomChance = std::max(1, chance->integer(rule.mRandomChance));
-        if (const json::Value *inactivity = component.get("despawn_from_inactivity"))
-            rule.mFromInactivity = inactivity->boolean(true);
-        if (const json::Value *timer = component.get("min_range_inactivity_timer"))
-            rule.mInactivitySeconds = std::max(0, timer->integer(rule.mInactivitySeconds));
-        return rule;
-    }
 }
 
 std::vector<SpawnRule> &SpawnRules::_rules() {
@@ -266,15 +246,9 @@ std::unordered_map<std::string, std::string> &SpawnRules::_populations() {
     return populations;
 }
 
-std::unordered_map<std::string, DespawnRule> &SpawnRules::_despawnRules() {
-    static std::unordered_map<std::string, DespawnRule> despawnRules;
-    return despawnRules;
-}
-
 void SpawnRules::initialize() {
     _rules().clear();
     _populations().clear();
-    _despawnRules().clear();
     _netherBalanceOverrides().clear();
     _packIdentifiers().clear();
     _netherBalanceStale() = true;
@@ -297,17 +271,7 @@ void SpawnRules::initialize() {
             _netherBalanceOverrides().push_back(readRule(identifier, *balance->mObject.at(identifier)));
     }
 
-    const std::unique_ptr<json::Value> despawns = json::parse(FalconSpawnData::kEntityDespawnJson);
-    if (despawns != nullptr && despawns->isObject()) {
-        for (const std::string &identifier: despawns->mKeys) {
-            const json::Value &component = *despawns->mObject.at(identifier);
-            if (component.get("despawn_from_distance") != nullptr)
-                _despawnRules()[identifier] = readDespawn(component);
-        }
-    }
-
-    LOG_INFO(LogAreaID::Server, "Loaded %zu spawn rules and %zu despawn rules", _rules().size(),
-             _despawnRules().size());
+    LOG_INFO(LogAreaID::Server, "Loaded %zu spawn rules", _rules().size());
 }
 
 void SpawnRules::addPack(const std::string &packRoot) {
@@ -398,9 +362,4 @@ const std::string &SpawnRules::getPopulation(const std::string &identifier) {
     static const std::string none;
     const auto found = _populations().find(identifier);
     return found == _populations().end() ? none : found->second;
-}
-
-const DespawnRule *SpawnRules::getDespawnRule(const std::string &identifier) {
-    const auto found = _despawnRules().find(identifier);
-    return found == _despawnRules().end() ? nullptr : &found->second;
 }

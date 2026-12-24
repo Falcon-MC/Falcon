@@ -10,6 +10,10 @@ public:
 
     float getContactDamage() const override;
 
+    bool idlesFasterInLight() const override {
+        return false;
+    }
+
     float getJumpPower() const override {
         return AbstractSlimeActor::getJumpPower() + (float) getSizeVariant() * SIZE_JUMP_BONUS;
     }

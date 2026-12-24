@@ -2,10 +2,13 @@
 
 #include "World/Level/Block/Block.h"
 #include "World/Level/Block/BlockData.h"
+#include "World/Level/Block/BlockMaterial.h"
+#include "World/Level/Block/BlockShape.h"
 #include "World/Level/Block/FenceBlock.h"
 #include "World/Level/Block/WallBlock.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Block/Components/PlacementOrientation.h"
+#include "World/Level/Level.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/DecorationSupport.h"
 
 namespace {
@@ -56,5 +59,17 @@ namespace BlockSupport {
 
     bool isSolidOrCauldron(const BlockState &support) {
         return isSolid(support) || support.mName == "minecraft:cauldron";
+    }
+
+    // the material flag signs, banners and cakes ask for; the shape speaks for the blocks of a pack
+    bool canHold(const BlockState &support) {
+        return (BlockMaterial::flagsOf(support) & BlockMaterial::FLAG_SUPPORTS_CAKE) != 0
+               || !BlockShape::getRelativeShape(support).isEmpty();
+    }
+
+    bool isHeldFrom(Level &level, const Vector3i &position, int side) {
+        const Vector3i at = PlacementOrientation::relativePosition(position, side);
+        const BlockState *support = level.peekBlockPtr(at.x, at.y, at.z);
+        return support == nullptr || canHold(*support);
     }
 }

@@ -1,35 +1,28 @@
 #pragma once
 
-#include "Core/Json/Json.h"
-
-#include <cstdint>
+#include "World/Actor/Definition/EntityDefinitions.h"
 
 class Actor;
 class MobActor;
 class ServerNetworkHandler;
 
+// minecraft:angry: how long the mob stays angry at its target, and the others it calls against it
 class MobAnger {
 public:
-    void tick(ServerNetworkHandler &owner, MobActor &mob);
+    static void tick(ServerNetworkHandler &owner, MobActor &mob);
 
-    void onHurt(ServerNetworkHandler &owner, MobActor &mob, Actor *attacker);
-
-    void onAttack(ServerNetworkHandler &owner, MobActor &mob, Actor &victim);
+    // a strike or a shot of its own makes the mob angry for the whole duration again
+    static void restart(MobActor &mob);
 
 private:
-    bool _keepsTarget(ServerNetworkHandler &owner, MobActor &mob, const json::Value &component) const;
+    // ally: whoever would go for the target, the mob itself or a mob it calls
+    static bool _isWorthIt(ServerNetworkHandler &owner, const EntityDefinitions::Angry &angry, const MobActor &mob,
+                           const MobActor &ally, const Actor *target);
 
-    void _start(ServerNetworkHandler &owner, MobActor &mob, const json::Value &component);
+    // the target as it is, even one the mob can no longer go for: that calms it
+    static Actor *_targetOf(ServerNetworkHandler &owner, const MobActor &mob);
 
-    void _calm(ServerNetworkHandler &owner, MobActor &mob, const json::Value &component);
+    static void _calm(ServerNetworkHandler &owner, MobActor &mob, const EntityDefinitions::Angry &angry);
 
-    void _broadcast(ServerNetworkHandler &owner, MobActor &mob, const json::Value &component, const Actor &target);
-
-    void _resetDuration(const json::Value &component);
-
-    void _resetSound(const json::Value &component);
-
-    const json::Value *mComponent = nullptr;
-    int32_t mTicks = 0;
-    int32_t mSoundTicks = 0;
+    static void _broadcast(ServerNetworkHandler &owner, MobActor &mob, const EntityDefinitions::Angry &angry);
 };

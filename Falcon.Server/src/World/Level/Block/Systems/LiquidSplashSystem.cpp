@@ -16,7 +16,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <vector>
 
 namespace {
     const float LOUDNESS = 0.2f;
@@ -42,19 +41,11 @@ namespace {
         return vehicle != nullptr && vehicle->hasKind<BoatFlagComponent>();
     }
 
-    bool carriesPlayer(ServerNetworkHandler &owner, const Actor &actor) {
-        const std::vector<int64_t> &passengers = actor.getPassengers();
-        return std::any_of(passengers.begin(), passengers.end(), [&](int64_t id) {
-            const Actor *passenger = RideSystem::resolve(owner, id);
-            return passenger != nullptr && passenger->isPlayer();
-        });
-    }
-
     float splashVolume(ServerNetworkHandler &owner, const Actor &actor) {
         const Vector3f motion = actor.getMotion();
         const float speed = std::sqrt(motion.x * motion.x * SIDEWAYS_SHARE + motion.y * motion.y
                                       + motion.z * motion.z * SIDEWAYS_SHARE);
-        return std::min(1.0f, speed * (carriesPlayer(owner, actor) ? RIDDEN_LOUDNESS : LOUDNESS));
+        return std::min(1.0f, speed * (RideSystem::carriesPlayer(owner, actor) ? RIDDEN_LOUDNESS : LOUDNESS));
     }
 }
 

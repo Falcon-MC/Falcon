@@ -1,5 +1,7 @@
 #include "World/Level/Block/DoublePlantBlock.h"
 
+#include "Core/Math/VectorMath.h"
+#include "Network/Handler/ItemActorHandler.h"
 #include "World/Level/Block/BlockClassRegistry.h"
 #include "World/Level/Block/BlockIdentifier.h"
 #include "World/Level/Block/DoubleBlock.h"
@@ -33,6 +35,10 @@ bool DoublePlantBlock::matches(const std::string &identifier) {
     return BlockIdentifier::equalsAny(identifier, {"minecraft:tall_grass", "minecraft:large_fern",
                                                    "minecraft:sunflower", "minecraft:lilac", "minecraft:rose_bush",
                                                    "minecraft:peony", "minecraft:pitcher_plant"});
+}
+
+bool DoublePlantBlock::canBeReplaced(const BlockState &state) const {
+    return BlockIdentifier::equalsAny(state.mName, {"minecraft:tall_grass", "minecraft:large_fern"});
 }
 
 bool DoublePlantBlock::canPlaceAt(Level &level, const Vector3i &position, int blockFace) const {
@@ -76,4 +82,15 @@ std::vector<BlockPlacementEntry> DoublePlantBlock::getPlacementBlocks(Level &lev
 std::vector<Vector3i> DoublePlantBlock::getAffectedBlocks(Level &level, const Vector3i &position,
                                                           const BlockState &state) const {
     return DoubleBlock::otherHalf(level, position, state);
+}
+
+bool DoublePlantBlock::onFertilizedBy(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                      const BlockState &state, ServerPlayer *player, bool rapid) const {
+    (void) player;
+    (void) rapid;
+    if (canBeReplaced(state))
+        return false;
+    owner.dropItem(level, VectorMath::centerOf(position), owner.createItemStack(state.mName, 1),
+                   ItemActorHandler::randomDropMotion(), ItemActorHandler::DROP_PICKUP_DELAY);
+    return true;
 }

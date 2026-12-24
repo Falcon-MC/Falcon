@@ -24,5 +24,6 @@ public:
 
     Vector3i mBlockPosition;
     bool mAddUserData;
-    int32_t mHotbarSlot;
+    // how many hotbar slots the client shows
+    int32_t mMaxSlots;
 };

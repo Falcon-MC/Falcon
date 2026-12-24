@@ -2,7 +2,9 @@
 
 #include "World/Level/Block/BlockClassRegistry.h"
 #include "World/Level/Block/BlockData.h"
+#include "World/Level/Block/BlockSupport.h"
 #include "World/Level/Block/WaterBlock.h"
+#include "World/Level/Block/Components/PlacementOrientation.h"
 #include "World/Level/Block/Systems/BlockChangeSystem.h"
 #include "World/Level/Block/Systems/CopperSystem.h"
 #include "World/Level/Block/Systems/RandomTickSystem.h"
@@ -42,6 +44,8 @@ bool CoralBlock::isLiveCoralBlock(const std::string &identifier) {
 }
 
 bool CoralBlock::matches(const std::string &identifier) {
+    if (endsWith(identifier, "_coral"))
+        return true;
     return isLiveCoral(identifier) && !endsWith(identifier, "_coral_fan") && !endsWith(identifier, "_coral_wall_fan");
 }
 
@@ -107,6 +111,10 @@ void CoralBlock::onNeighbourChanged(ServerNetworkHandler &owner, Level &level, c
                                     const BlockState &state) const {
     Block::onNeighbourChanged(owner, level, position, state);
 
-    if (level.getBlockState(position.x, position.y, position.z).mName == state.mName)
+    if (isLiveCoral(state.mName) && level.getBlockState(position.x, position.y, position.z).mName == state.mName)
         scheduleDeathCheck(level, position);
+}
+
+bool CoralBlock::canSurvive(Level &level, const Vector3i &position, const BlockState &state) const {
+    return isCoralBlock(state.mName) || BlockSupport::isHeldFrom(level, position, PlacementOrientation::FACE_DOWN);
 }

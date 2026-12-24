@@ -8,6 +8,9 @@ public:
 
     static bool matches(const std::string &identifier);
 
+    bool onFertilizedBy(ServerNetworkHandler &owner, Level &level, const Vector3i &position, const BlockState &state,
+                        ServerPlayer *player, bool rapid) const override;
+
     void onRandomTick(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                       const BlockState &state) const override;
 
@@ -17,4 +20,7 @@ public:
 
     void onNeighbourChanged(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                             const BlockState &state) const override;
+
+private:
+    static bool grow(Level &level, const Vector3i &position, ServerPlayer *player);
 };

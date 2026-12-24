@@ -7,6 +7,7 @@
 #include "World/Actor/Component/ElytraFlightTimeTicksComponent.h"
 #include "World/Actor/Component/FallFlyTicksComponent.h"
 #include "World/Actor/Component/GainedRaidOmenAtPositionComponent.h"
+#include "World/Actor/Component/JumpRidingScaleComponent.h"
 #include "World/Actor/Component/MovementEffectsComponent.h"
 #include "World/Actor/Component/PlayerFlagComponents.h"
 #include "World/Actor/Component/ScanForDolphinTimerComponent.h"
@@ -22,6 +23,7 @@
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/EntityEvents.h"
 #include "World/Actor/Definition/KnockbackRules.h"
+#include "World/Actor/Misc/ArmorStandActor.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Mob/Neutral/PufferfishActor.h"
 #include "World/Actor/Player/ArmorProtection.h"
@@ -192,6 +194,16 @@ namespace {
         owner.sendToActorViewers(actor, packet, true);
     }
 
+    ActorDamageSource meleeSourceOf(ServerPlayer &attacker, const Actor &victim, const Item *weapon) {
+        const char *cause = weapon == nullptr ? nullptr : weapon->getAttackCause(attacker);
+        ActorDamageSource source = ActorDamageSource::attack(
+                cause == nullptr ? "death.attack.player" : DamageCause::findDeathMessageKey(cause), victim.getName(),
+                attacker, attacker.getName(), attacker.getPosition());
+        if (cause != nullptr)
+            source.withCause(cause);
+        return source;
+    }
+
     // sprinting pushes as one level of the enchantment would
     float knockbackLevelOf(const ServerPlayer &attacker, const ItemStack &weapon) {
         return KNOCKBACK_PER_ENCHANTMENT_LEVEL * (float) ItemEnchantments::getLevel(weapon, EnchantmentIds::KNOCKBACK)
@@ -235,13 +247,19 @@ DepenetrationComponent &ServerPlayer::getCollisionRecovery() {
     return _entity().get_or_emplace<DepenetrationComponent>();
 }
 
+JumpRidingScaleComponent &ServerPlayer::getJumpRidingScale() {
+    return _entity().get_or_emplace<JumpRidingScaleComponent>();
+}
+
 float ServerPlayer::getBodyHeight() const {
-    if (!hasScaleOverride())
-        return MovementPhysics::PLAYER_HEIGHT;
-    if (getFlags().get(ActorFlag::Swimming) || getFlags().get(ActorFlag::Gliding)
-        || getFlags().get(ActorFlag::Crawling))
+    return hasScaleOverride() ? getPoseHeight() : MovementPhysics::PLAYER_HEIGHT;
+}
+
+float ServerPlayer::getPoseHeight() const {
+    const ActorFlags &flags = getFlags();
+    if (flags.get(ActorFlag::Swimming) || flags.get(ActorFlag::Gliding) || flags.get(ActorFlag::Crawling))
         return MovementPhysics::PLAYER_CRAWLING_HEIGHT * getScale();
-    if (getFlags().get(ActorFlag::Sneaking))
+    if (flags.get(ActorFlag::Sneaking))
         return MovementPhysics::PLAYER_SNEAKING_HEIGHT * getScale();
     return MovementPhysics::PLAYER_HEIGHT * getScale();
 }
@@ -338,6 +356,7 @@ void ServerPlayer::_copyComponentsTo(entt::handle destination) const {
     destination.emplace<ExhaustionComponent>(*mExhaustionCosts);
     destination.emplace<ItemInUseComponent>(*mItemInUse);
     destination.emplace<ActorItemCooldownsComponent>(*mCooldowns);
+    destination.emplace<InsomniaComponent>(*mInsomnia);
     destination.emplace<SleepCounterComponent>(*mSleepCounter);
     destination.emplace<FogCommandComponent>(*mFog);
     destination.emplace<UnlockedRecipesServerComponent>(*mUnlockedRecipes);
@@ -368,6 +387,7 @@ void ServerPlayer::_bindComponents() noexcept {
     mExhaustionCosts = &entity.get<ExhaustionComponent>();
     mItemInUse = &entity.get<ItemInUseComponent>();
     mCooldowns = &entity.get<ActorItemCooldownsComponent>();
+    mInsomnia = &entity.get<InsomniaComponent>();
     mSleepCounter = &entity.get<SleepCounterComponent>();
     mFog = &entity.get<FogCommandComponent>();
     mUnlockedRecipes = &entity.get<UnlockedRecipesServerComponent>();
@@ -392,6 +412,7 @@ ServerPlayer::ServerPlayer(const NetworkIdentifier &id, uint64_t runtimeId, Pack
     entity.emplace<ExhaustionComponent>(mDefinition.getExhaustionCosts());
     entity.emplace<ItemInUseComponent>();
     entity.emplace<ActorItemCooldownsComponent>();
+    entity.emplace<InsomniaComponent>();
     entity.emplace<SleepCounterComponent>();
     entity.emplace<FogCommandComponent>();
     entity.emplace<UnlockedRecipesServerComponent>();
@@ -561,6 +582,17 @@ void ServerPlayer::_reportAttackSwing(ServerNetworkHandler &owner) {
     owner.getScriptEngine().onPlayerSwingStart(*this, "Attack");
 }
 
+namespace {
+    // the thump of a hit, or the lighter one of a hit that does nothing; the game only knows both for a player
+    void playAttackSound(ServerNetworkHandler &owner, const Actor &target, float targetHeight, bool landed) {
+        Vector3f middle = target.getPosition();
+        middle.y += targetHeight / 2.0f;
+        owner.playLevelSound(owner.getLevelFor(target),
+                             landed ? LevelSoundEvent::ATTACK_STRONG : LevelSoundEvent::ATTACK_NODAMAGE, middle,
+                             "minecraft:player");
+    }
+}
+
 bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRuntimeId, bool checkReach) {
     ActorEventPacket swing;
     swing.mRuntimeActorId = getRuntimeId();
@@ -628,11 +660,14 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
             const bool magic = target.getMeleeEnchantmentBonus(weapon) > 0.0f;
             const float healthBefore = target.getHealth();
             const float armorEfficiency = weaponType == nullptr ? 1.0f : weaponType->getArmorEfficiency(weapon);
-            owner.damageActor(
+            const bool landed = owner.damageActor(
                     target, attackDamage,
-                    ActorDamageSource::attack("death.attack.player", target.getName(), *this, getName(), getPosition())
+                    meleeSourceOf(*this, target, weaponType)
                             .withArmorEfficiency(armorEfficiency)
                             .withKnockbackLevel(knockbackLevelOf(*this, weapon)));
+            // an armor stand has its own
+            if (dynamic_cast<const ArmorStandActor *>(&target) == nullptr)
+                playAttackSound(owner, target, size.mHeight, landed);
             const bool hurt = target.getHealth() < healthBefore;
             if (hurt)
                 exhaust(mExhaustionCosts->mAttack);
@@ -642,7 +677,7 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
                 broadcastAnimation(owner, target, AnimatePacket::Action::MagicCriticalHit);
             if (target.isAlive())
                 target.onMeleeEnchantmentHit(weapon);
-            if (weaponType != nullptr)
+            if (weaponType != nullptr && landed)
                 weaponType->onPostAttack(owner, *this, target, attackDamage, weapon);
 
             const int32_t weaponWear = weaponType != nullptr && !weaponType->wearsOnAttack()                 ? 0
@@ -694,12 +729,14 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
 
     const float effectiveDamage = victim->getNoDamageTicks() > 0 ? damage - victim->getLastDamageAmount() : damage;
     const float armorEfficiency = heldType == nullptr ? 1.0f : heldType->getArmorEfficiency(held);
-    const ActorDamageSource source = ActorDamageSource::attack("death.attack.player", victim->getName(), *this,
-                                                               getName(), getPosition())
+    const ActorDamageSource source = meleeSourceOf(*this, *victim, heldType)
                                              .withArmorEfficiency(armorEfficiency)
                                              .withKnockbackLevel(knockbackLevelOf(*this, held));
 
     const DamageResult result = owner.hurt(*victim, damage, source);
+    // a shield that stops the hit makes its own sound
+    if (result != DamageResult::Blocked)
+        playAttackSound(owner, *victim, victim->getBodyHeight(), result != DamageResult::Ignored);
     if (result == DamageResult::Ignored)
         return false;
 
@@ -1307,7 +1344,7 @@ Tag ServerPlayer::saveNbt(const std::string &levelName) const {
     data.putString(TAG_LEVEL, levelName);
     data.putInt("DimensionId", Dimension::toId(getDimension()));
     data.putInt(TAG_GAME_MODE, getGameType());
-    data.putInt(TAG_TIME_SINCE_REST, mTimeSinceRest);
+    data.putInt(TAG_TIME_SINCE_REST, mInsomnia->mTicks);
     data.putBool("HasSeenCredits", mSeenEndCredits);
     data.putLong(TAG_FIRST_PLAYED, mFirstPlayed == 0 ? currentTimeMillis() : mFirstPlayed);
     data.putLong(TAG_LAST_PLAYED, currentTimeMillis());
@@ -1436,7 +1473,7 @@ void ServerPlayer::loadNbt(const Tag &data, const PacketCodecContext &context) {
     getAttributes().set("minecraft:health", storedHealth);
     setAirSupply(std::clamp(data.getInt(TAG_AIR, MAX_AIR_SUPPLY), -20, MAX_AIR_SUPPLY));
     setGameType(data.getInt(TAG_GAME_MODE, getGameType()));
-    mTimeSinceRest = data.getInt(TAG_TIME_SINCE_REST, mTimeSinceRest);
+    mInsomnia->mTicks = data.getInt(TAG_TIME_SINCE_REST, mInsomnia->mTicks);
     mSeenEndCredits = data.getBool("HasSeenCredits");
     mFirstPlayed = data.getLong(TAG_FIRST_PLAYED, 0);
 

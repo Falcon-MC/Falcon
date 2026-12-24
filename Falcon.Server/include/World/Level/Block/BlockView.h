@@ -37,6 +37,8 @@ public:
 
     std::vector<AxisAlignedBB> getCollisionBoxes(const AxisAlignedBB &area, const Actor *actor = nullptr) const;
 
+    void getCollisionBoxes(const AxisAlignedBB &area, const Actor *actor, std::vector<AxisAlignedBB> &out) const;
+
     LiquidInfo getLiquidInfo(int32_t x, int32_t y, int32_t z) const;
 
     Vector3f getLiquidFlowVector(const Vector3i &position) const;
