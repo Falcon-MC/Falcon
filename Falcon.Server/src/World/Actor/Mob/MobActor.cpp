@@ -5,6 +5,7 @@
 
 #include "Core/Color/DyeColor.h"
 #include "Core/Math/AxisAlignedBB.h"
+#include "Core/Math/VectorMath.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "World/Actor/AI/Control/BodyControl.h"
 #include "World/Actor/AI/Goal/BehaviorGoals.h"
@@ -3438,16 +3439,24 @@ void MobActor::_tickGoalSelector(ServerNetworkHandler &owner) {
 }
 
 void MobActor::tickControls(ServerNetworkHandler &owner) {
-    _tickBodyControl(getMoveControl(), getLookControl());
+    BodyControl::faceMove(*this, getMoveControl());
     getMoveControl().tick(owner, *this, getJumpControl());
     getJumpControl().tick(owner, *this);
     getLookControl().tick(*this);
+    _tickBodyControl();
     _syncMoveControl(owner, getMoveControl());
 }
 
-void MobActor::_tickBodyControl(const MoveControl &moveControl, const LookControl &lookControl) {
-    if (!getFlags().get(ActorFlag::BodyRotationBlocked))
-        mBodyControl->mBodyControl.tick(*this, moveControl, lookControl);
+void MobActor::_tickBodyControl() {
+    if (hasBodyControl())
+        mBodyControl->mBodyControl.tick(*this);
+
+    // the game brings every mob's angles back to [-180, 180) here
+    const Vector3f rotation = getRotation();
+    const float body = VectorMath::wrapDegrees(getBodyRotation());
+    setRotation(Vector3f(VectorMath::wrapDegrees(rotation.x), VectorMath::wrapDegrees(rotation.y),
+                         VectorMath::wrapDegrees(rotation.z)));
+    setBodyRotation(body);
 }
 
 void MobActor::_syncMoveControl(ServerNetworkHandler &owner, const MoveControl &moveControl) {

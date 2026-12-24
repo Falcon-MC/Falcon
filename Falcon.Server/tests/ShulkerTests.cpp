@@ -109,7 +109,8 @@ namespace {
         const Vector3f position = shulker.getPosition();
         require(position.x == 20.5f && position.y == 100.0f && position.z == 20.5f,
                 "the shulker is not centred on its block's floor");
-        require(std::abs(shulker.getRotation().y - 180.0f) < 0.01f, "a new shulker does not face south");
+        // 180 or -180: the angles of a mob are kept in [-180, 180)
+        require(std::abs(std::abs(shulker.getRotation().y) - 180.0f) < 0.01f, "a new shulker does not face south");
         arena.clear(shulker);
     }
 
