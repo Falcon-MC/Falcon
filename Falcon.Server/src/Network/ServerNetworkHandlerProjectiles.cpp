@@ -80,8 +80,10 @@ namespace {
             return boxOf(player->getPosition(), player->getBodyWidth(), player->getBodyHeight());
         if (actor.hasKind<PaintingFlagComponent>())
             return static_cast<const PaintingActor &>(actor).getPaintingBounds();
-        const ActorSize size = static_cast<const ServerActor &>(actor).getSize();
-        return boxOf(actor.getPosition(), size.mWidth, size.mHeight);
+        const auto &server = static_cast<const ServerActor &>(actor);
+        const ActorSize size = server.getSize();
+        const Vector3f stretch = server.getBoxStretch();
+        return boxOf(actor.getPosition(), size.mWidth, size.mHeight).addCoord(stretch.x, stretch.y, stretch.z);
     }
 
     bool overlap(const AxisAlignedBB &a, const AxisAlignedBB &b) {

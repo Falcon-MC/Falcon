@@ -62,6 +62,11 @@ public:
     // the light the actor stands in, 0 to 1, read two thirds up its box: its feet may be inside the ground
     float getBrightness(Level &level) const;
 
+    // how far the box goes past the size on one side, along each axis: the open shell of a shulker
+    virtual Vector3f getBoxStretch() const {
+        return Vector3f();
+    }
+
     // the listener an entity carries for game events, as a block actor can
     virtual GameEventListener *getGameEventListener() {
         return nullptr;

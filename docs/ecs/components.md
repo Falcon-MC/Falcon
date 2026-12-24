@@ -823,12 +823,12 @@ Nothing in Falcon yet:
   - `MingleComponent`: villagers mingling [N]. To create.
   - `OfferFlowerTickComponent`: the ticks a golem has held a flower out, present only then: the mob that takes the flower removes it [C]. `OfferFlowerTickComponent` (`mTicks`). Same name.
   - `OnUseItemComponent`: reacts to an item used on it [N]. To create.
-  - `PeekComponent`: `minecraft:peek` [J]. To create.
+  - `PeekComponent`: `minecraft:peek`: its events, whether the shulker had a target, the ticks left of an idle look [C]. `PeekComponent`, without the events, which stay in the definition. Same name.
   - `PersistSitComponent`: flag: the mob goes on sitting once loaded [C]. `continue_sitting_on_reload` is read in the definition by `MobActor::saveNbt` and `loadNbt`. Not needed: an empty flag of the definition.
   - `PreferredPathComponent`: `minecraft:preferred_path` [J]. To create.
   - `ResetTargetRequestComponent`: per tick: drop the target; removed at the end of the tick [C]. To create.
   - `RollCounterComponent`: roll counter (panda) [N]. To create.
-  - `ShulkerPeekAmountComponent`: shulker peek [N]. To create.
+  - `ShulkerPeekAmountComponent`: how far the shell has come on its way, from 0 to 1, 0.05 a tick; the box follows it [C]. `ShulkerPeekAmountComponent`. Same name.
   - `SpawnEggInteractComponent`: flag: an egg of its kind used on it hatches a baby [C]. read in the definition by `MobActor::_trySpawnEggBaby`. Not needed: an empty flag of the definition.
   - `TimeMarkerSensorComponent`: time marker sensor [N]. To create.
   - `TrustComponent`: the players a fox trusts [C]. `TrustComponent` (`mTrustedPlayers`). Same name.
@@ -856,7 +856,7 @@ Nothing in Falcon yet:
   - `BatFlagComponent`: flag: bat; Falcon has the class [N]. To create.
   - `BeeFlagComponent`: flag: bee; Falcon has the class [N]. To create.
   - `BlazeFlagComponent`: flag: blaze; Falcon has the class [N]. To create.
-  - `BreaksFallingBlocksFlagComponent`: flag: breaks falling blocks [N]. To create.
+  - `BreaksFallingBlocksFlagComponent`: flag: a falling block that touches it breaks: boats, shulkers, armor stands [C]. `BreaksFallingBlocksFlagComponent`, read by `FallingBlock`. Same name.
   - `CamelFlagComponent`: flag: camel; Falcon has the class [N]. To create.
   - `ChickenFlagComponent`: flag: chicken; Falcon has the class [N]. To create.
   - `DolphinFlagComponent`: flag: dolphin; Falcon has the class [N]. To create.
