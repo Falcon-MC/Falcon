@@ -171,6 +171,7 @@
 #include "World/Item/CraftingRecipeTable.h"
 #include "World/Item/ItemNetworkIdTable.h"
 #include "World/Item/ItemData.h"
+#include "World/Item/ItemProperties.h"
 #include "World/Item/VanillaItems.h"
 #include "World/Item/ItemEnchantments.h"
 #include "World/Item/ChorusFruitItem.h"
@@ -3028,6 +3029,9 @@ namespace {
         PlayerInventory &inventory = player.getInventory();
         int existingSlot = -1;
         for (int index = 0; index < PlayerInventory::CONTAINER_SIZE; index++) {
+            // a slot-locked item cannot leave its slot, not even by the swap below
+            if (ItemProperties::getLockMode(inventory.getItem(index)) == ItemLockMode::LockInSlot)
+                continue;
             if (PlayerInventory::canStack(inventory.getItem(index), item)) {
                 existingSlot = index;
                 break;
@@ -3054,6 +3058,10 @@ namespace {
 
         const int slot = hotbarSlot >= 0 && hotbarSlot < PlayerInventory::HOTBAR_SIZE ? hotbarSlot
                                                                                       : inventory.getSelectedSlot();
+
+        // no locked item is clobbered, whatever its lock mode
+        if (ItemProperties::getLockMode(inventory.getItem(slot)) != ItemLockMode::None)
+            return;
 
         item.mCount = 1;
         inventory.setItem(slot, std::move(item));
