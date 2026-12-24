@@ -61,11 +61,12 @@ bool DoorInteractGoal::isDoorClosed(Level &level) const {
 }
 
 bool DoorInteractGoal::_findDoor(Level &level, MobActor &mob) {
-    if (mob.getNavigation().isDone() || !mob.getMoveControl().hasWanted())
+    const Path *path = mob.getNavigation().getPath();
+    if (path == nullptr)
         return false;
 
     const Vector3f position = mob.getPosition();
-    const Vector3f &wanted = mob.getMoveControl().getWantedPosition();
+    const Vector3f &wanted = path->current();
     const float dx = wanted.x - position.x;
     const float dz = wanted.z - position.z;
     const float lengthSquared = dx * dx + dz * dz;

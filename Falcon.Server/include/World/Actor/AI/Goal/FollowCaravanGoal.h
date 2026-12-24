@@ -11,8 +11,7 @@ class Actor;
 
 class FollowCaravanGoal : public Goal {
 public:
-    FollowCaravanGoal(float movementSpeed, float speedMultiplier, int32_t entityCount,
-                      std::shared_ptr<json::Value> filters);
+    FollowCaravanGoal(float speedMultiplier, int32_t entityCount, std::shared_ptr<json::Value> filters);
 
     static bool isInCaravan(int64_t uniqueId);
 
@@ -34,7 +33,6 @@ private:
 
     bool _isChainLeashed(ServerNetworkHandler &owner, int64_t uniqueId, int32_t depth) const;
 
-    float mMovementSpeed;
     float mBaseSpeedMultiplier;
     float mSpeedMultiplier;
     int32_t mEntityCount;

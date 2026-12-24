@@ -101,22 +101,31 @@ void PortalBlock::onActorInside(ServerNetworkHandler &owner, Actor &actor, const
     (void) position;
     (void) state;
 
-    if (actor.getPortalCooldown() > 0 || actor.getLastPortalTick() == owner.getCurrentTick())
+    if (actor.getLastPortalTick() == owner.getCurrentTick())
         return;
+
+    actor.setLastPortalTick(owner.getCurrentTick());
+    // an actor that crossed has to leave the portal first
+    if (actor.getPortalCooldown() > 0) {
+        actor.restartPortalCooldown();
+        return;
+    }
 
     // enable-nether off: the portal stays, it just leads nowhere
     Level &from = owner.getLevelFor(actor);
     if (from.getDimensionType() == DimensionType::Overworld && !owner.getWorldOf(from).hasLevel(DimensionType::Nether))
         return;
 
-    actor.setLastPortalTick(owner.getCurrentTick());
-
-    const ServerPlayer *player = dynamic_cast<const ServerPlayer *>(&actor);
-    const int32_t delay = player != nullptr && player->isCreative() ? 1 : PORTAL_DELAY_TICKS;
-    const int32_t ticks = std::min(actor.getPortalTicks() + 1, delay);
-    actor.setPortalTicks(ticks);
-    if (ticks < delay)
+    if (actor.getPortalTicks() < actor.getPortalWaitTime()) {
+        actor.setPortalTicks(actor.getPortalTicks() + 1);
         return;
+    }
+
+    // a portal takes neither a rider nor what it rides
+    if (actor.isRiding() || actor.hasPassengers()) {
+        actor.restartPortalCooldown();
+        return;
+    }
 
     Level &level = owner.getLevelFor(actor);
     const DimensionType current = level.getDimensionType();
@@ -208,8 +217,8 @@ void PortalBlock::onActorInside(ServerNetworkHandler &owner, Actor &actor, const
         arrival = Vector3f((float) landing.x + 1.0f, (float) landing.y + 1.0f, (float) landing.z + 0.5f);
     }
 
-    actor.setPortalTicks(0);
-    actor.setPortalCooldown(PORTAL_COOLDOWN_TICKS);
+    search.reset();
+    actor.restartPortalCooldown();
     owner.changeActorLevel(actor, destination, arrival, DimensionChangeCause::Portal);
 }
 

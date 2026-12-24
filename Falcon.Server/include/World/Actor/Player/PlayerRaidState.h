@@ -12,13 +12,11 @@ class ServerNetworkHandler;
 class ServerPlayer;
 class Village;
 
-// Bad Omen -> Raid Omen in a village, the raid it starts when removed, the raid boss bar; main thread only
+// the raid a removed Raid Omen starts and the raid boss bar; main thread only. Bad Omen turns into Raid Omen in the
+// player's definition
 class PlayerRaidState {
 public:
-    // only the floored position of the first application is kept
-    void onRaidOmenAdded(const Vector3i &position);
-
-    // raid asked for on the next tick (minecraft:trigger_raid)
+    // fires minecraft:trigger_raid on the next tick
     void onRaidOmenRemoved() {
         mTriggerPending = true;
     }
@@ -30,8 +28,6 @@ public:
     }
 
 private:
-    void _tickBadOmen(ServerNetworkHandler &owner, ServerPlayer &player);
-
     void _tickTrigger(ServerNetworkHandler &owner, ServerPlayer &player);
 
     void _tickBossBar(ServerNetworkHandler &owner, ServerPlayer &player);
@@ -44,8 +40,6 @@ private:
 
     std::string _getBossBarTitle() const;
 
-    bool mHasOmenPosition = false;
-    Vector3i mOmenPosition;
     bool mTriggerPending = false;
 
     std::weak_ptr<Village> mBarVillage;

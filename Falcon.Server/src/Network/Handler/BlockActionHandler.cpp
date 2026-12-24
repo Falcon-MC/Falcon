@@ -24,6 +24,7 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/Player/ExperienceValues.h"
 #include "World/Level/Block/BlockShape.h"
+#include "World/Level/Block/Systems/LiquidBlocksFetch.h"
 #include "World/Level/Block/Systems/PistonSystem.h"
 #include "World/Item/ItemData.h"
 #include "World/Item/VanillaItems.h"
@@ -187,8 +188,19 @@ namespace {
         }
     }
 
-    // situational: this tick's airborne and in-water slowdowns; without them the fastest the break can take
-    double calculateBreakSeconds(ServerPlayer &player, const BlockData *blockData, bool situational = true) {
+    bool hasEyesInWater(Level &level, const ServerPlayer &player) {
+        const ActorFlags &flags = player.getFlags();
+        return LiquidBlocksFetch::at(level, player.getPosition(),
+                                     flags.get(ActorFlag::Swimming) || flags.get(ActorFlag::Gliding)
+                                             || flags.get(ActorFlag::Crawling),
+                                     flags.get(ActorFlag::Sneaking) ? MovementPhysics::PLAYER_SNEAKING_HEIGHT
+                                                                    : MovementPhysics::PLAYER_HEIGHT,
+                                     player.getScale())
+                .eyeSubmerged;
+    }
+
+    // with a level, this tick's airborne and in-water slowdowns; without one the fastest the break can take
+    double calculateBreakSeconds(ServerPlayer &player, const BlockData *blockData, Level *level = nullptr) {
         if (blockData == nullptr) {
             return 0.05;
         }
@@ -256,7 +268,7 @@ namespace {
 
         int32_t hasteLevel = haste == nullptr ? 0 : haste->level();
         if (conduit != nullptr)
-            hasteLevel = std::max(hasteLevel, legacyEffects ? conduit->level() : 2);
+            hasteLevel = std::max(hasteLevel, conduit->level());
 
         // older clients apply both the dig-speed attribute and the separate effect bonus
         if (hasteLevel > 0) {
@@ -268,26 +280,25 @@ namespace {
             speedMultiplier *= std::pow(legacyEffects ? 0.21 : 0.3, (double) fatigue->level());
 
         seconds /= (double) speedMultiplier;
-        if (!situational)
+        if (level == nullptr)
             return seconds;
 
         // the client's rate this tick: no grace after landing
         if (player.isRiding() || (!player.isOnGround() && !player.isFlying()))
             seconds *= 5.0;
 
-        const bool inWater = player.getFlags().get(ActorFlag::Swimming);
         const bool hasAquaAffinity = ItemEnchantments::getLevel(
                                              player.getInventory().getArmor(PlayerInventory::ARMOR_HEAD),
                                              EnchantmentIds::AQUA_AFFINITY)
                                      > 0;
-        if (inWater && !hasAquaAffinity)
-            seconds *= conduit != nullptr && blockHardness >= 0.5 ? 2.5 : 5.0;
+        if (!hasAquaAffinity && hasEyesInWater(*level, player))
+            seconds *= 5.0;
 
         return seconds;
     }
 
-    double calculateBreakProgressPerTick(ServerPlayer &player, const BlockData *blockData) {
-        const double seconds = calculateBreakSeconds(player, blockData);
+    double calculateBreakProgressPerTick(Level &level, ServerPlayer &player, const BlockData *blockData) {
+        const double seconds = calculateBreakSeconds(player, blockData, &level);
         if (seconds < 0.0)
             return 0.0;
         if (seconds <= 0.0)
@@ -299,7 +310,7 @@ namespace {
     // the fastest the break can take: the state at the finish would hold a jump or a step into water on the last tick
     // to a 5x time; those slowdowns already count through the progress, added each tick at that tick's rate
     int64_t expectedBreakTicks(ServerPlayer &player, const BlockData *blockData) {
-        const double seconds = calculateBreakSeconds(player, blockData, false);
+        const double seconds = calculateBreakSeconds(player, blockData);
         if (seconds < 0.0)
             return std::numeric_limits<int64_t>::max();
 
@@ -716,13 +727,17 @@ void BlockActionHandler::breakBlock(ServerNetworkHandler &owner, ServerPlayer &p
         }
     }
 
-    if (const Block *broken = VanillaBlocks::fromState(brokenState))
+    BlockState remains;
+    if (const Block *broken = VanillaBlocks::fromState(brokenState)) {
         broken->onPlayerWillDestroy(owner, player, level, position, brokenState);
+        remains = broken->getStateLeftByPlayer(level, player, position, heldItem);
+    }
     // the game posts it as the player is about to destroy the block, with the block still there
     level.postGameEvent(GameEvents::BLOCK_DESTROY,
                         Vector3f((float) position.x + 0.5f, (float) position.y + 0.5f, (float) position.z + 0.5f),
                         &player, &brokenState);
-    destroyBlock(owner, level, position, brokenState, !listening && !creative && harvested, heldItem, &player);
+    destroyBlock(owner, level, position, brokenState, !listening && !creative && harvested, heldItem, &player, nullptr,
+                 &remains);
     if (listening) {
         const Vector3f dropPosition((float) position.x + 0.5f, (float) position.y + 0.5f, (float) position.z + 0.5f);
         for (const ItemStack &drop: drops)
@@ -748,7 +763,7 @@ void BlockActionHandler::breakBlock(ServerNetworkHandler &owner, ServerPlayer &p
         owner.spawnExperienceOrbs(level, orbPosition, experience);
     }
 
-    player.exhaust(0.005f);
+    player.exhaust(player.getExhaustionCosts().mMine);
 }
 
 void BlockActionHandler::spawnBlockDrops(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
@@ -905,7 +920,8 @@ bool BlockActionHandler::canHarvest(const BlockData &block, const ItemStack &too
 
 void BlockActionHandler::destroyBlock(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                       const BlockState &brokenState, bool dropItems, const ItemStack &tool,
-                                      const Actor *entitySource, const Vector3i *blockSource) {
+                                      const Actor *entitySource, const Vector3i *blockSource,
+                                      const BlockState *remains) {
     // the hash a state keeps once asked, its class the one kept on the state: an explosion breaks
     // thousands of blocks a tick
     const int32_t brokenHash = brokenState.getHash();
@@ -914,7 +930,7 @@ void BlockActionHandler::destroyBlock(ServerNetworkHandler &owner, Level &level,
 
     // the drops and onBroken still read the actor: it leaves with the block once they ran
     std::unique_ptr<BlockActor> heldActor = level.getBlockActors().take(position);
-    level.setBlockState(position.x, position.y, position.z, air);
+    level.setBlockState(position.x, position.y, position.z, remains == nullptr ? air : *remains);
     if (heldActor != nullptr)
         level.getBlockActors().insert(std::move(heldActor));
 
@@ -1002,7 +1018,7 @@ void BlockActionHandler::startBreakingBlock(ServerNetworkHandler &owner, ServerP
     if (!canHeldItemBreakBlocks(player) || (creative && !isBreakableInCreative(player, state.mName)))
         return;
 
-    const double breakSpeed = creative ? 1.0 : calculateBreakProgressPerTick(player, blockData);
+    const double breakSpeed = creative ? 1.0 : calculateBreakProgressPerTick(level, player, blockData);
 
     if (breakSpeed <= 0.0) {
         return;
@@ -1056,7 +1072,7 @@ void BlockActionHandler::continueBreakingBlock(ServerNetworkHandler &owner, Serv
     }
 
     const BlockData *blockData = BlockDataTable::find(state.mName.c_str());
-    const double newBreakSpeed = calculateBreakProgressPerTick(player, blockData);
+    const double newBreakSpeed = calculateBreakProgressPerTick(level, player, blockData);
 
     if (newBreakSpeed <= 0.0) {
         stopBreakingBlock(owner, player);
@@ -1315,8 +1331,7 @@ bool BlockActionHandler::isBlockedByActor(ServerNetworkHandler &owner, Level &le
         if (&owner.getLevelFor(actor) != &level)
             continue;
 
-        const ActorSize size = ActorClassRegistry::getSize(actor.getIdentifier());
-        if (shape.intersectsWith(actorBox(actor.getPosition(), size)))
+        if (shape.intersectsWith(actorBox(actor.getPosition(), actor.getSize())))
             return true;
     }
 
@@ -1431,7 +1446,7 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
         return false;
 
     ScriptEngine &scripts = owner.getScriptEngine();
-    if (scripts.beforePlayerInteractWithBlock(player, transaction.mBlockPosition, face))
+    if (scripts.beforePlayerInteractWithBlock(player, transaction))
         return false;
 
     EventSignal<PlayerInteractBlockBeforeEvent> &interact = owner.getEventBus().before().mPlayerInteractBlock;
@@ -1442,8 +1457,7 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
             return false;
     }
 
-    scripts.onPlayerInteractWithBlock(player, clickedState.mName, transaction.mBlockPosition, face,
-                                      transaction.mClickPosition);
+    scripts.onPlayerInteractWithBlock(player, clickedState.mName, transaction);
     scripts.onItemUseOnBlock(player, transaction.mBlockPosition, face, transaction.mClickPosition);
 
     const Block *clickedBlock = VanillaBlocks::fromIdentifier(clickedState.mName);
@@ -1666,8 +1680,13 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
     level.setBlockState(target.x, target.y, target.z, placedState);
 
     for (const BlockPlacementEntry &entry: placementBlocks) {
+        const BlockState covered = level.getBlockState(entry.mPosition.x, entry.mPosition.y, entry.mPosition.z);
         level.setBlockState(entry.mPosition.x, entry.mPosition.y, entry.mPosition.z, entry.mState);
         broadcastBlockUpdate(owner, level, entry.mPosition, entry.mState);
+        if (LiquidView(covered).isWater() && LiquidPhysicsSystem::getWaterloggingLevel(entry.mState) > 0) {
+            level.setBlockStateAtLayer(entry.mPosition.x, entry.mPosition.y, entry.mPosition.z, 1, covered);
+            broadcastBlockUpdate(owner, level, entry.mPosition, covered, 1);
+        }
     }
 
     if (waterlogsTarget || snowloggingTarget)

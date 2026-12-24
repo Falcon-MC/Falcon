@@ -165,9 +165,9 @@ namespace {
         MobActor &wanderer = arena.spawn(VINDICATOR, Vector3f(4.5f, 64.0f, 0.5f));
         arena.ticks(1);
         require(raider.getComponent("minecraft:annotation.break_door") != nullptr
-                        && raider.getNavigation().getOptions().mCanBreakDoors,
+                        && raider.getNavigation().getOptions().mBreaksDoors,
                 "a raid vindicator cannot break doors");
-        require(!wanderer.getNavigation().getOptions().mCanBreakDoors, "a wandering vindicator breaks doors");
+        require(!wanderer.getNavigation().getOptions().mBreaksDoors, "a wandering vindicator breaks doors");
         require(raider.getComponent("minecraft:persistent") != nullptr, "a raid vindicator can despawn");
     }
 }

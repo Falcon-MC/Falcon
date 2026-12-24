@@ -2,6 +2,8 @@
 
 #include "World/Actor/Mob/Hostile/HostileActor.h"
 
+#include <cstdint>
+
 class BlazeActor : public HostileActor {
 public:
     static constexpr const char *IDENTIFIER = "minecraft:blaze";
@@ -9,7 +11,7 @@ public:
     using HostileActor::HostileActor;
 
     ActorSize getSize() const override {
-        return nominalSizeOr({0.5f, 1.8f});
+        return definitionSize({0.5f, 1.8f});
     }
 
     float getDefaultMaxHealth() const override {
@@ -20,7 +22,12 @@ public:
         return 10;
     }
 
-    bool hasGravity() const override {
-        return false;
-    }
+    void tickMovement(ServerNetworkHandler &owner) override;
+
+private:
+    // hovers its head around its target's, and floats down without one
+    void _hover(ServerNetworkHandler &owner);
+
+    float mHoverOffset = 0.0f;
+    int32_t mHoverTicks = 0;
 };

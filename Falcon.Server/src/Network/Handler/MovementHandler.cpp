@@ -14,6 +14,7 @@
 #include "World/Level/Block/Systems/LavaResetFallDistanceSystem.h"
 #include "World/Level/Block/Systems/FireBlocksFetch.h"
 #include "World/Level/Block/Systems/LiquidBlocksFetch.h"
+#include "World/Level/Block/Systems/LiquidSplashSystem.h"
 #include "World/Level/Block/Systems/WaterMoveSystem.h"
 #include "World/Level/Level.h"
 #include "World/Level/Vibration/MovementGameEvents.h"
@@ -134,10 +135,6 @@ namespace {
     const float PLAYER_HEIGHT = 1.8f;
     const float GROUND_PROBE_DEPTH = 0.5f;
     const float AABB_EPSILON = 0.001f;
-    const float SPRINT_EXHAUSTION_PER_BLOCK = 0.1f;
-    const float SWIM_EXHAUSTION_PER_BLOCK = 0.01f;
-    const float JUMP_EXHAUSTION = 0.05f;
-    const float SPRINT_JUMP_EXHAUSTION = 0.2f;
     const char *TURTLE_HELMET = "minecraft:turtle_helmet";
     const int TURTLE_HELMET_TICKS = 200;
     const int DROWNING_AIR = -20;
@@ -289,14 +286,16 @@ void MovementHandler::handleMovement(ServerNetworkHandler &owner, ServerPlayer &
 
     const LiquidContact water = liquidContact(level, player, feetPosition);
     if (!player.wasRecentlyTeleported()) {
+        const ExhaustionComponent &costs = player.getExhaustionCosts();
         const float distance = std::sqrt(requestedX * requestedX + requestedY * requestedY + requestedZ * requestedZ);
         const float horizontalDistance = std::sqrt(requestedX * requestedX + requestedZ * requestedZ);
         if (water.eyeInWater)
-            player.exhaust(distance * SWIM_EXHAUSTION_PER_BLOCK);
+            player.exhaust(distance * costs.mSwim);
         else if (water.feetInWater)
-            player.exhaust(horizontalDistance * SWIM_EXHAUSTION_PER_BLOCK);
-        else if (onGround && player.getFlags().get(ActorFlag::Sprinting))
-            player.exhaust(horizontalDistance * SPRINT_EXHAUSTION_PER_BLOCK);
+            player.exhaust(horizontalDistance * costs.mSwim);
+        else if (onGround)
+            player.exhaust(horizontalDistance
+                           * (player.getFlags().get(ActorFlag::Sprinting) ? costs.mSprint : costs.mWalk));
     }
 
     if (onGround)
@@ -343,6 +342,7 @@ bool MovementHandler::tickFluidEffects(ServerNetworkHandler &owner, ServerPlayer
 
     const LiquidContact contact = liquidContact(owner.getLevelFor(player), player, player.getPosition());
     const FireContact fireContact = FireBlocksFetch::at(owner.getLevelFor(player), player.getPosition());
+    LiquidSplashSystem::tick(owner, player, contact, player.getBodyHeight());
     WaterMoveSystem::tick(player, contact);
     LavaResetFallDistanceSystem::tick(player, contact);
 
@@ -496,8 +496,14 @@ static void recordInput(ServerNetworkHandler &owner, ServerPlayer &player, const
         scripts.onPlayerButtonInput(player, "Jump", jump);
     if (sneakChanged)
         scripts.onPlayerButtonInput(player, "Sneak", sneak);
+    // a swing at the air has its flag and one at an entity its attack; one at a block the player can't mine, as in
+    // adventure, only its animation, sent before the input of the same tick
+    const bool swungAtBlock = state.mAttackSwing && !state.mAttackSwingReported;
+    state.mAttackSwing = false;
+    state.mAttackSwingReported = false;
     if (packet.hasInputFlag((int32_t) PlayerAuthInputData::MissedSwing)
-        && allowPlayerState(owner.getEventBus().before().mPlayerMissSwing, player))
+                ? allowPlayerState(owner.getEventBus().before().mPlayerMissSwing, player)
+                : swungAtBlock)
         scripts.onPlayerSwingStart(player, "Attack");
 }
 
@@ -717,7 +723,8 @@ void MovementHandler::handlePlayerAuthInput(ServerNetworkHandler &owner, const N
         const PlayerBlockActionData &action = packet.mPlayerActions[index];
         if (action.mAction == PlayerActionType::Jump) {
             if (!liquidContact(owner.getLevelFor(player), player, player.getPosition()).eyeInWater)
-                player.exhaust(player.getFlags().get(ActorFlag::Sprinting) ? SPRINT_JUMP_EXHAUSTION : JUMP_EXHAUSTION);
+                player.exhaust(player.getFlags().get(ActorFlag::Sprinting) ? player.getExhaustionCosts().mSprintJump
+                                                                           : player.getExhaustionCosts().mJump);
         } else if (action.mAction == PlayerActionType::StartUsingItem) {
             startsUsingItem = true;
         }

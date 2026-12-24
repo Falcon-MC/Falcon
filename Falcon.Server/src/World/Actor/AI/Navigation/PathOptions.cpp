@@ -4,28 +4,38 @@
 #include "World/Level/Storage/BlockStateUpgrades.h"
 #include "Core/Json/Json.h"
 
+#include <memory>
+#include <utility>
+
 namespace {
+    // what a navigation searches through; Declared: can_walk and can_swim say it, the others ignore them
+    enum class SearchSpace { Ground, Declared, Water, Air };
+
     struct NavigationVariant {
         const char *mName;
         NavigationMode mMode;
+        SearchSpace mSpace;
     };
 
-    const NavigationVariant NAVIGATION_COMPONENTS[] = {{"minecraft:navigation.walk", NavigationMode::Walk},
-                                                         {"minecraft:navigation.generic", NavigationMode::Walk},
-                                                         {"minecraft:navigation.climb", NavigationMode::Climb},
-                                                         {"minecraft:navigation.swim", NavigationMode::Swim},
-                                                         {"minecraft:navigation.fly", NavigationMode::Fly},
-                                                         {"minecraft:navigation.hover", NavigationMode::Fly},
-                                                         {"minecraft:navigation.float", NavigationMode::Fly}};
+    // the game's order: a mob keeps the first one it has
+    const NavigationVariant NAVIGATION_COMPONENTS[] = {
+            {"minecraft:navigation.walk", NavigationMode::Walk, SearchSpace::Ground},
+            {"minecraft:navigation.generic", NavigationMode::Walk, SearchSpace::Declared},
+            {"minecraft:navigation.float", NavigationMode::Fly, SearchSpace::Ground},
+            {"minecraft:navigation.climb", NavigationMode::Climb, SearchSpace::Ground},
+            {"minecraft:navigation.swim", NavigationMode::Swim, SearchSpace::Water},
+            {"minecraft:navigation.fly", NavigationMode::Fly, SearchSpace::Air},
+            {"minecraft:navigation.hover", NavigationMode::Fly, SearchSpace::Air}};
 
     const char *const GLIDE_MOVEMENT_COMPONENT = "minecraft:movement.glide";
-    // the pathfinder no longer needs ground under the path: the wither walks its navigation through the air
+    // the search goes through the air as well: the wither's still takes the ground of its navigation.walk
     const char *const CAN_FLY_COMPONENT = "minecraft:can_fly";
     const char *const OPEN_DOOR_ANNOTATION = "minecraft:annotation.open_door";
     const char *const BREAK_DOOR_ANNOTATION = "minecraft:annotation.break_door";
     const char *const FLEE_SUN_BEHAVIOR = "minecraft:behavior.flee_sun";
     const char *const PREFERRED_PATH_COMPONENT = "minecraft:preferred_path";
-    const int32_t PREFERRED_DEFAULT_FALL = 3;
+    const char *const BREAK_BLOCKS_COMPONENT = "minecraft:break_blocks";
+    const char *const HOME_COMPONENT = "minecraft:home";
 
     void readFlag(const json::Value &component, const char *key, bool &flag) {
         const json::Value *value = component.get(key);
@@ -33,18 +43,50 @@ namespace {
             flag = value->boolean(flag);
     }
 
-    void readAvoidedBlocks(const json::Value &component, std::vector<std::string> &blocks) {
+    void readAvoidedBlocks(const MobActor &mob, const json::Value &component,
+                           std::vector<BlockPlacementFilter::Match> &blocks) {
         const json::Value *list = component.get("blocks_to_avoid");
         if (list == nullptr || !list->isArray())
             return;
 
         for (const std::unique_ptr<json::Value> &entry: list->mArray) {
-            const json::Value *name = entry->isString() ? entry.get() : entry->get("name");
-            if (name == nullptr)
-                continue;
+            BlockPlacementFilter::Match match;
+            if (BlockPlacementFilter::parseMatch(*entry, mob.getIdentifier(), match))
+                blocks.push_back(std::move(match));
+        }
+    }
 
-            const std::string identifier = name->string();
-            blocks.push_back(identifier.find(':') == std::string::npos ? "minecraft:" + identifier : identifier);
+    void readBreakableBlocks(const json::Value &component, std::unordered_set<std::string> &blocks) {
+        const json::Value *list = component.get("breakable_blocks");
+        if (list == nullptr || !list->isArray())
+            return;
+
+        for (const std::unique_ptr<json::Value> &name: list->mArray) {
+            if (name->isString())
+                blocks.insert(BlockStateUpgrades::currentName(name->mString));
+        }
+    }
+
+    void readSearchSpace(const json::Value &component, SearchSpace space, PathOptions &options) {
+        switch (space) {
+            case SearchSpace::Ground:
+                break;
+            case SearchSpace::Declared:
+                readFlag(component, "can_walk", options.mCanWalk);
+                readFlag(component, "can_swim", options.mCanSwim);
+                break;
+            case SearchSpace::Water:
+                options.mCanWalk = false;
+                options.mCanSwim = true;
+                // whatever the component says
+                options.mCanFloat = true;
+                options.mAvoidWater = false;
+                options.mAvoidDamageBlocks = false;
+                break;
+            case SearchSpace::Air:
+                options.mCanWalk = false;
+                options.mCanFly = true;
+                break;
         }
     }
 
@@ -57,7 +99,7 @@ namespace {
         options.mHasPreferredPath = true;
         options.mDefaultBlockCost = numberIn(component, "default_block_cost", 0.0f);
         options.mJumpCost = numberIn(component, "jump_cost", 0.0f);
-        options.mMaxFallBlocks = (int32_t) numberIn(component, "max_fall_blocks", (float) PREFERRED_DEFAULT_FALL);
+        options.mMaxFallBlocks = (int32_t) numberIn(component, "max_fall_blocks", (float) options.mMaxFallBlocks);
         const json::Value *sets = component.get("preferred_path_blocks");
         if (sets == nullptr || !sets->isArray())
             return;
@@ -81,6 +123,13 @@ namespace {
             }
         }
     }
+
+    // the other restrictions only hold the goals that pick a random position
+    void readHome(const json::Value &component, PathOptions &options) {
+        const json::Value *type = component.get("restriction_type");
+        if (type != nullptr && type->string() == "all_movement")
+            options.mHomeRadius = numberIn(component, "restriction_radius", 0.0f);
+    }
 }
 
 PathOptions PathOptions::read(const MobActor &mob) {
@@ -92,41 +141,45 @@ PathOptions PathOptions::read(const MobActor &mob) {
 
         options.mMode = candidate.mMode;
         readFlag(*component, "can_open_doors", options.mCanOpenDoors);
-        readFlag(*component, "can_break_doors", options.mCanBreakDoors);
+        readFlag(*component, "can_open_iron_doors", options.mCanOpenIronDoors);
         readFlag(*component, "can_pass_doors", options.mCanPassDoors);
         readFlag(*component, "avoid_sun", options.mAvoidSun);
         readFlag(*component, "avoid_water", options.mAvoidWater);
         readFlag(*component, "avoid_damage_blocks", options.mAvoidDamageBlocks);
         readFlag(*component, "avoid_portals", options.mAvoidPortals);
-        readFlag(*component, "can_path_over_water", options.mCanPathOverWater);
+        readFlag(*component, "can_float", options.mCanFloat);
+        readFlag(*component, "can_path_over_water", options.mCanFloat);
         readFlag(*component, "can_path_over_lava", options.mCanPathOverLava);
         readFlag(*component, "can_walk_in_lava", options.mCanWalkInLava);
-        readFlag(*component, "can_swim", options.mCanSwim);
-        readFlag(*component, "can_walk", options.mCanWalk);
         readFlag(*component, "can_sink", options.mCanSink);
-        readFlag(*component, "can_float", options.mCanFloat);
         readFlag(*component, "can_breach", options.mCanBreach);
         readFlag(*component, "can_jump", options.mCanJump);
         readFlag(*component, "can_path_from_air", options.mCanPathFromAir);
         readFlag(*component, "is_amphibious", options.mIsAmphibious);
-        readAvoidedBlocks(*component, options.mBlocksToAvoid);
+        readAvoidedBlocks(mob, *component, options.mBlocksToAvoid);
+        readSearchSpace(*component, candidate.mSpace, options);
         break;
     }
 
-    if (mob.getComponent(GLIDE_MOVEMENT_COMPONENT) != nullptr || mob.getComponent(CAN_FLY_COMPONENT) != nullptr)
+    if (mob.getComponent(GLIDE_MOVEMENT_COMPONENT) != nullptr || mob.getComponent(CAN_FLY_COMPONENT) != nullptr) {
         options.mMode = NavigationMode::Fly;
+        options.mCanFly = true;
+    }
 
-    if (mob.getComponent(OPEN_DOOR_ANNOTATION) != nullptr)
-        options.mCanOpenDoors = true;
-
-    if (mob.getComponent(BREAK_DOOR_ANNOTATION) != nullptr)
-        options.mCanBreakDoors = true;
+    options.mOpensDoors = mob.getComponent(OPEN_DOOR_ANNOTATION) != nullptr;
+    options.mBreaksDoors = mob.getComponent(BREAK_DOOR_ANNOTATION) != nullptr;
 
     if (mob.getComponent(FLEE_SUN_BEHAVIOR) != nullptr)
         options.mAvoidSun = true;
 
     if (const json::Value *preferredPath = mob.getComponent(PREFERRED_PATH_COMPONENT))
         readPreferredPath(*preferredPath, options);
+
+    if (const json::Value *breakBlocks = mob.getComponent(BREAK_BLOCKS_COMPONENT))
+        readBreakableBlocks(*breakBlocks, options.mBreakableBlocks);
+
+    if (const json::Value *home = mob.getComponent(HOME_COMPONENT))
+        readHome(*home, options);
 
     return options;
 }

@@ -52,7 +52,7 @@ void EvocationFangActor::_bite(ServerNetworkHandler &owner) {
                         ? ActorDamageSource::attack("death.attack.indirectMagic", victim.getName(), *summoner,
                                                     summoner->getName(), position)
                         : ActorDamageSource::environment("death.attack.magic", victim.getName());
-        source.withoutArmor().withDamager(this);
+        source.withDamager(this);
         return source;
     };
 

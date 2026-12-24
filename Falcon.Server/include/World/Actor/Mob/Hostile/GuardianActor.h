@@ -9,11 +9,19 @@ public:
     using HostileActor::HostileActor;
 
     ActorSize getSize() const override {
-        return nominalSizeOr({0.85f, 0.85f});
+        return definitionSize({0.85f, 0.85f});
     }
 
     float getDefaultMaxHealth() const override {
         return 30.0f;
+    }
+
+    float getMaxHeadPitch() const override {
+        return 180.0f;
+    }
+
+    std::optional<MobFlop> getFlop() const override {
+        return MobFlop{0.5f, 0.4f, false};
     }
 
     int getExperienceDrop() const override {

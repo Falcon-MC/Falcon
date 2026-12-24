@@ -57,8 +57,6 @@ enum class PlacementMergeResult { None, Merged, Rejected };
 
 enum class BlockTraversal { None, Scaffolding, PowderSnow };
 
-enum class PathHazard { None, Damaging, Portal };
-
 class Block {
 public:
     virtual ~Block() = default;
@@ -226,11 +224,6 @@ public:
         return BlockTraversal::None;
     }
 
-    // navigation options decide whether the hazard is avoided
-    virtual PathHazard getPathHazard() const {
-        return PathHazard::None;
-    }
-
     virtual bool getStuckMultiplier(const Actor &actor, Vector3f &multiplier) const {
         (void) actor;
         (void) multiplier;
@@ -297,6 +290,16 @@ public:
         (void) level;
         (void) position;
         (void) state;
+    }
+
+    // what a player who breaks the block leaves in its place, air for nearly all; asked with the block still there
+    virtual BlockState getStateLeftByPlayer(Level &level, const ServerPlayer &player, const Vector3i &position,
+                                            const ItemStack &tool) const {
+        (void) level;
+        (void) player;
+        (void) position;
+        (void) tool;
+        return BlockState();
     }
 
     virtual void onBroken(ServerNetworkHandler &owner, Level &level, const Vector3i &position,

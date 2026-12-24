@@ -88,21 +88,20 @@ bool LookAtEntityGoal::canContinueToUse(ServerNetworkHandler &owner, MobActor &m
 
 void LookAtEntityGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
     (void) owner;
+    (void) mob;
     mRemainingTicks = std::uniform_int_distribution<int32_t>(mSettings.mMinLookTicks,
                                                              mSettings.mMaxLookTicks)(lookEntityRandom());
-    mob.getLookControl().setPitchEnabled(true);
 }
 
 void LookAtEntityGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
     (void) owner;
     mTargetRuntimeId = 0;
     mob.getLookControl().clear();
-    mob.getLookControl().setPitchEnabled(false);
 }
 
 void LookAtEntityGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     --mRemainingTicks;
     const Actor *target = _current(owner);
     if (target != nullptr)
-        mob.getLookControl().setLookAt(target->getPosition());
+        mob.getLookControl().setLookAt(LookControl::headOf(*target));
 }

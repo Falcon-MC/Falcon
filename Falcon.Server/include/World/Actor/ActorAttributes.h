@@ -2,6 +2,7 @@
 
 #include "Protocol/Types/AttributeData.h"
 
+#include <utility>
 #include <vector>
 
 class ActorAttributes {
@@ -17,11 +18,19 @@ public:
 
     void set(const std::string &name, float value);
 
+    // new bounds, and a new value that is also the one it resets to; with keepsCurrent an attribute that is not full
+    // keeps the value it has, within the bounds
+    void define(const std::string &name, float minimum, float maximum, float value, bool keepsCurrent);
+
+    void resetToDefault(const std::string &name);
+
     void addMaximum(const std::string &name, float amount);
 
     void setBaseMaximum(const std::string &name, float maximum);
 
     float get(const std::string &name) const;
+
+    float getDefault(const std::string &name) const;
 
     float getMinimum(const std::string &name) const;
 
@@ -35,8 +44,15 @@ public:
 
     std::vector<AttributeData> getPlayerUpdate(bool sprinting) const;
 
+    // whether a value or a bound changed since the last call
+    bool takeChanged() {
+        return std::exchange(mChanged, false);
+    }
+
 private:
     void _add(const std::string &name, float minimum, float maximum, float value);
+    void _assign(float &field, float value);
 
     std::vector<AttributeData> mAttributes;
+    bool mChanged = false;
 };

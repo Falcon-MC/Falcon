@@ -89,6 +89,9 @@ separate `Falcon-MC` repositories. Never edit their copies under `build/_deps`.
 9. **Do not commit, push or open a pull request** unless the human explicitly asks.
 10. **Never leave a `TODO` comment.** Implement the behaviour completely or report the missing piece to the
     human; never leave `TODO` / `FIXME` placeholders in the code.
+11. **Do not edit `README.md`** for a feature, a fix or a setting: it only says what Falcon is and how to start it.
+    The documentation lives on [falcon-mc.com](https://falcon-mc.com/docs/). Tell the human what to add there. The one
+    exception is the Minecraft version, in the change that updates it.
 
 ---
 

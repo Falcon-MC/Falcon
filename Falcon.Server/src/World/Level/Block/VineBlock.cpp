@@ -79,6 +79,11 @@ bool VineBlock::canPlaceAt(Level &level, const Vector3i &position, int blockFace
     if (blockFace < FACE_DOWN || blockFace == FACE_UP || blockFace > FACE_EAST)
         return false;
 
+    // the game adds no second face by hand: only growth puts several on one vine
+    const BlockState *present = level.peekBlockPtr(position.x, position.y, position.z);
+    if (present != nullptr && matches(present->mName))
+        return false;
+
     const Vector3i support = side(position, opposite(blockFace));
     const BlockState *block = level.peekBlockPtr(support.x, support.y, support.z);
     return block != nullptr && PlacementHelpers::hasSolidFace(*block, blockFace);

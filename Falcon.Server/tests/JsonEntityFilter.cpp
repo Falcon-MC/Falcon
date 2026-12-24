@@ -783,7 +783,7 @@ bool JsonEntityFilter::_testSingle(const json::Value &filter, ServerNetworkHandl
         return applyBoolean(target->getFlags().get(ActorFlag::Sprinting), value, op);
 
     if (test == "is_moving") {
-        const Vector3f motion = target->getMotion();
+        const Vector3f motion = target->isPlayer() ? target->getMotion() : Vector3f();
         const bool moving = target->getFlags().get(ActorFlag::Moving)
                             || motion.x * motion.x + motion.z * motion.z > 1.0e-6f;
         return applyBoolean(moving, value, op);

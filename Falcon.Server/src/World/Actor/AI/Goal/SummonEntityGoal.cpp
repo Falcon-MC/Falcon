@@ -14,6 +14,8 @@
 #include <utility>
 
 namespace {
+    // degrees a tick
+    const float LOOK_RATE = 30.0f;
     const float PI = 3.1415927f;
     const float MIN_LINE_LENGTH = 0.0001f;
 
@@ -131,7 +133,7 @@ void SummonEntityGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
         return;
 
     const Choice &choice = mChoices[mChoice];
-    mob.getLookControl().setLookAt(target->getPosition());
+    mob.getLookControl().setLookAt(*target, LOOK_RATE, LOOK_RATE);
     if (mCastTicks-- == 1) {
         setRequiredControlFlags(SpellCasting::AFTER_CAST_FLAGS);
         SpellCasting::setCasting(owner, mob, false);

@@ -570,7 +570,8 @@ public:
 
     void syncPlayerProperties(ServerPlayer &player);
 
-    void queueActorCommand(ServerActor &actor, const std::string &command, bool useActorAsExecutor = false);
+    // run at the end of the tick by the actor, where it stood when it was queued
+    void queueActorCommand(Actor &actor, const std::string &command);
 
     void runQueuedActorCommands();
 
@@ -586,7 +587,7 @@ public:
 
     void sendActorNameTag(ServerActor &actor);
 
-    void broadcastActorEvent(ServerActor &actor, EntityEventType eventType);
+    void broadcastActorEvent(ServerActor &actor, EntityEventType eventType, int32_t data = 0);
 
     bool damageActor(ServerActor &actor, float amount, Actor *attacker, int32_t lootingLevel = -1);
 
@@ -602,6 +603,12 @@ public:
     void knockBack(Actor &actor, float deltaX, float deltaZ, float force, float verticalLimit = 0.4f);
 
     void knockBack(Actor &actor, float deltaX, float deltaZ, const KnockbackPreset &preset);
+
+    // the push of a hit, by the knockback rules of whoever or whatever dealt it
+    void knockBackFrom(Actor &victim, const ActorDamageSource &source, float damage);
+
+    // the thorns of the armor worn, back on whoever struck
+    void strikeThorns(Actor &victim, const ActorDamageSource &source);
 
     void pushFrom(Actor &actor, const Vector3f &origin, float strength, float lift);
 
@@ -991,6 +998,9 @@ public:
 
     void _loadPlayerData(ServerPlayer &player);
 
+    // counts the sleepers of a world and tells its players
+    void _updateSleepingPlayerList(World &world);
+
     void _sendHealth(ServerPlayer &player);
 
     void _sendActorSpawn(ServerPlayer &player, ServerActor &actor);
@@ -1043,6 +1053,9 @@ public:
     // accept: empty sends to every viewer
     void _sendToViewers(const ServerActor &actor, const Packet &packet, const ServerPlayer *except = nullptr,
                         const std::function<bool(ServerPlayer &)> &accept = {});
+
+    // the moves of the mobs, then the attributes and the actor data that changed
+    void _sendActorChanges();
 
     ServerActor *_registerActor(std::unique_ptr<ServerActor> actor);
 
@@ -1376,8 +1389,6 @@ private:
     // anchor: the respawn anchor to spend a charge from once the respawn goes through
     Vector3f _respawnPositionFor(ServerPlayer &player, Level *&destination, std::optional<Vector3i> &anchor);
 
-    void _updateSleepingPlayerList(World &world);
-
     void _tickSleep();
 
     bool _isStorageWriteStalled();
@@ -1498,7 +1509,6 @@ private:
     bool mActorIndexDirty = true;
     int32_t mActorIndexWalks = 0;
     // half width of the widest indexed actor, for queries that must reach a box and not only its position
-    float mActorIndexWidestHalf = 0.0f;
     float mActorIndexWidestBox = 0.0f;
     std::vector<ServerActor *> mCollidableActors;
     std::unordered_map<int64_t, std::vector<ServerPlayer *>> mPlayerIndex;

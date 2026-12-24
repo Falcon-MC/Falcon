@@ -4,6 +4,7 @@
 #include "World/Actor/AI/Goal/MoveTowardsTargetGoal.h"
 #include "World/Actor/AI/Goal/OfferFlowerGoal.h"
 #include "World/Actor/AI/Goal/RandomGroundPosition.h"
+#include "World/Actor/AI/Goal/TakeFlowerGoal.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/Neutral/GolemBuilding.h"
 #include "World/Actor/Mob/MobActor.h"
@@ -146,6 +147,19 @@ namespace {
         require(goal.canUse(arena.mOwner, golem), "the child next to the golem was not offered a flower");
         goal.start(arena.mOwner, golem);
         require(goal.canContinueToUse(arena.mOwner, golem), "the offer ended at once");
+        TakeFlowerGoal::Settings taking;
+        taking.mSearchArea = Vector3f(6.0f, 2.0f, 6.0f);
+        taking.mMinimumWait = 0;
+        taking.mMaximumWait = 0;
+        TakeFlowerGoal take(taking);
+        require(take.canUse(arena.mOwner, child), "the child did not see the flower");
+        take.start(arena.mOwner, child);
+        take.tick(arena.mOwner, child);
+        require(goal.canContinueToUse(arena.mOwner, golem), "the child took the flower from four blocks away");
+        child.setPosition(Vector3f(1.5f, 100.0f, 30.5f));
+        take.tick(arena.mOwner, child);
+        require(!goal.canContinueToUse(arena.mOwner, golem) && !take.canContinueToUse(arena.mOwner, child),
+                "the golem kept its flower");
         goal.stop(arena.mOwner, golem);
 
         child.setPosition(Vector3f(12.5f, 100.0f, 30.5f));

@@ -53,7 +53,7 @@ void FollowMobGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     if (leader == nullptr)
         return;
 
-    mob.getLookControl().setLookAt(leader->getPosition());
+    mob.getLookControl().setLookAt(*leader);
     if (mob.distanceSquaredTo(*leader) <= mStopDistance * mStopDistance) {
         mob.getNavigation().stop(mob);
         return;
@@ -63,7 +63,7 @@ void FollowMobGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
         return;
 
     mTicksUntilRepath = REPATH_INTERVAL;
-    mob.getNavigation().moveTo(leader->getPosition(), mSpeed);
+    mob.getNavigation().moveTo(*leader, mSpeed);
 }
 
 Actor *FollowMobGoal::_resolveLeader(ServerNetworkHandler &owner) const {

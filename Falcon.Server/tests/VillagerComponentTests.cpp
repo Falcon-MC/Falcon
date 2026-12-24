@@ -106,17 +106,21 @@ namespace {
         arena.mLevel->setBlockState(2, 63, 0, BlockState("minecraft:grass_block"));
         arena.mLevel->setBlockState(3, 63, 0, BlockState("minecraft:cobblestone"));
         NodeEvaluator evaluator;
-        evaluator.prepare(*arena.mLevel, villager, 0.6f, 1.9f, villager.getPosition(), false, options);
-        require(evaluator.extraCost(2, 64, 0) == 30, "an unlisted block did not cost the default");
-        require(evaluator.extraCost(3, 64, 0) == 10, "a listed block did not cost its own");
-        require(evaluator.jumpCost() == 200, "a jump did not cost its own");
+        evaluator.prepare(*arena.mLevel, villager, villager.getSize(), villager.getPosition(), options);
+        require(evaluator.costOf(PathNodeType::Ground, Vector3i(2, 64, 0)) == 3.0f,
+                "an unlisted block did not cost the default");
+        require(evaluator.costOf(PathNodeType::Ground, Vector3i(3, 64, 0)) == 1.0f,
+                "a listed block did not cost its own");
+        require(evaluator.jumpCost(Vector3i(0, 64, 0), Vector3i(1, 65, 0)) == 20.0f, "a jump did not cost its own");
+        require(evaluator.jumpCost(Vector3i(0, 64, 0), Vector3i(1, 64, 0)) == 0.0f, "a level step cost a jump");
 
         MobActor &plain = *dynamic_cast<MobActor *>(
                 arena.mOwner.spawnActor(*arena.mLevel, "minecraft:pig", Vector3f(5.5f, 64.0f, 5.5f)));
         const PathOptions pigOptions = PathOptions::read(plain);
         NodeEvaluator pigEvaluator;
-        pigEvaluator.prepare(*arena.mLevel, plain, 0.9f, 0.9f, plain.getPosition(), false, pigOptions);
-        require(pigEvaluator.extraCost(2, 64, 0) == 0 && pigEvaluator.jumpCost() == 0,
+        pigEvaluator.prepare(*arena.mLevel, plain, plain.getSize(), plain.getPosition(), pigOptions);
+        require(pigEvaluator.costOf(PathNodeType::Ground, Vector3i(2, 64, 0)) == 0.0f
+                        && pigEvaluator.jumpCost(Vector3i(0, 64, 0), Vector3i(1, 65, 0)) == 0.0f,
                 "a mob without preferred_path paid for blocks");
     }
 

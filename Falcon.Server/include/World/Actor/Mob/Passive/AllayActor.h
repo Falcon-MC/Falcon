@@ -25,7 +25,7 @@ public:
     std::optional<Vector3i> getFavoriteNoteBlock(ServerNetworkHandler &owner);
 
     ActorSize getSize() const override {
-        return nominalSizeOr({0.6f, 0.6f});
+        return definitionSize({0.6f, 0.6f});
     }
 
     float getDefaultMaxHealth() const override {
@@ -36,12 +36,7 @@ public:
         return 0;
     }
 
-    bool hasGravity() const override {
-        return false;
-    }
-
 private:
-    bool _hearsJukebox(Level &level) const;
     bool _isInFavoriteLevel() const;
 
     void handleGameEvent(Level &level, const GameEvent &event, const GameEventContext &context) override;

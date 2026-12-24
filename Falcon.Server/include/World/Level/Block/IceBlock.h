@@ -10,6 +10,14 @@ public:
 
     static bool matches(const std::string &identifier);
 
+    // ice broken by hand, frosted ice too, turns into water: not with Silk Touch, in creative or in the Nether, nor
+    // over a block that neither holds nor is a liquid
+    static bool meltsWhenBroken(Level &level, const ServerPlayer &player, const Vector3i &position,
+                                const ItemStack &tool);
+
+    BlockState getStateLeftByPlayer(Level &level, const ServerPlayer &player, const Vector3i &position,
+                                    const ItemStack &tool) const override;
+
     void onRandomTick(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                       const BlockState &state) const override;
 

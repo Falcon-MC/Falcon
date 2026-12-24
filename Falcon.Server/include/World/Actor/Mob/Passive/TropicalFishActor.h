@@ -9,10 +9,14 @@ public:
     using PassiveActor::PassiveActor;
 
     ActorSize getSize() const override {
-        return nominalSizeOr({0.5f, 0.4f});
+        return definitionSize({0.5f, 0.4f});
     }
 
     float getDefaultMaxHealth() const override {
         return 6.0f;
+    }
+
+    std::optional<MobFlop> getFlop() const override {
+        return MobFlop{};
     }
 };

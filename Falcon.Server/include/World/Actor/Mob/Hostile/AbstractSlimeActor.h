@@ -44,27 +44,6 @@ public:
 
     virtual float getContactDamage() const = 0;
 
-    virtual float getHopPower() const {
-        return BASE_HOP_POWER;
-    }
-
-    void setHopDirection(float yaw, bool aggressive) {
-        mHopYaw = yaw;
-        mAggressive = aggressive;
-    }
-
-    float getHopYaw() const {
-        return mHopYaw;
-    }
-
-    void setHopSpeed(float speed) {
-        mHopSpeed = speed;
-    }
-
-    void hop();
-
-    static constexpr float BASE_HOP_POWER = 0.42f;
-
     void finalizeSpawn() override;
 
     void kill(ServerNetworkHandler &owner, ServerPlayer *source = nullptr, int32_t lootingLevel = 0) override;
@@ -77,19 +56,25 @@ public:
 
     void loadNbt(const Tag &data) override;
 
+protected:
+    void _appendDirtyData(EntityDataMap &metadata) const override;
+
+    // the ground left, in a hop or off an edge
+    virtual void _tookOff(ServerNetworkHandler &owner);
+
 private:
+    // sent to the viewers, who squash it, stretch it and draw the splash from it
+    enum class Squish : int8_t { None = 0, Landed = 1, TookOff = 2 };
+
+    void _setSquish(Squish squish);
+
+    void _landed(ServerNetworkHandler &owner);
+
     void _split(ServerNetworkHandler &owner, Level &level);
 
     void _attackTouchingPlayers(ServerNetworkHandler &owner);
 
-    void _tickHop(ServerNetworkHandler &owner);
-
-    int32_t _nextJumpDelay() const;
-
     int mSizeVariant = LARGE_SIZE;
     int32_t mAttackCooldown = 0;
-    float mHopYaw = 0.0f;
-    float mHopSpeed = 0.0f;
-    bool mAggressive = false;
-    int32_t mJumpDelay = 0;
+    Squish mSquish = Squish::None;
 };

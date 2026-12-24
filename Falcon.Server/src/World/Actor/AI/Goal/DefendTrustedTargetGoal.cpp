@@ -2,7 +2,7 @@
 
 #include "Network/ServerNetworkHandler.h"
 #include "World/Actor/Definition/EntityEvents.h"
-#include "World/Actor/Mob/Passive/FoxActor.h"
+#include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 
 #include <utility>
@@ -16,21 +16,16 @@ DefendTrustedTargetGoal::DefendTrustedTargetGoal(float radius, bool mustSee, std
 
 bool DefendTrustedTargetGoal::_canDefendAgainst(ServerNetworkHandler &owner, MobActor &mob,
                                                 const Actor &attacker) const {
-    const auto *fox = dynamic_cast<const FoxActor *>(&mob);
-    return fox != nullptr && !fox->trusts(attacker) && mob.canTarget(attacker)
+    return !mob.trusts(attacker) && mob.canTarget(attacker)
            && mob.distanceSquaredTo(attacker) <= mRadiusSquared && (!mMustSee || mob.canSee(owner, attacker));
 }
 
 bool DefendTrustedTargetGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
-    const auto *fox = dynamic_cast<const FoxActor *>(&mob);
-    if (fox == nullptr)
-        return false;
-
     mAttacker = 0;
     mDefendTick = mLastDefendedTick;
     for (const auto &entry: owner.getPlayers()) {
         const ServerPlayer &player = entry.second;
-        if (!player.isSpawned() || !player.sharesLevelWith(mob) || !fox->trusts(player))
+        if (!player.isSpawned() || !player.sharesLevelWith(mob) || !mob.trusts(player))
             continue;
 
         const uint64_t attackerId = player.getLastHurtByRuntimeId();

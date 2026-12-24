@@ -2,6 +2,7 @@
 
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/BlockStateHasher.h"
+#include "World/Actor/Component/BrushEffectsCooldownComponent.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Item/ItemClassRegistry.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
@@ -10,8 +11,6 @@
 #include "World/Level/Block/BlockPaletteRegistry.h"
 #include "World/Level/Level.h"
 
-#include <unordered_map>
-
 FALCON_REGISTER_ITEM(BrushItem, 135);
 
 namespace {
@@ -19,9 +18,6 @@ namespace {
     const int32_t RESET_CHECK_DELAY = 40;
     // the brushing sound repeats at most this often per player
     const int64_t SOUND_INTERVAL = 8;
-
-    // the player's brushing component (hash 0xD0D19369): the tick after which the sound plays again
-    std::unordered_map<uint64_t, int64_t> soundTicks;
 }
 
 BrushItem::BrushItem(const Item &base) : Item(base) {}
@@ -63,7 +59,7 @@ bool BrushItem::onUseOnBlock(ServerNetworkHandler &owner, ServerPlayer &player, 
         owner.startItemUse(player, held, getUseDuration(held));
     }
 
-    int64_t &next = soundTicks[player.getRuntimeId()];
+    int64_t &next = player.getBrushCooldown().mTick;
     if (tick > next) {
         // the default state of the clicked block, not its current one
         const Tag *defaults = BlockPaletteRegistry::getInstance().getDefaultStates(clicked.mName);

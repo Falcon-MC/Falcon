@@ -14,6 +14,8 @@
 #include <utility>
 
 namespace {
+    // degrees a tick, the default x_max_rotation and y_max_head_rotation
+    const float LOOK_RATE = 30.0f;
     const char *const DEATH_MESSAGE = "death.attack.mob";
     const float BASE_REACH = 5.0f;
     const float CHARGE_SPEED_MULTIPLIER = 1.5f;
@@ -109,7 +111,7 @@ void UseKineticWeaponGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     if (target == nullptr || spear == nullptr)
         return;
 
-    mob.getLookControl().setLookAt(target->getPosition());
+    mob.getLookControl().setLookAt(*target, LOOK_RATE, LOOK_RATE);
     const MobActor &navigator = _navigator(owner, mob);
     const float speed = horizontalDistance(navigator.getPosition(), mLastPosition);
     mLastPosition = navigator.getPosition();

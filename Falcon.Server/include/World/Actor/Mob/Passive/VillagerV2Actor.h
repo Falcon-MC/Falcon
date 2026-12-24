@@ -11,7 +11,7 @@ public:
     using PassiveActor::PassiveActor;
 
     ActorSize getSize() const override {
-        return nominalSizeOr({0.6f, 1.9f});
+        return definitionSize({0.6f, 1.9f});
     }
 
     float getDefaultMaxHealth() const override {
@@ -25,6 +25,9 @@ public:
     bool isNearbyCureTarget() const override {
         return true;
     }
+
+    // asleep it does not travel: neither gravity nor a push moves it off its bed
+    void tickMovement(ServerNetworkHandler &owner) override;
 
     // a sleeping villager is only woken up
     bool onInteract(ServerNetworkHandler &owner, ServerPlayer &player) override;

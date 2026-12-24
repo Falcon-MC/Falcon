@@ -16,6 +16,8 @@ enum class ActorFlag : int {
     Baby = 11,
     CanShowName = 14,
     Silent = 17,
+    // a spider pushed against a wall on its way somewhere
+    WallClimbing = 18,
     CanClimb = 19,
     CanWalk = 22,
     // a pet lying on its owner's bed
@@ -45,10 +47,13 @@ enum class ActorFlag : int {
     SpinAttack = 56,
     Swimming = 57,
     Bribed = 58,
+    Pregnant = 59,
     LayingEgg = 60,
     Scared = 68,
     Sneezing = 65,
     Eating = 63,
+    // an ocelot a player won over with fish
+    Trusting = 66,
     Rolling = 67,
     LyingDown = 64,
     // set for minecraft:block_climber: scaffolding at the feet layer, then the layer below
@@ -113,6 +118,7 @@ public:
     static const int32_t COLOR_DATA_ID = 3;
     static const int32_t OWNER_DATA_ID = 5;
     static const int32_t TARGET_DATA_ID = 6;
+    static const int32_t JUMP_DURATION_DATA_ID = 10;
     static const int32_t CARRIED_BLOCK_DATA_ID = 23;
     static const int32_t SCALE_DATA_ID = 38;
     static const int32_t MARK_VARIANT_DATA_ID = 43;
@@ -125,6 +131,8 @@ public:
     static const int32_t PLAYER_FLAGS_DATA_ID = 26;
     static const int32_t BED_POSITION_DATA_ID = 28;
     static const int32_t BED_ENTER_POSITION_DATA_ID = 133;
+    static const int32_t WIDTH_DATA_ID = 53;
+    static const int32_t HEIGHT_DATA_ID = 54;
     static const int32_t FUSE_LENGTH_DATA_ID = 55;
     static const int32_t AIR_SUPPLY_DATA_ID = 7;
     static const int32_t AIR_SUPPLY_MAX_DATA_ID = 42;

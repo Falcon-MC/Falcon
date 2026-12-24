@@ -42,15 +42,12 @@ bool SwoopAttackGoal::canContinueToUse(ServerNetworkHandler &owner, MobActor &mo
 void SwoopAttackGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
     mDone = false;
     mHurtCount = mob.getHurtCount();
-    mob.getLookControl().setPitchEnabled(true);
     owner.playLevelSound(owner.getLevelFor(mob), SWOOP_SOUND, mob.getPosition(), mob.getIdentifier());
 }
 
 void SwoopAttackGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
     _scheduleNext(owner);
     mob.getMoveControl().stop();
-    mob.getLookControl().clear();
-    mob.getLookControl().setPitchEnabled(false);
 }
 
 void SwoopAttackGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
@@ -61,12 +58,11 @@ void SwoopAttackGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     const AxisAlignedBB box = ActorPushSystem::boundingBoxOf(*target);
     const Vector3f aim((box.mMinX + box.mMaxX) * 0.5f, (box.mMinY + box.mMaxY) * 0.5f, (box.mMinZ + box.mMaxZ) * 0.5f);
     mob.getMoveControl().setWantedPosition(aim, mSpeed);
-    mob.getLookControl().setLookAt(aim);
 
     if (!MobAttack::isTouching(mob, *target, mDamageReach))
         return;
 
-    MobAttack::hit(owner, mob, *target, mob.getAttackDamage());
+    MobAttack::hit(owner, mob, *target, MobAttack::damageOf(mob, *target));
     mDone = true;
 }
 

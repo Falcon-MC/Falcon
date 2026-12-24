@@ -3,6 +3,7 @@
 
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/Misc/ItemActor.h"
+#include "World/Actor/RideSystem.h"
 #include "World/Level/Dimension/Dimension.h"
 #include "World/Level/Level.h"
 #include "Network/Handler/BlockActionHandler.h"
@@ -341,12 +342,19 @@ void ServerNetworkHandler::changePlayerLevel(ServerPlayer &player, Level &destin
     Level &previous = getLevelFor(player);
     World &previousWorld = getWorldFor(player);
     const Vector3f fromLocation = player.getPosition();
+
+    // nobody rides from a dimension to another
+    if (player.isRiding())
+        RideSystem::dismount(*this, player, false);
+    RideSystem::ejectAll(*this, player);
     previous.unregisterAllChunkLoaders(player.getRuntimeId());
 
     // an open window names a block or an actor of the world being left; a virtual container screen closes too
     player.getInventoryManager().onCurrentWindowRemove();
     player.getInventoryManager().closeVirtualContainer(VirtualContainerCloseReason::ServerClosed);
 
+    // a spyglass or any other use held through the portal ends with the dimension change, as on the client
+    stopItemUse(player);
     player.setWatchingEndCredits(false);
     BlockActionHandler::invalidateViewerBatch();
     player.moveToLevel(destinationLevel);
@@ -399,8 +407,6 @@ void ServerNetworkHandler::changePlayerLevel(ServerPlayer &player, Level &destin
         return;
     }
 
-    // a spyglass or any other use held through the portal ends with the dimension change, as on the client
-    stopItemUse(player);
     _sendDimensionChange(player, dimension, destination);
     ChunkStreamHandler::handleTeleport(*this, player);
     mScriptEngine.onPlayerDimensionChange(player, previous, fromLocation, destinationLevel, destination, cause);

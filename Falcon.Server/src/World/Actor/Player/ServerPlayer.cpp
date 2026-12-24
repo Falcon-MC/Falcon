@@ -2,12 +2,25 @@
 #include "World/Actor/Player/Achievement.h"
 #include "World/Actor/Player/FogStack.h"
 #include "World/Actor/Player/PlayerInventoryComponent.h"
+#include "World/Actor/Component/BrushEffectsCooldownComponent.h"
+#include "World/Actor/Component/DepenetrationComponent.h"
+#include "World/Actor/Component/GainedRaidOmenAtPositionComponent.h"
+#include "World/Actor/Component/PlayerFlagComponents.h"
+#include "World/Actor/Component/TimerComponent.h"
+#include "World/Actor/Component/ActorKindComponents.h"
 #include "Network/ConnectionRequest.h"
 #include "World/Actor/Movement/MovementConstants.h"
 
 #include "World/Actor/DynamicPropertyStore.h"
 #include "World/Actor/ActorClassRegistry.h"
+#include "World/Actor/DamageCause.h"
+#include "World/Actor/Definition/DefinitionTimer.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
+#include "World/Actor/Definition/EntityEvents.h"
+#include "World/Actor/Definition/KnockbackRules.h"
+#include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Mob/Neutral/PufferfishActor.h"
+#include "World/Actor/Player/ArmorProtection.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Projectile/ProjectileActor.h"
 #include "World/Level/Block/Inventory/EnderChestInventoryStore.h"
@@ -28,6 +41,7 @@
 #include "Protocol/Packets/SetHudPacket.h"
 #include "Protocol/Packets/UpdateClientInputLocksPacket.h"
 #include "Protocol/Packets/ActorEventPacket.h"
+#include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Protocol/Packets/PlaySoundPacket.h"
 #include "Protocol/Packets/PlayerStartItemCooldownPacket.h"
 #include "Protocol/Packets/SetActorMotionPacket.h"
@@ -54,15 +68,18 @@
 #include <utility>
 
 namespace {
-    // the vanilla table already counts the empty hand's 1; minecraft:damage adds to it
-    float weaponBaseDamage(const ItemStack &weapon, const ItemData *data) {
+    constexpr const char *PLAYER_IDENTIFIER = "minecraft:player";
+    constexpr float VANILLA_UNARMED_DAMAGE = 1.0f;
+
+    // the vanilla table already counts the vanilla empty hand; minecraft:damage adds to it
+    float weaponBaseDamage(float unarmed, const ItemStack &weapon, const ItemData *data) {
         if (data != nullptr && data->mAttackDamage > 0)
-            return (float) data->mAttackDamage;
+            return unarmed + (float) data->mAttackDamage - VANILLA_UNARMED_DAMAGE;
         const CustomItemDefinition *custom = weapon.isAir() || weapon.mDefinition == nullptr
                                                      ? nullptr
                                                      : CustomContentRegistry::getInstance().findItem(
                                                                weapon.mDefinition->getIdentifier());
-        return custom == nullptr ? 1.0f : 1.0f + (float) custom->mDamage;
+        return custom == nullptr ? unarmed : unarmed + (float) custom->mDamage;
     }
 
     const char *TAG_POS = "Pos";
@@ -123,9 +140,32 @@ namespace {
 
     constexpr float MAX_REACH = 8.0f;
     constexpr float FACING_MIN_DISTANCE = 1.0e-4f;
-    constexpr float SPIN_ATTACK_DAMAGE = 8.0f;
+
+    template <typename Flag>
+    void setFlag(entt::handle entity, bool value) {
+        if (value)
+            entity.emplace_or_replace<Flag>();
+        else
+            entity.remove<Flag>();
+    }
+
+    template <typename... Flags>
+    void copyFlags(entt::handle source, entt::handle destination) {
+        ((source.all_of<Flags>() ? (void) destination.emplace<Flags>() : (void) 0), ...);
+    }
+
+    template <typename Component>
+    void copyOptional(entt::handle source, entt::handle destination) {
+        if (const auto *component = source.try_get<Component>())
+            destination.emplace<Component>(*component);
+    }
+
     constexpr float SPIN_ATTACK_REACH = 1.0f;
-    constexpr int ATTACK_COOLDOWN_TICKS = 10;
+    constexpr float SPIN_ATTACK_BOUNCE = -0.2f;
+    // the spin ends on the twentieth tick, or from the sixth once on the ground
+    constexpr int32_t SPIN_ATTACK_LAST_TICK = 19;
+    constexpr int32_t SPIN_ATTACK_LANDING_TICK = 5;
+    constexpr float KNOCKBACK_PER_ENCHANTMENT_LEVEL = 1.15f;
 
     void broadcastEvent(ServerNetworkHandler &owner, const Actor &actor, EntityEventType eventType) {
         ActorEventPacket packet;
@@ -147,51 +187,47 @@ namespace {
         owner.sendToActorViewers(actor, packet, true);
     }
 
-    void sendMotion(ServerNetworkHandler &owner, const ServerPlayer &player) {
-        SetActorMotionPacket packet;
-        packet.mRuntimeActorId = player.getRuntimeId();
-        packet.mMotion = player.getMotion();
-        packet.mTick = (uint64_t) owner.getCurrentTick();
+    // sprinting pushes as one level of the enchantment would
+    float knockbackLevelOf(const ServerPlayer &attacker, const ItemStack &weapon) {
+        return KNOCKBACK_PER_ENCHANTMENT_LEVEL * (float) ItemEnchantments::getLevel(weapon, EnchantmentIds::KNOCKBACK)
+               + (attacker.getFlags().get(ActorFlag::Sprinting) ? 1.0f : 0.0f);
+    }
+}
 
-        owner.sendToActorViewers(player, packet, true);
+void ServerPlayer::wearArmor(ServerNetworkHandler &owner, float amount, const ActorDamageSource &source) {
+    if (!DamageCause::isReducedByArmor(source))
+        return;
+
+    bool changed = false;
+    for (int slot = 0; slot < PlayerInventory::ARMOR_SIZE; ++slot) {
+        ItemStack armor = getInventory().getArmor(slot);
+        if (!ArmorProtection::isWornBy(armor, source))
+            continue;
+
+        const bool head = slot == PlayerInventory::ARMOR_HEAD && DamageCause::fallsOnHead(source);
+        const int wear = ArmorProtection::wearOf(amount) + (head ? ArmorProtection::helmetWearOf(amount) : 0);
+        if (!ItemDurability::apply(this, armor, wear))
+            continue;
+
+        if (armor.isAir())
+            owner.playLevelSound(owner.getLevelFor(*this), LevelSoundEvent::BREAK, getPosition(), "minecraft:player");
+        getInventory().setArmor(slot, std::move(armor));
+        changed = true;
     }
 
-    void damageArmor(ServerNetworkHandler &owner, ServerPlayer &victim, float baseDamage) {
-        const int durability = std::max(1, (int) std::floor(baseDamage / 4.0f));
-        bool changed = false;
-        PlayerInventory &inventory = victim.getInventory();
-        for (int slot = 0; slot < PlayerInventory::ARMOR_SIZE; ++slot) {
-            ItemStack armor = inventory.getArmor(slot);
-            if (armor.isAir() || !ItemDurability::apply(&victim, armor, durability))
-                continue;
-            inventory.setArmor(slot, std::move(armor));
-            changed = true;
-        }
-
-        if (changed) {
-            victim.getInventoryManager().syncContents(InventoryManager::InventoryId::Armor);
-            InventoryHandler::sendArmorContent(owner, victim);
-        }
-    }
-
-    void damageHeldItem(ServerPlayer &attacker) {
-        if (attacker.isCreative())
-            return;
-
-        PlayerInventory &inventory = attacker.getInventory();
-        const int slot = inventory.getSelectedSlot();
-        ItemStack held = inventory.getItemInHand();
-        if (!ItemDurability::apply(&attacker, held, 1))
-            return;
-
-        inventory.setItem(slot, std::move(held));
-        attacker.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, slot);
+    if (changed) {
+        getInventoryManager().syncContents(InventoryManager::InventoryId::Armor);
+        InventoryHandler::sendArmorContent(owner, *this);
     }
 }
 
 bool ServerPlayer::canStandOnPowderSnow() const {
     const ItemStack &boots = getInventory().getArmor(PlayerInventory::ARMOR_FEET);
     return !boots.isAir() && boots.mDefinition->getIdentifier() == MovementPhysics::LEATHER_BOOTS;
+}
+
+DepenetrationComponent &ServerPlayer::getCollisionRecovery() {
+    return _entity().get_or_emplace<DepenetrationComponent>();
 }
 
 float ServerPlayer::getBodyHeight() const {
@@ -212,8 +248,68 @@ float ServerPlayer::getArmorKnockbackResistance() const {
     return resistance;
 }
 
+int ServerPlayer::getArmorFireProtection() const {
+    int levels = 0;
+    for (int slot = 0; slot < PlayerInventory::ARMOR_SIZE; ++slot)
+        levels += ItemEnchantments::getLevel(getInventory().getArmor(slot), EnchantmentIds::FIRE_PROTECTION);
+    return levels;
+}
+
+void ServerPlayer::initializeAttributes() {
+    getAttributes() = ActorAttributes::createPlayerDefaults();
+    mDefinition.applyAttributes(getAttributes());
+    _followDefinitionScale();
+}
+
+void ServerPlayer::_followDefinitionScale() {
+    const float scale = mDefinition.getScale();
+    if (scale == mDefinitionScale)
+        return;
+
+    mDefinitionScale = scale;
+    setScale(scale);
+}
+
+void ServerPlayer::addComponentGroup(const std::string &group) {
+    if (mDefinition.addComponentGroup(group) != nullptr)
+        *mExhaustionCosts = mDefinition.getExhaustionCosts();
+}
+
+void ServerPlayer::removeComponentGroup(const std::string &group) {
+    const json::Value *removed = mDefinition.removeComponentGroup(group);
+    if (removed == nullptr)
+        return;
+
+    *mExhaustionCosts = mDefinition.getExhaustionCosts();
+    if (removed->get("minecraft:timer") != nullptr)
+        DefinitionTimer::restart(_entity());
+}
+
+void ServerPlayer::tickDefinition(ServerNetworkHandler &owner) {
+    if (!isSpawned() || isDead())
+        return;
+
+    if (!mDefinitionStarted) {
+        mDefinitionStarted = true;
+        EntityEvents::fire(owner, *this, "minecraft:entity_spawned");
+    }
+    if (const auto *sensor = mDefinition.getFields<EntityDefinitions::EnvironmentSensor>(
+                EntityDefinitions::ComponentId::EnvironmentSensor))
+        EntityEvents::fireSensor(owner, *this, *sensor);
+
+    // once a tick, as the game does: a group an event swaps for another never shows between the two
+    if (mDefinition.takeGroupsChanged()) {
+        mDefinition.applyAddedAttributes(getAttributes());
+        _followDefinitionScale();
+        // sends the attributes and the entity data, the variants included, on the next tick
+        getEffects().refreshDerivedAttributes();
+    }
+    mDefinition.tickSpellEffects(owner, *this);
+    DefinitionTimer::tick(owner, *this, _entity(), mDefinition.findComponent(EntityDefinitions::ComponentId::Timer));
+}
+
 const std::vector<ActorPropertyDescription> *ServerPlayer::getPropertySchema() {
-    static const std::string IDENTIFIER = "minecraft:player";
+    static const std::string IDENTIFIER = PLAYER_IDENTIFIER;
     const CustomActorDefinition *definition = CustomContentRegistry::getInstance().getActorDefinition(IDENTIFIER);
     if (definition != nullptr)
         return &definition->mProperties;
@@ -222,16 +318,47 @@ const std::vector<ActorPropertyDescription> *ServerPlayer::getPropertySchema() {
 
 EntityProperties ServerPlayer::getNetworkProperties() const {
     const std::vector<ActorPropertyDescription> *schema = getPropertySchema();
-    return schema == nullptr ? EntityProperties() : mPropertyValues.toNetwork(*schema);
+    return schema == nullptr ? EntityProperties() : mPropertyComponent->mValues.toNetwork(*schema);
 }
 
 void ServerPlayer::_copyComponentsTo(entt::handle destination) const {
-    destination.emplace<PlayerInventoryComponent>(_entity().get<PlayerInventoryComponent>());
+    const entt::handle source = _entity();
+    destination.emplace<PlayerInventoryComponent>(source.get<PlayerInventoryComponent>());
     destination.emplace<BreathableComponent>(*mBreathable);
+    destination.emplace<PropertyComponent>(*mPropertyComponent);
+    destination.emplace<DynamicPropertiesComponent>(*mDynamicPropertiesComponent);
+    destination.emplace<UserEntityIdentifierComponent>(*mIdentity);
+    destination.emplace<ActorGameTypeComponent>(*mGameType);
+    destination.emplace<AbilitiesComponent>(*mAbilities);
+    destination.emplace<ExhaustionComponent>(*mExhaustionCosts);
+    destination.emplace<ItemInUseComponent>(*mItemInUse);
+    destination.emplace<ActorItemCooldownsComponent>(*mCooldowns);
+    destination.emplace<SleepCounterComponent>(*mSleepCounter);
+    destination.emplace<FogCommandComponent>(*mFog);
+    destination.emplace<UnlockedRecipesServerComponent>(*mUnlockedRecipes);
+    destination.emplace<WardenSpawnTrackerComponent>(*mWardenTracker);
+    copyOptional<BrushEffectsCooldownComponent>(source, destination);
+    copyOptional<GainedRaidOmenAtPositionComponent>(source, destination);
+    copyOptional<TimerComponent>(source, destination);
+    copyFlags<IsShowingCreditsFlagComponent, PlayerIsSleepingFlagComponent, ServerPlayerTeleportingFlagComponent>(
+            source, destination);
 }
 
 void ServerPlayer::_bindComponents() noexcept {
-    mBreathable = &_entity().get<BreathableComponent>();
+    const entt::handle entity = _entity();
+    mBreathable = &entity.get<BreathableComponent>();
+    mPropertyComponent = &entity.get<PropertyComponent>();
+    mDynamicPropertiesComponent = &entity.get<DynamicPropertiesComponent>();
+    mIdentity = &entity.get<UserEntityIdentifierComponent>();
+    mGameType = &entity.get<ActorGameTypeComponent>();
+    mAbilities = &entity.get<AbilitiesComponent>();
+    mExhaustionCosts = &entity.get<ExhaustionComponent>();
+    mItemInUse = &entity.get<ItemInUseComponent>();
+    mCooldowns = &entity.get<ActorItemCooldownsComponent>();
+    mSleepCounter = &entity.get<SleepCounterComponent>();
+    mFog = &entity.get<FogCommandComponent>();
+    mUnlockedRecipes = &entity.get<UnlockedRecipesServerComponent>();
+    mWardenTracker = &entity.get<WardenSpawnTrackerComponent>();
 }
 
 ServerPlayer::ServerPlayer(const NetworkIdentifier &id, uint64_t runtimeId, PacketSender *sender)
@@ -239,7 +366,22 @@ ServerPlayer::ServerPlayer(const NetworkIdentifier &id, uint64_t runtimeId, Pack
           mInventory(*_entity().emplace<PlayerInventoryComponent>(std::make_shared<PlayerInventory>()).mInventory),
           mSender(sender) {
     _addKind<PlayerComponent>();
-    mBreathable = &_entity().emplace<BreathableComponent>(MAX_AIR_SUPPLY);
+    const entt::handle entity = _entity();
+    entity.emplace<BreathableComponent>(MAX_AIR_SUPPLY);
+    entity.emplace<PropertyComponent>();
+    entity.emplace<DynamicPropertiesComponent>();
+    entity.emplace<UserEntityIdentifierComponent>();
+    entity.emplace<ActorGameTypeComponent>();
+    entity.emplace<AbilitiesComponent>();
+    entity.emplace<ExhaustionComponent>(mDefinition.getExhaustionCosts());
+    entity.emplace<ItemInUseComponent>();
+    entity.emplace<ActorItemCooldownsComponent>();
+    entity.emplace<SleepCounterComponent>();
+    entity.emplace<FogCommandComponent>();
+    entity.emplace<UnlockedRecipesServerComponent>();
+    entity.emplace<WardenSpawnTrackerComponent>();
+    ServerPlayer::_bindComponents();
+    _updatePortalTimers();
     getEffects().setEventCallback([this](const MobEffectInstance &effect, MobEffectEvent event) {
         if (mSender == nullptr || !mEffectsNetworkReady)
             return;
@@ -260,17 +402,63 @@ ServerPlayer::ServerPlayer(const NetworkIdentifier &id, uint64_t runtimeId, Pack
     });
 }
 
+bool ServerPlayer::isWatchingEndCredits() const {
+    return _entity().all_of<IsShowingCreditsFlagComponent>();
+}
+
+void ServerPlayer::setWatchingEndCredits(bool watching) {
+    setFlag<IsShowingCreditsFlagComponent>(_entity(), watching);
+}
+
+bool ServerPlayer::isSleeping() const {
+    return _entity().all_of<PlayerIsSleepingFlagComponent>();
+}
+
+void ServerPlayer::setSleeping(const Vector3i &position) {
+    setFlag<PlayerIsSleepingFlagComponent>(_entity(), true);
+    mSleepingPosition = position;
+}
+
+void ServerPlayer::clearSleeping() {
+    setFlag<PlayerIsSleepingFlagComponent>(_entity(), false);
+}
+
+void ServerPlayer::gainRaidOmenAt(const Vector3i &position) {
+    const entt::handle entity = _entity();
+    if (!entity.all_of<GainedRaidOmenAtPositionComponent>())
+        entity.emplace<GainedRaidOmenAtPositionComponent>(position);
+}
+
+std::optional<Vector3i> ServerPlayer::takeRaidOmenPosition() {
+    const entt::handle entity = _entity();
+    const auto *gained = entity.try_get<GainedRaidOmenAtPositionComponent>();
+    if (gained == nullptr)
+        return std::nullopt;
+
+    const Vector3i position = gained->mPosition;
+    entity.remove<GainedRaidOmenAtPositionComponent>();
+    return position;
+}
+
+BrushEffectsCooldownComponent &ServerPlayer::getBrushCooldown() {
+    return _entity().get_or_emplace<BrushEffectsCooldownComponent>();
+}
+
+void ServerPlayer::_setAwaitingTeleport(bool awaiting) {
+    setFlag<ServerPlayerTeleportingFlagComponent>(_entity(), awaiting);
+}
+
+bool ServerPlayer::isAwaitingTeleport() const {
+    return _entity().all_of<ServerPlayerTeleportingFlagComponent>()
+           && std::chrono::steady_clock::now() - mLastTeleport < POST_TELEPORT_GRACE;
+}
+
 std::string ServerPlayer::localize(const std::string &key, const std::vector<std::string> &parameters) const {
     return Localization::getInstance().translate(mLocale, key, parameters);
 }
 
-float ServerPlayer::_applyAttackerModifiers(float baseDamage, float damage) const {
-    if (const MobEffectInstance *strength = getEffect(MobEffectId::Strength))
-        damage += baseDamage * 0.3f * (float) strength->level();
-    if (const MobEffectInstance *weakness = getEffect(MobEffectId::Weakness))
-        damage -= baseDamage * 0.2f * (float) weakness->level();
-    damage = std::max(0.0f, damage);
-
+float ServerPlayer::_applyAttackerModifiers(float damage) const {
+    damage = applyAttackEffects(damage);
     if (_isCriticalHit())
         damage += damage * 0.5f;
 
@@ -345,6 +533,11 @@ bool ServerPlayer::_attackProjectile(ServerNetworkHandler &owner, ServerActor &t
     return projectile->onMeleeHit(owner, *this);
 }
 
+void ServerPlayer::_reportAttackSwing(ServerNetworkHandler &owner) {
+    mInputState.mAttackSwingReported = true;
+    owner.getScriptEngine().onPlayerSwingStart(*this, "Attack");
+}
+
 bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRuntimeId, bool checkReach) {
     ActorEventPacket swing;
     swing.mRuntimeActorId = getRuntimeId();
@@ -356,7 +549,7 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
     if (!isSpawned() || isDead() || isSpectator())
         return false;
 
-    interruptShieldForAttack(owner);
+    lowerShieldForSwing();
 
     ServerPlayer *victim = nullptr;
     for (auto &entry: owner.getPlayers()) {
@@ -387,7 +580,7 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
             if (checkReach && !_isFacing(owner, target.getPosition(), size.mWidth, size.mHeight))
                 return false;
 
-            owner.getScriptEngine().onPlayerSwingStart(*this, "Attack");
+            _reportAttackSwing(owner);
             if (_attackCancelled(owner, target))
                 return false;
             owner.getScriptEngine().onEntityHitEntity(*this, target);
@@ -402,13 +595,11 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
             const Item *weaponType = weapon.isAir() || weapon.mDefinition == nullptr
                                              ? nullptr
                                              : VanillaItems::fromIdentifier(weapon.mDefinition->getIdentifier());
-            const float baseDamage = weaponBaseDamage(weapon, weaponData);
-            float attackDamage = baseDamage;
+            float attackDamage = weaponBaseDamage(mDefinition.getUnarmedDamage(), weapon, weaponData);
             if (weaponType != nullptr)
                 attackDamage = std::max(0.0f, attackDamage + weaponType->getAttackDamageBonus(weapon, *this));
 
-            attackDamage = _applyAttackerModifiers(baseDamage,
-                                                   attackDamage + target.getMeleeEnchantmentBonus(weapon));
+            attackDamage = _applyAttackerModifiers(attackDamage + target.getMeleeEnchantmentBonus(weapon));
 
             const bool critical = _isCriticalHit();
             const bool magic = target.getMeleeEnchantmentBonus(weapon) > 0.0f;
@@ -417,8 +608,11 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
             owner.damageActor(
                     target, attackDamage,
                     ActorDamageSource::attack("death.attack.player", target.getName(), *this, getName(), getPosition())
-                            .withArmorEfficiency(armorEfficiency));
+                            .withArmorEfficiency(armorEfficiency)
+                            .withKnockbackLevel(knockbackLevelOf(*this, weapon)));
             const bool hurt = target.getHealth() < healthBefore;
+            if (hurt)
+                exhaust(mExhaustionCosts->mAttack);
             if (hurt && critical)
                 broadcastAnimation(owner, target, AnimatePacket::Action::CriticalHit);
             if (hurt && magic)
@@ -453,7 +647,7 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
     if (checkReach && !_isFacing(owner, victim->getPosition(), victim->getBodyWidth(), victim->getBodyHeight()))
         return false;
 
-    owner.getScriptEngine().onPlayerSwingStart(*this, "Attack");
+    _reportAttackSwing(owner);
     if (_attackCancelled(owner, *victim))
         return false;
     owner.getScriptEngine().onEntityHitEntity(*this, *victim);
@@ -468,22 +662,19 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
     const Item *heldType = held.isAir() || held.mDefinition == nullptr
                                    ? nullptr
                                    : VanillaItems::fromIdentifier(held.mDefinition->getIdentifier());
-    const float baseDamage = weaponBaseDamage(held, data);
-    float damage = baseDamage;
+    float damage = weaponBaseDamage(mDefinition.getUnarmedDamage(), held, data);
 
     if (heldType != nullptr)
         damage = std::max(0.0f, damage + heldType->getAttackDamageBonus(held, *this));
 
-    damage = _applyAttackerModifiers(baseDamage, damage + victim->getMeleeEnchantmentBonus(held));
+    damage = _applyAttackerModifiers(damage + victim->getMeleeEnchantmentBonus(held));
 
-    const bool axe = data != nullptr && data->mToolType == ToolType::Axe;
-    const bool coldTarget = victim->getAttackTime() <= 0;
     const float effectiveDamage = victim->getNoDamageTicks() > 0 ? damage - victim->getLastDamageAmount() : damage;
     const float armorEfficiency = heldType == nullptr ? 1.0f : heldType->getArmorEfficiency(held);
     const ActorDamageSource source = ActorDamageSource::attack("death.attack.player", victim->getName(), *this,
                                                                getName(), getPosition())
-                                             .disablingShield(axe)
-                                             .withArmorEfficiency(armorEfficiency);
+                                             .withArmorEfficiency(armorEfficiency)
+                                             .withKnockbackLevel(knockbackLevelOf(*this, held));
 
     const DamageResult result = owner.hurt(*victim, damage, source);
     if (result == DamageResult::Ignored)
@@ -494,8 +685,6 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
                                                                                          : 2;
     if (result == DamageResult::Blocked) {
         owner.damagePlayerHeldItem(*this, owner.getScriptEngine().onItemHitEntity(*this, *victim, false, weaponWear));
-        exhaust(0.1f);
-        owner._sendAttributes(*this);
         return true;
     }
 
@@ -503,60 +692,15 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
         heldType->onPostAttack(owner, *this, *victim, effectiveDamage, held);
 
     owner.damagePlayerHeldItem(*this, owner.getScriptEngine().onItemHitEntity(*this, *victim, true, weaponWear));
+    exhaust(mExhaustionCosts->mAttack);
 
     if (victim->isDead())
         return true;
 
-    if (coldTarget)
-        victim->setAttackTime(ATTACK_COOLDOWN_TICKS);
-
-    if (coldTarget) {
-        victim->knockBack(delta.x, delta.z, 0.4f);
-        const int knockback = ItemEnchantments::getLevel(held, EnchantmentIds::KNOCKBACK);
-        if (knockback > 0)
-            victim->knockBack(delta.x, delta.z, 0.5f * (float) knockback);
-        sendMotion(owner, *victim);
-    }
-
-    const int fireAspect = ItemEnchantments::getLevel(held, EnchantmentIds::FIRE_ASPECT);
     const bool wasOnFire = victim->isOnFire();
-    if (fireAspect > 0 && !victim->hasEffect(MobEffectId::FireResistance))
-        victim->setFireTicks(std::max(victim->getFireTicks(), fireAspect * 4 * 20));
+    victim->onMeleeEnchantmentHit(held);
     if (wasOnFire != victim->isOnFire())
         owner._sendEntityData(*victim);
-
-    // a hit a worn item absorbed never reaches the armor: nothing wears and thorns stay still
-    const bool reachedArmor = result != DamageResult::Absorbed;
-    if (reachedArmor)
-        damageArmor(owner, *victim, effectiveDamage);
-
-    int thornsDamage = 0;
-    for (int slot = 0; reachedArmor && slot < PlayerInventory::ARMOR_SIZE; ++slot) {
-        ItemStack armor = victim->getInventory().getArmor(slot);
-        const int thorns = ItemEnchantments::getLevel(armor, EnchantmentIds::THORNS);
-        if (thorns <= 0)
-            continue;
-
-        int itemDamage = 1;
-        if ((std::rand() % 100) < std::min(100, thorns * 15)) {
-            itemDamage = 3;
-            thornsDamage += thorns > 10 ? thorns - 10 : 1 + std::rand() % 4;
-        }
-        if (ItemDurability::apply(victim, armor, itemDamage))
-            victim->getInventory().setArmor(slot, std::move(armor));
-    }
-    if (thornsDamage > 0) {
-        ActorDamageSource thornsSource = ActorDamageSource::environment("death.attack.thorns", getName());
-        thornsSource.mDeathMessageParameters.push_back(victim->getName());
-        thornsSource.mAttacker = victim;
-        owner.hurt(*this, (float) thornsDamage, thornsSource.withoutArmor().withoutCooldown());
-    }
-    victim->getInventoryManager().syncContents(InventoryManager::InventoryId::Armor);
-    InventoryHandler::sendArmorContent(owner, *victim);
-
-    damageHeldItem(*this);
-    exhaust(0.1f);
-    owner._sendAttributes(*this);
 
     if (_isCriticalHit())
         broadcastAnimation(owner, *victim, AnimatePacket::Action::CriticalHit);
@@ -567,198 +711,210 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
 
 namespace {
     const char *const SHIELD = "minecraft:shield";
-    const char *const SHIELD_COOLDOWN_CATEGORY = "shield";
-    const int32_t SHIELD_TRANSITION_TICKS = 2;
-    const int32_t SHIELD_ATTACK_REENABLE_TICKS = 6;
-    const int32_t SHIELD_DISABLE_TICKS = 100;
-    const float SHIELD_MIN_DURABILITY_DAMAGE = 3.0f;
-    const float SHIELD_KNOCKBACK = 0.4f;
+    // the shield notes a tick late that it is up, then takes five more to stop anything
+    const int32_t SHIELD_RAISE_TICKS = 6;
+    // what a stopped hit does to the one who struck: harder than a plain hit
+    const KnockbackPreset SHIELD_KNOCKBACK = {0.6f, 0.6f, 0.4f, 0.5f};
 
     bool isShield(const ItemStack &item) {
         return !item.isAir() && item.mDefinition != nullptr && item.mDefinition->getIdentifier() == SHIELD;
     }
+
+    // attacks, projectiles, explosions, thorns, fireworks and the spines of a pufferfish; magic, sonic booms and the
+    // rest go through
+    bool stopsAtShields(const ActorDamageSource &source) {
+        if (source.mCause.empty())
+            return !DamageCause::matches("magic", source) && !DamageCause::matches("sonic_boom", source)
+                   && source.mDeathMessageKey != "death.attack.indirectMagic";
+        if (source.mCause == "contact")
+            return dynamic_cast<const PufferfishActor *>(source.mAttacker) != nullptr;
+        for (const char *cause: {"entity_attack", "projectile", "entity_explosion", "block_explosion", "thorns",
+                                 "fireworks"}) {
+            if (source.mCause == cause)
+                return true;
+        }
+        return false;
+    }
+
+    bool holdsAxe(const Actor &attacker) {
+        const ItemStack *held = nullptr;
+        if (attacker.isPlayer())
+            held = &static_cast<const ServerPlayer &>(attacker).getInventory().getItemInHand();
+        else if (const auto *mob = dynamic_cast<const MobActor *>(&attacker))
+            held = &mob->getEquipment().getSlot(MobEquipment::MAINHAND);
+        if (held == nullptr || held->isAir() || held->mDefinition == nullptr)
+            return false;
+        const ItemData *data = ItemDataTable::find(held->mDefinition->getIdentifier());
+        return data != nullptr && data->mToolType == ToolType::Axe;
+    }
 }
 
-bool ServerPlayer::_hasShieldReady(int64_t currentTick) const {
-    if (currentTick < mShieldDisabledUntilTick)
-        return false;
-
-    return isShield(mInventory.getItemInHand()) || isShield(mInventory.getOffhand());
+const ItemStack *ServerPlayer::_findShield() const {
+    const PlayerInventory &inventory = mInventory;
+    if (isShield(inventory.getOffhand()))
+        return &inventory.getOffhand();
+    return isShield(inventory.getItemInHand()) ? &inventory.getItemInHand() : nullptr;
 }
 
 bool ServerPlayer::_shouldRaiseShield(int64_t currentTick) const {
-    return isSpawned() && !isDead() && getFlags().get(ActorFlag::Sneaking) && mShieldInterruptTicks <= 0
-           && !isSpectator() && _hasShieldReady(currentTick);
+    const ActorFlags &flags = getFlags();
+    if (!isSpawned() || isDead() || isSpectator() || mSwingTicks > 0 || flags.get(ActorFlag::UsingItem)
+        || flags.get(ActorFlag::Swimming))
+        return false;
+
+    // a rider holds it up all the time
+    const bool onScaffolding = flags.get(ActorFlag::InScaffolding) || flags.get(ActorFlag::OverScaffolding);
+    if (!isRiding() && (!flags.get(ActorFlag::Sneaking) || onScaffolding))
+        return false;
+
+    const ItemStack *shield = _findShield();
+    return shield != nullptr && !hasItemCooldown(*shield, currentTick);
 }
 
 bool ServerPlayer::isBlockingWithShield() const {
-    return getFlags().get(ActorFlag::Blocking);
-}
-
-void ServerPlayer::_setShieldFlags(ServerNetworkHandler &owner, bool blocking, bool transition) {
-    if (getFlags().get(ActorFlag::Blocking) == blocking && getFlags().get(ActorFlag::TransitionBlocking) == transition)
-        return;
-
-    getFlags().set(ActorFlag::Blocking, blocking);
-    getFlags().set(ActorFlag::TransitionBlocking, transition);
-    owner._sendEntityData(*this);
+    return getFlags().get(ActorFlag::Blocking) && mShieldTicks >= SHIELD_RAISE_TICKS && _findShield() != nullptr;
 }
 
 void ServerPlayer::tickShield(ServerNetworkHandler &owner) {
-    const int64_t currentTick = owner.getCurrentTick();
+    ActorFlags &flags = getFlags();
+    const int64_t previousBits = flags.getHighBits();
+    const bool wasBlocking = flags.get(ActorFlag::Blocking);
+    const int32_t previousTicks = mShieldTicks;
+    mShieldTicks = wasBlocking ? previousTicks + 1 : 0;
 
-    if (mShieldTransitionTicks > 0) {
-        --mShieldTransitionTicks;
-        if (mShieldTransitionTicks == 0 && getFlags().get(ActorFlag::TransitionBlocking))
-            _setShieldFlags(owner, getFlags().get(ActorFlag::Blocking), false);
-    }
+    // a hit on the shield shows for one tick
+    flags.set(ActorFlag::BlockedUsingShield, false);
+    flags.set(ActorFlag::BlockedUsingDamagedShield, false);
 
-    if (mShieldInterruptTicks > 0) {
-        --mShieldInterruptTicks;
-        if (mShieldInterruptTicks > 0)
-            return;
+    const bool blocking = _shouldRaiseShield(owner.getCurrentTick());
+    const bool noted = mShieldTicks == 1 || (mShieldTicks == 0 && previousTicks > 0);
+    flags.set(ActorFlag::TransitionBlocking, noted || (blocking && !wasBlocking));
+    flags.set(ActorFlag::Blocking, blocking);
+    if (mSwingTicks > 0)
+        --mSwingTicks;
 
-        if (!mShieldReblockAfterAttack)
-            return;
-
-        mShieldReblockAfterAttack = false;
-    }
-
-    const bool raise = _shouldRaiseShield(currentTick);
-    if (raise == isBlockingWithShield())
-        return;
-
-    mShieldTransitionTicks = SHIELD_TRANSITION_TICKS;
-    _setShieldFlags(owner, raise, true);
+    if (flags.getHighBits() != previousBits)
+        owner._sendEntityData(*this);
 }
 
-void ServerPlayer::interruptShieldForAttack(ServerNetworkHandler &owner) {
-    if (mShieldInterruptTicks > 0 || !getFlags().get(ActorFlag::Sneaking) || !_hasShieldReady(owner.getCurrentTick()))
-        return;
+bool ServerPlayer::_damageShield(ServerNetworkHandler &owner, float damage) {
+    if (isCreative())
+        return false;
 
-    mShieldReblockAfterAttack = true;
-    mShieldInterruptTicks = SHIELD_ATTACK_REENABLE_TICKS;
-    mShieldTransitionTicks = SHIELD_TRANSITION_TICKS;
-    _setShieldFlags(owner, false, true);
-}
+    const bool offhand = isShield(mInventory.getOffhand());
+    ItemStack shield = offhand ? mInventory.getOffhand() : mInventory.getItemInHand();
+    if (!ItemDurability::apply(this, shield, 1 + (int32_t) std::floor(damage)))
+        return false;
 
-void ServerPlayer::_damageShield(ServerNetworkHandler &owner, float damage) {
-    if (damage < SHIELD_MIN_DURABILITY_DAMAGE || isCreative())
-        return;
-
-    const int amount = 1 + (int) std::floor(damage);
-    if (isShield(mInventory.getItemInHand())) {
+    if (shield.isAir())
+        owner.playLevelSound(owner.getLevelFor(*this), LevelSoundEvent::BREAK, getPosition(), PLAYER_IDENTIFIER);
+    if (offhand) {
+        mInventory.setOffhand(std::move(shield));
+        mInventoryManager.syncSlot(InventoryManager::InventoryId::Offhand, 0);
+    } else {
         const int slot = mInventory.getSelectedSlot();
-        ItemStack shield = mInventory.getItemInHand();
-        if (!ItemDurability::apply(this, shield, amount))
-            return;
-
         mInventory.setItem(slot, std::move(shield));
         mInventoryManager.syncSlot(InventoryManager::InventoryId::Inventory, slot);
-        return;
     }
-
-    ItemStack shield = mInventory.getOffhand();
-    if (!ItemDurability::apply(this, shield, amount))
-        return;
-
-    mInventory.setOffhand(std::move(shield));
-    mInventoryManager.syncSlot(InventoryManager::InventoryId::Offhand, 0);
-}
-
-bool ServerPlayer::blockWithShield(ServerNetworkHandler &owner, const Vector3f &source, float damage, Actor *attacker,
-                                   bool disablesShield) {
-    if (!isBlockingWithShield() || !_hasShieldReady(owner.getCurrentTick()))
-        return false;
-
-    const Vector3f position = getPosition();
-    const float yaw = getRotation().y * MathConstants::PI_F / 180.0f;
-    const float towardX = source.x - position.x;
-    const float towardZ = source.z - position.z;
-    if (-std::sin(yaw) * towardX + std::cos(yaw) * towardZ <= 0.0f)
-        return false;
-
-    owner.playNamedSound(owner.getLevelFor(*this), PlaySoundName::SHIELD_BLOCK, position, 1.0f, 1.0f);
-    _damageShield(owner, damage);
-
-    if (attacker != nullptr) {
-        const Vector3f attackerPosition = attacker->getPosition();
-        owner.knockBack(*attacker, attackerPosition.x - position.x, attackerPosition.z - position.z, SHIELD_KNOCKBACK);
-    }
-
-    if (disablesShield) {
-        mShieldDisabledUntilTick = owner.getCurrentTick() + SHIELD_DISABLE_TICKS;
-        owner.startPlayerItemCooldown(*this, SHIELD_COOLDOWN_CATEGORY, SHIELD_DISABLE_TICKS);
-        mShieldTransitionTicks = 0;
-        _setShieldFlags(owner, false, false);
-    }
-
     return true;
 }
 
-void ServerPlayer::startSpinAttack(ServerNetworkHandler &owner, int32_t ticks) {
-    mSpinAttackTicks = ticks;
+bool ServerPlayer::blockWithShield(ServerNetworkHandler &owner, float damage, const ActorDamageSource &source) {
+    if (!source.mOrigin.has_value() || !isBlockingWithShield() || !stopsAtShields(source))
+        return false;
+
+    // a projectile is stopped by the side its shooter stands on
+    const Vector3f position = getPosition();
+    const Vector3f from = source.mProjectile && source.mAttacker != nullptr ? source.mAttacker->getPosition()
+                                                                            : *source.mOrigin;
+    const float yaw = getRotation().y * MathConstants::DEGREES_TO_RADIANS_F;
+    if (-std::sin(yaw) * (from.x - position.x) + std::cos(yaw) * (from.z - position.z) <= 0.0f)
+        return false;
+
+    Level &level = owner.getLevelFor(*this);
+    owner.playNamedSound(level, PlaySoundName::SHIELD_BLOCK, position, 1.0f, 1.0f);
+
+    if (!source.mProjectile && source.mAttacker != nullptr) {
+        const Vector3f attacker = source.mAttacker->getPosition();
+        owner.knockBack(*source.mAttacker, attacker.x - position.x, attacker.z - position.z, SHIELD_KNOCKBACK);
+        const ItemStack *shield = _findShield();
+        if (shield != nullptr && holdsAxe(*source.mAttacker)) {
+            owner.playLevelSound(level, LevelSoundEvent::BREAK, getEyePosition(), PLAYER_IDENTIFIER);
+            startItemCooldown(*shield, owner.getCurrentTick());
+        }
+    }
+
+    getFlags().set(ActorFlag::BlockedUsingShield, true);
+    if (_damageShield(owner, damage))
+        getFlags().set(ActorFlag::BlockedUsingDamagedShield, true);
+    owner._sendEntityData(*this);
+
+    const auto *projectile = source.mProjectile ? dynamic_cast<const ServerActor *>(source.mDamager) : nullptr;
+    return projectile == nullptr || projectile->getProjectileData().mPiercingLevel <= 0;
+}
+
+void ServerPlayer::startSpinAttack(ServerNetworkHandler &owner) {
+    mSpinAttackTicks = 0;
     getFlags().set(ActorFlag::SpinAttack, true);
     resetFallDistance();
     owner._sendEntityData(*this);
 }
 
 void ServerPlayer::tickSpinAttack(ServerNetworkHandler &owner) {
-    if (mSpinAttackTicks <= 0)
+    if (!getFlags().get(ActorFlag::SpinAttack))
         return;
 
     resetFallDistance();
 
-    if (isDead()) {
-        mSpinAttackTicks = 0;
-        getFlags().set(ActorFlag::SpinAttack, false);
-        owner._sendEntityData(*this);
+    const size_t hits = isDead() ? 0 : _hitSpinTargets(owner);
+    if (hits > 0) {
+        // thrown back the way it came, a fifth as fast, once per actor hit
+        Vector3f motion = mHasSimulatedVelocity ? mSimulatedVelocity : getMotion();
+        for (size_t hit = 0; hit < hits; ++hit)
+            motion = Vector3f(motion.x * SPIN_ATTACK_BOUNCE, motion.y * SPIN_ATTACK_BOUNCE,
+                              motion.z * SPIN_ATTACK_BOUNCE);
+        applyServerMotion(owner, motion);
+    }
+
+    const int32_t elapsed = mSpinAttackTicks++;
+    if (!isDead() && hits == 0 && !hasHorizontalCollision() && elapsed < SPIN_ATTACK_LAST_TICK
+        && (elapsed < SPIN_ATTACK_LANDING_TICK || !isOnGround()))
         return;
-    }
 
-    const Vector3f position = getPosition();
+    getFlags().set(ActorFlag::SpinAttack, false);
+    owner._sendEntityData(*this);
+}
 
-    const auto reaches = [this, &position](const Vector3f &target, float width, float height) {
-        const float halfWidth = (width + getBodyWidth()) * 0.5f + SPIN_ATTACK_REACH;
-        if (std::fabs(target.x - position.x) > halfWidth || std::fabs(target.z - position.z) > halfWidth)
-            return false;
-        return target.y + height >= position.y && target.y <= position.y + getBodyHeight();
+// a plain attack with the item in hand on every mob and player in the box around the spin
+size_t ServerPlayer::_hitSpinTargets(ServerNetworkHandler &owner) {
+    const auto boxOf = [](const Vector3f &feet, float width, float height) {
+        const float half = width * 0.5f;
+        return AxisAlignedBB(feet.x - half, feet.y, feet.z - half, feet.x + half, feet.y + height, feet.z + half);
     };
+    const AxisAlignedBB reach = boxOf(getPosition(), getBodyWidth(), getBodyHeight())
+                                        .expand(SPIN_ATTACK_REACH, SPIN_ATTACK_REACH, SPIN_ATTACK_REACH);
 
-    for (auto &entry: owner.getActorMap()) {
-        ServerActor &target = *entry.second;
-        if (!target.isAlive() || target.isDead() || target.isProjectile() || target.getNoDamageTicks() > 0
-            || !target.sharesLevelWith(*this))
+    // first the list: a hit can remove an actor or add one
+    std::vector<uint64_t> targets;
+    for (const auto &entry: owner.getActorMap()) {
+        const ServerActor &target = *entry.second;
+        if (!target.isAlive() || !target.hasKind<MobFlagComponent>() || !target.sharesLevelWith(*this))
             continue;
-
         const ActorSize size = target.getSize();
-        if (reaches(target.getPosition(), size.mWidth, size.mHeight))
-            owner.damageActor(
-                    target, SPIN_ATTACK_DAMAGE,
-                    ActorDamageSource::attack("death.attack.player", target.getName(), *this, getName(), position)
-                            .withoutArmor());
+        if (boxOf(target.getPosition(), size.mWidth, size.mHeight).intersectsWith(reach))
+            targets.push_back(target.getRuntimeId());
+    }
+    for (const auto &entry: owner.getPlayers()) {
+        const ServerPlayer &target = entry.second;
+        if (&target != this && target.isSpawned() && !target.isDead() && !target.isSpectator()
+            && target.sharesLevelWith(*this)
+            && boxOf(target.getPosition(), target.getBodyWidth(), target.getBodyHeight()).intersectsWith(reach))
+            targets.push_back(target.getRuntimeId());
     }
 
-    for (auto &entry: owner.getPlayers()) {
-        ServerPlayer &target = entry.second;
-        if (&target == this || !target.isSpawned() || target.isDead() || target.getNoDamageTicks() > 0)
-            continue;
-        if (target.isCreative()
-            || target.isSpectator())
-            continue;
-
-        if (reaches(target.getPosition(), target.getBodyWidth(), target.getBodyHeight()))
-            owner.hurt(target, SPIN_ATTACK_DAMAGE,
-                       ActorDamageSource::attack("death.attack.player", target.getName(), *this, getName(), position)
-                               .withoutArmor()
-                               .withoutCooldown());
-    }
-
-    --mSpinAttackTicks;
-    if (mSpinAttackTicks <= 0) {
-        getFlags().set(ActorFlag::SpinAttack, false);
-        owner._sendEntityData(*this);
-    }
+    for (const uint64_t target: targets)
+        attackActor(owner, target, false);
+    return targets.size();
 }
 
 void ServerPlayer::teleport(ServerNetworkHandler &owner, const Vector3f &position, MovePlayerTeleportationCause cause) {
@@ -822,18 +978,34 @@ bool ServerPlayer::hasItemCooldown(const ItemStack &item, int64_t currentTick) c
     return getItemCooldownRemaining(item, currentTick) > 0;
 }
 
+namespace {
+    std::string cooldownCategory(const std::string &category) {
+        return category.find(':') == std::string::npos ? "minecraft:" + category : category;
+    }
+
+    // an item without a category of its own waits alone
+    std::string cooldownCategory(const std::string &identifier, const CooldownItemComponent *cooldown) {
+        if (cooldown != nullptr && !cooldown->getCategory().empty())
+            return cooldownCategory(cooldown->getCategory());
+        const CustomItemDefinition *custom = CustomContentRegistry::getInstance().findItem(identifier);
+        return custom == nullptr || custom->mCooldownCategory.empty() ? identifier
+                                                                      : cooldownCategory(custom->mCooldownCategory);
+    }
+}
+
 int ServerPlayer::getItemCooldownRemaining(const ItemStack &item, int64_t currentTick) const {
-    if (item.isAir() || item.mDefinition == nullptr)
+    if (item.isAir() || item.mDefinition == nullptr || mCooldowns->mEndTicks.empty())
         return 0;
 
-    const CooldownItemComponent *cooldown =
-            ItemDataTable::getComponents(item.mDefinition->getIdentifier()).get<CooldownItemComponent>();
-    const std::string category = (cooldown != nullptr && !cooldown->getCategory().empty())
-                                         ? cooldown->getCategory()
-                                         : item.mDefinition->getIdentifier();
+    const std::string &identifier = item.mDefinition->getIdentifier();
+    return getCooldownRemaining(
+            cooldownCategory(identifier, ItemDataTable::getComponents(identifier).get<CooldownItemComponent>()),
+            currentTick);
+}
 
-    const auto it = mItemCooldowns.find(category);
-    if (it == mItemCooldowns.end() || it->second <= currentTick)
+int ServerPlayer::getCooldownRemaining(const std::string &category, int64_t currentTick) const {
+    const auto it = mCooldowns->mEndTicks.find(cooldownCategory(category));
+    if (it == mCooldowns->mEndTicks.end() || it->second <= currentTick)
         return 0;
 
     const int64_t remaining = it->second - currentTick;
@@ -844,32 +1016,26 @@ void ServerPlayer::startItemCooldown(const ItemStack &item, int64_t currentTick,
     if (item.isAir() || item.mDefinition == nullptr)
         return;
 
-    const CooldownItemComponent *cooldown =
-            ItemDataTable::getComponents(item.mDefinition->getIdentifier()).get<CooldownItemComponent>();
-    const std::string category = (cooldown != nullptr && !cooldown->getCategory().empty())
-                                         ? cooldown->getCategory()
-                                         : item.mDefinition->getIdentifier();
-    const int duration = ticks > 0 ? ticks : (cooldown != nullptr ? cooldown->getDurationTicks() : 0);
-    if (duration <= 0)
-        return;
+    const std::string &identifier = item.mDefinition->getIdentifier();
+    const CooldownItemComponent *cooldown = ItemDataTable::getComponents(identifier).get<CooldownItemComponent>();
+    startCooldown(cooldownCategory(identifier, cooldown), currentTick,
+                  ticks > 0 ? ticks : (cooldown != nullptr ? cooldown->getDurationTicks() : 0));
+}
 
-    mItemCooldowns[category] = currentTick + duration;
-    if (mSender == nullptr)
+void ServerPlayer::startCooldown(const std::string &category, int64_t currentTick, int ticks) {
+    if (ticks <= 0)
         return;
 
     PlayerStartItemCooldownPacket packet;
-    packet.mItemCategory = category;
-    packet.mCooldownDuration = duration;
-    mSender->sendPacketTo(mId, packet);
+    packet.mItemCategory = cooldownCategory(category);
+    packet.mCooldownDuration = ticks;
+    mCooldowns->mEndTicks[packet.mItemCategory] = currentTick + ticks;
+    if (mSender != nullptr)
+        mSender->sendPacketTo(mId, packet);
 }
 
 void ServerPlayer::tickItemCooldowns(int64_t currentTick) {
-    for (auto it = mItemCooldowns.begin(); it != mItemCooldowns.end();) {
-        if (it->second <= currentTick)
-            it = mItemCooldowns.erase(it);
-        else
-            ++it;
-    }
+    std::erase_if(mCooldowns->mEndTicks, [currentTick](const auto &entry) { return entry.second <= currentTick; });
 }
 
 Vector3i ServerPlayer::getSpawnStandPositionHere() const {
@@ -1085,12 +1251,14 @@ Tag ServerPlayer::saveNbt(const std::string &levelName) const {
     const Vector3f rotation = getRotation();
     data.put(TAG_ROTATION, floatList(rotation.x, rotation.y, rotation.z));
 
+    mDefinition.saveNbt(data);
+    DefinitionTimer::save(_entity(), data);
     data.putFloat(TAG_HEALTH, getAttributes().get("minecraft:health"));
     data.putInt(TAG_AIR, getAirSupply());
-    mWardenSpawnTracker.save(data);
+    mWardenTracker->mTracker.save(data);
     data.putString(TAG_LEVEL, levelName);
     data.putInt("DimensionId", Dimension::toId(getDimension()));
-    data.putInt(TAG_GAME_MODE, mGameType);
+    data.putInt(TAG_GAME_MODE, getGameType());
     data.putInt(TAG_TIME_SINCE_REST, mTimeSinceRest);
     data.putBool("HasSeenCredits", mSeenEndCredits);
     if (!mAchievements.empty()) {
@@ -1101,7 +1269,7 @@ Tag ServerPlayer::saveNbt(const std::string &levelName) const {
     }
     data.putLong(TAG_FIRST_PLAYED, mFirstPlayed == 0 ? currentTimeMillis() : mFirstPlayed);
     data.putLong(TAG_LAST_PLAYED, currentTimeMillis());
-    data.putString(TAG_LAST_KNOWN_XUID, mXuid);
+    data.putString(TAG_LAST_KNOWN_XUID, getXuid());
     data.putString(TAG_NAME, mName);
 
     // block position, dimension, then where the player stood
@@ -1170,15 +1338,15 @@ Tag ServerPlayer::saveNbt(const std::string &levelName) const {
     data.put(TAG_ACTIVE_EFFECTS, activeEffects);
 
     if (const auto *schema = getPropertySchema()) {
-        Tag properties = mPropertyValues.toNbt(*schema);
+        Tag properties = mPropertyComponent->mValues.toNbt(*schema);
         if (!properties.getKeys().empty())
             data.put("properties", std::move(properties));
     }
 
-    data.put("DynamicProperties", serializeDynamicProperties(mDynamicProperties));
+    data.put("DynamicProperties", serializeDynamicProperties(mDynamicPropertiesComponent->mValues));
     saveTags(data);
-    mRecipeUnlocks.save(data);
-    FogStack::save(mFogStack, data);
+    getRecipeUnlocks().save(data);
+    FogStack::save(mFog->mStack, data);
 
     return data;
 }
@@ -1186,23 +1354,23 @@ Tag ServerPlayer::saveNbt(const std::string &levelName) const {
 void ServerPlayer::loadNbt(const Tag &data, const PacketCodecContext &context) {
     const Tag *dynamicProperties = data.get("DynamicProperties");
     if (dynamicProperties != nullptr)
-        deserializeDynamicProperties(*dynamicProperties, mDynamicProperties);
+        deserializeDynamicProperties(*dynamicProperties, mDynamicPropertiesComponent->mValues);
 
     if (data.getType() != Tag::Type::Compound)
         return;
 
-    mPropertyValues = ActorPropertyValues();
+    mPropertyComponent->mValues = ActorPropertyValues();
     const auto *properties = data.get("properties");
     if (const auto *schema = getPropertySchema(); properties != nullptr && properties->isCompound() && schema != nullptr)
-        mPropertyValues.loadNbt(*properties, *schema);
+        mPropertyComponent->mValues.loadNbt(*properties, *schema);
 
     if (data.contains("UniqueID"))
         setUniqueId(data.getLong("UniqueID"));
 
     loadTags(data);
-    mRecipeUnlocks.load(data);
-    mWardenSpawnTracker.load(data);
-    FogStack::load(mFogStack, data);
+    getRecipeUnlocks().load(data);
+    mWardenTracker->mTracker.load(data);
+    FogStack::load(mFog->mStack, data);
 
     const Vector3f position = getPosition();
     setPosition(Vector3f(listValue(data, TAG_POS, 0, position.x), listValue(data, TAG_POS, 1, position.y),
@@ -1216,10 +1384,16 @@ void ServerPlayer::loadNbt(const Tag &data, const PacketCodecContext &context) {
 
     setDimension(Dimension::fromId(data.getInt("DimensionId", 0)));
 
-    const float storedHealth = data.getFloat(TAG_HEALTH, 20.0f);
+    // before the health: a group can raise its maximum
+    mDefinitionStarted = true;
+    mDefinition.loadNbt(data);
+    DefinitionTimer::load(_entity(), data);
+    initializeAttributes();
+    *mExhaustionCosts = mDefinition.getExhaustionCosts();
+    const float storedHealth = data.getFloat(TAG_HEALTH, getHealth());
     getAttributes().set("minecraft:health", storedHealth);
     setAirSupply(std::clamp(data.getInt(TAG_AIR, MAX_AIR_SUPPLY), -20, MAX_AIR_SUPPLY));
-    mGameType = data.getInt(TAG_GAME_MODE, mGameType);
+    setGameType(data.getInt(TAG_GAME_MODE, getGameType()));
     mTimeSinceRest = data.getInt(TAG_TIME_SINCE_REST, mTimeSinceRest);
     mSeenEndCredits = data.getBool("HasSeenCredits");
     mAchievements.clear();

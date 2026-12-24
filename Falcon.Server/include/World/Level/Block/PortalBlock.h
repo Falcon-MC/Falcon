@@ -9,10 +9,6 @@ class LevelChunk;
 
 class PortalBlock final : public Block {
 public:
-    static constexpr int32_t PORTAL_DELAY_TICKS = 80;
-
-    static constexpr int32_t PORTAL_COOLDOWN_TICKS = 300;
-
     static constexpr int32_t PORTAL_SEARCH_RADIUS = 128;
 
     static constexpr int32_t MAX_PORTAL_SIZE = 23;
@@ -22,10 +18,6 @@ public:
     explicit PortalBlock(const Block &block) : Block(block) {}
 
     static bool matches(const std::string &identifier);
-
-    PathHazard getPathHazard() const override {
-        return PathHazard::Portal;
-    }
 
     bool canSurvive(Level &level, const Vector3i &position, const BlockState &state) const override;
 

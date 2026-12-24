@@ -2,6 +2,7 @@
 
 #include "World/Level/Level.h"
 
+#include <algorithm>
 #include <vector>
 
 ActorMoveResult ActorCollisionSystem::move(Level &level, AxisAlignedBB &box, const Vector3f &delta, float stepHeight,
@@ -14,7 +15,7 @@ ActorMoveResult ActorCollisionSystem::move(Level &level, AxisAlignedBB &box, con
     }
 
     const AxisAlignedBB original = box;
-    Vector3f moved = _resolve(level, box, delta, actor);
+    Vector3f moved = _resolve(level, box, delta, actor, &result.mStartedInside);
 
     const bool landing = wasOnGround || (moved.y != delta.y && delta.y < 0.0f);
     const bool blockedHorizontally = moved.x != delta.x || moved.z != delta.z;
@@ -36,6 +37,7 @@ ActorMoveResult ActorCollisionSystem::move(Level &level, AxisAlignedBB &box, con
         if (steppedDistance > flatDistance) {
             box = steppedBox;
             moved = Vector3f(stepped.x, stepped.y + settle.y, stepped.z);
+            result.mStepped = true;
         } else {
             box = flat;
             moved = flatMoved;
@@ -51,9 +53,14 @@ ActorMoveResult ActorCollisionSystem::move(Level &level, AxisAlignedBB &box, con
     return result;
 }
 
-Vector3f ActorCollisionSystem::_resolve(Level &level, AxisAlignedBB &box, const Vector3f &delta, const Actor *actor) {
+Vector3f ActorCollisionSystem::_resolve(Level &level, AxisAlignedBB &box, const Vector3f &delta, const Actor *actor,
+                                        bool *startsInside) {
     thread_local std::vector<AxisAlignedBB> obstacles;
     level.getCollisionBoxes(box.addCoord(delta.x, delta.y, delta.z), actor, obstacles);
+    if (startsInside != nullptr)
+        *startsInside = std::any_of(obstacles.begin(), obstacles.end(), [&box](const AxisAlignedBB &obstacle) {
+            return obstacle.intersectsWith(box, AxisAlignedBB::CONTACT_TOLERANCE);
+        });
 
     // Y, X, Z order, each axis against the box moved on the previous ones: a corner move slides along the wall it misses
     float dy = delta.y;

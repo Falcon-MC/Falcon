@@ -75,7 +75,7 @@ void PlayGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     if (friendActor != nullptr && friendActor->isAlive() && friendActor->sharesLevelWith(mob)) {
         if (mob.distanceSquaredTo(*friendActor) > mSettings.mFollowDistance * mSettings.mFollowDistance
             && mob.getNavigation().isDone())
-            mob.getNavigation().moveTo(friendActor->getPosition(), mSettings.mSpeed);
+            mob.getNavigation().moveTo(*friendActor, mSettings.mSpeed);
         return;
     }
 

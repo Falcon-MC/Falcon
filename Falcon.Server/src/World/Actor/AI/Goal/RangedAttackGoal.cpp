@@ -18,6 +18,8 @@ namespace {
     const float DEGREES_TO_RADIANS = 0.017453292f;
     const float BACK_AWAY_MARGIN = 0.5f;
     const float EYE_HEIGHT_RATIO = 0.85f;
+    // degrees a tick, the default x_max_rotation and y_max_head_rotation
+    const float LOOK_RATE = 30.0f;
     const char *const SHOOTER_COMPONENT = "minecraft:shooter";
     // level sound event 44, played as the charge reaches charge_charged_trigger
     const char *const CHARGED_SOUND = "warn";
@@ -73,7 +75,6 @@ bool RangedAttackGoal::_hasShooter(const MobActor &mob) {
 
 void RangedAttackGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
     mHeldCharged = ChargeHeldItemGoal::holdsCrossbow(mob) && mob.getFlags().get(ActorFlag::Charged);
-    mob.getLookControl().setPitchEnabled(true);
     setFlag(owner, mob, ActorFlag::FacingTargetToRangeAttack, true);
 }
 
@@ -87,7 +88,6 @@ void RangedAttackGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
     mHasPathTarget = false;
     mob.getNavigation().stop(mob);
     mob.getLookControl().clear();
-    mob.getLookControl().setPitchEnabled(false);
     setFlag(owner, mob, ActorFlag::FacingTargetToRangeAttack, false);
 }
 
@@ -102,8 +102,7 @@ void RangedAttackGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
 
     _move(mob, *target, distanceSquared);
 
-    const Vector3f targetPosition = target->getPosition();
-    mob.getLookControl().setLookAt(targetPosition);
+    mob.getLookControl().setLookAt(*target, LOOK_RATE, LOOK_RATE);
 
     if (mBurstRemaining > 0) {
         _tickBurst(owner, mob, *target, distanceSquared, canSee);
@@ -146,7 +145,7 @@ void RangedAttackGoal::_move(MobActor &mob, const Actor &target, float distanceS
                                                 : 0.0f;
     if (distanceSquared > radius * radius || mSeeTime < mSettings.mTargetInSightTicks
         || (mSettings.mFollowTarget && distanceSquared > followRadius)) {
-        _follow(mob, targetPosition);
+        _follow(mob, target);
         return;
     }
 
@@ -161,7 +160,8 @@ void RangedAttackGoal::_move(MobActor &mob, const Actor &target, float distanceS
 }
 
 // the game repaths to the actor every tick; a new path only when the target changes block keeps the cost down
-void RangedAttackGoal::_follow(MobActor &mob, const Vector3f &targetPosition) {
+void RangedAttackGoal::_follow(MobActor &mob, const Actor &target) {
+    const Vector3f targetPosition = target.getPosition();
     const int32_t blockX = (int32_t) std::floor(targetPosition.x);
     const int32_t blockY = (int32_t) std::floor(targetPosition.y);
     const int32_t blockZ = (int32_t) std::floor(targetPosition.z);
@@ -169,7 +169,7 @@ void RangedAttackGoal::_follow(MobActor &mob, const Vector3f &targetPosition) {
         && blockZ == mPathTargetZ)
         return;
 
-    mob.getNavigation().moveTo(targetPosition, mSettings.mSpeed);
+    mob.getNavigation().moveTo(target, mSettings.mSpeed);
     mPathTargetX = blockX;
     mPathTargetY = blockY;
     mPathTargetZ = blockZ;

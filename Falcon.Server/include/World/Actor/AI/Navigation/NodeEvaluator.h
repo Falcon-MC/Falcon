@@ -1,106 +1,171 @@
 #pragma once
 
+#include "World/Actor/AI/Navigation/Path.h"
 #include "World/Actor/AI/Navigation/PathOptions.h"
+#include "World/Actor/ActorSize.h"
 #include "Core/Math/AxisAlignedBB.h"
 #include "Core/Math/Vector3f.h"
+#include "Core/Math/Vector3i.h"
 
-#include <array>
 #include <cstdint>
+#include <optional>
+#include <vector>
 
 class Actor;
+class BlockState;
 class Level;
 
-// ground modes (walk, climb) need a block to stand on; swim and fly accept any open position in their medium;
+// what a mob finds at a node: a node is the low corner of the blocks its body fills;
 // lookups cached per search: A* revisits the same blocks
 class NodeEvaluator {
 public:
-    static constexpr int32_t NO_OFFSET = INT32_MIN;
-    static constexpr int32_t MAX_DROP = 4;
-    static constexpr int32_t LIQUID_EXTRA_COST = 20;
-    static constexpr int32_t HAZARD_EXTRA_COST = 80;
+    NodeEvaluator();
 
-    void prepare(Level &level, const Actor &actor, float width, float height, const Vector3f &start, bool inWater,
+    void prepare(Level &level, const Actor &actor, const ActorSize &size, const Vector3f &target,
                  const PathOptions &options);
 
     const PathOptions &getOptions() const {
         return *mOptions;
     }
 
+    // how high a mob goes from one node to the next, 0 for one that cannot jump
+    float getStep() const {
+        return mOptions->mCanJump ? mMaxStep : 0.0f;
+    }
+
     bool isInWater() const {
         return mInWater;
     }
 
-    // offset from feetY to the nearest standable y in this column, or NO_OFFSET
-    int32_t availableOffset(int32_t x, int32_t feetY, int32_t z);
+    int32_t getMinY() const {
+        return mMinY;
+    }
 
-    bool isStandable(int32_t x, int32_t y, int32_t z);
+    // a mob that floats leaves its water by it: avoid_water does not count for that search
+    void acceptWater() {
+        mAvoidsWater = false;
+    }
 
-    // a mob floating on lava: the first y over the lava column through y; y otherwise
-    int32_t aboveLava(int32_t x, int32_t y, int32_t z);
+    // the whole body at `node`, its low corner coming from `from`; climbs: up a climbable block too
+    PathNodeType bodyType(const Vector3i &from, const Vector3i &node, bool climbs);
 
-    // body fits and a solid block is beside it
-    bool canClimb(int32_t x, int32_t feetY, int32_t z);
+    // one block of the body
+    PathNodeType blockType(const Vector3i &from, const Vector3i &at, bool climbs);
 
-    // medium: water when swimming, air otherwise
-    bool isOpen(int32_t x, int32_t feetY, int32_t z, bool swimming);
+    // raises `node` onto what stands there, `step` over the floor under `from` at most; Blocked when nothing holds
+    PathNodeType stepUp(const Vector3i &from, Vector3i &node, float step, bool climbs);
 
-    bool isPassable(float centerX, float feetY, float centerZ);
+    // lowers `node` to the ground under it: Blocked for a fall too deep or a ground to keep off;
+    // extra: what the ground adds to the node's cost
+    PathNodeType settle(const Vector3i &from, Vector3i &node, PathNodeType type, bool climbs, float &extra);
 
-    int32_t extraCost(int32_t x, int32_t feetY, int32_t z);
+    // a swimmer at `node`; nullopt without room or water
+    std::optional<PathNodeType> swimType(const Vector3i &from, const Vector3i &node);
 
-    // minecraft:preferred_path's jump cost; 0 without it
-    int32_t jumpCost() const;
+    // moves a start in the way of a block next to it; false when the mob is walled in
+    bool freeStart(Vector3i &start);
 
-    // one block of walk in the search's cost units
-    static constexpr int32_t BLOCK_COST = 10;
+    // the node's own cost, in blocks of walk; negative: never entered
+    float costOf(PathNodeType type, const Vector3i &node);
 
-    bool hasBarrier(const Vector3f &from, const Vector3f &to);
+    // minecraft:preferred_path's price of a jump or a drop from `from`
+    float jumpCost(const Vector3i &from, const Vector3i &node);
+
+    bool isAir(int32_t x, int32_t y, int32_t z);
+
+    // the block or the water in it
+    bool isWater(int32_t x, int32_t y, int32_t z);
+
+    // the block itself, not one standing in water
+    bool isWaterBlock(int32_t x, int32_t y, int32_t z);
+
+    bool isLavaBlock(int32_t x, int32_t y, int32_t z);
+
+    bool blocksMotion(int32_t x, int32_t y, int32_t z);
+
+    // avoid_damage_blocks: a harmful block there, or around it one block higher
+    bool isNearHarm(const Vector3i &at, bool sparesBreakable);
 
 private:
-    enum BlockFlag : uint16_t {
-        Collides = 1 << 0,
-        Water = 1 << 1,
-        Lava = 1 << 2,
-        Damaging = 1 << 3,
-        Fence = 1 << 4,
-        ClosedDoor = 1 << 5,
-        Exposed = 1 << 6,
-        Door = 1 << 7,
-        Portal = 1 << 8,
-        Avoided = 1 << 9
+    // the free height of a column around a block: from the floor under it to the ceiling over it
+    struct Span {
+        float mFloor;
+        float mCeiling;
     };
 
     struct CachedBlock {
+        int64_t mKey;
+        uint32_t mStamp = 0;
+        uint32_t mTraits;
+        const BlockState *mState;
         AxisAlignedBB mShape;
-        uint16_t mFlags = 0;
+        Span mSpan;
+        bool mHasShape;
+        bool mHasSpan;
     };
 
-    static constexpr uint32_t CACHE_CAPACITY = 8192;
+    static constexpr uint32_t CACHE_CAPACITY = 16384;
+    static constexpr uint32_t CACHE_LIMIT = CACHE_CAPACITY / 4 * 3;
 
-    const CachedBlock &_block(int32_t x, int32_t y, int32_t z);
+    // good until the next lookup of another block
+    CachedBlock &_block(int32_t x, int32_t y, int32_t z);
 
-    CachedBlock _classify(int32_t x, int32_t y, int32_t z) const;
+    uint32_t _traits(const Vector3i &at) {
+        return _block(at.x, at.y, at.z).mTraits;
+    }
 
-    bool _boxCollides(const AxisAlignedBB &box);
+    uint32_t _classify(const BlockState &state, int32_t x, int32_t y, int32_t z) const;
 
-    bool _isForbidden(uint16_t flags) const;
+    AxisAlignedBB _shape(int32_t x, int32_t y, int32_t z);
 
-    bool _isSampleOpen(const Vector3f &position);
+    // the shape, empty for a door
+    AxisAlignedBB _shapeWithoutDoor(int32_t x, int32_t y, int32_t z);
 
-    // minecraft:preferred_path's cost of the block under the feet
-    int32_t _groundCost(int32_t x, int32_t feetY, int32_t z) const;
+    // the shape as the room over a block is measured: no doors, open trapdoors or shelves
+    AxisAlignedBB _obstacle(int32_t x, int32_t y, int32_t z);
+
+    // hangs from the top of its block: a top slab, a closed trapdoor of a ceiling
+    bool _isHanging(int32_t x, int32_t y, int32_t z);
+
+    Span _span(const Vector3i &at);
+
+    std::optional<PathNodeType> _roomType(const Vector3i &from, const Vector3i &at);
+
+    bool _isPathable(const Vector3i &from, const Vector3i &at, uint32_t traits);
+
+    // the block itself, then the ring of blocks one higher around it
+    bool _isNear(const Vector3i &at, uint32_t trait, int32_t radius, bool sparesBreakable);
+
+    bool _isClimbable(const Vector3i &at, uint32_t traits);
+
+    PathNodeType _startType(const Vector3i &at);
 
     Level *mLevel = nullptr;
     const Actor *mActor = nullptr;
     const PathOptions *mOptions = nullptr;
-    float mRadius = 0.3f;
+    Vector3f mPosition;
+    AxisAlignedBB mBox;
     float mHeight = 1.8f;
-    float mStartY = 0.0f;
+    float mMaxStep = 0.0f;
+    // blocks across, up and across the body fills
+    int32_t mAcross = 1;
+    int32_t mUp = 1;
+    // how far around the body harm counts
+    int32_t mReach = 1;
+    int32_t mMinY = 0;
     bool mInWater = false;
-    bool mAvoidSunNow = false;
-    uint32_t mStamp = 0;
+    bool mAvoidsWater = false;
+    bool mFireImmune = false;
+    bool mCrossesFire = false;
+    // on magma or a lit campfire already: more of them does not hold the mob back
+    bool mStandsOnHot = false;
+    bool mBreaksBlocks = false;
+    // bees and allays squeeze out of the blocks they rest on
+    bool mSqueezesOut = false;
+    std::optional<Vector3i> mHome;
+    float mHomeRadiusSquared = 0.0f;
 
-    std::array<int64_t, CACHE_CAPACITY> mKeys{};
-    std::array<uint32_t, CACHE_CAPACITY> mStamps{};
-    std::array<CachedBlock, CACHE_CAPACITY> mBlocks{};
+    uint32_t mStamp = 0;
+    uint32_t mCached = 0;
+    std::vector<CachedBlock> mBlocks;
 };

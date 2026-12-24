@@ -14,10 +14,18 @@ public:
     }
 
     ActorSize getSize() const override {
-        return nominalSizeOr({0.8f, 0.8f});
+        return definitionSize({0.8f, 0.8f});
     }
 
     float getDefaultMaxHealth() const override {
         return 3.0f;
+    }
+
+    AABBRelativeSizeUpdateComponent getPointShares() const override {
+        return {0.0f, 0.0f, 0.0f, 0.5f};
+    }
+
+    std::optional<MobFlop> getFlop() const override {
+        return MobFlop{};
     }
 };

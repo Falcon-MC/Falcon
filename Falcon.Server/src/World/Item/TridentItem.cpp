@@ -9,6 +9,7 @@ FALCON_REGISTER_ITEM_CUSTOM(
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Movement/MovementPhysics.h"
 #include "World/Level/Block/Systems/LiquidBlocksFetch.h"
+#include "World/Level/Block/Systems/PrecipitationSystem.h"
 #include "Core/Math/MathConstants.h"
 #include "World/Level/Level.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -27,16 +28,23 @@ namespace {
 
     const float TRIDENT_BASE_DAMAGE = 8.0f;
     const int32_t TRIDENT_MINIMUM_TICKS = 10;
-    const float RIPTIDE_GROUND_LIFT = 1.2f;
-    const int32_t SPIN_ATTACK_TICKS = 20;
+    // makes up for the tick of gravity, or of water drag, taken before the player leaves the ground
+    const float RIPTIDE_GROUND_LIFT = 0.08f;
+    const float RIPTIDE_WET_GROUND_FACTOR = 0.98f / 0.8f;
 }
 
 TridentItem::TridentItem(const Item &base) : Item(base) {}
 
 bool TridentItem::applyRiptide(ServerNetworkHandler &owner, ServerPlayer &player, int32_t level) const {
+    if (player.isRiding())
+        return false;
+
     Level &world = owner.getLevelFor(player);
-    const bool raining = world.hasSkyLight() && owner.getWorldOf(world).getOverworld().isRaining();
-    if (!LiquidBlocksFetch::at(world, player.getPosition()).water && !raining)
+    const Vector3f &feet = player.getPosition();
+    const bool inWater = LiquidBlocksFetch::at(world, feet).water;
+    if (!inWater
+        && !PrecipitationSystem::isRainingOn(world, Vector3i((int32_t) std::floor(feet.x), (int32_t) std::floor(feet.y),
+                                                             (int32_t) std::floor(feet.z))))
         return false;
 
     const Vector3f rotation = player.getRotation();
@@ -55,18 +63,13 @@ bool TridentItem::applyRiptide(ServerNetworkHandler &owner, ServerPlayer &player
     y *= strength / length;
     z *= strength / length;
 
-    Vector3f motion = player.getMotion();
-    motion.x += x;
-    motion.y += y;
-    motion.z += z;
-
     if (player.isOnGround())
-        motion.y += RIPTIDE_GROUND_LIFT;
+        y = inWater ? y * RIPTIDE_WET_GROUND_FACTOR : y + RIPTIDE_GROUND_LIFT;
 
-    player.setMotion(motion);
-    owner.sendActorMotion(player);
+    const Vector3f motion = player.hasSimulatedVelocity() ? player.getSimulatedVelocity() : player.getMotion();
+    player.applyServerMotion(owner, Vector3f(motion.x + x, motion.y + y, motion.z + z));
 
-    player.startSpinAttack(owner, SPIN_ATTACK_TICKS);
+    player.startSpinAttack(owner);
 
     const char *sound = level >= 3 ? LevelSoundEvent::TRIDENT_RIPTIDE_3
                                    : (level == 2 ? LevelSoundEvent::TRIDENT_RIPTIDE_2

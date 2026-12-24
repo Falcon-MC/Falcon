@@ -17,12 +17,15 @@
 #include "Server/Commands/ServerCommandOrigin.h"
 #include "Server/ServerPaths.h"
 #include "Protocol/Types/ItemDefinitionRegistry.h"
+#include "Protocol/Types/ItemUseTransaction.h"
 #include "World/Item/CraftingRecipeTable.h"
 #include "World/Item/EnchantmentHelper.h"
 #include "World/Item/ItemEnchantments.h"
 #include "World/Item/PackShooter.h"
 #include "World/Item/StringToItemParser.h"
 #include "World/Level/Block/Actor/CauldronBlockActor.h"
+#include "World/Level/Block/BlockLightProperties.h"
+#include "World/Level/Block/BlockShape.h"
 #include "World/Level/Block/BlockSolidity.h"
 #include "World/Level/Block/CauldronBlock.h"
 #include "World/Level/GameRules.h"
@@ -1139,6 +1142,12 @@ const log = (name) => (event, params) => {
     save();
 };
 
+world.beforeEvents.playerInteractWithBlock.subscribe((event) => {
+    r.beforeInteract = [event.blockFace, event.faceLocation.x, event.isFirstEvent].join("|");
+    event.cancel = !event.isFirstEvent;
+    save();
+});
+
 let placeCalls = 0;
 system.beforeEvents.startup.subscribe((event) => {
     const blocks = event.blockComponentRegistry;
@@ -1674,7 +1683,13 @@ system.beforeEvents.startup.subscribe((event) => {
     "permutations": [
       { "condition": "q.block_state('test:lit') == true && q.block_state('test:level') >= 1",
         "components": { "test:lit_hook": { "lit": true }, "minecraft:geometry": "geometry.lamp",
-                        "minecraft:material_instances": { "*": { "texture": "lit_tex", "render_method": "alpha_test" } } } }
+                        "minecraft:material_instances": {
+                          "*": { "texture": "lit_tex", "render_method": "alpha_test", "ambient_occlusion": false,
+                                 "face_dimming": false },
+                          "glass": { "texture": "lit_glass", "isotropic": true }, "up": "glass" },
+                        "minecraft:collision_box": { "origin": [-8, 0, -8], "size": [16, 16, 8] },
+                        "minecraft:transformation": { "rotation": [0, 90, 0], "translation": [0, 0.5, 0] },
+                        "minecraft:light_emission": 7, "minecraft:light_dampening": 3 } }
     ]
   }
 })JSON";
@@ -2124,12 +2139,50 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
                             && materials->get("materials")->get("*")->get("texture")->asString() == "lit_tex"
                             && materials->get("materials")->get("*")->get("render_method")->asString() == "alpha_test",
                     "the permutation material was not sent");
+            const Tag *glass = materials->get("materials")->get("glass");
+            require(materials->get("materials")->get("*")->getFloat("ambient_occlusion") == 0.0f
+                            && materials->get("materials")->get("*")->getByte("packed_bools") == 0,
+                    "a material without shading was sent with it");
+            require(glass != nullptr && glass->getString("texture") == "lit_glass"
+                            && glass->getFloat("ambient_occlusion") == 1.0f && glass->getByte("packed_bools") == 3
+                            && materials->get("mappings")->getString("up") == "glass",
+                    "the named material and the face that borrows it were not sent");
+            const Tag *transformation = components->get("minecraft:transformation");
+            require(transformation != nullptr && transformation->getInt("RY") == 1
+                            && transformation->getFloat("TY") == 0.5f && transformation->getFloat("SX") == 1.0f,
+                    "the permutation transformation was not sent");
+            require(components->get("minecraft:light_dampening")->getByte("lightLevel") == 3,
+                    "the permutation light dampening was not sent");
             require(components->get("minecraft:friction") == nullptr, "an undeclared component was sent");
             const Tag *base = property.mProperties.get("components")->get("minecraft:material_instances");
             require(base->get("materials")->get("*")->get("texture")->asString() == "stateful",
                     "the permutation changed the base material");
             const Tag *states = property.mProperties.get("properties");
             require(states != nullptr && states->getList().size() == 2, "states not sent");
+        }
+        {
+            Tag lit = Tag::ofCompound();
+            lit.putByte("test:lit", 1);
+            lit.putInt("test:level", 1);
+            const BlockState turned("test:stateful", lit);
+            // the north half, turned to the west and raised by half a block
+            const AxisAlignedBB shape = BlockShape::getRelativeShape(turned);
+            require(shape.mMinX == 0.0f && shape.mMaxX == 0.5f && shape.mMinY == 0.5f && shape.mMaxY == 1.5f
+                            && shape.mMinZ == 0.0f && shape.mMaxZ == 1.0f,
+                    "the server does not collide with the turned block");
+            require(BlockShape::hasCollision(turned), "a block of a pack lets mobs through");
+            const int32_t light = BlockLightProperties::packed(turned);
+            require(BlockLightProperties::lightLevel(light) == 7 && BlockLightProperties::lightFilter(light) == 3,
+                    "the server does not use the permutation's light");
+
+            Tag dark = Tag::ofCompound();
+            dark.putByte("test:lit", 0);
+            dark.putInt("test:level", 0);
+            const BlockState plain("test:stateful", dark);
+            const int32_t opaque = BlockLightProperties::packed(plain);
+            require(BlockShape::getRelativeShape(plain).mMaxY == 1.0f && BlockLightProperties::lightFilter(opaque) == 15
+                            && !BlockLightProperties::isTransparent(opaque),
+                    "a permutation changed a state it does not cover");
         }
         {
             const std::shared_ptr<ItemDefinition> pick = owner.getItemDefinitions().getDefinition("test:pick");
@@ -2661,8 +2714,16 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         require(!engine.beforeCustomBlockPlace(player, level, at, 1, placed) && placed.mName == "minecraft:stone",
                 "beforeOnPlayerPlace did not replace the permutation");
         engine.onCustomBlockPlaced(level, at, BlockState("test:block"), BlockState("minecraft:air"));
-        engine.onPlayerInteractWithBlock(player, "test:block", at, 1, Vector3f(0.25f, 1.0f, 0.75f));
-        engine.onPlayerInteractWithBlock(player, "legacy:block", at, 1, Vector3f(0.25f, 1.0f, 0.75f));
+        ItemUseTransaction use;
+        use.mBlockPosition = at;
+        use.mBlockFace = 1;
+        use.mClickPosition = Vector3f(0.25f, 1.0f, 0.75f);
+        use.mTriggerType = ItemUseTriggerType::PlayerInput;
+        require(!engine.beforePlayerInteractWithBlock(player, use), "the press of a use is not its first event");
+        engine.onPlayerInteractWithBlock(player, "test:block", use);
+        engine.onPlayerInteractWithBlock(player, "legacy:block", use);
+        use.mTriggerType = ItemUseTriggerType::SimulationTick;
+        require(engine.beforePlayerInteractWithBlock(player, use), "a held use is still a first event");
         engine.onCustomBlockTick(level, "test:block", at);
         engine.onCustomBlockRandomTick(level, "test:block", at);
         engine.onCustomBlockStep(player, level, "test:block", at);
@@ -3801,6 +3862,7 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
                "BlockComponentPlayerPlaceBeforeEvent|cancel+face+permutationToPlace+player|" + params
                        + "|test:block|Up");
         expect(c, "onPlace", "BlockComponentOnPlaceEvent|previousBlock|" + params + "|minecraft:air");
+        expect(c, "beforeInteract", "Up|0.25|false");
         expect(c, "onPlayerInteract",
                "BlockComponentPlayerInteractEvent|face+faceLocation+player|" + params + "|Up|0.25,0.75|truetrue|4");
         expect(c, "onTick", "BlockComponentTickEvent||" + params);

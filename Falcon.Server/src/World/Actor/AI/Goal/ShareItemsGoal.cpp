@@ -19,6 +19,8 @@ namespace {
     const float THROW_LIFT = 0.2f;
     // the game throws from the mob's drop point, which the server has no model for: its eyes stand in
     const float EYE_HEIGHT_RATIO = 0.85f;
+    // degrees a tick
+    const float LOOK_RATE = 30.0f;
 
     struct Surplus {
         int mSlot;
@@ -123,7 +125,7 @@ void ShareItemsGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
     mob.getEquipment().setSlot(MobEquipment::MAINHAND, mItem);
     mob.getEquipment().broadcast(owner, mob);
     mThrowTicks = THROW_DELAY_TICKS;
-    mob.getNavigation().moveTo(target->getPosition(), mSettings.mSpeed);
+    mob.getNavigation().moveTo(*target, mSettings.mSpeed);
 }
 
 void ShareItemsGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
@@ -142,7 +144,7 @@ void ShareItemsGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
         return;
 
     const Vector3f &targetPosition = target->getPosition();
-    mob.getLookControl().setLookAt(targetPosition);
+    mob.getLookControl().setLookAt(*target, LOOK_RATE, LOOK_RATE);
 
     // the game's closeness test measures the target against itself: the throw only waits out its delay
     const int32_t left = mThrowTicks--;

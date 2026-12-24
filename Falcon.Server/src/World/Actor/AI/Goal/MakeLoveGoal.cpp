@@ -16,6 +16,8 @@
 #include <string>
 
 namespace {
+    // degrees a tick
+    const float LOOK_PITCH_RATE = 30.0f;
     const int32_t START_CHANCE = 500;
     const int32_t LOVE_TICKS = 300;
     const float BREED_DISTANCE_SQUARED = 2.25f;
@@ -141,10 +143,10 @@ void MakeLoveGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     if (partner == nullptr)
         return;
 
-    villager.getLookControl().setLookAt(partner->getPosition());
+    villager.getLookControl().setLookAt(*partner, LookControl::DEFAULT_YAW_RATE, LOOK_PITCH_RATE);
     // the partner only walks up from 3 blocks away: the initiator closes the rest
     if (villager.distanceSquaredTo(*partner) > BREED_DISTANCE_SQUARED)
-        villager.getNavigation().moveTo(partner->getPosition(), villager.getMovementSpeed() * WALK_SPEED_MULTIPLIER);
+        villager.getNavigation().moveTo(*partner, WALK_SPEED_MULTIPLIER);
     if (mLoveTicks == 0 && partner->getFlags().get(ActorFlag::InLove)
         && villager.distanceSquaredTo(*partner) <= BREED_DISTANCE_SQUARED)
         _spawnBaby(owner, villager, *partner);

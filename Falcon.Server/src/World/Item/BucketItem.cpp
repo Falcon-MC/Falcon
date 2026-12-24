@@ -1,5 +1,7 @@
 #include "World/Item/BucketItem.h"
 
+#include "World/Item/MobBucket.h"
+
 #include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/BlockData.h"
@@ -55,7 +57,7 @@ BucketItem::Content BucketItem::getContent(const ItemStack &item) {
         return Content::Lava;
     if (identifier == "minecraft:powder_snow_bucket")
         return Content::PowderSnow;
-    return Content::None;
+    return MobBucket::holdsMob(item) ? Content::Water : Content::None;
 }
 
 bool BucketItem::isBucket(const ItemStack &item) {
@@ -189,6 +191,9 @@ bool BucketItem::use(ServerNetworkHandler &owner, ServerPlayer &player, const It
     const Content content = getContent(heldItem);
     if (content == Content::None)
         return false;
+    // a copy: the bucket is emptied before its mob comes out
+    const ItemStack bucket = heldItem;
+    const bool holdsMob = MobBucket::holdsMob(bucket);
 
     Level &level = owner.getLevelFor(player);
     const Vector3i clickedPosition = transaction.mBlockPosition;
@@ -253,7 +258,19 @@ bool BucketItem::use(ServerNetworkHandler &owner, ServerPlayer &player, const It
     const bool evaporates = content == Content::Water && level.getDimensionType() == DimensionType::Nether;
     const auto evaporate = [&](const Vector3i &position) {
         sendSound(owner, level, position, "fizz");
-        return applyResult(owner, player, heldItem, "minecraft:bucket");
+        const bool emptied = applyResult(owner, player, heldItem, "minecraft:bucket");
+        MobBucket::release(owner, level, position, bucket);
+        return emptied;
+    };
+    // water already there: only the mob goes out
+    const auto releaseIntoWater = [&](const Vector3i &position) {
+        if (!allowBucket(owner, player, level, position, false, heldItem))
+            return false;
+        sendArmSwing(owner, player, clickedPosition);
+        sendSound(owner, level, position, MobBucket::EMPTY_SOUND);
+        applyResult(owner, player, heldItem, "minecraft:bucket");
+        MobBucket::release(owner, level, position, bucket);
+        return true;
     };
 
     if (content == Content::Water) {
@@ -267,7 +284,7 @@ bool BucketItem::use(ServerNetworkHandler &owner, ServerPlayer &player, const It
             const BlockState overlay = level.getBlockStateAtLayer(waterlogged.x, waterlogged.y, waterlogged.z, 1);
             if (LiquidBlock(overlay).isLiquid()) {
                 sendBlockUpdate(owner, level, waterlogged, overlay, 1);
-                return false;
+                return holdsMob && releaseIntoWater(waterlogged);
             }
 
             if (!allowBucket(owner, player, level, waterlogged, content == Content::Empty, heldItem)) {
@@ -283,8 +300,10 @@ bool BucketItem::use(ServerNetworkHandler &owner, ServerPlayer &player, const It
             level.setBlockStateAtLayer(waterlogged.x, waterlogged.y, waterlogged.z, 1, water);
             level.scheduleFluidTick(waterlogged, level.getLiquidPhysics().getTickDelay(LiquidMaterial::Water));
             sendBlockUpdate(owner, level, waterlogged, water, 1);
-            sendSound(owner, level, waterlogged, WaterBlock(water).getBucketEmptySound());
+            sendSound(owner, level, waterlogged,
+                      holdsMob ? MobBucket::EMPTY_SOUND : WaterBlock(water).getBucketEmptySound());
             applyResult(owner, player, heldItem, "minecraft:bucket");
+            MobBucket::release(owner, level, waterlogged, bucket);
             return true;
         }
     }
@@ -308,7 +327,7 @@ bool BucketItem::use(ServerNetworkHandler &owner, ServerPlayer &player, const It
     }
     if (targetLiquid.isLiquid() && targetLiquid.isWater() == (content == Content::Water)) {
         sendBlockState(owner, level, target);
-        return false;
+        return holdsMob && releaseIntoWater(target);
     }
 
     if (!allowBucket(owner, player, level, target, content == Content::Empty, heldItem)) {
@@ -340,10 +359,12 @@ bool BucketItem::use(ServerNetworkHandler &owner, ServerPlayer &player, const It
         sendBlockUpdate(owner, level, target, placedState);
     }
 
-    const char *sound = content == Content::PowderSnow ? LevelSoundEvent::BUCKET_EMPTY_POWDER_SNOW
+    const char *sound = holdsMob                         ? MobBucket::EMPTY_SOUND
+                        : content == Content::PowderSnow ? LevelSoundEvent::BUCKET_EMPTY_POWDER_SNOW
                         : content == Content::Water    ? WaterBlock(makeLiquidState(content)).getBucketEmptySound()
                                                        : LavaBlock(makeLiquidState(content)).getBucketEmptySound();
     sendSound(owner, level, target, sound);
     applyResult(owner, player, heldItem, "minecraft:bucket");
+    MobBucket::release(owner, level, target, bucket);
     return true;
 }

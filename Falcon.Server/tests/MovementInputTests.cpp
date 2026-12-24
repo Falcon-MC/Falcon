@@ -3,7 +3,7 @@
 #include "World/Actor/Movement/ActorMovementSystem.h"
 #include "World/Actor/Movement/ActorMovementTickNeededComponent.h"
 #include "World/Actor/Movement/BoatMovementInputComponent.h"
-#include "World/Actor/Movement/PreMoveTravelVelocitySystem.h"
+#include "World/Actor/Movement/MobMovementFrictionSystem.h"
 #include "World/Actor/Movement/ServerPlayerMovementComponent.h"
 #include "World/Actor/Movement/PlayerMovementSimulator.h"
 #include "World/Actor/Movement/PlayerMovementContext.h"
@@ -1346,13 +1346,14 @@ namespace {
             const Vector3f playerMotion = player.getMotion();
 
             owner.tickActors();
-            const float travel = -0.5f * PreMoveTravelVelocitySystem::AIR_FRICTION;
+            const float travel = -0.5f;
+            const float kept = travel * MobMovementFrictionSystem::factor(1.0f, 1.0f, 1.0f);
             const float gap = mob.getPosition().x - player.getPosition().x;
             const float impulse = std::sqrt(gap) * 0.05f;
             require(mob.mPushes == tick && mob.mPusher == player.getUniqueId() && mob.mMovesDuringPush == tick,
                     "A committed player input missed the late push pass or was counted twice");
             require(std::fabs(mob.getPosition().x - (2.2f + travel)) < 0.00001f
-                            && std::fabs(mob.getMotion().x - (travel + impulse)) < 0.00001f
+                            && std::fabs(mob.getMotion().x - (kept + impulse)) < 0.00001f
                             && mob.getMotion() == mob.mMotionDuringPush,
                     "Player push did not use the committed mob box or update only its next motion");
             require(player.getMotion() == playerMotion, "The player received a reciprocal motion impulse");

@@ -1,5 +1,6 @@
 #include "World/Actor/Movement/BlockCollisionEngine.h"
 
+#include "World/Actor/Component/DepenetrationComponent.h"
 #include "World/Level/Block/Block.h"
 #include "World/Level/Block/BlockShape.h"
 #include "World/Level/Block/VanillaBlocks.h"
@@ -183,13 +184,12 @@ namespace {
     }
 
     // how deep a shape may sit in the box and still push it out: nothing once the box already was inside one
-    Vector recoveryLimits(const BlockCollisionEngine::RecoveryState &state) {
-        const bool suppress = (state.mFlags & RECOVERY_FORCED) == 0 && (state.mFlags & RECOVERY_SUPPRESSING) != 0;
-        const float limit = suppress ? 0.0f : 1.0f;
+    Vector recoveryLimits(const DepenetrationComponent &state) {
+        const float limit = BlockCollisionEngine::pushesOut(state) ? 1.0f : 0.0f;
         return {limit, limit, limit};
     }
 
-    void updateRecovery(BlockCollisionEngine::RecoveryState &state, bool penetrated, bool pushedToClosestSpace) {
+    void updateRecovery(DepenetrationComponent &state, bool penetrated, bool pushedToClosestSpace) {
         state.mFlags = (state.mFlags & ~RECOVERY_PUSHED) | (pushedToClosestSpace ? RECOVERY_PUSHED : 0u);
         if (penetrated)
             state.mFlags |= (state.mFlags & RECOVERY_PENETRATED) != 0 ? RECOVERY_PENETRATED_AGAIN : RECOVERY_PENETRATED;
@@ -350,7 +350,7 @@ namespace {
 BlockCollisionEngine::Result BlockCollisionEngine::move(Level &level, const AxisAlignedBB &start, const Vector3f &delta,
                                                         float stepHeight, bool wasOnGround, bool flying,
                                                         bool pushedToClosestSpace, bool descending,
-                                                        RecoveryState &recovery, const Actor *actor) {
+                                                        DepenetrationComponent &recovery, const Actor *actor) {
     const Box box = toBox(start);
     const Search search = searchMovement(box, {delta.x, delta.y, delta.z}, stepHeight);
     std::vector<Box> shapes;
@@ -383,6 +383,10 @@ BlockCollisionEngine::Result BlockCollisionEngine::move(Level &level, const Axis
                                ? true
                                : wasOnGround && shortY <= epsilon && requested[1] == 0.0f;
     return result;
+}
+
+bool BlockCollisionEngine::pushesOut(const DepenetrationComponent &recovery) {
+    return (recovery.mFlags & RECOVERY_FORCED) != 0 || (recovery.mFlags & RECOVERY_SUPPRESSING) == 0;
 }
 
 Vector3f BlockCollisionEngine::feetOf(const AxisAlignedBB &box) {

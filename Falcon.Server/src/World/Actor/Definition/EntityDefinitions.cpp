@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <deque>
 #include <unordered_map>
+#include <utility>
 
 namespace {
     using ComponentId = EntityDefinitions::ComponentId;
@@ -35,7 +36,9 @@ namespace {
                                       "minecraft:movement.basic", "minecraft:movement.amphibious",
                                       "minecraft:movement.fly", "minecraft:movement.generic",
                                       "minecraft:movement.hover", "minecraft:movement.jump",
-                                      "minecraft:movement.skip", "minecraft:movement.sway", "minecraft:jump.static",
+                                      "minecraft:movement.skip", "minecraft:movement.sway",
+                                      "minecraft:movement.glide", "minecraft:movement.dolphin",
+                                      "minecraft:jump.static",
                                       "minecraft:navigation.generic", "minecraft:navigation.walk",
                                       "minecraft:navigation.swim", "minecraft:navigation.climb",
                                       "minecraft:ageable", "minecraft:breedable", "minecraft:is_baby",
@@ -48,7 +51,7 @@ namespace {
                                       "minecraft:underwater_movement", "minecraft:flying_speed",
                                       "minecraft:behavior.controlled_by_player", "minecraft:can_power_jump",
                                       "minecraft:dash_action", "minecraft:on_equipment_changed",
-                                      "minecraft:trail"};
+                                      "minecraft:trail", "minecraft:scale"};
     static_assert(BUILTIN_NAMES.size() == (size_t) ComponentId::Count);
 
     struct ComponentIds {
@@ -125,6 +128,56 @@ namespace {
         return value == nullptr ? fallback : value->boolean(fallback);
     }
 
+    EntityDefinitions::MovementControl::Kind movementKind(ComponentId id) {
+        using Kind = EntityDefinitions::MovementControl::Kind;
+        switch (id) {
+            case ComponentId::MovementGeneric:
+                return Kind::Generic;
+            case ComponentId::MovementSway:
+                return Kind::Sway;
+            case ComponentId::MovementSkip:
+                return Kind::Skip;
+            case ComponentId::MovementJump:
+                return Kind::Jump;
+            case ComponentId::MovementGlide:
+                return Kind::Glide;
+            case ComponentId::MovementFly:
+                return Kind::Fly;
+            case ComponentId::MovementHover:
+                return Kind::Hover;
+            case ComponentId::MovementAmphibious:
+                return Kind::Amphibious;
+            case ComponentId::MovementDolphin:
+                return Kind::Dolphin;
+            default:
+                return Kind::Basic;
+        }
+    }
+
+    // a number, two numbers, or a range whose keys changed with the format
+    void compileJumpDelay(const json::Value *delay, EntityDefinitions::MovementControl &movement) {
+        if (delay == nullptr)
+            return;
+
+        float &minimum = movement.mMinimumJumpDelay;
+        float &maximum = movement.mMaximumJumpDelay;
+        if (delay->isObject()) {
+            const auto *least = delay->get("min");
+            const auto *most = delay->get("max");
+            minimum = number(least != nullptr ? least : delay->get("range_min")).value_or(0.0f);
+            maximum = number(most != nullptr ? most : delay->get("range_max")).value_or(0.0f);
+        } else if (delay->isArray()) {
+            if (delay->mArray.size() != 2)
+                return;
+            minimum = number(delay->mArray[0].get()).value_or(0.0f);
+            maximum = number(delay->mArray[1].get()).value_or(0.0f);
+        } else {
+            minimum = maximum = number(delay).value_or(0.0f);
+        }
+        if (minimum > maximum)
+            std::swap(minimum, maximum);
+    }
+
     int32_t truncatedCount(const json::Value *value, int32_t fallback) {
         const float count = number(value).value_or((float) fallback);
         return std::isnan(count) ? fallback
@@ -166,13 +219,46 @@ namespace {
         return sensor;
     }
 
+    EntityDefinitions::Breedable::Environment compileEnvironment(const json::Value &data) {
+        EntityDefinitions::Breedable::Environment environment;
+        const auto addBlock = [&environment](const json::Value &block) {
+            BlockPlacementFilter::Match match;
+            if (BlockPlacementFilter::parseMatch(block, "minecraft:breedable", match))
+                environment.mBlocks.push_back(std::move(match));
+        };
+        const auto *blocks = data.get("blocks");
+        if (blocks != nullptr && blocks->isArray()) {
+            for (const auto &block: blocks->mArray)
+                addBlock(*block);
+        } else if (blocks != nullptr) {
+            addBlock(*blocks);
+        }
+        environment.mCount = truncatedCount(data.get("count"), 0);
+        environment.mRadius = number(data.get("radius")).value_or(0.0f);
+        return environment;
+    }
+
     std::shared_ptr<const EntityDefinitions::Breedable> compileBreedable(const json::Value &data) {
+        constexpr float DEFAULT_COOLDOWN_SECONDS = 60.0f;
+        constexpr float TICKS_PER_SECOND = 20.0f;
         auto breedable = std::make_shared<EntityDefinitions::Breedable>();
         breedable->mBreedItems = BehaviorItems(data.get("breed_items"));
         breedable->mRequireTame = boolean(data.get("require_tame"), false);
         breedable->mRequireFullHealth = boolean(data.get("require_full_health"), false);
         breedable->mAllowSitting = boolean(data.get("allow_sitting"), false);
         breedable->mCausesPregnancy = boolean(data.get("causes_pregnancy"), false);
+        breedable->mCooldownTicks = (int32_t) (number(data.get("breed_cooldown")).value_or(DEFAULT_COOLDOWN_SECONDS)
+                                               * TICKS_PER_SECOND);
+        breedable->mExtraBabyChance = number(data.get("extra_baby_chance")).value_or(0.0f);
+        breedable->mLoveFilter = EntityFilter::compile(data.get("love_filters"));
+        if (const auto *environments = data.get("environment_requirements")) {
+            if (environments->isArray()) {
+                for (const auto &environment: environments->mArray)
+                    breedable->mEnvironments.push_back(compileEnvironment(*environment));
+            } else {
+                breedable->mEnvironments.push_back(compileEnvironment(*environments));
+            }
+        }
 
         const auto *breedsWith = data.get("breeds_with");
         if (breedsWith == nullptr)
@@ -704,9 +790,17 @@ namespace {
             case ComponentId::MovementHover:
             case ComponentId::MovementJump:
             case ComponentId::MovementSkip:
-            case ComponentId::MovementSway: {
+            case ComponentId::MovementSway:
+            case ComponentId::MovementGlide:
+            case ComponentId::MovementDolphin: {
                 auto &movement = result.mFields.emplace<EntityDefinitions::MovementControl>();
+                movement.mKind = movementKind((ComponentId) id);
                 movement.mMaxTurn = number(data.get("max_turn")).value_or(movement.mMaxTurn);
+                compileJumpDelay(data.get("jump_delay"), movement);
+                movement.mStartSpeed = number(data.get("start_speed")).value_or(movement.mStartSpeed);
+                movement.mTurningSpeed = number(data.get("speed_when_turning")).value_or(movement.mTurningSpeed);
+                movement.mSwayAmplitude = number(data.get("sway_amplitude")).value_or(movement.mSwayAmplitude);
+                movement.mSwayFrequency = number(data.get("sway_frequency")).value_or(movement.mSwayFrequency);
                 break;
             }
             case ComponentId::StaticJump: {
@@ -754,7 +848,8 @@ namespace {
             }
             case ComponentId::Movement:
             case ComponentId::JumpStrength:
-            case ComponentId::FollowRange: {
+            case ComponentId::FollowRange:
+            case ComponentId::Scale: {
                 const auto *value = data.get("value");
                 auto &fields = result.mFields.emplace<EntityDefinitions::NumericValue>();
                 fields.mRange = value != nullptr && value->isObject();

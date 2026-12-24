@@ -7,6 +7,8 @@
 #include "Protocol/Packets/ActorEventPacket.h"
 
 namespace {
+    // degrees a tick, the default x_max_rotation and y_max_head_rotation
+    const float LOOK_RATE = 90.0f;
     const float MAX_RANGE_SQUARED = 15.0f * 15.0f;
     const int32_t COOL_DOWN_TICKS = 60;
     const int32_t ATTACK_DELAY_TICKS = 40;
@@ -17,9 +19,7 @@ namespace {
 
     void hurtWithMagic(ServerNetworkHandler &owner, MobActor &mob, Actor &target) {
         const ActorDamageSource source = ActorDamageSource::attack(MAGIC_DEATH_MESSAGE, target.getName(), mob,
-                                                                   mob.getName(), mob.getPosition())
-                                                 .withoutArmor()
-                                                 .withoutCooldown();
+                                                                   mob.getName(), mob.getPosition());
         if (ServerPlayer *player = dynamic_cast<ServerPlayer *>(&target))
             owner.hurt(*player, MAGIC_DAMAGE, source);
         else if (ServerActor *actor = dynamic_cast<ServerActor *>(&target))
@@ -38,10 +38,10 @@ bool GuardianAttackGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
 
 void GuardianAttackGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
     (void) owner;
+    (void) mob;
     mCoolDownTicks = 0;
     mChargeTicks = 0;
     mCharging = false;
-    mob.getLookControl().setPitchEnabled(true);
 }
 
 void GuardianAttackGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
@@ -50,7 +50,6 @@ void GuardianAttackGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
 
     mCharging = false;
     mob.getLookControl().clear();
-    mob.getLookControl().setPitchEnabled(false);
 }
 
 void GuardianAttackGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
@@ -59,7 +58,7 @@ void GuardianAttackGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
         return;
 
     mob.getNavigation().stop(mob);
-    mob.getLookControl().setLookAt(target->getPosition());
+    mob.getLookControl().setLookAt(*target, LOOK_RATE, LOOK_RATE);
 
     if (!mCharging) {
         if (++mCoolDownTicks <= COOL_DOWN_TICKS)
@@ -81,7 +80,7 @@ void GuardianAttackGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     owner.broadcastActorEvent(mob, GUARDIAN_ATTACK);
 
     const Difficulty difficulty = owner.getProperties().getDifficulty();
-    MobAttack::hit(owner, mob, *target, mob.getAttackDamage());
+    MobAttack::hit(owner, mob, *target, MobAttack::damageOf(mob, *target));
     if (difficulty == Difficulty::Normal || difficulty == Difficulty::Hard)
         hurtWithMagic(owner, mob, *target);
 }

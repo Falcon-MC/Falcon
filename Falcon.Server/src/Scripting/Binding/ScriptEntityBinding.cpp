@@ -2,6 +2,8 @@
 #include "Scripting/Binding/ScriptActorActions.h"
 #include "Protocol/Packets/PlayerUpdateEntityOverridesPacket.h"
 
+#include "World/Actor/AI/Control/LookControl.h"
+#include "World/Actor/ActorPropertyStore.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/MobEffect.h"
 #include "World/Actor/Misc/ItemActor.h"
@@ -15,6 +17,7 @@
 #include "World/Actor/VanillaActorTable.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
+#include "World/Actor/Definition/EntityEvents.h"
 #include "World/Level/Block/BlockData.h"
 #include "World/Level/Block/BlockTags.h"
 #include "World/Level/Level.h"
@@ -71,10 +74,8 @@ namespace {
         return nullptr;
     }
 
-    using EntityPropertyStore = ScriptActorActions::PropertyStore;
-
-    EntityPropertyStore propertiesOf(const EntityTarget &target) {
-        return ScriptActorActions::properties(*target.mActor);
+    ActorPropertyStore propertiesOf(const EntityTarget &target) {
+        return ActorPropertyStore::of(*target.mActor);
     }
 
     void syncProperties(const EntityTarget &target) {
@@ -172,7 +173,7 @@ namespace {
                 const std::string id = toString(ctx, idValue);
                 const bool exclude = JS_ToBool(ctx, excludeValue) == 1;
 
-                const EntityPropertyStore store = propertiesOf(target);
+                const ActorPropertyStore store = propertiesOf(target);
                 const ActorPropertyDescription *descriptor = store.mValues == nullptr ? nullptr : store.find(id);
                 bool found = descriptor != nullptr;
                 if (found && !JS_IsUndefined(wanted)) {
@@ -529,74 +530,6 @@ namespace {
         return array;
     }
 
-    // relative head offsets: up times the box height, forward times the box width
-    struct HeadOffset {
-        const char *mIdentifier;
-        float mForward;
-        float mUp;
-    };
-
-    const HeadOffset HEAD_OFFSETS[] = {
-            {"minecraft:armadillo", 0.6f, 0.84f},
-            {"minecraft:axolotl", 0.85f, 0.85f},
-            {"minecraft:bee", 0.85f, 0.85f},
-            {"minecraft:breeze", 0.0f, 0.7f},
-            {"minecraft:camel", 0.85f, 0.85f},
-            {"minecraft:camel_husk", 0.85f, 0.85f},
-            {"minecraft:cat", 0.85f, 0.85f},
-            {"minecraft:chicken", 0.85f, 0.85f},
-            {"minecraft:cow", 0.85f, 0.85f},
-            {"minecraft:ender_dragon", -0.4375f, 0.25f},
-            {"minecraft:ghast", 0.0f, 0.5f},
-            {"minecraft:goat", 0.85f, 0.85f},
-            {"minecraft:happy_ghast", 0.0f, 0.5f},
-            {"minecraft:horse", 0.85f, 0.85f},
-            {"minecraft:llama", 0.85f, 0.85f},
-            {"minecraft:mooshroom", 0.85f, 0.85f},
-            {"minecraft:nautilus", -0.6f, 0.25f},
-            {"minecraft:ocelot", 0.85f, 0.85f},
-            {"minecraft:panda", 0.85f, 0.95f},
-            {"minecraft:parrot", 0.85f, 0.85f},
-            {"minecraft:pig", 0.85f, 0.85f},
-            {"minecraft:polar_bear", 0.85f, 0.85f},
-            // its constructor leaves the head unset
-            {"minecraft:pufferfish", 0.0f, 0.0f},
-            {"minecraft:rabbit", 0.85f, 0.85f},
-            {"minecraft:sheep", 0.85f, 0.85f},
-            {"minecraft:sniffer", 0.85f, 0.85f},
-            {"minecraft:strider", 0.85f, 0.85f},
-            {"minecraft:turtle", 0.85f, 0.85f},
-            {"minecraft:wolf", 0.85f, 0.85f},
-    };
-
-    Vector3f headOf(const EntityTarget &target) {
-        const Vector3f &position = target.mActor->getPosition();
-        // the head is 0.1 below the eyes
-        if (target.mPlayer != nullptr)
-            return Vector3f(position.x, position.y + ScriptActorActions::eyeHeight(*target.mPlayer) - 0.1f,
-                            position.z);
-        // only mobs get head offsets; other actors keep theirs at the feet
-        if (dynamic_cast<const MobActor *>(target.mActor) == nullptr)
-            return position;
-
-        // the mob default: straight up, 0.85 of the box height
-        float forward = 0.0f, up = 0.85f;
-        const std::string &identifier = target.mRef->mTypeId;
-        for (const HeadOffset &offset: HEAD_OFFSETS) {
-            if (identifier == offset.mIdentifier) {
-                forward = offset.mForward;
-                up = offset.mUp;
-                break;
-            }
-        }
-        const ActorSize size = sizeOf(target);
-        // turned by the head yaw
-        const float yaw = target.mActor->getRotation().z * 0.017453292f;
-        const float ahead = forward * size.mWidth;
-        return Vector3f(position.x - ahead * std::sin(yaw), position.y + up * size.mHeight,
-                        position.z + ahead * std::cos(yaw));
-    }
-
     using VectorMath::wrapDegrees;
 
     // both angles wrapped to [-180, 180), never clamped
@@ -689,7 +622,8 @@ namespace {
 
         Level &level = target.mApi->host().getLevelFor(*target.mActor);
         ScriptRaycast::BlockHit hit;
-        if (!ScriptRaycast::castBlocks(level, headOf(target), viewDirectionOf(*target.mActor), ray, hit))
+        if (!ScriptRaycast::castBlocks(level, LookControl::headOf(*target.mActor), viewDirectionOf(*target.mActor), ray,
+                                       hit))
             return JS_UNDEFINED;
 
         JSValue result = JS_NewObject(ctx);
@@ -714,7 +648,7 @@ namespace {
 
         ServerNetworkHandler &host = target.mApi->host();
         Level &level = host.getLevelFor(*target.mActor);
-        const Vector3f origin = headOf(target);
+        const Vector3f origin = LookControl::headOf(*target.mActor);
         const Vector3f direction = viewDirectionOf(*target.mActor);
 
         // blocks stop the ray unless ignoreBlockCollision
@@ -782,10 +716,15 @@ namespace {
         const EntityTarget target = entityOf(ctx, thisVal);
         if (argc < 1)
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
-        MobActor *mob = dynamic_cast<MobActor *>(target.mActor);
-        if (mob != nullptr)
-            mob->fireEvent(target.mApi->host(), toString(ctx, argv[0]));
-        return JS_UNDEFINED;
+        const std::string event = toString(ctx, argv[0]);
+        const std::string type = target.mActor->getIdentifier();
+        ServerNetworkHandler &host = target.mApi->host();
+        // a name without a namespace is minecraft's when the definition does not have it as it is
+        if (EntityEvents::fire(host, *target.mActor, event)
+            || (event.find(':') == std::string::npos
+                && EntityEvents::fire(host, *target.mActor, "minecraft:" + event)))
+            return JS_UNDEFINED;
+        return target.mApi->throwError("InvalidArgumentError", "The event " + event + " does not exist on " + type);
     }
 
     JSValue entityGetNameTag(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
@@ -956,7 +895,7 @@ namespace {
 
         ServerNetworkHandler &host = target.mApi->host();
         if (rotate)
-            target.mActor->setRotation(rotation);
+            ScriptActorActions::turn(*target.mActor, rotation.x, rotation.y);
         // the level change places the entity itself; an actor may even be unloaded by it
         if (!target.mActor->isIn(*destination)) {
             host.changeActorLevel(*target.mActor, *destination, position);
@@ -1342,7 +1281,7 @@ namespace {
 
     JSValue entityGetProperty(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
         const EntityTarget target = entityOf(ctx, thisVal);
-        const EntityPropertyStore store = propertiesOf(target);
+        const ActorPropertyStore store = propertiesOf(target);
         if (argc < 1 || store.mValues == nullptr)
             return JS_UNDEFINED;
 
@@ -1370,7 +1309,7 @@ namespace {
 
     JSValue entityResetProperty(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
         const EntityTarget target = entityOf(ctx, thisVal);
-        const EntityPropertyStore store = propertiesOf(target);
+        const ActorPropertyStore store = propertiesOf(target);
         if (argc < 1 || store.mValues == nullptr)
             return JS_UNDEFINED;
 
@@ -1402,7 +1341,7 @@ namespace {
         const EntityTarget target = entityOf(ctx, thisVal);
         if (argc < 2 || !JS_IsString(argv[0]) || !(JS_IsNumber(argv[1]) || JS_IsBool(argv[1]) || JS_IsString(argv[1])))
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
-        const EntityPropertyStore store = propertiesOf(target);
+        const ActorPropertyStore store = propertiesOf(target);
         if (store.mValues == nullptr)
             return JS_UNDEFINED;
 
@@ -1452,7 +1391,7 @@ namespace {
 
 
     JSValue entityGetHeadLocation(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
-        const Vector3f head = headOf(entityOf(ctx, thisVal));
+        const Vector3f head = LookControl::headOf(*entityOf(ctx, thisVal).mActor);
         return vector3(ctx, head.x, head.y, head.z);
     }
 
@@ -1579,16 +1518,13 @@ namespace {
         return JS_UNDEFINED;
     }
 
-    JSValue playerGetItemCooldown(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
+    JSValue playerGetItemCooldown(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
+        const EntityTarget target = entityOf(ctx, thisVal);
         if (argc < 1)
             return JS_NewInt32(ctx, 0);
 
-        const std::string category = toString(ctx, argv[0]);
-        for (const CustomItemDefinition &definition: CustomContentRegistry::getInstance().getItems()) {
-            if (!definition.mCooldownCategory.empty() && definition.mCooldownCategory == category)
-                return JS_NewInt32(ctx, definition.mCooldownTicks);
-        }
-        return JS_NewInt32(ctx, 0);
+        return JS_NewInt32(ctx, target.mPlayer->getCooldownRemaining(toString(ctx, argv[0]),
+                                                                     target.mApi->host().getCurrentTick()));
     }
 
     JSValue playerStartItemCooldown(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {

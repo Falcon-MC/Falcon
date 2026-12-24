@@ -22,14 +22,21 @@ void ActorAttributes::_add(const std::string &name, float minimum, float maximum
     mAttributes.push_back(attribute);
 }
 
+void ActorAttributes::_assign(float &field, float value) {
+    if (field == value)
+        return;
+    field = value;
+    mChanged = true;
+}
+
 ActorAttributes ActorAttributes::createPlayerDefaults() {
     const float unbounded = std::numeric_limits<float>::max();
 
     ActorAttributes attributes;
     attributes._add("minecraft:health", 0.0f, 20.0f, 20.0f);
     attributes._add("minecraft:player.hunger", 0.0f, 20.0f, 20.0f);
-    attributes._add("minecraft:player.saturation", 0.0f, 20.0f, 20.0f);
-    attributes._add("minecraft:player.exhaustion", 0.0f, 5.0f, 0.0f);
+    attributes._add("minecraft:player.saturation", 0.0f, 20.0f, 5.0f);
+    attributes._add("minecraft:player.exhaustion", 0.0f, 20.0f, 0.0f);
     attributes._add("minecraft:player.level", 0.0f, 24791.0f, 0.0f);
     attributes._add("minecraft:player.experience", 0.0f, 1.0f, 0.0f);
     attributes._add("minecraft:movement", 0.0f, unbounded, 0.1f);
@@ -58,15 +65,37 @@ bool ActorAttributes::ensure(const std::string &name, float minimum, float maxim
     }
 
     _add(name, minimum, maximum, value);
+    mChanged = true;
     return true;
 }
 
 void ActorAttributes::set(const std::string &name, float value) {
     for (AttributeData &attribute: mAttributes) {
         if (attribute.mName == name) {
-            attribute.mValue = value;
+            _assign(attribute.mValue, value);
             return;
         }
+    }
+}
+
+void ActorAttributes::define(const std::string &name, float minimum, float maximum, float value, bool keepsCurrent) {
+    for (AttributeData &attribute: mAttributes) {
+        if (attribute.mName != name)
+            continue;
+
+        maximum = std::max(minimum, maximum);
+        value = std::clamp(value, minimum, maximum);
+        const bool full = attribute.mValue == attribute.mMaximum;
+        const float current = (full || !keepsCurrent) && value != attribute.mDefaultValue ? value : attribute.mValue;
+        // what a health boost adds stays over the new maximum
+        const float boosted = maximum + (attribute.mMaximum - attribute.mDefaultMaximum);
+        _assign(attribute.mMinimum, minimum);
+        _assign(attribute.mMaximum, boosted);
+        _assign(attribute.mValue, std::clamp(current, minimum, boosted));
+        _assign(attribute.mDefaultMinimum, minimum);
+        _assign(attribute.mDefaultMaximum, maximum);
+        _assign(attribute.mDefaultValue, value);
+        return;
     }
 }
 
@@ -91,14 +120,22 @@ std::vector<AttributeData> ActorAttributes::getPlayerUpdate(bool sprinting) cons
     return attributes;
 }
 
+void ActorAttributes::resetToDefault(const std::string &name) {
+    for (AttributeData &attribute: mAttributes) {
+        if (attribute.mName == name) {
+            _assign(attribute.mValue, attribute.mDefaultValue);
+            return;
+        }
+    }
+}
+
 void ActorAttributes::addMaximum(const std::string &name, float amount) {
     for (AttributeData &attribute: mAttributes) {
         if (attribute.mName != name)
             continue;
 
-        attribute.mMaximum = std::max(attribute.mMinimum, attribute.mMaximum + amount);
-        if (attribute.mValue > attribute.mMaximum)
-            attribute.mValue = attribute.mMaximum;
+        _assign(attribute.mMaximum, std::max(attribute.mMinimum, attribute.mMaximum + amount));
+        _assign(attribute.mValue, std::min(attribute.mValue, attribute.mMaximum));
         return;
     }
 }
@@ -108,11 +145,10 @@ void ActorAttributes::setBaseMaximum(const std::string &name, float maximum) {
         if (attribute.mName != name)
             continue;
 
-        attribute.mMaximum = std::max(attribute.mMinimum, maximum);
-        attribute.mDefaultMaximum = attribute.mMaximum;
-        attribute.mDefaultValue = attribute.mMaximum;
-        if (attribute.mValue > attribute.mMaximum)
-            attribute.mValue = attribute.mMaximum;
+        _assign(attribute.mMaximum, std::max(attribute.mMinimum, maximum));
+        _assign(attribute.mDefaultMaximum, attribute.mMaximum);
+        _assign(attribute.mDefaultValue, attribute.mMaximum);
+        _assign(attribute.mValue, std::min(attribute.mValue, attribute.mMaximum));
         return;
     }
 }
@@ -121,6 +157,14 @@ float ActorAttributes::get(const std::string &name) const {
     for (const AttributeData &attribute: mAttributes) {
         if (attribute.mName == name)
             return attribute.mValue;
+    }
+    return 0.0f;
+}
+
+float ActorAttributes::getDefault(const std::string &name) const {
+    for (const AttributeData &attribute: mAttributes) {
+        if (attribute.mName == name)
+            return attribute.mDefaultValue;
     }
     return 0.0f;
 }
@@ -149,7 +193,7 @@ void ActorAttributes::setClamped(const std::string &name, float value) {
             if (value > attribute.mMaximum)
                 value = attribute.mMaximum;
 
-            attribute.mValue = value;
+            _assign(attribute.mValue, value);
             return;
         }
     }

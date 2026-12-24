@@ -76,7 +76,6 @@ void MingleGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     }
 
     --mTicksLeft;
-    mob.getLookControl().setLookAt(partner->getPosition());
     if (mob.distanceSquaredTo(*partner) <= mSettings.mMingleDistance * mSettings.mMingleDistance) {
         mob.getNavigation().stop(mob);
         mRepathTicks = 0;
@@ -86,5 +85,5 @@ void MingleGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     if (--mRepathTicks > 0)
         return;
     mRepathTicks = REPATH_INTERVAL;
-    mob.getNavigation().moveTo(partner->getPosition(), mSettings.mSpeed);
+    mob.getNavigation().moveTo(*partner, mSettings.mSpeed);
 }

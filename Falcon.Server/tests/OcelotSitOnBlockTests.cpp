@@ -79,9 +79,9 @@ namespace {
         return state;
     }
 
-    BaseMoveToBlockGoal::Settings sitSettings(const MobActor &cat) {
+    BaseMoveToBlockGoal::Settings sitSettings() {
         BaseMoveToBlockGoal::Settings settings;
-        settings.mSpeed = cat.getMovementSpeed();
+        settings.mSpeed = 1.0f;
         settings.mSearchRange = 8;
         settings.mSearchHeight = 1;
         settings.mGoalRadius = 1.0f;
@@ -117,12 +117,12 @@ namespace {
         ServerPlayer &player = arena.player(1);
         arena.mLevel.setBlockState(CHEST.x, CHEST.y, CHEST.z, BlockState(BlockNames::CHEST));
         MobActor &wild = arena.spawnCat(Vector3f(0.5f, 100.0f, 0.5f));
-        OcelotSitOnBlockGoal wildGoal(sitSettings(wild));
+        OcelotSitOnBlockGoal wildGoal(sitSettings());
         require(!wildGoal.canUse(arena.mOwner, wild), "a wild cat sat on a chest");
 
         MobActor &cat = arena.spawnCat(Vector3f(0.5f, 100.0f, 0.5f));
         require(cat.tameTo(arena.mOwner, player, "minecraft:tameable", false), "the cat was not tamed");
-        OcelotSitOnBlockGoal goal(sitSettings(cat));
+        OcelotSitOnBlockGoal goal(sitSettings());
         require(goal.canUse(arena.mOwner, cat), "the tamed cat found no chest to sit on");
         goal.start(arena.mOwner, cat);
         require(!cat.getNavigation().isDone(), "the cat did not walk to the chest");

@@ -2395,6 +2395,20 @@ EntityDataMap ServerNetworkHandler::_buildPlayerData(ServerPlayer &player) {
         }
     }
 
+    const std::pair<int32_t, EntityDefinitions::ComponentId> variants[] = {
+        {ActorFlags::VARIANT_DATA_ID, EntityDefinitions::ComponentId::Variant},
+        {ActorFlags::MARK_VARIANT_DATA_ID, EntityDefinitions::ComponentId::MarkVariant},
+    };
+    for (const auto &[id, component]: variants) {
+        const auto *variant = player.getDefinition().getFields<EntityDefinitions::VariantValue>(component);
+        EntityDataEntry entry;
+        entry.mId = id;
+        entry.mFormat = EntityDataFormat::Int;
+        // sent without one too: the group that had it can be gone
+        entry.mIntValue = variant == nullptr ? 0 : variant->mDataValue;
+        metadata.mEntries.push_back(entry);
+    }
+
     if (const auto &nameTag = player.getPluginNameTag()) {
         EntityDataEntry name;
         name.mId = 4;
@@ -2729,6 +2743,21 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const EmotePacket
     }
 }
 
+namespace {
+    // the name scripts know a swing source by; the client may spell it in lower case
+    const char *swingSourceName(const std::string &source) {
+        static const char *const NAMES[] = {"Attack",   "Build", "DropItem",  "Event",  "Interact",
+                                            "Mine",     "None",  "ThrowItem", "UseItem"};
+        for (const char *name: NAMES) {
+            if (std::equal(source.begin(), source.end(), name, name + std::strlen(name), [](char left, char right) {
+                    return std::tolower((unsigned char) left) == std::tolower((unsigned char) right);
+                }))
+                return name;
+        }
+        return "None";
+    }
+}
+
 // the client animates its own swing and paddles: the others only see them through this packet
 void ServerNetworkHandler::handle(const NetworkIdentifier &id, const AnimatePacket &packet) {
     ServerPlayer *player = _getPlayer(id);
@@ -2744,6 +2773,16 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const AnimatePack
 
     const Vector3f &position = player->getPosition();
     BlockActionHandler::broadcastToViewers(*this, getLevelFor(*player), position, packet, player);
+
+    if (packet.mAction != AnimatePacket::Action::SwingArm)
+        return;
+    player->lowerShieldForSwing();
+    const std::string source = swingSourceName(packet.mSwingSource);
+    // an attack waits for the input of its tick: a miss or a hit entity reports the same swing
+    if (source == "Attack")
+        player->getInputState().mAttackSwing = true;
+    else
+        getScriptEngine().onPlayerSwingStart(*player, source.c_str());
 }
 
 namespace {

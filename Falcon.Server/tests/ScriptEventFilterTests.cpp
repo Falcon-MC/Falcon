@@ -1,7 +1,11 @@
 #include "Core/Event/EventBus.h"
 #include "Core/Json/Json.h"
 #include "Network/Handler/ItemActorHandler.h"
+#include "Network/Handler/MovementHandler.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/Packets/AnimatePacket.h"
+#include "Protocol/Packets/PlayerAuthInputPacket.h"
+#include "Protocol/Types/StartGameTypes.h"
 #include "Scripting/BehaviorPackManager.h"
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "Scripting/ScriptEngine.h"
@@ -236,6 +240,51 @@ system.afterEvents.scriptEventReceive.subscribe((e) => {
                 "toolminecraft:shearsGone;placeStone;effectPlayer;removeCow;";
         require(events == wanted, "filtered events: expected \"" + wanted + "\", got \"" + events + "\"");
         require(result(owner, "legacy") == "hurtCow;", "1.x entityHurt ignored its entityTypes");
+
+        // the client animates every swing, then sends the input of the tick: each swing reaches the scripts once
+        size_t seen = events.size();
+        const auto logged = [&]() {
+            const std::string all = json::parse(result(owner, "filters"))->get("events")->string();
+            const std::string added = all.substr(seen);
+            seen = all.size();
+            return added;
+        };
+        const auto swing = [&](const char *source) {
+            AnimatePacket packet;
+            packet.mAction = AnimatePacket::Action::SwingArm;
+            packet.mRuntimeActorId = player.getRuntimeId();
+            packet.mSwingSource = source;
+            packet.handle(id, owner);
+        };
+        const auto input = [&](bool missed) {
+            PlayerAuthInputPacket packet;
+            packet.mPosition = Vector3f(0.5f, 101.62f, 0.5f);
+            if (missed)
+                packet.mInputData = {(int32_t) PlayerAuthInputData::MissedSwing};
+            MovementHandler::handlePlayerAuthInput(owner, id, player, packet);
+        };
+        player.setLastChunkPosition(0, 0);
+        player.setGameType((int32_t) GameType::Adventure);
+        swing("attack");
+        require(logged().empty(), "an attack swing did not wait for its input");
+        input(false);
+        require(logged() == "swingEmpty;", "a swing at a block in adventure was not reported");
+        input(false);
+        require(logged().empty(), "one swing at a block was reported twice");
+        swing("attack");
+        input(true);
+        require(logged() == "swingEmpty;", "a missed swing was not reported once");
+        swing("build");
+        input(false);
+        require(logged() == "swingBuild;", "a building swing was not reported once");
+
+        ServerActor *target = owner.spawnActor(level, "minecraft:cow", Vector3f(0.5f, 100.0f, 2.5f));
+        require(target != nullptr, "no cow to hit");
+        player.setRotation(Vector3f(0.0f, 0.0f, 0.0f));
+        swing("attack");
+        player.attackActor(owner, target->getRuntimeId());
+        input(false);
+        require(logged() == "swingEmpty;hitByPlayer;", "a swing at an entity was not reported once");
     }
 }
 

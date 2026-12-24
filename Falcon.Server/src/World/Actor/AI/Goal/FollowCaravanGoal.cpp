@@ -38,10 +38,9 @@ namespace {
     }
 }
 
-FollowCaravanGoal::FollowCaravanGoal(float movementSpeed, float speedMultiplier, int32_t entityCount,
-                                     std::shared_ptr<json::Value> filters)
-        : mMovementSpeed(movementSpeed), mBaseSpeedMultiplier(speedMultiplier), mSpeedMultiplier(speedMultiplier),
-          mEntityCount(entityCount), mFilters(std::move(filters)) {
+FollowCaravanGoal::FollowCaravanGoal(float speedMultiplier, int32_t entityCount, std::shared_ptr<json::Value> filters)
+        : mBaseSpeedMultiplier(speedMultiplier), mSpeedMultiplier(speedMultiplier), mEntityCount(entityCount),
+          mFilters(std::move(filters)) {
     setRequiredControlFlags((uint8_t) GoalControlFlag::Move);
 }
 
@@ -127,7 +126,7 @@ void FollowCaravanGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
 
     const float scale = (distance - FOLLOW_GAP) / distance;
     mob.getNavigation().moveTo(Vector3f(position.x + dx * scale, position.y + dy * scale, position.z + dz * scale),
-                               mMovementSpeed * mSpeedMultiplier);
+                               mSpeedMultiplier);
 }
 
 Actor *FollowCaravanGoal::_findHead(ServerNetworkHandler &owner, const MobActor &mob, bool inCaravan) const {

@@ -97,6 +97,36 @@ namespace {
         auto empty = player(0.0f, 1.0f);
         tick(*empty, 400, PEACEFUL, false);
         require(!empty->consumeStarveDamage(), "starved on peaceful");
+
+        // an effort on peaceful still spends the saturation, never the food
+        auto running = player(20.0f, 20.0f);
+        running->setSaturation(1.0f);
+        running->exhaust(8.0f);
+        tick(*running, 2, PEACEFUL);
+        require(running->getSaturation() == 0.0f && running->getFood() == 20.0f,
+                "peaceful kept the saturation or took food");
+    }
+
+    void exhaustion() {
+        auto tired = player(20.0f, 20.0f);
+        tired->setSaturation(1.0f);
+        tired->exhaust(13.0f);
+        require(tired->getFood() == 20.0f && tired->getSaturation() == 1.0f, "food was spent before the tick");
+        tick(*tired, 1, NORMAL);
+        require(tired->getSaturation() == 0.0f && tired->getFood() == 20.0f && tired->getExhaustion() == 9.0f,
+                "the first unit was not taken from the saturation");
+        tick(*tired, 1, NORMAL);
+        require(tired->getFood() == 19.0f && tired->getExhaustion() == 5.0f, "more or less than a unit a tick was spent");
+        tick(*tired, 10, NORMAL);
+        require(tired->getFood() == 18.0f && tired->getExhaustion() == 1.0f, "a unit was spent under four of exhaustion");
+    }
+
+    void respawn() {
+        auto fallen = player(3.0f, 20.0f);
+        fallen->exhaust(2.0f);
+        fallen->resetHunger();
+        require(fallen->getFood() == 20.0f && fallen->getSaturation() == 5.0f && fallen->getExhaustion() == 0.0f,
+                "a respawn does not start with 20 food, 5 saturation and no exhaustion");
     }
 }
 
@@ -106,6 +136,8 @@ int main() {
         timerRestarts();
         starvation();
         peaceful();
+        exhaustion();
+        respawn();
         std::cout << "hunger checks passed\n";
     } catch (const std::exception &error) {
         std::cout << error.what() << '\n';

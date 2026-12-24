@@ -6,7 +6,7 @@
 
 #include "Core/NBT/Tag.h"
 
-class ServerActor;
+class Actor;
 
 struct MolangValue {
     double mNumber = 0.0;
@@ -34,9 +34,9 @@ struct MolangContext {
 
 class Molang {
 public:
-    static MolangValue evaluate(const std::string &expression, const ServerActor &actor);
+    static MolangValue evaluate(const std::string &expression, const Actor &actor);
 
-    static MolangValue evaluate(const std::string &expression, const ServerActor &actor, const MolangContext &context);
+    static MolangValue evaluate(const std::string &expression, const Actor &actor, const MolangContext &context);
 
     // a block permutation condition: no actor, only query.block_state
     static MolangValue evaluateForBlock(const std::string &expression, const Tag &states);

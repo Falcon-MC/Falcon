@@ -205,7 +205,7 @@ namespace {
                 if (action.starts_with("@s "))
                     EntityEvents::fire(mOwner, mActor, action.substr(3));
                 else if (action.starts_with('/'))
-                    mOwner.queueActorCommand(mActor, action, true);
+                    mOwner.queueActorCommand(mActor, action);
                 else if (!action.empty() && action.size() <= 1024)
                     Molang::evaluate(action, mActor, mContext);
             }

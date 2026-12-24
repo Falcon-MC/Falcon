@@ -25,7 +25,9 @@
 #include "World/Actor/AI/Goal/SwimUpForBreathGoal.h"
 #include "World/Actor/AI/Goal/SwimWithEntityGoal.h"
 #include "World/Actor/AI/Goal/TimerFlagGoal.h"
+#include "Scripting/Binding/ScriptActorActions.h"
 #include "World/Actor/AI/Navigation/PathFinder.h"
+#include "World/Actor/AI/Navigation/PathFollower.h"
 #include "World/Actor/Component/GoalSelectorComponent.h"
 #include "World/Actor/Component/SpawnActorComponent.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
@@ -40,6 +42,7 @@
 #include "World/Actor/Mob/Passive/FoxActor.h"
 #include "World/Actor/Mob/Passive/CowActor.h"
 #include "World/Actor/AI/Goal/SearchAndDigGoal.h"
+#include "World/Actor/Movement/ActorMovementSystem.h"
 #include "World/Actor/Movement/Systems/BlockClimberSystem.h"
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/MobEffect.h"
@@ -61,6 +64,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -229,13 +233,15 @@ namespace {
             }
         }
         MobActor &dolphin = arena.spawn("minecraft:dolphin", Vector3f(1.5f, 100.0f, 1.5f));
-        SwimUpForBreathGoal goal(dolphin.getMovementSpeed() * 1.4f, 4, 16, LiquidMaterial::Water);
+        dolphin.getNavigation().setOptions(PathOptions::read(dolphin));
+        SwimUpForBreathGoal goal(1.4f, 4, 16, LiquidMaterial::Water);
         require(!goal.canUse(arena.mOwner, dolphin), "a dolphin with full supply tried to surface");
         dolphin.setAirSupply(150);
         require(!goal.canUse(arena.mOwner, dolphin), "the shallow-water breathing threshold should be exclusive");
         dolphin.setAirSupply(149);
         require(goal.canUse(arena.mOwner, dolphin), "a submerged dolphin with low air did not try to surface");
         goal.start(arena.mOwner, dolphin);
+        PathFinder::tryReserveSearch(-1);
         dolphin.getNavigation().tick(arena.mOwner, dolphin);
         require(dolphin.getNavigation().getPath() != nullptr, "a dolphin found no path toward open air");
         dolphin.setAirSupply(dolphin.getMaxAirSupply());
@@ -255,7 +261,7 @@ namespace {
         dolphin.startDefinition(arena.mOwner);
         dolphin.getNavigation().setOptions(PathOptions::read(dolphin));
         require(dolphin.getNavigation().getOptions().mCanBreach, "dolphin navigation does not allow breaching");
-        RandomSwimGoal goal(dolphin.getMovementSpeed(), 1, 0, 1, 40);
+        RandomSwimGoal goal(1.0f, 1, 0, 1, 40);
         require(!goal.canUse(arena.mOwner, dolphin), "a dolphin tried to breach through a solid ceiling");
         for (int32_t x = 1; x <= 3; ++x) {
             for (int32_t z = 1; z <= 3; ++z)
@@ -263,6 +269,7 @@ namespace {
         }
         require(goal.canUse(arena.mOwner, dolphin), "a dolphin did not find the surface from deep water");
         goal.start(arena.mOwner, dolphin);
+        PathFinder::tryReserveSearch(-1);
         dolphin.getNavigation().tick(arena.mOwner, dolphin);
         require(dolphin.getNavigation().getPath() != nullptr, "the dolphin found no path to the breach point");
         goal.stop(arena.mOwner, dolphin);
@@ -517,7 +524,7 @@ namespace {
                 "the panda skipped the sneeze preparation");
         sneeze.tick(arena.mOwner, sneezing);
         nearby.getJumpControl().tick(arena.mOwner, nearby);
-        require(nearby.getMotion().y > 0.0f && arena.mOwner.getItemEntities().size() == 1,
+        require(nearby.isJumping() && arena.mOwner.getItemEntities().size() == 1,
                 "the sneeze neither startled the nearby panda nor dropped the guaranteed loot");
         sneeze.stop(arena.mOwner, sneezing);
         require(!sneezing.getFlags().get(ActorFlag::Sneezing) && !sneeze.canUse(arena.mOwner, sneezing),
@@ -538,7 +545,7 @@ namespace {
         fox.setOnGround(true);
 
         BaseMoveToBlockGoal::Settings move;
-        move.mSpeed = fox.getMovementSpeed();
+        move.mSpeed = 1.0f;
         move.mSearchRange = 6;
         move.mSearchHeight = 2;
         move.mGoalRadius = 0.8f;
@@ -602,7 +609,7 @@ namespace {
         MobActor &panda = arena.spawn("minecraft:panda", Vector3f(2.5f, 100.0f, 2.5f));
         panda.setOnGround(true);
         auto foods = json::parse(R"([{"name":"minecraft:bamboo"},{"name":"minecraft:cake"}])");
-        SnackGoal snack(BehaviorItems(foods.get()), panda.getMovementSpeed(), 10, 10, 1.0f);
+        SnackGoal snack(BehaviorItems(foods.get()), 1.0f, 10, 10, 1.0f);
         ItemActor *bamboo = arena.mOwner.dropItem(*arena.mLevel, panda.getPosition(),
                                                  arena.mOwner.createItemStack("minecraft:bamboo", 4), {}, 0);
         require(bamboo != nullptr && snack.canUse(arena.mOwner, panda), "the panda ignored nearby bamboo");
@@ -646,6 +653,7 @@ namespace {
                 arena.mLevel->setBlockState(x, 99, z, BlockState("minecraft:stone"));
         }
         MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 1.5f));
+        cow.setOnGround(true);
         cow.getNavigation().setOptions(PathOptions());
         BaseMoveToBlockGoal::Settings move;
         move.mSpeed = 1.0f;
@@ -662,6 +670,151 @@ namespace {
         require(cow.getNavigation().getPath() != nullptr, "the walk repathed before its 100th travel tick");
         goal.tick(arena.mOwner, cow);
         require(cow.getNavigation().getPath() == nullptr, "the walk did not repath on its 100th travel tick");
+    }
+
+    // a path made by hand, followed for one tick
+    struct HandmadePath {
+        Path mPath;
+        PathOptions mOptions;
+        std::optional<Vector3i> mDestination;
+
+        size_t follow(Arena &arena, MobActor &mob) {
+            const PathFollower &follower = PathFollower::of(mob);
+            PathFollower::Step step{arena.mOwner, *arena.mLevel, mob, mOptions, mPath, mDestination, std::nullopt};
+            follower.update(step, follower.position(step));
+            return mPath.getIndex();
+        }
+
+        std::optional<Vector3f> aim(Arena &arena, MobActor &mob) {
+            PathFollower::Step step{arena.mOwner, *arena.mLevel, mob, mOptions, mPath, mDestination, std::nullopt};
+            return PathFollower::of(mob).aim(step);
+        }
+    };
+
+    void walkersCutTheirCorners(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 0; x <= 4; ++x) {
+            for (int32_t z = 0; z <= 4; ++z)
+                arena.mLevel->setBlockState(x, 99, z, BlockState("minecraft:stone"));
+        }
+        HandmadePath corner;
+        corner.mPath.add(Vector3f(0.5f, 100.0f, 1.5f));
+        corner.mPath.add(Vector3f(1.5f, 100.0f, 1.5f));
+        corner.mPath.add(Vector3f(1.5f, 100.0f, 2.5f));
+
+        // open ground all the way: a walker still goes from point to point
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 1.5f));
+        require(corner.follow(arena, cow) == 1, "a cow skipped a point of its path it only saw");
+
+        // half a block from the corner, under the 0.6 a narrow mob accepts a point from
+        cow.setPosition(Vector3f(1.0f, 100.0f, 1.5f));
+        require(corner.follow(arena, cow) == 2, "a cow half a block from the corner still walked to its middle");
+        const std::optional<Vector3f> aim = corner.aim(arena, cow);
+        require(aim.has_value() && *aim == Vector3f(1.5f, 100.0f, 2.5f), "a cow past the corner aimed off its path");
+    }
+
+    void wideMobsAcceptPointsFromFarther(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        const Vector3f spot(2.65f, 100.0f, 2.0f);
+        HandmadePath narrow;
+        narrow.mPath.add(Vector3f(2.0f, 100.0f, 2.0f));
+        narrow.mPath.add(Vector3f(4.0f, 100.0f, 2.0f));
+        HandmadePath wide = narrow;
+
+        // 0.65 from the point: over the 0.6 of a cow, under the half width of a golem 1.4 wide
+        require(narrow.follow(arena, arena.spawn("minecraft:cow", spot)) == 0, "a cow accepted a point past 0.6 blocks");
+        require(wide.follow(arena, arena.spawn("minecraft:iron_golem", spot)) == 1,
+                "an iron golem did not accept a point within half its width");
+    }
+
+    void swimmersCutStraightThroughWater(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 0; x <= 7; ++x) {
+            for (int32_t z = 0; z <= 2; ++z) {
+                for (int32_t y = 100; y <= 102; ++y)
+                    arena.mLevel->setBlockState(x, y, z, BlockState("minecraft:water"));
+            }
+        }
+        MobActor &dolphin = arena.spawn("minecraft:dolphin", Vector3f(1.5f, 101.0f, 1.5f));
+        dolphin.startDefinition(arena.mOwner);
+        HandmadePath open;
+        open.mOptions = PathOptions::read(dolphin);
+        for (int32_t x = 1; x <= 5; ++x)
+            open.mPath.add(Vector3f((float) x + 0.5f, 101.0f, 1.5f), PathNodeType::Water);
+        HandmadePath blocked = open;
+        require(open.follow(arena, dolphin) == 4, "a dolphin did not swim straight to the last point in open water");
+
+        arena.mLevel->setBlockState(4, 101, 1, BlockState("minecraft:stone"));
+        require(blocked.follow(arena, dolphin) == 2, "a dolphin did not stop its cut at the last point before a stone");
+    }
+
+    void stuckWalksEnd(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 0; x <= 10; ++x) {
+            for (int32_t z = 0; z <= 2; ++z)
+                arena.mLevel->setBlockState(x, 99, z, BlockState("minecraft:stone"));
+        }
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 1.5f));
+        cow.setOnGround(true);
+        PathNavigation &navigation = cow.getNavigation();
+        navigation.setOptions(PathOptions());
+        navigation.moveTo(Vector3f(8.5f, 100.0f, 1.5f), 1.0f);
+        PathFinder::tryReserveSearch(-1);
+        navigation.tick(arena.mOwner, cow);
+        require(navigation.getPath() != nullptr, "the walk found no path");
+
+        // the cow never moves: the navigation looks at it once more than 100 ticks went by
+        for (int32_t tick = 1; tick <= 100; ++tick)
+            navigation.tick(arena.mOwner, cow);
+        require(!navigation.isDone(), "a stuck walk ended before its check");
+        navigation.tick(arena.mOwner, cow);
+        require(navigation.isDone() && !cow.getMoveControl().hasWanted(), "a stuck walk went on past its check");
+    }
+
+    void walkersTurnAndPickUpSpeed(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 0; x <= 10; ++x) {
+            for (int32_t z = 0; z <= 2; ++z)
+                arena.mLevel->setBlockState(x, 99, z, BlockState("minecraft:stone"));
+        }
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 1.5f));
+        cow.setOnGround(true);
+        cow.setRotation(Vector3f());
+        const Vector3f end(8.5f, 100.0f, 1.5f);
+        cow.getNavigation().setOptions(PathOptions());
+        cow.getNavigation().moveTo(end, 1.0f);
+        PathFinder::tryReserveSearch(-1);
+        cow.getNavigation().tick(arena.mOwner, cow);
+        require(cow.getNavigation().getPath() != nullptr, "the walk found no path");
+
+        MoveControl &control = cow.getMoveControl();
+        JumpControl jump;
+        control.setDefinition(EntityDefinitions::MovementControl());
+        const auto walk = [&](const Vector3f &wanted) {
+            control.setWantedPosition(wanted, 1.0f);
+            control.tick(arena.mOwner, cow, jump);
+        };
+        const auto isNear = [](float value, float expected) { return std::fabs(value - expected) < 0.0001f; };
+
+        // east is -90 degrees: 30 at most on the first tick; the speed starts at a tenth of the cow's 0.25
+        walk(end);
+        require(isNear(cow.getRotation().y, -30.0f), "a cow turned faster than its turn rate");
+        require(isNear(cow.getTravelSpeed(), 0.025f) && isNear(cow.getLocalMoveVelocity().z, 0.025f),
+                "a cow did not start at a tenth of its speed, forward");
+        // ten times slower than asked, it turns twice as fast
+        walk(end);
+        require(isNear(cow.getRotation().y, -90.0f), "a cow did not turn faster while it sped up");
+        require(isNear(cow.getTravelSpeed(), 0.05f), "a cow did not gain a tenth of its speed");
+
+        // half a block from the end: half the speed
+        cow.setPosition(Vector3f(8.0f, 100.0f, 1.5f));
+        walk(end);
+        require(isNear(cow.getTravelSpeed(), 0.125f), "a cow did not slow down at the end of its path");
+
+        // 0.2 blocks away, under the root of 0.1: arrived
+        cow.setPosition(Vector3f(8.3f, 100.0f, 1.5f));
+        walk(end);
+        require(!control.hasWanted() && cow.getLocalMoveVelocity().z == 0.0f, "a cow went on past its destination");
     }
 
     void breedingMobsCanReachEggSitesFromUnderwater(const std::filesystem::path &directory) {
@@ -686,6 +839,7 @@ namespace {
         LayEggGoal turtleEggs(move, "minecraft:turtle_egg", {"minecraft:sand"}, 2, {}, {});
         require(turtleEggs.canUse(arena.mOwner, turtle), "the underwater turtle did not find the sandy bank");
         turtleEggs.start(arena.mOwner, turtle);
+        PathFinder::tryReserveSearch(-1);
         turtle.getNavigation().tick(arena.mOwner, turtle);
         const Path *shorePath = turtle.getNavigation().getPath();
         require(shorePath != nullptr && !shorePath->isEmpty() && shorePath->reachesTarget() && shorePath->last().y >= 100.0f,
@@ -696,7 +850,7 @@ namespace {
         frog.getNavigation().setOptions(PathOptions::read(frog));
         move.mSearchHeight = 3;
         move.mGoalRadius = 1.7f;
-        LayEggGoal frogspawn(move, "minecraft:frog_spawn", {"minecraft:water"}, 2, {}, {});
+        LayEggGoal frogspawn(move, "minecraft:frog_spawn", {"minecraft:water"}, 2, {}, {}, true, true);
         require(frogspawn.canUse(arena.mOwner, frog), "the underwater frog did not find the water surface");
         frogspawn.start(arena.mOwner, frog);
         frog.getNavigation().tick(arena.mOwner, frog);
@@ -761,7 +915,7 @@ namespace {
         frog.startDefinition(arena.mOwner);
         frog.getNavigation().setOptions(PathOptions::read(frog));
         BaseMoveToBlockGoal::Settings move;
-        move.mSpeed = frog.getMovementSpeed();
+        move.mSpeed = 1.0f;
         move.mSearchRange = 6;
         move.mSearchHeight = 2;
         move.mGoalRadius = 0.5f;
@@ -842,6 +996,7 @@ namespace {
         require(!finder.findPath(*arena.mLevel, cow, outside, PathOptions(), path),
                 "a mob's path kept nodes at its follow range from the target");
 
+        cow.setOnGround(true);
         cow.getNavigation().setOptions(PathOptions());
         cow.getNavigation().moveTo(outside, 1.0f);
         PathFinder::tryReserveSearch(-1);
@@ -879,8 +1034,8 @@ namespace {
             arena.mLevel->dropChunk(chunkX, 0);
             arena.mLevel->insertChunk(LevelChunk(chunkX, 0)).setPopulated(true);
         }
-        // a water tube three blocks across: each step down its middle opens nine new nodes, 130 steps over a
-        // thousand
+        // a water tube three blocks across: each step down its middle opens seven new nodes, 130 steps over nine
+        // hundred
         for (int32_t x = -1; x <= 135; ++x) {
             for (int32_t y = 99; y <= 101; ++y) {
                 for (int32_t z = 1; z <= 3; ++z)
@@ -890,12 +1045,13 @@ namespace {
 
         MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 2.5f));
         PathOptions swim;
-        swim.mMode = NavigationMode::Swim;
+        swim.mCanWalk = false;
+        swim.mCanSwim = true;
         Path path;
         require(PathFinder::get().findPath(*arena.mLevel, cow, ActorSize{0.5f, 0.5f}, Vector3f(130.5f, 100.0f, 2.5f),
                                            swim, PathFinder::Limits(), path)
                         && path.reachesTarget(),
-                "a search dropped the nodes it reached past a thousand");
+                "a search dropped the nodes it reached past nine hundred");
     }
 
     void pathSearchHeadsForTheTarget(const std::filesystem::path &directory) {
@@ -913,7 +1069,7 @@ namespace {
             arena.mLevel->setBlockState(x, 99, 0, BlockState("minecraft:stone"));
         arena.mLevel->setBlockState(100, 99, 1, BlockState("minecraft:stone"));
 
-        // the game's weighted estimate pops 105 nodes, the near side of the corridor then the lane; an exact
+        // the game's weighted estimate pops 101 nodes, the near side of the corridor then the lane; an exact
         // estimate pops the whole far side of the corridor first and runs out of nodes
         MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 1.5f));
         Path path;
@@ -921,6 +1077,114 @@ namespace {
                                            PathOptions(), PathFinder::Limits(), path)
                         && path.reachesTarget(),
                 "a search widened around a dead end instead of heading for the target");
+    }
+
+    // a lane of stone one block wide along z 1, its surface at y 100
+    void layLane(Arena &arena, int32_t length) {
+        for (int32_t x = 0; x < length; ++x)
+            arena.mLevel->setBlockState(x, 99, 1, BlockState("minecraft:stone"));
+    }
+
+    bool reaches(Arena &arena, const MobActor &mob, const Vector3f &target, const PathOptions &options, Path &path) {
+        return PathFinder::get().findPath(*arena.mLevel, mob, mob.getSize(), target, options, PathFinder::Limits(), path)
+               && path.reachesTarget();
+    }
+
+    void pathsHoldEveryNode(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        layLane(arena, 7);
+        arena.mLevel->setBlockState(3, 100, 1, BlockState("minecraft:smooth_stone_slab"));
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(1.5f, 100.0f, 1.5f));
+        Path path;
+        require(reaches(arena, cow, Vector3f(5.5f, 100.0f, 1.5f), PathOptions(), path), "a slab stopped a cow");
+        // the start and the slab's own block among them, in no straight line cut short
+        require(path.size() == 5, "a path does not hold each of its five nodes");
+        for (size_t index = 0; index < path.size(); ++index)
+            require(path.at(index) == Vector3f(1.5f + (float) index, 100.0f, 1.5f)
+                            && (index == 0 || path.getType(index) == PathNodeType::Ground),
+                    "a node is not the block the mob stands in");
+    }
+
+    void wideMobsWalkBetweenTheirBlocks(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 0; x <= 8; ++x) {
+            for (int32_t z = 0; z <= 4; ++z)
+                arena.mLevel->setBlockState(x, 99, z, BlockState("minecraft:stone"));
+        }
+        // 1.4 wide: two blocks across, a node is the low corner of them
+        MobActor &golem = arena.spawn("minecraft:iron_golem", Vector3f(2.0f, 100.0f, 2.0f));
+        Path path;
+        require(reaches(arena, golem, Vector3f(6.5f, 100.0f, 2.5f), PathOptions(), path), "a golem found no way");
+        require(path.at(0) == Vector3f(2.0f, 100.0f, 2.0f) && path.last() == Vector3f(7.0f, 100.0f, 3.0f),
+                "a wide mob's nodes are not the middle of the four blocks it fills");
+    }
+
+    void pathsDropThreeBlocks(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        layLane(arena, 3);
+        for (int32_t x = 3; x <= 6; ++x)
+            arena.mLevel->setBlockState(x, 96, 1, BlockState("minecraft:stone"));
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(1.5f, 100.0f, 1.5f));
+        Path path;
+        require(reaches(arena, cow, Vector3f(5.5f, 97.0f, 1.5f), PathOptions(), path), "a path refused a drop of 3");
+
+        for (int32_t x = 3; x <= 6; ++x) {
+            arena.mLevel->setBlockState(x, 96, 1, BlockState("minecraft:air"));
+            arena.mLevel->setBlockState(x, 95, 1, BlockState("minecraft:stone"));
+        }
+        require(!reaches(arena, cow, Vector3f(5.5f, 96.0f, 1.5f), PathOptions(), path), "a path took a drop of 4");
+    }
+
+    void pathsKeepOffWhatHurts(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        layLane(arena, 7);
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(1.5f, 100.0f, 1.5f));
+        MobActor &blaze = arena.spawn("minecraft:blaze", Vector3f(1.5f, 100.0f, 1.5f));
+        const Vector3f target(5.5f, 100.0f, 1.5f);
+        PathOptions careful;
+        careful.mAvoidDamageBlocks = true;
+        Path path;
+
+        // avoid_damage_blocks knows fires, not berry bushes
+        arena.mLevel->setBlockState(3, 100, 1, BlockState("minecraft:sweet_berry_bush"));
+        require(reaches(arena, cow, target, careful, path), "a berry bush stopped a careful cow");
+        arena.mLevel->setBlockState(3, 100, 1, BlockState("minecraft:fire"));
+        require(!reaches(arena, cow, target, careful, path), "a careful cow walked through fire");
+        arena.mLevel->setBlockState(3, 100, 1, BlockState("minecraft:air"));
+
+        // no mob needs the option to keep off magma, but one that does not burn walks on it
+        arena.mLevel->setBlockState(3, 99, 1, BlockState("minecraft:magma"));
+        require(!reaches(arena, cow, target, PathOptions(), path), "a cow walked over magma");
+        require(reaches(arena, blaze, target, PathOptions(), path), "magma stopped a blaze");
+    }
+
+    void pathsStopAtFences(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        layLane(arena, 7);
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(1.5f, 100.0f, 1.5f));
+        const Vector3f target(5.5f, 100.0f, 1.5f);
+        Path path;
+        arena.mLevel->setBlockState(3, 100, 1, BlockState("minecraft:stone"));
+        require(reaches(arena, cow, target, PathOptions(), path) && path.at(2) == Vector3f(3.5f, 101.0f, 1.5f),
+                "a cow did not climb over a block");
+        arena.mLevel->setBlockState(3, 100, 1, BlockState("minecraft:oak_fence"));
+        require(!reaches(arena, cow, target, PathOptions(), path) && !path.isEmpty(),
+                "a path went over a fence, or none led up to it");
+    }
+
+    void closedDoorsStopWhoCannotOpenThem(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        layLane(arena, 7);
+        // a half door alone stands closed across the lane, under a ceiling that keeps the cow from climbing over it
+        arena.mLevel->setBlockState(3, 100, 1, BlockState("minecraft:wooden_door"));
+        arena.mLevel->setBlockState(3, 102, 1, BlockState("minecraft:stone"));
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(1.5f, 100.0f, 1.5f));
+        const Vector3f target(5.5f, 100.0f, 1.5f);
+        PathOptions options;
+        Path path;
+        require(!reaches(arena, cow, target, options, path), "a cow went through a closed door");
+        options.mCanOpenDoors = true;
+        require(reaches(arena, cow, target, options, path), "a door stopped a mob whose paths go through them");
     }
 
     void frogSwallowsPrey(const std::filesystem::path &directory) {
@@ -1143,6 +1407,10 @@ namespace {
         frog.startDefinition(arena.mOwner);
         player.getInventory().setItem(0, arena.mOwner.createItemStack("minecraft:slime_ball", 1));
         require(frog.onInteract(arena.mOwner, player) && frog.isInLove(), "the mate did not enter love mode");
+        // a tame mob only breeds with another one
+        Tag tamed = frog.saveNbt();
+        tamed.putByte("IsTamed", 1);
+        frog.loadNbt(tamed);
         BreedGoal breed(1.0f);
         require(!breed.canUse(arena.mOwner, reloaded) && !reloaded.getBreedable()->mHasMateRules,
                 "absent mate rules allowed another species");
@@ -1208,11 +1476,12 @@ namespace {
         move.mSearchRange = 2;
         move.mSearchHeight = 2;
         move.mGoalRadius = 1.7f;
-        LayEggGoal goal(move, "minecraft:frog_spawn", {"minecraft:water"}, 1, {}, {});
+        LayEggGoal goal(move, "minecraft:frog_spawn", {"minecraft:water"}, 1, {}, {}, true, true);
         require(goal.canUse(arena.mOwner, frog), "the frog did not find a source-water site");
         goal.start(arena.mOwner, frog);
         goal.tick(arena.mOwner, frog);
-        const Vector3i spawn(2, 100, 2);
+        // no path leads to the water it is in: the first block found next to it
+        const Vector3i spawn(2, 100, 3);
         require(arena.mLevel->getBlockState(spawn.x, spawn.y, spawn.z).mName == "minecraft:frog_spawn"
                         && arena.mLevel->isUpdateScheduled(spawn),
                 "the frog did not lay frogspawn and schedule its hatch");
@@ -1358,6 +1627,253 @@ namespace {
         zombie.knockBack(1.0f, 0.0f, 0.4f, 1.0f);
         require(closeTo(zombie.getMotion().y, 0.48f), "a mob was not lifted by 1.2 times the power");
         require(closeTo(zombie.getMotion().x, 0.4f), "the horizontal push changed");
+    }
+
+    void gravityFollowsTheDefinition(const std::filesystem::path &directory) {
+        const auto packRoot = directory / "gravity-pack";
+        std::filesystem::create_directories(packRoot / "entities");
+        std::ofstream(packRoot / "entities" / "floating.json") << R"({
+            "minecraft:entity": {
+                "description": {"identifier": "test:floating"},
+                "component_groups": {"heavy": {"minecraft:physics": {}}},
+                "components": {"minecraft:physics": {"has_gravity": false}}
+            }
+        })";
+        Arena arena(directory);
+        BehaviorPack pack;
+        pack.mPath = packRoot.string();
+        EntityDefinitions::loadPacks({pack});
+        require(EntityDefinitions::find("test:floating") != nullptr, "the gravity test pack did not load");
+
+        CowActor cow(501, "test:floating");
+        cow.getAttributes() = ActorAttributes::createActorDefaults();
+        cow.setPosition(Vector3f(2.5f, 110.0f, 2.5f));
+        cow.moveToLevel(*arena.mLevel);
+        for (int tick = 0; tick < 20; ++tick)
+            cow.tickMovement(arena.mOwner);
+        require(closeTo(cow.getPosition().y, 110.0f), "an entity without gravity fell");
+        cow.addComponentGroup("heavy");
+        cow.tickMovement(arena.mOwner);
+        cow.tickMovement(arena.mOwner);
+        require(cow.getPosition().y < 110.0f, "a group giving gravity back did not make the entity fall");
+
+        MobActor &cod = arena.spawn("minecraft:cod", Vector3f(0.5f, 110.0f, 0.5f));
+        cod.setMotion(Vector3f(0.0f, 0.0f, 0.0f));
+        for (int tick = 0; tick < 5; ++tick)
+            cod.tickMovement(arena.mOwner);
+        require(cod.getPosition().y < 110.0f, "a fish out of the water floats in the air");
+        EntityDefinitions::loadPacks({});
+    }
+
+    void turningKeepsTheHead(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 0.5f));
+        cow.setRotation(Vector3f(0.0f, 30.0f, 30.0f));
+        ScriptActorActions::setRotation(arena.mOwner, cow, 0.0f, -90.0f);
+        require(closeTo(cow.getRotation().y, -90.0f) && closeTo(cow.getRotation().z, 30.0f),
+                "turning an entity moved its head");
+
+        cow.getLookControl().clear();
+        cow.getLookControl().tick(cow);
+        require(closeTo(cow.getRotation().z, -15.0f), "the head stayed further than 75 degrees from the body");
+        cow.getLookControl().tick(cow);
+        require(closeTo(cow.getRotation().z, -25.0f), "the head did not turn back towards the body");
+        for (int tick = 0; tick < 12; ++tick)
+            cow.getLookControl().tick(cow);
+        require(closeTo(cow.getRotation().z, -90.0f), "the head did not come back over the body");
+
+        const Vector3f south(0.5f, 100.0f, 10.5f);
+        cow.getLookControl().setLookAt(south);
+        cow.getLookControl().tick(cow);
+        require(closeTo(cow.getRotation().z, -80.0f) && closeTo(cow.getRotation().y, -90.0f),
+                "a look without a rate did not turn the head alone, by 10 degrees");
+        require(cow.getRotation().x > 0.0f, "the cow did not look down at a point below its head");
+        cow.getLookControl().setLookAt(south, 30.0f);
+        cow.getLookControl().tick(cow);
+        require(closeTo(cow.getRotation().z, -50.0f), "the head did not turn at the rate asked");
+        cow.getLookControl().tick(cow);
+        require(closeTo(cow.getRotation().z, -60.0f) && closeTo(cow.getRotation().x, 0.0f),
+                "a look was used for more than one tick");
+        cow.getLookControl().setWantedRotation(-20.0f, -90.0f, 5.0f, 8.0f);
+        cow.getLookControl().tick(cow);
+        require(closeTo(cow.getRotation().z, -65.0f) && closeTo(cow.getRotation().x, -8.0f),
+                "the head did not turn towards the angles asked");
+    }
+
+    void bodyFollowsTheHead(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 0.5f));
+        cow.setRotation(Vector3f(0.0f, 0.0f, 60.0f));
+        cow.setMotion(Vector3f());
+        BodyControl body;
+        body.tick(cow);
+        for (int tick = 0; tick < 11; ++tick) {
+            require(closeTo(cow.getBodyRotation(), 0.0f), "the body moved before its head was still for long");
+            body.tick(cow);
+        }
+        // eleven still ticks bring it within 67.5 degrees, fifteen within 37.5, twenty all the way
+        for (int tick = 11; tick < 15; ++tick)
+            body.tick(cow);
+        require(closeTo(cow.getBodyRotation(), 22.5f), "the body did not close in on a still head");
+        for (int tick = 15; tick < 20; ++tick)
+            body.tick(cow);
+        require(closeTo(cow.getBodyRotation(), 60.0f) && closeTo(cow.getRotation().y, 0.0f),
+                "the body did not reach its head, or took the yaw with it");
+
+        cow.setMotion(Vector3f(0.1f, 0.0f, 0.0f));
+        body.tick(cow);
+        require(closeTo(cow.getBodyRotation(), 35.0f) && closeTo(cow.getRotation().z, 60.0f),
+                "a moving mob's body did not turn to its yaw by 25 degrees");
+
+        cow.getFlags().set(ActorFlag::BodyRotationBlocked, true);
+        body.tick(cow);
+        require(closeTo(cow.getBodyRotation(), 35.0f), "a blocked body turned");
+        cow.getFlags().set(ActorFlag::BodyRotationBlocked, false);
+        cow.getFlags().set(ActorFlag::BodyRotationAlwaysFollowsHead, true);
+        cow.setMotion(Vector3f());
+        body.tick(cow);
+        require(closeTo(cow.getBodyRotation(), 60.0f), "a body that follows the head did not");
+    }
+
+    void headFollowsTheBox(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 0.5f));
+        cow.setRotation(Vector3f(0.0f, 0.0f, 90.0f));
+        const ActorSize size = cow.getSize();
+        const Vector3f head = LookControl::headOf(cow);
+        require(closeTo(head.x, 0.5f - 0.85f * size.mWidth) && closeTo(head.z, 0.5f)
+                        && closeTo(head.y, 100.0f + 0.85f * size.mHeight),
+                "the head of a cow is not ahead of it, where it looks");
+
+        MobActor &zombie = arena.spawn("minecraft:zombie", Vector3f(4.5f, 100.0f, 0.5f));
+        const Vector3f straight = LookControl::headOf(zombie);
+        require(closeTo(straight.x, 4.5f) && closeTo(straight.z, 0.5f), "the head of a zombie is not above its feet");
+    }
+
+    void boxesFollowTheDefinition(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        const auto measures = [](const MobActor &mob, float width, float height) {
+            const ActorSize size = mob.getSize();
+            return closeTo(size.mWidth, width) && closeTo(size.mHeight, height);
+        };
+        const MobActor &skeleton = arena.spawn("minecraft:wither_skeleton", Vector3f(4.5f, 100.0f, 0.5f));
+        require(measures(skeleton, 0.864f, 2.412f), "the box of a wither skeleton left its scale out");
+
+        MobActor &zombie = arena.spawn("minecraft:zombie", Vector3f(0.5f, 100.0f, 0.5f));
+        require(measures(zombie, 0.6f, 1.9f), "a zombie did not get the box of its definition");
+        EntityDataMap sent;
+        zombie.takeChangedData(sent);
+        sent.mEntries.clear();
+        zombie.addComponentGroup("minecraft:zombie_baby");
+        require(measures(zombie, 0.49f, 0.98f), "a baby zombie kept the box of an adult");
+
+        zombie.takeChangedData(sent);
+        float scale = 0.0f, width = 0.0f, height = 0.0f;
+        for (const EntityDataEntry &entry: sent.mEntries) {
+            if (entry.mId == ActorFlags::SCALE_DATA_ID)
+                scale = entry.mFloatValue;
+            else if (entry.mId == ActorFlags::WIDTH_DATA_ID)
+                width = entry.mFloatValue;
+            else if (entry.mId == ActorFlags::HEIGHT_DATA_ID)
+                height = entry.mFloatValue;
+        }
+        require(closeTo(scale, 0.5f) && closeTo(width, 0.98f) && closeTo(height, 1.96f),
+                "the viewers were not told the scale and the unscaled box of a baby");
+
+        sent.mEntries.clear();
+        zombie.takeChangedData(sent);
+        require(sent.mEntries.empty(), "actor data that did not change was sent again");
+        zombie.getFlags().set(ActorFlag::Angry, true);
+        zombie.takeChangedData(sent);
+        require(sent.mEntries.size() == 1 && sent.mEntries[0].mId == ActorFlags::FLAGS_DATA_ID
+                        && sent.mEntries[0].mLongValue == zombie.getFlags().getLowBits(),
+                "a changed flag did not reach the viewers");
+    }
+
+    void smallMovesWait(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 0.5f));
+        cow.setRotation(Vector3f(0.0f, 0.0f, 0.0f));
+        cow.setMotion(Vector3f(0.1f, 0.0f, 0.0f));
+        cow.markMovementSynced();
+        cow.setPosition(Vector3f(0.505f, 100.0f, 0.5f));
+        cow.setRotation(Vector3f(2.0f, 1.5f, 0.0f));
+        require(!cow.needsMovementSync(), "a move of half a hundredth and a turn of 3 degrees were sent");
+        cow.setMotion(Vector3f(0.0f, 0.0f, 0.0f));
+        require(cow.needsMovementSync(), "a cow at rest kept the end of its way to itself");
+        cow.setMotion(Vector3f(0.1f, 0.0f, 0.0f));
+        cow.setRotation(Vector3f(2.0f, 1.5f, 1.5f));
+        require(cow.needsMovementSync(), "a turn of 5 degrees, the head counted, was not sent");
+        cow.setRotation(Vector3f(0.0f, 0.0f, 0.0f));
+        cow.setPosition(Vector3f(0.52f, 100.0f, 0.5f));
+        require(cow.needsMovementSync(), "a move of two hundredths was not sent");
+
+        cow.markMovementSynced();
+        require(!cow.needsMovementSync() && !cow.hasTeleported(), "a move sent was still owed");
+        cow.teleport(cow.getPosition());
+        require(cow.needsMovementSync() && cow.hasTeleported(), "a teleport on the spot was not sent as one");
+        arena.mOwner.broadcastActorMove(cow);
+        require(!cow.needsMovementSync() && !cow.hasTeleported(), "a teleport was sent twice");
+
+        cow.updateMovingFlag();
+        require(!cow.getFlags().get(ActorFlag::Moving), "a cow teleported on the spot counts as moving");
+        cow.setPosition(Vector3f(0.55f, 100.0f, 0.5f));
+        cow.updateMovingFlag();
+        require(!cow.getFlags().get(ActorFlag::Moving), "3 hundredths of a block in a tick count as moving");
+        cow.setPosition(Vector3f(0.6f, 100.0f, 0.5f));
+        cow.updateMovingFlag();
+        require(cow.getFlags().get(ActorFlag::Moving), "a walking cow does not count as moving");
+        cow.updateMovingFlag();
+        require(!cow.getFlags().get(ActorFlag::Moving), "a cow that stopped still counts as moving");
+    }
+
+    void mobsWaitForTheirChunk(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 0.5f));
+        const Vector3f away(4000.5f, 100.0f, 4000.5f);
+        require(!arena.mLevel->isChunkResident(250, 250), "the chunk far away is loaded");
+        cow.setPosition(away);
+        cow.setOnGround(false);
+        ActorMovementSystem::tick(arena.mOwner, cow);
+        require(cow.getPosition() == away, "a mob fell through a chunk that is not loaded");
+        cow.setPosition(Vector3f(0.5f, 100.0f, 0.5f));
+        cow.setMotion(Vector3f(0.0f, -0.5f, 0.0f));
+        ActorMovementSystem::tick(arena.mOwner, cow);
+        require(cow.getPosition().y < 100.0f, "a mob in a loaded chunk did not fall");
+    }
+
+    void changedAttributesAreOwed(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 0.5f));
+        cow.getAttributes().takeChanged();
+        cow.setHealth(cow.getHealth());
+        require(!cow.getAttributes().takeChanged(), "the same health was owed to the viewers");
+        cow.setHealth(cow.getHealth() - 1.0f);
+        require(cow.getAttributes().takeChanged() && !cow.getAttributes().takeChanged(),
+                "a lost health point was not owed once");
+        cow.setHealth(3.0f);
+        cow.setMaxHealth(2.0f);
+        require(cow.getHealth() == 2.0f, "a lower maximum did not bring the health down with it");
+    }
+
+    void portalsWaitForPlayersOnly(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 0.5f));
+        const NetworkIdentifier id("traveller", 9100);
+        ServerPlayer player(id, 9100);
+        require(cow.getPortalWaitTime() == 0 && player.getPortalWaitTime() == 80, "a portal kept a cow waiting");
+        player.setGameType((int32_t) GameType::Creative);
+        require(player.getPortalWaitTime() == 0, "a portal kept a creative player waiting");
+
+        cow.restartPortalCooldown();
+        player.restartPortalCooldown();
+        require(cow.getPortalCooldown() == 299 && player.getPortalCooldown() == 9,
+                "a player and a cow did not get their own portal cooldown");
+        player.setPortalTicks(6);
+        player.tickOutsidePortal();
+        require(player.getPortalTicks() == 2 && player.getPortalCooldown() == 8, "a tick out of a portal counted wrong");
+        player.tickOutsidePortal();
+        require(player.getPortalTicks() == 0, "the time spent in a portal went below zero");
     }
 
     void entitySpawnCountdownFollowsTheActor(const std::filesystem::path &directory) {
@@ -1544,10 +2060,21 @@ int main() {
         pathSearchStopsAfterTheGamesNodeBudget(directory);
         pathSearchKeepsEveryNodeItReaches(directory);
         pathSearchHeadsForTheTarget(directory);
+        pathsHoldEveryNode(directory);
+        wideMobsWalkBetweenTheirBlocks(directory);
+        pathsDropThreeBlocks(directory);
+        pathsKeepOffWhatHurts(directory);
+        pathsStopAtFences(directory);
+        closedDoorsStopWhoCannotOpenThem(directory);
         frogBreedingEnablesEggLaying(directory);
         pandaRollsForwardInTimedBounces(directory);
         frogLaysOverSourceWater(directory);
         moveToBlockRepathsEveryHundredTicks(directory);
+        walkersCutTheirCorners(directory);
+        wideMobsAcceptPointsFromFarther(directory);
+        swimmersCutStraightThroughWater(directory);
+        stuckWalksEnd(directory);
+        walkersTurnAndPickUpSpeed(directory);
         lazyPandaRestingPoses(directory);
         frogspawnHatches(directory);
         effectImmunity(directory);
@@ -1557,6 +2084,15 @@ int main() {
         mobKnockbackLift(directory);
         snifferContinuesAfterComponentChange(directory);
         breedablePackRules(directory);
+        gravityFollowsTheDefinition(directory);
+        turningKeepsTheHead(directory);
+        bodyFollowsTheHead(directory);
+        headFollowsTheBox(directory);
+        boxesFollowTheDefinition(directory);
+        smallMovesWait(directory);
+        portalsWaitForPlayersOnly(directory);
+        changedAttributesAreOwed(directory);
+        mobsWaitForTheirChunk(directory);
         entitySpawnCountdownFollowsTheActor(directory);
         std::cout << "mob component checks passed\n";
     } catch (const std::exception &error) {

@@ -1,4 +1,5 @@
 #include "Network/ServerNetworkHandler.h"
+#include "World/Actor/ActorDamageSource.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/BedBlock.h"
@@ -94,6 +95,33 @@ namespace {
                 "the player did not stand up beside the bed");
     }
 
+    // a sleeper does not choke in its bed; any other hurt gets it up
+    void hurtAsleep() {
+        BedFixture fixture;
+        ServerPlayer &player = fixture.mPlayer;
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        require(fixture.mOwner.sleepOn(player, HEAD), "the player could not lie down");
+        const auto hurtBy = [&](const char *key) {
+            return fixture.mOwner.hurt(player, 1.0f, ActorDamageSource::environment(key, "sleeper"));
+        };
+        require(hurtBy("death.attack.inWall") == DamageResult::Ignored && player.isSleeping(),
+                "a block over the bed hurt or woke the sleeper");
+        require(hurtBy("death.attack.magic") == DamageResult::Dealt && !player.isSleeping(),
+                "a hurt sleeper stayed in its bed");
+    }
+
+    void strawBed() {
+        BedFixture fixture;
+        fixture.mLevel.setBlockState(HEAD.x, HEAD.y, HEAD.z, BlockState(BlockNames::STRAW_BED, bedPart(true).mStates));
+        fixture.mLevel.setBlockState(FOOT.x, FOOT.y, FOOT.z, BlockState(BlockNames::STRAW_BED, bedPart(false).mStates));
+        require(fixture.mOwner.sleepOn(fixture.mPlayer, HEAD), "the player could not lie on straw");
+        fixture.mOwner.stopSleep(fixture.mPlayer);
+        require(fixture.mLevel.getBlockState(HEAD.x, HEAD.y, HEAD.z).mName == BlockNames::AIR
+                        && fixture.mLevel.getBlockState(FOOT.x, FOOT.y, FOOT.z).mName == BlockNames::AIR,
+                "a straw bed served twice");
+    }
+
     bool liesDownAt(int64_t time, bool thunderStorm) {
         BedFixture fixture;
         fixture.mLevel.setTime(time);
@@ -129,6 +157,8 @@ int main() {
         EntityDefinitions::initialize();
         standUpPosition();
         wakeUp();
+        hurtAsleep();
+        strawBed();
         sleepTime();
         std::cout << "bed checks passed\n";
         return 0;

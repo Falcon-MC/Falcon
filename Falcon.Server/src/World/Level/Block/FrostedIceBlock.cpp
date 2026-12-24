@@ -2,6 +2,7 @@
 
 #include "Core/Math/VectorMath.h"
 #include "World/Level/Block/BlockClassRegistry.h"
+#include "World/Level/Block/IceBlock.h"
 #include "World/Level/Block/Systems/RandomTickSystem.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Level.h"
@@ -32,6 +33,12 @@ namespace {
 
 bool FrostedIceBlock::matches(const std::string &identifier) {
     return identifier == IDENTIFIER;
+}
+
+BlockState FrostedIceBlock::getStateLeftByPlayer(Level &level, const ServerPlayer &player, const Vector3i &position,
+                                                 const ItemStack &tool) const {
+    return IceBlock::meltsWhenBroken(level, player, position, tool) ? VanillaBlocks::FLOWING_WATER().toBlockState()
+                                                                    : BlockState();
 }
 
 int32_t FrostedIceBlock::nextMeltDelay() {
