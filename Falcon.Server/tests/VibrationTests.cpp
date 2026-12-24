@@ -1,8 +1,10 @@
 #include "Network/Handler/BlockActionHandler.h"
+#include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/LevelEventGenericPacket.h"
 #include "Protocol/Packets/LevelEventPacket.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
+#include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/ServerActor.h"
@@ -477,6 +479,25 @@ namespace {
                 "a chicken in the air did not flap");
     }
 
+    // a dropped item is heard when it lands, a dropped wool is as quiet as its block
+    void droppedItems() {
+        const auto heard = [](const std::string &name) {
+            VibrationFixture fixture;
+            const ItemActor *item =
+                    fixture.mOwner.dropItem(fixture.mLevel, Vector3f(11.5f, 65.0f, 8.5f),
+                                            fixture.mOwner.createItemStack(name, 1), Vector3f(), 100);
+            require(item != nullptr, "no fixture item");
+            for (int ticks = 0; ticks < 40; ++ticks) {
+                ItemActorHandler::tickItemActors(fixture.mOwner);
+                fixture.tick();
+            }
+            require(item->isOnGround(), "the fixture item did not land");
+            return fixture.mProbe->mReceived.size();
+        };
+        require(heard("minecraft:stone") == 1, "a dropped item did not land once");
+        require(heard("minecraft:white_wool") == 0, "a dropped wool made a vibration");
+    }
+
     void landingAndSculkTouch() {
         VibrationFixture fixture;
         ServerActor *cow = fixture.mOwner.spawnActor(fixture.mLevel, "minecraft:cow", Vector3f(11.5f, 64.0f, 8.5f));
@@ -657,6 +678,7 @@ int main() {
         dampersMakeNoVibration();
         movementSteps();
         landingAndSculkTouch();
+        droppedItems();
         playerBreaksBlock();
         mechanisms();
         frostedIceCracksAndMelts();

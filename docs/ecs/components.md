@@ -791,9 +791,9 @@ Matches Falcon state:
 | `StopRidingRequestComponent` | vehicle | request: dismount [N] | `RideSystem` | to create |
 | `StrengthComponent` | vehicle | `minecraft:strength` [J] | the definition's Strength field, `MobEquipmentComponent::mLoadedStrength` | to create |
 | `UnleashRequestComponent` | vehicle | request: unleash [N] | `ActorLeash` | to create |
-| `GameEventListenerComponent` | world | listens to game events (sculk) [N] | `VibrationListener` | to create |
-| `VibrationDataComponent` | world | vibration data [N] | `VibrationListener` | to create |
-| `VibrationListenerComponent` | world | `minecraft:vibration_listener` [J] | `VibrationListener` | to create |
+| `GameEventListenerComponent` | world | the listener of an actor for the game events around it [N] | `ServerActor::getGameEventListener`: the warden and the allay | not needed: the class gives it |
+| `VibrationDataComponent` | world | the vibration on its way to an actor and the last one heard [N] | `VibrationListener`, which sensors use too | not needed: the listener holds it |
+| `VibrationListenerComponent` | world | `minecraft:vibration_listener` [J] | `WardenActor` and `AllayActor` create theirs; a mob of a pack with the component hears nothing | not needed: the class says it |
 
 Nothing in Falcon yet:
 
@@ -921,8 +921,8 @@ Nothing in Falcon yet:
 
 - **world**
   - `PlaceFeatureRequestComponent`: request: place a feature [N]. To create.
-  - `PostGameEventRequestComponent`: per tick: a game event to post; removed at the end of the tick [C]. To create.
-  - `VibrationDamperComponent`: dampens vibrations (wool) [N]. To create.
+  - `PostGameEventRequestComponent`: per tick: a game event to post; removed at the end of the tick [C]. In Falcon: `Level::postGameEvent`, at once. Not needed: nothing waits for a pass.
+  - `VibrationDamperComponent`: flag: what the actor does makes no vibration, `sculk_touch` aside: `minecraft:vibration_damper`, and a dropped item with the tag of that name, wool and carpets [C]. In Falcon: `VibrationListener` reads the definition and the block of the item. Not needed: both already say it.
 
 ### Not on the list
 
