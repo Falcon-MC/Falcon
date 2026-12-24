@@ -26,6 +26,8 @@ private:
 
     void _breed(ServerNetworkHandler &owner, MobActor &mob, MobActor &partner);
 
+    static void _dropExperience(ServerNetworkHandler &owner, MobActor &mob);
+
     float mSpeed;
     int64_t mPartnerId = 0;
     int32_t mLoveTime = 0;

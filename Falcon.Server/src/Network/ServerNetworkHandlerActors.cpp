@@ -1553,11 +1553,11 @@ void ServerNetworkHandler::pushFrom(Actor &actor, const Vector3f &origin, float 
     sendActorMotion(actor);
 }
 
-void ServerNetworkHandler::broadcastActorEvent(ServerActor &actor, EntityEventType eventType) {
+void ServerNetworkHandler::broadcastActorEvent(ServerActor &actor, EntityEventType eventType, int32_t data) {
     ActorEventPacket packet;
     packet.mRuntimeActorId = actor.getRuntimeId();
     packet.mEventId = (uint8_t) eventType;
-    packet.mEventData = 0;
+    packet.mEventData = data;
     packet.mHasFirePosition = false;
 
     broadcastToSpawned(packet);

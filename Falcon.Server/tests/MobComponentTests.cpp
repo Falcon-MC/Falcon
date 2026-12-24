@@ -1406,6 +1406,10 @@ namespace {
         frog.startDefinition(arena.mOwner);
         player.getInventory().setItem(0, arena.mOwner.createItemStack("minecraft:slime_ball", 1));
         require(frog.onInteract(arena.mOwner, player) && frog.isInLove(), "the mate did not enter love mode");
+        // a tame mob only breeds with another one
+        Tag tamed = frog.saveNbt();
+        tamed.putByte("IsTamed", 1);
+        frog.loadNbt(tamed);
         BreedGoal breed(1.0f);
         require(!breed.canUse(arena.mOwner, reloaded) && !reloaded.getBreedable()->mHasMateRules,
                 "absent mate rules allowed another species");

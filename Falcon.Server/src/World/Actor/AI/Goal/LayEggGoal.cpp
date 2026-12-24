@@ -91,5 +91,6 @@ void LayEggGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
         FrogSpawnBlock::scheduleHatch(level, position);
     if (!mSound.empty())
         owner.playLevelSound(level, mSound, VectorMath::centerOf(position));
+    mob.setPregnant(owner, false);
     EntityEvents::fireTrigger(owner, mob, mOnLay.get());
 }

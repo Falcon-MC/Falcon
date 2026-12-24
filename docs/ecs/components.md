@@ -666,14 +666,14 @@ Matches Falcon state:
 | Component | Domain | Holds | In Falcon today | Status |
 |---|---|---|---|---|
 | `AdmireItemComponent` | ai | `minecraft:admire_item` [J] | `MobActor::mAdmiration` (`MobAdmiration`) | replace `MobAdmiration` |
-| `AgeableComponent` | ai | `minecraft:ageable`: age and growth [J] | `MobBreedingStateComponent::mAgeTicks` | split from `MobBreedingStateComponent` |
+| `AgeableComponent` | ai | `minecraft:ageable`: the age, negative while the mob grows, and whether a golden dandelion paused it [C] | `AgeableComponent` (`mAgeTicks`, which counts up, `mPaused`) | same name |
 | `AmbientSoundServerComponent` | ai | when the next ambient sound plays [N] | `MobDefinitionState::mAmbientSounds` (`MobAmbientSounds`) | to create |
 | `AngerLevelComponent` | ai | `minecraft:anger_level` [J] | `MobActor::mAngerLevel` (`MobAngerLevel`) | replace `MobAngerLevel` |
 | `AngryComponent` | ai | `minecraft:angry` [J] | `MobActor::mAnger` (`MobAnger`) | replace `MobAnger` |
 | `BarterComponent` | ai | `minecraft:barter` [J] | piglin bartering | to create |
 | `BreakBlocksComponent` | ai | `minecraft:break_blocks` [J] | `MobActor::mBreakableBlocks` | to create |
 | `BreakDoorAnnotationComponent` | ai | `minecraft:annotation.break_door` [J] | door goals | to create |
-| `BreedableComponent` | ai | `minecraft:breedable`: love and cooldown [J] | `MobBreedingStateComponent::mLoveTicks`, `mBreedCooldown` | split from `MobBreedingStateComponent` |
+| `BreedableComponent` | ai | `minecraft:breedable`: the love time, the cooldown, the cooldown a breeding sets, the player who fed it [C] | `BreedableComponent` (`mLoveTicks`, `mBreedCooldown`, `mLoveCause`); the cooldown to set is read in the definition | same name |
 | `CelebrateHuntComponent` | ai | `minecraft:celebrate_hunt` [J] | `MobActor::mCelebrationTicks`, `mCelebrationSoundTicks` | to create |
 | `DespawnComponent` | ai | `minecraft:despawn` [J] | `ServerActor::mFarFromPlayerTicks`, `MobActor::mInactivityTicks` | to create |
 | `DwellerComponent` | ai | `minecraft:dweller` [J] | `MobActor::mDweller` (`MobDweller`) | replace `MobDweller` |
@@ -685,7 +685,7 @@ Matches Falcon state:
 | `HeartbeatServerComponent` | ai | `minecraft:heartbeat` [J] | the definition's Heartbeat field | to create |
 | `HomeComponent` | ai | `minecraft:home` [J] | `MobActor::mHomePosition`, `mHasHome` | to create |
 | `InstantDespawnComponent` | ai | `minecraft:instant_despawn` [J] | `MobActor::_tickInstantDespawn` | to create |
-| `InteractComponent` | ai | `minecraft:interact` [J] | `MobActor` interactions, `MobActor::mInteractCooldown` | to create |
+| `InteractComponent` | ai | `minecraft:interact`: the ticks before the next interaction that has a cooldown, and the interactions of the definition [C] | `InteractComponent` (`mCooldownCounter`); the interactions are read in the definition | same name |
 | `IsPanickingFlagComponent` | ai | flag: panicking [N] | `MobActor::mPanicking` | to create |
 | `LegacyTradeableComponent` | ai | `minecraft:trade_table` [J] | trade code (Trade) | to create |
 | `LookedAtComponent` | ai | `minecraft:looked_at` [J] | `MobSensorStateComponent::mLookedAt` | split from `MobSensorStateComponent` |
@@ -704,7 +704,7 @@ Matches Falcon state:
 | `SpawnActorComponent` | ai | `minecraft:spawn_entity` [J] | `MobEntitySpawnerComponent` (`MobEntitySpawner`) | rename from `MobEntitySpawnerComponent` |
 | `SphericalLookControlComponent` | ai | `minecraft:spherical_look_control` [J], a beta component no vanilla mob has: turns the head along one arc | none: not read from packs | to create |
 | `SuspectTrackingComponent` | ai | warden suspects [N] | `MobActor::mSuspectPosition`, `mSuspectTick` | to create |
-| `TameableComponent` | ai | `minecraft:tameable` [J] | `MobTamingStateComponent` (the owner id goes to synched actor data) | split from `MobTamingStateComponent` |
+| `TameableComponent` | ai | `minecraft:tameable`: the chance and the items, copied from the definition [C] | read in the definition by `MobActor::_tryTame`; the owner is synched actor data | not needed: it holds nothing that changes |
 | `TargetNearbyComponent` | ai | `minecraft:target_nearby_sensor` [J] | the definition's `TargetNearbySensor` field, `MobActor::mTargetAcquired`, `mTargetEscaped` | to create |
 | `TeleportComponent` | ai | `minecraft:teleport` [J] | `MobTeleportStateComponent` | rename from `MobTeleportStateComponent` |
 | `TimerComponent` | ai | `minecraft:timer` [J] | `MobTimerComponent` (`mSource`, `mStamp`, `mExecuted`, `mLoaded`) | rename from `MobTimerComponent` |
@@ -799,8 +799,8 @@ Nothing in Falcon yet:
 - **ai**
   - `BehaviorComponent`: `minecraft:behavior` trees [N]. To create.
   - `BlockBreakSensorComponent`: `minecraft:block_sensor` [J]. To create.
-  - `BribeableComponent`: `minecraft:bribeable` [J]. To create.
-  - `BucketableComponent`: can be caught in a bucket [N]. To create.
+  - `BribeableComponent`: `minecraft:bribeable`: the ticks a bribed mob refuses another bribe [C]. `BribeableComponent` (`mBribeTicks`), present while they run. Same name.
+  - `BucketableComponent`: flag: a bucket catches the mob [C]. the definition says it; `minecraft:bucketable` is in no vanilla definition. Not needed: the buckets ask the class.
   - `CanJoinRaidComponent`: can join a raid [N]. To create.
   - `CanSeeInvisibleFlagComponent`: flag: sees invisible actors [N]. To create.
   - `DanceComponent`: dancing to a jukebox [N]. To create.
@@ -808,14 +808,14 @@ Nothing in Falcon yet:
   - `ExecuteEventOnBlockRequestComponent`: per tick: run a block's event; removed at the end of the tick [C]. To create.
   - `FireEventCaravanChangedRequestComponent`: request: caravan changed event [N]. To create.
   - `FlockingComponent`: `minecraft:flocking` [J]. To create.
-  - `GeneticsComponent`: `minecraft:genetics` [J]. To create.
-  - `GiveableComponent`: `minecraft:giveable` [J]. To create.
+  - `GeneticsComponent`: `minecraft:genetics`: a main and a hidden allele per gene [C]. `GeneticsComponent` (`mGenes`). Same name.
+  - `GiveableComponent`: `minecraft:giveable`: per trigger, the tick it takes an item again [C]. `GiveableComponent` (`mNextGives`). Same name.
   - `GroupSizeComponent`: `minecraft:group_size` [J]. To create.
   - `GrowsCropComponent`: `minecraft:grows_crop` [J]. To create.
   - `HideComponent`: hiding (villagers at a raid) [N]. To create.
   - `InsideBlockNotifierComponent`: `minecraft:inside_block_notifier` [J]. To create.
   - `InsomniaComponent`: `minecraft:insomnia` [J]. To create.
-  - `InteractPreventDefaultFlagComponent`: flag: an interaction replaces the default one [N]. To create.
+  - `InteractPreventDefaultFlagComponent`: flag of players, armor stands and falling anvils: a click on one does not go on to use the held item [C]. read by the client before it sends the click. Not needed: client side.
   - `IsChasingDuringPlayFlagComponent`: flag: chasing while playing [N]. To create.
   - `JoinRaidQueuedFlagComponent`: flag: queued to join a raid [N]. To create.
   - `ManagedWanderingTraderComponent`: the wandering trader the level manages [N]. To create.
@@ -828,10 +828,10 @@ Nothing in Falcon yet:
   - `ResetTargetRequestComponent`: per tick: drop the target; removed at the end of the tick [C]. To create.
   - `RollCounterComponent`: roll counter (panda) [N]. To create.
   - `ShulkerPeekAmountComponent`: shulker peek [N]. To create.
-  - `SpawnEggInteractComponent`: spawn egg used on it [N]. To create.
+  - `SpawnEggInteractComponent`: flag: an egg of its kind used on it hatches a baby [C]. read in the definition by `MobActor::_trySpawnEggBaby`. Not needed: an empty flag of the definition.
   - `TimeMarkerSensorComponent`: time marker sensor [N]. To create.
-  - `TrustComponent`: trusts players [N]. To create.
-  - `TrustingComponent`: `minecraft:trusting` [J]. To create.
+  - `TrustComponent`: the players a fox trusts [C]. `TrustComponent` (`mTrustedPlayers`). Same name.
+  - `TrustingComponent`: `minecraft:trusting`: the chance and the items, copied from the definition [C]. read in the definition by `MobActor::_tryTrust`; the trust itself is an actor flag. Not needed: it holds nothing that changes.
 
 - **breathing**
   - `PreviousBreathTickComponent`: the last breath tick [N]. To create.

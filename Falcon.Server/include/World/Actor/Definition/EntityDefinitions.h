@@ -74,6 +74,13 @@ public:
             const json::Value *mTrigger;
         };
 
+        // so many of these blocks within the radius, or the pair refuses to breed
+        struct Environment {
+            std::vector<BlockPlacementFilter::Match> mBlocks;
+            int32_t mCount = 0;
+            float mRadius = 0.0f;
+        };
+
         const Mate *findMate(std::string_view identifier) const {
             const auto found = mMates.find(identifier);
             return found == mMates.end() ? nullptr : &found->second;
@@ -86,6 +93,10 @@ public:
         bool mRequireFullHealth = false;
         bool mAllowSitting = false;
         bool mCausesPregnancy = false;
+        int32_t mCooldownTicks = 1200;
+        float mExtraBabyChance = 0.0f;
+        std::vector<Environment> mEnvironments;
+        std::shared_ptr<const EntityFilter::Group> mLoveFilter;
     };
 
     struct EquipmentChangedSlot {

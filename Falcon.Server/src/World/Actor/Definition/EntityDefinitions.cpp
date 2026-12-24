@@ -219,13 +219,46 @@ namespace {
         return sensor;
     }
 
+    EntityDefinitions::Breedable::Environment compileEnvironment(const json::Value &data) {
+        EntityDefinitions::Breedable::Environment environment;
+        const auto addBlock = [&environment](const json::Value &block) {
+            BlockPlacementFilter::Match match;
+            if (BlockPlacementFilter::parseMatch(block, "minecraft:breedable", match))
+                environment.mBlocks.push_back(std::move(match));
+        };
+        const auto *blocks = data.get("blocks");
+        if (blocks != nullptr && blocks->isArray()) {
+            for (const auto &block: blocks->mArray)
+                addBlock(*block);
+        } else if (blocks != nullptr) {
+            addBlock(*blocks);
+        }
+        environment.mCount = truncatedCount(data.get("count"), 0);
+        environment.mRadius = number(data.get("radius")).value_or(0.0f);
+        return environment;
+    }
+
     std::shared_ptr<const EntityDefinitions::Breedable> compileBreedable(const json::Value &data) {
+        constexpr float DEFAULT_COOLDOWN_SECONDS = 60.0f;
+        constexpr float TICKS_PER_SECOND = 20.0f;
         auto breedable = std::make_shared<EntityDefinitions::Breedable>();
         breedable->mBreedItems = BehaviorItems(data.get("breed_items"));
         breedable->mRequireTame = boolean(data.get("require_tame"), false);
         breedable->mRequireFullHealth = boolean(data.get("require_full_health"), false);
         breedable->mAllowSitting = boolean(data.get("allow_sitting"), false);
         breedable->mCausesPregnancy = boolean(data.get("causes_pregnancy"), false);
+        breedable->mCooldownTicks = (int32_t) (number(data.get("breed_cooldown")).value_or(DEFAULT_COOLDOWN_SECONDS)
+                                               * TICKS_PER_SECOND);
+        breedable->mExtraBabyChance = number(data.get("extra_baby_chance")).value_or(0.0f);
+        breedable->mLoveFilter = EntityFilter::compile(data.get("love_filters"));
+        if (const auto *environments = data.get("environment_requirements")) {
+            if (environments->isArray()) {
+                for (const auto &environment: environments->mArray)
+                    breedable->mEnvironments.push_back(compileEnvironment(*environment));
+            } else {
+                breedable->mEnvironments.push_back(compileEnvironment(*environments));
+            }
+        }
 
         const auto *breedsWith = data.get("breeds_with");
         if (breedsWith == nullptr)

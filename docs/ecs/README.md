@@ -100,7 +100,7 @@ state into it.
   `ActorDefinitionIdentifierComponent`, `ActorEquipmentComponent`, `ActorHeadRotationComponent`,
   `ActorRotationComponent`, `ActorUniqueIDComponent`, `AgeableComponent`, `AttributesComponent`, `BodyControlComponent`,
   `BreathableComponent`, `BreedableComponent`, `DimensionTypeComponent`, `FallDistanceComponent`,
-  `JumpControlComponent`, `LocalMoveVelocityComponent`, `LookControlComponent`, `MobBodyRotationComponent`,
+  `InteractComponent`, `JumpControlComponent`, `LocalMoveVelocityComponent`, `LookControlComponent`, `MobBodyRotationComponent`,
   `MobEffectsComponent`, `MobHurtTimeComponent`, `MobJumpComponent`, `MountTamingComponent`, `MoveControlComponent`,
   `MovementSpeedComponent`, `NavigationComponent`,
   `PortalCooldownDurationComponent`, `ProjectileComponent`, `RuntimeIDComponent`, `SitComponent`,
