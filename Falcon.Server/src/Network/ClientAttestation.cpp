@@ -1,6 +1,7 @@
 #include "Network/ClientAttestation.h"
 
 #include "Network/ConnectionRequest.h"
+#include "Core/Threading/ThreadName.h"
 #include "Network/Http/HttpClient.h"
 #include "Network/NetherNet/NetherNetConnection.h"
 #include "Network/TransportTranscript.h"
@@ -379,6 +380,7 @@ bool ClientAttestation::isRemoval(int status, const std::string &body) {
 }
 
 void ClientAttestation::_run() {
+    falcon::setCurrentThreadName("Falcon-Attest");
     for (;;) {
         Question question;
         {

@@ -2,6 +2,8 @@
 
 #include "Network/ServerNetworkHandler.h"
 
+#include <algorithm>
+
 OpCommand::OpCommand(ServerNetworkHandler &handler)
         : Command("op", "commands.op.description", "/op <player>"), mHandler(handler) {}
 
@@ -10,6 +12,13 @@ bool OpCommand::execute(CommandOrigin &sender, const std::vector<std::string> &a
         sendUsageError(sender);
         return false;
     }
+
+    // nobody grants a rank above their own, nor above the server's configured ceiling
+    const CommandPermission ceiling = std::min(sender.getCommandPermission(),
+                                               mHandler.getProperties().getMaxOpPermissionLevel());
+    const CommandPermission grant = ceiling < CommandPermission::GameDirectors
+                                            ? CommandPermission::GameDirectors
+                                            : ceiling;
 
     // a selector names the online players it picks: the list keeps their names, never "@a" itself
     if (arguments[0].rfind('@', 0) == 0) {
@@ -20,8 +29,8 @@ bool OpCommand::execute(CommandOrigin &sender, const std::vector<std::string> &a
         }
         for (ServerPlayer *target: targets) {
             const std::string name = target->getName();
-            mHandler.getOpList().addOp(name, target->getXuid());
-            mHandler.setPlayerOp(*target, true);
+            mHandler.getOpList().addOp(name, target->getXuid(), grant);
+            mHandler.setPlayerOpLevel(*target, grant);
             sender.sendTranslation("commands.op.success", {name});
         }
         return true;
@@ -33,8 +42,8 @@ bool OpCommand::execute(CommandOrigin &sender, const std::vector<std::string> &a
         return false;
     }
 
-    mHandler.getOpList().addOp(target->getName(), target->getXuid());
-    mHandler.setPlayerOp(*target, true);
+    mHandler.getOpList().addOp(target->getName(), target->getXuid(), grant);
+    mHandler.setPlayerOpLevel(*target, grant);
     sender.sendTranslation("commands.op.success", {target->getName()});
     return true;
 }

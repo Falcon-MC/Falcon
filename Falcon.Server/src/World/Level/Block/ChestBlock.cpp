@@ -143,6 +143,8 @@ void ChestBlock::onBroken(ServerNetworkHandler &owner, Level &level, const Vecto
     if (chest == nullptr)
         return;
 
+    owner.closeContainersAt(level, position);
+
     chest->unpackLoot(owner);
 
     const Vector3f dropPosition((float) position.x + 0.5f, (float) position.y + 0.5f, (float) position.z + 0.5f);

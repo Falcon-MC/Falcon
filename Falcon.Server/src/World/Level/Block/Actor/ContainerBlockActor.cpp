@@ -2,6 +2,7 @@
 
 #include "Protocol/Types/ItemDefinition.h"
 #include "World/Inventory/ItemStackNbt.h"
+#include "World/Inventory/PlayerInventory.h"
 #include "World/Item/CraftingRecipeTable.h"
 #include "World/Level/Level.h"
 
@@ -225,10 +226,17 @@ int CrafterBlockActor::getComparatorSignal() const {
 
 namespace {
     const char *TAG_SHERDS = "sherds";
+    const char *TAG_ITEM = "item";
+    const char *TAG_ANIMATION = "animation";
+    const char *TAG_POT_SHERDS = "minecraft:decorated_pot_sherds";
+    const char *PLAIN_FACE = "minecraft:brick";
+    const size_t POT_FACES = 4;
 }
 
 Tag DecoratedPotBlockActor::saveNbt() const {
-    Tag data = ContainerBlockActor::saveNbt();
+    Tag data = Tag::ofCompound();
+    data.put(TAG_ITEM, ItemStackNbt::write(getItem()));
+    data.putByte(TAG_ANIMATION, (int8_t) Wobble::None);
     if (mSherds.isList())
         data.put(TAG_SHERDS, mSherds);
     return data;
@@ -236,13 +244,53 @@ Tag DecoratedPotBlockActor::saveNbt() const {
 
 Tag DecoratedPotBlockActor::getSpawnCompound() const {
     Tag data = ContainerBlockActor::getSpawnCompound();
+    data.put(TAG_ITEM, ItemStackNbt::write(getItem()));
+    data.putByte(TAG_ANIMATION, (int8_t) mWobble);
     if (mSherds.isList())
         data.put(TAG_SHERDS, mSherds);
     return data;
 }
 
 void DecoratedPotBlockActor::loadNbt(const Tag &data, const PacketCodecContext &context) {
-    ContainerBlockActor::loadNbt(data, context);
+    const Tag *item = data.get(TAG_ITEM);
+    if (item != nullptr && item->isCompound())
+        mInventory.setContainerItem(0, ItemStackNbt::read(*item, context));
+    else
+        ContainerBlockActor::loadNbt(data, context);
     const Tag *sherds = data.get(TAG_SHERDS);
     mSherds = sherds != nullptr && sherds->isList() ? *sherds : Tag();
+}
+
+std::vector<std::string> DecoratedPotBlockActor::getShards() const {
+    std::vector<std::string> shards(POT_FACES, PLAIN_FACE);
+    if (!mSherds.isList())
+        return shards;
+
+    const std::vector<Tag> &faces = mSherds.getList();
+    for (size_t face = 0; face < std::min(faces.size(), POT_FACES); ++face) {
+        if (faces[face].getType() != Tag::Type::String)
+            continue;
+        const std::string &name = faces[face].asString();
+        const std::vector<std::string> &tags = CraftingRecipeTable::getItemTags(name);
+        if (std::find(tags.begin(), tags.end(), TAG_POT_SHERDS) != tags.end())
+            shards[face] = name;
+    }
+    return shards;
+}
+
+bool DecoratedPotBlockActor::insertOne(const ItemStack &held) {
+    if (held.isAir() || held.mCount <= 0)
+        return false;
+
+    ItemStack stored = getItem();
+    if (stored.isAir()) {
+        stored = held;
+        stored.mCount = 1;
+    } else {
+        if (!PlayerInventory::canStack(stored, held) || stored.mCount >= PlayerInventory::getMaxStackSize(stored))
+            return false;
+        ++stored.mCount;
+    }
+    mInventory.setContainerItem(0, std::move(stored));
+    return true;
 }

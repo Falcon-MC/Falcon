@@ -4,6 +4,7 @@
 #include "World/Actor/Movement/Systems/BubbleColumnMovementSystem.h"
 #include "World/Actor/Movement/Systems/ClimbOutOfLiquidSystem.h"
 #include "World/Actor/Movement/Systems/CurrentSwimAmountSystem.h"
+#include "World/Actor/Movement/Systems/DolphinBoostSystem.h"
 #include "World/Actor/Movement/Systems/FlyingPlayerStuckOnGroundWorkaroundSystem.h"
 #include "World/Actor/Movement/Systems/GlideMoveSystem.h"
 #include "World/Actor/Movement/Systems/GroundTravelSystem.h"
@@ -60,6 +61,7 @@ namespace {
         schedule.registerSystem(Phase::PreTravel, "UpdateHorizontalPoseSystem", execute<UpdateHorizontalPoseSystem>);
         schedule.registerSystem(Phase::PreTravel, "PlayerLiquidContactSystem", execute<PlayerLiquidContactSystem>);
         schedule.registerSystem(Phase::PreTravel, "MovementInputSystem", execute<MovementInputSystem>);
+        schedule.registerSystem(Phase::PreTravel, "DolphinBoostSystem", execute<DolphinBoostSystem>);
         schedule.registerSystem(Phase::PreTravel, "PlayerTravelPreparationSystem",
                                 execute<PlayerTravelPreparationSystem>);
 

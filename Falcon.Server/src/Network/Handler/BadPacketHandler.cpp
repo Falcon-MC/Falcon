@@ -105,7 +105,8 @@ bool BadPacketHandler::inspect(ServerPlayer &player, const InventoryTransactionP
             return true;
         }
 
-        if (packet.mActionType != 1 && !validFace(packet.mBlockFace)) {
+        // a use in the air and an attack with the item have no block
+        if (packet.mActionType != 1 && packet.mActionType != 3 && !validFace(packet.mBlockFace)) {
             outReason = "invalid block face";
             return true;
         }

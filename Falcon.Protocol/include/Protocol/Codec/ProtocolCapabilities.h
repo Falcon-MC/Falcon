@@ -19,6 +19,8 @@ struct ProtocolCapabilities {
     bool mAttributeNoiseAlignment = true;
     bool mMoveDeltaTicks = true;
     bool mPlaySoundRangeAndPosition = true;
+    // each of the 16 rows of a sub chunk height map goes out behind its length
+    bool mSubChunkHeightMapRows = true;
     bool mDiagnosticsActorPosition = true;
 
     bool mAttributePayloads = true;

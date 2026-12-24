@@ -154,10 +154,27 @@ namespace {
     int run(ServerNetworkHandler &owner, PlayerInventory &inventory, const ItemStackRequest &request,
             bool stonecutterOpen) {
         const std::vector<CreativeItemData> creative;
-        return ItemStackRequestHandler::execute(
-                       inventory, request, creative, owner.getRecipeOutputs(), owner.getRecipeSourceIndices(), false,
-                       false, nullptr, nullptr, &owner.getCodecContext(), nullptr, 0, false, nullptr, false, nullptr,
-                       nullptr, nullptr, nullptr, stonecutterOpen ? &owner.getStonecutterRecipeIndices() : nullptr)
+        ItemStackRequestContext requestContext;
+        requestContext.mInventory = &inventory;
+        requestContext.mCreativeItems = &creative;
+        requestContext.mRecipeOutputs = &owner.getRecipeOutputs();
+        requestContext.mRecipeSourceIndices = &owner.getRecipeSourceIndices();
+        requestContext.mCraftingTableOpen = false;
+        requestContext.mFurnaceOpen = false;
+        requestContext.mOpenContainer = nullptr;
+        requestContext.mOutDroppedItems = nullptr;
+        requestContext.mCodecContext = &owner.getCodecContext();
+        requestContext.mOutBundles = nullptr;
+        requestContext.mPlayerXpLevel = 0;
+        requestContext.mCreativeMode = false;
+        requestContext.mOutEnchantLevelsConsumed = nullptr;
+        requestContext.mAnvilOpen = false;
+        requestContext.mOutAnvilLevelsConsumed = nullptr;
+        requestContext.mOutAnvilUsed = nullptr;
+        requestContext.mCartographyMaps = nullptr;
+        requestContext.mOutCartographyLock = nullptr;
+        requestContext.mStonecutterRecipes = stonecutterOpen ? &owner.getStonecutterRecipeIndices() : nullptr;
+        return ItemStackRequestHandler::execute(requestContext, request)
                 .mResult;
     }
 

@@ -9,6 +9,10 @@ ActorMoveResult ActorCollisionSystem::move(Level &level, AxisAlignedBB &box, con
                                            bool wasOnGround, const Actor *actor) {
     ActorMoveResult result;
     result.mRequested = delta;
+    if (delta.x == 0.0f && delta.y == 0.0f && delta.z == 0.0f) {
+        result.mOnGround = wasOnGround;
+        return result;
+    }
 
     const AxisAlignedBB original = box;
     Vector3f moved = _resolve(level, box, delta, actor, &result.mStartedInside);
@@ -51,8 +55,8 @@ ActorMoveResult ActorCollisionSystem::move(Level &level, AxisAlignedBB &box, con
 
 Vector3f ActorCollisionSystem::_resolve(Level &level, AxisAlignedBB &box, const Vector3f &delta, const Actor *actor,
                                         bool *startsInside) {
-    const std::vector<AxisAlignedBB> obstacles = level.getCollisionBoxes(box.addCoord(delta.x, delta.y, delta.z),
-                                                                         actor);
+    thread_local std::vector<AxisAlignedBB> obstacles;
+    level.getCollisionBoxes(box.addCoord(delta.x, delta.y, delta.z), actor, obstacles);
     if (startsInside != nullptr)
         *startsInside = std::any_of(obstacles.begin(), obstacles.end(), [&box](const AxisAlignedBB &obstacle) {
             return obstacle.intersectsWith(box, AxisAlignedBB::CONTACT_TOLERANCE);

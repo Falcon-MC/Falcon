@@ -63,10 +63,28 @@ namespace {
         request.mActions.push_back(take);
 
         const std::vector<CreativeItemData> creative;
-        return ItemStackRequestHandler::execute(inventory, request, creative, owner.getRecipeOutputs(),
-                                                owner.getRecipeSourceIndices(), false, false, nullptr, nullptr,
-                                                &owner.getCodecContext(), nullptr, 0, false, nullptr, false, nullptr,
-                                                nullptr, nullptr, nullptr, nullptr, nullptr);
+        ItemStackRequestContext requestContext;
+        requestContext.mInventory = &inventory;
+        requestContext.mCreativeItems = &creative;
+        requestContext.mRecipeOutputs = &owner.getRecipeOutputs();
+        requestContext.mRecipeSourceIndices = &owner.getRecipeSourceIndices();
+        requestContext.mCraftingTableOpen = false;
+        requestContext.mFurnaceOpen = false;
+        requestContext.mOpenContainer = nullptr;
+        requestContext.mOutDroppedItems = nullptr;
+        requestContext.mCodecContext = &owner.getCodecContext();
+        requestContext.mOutBundles = nullptr;
+        requestContext.mPlayerXpLevel = 0;
+        requestContext.mCreativeMode = false;
+        requestContext.mOutEnchantLevelsConsumed = nullptr;
+        requestContext.mAnvilOpen = false;
+        requestContext.mOutAnvilLevelsConsumed = nullptr;
+        requestContext.mOutAnvilUsed = nullptr;
+        requestContext.mCartographyMaps = nullptr;
+        requestContext.mOutCartographyLock = nullptr;
+        requestContext.mStonecutterRecipes = nullptr;
+        requestContext.mOutCraftedRecipeItem = nullptr;
+        return ItemStackRequestHandler::execute(requestContext, request);
     }
 
     ItemStackResponseEntry placeInto(ServerNetworkHandler &owner, PlayerInventory &inventory, int fromSlot,
@@ -88,10 +106,28 @@ namespace {
         request.mActions.push_back(place);
 
         const std::vector<CreativeItemData> creative;
-        return ItemStackRequestHandler::execute(inventory, request, creative, owner.getRecipeOutputs(),
-                                                owner.getRecipeSourceIndices(), false, false, nullptr, nullptr,
-                                                &owner.getCodecContext(), nullptr, 0, false, nullptr, false, nullptr,
-                                                nullptr, nullptr, nullptr, nullptr, nullptr);
+        ItemStackRequestContext requestContext2;
+        requestContext2.mInventory = &inventory;
+        requestContext2.mCreativeItems = &creative;
+        requestContext2.mRecipeOutputs = &owner.getRecipeOutputs();
+        requestContext2.mRecipeSourceIndices = &owner.getRecipeSourceIndices();
+        requestContext2.mCraftingTableOpen = false;
+        requestContext2.mFurnaceOpen = false;
+        requestContext2.mOpenContainer = nullptr;
+        requestContext2.mOutDroppedItems = nullptr;
+        requestContext2.mCodecContext = &owner.getCodecContext();
+        requestContext2.mOutBundles = nullptr;
+        requestContext2.mPlayerXpLevel = 0;
+        requestContext2.mCreativeMode = false;
+        requestContext2.mOutEnchantLevelsConsumed = nullptr;
+        requestContext2.mAnvilOpen = false;
+        requestContext2.mOutAnvilLevelsConsumed = nullptr;
+        requestContext2.mOutAnvilUsed = nullptr;
+        requestContext2.mCartographyMaps = nullptr;
+        requestContext2.mOutCartographyLock = nullptr;
+        requestContext2.mStonecutterRecipes = nullptr;
+        requestContext2.mOutCraftedRecipeItem = nullptr;
+        return ItemStackRequestHandler::execute(requestContext2, request);
     }
 
     // a bundle holds bundles, never a shulker box; nested as deep as the weight allows, it still saves

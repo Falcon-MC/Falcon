@@ -1,5 +1,6 @@
 #include "Falcon/EmbeddedServer.h"
 #include "Core/Debug/BedrockLog.h"
+#include "Core/Threading/ThreadName.h"
 #include "Core/Debug/ILogEndPoint.h"
 #include "World/Level/WorldManager.h"
 #include "Network/ServerNetworkHandler.h"
@@ -188,6 +189,7 @@ std::future<std::vector<std::string>> EmbeddedServer::getPlayerNames() {
 }
 
 void EmbeddedServer::_run(EmbeddedServerConfig config, std::shared_ptr<std::promise<bool>> started) noexcept {
+    falcon::setCurrentThreadName("Falcon-Embed");
     bool reported = false;
     bool rootChanged = false;
     std::filesystem::path previousRoot;

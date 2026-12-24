@@ -27,7 +27,7 @@ Measure every step against `dev` with the benchmark at the end of this page.
   standalone `Level`, as the tests build, owns its own registry.
 - **Every actor has its entity from its construction.** The `Actor` constructor creates it in the registry of the
   actors outside any world (just created, loading, prototypes) and emplaces the base components; `ServerActor`,
-  `MobActor`, `ServerPlayer` and `FishingHookActor` emplace theirs in their constructors and keep pointers to the ones
+  `MobActor` and `ServerPlayer` emplace theirs in their constructors and keep pointers to the ones
   they read often. `getLevelEntity()` stays null until the actor enters a world. A dimension change inside a world
   replaces `DimensionTypeComponent` and drops the per-tick requests; entering a world, changing world or leaving every
   world (`setDimension`, a world closing) copies the components to a new entity of the other registry
@@ -102,15 +102,16 @@ state into it.
   `ActorDataDirtyFlagsComponent`, `ActorDataFlagComponent`, `ActorDefinitionIdentifierComponent`,
   `ActorEquipmentComponent`, `ActorGameTypeComponent`, `ActorHeadRotationComponent`, `ActorItemCooldownsComponent`,
   `ActorRotationComponent`, `ActorUniqueIDComponent`, `AgeableComponent`, `AngerLevelComponent`, `AttributesComponent`,
-  `BodyControlComponent`, `BreathableComponent`, `BreedableComponent`, `DimensionTypeComponent`,
-  `DynamicPropertiesComponent`, `ExhaustionComponent`, `FallDistanceComponent`, `FogCommandComponent`, `HomeComponent`,
-  `InsomniaComponent`, `InteractComponent`, `ItemInUseComponent`,
+  `BodyControlComponent`, `BreathableComponent`, `BreedableComponent`, `ClientInputLockComponent`,
+  `DimensionTypeComponent`, `DynamicPropertiesComponent`, `ExhaustionComponent`, `FallDistanceComponent`,
+  `FogCommandComponent`, `HomeComponent`, `InsomniaComponent`, `InteractComponent`, `ItemInUseComponent`,
   `JumpControlComponent`, `LocalMoveVelocityComponent`, `LookControlComponent`, `MobBodyRotationComponent`,
   `MobEffectsComponent`, `MobHurtTimeComponent`, `MobJumpComponent`, `MountTamingComponent`, `MoveControlComponent`,
   `MovementSpeedComponent`, `NavigationComponent`, `NoActionTimeComponent`, `OffsetsComponent`,
   `PortalCooldownDurationComponent`,
   `ProjectileComponent`, `PropertyComponent`, `RuntimeIDComponent`, `SitComponent`, `SleepCounterComponent`,
-  `StateVectorComponent`, `TagsComponent<IDType<LevelTagSetIDType>>`, `UnlockedRecipesServerComponent`,
+  `SneakingComponent`, `StateVectorComponent`, `SwimAmountComponent`,
+  `TagsComponent<IDType<LevelTagSetIDType>>`, `UnlockedRecipesServerComponent`,
   `UserEntityIdentifierComponent`, `WardenSpawnTrackerComponent`, which the classes reach through a cached pointer).
 - A component may point at shared read-only data, such as the `const EntityDefinitions::Component *mSource` of
   `DamageOverTimeComponent`; it never owns a network or session object.

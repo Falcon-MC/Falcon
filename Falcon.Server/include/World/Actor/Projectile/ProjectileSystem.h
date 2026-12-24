@@ -15,6 +15,7 @@ public:
     // gravity on y
     static Vector3f dragAndFall(const Vector3f &motion, const ProjectileComponent &settings, bool wasInWater);
 
-    // pitch, yaw and head yaw turned from the rotation the tick began with toward the motion it moved with
-    static Vector3f face(const Vector3f &rotation, const Vector3f &motion);
+    // pitch, yaw and head yaw turned from the rotation the tick began with toward the motion it moved with, `turn`
+    // degrees beside it
+    static Vector3f face(const Vector3f &rotation, const Vector3f &motion, float turn = 0.0f);
 };

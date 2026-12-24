@@ -319,9 +319,17 @@ namespace {
         request.mActions.push_back(take);
 
         const std::vector<CreativeItemData> creative;
-        const ItemStackResponseEntry entry = ItemStackRequestHandler::execute(
-                inventory, request, creative, bench.mOwner.getRecipeOutputs(), bench.mOwner.getRecipeSourceIndices(),
-                false, false, nullptr, nullptr, &bench.mOwner.getCodecContext());
+        ItemStackRequestContext requestContext;
+        requestContext.mInventory = &inventory;
+        requestContext.mCreativeItems = &creative;
+        requestContext.mRecipeOutputs = &bench.mOwner.getRecipeOutputs();
+        requestContext.mRecipeSourceIndices = &bench.mOwner.getRecipeSourceIndices();
+        requestContext.mCraftingTableOpen = false;
+        requestContext.mFurnaceOpen = false;
+        requestContext.mOpenContainer = nullptr;
+        requestContext.mOutDroppedItems = nullptr;
+        requestContext.mCodecContext = &bench.mOwner.getCodecContext();
+        const ItemStackResponseEntry entry = ItemStackRequestHandler::execute(requestContext, request);
         require(entry.mResult == ItemStackRequestHandler::RESULT_OK, "a rocket craft was refused");
         require(inventory.getItem(0).mCount == 3 && inventory.getItem(0).mDefinition->getIdentifier() == "minecraft:firework_rocket",
                 "the player did not get three rockets");

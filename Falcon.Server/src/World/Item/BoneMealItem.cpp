@@ -16,6 +16,7 @@ FALCON_REGISTER_ITEM(BoneMealItem, 100);
 #include "World/Inventory/InventoryManager.h"
 #include "World/Inventory/PlayerInventory.h"
 #include "World/Level/LevelGen/Feature/BlockManager.h"
+#include "World/Level/LevelGen/Overworld/Feature/Decoration/DecorationSupport.h"
 #include "World/Level/LevelGen/Overworld/Feature/Tree/LegacyTallGrass.h"
 #include "World/Level/LevelGen/Random/SimpleRandom.h"
 #include "World/Level/Level.h"
@@ -122,6 +123,33 @@ bool BoneMealItem::applyToNylium(ServerNetworkHandler &owner, Level &level, cons
     return BlockChangeSystem::change(level, above, BlockState(grown), BlockChangeCause::Grow, false, player);
 }
 
+// the 26 blocks around but the one right below, either colour when both are there
+bool BoneMealItem::applyToNetherrack(Level &level, const Vector3i &position, ServerPlayer *player) {
+    if (DecorationSupport::isFullBlock(level.getBlockState(position.x, position.y + 1, position.z)))
+        return false;
+
+    bool crimson = false;
+    bool warped = false;
+    for (int32_t dx = -1; dx <= 1; ++dx) {
+        for (int32_t dy = -1; dy <= 1; ++dy) {
+            for (int32_t dz = -1; dz <= 1; ++dz) {
+                const BlockState *side = level.peekBlockPtr(position.x + dx, position.y + dy, position.z + dz);
+                if (side == nullptr || (dx == 0 && dy == -1 && dz == 0))
+                    continue;
+                crimson = crimson || side->mName == BlockNames::CRIMSON_NYLIUM;
+                warped = warped || side->mName == BlockNames::WARPED_NYLIUM;
+            }
+        }
+    }
+    if (!crimson && !warped)
+        return false;
+    if (crimson && warped)
+        crimson = RandomTickSystem::nextInt(2) == 0;
+    return BlockChangeSystem::change(level, position,
+                                     BlockState(crimson ? BlockNames::CRIMSON_NYLIUM : BlockNames::WARPED_NYLIUM),
+                                     BlockChangeCause::Grow, true, player);
+}
+
 bool BoneMealItem::fertilize(ServerNetworkHandler &owner, Level &level, const Vector3i &position, bool rapid,
                              ServerPlayer *player) {
     const BlockState state = level.getBlockState(position.x, position.y, position.z);
@@ -132,6 +160,9 @@ bool BoneMealItem::fertilize(ServerNetworkHandler &owner, Level &level, const Ve
         return applyToGrass(owner, level, position, player);
     if (NyliumBlock::matches(state.mName))
         return applyToNylium(owner, level, position, state, player);
+    // no class of its own: explosions and updates go quicker over a plain block
+    if (state.mName == BlockNames::NETHERRACK)
+        return applyToNetherrack(level, position, player);
     const Block *block = VanillaBlocks::fromState(state);
     if (const auto *sapling = dynamic_cast<const SaplingBlock *>(block))
         return sapling->fertilize(level, position, state, player, rapid);
@@ -139,7 +170,7 @@ bool BoneMealItem::fertilize(ServerNetworkHandler &owner, Level &level, const Ve
         return leaf->fertilize(owner, level, position, player);
     if (const auto *leaf = dynamic_cast<const SmallDripleafBlock *>(block))
         return leaf->fertilize(owner, level, position, state, player);
-    return block != nullptr && block->onFertilized(owner, level, position, state);
+    return block != nullptr && block->onFertilizedBy(owner, level, position, state, player, rapid);
 }
 
 bool BoneMealItem::onUseOnBlock(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,

@@ -334,7 +334,7 @@ namespace {
         require(dynamic_cast<const ThrowableItem *>(VanillaItems::fromIdentifier("minecraft:ice_ball")) != nullptr,
                 "ice ball is not throwable");
         auto projectile = ActorClassRegistry::create(1, "minecraft:ice_ball");
-        const auto *iceBall = dynamic_cast<const IceBallActor *>(projectile.get());
+        const auto *iceBall = dynamic_cast<const ThrownProjectileActor *>(projectile.get());
         require(iceBall != nullptr && iceBall->isProjectile(), "ice ball projectile missing");
         require(iceBall->getGravity() == 0.03f && iceBall->getInertia() == 0.99f, "incorrect ice ball physics");
         require(dynamic_cast<const DiscPressBlock *>(VanillaBlocks::fromIdentifier("minecraft:disc_press")) != nullptr,

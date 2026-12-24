@@ -13,7 +13,6 @@ namespace MovementPhysics {
     inline constexpr float SNEAK_INPUT = 0.3f;
     inline constexpr float SPRINT_INPUT_AXIS = 0.70710677f;
     inline constexpr float SWIFT_SNEAK_PER_LEVEL = 0.15f;
-    inline constexpr int32_t SWIFT_SNEAK_DELAY_TICKS = 2;
     inline constexpr float JUMP_BOOST_PER_LEVEL = 0.1f;
     inline constexpr float WALK_AIR_SPEED = 0.02f;
     inline constexpr float SPRINT_AIR_SPEED = 0.025999999f;

@@ -5,6 +5,7 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 class BlockActor;
 class ItemStack;
@@ -72,6 +73,15 @@ public:
 
     void onBroken(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                   const BlockState &state) const override;
+
+    void onPlayerWillDestroy(ServerNetworkHandler &owner, ServerPlayer &player, Level &level,
+                             const Vector3i &position, const BlockState &state) const override;
+
+    bool onProjectileHit(ServerNetworkHandler &owner, Level &level, const Vector3i &position, const BlockState &state,
+                         ServerActor &projectile) const override;
+
+    bool getDropsAt(Level &level, const Vector3i &position, const ItemStack &tool,
+                    std::vector<BlockDrop> &drops) const override;
 
     void writeDropContents(Level &level, const Vector3i &position, ItemStack &item) const override;
 

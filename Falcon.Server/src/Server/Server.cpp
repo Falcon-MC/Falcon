@@ -2,6 +2,7 @@
 
 #include "Server/VersionChecker.h"
 #include "Core/Debug/BedrockLog.h"
+#include "Core/Threading/ThreadName.h"
 #include "Core/Debug/ContentLogEndPoint.h"
 #include "Core/Debug/FileLogEndPoint.h"
 #include "Network/ServerNetworkHandler.h"
@@ -431,6 +432,7 @@ void startServer(const ServerSettings &settings) {
 
     const bool interactive = terminal->enable();
     std::thread consoleThread([&networkHandler, terminal, interactive]() {
+        falcon::setCurrentThreadName("Falcon-Console");
         if (interactive) {
             terminal->run(networkHandler, terminal);
             return;
@@ -518,6 +520,7 @@ void startServer(const ServerSettings &settings) {
 }
 
 int main(int argc, char **argv) {
+    falcon::setCurrentThreadName("Falcon-Main");
     ServerSettings settings;
     std::string packOptimizerConfig;
 

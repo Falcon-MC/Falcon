@@ -10050,7 +10050,7 @@
     },
     {
       "old": "Falcon.Server/include/World/Actor/Movement/Components/SwimAmountComponent.h",
-      "path": "Falcon.Server/include/World/Actor/Movement/Components/SwimAmountComponent.h",
+      "path": "Falcon.Server/include/World/Actor/Component/SwimAmountComponent.h",
       "sha256": "44455cf40b4d748341de893edd2b23ffa89de889d19b96c0c5ae6b1c019a63f3",
       "classes": [
         "SwimAmountComponent"

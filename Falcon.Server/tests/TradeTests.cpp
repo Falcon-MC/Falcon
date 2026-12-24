@@ -331,10 +331,30 @@ namespace {
     int runTrade(Arena &arena, PlayerInventory &inventory, const ItemStackRequest &request,
                  const MerchantOffers *offers, TradeCraft &trade) {
         const std::vector<CreativeItemData> creative;
-        return ItemStackRequestHandler::execute(inventory, request, creative, arena.mOwner.getRecipeOutputs(),
-                                                arena.mOwner.getRecipeSourceIndices(), false, false, nullptr, nullptr,
-                                                &arena.mOwner.getCodecContext(), nullptr, 0, false, nullptr, false,
-                                                nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, offers, &trade)
+        ItemStackRequestContext requestContext;
+        requestContext.mInventory = &inventory;
+        requestContext.mCreativeItems = &creative;
+        requestContext.mRecipeOutputs = &arena.mOwner.getRecipeOutputs();
+        requestContext.mRecipeSourceIndices = &arena.mOwner.getRecipeSourceIndices();
+        requestContext.mCraftingTableOpen = false;
+        requestContext.mFurnaceOpen = false;
+        requestContext.mOpenContainer = nullptr;
+        requestContext.mOutDroppedItems = nullptr;
+        requestContext.mCodecContext = &arena.mOwner.getCodecContext();
+        requestContext.mOutBundles = nullptr;
+        requestContext.mPlayerXpLevel = 0;
+        requestContext.mCreativeMode = false;
+        requestContext.mOutEnchantLevelsConsumed = nullptr;
+        requestContext.mAnvilOpen = false;
+        requestContext.mOutAnvilLevelsConsumed = nullptr;
+        requestContext.mOutAnvilUsed = nullptr;
+        requestContext.mCartographyMaps = nullptr;
+        requestContext.mOutCartographyLock = nullptr;
+        requestContext.mStonecutterRecipes = nullptr;
+        requestContext.mOutCraftedRecipeItem = nullptr;
+        requestContext.mTradeOffers = offers;
+        requestContext.mOutTrade = &trade;
+        return ItemStackRequestHandler::execute(requestContext, request)
                 .mResult;
     }
 
