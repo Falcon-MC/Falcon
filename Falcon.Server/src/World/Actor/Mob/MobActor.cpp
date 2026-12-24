@@ -161,6 +161,9 @@ namespace {
     const char *const UNIFORM_AIR_DRAG_COMPONENT = "minecraft:uses_uniform_air_drag";
     const char *const BUOYANT_COMPONENT = "minecraft:buoyant";
     const char *const AUTO_STEP_COMPONENT = "minecraft:variable_max_auto_step";
+    const char *const FLYING_SPEED_COMPONENT = "minecraft:flying_speed";
+    const char *const UNDERWATER_MOVEMENT_COMPONENT = "minecraft:underwater_movement";
+    const char *const LAVA_MOVEMENT_COMPONENT = "minecraft:lava_movement";
     const char *const HEALTH_COMPONENT = "minecraft:health";
     using ComponentId = EntityDefinitions::ComponentId;
     constexpr ComponentId NAVIGATION_COMPONENTS[] = {ComponentId::NavigationGeneric, ComponentId::NavigationWalk,
@@ -439,6 +442,8 @@ void MobActor::tick(ServerNetworkHandler &owner) {
     mEconomy.tick(owner, *this);
 
     if (RideControlSystem::tick(owner, *this)) {
+        // its rider moves it: what its own controls last asked for would add up
+        clearLocalMoveVelocity();
         ServerActor::tick(owner);
         mTrail.tick(owner, *this);
         MovementGameEvents::track(owner, *this);
@@ -1365,6 +1370,9 @@ PhysicsComponent MobActor::getPhysics() const {
     if (definition.mHasAutoStep)
         physics.mStepHeight = getPassengers().empty() ? definition.mAutoStep : definition.mControlledAutoStep;
     physics.mBuoyancy = definition.mBuoyancy;
+    physics.mAirSpeed = definition.mAirSpeed;
+    physics.mUnderwaterSpeed = definition.mUnderwaterSpeed;
+    physics.mLavaSpeed = definition.mLavaSpeed;
     physics.mWalksInLava = getNavigation().getOptions().mCanWalkInLava;
     physics.mSinksInLava = getNavigation().getOptions().mCanSink;
     return physics;
@@ -1428,6 +1436,11 @@ const MobActor::DefinitionPhysics &MobActor::_getDefinitionPhysics() const {
         definition.mAutoStep = numberIn(step, "base_value", PhysicsComponent::LIVING_STEP_HEIGHT);
         definition.mControlledAutoStep = numberIn(step, "controlled_value", definition.mAutoStep);
     }
+
+    definition.mAirSpeed = numberIn(getComponent(FLYING_SPEED_COMPONENT), "value", definition.mAirSpeed);
+    definition.mUnderwaterSpeed =
+            numberIn(getComponent(UNDERWATER_MOVEMENT_COMPONENT), "value", definition.mUnderwaterSpeed);
+    definition.mLavaSpeed = numberIn(getComponent(LAVA_MOVEMENT_COMPONENT), "value", definition.mLavaSpeed);
 
     definition.mBuoyancy = BuoyancySystem::read(getComponent(BUOYANT_COMPONENT));
     mDefinitionPhysicsStale = false;

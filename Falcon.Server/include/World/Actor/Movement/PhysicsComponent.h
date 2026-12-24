@@ -7,6 +7,9 @@ struct PhysicsComponent {
 
     static constexpr float LIVING_STEP_HEIGHT = 0.5625f;
 
+    // the speed of the air, the water and the lava for a mob that declares none
+    static constexpr float DEFAULT_MEDIUM_SPEED = 0.02f;
+
     bool mHasGravity = true;
     bool mHasCollision = true;
     bool mPushable = true;
@@ -32,5 +35,9 @@ struct PhysicsComponent {
     // there is no gravity either and the mob holds its height
     bool mWalksInLava = false;
     bool mSinksInLava = true;
+    // minecraft:flying_speed, underwater_movement and lava_movement: what one tick of travel adds at full input
+    float mAirSpeed = DEFAULT_MEDIUM_SPEED;
+    float mUnderwaterSpeed = DEFAULT_MEDIUM_SPEED;
+    float mLavaSpeed = DEFAULT_MEDIUM_SPEED;
     BuoyancySettings mBuoyancy;
 };
