@@ -395,6 +395,7 @@ bool MobActor::canStandOnPowderSnow() const {
 MobActor::MobActor(uint64_t runtimeId, const std::string &identifier)
         : ServerActor(runtimeId, identifier),
           mBoxData(&_entity().emplace<ActorDataBoundingBoxComponent>()),
+          mOffsets(&_entity().emplace<OffsetsComponent>()),
           mDefinitionState(
                   _entity().emplace<MobDefinitionComponent>(std::make_shared<MobDefinitionState>()).mState.get()),
           mNavigation(&_entity().emplace<NavigationComponent>()),
@@ -1130,6 +1131,7 @@ void MobActor::_copyComponentsTo(entt::handle destination) const {
     ServerActor::_copyComponentsTo(destination);
     const auto source = _entity();
     destination.emplace<ActorDataBoundingBoxComponent>(*mBoxData);
+    destination.emplace<OffsetsComponent>(_offsetsIn(getSize()));
     destination.emplace<BreedableComponent>(*mBreedableComponent);
     destination.emplace<AgeableComponent>(*mAgeableComponent);
     destination.emplace<InteractComponent>(*mInteract);
@@ -1190,6 +1192,7 @@ void MobActor::_bindComponents() noexcept {
     ServerActor::_bindComponents();
     const auto entity = _entity();
     mBoxData = &entity.get<ActorDataBoundingBoxComponent>();
+    mOffsets = &entity.get<OffsetsComponent>();
     mBreedableComponent = &entity.get<BreedableComponent>();
     mAgeableComponent = &entity.get<AgeableComponent>();
     mInteract = &entity.get<InteractComponent>();
@@ -1205,6 +1208,18 @@ void MobActor::_bindComponents() noexcept {
     mLocalMoveVelocity = &entity.get<LocalMoveVelocityComponent>();
     mTravelSpeed = &entity.get<MovementSpeedComponent>();
     mJump = &entity.get<MobJumpComponent>();
+}
+
+OffsetsComponent MobActor::_offsetsIn(const ActorSize &size) const {
+    const AABBRelativeSizeUpdateComponent shares = getPointShares();
+    OffsetsComponent offsets;
+    offsets.mHead = Vector3f(0.0f, shares.mHeadUp * size.mHeight, shares.mHeadAhead * size.mWidth);
+    offsets.mBreathing = Vector3f(0.0f, shares.mBreathingUp * size.mHeight, shares.mBreathingAhead * size.mWidth);
+    return offsets;
+}
+
+void MobActor::sizeChanged() {
+    *mOffsets = _offsetsIn(getSize());
 }
 
 void MobActor::setLocalMoveVelocity(std::optional<float> side, std::optional<float> up, std::optional<float> forward) {
@@ -3420,6 +3435,7 @@ void MobActor::_markComponentsChanged() {
 
     const ActorDataBoundingBoxComponent previous = *mBoxData;
     setNominalSize(_resolveDefinitionSize(*mDefinitionSizeFallback));
+    sizeChanged();
     if (mBoxData->mScale != previous.mScale)
         markDataDirty(ActorFlags::SCALE_DATA_ID);
     if (mBoxData->mWidth != previous.mWidth)

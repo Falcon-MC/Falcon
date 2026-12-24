@@ -16,8 +16,8 @@ public:
         return 4.0f;
     }
 
-    MobOffsets getOffsets() const override {
-        return ANIMAL_OFFSETS;
+    AABBRelativeSizeUpdateComponent getPointShares() const override {
+        return ANIMAL_POINTS;
     }
 
     PhysicsComponent getPhysics() const override {

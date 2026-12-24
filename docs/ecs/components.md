@@ -336,9 +336,9 @@ Matches Falcon state:
 | `AttributeRequestComponent` | attributes | request: change an attribute [N] | direct `ActorAttributes` writes | to create |
 | `AttributesComponent` | attributes | the attribute map [N] | `ActorAttributesComponent::mAttributes` (`ActorAttributes`), `Actor::getAttributes` | rename from `ActorAttributesComponent` |
 | `BreathableComponent` | breathing | `minecraft:breathable` settings and the air supply [J] | `MobBreathingComponent::mAirSupply`, the definition's Breathable fields; players: `ServerPlayer::mAirSupply` | rename from `MobBreathingComponent` |
-| `AABBRelativeSizeUpdateComponent` | collision | request: a size change relative to the current box (scale, baby) [N] | `MobActor::mScale`, `ServerActor::mCollisionScale`, `ServerPlayer::mScale` | to create |
+| `AABBRelativeSizeUpdateComponent` | collision | the head, the eyes, the breathing point and the mouth as shares of the box, ahead by its width and up by its height; the size pass turns them into offsets [C] | `MobActor::getPointShares`, given by the class of the mob: the head and the breathing point | same name |
 | `AABBShapeComponent` | collision | the collision box and its width and height: the size of the definition times the scale, never under 0.005 [C: read with `StateVectorComponent` by the move] | `AABBShapeComponent::mSize`; the box is built from it and the position where one is needed | same name |
-| `AbsoluteSizeUpdateComponent` | collision | request: set an absolute size [N] | size setters of `ServerActor` and `ServerPlayer` | to create |
+| `AbsoluteSizeUpdateComponent` | collision | the same four points when they do not follow the box [C] | the eyes of a player: `ServerPlayer` | not needed: no mob here has fixed points |
 | `BlockMovementSlowdownMultiplierComponent` | collision | the speed multiplier a cobweb, berry bush or powder snow sets for the next move [N] | `ActorCollisionStateComponent::mStuckMultiplier` and `mStuck` | split from `ActorCollisionStateComponent` |
 | `CollisionBoxComponent` | collision | `minecraft:collision_box`: width and height from the definition [J] | `EntityDefinitions::CollisionBox` of the active groups, read by `MobActor::definitionSize` | not needed: the compiled definition holds it |
 | `FallDistanceComponent` | collision | the fall distance [N] | `ActorCollisionStateComponent::mFallDistance` and `mHighestPosition` | split from `ActorCollisionStateComponent` |
@@ -389,7 +389,7 @@ Matches Falcon state:
 | `ActorSetPositionRequestComponent` | transform | request: set the position at the next step [C: a firework attached to a glider uses it] | direct `setPosition` calls, `Actor::teleport` | to create |
 | `HasTeleportedFlagComponent` | transform | flag: teleported since the last move sent; the move carries it [C] | `HasTeleportedFlagComponent` | same name |
 | `MobBodyRotationComponent` | transform | body yaw and its previous value [N] | `ActorMetadataComponent::State::mRotation.y` for mobs | to create |
-| `OffsetsComponent` | transform | eye height and other offsets [N] | eye height getters of `ServerActor` and `ServerPlayer` | to create |
+| `OffsetsComponent` | transform | the height of the position over the feet, then the head, the eyes, the mouth and the breathing point from the feet: aside, up, ahead [C] | `OffsetsComponent` on mobs: the head and the breathing point | same name |
 | `StateVectorComponent` | transform | position, previous position and position delta [C: in every movement view] | `StateVectorComponent`; the pipeline's own state vector is `SimulatedStateVector` | same name |
 | `TeleportToRequestComponent` | transform | request: teleport at the start of the next movement tick, before the passengers are placed [C] | `Actor::teleport`, at once | not needed: nothing waits for a pass |
 | `ActorMovementTickNeededComponent` | travel | flag: takes part in this tick's movement; removed at the end of the tick [C] | emplaced on a driven mount in `ServerNetworkHandlerPlayerTick.cpp` | same name |
@@ -409,7 +409,7 @@ Matches Falcon state:
 Nothing in Falcon yet:
 
 - **collision**
-  - `CustomSizeUpdateComponent`: request: a custom size [N]. To create.
+  - `CustomSizeUpdateComponent`: a function that works the four points out from the box: the NPC has it [C]. In Falcon: none: nothing asks for the head of an NPC. Not needed.
   - `NeverChangesSizeFlagComponent`: flag: left out of the size pass (hanging actors) [C]. In Falcon: a painting sets its size once. Not needed: nothing resizes them.
   - `ShouldUpdateBoundingBoxRequestComponent`: request: rebuild the box from the definition and the scale, by the size pass; the box grows from the feet, centred on x and z [C]. In Falcon: `MobActor::_markComponentsChanged` stores the new size at once. Not needed: the size changes with the groups only, and the box is built from the position.
 

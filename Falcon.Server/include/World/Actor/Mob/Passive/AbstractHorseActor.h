@@ -26,8 +26,8 @@ public:
         return (float) MINIMUM_HEALTH;
     }
 
-    MobOffsets getOffsets() const override {
-        return ANIMAL_OFFSETS;
+    AABBRelativeSizeUpdateComponent getPointShares() const override {
+        return ANIMAL_POINTS;
     }
 
     float resolveMaxHealth(Difficulty difficulty) const override {
