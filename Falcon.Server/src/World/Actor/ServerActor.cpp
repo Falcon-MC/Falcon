@@ -45,7 +45,6 @@ namespace {
     const float MOVING_FROM = 0.001f;
     // an actor at rest sends what is left of its way
     const float REST = 0.000001f;
-    const int32_t INVULNERABILITY_TICKS = 10;
     const float LEAST_DIFFERENCE = 0.00001f;
     const float FIRE_TICK_DAMAGE = 1.0f;
     // of the height
@@ -357,22 +356,9 @@ bool ServerActor::hurt(ServerNetworkHandler &owner, float amount, const ActorDam
         || (amount <= 0.0f && !living))
         return false;
 
-    // a hit from an attacker pushes: listeners see the game's push and may change it
-    float knockbackHorizontal = 0.4f;
-    float knockbackVertical = 0.4f;
-    EventSignal<ActorDamageBeforeEvent> &damage = owner.getEventBus().before().mActorDamage;
-    if (damage.hasSubscribers()) {
-        ActorDamageBeforeEvent event(*this, damageSource, amount, knockbackHorizontal, knockbackVertical);
-        damage.emit(event);
-        if (attacker != nullptr && (knockbackHorizontal != 0.4f || knockbackVertical != 0.4f))
-            setKnockbackOverride(knockbackHorizontal, knockbackVertical);
-        if (event.isCancelled())
-            return false;
-
-        amount = event.mDamage;
-        if (amount < 0.0f || (amount <= 0.0f && !living))
-            return false;
-    }
+    int32_t immunityTicks = HIT_IMMUNITY_TICKS;
+    if (!owner.allowHit(*this, damageSource, amount, immunityTicks) || (amount <= 0.0f && !living))
+        return false;
 
     ServerPlayer *source = dynamic_cast<ServerPlayer *>(attacker);
     if (source != nullptr)
@@ -386,7 +372,7 @@ bool ServerActor::hurt(ServerNetworkHandler &owner, float amount, const ActorDam
     // and armor untouched
     const float remaining = cooling ? amount - getLastDamageAmount() : amount;
     if (remaining > 0.0f && absorbWithArmorSlot(owner, remaining, damageSource)) {
-        setNoDamageTicks(INVULNERABILITY_TICKS);
+        setNoDamageTicks(immunityTicks);
         setLastDamageAmount(amount);
         owner.broadcastActorEvent(*this, EntityEventType::HurtAnimation);
         owner.knockBackFrom(*this, damageSource, amount);
@@ -412,7 +398,7 @@ bool ServerActor::hurt(ServerNetworkHandler &owner, float amount, const ActorDam
         return true;
 
     reduceHealth(amount);
-    setNoDamageTicks(INVULNERABILITY_TICKS);
+    setNoDamageTicks(immunityTicks);
     setLastDamageAmount(landedAmount);
     if (auto *mob = dynamic_cast<MobActor *>(this))
         mob->setLastHurtSource(damageSource);

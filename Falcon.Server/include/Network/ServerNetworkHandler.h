@@ -594,6 +594,9 @@ public:
 
     void knockBack(Actor &actor, float deltaX, float deltaZ, const KnockbackPreset &preset);
 
+    // asks the listeners of the damage event, who may change the hit; false when it does not land
+    bool allowHit(Actor &victim, const ActorDamageSource &source, float &amount, int32_t &immunityTicks);
+
     // the push of a hit, by the knockback rules of whoever or whatever dealt it
     void knockBackFrom(Actor &victim, const ActorDamageSource &source, float damage);
 

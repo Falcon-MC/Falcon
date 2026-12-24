@@ -60,7 +60,6 @@ namespace {
     const float EYE_HEIGHT_FACTOR = 0.9f;
     const float SUFFOCATION_DAMAGE = 2.0f;
     const int32_t SUFFOCATION_DELAY_TICKS = 6;
-    const int32_t HURT_TIME = 10;
     const float LEAST_DIFFERENCE = 0.00001f;
     const float EXTRA_KNOCKBACK_HORIZONTAL = 0.4f;
     const float EXTRA_KNOCKBACK_VERTICAL = 0.1f;
@@ -204,6 +203,23 @@ void ServerNetworkHandler::_handleSuffocationDamage(ServerPlayer &player) {
     hurt(player, SUFFOCATION_DAMAGE, ActorDamageSource::environment("death.attack.inWall", player.getName()));
 }
 
+bool ServerNetworkHandler::allowHit(Actor &victim, const ActorDamageSource &source, float &amount,
+                                    int32_t &immunityTicks) {
+    EventSignal<ActorDamageBeforeEvent> &damage = mEventBus.before().mActorDamage;
+    if (!damage.hasSubscribers())
+        return true;
+
+    // a hit from an attacker pushes: listeners see the game's push and may change it
+    float knockbackHorizontal = 0.4f;
+    float knockbackVertical = 0.4f;
+    ActorDamageBeforeEvent event(victim, source, amount, knockbackHorizontal, knockbackVertical, immunityTicks);
+    damage.emit(event);
+    if (source.mAttacker != nullptr && (knockbackHorizontal != 0.4f || knockbackVertical != 0.4f))
+        victim.setKnockbackOverride(knockbackHorizontal, knockbackVertical);
+    amount = event.mDamage;
+    return !event.isCancelled() && amount >= 0.0f;
+}
+
 DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, const ActorDamageSource &source) {
     const std::string &key = source.mDeathMessageKey;
     // a hit for nothing still lands: the player flinches and is pushed, health untouched
@@ -244,22 +260,9 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
             mob->setLastHurtMob(player.getRuntimeId(), mCurrentTick);
     }
 
-    // a hit from an attacker pushes: listeners see the game's push and may change it
-    float knockbackHorizontal = 0.4f;
-    float knockbackVertical = 0.4f;
-    EventSignal<ActorDamageBeforeEvent> &damage = mEventBus.before().mActorDamage;
-    if (damage.hasSubscribers()) {
-        ActorDamageBeforeEvent event(player, source, amount, knockbackHorizontal, knockbackVertical);
-        damage.emit(event);
-        if (source.mAttacker != nullptr && (knockbackHorizontal != 0.4f || knockbackVertical != 0.4f))
-            player.setKnockbackOverride(knockbackHorizontal, knockbackVertical);
-        if (event.isCancelled())
-            return DamageResult::Ignored;
-
-        amount = event.mDamage;
-        if (amount < 0.0f)
-            return DamageResult::Ignored;
-    }
+    int32_t immunityTicks = Actor::HIT_IMMUNITY_TICKS;
+    if (!allowHit(player, source, amount, immunityTicks))
+        return DamageResult::Ignored;
 
     // no invulnerability window after it: every hit wears the shield
     if (player.blockWithShield(*this, unscaledAmount, source))
@@ -277,7 +280,7 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
     // effects, whatever the cause bypasses
     const float remaining = cooling ? amount - player.getLastDamageAmount() : amount;
     if (remaining > 0.0f && absorbWithArmorSlot(*this, player, remaining, source)) {
-        player.setNoDamageTicks(HURT_TIME);
+        player.setNoDamageTicks(immunityTicks);
         player.setLastDamageAmount(amount);
         _broadcastEntityEvent(player, (uint8_t) EntityEventType::HurtAnimation);
         knockBackFrom(player, source, amount);
@@ -297,7 +300,7 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
         if (amount <= LEAST_DIFFERENCE)
             return DamageResult::Ignored;
     }
-    player.setNoDamageTicks(HURT_TIME);
+    player.setNoDamageTicks(immunityTicks);
     player.setLastDamageAmount(landedAmount);
 
     if (amount > 0.0f && player.getHealth() - amount < 1.0f && key != "death.attack.outOfWorld"
