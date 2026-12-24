@@ -60,7 +60,7 @@ void StalkAndPounceGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
             _setPhase(owner, mob, Phase::Stalking);
         if (--mUntilRepath <= 0) {
             mUntilRepath = 10;
-            mob.getNavigation().moveTo(goal, mSettings.mSpeed);
+            mob.getNavigation().moveTo(*target, mSettings.mSpeed);
         }
         return;
     }

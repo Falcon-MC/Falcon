@@ -32,7 +32,7 @@ void ReceiveLoveGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
 
     villager.getLookControl().setLookAt(*partner, LookControl::DEFAULT_YAW_RATE, LOOK_PITCH_RATE);
     if (villager.distanceSquaredTo(*partner) > WALK_DISTANCE_SQUARED)
-        villager.getNavigation().moveTo(partner->getPosition(), WALK_SPEED_MULTIPLIER);
+        villager.getNavigation().moveTo(*partner, WALK_SPEED_MULTIPLIER);
 
     if (MobActor::randomRange(0, HEARTS_CHANCE - 1) == 0)
         owner.broadcastActorEvent(villager, EntityEventType::LoveHearts);

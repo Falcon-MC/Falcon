@@ -64,7 +64,7 @@ void OcelotAttackGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
         const float speed = gait == Gait::Sprint  ? mSettings.mSprintSpeed
                             : gait == Gait::Sneak ? mSettings.mSneakSpeed
                                                   : mSettings.mWalkSpeed;
-        mob.getNavigation().moveTo(targetPosition, speed);
+        mob.getNavigation().moveTo(*target, speed);
         mLastTargetBlock = targetBlock;
     }
     _setGait(owner, mob, gait);

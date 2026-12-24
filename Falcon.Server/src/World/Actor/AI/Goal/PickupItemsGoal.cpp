@@ -105,7 +105,7 @@ void PickupItemsGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
         return;
 
     mRepathTicks = REPATH_INTERVAL;
-    mob.getNavigation().moveTo(item->getPosition(), mSpeed);
+    mob.getNavigation().moveTo(*item, mSpeed);
 }
 
 int PickupItemsGoal::_matchingPickupCount(const MobActor &mob, const ItemActor &item) const {

@@ -26,6 +26,8 @@ public:
         // nodes this far from the target or farther are dropped, as the game drops them at the follow range;
         // negative leaves the distance free
         float mMaxDistance = -1.0f;
+        // the target is where an actor stands, not a block: feet over half a block high count for the block above
+        bool mExactTarget = false;
     };
 
     static PathFinder &get();
@@ -34,7 +36,8 @@ public:
 
     // to the block of `target`, bound by the mob's follow range as every navigation path of the game; the path
     // starts with the mob's own node and holds every node to its end
-    bool findPath(Level &level, const MobActor &mob, const Vector3f &target, const PathOptions &options, Path &path);
+    bool findPath(Level &level, const MobActor &mob, const Vector3f &target, const PathOptions &options, Path &path,
+                  bool exactTarget = false);
 
     // any actor of the given size, a gametest simulated player among them
     bool findPath(Level &level, const Actor &actor, const ActorSize &size, const Vector3f &target,

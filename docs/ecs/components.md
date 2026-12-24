@@ -327,12 +327,12 @@ Matches Falcon state:
 
 | Component | Domain | Holds | In Falcon today | Status |
 |---|---|---|---|---|
-| `BodyControlComponent` | ai | turns the body towards the head and the move [N] | `MobActor::_tickBodyControl` (`MobMovementControls` has no body member) | split from `MobMovementControlComponent` |
-| `GoalSelectorComponent` | ai | the goals [C] | `GoalSelectorComponent::mSelector` | same name |
-| `JumpControlComponent` | ai | the mob's jump control [N] | `MobMovementControls::mJump` (`JumpControl`) | split from `MobMovementControlComponent` |
-| `LookControlComponent` | ai | the mob's look control [N] | `MobMovementControls::mLook` (`LookControl`) | split from `MobMovementControlComponent` |
-| `MoveControlComponent` | ai | the mob's move control [N] | `MobMovementControls::mMove` (`MoveControl`) | split from `MobMovementControlComponent` |
-| `NavigationComponent` | ai | `minecraft:navigation.*` [J] | `MobMovementControls::mNavigation` (`PathNavigation`) | split from `MobMovementControlComponent` |
+| `BodyControlComponent` | ai | the control that turns the body after the yaw or the head: ticks the body has been still, the head yaw it counts from [C] | `BodyControlComponent::mBodyControl` (`BodyControl`) | same name |
+| `GoalSelectorComponent` | ai | the target goals and the other goals [C] | `GoalSelectorComponent::mSelector` | same name |
+| `JumpControlComponent` | ai | the jump asked by a goal, the power of minecraft:jump.static, the hops of minecraft:jump.dynamic by kind [C] | `JumpControlComponent::mJumpControl` (`JumpControl`); the powers stay with the definition | same name |
+| `LookControlComponent` | ai | the control, the wanted position, pitch and yaw, the turn rates, whether each is wanted [C] | `LookControlComponent::mLookControl` (`LookControl`) | same name |
+| `MoveControlComponent` | ai | the control, the wanted position, whether there is one, whether a breach is, max turn, speed multiplier [C] | `MoveControlComponent::mMoveControl` (`MoveControl`) | same name |
+| `NavigationComponent` | ai | the navigation, the path, the capabilities of minecraft:navigation.*, the speed, the radius of the end, the last check for a stuck mob, the offset of the end that nothing sets [C] | `NavigationComponent::mNavigation` (`PathNavigation`) | same name |
 | `AttributeRequestComponent` | attributes | request: add or remove modifiers, from the movement passes to the attributes: the sprint boost and the exhaustion of a player [C] | `ActorAttributes` is written at once | not needed: plumbing between two passes |
 | `AttributesComponent` | attributes | the attributes and the list of those that changed, sent at the end of the tick. A value is its base plus the additions, plus the multiples of that sum, times the total multipliers, then kept in its bounds [C] | `AttributesComponent::mAttributes` (`ActorAttributes`), `Actor::getAttributes`; the effects work out the few values that have modifiers | same name |
 | `BreathableComponent` | breathing | `minecraft:breathable` settings and the air supply [J] | `MobBreathingComponent::mAirSupply`, the definition's Breathable fields; players: `ServerPlayer::mAirSupply` | rename from `MobBreathingComponent` |

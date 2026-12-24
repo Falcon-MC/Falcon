@@ -168,7 +168,7 @@ void RangedAttackGoal::_follow(MobActor &mob, const Vector3f &targetPosition) {
         && blockZ == mPathTargetZ)
         return;
 
-    mob.getNavigation().moveTo(targetPosition, mSettings.mSpeed);
+    mob.getNavigation().moveTo(target, mSettings.mSpeed);
     mPathTargetX = blockX;
     mPathTargetY = blockY;
     mPathTargetZ = blockZ;
