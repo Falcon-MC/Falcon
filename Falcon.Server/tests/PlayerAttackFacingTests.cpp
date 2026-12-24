@@ -1,4 +1,5 @@
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/ActorAttributes.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
@@ -13,6 +14,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace {
     void require(bool condition, const char *message) {
@@ -36,6 +38,23 @@ namespace {
         player.moveToLevel(level);
         player.setPosition(Vector3f(0.5f, 64.0f, 0.1f));
         player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.rememberSentChunk(0);
+
+        std::vector<std::string> attackSounds;
+        owner.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &, std::string &bytes) {
+            ReadOnlyBinaryStream header(bytes);
+            unsigned char sender = 0, recipient = 0;
+            if (Packet::peekId(header, sender, recipient) != MinecraftPacketIds::LevelSoundEvent)
+                return false;
+            ReadOnlyBinaryStream body(bytes);
+            LevelSoundEventPacket packet;
+            packet.readHeader(body);
+            packet.read(body, owner.getCodecContext());
+            // the game has these sounds for a player only
+            if (packet.mSound.rfind("attack.", 0) == 0 && packet.mActorType == "minecraft:player")
+                attackSounds.push_back(packet.mSound);
+            return false;
+        });
 
         const float health = pig->getHealth();
         // looking straight ahead passes over the pig
@@ -47,6 +66,13 @@ namespace {
         player.setRotation(Vector3f(45.0f, 0.0f, 0.0f));
         require(player.attackActor(owner, pig->getRuntimeId(), true), "looked at pig not attacked");
         require(pig->getHealth() < health, "looked at pig not hurt");
+        require(attackSounds == std::vector<std::string>{"attack.strong"}, "the hit made no sound");
+
+        // the same hit again, within the pig's half second: it does nothing
+        player.attackActor(owner, pig->getRuntimeId(), true);
+        require(attackSounds.size() == 2 && attackSounds.back() == "attack.nodamage",
+                "a hit without damage sounds like one that lands");
+        owner.getNetworkHandler().setOutboundFilter(nullptr);
     }
 }
 
