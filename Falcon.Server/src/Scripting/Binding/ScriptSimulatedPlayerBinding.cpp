@@ -237,6 +237,10 @@ namespace {
     Actor *entityInView(JSContext *ctx, ScriptApi &api, ServerPlayer &player, float distance) {
         JSValue options = JS_NewObject(ctx);
         JS_SetPropertyStr(ctx, options, "maxDistance", JS_NewFloat64(ctx, distance));
+        // a swing goes through dropped items
+        JSValue excluded = JS_NewArray(ctx);
+        JS_SetPropertyUint32(ctx, excluded, 0, JS_NewString(ctx, "minecraft:item"));
+        JS_SetPropertyStr(ctx, options, "excludeTypes", excluded);
         JSValue hits = ScriptRayQueries::entitiesFromRay(ctx, api.host().getLevelFor(player), eyesOf(player),
                                                          player.getLookDirection(), options, &player);
         JS_FreeValue(ctx, options);

@@ -156,7 +156,7 @@ std::vector<Actor *> ScriptActorActions::select(ServerNetworkHandler &host, cons
     if (scope != Scope::PlayersOnly) {
         for (auto &entry: host.getActorMap()) {
             ServerActor &actor = *entry.second;
-            if (actor.isAlive() && (level == nullptr || actor.isIn(*level)))
+            if (actor.isAlive() && !actor.isRemoved() && (level == nullptr || actor.isIn(*level)))
                 consider(actor);
         }
     }
