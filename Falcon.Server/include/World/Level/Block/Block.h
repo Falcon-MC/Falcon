@@ -292,6 +292,16 @@ public:
         (void) state;
     }
 
+    // what a player who breaks the block leaves in its place, air for nearly all; asked with the block still there
+    virtual BlockState getStateLeftByPlayer(Level &level, const ServerPlayer &player, const Vector3i &position,
+                                            const ItemStack &tool) const {
+        (void) level;
+        (void) player;
+        (void) position;
+        (void) tool;
+        return BlockState();
+    }
+
     virtual void onBroken(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                           const BlockState &state) const {
         (void) owner;
