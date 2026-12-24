@@ -244,9 +244,8 @@ namespace {
     }
 
     JSValue gameRulesSet(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv, int magic) {
-        World &world = defaultWorld(ctx);
         const std::string key = gameRuleKey(magic);
-        const GameRules::Rule *rule = world.getOverworld().getGameRules().find(key);
+        const GameRules::Rule *rule = defaultWorld(ctx).getOverworld().getGameRules().find(key);
         if (rule == nullptr || argc < 1)
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
 
@@ -261,7 +260,7 @@ namespace {
                 return JS_ThrowTypeError(ctx, "Native type conversion failed.");
             value = std::to_string(number);
         }
-        ScriptApi::fromContext(ctx)->host().changeGameRule(world, key, value);
+        ScriptApi::fromContext(ctx)->host().changeScriptGameRule(key, value);
         return JS_UNDEFINED;
     }
 
@@ -277,8 +276,7 @@ namespace {
         const std::string mode = argc >= 1 && JS_IsString(argv[0]) ? toString(ctx, argv[0]) : std::string();
         if (mode != "Off" && mode != "Everyone")
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
-        World &world = defaultWorld(ctx);
-        ScriptApi::fromContext(ctx)->host().changeGameRule(world, "playerwaypoints", mode == "Off" ? "0" : "1");
+        ScriptApi::fromContext(ctx)->host().changeScriptGameRule("playerwaypoints", mode == "Off" ? "0" : "1");
         return JS_UNDEFINED;
     }
 
@@ -557,7 +555,7 @@ namespace {
         }
         // as the game does, any entity still loaded: a dying mob, a projectile or a dropped item too
         if (ServerActor *actor = api->host().getActor(uniqueId))
-            return api->makeActor(*actor);
+            return actor->isRemoved() ? JS_UNDEFINED : api->makeActor(*actor);
         if (ItemActor *item = api->host().getItemEntity(uniqueId))
             return api->makeEntity(*item);
         return JS_UNDEFINED;
@@ -1125,21 +1123,17 @@ JSValue ScriptApi::queryEntities(JSValueConst options, const Level *level, bool 
         area.mFarthest = farthest >= 1.0 ? (size_t) farthest : 0;
     }
 
-    JSAtom matchesAtom = JS_NewAtom(ctx, "matches");
     const auto matches = [&](Actor &candidate) {
         if (!hasOptions)
             return true;
         JSValue value = makeEntity(candidate);
-        JSValue matched = JS_Invoke(ctx, value, matchesAtom, 1, &options);
-        const bool keep = JS_ToBool(ctx, matched) == 1;
-        JS_FreeValue(ctx, matched);
+        const bool keep = queryAccepts(candidate, value, options);
         JS_FreeValue(ctx, value);
         return keep;
     };
     const ScriptActorActions::Scope scope = playersOnly ? ScriptActorActions::Scope::PlayersOnly
-                                                        : ScriptActorActions::Scope::Entities;
+                                                        : ScriptActorActions::Scope::EntitiesAndItems;
     const std::vector<Actor *> selected = ScriptActorActions::select(mHost, level, scope, area, matches);
-    JS_FreeAtom(ctx, matchesAtom);
 
     JSValue array = JS_NewArray(ctx);
     for (size_t i = 0; i < selected.size(); ++i)

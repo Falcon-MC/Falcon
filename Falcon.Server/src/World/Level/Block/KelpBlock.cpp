@@ -1,6 +1,8 @@
 #include "World/Level/Block/KelpBlock.h"
 
 #include "World/Level/Block/BlockClassRegistry.h"
+#include "World/Level/Block/BlockNames.h"
+#include "World/Level/Block/BlockSupport.h"
 #include "World/Level/Block/PlantGrowthHelpers.h"
 #include "World/Level/Block/WaterBlock.h"
 #include "World/Level/Block/Systems/BlockChangeSystem.h"
@@ -39,4 +41,17 @@ void KelpBlock::onRandomTick(ServerNetworkHandler &owner, Level &level, const Ve
         return;
     level.setBlockStateAtLayer(top.x, top.y, top.z, 1, WaterBlock::source());
     BlockActionHandler::broadcastBlockUpdate(owner, level, top, WaterBlock::source(), 1);
+}
+
+// on another kelp or a block that holds it, but not where water rises or sinks in bubbles
+bool KelpBlock::canSurvive(Level &level, const Vector3i &position, const BlockState &state) const {
+    (void) state;
+    if (!level.getLiquidInfo(position.x, position.y, position.z).water)
+        return false;
+
+    const BlockState *support = level.peekBlockPtr(position.x, position.y - 1, position.z);
+    if (support == nullptr || matches(support->mName))
+        return true;
+    return support->mName != BlockNames::MAGMA && support->mName != BlockNames::SOUL_SAND
+           && BlockSupport::canHold(*support);
 }

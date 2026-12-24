@@ -2,6 +2,7 @@
 
 #include "World/Level/Block/BlockClassRegistry.h"
 #include "World/Level/Block/BlockData.h"
+#include "World/Level/Block/BlockSupport.h"
 #include "World/Level/Block/OrientationHelpers.h"
 #include "World/Level/Block/Components/BlockPlacementComponent.h"
 #include "World/Level/Block/Components/PlacementOrientation.h"
@@ -35,6 +36,14 @@ namespace {
 
     // the ring direction the bell swings to for each axis the player faces
     const int32_t RING_DIRECTION[] = {2, 3, 0, 1};
+
+    // the side the bell faces, by direction: a wall bell hangs from the wall behind it
+    const int FRONT_FACES[] = {PlacementOrientation::FACE_SOUTH, PlacementOrientation::FACE_WEST,
+                               PlacementOrientation::FACE_NORTH, PlacementOrientation::FACE_EAST};
+
+    int frontOf(const BlockState &state) {
+        return FRONT_FACES[state.mStates.getInt("direction", 0) & 3];
+    }
 
     // the player's facing axis from its yaw: 0 and 2 along z, 1 and 3 along x
     int32_t facingOf(float yaw) {
@@ -89,6 +98,36 @@ BlockState BellBlock::applyPlacementOrientation(const BlockState &state, const B
         states.putString("attachment", "multiple");
 
     return BlockState(result.mName, states);
+}
+
+bool BellBlock::canSurvive(Level &level, const Vector3i &position, const BlockState &state) const {
+    const std::string attachment = state.mStates.getString("attachment", "standing");
+    if (attachment == "standing")
+        return BlockSupport::isHeldFrom(level, position, PlacementOrientation::FACE_DOWN);
+    if (attachment == "hanging")
+        return BlockSupport::isHeldFrom(level, position, PlacementOrientation::FACE_UP);
+
+    const int front = frontOf(state);
+    return BlockSupport::isHeldFrom(level, position, front ^ 1)
+           || (attachment == "multiple" && BlockSupport::isHeldFrom(level, position, front));
+}
+
+void BellBlock::onNeighbourChanged(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                   const BlockState &state) const {
+    if (state.mStates.getString("attachment", "standing") == "multiple") {
+        const int front = frontOf(state);
+        const bool heldBehind = BlockSupport::isHeldFrom(level, position, front ^ 1);
+        if (heldBehind != BlockSupport::isHeldFrom(level, position, front)) {
+            Tag states = state.mStates;
+            states.putString("attachment", "side");
+            if (!heldBehind)
+                states.putInt("direction", PlacementOrientation::horizontalOrdinal(front ^ 1));
+            level.setBlock(position, BlockState(state.mName, states), true);
+            return;
+        }
+    }
+
+    Block::onNeighbourChanged(owner, level, position, state);
 }
 
 // a burst rings it the way it faces, but never while it still swings
@@ -160,6 +199,9 @@ void BellBlock::ring(ServerNetworkHandler &owner, Level &level, const Vector3i &
         states.putByte("toggle_bit", states.getByte("toggle_bit", 0) != 0 ? 0 : 1);
         const BlockState toggled(state.mName, states);
         level.setBlock(position, toggled, true);
+        // the update can bring down a bell that hung from nothing, and its actor with it
+        if (level.getBlockActors().find<BellBlockActor>(position) == nullptr)
+            return;
         BlockActionHandler::broadcastBlockUpdate(owner, level, position, toggled);
     }
     const Vector3f centre((float) position.x + 0.5f, (float) position.y + 0.5f, (float) position.z + 0.5f);

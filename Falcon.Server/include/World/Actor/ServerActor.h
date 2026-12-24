@@ -60,6 +60,9 @@ public:
         return nominalSizeOr({DEFAULT_WIDTH, DEFAULT_HEIGHT});
     }
 
+    // the light the actor stands in, 0 to 1, read two thirds up its box: its feet may be inside the ground
+    float getBrightness(Level &level) const;
+
     // the listener an entity carries for game events, as a block actor can
     virtual GameEventListener *getGameEventListener() {
         return nullptr;
@@ -513,6 +516,15 @@ public:
         mPersistent = persistent;
     }
 
+    // removed by a script: gone for every script now, out of the world at the start of the next tick
+    bool isRemoved() const {
+        return mRemoved;
+    }
+
+    void setRemoved(bool removed) {
+        mRemoved = removed;
+    }
+
     int32_t getFarFromPlayerTicks() const {
         return mFarFromPlayerTicks;
     }
@@ -613,6 +625,7 @@ private:
     mutable ProjectileComponent *mProjectile = nullptr;
     std::string mNameTag;
     bool mPersistent = true;
+    bool mRemoved = false;
     int32_t mFarFromPlayerTicks = 0;
     std::vector<int64_t> mPendingPassengers;
     // the hit being dealt while kill() runs from hurt(): the death event reports its cause

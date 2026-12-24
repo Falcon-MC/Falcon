@@ -20,22 +20,21 @@ CommandPermission GameRuleCommand::getRequiredPermission() const {
 }
 
 std::vector<CommandOverloadData> GameRuleCommand::getOverloads() const {
-    CommandParamData ruleParameter;
-    ruleParameter.mName = "rule";
-    ruleParameter.mHasEnumData = true;
-    ruleParameter.mEnumData.mName = "GameRule";
-    ruleParameter.mEnumData.mIsSoft = false;
-    ruleParameter.mEnumData.mValues = mHandler.getLevel().getGameRules().getNames();
+    // one enum a type: the client completes the value by the type of the rule it was given
+    std::vector<std::string> boolRules;
+    std::vector<std::string> intRules;
+    for (const GameRules::Rule &rule: mHandler.getLevel().getGameRules().getRules())
+        (rule.mType == GameRuleData::Type::Bool ? boolRules : intRules).push_back(rule.mName);
 
-    CommandParamData valueParameter;
-    valueParameter.mName = "value";
-    valueParameter.mOptional = true;
+    CommandOverloadData boolOverload;
+    boolOverload.mParameters.push_back(makeEnumParameter("rule", "BoolGameRule", boolRules));
+    boolOverload.mParameters.push_back(makeEnumParameter("value", "Boolean", {"true", "false"}, true));
 
-    CommandOverloadData overload;
-    overload.mParameters.push_back(ruleParameter);
-    overload.mParameters.push_back(valueParameter);
+    CommandOverloadData intOverload;
+    intOverload.mParameters.push_back(makeEnumParameter("rule", "IntGameRule", intRules));
+    intOverload.mParameters.push_back(makeTypedParameter("value", CommandParamType::Int, true));
 
-    return {overload};
+    return {CommandOverloadData(), boolOverload, intOverload};
 }
 
 bool GameRuleCommand::execute(CommandOrigin &sender, const std::vector<std::string> &arguments) {

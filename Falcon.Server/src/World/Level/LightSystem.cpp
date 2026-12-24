@@ -15,7 +15,16 @@
 namespace {
     const float SKY_LIGHT_SCALE = 11.0f;
 
+    // light / (4 - 3 * light) with the game's own rounding: 12 is just above a half
+    const float BRIGHTNESS[LightSystem::MAX_LIGHT + 1] = {
+            0.0f,         0.017543858f, 0.037037037f, 0.058823526f, 0.083333328f, 0.111111127f,
+            0.142857119f, 0.179487199f, 0.222222254f, 0.272727311f, 0.333333343f, 0.407407433f,
+            0.50000006f,  0.619047642f, 0.777777731f, 1.0f};
+    const float NETHER_AMBIENT_LIGHT = 0.1f;
+
+    // the four sides first
     const int32_t NEIGHBOUR_OFFSETS[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}, {0, 1, 0}};
+    const int SIDE_COUNT = 4;
 
     struct LightNode {
         int32_t mX;
@@ -32,10 +41,18 @@ namespace {
         return BlockLightProperties::lightLevel(BlockLightProperties::packed(state));
     }
 
+    int64_t packColumn(int32_t x, int32_t z) {
+        return ((int64_t) x << 32) | (uint32_t) z;
+    }
+
+    Vector3i unpackPosition(int64_t key) {
+        return Vector3i((int32_t) (key >> 38), (int32_t) (key & 0xFFF) - 2048,
+                        (int32_t) (((int64_t) ((uint64_t) key << 26)) >> 38));
+    }
+
     int skyHeightInSection(const SubChunk &section, int x, int z) {
         for (int y = 15; y >= 0; --y) {
-            const int32_t packed = BlockLightProperties::packed(section.getBlock(x, y, z));
-            if (BlockLightProperties::lightFilter(packed) > 1 || BlockLightProperties::diffusesSkyLight(packed))
+            if (BlockLightProperties::holdsSkyLight(BlockLightProperties::packed(section.getBlock(x, y, z))))
                 return y + 1;
         }
         return 0;
@@ -85,14 +102,79 @@ namespace {
             mLevel.peekChunkPtr(x >> 4, z >> 4)->setBlockLight(x & 15, y, z & 15, value);
         }
 
+        int sourceAt(int32_t x, int32_t y, int32_t z) const {
+            return emission(stateAt(x, y, z));
+        }
+
     private:
         Level &mLevel;
+    };
+
+    // a chunk whose sky light nobody read holds none: it gives its open sky and takes nothing
+    class SkyLightAccess {
+    public:
+        explicit SkyLightAccess(Level &level) : mLevel(level) {}
+
+        bool contains(int32_t x, int32_t y, int32_t z) {
+            return y >= LevelChunk::MIN_Y && y <= LevelChunk::MAX_Y && _chunkAt(x, z) != nullptr;
+        }
+
+        bool holdsLight(int32_t x, int32_t z) {
+            return _chunkAt(x, z) != nullptr && mHoldsLight;
+        }
+
+        const BlockState &stateAt(int32_t x, int32_t y, int32_t z) {
+            const LevelChunk &chunk = *_chunkAt(x, z);
+            return chunk.getBlock(x & 15, y, z & 15);
+        }
+
+        int32_t heightAt(int32_t x, int32_t z) {
+            LevelChunk &chunk = *_chunkAt(x, z);
+            if (!chunk.hasHeight(x & 15, z & 15))
+                LightSystem::updateHeightAt(chunk, x & 15, z & 15);
+            return chunk.getHeight(x & 15, z & 15);
+        }
+
+        int lightAt(int32_t x, int32_t y, int32_t z) {
+            const LevelChunk &chunk = *_chunkAt(x, z);
+            if (mHoldsLight)
+                return chunk.getSkyLight(x & 15, y, z & 15);
+            return y >= heightAt(x, z) ? LightSystem::MAX_LIGHT : 0;
+        }
+
+        void setLight(int32_t x, int32_t y, int32_t z, int value) {
+            LevelChunk &chunk = *_chunkAt(x, z);
+            if (mHoldsLight)
+                chunk.setSkyLight(x & 15, y, z & 15, value);
+        }
+
+        // open sky is the brightest level: a removal never clears it
+        int sourceAt(int32_t, int32_t, int32_t) const {
+            return 0;
+        }
+
+    private:
+        LevelChunk *_chunkAt(int32_t x, int32_t z) {
+            if (mChunk == nullptr || mChunkX != x >> 4 || mChunkZ != z >> 4) {
+                mChunkX = x >> 4;
+                mChunkZ = z >> 4;
+                mChunk = mLevel.peekChunkPtr(mChunkX, mChunkZ);
+                mHoldsLight = mChunk != nullptr && mChunk->hasSkyLight();
+            }
+            return mChunk;
+        }
+
+        Level &mLevel;
+        LevelChunk *mChunk = nullptr;
+        int32_t mChunkX = 0;
+        int32_t mChunkZ = 0;
+        bool mHoldsLight = false;
     };
 
     // dimmer neighbours were lit by the removed level: cleared too (emitters re-seeded); brighter or equal
     // ones have another source and spread back in
     template <typename Access>
-    void removeBlockLight(Access &access, std::deque<LightNode> &removal, std::deque<LightNode> &spread) {
+    void removeLight(Access &access, std::deque<LightNode> &removal, std::deque<LightNode> &spread) {
         while (!removal.empty()) {
             const LightNode node = removal.front();
             removal.pop_front();
@@ -112,7 +194,7 @@ namespace {
                     access.setLight(x, y, z, 0);
                     removal.push_back(LightNode{x, y, z, current});
 
-                    const int source = emission(access.stateAt(x, y, z));
+                    const int source = access.sourceAt(x, y, z);
                     if (source > 0) {
                         access.setLight(x, y, z, source);
                         spread.push_back(LightNode{x, y, z, source});
@@ -125,7 +207,7 @@ namespace {
     }
 
     template <typename Access>
-    void spreadBlockLight(Access &access, std::deque<LightNode> &spread) {
+    void spreadLight(Access &access, std::deque<LightNode> &spread) {
         while (!spread.empty()) {
             const LightNode node = spread.front();
             spread.pop_front();
@@ -245,51 +327,51 @@ void LightSystem::computeHeightmap(LevelChunk &chunk) {
     }
 }
 
-void LightSystem::_computeSkyColumn(LevelChunk &chunk, int x, int z, bool writeOpenSky) {
-    const int32_t height = chunk.getHeight(x, z);
-
-    if (writeOpenSky) {
-        for (int32_t y = LevelChunk::MAX_Y; y >= height; --y)
-            chunk.setSkyLight(x, y, z, MAX_LIGHT);
-    }
-
-    // below the heightmap the loss accumulates: each filtering block adds to it for every block further
-    // down; the first opaque block cuts to zero
-    int light = MAX_LIGHT;
-    int nextDecrease = 0;
-
-    for (int32_t y = height - 1; y >= LevelChunk::MIN_Y; --y) {
-        light = std::max(0, light - nextDecrease);
-        chunk.setSkyLight(x, y, z, light);
-
-        if (light == 0) {
-            for (int32_t below = y - 1; below >= LevelChunk::MIN_Y; --below)
-                chunk.setSkyLight(x, below, z, 0);
-            return;
-        }
-
-        const int32_t packed = BlockLightProperties::packed(chunk.getBlock(x, y, z));
-        if (!BlockLightProperties::isTransparent(packed))
-            light = 0;
-        else if (BlockLightProperties::diffusesSkyLight(packed))
-            nextDecrease += 1;
-        else
-            nextDecrease += BlockLightProperties::lightFilter(packed);
-    }
-}
-
-void LightSystem::computeSkyLight(LevelChunk &chunk) {
+void LightSystem::computeSkyLight(Level &level, LevelChunk &chunk) {
     if (!Dimension::hasSkyLight(chunk.getDimension()))
         return;
 
     computeHeightmap(chunk);
     chunk.fillSkyLight(MAX_LIGHT);
-
     for (int x = 0; x < 16; ++x) {
-        for (int z = 0; z < 16; ++z)
-            _computeSkyColumn(chunk, x, z, false);
+        for (int z = 0; z < 16; ++z) {
+            for (int32_t y = chunk.getHeight(x, z) - 1; y >= LevelChunk::MIN_Y; --y)
+                chunk.setSkyLight(x, y, z, 0);
+        }
     }
 
+    SkyLightAccess access(level);
+    std::deque<LightNode> spread;
+    const int32_t baseX = chunk.getX() * 16;
+    const int32_t baseZ = chunk.getZ() * 16;
+    for (int32_t x = baseX; x < baseX + 16; ++x) {
+        for (int32_t z = baseZ; z < baseZ + 16; ++z) {
+            const int32_t height = access.heightAt(x, z);
+            // open sky only spreads into the block under it and into the columns that reach higher beside it
+            int32_t top = height + 1;
+            for (int side = 0; side < SIDE_COUNT; ++side) {
+                const int32_t sideX = x + NEIGHBOUR_OFFSETS[side][0];
+                const int32_t sideZ = z + NEIGHBOUR_OFFSETS[side][2];
+                if (!access.contains(sideX, LevelChunk::MIN_Y, sideZ))
+                    continue;
+
+                top = std::max(top, access.heightAt(sideX, sideZ));
+                if (sideX >> 4 == chunk.getX() && sideZ >> 4 == chunk.getZ())
+                    continue;
+
+                for (int32_t y = LevelChunk::MIN_Y; y < height; ++y) {
+                    const int light = access.lightAt(sideX, y, sideZ);
+                    if (light > 1)
+                        spread.push_back(LightNode{sideX, y, sideZ, light});
+                }
+            }
+
+            for (int32_t y = height; y < top && y <= LevelChunk::MAX_Y; ++y)
+                spread.push_back(LightNode{x, y, z, MAX_LIGHT});
+        }
+    }
+
+    spreadLight(access, spread);
     chunk.compactLight();
 }
 
@@ -316,25 +398,70 @@ void LightSystem::computeBlockLight(LevelChunk &chunk) {
         }
     }
 
-    spreadBlockLight(access, spread);
+    spreadLight(access, spread);
     chunk.compactLight();
 }
 
-void LightSystem::onBlockChanged(Level &level, int32_t x, int32_t y, int32_t z) {
-    LevelChunk *chunk = level.peekChunkPtr(x >> 4, z >> 4);
-    if (chunk == nullptr)
+void LightSystem::relightColumn(LevelChunk &chunk, int x, int z, SkyLightQueue &pending) {
+    if (!chunk.hasHeightmap())
         return;
 
-    relightColumn(*chunk, x & 15, z & 15);
-    level.addBlockLightUpdate(x, y, z);
+    // a height nobody asked for has lit nothing yet
+    const bool known = chunk.hasHeight(x, z);
+    const int32_t previous = chunk.getHeight(x, z);
+    updateHeightAt(chunk, x, z);
+    if (known && chunk.getHeight(x, z) != previous && Dimension::hasSkyLight(chunk.getDimension()))
+        pending.mHeights.emplace(packColumn(chunk.getX() * 16 + x, chunk.getZ() * 16 + z), previous);
 }
 
-void LightSystem::relightColumn(LevelChunk &chunk, int x, int z) {
-    if (chunk.hasHeightmap())
-        updateHeightAt(chunk, x, z);
+void LightSystem::updateSkyLight(Level &level, SkyLightQueue &pending) {
+    if (pending.empty())
+        return;
 
-    if (chunk.hasSkyLight())
-        _computeSkyColumn(chunk, x, z, true);
+    SkyLightAccess access(level);
+    std::deque<LightNode> removal;
+    std::deque<LightNode> spread;
+
+    for (const auto &[column, previous]: pending.mHeights) {
+        const int32_t x = (int32_t) (column >> 32);
+        const int32_t z = (int32_t) (column & 0xffffffff);
+        if (!access.contains(x, LevelChunk::MIN_Y, z))
+            continue;
+
+        bool lit = access.holdsLight(x, z);
+        for (int side = 0; side < SIDE_COUNT && !lit; ++side)
+            lit = access.holdsLight(x + NEIGHBOUR_OFFSETS[side][0], z + NEIGHBOUR_OFFSETS[side][2]);
+        if (!lit)
+            continue;
+
+        const int32_t height = access.heightAt(x, z);
+        for (int32_t y = previous; y < height; ++y) {
+            access.setLight(x, y, z, 0);
+            removal.push_back(LightNode{x, y, z, MAX_LIGHT});
+        }
+        for (int32_t y = height; y < previous; ++y) {
+            access.setLight(x, y, z, MAX_LIGHT);
+            spread.push_back(LightNode{x, y, z, MAX_LIGHT});
+        }
+    }
+
+    for (const int64_t key: pending.mBlocks) {
+        const Vector3i position = unpackPosition(key);
+        if (!access.contains(position.x, position.y, position.z)
+            || position.y >= access.heightAt(position.x, position.z))
+            continue;
+
+        // even from the dark: the removal makes the lit neighbours spread into the block again
+        const int light = access.lightAt(position.x, position.y, position.z);
+        access.setLight(position.x, position.y, position.z, 0);
+        removal.push_back(LightNode{position.x, position.y, position.z, light});
+    }
+
+    pending.mHeights.clear();
+    pending.mBlocks.clear();
+
+    removeLight(access, removal, spread);
+    spreadLight(access, spread);
 }
 
 void LightSystem::updateBlockLight(Level &level, std::unordered_set<int64_t> &pending) {
@@ -346,9 +473,10 @@ void LightSystem::updateBlockLight(Level &level, std::unordered_set<int64_t> &pe
     std::deque<LightNode> spread;
 
     for (const int64_t key: pending) {
-        const int32_t x = (int32_t) (key >> 38);
-        const int32_t z = (int32_t) (((int64_t) ((uint64_t) key << 26)) >> 38);
-        const int32_t y = (int32_t) (key & 0xFFF) - 2048;
+        const Vector3i position = unpackPosition(key);
+        const int32_t x = position.x;
+        const int32_t y = position.y;
+        const int32_t z = position.z;
         if (!access.contains(x, y, z))
             continue;
 
@@ -380,6 +508,13 @@ void LightSystem::updateBlockLight(Level &level, std::unordered_set<int64_t> &pe
 
     pending.clear();
 
-    removeBlockLight(access, removal, spread);
-    spreadBlockLight(access, spread);
+    removeLight(access, removal, spread);
+    spreadLight(access, spread);
+}
+
+float LightSystem::brightnessAt(Level &level, const Vector3i &position) {
+    const int light = std::max(level.getSkyLightAt(position.x, position.y, position.z) - level.getSkyLightSubtracted(),
+                               level.getBlockLightAt(position.x, position.y, position.z));
+    const float ambient = level.getDimensionType() == DimensionType::Nether ? NETHER_AMBIENT_LIGHT : 0.0f;
+    return std::min(1.0f, BRIGHTNESS[std::clamp(light, 0, MAX_LIGHT)] + ambient);
 }

@@ -22,6 +22,7 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Storage/FalconDataVersion.h"
 #include "World/Level/Level.h"
+#include "World/Level/LightSystem.h"
 #include "World/Level/Vibration/GameEvent.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Network/Handler/ItemActorHandler.h"
@@ -46,6 +47,8 @@ namespace {
     const int32_t INVULNERABILITY_TICKS = 10;
     const float LEAST_DIFFERENCE = 0.00001f;
     const float FIRE_TICK_DAMAGE = 1.0f;
+    // of the height
+    const float BRIGHTNESS_LEVEL = 0.66f;
 
     const std::array<int32_t, 3> FLAG_WORD_IDS = {ActorFlags::FLAGS_DATA_ID, ActorFlags::FLAGS_2_DATA_ID,
                                                   ActorFlags::FLAGS_3_DATA_ID};
@@ -204,6 +207,14 @@ void ServerActor::markMovementSynced() {
     mSyncedRotation = getRotation();
     mMovementSynced = true;
     _entity().remove<HasTeleportedFlagComponent, HasAutoSteppedComponent, ForceSendMotionPacketComponent>();
+}
+
+float ServerActor::getBrightness(Level &level) const {
+    const Vector3f position = getPosition();
+    return LightSystem::brightnessAt(
+            level, Vector3i((int32_t) std::floor(position.x),
+                            (int32_t) std::floor(position.y + getSize().mHeight * BRIGHTNESS_LEVEL),
+                            (int32_t) std::floor(position.z)));
 }
 
 bool ServerActor::hasTeleported() const {

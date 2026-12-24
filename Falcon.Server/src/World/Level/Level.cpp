@@ -769,7 +769,8 @@ LevelChunk &Level::getChunk(int32_t chunkX, int32_t chunkZ) {
                 chunk.setBlock(change.mX & 15, change.mY, change.mZ & 15, *change.mState);
         }
         if (!stored.empty()) {
-            LightSystem::computeSkyLight(chunk);
+            if (hasSkyLight())
+                LightSystem::computeHeightmap(chunk);
             LightSystem::computeBlockLight(chunk);
             mStorage.erasePendingBlockChanges(chunkX, chunkZ);
         }
@@ -1000,6 +1001,8 @@ void Level::_applyGeneratedChanges(const std::vector<GeneratedBlockChange> &chan
                 continue;
         } else {
             touched.second.set((size_t) (localX * 16 + localZ));
+            if (chunk->hasSkyLight())
+                mSkyLightQueue.mBlocks.insert(LightSystem::packPosition(change.mX, change.mY, change.mZ));
         }
         addBlockLightUpdate(change.mX, change.mY, change.mZ);
     }
@@ -1011,7 +1014,8 @@ void Level::_applyGeneratedChanges(const std::vector<GeneratedBlockChange> &chan
 
         for (size_t column = 0; column < 256; ++column) {
             if (entry.second.second.test(column))
-                LightSystem::relightColumn(*entry.second.first, (int) (column / 16), (int) (column % 16));
+                LightSystem::relightColumn(*entry.second.first, (int) (column / 16), (int) (column % 16),
+                                           mSkyLightQueue);
         }
     }
 }
@@ -1662,8 +1666,9 @@ int Level::getSkyLightAt(int32_t x, int32_t y, int32_t z) {
     if (chunk == nullptr)
         return 0;
 
+    updateSkyLight();
     if (!chunk->hasSkyLight())
-        LightSystem::computeSkyLight(*chunk);
+        LightSystem::computeSkyLight(*this, *chunk);
 
     return chunk->getSkyLight(x & 15, y, z & 15);
 }
@@ -1682,6 +1687,10 @@ void Level::addBlockLightUpdate(int32_t x, int32_t y, int32_t z) {
 
 void Level::updateBlockLight() {
     LightSystem::updateBlockLight(*this, mBlockLightQueue);
+}
+
+void Level::updateSkyLight() {
+    LightSystem::updateSkyLight(*this, mSkyLightQueue);
 }
 
 int32_t Level::getHeightAt(int32_t x, int32_t z) {
@@ -2190,11 +2199,16 @@ void Level::setBlockState(int32_t x, int32_t y, int32_t z, const BlockState &sta
     }
     if (mOwner != nullptr && CustomContentRegistry::getInstance().hasNeighborListeners())
         _recordNeighborChange(x, y, z, previous, state);
-    if (mBatchLight) {
-        mBatchedLightColumns.insert(((int64_t) x << 32) | (uint32_t) z);
-        addBlockLightUpdate(x, y, z);
-    } else {
-        LightSystem::onBlockChanged(*this, x, y, z);
+    addBlockLightUpdate(x, y, z);
+    // a lamp or dust that only changes power stops as much sky light as before
+    if (BlockLightProperties::passage(BlockLightProperties::packed(previous))
+        != BlockLightProperties::passage(BlockLightProperties::packed(chunk.getBlock(x & 15, y, z & 15)))) {
+        if (chunk.hasSkyLight())
+            mSkyLightQueue.mBlocks.insert(LightSystem::packPosition(x, y, z));
+        if (mBatchLight)
+            mBatchedLightColumns.insert(((int64_t) x << 32) | (uint32_t) z);
+        else
+            LightSystem::relightColumn(chunk, x & 15, z & 15, mSkyLightQueue);
     }
     if (mBlockWatcher)
         mBlockWatcher(x, y, z);
@@ -2270,6 +2284,7 @@ void Level::scheduleFluidTick(const Vector3i &position, int64_t delay) {
 void Level::tick() {
     _tickPregen();
     updateBlockLight();
+    updateSkyLight();
 
     mBatchLight = true;
     mLiquidPhysics.tick(++mLiquidTick, mActiveColumnOrder);
@@ -2282,7 +2297,7 @@ void Level::_flushLightBatch() {
         const int32_t x = (int32_t) (column >> 32);
         const int32_t z = (int32_t) (column & 0xffffffff);
         if (LevelChunk *chunk = peekChunkPtr(x >> 4, z >> 4))
-            LightSystem::relightColumn(*chunk, x & 15, z & 15);
+            LightSystem::relightColumn(*chunk, x & 15, z & 15, mSkyLightQueue);
     }
     mBatchedLightColumns.clear();
 }

@@ -1633,6 +1633,10 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
     if (!merged && placedBlock != nullptr && !placedBlock->canPlaceAt(level, target, placementFace))
         return false;
 
+    // no update runs on the placed block itself: it takes the shape its neighbours give it here
+    if (!merged && placedBlock != nullptr && placedBlock->hasDynamicShape())
+        placedState = placedBlock->updateShape(level, target, placedState);
+
     const CustomBlockDefinition *custom = merged ? nullptr
                                                  : CustomContentRegistry::getInstance().findBlock(placedState.mName);
     if (custom != nullptr && !custom->mPlacementFilter.allowsPlacement(level, target, placementFace))

@@ -12,6 +12,8 @@ namespace LevelSoundEvent {
     inline constexpr const char *BREAK = "break";
     inline constexpr const char *GLASS = "glass";
     inline constexpr const char *HIT = "hit";
+    inline constexpr const char *ATTACK_STRONG = "attack.strong";
+    inline constexpr const char *ATTACK_NODAMAGE = "attack.nodamage";
     inline constexpr const char *PLACE = "place";
     inline constexpr const char *ITEM_USE_ON = "item.use.on";
     inline constexpr const char *BUCKET_FILL_WATER = "bucket.fill.water";

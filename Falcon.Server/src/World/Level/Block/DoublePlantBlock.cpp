@@ -35,6 +35,10 @@ bool DoublePlantBlock::matches(const std::string &identifier) {
                                                    "minecraft:peony", "minecraft:pitcher_plant"});
 }
 
+bool DoublePlantBlock::canBeReplaced(const BlockState &state) const {
+    return BlockIdentifier::equalsAny(state.mName, {"minecraft:tall_grass", "minecraft:large_fern"});
+}
+
 bool DoublePlantBlock::canPlaceAt(Level &level, const Vector3i &position, int blockFace) const {
     if (position.y + 1 > level.getMaxY())
         return false;

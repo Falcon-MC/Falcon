@@ -3,6 +3,7 @@
 #include "World/Level/Block/BigDripleafBlock.h"
 #include "World/Level/Block/BlockClassRegistry.h"
 #include "World/Level/Block/BlockNames.h"
+#include "World/Level/Block/Components/PlacementOrientation.h"
 #include "World/Level/Block/DoubleBlock.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/LevelGen/Feature/IFeature.h"
@@ -26,6 +27,12 @@ bool SmallDripleafBlock::canPlaceAt(Level &level, const Vector3i &position, int 
     if (soil.mName == BlockNames::CLAY || soil.mName == BlockNames::MOSS_BLOCK)
         return true;
     return IFeature::isSupportDirt(soil) && level.getLiquidInfo(position.x, position.y, position.z).water;
+}
+
+bool SmallDripleafBlock::canSurvive(Level &level, const Vector3i &position, const BlockState &state) const {
+    if (DoubleBlock::isUpperHalf(state))
+        return DoubleBlock::isComplete(level, position, state);
+    return canPlaceAt(level, position, PlacementOrientation::FACE_UP);
 }
 
 std::vector<BlockPlacementEntry> SmallDripleafBlock::getPlacementBlocks(Level &level, const Vector3i &position,

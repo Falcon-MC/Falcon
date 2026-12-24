@@ -10,5 +10,10 @@ public:
 
     static bool matches(const std::string &identifier);
 
+    // a coral fan put against the side of a block becomes its wall block
     BlockState applyPlacementOrientation(const BlockState &state, const BlockPlacementContext &context) const override;
+
+    bool canSurvive(Level &level, const Vector3i &position, const BlockState &state) const override;
+
+    std::string getResourceItem(const BlockState &state) const override;
 };

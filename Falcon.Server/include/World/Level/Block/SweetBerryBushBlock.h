@@ -8,6 +8,8 @@ public:
 
     static bool matches(const std::string &identifier);
 
+    bool canSurvive(Level &level, const Vector3i &position, const BlockState &state) const override;
+
     bool onInteract(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,
                     const BlockState &state) const override;
 
