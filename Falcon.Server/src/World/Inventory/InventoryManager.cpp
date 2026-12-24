@@ -1661,7 +1661,7 @@ VirtualContainerOpenResult InventoryManager::openVirtualContainer(
         return VirtualContainerOpenResult::PlayerSleeping;
     if (mPlayer->isSpectator())
         return VirtualContainerOpenResult::PlayerSpectating;
-    if (mPlayer->isAwaitingDimensionAck() || mPlayer->getPortalTicks() > 0)
+    if (mPlayer->isAwaitingDimensionAck() || (mPlayer->getPortalTicks() > 0 && mPlayer->getPortalCooldown() == 0))
         return VirtualContainerOpenResult::PlayerNotReady;
     if (mVirtualClosing || mHasPendingCloseWindow)
         return VirtualContainerOpenResult::PreviousScreenClosing;

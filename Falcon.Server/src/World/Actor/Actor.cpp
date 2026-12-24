@@ -458,6 +458,13 @@ bool Actor::takeStuckMultiplier(Vector3f &multiplier) {
     return true;
 }
 
+void Actor::tickOutsidePortal() {
+    if (getPortalTicks() > 0)
+        setPortalTicks(std::max(0, getPortalTicks() - 4));
+    if (getPortalCooldown() > 0)
+        setPortalCooldown(getPortalCooldown() - 1);
+}
+
 void Actor::teleport(const Vector3f &position) {
     setPosition(position);
     keepPreviousPosition();

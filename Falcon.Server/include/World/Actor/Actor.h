@@ -174,6 +174,18 @@ public:
         mPortalCooldown->mCooldown = ticks;
     }
 
+    void restartPortalCooldown() {
+        // the tick it starts in counts
+        mPortalCooldown->mCooldown = mPortalCooldown->mCooldownDuration - 1;
+    }
+
+    int32_t getPortalWaitTime() const {
+        return mPortalCooldown->mWaitTime;
+    }
+
+    // a tick outside any portal: the cooldown runs and the time spent in one goes four times faster than it came
+    void tickOutsidePortal();
+
     int64_t getLastPortalTick() const {
         return mLastPortalTick;
     }
@@ -183,11 +195,11 @@ public:
     }
 
     int32_t getPortalTicks() const {
-        return mPortalTicks;
+        return mPortalCooldown->mTimeInPortal;
     }
 
     void setPortalTicks(int32_t ticks) {
-        mPortalTicks = ticks;
+        mPortalCooldown->mTimeInPortal = ticks;
         if (ticks == 0)
             mPortalSearch.reset();
     }
@@ -618,6 +630,11 @@ protected:
 
     void setNominalSize(ActorSize size) const;
 
+    void _setPortalTimers(int32_t cooldownDuration, int32_t waitTime) {
+        mPortalCooldown->mCooldownDuration = cooldownDuration;
+        mPortalCooldown->mWaitTime = waitTime;
+    }
+
     void _clearSculkCatalystDeathMarker();
 
     MovementGameEventState mMovementGameEventState;
@@ -700,10 +717,9 @@ private:
     ActorUniqueIDComponent *mUniqueIdComponent;
     // absent until a size is stored or the actor enters a world
     mutable AABBShapeComponent *mShape = nullptr;
-    // a nether portal's destination being looked up; this and the contact ticks wait for the dimension work
+    // a nether portal's destination being looked up
     std::shared_ptr<NetherPortalSearch> mPortalSearch;
     int64_t mLastPortalTick = -1;
-    int32_t mPortalTicks = 0;
     // no game component holds these
     int64_t mFreezingBlockTick = -1;
     int mNoDamageTicks = 0;

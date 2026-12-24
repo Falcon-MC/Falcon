@@ -315,6 +315,7 @@ public:
 
     void setGameType(int32_t gameType) {
         mGameType = gameType;
+        _updatePortalTimers();
     }
 
     bool isSurvival() const {
@@ -1576,6 +1577,13 @@ private:
     bool mHasChunkPosition = false;
     SerializedSkin mSkin;
     std::vector<std::pair<int, std::shared_ptr<const SharedPacket>>> mListEntryPackets;
+    // a creative player crosses at once
+    void _updatePortalTimers() {
+        _setPortalTimers(PORTAL_COOLDOWN_TICKS, isCreative() ? 0 : PORTAL_WAIT_TICKS);
+    }
+
+    static constexpr int32_t PORTAL_COOLDOWN_TICKS = 10;
+    static constexpr int32_t PORTAL_WAIT_TICKS = 80;
     int32_t mGameType = 0;
     int64_t mLastActiveTick = 0;
     int64_t mLoggedInTick = 0;

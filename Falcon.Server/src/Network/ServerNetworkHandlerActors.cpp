@@ -1,4 +1,5 @@
 #include <cstring>
+#include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/ServerAnimations.h"
 #include "World/Actor/Definition/EntityEvents.h"
 
@@ -153,6 +154,17 @@ namespace {
         const float half = width * 0.5f + PROJECTILE_HIT_GROW;
         return AxisAlignedBB(position.x - half, position.y - PROJECTILE_HIT_GROW, position.z - half,
                              position.x + half, position.y + height + PROJECTILE_HIT_GROW, position.z + half);
+    }
+
+    // the ender dragon, the creaking of a heart, arrows, fireballs, fishing hooks
+    bool isDimensionBound(const ServerActor &actor) {
+        const char *const DIMENSION_BOUND = "minecraft:dimension_bound";
+        if (const auto *mob = dynamic_cast<const MobActor *>(&actor))
+            return mob->getComponent(DIMENSION_BOUND) != nullptr;
+
+        const json::Value *definition = EntityDefinitions::find(actor.getTypeId());
+        const json::Value *components = definition == nullptr ? nullptr : definition->get("components");
+        return components != nullptr && components->get(DIMENSION_BOUND) != nullptr;
     }
 
     EntityProperties buildActorProperties(ServerActor &actor) {
@@ -1320,11 +1332,7 @@ void ServerNetworkHandler::changeActorLevel(Actor &actor, Level &destination, co
     }
 
     ServerActor *traveller = dynamic_cast<ServerActor *>(&actor);
-    if (traveller == nullptr)
-        return;
-
-    const MobActor *mob = dynamic_cast<const MobActor *>(traveller);
-    if (mob != nullptr && mob->getComponent("minecraft:dimension_bound") != nullptr)
+    if (traveller == nullptr || isDimensionBound(*traveller))
         return;
 
     // a copy: the caller can pass the actor's own position, which a world change moves
