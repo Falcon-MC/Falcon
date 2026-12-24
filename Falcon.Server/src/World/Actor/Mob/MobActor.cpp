@@ -1380,6 +1380,8 @@ PhysicsComponent MobActor::getPhysics() const {
 }
 
 bool MobActor::hasGravity() const {
+    if (getNavigation().suspendsGravity())
+        return false;
     const DefinitionPhysics &definition = _getDefinitionPhysics();
     // the game's fish declare no gravity either, yet fall and flop out of the water
     return definition.mHasGravity || (definition.mSwims && !definition.mWalks);
