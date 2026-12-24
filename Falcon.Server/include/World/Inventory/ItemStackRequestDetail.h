@@ -35,6 +35,7 @@ namespace ItemStackRequests {
         int32_t mId = 0;
         ContainerSlotType mOwnerContainer = ContainerSlotType::Unknown;
         int mOwnerSlot = 0;
+        int mWeightLimit = 0;
         std::vector<ItemStack> mContents;
     };
 

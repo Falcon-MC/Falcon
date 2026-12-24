@@ -36,6 +36,7 @@ namespace {
                 {"minecraft:poplar_hanging_sign", 16},
                 {"minecraft:poplar_sign", 16},
                 {"minecraft:sparkler", 1},
+                {"minecraft:straw_bed", 16},
         };
 
         for (const StackLimit &limit: limits) {

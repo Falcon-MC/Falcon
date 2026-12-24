@@ -194,6 +194,12 @@ const ItemNetworkIdEntry *ItemNetworkIdTable::find(const std::string &identifier
     return it->second;
 }
 
+const Tag *ItemNetworkIdTable::findComponent(const std::string &identifier, const char *name) {
+    const ItemNetworkIdEntry *entry = find(identifier);
+    const Tag *components = entry == nullptr ? nullptr : entry->mComponents.get(TAG_COMPONENTS);
+    return components == nullptr ? nullptr : components->get(name);
+}
+
 std::string ItemNetworkIdTable::getVariantBase(const std::string &identifier) {
     for (const char *suffix: VARIANT_SUFFIXES) {
         const std::string ending(suffix);

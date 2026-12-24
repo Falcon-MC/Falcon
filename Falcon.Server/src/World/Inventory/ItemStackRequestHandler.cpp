@@ -132,6 +132,7 @@ namespace ItemStackRequests {
         view->mId = bundleId;
         view->mOwnerContainer = ownerContainer;
         view->mOwnerSlot = ownerSlot;
+        view->mWeightLimit = BundleInventory::getWeightLimit(*owner);
         view->mContents = BundleInventory::readContents(*owner, *context.mCodecContext);
         context.mBundles.push_back(std::move(view));
         return context.mBundles.back().get();
@@ -297,8 +298,8 @@ namespace ItemStackRequests {
         containers.push_back(created);
     }
 
-    bool acceptsBundleWeight(RequestContext &context, const std::vector<ItemStack> &projected) {
-        return BundleInventory::getTotalWeight(projected, *context.mCodecContext) <= BundleInventory::MAX_FILL;
+    bool acceptsBundleWeight(RequestContext &context, const BundleView &view, const std::vector<ItemStack> &projected) {
+        return BundleInventory::getTotalWeight(projected, *context.mCodecContext) <= view.mWeightLimit;
     }
 
     bool checkBundleCapacity(PlayerInventory &inventory, RequestContext &context, const FullContainerName &destination,
@@ -332,7 +333,7 @@ namespace ItemStackRequests {
             target.mCount += count;
         }
 
-        return acceptsBundleWeight(context, projected);
+        return acceptsBundleWeight(context, *view, projected);
     }
 
     bool checkBundleSwap(PlayerInventory &inventory, RequestContext &context, const FullContainerName &destination,
@@ -359,7 +360,7 @@ namespace ItemStackRequests {
 
         std::vector<ItemStack> projected = view->mContents;
         projected[(size_t) slot] = incoming;
-        return acceptsBundleWeight(context, projected);
+        return acceptsBundleWeight(context, *view, projected);
     }
 
     bool matchesSmithingIngredient(const ItemStack &item, const RecipeIngredientEntry &ingredient);
