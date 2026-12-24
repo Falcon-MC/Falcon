@@ -55,8 +55,10 @@
 #include "Protocol/Packets/ActorEventPacket.h"
 #include "Protocol/Packets/AnimatePacket.h"
 #include "Protocol/Types/StartGameTypes.h"
+#include "World/Item/BucketItem.h"
 #include "World/Item/CraftingRecipeTable.h"
 #include "World/Item/ItemProperties.h"
+#include "World/Item/MobBucket.h"
 #include "World/Item/SpawnEggItem.h"
 
 #include <entt/entity/handle.hpp>
@@ -1933,7 +1935,7 @@ void MobActor::playDefinitionSounds(ServerNetworkHandler &owner, const json::Val
 bool MobActor::onInteract(ServerNetworkHandler &owner, ServerPlayer &player) {
     const ItemStack held = player.getInventory().getItemInHand();
     if (_tryDye(owner, player, held) || _tryTieLeads(owner, player) || _tryInteract(owner, player)
-        || _tryTame(owner, player, held))
+        || _tryBucket(owner, player, held) || _tryTame(owner, player, held))
         return true;
 
     bool used = false;
@@ -2395,14 +2397,8 @@ bool MobActor::_tryInteract(ServerNetworkHandler &owner, ServerPlayer &player) {
         if (particle != nullptr)
             _emitInteractParticle(owner, player, *particle, clicked);
 
-        // the player's client does not know the interaction: it is told to swing too
-        if (flagIn(*interaction, "swing")) {
-            AnimatePacket swing;
-            swing.mAction = AnimatePacket::Action::SwingArm;
-            swing.mRuntimeActorId = player.getRuntimeId();
-            swing.mData = 0.0f;
-            owner.sendToActorViewers(player, swing, true);
-        }
+        if (flagIn(*interaction, "swing"))
+            _swingArm(owner, player);
 
         const json::Value *sound = interaction->get("play_sounds");
         if (sound != nullptr && sound->isString())
@@ -2620,6 +2616,41 @@ void MobActor::_givePlayerItem(ServerNetworkHandler &owner, ServerPlayer &player
 
     owner.dropItem(owner.getLevelFor(player), player.getPosition(), item, ItemActorHandler::randomDropMotion(),
                    ItemActorHandler::DROP_PICKUP_DELAY);
+}
+
+void MobActor::_swingArm(ServerNetworkHandler &owner, const ServerPlayer &player) {
+    AnimatePacket swing;
+    swing.mAction = AnimatePacket::Action::SwingArm;
+    swing.mRuntimeActorId = player.getRuntimeId();
+    swing.mData = 0.0f;
+    owner.sendToActorViewers(player, swing, true);
+}
+
+// an empty bucket catches a fish as well as one full of water
+bool MobActor::_tryBucket(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &held) {
+    const BucketItem::Content content = BucketItem::getContent(held);
+    if ((content != BucketItem::Content::Empty && content != BucketItem::Content::Water) || MobBucket::holdsMob(held)
+        || !isAlive())
+        return false;
+
+    const ItemStack bucket = MobBucket::fill(owner, *this);
+    if (bucket.isAir())
+        return false;
+
+    PlayerInventory &inventory = player.getInventory();
+    if (held.mCount <= 1) {
+        inventory.setItemInHand(bucket);
+    } else {
+        ItemStack rest = held;
+        --rest.mCount;
+        inventory.setItemInHand(std::move(rest));
+        _givePlayerItem(owner, player, bucket);
+    }
+    player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, inventory.getSelectedSlot());
+    owner.playLevelSound(owner.getLevelFor(*this), MobBucket::FILL_SOUND, getPosition(), getIdentifier());
+    _swingArm(owner, player);
+    despawn();
+    return true;
 }
 
 void MobActor::_eatFromHand(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &held,

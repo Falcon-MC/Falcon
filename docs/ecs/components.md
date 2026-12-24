@@ -800,7 +800,7 @@ Nothing in Falcon yet:
   - `BehaviorComponent`: `minecraft:behavior` trees [N]. To create.
   - `BlockBreakSensorComponent`: `minecraft:block_sensor` [J]. To create.
   - `BribeableComponent`: `minecraft:bribeable`: the ticks a bribed mob refuses another bribe [C]. `BribeableComponent` (`mBribeTicks`), present while they run. Same name.
-  - `BucketableComponent`: flag: a bucket catches the mob [C]. the definition says it; `minecraft:bucketable` is in no vanilla definition. Not needed: the buckets ask the class.
+  - `BucketableComponent`: flag: a bucket catches the mob [C]. `MobBucket` lists the six mobs and their buckets. Not needed: an empty flag, `MobActor::_tryBucket` asks `MobBucket`.
   - `CanJoinRaidComponent`: can join a raid [N]. To create.
   - `CanSeeInvisibleFlagComponent`: flag: sees invisible actors [N]. To create.
   - `DanceComponent`: dancing to a jukebox [N]. To create.

@@ -993,6 +993,8 @@ private:
 
     void _setFlag(ServerNetworkHandler &owner, ActorFlag flag, bool value);
 
+    bool _tryBucket(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &held);
+
     bool _tryTame(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &held);
 
     // the held item used up and eaten, with the result_item of its entry in items given back
@@ -1064,6 +1066,9 @@ private:
     void _spawnLoot(ServerNetworkHandler &owner, Level &level, const std::string &path, float yOffset);
 
     void _givePlayerItem(ServerNetworkHandler &owner, ServerPlayer &player, ItemStack item);
+
+    // for the viewers and the player: its client does not know that the click did something
+    static void _swingArm(ServerNetworkHandler &owner, const ServerPlayer &player);
 
     // held: what the player clicked with, before the interaction used it up
     void _emitInteractParticle(ServerNetworkHandler &owner, const ServerPlayer &player, const json::Value &particle,
