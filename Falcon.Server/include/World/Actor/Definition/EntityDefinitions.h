@@ -35,7 +35,7 @@ public:
         Ageable, Breedable, IsBaby, LookedAt, Variant, MarkVariant, SkinId, SpawnEntity,
         Rideable, EffectAura, Teleport, Heartbeat, AmbientSoundInterval, BandwidthOptimization,
         ItemControllable, InputGroundControlled, FreeCameraControlled, UnderwaterMovement,
-        FlyingSpeed, ControlledByPlayer, CanPowerJump, DashAction, OnEquipmentChanged, Trail, Scale, Count
+        FlyingSpeed, ControlledByPlayer, CanPowerJump, DashAction, OnEquipmentChanged, Trail, Scale, Despawn, Count
     };
 
     struct NumericValue {
@@ -352,6 +352,21 @@ public:
         int32_t mIntervalTicks = 160;
     };
 
+    struct Despawn {
+        // decides alone when there is one
+        std::shared_ptr<const EntityFilter::Group> mFilter;
+        int32_t mInactivityTicks = 600;
+        int32_t mRandomChance = 800;
+        float mMinimumDistance = 32.0f;
+        float mMaximumDistance = 128.0f;
+        bool mFromInactivity = true;
+        bool mFromChance = true;
+        bool mFromSimulationEdge = true;
+        bool mFromDistance = false;
+        // the actors it holds on a lead leave with it
+        bool mRemovesChildren = false;
+    };
+
     struct BandwidthSettings {
         struct Rule {
             BandwidthOptimization::Values mValues;
@@ -396,7 +411,7 @@ public:
                      std::shared_ptr<const PushableByEntityPresets>, VariantValue, SpawnEntity,
                      std::shared_ptr<const Rideable>, EffectAura, Teleport, Heartbeat, AmbientSoundInterval,
                      BandwidthSettings, ItemControllable, FreeCameraControl, ControlledByPlayer, DashAction,
-                     OnEquipmentChanged, std::shared_ptr<const Trail>> mFields;
+                     OnEquipmentChanged, std::shared_ptr<const Trail>, Despawn> mFields;
     };
 
     using ComponentGroup = std::vector<Component>;

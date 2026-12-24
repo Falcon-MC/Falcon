@@ -234,7 +234,12 @@ namespace {
     const int32_t MAX_TRUSTED_PLAYERS = 64;
     // bounds the slots a pack lists
     const int32_t MAX_EQUIPPABLE_SLOTS = 64;
-    const float INACTIVITY_PLAYER_RANGE_SQUARED = 32.0f * 32.0f;
+    // a monster brighter than this at its eyes idles faster, by that much more a tick
+    const float IDLE_BRIGHTNESS = 0.5f;
+    const int32_t BRIGHT_IDLE_TICKS = 2;
+    // a simulation of that many chunks or less: whoever is that far from every player despawns
+    const int32_t SHORT_SIMULATION_CHUNKS = 4;
+    const float SHORT_SIMULATION_REACH = 44.0f;
     // a definition with several keeps the first in the game's order
     constexpr ComponentId MOVEMENT_COMPONENTS[] = {ComponentId::MovementBasic, ComponentId::MovementGeneric,
                                                    ComponentId::MovementSway, ComponentId::MovementSkip,
@@ -413,6 +418,7 @@ MobActor::MobActor(uint64_t runtimeId, const std::string &identifier)
     mSitComponent = &entity.emplace<SitComponent>();
     mMountTamingComponent = &entity.emplace<MountTamingComponent>();
     mBreathing = &entity.emplace<BreathableComponent>();
+    mNoActionTime = &entity.emplace<NoActionTimeComponent>();
     _emplaceBodyRotationComponent();
     _addKind<MobFlagComponent>();
 }
@@ -460,7 +466,8 @@ void MobActor::tick(ServerNetworkHandler &owner) {
     if (mTransformed)
         return;
 
-    if (_tickInstantDespawn(owner))
+    _tickNoActionTime(owner);
+    if (_tickInstantDespawn(owner) || _tickDespawn(owner))
         return;
 
     const bool aiEnabled = owner.isMobAiEnabled();
@@ -738,7 +745,6 @@ void MobActor::_tickSensors(ServerNetworkHandler &owner) {
     _tickEntitySensor(owner);
     _tickTargetNearbySensor(owner);
     _tickHurtOnCondition(owner);
-    _tickInactivity(owner);
 
     if (const auto *sensor = _fields<EntityDefinitions::EnvironmentSensor>(ComponentId::EnvironmentSensor))
         EntityEvents::fireSensor(owner, *this, *sensor);
@@ -888,30 +894,85 @@ void MobActor::_tickHurtOnCondition(ServerNetworkHandler &owner) {
     }
 }
 
-// ticks without a nearby player or recent damage: what the inactivity_timer despawn filter measures
-void MobActor::_tickInactivity(ServerNetworkHandler &owner) {
-    if (owner.getCurrentTick() - mLastHurtTick <= 1) {
-        mInactivityTicks = 0;
-        return;
-    }
+void MobActor::_tickNoActionTime(ServerNetworkHandler &owner) {
+    ++mNoActionTime->mTicks;
+    if (idlesFasterInLight() && getBrightness(owner.getLevelFor(*this)) > IDLE_BRIGHTNESS)
+        mNoActionTime->mTicks += BRIGHT_IDLE_TICKS;
+}
 
-    const Vector3f position = getPosition();
-    bool watched = false;
-    owner.forEachPlayerNear(position, std::sqrt(INACTIVITY_PLAYER_RANGE_SQUARED), [&](const ServerPlayer &player) {
-        if (watched || !player.isSpawned() || !player.sharesLevelWith(*this))
-            return;
+bool MobActor::_tickDespawn(ServerNetworkHandler &owner) {
+    const auto *despawn = _fields<EntityDefinitions::Despawn>(ComponentId::Despawn);
+    if (despawn == nullptr || !_shouldDespawn(owner, *despawn))
+        return false;
 
-        const Vector3f other = player.getPosition();
-        const float dx = other.x - position.x;
-        const float dy = other.y - position.y;
-        const float dz = other.z - position.z;
-        watched = dx * dx + dy * dy + dz * dz <= INACTIVITY_PLAYER_RANGE_SQUARED;
-    });
-    if (watched) {
-        mInactivityTicks = 0;
-        return;
+    mDespawned = true;
+    if (!despawn->mRemovesChildren)
+        return true;
+
+    for (const auto &entry: owner.getActorMap()) {
+        auto *child = dynamic_cast<MobActor *>(entry.second.get());
+        if (child != nullptr && child->getLeash().getHolderId() == getUniqueId() && child->sharesLevelWith(*this))
+            child->despawn();
     }
-    mInactivityTicks++;
+    return true;
+}
+
+// the odds of a mob left alone come first, then how far the players are
+bool MobActor::_shouldDespawn(ServerNetworkHandler &owner, const EntityDefinitions::Despawn &despawn) {
+    if (despawn.mFilter == nullptr && isPersistent())
+        return false;
+
+    std::optional<float> nearest;
+    for (const auto &entry: owner.getPlayers()) {
+        const ServerPlayer &player = entry.second;
+        if (!player.isSpawned() || player.isDead() || player.isSpectator() || !player.sharesLevelWith(*this))
+            continue;
+        const float distance = distanceSquaredTo(player);
+        nearest = nearest.has_value() ? std::min(*nearest, distance) : distance;
+    }
+    // nobody in the dimension: nothing goes
+    if (!nearest.has_value())
+        return false;
+    if (despawn.mFilter != nullptr)
+        return EntityFilter::test(*despawn.mFilter, owner, *this);
+    if (!despawn.mFromInactivity && !despawn.mFromChance && !despawn.mFromDistance && !despawn.mFromSimulationEdge)
+        return true;
+
+    bool leaves = despawn.mFromInactivity || despawn.mFromChance || despawn.mFromDistance;
+    if (despawn.mFromInactivity && mNoActionTime->mTicks < despawn.mInactivityTicks)
+        leaves = false;
+    if (leaves && despawn.mFromChance && randomRange(0, despawn.mRandomChance - 1) != 0)
+        leaves = false;
+    if (despawn.mFromDistance && *nearest < despawn.mMinimumDistance * despawn.mMinimumDistance) {
+        mNoActionTime->mTicks = 0;
+        return false;
+    }
+    if (leaves)
+        return true;
+    if (!despawn.mFromDistance && !despawn.mFromSimulationEdge)
+        return false;
+
+    // the simulation reaches further than that around a player, on every side
+    const float reach = std::min(SHORT_SIMULATION_REACH, despawn.mMaximumDistance);
+    if (*nearest < reach * reach)
+        return false;
+    if (despawn.mFromDistance && *nearest >= despawn.mMaximumDistance * despawn.mMaximumDistance)
+        return true;
+    if (owner.getProperties().getTickDistance() <= SHORT_SIMULATION_CHUNKS)
+        return true;
+    if (!despawn.mFromSimulationEdge)
+        return false;
+
+    const Level &level = owner.getLevelFor(*this);
+    const int32_t chunkX = (int32_t) std::floor(getPosition().x) >> 4;
+    const int32_t chunkZ = (int32_t) std::floor(getPosition().z) >> 4;
+    for (int32_t dx = -1; dx <= 1; ++dx) {
+        for (int32_t dz = -1; dz <= 1; ++dz) {
+            if (!level.isColumnActive(chunkX + dx, chunkZ + dz))
+                return true;
+        }
+    }
+    return false;
 }
 
 float MobActor::getMaxTurn() const {
@@ -1156,6 +1217,7 @@ void MobActor::_copyComponentsTo(entt::handle destination) const {
     destination.emplace<SitComponent>(*mSitComponent);
     destination.emplace<MountTamingComponent>(*mMountTamingComponent);
     destination.emplace<BreathableComponent>(*mBreathing);
+    destination.emplace<NoActionTimeComponent>(*mNoActionTime);
     destination.emplace<MobDefinitionComponent>(source.get<MobDefinitionComponent>());
     if (const auto *selector = source.try_get<GoalSelectorComponent>())
         destination.emplace<GoalSelectorComponent>(*selector);
@@ -1214,6 +1276,7 @@ void MobActor::_bindComponents() noexcept {
     mSitComponent = &entity.get<SitComponent>();
     mMountTamingComponent = &entity.get<MountTamingComponent>();
     mBreathing = &entity.get<BreathableComponent>();
+    mNoActionTime = &entity.get<NoActionTimeComponent>();
     mEquipment = &entity.get<ActorEquipmentComponent>();
     mNavigation = &entity.get<NavigationComponent>();
     mMoveControl = &entity.get<MoveControlComponent>();
@@ -3777,6 +3840,7 @@ void MobActor::loadNbt(const Tag &data) {
 
 void MobActor::onDamaged(ServerNetworkHandler &owner, Actor *attacker) {
     mLastHurtTick = owner.getCurrentTick();
+    mNoActionTime->mTicks = 0;
     mLastHurtBy = attacker != nullptr && attacker != this ? attacker->getRuntimeId() : 0;
     mHurtCount++;
     mAdmiration.abort(owner, *this);

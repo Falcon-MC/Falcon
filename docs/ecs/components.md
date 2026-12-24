@@ -676,7 +676,7 @@ Matches Falcon state:
 | `BreakDoorAnnotationComponent` | ai | `minecraft:annotation.break_door` [J] | door goals | to create |
 | `BreedableComponent` | ai | `minecraft:breedable`: the love time, the cooldown, the cooldown a breeding sets, the player who fed it [C] | `BreedableComponent` (`mLoveTicks`, `mBreedCooldown`, `mLoveCause`); the cooldown to set is read in the definition | same name |
 | `CelebrateHuntComponent` | ai | `minecraft:celebrate_hunt` [J] | `MobActor::mCelebrationTicks`, `mCelebrationSoundTicks` | to create |
-| `DespawnComponent` | ai | `minecraft:despawn` [J] | `ServerActor::mFarFromPlayerTicks`, `MobActor::mInactivityTicks` | to create |
+| `DespawnComponent` | ai | flag: `minecraft:despawn` is active [C] | read in the definition by `MobActor::_shouldDespawn` | not needed: an empty flag of the definition |
 | `DwellerComponent` | ai | `minecraft:dweller` [J] | `MobActor::mDweller` (`MobDweller`) | replace `MobDweller` |
 | `EconomyTradeableComponent` | ai | `minecraft:economy_trade_table` [J] | `MobActor::mEconomy` (`MobEconomy`) | replace `MobEconomy` |
 | `EntitySensorComponent` | ai | `minecraft:entity_sensor` [J] | `MobSensorStateComponent::mEntityCooldowns`, `mTargetOutsideRange`, `mTargetSeenInsideRange` | rename from `MobSensorStateComponent` |
@@ -690,7 +690,7 @@ Matches Falcon state:
 | `IsPanickingFlagComponent` | ai | flag: panicking [N] | `MobActor::mPanicking` | to create |
 | `LegacyTradeableComponent` | ai | `minecraft:trade_table` [J] | trade code (Trade) | to create |
 | `LookedAtComponent` | ai | `minecraft:looked_at` [J] | `MobSensorStateComponent::mLookedAt` | split from `MobSensorStateComponent` |
-| `NoActionTimeComponent` | ai | ticks without action [N] | `MobActor::mInactivityTicks` | to create |
+| `NoActionTimeComponent` | ai | the ticks since something hurt the mob or a player came within its despawn distance; a monster in the light counts three a tick [C] | `NoActionTimeComponent` (`mTicks`) | same name |
 | `NpcComponent` | ai | `minecraft:npc` [J] | NPC dialogue code | to create |
 | `OpenDoorAnnotationComponent` | ai | `minecraft:annotation.open_door` [J] | door goals | to create |
 | `PersistentComponent` | ai | `minecraft:persistent` [J] | `ServerActor::mPersistent` | to create |

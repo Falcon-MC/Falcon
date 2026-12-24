@@ -51,7 +51,7 @@ namespace {
                                       "minecraft:underwater_movement", "minecraft:flying_speed",
                                       "minecraft:behavior.controlled_by_player", "minecraft:can_power_jump",
                                       "minecraft:dash_action", "minecraft:on_equipment_changed",
-                                      "minecraft:trail", "minecraft:scale"};
+                                      "minecraft:trail", "minecraft:scale", "minecraft:despawn"};
     static_assert(BUILTIN_NAMES.size() == (size_t) ComponentId::Count);
 
     struct ComponentIds {
@@ -451,6 +451,25 @@ namespace {
         return trail;
     }
 
+    EntityDefinitions::Despawn compileDespawn(const json::Value &data) {
+        constexpr int32_t TICKS_PER_SECOND = 20;
+        EntityDefinitions::Despawn despawn;
+        despawn.mFilter = EntityFilter::compile(data.get("filters"));
+        despawn.mFromInactivity = boolean(data.get("despawn_from_inactivity"), true);
+        despawn.mFromChance = boolean(data.get("despawn_from_chance"), true);
+        despawn.mFromSimulationEdge = boolean(data.get("despawn_from_simulation_edge"), true);
+        despawn.mRemovesChildren = boolean(data.get("remove_child_entities"), false);
+        const int32_t seconds = truncatedCount(data.get("min_range_inactivity_timer"), 30);
+        despawn.mInactivityTicks = std::clamp(seconds, 0, INT32_MAX / TICKS_PER_SECOND) * TICKS_PER_SECOND;
+        despawn.mRandomChance = std::max(0, truncatedCount(data.get("min_range_random_chance"), 800));
+        if (const auto *distance = data.get("despawn_from_distance")) {
+            despawn.mFromDistance = true;
+            despawn.mMinimumDistance = (float) truncatedCount(distance->get("min_distance"), 32);
+            despawn.mMaximumDistance = (float) truncatedCount(distance->get("max_distance"), 128);
+        }
+        return despawn;
+    }
+
     std::shared_ptr<const EntityDefinitions::Rideable> compileRideable(const json::Value &data) {
         auto rideable = std::make_shared<EntityDefinitions::Rideable>();
         if (const auto *mode = data.get("dismount_mode"))
@@ -578,6 +597,9 @@ namespace {
                 break;
             case ComponentId::Trail:
                 result.mFields = compileTrail(data);
+                break;
+            case ComponentId::Despawn:
+                result.mFields = compileDespawn(data);
                 break;
             case ComponentId::OnEquipmentChanged: {
                 auto &events = result.mFields.emplace<EntityDefinitions::OnEquipmentChanged>();

@@ -14,6 +14,7 @@
 #include "World/Actor/Component/MoveControlComponent.h"
 #include "World/Actor/Component/MovementSpeedComponent.h"
 #include "World/Actor/Component/NavigationComponent.h"
+#include "World/Actor/Component/NoActionTimeComponent.h"
 #include "World/Actor/Component/OffsetsComponent.h"
 #include "World/Actor/Component/SchedulerComponent.h"
 #include "World/Actor/Component/TeleportComponent.h"
@@ -110,6 +111,11 @@ public:
 
     virtual bool preventsSleep() const {
         return false;
+    }
+
+    // a monster in a bright place counts as left alone three times faster
+    virtual bool idlesFasterInLight() const {
+        return getCategory() == ActorCategory::Hostile;
     }
 
     // a zombie villager: its cure lowers the prices of the villager it becomes and of the villagers around
@@ -577,7 +583,7 @@ public:
     }
 
     int32_t getInactivityTicks() const {
-        return mInactivityTicks;
+        return mNoActionTime->mTicks;
     }
 
     ServerPlayer *getOwner(ServerNetworkHandler &owner) const;
@@ -676,6 +682,10 @@ public:
     }
 
     ActorLeash &getLeash() {
+        return mLeash;
+    }
+
+    const ActorLeash &getLeash() const {
         return mLeash;
     }
 
@@ -978,7 +988,12 @@ private:
 
     void _tickHurtOnCondition(ServerNetworkHandler &owner);
 
-    void _tickInactivity(ServerNetworkHandler &owner);
+    void _tickNoActionTime(ServerNetworkHandler &owner);
+
+    // true when minecraft:despawn took the mob away
+    bool _tickDespawn(ServerNetworkHandler &owner);
+
+    bool _shouldDespawn(ServerNetworkHandler &owner, const EntityDefinitions::Despawn &despawn);
 
     int32_t _countSensedEntities(ServerNetworkHandler &owner, const EntityDefinitions::EntitySensor &sensor,
                                  const EntityDefinitions::EntitySensor::Subsensor &subsensor);
@@ -1233,7 +1248,7 @@ private:
     BreathableComponent *mBreathing = nullptr;
     bool mPanicking = false;
     bool mAvoidingMobs = false;
-    int32_t mInactivityTicks = 0;
+    NoActionTimeComponent *mNoActionTime = nullptr;
     const json::Value *mCelebrationComponent = nullptr;
     mutable DefinitionPhysics mDefinitionPhysics;
     mutable bool mDefinitionPhysicsStale = true;

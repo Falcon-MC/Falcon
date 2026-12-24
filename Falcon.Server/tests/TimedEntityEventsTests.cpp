@@ -222,6 +222,21 @@ namespace {
                 }
             }
         })";
+        std::ofstream(directory / "entities" / "despawn.json") << R"({
+            "minecraft:entity": {
+                "description": {"identifier": "test:despawn"},
+                "components": {"minecraft:despawn": {
+                    "despawn_from_distance": {"min_distance": 8, "max_distance": 20},
+                    "despawn_from_chance": false,
+                    "min_range_inactivity_timer": 1
+                }},
+                "component_groups": {
+                    "filtered": {"minecraft:despawn": {
+                        "filters": {"test": "distance_to_nearest_player", "operator": ">", "value": 10}
+                    }}
+                }
+            }
+        })";
         BehaviorPack pack;
         pack.mPath = directory.string();
         EntityDefinitions::loadPacks({pack});
@@ -518,6 +533,45 @@ namespace {
         expectDwell(2);
     }
 
+    void despawnFollowsTheDefinition() {
+        Arena arena;
+        const Vector3f origin(0.5f, 100.0f, 0.5f);
+        const NetworkIdentifier id("despawn-player", 720);
+        auto &player = arena.mOwner.getPlayers().try_emplace(id, id, 720).first->second;
+        player.moveToLevel(arena.mLevel);
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.setGameType((int32_t) GameType::Survival);
+        const auto wait = [&](CowActor &cow, float distance, int32_t ticks) {
+            player.setPosition(Vector3f(origin.x + distance, origin.y, origin.z));
+            for (int32_t tick = 0; tick < ticks && !cow.isExpired(); ++tick) {
+                cow.setPosition(origin);
+                arena.advance(cow, 1);
+            }
+            return cow.isExpired();
+        };
+
+        CowActor idle(501, "test:despawn");
+        idle.moveToLevel(arena.mLevel);
+        idle.setPersistent(false);
+        require(!wait(idle, 5.0f, 40) && idle.getInactivityTicks() == 0, "a mob near a player went or grew idle");
+        require(!wait(idle, 15.0f, 19), "a mob went before its inactivity timer");
+        require(wait(idle, 15.0f, 1), "an idle mob away from the player stayed");
+
+        CowActor distant(502, "test:despawn");
+        distant.moveToLevel(arena.mLevel);
+        require(!wait(distant, 25.0f, 30), "a persistent mob went");
+        distant.setPersistent(false);
+        require(wait(distant, 25.0f, 1), "a mob past the maximum distance stayed");
+
+        // the filters alone decide, a persistent mob included
+        CowActor filtered(503, "test:despawn");
+        filtered.moveToLevel(arena.mLevel);
+        filtered.addComponentGroup("filtered");
+        require(!wait(filtered, 5.0f, 30), "a mob went against its filters");
+        require(wait(filtered, 11.0f, 1), "a mob whose filters hold stayed");
+    }
+
     void effectAuraDeadlineFollowsTheActor() {
         Arena arena;
         auto &owner = arena.mOwner;
@@ -668,6 +722,7 @@ int main() {
         transferAndOrder();
         sensorTransferAndOrder();
         lookedAtDwellFollowsTheActor();
+        despawnFollowsTheDefinition();
         effectAuraDeadlineFollowsTheActor();
         cooldownTransferAndGroupReplacement();
         cooldownDefaultsAndPhaseOrder();

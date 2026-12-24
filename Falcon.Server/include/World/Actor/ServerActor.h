@@ -503,14 +503,6 @@ public:
         mRemoved = removed;
     }
 
-    int32_t getFarFromPlayerTicks() const {
-        return mFarFromPlayerTicks;
-    }
-
-    void setFarFromPlayerTicks(int32_t ticks) {
-        mFarFromPlayerTicks = ticks;
-    }
-
     std::vector<int64_t> &getPendingPassengers() {
         return mPendingPassengers;
     }
@@ -603,7 +595,6 @@ private:
     std::string mNameTag;
     bool mPersistent = true;
     bool mRemoved = false;
-    int32_t mFarFromPlayerTicks = 0;
     std::vector<int64_t> mPendingPassengers;
     // the hit being dealt while kill() runs from hurt(): the death event reports its cause
     const ActorDamageSource *mFatalSource = nullptr;

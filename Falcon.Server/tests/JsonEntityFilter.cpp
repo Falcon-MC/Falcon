@@ -974,7 +974,20 @@ bool JsonEntityFilter::_testSingle(const json::Value &filter, ServerNetworkHandl
                             value, op);
     }
 
-    if (test == "has_trade_supply" || test == "trusts" || test == "is_leashed_to")
+    if (test == "has_trade_supply") {
+        const MobActor *mob = dynamic_cast<const MobActor *>(target);
+        return applyBoolean(mob != nullptr && mob->getEconomy().hasSupply(*mob), value, op);
+    }
+
+    if (test == "is_leashed_to") {
+        const auto holds = [](const Actor &holder, const Actor &actor) {
+            const MobActor *mob = dynamic_cast<const MobActor *>(&actor);
+            return mob != nullptr && mob->getLeash().isLeashed() && mob->getLeash().getHolderId() == holder.getUniqueId();
+        };
+        return applyBoolean(holds(*target, self) || holds(self, *target), value, op);
+    }
+
+    if (test == "trusts")
         return applyBoolean(false, value, op);
 
     return false;
