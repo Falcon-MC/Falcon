@@ -24,6 +24,8 @@ public:
 
     bool setFromString(const std::string &name, const std::string &value);
 
+    void copyRule(const GameRules &source, const std::string &name);
+
     const Rule *find(const std::string &name) const;
 
     const std::vector<Rule> &getRules() const {
