@@ -4,6 +4,7 @@
 #include "World/Actor/Movement/MobTravelSystem.h"
 #include "World/Item/EnchantmentData.h"
 #include "World/Item/ItemEnchantments.h"
+#include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
@@ -193,6 +194,31 @@ namespace {
         require(horse.getPosition().y < 66.0f, "a rearing horse hung in the air");
     }
 
+    void stepsLowerFromHoney() {
+        Arena arena;
+        MobActor &camel = arena.standing("minecraft:camel");
+        camel.tick(arena.mOwner);
+        approx(camel.getPhysics().mStepHeight, 1.5625f, "the step of a camel on stone");
+        arena.fill(63, 63, "minecraft:honey_block");
+        camel.setPosition(Vector3f(0.5f, 64.0f, 0.5f));
+        camel.setOnGround(true);
+        camel.tick(arena.mOwner);
+        approx(camel.getPhysics().mStepHeight, 0.5625f, "the step of a camel on honey");
+    }
+
+    void tellsItsStepsToFarViewers() {
+        Arena arena;
+        MobActor &cow = arena.standing("minecraft:cow");
+        arena.mLevel.setBlockState(0, 64, 1,
+                                   VanillaBlocks::fromIdentifier("minecraft:smooth_stone_slab")->toBlockState());
+        cow.markMovementSynced();
+        cow.setMotion(Vector3f(0.0f, 0.0f, 0.3f));
+        cow.tickMovement(arena.mOwner);
+        require(cow.getPosition().y > 64.4f && cow.hasAutoStepped(), "a step climbed was not noted");
+        cow.markMovementSynced();
+        require(!cow.hasAutoStepped(), "a step stayed noted once its move was sent");
+    }
+
     int32_t squishOf(ServerActor &actor) {
         EntityDataMap changes;
         actor.takeChangedData(changes);
@@ -248,6 +274,8 @@ int main() {
         bouncesOnSlime();
         readsTheEnchantmentsOfItsBoots();
         holdsARearingHorse();
+        stepsLowerFromHoney();
+        tellsItsStepsToFarViewers();
         tellsWhenASlimeHops();
         sinksAndFloatsInWater();
     } catch (const std::exception &error) {

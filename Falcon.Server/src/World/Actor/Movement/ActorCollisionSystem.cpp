@@ -32,6 +32,7 @@ ActorMoveResult ActorCollisionSystem::move(Level &level, AxisAlignedBB &box, con
         if (steppedDistance > flatDistance) {
             box = steppedBox;
             moved = Vector3f(stepped.x, stepped.y + settle.y, stepped.z);
+            result.mStepped = true;
         } else {
             box = flat;
             moved = flatMoved;

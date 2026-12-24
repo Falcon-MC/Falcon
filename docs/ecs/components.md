@@ -484,7 +484,7 @@ Matches Falcon state:
 | `ApplyGravityComponent` | travel | gravity applies [N] | `PhysicsComponent::mHasGravity` (Falcon's, built by `getPhysics`) | to create |
 | `ApplyRestitutionComponent` | travel | the velocity a collision hands back this tick: bounciness, slime and beds [C] | `RestitutionSystem`, `ActorMovementSystem::_bounce` | not needed: worked out and added in the same function |
 | `AutoClimbTravelFlagComponent` | travel | climbing a ladder or scaffolding this tick [N] | `PlayerMovementRegistry` pool (`scaffoldDescend`, climbing) | same name, not in the registry |
-| `AutoStepRequestFlagComponent` | travel | per tick: a step up is asked; removed at the end of the tick [C] | step logic of `BlockCollisionEngine` | to create |
+| `AutoStepRequestFlagComponent` | travel | per tick: a step up is asked; removed at the end of the tick [C] | `ActorCollisionSystem::move` | not needed: the step is tried in the same function |
 | `BlockClimberComponent` | travel | `minecraft:block_climber` [J] | `PhysicsComponent::mBlockClimber` | to create |
 | `BounceComponent` | travel | per tick: the block an actor bounced on, for the bounce events of players [C] | `BlockBehavior::getLandingBounce` | not needed: only telemetry reads it |
 | `BuoyancyComponent` | travel | `minecraft:buoyant`: its settings and the phase of its waves [C] | the settings stay with the definition (`PhysicsComponent::mBuoyancy`) | same name |
@@ -504,7 +504,7 @@ Matches Falcon state:
 | `JumpTicksComponent` | travel | delay before the next jump [N] | `ServerPlayer::mJumpDelay`, the pipeline's `StateVectorComponent::jumpDelay` | to create |
 | `LavaTravelFlagComponent` | travel | flag: lava travel this tick [N] | the pipeline's `LiquidTravelFlagComponent::lava` | split from `LiquidTravelFlagComponent` |
 | `LiquidTravelFlagComponent` | travel | flag: liquid travel this tick [N] | `PlayerMovementRegistry` pool (its lava bit is `LavaTravelFlagComponent`) | same name, not in the registry |
-| `MaxAutoStepComponent` | travel | step height [N] | `PhysicsComponent::mStepHeight` | to create |
+| `MaxAutoStepComponent` | travel | how high the actor climbs without a jump [C] | on the mobs whose definition makes it vary; the others read `PhysicsComponent::mStepHeight` | same name |
 | `MobIsJumpingFlagComponent` | travel | flag: a jump was asked for the next travel [C] | `MobIsJumpingFlagComponent` | same name |
 | `MobJumpComponent` | travel | jump state of a mob: the position of its last jump, the delay before the next [C] | `MobJumpComponent` (`mNoJumpDelay`) | same name |
 | `MobTravelComponent` | travel | travel inputs of a mob: the wish relative to its yaw, the speed of its medium, the position before the move, the friction under it [C] | `MobTravel`, local to the travel (`MobTravelSystem`) | to create |
@@ -563,7 +563,7 @@ Nothing in Falcon yet:
   - `ClimbingLadderBlockComponent`: the ladder being climbed [N]. To create.
   - `FallFlyTicksComponent`: ticks of gliding [N]. To create.
   - `FlopVelocityFactorComponent`: a fish flopping on land [N]. To create.
-  - `HasAutoSteppedComponent`: stepped up this move [N]. To create.
+  - `HasAutoSteppedComponent`: flag: a step was climbed: the move goes out to every viewer at once [C]. Same name.
   - `IsNearDolphinsFlagComponent`: flag: near dolphins [N]. To create.
   - `ItemUseSlowdownModifierComponent`: per tick: slowdown while using an item; removed at the end of the tick [C]. To create.
   - `JumpFromGroundRequestComponent`: per tick: jump from the ground; removed at the end of the tick [C]. To create.
@@ -588,7 +588,7 @@ Nothing in Falcon yet:
   - `SwimSpeedMultiplierComponent`: multiplies the speed in water above 1; only players get one [C]. Not needed: `WaterTravelSystem`.
   - `TriggerJumpRequestComponent`: per tick: trigger a jump; removed at the end of the tick [C]. To create.
   - `UsesMobTravelComponent`: uses the mob travel [N]. To create.
-  - `VariableMaxAutoStepComponent`: step height that changes [N]. To create.
+  - `VariableMaxAutoStepComponent`: `minecraft:variable_max_auto_step`: the step by itself, under its rider's control and on a block that holds the jumps back [C]. Not needed: `MobActor::DefinitionPhysics`, read by `MobActor::_updateMaxAutoStep`.
   - `WalkDistComponent`: distance walked [N]. To create.
   - `WasInLavaFlagComponent`: flag: was in lava [N]. To create.
   - `WasInWaterFlagComponent`: flag: was in water [N]. To create.
