@@ -27,9 +27,11 @@ bool NetherPlantBlock::onFertilizedBy(ServerNetworkHandler &owner, Level &level,
         return false;
 
     const std::string ground = BlockQuery::stateAt(level, Vector3i(position.x, position.y - 1, position.z)).mName;
-    if (ground != (crimson ? BlockNames::CRIMSON_NYLIUM : BlockNames::WARPED_NYLIUM)
-        || !PlantFeature::takes(HUGE_CHANCE, player, rapid))
+    if (ground != (crimson ? BlockNames::CRIMSON_NYLIUM : BlockNames::WARPED_NYLIUM))
         return false;
+    // a failed try is used up too, unlike on a mushroom
+    if (!PlantFeature::takes(HUGE_CHANCE, player, rapid))
+        return true;
 
     return PlantFeature::grow(level, position, player, [&](BlockManager &blocks, std::mt19937 &random) {
         if (crimson)
