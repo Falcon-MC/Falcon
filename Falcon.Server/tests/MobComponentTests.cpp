@@ -522,7 +522,7 @@ namespace {
                 "the panda skipped the sneeze preparation");
         sneeze.tick(arena.mOwner, sneezing);
         nearby.getJumpControl().tick(arena.mOwner, nearby);
-        require(nearby.getMotion().y > 0.0f && arena.mOwner.getItemEntities().size() == 1,
+        require(nearby.isJumping() && arena.mOwner.getItemEntities().size() == 1,
                 "the sneeze neither startled the nearby panda nor dropped the guaranteed loot");
         sneeze.stop(arena.mOwner, sneezing);
         require(!sneezing.getFlags().get(ActorFlag::Sneezing) && !sneeze.canUse(arena.mOwner, sneezing),

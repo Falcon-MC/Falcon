@@ -24,4 +24,8 @@ public:
     MobOffsets getOffsets() const override {
         return {0.0f, 0.0f, 0.0f, 0.5f};
     }
+
+    std::optional<MobFlop> getFlop() const override {
+        return MobFlop{};
+    }
 };

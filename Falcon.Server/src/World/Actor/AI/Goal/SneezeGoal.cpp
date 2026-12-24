@@ -65,7 +65,7 @@ void SneezeGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
                    && (entry.mFilters == nullptr || EntityFilter::test(*entry.mFilters, owner, mob, other));
         });
         if (startles)
-            other->getJumpControl().jump(other->getJumpStrength());
+            other->getJumpControl().jump();
     });
 }
 

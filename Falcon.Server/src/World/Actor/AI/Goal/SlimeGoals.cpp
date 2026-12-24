@@ -44,10 +44,9 @@ bool SlimeFloatGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
 
 void SlimeFloatGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     (void) owner;
-    AbstractSlimeActor *slime = slimeOf(mob);
     if (std::uniform_real_distribution<float>(0.0f, 1.0f)(slimeGoalRandom()) < FLOAT_JUMP_CHANCE)
-        slime->hop();
-    slime->setHopSpeed(FLOAT_SPEED);
+        mob.getJumpControl().jump();
+    slimeOf(mob)->setHopSpeed(FLOAT_SPEED);
 }
 
 SlimeKeepOnJumpingGoal::SlimeKeepOnJumpingGoal() {

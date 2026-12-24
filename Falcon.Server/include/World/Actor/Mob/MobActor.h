@@ -8,6 +8,7 @@
 #include "World/Actor/Component/JumpControlComponent.h"
 #include "World/Actor/Component/LocalMoveVelocityComponent.h"
 #include "World/Actor/Component/LookControlComponent.h"
+#include "World/Actor/Component/MobJumpComponent.h"
 #include "World/Actor/Component/MoveControlComponent.h"
 #include "World/Actor/Component/MovementSpeedComponent.h"
 #include "World/Actor/Component/NavigationComponent.h"
@@ -71,6 +72,14 @@ class MobEntitySpawner;
 class ServerNetworkHandler;
 class ServerPlayer;
 
+// how a water animal throws itself about on land
+struct MobFlop {
+    float mVertical = 0.5f;
+    float mHorizontal = 0.2f;
+    // declared without gravity, the fish still fall wherever no water covers them
+    bool mFallsUncovered = true;
+};
+
 class MobActor : public ServerActor {
 public:
     // the share of the ageable duration one feed item takes off when its growth is left out: a feed_items entry
@@ -129,6 +138,10 @@ public:
 
     // minecraft:physics has_gravity
     bool hasGravity() const override;
+
+    virtual std::optional<MobFlop> getFlop() const {
+        return std::nullopt;
+    }
 
     // minecraft:mob_effect_immunity refuses the effects it lists
     bool canBeAffected(MobEffectId id) const override;
@@ -220,6 +233,15 @@ public:
 
     // the game also asks the travel to go forward at that speed
     void setTravelSpeed(float speed);
+
+    // asked by the jump control for the next travel
+    bool isJumping() const;
+
+    void setJumping(bool jumping);
+
+    MobJumpComponent &getJump() {
+        return *mJump;
+    }
 
     // spawnWithoutBehaviors stops every goal for good
     void removeBehaviors(ServerNetworkHandler &owner);
@@ -837,6 +859,8 @@ private:
         float mAirSpeed = PhysicsComponent::DEFAULT_MEDIUM_SPEED;
         float mUnderwaterSpeed = PhysicsComponent::DEFAULT_MEDIUM_SPEED;
         float mLavaSpeed = PhysicsComponent::DEFAULT_MEDIUM_SPEED;
+        float mWaterDrag = PhysicsComponent::DEFAULT_WATER_DRAG;
+        bool mFloatNavigation = false;
         BuoyancySettings mBuoyancy;
     };
 
@@ -1080,6 +1104,7 @@ private:
     BodyControlComponent *mBodyControl;
     LocalMoveVelocityComponent *mLocalMoveVelocity;
     MovementSpeedComponent *mTravelSpeed;
+    MobJumpComponent *mJump;
     // the game has no component for it: it stays with the ride code
     RideControlState mRideControl;
     ActorEquipmentComponent *mEquipment;

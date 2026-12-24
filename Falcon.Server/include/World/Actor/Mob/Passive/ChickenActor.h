@@ -19,4 +19,10 @@ public:
     MobOffsets getOffsets() const override {
         return ANIMAL_OFFSETS;
     }
+
+    PhysicsComponent getPhysics() const override {
+        PhysicsComponent physics = PassiveActor::getPhysics();
+        physics.mFlapsWings = true;
+        return physics;
+    }
 };

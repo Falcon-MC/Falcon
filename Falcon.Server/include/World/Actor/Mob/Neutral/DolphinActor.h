@@ -18,6 +18,17 @@ public:
         return 10.0f;
     }
 
+    std::optional<MobFlop> getFlop() const override {
+        return MobFlop{};
+    }
+
+    // it swims at the speed its controls ask for, not at minecraft:underwater_movement
+    PhysicsComponent getPhysics() const override {
+        PhysicsComponent physics = NeutralActor::getPhysics();
+        physics.mUnderwaterSpeed = getTravelSpeed();
+        return physics;
+    }
+
     int getExperienceDrop() const override {
         return 0;
     }

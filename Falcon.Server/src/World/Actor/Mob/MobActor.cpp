@@ -1,7 +1,8 @@
 #include "World/Actor/Mob/MobActor.h"
 #include "Protocol/Packets/UpdateTradePacket.h"
 #include "World/Actor/Misc/BalloonActor.h"
-#include "World/Actor/Movement/MovementConstants.h"
+#include "World/Actor/Movement/MobTravelSystem.h"
+#include "World/Actor/Movement/MovementPhysics.h"
 
 #include "Core/Color/DyeColor.h"
 #include "Core/Math/AxisAlignedBB.h"
@@ -11,6 +12,7 @@
 #include "World/Actor/AI/Goal/BehaviorGoals.h"
 #include "World/Actor/Component/OnEquipmentChangedComponent.h"
 #include "World/Actor/Component/GoalSelectorComponent.h"
+#include "World/Actor/Component/MobIsJumpingFlagComponent.h"
 #include "World/Actor/AI/Goal/BehaviorItems.h"
 #include "World/Actor/DamageCause.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
@@ -142,8 +144,7 @@ namespace {
     const int32_t AIR_REFILL_PER_TICK = 5;
     const int32_t DROWNING_AIR = MobActor::MIN_AIR_SUPPLY;
     const float DROWNING_DAMAGE = 2.0f;
-    const float FLOP_HORIZONTAL = 0.05f;
-    const float FLOP_VERTICAL = 0.4f;
+    const float UNCOVERED_PULL = 0.1f;
     const char *const FLOP_SOUND = "flop";
     const char *const TAG_AIR = "Air";
 
@@ -165,6 +166,11 @@ namespace {
     const char *const FLYING_SPEED_COMPONENT = "minecraft:flying_speed";
     const char *const UNDERWATER_MOVEMENT_COMPONENT = "minecraft:underwater_movement";
     const char *const LAVA_MOVEMENT_COMPONENT = "minecraft:lava_movement";
+    const char *const WATER_MOVEMENT_COMPONENT = "minecraft:water_movement";
+    const char *const FLOAT_NAVIGATION_COMPONENT = "minecraft:navigation.float";
+    const char *const DYNAMIC_JUMP_COMPONENT = "minecraft:jump.dynamic";
+    // the power minecraft:jump.dynamic gives a jump that is not one of its skips
+    const float DYNAMIC_JUMP_POWER = 0.4f;
     const char *const HEALTH_COMPONENT = "minecraft:health";
     using ComponentId = EntityDefinitions::ComponentId;
     constexpr ComponentId NAVIGATION_COMPONENTS[] = {ComponentId::NavigationGeneric, ComponentId::NavigationWalk,
@@ -351,6 +357,7 @@ MobActor::MobActor(uint64_t runtimeId, const std::string &identifier)
           mBodyControl(&_entity().emplace<BodyControlComponent>()),
           mLocalMoveVelocity(&_entity().emplace<LocalMoveVelocityComponent>()),
           mTravelSpeed(&_entity().emplace<MovementSpeedComponent>()),
+          mJump(&_entity().emplace<MobJumpComponent>()),
           mEquipment(&_entity().emplace<ActorEquipmentComponent>()) {
     const entt::handle entity = _entity();
     mBreedableComponent = &entity.emplace<BreedableComponent>();
@@ -442,7 +449,8 @@ void MobActor::tick(ServerNetworkHandler &owner) {
     mDweller.tick(owner, *this);
     mEconomy.tick(owner, *this);
 
-    if (RideControlSystem::tick(owner, *this)) {
+    mRideControl.mSteered = RideControlSystem::tick(owner, *this);
+    if (mRideControl.mSteered) {
         // its rider moves it: what its own controls last asked for would add up
         clearLocalMoveVelocity();
         ServerActor::tick(owner);
@@ -1047,6 +1055,9 @@ void MobActor::_copyComponentsTo(entt::handle destination) const {
     destination.emplace<BodyControlComponent>(*mBodyControl);
     destination.emplace<LocalMoveVelocityComponent>(*mLocalMoveVelocity);
     destination.emplace<MovementSpeedComponent>(*mTravelSpeed);
+    destination.emplace<MobJumpComponent>(*mJump);
+    if (isJumping())
+        destination.emplace<MobIsJumpingFlagComponent>();
     if (const auto *sensor = source.try_get<EntitySensorComponent>())
         destination.emplace<EntitySensorComponent>(*sensor);
     if (const auto *lookedAt = source.try_get<LookedAtComponent>())
@@ -1092,11 +1103,23 @@ void MobActor::_bindComponents() noexcept {
     mBodyControl = &entity.get<BodyControlComponent>();
     mLocalMoveVelocity = &entity.get<LocalMoveVelocityComponent>();
     mTravelSpeed = &entity.get<MovementSpeedComponent>();
+    mJump = &entity.get<MobJumpComponent>();
 }
 
 void MobActor::setLocalMoveVelocity(std::optional<float> side, std::optional<float> up, std::optional<float> forward) {
     Vector3f &velocity = mLocalMoveVelocity->mValue;
     velocity = Vector3f(side.value_or(velocity.x), up.value_or(velocity.y), forward.value_or(velocity.z));
+}
+
+bool MobActor::isJumping() const {
+    return _entity().all_of<MobIsJumpingFlagComponent>();
+}
+
+void MobActor::setJumping(bool jumping) {
+    if (jumping)
+        _entity().emplace_or_replace<MobIsJumpingFlagComponent>();
+    else
+        _entity().remove<MobIsJumpingFlagComponent>();
 }
 
 void MobActor::setTravelSpeed(float speed) {
@@ -1244,16 +1267,32 @@ void MobActor::_tickBreathing(ServerNetworkHandler &owner) {
 }
 
 void MobActor::_tickFlopping(ServerNetworkHandler &owner) {
-    if (!isOnGround() || !canSwim() || canWalk())
+    const std::optional<MobFlop> flop = getFlop();
+    if (!flop.has_value())
         return;
 
     Level &level = owner.getLevelFor(*this);
-    if (LiquidBlocksFetch::at(level, getPosition()).water)
+    const Vector3f position = getPosition();
+    Vector3f motion = getMotion();
+    if (!isOnGround() || MobTravelSystem::liquidAround(level, *this).water) {
+        const LiquidInfo above = level.getLiquidInfo((int32_t) std::floor(position.x),
+                                                     (int32_t) std::floor(position.y + 1.0f),
+                                                     (int32_t) std::floor(position.z));
+        if (flop->mFallsUncovered && !above.water && !above.bubble && !hasEffect(MobEffectId::Levitation)) {
+            motion.y -= UNCOVERED_PULL;
+            setMotion(motion);
+        }
         return;
+    }
 
-    std::uniform_real_distribution<float> spread(-FLOP_HORIZONTAL, FLOP_HORIZONTAL);
-    const Vector3f motion = getMotion();
-    setMotion(Vector3f(motion.x + spread(lifecycleRandom()), FLOP_VERTICAL, motion.z + spread(lifecycleRandom())));
+    std::uniform_real_distribution<float> spread(-flop->mHorizontal, flop->mHorizontal);
+    motion.x += spread(lifecycleRandom());
+    motion.y += flop->mVertical * MovementPhysics::jumpFactor(level, position);
+    motion.z += spread(lifecycleRandom());
+    setMotion(motion);
+    Vector3f rotation = getRotation();
+    rotation.y = std::uniform_real_distribution<float>(0.0f, 360.0f)(lifecycleRandom());
+    setRotation(rotation);
     setOnGround(false);
     playDefinitionSound(owner, FLOP_SOUND);
 }
@@ -1374,17 +1413,15 @@ PhysicsComponent MobActor::getPhysics() const {
     physics.mAirSpeed = definition.mAirSpeed;
     physics.mUnderwaterSpeed = definition.mUnderwaterSpeed;
     physics.mLavaSpeed = definition.mLavaSpeed;
+    physics.mWaterDrag = definition.mWaterDrag;
+    physics.mFloatNavigation = definition.mFloatNavigation;
     physics.mWalksInLava = getNavigation().getOptions().mCanWalkInLava;
-    physics.mSinksInLava = getNavigation().getOptions().mCanSink;
+    physics.mCanSink = getNavigation().getOptions().mCanSink;
     return physics;
 }
 
 bool MobActor::hasGravity() const {
-    if (getNavigation().suspendsGravity())
-        return false;
-    const DefinitionPhysics &definition = _getDefinitionPhysics();
-    // the game's fish declare no gravity either, yet fall and flop out of the water
-    return definition.mHasGravity || (definition.mSwims && !definition.mWalks);
+    return _getDefinitionPhysics().mHasGravity && !getNavigation().suspendsGravity();
 }
 
 const MobActor::DefinitionPhysics &MobActor::_getDefinitionPhysics() const {
@@ -1409,6 +1446,8 @@ const MobActor::DefinitionPhysics &MobActor::_getDefinitionPhysics() const {
     }
     if (const auto *jump = _fields<EntityDefinitions::StaticJump>(ComponentId::StaticJump))
         definition.mJump = *jump;
+    else if (getComponent(DYNAMIC_JUMP_COMPONENT) != nullptr)
+        definition.mJump.mPower = DYNAMIC_JUMP_POWER;
 
     bool firstNavigation = true;
     for (const ComponentId kind: NAVIGATION_COMPONENTS) {
@@ -1444,6 +1483,8 @@ const MobActor::DefinitionPhysics &MobActor::_getDefinitionPhysics() const {
     definition.mUnderwaterSpeed =
             numberIn(getComponent(UNDERWATER_MOVEMENT_COMPONENT), "value", definition.mUnderwaterSpeed);
     definition.mLavaSpeed = numberIn(getComponent(LAVA_MOVEMENT_COMPONENT), "value", definition.mLavaSpeed);
+    definition.mWaterDrag = numberIn(getComponent(WATER_MOVEMENT_COMPONENT), "drag_factor", definition.mWaterDrag);
+    definition.mFloatNavigation = getComponent(FLOAT_NAVIGATION_COMPONENT) != nullptr;
 
     definition.mBuoyancy = BuoyancySystem::read(getComponent(BUOYANT_COMPONENT));
     mDefinitionPhysicsStale = false;

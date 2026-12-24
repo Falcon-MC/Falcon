@@ -16,6 +16,12 @@ public:
         return 14.0f;
     }
 
+    PhysicsComponent getPhysics() const override {
+        PhysicsComponent physics = HostileActor::getPhysics();
+        physics.mEvenDrag = true;
+        return physics;
+    }
+
     bool hasGravity() const override {
         return false;
     }

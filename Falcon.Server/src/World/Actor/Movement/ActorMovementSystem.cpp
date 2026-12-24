@@ -1,5 +1,4 @@
 #include "World/Actor/Movement/ActorMovementSystem.h"
-#include "Scripting/Content/CustomContentRegistry.h"
 
 #include "World/Actor/Movement/ActorCollisionSystem.h"
 #include "World/Actor/ActorFlags.h"
@@ -38,7 +37,74 @@ namespace {
 }
 
 void ActorMovementSystem::tick(ServerNetworkHandler &owner, ServerActor &actor) {
+    if (actor.hasKind<MobFlagComponent>()) {
+        auto &mob = static_cast<MobActor &>(actor);
+        if (!mob.getRideControl().mSteered) {
+            _travelMob(owner, mob);
+            return;
+        }
+    }
     _travel(owner, actor, true);
+}
+
+void ActorMovementSystem::_travelMob(ServerNetworkHandler &owner, MobActor &mob) {
+    const PhysicsComponent physics = mob.getPhysics();
+    // a push callback can move the mob: where it stands is read after it
+    if (physics.mPushable && !owner._queuePostMoveMobPush(mob)) {
+        const Vector3f push = ActorPushSystem::computePush(owner, mob, mob.getMotion());
+        Vector3f &pushed = mob._movementState().mPositionDelta;
+        pushed.x += push.x;
+        pushed.z += push.z;
+    }
+
+    Level &level = owner.getLevelFor(mob);
+    const MobTravel travel = MobTravelSystem::sense(level, mob, physics);
+    const BuoyancyContact buoyancy = BuoyancySystem::contact(level, mob.getPosition(), physics.mBuoyancy);
+    if (travel.mLiquid.lava)
+        mob.resetFallDistance();
+
+    Vector3f motion = mob.getMotion();
+    MobTravelSystem::beforeMove(level, mob, physics, travel, motion);
+    // a bat hanging from its block stays there
+    if (travel.mKind == MobTravelKind::Float && mob.getFlags().get(ActorFlag::Resting))
+        motion = Vector3f();
+
+    Vector3f stuck;
+    const bool isStuck = mob.takeStuckMultiplier(stuck);
+    if (isStuck)
+        motion = Vector3f(motion.x * stuck.x, motion.y * stuck.y, motion.z * stuck.z);
+
+    AxisAlignedBB box = travel.mStart;
+    ActorMoveResult result;
+    if (physics.mHasCollision) {
+        // a lava walker holds its height in lava: it steps onto the bank as from the ground
+        result = ActorCollisionSystem::move(level, box, motion, physics.mStepHeight,
+                                            travel.mGrounded || travel.mLavaWalking, &mob);
+    } else {
+        box = box.offset(motion.x, motion.y, motion.z);
+        result.mRequested = motion;
+        result.mMoved = motion;
+    }
+    PostMoveTravelVelocitySystem::_commitPosition(mob, box);
+
+    float gravity = physics.mGravity;
+    const Vector3f restitution = isStuck ? Vector3f() : _bounce(level, mob, physics, motion, result, gravity);
+
+    // a web, a bush or powder snow eats the motion; gravity and friction start again from nothing
+    PostMoveTravelVelocitySystem::_resetCollisionMotion(mob, isStuck ? Vector3f() : motion, result);
+    mob.setHorizontalCollision(result.mCollidedX || result.mCollidedZ);
+    const float landingFallDistance =
+            PostMoveTravelVelocitySystem::_updateFallDistance(mob, physics, travel.mLiquid);
+
+    Vector3f after = mob.getMotion();
+    after = Vector3f(after.x + restitution.x, after.y + restitution.y, after.z + restitution.z);
+    MobTravelSystem::afterMove(owner, mob, physics, travel, buoyancy, gravity, after);
+    mob.setMotion(after);
+
+    if (physics.mBuoyancy.mEnabled)
+        mob.setBuoyancyTimer(
+                BuoyancySystem::advanceTimer(mob.getBuoyancyTimer(), physics.mBuoyancy, after, _random()));
+    _finish(owner, mob, physics, landingFallDistance);
 }
 
 void ActorMovementSystem::_travel(ServerNetworkHandler &owner, ServerActor &actor, bool worldStep) {
@@ -58,10 +124,7 @@ void ActorMovementSystem::_travel(ServerNetworkHandler &owner, ServerActor &acto
     Vector3f motion = PreMoveTravelVelocitySystem::apply(owner, actor, physics, feet, eyesInWater, buoyancy.floats(),
                                                          actor._movementState().mPositionDelta);
 
-    if (worldStep && actor.hasKind<MobFlagComponent>())
-        MobTravelSystem::accelerate(level, static_cast<MobActor &>(actor), physics, feet, motion);
-
-    const bool climbing = _isClimbing(level, actor, physics);
+    const bool climbing = MobTravelSystem::isClimbing(level, actor, physics);
     if (climbing) {
         motion.x = std::max(-CLIMB_MAX_HORIZONTAL, std::min(CLIMB_MAX_HORIZONTAL, motion.x));
         motion.z = std::max(-CLIMB_MAX_HORIZONTAL, std::min(CLIMB_MAX_HORIZONTAL, motion.z));
@@ -93,15 +156,8 @@ void ActorMovementSystem::_travel(ServerNetworkHandler &owner, ServerActor &acto
 
     PostMoveTravelVelocitySystem::_commitPosition(actor, box);
 
-    Vector3f restitution(0.0f, 0.0f, 0.0f);
     float gravity = physics.mGravity;
-    if (physics.mDefinitionFriction && !isStuck) {
-        restitution = _computeRestitution(level, actor.getPosition(), motion, result, physics.mBounciness);
-        // a real vertical bounce only gets the fraction of the gravity left after contact
-        if (std::fabs(restitution.y) > RestitutionSystem::EPSILON
-            && std::fabs(result.mMoved.y) > RestitutionSystem::EPSILON)
-            gravity = -RestitutionSystem::correctedGravity(physics.mGravity, motion.y, result.mMoved.y);
-    }
+    const Vector3f restitution = isStuck ? Vector3f() : _bounce(level, actor, physics, motion, result, gravity);
 
     PostMoveTravelVelocitySystem::_resetCollisionMotion(actor, motion, result);
     actor.setHorizontalCollision(result.mCollidedX || result.mCollidedZ);
@@ -145,9 +201,12 @@ void ActorMovementSystem::_travel(ServerNetworkHandler &owner, ServerActor &acto
         }
     }
 
-    if (!worldStep)
-        return;
+    if (worldStep)
+        _finish(owner, actor, physics, landingFallDistance);
+}
 
+void ActorMovementSystem::_finish(ServerNetworkHandler &owner, ServerActor &actor, const PhysicsComponent &physics,
+                                  float landingFallDistance) {
     if (physics.mBlockClimber)
         BlockClimberSystem::tick(owner, actor);
     _syncMovement(owner, actor);
@@ -156,6 +215,19 @@ void ActorMovementSystem::_travel(ServerNetworkHandler &owner, ServerActor &acto
 
     if (landingFallDistance > 0.0f)
         actor.causeFallDamage(owner, landingFallDistance);
+}
+
+Vector3f ActorMovementSystem::_bounce(Level &level, const ServerActor &actor, const PhysicsComponent &physics,
+                                      const Vector3f &motion, const ActorMoveResult &result, float &gravity) {
+    if (!physics.mDefinitionFriction)
+        return Vector3f();
+
+    const Vector3f restitution = _computeRestitution(level, actor.getPosition(), motion, result, physics.mBounciness);
+    // a real vertical bounce only gets the fraction of the gravity left after contact
+    if (std::fabs(restitution.y) > RestitutionSystem::EPSILON
+        && std::fabs(result.mMoved.y) > RestitutionSystem::EPSILON)
+        gravity = -RestitutionSystem::correctedGravity(physics.mGravity, motion.y, result.mMoved.y);
+    return restitution;
 }
 
 Vector3f ActorMovementSystem::_computeRestitution(Level &level, const Vector3f &position, const Vector3f &velocity,
@@ -192,24 +264,6 @@ const Block *ActorMovementSystem::_blockAt(Level &level, const Vector3f &positio
     const BlockState *state = level.peekBlockPtr((int32_t) std::floor(position.x), (int32_t) std::floor(position.y),
                                                  (int32_t) std::floor(position.z));
     return state == nullptr ? nullptr : VanillaBlocks::fromIdentifier(state->mName);
-}
-
-bool ActorMovementSystem::_isClimbing(Level &level, const ServerActor &actor, const PhysicsComponent &physics) {
-    if (physics.mClimbsWalls && actor.hasHorizontalCollision())
-        return true;
-    if (!physics.mClimbsLadders && !physics.mClimbsWalls)
-        return false;
-
-    const Vector3f &position = actor.getPosition();
-    const BlockState *state = level.peekBlockPtr((int32_t) std::floor(position.x), (int32_t) std::floor(position.y),
-                                                 (int32_t) std::floor(position.z));
-    if (state == nullptr)
-        return false;
-    // a pack block climbs only with minecraft:climbable can_climb
-    if (const CustomBlockDefinition *custom = CustomContentRegistry::getInstance().findBlock(state->mName))
-        return custom->mCanClimb;
-    const Block *block = VanillaBlocks::fromIdentifier(state->mName);
-    return block != nullptr && block->isClimbable();
 }
 
 float ActorMovementSystem::_speedFactorBelow(Level &level, const ServerActor &actor) {

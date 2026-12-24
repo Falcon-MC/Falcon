@@ -4,8 +4,10 @@
 
 class FloatGoal : public Goal {
 public:
-    FloatGoal();
-    explicit FloatGoal(uint8_t controlFlags);
+    static constexpr float DEFAULT_CHANCE = 0.8f;
+
+    // chance: of a jump asked on each tick in the liquid
+    explicit FloatGoal(uint8_t controlFlags = 0, float chance = DEFAULT_CHANCE);
 
     bool canUse(ServerNetworkHandler &owner, MobActor &mob) override;
 
@@ -16,5 +18,5 @@ public:
     }
 
 private:
-    bool mEyesWereInWater = false;
+    float mChance;
 };

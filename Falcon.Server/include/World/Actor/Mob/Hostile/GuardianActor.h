@@ -20,6 +20,10 @@ public:
         return 180.0f;
     }
 
+    std::optional<MobFlop> getFlop() const override {
+        return MobFlop{0.5f, 0.4f, false};
+    }
+
     int getExperienceDrop() const override {
         return 10;
     }

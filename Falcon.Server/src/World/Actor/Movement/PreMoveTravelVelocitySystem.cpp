@@ -114,13 +114,13 @@ void PreMoveTravelVelocitySystem::applyVerticalAfterMove(Vector3f &motion, const
                                                          const LiquidContact &feet, float gravity) {
     const bool lavaWalking = feet.lava && physics.mWalksInLava;
     if (physics.mHasGravity && !feet.bubble && !(physics.mSwims && feet.water)
-        && !(lavaWalking && !physics.mSinksInLava))
+        && !(lavaWalking && !physics.mCanSink))
         motion.y -= gravity;
     if (feet.bubble)
         return;
 
     if (lavaWalking) {
-        motion.y = snap(motion.y * MobMovementFrictionSystem::lavaWalkDrag(physics.mUniformAirDrag, physics.mHasGravity,
+        motion.y = snap(motion.y * MobMovementFrictionSystem::verticalDrag(physics.mUniformAirDrag, physics.mHasGravity,
                                                                            physics.mAirDragModifier));
         return;
     }
