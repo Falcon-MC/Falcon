@@ -70,8 +70,13 @@ void UpdateHorizontalPoseSystem::tick(PlayerMovementContext &context) {
     context.pose = resolvePose(context.level, state.start, input.getPacket(), context.player.isSimulatedSneaking(),
                                context.player.isSimulatedCrawling(), scale);
     const auto fitsPose = [&](float height) { return fits(context.level, state.start, height, scale); };
-    // the client stops swimming once out of water: a StartSwimming outside it isn't trusted
-    if (abilities.swimming && !LiquidBlocksFetch::at(context.level, state.start, true, PLAYER_HEIGHT, scale).water)
+    // the client stops swimming once out of water and says so: a StartSwimming outside it isn't trusted. At the surface
+    // the two positions, apart by less than a correction, can stand on either side of the limit: a swim only ends here
+    // when both are out, else the server alone would stop and push the swimmer up
+    const auto touchesWater = [&](const Vector3f &feet) {
+        return LiquidBlocksFetch::at(context.level, feet, true, PLAYER_HEIGHT, scale).water;
+    };
+    if (abilities.swimming && !touchesWater(state.start) && !touchesWater(*context.prediction.feetPosition))
         abilities.swimming = false;
     // PlayerBoundingBoxStateUpdateSystem, SneakTriggerIntentSystem: horizontal pose
     // kept when neither standing nor crouching fits
