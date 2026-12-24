@@ -16,7 +16,7 @@ public:
         return 15.0f;
     }
 
-    MobOffsets getOffsets() const override {
+    AABBRelativeSizeUpdateComponent getPointShares() const override {
         return {-0.6f, 0.25f, -0.5f, 0.2f};
     }
 };

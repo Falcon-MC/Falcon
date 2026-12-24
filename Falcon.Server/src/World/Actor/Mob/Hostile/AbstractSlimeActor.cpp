@@ -39,6 +39,7 @@ namespace {
 void AbstractSlimeActor::setSizeVariant(int variant) {
     mSizeVariant = isValidSize(variant) ? variant : LARGE_SIZE;
     setNominalSize(getSizeForVariant(mSizeVariant));
+    sizeChanged();
 }
 
 ActorSize AbstractSlimeActor::getSizeForVariant(int variant) {

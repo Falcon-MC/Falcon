@@ -1,5 +1,6 @@
 #pragma once
 
+#include "World/Actor/Component/AABBRelativeSizeUpdateComponent.h"
 #include "World/Actor/Component/ActorDataBoundingBoxComponent.h"
 #include "World/Actor/Component/ActorEquipmentComponent.h"
 #include "World/Actor/Component/AttackCooldownComponent.h"
@@ -13,6 +14,7 @@
 #include "World/Actor/Component/MoveControlComponent.h"
 #include "World/Actor/Component/MovementSpeedComponent.h"
 #include "World/Actor/Component/NavigationComponent.h"
+#include "World/Actor/Component/OffsetsComponent.h"
 #include "World/Actor/Component/SchedulerComponent.h"
 #include "World/Actor/Component/TeleportComponent.h"
 #include "World/Actor/Component/TimerComponent.h"
@@ -46,7 +48,6 @@
 #include "World/Actor/Mob/Component/MobDweller.h"
 #include "World/Actor/Mob/Component/MobEconomy.h"
 #include "World/Actor/Mob/MobEquipment.h"
-#include "World/Actor/Mob/MobOffsets.h"
 #include "World/Actor/Movement/PushableByEntity.h"
 #include "World/Actor/Movement/RideControlState.h"
 #include "World/Actor/Movement/RideControlSystem.h"
@@ -119,8 +120,13 @@ public:
 
     ActorSize getSize() const override = 0;
 
-    virtual MobOffsets getOffsets() const {
+    // where the head and the breathing point of its class are in its box
+    virtual AABBRelativeSizeUpdateComponent getPointShares() const {
         return {};
+    }
+
+    const OffsetsComponent &getOffsets() const {
+        return *mOffsets;
     }
 
     // degrees per tick: how fast the head tilts when a goal gives no rate
@@ -137,6 +143,9 @@ public:
     ActorSize definitionSize(const ActorSize &fallback) const;
 
     PhysicsComponent getPhysics() const override;
+
+    // the points of the mob follow the size just stored
+    void sizeChanged();
 
     // minecraft:physics has_gravity
     bool hasGravity() const override;
@@ -815,6 +824,7 @@ private:
     friend class LookedAtSensor;
     friend class MobEntitySpawner;
 
+    OffsetsComponent _offsetsIn(const ActorSize &size) const;
     void _tickGoalSelector(ServerNetworkHandler &owner);
     void _tickBodyControl();
 
@@ -1090,6 +1100,7 @@ private:
     bool mBehaviorsRemoved = false;
     bool mBodyDirty = true;
     ActorDataBoundingBoxComponent *mBoxData;
+    OffsetsComponent *mOffsets;
     bool mDefinitionStarted = false;
     bool mBorn = false;
     int32_t mActorVersion = 0;

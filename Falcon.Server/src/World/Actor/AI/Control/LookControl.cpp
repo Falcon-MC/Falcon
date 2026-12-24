@@ -19,13 +19,11 @@ namespace {
     // from a player's eyes down to its head
     const float PLAYER_HEAD_DROP = 0.1f;
 
-    Vector3f pointOf(const MobActor &mob, float ahead, float up) {
+    Vector3f pointOf(const MobActor &mob, const Vector3f &offset) {
         const Vector3f &position = mob.getPosition();
-        const ActorSize size = mob.getSize();
         const float yaw = mob.getRotation().z * MathConstants::DEGREES_TO_RADIANS_F;
-        const float distance = ahead * size.mWidth;
-        return Vector3f(position.x - distance * std::sin(yaw), position.y + up * size.mHeight,
-                        position.z + distance * std::cos(yaw));
+        return Vector3f(position.x - offset.z * std::sin(yaw), position.y + offset.y,
+                        position.z + offset.z * std::cos(yaw));
     }
 }
 
@@ -73,8 +71,7 @@ void LookControl::tick(MobActor &mob) {
     }
     if (mHasLookAt) {
         mHasLookAt = false;
-        const MobOffsets offsets = mob.getOffsets();
-        const Vector3f from = pointOf(mob, offsets.mBreathingAhead, offsets.mBreathingUp);
+        const Vector3f from = pointOf(mob, mob.getOffsets().mBreathing);
         pitch = pitchTowards(from, mLookAt);
         yaw = yawTowards(from, mLookAt);
     } else if (mHasWantedRotation) {
@@ -100,8 +97,7 @@ Vector3f LookControl::headOf(const Actor &actor) {
     const auto *mob = dynamic_cast<const MobActor *>(&actor);
     if (mob == nullptr)
         return actor.getPosition();
-    const MobOffsets offsets = mob->getOffsets();
-    return pointOf(*mob, offsets.mHeadAhead, offsets.mHeadUp);
+    return pointOf(*mob, mob->getOffsets().mHead);
 }
 
 float LookControl::turnTowards(float from, float to, float limit) {
