@@ -65,6 +65,45 @@ public:
         return true;
     }
 
+    // like waitPop, but takes the item compare() ranks first; ties keep FIFO order
+    template <typename Compare>
+    bool waitPopLowest(T &out, Compare compare) {
+        std::unique_lock<std::mutex> lock(mMutex);
+        mCondition.wait(lock, [this]() { return mClosed || !mItems.empty(); });
+
+        if (mItems.empty())
+            return false;
+
+        auto best = mItems.begin();
+        for (auto it = std::next(best); it != mItems.end(); ++it) {
+            if (compare(*it, *best))
+                best = it;
+        }
+
+        out = std::move(*best);
+        mItems.erase(best);
+        return true;
+    }
+
+    // erases every item the predicate accepts, returns the removed ones
+    template <typename Predicate>
+    std::vector<T> removeIf(Predicate predicate) {
+        std::vector<T> removed;
+        {
+            std::lock_guard<std::mutex> guard(mMutex);
+            for (auto it = mItems.begin(); it != mItems.end();) {
+                if (predicate(*it)) {
+                    removed.push_back(std::move(*it));
+                    it = mItems.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        }
+
+        return removed;
+    }
+
     std::vector<T> drain() {
         std::deque<T> items;
         {

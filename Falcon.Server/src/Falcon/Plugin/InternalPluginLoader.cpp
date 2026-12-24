@@ -6,6 +6,7 @@
 #include "World/Level/Block/VanillaBlocks.h"
 #include "Core/Debug/BedrockLog.h"
 #include "World/Item/ItemClassRegistry.h"
+#include "World/Level/LevelGen/GeneratorRegistry.h"
 #include "World/Item/VanillaItems.h"
 #include "Falcon/Plugin/InternalPluginBuild.h"
 #include "Falcon/Plugin/LoadedPlugin.h"
@@ -49,6 +50,7 @@ namespace {
         ItemClassRegistry::remove(&plugin);
         ActorClassRegistry::remove(&plugin);
         BlockActorClassRegistry::remove(&plugin);
+        GeneratorRegistry::remove(&plugin);
     }
 
     void activate(LoadedPlugin &plugin) {
@@ -56,6 +58,7 @@ namespace {
         ItemClassRegistry::activate(&plugin);
         ActorClassRegistry::activate(&plugin);
         BlockActorClassRegistry::activate(&plugin);
+        GeneratorRegistry::activate(&plugin);
     }
 
     bool openInert(LoadedPlugin &plugin, const std::string &path, std::string &error) {

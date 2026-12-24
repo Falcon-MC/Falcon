@@ -72,8 +72,15 @@ CommandPermission PlayerCommandOrigin::getCommandPermission() const {
 }
 
 bool PlayerCommandOrigin::canExecuteCommand(const Command &command) const {
-    const auto group = mHandler.getPluginManager().getPermissions().commandPermission(mPlayer, command);
-    return group.value_or(CommandOrigin::canExecuteCommand(command));
+    auto &permissions = mHandler.getPluginManager().getPermissions();
+    if (const auto group = permissions.commandPermission(mPlayer, command))
+        return *group;
+    if (command.managesServer())
+        return CommandOrigin::canExecuteCommand(command);
+    // a falcon.level.<rank> node raises the rank: each rank is the parent of its commands
+    const CommandPermission effective =
+            std::max(mPlayer.getCommandPermission(), permissions.groupLevelGrant(mPlayer));
+    return effective >= command.getRequiredPermission();
 }
 
 Level *PlayerCommandOrigin::getLevel() {
