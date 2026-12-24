@@ -4,9 +4,6 @@
 #include <vector>
 
 struct EntitySensorComponent {
+    // per subsensor, the ticks before it looks around again
     std::vector<int32_t> mEntityCooldowns;
-    // minecraft:target_nearby_sensor: what it measured on its previous tick
-    bool mTargetInsideRange = false;
-    bool mTargetOutsideRange = false;
-    bool mTargetSeen = false;
 };

@@ -1,5 +1,11 @@
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Actor/ActorFlags.h"
+#include "World/Actor/Component/BoostableComponent.h"
+#include "World/Actor/Component/DashCooldownTimerComponent.h"
+#include "World/Actor/Component/JumpPendingScaleComponent.h"
+#include "World/Actor/Component/VehicleInputIntentComponent.h"
+#include "World/Actor/Movement/MobTravelSystem.h"
 #include "World/Actor/Movement/RideControlSystem.h"
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/Misc/CushionActor.h"
@@ -8,6 +14,9 @@
 #include "Server/ServerPaths.h"
 #include "Scripting/BehaviorPackManager.h"
 #include "Protocol/Packets/PlayerAuthInputPacket.h"
+
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
 
 #include <chrono>
 #include <cmath>
@@ -39,6 +48,11 @@ namespace {
 
     void near(float actual, float expected, const char *message) {
         require(std::isfinite(actual) && std::fabs(actual - expected) < 0.00001f, message);
+    }
+
+    // for what goes through the sine table or wraps an angle
+    void about(float actual, float expected, const char *message) {
+        require(std::isfinite(actual) && std::fabs(actual - expected) < 0.001f, message);
     }
 }
 
@@ -78,12 +92,50 @@ public:
         mob.mBoxData->mScale = scale;
     }
 
-    static void rotate(MobActor &mob, float target) {
-        RideControlSystem::_applyAirRotation(mob, target);
+    static const VehicleInputIntentComponent *staged(const MobActor &mob) {
+        return mob._entity().try_get<VehicleInputIntentComponent>();
     }
 
-    static bool dash(ServerNetworkHandler &owner, MobActor &mob, float charge) {
-        return RideControlSystem::_tryDash(owner, mob, RideControlType::Ground, charge);
+    static void unstage(MobActor &mob) {
+        mob._entity().remove<VehicleInputIntentComponent>();
+    }
+
+    static void ask(MobActor &mob, float scale) {
+        mob._entity().emplace_or_replace<JumpPendingScaleComponent>(scale);
+    }
+
+    static float pending(const MobActor &mob) {
+        const auto *jump = mob._entity().try_get<JumpPendingScaleComponent>();
+        return jump == nullptr ? 0.0f : jump->mScale;
+    }
+
+    static Vector3f release(Level &level, MobActor &mob) {
+        Vector3f motion;
+        RideControlSystem::releaseJump(level, mob, MobTravel(), motion);
+        return motion;
+    }
+
+    static void coolDown(MobActor &mob, int32_t ticks) {
+        mob._entity().emplace_or_replace<DashCooldownTimerComponent>(ticks);
+    }
+
+    static void endCooldown(MobActor &mob) {
+        mob._entity().remove<DashCooldownTimerComponent>();
+    }
+
+    static int32_t cooldown(const MobActor &mob) {
+        const auto *timer = mob._entity().try_get<DashCooldownTimerComponent>();
+        return timer == nullptr ? 0 : timer->mTicks;
+    }
+
+    static void boost(MobActor &mob, int32_t duration, float multiplier) {
+        mob._entity().emplace_or_replace<BoostableComponent>(0, duration, multiplier);
+        mob.getFlags().set(ActorFlag::Sprinting, true);
+    }
+
+    static int32_t boostTicks(const MobActor &mob) {
+        const auto *boost = mob._entity().try_get<BoostableComponent>();
+        return boost == nullptr ? -1 : boost->mTicks;
     }
 };
 
@@ -114,16 +166,16 @@ namespace {
             PlayerAuthInputPacket packet;
             packet.mMotionY = 0.5f;
             RideControlSystem::receiveInput(owner, rider, packet);
-            require(mount.getRideControl().mInput.mReceived && mount.getRideControl().mInput.mForward == 0.5f,
+            require(RideControlProbe::staged(mount) != nullptr && RideControlProbe::staged(mount)->mMove.z == 0.5f,
                     "the custom mount did not receive its controller's input");
 
             mount._removePassenger(rider.getUniqueId());
             mount._addPassenger(cushion.getUniqueId());
             require(RideControlSystem::controllerOf(owner, mount) == nullptr,
                     "a non-player passenger was treated as the controller");
-            mount.getRideControl().mInput.mReceived = false;
+            RideControlProbe::unstage(mount);
             RideControlSystem::receiveInput(owner, rider, packet);
-            require(!mount.getRideControl().mInput.mReceived, "a non-controller steered the mount");
+            require(RideControlProbe::staged(mount) == nullptr, "a non-controller steered the mount");
             mount._removePassenger(cushion.getUniqueId());
 
             cushion._addPassenger(rider.getUniqueId());
@@ -270,10 +322,49 @@ namespace {
         near(two.getPosition().y, 72.0f, "top-center dismount did not use scaled height");
     }
 
+    // a seat that limits its rider turns a mob with the vehicle, and says so in the rider's data
+    void checkSeatRotation() {
+        ServerNetworkHandler owner("Seat rotation", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        auto mountOwner = std::make_unique<TestMount>(2100);
+        TestMount &mount = *mountOwner;
+        owner.getActors().emplace(mount.getUniqueId(), std::move(mountOwner));
+        auto riderOwner = std::make_unique<TestMount>(2101);
+        TestMount &rider = *riderOwner;
+        owner.getActors().emplace(rider.getUniqueId(), std::move(riderOwner));
+        const auto definition = json::parse(R"({"minecraft:rideable":{"seats":[
+            {"position":[0,1,0], "lock_rider_rotation":10, "rotate_rider_by":"query.has_any_family('player') ? 0 : -90"}
+        ]}})");
+        RideControlProbe::components(mount, *definition);
+        mount.moveToLevel(level);
+        rider.moveToLevel(level);
+        mount.setRotation(Vector3f(0.0f, 120.0f, 120.0f));
+        require(RideSystem::mount(owner, rider, mount, false), "the mob did not mount");
+        rider.setRotation(Vector3f(0.0f, 0.0f, 90.0f));
+        RideSystem::syncPassengerPositions(owner, mount);
+        near(rider.getRotation().y, 30.0f, "the rider does not face where its seat does");
+        near(rider.getRotation().z, 40.0f, "the head of the rider left the limit of its seat");
+
+        EntityDataMap metadata;
+        RideSystem::appendSeatData(owner, rider, metadata);
+        const auto entryOf = [&metadata](int32_t id) {
+            for (const EntityDataEntry &entry: metadata.mEntries) {
+                if (entry.mId == id)
+                    return entry;
+            }
+            return EntityDataEntry();
+        };
+        require(entryOf(57).mByteValue == 1 && entryOf(59).mByteValue == 1, "the seat data misses the lock or the turn");
+        near(entryOf(58).mFloatValue, 10.0f, "the seat data has another limit");
+        near(entryOf(60).mFloatValue, -90.0f, "the seat data has another turn");
+        near(entryOf(56).mVector3fValue.y, 1.0f, "the seat data has another place");
+    }
+
     void checkMountedCatchup() {
         ServerNetworkHandler owner("Mounted catch-up regression", "", 1);
         World &world = owner.getWorlds().getDefault();
         Level &level = world.getOverworld();
+        level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
         NetworkIdentifier id;
         ServerPlayer &rider = owner.getPlayers().try_emplace(id, id, 1001).first->second;
         rider.getAttributes() = ActorAttributes::createPlayerDefaults();
@@ -291,13 +382,11 @@ namespace {
                 R"({"minecraft:free_camera_controlled":{},"minecraft:flying_speed":{"value":0.016},)"
                 R"("minecraft:rideable":{"seats":{"position":[0.0,1.1,-0.2]}}})");
         RideControlProbe::components(mount, *definition);
-        const Vector3f before(0.5f, 256.0f, 0.5f);
+        const Vector3f before(8.5f, 256.0f, 8.5f);
         mount.setPosition(before);
         mount.setFireTicks(40);
-        auto &control = mount.getRideControl();
-        control.mBoostTicks = 4;
-        control.mRearingTicks = 3;
-        control.mDashCooldownEndTick = owner.getCurrentTick();
+        RideControlProbe::boost(mount, 4, 1.0f);
+        RideControlProbe::coolDown(mount, 5);
         const int32_t lifetime = mount.getLifetimeTicks();
 
         require(RideControlSystem::catchupMount(owner, rider) == &mount, "preflight required an already queued input");
@@ -305,15 +394,15 @@ namespace {
                 "a mount without a staged input ran catch-up travel");
 
         PlayerAuthInputPacket packet;
-        packet.mRawMoveVectorY = 1.0f;
+        packet.mMotionY = 1.0f;
         RideControlSystem::receiveInput(owner, rider, packet);
         require(RideControlSystem::tickMovementCatchup(owner, mount, rider), "mounted catch-up rejected eligible input");
         const auto after = mount.getPosition();
-        require(!control.mInput.mReceived && after.z > before.z, "catch-up did not consume input and advance travel");
+        require(RideControlProbe::staged(mount) == nullptr && after.z > before.z,
+                "catch-up did not consume input and advance travel");
         near(rider.getPosition().y, after.y + 1.1f, "catch-up did not move the rider to the committed seat");
         near(rider.getPosition().z, after.z - 0.2f, "catch-up used the mount's old position for the seat");
-        require(control.mBoostTicks == 4 && control.mRearingTicks == 3
-                        && control.mDashCooldownEndTick == owner.getCurrentTick()
+        require(RideControlProbe::boostTicks(mount) == 0 && RideControlProbe::cooldown(mount) == 5
                         && mount.getLifetimeTicks() == lifetime && mount.getFireTicks() == 40,
                 "catch-up advanced world-time timers");
         require(!RideControlSystem::tickMovementCatchup(owner, mount, rider) && mount.getPosition() == after,
@@ -323,7 +412,7 @@ namespace {
         rider.moveToLevel(world.getLevel(DimensionType::Nether));
         require(RideControlSystem::catchupMount(owner, rider) == nullptr
                         && !RideControlSystem::tickMovementCatchup(owner, mount, rider)
-                        && control.mInput.mReceived && mount.getPosition() == after,
+                        && RideControlProbe::staged(mount) != nullptr && mount.getPosition() == after,
                 "catch-up accepted a staged input after the rider left the mount's level");
     }
 
@@ -352,84 +441,75 @@ namespace {
         near(cushion.getDismountPosition(0, 1).y - cushion.getPosition().y, 0.249f, "Cushion dismount left its top");
         const auto airGroups = json::parse(R"({
             "tuned_camera": {"minecraft:free_camera_controlled": {"strafe_speed_modifier": false,
-                                                                  "backwards_movement_modifier": 0.25},
-                             "minecraft:flying_speed": {"value": 0.032}},
-            "water_camera": {"minecraft:underwater_movement": {"value": 0.02}}
+                                                                  "backwards_movement_modifier": 0.25}},
+            "climbing": {"minecraft:vertical_movement_action": {"vertical_velocity": 0.5}}
         })");
         RideControlProbe::components(mount, *air, airGroups.get());
+        const Vector3f &intent = mount.getRideControl().mIntent;
         PlayerAuthInputPacket packet;
-        packet.mMotionY = 1.0f;
-        packet.mRawMoveVectorY = 1.0f;
         const auto step = [&] {
             RideControlSystem::receiveInput(owner, rider, packet);
             require(RideControlSystem::tick(owner, mount), "Controller was not recognized");
         };
+        packet.mMotionY = 1.0f;
         step();
-        const float forwardSpeed = mount.getMotion().z;
-        require(forwardSpeed > 0.0f, "Forward input produced no movement");
-        packet.mRawMoveVectorY = 2.0f;
+        require(intent == Vector3f(0.0f, 0.0f, 1.0f), "Forward input did not ask to go forward");
+        packet.mMotionY = 2.0f;
         step();
-        near(mount.getMotion().z, forwardSpeed, "Raw forward input escaped its bound");
-        packet.mRawMoveVectorX = 2.0f;
+        near(intent.z, 1.0f, "Forward input escaped its bound");
+        packet.mMotionX = 2.0f;
         step();
-        const RiderInput &input = mount.getRideControl().mInput;
-        near(input.mRawStrafe * input.mRawStrafe + input.mRawForward * input.mRawForward, 1.0f,
-             "Diagonal input exceeded unit length");
-        packet.mRawMoveVectorX = std::numeric_limits<float>::quiet_NaN();
-        packet.mRawMoveVectorY = std::numeric_limits<float>::infinity();
+        near(intent.x * intent.x + intent.z * intent.z, 1.0f, "Diagonal input exceeded unit length");
+        packet.mMotionX = std::numeric_limits<float>::quiet_NaN();
+        packet.mMotionY = std::numeric_limits<float>::infinity();
         step();
-        near(input.mRawStrafe, 0.0f, "Nonfinite strafe survived validation");
-        near(input.mRawForward, 0.0f, "Nonfinite forward survived validation");
-        packet.mInteractRotationY = std::numeric_limits<float>::max();
-        packet.mInteractRotationX = std::numeric_limits<float>::max();
+        require(intent == Vector3f(), "Nonfinite input survived validation");
+        packet.mRotation = Vector3f(std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), 0.0f);
         step();
-        require(std::fabs(input.mYaw) <= 180.0f, "Large finite yaw escaped wrapping");
-        near(input.mPitch, 90.0f, "Pitch escaped its bound");
-        packet.mInteractRotationY = 0.0f;
-        packet.mRawMoveVectorX = 1.0f;
-        packet.mRawMoveVectorY = 0.0f;
-        packet.mInteractRotationX = 45.0f;
+        require(std::fabs(mount.getRideControl().mRiderYaw) <= 180.0f, "Large finite yaw escaped wrapping");
+        near(mount.getRideControl().mRiderPitch, 90.0f, "Pitch escaped its bound");
+
+        packet = PlayerAuthInputPacket();
+        packet.mMotionY = 1.0f;
+        packet.mRotation = Vector3f(45.0f, 0.0f, 0.0f);
+        mount.setMotion(Vector3f(0.0f, -0.1f, 0.0f));
         step();
-        near(mount.getMotion().y, 0.0f, "Strafing alone caused vertical travel");
-        packet.mRawMoveVectorX = 0.0f;
-        packet.mRawMoveVectorY = 1.0f;
+        about(intent.y, -std::sqrt(0.5f), "Looking down did not descend");
+        about(intent.z, std::sqrt(0.5f), "Pitch did not project forward travel");
+        mount.setMotion(Vector3f(0.0f, 0.0f, 0.0f));
         step();
-        near(mount.getMotion().z, forwardSpeed * std::sqrt(0.5f), "Pitch did not project forward travel");
-        require(mount.getMotion().y < 0.0f, "Looking down did not descend");
-        packet.mRawMoveVectorY = -1.0f;
+        near(intent.z, 1.0f, "Looking down slowed a mount nothing moves down");
+        packet.mMotionY = -1.0f;
         step();
-        require(mount.getMotion().y > 0.0f, "Backward travel did not reverse vertical direction");
-        mount.setRotation(Vector3f(0, 0, 0));
-        RideControlProbe::rotate(mount, 90.0f);
-        near(mount.getRotation().y, 11.34f, "BDS large-angle rotation differs");
-        RideControlProbe::rotate(mount, -90.0f);
-        require(mount.getRotation().y < 11.34f, "Rotation ignored the latest target");
-        mount.setRotation(Vector3f(0, 179.0f, 179.0f));
-        RideControlProbe::rotate(mount, -179.0f);
-        near(mount.getRotation().y, 179.0f + 2.0f * (43.0f / 90.0f) * 0.7f,
-             "Rotation did not take the short path across 180 degrees");
-        packet.mInputData = {(int32_t) PlayerAuthInputData::Sprinting, (int32_t) PlayerAuthInputData::StopSprinting};
+        about(intent.y, std::sqrt(0.5f) * 0.5f, "Backward travel did not reverse vertical direction");
+        mount.addComponentGroup("tuned_camera");
+        packet.mRotation = Vector3f();
         step();
-        require(!input.mSprinting, "Stop sprinting did not override sprint flags");
-        require(!input.mReceived, "Control request was not consumed");
-        mount.setMotion(Vector3f(0.2f, 0.3f, 0.4f));
-        RideControlSystem::tick(owner, mount);
-        near(mount.getMotion().z, 0.4f, "A missing request replayed old controls");
+        near(intent.z, -0.25f, "The active camera did not replace the backward tuning");
+        packet.mMotionX = 1.0f;
+        packet.mMotionY = 0.0f;
+        step();
+        near(intent.x, 0.4f, "The malformed strafe modifier did not use its default");
+        mount.addComponentGroup("climbing");
+        packet.mMotionX = 0.0f;
+        packet.mInputData = {(int32_t) PlayerAuthInputData::JumpDown};
+        step();
+        near(intent.y, 0.5f, "Holding the jump did not rise");
 
         packet = PlayerAuthInputPacket();
         mount.setRotation(Vector3f(0, 0, 0));
-        packet.mRawMoveVectorY = -1.0f;
-        mount.addComponentGroup("tuned_camera");
+        packet.mRotation = Vector3f(0.0f, 90.0f, 0.0f);
         step();
-        near(mount.getMotion().z, -forwardSpeed * 0.5f, "The active camera did not replace speed and backward tuning");
-        packet.mRawMoveVectorX = 1.0f;
-        packet.mRawMoveVectorY = 0.0f;
+        about(mount.getRotation().y, 11.34f, "BDS large-angle rotation differs");
+        mount.setRotation(Vector3f(0, 179.0f, 179.0f));
+        packet.mRotation = Vector3f(0.0f, -179.0f, 0.0f);
         step();
-        near(mount.getMotion().x, forwardSpeed * 0.8f, "The malformed strafe modifier did not use its default");
-        mount.removeComponentGroup("tuned_camera");
-        mount.addComponentGroup("water_camera");
+        about(mount.getRotation().y, 179.0f + 2.0f * (43.0f / 90.0f) * 0.7f,
+              "Rotation did not take the short path across 180 degrees");
+        packet = PlayerAuthInputPacket();
+        packet.mMotionY = 1.0f;
         step();
-        near(mount.getMotion().x, 0.02f * 2.4f * 0.97f, "Water control did not use the active underwater speed");
+        require(RideControlSystem::tick(owner, mount) && intent == Vector3f(), "A missing request replayed old controls");
 
         const auto item = json::parse(R"({
             "minecraft:item_controllable": {"control_items": "stick"},
@@ -438,21 +518,28 @@ namespace {
         const auto itemGroups = json::parse(R"({
             "item_speed": {"minecraft:behavior.controlled_by_player": {"mount_speed_multiplier": 1.5}}
         })");
-        mount.removeComponentGroup("water_camera");
         RideControlProbe::components(mount, *item, itemGroups.get());
         ItemStack stick;
         stick.mDefinition = std::make_shared<ItemDefinition>("minecraft:stick", 1, false, Tag());
         stick.mCount = 1;
         rider.getInventory().setItemInHand(std::move(stick));
+        step();
+        near(intent.z, 0.18f, "Item control did not drive at the movement attribute");
         mount.addComponentGroup("item_speed");
-        mount.getRideControl().mBoostTicks = 2;
-        mount.getRideControl().mBoostMultiplier = 2.0f;
         step();
-        near(mount.getMotion().z, 0.09f, "Item control did not combine the active speed setting and current boost");
-        mount.removeComponentGroup("item_speed");
-        mount.setMotion(Vector3f(0, 0, 0));
+        near(intent.z, 0.27f, "Item control did not use the active speed setting");
+        // the boost adds 1.35 times the attribute, sprinting 30% on top of it
+        RideControlProbe::boost(mount, 100, 1.35f);
         step();
-        near(mount.getMotion().z, 0.03f, "Removing item speed did not restore its default after the boost expired");
+        about(intent.z, 0.27f * 2.35f * 1.3f, "A boost did not drive the mount faster");
+        RideControlProbe::boost(mount, 0, 1.35f);
+        step();
+        near(intent.z, 0.27f, "A boost did not end");
+        rider.setRotation(Vector3f(0.0f, 90.0f, 90.0f));
+        mount.setRotation(Vector3f(0, 0, 0));
+        step();
+        about(mount.getRotation().y, 5.0f, "An item led mount turned at once");
+        rider.setRotation(Vector3f(0.0f, 0.0f, 0.0f));
 
         const auto ground = json::parse(
                 R"({"minecraft:input_ground_controlled":{},"minecraft:movement":{"value":0.2}})");
@@ -460,50 +547,67 @@ namespace {
         packet = PlayerAuthInputPacket();
         packet.mMotionY = 1.0f;
         step();
-        const float groundForward = mount.getMotion().z;
-        mount.setMotion(Vector3f(0, 0, 0));
+        near(intent.z, 1.0f, "Ground forward input did not ask to go forward");
+        near(mount.getTravelSpeed(), 0.2f, "Ground travel did not use the movement attribute");
+        mount.getRideControl().mSteered = true;
+        near(RideControlSystem::physicsOf(mount).mAirSpeed, 0.02f, "A ridden mount in the air left its speed");
         packet.mMotionY = 0.0f;
         packet.mMotionX = 1.0f;
         step();
-        near(mount.getMotion().x, groundForward * 0.5f, "Ground strafe modifier differs from BDS");
-        mount.setMotion(Vector3f(0, 0, 0));
+        near(intent.x, 0.5f, "Ground strafe modifier differs from BDS");
         packet.mMotionX = 0.0f;
         packet.mMotionY = -1.0f;
         step();
-        near(mount.getMotion().z, -groundForward * 0.25f, "Ground backward modifier differs from BDS");
+        near(intent.z, -0.25f, "Ground backward modifier differs from BDS");
 
         const auto jump = json::parse(
                 R"({"minecraft:input_ground_controlled":{},"minecraft:can_power_jump":{},"minecraft:horse.jump_strength":{"value":0.7}})");
         RideControlProbe::components(mount, *jump);
-        packet = PlayerAuthInputPacket();
-        packet.mInputData = {(int32_t) PlayerAuthInputData::JumpDown};
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        const auto charge = [&](int32_t ticks) {
+            packet = PlayerAuthInputPacket();
+            for (int32_t tick = 0; tick < 10; ++tick)
+                step();
+            packet.mInputData = {(int32_t) PlayerAuthInputData::JumpDown};
+            for (int32_t tick = 0; tick < ticks; ++tick)
+                step();
+            packet.mInputData.clear();
+        };
+        charge(1);
         step();
-        require(mount.getRideControl().mJumpChargeTicks == 1, "First held tick was lost");
+        near(RideControlProbe::pending(mount), 0.4f, "A tap did not ask for the least jump");
+        require(mount.getFlags().get(ActorFlag::Rearing) && !mount.isImmobile(), "The mount did not rear to jump");
+        near(RideControlProbe::release(level, mount).y, 0.28f, "A tap did not jump by the jump strength");
+        packet.mMotionY = 1.0f;
+        step();
+        require(intent == Vector3f() && mount.isImmobile(), "A rearing mount walked");
+        charge(11);
+        packet.mMotionY = 1.0f;
+        step();
+        near(RideControlProbe::pending(mount), 1.0f, "Ten held ticks are not a full charge");
+        const Vector3f leap = RideControlProbe::release(level, mount);
+        near(leap.y, 0.7f, "A full jump did not use the jump strength");
+        near(leap.z, 0.4f, "A jump going forward did not leap ahead");
+        require(RideControlProbe::pending(mount) == 0.0f, "Jump charge was not consumed");
+        charge(13);
         for (int i = 0; i < 30; ++i)
             RideControlSystem::tick(owner, mount);
-        require(mount.getRideControl().mJumpChargeTicks == 1, "Missing packets increased charge");
-        packet.mInputData.clear();
         step();
-        require(mount.getMotion().y > 0.0f, "One-tick jump charge was discarded");
-        require(mount.getRideControl().mJumpChargeTicks == -1, "Jump charge was not consumed");
-        const float shortJump = mount.getMotion().y;
-        packet.mInputData = {(int32_t) PlayerAuthInputData::JumpDown};
-        for (int tick = 0; tick < 12; ++tick)
-            step();
-        packet.mInputData.clear();
-        step();
-        near(mount.getMotion().y / shortJump, (0.8f + 0.2f / 3.0f) / 0.1f,
-             "Overheld jump charge did not decay after the tenth tick");
-
+        near(RideControlProbe::pending(mount), 0.4f + 0.4f * 86.0f / 90.0f,
+             "Overheld jump charge did not decay after the tenth tick, or missing packets changed it");
+        RideControlSystem::land(mount);
+        require(RideControlProbe::pending(mount) == 0.0f && !mount.getFlags().get(ActorFlag::Rearing),
+                "Landing kept the jump or the horse on its hind legs");
 
         const auto dash = json::parse(
                 R"({"minecraft:input_ground_controlled":{},"minecraft:movement":{"value":0.09},"minecraft:dash_action":{"horizontal_momentum":20.0,"vertical_momentum":0.6,"cooldown_time":0.0}})");
         RideControlProbe::components(mount, *dash);
-        require(RideControlProbe::dash(owner, mount, 0.5f), "Half-charge dash failed");
-        const Vector3f half = mount.getMotion();
-        mount.setMotion(Vector3f(0, 0, 0));
-        require(RideControlProbe::dash(owner, mount, 1.0f), "Full-charge dash failed");
-        const Vector3f full = mount.getMotion();
+        const auto dashAt = [&](float scale) {
+            RideControlProbe::ask(mount, scale);
+            return RideControlProbe::release(level, mount);
+        };
+        const Vector3f half = dashAt(0.5f);
+        const Vector3f full = dashAt(1.0f);
         near(half.z, full.z * 0.5f, "Horizontal dash charge was nonlinear");
         near(half.y, 0.3f, "Vertical half-charge impulse differs from BDS");
         near(full.z, 1.8f, "Dash did not use the movement attribute");
@@ -513,23 +617,22 @@ namespace {
         effect.mDuration = 100;
         effect.mAmplifier = 1;
         mount.addEffect(effect);
-        mount.setMotion(Vector3f(0, 0, 0));
-        RideControlProbe::dash(owner, mount, 1.0f);
-        near(mount.getMotion().y, 0.72f, "Dash omitted Jump Boost II");
+        near(dashAt(1.0f).y, 0.72f, "Dash omitted Jump Boost II");
         mount.setOnGround(false);
-        require(!RideControlProbe::dash(owner, mount, 1.0f), "Ground dash accepted an airborne release");
+        require(dashAt(1.0f) == Vector3f() && RideControlProbe::pending(mount) == 1.0f,
+                "Ground dash accepted an airborne release, or lost it");
         const auto passengerDash = json::parse(
                 R"({"minecraft:input_ground_controlled":{},"minecraft:movement":{"value":0.09},"minecraft:dash_action":{"horizontal_momentum":20.0,"vertical_momentum":0.6,"cooldown_time":2.75,"direction":"passenger"}})");
         RideControlProbe::components(mount, *passengerDash);
-        mount.getRideControl().mInput.mPitch = 90.0f;
-        require(RideControlProbe::dash(owner, mount, 1.0f), "Passenger dash failed");
-        near(mount.getMotion().y, -1.8f, "Passenger pitch did not rotate the forward impulse");
-        near(mount.getMotion().z, 0.72f, "Passenger pitch did not rotate the upward impulse");
-        require(mount.getRideControl().mDashCooldownEndTick == owner.getCurrentTick() + 55,
+        mount.getRideControl().mRiderPitch = 90.0f;
+        const Vector3f plunge = dashAt(1.0f);
+        about(plunge.y, -1.8f, "Passenger pitch did not rotate the forward impulse");
+        about(plunge.z, 0.72f, "Passenger pitch did not rotate the upward impulse");
+        require(RideControlProbe::cooldown(mount) == 55 && mount.getFlags().get(ActorFlag::HasDashCooldown),
                 "Definition cooldown was not converted to ticks");
-        require(!RideControlProbe::dash(owner, mount, 1.0f), "Dash ignored its cooldown");
+        require(dashAt(1.0f) == Vector3f(), "Dash ignored its cooldown");
         RideControlSystem::reset(mount);
-        require(!RideControlProbe::dash(owner, mount, 1.0f), "Remount reset the dash cooldown");
+        require(dashAt(1.0f) == Vector3f(), "Remount reset the dash cooldown");
 
         const auto defaultDash = json::parse(R"({
             "minecraft:input_ground_controlled": {},
@@ -540,20 +643,19 @@ namespace {
             "invalid_dash": {"minecraft:dash_action": {"direction": false, "cooldown_time": 0}}
         })");
         // Recreate the state after the preceding test of remount persistence.
-        mount.getRideControl().mDashCooldownEndTick = -1;
+        RideControlProbe::endCooldown(mount);
         RideControlProbe::components(mount, *defaultDash, dashGroups.get());
         mount.setRotation(Vector3f(0, 90.0f, 90.0f));
-        mount.getRideControl().mInput.mPitch = 90.0f;
-        require(RideControlProbe::dash(owner, mount, 1.0f), "The default dash did not release");
-        near(mount.getMotion().x, -0.09f, "Missing dash direction did not use entity yaw");
-        near(mount.getMotion().y, 0.12f, "The default vertical momentum did not carry Jump Boost");
-        require(mount.getRideControl().mDashCooldownEndTick == -1, "Negative dash cooldown was not clamped");
+        mount.getRideControl().mRiderPitch = 90.0f;
+        const Vector3f plain = dashAt(1.0f);
+        about(plain.x, -0.09f, "Missing dash direction did not use entity yaw");
+        near(plain.y, 0.12f, "The default vertical momentum did not carry Jump Boost");
+        require(RideControlProbe::cooldown(mount) == 0, "Negative dash cooldown was not clamped");
 
         mount.addComponentGroup("invalid_dash");
-        mount.setMotion(Vector3f(0, 0, 0));
-        require(RideControlProbe::dash(owner, mount, 1.0f), "The malformed dash lost component presence");
-        near(mount.getMotion().z, 0.09f, "A malformed dash direction did not use rider yaw");
-        near(mount.getMotion().y, 0.12f, "A malformed dash direction unexpectedly used rider pitch");
+        const Vector3f invalid = dashAt(1.0f);
+        near(invalid.z, 0.09f, "A malformed dash direction did not use rider yaw");
+        near(invalid.y, 0.12f, "A malformed dash direction unexpectedly used rider pitch");
     }
 }
 
@@ -570,6 +672,7 @@ int main() {
         checkRideControlKinds();
         checkControlSelectionAndItems();
         checkRideableSeats();
+        checkSeatRotation();
         checkMountedCatchup();
     } catch (const std::exception &error) {
         std::clog << "Ride control regression failed: " << error.what() << '\n';

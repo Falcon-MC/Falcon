@@ -3,6 +3,7 @@
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/EntityFilter.h"
+#include "World/Actor/Projectile/ProjectileOnHit.h"
 #include "World/Actor/ServerActor.h"
 
 #include <utility>
@@ -176,7 +177,17 @@ ProjectileComponent ProjectileComponent::read(const json::Value &component, bool
     else if (bounce == "if_no_damage_dealt")
         projectile.mShouldBounce = Bounce::IfNoDamageDealt;
 
-    const json::Value *onHit = component.get("on_hit");
+    readFlag(component, "multiple_targets", "multipletargets", projectile.mMultipleTargets);
+    if (const json::Value *ignored = component.get("ignored_entities")) {
+        for (const std::unique_ptr<json::Value> &entry: ignored->mArray) {
+            const std::string name = entry->string();
+            projectile.mIgnoredEntities.push_back(name.find(':') == std::string::npos ? "minecraft:" + name : name);
+        }
+    }
+
+    const json::Value *onHit = field(component, "on_hit", "onHit");
+    if (onHit != nullptr && onHit->isObject())
+        projectile.mOnHit = std::make_shared<const ProjectileOnHit>(ProjectileOnHit::read(*onHit));
     const json::Value *impact = onHit == nullptr ? nullptr : onHit->get("impact_damage");
     if (currentFormat && impact != nullptr) {
         projectile.mScalesWithDifficulty = true;
@@ -231,9 +242,15 @@ const json::Value *ProjectileComponent::spawnedGroup(ServerNetworkHandler &owner
     const json::Value *events = definition.get("events");
     const json::Value *spawned = events == nullptr ? nullptr : events->get("minecraft:entity_spawned");
     const json::Value *choices = spawned == nullptr ? nullptr : spawned->get("first_valid");
+    // a sequence runs whole: an ender pearl drops its endermite group so when mobs may not spawn
+    const bool sequence = choices == nullptr;
+    if (sequence && spawned != nullptr)
+        choices = spawned->get("sequence");
     const json::Value *groups = definition.get("component_groups");
     if (choices == nullptr || !choices->isArray() || groups == nullptr)
         return nullptr;
+
+    const json::Value *added = nullptr;
 
     for (const std::unique_ptr<json::Value> &choice: choices->mArray) {
         const json::Value *filters = choice->get("filters");
@@ -242,12 +259,13 @@ const json::Value *ProjectileComponent::spawnedGroup(ServerNetworkHandler &owner
 
         const json::Value *add = choice->get("add");
         const json::Value *names = add == nullptr ? nullptr : add->get("component_groups");
-        if (names == nullptr || !names->isArray() || names->mArray.empty())
-            return nullptr;
-
-        return groups->get(names->mArray.front()->string());
+        added = names == nullptr || !names->isArray() || names->mArray.empty()
+                        ? nullptr
+                        : groups->get(names->mArray.front()->string());
+        if (!sequence)
+            return added;
     }
-    return nullptr;
+    return added;
 }
 
 // a group replaces the whole component, as component groups do

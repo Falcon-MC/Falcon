@@ -2,6 +2,7 @@
 #include "Server/ServerPaths.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Movement/PostImpulseFallDamageSystem.h"
 #include "World/Actor/Projectile/ProjectileActor.h"
 #include "World/Actor/Projectile/ProjectileReflection.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -109,11 +110,9 @@ namespace {
         Arena arena;
         arena.mLevel.setBlockState(5, 100, 0, BlockState("minecraft:stone"));
         ServerActor &pig = arena.spawn("minecraft:pig", Vector3f(3.0f, 100.0f, 0.5f));
-        auto *charge = dynamic_cast<WindChargeActor *>(
-                &arena.spawn("minecraft:wind_charge_projectile", Vector3f(4.6f, 100.5f, 0.5f)));
-        require(charge != nullptr, "the wind charge is not a WindChargeActor");
-        charge->setMotion(Vector3f(1.5f, 0.0f, 0.0f));
-        charge->setProjectile(true);
+        ServerActor &charge = arena.spawn("minecraft:wind_charge_projectile", Vector3f(4.6f, 100.5f, 0.5f));
+        charge.setMotion(Vector3f(1.5f, 0.0f, 0.0f));
+        charge.setProjectile(true);
         arena.mOwner.tickActors();
         require(pig.getMotion().x < 0.0f, "a charge striking a wall did not push the pig beside it");
     }
@@ -135,6 +134,38 @@ namespace {
         arena.mOwner.tickActors();
         require(arena.mOwner.getActors().count(uniqueId) == 0, "the charge went through the floor on launch");
         require(player.getMotion().y > 0.9f, "the floor burst did not launch the player upward");
+    }
+
+    // the fall counts from the burst for two seconds at least, whatever is landed on in between
+    void fallsFromTheBurst() {
+        Arena arena;
+        const NetworkIdentifier id;
+        ServerPlayer &player = arena.mOwner.getPlayers().try_emplace(id, id, 43).first->second;
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.moveToLevel(arena.mLevel);
+        player.setOnGround(true);
+        const auto fallTo = [&player](float height) {
+            player.setPosition(Vector3f(0.5f, height, 0.5f));
+            player.setHighestPosition(110.0f);
+            player.updateFallDistance();
+        };
+
+        player.setPosition(Vector3f(0.5f, 100.0f, 0.5f));
+        PostImpulseFallDamageSystem::start(player);
+        fallTo(95.0f);
+        for (int32_t tick = 0; tick < 40; tick++)
+            PostImpulseFallDamageSystem::tick(arena.mOwner, player);
+        require(PostImpulseFallDamageSystem::fallDistance(player) == 5.0f, "the fall did not count from the burst");
+        PostImpulseFallDamageSystem::tick(arena.mOwner, player);
+        require(PostImpulseFallDamageSystem::fallDistance(player) == 15.0f, "the protection outlived its two seconds");
+
+        player.setPosition(Vector3f(0.5f, 100.0f, 0.5f));
+        PostImpulseFallDamageSystem::start(player);
+        fallTo(101.0f);
+        require(PostImpulseFallDamageSystem::fallDistance(player) == 0.0f, "a landing above the burst hurt");
+        PostImpulseFallDamageSystem::tick(arena.mOwner, player);
+        require(PostImpulseFallDamageSystem::fallDistance(player) == 9.0f,
+                "standing above the burst did not end the protection");
     }
 
     void toggles() {
@@ -205,6 +236,7 @@ int main() {
         pushes();
         blockHits();
         floorHitOnLaunch();
+        fallsFromTheBurst();
         tntIsPushedFromItsFeet();
         toggles();
         reflections();

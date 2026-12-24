@@ -1442,6 +1442,26 @@ namespace {
         require(!sender.canExecuteCommand(*weather),
                 "an inherited denial did not take precedence over operator access");
         fixture.player->setOp(false);
+
+        // an exact node beats a wildcard denial; the wildcard still covers the rest
+        require(permissions.updateGroups({"unset", "member", "falcon.command.weather"}),
+                "could not clear the inherited denial");
+        require(permissions.updateGroups({"set", "moderator", "falcon.command.weather.*", "false"}),
+                "could not set a wildcard denial");
+        require(api.playerPermissionOverride(fixture.playerHandle(), "falcon.command.weather") == 1,
+                "an exact node did not beat a wildcard denial");
+        require(api.playerPermissionOverride(fixture.playerHandle(), "falcon.command.weather.other") == -1,
+                "a wildcard denial did not cover the other nodes");
+
+        // a falcon.level node raises the rank without the operator flag
+        require(permissions.updateGroups({"create", "builder"}), "could not create a level group");
+        require(permissions.updateGroups({"set", "builder", "falcon.level.gamedirectors", "true"}),
+                "could not set a level node");
+        require(permissions.updateGroups({"assign", "12345", "builder"}), "could not assign the level group");
+        const auto *gamemode = fixture.owner.getCommands().getCommand("gamemode");
+        require(gamemode != nullptr, "the gamemode command was not registered");
+        require(sender.canExecuteCommand(*gamemode), "a level node did not raise the rank");
+        require(!sender.canExecuteCommand(*admin), "a level node granted a console command");
         fixture.player->setXuid("");
         fixture.player->setName("Tester");
     }

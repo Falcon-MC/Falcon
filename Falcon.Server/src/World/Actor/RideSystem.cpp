@@ -1,19 +1,37 @@
 #include "World/Actor/RideSystem.h"
 
+#include "World/Actor/ActorFlags.h"
+#include "World/Actor/Component/ActorKindComponents.h"
+#include "World/Actor/Component/RidingPrevIDComponent.h"
+#include "World/Actor/Definition/Molang.h"
+#include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/Movement/PlayerMovementSimulator.h"
 #include "Network/ServerNetworkHandler.h"
 #include "World/Level/Level.h"
 #include "World/Level/Vibration/GameEvent.h"
+#include "Core/Math/VectorMath.h"
 #include "Protocol/Packets/SetActorDataPacket.h"
 #include "Protocol/Packets/SetActorLinkPacket.h"
 
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
+
+#include <algorithm>
 #include <cmath>
 
 namespace {
-    constexpr int32_t RIDER_SEAT_POSITION = 56;
+    constexpr int32_t SEAT_POSITION = 56;
+    constexpr int32_t SEAT_LIMITS_ROTATION = 57;
+    constexpr int32_t SEAT_ROTATION_LIMIT = 58;
+    constexpr int32_t SEAT_IS_TURNED = 59;
+    constexpr int32_t SEAT_ROTATION = 60;
+    constexpr int32_t SEAT_CAMERA_RADIUS = 134;
+    constexpr int32_t SEAT_CAMERA_SMOOTHING = 135;
     constexpr float DEGREES_TO_RADIANS = 0.017453292519943295f;
+    // past half a turn: no limit
+    constexpr float NO_ROTATION_LIMIT = 181.0f;
 
     EntityLinkType linkTypeFor(const Actor &vehicle, int64_t passengerId) {
         const std::vector<int64_t> &passengers = vehicle.getPassengers();
@@ -51,17 +69,51 @@ namespace {
         }
     }
 
-    void sendSeatPosition(ServerNetworkHandler &owner, Actor &vehicle, Actor &passenger, const Vector3f &seat) {
-        SetActorDataPacket packet;
-        packet.mRuntimeActorId = (int64_t) passenger.getRuntimeId();
-
+    void appendByte(EntityDataMap &metadata, int32_t id, bool value) {
         EntityDataEntry entry;
-        entry.mId = RIDER_SEAT_POSITION;
-        entry.mFormat = EntityDataFormat::Vector3f;
-        entry.mVector3fValue = seat;
-        packet.mMetadata.mEntries.push_back(entry);
+        entry.mId = id;
+        entry.mFormat = EntityDataFormat::Byte;
+        entry.mByteValue = value ? 1 : 0;
+        metadata.mEntries.push_back(entry);
+    }
 
-        sendToWatchers(owner, vehicle, passenger, packet);
+    void appendFloat(EntityDataMap &metadata, int32_t id, float value) {
+        EntityDataEntry entry;
+        entry.mId = id;
+        entry.mFormat = EntityDataFormat::Float;
+        entry.mFloatValue = value;
+        metadata.mEntries.push_back(entry);
+    }
+
+    const EntityDefinitions::Rideable::Seat *seatOf(const Actor &vehicle, size_t index, size_t passengerCount) {
+        const ServerActor *actor = dynamic_cast<const ServerActor *>(&vehicle);
+        return actor == nullptr ? nullptr : actor->getSeat(index, passengerCount);
+    }
+
+    float rotationOf(const EntityDefinitions::Rideable::Seat &seat, const Actor &passenger) {
+        if (!seat.mRotationExpression.empty())
+            return (float) Molang::evaluate(seat.mRotationExpression, passenger).mNumber;
+        return seat.mRotation.value_or(0.0f);
+    }
+
+    void fillSeatData(const Actor &vehicle, const Actor &passenger, size_t index, size_t passengerCount,
+                      EntityDataMap &metadata) {
+        EntityDataEntry position;
+        position.mId = SEAT_POSITION;
+        position.mFormat = EntityDataFormat::Vector3f;
+        position.mVector3fValue = RideSystem::syncedSeatOf(vehicle, passenger, index, passengerCount);
+        metadata.mEntries.push_back(position);
+
+        // a seat without these says so: the one before may have had them
+        const auto *seat = seatOf(vehicle, index, passengerCount);
+        const bool turned = seat != nullptr && (seat->mRotation || !seat->mRotationExpression.empty());
+        const float limit = seat == nullptr ? NO_ROTATION_LIMIT : seat->mRotationLimit.value_or(NO_ROTATION_LIMIT);
+        appendByte(metadata, SEAT_LIMITS_ROTATION, seat != nullptr && seat->mRotationLimit.has_value());
+        appendFloat(metadata, SEAT_ROTATION_LIMIT, limit);
+        appendByte(metadata, SEAT_IS_TURNED, turned);
+        appendFloat(metadata, SEAT_ROTATION, turned ? rotationOf(*seat, passenger) : 0.0f);
+        appendFloat(metadata, SEAT_CAMERA_RADIUS, seat == nullptr ? 0.0f : seat->mCameraRadius.value_or(0.0f));
+        appendFloat(metadata, SEAT_CAMERA_SMOOTHING, seat == nullptr ? 0.0f : seat->mCameraSmoothing.value_or(0.0f));
     }
 
     size_t passengerIndexOf(const Actor &vehicle, int64_t passengerId) {
@@ -87,8 +139,27 @@ namespace {
         if (dynamic_cast<const ServerPlayer *>(&passenger) != nullptr)
             return PlayerMovementSimulator::PLAYER_BASE_OFFSET;
 
+        if (const MobActor *mob = dynamic_cast<const MobActor *>(&passenger))
+            return mob->getFlags().get(ActorFlag::Baby) ? 0.0f : mob->getAdultRidingHeight();
+
         const ServerActor *actor = dynamic_cast<const ServerActor *>(&passenger);
         return actor == nullptr ? 0.0f : actor->getBaseOffset();
+    }
+
+    // positions are feet based here: a player's own offset only goes into the data the client reads
+    Vector3f feetSeatOf(const Actor &vehicle, const Actor &passenger, size_t index, size_t passengerCount) {
+        return dynamic_cast<const MobActor *>(&passenger) == nullptr
+                       ? seatOffsetOf(vehicle, index, passengerCount)
+                       : RideSystem::syncedSeatOf(vehicle, passenger, index, passengerCount);
+    }
+
+    // on a seat that limits how far it turns, a mob faces where the seat does and only its head moves
+    void faceSeat(const Actor &vehicle, Actor &passenger, const EntityDefinitions::Rideable::Seat &seat) {
+        const float front = VectorMath::wrapDegrees(vehicle.getRotation().y + rotationOf(seat, passenger));
+        const float limit = *seat.mRotationLimit;
+        const Vector3f rotation = passenger.getRotation();
+        const float head = VectorMath::wrapDegrees(rotation.z - front);
+        passenger.setRotation(Vector3f(rotation.x, front, front + std::max(-limit, std::min(limit, head))));
     }
 
     Vector3f seatPositionOf(const Actor &vehicle, const Vector3f &seat) {
@@ -107,10 +178,23 @@ namespace {
             if (passenger == nullptr)
                 continue;
 
-            sendSeatPosition(owner, vehicle, *passenger,
-                             RideSystem::syncedSeatOf(vehicle, *passenger, index, passengers.size()));
+            SetActorDataPacket packet;
+            packet.mRuntimeActorId = (int64_t) passenger->getRuntimeId();
+            fillSeatData(vehicle, *passenger, index, passengers.size(), packet.mMetadata);
+            sendToWatchers(owner, vehicle, *passenger, packet);
         }
     }
+}
+
+void RideSystem::appendSeatData(ServerNetworkHandler &owner, const Actor &passenger, EntityDataMap &metadata) {
+    const Actor *vehicle = resolve(owner, passenger.getVehicleId());
+    if (vehicle == nullptr)
+        return;
+
+    const size_t count = vehicle->getPassengers().size();
+    const size_t index = passengerIndexOf(*vehicle, passenger.getUniqueId());
+    if (index < count)
+        fillSeatData(*vehicle, passenger, index, count, metadata);
 }
 
 Vector3f RideSystem::syncedSeatOf(const Actor &vehicle, const Actor &passenger, size_t index, size_t passengerCount) {
@@ -145,7 +229,7 @@ bool RideSystem::mount(ServerNetworkHandler &owner, Actor &rider, ServerActor &v
     rider.getFlags().set(ActorFlag::Riding, true);
 
     const size_t count = vehicle.getPassengers().size();
-    rider.setPosition(seatPositionOf(vehicle, seatOffsetOf(vehicle, count - 1, count)));
+    rider.setPosition(seatPositionOf(vehicle, feetSeatOf(vehicle, rider, count - 1, count)));
 
     SetActorLinkPacket packet;
     packet.mActorLink = makeLink(vehicle.getUniqueId(), rider.getUniqueId(), linkTypeFor(vehicle, rider.getUniqueId()),
@@ -181,6 +265,8 @@ void RideSystem::dismount(ServerNetworkHandler &owner, Actor &rider, bool riderI
                                                        : seatPositionOf(*vehicle, seatOffsetOf(*vehicle, index, count));
 
     vehicle->_removePassenger(rider.getUniqueId());
+    if (const auto entity = rider.getLevelEntity(); entity && rider.hasKind<MobFlagComponent>())
+        entity.emplace_or_replace<RidingPrevIDComponent>(vehicle->getUniqueId());
 
     SetActorLinkPacket packet;
     packet.mActorLink = makeLink(vehicle->getUniqueId(), rider.getUniqueId(), EntityLinkType::Remove, riderInitiated);
@@ -218,6 +304,14 @@ void RideSystem::appendLinks(const Actor &actor, std::vector<EntityLinkData> &li
         links.push_back(makeLink(actor.getUniqueId(), passengerId, linkTypeFor(actor, passengerId), false));
 }
 
+bool RideSystem::carriesPlayer(ServerNetworkHandler &owner, const Actor &vehicle) {
+    const std::vector<int64_t> &passengers = vehicle.getPassengers();
+    return std::any_of(passengers.begin(), passengers.end(), [&](int64_t id) {
+        const Actor *passenger = resolve(owner, id);
+        return passenger != nullptr && passenger->isPlayer();
+    });
+}
+
 Actor *RideSystem::resolve(ServerNetworkHandler &owner, int64_t uniqueId) {
     if (uniqueId == 0)
         return nullptr;
@@ -230,6 +324,16 @@ Actor *RideSystem::resolve(ServerNetworkHandler &owner, int64_t uniqueId) {
     return owner.getActor(uniqueId);
 }
 
+bool RideSystem::climbsIn(Actor &mob, const Actor &vehicle, bool touches) {
+    const auto entity = mob.getLevelEntity();
+    const auto *left = entity ? entity.try_get<RidingPrevIDComponent>() : nullptr;
+    if (left == nullptr || left->mVehicleId != vehicle.getUniqueId())
+        return touches;
+    if (!touches)
+        entity.remove<RidingPrevIDComponent>();
+    return false;
+}
+
 void RideSystem::syncPassengerPositions(ServerNetworkHandler &owner, Actor &vehicle) {
     if (!vehicle.hasPassengers())
         return;
@@ -238,7 +342,12 @@ void RideSystem::syncPassengerPositions(ServerNetworkHandler &owner, Actor &vehi
 
     for (size_t index = 0; index < passengers.size(); ++index) {
         Actor *passenger = resolve(owner, passengers[index]);
-        if (passenger != nullptr)
-            passenger->setPosition(seatPositionOf(vehicle, seatOffsetOf(vehicle, index, passengers.size())));
+        if (passenger == nullptr)
+            continue;
+
+        passenger->setPosition(seatPositionOf(vehicle, feetSeatOf(vehicle, *passenger, index, passengers.size())));
+        const auto *seat = seatOf(vehicle, index, passengers.size());
+        if (seat != nullptr && seat->mRotationLimit && passenger->hasKind<MobFlagComponent>())
+            faceSeat(vehicle, *passenger, *seat);
     }
 }

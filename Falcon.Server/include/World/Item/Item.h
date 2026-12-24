@@ -29,6 +29,12 @@ public:
         return 0.0f;
     }
 
+    // the damage cause of a hit this attacker makes now, null for a plain one
+    virtual const char *getAttackCause(const ServerPlayer &attacker) const {
+        (void) attacker;
+        return nullptr;
+    }
+
     virtual float getArmorEfficiency(const ItemStack &item) const {
         (void) item;
         return 1.0f;
@@ -128,6 +134,14 @@ public:
 
     virtual bool wearsOnAttack() const {
         return true;
+    }
+
+    // the attack button of an item that attacks by itself, at a block, an entity or nothing; false: a plain swing
+    virtual bool onUseAsAttack(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item) const {
+        (void) owner;
+        (void) player;
+        (void) item;
+        return false;
     }
 
     virtual bool onStartUsing(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item) const {

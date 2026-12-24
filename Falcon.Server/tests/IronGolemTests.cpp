@@ -5,7 +5,9 @@
 #include "World/Actor/AI/Goal/OfferFlowerGoal.h"
 #include "World/Actor/AI/Goal/RandomGroundPosition.h"
 #include "World/Actor/AI/Goal/TakeFlowerGoal.h"
+#include "World/Actor/AI/Goal/TargetWhenPushedGoal.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
+#include "World/Actor/Definition/EntityFilter.h"
 #include "World/Actor/Mob/Neutral/GolemBuilding.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -24,6 +26,7 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -97,6 +100,33 @@ namespace {
         golem.setHealth(90.0f);
         require(golem.onInteract(arena.mOwner, player), "the last ingot did not repair the golem");
         require(golem.getHealth() == 100.0f, "the repair overflowed the maximum health");
+    }
+
+    void turnsOnWhatPushesIt(Arena &arena) {
+        MobActor &golem = arena.spawn("minecraft:iron_golem", Vector3f(20.5f, 100.0f, -20.5f));
+        MobActor &creeper = arena.spawn("minecraft:creeper", Vector3f(21.0f, 100.0f, -20.5f));
+        MobActor &zombie = arena.spawn("minecraft:zombie", Vector3f(20.0f, 100.0f, -20.5f));
+        std::vector<CompiledEntityFilter> filters;
+        filters.emplace_back(json::parse(
+                R"({"test": "is_family", "subject": "other", "operator": "not", "value": "creeper"})"));
+        TargetWhenPushedGoal always(100.0f, std::move(filters));
+
+        require(!always.canUse(arena.mOwner, golem) && golem.getTarget(arena.mOwner) == nullptr,
+                "a golem nothing pushed took a target");
+        golem.onPushedBy(arena.mOwner, creeper.getUniqueId());
+        require(!always.canUse(arena.mOwner, golem) && golem.getTarget(arena.mOwner) == nullptr,
+                "a golem turned on the creeper its filter leaves out");
+        golem.onPushedBy(arena.mOwner, zombie.getUniqueId());
+        require(!always.canUse(arena.mOwner, golem) && golem.getTarget(arena.mOwner) == &zombie,
+                "a golem did not turn on the zombie that pushed it");
+        golem.clearTarget();
+
+        // the older minecraft:pushable gives a creeper both components, a warden has neither
+        require(creeper.getPushPresets().mUsesOrdinaryFallback
+                        && creeper.getComponent("minecraft:pushable_by_block") != nullptr,
+                "minecraft:pushable did not make a creeper pushable");
+        const MobActor &warden = arena.spawn("minecraft:warden", Vector3f(24.5f, 100.0f, -20.5f));
+        require(warden.getPushPresets().mComponent == nullptr, "a warden is pushable");
     }
 
     void groundSnap(Arena &arena) {
@@ -330,6 +360,7 @@ int main() {
         Arena arena(directory);
         attackDamage(arena);
         ingotRepair(arena);
+        turnsOnWhatPushesIt(arena);
         groundSnap(arena);
         buildGolems(arena);
         moveTowardsTarget(arena);

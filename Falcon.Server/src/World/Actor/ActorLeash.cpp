@@ -1,14 +1,21 @@
 #include "World/Actor/ActorLeash.h"
 
 #include "Core/Json/Json.h"
+#include "Core/Math/VectorMath.h"
 #include "Core/NBT/Tag.h"
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Definition/EntityEvents.h"
 #include "World/Actor/Definition/EntityFilter.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Movement/MovementConstants.h"
+#include "World/Actor/Movement/MovementPhysics.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/RideSystem.h"
+#include "World/Inventory/InventoryManager.h"
+#include "World/Item/ItemDurability.h"
+#include "World/Level/Block/Block.h"
+#include "World/Level/Block/Systems/LiquidBlocksFetch.h"
+#include "World/Level/Level.h"
 #include "World/Level/Storage/Loot/LootItems.h"
 #include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandler.h"
@@ -16,6 +23,7 @@
 
 #include <cmath>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -39,6 +47,15 @@ namespace {
     const float SPRING_TOWARDS_ONLY = 0.3f;
     const float VELOCITY_MATCH = 0.11f;
     const float MIN_DIRECTION_LENGTH = 0.0001f;
+    const float SPIN_PER_TORQUE = 10.0f;
+    const float MIN_SPIN = 0.00001f;
+    const float SPIN_AIR_DRAG = 0.91f;
+    const float SPIN_LIQUID_DRAG = 0.8f;
+    // blocks around the actor that must be there before a holder nobody finds is given up
+    const float SEARCH_MARGIN = 16.0f;
+    // the actors of a chunk come after its blocks: a holder has that long to load
+    const int32_t LOAD_TICKS = 100;
+    const char *const SHEARS_ITEM = "minecraft:shears";
     const float DEGREES_TO_RADIANS = 0.017453292f;
 
     struct AttachPoint {
@@ -89,6 +106,27 @@ namespace {
                         box.mCenter.z + cosine * localZ - sine * localX);
     }
 
+    bool surroundingsLoaded(Level &level, const ServerActor &actor) {
+        const Vector3f &position = actor.getPosition();
+        const auto chunkOf = [](float coordinate) { return (int32_t) std::floor(coordinate) >> 4; };
+        for (int32_t x = chunkOf(position.x - SEARCH_MARGIN); x <= chunkOf(position.x + SEARCH_MARGIN); ++x) {
+            for (int32_t z = chunkOf(position.z - SEARCH_MARGIN); z <= chunkOf(position.z + SEARCH_MARGIN); ++z) {
+                if (!level.isChunkResident(x, z))
+                    return false;
+            }
+        }
+        return true;
+    }
+
+    bool carriesPlayer(ServerNetworkHandler &owner, const Actor &actor) {
+        for (const int64_t passengerId: actor.getPassengers()) {
+            const Actor *passenger = RideSystem::resolve(owner, passengerId);
+            if (passenger != nullptr && passenger->isPlayer())
+                return true;
+        }
+        return false;
+    }
+
     Actor *findHolder(ServerNetworkHandler &owner, int64_t uniqueId) {
         Actor *holder = RideSystem::resolve(owner, uniqueId);
         if (const ServerPlayer *player = dynamic_cast<const ServerPlayer *>(holder))
@@ -105,21 +143,26 @@ void ActorLeash::attach(ServerNetworkHandler &owner, ServerActor &actor, int64_t
     const json::Value *to = holderActor == nullptr ? nullptr : holderActor->getLeashableToComponent();
     const json::Value *removal = to == nullptr ? nullptr : to->get("unleash_on_removal");
     mKeptPastRemoval = removal != nullptr && !removal->boolean(true);
+    mSpin = 0.0f;
     _sync(owner, actor);
+    owner.playLevelSound(owner.getLevelFor(actor), "lead.leash", actor.getPosition(), actor.getIdentifier());
 
     const json::Value *leashable = actor.getLeashableComponent();
     if (MobActor *mob = dynamic_cast<MobActor *>(&actor); mob != nullptr && leashable != nullptr)
         EntityEvents::fireTrigger(owner, *mob, leashable->get("on_leash"), holder);
 }
 
-void ActorLeash::detach(ServerNetworkHandler &owner, ServerActor &actor, bool dropLead) {
+void ActorLeash::detach(ServerNetworkHandler &owner, ServerActor &actor, bool dropLead, bool byHand) {
     if (!isLeashed())
         return;
 
     Actor *holder = findHolder(owner, mHolderId);
     mHolderId = 0;
     mHeldByActor = false;
+    mSpin = 0.0f;
     _sync(owner, actor);
+    owner.playLevelSound(owner.getLevelFor(actor), byHand ? "lead.unleash" : "lead.break", actor.getPosition(),
+                         actor.getIdentifier());
     MobActor *mob = dynamic_cast<MobActor *>(&actor);
     if (mob != nullptr)
         mob->getNavigation().stop(*mob);
@@ -143,9 +186,15 @@ void ActorLeash::tick(ServerNetworkHandler &owner, ServerActor &actor) {
         return;
 
     Actor *holder = findHolder(owner, mHolderId);
-    // an offline player keeps the leash: it reconnects when the player rejoins
+    MobActor *mob = dynamic_cast<MobActor *>(&actor);
     if (holder == nullptr) {
-        if (mHeldByActor && !mKeptPastRemoval)
+        if (mob != nullptr)
+            mob->getNavigation().stop(*mob);
+        // a player who joins or lies dead still holds it; one who left does not
+        const bool gone = mHeldByActor ? !mKeptPastRemoval
+                                       : actor.getLifetimeTicks() > LOAD_TICKS
+                                                 && RideSystem::resolve(owner, mHolderId) == nullptr;
+        if (gone && surroundingsLoaded(owner.getLevelFor(actor), actor))
             detach(owner, actor, true);
         return;
     }
@@ -168,7 +217,12 @@ void ActorLeash::tick(ServerNetworkHandler &owner, ServerActor &actor) {
         return;
     }
 
-    MobActor *mob = dynamic_cast<MobActor *>(&actor);
+    // one that sits or that a player rides goes where it wants
+    if ((mob != nullptr && mob->isSitting()) || carriesPlayer(owner, actor))
+        return;
+
+    if (distance > preset.mHardDistance && actor.isRiding())
+        RideSystem::dismount(owner, actor, false);
     if (mob != nullptr && distance > preset.mSoftDistance) {
         if (distance <= preset.mHardDistance) {
             const Vector3f &target = holder->getPosition();
@@ -185,6 +239,48 @@ void ActorLeash::tick(ServerNetworkHandler &owner, ServerActor &actor) {
     }
 
     _pull(actor, *holder, preset, distance);
+    if (preset.mSpringType != SpringType::Bouncy)
+        _spin(owner.getLevelFor(actor), actor);
+}
+
+bool ActorLeash::_canCut(ServerNetworkHandler &owner, const ServerPlayer &player, const ServerActor &actor) const {
+    if (!isLeashed())
+        return false;
+    const json::Value *leashable = actor.getLeashableComponent();
+    const json::Value *cut = leashable == nullptr ? nullptr : leashable->get("can_be_cut");
+    if (leashable == nullptr || (cut != nullptr && !cut->boolean(true)))
+        return false;
+
+    const Actor *holder = RideSystem::resolve(owner, mHolderId);
+    return holder == nullptr || !holder->isPlayer() || holder->getUniqueId() == player.getUniqueId();
+}
+
+bool ActorLeash::cutLeads(ServerNetworkHandler &owner, ServerPlayer &player, ServerActor &target) {
+    ItemStack held = player.getInventory().getItemInHand();
+    if (held.mDefinition == nullptr || held.mDefinition->getIdentifier() != SHEARS_ITEM)
+        return false;
+
+    std::vector<ServerActor *> cut;
+    if (const ActorLeash *leash = target.getActorLeash(); leash != nullptr && leash->_canCut(owner, player, target))
+        cut.push_back(&target);
+    owner.forEachActorNear(target.getPosition(), SEARCH_MARGIN, [&](ServerActor &actor) {
+        const ActorLeash *leash = actor.getActorLeash();
+        if (&actor != &target && leash != nullptr && leash->getHolderId() == target.getUniqueId()
+            && leash->_canCut(owner, player, actor))
+            cut.push_back(&actor);
+    });
+    if (cut.empty())
+        return false;
+
+    for (ServerActor *actor: cut)
+        actor->getActorLeash()->detach(owner, *actor, true);
+    if (!player.isCreative()) {
+        ItemDurability::apply(&player, held, 1);
+        player.getInventory().setItemInHand(std::move(held));
+        player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory,
+                                              player.getInventory().getSelectedSlot());
+    }
+    return true;
 }
 
 bool ActorLeash::tieHeldLeads(ServerNetworkHandler &owner, ServerPlayer &player, ServerActor &holder) {
@@ -235,7 +331,7 @@ ActorLeash::Preset ActorLeash::_preset(ServerNetworkHandler &owner, ServerActor 
     return preset;
 }
 
-void ActorLeash::_pull(ServerActor &actor, const Actor &holder, const Preset &preset, float distance) const {
+void ActorLeash::_pull(ServerActor &actor, const Actor &holder, const Preset &preset, float distance) {
     Vector3f motion = actor.getMotion();
 
     if (preset.mSpringType == SpringType::Bouncy) {
@@ -260,6 +356,7 @@ void ActorLeash::_pull(ServerActor &actor, const Actor &holder, const Preset &pr
     const Box holderBox = boxOf(holder, 0.0f);
 
     Vector3f force(0.0f, 0.0f, 0.0f);
+    float torque = 0.0f;
     for (size_t index = 0; index < count; ++index) {
         const Vector3f from = worldPoint(mobBox, mobPoints[index]);
         const Vector3f to = worldPoint(holderBox, holderPoints[index]);
@@ -272,6 +369,7 @@ void ActorLeash::_pull(ServerActor &actor, const Actor &holder, const Preset &pr
 
         const float stretch = length - preset.mHardDistance;
         Vector3f pull(fx / length * stretch, fy / length * stretch, fz / length * stretch);
+        torque += (from.z - mobBox.mCenter.z) * pull.x - (from.x - mobBox.mCenter.x) * pull.z;
         // full pull only while the mob moves away; softened otherwise
         if (pull.x * motion.x + pull.y * motion.y + pull.z * motion.z >= 0.0f)
             pull = Vector3f(pull.x * SPRING_TOWARDS_ONLY, pull.y * SPRING_TOWARDS_ONLY, pull.z * SPRING_TOWARDS_ONLY);
@@ -282,11 +380,35 @@ void ActorLeash::_pull(ServerActor &actor, const Actor &holder, const Preset &pr
         return;
 
     const float average = 1.0f / (float) count;
+    mSpin += torque * average * SPIN_PER_TORQUE;
     const Vector3f &holderMotion = holder.getMotion();
     motion.x += force.x * average * SPRING_HORIZONTAL + (holderMotion.x - motion.x) * VELOCITY_MATCH;
     motion.y += force.y * average * SPRING_VERTICAL + (holderMotion.y - motion.y) * VELOCITY_MATCH;
     motion.z += force.z * average * SPRING_HORIZONTAL + (holderMotion.z - motion.z) * VELOCITY_MATCH;
     actor.setMotion(motion);
+}
+
+void ActorLeash::_spin(Level &level, ServerActor &actor) {
+    if (std::fabs(mSpin) <= MIN_SPIN) {
+        mSpin = 0.0f;
+        return;
+    }
+
+    const Vector3f rotation = actor.getRotation();
+    actor.setRotation(Vector3f(rotation.x, VectorMath::wrapDegrees(rotation.y - mSpin),
+                               VectorMath::wrapDegrees(rotation.z - mSpin)));
+
+    const Vector3f &position = actor.getPosition();
+    const LiquidContact liquid = LiquidBlocksFetch::at(level, position);
+    float drag = SPIN_AIR_DRAG;
+    if (actor.isOnGround()) {
+        const Block *ground = MovementPhysics::blockAt(level, position.x, position.y - MovementPhysics::GROUND_PROBE_DEPTH,
+                                                       position.z);
+        drag *= ground == nullptr ? 1.0f : ground->getFrictionFactor();
+    } else if (liquid.water || liquid.lava) {
+        drag = SPIN_LIQUID_DRAG;
+    }
+    mSpin *= drag;
 }
 
 void ActorLeash::_sync(ServerNetworkHandler &owner, ServerActor &actor) {

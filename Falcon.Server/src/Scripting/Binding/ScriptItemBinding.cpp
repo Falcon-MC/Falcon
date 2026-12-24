@@ -525,12 +525,10 @@ namespace {
         ServerActor *vehicle = mob == nullptr ? dynamic_cast<ServerActor *>(&actor) : nullptr;
         if (vehicle != nullptr && vehicle->getEntityContainer() != nullptr) {
             Container &container = *vehicle->getEntityContainer();
-            const int64_t id = vehicle->getUniqueId();
             view.mSize = container.getContainerSize();
             view.mGet = [&container](int slot) -> const ItemStack & { return container.getContainerItem(slot); };
-            view.mSet = [&host, &container, id](int slot, ItemStack item) {
+            view.mSet = [&container](int slot, ItemStack item) {
                 container.setContainerItem(slot, std::move(item));
-                host.refreshEntityContainerViewers(id);
             };
             return view;
         }
@@ -545,7 +543,6 @@ namespace {
         view.mSet = [&host, mob, &inventory](int slot, ItemStack item) {
             inventory.setContainerItem(slot, std::move(item));
             mob->getEquipment().broadcast(host, *mob);
-            host.refreshEntityContainerViewers(mob->getUniqueId());
         };
         return view;
     }
@@ -580,7 +577,6 @@ namespace {
             if (live == nullptr || slot >= live->getContainerSize())
                 return;
             live->setContainerItem(slot, std::move(item));
-            host.refreshContainerViewers(position);
         };
         return view;
     }
@@ -593,9 +589,8 @@ namespace {
         ServerNetworkHandler &host = api.host();
         view.mSize = container->getContainerSize();
         view.mGet = [container](int slot) -> const ItemStack & { return container->getContainerItem(slot); };
-        view.mSet = [&host, container](int slot, ItemStack item) {
+        view.mSet = [container](int slot, ItemStack item) {
             container->setContainerItem(slot, std::move(item));
-            host.refreshVirtualContainerViewers(*container);
         };
         return view;
     }

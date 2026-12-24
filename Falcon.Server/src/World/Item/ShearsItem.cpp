@@ -43,7 +43,6 @@ namespace {
         ItemStack shears = source.getItem();
         ItemDurability::apply(nullptr, shears, 1);
         source.mContainer.setContainerItem(source.mSlot, std::move(shears));
-        source.mOwner.refreshContainerViewers(source.mBlockPosition);
         source.playClick();
         source.mLevel.postGameEvent(GameEvents::SHEAR, source.mPosition);
     }

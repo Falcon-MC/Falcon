@@ -8,6 +8,8 @@ class LocateCommand : public Command {
 public:
     explicit LocateCommand(ServerNetworkHandler &handler);
 
+    ~LocateCommand() override;
+
     bool execute(CommandOrigin &sender, const std::vector<std::string> &arguments) override;
 
     CommandPermission getRequiredPermission() const override;

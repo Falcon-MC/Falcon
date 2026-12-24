@@ -10,18 +10,33 @@
 
 struct ProjectileData {
     int32_t mPotionId = -1;
-    float mBaseDamage = 0.0f;
-    // impact_damage.damage rolled at launch; unset (-1) scales mBaseDamage by speed instead
-    int32_t mImpactDamage = -1;
     bool mCritical = false;
+    int32_t mPowerLevel = 0;
     int32_t mPunchLevel = 0;
     int32_t mFlameTicks = 0;
     int32_t mLoyaltyLevel = 0;
     int32_t mImpalingLevel = 0;
     int32_t mPiercingLevel = 0;
+    // the hits it takes to use the projectile up: each level of piercing adds one
+    int32_t mHitsLeft = 1;
     int32_t mLootingLevel = 0;
+    // a loyal trident on its way back flies through everything
     bool mReturning = false;
-    bool mHadCollision = false;
+    int32_t mReturnTicks = 0;
+    // the impact damage is done: no other actor is met, unless the projectile has several targets
+    bool mDamageDone = false;
+    // what a player shot and what was sent back can hit its owner, once it has left it
+    bool mHitsOwner = false;
+    bool mLeftOwner = false;
+    // the actor that turned it away last, which it no longer meets
+    int64_t mReflectedBy = -1;
+    // a hit on a player waits for the punch that may send the projectile back
+    struct WaitingHit {
+        uint64_t mTargetRuntimeId = 0;
+        Vector3f mPosition;
+        int32_t mTicks = 0;
+    };
+    std::optional<WaitingHit> mWaitingHit;
     // arrows and tridents planted in a block: they stay until picked up, the block goes, or 1200 ticks pass
     bool mStuck = false;
     int32_t mStuckTicks = 0;

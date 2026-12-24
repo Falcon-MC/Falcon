@@ -18,7 +18,6 @@ void CobwebBlock::onActorInside(ServerNetworkHandler &owner, Actor &actor, const
                                 const BlockState &state) const {
     (void) owner;
     (void) position;
-    actor.resetFallDistance();
     if (actor.ignoresMovementSlowdown(state.mName))
         return;
 

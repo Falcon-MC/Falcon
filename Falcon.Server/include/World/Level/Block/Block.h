@@ -386,6 +386,15 @@ public:
         return false;
     }
 
+    // the same for a block that reads who gave it: null `player` for a dispenser, `rapid` for the super fertilizer of
+    // Education Edition, which grows a plant to its end at once
+    virtual bool onFertilizedBy(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                const BlockState &state, ServerPlayer *player, bool rapid) const {
+        (void) player;
+        (void) rapid;
+        return onFertilized(owner, level, position, state);
+    }
+
     // the block's own dispense for its item; false drops it as a dropper does
     virtual bool dispense(const DispenseSource &source) const {
         (void) source;
@@ -532,6 +541,17 @@ public:
         (void) state;
         (void) tool;
         (void) fortuneLevel;
+        (void) drops;
+        return false;
+    }
+
+    // the drops that depend on what stands there, like the faces of a pot; asked before getDrops, true when it
+    // decided them
+    virtual bool getDropsAt(Level &level, const Vector3i &position, const ItemStack &tool,
+                            std::vector<BlockDrop> &drops) const {
+        (void) level;
+        (void) position;
+        (void) tool;
         (void) drops;
         return false;
     }

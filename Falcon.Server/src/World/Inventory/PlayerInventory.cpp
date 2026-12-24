@@ -1,7 +1,11 @@
 #include "World/Inventory/PlayerInventory.h"
 
-#include "World/Level/Block/BlockData.h"
+#include "World/Item/BannerPatterns.h"
 #include "World/Item/ItemData.h"
+#include "World/Level/Block/Actor/BeaconBlockActor.h"
+#include "World/Level/Block/Block.h"
+#include "World/Level/Block/BlockData.h"
+#include "World/Level/Block/VanillaBlocks.h"
 #include "Scripting/Content/CustomContentRegistry.h"
 
 #include <utility>
@@ -245,6 +249,61 @@ std::vector<ItemStack> PlayerInventory::takeChemistryItems() {
     for (ItemStack &item: mMaterialReducerOutput)
         take(item);
     return taken;
+}
+
+// each loom slot takes only its own kind of item, as the game's screen does
+static bool acceptsInLoomSlot(ContainerSlotType container, const ItemStack &item) {
+    switch (PlayerInventory::loomIndex(container)) {
+        case 0: return item.isAir() || BannerPatterns::isBanner(item);
+        case 1: return item.isAir() || BannerPatterns::dyeColorOf(item) != 0xFF;
+        case 2: return item.isAir() || BannerPatterns::itemIndexOf(item) != BannerPatterns::NO_ITEM;
+        default: return true;
+    }
+}
+
+// the table's second slot takes lapis lazuli only: whatever sits there pays for the enchantment
+static bool acceptsInEnchantingSlot(ContainerSlotType container, const ItemStack &item) {
+    return container != ContainerSlotType::EnchantingMaterial || item.isAir()
+           || item.mDefinition->getIdentifier() == "minecraft:lapis_lazuli";
+}
+
+static bool acceptsInBeaconSlot(ContainerSlotType container, const ItemStack &item) {
+    return container != ContainerSlotType::BeaconPayment || item.isAir()
+           || BeaconBlockActor::isPaymentItem(item.mDefinition->getIdentifier());
+}
+
+// armor slots take only the matching piece, the head slot also head-worn blocks, as vanilla does;
+// else four chestplates in four slots would stack protection
+static bool acceptsInArmorSlot(int slot, const ItemStack &item) {
+    const CustomItemDefinition *custom =
+            CustomContentRegistry::getInstance().findItem(item.mDefinition->getIdentifier());
+    if (custom != nullptr && custom->mWearableSlot != ArmorSlot::None)
+        return (int) custom->mWearableSlot - (int) ArmorSlot::Head == slot;
+
+    const ItemData *data = ItemDataTable::find(item.mDefinition->getIdentifier());
+    if (data != nullptr && data->mArmorSlot != ArmorSlot::None)
+        return (int) data->mArmorSlot - (int) ArmorSlot::Head == slot;
+
+    if (slot == PlayerInventory::ARMOR_HEAD) {
+        const Block *block = VanillaBlocks::fromIdentifier(item.mDefinition->getIdentifier());
+        return block != nullptr && block->isWornOnHead();
+    }
+
+    return false;
+}
+
+bool PlayerInventory::canHoldInSlotType(ContainerSlotType container, int slot, const ItemStack &item) const {
+    if (item.isAir())
+        return true;
+    if (loomIndex(container) >= 0)
+        return acceptsInLoomSlot(container, item);
+    if (container == ContainerSlotType::EnchantingInput || container == ContainerSlotType::EnchantingMaterial)
+        return acceptsInEnchantingSlot(container, item);
+    if (container == ContainerSlotType::BeaconPayment)
+        return acceptsInBeaconSlot(container, item);
+    if (container == ContainerSlotType::Armor)
+        return acceptsInArmorSlot(slot, item);
+    return true;
 }
 
 int PlayerInventory::smithingIndex(ContainerSlotType container) {

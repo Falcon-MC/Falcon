@@ -9,7 +9,8 @@
 #include <memory>
 #include <vector>
 
-// minecraft:behavior.play: a child chases a friend found nearby, or runs to random spots when none is around
+// minecraft:behavior.play: a child chases a friend of its kind that chases nobody, or runs to random spots when none is
+// around
 class PlayGoal final : public Goal {
 public:
     struct Settings {

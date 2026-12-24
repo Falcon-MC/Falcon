@@ -6,8 +6,6 @@ class CushionActor final : public ServerActor {
 public:
     static constexpr const char *IDENTIFIER = "minecraft:cushion";
 
-    static constexpr int32_t SUPPORT_CHECK_PERIOD = 100;
-
     CushionActor(uint64_t runtimeId, const std::string &identifier);
 
     // minecraft:cushion collision_box: 0.999 wide, 0.249 tall

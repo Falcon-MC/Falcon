@@ -269,7 +269,7 @@ const ItemStack &BundleInventory::getContainerItem(int slot) const {
     return mContents[(size_t) slot];
 }
 
-void BundleInventory::setContainerItem(int slot, ItemStack item) {
+void BundleInventory::_setContainerItem(int slot, ItemStack item) {
     if (slot < 0 || slot >= SIZE) {
         return;
     }

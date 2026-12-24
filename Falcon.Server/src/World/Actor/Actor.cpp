@@ -5,6 +5,7 @@
 #include "World/Actor/Component/ActorIsKnockedBackOnDeathFlagComponent.h"
 #include "World/Actor/Component/ActorLimitedLifetimeComponent.h"
 #include "World/Actor/Component/BlockMovementSlowdownMultiplierComponent.h"
+#include "World/Actor/Component/CurrentlyImmuneToFallDamageComponent.h"
 #include "World/Actor/Component/DeathTickingComponent.h"
 #include "World/Actor/Component/ExhaustionComponent.h"
 #include "World/Actor/Component/ForceSendMotionPacketComponent.h"
@@ -19,7 +20,7 @@
 #include "World/Actor/Component/VehicleComponent.h"
 #include "World/Actor/Mob/Component/PostMoveMobAiRequestComponent.h"
 #include "World/Actor/Movement/ActorMovementTickNeededComponent.h"
-#include "World/Actor/Movement/BoatMovementInputComponent.h"
+#include "World/Actor/Component/VehicleInputIntentComponent.h"
 #include "World/Actor/Component/PushActorsRequestComponent.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/ServerActor.h"
@@ -215,6 +216,10 @@ void Actor::_clearSculkCatalystDeathMarker() {
     mRegistry->remove<WasHandledBySculkCatalystFlagComponent>(mEntity);
 }
 
+GameEventMovementTrackingComponent &Actor::getMovementTracking() {
+    return mRegistry->get_or_emplace<GameEventMovementTrackingComponent>(mEntity);
+}
+
 StateVectorComponent *Actor::_emplaceBaseComponents(uint64_t runtimeId) {
     entt::registry &registry = *mRegistry;
     registry.emplace<ActorOwnerComponent>(mEntity, this);
@@ -259,6 +264,7 @@ template bool Actor::hasKind<ThrownTridentFlagComponent>() const;
 template bool Actor::hasKind<FireworksRocketFlagComponent>() const;
 template bool Actor::hasKind<MinecartFlagComponent>() const;
 template bool Actor::hasKind<BoatFlagComponent>() const;
+template bool Actor::hasKind<BreaksFallingBlocksFlagComponent>() const;
 template void Actor::_addKind<PlayerComponent>();
 template void Actor::_addKind<ItemActorFlagComponent>();
 template void Actor::_addKind<MobFlagComponent>();
@@ -269,6 +275,7 @@ template void Actor::_addKind<ThrownTridentFlagComponent>();
 template void Actor::_addKind<FireworksRocketFlagComponent>();
 template void Actor::_addKind<MinecartFlagComponent>();
 template void Actor::_addKind<BoatFlagComponent>();
+template void Actor::_addKind<BreaksFallingBlocksFlagComponent>();
 
 entt::handle Actor::_entity() const {
     return entt::handle(*mRegistry, mEntity);
@@ -301,8 +308,8 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
         destination.emplace<ActorUniqueIDComponent>(entity, *mUniqueIdComponent);
         copyKinds<PlayerComponent, ItemActorFlagComponent, MobFlagComponent, PaintingFlagComponent,
                   ExperienceOrbFlagComponent, ProjectileFlagComponent, ThrownTridentFlagComponent,
-                  FireworksRocketFlagComponent, MinecartFlagComponent, BoatFlagComponent>(source, mEntity, destination,
-                                                                                         entity);
+                  FireworksRocketFlagComponent, MinecartFlagComponent, BoatFlagComponent,
+                  BreaksFallingBlocksFlagComponent>(source, mEntity, destination, entity);
         copyComponent<ActorLimitedLifetimeComponent>(source, mEntity, destination, entity);
         copyComponent<DeathTickingComponent>(source, mEntity, destination, entity);
         copyComponent<PassengerComponent>(source, mEntity, destination, entity);
@@ -322,9 +329,11 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
         destination.emplace<MobHurtTimeComponent>(entity, *mHurtTimeComponent);
         destination.emplace<PortalCooldownDurationComponent>(entity, *mPortalCooldown);
         copyKinds<IsDeadFlagComponent, WasHandledBySculkCatalystFlagComponent,
-                  ActorIsKnockedBackOnDeathFlagComponent>(source, mEntity, destination, entity);
+                  ActorIsKnockedBackOnDeathFlagComponent, CurrentlyImmuneToFallDamageComponent>(
+                source, mEntity, destination, entity);
         copyComponent<OnFireComponent>(source, mEntity, destination, entity);
         copyComponent<BlockMovementSlowdownMultiplierComponent>(source, mEntity, destination, entity);
+        copyComponent<GameEventMovementTrackingComponent>(source, mEntity, destination, entity);
         destination.emplace<AABBShapeComponent>(entity, size);
         _copyComponentsTo(entt::handle(destination, entity));
     } catch (...) {
@@ -373,7 +382,7 @@ void Actor::setDimension(DimensionType dimension) {
 void Actor::_changeDimension(DimensionType dimension) {
     const entt::handle entity = _entity();
     // requests queued in the old dimension go, as they do when the actor changes registry
-    entity.remove<PostMoveMobAiRequestComponent, PushActorsRequestComponent, BoatMovementInputComponent,
+    entity.remove<PostMoveMobAiRequestComponent, PushActorsRequestComponent, VehicleInputIntentComponent,
                   ActorMovementTickNeededComponent, HasTeleportedFlagComponent, ForceSendMotionPacketComponent>();
     entity.replace<DimensionTypeComponent>(dimension);
 }
@@ -461,8 +470,28 @@ void Actor::setHorizontalCollision(bool collision) {
     setFlagComponent<HorizontalCollisionFlagComponent>(*mRegistry, mEntity, collision);
 }
 
+bool Actor::isImmuneToFallDamage() const {
+    return mRegistry->all_of<CurrentlyImmuneToFallDamageComponent>(mEntity);
+}
+
+void Actor::setImmuneToFallDamage(bool immune) {
+    setFlagComponent<CurrentlyImmuneToFallDamageComponent>(*mRegistry, mEntity, immune);
+}
+
 void Actor::makeStuckInBlock(const Vector3f &multiplier) {
-    mRegistry->emplace_or_replace<BlockMovementSlowdownMultiplierComponent>(mEntity, multiplier);
+    resetFallDistance();
+    // a player's own movement looks the blocks up itself
+    if (isPlayer())
+        return;
+
+    auto *slowdown = mRegistry->try_get<BlockMovementSlowdownMultiplierComponent>(mEntity);
+    if (slowdown == nullptr) {
+        mRegistry->emplace<BlockMovementSlowdownMultiplierComponent>(mEntity, multiplier);
+        return;
+    }
+    const Vector3f &pending = slowdown->mMultiplier;
+    slowdown->mMultiplier = Vector3f(std::min(pending.x, multiplier.x), std::min(pending.y, multiplier.y),
+                                     std::min(pending.z, multiplier.z));
 }
 
 bool Actor::takeStuckMultiplier(Vector3f &multiplier) {
