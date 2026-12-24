@@ -17,6 +17,7 @@
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/EntityEvents.h"
 #include "World/Actor/Definition/KnockbackRules.h"
+#include "World/Actor/Misc/ArmorStandActor.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Mob/Neutral/PufferfishActor.h"
 #include "World/Actor/Player/ArmorProtection.h"
@@ -536,6 +537,17 @@ void ServerPlayer::_reportAttackSwing(ServerNetworkHandler &owner) {
     owner.getScriptEngine().onPlayerSwingStart(*this, "Attack");
 }
 
+namespace {
+    // the thump of a hit, or the lighter one of a hit that does nothing; the game only knows both for a player
+    void playAttackSound(ServerNetworkHandler &owner, const Actor &target, float targetHeight, bool landed) {
+        Vector3f middle = target.getPosition();
+        middle.y += targetHeight / 2.0f;
+        owner.playLevelSound(owner.getLevelFor(target),
+                             landed ? LevelSoundEvent::ATTACK_STRONG : LevelSoundEvent::ATTACK_NODAMAGE, middle,
+                             "minecraft:player");
+    }
+}
+
 bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRuntimeId, bool checkReach) {
     ActorEventPacket swing;
     swing.mRuntimeActorId = getRuntimeId();
@@ -603,11 +615,14 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
             const bool magic = target.getMeleeEnchantmentBonus(weapon) > 0.0f;
             const float healthBefore = target.getHealth();
             const float armorEfficiency = weaponType == nullptr ? 1.0f : weaponType->getArmorEfficiency(weapon);
-            owner.damageActor(
+            const bool landed = owner.damageActor(
                     target, attackDamage,
                     ActorDamageSource::attack("death.attack.player", target.getName(), *this, getName(), getPosition())
                             .withArmorEfficiency(armorEfficiency)
                             .withKnockbackLevel(knockbackLevelOf(*this, weapon)));
+            // an armor stand has its own
+            if (dynamic_cast<const ArmorStandActor *>(&target) == nullptr)
+                playAttackSound(owner, target, size.mHeight, landed);
             const bool hurt = target.getHealth() < healthBefore;
             if (hurt)
                 exhaust(mExhaustionCosts->mAttack);
@@ -675,6 +690,9 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
                                              .withKnockbackLevel(knockbackLevelOf(*this, held));
 
     const DamageResult result = owner.hurt(*victim, damage, source);
+    // a shield that stops the hit makes its own sound
+    if (result != DamageResult::Blocked)
+        playAttackSound(owner, *victim, victim->getBodyHeight(), result != DamageResult::Ignored);
     if (result == DamageResult::Ignored)
         return false;
 
