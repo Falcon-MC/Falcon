@@ -8,6 +8,7 @@
 #include "World/Actor/Definition/LookedAtSensor.h"
 #include "World/Actor/Component/EntitySensorComponent.h"
 #include "World/Actor/Component/LookedAtComponent.h"
+#include "World/Actor/Component/TargetNearbyComponent.h"
 #include "World/Actor/Mob/Passive/CowActor.h"
 #include "World/Actor/Movement/MovementConstants.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -307,14 +308,14 @@ namespace {
 
         cow.moveToLevel(arena.mLevel);
         auto first = cow.getLevelEntity();
-        const auto &state = first.get<EntitySensorComponent>();
-        require(state.mEntityCooldowns == std::vector<int32_t>{3, 0} && state.mTargetInsideRange,
+        require(first.get<EntitySensorComponent>().mEntityCooldowns == std::vector<int32_t>{3, 0}
+                        && first.get<TargetNearbyComponent>().mInsideRange,
                 "attachment lost the detached sensor state");
         {
             Level destination("sensor-transfer", 1);
             destination.setWorldId(arena.mLevel.getWorldId());
             cow.moveToLevel(destination);
-            require(!first && cow.getLevelEntity().get<EntitySensorComponent>().mTargetInsideRange,
+            require(!first && cow.getLevelEntity().get<TargetNearbyComponent>().mInsideRange,
                     "transfer lost the target hysteresis state");
         }
 
@@ -468,60 +469,59 @@ namespace {
             return cow.getLevelEntity().get<LookedAtComponent>();
         };
         const auto expectDwell = [&](int32_t ticks) {
-            require(state().mLookTicks.size() == 1 && state().mLookTicks.at(looker.getRuntimeId()) == ticks,
+            require(state().mLookTicks == ticks,
                     "the qualifying player lost dwell time or the closer filtered player passed");
         };
 
         sensor.tick(arena.mOwner, cow);
-        require(!cow.getLevelEntity() && cow.hasComponentGroup("not_seen_mark") && !cow.hasComponentGroup("seen_mark"),
-                "the first detached scan fired before the minimum dwell");
+        require(!cow.getLevelEntity() && !cow.hasComponentGroup("not_seen_mark") && !cow.hasComponentGroup("seen_mark"),
+                "the first detached look fired an event before the minimum dwell");
         cow.moveToLevel(arena.mLevel);
-        expectDwell(2);
-
-        ServerTickProbe::advance(arena.mOwner, 1);
-        sensor.tick(arena.mOwner, cow);
-        expectDwell(2);
+        expectDwell(1);
         {
             Level temporary("looked-at-transfer", 1);
             temporary.setWorldId(arena.mLevel.getWorldId());
             cow.moveToLevel(temporary);
-            ServerTickProbe::advance(arena.mOwner, 1);
             sensor.tick(arena.mOwner, cow);
-            expectDwell(4);
+            expectDwell(2);
         }
         require(!cow.getLevelEntity(), "level teardown left the sensor attached");
         cow.moveToLevel(arena.mLevel);
+
+        looker.setRotation(Vector3f(0.0f, 180.0f, 0.0f));
+        sensor.tick(arena.mOwner, cow);
+        expectDwell(0);
+        require(cow.hasComponentGroup("not_seen_mark"), "nobody looking fired no event");
+        looker.setRotation(Vector3f(0.0f, 0.0f, 0.0f));
+        for (int tick = 0; tick < 5; ++tick)
+            sensor.tick(arena.mOwner, cow);
+        expectDwell(5);
+        require(!cow.hasComponentGroup("seen_mark"), "a look shorter than the minimum dwell fired the event");
 
         Level destination("looked-at-target-event", 1);
         destination.setWorldId(arena.mLevel.getWorldId());
         auto &targeting = arena.mOwner.getEventBus().before().mActorTarget;
         const uint32_t subscription = targeting.subscribe([&](ActorTargetBeforeEvent &) { cow.moveToLevel(destination); });
-        ServerTickProbe::advance(arena.mOwner, 2);
         sensor.tick(arena.mOwner, cow);
         targeting.unsubscribe(subscription);
-        expectDwell(6);
-        require(cow.getLevelEntity().registry() == &destination.getActorRegistry() && state().mStopped
+        expectDwell(0);
+        require(cow.getLevelEntity().registry() == &destination.getActorRegistry() && state().mCooldown == 2
                         && cow.getTarget(arena.mOwner) == &looker && cow.hasComponentGroup("seen_mark"),
-                "targeting after the dwell threshold lost the stopped state or looked-at event during transfer");
+                "targeting after the dwell threshold lost the cooldown or the looked-at event during transfer");
 
-        looker.setRotation(Vector3f(0.0f, 180.0f, 0.0f));
-        ServerTickProbe::advance(arena.mOwner, 2);
-        sensor.tick(arena.mOwner, cow);
-        expectDwell(6);
+        for (int tick = 0; tick < 4; ++tick)
+            sensor.tick(arena.mOwner, cow);
+        expectDwell(0);
 
-        looker.setRotation(Vector3f(0.0f, 0.0f, 0.0f));
         cow.clearTarget();
         cow.addComponentGroup("replacement");
         sensor.tick(arena.mOwner, cow);
-        expectDwell(2);
-        require(!state().mStopped && state().mNextScanTick == arena.mOwner.getCurrentTick() + 2,
-                "a replacement sensor kept the previous stop flag or cooldown");
-        for (int scan = 0; scan < 2; ++scan) {
-            ServerTickProbe::advance(arena.mOwner, 2);
+        expectDwell(1);
+        for (int tick = 0; tick < 5; ++tick)
             sensor.tick(arena.mOwner, cow);
-        }
-        expectDwell(6);
-        require(cow.getTarget(arena.mOwner) == nullptr, "the never-target sensor selected a player");
+        expectDwell(0);
+        require(state().mCooldown == 2 && cow.getTarget(arena.mOwner) == nullptr,
+                "the never-target sensor selected a player or did not cool down");
 
         cow.removeComponentGroup("replacement");
         cow.removeComponentGroup("sensing");
@@ -530,7 +530,7 @@ namespace {
                 "removing the effective sensor kept its dwell state");
         cow.addComponentGroup("sensing");
         sensor.tick(arena.mOwner, cow);
-        expectDwell(2);
+        expectDwell(1);
     }
 
     void despawnFollowsTheDefinition() {

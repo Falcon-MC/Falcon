@@ -15,6 +15,7 @@
 #include "World/Actor/Component/GeneticsComponent.h"
 #include "World/Actor/Component/GiveableComponent.h"
 #include "World/Actor/Component/OnEquipmentChangedComponent.h"
+#include "World/Actor/Component/TargetNearbyComponent.h"
 #include "World/Actor/Component/TrustComponent.h"
 #include "World/Actor/Component/GoalSelectorComponent.h"
 #include "World/Actor/Component/JumpTicksComponent.h"
@@ -754,15 +755,10 @@ EntitySensorComponent &MobActor::_entitySensor() {
     return _entity().get_or_emplace<EntitySensorComponent>();
 }
 
-EntitySensorComponent *MobActor::_findEntitySensor() {
-    return _entity().try_get<EntitySensorComponent>();
-}
-
 void MobActor::_tickEntitySensor(ServerNetworkHandler &owner) {
     const auto *sensor = _fields<EntityDefinitions::EntitySensor>(ComponentId::EntitySensor);
     if (sensor == nullptr || sensor->mSubsensors.empty()) {
-        if (auto *state = _findEntitySensor())
-            state->mEntityCooldowns.clear();
+        _entity().remove<EntitySensorComponent>();
         return;
     }
 
@@ -776,59 +772,57 @@ void MobActor::_tickEntitySensor(ServerNetworkHandler &owner) {
         }
 
         const auto &subsensor = sensor->mSubsensors[index];
-        const int32_t count = _countSensedEntities(owner, *sensor, subsensor);
-        if (count < subsensor.mMinimumCount || (subsensor.mMaximumCount >= 0 && count > subsensor.mMaximumCount))
-            continue;
-
+        // looking around costs the cooldown, whatever it finds
         if (subsensor.mCooldown > 0.0f)
             cooldown = secondsToTicks(subsensor.mCooldown);
+        const std::optional<int32_t> count = _countSensedEntities(owner, *sensor, subsensor);
+        if (!count.has_value() || *count < subsensor.mMinimumCount
+            || (subsensor.mMaximumCount >= 0 && *count > subsensor.mMaximumCount)
+            || (*count == 0 && !sensor->mFiresForNobody))
+            continue;
+
         if (subsensor.mEvent)
             fireEvent(owner, *subsensor.mEvent);
     }
 }
 
-int32_t MobActor::_countSensedEntities(ServerNetworkHandler &owner, const EntityDefinitions::EntitySensor &sensor,
-                                       const EntityDefinitions::EntitySensor::Subsensor &subsensor) {
+std::optional<int32_t> MobActor::_countSensedEntities(ServerNetworkHandler &owner,
+                                                      const EntityDefinitions::EntitySensor &sensor,
+                                                      const EntityDefinitions::EntitySensor::Subsensor &subsensor) {
     float horizontal = subsensor.mHorizontalRange;
     float vertical = subsensor.mVerticalRange;
+    Vector3f center = getPosition();
     if (sensor.mRelativeRange) {
-        const ActorSize size = getSize();
-        horizontal += size.mWidth * 0.5f;
-        vertical += size.mHeight * 0.5f;
+        const AxisAlignedBB box = ActorPushSystem::boundingBoxOf(*this);
+        center = Vector3f((box.mMinX + box.mMaxX) * 0.5f, (box.mMinY + box.mMaxY) * 0.5f,
+                          (box.mMinZ + box.mMaxZ) * 0.5f);
+        horizontal += (box.mMaxX - box.mMinX) * 0.5f;
+        vertical += (box.mMaxY - box.mMinY) * 0.5f;
     }
-
-    const Vector3f position = getPosition();
-    const Vector3f center(position.x, position.y + subsensor.mYOffset, position.z);
-
-    const auto inRange = [&](const Actor &actor) {
-        if (&actor == this || !actor.isAlive() || !actor.sharesLevelWith(*this))
-            return false;
-
-        const Vector3f other = actor.getPosition();
-        const float dx = other.x - center.x;
-        const float dz = other.z - center.z;
-        return dx * dx + dz * dz <= horizontal * horizontal && std::fabs(other.y - center.y) <= vertical;
-    };
-
-    const auto passesFilters = [&](const Actor &actor) {
-        return subsensor.mFilter == nullptr || EntityFilter::test(*subsensor.mFilter, owner, *this, &actor);
-    };
+    center.y += subsensor.mYOffset;
+    const AxisAlignedBB area(center.x - horizontal, center.y - vertical, center.z - horizontal, center.x + horizontal,
+                             center.y + vertical, center.z + horizontal);
 
     int32_t count = 0;
+    bool failed = false;
+    const auto sense = [&](const Actor &actor) {
+        if (failed || &actor == this || !actor.sharesLevelWith(*this)
+            || !area.intersectsWith(ActorPushSystem::boundingBoxOf(actor), 0.0f))
+            return;
+        if (subsensor.mFilter == nullptr || EntityFilter::test(*subsensor.mFilter, owner, *this, &actor))
+            ++count;
+        else
+            failed = subsensor.mRequireAll;
+    };
+
     owner.forEachPlayerNear(center, horizontal, [&](ServerPlayer &player) {
-        if (player.isSpawned() && inRange(player) && passesFilters(player))
-            count++;
+        if (player.isSpawned() && !player.isSpectator())
+            sense(player);
     });
-
-    if (sensor.mPlayersOnly)
-        return count;
-
     // the index holds every actor around: the exact range is checked on each
-    owner.forEachActorNear(center, horizontal, [&](ServerActor &actor) {
-        if (inRange(actor) && dynamic_cast<MobActor *>(&actor) != nullptr && passesFilters(actor))
-            count++;
-    });
-    return count;
+    if (!sensor.mPlayersOnly)
+        owner.forEachActorNear(center, horizontal, [&](ServerActor &actor) { sense(actor); });
+    return failed ? std::nullopt : std::optional<int32_t>(count);
 }
 
 // minecraft:target_nearby_sensor, as the game runs it: the range is the gap between the two collision boxes, and
@@ -840,15 +834,11 @@ void MobActor::_tickTargetNearbySensor(ServerNetworkHandler &owner) {
     const auto *sensor = _fields<EntityDefinitions::TargetNearbySensor>(ComponentId::TargetNearbySensor);
     const Actor *target = sensor == nullptr ? nullptr : getTarget(owner);
     if (target == nullptr) {
-        if (auto *state = _findEntitySensor()) {
-            state->mTargetInsideRange = false;
-            state->mTargetOutsideRange = false;
-            state->mTargetSeen = false;
-        }
+        _entity().remove<TargetNearbyComponent>();
         return;
     }
 
-    auto &state = _entitySensor();
+    auto &state = _entity().get_or_emplace<TargetNearbyComponent>();
     const float gap = boxDistanceTo(*target);
     const float gapSquared = gap * gap;
     const bool inside = gapSquared < sensor->mInsideRangeSquared;
@@ -859,16 +849,14 @@ void MobActor::_tickTargetNearbySensor(ServerNetworkHandler &owner) {
     if (sensor->mMustSee) {
         seen = canSee(owner, *target);
         if (inside && seen)
-            entered = !state.mTargetInsideRange || !state.mTargetSeen;
+            entered = !state.mInsideRange || !state.mSeen;
         else if (!seen && !outside)
-            lostSight = state.mTargetSeen;
+            lostSight = state.mSeen;
     } else {
-        entered = inside && !state.mTargetInsideRange;
+        entered = inside && !state.mInsideRange;
     }
-    const bool left = outside && !state.mTargetOutsideRange;
-    state.mTargetInsideRange = inside;
-    state.mTargetOutsideRange = outside;
-    state.mTargetSeen = seen;
+    const bool left = outside && !state.mOutsideRange;
+    state = {inside, outside, seen};
 
     // one transition at most: entering needs inside, leaving outside, and losing sight not outside
     if (entered)
@@ -1237,6 +1225,8 @@ void MobActor::_copyComponentsTo(entt::handle destination) const {
     }
     if (const auto *sensor = source.try_get<EntitySensorComponent>())
         destination.emplace<EntitySensorComponent>(*sensor);
+    if (const auto *nearby = source.try_get<TargetNearbyComponent>())
+        destination.emplace<TargetNearbyComponent>(*nearby);
     if (const auto *lookedAt = source.try_get<LookedAtComponent>())
         destination.emplace<LookedAtComponent>(*lookedAt);
     const auto *state = source.try_get<DamageOverTimeComponent>();

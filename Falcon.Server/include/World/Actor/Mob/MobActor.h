@@ -958,7 +958,6 @@ private:
     }
 
     EntitySensorComponent &_entitySensor();
-    EntitySensorComponent *_findEntitySensor();
 
     void _registerGoals(ServerNetworkHandler &owner);
 
@@ -995,8 +994,10 @@ private:
 
     bool _shouldDespawn(ServerNetworkHandler &owner, const EntityDefinitions::Despawn &despawn);
 
-    int32_t _countSensedEntities(ServerNetworkHandler &owner, const EntityDefinitions::EntitySensor &sensor,
-                                 const EntityDefinitions::EntitySensor::Subsensor &subsensor);
+    // empty when require_all is not met
+    std::optional<int32_t> _countSensedEntities(ServerNetworkHandler &owner,
+                                                const EntityDefinitions::EntitySensor &sensor,
+                                                const EntityDefinitions::EntitySensor::Subsensor &subsensor);
 
     void _tickBreakBlocks(ServerNetworkHandler &owner);
     void _tickDamageOverTime(ServerNetworkHandler &owner);

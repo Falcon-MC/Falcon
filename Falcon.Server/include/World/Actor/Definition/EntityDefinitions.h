@@ -165,11 +165,15 @@ public:
             float mCooldown;
             std::optional<std::string> mEvent;
             std::shared_ptr<const EntityFilter::Group> mFilter;
+            // one actor in range that fails the filter stops the subsensor
+            bool mRequireAll;
         };
 
         std::vector<Subsensor> mSubsensors;
         bool mPlayersOnly = false;
         bool mRelativeRange = true;
+        // the format without subsensors never fires for nobody
+        bool mFiresForNobody = true;
     };
 
     struct EnvironmentSensor {
@@ -237,6 +241,7 @@ public:
             float mOffset;
         };
 
+        // the last one stops looking for as long as the mob has a target
         enum class SetTarget { Never, IfNone, OnceAndStop };
 
         std::vector<Point> mLocations;
@@ -246,9 +251,11 @@ public:
         float mRadius = 0.0f;
         float mRadiusSquared = 0.0f;
         float mTolerance = 0.0f;
-        int32_t mInterval = 1;
+        float mMinimumCooldown = 0.0f;
+        float mMaximumCooldown = 0.0f;
         int32_t mMinimumTicks = 0;
         bool mScaleByDistance = true;
+        bool mPlayersOnly = false;
         SetTarget mSetTarget = SetTarget::OnceAndStop;
     };
 

@@ -190,15 +190,10 @@ namespace {
         sensor.mPlayersOnly = boolean(data.get("find_players_only"), false);
         sensor.mRelativeRange = boolean(data.get("relative_range"), true);
 
-        const auto *subsensors = data.get("subsensors");
-        if (subsensors == nullptr || !subsensors->isArray())
-            return sensor;
-
-        sensor.mSubsensors.reserve(subsensors->mArray.size());
-        for (const auto &subsensor: subsensors->mArray) {
+        const auto add = [&](const json::Value &subsensor, const char *rangeKey) {
             float horizontal = DEFAULT_RANGE;
             float vertical = DEFAULT_RANGE;
-            if (const auto *range = subsensor->get("range")) {
+            if (const auto *range = subsensor.get(rangeKey)) {
                 if (range->isArray() && range->mArray.size() >= 2) {
                     horizontal = number(range->mArray[0].get()).value_or(DEFAULT_RANGE);
                     vertical = number(range->mArray[1].get()).value_or(DEFAULT_RANGE);
@@ -208,14 +203,28 @@ namespace {
                 }
             }
 
-            const auto *event = subsensor->get("event");
+            const auto *event = subsensor.get("event");
             sensor.mSubsensors.push_back({
-                horizontal, vertical, number(subsensor->get("y_offset")).value_or(0.0f),
-                truncatedCount(subsensor->get("minimum_count"), 1), truncatedCount(subsensor->get("maximum_count"), -1),
-                number(subsensor->get("cooldown")).value_or(-1.0f),
+                horizontal, vertical, number(subsensor.get("y_offset")).value_or(0.0f),
+                truncatedCount(subsensor.get("minimum_count"), 1), truncatedCount(subsensor.get("maximum_count"), -1),
+                number(subsensor.get("cooldown")).value_or(-1.0f),
                 event == nullptr ? std::nullopt : std::optional(event->string()),
-                EntityFilter::compile(subsensor->get("event_filters"))});
+                EntityFilter::compile(subsensor.get("event_filters")), boolean(subsensor.get("require_all"), false)});
+        };
+
+        const auto *subsensors = data.get("subsensors");
+        if (subsensors == nullptr) {
+            // the older formats: the component is its only subsensor
+            sensor.mFiresForNobody = false;
+            add(data, "sensor_range");
+            return sensor;
         }
+        if (!subsensors->isArray())
+            return sensor;
+
+        sensor.mSubsensors.reserve(subsensors->mArray.size());
+        for (const auto &subsensor: subsensors->mArray)
+            add(*subsensor, "range");
         return sensor;
     }
 
@@ -301,10 +310,14 @@ namespace {
                                 * MathConstants::DEGREES_TO_RADIANS_F;
         sensor.mTolerance = 1.0f - std::cos(halfAngle);
         sensor.mScaleByDistance = boolean(data.get("scale_fov_by_distance"), true);
-        sensor.mInterval = std::max(1, (int32_t) std::lround(
-                number(data.get("looked_at_cooldown")).value_or(0.0f) * TICKS_PER_SECOND));
-        sensor.mMinimumTicks = (int32_t) std::lround(
-                number(data.get("min_looked_at_duration")).value_or(0.0f) * TICKS_PER_SECOND);
+        sensor.mPlayersOnly = boolean(data.get("find_players_only"), false);
+        if (const auto *cooldown = data.get("looked_at_cooldown")) {
+            const bool range = cooldown->isArray() && cooldown->mArray.size() >= 2;
+            sensor.mMinimumCooldown = number(range ? cooldown->mArray[0].get() : cooldown).value_or(0.0f);
+            sensor.mMaximumCooldown = number(range ? cooldown->mArray[1].get() : cooldown).value_or(0.0f);
+        }
+        sensor.mMinimumTicks = (int32_t) (number(data.get("min_looked_at_duration")).value_or(0.0f)
+                                          * TICKS_PER_SECOND);
         sensor.mFilter = EntityFilter::compile(data.get("filters"));
         sensor.mLookedAtEvent = data.get("looked_at_event");
         sensor.mNotLookedAtEvent = data.get("not_looked_at_event");
@@ -312,9 +325,10 @@ namespace {
         using SetTarget = EntityDefinitions::LookedAt::SetTarget;
         if (const auto *target = data.get("set_target")) {
             const std::string mode = target->string();
-            if (mode == "never")
+            // a boolean in the older formats
+            if (mode == "never" || !target->boolean(true))
                 sensor.mSetTarget = SetTarget::Never;
-            else if (mode != "once_and_stop_scanning")
+            else if (mode == "once_and_keep_scanning")
                 sensor.mSetTarget = SetTarget::IfNone;
         }
 

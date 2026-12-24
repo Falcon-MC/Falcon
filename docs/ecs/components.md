@@ -679,8 +679,8 @@ Matches Falcon state:
 | `DespawnComponent` | ai | flag: `minecraft:despawn` is active [C] | read in the definition by `MobActor::_shouldDespawn` | not needed: an empty flag of the definition |
 | `DwellerComponent` | ai | `minecraft:dweller` [J] | `MobActor::mDweller` (`MobDweller`) | replace `MobDweller` |
 | `EconomyTradeableComponent` | ai | `minecraft:economy_trade_table` [J] | `MobActor::mEconomy` (`MobEconomy`) | replace `MobEconomy` |
-| `EntitySensorComponent` | ai | `minecraft:entity_sensor` [J] | `MobSensorStateComponent::mEntityCooldowns`, `mTargetOutsideRange`, `mTargetSeenInsideRange` | rename from `MobSensorStateComponent` |
-| `EnvironmentSensorComponent` | ai | `minecraft:environment_sensor` [J] | environment sensor of `MobActor` and of `ServerPlayer::tickDefinition` | to create |
+| `EntitySensorComponent` | ai | `minecraft:entity_sensor`: the subsensors, copied from the definition, and the tick each looks around again [C] | `EntitySensorComponent` (`mEntityCooldowns`); the subsensors are read in the definition | same name |
+| `EnvironmentSensorComponent` | ai | flag: `minecraft:environment_sensor` is active [C] | read in the definition by `EntityEvents::fireSensor`, for mobs and players | not needed: an empty flag of the definition |
 | `EquipItemComponent` | ai | `minecraft:equip_item` [J] | `PickupItemsGoal` and equipment code | to create |
 | `ExecuteEntityEventRequestComponent` | ai | request: run an entity event [N] | event triggers of `MobActor` | to create |
 | `HeartbeatServerComponent` | ai | `minecraft:heartbeat` [J] | the definition's Heartbeat field | to create |
@@ -689,7 +689,7 @@ Matches Falcon state:
 | `InteractComponent` | ai | `minecraft:interact`: the ticks before the next interaction that has a cooldown, and the interactions of the definition [C] | `InteractComponent` (`mCooldownCounter`); the interactions are read in the definition | same name |
 | `IsPanickingFlagComponent` | ai | flag: panicking [N] | `MobActor::mPanicking` | to create |
 | `LegacyTradeableComponent` | ai | `minecraft:trade_table` [J] | trade code (Trade) | to create |
-| `LookedAtComponent` | ai | `minecraft:looked_at` [J] | `MobSensorStateComponent::mLookedAt` | split from `MobSensorStateComponent` |
+| `LookedAtComponent` | ai | `minecraft:looked_at`: the definition, the ticks before the next look and the ticks something has looked at the mob [C] | `LookedAtComponent` (`mSource`, `mCooldown`, `mLookTicks`) | same name |
 | `NoActionTimeComponent` | ai | the ticks since something hurt the mob or a player came within its despawn distance; a monster in the light counts three a tick [C] | `NoActionTimeComponent` (`mTicks`) | same name |
 | `NpcComponent` | ai | `minecraft:npc` [J] | NPC dialogue code | to create |
 | `OpenDoorAnnotationComponent` | ai | `minecraft:annotation.open_door` [J] | door goals | to create |
@@ -697,7 +697,7 @@ Matches Falcon state:
 | `RaidBossComponent` | ai | the raid boss bar [N] | raids | to create |
 | `RaidTriggerComponent` | ai | `minecraft:raid_trigger` [J] | the active component of `ServerPlayer::getDefinition`, read by `PlayerRaidState` | to create |
 | `RemoveInPeacefulFlagComponent` | ai | flag: removed in peaceful [N] | `MobActor::shouldRemoveInPeaceful` | to create |
-| `SchedulerComponent` | ai | `minecraft:scheduler` [J] | `MobSchedulerComponent` (`mSource`, `mScheduledEvent`) | rename from `MobSchedulerComponent` |
+| `SchedulerComponent` | ai | `minecraft:scheduler`: the scheduled event whose filters hold [C] | `SchedulerComponent` (`mSource`, `mScheduledEvent`) | same name |
 | `SetHomePositionRequestComponent` | ai | per tick: set the home; removed at the end of the tick [C] | `MobActor::mHomePosition` | to create |
 | `ShareableComponent` | ai | `minecraft:shareables` [J] | `MobShareables` (stateless, reads the definition) | to create |
 | `SitComponent` | ai | `minecraft:sittable` [J] | `MobTamingStateComponent::mSitting` | split from `MobTamingStateComponent` |
@@ -706,8 +706,8 @@ Matches Falcon state:
 | `SphericalLookControlComponent` | ai | `minecraft:spherical_look_control` [J], a beta component no vanilla mob has: turns the head along one arc | none: not read from packs | to create |
 | `SuspectTrackingComponent` | ai | warden suspects [N] | `MobActor::mSuspectPosition`, `mSuspectTick` | to create |
 | `TameableComponent` | ai | `minecraft:tameable`: the chance and the items, copied from the definition [C] | read in the definition by `MobActor::_tryTame`; the owner is synched actor data | not needed: it holds nothing that changes |
-| `TargetNearbyComponent` | ai | `minecraft:target_nearby_sensor` [J] | the definition's `TargetNearbySensor` field, `MobActor::mTargetAcquired`, `mTargetEscaped` | to create |
-| `TeleportComponent` | ai | `minecraft:teleport` [J] | `MobTeleportStateComponent` | rename from `MobTeleportStateComponent` |
+| `TargetNearbyComponent` | ai | `minecraft:target_nearby_sensor`: whether the target was in range, out of range and in sight on the previous tick, and how far it was [C] | `TargetNearbyComponent` (`mInsideRange`, `mOutsideRange`, `mSeen`), present while the mob has a target | same name |
+| `TeleportComponent` | ai | `minecraft:teleport`: its settings, copied from the definition, and the ticks before the next random teleport [C] | `TeleportComponent` (`mCountdown`); the settings are read in the definition | same name |
 | `TimerComponent` | ai | `minecraft:timer` [J] | `TimerComponent` (`mSource`, `mStamp`, `mExecuted`, `mLoaded`) on mobs and players, run by `DefinitionTimer` | same name |
 | `TradeResupplyComponent` | ai | trade resupply [N] | `MobEconomy` | to create |
 | `TrailComponent` | ai | `minecraft:trail` [J] | `MobActor::mTrail` (`MobTrail`) | replace `MobTrail` |
