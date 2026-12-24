@@ -374,21 +374,21 @@ Matches Falcon state:
 | `PaintingFlagComponent` | kind | flag: painting [N] | `PaintingFlagComponent` | same name |
 | `PlayerComponent` | kind | flag: player [N] | `PlayerComponent` | same name |
 | `ProjectileFlagComponent` | kind | flag: projectile [N] | `ProjectileActorFlagComponent`, `ThrownProjectileActorFlagComponent`, `ArrowFlagComponent`, `ServerActor::mIsProjectile` | rename from `ProjectileActorFlagComponent` |
-| `ActorLimitedLifetimeComponent` | lifetime | ticks of limited life left; its own pass removes the actor at zero [C: a pass of its own] | `ActorLifetimeComponent::State::mLimitedLifeTicks` | split from `ActorLifetimeComponent` |
-| `DeathTickingComponent` | lifetime | ticks since death [N] | `ActorLifetimeComponent::State::mDeathTicks` | split from `ActorLifetimeComponent` |
+| `ActorLimitedLifetimeComponent` | lifetime | flag of the actors with a limited life; the ticks left are actor data 78, which the client counts down too; its own pass removes the actor at zero [C] | `ActorLimitedLifetimeComponent`, with the ticks left | same name |
+| `DeathTickingComponent` | lifetime | ticks since death [N] | `DeathTickingComponent` | same name |
 | `ActorDataBoundingBoxComponent` | network | the scale (item 38) and the unscaled width and height (items 53 and 54) told to the clients [C] | `ActorDataBoundingBoxComponent` on mobs | same name |
 | `ActorDataDirtyFlagsComponent` | network | one bit per actor data item changed since the last send; the send at the end of the tick takes them all [C] | `ActorDataDirtyFlagsComponent` on server actors, sent by the end of `tickActors`; the flag words mark themselves there. A few items are still sent where they change | same name |
 | `ActorDataFlagComponent` | network | the three words of actor data flags, items 0, 92 and 139 [C] | `ActorDataFlagComponent::mFlags` (`ActorFlags`), `Actor::getFlags` | same name |
-| `AutonomousActorComponent` | network | sent to clients beyond the actor range [N] | `Actor::isAutonomous` | to create |
+| `AutonomousActorComponent` | network | flag: added to the level as one that keeps ticking and stays known to the clients out of the actor range: the ender dragon [C] | `Actor::isAutonomous` | not needed: the class says it |
 | `ConditionalBandwidthOptimizationComponent` | network | `minecraft:conditional_bandwidth_optimization`: the default values and the filtered ones: distance, dropped ticks, motion prediction hints (which the game only counts) [C] | `EntityDefinitions::BandwidthSettings`, read by `BandwidthOptimization`; the last move of each viewer is in `ServerActor::mMovesSent` | not needed: the compiled definition holds it |
 | `ForceSendMotionPacketComponent` | network | request: send the next move however small; a teleport adds it, the send removes it [C] | `ForceSendMotionPacketComponent` | same name |
 | `SynchedActorDataComponent` | network | the other actor data items by id, each with its value [C: in actor views] | each item is built from the state that holds it when it is sent | not needed: a second copy of the same state |
 | `ProjectileComponent` | projectile | `minecraft:projectile`: its settings and flight state [J] | `ProjectileStateComponent` (`ProjectileState`: `ProjectileData`, Falcon's `ProjectileComponent` settings, homing) | rename from `ProjectileStateComponent` |
-| `ActorHeadRotationComponent` | transform | head yaw and its previous value [N] | `ActorMetadataComponent::State::mRotation.z` | split from `ActorMetadataComponent` |
-| `ActorRotationComponent` | transform | pitch and yaw and their previous values [C: in the views of moving actors] | `ActorMetadataComponent::State::mRotation` (x, y) | split from `ActorMetadataComponent` |
-| `ActorSetPositionRequestComponent` | transform | request: set the position at the next step [C: a firework attached to a glider uses it] | direct `setPosition` calls, `Actor::teleport` | to create |
+| `ActorHeadRotationComponent` | transform | head yaw and its previous value [C] | `ActorHeadRotationComponent`, without the previous value | same name |
+| `ActorRotationComponent` | transform | pitch and yaw and their previous values [C: in the views of moving actors] | `ActorRotationComponent`, without the previous values | same name |
+| `ActorSetPositionRequestComponent` | transform | request: set the position at the next step: passengers, a firework attached to a glider [C] | `Actor::setPosition`, at once | not needed: nothing waits for a pass |
 | `HasTeleportedFlagComponent` | transform | flag: teleported since the last move sent; the move carries it [C] | `HasTeleportedFlagComponent` | same name |
-| `MobBodyRotationComponent` | transform | body yaw and its previous value [N] | `ActorMetadataComponent::State::mRotation.y` for mobs | to create |
+| `MobBodyRotationComponent` | transform | body yaw and its previous value [C] | `MobBodyRotationComponent`, without the previous value | same name |
 | `OffsetsComponent` | transform | the height of the position over the feet, then the head, the eyes, the mouth and the breathing point from the feet: aside, up, ahead [C] | `OffsetsComponent` on mobs: the head and the breathing point | same name |
 | `StateVectorComponent` | transform | position, previous position and position delta [C: in every movement view] | `StateVectorComponent`; the pipeline's own state vector is `SimulatedStateVector` | same name |
 | `TeleportToRequestComponent` | transform | request: teleport at the start of the next movement tick, before the passengers are placed [C] | `Actor::teleport`, at once | not needed: nothing waits for a pass |
@@ -397,13 +397,13 @@ Matches Falcon state:
 | `PassengerComponent` | vehicle | the vehicle ridden [N] | `ActorRideComponent::State::mVehicleId` | split from `ActorRideComponent` |
 | `VehicleComponent` | vehicle | the passengers [N] | `ActorRideComponent::State::mPassengers` | split from `ActorRideComponent` |
 | `VehicleInputIntentComponent` | vehicle | the rider's input; removed at the end of the tick [C] | `BoatMovementInputComponent` (`mRiderId`, `mReceived`, `mFeetPosition`, `mYaw`, `mClientTick`) | split from `BoatMovementInputComponent` |
-| `ActorChunkMoveFlagComponent` | world | per tick: crossed into another chunk; removed at the end of the tick [C] | `ServerNetworkHandler::mActorIndexDirty` and the actor chunk index | to create |
-| `BlockSourceComponent` | world | the block access of the entity's dimension [N] | `ServerNetworkHandler::getLevelFor` | to create |
-| `ChunkPositionComponent` | world | the chunk the actor is in [N] | actor chunk index of `ServerNetworkHandlerActors.cpp` | to create |
+| `ActorChunkMoveFlagComponent` | world | per tick: crossed into another chunk; removed at the end of the tick [C] | the actor chunk index is built again each tick | not needed: nothing reads a crossing |
+| `BlockSourceComponent` | world | the block access of the entity's dimension [N] | `ServerNetworkHandler::getLevelFor` | not needed: the level of an actor is one call away |
+| `ChunkPositionComponent` | world | the chunk the actor is in [C: beside `ActorChunkMoveFlagComponent`] | worked out from the position where the index is built | not needed: the index holds it |
 | `DimensionTransitionComponent` | world | a dimension change of an actor or a player in progress: where from, where to [N] | `Actor::mPortalSearch` while the far portal is looked for; the change itself is done at once (`ServerNetworkHandler::changeActorLevel`) | not needed: nothing runs in between |
-| `DimensionTypeComponent` | world | the dimension the entity is in [C: in the actor views, next to `StateVectorComponent`] | `Actor::mDimension` (and `mWorldId`, Falcon only) | to create |
-| `LocalConstBlockSourceFactoryComponent` | world | read-only block access for systems [C: in system views] | `ServerNetworkHandler::getLevelFor` | to create |
-| `LocalSpatialEntityFetcherFactoryComponent` | world | spatial actor queries for systems [C: in system views] | `forEachPlayerNear` and the actor chunk index | to create |
+| `DimensionTypeComponent` | world | the dimension the entity is in [C: in the actor views, next to `StateVectorComponent`] | `DimensionTypeComponent`; `Actor::mWorldId` is Falcon's | same name |
+| `LocalConstBlockSourceFactoryComponent` | world | read-only block access for systems [C: in system views] | `Level::peekBlockPtr` | not needed: plumbing of the game's passes |
+| `LocalSpatialEntityFetcherFactoryComponent` | world | spatial actor queries for systems [C: in system views] | `forEachActorNear` and `forEachPlayerNear` | not needed: plumbing of the game's passes |
 | `PortalCooldownDurationComponent` | world | the portal entered, the cooldown it starts from (300 ticks, 10 for a player), the cooldown left, the time spent in the portal and the time it needs (none, 80 for a player out of creative) [C] | `PortalCooldownDurationComponent`, without the place of the portal | same name |
 
 Nothing in Falcon yet:
@@ -414,8 +414,8 @@ Nothing in Falcon yet:
   - `ShouldUpdateBoundingBoxRequestComponent`: request: rebuild the box from the definition and the scale, by the size pass; the box grows from the feet, centred on x and z [C]. In Falcon: `MobActor::_markComponentsChanged` stores the new size at once. Not needed: the size changes with the groups only, and the box is built from the position.
 
 - **identity**
-  - `ActorTypeComponent`: the numeric actor type with its category bits [N]. To create.
-  - `PreviousDefinitionsComponent`: definitions before a change [N]. To create.
+  - `ActorTypeComponent`: the numeric actor type with its category bits [C]. In Falcon: the identifier, the class of the actor and its kind tags. Not needed: nothing here is numbered.
+  - `PreviousDefinitionsComponent`: the definitions an actor had before a change, for the upgrade of old saves [N]. In Falcon: `MobActor::upgradeDefinition` and the `ActorVersion` of the save. Not needed: the save says it.
 
 - **network**
   - `SetMovingFlagRequestComponent`: request: the actor moved by more than 0.0316 blocks in the tick; the pass after it gives the MOVING flag to the actors that have it and takes it from the others [C]. In Falcon: `ServerActor::updateMovingFlag` does both at the end of the tick. Not needed: the two passes are one there.
@@ -423,16 +423,16 @@ Nothing in Falcon yet:
 - **transform**
   - `InvalidChunkFoundWhileTeleportingFlagComponent`: flag: a teleport met a chunk that is not loaded; three passes of its own use it [N]. In Falcon: an actor sent into an unloaded chunk is saved there and removed (`detachActorIfUnloaded`). Not needed: the actor does not stay in between.
   - `IsBeingTeleportedFlagComponent`: flag beside the request to leave a vehicle: the rider leaves it for a teleport, so its exit place is not looked for [C: read by the ride passes]. In Falcon: the dismount runs, then the teleport. Not needed: nothing runs in between.
-  - `MobRotationComponent`: rotation of a mob [N]. To create.
-  - `MovedOnSpawnComponent`: per tick: moved by its spawn; removed at the end of the tick [C]. To create.
+  - `MobRotationComponent`: how fast the yaw turns by itself, for the ender dragon; the travel makes it fade, an immobile mob loses it [C]. In Falcon: `EnderDragon` holds it. Not needed: no other mob has it.
+  - `MovedOnSpawnComponent`: per tick: a projectile was moved out from its shooter as it spawned, so it is not immobile in that tick; removed at the end of the tick [C]. In Falcon: a projectile is placed before it is added. Not needed: there is no second move.
   - `NeedSetPreviousPositionFlagComponent`: flag: a pass of the normal tick keeps the previous position of these actors (hanging ones, fireworks) [C]. In Falcon: `Actor::keepPreviousPosition` runs for every actor. Not needed: no actor is left out.
-  - `PostTickPositionDeltaComponent`: the position delta at the end of the tick [N]. To create.
+  - `PostTickPositionDeltaComponent`: the motion as the tick left it, for what reads it before the next one; a teleport clears it [C]. In Falcon: `Actor::getMotion`. Not needed: nothing changes it between two ticks.
   - `PrevPosRotSetThisTickFlagComponent`: flag: the previous position and rotation were already kept this tick, by a pass or by the actor's own code, whichever came first [C]. In Falcon: `Actor::keepPreviousPosition` runs once, at the end of the tick. Not needed: they are kept in one place.
 
 - **world**
   - `DimensionBoundComponent`: `minecraft:dimension_bound`: flag, the actor stays in its dimension [C]. In Falcon: the definition, asked by `changeActorLevel`. Not needed: the definition holds it.
-  - `GlobalActorComponent`: a global actor such as lightning [N]. To create.
-  - `UnloadedChunkTimerComponent`: ticks spent in an unloaded chunk [N]. To create.
+  - `GlobalActorComponent`: flag: added to the level as a global actor: lightning, known to every player of the dimension [C: the flag; N: who is told]. In Falcon: none: lightning is sent to the players in the actor range. To create.
+  - `UnloadedChunkTimerComponent`: ticks an actor spent in a chunk that is not loaded, while it is left out of the movement tick [C]. In Falcon: an actor in an unloaded chunk is saved with it and removed. Not needed: no actor stays in an unloaded chunk.
 
 ### Movement and physics
 
