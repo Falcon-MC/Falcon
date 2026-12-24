@@ -359,6 +359,7 @@ ServerActor *ServerNetworkHandler::_registerActor(std::unique_ptr<ServerActor> a
         actor->setUniqueId(allocateActorUniqueId());
 
     ServerActor *result = actor.get();
+    result->markFlagsSynced();
     mActorUniqueIdsByRuntimeId[result->getRuntimeId()] = result->getUniqueId();
     mActors[result->getUniqueId()] = std::move(actor);
     mActorIndexDirty = true;
@@ -1444,6 +1445,22 @@ void ServerNetworkHandler::syncActorFlags(ServerActor &actor) {
     packet.mProperties = buildActorProperties(actor);
 
     _sendToViewers(actor, packet);
+    actor.markFlagsSynced();
+}
+
+void ServerNetworkHandler::_sendChangedActorData() {
+    SetActorDataPacket packet;
+    packet.mTick = (int64_t) mCurrentTick;
+    for (auto &entry: mActors) {
+        ServerActor &actor = *entry.second;
+        packet.mMetadata.mEntries.clear();
+        actor.takeChangedData(packet.mMetadata);
+        if (packet.mMetadata.mEntries.empty())
+            continue;
+
+        packet.mRuntimeActorId = (int64_t) actor.getRuntimeId();
+        _sendToViewers(actor, packet);
+    }
 }
 
 void ServerNetworkHandler::syncActorFirework(ServerActor &actor) {
@@ -2936,6 +2953,7 @@ void ServerNetworkHandler::tickActors() {
     mTickingActors = false;
     // the block updates and drops of the explosions leave with the moves, in one go
     _flushExplosions();
+    _sendChangedActorData();
     mNetworkHandler->uncork();
 
     for (const int64_t uniqueId: expiredClouds) {

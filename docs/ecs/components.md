@@ -377,12 +377,12 @@ Matches Falcon state:
 | `ActorLimitedLifetimeComponent` | lifetime | ticks of limited life left; its own pass removes the actor at zero [C: a pass of its own] | `ActorLifetimeComponent::State::mLimitedLifeTicks` | split from `ActorLifetimeComponent` |
 | `DeathTickingComponent` | lifetime | ticks since death [N] | `ActorLifetimeComponent::State::mDeathTicks` | split from `ActorLifetimeComponent` |
 | `ActorDataBoundingBoxComponent` | network | the box width and height sent as actor data [N] | built from `getSize` when actor data is sent | to create |
-| `ActorDataDirtyFlagsComponent` | network | the actor data items changed since the last send [N] | none: `ServerNetworkHandler::syncActorFlags` and `_sendEntityData` send the whole set | to create |
-| `ActorDataFlagComponent` | network | the actor data flags [N] | `ActorMetadataComponent::State::mFlags` (`ActorFlags`), `Actor::getFlags` | split from `ActorMetadataComponent` |
+| `ActorDataDirtyFlagsComponent` | network | one bit per actor data item changed since the last send; the send at the end of the tick takes them all [C] | `ActorDataDirtyFlagsComponent` on server actors, sent by the end of `tickActors`; the flag words mark themselves there. A few items are still sent where they change | same name |
+| `ActorDataFlagComponent` | network | the three words of actor data flags, items 0, 92 and 139 [C] | `ActorDataFlagComponent::mFlags` (`ActorFlags`), `Actor::getFlags` | same name |
 | `AutonomousActorComponent` | network | sent to clients beyond the actor range [N] | `Actor::isAutonomous` | to create |
 | `ConditionalBandwidthOptimizationComponent` | network | `minecraft:conditional_bandwidth_optimization`: how often moves are sent [J] | `BandwidthOptimization.h`, `ServerActor::mSyncedPosition` and `mMovesSent` | to create |
 | `ForceSendMotionPacketComponent` | network | request: send the motion now [N] | `ServerNetworkHandler::broadcastActorMove` (teleported) | to create |
-| `SynchedActorDataComponent` | network | the synched actor data items [C: in actor views] | built on demand when actor data is sent | to create |
+| `SynchedActorDataComponent` | network | the other actor data items by id, each with its value [C: in actor views] | each item is built from the state that holds it when it is sent | not needed: a second copy of the same state |
 | `ProjectileComponent` | projectile | `minecraft:projectile`: its settings and flight state [J] | `ProjectileStateComponent` (`ProjectileState`: `ProjectileData`, Falcon's `ProjectileComponent` settings, homing) | rename from `ProjectileStateComponent` |
 | `ActorHeadRotationComponent` | transform | head yaw and its previous value [N] | `ActorMetadataComponent::State::mRotation.z` | split from `ActorMetadataComponent` |
 | `ActorRotationComponent` | transform | pitch and yaw and their previous values [C: in the views of moving actors] | `ActorMetadataComponent::State::mRotation` (x, y) | split from `ActorMetadataComponent` |
