@@ -8,6 +8,8 @@ public:
 
     using PassiveActor::PassiveActor;
 
+    void tick(ServerNetworkHandler &owner) override;
+
     ActorSize getSize() const override {
         return definitionSize({0.5f, 1.0f});
     }

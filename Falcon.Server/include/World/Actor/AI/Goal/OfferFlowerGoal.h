@@ -33,5 +33,4 @@ public:
 private:
     Settings mSettings;
     int64_t mTargetId = 0;
-    int64_t mEndTick = 0;
 };

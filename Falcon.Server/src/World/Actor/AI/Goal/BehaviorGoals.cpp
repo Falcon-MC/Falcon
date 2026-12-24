@@ -119,6 +119,7 @@
 #include "World/Actor/AI/Goal/SwimWithEntityGoal.h"
 #include "World/Actor/AI/Goal/SwoopAttackGoal.h"
 #include "World/Actor/AI/Goal/TakeBlockGoal.h"
+#include "World/Actor/AI/Goal/TakeFlowerGoal.h"
 #include "World/Actor/AI/Goal/TemptGoal.h"
 #include "World/Actor/AI/Goal/TeleportToOwnerGoal.h"
 #include "World/Actor/AI/Goal/TimerFlagGoal.h"
@@ -262,6 +263,11 @@ namespace {
     const float OFFER_FLOWER_DEFAULT_CHANCE = 0.000125f;
     const float OFFER_FLOWER_DEFAULT_SECONDS = 20.0f;
     const Vector3f OFFER_FLOWER_DEFAULT_AREA(6.0f, 2.0f, 6.0f);
+    const float TAKE_FLOWER_DEFAULT_SPEED = 0.5f;
+    const float TAKE_FLOWER_DEFAULT_MIN_WAIT = 4.0f;
+    const float TAKE_FLOWER_DEFAULT_MAX_WAIT = 20.0f;
+    const float TAKE_FLOWER_DEFAULT_ROTATION = 30.0f;
+    const float TAKE_FLOWER_DEFAULT_DISTANCE = 2.0f;
     const float STOMP_DEFAULT_RANGE_MULTIPLIER = 2.0f;
     const float STOMP_DEFAULT_NO_DAMAGE_MULTIPLIER = 2.0f;
     // the hide, mingle, play and explore_outskirts definition defaults
@@ -1843,6 +1849,23 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
                                        : OFFER_FLOWER_DEFAULT_AREA;
         settings.mFilters = cloneOf(component.get("filters"));
         return std::make_unique<OfferFlowerGoal>(std::move(settings));
+    }
+
+    if (behavior == "take_flower") {
+        TakeFlowerGoal::Settings settings;
+        settings.mSpeed = numberOf(component, "speed_multiplier", TAKE_FLOWER_DEFAULT_SPEED);
+        settings.mMinimumWait = secondsAsTicks(component, "min_wait_time", TAKE_FLOWER_DEFAULT_MIN_WAIT);
+        settings.mMaximumWait = secondsAsTicks(component, "max_wait_time", TAKE_FLOWER_DEFAULT_MAX_WAIT);
+        const json::Value *area = component.get("search_area");
+        settings.mSearchArea = area != nullptr && area->isArray() && area->mArray.size() >= 3
+                                       ? vectorOf(component, "search_area")
+                                       : OFFER_FLOWER_DEFAULT_AREA;
+        settings.mMaxHeadPitch = numberOf(component, "max_rotation_x", TAKE_FLOWER_DEFAULT_ROTATION);
+        settings.mMaxHeadYaw = numberOf(component, "max_head_rotation_y", TAKE_FLOWER_DEFAULT_ROTATION);
+        settings.mReach = numberOf(component, "min_distance_to_target", TAKE_FLOWER_DEFAULT_DISTANCE);
+        settings.mFilters = cloneOf(component.get("filters"));
+        settings.mOnTake = cloneOf(component.get("on_take_flower"));
+        return std::make_unique<TakeFlowerGoal>(std::move(settings));
     }
 
     if (behavior == "trade_with_player") {
