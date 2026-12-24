@@ -120,6 +120,26 @@ namespace {
         require(far.getMotion().y == 0.0f, "the smash pushed a pig out of reach");
     }
 
+    float launchOf(int32_t level, float fall) {
+        Arena arena;
+        arena.holdMace({{EnchantmentIds::WIND_BURST, level}});
+        arena.hit(fall);
+        return arena.mPlayer->getMotion().y;
+    }
+
+    void launches() {
+        require(near(launchOf(1, 3.0f), 1.1f), "the first level does not launch at 1.1");
+        require(near(launchOf(2, 3.0f), 1.63f), "the second level does not launch at 1.63");
+        require(near(launchOf(3, 3.0f), 2.06f), "the third level does not launch at 2.06");
+        require(near(launchOf(3, 20.0f), 2.06f), "a longer fall changed the launch");
+        require(launchOf(3, 1.2f) < 0.0f, "a hit too short to smash launched the player");
+
+        Arena arena;
+        arena.holdMace({{EnchantmentIds::WIND_BURST, 1}});
+        arena.hit(3.0f);
+        require(!arena.mPlayer->getWindImpulseHeight().has_value(), "the landing after a launch does not hurt");
+    }
+
     void countsTheFall() {
         Arena arena;
         ServerPlayer &player = *arena.mPlayer;
@@ -153,6 +173,7 @@ int main() {
         damage();
         stopsTheFall();
         pushesAround();
+        launches();
         countsTheFall();
         std::cout << "mace checks passed\n";
     } catch (const std::exception &error) {
