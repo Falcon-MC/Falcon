@@ -33,14 +33,6 @@ namespace {
     }
 }
 
-void PlayerRaidState::onRaidOmenAdded(const Vector3i &position) {
-    if (mHasOmenPosition)
-        return;
-
-    mHasOmenPosition = true;
-    mOmenPosition = position;
-}
-
 void PlayerRaidState::tick(ServerNetworkHandler &owner, ServerPlayer &player) {
     if (!player.isSpawned())
         return;
@@ -72,8 +64,7 @@ void PlayerRaidState::_tickTrigger(ServerNetworkHandler &owner, ServerPlayer &pl
 
     // the omen position is used once, then the player's own position until a village takes the raid:
     // player.json only drops raid_trigger through its triggered_event
-    const Vector3i position = mHasOmenPosition ? mOmenPosition : floored(player.getPosition());
-    mHasOmenPosition = false;
+    const Vector3i position = player.takeRaidOmenPosition().value_or(floored(player.getPosition()));
 
     const std::shared_ptr<Village> village = owner.getLevelFor(player).getVillageManager().getClosestVillage(position,
                                                                                                              0);

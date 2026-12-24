@@ -5,9 +5,18 @@
 #include <cmath>
 
 #include "World/Actor/Actor.h"
+#include "World/Actor/Component/AbilitiesComponent.h"
+#include "World/Actor/Component/ActorGameTypeComponent.h"
+#include "World/Actor/Component/ActorItemCooldownsComponent.h"
 #include "World/Actor/Component/BreathableComponent.h"
 #include "World/Actor/Component/DynamicPropertiesComponent.h"
+#include "World/Actor/Component/FogCommandComponent.h"
+#include "World/Actor/Component/ItemInUseComponent.h"
 #include "World/Actor/Component/PropertyComponent.h"
+#include "World/Actor/Component/SleepCounterComponent.h"
+#include "World/Actor/Component/UnlockedRecipesServerComponent.h"
+#include "World/Actor/Component/UserEntityIdentifierComponent.h"
+#include "World/Actor/Component/WardenSpawnTrackerComponent.h"
 #include "World/Actor/Movement/BlockCollisionEngine.h"
 #include "World/Actor/Movement/ServerPlayerMovementComponent.h"
 #include "World/Actor/Movement/PlayerMovementValidator.h"
@@ -18,7 +27,6 @@
 #include "World/Level/Dimension/Dimension.h"
 #include "World/Level/Map/MapRequestQueue.h"
 #include "World/Inventory/PlayerInventory.h"
-#include "World/Inventory/RecipeUnlocking.h"
 #include "Network/Handler/ChunkStreamHandler.h"
 #include "Network/NetworkIdentifier.h"
 #include "Network/PacketSender.h"
@@ -33,7 +41,6 @@
 #include "World/Actor/Player/PlayerBossBars.h"
 #include "World/Actor/Player/PlayerRaidState.h"
 #include "World/Actor/Player/SimulatedPlayerController.h"
-#include "World/Actor/Player/WardenSpawnTracker.h"
 #include "World/Actor/Movement/MovementConstants.h"
 #include "Protocol/Types/StartGameTypes.h"
 
@@ -47,6 +54,7 @@
 #include <unordered_map>
 
 class CameraInstructionPacket;
+struct BrushEffectsCooldownComponent;
 class SharedPacket;
 class ServerNetworkHandler;
 
@@ -203,27 +211,27 @@ public:
     }
 
     const std::string &getUuid() const {
-        return mUuid;
+        return mIdentity->mUuid;
     }
 
     void setUuid(const std::string &uuid) {
-        mUuid = uuid;
+        mIdentity->mUuid = uuid;
     }
 
     const std::string &getXuid() const {
-        return mXuid;
+        return mIdentity->mXuid;
     }
 
     void setXuid(const std::string &xuid) {
-        mXuid = xuid;
+        mIdentity->mXuid = xuid;
     }
 
     const std::string &getPlayFabId() const {
-        return mPlayFabId;
+        return mIdentity->mPlayFabId;
     }
 
     void setPlayFabId(const std::string &playFabId) {
-        mPlayFabId = playFabId;
+        mIdentity->mPlayFabId = playFabId;
     }
 
     const SerializedSkin &getSkin() const {
@@ -312,28 +320,28 @@ public:
     std::string localize(const std::string &key, const std::vector<std::string> &parameters = {}) const;
 
     int32_t getGameType() const {
-        return mGameType;
+        return mGameType->mGameType;
     }
 
     void setGameType(int32_t gameType) {
-        mGameType = gameType;
+        mGameType->mGameType = gameType;
         _updatePortalTimers();
     }
 
     bool isSurvival() const {
-        return mGameType == (int32_t) GameType::Survival;
+        return getGameType() == (int32_t) GameType::Survival;
     }
 
     bool isCreative() const {
-        return mGameType == (int32_t) GameType::Creative;
+        return getGameType() == (int32_t) GameType::Creative;
     }
 
     bool isAdventure() const {
-        return mGameType == (int32_t) GameType::Adventure;
+        return getGameType() == (int32_t) GameType::Adventure;
     }
 
     bool isSpectator() const {
-        return mGameType == (int32_t) GameType::Spectator;
+        return getGameType() == (int32_t) GameType::Spectator;
     }
 
     // where a wind burst that spares the fall threw the player from: a landing above it hurts nothing, one
@@ -375,7 +383,7 @@ public:
     }
 
     bool isFlying() const {
-        return mFlying;
+        return mAbilities->mFlying;
     }
 
     float getScale() const {
@@ -411,24 +419,24 @@ public:
     }
 
     bool canToggleFlight() const {
-        return mAllowFlight.value_or(isCreative() || isSpectator());
+        return mAbilities->mMayFly.value_or(isCreative() || isSpectator());
     }
 
     bool hasFlightOverride() const {
-        return mAllowFlight.has_value();
+        return mAbilities->mMayFly.has_value();
     }
 
     void setAllowFlight(std::optional<bool> value) {
-        mAllowFlight = value;
+        mAbilities->mMayFly = value;
     }
 
     // the flying speed the client and the movement simulation use; the Speed effect leaves it alone
     float getFlySpeed() const {
-        return mFlySpeed;
+        return mAbilities->mFlySpeed;
     }
 
     void setFlySpeed(float speed) {
-        mFlySpeed = speed;
+        mAbilities->mFlySpeed = speed;
     }
 
     // what the last PlayerAuthInput reported: held buttons, the movement vector and the input device
@@ -472,14 +480,10 @@ public:
 
     void recordCamera(const CameraInstructionPacket &packet);
 
-    // one entry of the scripted fog stack, bottom first
-    struct FogEntry {
-        std::string mId;
-        std::string mTag;
-    };
+    using FogEntry = FogCommandComponent::Entry;
 
     std::vector<FogEntry> &getFogStack() {
-        return mFogStack;
+        return mFog->mStack;
     }
 
     // PlayerAimAssist.settings: the last settings a script activated, empty once cleared
@@ -725,11 +729,11 @@ public:
     }
 
     void setFlying(bool flying) {
-        if (mFlying == flying)
+        if (mAbilities->mFlying == flying)
             return;
 
         resetFallDistance();
-        mFlying = flying;
+        mAbilities->mFlying = flying;
     }
 
     CommandPermission getCommandPermission() const {
@@ -823,11 +827,11 @@ public:
     }
 
     PlayerRecipeUnlocks &getRecipeUnlocks() {
-        return mRecipeUnlocks;
+        return mUnlockedRecipes->mUnlocks;
     }
 
     const PlayerRecipeUnlocks &getRecipeUnlocks() const {
-        return mRecipeUnlocks;
+        return mUnlockedRecipes->mUnlocks;
     }
 
     PlayerBossBars &getBossBars() {
@@ -841,6 +845,11 @@ public:
     PlayerRaidState &getRaidState() {
         return mRaidState;
     }
+
+    // only the first application's position is kept, until the raid it starts
+    void gainRaidOmenAt(const Vector3i &position);
+
+    std::optional<Vector3i> takeRaidOmenPosition();
 
     void syncEffects();
 
@@ -910,43 +919,39 @@ public:
     }
 
     int64_t getItemUseStartTick() const {
-        return mItemUseStartTick;
+        return mItemInUse->mStartTick;
     }
 
     void setItemUseStartTick(int64_t tick) {
-        mItemUseStartTick = tick;
+        mItemInUse->mStartTick = tick;
     }
 
     // the slot, hand and item a use started with
     void setItemUseSource(int slot, const ItemStack &item, bool offhand) {
-        mItemUseSlot = slot;
-        mItemUseItem = item;
-        mItemUseOffhand = offhand;
+        mItemInUse->mSlot = slot;
+        mItemInUse->mItem = item;
+        mItemInUse->mOffhand = offhand;
     }
 
     bool isItemUseOffhand() const {
-        return mItemUseOffhand;
+        return mItemInUse->mOffhand;
     }
 
     int getItemUseSlot() const {
-        return mItemUseSlot;
+        return mItemInUse->mSlot;
     }
 
     const ItemStack &getItemUseItem() const {
-        return mItemUseItem;
+        return mItemInUse->mItem;
     }
 
     ChunkStreamState &getChunkStreamState() {
         return mChunkStreamState;
     }
 
-    bool isWatchingEndCredits() const {
-        return mWatchingEndCredits;
-    }
+    bool isWatchingEndCredits() const;
 
-    void setWatchingEndCredits(bool watching) {
-        mWatchingEndCredits = watching;
-    }
+    void setWatchingEndCredits(bool watching);
 
     bool hasSeenEndCredits() const {
         return mSeenEndCredits;
@@ -970,9 +975,9 @@ public:
 
     void consumeOneHeldItem();
 
-    bool isSleeping() const {
-        return mSleeping;
-    }
+    BrushEffectsCooldownComponent &getBrushCooldown();
+
+    bool isSleeping() const;
 
     // ticks since the player last slept: past three days, phantoms may spawn above it
     int32_t getTimeSinceRest() const {
@@ -987,21 +992,16 @@ public:
     void tickInsomnia(bool doInsomnia) {
         if (isSpectator())
             return;
-        mTimeSinceRest = doInsomnia && !mSleeping ? mTimeSinceRest + 1 : 1;
+        mTimeSinceRest = doInsomnia && !isSleeping() ? mTimeSinceRest + 1 : 1;
     }
 
     const Vector3i &getSleepingPosition() const {
         return mSleepingPosition;
     }
 
-    void setSleeping(const Vector3i &position) {
-        mSleeping = true;
-        mSleepingPosition = position;
-    }
+    void setSleeping(const Vector3i &position);
 
-    void clearSleeping() {
-        mSleeping = false;
-    }
+    void clearSleeping();
 
     // actor data 133, the position before lying down
     const Vector3f &getBedEnterPosition() const {
@@ -1013,16 +1013,16 @@ public:
     }
 
     void resetSleepCounter() {
-        mSleepCounter = 0;
+        mSleepCounter->mTicks = 0;
     }
 
     void tickSleepCounter() {
-        if (mSleepCounter < DEEP_SLEEP_TICKS)
-            mSleepCounter++;
+        if (mSleepCounter->mTicks < DEEP_SLEEP_TICKS)
+            mSleepCounter->mTicks++;
     }
 
     bool isSleepingLongEnough() const {
-        return mSleepCounter >= DEEP_SLEEP_TICKS;
+        return isSleeping() && mSleepCounter->mTicks >= DEEP_SLEEP_TICKS;
     }
 
     bool hasSpawnPoint() const {
@@ -1137,6 +1137,11 @@ public:
 
     void startItemCooldown(const ItemStack &item, int64_t currentTick, int ticks = 0);
 
+    // a category without a namespace is a minecraft one
+    int getCooldownRemaining(const std::string &category, int64_t currentTick) const;
+
+    void startCooldown(const std::string &category, int64_t currentTick, int ticks);
+
     void tickItemCooldowns(int64_t currentTick);
 
     // a catalyst takes what this death drops, unless the inventory is kept or nothing would drop
@@ -1150,7 +1155,7 @@ public:
     void clearSculkCatalystState();
 
     WardenSpawnTracker &getWardenSpawnTracker() {
-        return mWardenSpawnTracker;
+        return mWardenTracker->mTracker;
     }
 
     bool hasLastRightClick() const {
@@ -1197,19 +1202,17 @@ public:
         mLastTeleport = std::chrono::steady_clock::now();
         awaitMovementChange();
         const uint64_t teleport = ++mTeleportCount;
-        mAwaitingTeleport = true;
+        _setAwaitingTeleport(true);
         mSettlingAfterTeleport = true;
         mAcknowledgements.add([this, teleport]() {
             if (mTeleportCount == teleport)
-                mAwaitingTeleport = false;
+                _setAwaitingTeleport(false);
         });
     }
 
     // inputs sent before the client took the teleport still carry the old position: they must not move the player
     // back; bounded by the grace in case the ack never comes
-    bool isAwaitingTeleport() const {
-        return mAwaitingTeleport && std::chrono::steady_clock::now() - mLastTeleport < POST_TELEPORT_GRACE;
-    }
+    bool isAwaitingTeleport() const;
 
     // the client holds still after a teleport, gravity included, until it has built the chunk it landed in;
     // replaying that wait as a fall corrects a client that can't move and kicks it as a disabler. Until it first
@@ -1467,6 +1470,8 @@ private:
 
     bool _attackProjectile(ServerNetworkHandler &owner, ServerActor &target, bool checkReach);
 
+    void _setAwaitingTeleport(bool awaiting);
+
     bool _hasShieldReady(int64_t currentTick) const;
 
     bool _shouldRaiseShield(int64_t currentTick) const;
@@ -1486,12 +1491,10 @@ private:
     std::shared_ptr<const ProtocolCodec> mCodec;
     std::string mName;
     std::optional<std::string> mPluginNameTag;
-    std::string mUuid;
+    UserEntityIdentifierComponent *mIdentity = nullptr;
     DynamicPropertiesComponent *mDynamicPropertiesComponent;
     PropertyComponent *mPropertyComponent;
     int64_t mLastItemUseTick = -1000;
-    std::string mXuid;
-    std::string mPlayFabId;
     int mBuildPlatform = -1;
     bool mClientSideGenerationCompatible = false;
     bool mProfanityFilterEnabled = true;
@@ -1500,20 +1503,15 @@ private:
     int32_t mMapNameIndex = 0;
     MapRequestQueue mMapRequests;
     std::string mLocale;
-    int64_t mItemUseStartTick = 0;
-    int mItemUseSlot = -1;
-    bool mItemUseOffhand = false;
-    ItemStack mItemUseItem;
+    ItemInUseComponent *mItemInUse = nullptr;
     int32_t mSpinAttackTicks = 0;
     ChunkStreamState mChunkStreamState;
     bool mAwaitingDimensionAck = false;
-    bool mWatchingEndCredits = false;
     bool mSeenEndCredits = false;
-    static constexpr int32_t DEEP_SLEEP_TICKS = 100;
+    static constexpr int16_t DEEP_SLEEP_TICKS = 100;
 
-    bool mSleeping = false;
     int32_t mTimeSinceRest = 1;
-    int32_t mSleepCounter = 0;
+    SleepCounterComponent *mSleepCounter = nullptr;
     Vector3i mSleepingPosition;
     Vector3f mBedEnterPosition;
     bool mHasSpawnPoint = false;
@@ -1589,7 +1587,7 @@ private:
 
     static constexpr int32_t PORTAL_COOLDOWN_TICKS = 10;
     static constexpr int32_t PORTAL_WAIT_TICKS = 80;
-    int32_t mGameType = 0;
+    ActorGameTypeComponent *mGameType = nullptr;
     int64_t mLastActiveTick = 0;
     int64_t mLoggedInTick = 0;
     bool mSessionInspected = false;
@@ -1597,14 +1595,12 @@ private:
     Vector3f mLastInputRotation;
     int64_t mFirstPlayed = 0;
     bool mIsOp = false;
-    bool mFlying = false;
-    std::optional<bool> mAllowFlight;
-    float mFlySpeed = MovementPhysics::FLY_SPEED;
+    AbilitiesComponent *mAbilities = nullptr;
     std::optional<float> mScale;
     InputState mInputState;
     ClientDevice mClientDevice;
     CameraState mCameraState;
-    std::vector<FogEntry> mFogStack;
+    FogCommandComponent *mFog = nullptr;
     std::optional<AimAssistSettings> mAimAssist;
     int32_t mControlScheme = 0;
     ChatStyle mChatStyle;
@@ -1630,7 +1626,6 @@ private:
     std::shared_ptr<SimulatedPlayerController> mSimulated;
     int32_t mPendingMovementChanges = 0;
     static constexpr int32_t MAX_INPUTS_WHILE_PENDING = 20;
-    bool mAwaitingTeleport = false;
     bool mSettlingAfterTeleport = false;
     uint64_t mTeleportCount = 0;
     int32_t mInputsWhilePending = 0;
@@ -1650,15 +1645,15 @@ private:
     bool mEffectsNetworkReady = false;
     PlayerRaidState mRaidState;
     PlayerBossBars mBossBars;
-    PlayerRecipeUnlocks mRecipeUnlocks;
+    UnlockedRecipesServerComponent *mUnlockedRecipes = nullptr;
     bool mHiddenHudElements[HUD_ELEMENT_COUNT] = {};
     uint32_t mInputLocks = 0;
     DebugHud mDebugHud;
-    std::unordered_map<std::string, int64_t> mItemCooldowns;
+    ActorItemCooldownsComponent *mCooldowns = nullptr;
     int32_t mShieldTransitionTicks = 0;
     int32_t mShieldInterruptTicks = 0;
     bool mShieldReblockAfterAttack = false;
     int64_t mShieldDisabledUntilTick = 0;
-    WardenSpawnTracker mWardenSpawnTracker;
+    WardenSpawnTrackerComponent *mWardenTracker = nullptr;
     bool mDeathExperienceTaken = false;
 };

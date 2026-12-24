@@ -15,9 +15,6 @@ class Village;
 // Bad Omen -> Raid Omen in a village, the raid it starts when removed, the raid boss bar; main thread only
 class PlayerRaidState {
 public:
-    // only the floored position of the first application is kept
-    void onRaidOmenAdded(const Vector3i &position);
-
     // raid asked for on the next tick (minecraft:trigger_raid)
     void onRaidOmenRemoved() {
         mTriggerPending = true;
@@ -44,8 +41,6 @@ private:
 
     std::string _getBossBarTitle() const;
 
-    bool mHasOmenPosition = false;
-    Vector3i mOmenPosition;
     bool mTriggerPending = false;
 
     std::weak_ptr<Village> mBarVillage;

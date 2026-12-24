@@ -1,6 +1,9 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/Player/FogStack.h"
 #include "World/Actor/Player/PlayerInventoryComponent.h"
+#include "World/Actor/Component/BrushEffectsCooldownComponent.h"
+#include "World/Actor/Component/GainedRaidOmenAtPositionComponent.h"
+#include "World/Actor/Component/PlayerFlagComponents.h"
 #include "Network/ConnectionRequest.h"
 #include "World/Actor/Movement/MovementConstants.h"
 
@@ -125,6 +128,26 @@ namespace {
 
     constexpr float MAX_REACH = 8.0f;
     constexpr float FACING_MIN_DISTANCE = 1.0e-4f;
+
+    template <typename Flag>
+    void setFlag(entt::handle entity, bool value) {
+        if (value)
+            entity.emplace_or_replace<Flag>();
+        else
+            entity.remove<Flag>();
+    }
+
+    template <typename... Flags>
+    void copyFlags(entt::handle source, entt::handle destination) {
+        ((source.all_of<Flags>() ? (void) destination.emplace<Flags>() : (void) 0), ...);
+    }
+
+    template <typename Component>
+    void copyOptional(entt::handle source, entt::handle destination) {
+        if (const auto *component = source.try_get<Component>())
+            destination.emplace<Component>(*component);
+    }
+
     constexpr float SPIN_ATTACK_DAMAGE = 8.0f;
     constexpr float SPIN_ATTACK_REACH = 1.0f;
     constexpr float KNOCKBACK_PER_ENCHANTMENT_LEVEL = 1.15f;
@@ -227,16 +250,40 @@ EntityProperties ServerPlayer::getNetworkProperties() const {
 }
 
 void ServerPlayer::_copyComponentsTo(entt::handle destination) const {
-    destination.emplace<PlayerInventoryComponent>(_entity().get<PlayerInventoryComponent>());
+    const entt::handle source = _entity();
+    destination.emplace<PlayerInventoryComponent>(source.get<PlayerInventoryComponent>());
     destination.emplace<BreathableComponent>(*mBreathable);
     destination.emplace<PropertyComponent>(*mPropertyComponent);
     destination.emplace<DynamicPropertiesComponent>(*mDynamicPropertiesComponent);
+    destination.emplace<UserEntityIdentifierComponent>(*mIdentity);
+    destination.emplace<ActorGameTypeComponent>(*mGameType);
+    destination.emplace<AbilitiesComponent>(*mAbilities);
+    destination.emplace<ItemInUseComponent>(*mItemInUse);
+    destination.emplace<ActorItemCooldownsComponent>(*mCooldowns);
+    destination.emplace<SleepCounterComponent>(*mSleepCounter);
+    destination.emplace<FogCommandComponent>(*mFog);
+    destination.emplace<UnlockedRecipesServerComponent>(*mUnlockedRecipes);
+    destination.emplace<WardenSpawnTrackerComponent>(*mWardenTracker);
+    copyOptional<BrushEffectsCooldownComponent>(source, destination);
+    copyOptional<GainedRaidOmenAtPositionComponent>(source, destination);
+    copyFlags<IsShowingCreditsFlagComponent, PlayerIsSleepingFlagComponent, ServerPlayerTeleportingFlagComponent>(
+            source, destination);
 }
 
 void ServerPlayer::_bindComponents() noexcept {
-    mBreathable = &_entity().get<BreathableComponent>();
-    mPropertyComponent = &_entity().get<PropertyComponent>();
-    mDynamicPropertiesComponent = &_entity().get<DynamicPropertiesComponent>();
+    const entt::handle entity = _entity();
+    mBreathable = &entity.get<BreathableComponent>();
+    mPropertyComponent = &entity.get<PropertyComponent>();
+    mDynamicPropertiesComponent = &entity.get<DynamicPropertiesComponent>();
+    mIdentity = &entity.get<UserEntityIdentifierComponent>();
+    mGameType = &entity.get<ActorGameTypeComponent>();
+    mAbilities = &entity.get<AbilitiesComponent>();
+    mItemInUse = &entity.get<ItemInUseComponent>();
+    mCooldowns = &entity.get<ActorItemCooldownsComponent>();
+    mSleepCounter = &entity.get<SleepCounterComponent>();
+    mFog = &entity.get<FogCommandComponent>();
+    mUnlockedRecipes = &entity.get<UnlockedRecipesServerComponent>();
+    mWardenTracker = &entity.get<WardenSpawnTrackerComponent>();
 }
 
 ServerPlayer::ServerPlayer(const NetworkIdentifier &id, uint64_t runtimeId, PacketSender *sender)
@@ -244,10 +291,21 @@ ServerPlayer::ServerPlayer(const NetworkIdentifier &id, uint64_t runtimeId, Pack
           mInventory(*_entity().emplace<PlayerInventoryComponent>(std::make_shared<PlayerInventory>()).mInventory),
           mSender(sender) {
     _addKind<PlayerComponent>();
+    const entt::handle entity = _entity();
+    entity.emplace<BreathableComponent>(MAX_AIR_SUPPLY);
+    entity.emplace<PropertyComponent>();
+    entity.emplace<DynamicPropertiesComponent>();
+    entity.emplace<UserEntityIdentifierComponent>();
+    entity.emplace<ActorGameTypeComponent>();
+    entity.emplace<AbilitiesComponent>();
+    entity.emplace<ItemInUseComponent>();
+    entity.emplace<ActorItemCooldownsComponent>();
+    entity.emplace<SleepCounterComponent>();
+    entity.emplace<FogCommandComponent>();
+    entity.emplace<UnlockedRecipesServerComponent>();
+    entity.emplace<WardenSpawnTrackerComponent>();
+    ServerPlayer::_bindComponents();
     _updatePortalTimers();
-    mBreathable = &_entity().emplace<BreathableComponent>(MAX_AIR_SUPPLY);
-    mPropertyComponent = &_entity().emplace<PropertyComponent>();
-    mDynamicPropertiesComponent = &_entity().emplace<DynamicPropertiesComponent>();
     getEffects().setEventCallback([this](const MobEffectInstance &effect, MobEffectEvent event) {
         if (mSender == nullptr || !mEffectsNetworkReady)
             return;
@@ -266,6 +324,55 @@ ServerPlayer::ServerPlayer(const NetworkIdentifier &id, uint64_t runtimeId, Pack
         mSender->sendPacketTo(mId, packet);
         awaitMovementChange();
     });
+}
+
+bool ServerPlayer::isWatchingEndCredits() const {
+    return _entity().all_of<IsShowingCreditsFlagComponent>();
+}
+
+void ServerPlayer::setWatchingEndCredits(bool watching) {
+    setFlag<IsShowingCreditsFlagComponent>(_entity(), watching);
+}
+
+bool ServerPlayer::isSleeping() const {
+    return _entity().all_of<PlayerIsSleepingFlagComponent>();
+}
+
+void ServerPlayer::setSleeping(const Vector3i &position) {
+    setFlag<PlayerIsSleepingFlagComponent>(_entity(), true);
+    mSleepingPosition = position;
+}
+
+void ServerPlayer::clearSleeping() {
+    setFlag<PlayerIsSleepingFlagComponent>(_entity(), false);
+}
+
+void ServerPlayer::gainRaidOmenAt(const Vector3i &position) {
+    _entity().get_or_emplace<GainedRaidOmenAtPositionComponent>(position);
+}
+
+std::optional<Vector3i> ServerPlayer::takeRaidOmenPosition() {
+    const entt::handle entity = _entity();
+    const auto *gained = entity.try_get<GainedRaidOmenAtPositionComponent>();
+    if (gained == nullptr)
+        return std::nullopt;
+
+    const Vector3i position = gained->mPosition;
+    entity.remove<GainedRaidOmenAtPositionComponent>();
+    return position;
+}
+
+BrushEffectsCooldownComponent &ServerPlayer::getBrushCooldown() {
+    return _entity().get_or_emplace<BrushEffectsCooldownComponent>();
+}
+
+void ServerPlayer::_setAwaitingTeleport(bool awaiting) {
+    setFlag<ServerPlayerTeleportingFlagComponent>(_entity(), awaiting);
+}
+
+bool ServerPlayer::isAwaitingTeleport() const {
+    return _entity().all_of<ServerPlayerTeleportingFlagComponent>()
+           && std::chrono::steady_clock::now() - mLastTeleport < POST_TELEPORT_GRACE;
 }
 
 std::string ServerPlayer::localize(const std::string &key, const std::vector<std::string> &parameters) const {
@@ -782,18 +889,34 @@ bool ServerPlayer::hasItemCooldown(const ItemStack &item, int64_t currentTick) c
     return getItemCooldownRemaining(item, currentTick) > 0;
 }
 
+namespace {
+    std::string cooldownCategory(const std::string &category) {
+        return category.find(':') == std::string::npos ? "minecraft:" + category : category;
+    }
+
+    // an item without a category of its own waits alone
+    std::string cooldownCategory(const std::string &identifier, const CooldownItemComponent *cooldown) {
+        if (cooldown != nullptr && !cooldown->getCategory().empty())
+            return cooldownCategory(cooldown->getCategory());
+        const CustomItemDefinition *custom = CustomContentRegistry::getInstance().findItem(identifier);
+        return custom == nullptr || custom->mCooldownCategory.empty() ? identifier
+                                                                      : cooldownCategory(custom->mCooldownCategory);
+    }
+}
+
 int ServerPlayer::getItemCooldownRemaining(const ItemStack &item, int64_t currentTick) const {
-    if (item.isAir() || item.mDefinition == nullptr)
+    if (item.isAir() || item.mDefinition == nullptr || mCooldowns->mEndTicks.empty())
         return 0;
 
-    const CooldownItemComponent *cooldown =
-            ItemDataTable::getComponents(item.mDefinition->getIdentifier()).get<CooldownItemComponent>();
-    const std::string category = (cooldown != nullptr && !cooldown->getCategory().empty())
-                                         ? cooldown->getCategory()
-                                         : item.mDefinition->getIdentifier();
+    const std::string &identifier = item.mDefinition->getIdentifier();
+    return getCooldownRemaining(
+            cooldownCategory(identifier, ItemDataTable::getComponents(identifier).get<CooldownItemComponent>()),
+            currentTick);
+}
 
-    const auto it = mItemCooldowns.find(category);
-    if (it == mItemCooldowns.end() || it->second <= currentTick)
+int ServerPlayer::getCooldownRemaining(const std::string &category, int64_t currentTick) const {
+    const auto it = mCooldowns->mEndTicks.find(cooldownCategory(category));
+    if (it == mCooldowns->mEndTicks.end() || it->second <= currentTick)
         return 0;
 
     const int64_t remaining = it->second - currentTick;
@@ -804,32 +927,26 @@ void ServerPlayer::startItemCooldown(const ItemStack &item, int64_t currentTick,
     if (item.isAir() || item.mDefinition == nullptr)
         return;
 
-    const CooldownItemComponent *cooldown =
-            ItemDataTable::getComponents(item.mDefinition->getIdentifier()).get<CooldownItemComponent>();
-    const std::string category = (cooldown != nullptr && !cooldown->getCategory().empty())
-                                         ? cooldown->getCategory()
-                                         : item.mDefinition->getIdentifier();
-    const int duration = ticks > 0 ? ticks : (cooldown != nullptr ? cooldown->getDurationTicks() : 0);
-    if (duration <= 0)
-        return;
+    const std::string &identifier = item.mDefinition->getIdentifier();
+    const CooldownItemComponent *cooldown = ItemDataTable::getComponents(identifier).get<CooldownItemComponent>();
+    startCooldown(cooldownCategory(identifier, cooldown), currentTick,
+                  ticks > 0 ? ticks : (cooldown != nullptr ? cooldown->getDurationTicks() : 0));
+}
 
-    mItemCooldowns[category] = currentTick + duration;
-    if (mSender == nullptr)
+void ServerPlayer::startCooldown(const std::string &category, int64_t currentTick, int ticks) {
+    if (ticks <= 0)
         return;
 
     PlayerStartItemCooldownPacket packet;
-    packet.mItemCategory = category;
-    packet.mCooldownDuration = duration;
-    mSender->sendPacketTo(mId, packet);
+    packet.mItemCategory = cooldownCategory(category);
+    packet.mCooldownDuration = ticks;
+    mCooldowns->mEndTicks[packet.mItemCategory] = currentTick + ticks;
+    if (mSender != nullptr)
+        mSender->sendPacketTo(mId, packet);
 }
 
 void ServerPlayer::tickItemCooldowns(int64_t currentTick) {
-    for (auto it = mItemCooldowns.begin(); it != mItemCooldowns.end();) {
-        if (it->second <= currentTick)
-            it = mItemCooldowns.erase(it);
-        else
-            ++it;
-    }
+    std::erase_if(mCooldowns->mEndTicks, [currentTick](const auto &entry) { return entry.second <= currentTick; });
 }
 
 Vector3i ServerPlayer::getSpawnStandPositionHere() const {
@@ -1029,15 +1146,15 @@ Tag ServerPlayer::saveNbt(const std::string &levelName) const {
 
     data.putFloat(TAG_HEALTH, getAttributes().get("minecraft:health"));
     data.putInt(TAG_AIR, getAirSupply());
-    mWardenSpawnTracker.save(data);
+    mWardenTracker->mTracker.save(data);
     data.putString(TAG_LEVEL, levelName);
     data.putInt("DimensionId", Dimension::toId(getDimension()));
-    data.putInt(TAG_GAME_MODE, mGameType);
+    data.putInt(TAG_GAME_MODE, getGameType());
     data.putInt(TAG_TIME_SINCE_REST, mTimeSinceRest);
     data.putBool("HasSeenCredits", mSeenEndCredits);
     data.putLong(TAG_FIRST_PLAYED, mFirstPlayed == 0 ? currentTimeMillis() : mFirstPlayed);
     data.putLong(TAG_LAST_PLAYED, currentTimeMillis());
-    data.putString(TAG_LAST_KNOWN_XUID, mXuid);
+    data.putString(TAG_LAST_KNOWN_XUID, getXuid());
     data.putString(TAG_NAME, mName);
 
     // block position, dimension, then where the player stood
@@ -1113,8 +1230,8 @@ Tag ServerPlayer::saveNbt(const std::string &levelName) const {
 
     data.put("DynamicProperties", serializeDynamicProperties(mDynamicPropertiesComponent->mValues));
     saveTags(data);
-    mRecipeUnlocks.save(data);
-    FogStack::save(mFogStack, data);
+    getRecipeUnlocks().save(data);
+    FogStack::save(mFog->mStack, data);
 
     return data;
 }
@@ -1136,9 +1253,9 @@ void ServerPlayer::loadNbt(const Tag &data, const PacketCodecContext &context) {
         setUniqueId(data.getLong("UniqueID"));
 
     loadTags(data);
-    mRecipeUnlocks.load(data);
-    mWardenSpawnTracker.load(data);
-    FogStack::load(mFogStack, data);
+    getRecipeUnlocks().load(data);
+    mWardenTracker->mTracker.load(data);
+    FogStack::load(mFog->mStack, data);
 
     const Vector3f position = getPosition();
     setPosition(Vector3f(listValue(data, TAG_POS, 0, position.x), listValue(data, TAG_POS, 1, position.y),
@@ -1155,7 +1272,7 @@ void ServerPlayer::loadNbt(const Tag &data, const PacketCodecContext &context) {
     const float storedHealth = data.getFloat(TAG_HEALTH, 20.0f);
     getAttributes().set("minecraft:health", storedHealth);
     setAirSupply(std::clamp(data.getInt(TAG_AIR, MAX_AIR_SUPPLY), -20, MAX_AIR_SUPPLY));
-    setGameType(data.getInt(TAG_GAME_MODE, mGameType));
+    setGameType(data.getInt(TAG_GAME_MODE, getGameType()));
     mTimeSinceRest = data.getInt(TAG_TIME_SINCE_REST, mTimeSinceRest);
     mSeenEndCredits = data.getBool("HasSeenCredits");
     mFirstPlayed = data.getLong(TAG_FIRST_PLAYED, 0);
