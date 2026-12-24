@@ -810,13 +810,18 @@ void BehaviorGoals::build(MobActor &mob, GoalSelector &selector) {
     selector.setBuildInputs({mob.getFollowRange(), mob.getComponent("minecraft:attack"),
                              mob.getComponent(HOME_COMPONENT)});
 
+    // when a goal ends the first one able takes its place: tried by name, not in the order of the hash
+    std::vector<std::pair<std::string, const json::Value *>> behaviors;
     for (const auto &entry: mob.getComponents()) {
-        if (entry.first.rfind(prefix, 0) != 0 || entry.second == nullptr)
-            continue;
+        if (entry.first.rfind(prefix, 0) == 0 && entry.second != nullptr)
+            behaviors.emplace_back(entry.first.substr(prefix.size()), entry.second);
+    }
+    std::sort(behaviors.begin(), behaviors.end());
 
-        std::unique_ptr<Goal> goal = _create(mob, entry.first.substr(prefix.size()), *entry.second);
+    for (const auto &[name, component]: behaviors) {
+        std::unique_ptr<Goal> goal = _create(mob, name, *component);
         if (goal != nullptr)
-            selector.addGoal((int32_t) numberOf(*entry.second, "priority", 0.0f), std::move(goal), entry.second);
+            selector.addGoal((int32_t) numberOf(*component, "priority", 0.0f), std::move(goal), component);
     }
 
     if (mob.getComponent(HOME_COMPONENT) != nullptr && !mob.hasHome())

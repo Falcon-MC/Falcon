@@ -3349,7 +3349,6 @@ void MobActor::_rebuildComponents() const {
     state.mComponents.clear();
     mDefinitionPhysicsStale = true;
     state.rebuild(getTypeId(), [&state](const EntityDefinitions::Component &component) {
-        // equal-priority goal order depends on the original map population order
         state.mComponents[EntityDefinitions::getComponentName(component.mId)] = component.mJson;
     });
 }
