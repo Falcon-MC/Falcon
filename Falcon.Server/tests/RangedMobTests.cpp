@@ -116,6 +116,32 @@ namespace {
         require(shots.size() == 2 && shots[0] == 62 && shots[1] == 123, "shots on ticks 62 and 123");
     }
 
+    // a door hides the target from wherever the skeleton stands, also right behind it
+    void closedDoorHides() {
+        Field field;
+        const auto placeDoor = [&](bool open) {
+            for (int8_t upper = 0; upper <= 1; upper++) {
+                Tag states = Tag::ofCompound();
+                states.putString("minecraft:cardinal_direction", "west");
+                states.putByte("door_hinge_bit", 0);
+                states.putByte("open_bit", open ? 1 : 0);
+                states.putByte("upper_block_bit", upper);
+                field.mLevel.setBlockState(0, 64 + upper, 3, BlockState("minecraft:wooden_door", states));
+            }
+        };
+        // a pig each time: what a mob saw is kept for the tick
+        const auto sees = [&](float z) {
+            MobActor &skeleton = field.spawn("minecraft:skeleton", Vector3f(0.5f, 64.0f, z));
+            return skeleton.canSee(field.mOwner, field.spawn("minecraft:pig", Vector3f(0.5f, 64.0f, 5.5f)));
+        };
+
+        placeDoor(false);
+        for (int32_t step = 0; step < 12; step++)
+            require(!sees(2.6f - 0.05f * (float) step), "the skeleton saw through a closed door");
+        placeDoor(true);
+        require(sees(2.6f), "an open door hid the target");
+    }
+
     void skeletonArrow() {
         Field field;
         MobActor &skeleton = field.spawn("minecraft:skeleton", Vector3f(0.5f, 64.0f, 0.5f));
@@ -244,6 +270,7 @@ int main() {
         uncertainty();
         vanillaDefinitions();
         impactDamage();
+        closedDoorHides();
         skeletonArrow();
         drownedTrident();
         witchPotion();
