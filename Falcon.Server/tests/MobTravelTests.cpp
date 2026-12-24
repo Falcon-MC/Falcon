@@ -1,4 +1,6 @@
+#include "Core/Event/LevelEvents.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Movement/MobTravelSystem.h"
@@ -10,9 +12,11 @@
 #include "World/Level/World.h"
 
 #include <cmath>
+#include <cstdlib>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace {
     constexpr int32_t SQUISH_DATA_ID = 24;
@@ -295,6 +299,36 @@ namespace {
         }
         approx(cow.getMotion().y, 0.06f, "the rising speed after the drag");
     }
+
+    // a fifth of the speed it comes in at; its head under in the same tick, nothing is heard
+    void splashesOnceIntoWater() {
+        Arena arena;
+        std::vector<int32_t> splashes;
+        auto &sounds = arena.mOwner.getEventBus().before().mWorldSound;
+        const uint32_t listener = sounds.subscribe([&](WorldEffectBeforeEvent &event) {
+            const auto *packet = dynamic_cast<const LevelSoundEventPacket *>(&event.mPacket);
+            if (packet != nullptr && packet->mSound == LevelSoundEvent::SPLASH)
+                splashes.push_back(packet->mExtraData);
+        });
+
+        arena.fill(64, 64, "minecraft:water");
+        MobActor &cow = arena.standing("minecraft:cow");
+        cow.setOnGround(false);
+        cow.setMotion(Vector3f(0.0f, -0.5f, 0.0f));
+        cow.tickMovement(arena.mOwner);
+        require(splashes.size() == 1, "a cow fell into water without a splash");
+        require(std::abs(splashes.front() - 1677721) <= 1,
+                "a splash of volume " + std::to_string(splashes.front()) + " / 16777215 instead of 0.1");
+        cow.tickMovement(arena.mOwner);
+        require(splashes.size() == 1, "a cow in the water splashed again");
+
+        arena.fill(64, 70, "minecraft:water");
+        MobActor &diver = arena.standing("minecraft:cow");
+        diver.setMotion(Vector3f(0.0f, -0.5f, 0.0f));
+        diver.tickMovement(arena.mOwner);
+        require(splashes.size() == 1, "a cow with its head under water splashed");
+        sounds.unsubscribe(listener);
+    }
 }
 
 int main() {
@@ -313,6 +347,7 @@ int main() {
         drawsTheHopsOfARabbit();
         tellsWhenASlimeHops();
         sinksAndFloatsInWater();
+        splashesOnceIntoWater();
     } catch (const std::exception &error) {
         std::clog << "Mob travel regression failed: " << error.what() << '\n';
         return 1;

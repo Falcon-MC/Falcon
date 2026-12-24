@@ -87,6 +87,9 @@ namespace LevelSoundEvent {
     inline constexpr const char *CONVERT_TO_FROSTBITE = "convert_to_frostbite";
     inline constexpr const char *CONVERT_TO_ZOMBIE = "convert_to_zombie";
     inline constexpr const char *CRACK = "crack";
+    inline constexpr const char *SPLASH = "splash";
+    inline constexpr const char *UNDERWATER_ENTER = "ambient.underwater.enter";
+    inline constexpr const char *UNDERWATER_EXIT = "ambient.underwater.exit";
     inline constexpr const char *POWER_OFF = "power.off";
 }
 

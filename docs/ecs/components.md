@@ -478,7 +478,7 @@ Matches Falcon state:
 | `ServerPlayerMovementComponent` | input | the player's input timeline [N] | `ServerPlayer::mMovementInputs` (class `ServerPlayerMovementComponent`) | same name, not in the registry |
 | `SneakingComponent` | input | sneaking [N] | `PlayerPoseComponent::mSneaking`, `ActorFlag::Sneaking` | to create |
 | `ActorHeadInWaterFlagComponent` | travel | flag: the eyes are under water this tick [C] | `MobActor::isHeadInWater`, `ServerPlayer`'s own probe | not needed: read at most twice a tick, looked up where it is read |
-| `ActorHeadWasInWaterFlagComponent` | travel | flag: the eyes were under water last tick, only read by the splash pass [C] | nothing | not needed: Falcon's splash does not look at the eyes |
+| `ActorHeadWasInWaterFlagComponent` | travel | flag: the eyes were under water last tick, only read by the splash pass [C] | the same, on players only: a mob makes no sound with its head | same name |
 | `ActorIsImmobileFlagComponent` | travel | flag: held still by its class: a panda while it sits down or gets up, a player changing dimension [C] | `MobActor::isImmobile` | not needed: the class answers; a panda's six ticks of getting up are not held |
 | `AirSpeedComponent` | travel | flying speed in the air [N] | the flying speed of the abilities | to create |
 | `ApplyGravityComponent` | travel | gravity applies [N] | `PhysicsComponent::mHasGravity` (Falcon's, built by `getPhysics`) | to create |
@@ -590,14 +590,14 @@ Nothing in Falcon yet:
   - `UsesMobTravelComponent`: uses the mob travel [N]. To create.
   - `VariableMaxAutoStepComponent`: `minecraft:variable_max_auto_step`: the step by itself, under its rider's control and on a block that holds the jumps back [C]. Not needed: `MobActor::DefinitionPhysics`, read by `MobActor::_updateMaxAutoStep`.
   - `WalkDistComponent`: distance walked [N]. To create.
-  - `WasInLavaFlagComponent`: flag: was in lava [N]. To create.
-  - `WasInWaterFlagComponent`: flag: was in water [N]. To create.
-  - `WaterSplashEffectRequestComponent`: per tick: splash effect; removed at the end of the tick [C]. To create.
+  - `WasInLavaFlagComponent`: flag: in lava as the last movement tick started; going in tells the sculk sensors [C]. Same name, on players and mobs.
+  - `WasInWaterFlagComponent`: flag: in water as the last movement tick started, never in a boat; going in splashes [C]. Same name, on players and mobs: an item, a boat or a projectile mostly goes in with its breathing point under, which is silent.
+  - `WaterSplashEffectRequestComponent`: per tick: a splash, or a head that goes under or comes up in its place [C]. Not needed: `LiquidSplashSystem` plays the sound where it finds it out.
   - `WaterWalkSpeedEnchantComponent`: the depth strider level of the boots [C]. Not needed: the travel looks at the boots of a mob in water.
 
 - **world**
   - `BlockPosTrackerComponent`: the block position last seen [N]. To create.
-  - `PostSplashGameEventRequestComponent`: per tick: splash game event; removed at the end of the tick [C]. To create.
+  - `PostSplashGameEventRequestComponent`: per tick: the splash game event alone, for an actor that goes into lava [C]. Not needed: `LiquidSplashSystem` posts it at once.
 
 ### Player
 
