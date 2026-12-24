@@ -1360,7 +1360,7 @@ PhysicsComponent MobActor::getPhysics() const {
     physics.mSwims = definition.mSwims;
     physics.mFloatsInLiquid = mGoalSelector != nullptr && mGoalSelector->keepsAfloat();
     physics.mClimbsLadders = definition.mClimbsLadders;
-    physics.mClimbsWalls = definition.mClimbsWalls;
+    physics.mClimbsWalls = definition.mClimbsWalls && getFlags().get(ActorFlag::WallClimbing);
     physics.mBlockClimber = definition.mBlockClimber;
     physics.mGravityAfterMove = true;
     physics.mDefinitionFriction = definition.mDefinitionFriction;
