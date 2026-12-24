@@ -543,7 +543,7 @@ Nothing in Falcon yet:
 - **combat**
   - `CurrentlyImmuneToFallDamageComponent`: flag: the fall ends without a landing: no damage, no event, nothing trampled; a fox has it from its pounce to the ground [C]. Same name.
   - `CushionSurvivalComponent`: a landing that a cushioning block softened [N]. To create.
-  - `GlidingCollisionDamageComponent`: damage from hitting a wall while gliding [N]. To create.
+  - `GlidingCollisionDamageComponent`: the damage of a glide into a wall: ten times the sideways speed lost, less 3 [C]. Same name, on players: no mob glides.
 
 - **input**
   - `ReplayStateLenderFlagComponent`: flag: lends its replay state [N]. To create.

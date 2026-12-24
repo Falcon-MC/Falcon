@@ -2,6 +2,7 @@
 #include "Protocol/Types/StartGameTypes.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Movement/GlidingCollisionDamageSystem.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/Vehicle/BoatActor.h"
 #include "World/Level/Block/BlockNames.h"
@@ -147,6 +148,12 @@ namespace {
         approx(boat->getMotion(), Vector3f(0.2f, -0.1f, 0.1f), "the boat after a lily pad");
     }
 
+    void wallsHurtGliders() {
+        require(std::fabs(GlidingCollisionDamageSystem::damageOf(1.0f, 0.2f) - 5.0f) < 1.0e-4f,
+                "losing 0.8 of its speed to a wall did not cost 5");
+        require(GlidingCollisionDamageSystem::damageOf(0.4f, 0.2f) < 0.0f, "a brush against a wall hurt");
+    }
+
     void spectatorsGoThroughEveryBlock() {
         Arena arena;
         arena.mLevel.setBlockState(0, 64, 0, BlockState("minecraft:powder_snow"));
@@ -180,6 +187,7 @@ int main() {
         slowestBlockWins();
         honeySlowsAlongItsSide();
         boatsBreakLilyPads();
+        wallsHurtGliders();
         spectatorsGoThroughEveryBlock();
     } catch (const std::exception &error) {
         std::clog << "Block contact regression failed: " << error.what() << '\n';
