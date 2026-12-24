@@ -45,12 +45,7 @@ namespace {
             return static_cast<const PaintingActor &>(actor).getPaintingBounds();
         const ActorSize size = actor.getSize();
         const float scale = actor.getCollisionScale();
-        if (scale == 1.0f)
-            return boxAround(position, size.mWidth, size.mHeight);
-        // scaled around the middle: the feet rise by what the height loses on each side
-        Vector3f feet = position;
-        feet.y += size.mHeight * (1.0f - scale) * 0.5f;
-        return boxAround(feet, size.mWidth * scale, size.mHeight * scale);
+        return boxAround(position, size.mWidth * scale, size.mHeight * scale);
     }
     ServerActor *resolveContact(ServerNetworkHandler &owner, int64_t uniqueId, const entt::registry *registry,
                                 entt::entity expected, DimensionType dimension) {

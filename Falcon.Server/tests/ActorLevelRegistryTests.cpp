@@ -1251,8 +1251,7 @@ namespace {
         actor.setCollisionScale(0.5f);
         actor.setHighestPosition(67.0f);
 
-        const float raised = actor.getSize().mHeight * (1.0f - actor.getCollisionScale()) * 0.5f;
-        const AxisAlignedBB box(-0.15f, 64.0f + raised, -0.15f, 0.15f, 65.0f, 0.15f);
+        const AxisAlignedBB box(-0.15f, 64.0f, -0.15f, 0.15f, 65.0f, 0.15f);
         ActorMoveResult result;
         result.mCollidedX = true;
         result.mCollidedY = true;
@@ -1263,7 +1262,7 @@ namespace {
         const auto &state = actor.getLevelEntity().get<StateVectorComponent>();
         require(state.mPosition.x == 0.0f && std::fabs(state.mPosition.y - 64.0f) < 0.00001f
                         && state.mPosition.z == 0.0f && state.mPositionDelta == Vector3f(0.0f, 0.0f, 3.0f),
-                "post-move must restore scaled feet and clip the collided motion axes");
+                "post-move must put the feet at the bottom of the scaled box and clip the collided motion axes");
         require(actor.isOnGround() && std::fabs(fallDistance - 3.0f) < 0.00001f && actor.getFallDistance() == 0.0f,
                 "landing must observe the committed position before resetting fall distance");
     }
