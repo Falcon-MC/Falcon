@@ -1,6 +1,7 @@
 #include "Network/Handler/NetworkHandler.h"
 
 #include "Core/Threading/CpuCount.h"
+#include "Core/Threading/ThreadName.h"
 #include "Network/LoginChainVerifier.h"
 #include "Network/NetherNet/NetherNetConnection.h"
 
@@ -141,6 +142,7 @@ void NetworkHandler::stopIoThread() {
 }
 
 void NetworkHandler::_ioLoop(size_t shardIndex) {
+    falcon::setCurrentThreadName(("Falcon-Net-" + std::to_string(shardIndex)).c_str());
     Shard &shard = *mShards[shardIndex];
     // connectors aren't thread safe: only the first shard runs them
     const bool control = shardIndex == 0;
