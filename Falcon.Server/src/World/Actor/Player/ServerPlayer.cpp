@@ -62,6 +62,7 @@
 #include "Scripting/Binding/ScriptRaycast.h"
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "Server/Localization.h"
+#include "Server/Translatable.h"
 #include "World/Item/ItemProperties.h"
 
 #include <entt/entity/handle.hpp>
@@ -1183,6 +1184,15 @@ void ServerPlayer::sendTranslation(const std::string &key, const std::vector<std
     text.mParameters = parameters;
     text.mNeedsTranslation = true;
     mSender->sendPacketTo(mId, text);
+}
+
+void ServerPlayer::sendTranslatable(const Translatable &translatable) {
+    const Localization &localization = Localization::getInstance();
+    const Localization::LocaleId locale = localization.resolveLocale(getLocale());
+    if (translatable.mClientSide)
+        sendTranslation(translatable.mKey, localization.clientParameters(translatable, locale));
+    else
+        sendMessage(localization.resolveTranslatable(translatable, locale));
 }
 
 void ServerPlayer::sendTip(const std::string &message) {

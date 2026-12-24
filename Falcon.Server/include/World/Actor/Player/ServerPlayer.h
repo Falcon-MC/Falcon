@@ -65,6 +65,7 @@ struct BrushEffectsCooldownComponent;
 struct FallFlyTicksComponent;
 struct JumpRidingScaleComponent;
 struct ScanForDolphinTimerComponent;
+struct Translatable;
 enum class ControlScheme;
 enum class MovementEffectType : int32_t;
 class SharedPacket;
@@ -914,6 +915,9 @@ public:
     void sendMessage(const std::string &message);
 
     void sendTranslation(const std::string &key, const std::vector<std::string> &parameters = {});
+
+    // in the player's language: the client translates the vanilla keys, the server the others
+    void sendTranslatable(const Translatable &translatable);
 
     void sendTip(const std::string &message);
 

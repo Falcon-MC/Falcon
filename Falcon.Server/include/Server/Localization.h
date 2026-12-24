@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <span>
 #include <string>
@@ -9,6 +10,7 @@
 #include <vector>
 
 struct BehaviorPack;
+struct Translatable;
 namespace json {
     class Value;
 }
@@ -27,6 +29,11 @@ public:
     // also loads languages/*.lang overrides from the server root (highest priority)
     void loadPackTexts(const std::vector<BehaviorPack> &packs);
 
+    // a plugin's own .lang texts, under a number of its choice: the same language again replaces the first one.
+    // Packs and the server's languages folder go before them, the smallest number before the others
+    void registerSource(uint32_t namespaceId, const std::string &locale, const std::string &content);
+    void unregisterSource(uint32_t namespaceId);
+
     static void setServerLocale(const std::string &locale);
 
     static const std::string &getServerLocale();
@@ -40,6 +47,12 @@ public:
 
     std::string translate(LocaleId locale, std::string_view key,
                           std::span<const std::string_view> parameters = {}) const;
+
+    // the whole message in one language, nested ones included
+    std::string resolveTranslatable(const Translatable &translatable, LocaleId locale) const;
+    // what a message the client translates is sent with: raw texts, %keys for its own nested ones, and
+    // the server's nested ones already in the language
+    std::vector<std::string> clientParameters(const Translatable &translatable, LocaleId locale) const;
 
     std::string translate(const std::string &locale, const std::string &key,
                           const std::vector<std::string> &parameters = {}) const;
@@ -78,6 +91,8 @@ private:
     const Entries *_embeddedEntries(LocaleId id) const;
     const std::string *_findText(LocaleId id, std::string_view key) const;
 
+    std::string _resolveTranslatable(const Translatable &translatable, LocaleId locale, int depth) const;
+
     void _loadOverrides(const std::filesystem::path &directory);
 
     static void _mergeContent(LocaleEntries &target, const std::string &locale, const std::string &content);
@@ -102,6 +117,7 @@ private:
 
     LocaleEntries mPackLanguages;
     LocaleEntries mDiskLanguages;
+    std::map<uint32_t, LocaleEntries> mPluginSources;
 
     static std::string sServerLocale;
 };
