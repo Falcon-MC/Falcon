@@ -282,7 +282,7 @@ void SwayMoveControl::tick(ServerNetworkHandler &owner, MobActor &mob, MoveContr
                                                                SWAY_MAX_STEEPNESS));
     const float up = sine < 0.0f ? steepness : sine > 0.0f ? -steepness : 0.0f;
     mob.setLocalMoveVelocity(std::nullopt, up * speed, std::cos(pitch) * speed);
-    if (sinks(owner, mob))
+    if (MobTravelSystem::sinks(owner.getLevelFor(mob), mob))
         addMotion(mob, 0.0f, SINK_SPEED, 0.0f);
     lookAlong(mob, delta, length);
 }

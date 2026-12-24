@@ -9,7 +9,6 @@
 #include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Actor/Movement/MobTravelSystem.h"
 #include "World/Actor/RideSystem.h"
-#include "World/Level/Block/BlockQuery.h"
 #include "World/Level/Level.h"
 #include "Core/Math/VectorMath.h"
 #include "Network/ServerNetworkHandler.h"
@@ -159,19 +158,6 @@ Vector3f MoveControlKind::offsetFromFeet(ServerNetworkHandler &owner, const MobA
 
 bool MoveControlKind::isInWater(ServerNetworkHandler &owner, const MobActor &mob) {
     return MobTravelSystem::liquidAround(owner.getLevelFor(mob), mob).water;
-}
-
-bool MoveControlKind::sinks(ServerNetworkHandler &owner, const MobActor &mob) {
-    if (mob.getNavigation().getOptions().mCanSink)
-        return true;
-
-    Level &level = owner.getLevelFor(mob);
-    const Vector3f position = mob.getPosition();
-    const float half = mob.getSize().mHeight * 0.5f;
-    const int32_t x = (int32_t) std::floor(position.x);
-    const int32_t z = (int32_t) std::floor(position.z);
-    return BlockQuery::isAirAt(level, Vector3i(x, (int32_t) std::floor(position.y + half), z))
-           || BlockQuery::isAirAt(level, Vector3i(x, (int32_t) std::floor(position.y - half), z));
 }
 
 bool MoveControlKind::isNextTo(const MobActor &mob, const Vector3f &delta) {

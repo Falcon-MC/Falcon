@@ -5,6 +5,7 @@
 #include "World/Actor/AI/Control/MoveControl.h"
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Movement/MobTravelSystem.h"
 #include "World/Level/Block/BlockShape.h"
 #include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
@@ -159,7 +160,7 @@ void GenericMoveControl::_swim(ServerNetworkHandler &owner, MobActor &mob, MoveC
     mob.setTravelSpeed(updatePace(mob, control, wanted, speed));
     const float horizontal = std::sqrt(delta.x * delta.x + delta.z * delta.z);
     mob.setLocalMoveVelocity(std::nullopt, speed * delta.y / length, speed * horizontal / length);
-    if (sinks(owner, mob))
+    if (MobTravelSystem::sinks(owner.getLevelFor(mob), mob))
         addMotion(mob, 0.0f, SINK_SPEED, 0.0f);
 
     lookAlong(mob, delta, length);

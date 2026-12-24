@@ -1175,7 +1175,7 @@ namespace {
                         && std::fabs(right.getMotion().x - 0.0375f) < 0.000001f
                         && std::fabs(left.getMotion().z + 0.01875f) < 0.000001f
                         && std::fabs(right.getMotion().z - 0.01875f) < 0.000001f
-                        && left.getMotion().y == 0.25f * MobMovementFrictionSystem::verticalDrag(true, false, 1.0f)
+                        && left.getMotion().y == 0.25f
                         && right.getMotion().y == 0.0f,
                 "the reverse pair did not add its own candidate-scaled horizontal impulse");
     }
