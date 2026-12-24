@@ -765,7 +765,7 @@ Matches Falcon state:
 | `BoatMovementComponent` | vehicle | how a boat moves on: its spin, how long it has been under water, whether it can be steered [N]; 20 bytes, the friction last [C] | `BoatMovementComponent` | same name |
 | `CuttableLeashComponent` | vehicle | flag: shears cut its lead, `can_be_cut` [C] | `ActorLeash::cutLeads`, from the definition | not needed: it holds nothing that changes |
 | `DashActionComponent` | vehicle | `minecraft:dash_action`: cooldown in ticks, the two momentums, under water, the way of the rider or of the mount [C] | `EntityDefinitions::DashAction`, the definition's field | not needed: it holds nothing that changes |
-| `EjectedByActivatorRailFlagComponent` | vehicle | flag: thrown out by an activator rail [N] | minecart classes | to create |
+| `EjectedByActivatorRailFlagComponent` | vehicle | flag beside the request to leave a vehicle: by an activator rail, so the way off is looked for along the rail [C] | `RideSystem::ejectAll` from `MinecartActor::_activate` | left: the passenger is put at its seat, not beside the rail |
 | `EquippableComponent` | vehicle | `minecraft:equippable`: the slots and what they take [J] | `EntityDefinitions::Equippable`, the definition's field, and `MountInventory` | not needed: it holds nothing that changes |
 | `JumpPendingScaleComponent` | vehicle | the jump or dash a mount still has to give, 0 without one: 0.4 to 1 [C] | `JumpPendingScaleComponent`, there while one waits | same name |
 | `JumpRidingScaleComponent` | vehicle | how far the rider has charged it: a tenth a tick for ten ticks, back towards 0.8 after that [C] | `JumpRidingScaleComponent` on the player, with the ticks the game keeps in its input state | same name |
@@ -779,14 +779,14 @@ Matches Falcon state:
 | `PassengersToPositionComponent` | vehicle | a list of the passengers the pass has to place this tick [C] | `RideSystem::syncPassengerPositions`, after each move of a vehicle | not needed: no pass |
 | `PositionPassengerRequestComponent` | vehicle | per tick: place the passengers; removed at the end of the tick [C] | `RideSystem::syncPassengerPositions`, after each move of a vehicle | not needed: no pass |
 | `PreviousLeashHolderComponent` | vehicle | the holder a client last saw, for the list of its new one [C] | nothing | not needed: the client keeps it for itself |
-| `RailActivatorComponent` | vehicle | `minecraft:rail_sensor` [J] | minecart classes | to create |
-| `RailMovementComponent` | vehicle | `minecraft:rail_movement` [J] | minecart classes | to create |
+| `RailActivatorComponent` | vehicle | `minecraft:rail_sensor`: what a powered activator rail does, and whether it was powered last tick [C] | `MinecartActor::_activate`, with the kind of the minecart and `mActivated` | not needed: the class knows the rail sensor of each kind |
+| `RailMovementComponent` | vehicle | `minecraft:rail_movement`: the top speed and the slowdown of a minecart [C] | `MinecartActor::_moveAlongRail` | not needed: it holds nothing that changes |
 | `RemoveAllPassengersRequestComponent` | vehicle | request: drop every passenger, as when the vehicle has no seat any more [C] | `RideSystem::ejectAll`, at once; `MobActor::_dropSeatlessRiders` | not needed: nothing waits for a pass |
 | `RemoveFromLeashedEntitiesRequestComponent` | vehicle | request: leave the list of a holder [C] | `ActorLeash::detach` | not needed: no list |
 | `RemovePassengersComponent` | vehicle | per tick: the passengers that leave, for the passes that place them and send the links [C] | `RideSystem::dismount`, at once | not needed: nothing waits for a pass |
 | `RideableComponent` | vehicle | `minecraft:rideable`: the seats, their turn, limit and camera, who may ride, the way off [C] | `EntityDefinitions::Rideable`, the definition's field; left: `pull_in_entities` of mobs and `dismount_mode` look_direction | not needed: it holds nothing that changes |
 | `RidingHeightComponent` | vehicle | the height of a rider over its seat in place of its own: 0.2 for an endermite [C] | `MobActor::getAdultRidingHeight` | not needed: it never changes for a class |
-| `SnapOnRailComponent` | vehicle | per tick: snap to the rail; removed at the end of the tick [C] | minecart classes | to create |
+| `SnapOnRailComponent` | vehicle | per tick: the rail under the minecart, where it is snapped to it and how it leaves it; removed at the end of the tick [C] | locals of `MinecartActor::_moveAlongRail` | not needed: the passes are one function |
 | `StopRidingRequestComponent` | vehicle | request: get off, with flags beside it that say why [C] | `RideSystem::dismount`, at once | not needed: nothing waits for a pass |
 | `StrengthComponent` | vehicle | `minecraft:strength` [J] | `StrengthComponent`, there once the strength of a llama is known from its save or its parents | same name |
 | `UnleashRequestComponent` | vehicle | request: unleash, on the next tick [C] | `ActorLeash::detach`, at once | not needed: nothing waits for a pass |
@@ -894,7 +894,7 @@ Nothing in Falcon yet:
 
 - **vehicle**
   - `BoostableComponent`: the boost of a pig or a strider: running or not, ticks, duration, speed multiplier [C]. Same name, there while it runs.
-  - `CanBeHijackedByPassengerComponent`: a passenger can take the controls [N]. To create.
+  - `CanBeHijackedByPassengerComponent`: flag: the goals of its passengers may lead its navigation [C]. Not needed: `hijack_mount_navigation` of the melee attack goals finds the mount by itself.
   - `CanVehicleSprintFlagComponent`: flag: runs 0.1 faster when its rider sprints: camels, from their constructor [C]. Not needed: `MobActor::sprintsUnderRider`.
   - `DashCooldownTimerComponent`: the ticks left before a mount can dash again; a sound at the end [C]. Same name, there while they run.
   - `DashJumpFlagComponent`: per tick: a dash is given; removed at the end of the tick [C]. Not needed: `RideControlSystem::releaseJump` gives it where it finds it out.
@@ -902,20 +902,20 @@ Nothing in Falcon yet:
   - `DismountModeOnTopCenterComponent`: `dismount_mode` on_top_center: off on top of the vehicle [C]. Not needed: `EntityDefinitions::Rideable::mDismountOnTop`.
   - `DoesServerAuthOnlyDismountFlagComponent`: flag: the server alone places who gets off [C]. Not needed: the actor flag `DoesServerAuthOnlyDismount`.
   - `ExitFromPassengerFlagComponent`: flag beside the request to leave a vehicle: leave the vehicle itself, not only the seat [C]. Not needed: `RideSystem::dismount` does both.
-  - `HijackMountNavigationComponent`: a rider steers the mount's navigation [N]. To create.
+  - `HijackMountNavigationComponent`: flag on a passenger whose goal leads its mount [C]. Not needed: `hijack_mount_navigation` in the settings of the goal.
   - `HorseLandedOnGroundFlagComponent`: flag: the horse came down on this tick: it stops rearing [C]. Not needed: `RideControlSystem::land`, at once.
   - `HorseStandCounterComponent`: the ticks a horse has been rearing, over at 20 [C]. Same name, there while it rears.
   - `HorseWasOnGroundPreTravelComponent`: per tick: on the ground before the travel; removed at the end of the tick [C]. Not needed: a local of the travel.
   - `KeepRidingEvenIfTooLargeForVehicleFlagComponent`: flag: a passenger that was on when the world loaded stays, however wide [C]. Not needed: Falcon only looks at the width when somebody gets on.
-  - `MinecartPreNormalTickBlockPosComponent`: per tick: block position before the normal tick; removed at the end of the tick [C]. To create.
-  - `PassengerOfBlockChangedComponent`: the block sat on changed [N]. To create.
-  - `PassengerOfBlockComponent`: sitting on a block [N]. To create.
+  - `MinecartPreNormalTickBlockPosComponent`: per tick: block position before the normal tick; removed at the end of the tick [C]. Not needed: `_moveAlongRail` keeps the rail it started from.
+  - `PassengerOfBlockChangedComponent`: the block sat on changed, for its packet [C]. To create with `PassengerOfBlockComponent`.
+  - `PassengerOfBlockComponent`: sitting on a block, which only scripts ask for (`startPassengerOfBlock`): it freezes the movement and limits the turn as a seat does [C]. To create with those script methods.
   - `PassengersChangedFlagComponent`: flag: the links of a vehicle have to be sent [C]. Not needed: `RideSystem` sends them at once.
   - `PendingRemovePassengersComponent`: the passengers to remove once the vehicle has moved [C]. Not needed: `RideSystem::dismount`, at once.
   - `PowerJumpFlagComponent`: per tick: a charged jump is given; removed at the end of the tick [C]. Not needed: `RideControlSystem::releaseJump` gives it where it finds it out.
   - `RidingPrevIDComponent`: the vehicle an actor just left: it neither climbs in again nor is pushed by it before they part [C]. Same name, on mobs, for the boats and minecarts that pull them in.
   - `SwitchingVehiclesFlagComponent`: flag beside the request to leave a vehicle: for another one, so no way off is looked for [C]. Not needed: `RideSystem::mount` places the rider on the new seat.
-  - `UnderWaterMountBreathingComponent`: a mount breathing under water [N]. To create.
+  - `UnderWaterMountBreathingComponent`: flag, `minecraft:underwater_mount_breathing`: the air of a rider under water is neither spent nor refilled [C]. Not needed: `MovementHandler::tickBreathing` asks the definition of the mount.
   - `WasStopRidingServerInitiatedFlagComponent`: flag: the server, not the rider, ended the ride [C]. Not needed: a parameter of `RideSystem::dismount`.
 
 - **world**

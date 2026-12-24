@@ -19,6 +19,7 @@
 #include "Protocol/Types/ItemStack.h"
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -137,7 +138,9 @@ public:
     virtual Vector3f getDismountPosition(size_t index, size_t passengerCount) const {
         const Vector3f seat = getSeatOffset(index, passengerCount);
         const Vector3f position = getPosition();
-        return Vector3f(position.x + seat.x, position.y + seat.y, position.z + seat.z);
+        const float yaw = getRotation().y * 0.017453292f;
+        return Vector3f(position.x + seat.x * std::cos(yaw) - seat.z * std::sin(yaw), position.y + seat.y,
+                        position.z + seat.x * std::sin(yaw) + seat.z * std::cos(yaw));
     }
 
     virtual void onPassengerAdded(ServerNetworkHandler &owner, Actor &passenger) {
