@@ -2,7 +2,9 @@
 
 #include "World/Actor/ActorDamageSource.h"
 #include "World/Actor/Component/ActorLimitedLifetimeComponent.h"
+#include "World/Actor/Component/BuoyancyComponent.h"
 #include "World/Actor/Component/DeathTickingComponent.h"
+#include "World/Actor/Component/DiscardFrictionFlagComponent.h"
 #include "World/Actor/Component/ForceSendMotionPacketComponent.h"
 #include "World/Actor/Component/HasTeleportedFlagComponent.h"
 #include "World/Actor/DamageCause.h"
@@ -137,6 +139,10 @@ void ServerActor::_copyComponentsTo(entt::handle destination) const {
     destination.emplace<DynamicPropertiesComponent>(*mDynamicPropertiesComponent);
     if (mProjectile != nullptr)
         destination.emplace<ProjectileComponent>(*mProjectile);
+    if (const auto *buoyancy = _entity().try_get<BuoyancyComponent>())
+        destination.emplace<BuoyancyComponent>(*buoyancy);
+    if (discardsFriction())
+        destination.emplace<DiscardFrictionFlagComponent>();
 }
 
 void ServerActor::_bindComponents() noexcept {
@@ -201,6 +207,26 @@ void ServerActor::markMovementSynced() {
 
 bool ServerActor::hasTeleported() const {
     return _entity().all_of<HasTeleportedFlagComponent>();
+}
+
+bool ServerActor::discardsFriction() const {
+    return _entity().all_of<DiscardFrictionFlagComponent>();
+}
+
+void ServerActor::setDiscardsFriction(bool discards) {
+    if (discards)
+        _entity().emplace_or_replace<DiscardFrictionFlagComponent>();
+    else
+        _entity().remove<DiscardFrictionFlagComponent>();
+}
+
+double ServerActor::getBuoyancyTimer() const {
+    const auto *buoyancy = _entity().try_get<BuoyancyComponent>();
+    return buoyancy == nullptr ? 0.0 : buoyancy->mTimer;
+}
+
+void ServerActor::setBuoyancyTimer(double timer) {
+    _entity().get_or_emplace<BuoyancyComponent>().mTimer = timer;
 }
 
 void ServerActor::updateMovingFlag() {

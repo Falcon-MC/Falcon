@@ -80,13 +80,9 @@ public:
     }
 
     // the ground's friction is left out, as in the air: a long jump keeps its speed
-    bool discardsFriction() const {
-        return mDiscardsFriction;
-    }
+    bool discardsFriction() const;
 
-    void setDiscardsFriction(bool discards) {
-        mDiscardsFriction = discards;
-    }
+    void setDiscardsFriction(bool discards);
 
     virtual bool isExpired() const {
         return false;
@@ -505,13 +501,9 @@ public:
     }
 
     // the minecraft:buoyant wave phase
-    double getBuoyancyTimer() const {
-        return mBuoyancyTimer;
-    }
+    double getBuoyancyTimer() const;
 
-    void setBuoyancyTimer(double timer) {
-        mBuoyancyTimer = timer;
-    }
+    void setBuoyancyTimer(double timer);
 
     // the last minecraft:pushable_by_entity kick sound
     int64_t getPushSoundTick() const {
@@ -581,8 +573,6 @@ private:
     // the actor's age in ticks; no game component holds it
     int32_t mLifetimeTicks = 0;
     float mCollisionScale = 1.0f;
-    bool mDiscardsFriction = false;
-    double mBuoyancyTimer = 0.0;
     int64_t mPushSoundTick = INT64_MIN / 2;
     Vector3f mSyncedPosition;
     Vector3f mSyncedRotation;

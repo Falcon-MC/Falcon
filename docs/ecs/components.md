@@ -487,13 +487,13 @@ Matches Falcon state:
 | `AutoStepRequestFlagComponent` | travel | per tick: a step up is asked; removed at the end of the tick [C] | step logic of `BlockCollisionEngine` | to create |
 | `BlockClimberComponent` | travel | `minecraft:block_climber` [J] | `PhysicsComponent::mBlockClimber` | to create |
 | `BounceComponent` | travel | per tick: the block an actor bounced on, for the bounce events of players [C] | `BlockBehavior::getLandingBounce` | not needed: only telemetry reads it |
-| `BuoyancyComponent` | travel | `minecraft:buoyant` [J] | `PhysicsComponent::mBuoyancy`, `ServerActor::mBuoyancyTimer` | to create |
-| `BuoyancyFloatRequestComponent` | travel | per tick: float request; removed at the end of the tick [C] | `BuoyancySystem` | to create |
+| `BuoyancyComponent` | travel | `minecraft:buoyant`: its settings and the phase of its waves [C] | the settings stay with the definition (`PhysicsComponent::mBuoyancy`) | same name |
+| `BuoyancyFloatRequestComponent` | travel | per tick: float request; removed at the end of the tick [C] | `BuoyancyContact`, worked out by the travel that reads it | not needed: asked and answered in the same function |
 | `CanClimbComponent` | travel | `minecraft:can_climb` [J] | `PhysicsComponent::mClimbsLadders` | to create |
 | `CanStandOnPowderSnowComponent` | travel | walks on powder snow [N] | `Actor::canStandOnPowderSnow` | to create |
 | `CanStandOnPowderSnowFromEquipmentComponent` | travel | walks on powder snow thanks to leather boots [N] | `Actor::canStandOnPowderSnow` overrides | to create |
 | `CurrentlyStandingOnBlockComponent` | travel | the block under the feet [N] | `ServerPlayer::mSupportingBlock`, `mHasSupportingBlock` | to create |
-| `DiscardFrictionFlagComponent` | travel | flag: no friction [N] | `ServerActor::mDiscardsFriction` | to create |
+| `DiscardFrictionFlagComponent` | travel | flag: the ground's friction is left out, as in the air: `behavior.jump_around_target` sets it for its jump [C] |  | same name |
 | `ElytraFlightTimeTicksComponent` | travel | ticks of elytra flight [N] | `ElytraItem::tickGliding` | to create |
 | `FrictionModifierOverrideComponent` | travel | per tick: friction override; removed at the end of the tick [C] | `PhysicsComponent::mFrictionModifier` | to create |
 | `GlidingTravelFlagComponent` | travel | flag: gliding travel this tick [N] | `GlideMoveSystem` | to create |
@@ -558,7 +558,7 @@ Nothing in Falcon yet:
 - **travel**
   - `AirTravelFlagComponent`: flag: air travel this tick [N]. To create.
   - `BounceGravityCorrectionComponent`: the gravity of the part of the tick left after a bounce [C]. Not needed: `RestitutionSystem::correctedGravity`.
-  - `CanAlwaysAutoStepFlagComponent`: flag: always steps up [N]. To create.
+  - `CanAlwaysAutoStepFlagComponent`: flag: steps up without standing: an actor that floats and has `can_auto_step_from_liquid` (horses, sulfur cubes) [C]. Not needed: the travel works it out where it moves the actor.
   - `CanStandOnBrittleIceComponent`: does not break brittle ice [N]. To create.
   - `ClimbingLadderBlockComponent`: the ladder being climbed [N]. To create.
   - `FallFlyTicksComponent`: ticks of gliding [N]. To create.
