@@ -29,6 +29,22 @@ public:
         mIndex++;
     }
 
+    size_t getIndex() const {
+        return mIndex;
+    }
+
+    void setIndex(size_t index) {
+        mIndex = index;
+    }
+
+    size_t size() const {
+        return mWaypoints.size();
+    }
+
+    const Vector3f &at(size_t index) const {
+        return mWaypoints[index];
+    }
+
     bool isEmpty() const {
         return mWaypoints.empty();
     }
