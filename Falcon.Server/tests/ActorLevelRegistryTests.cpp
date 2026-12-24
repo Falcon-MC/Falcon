@@ -17,6 +17,8 @@
 #include "World/Actor/Component/FallDistanceComponent.h"
 #include "World/Actor/Component/HorizontalCollisionFlagComponent.h"
 #include "World/Actor/Component/IsDeadFlagComponent.h"
+#include "World/Actor/Component/BoostableComponent.h"
+#include "World/Actor/Component/DashCooldownTimerComponent.h"
 #include "World/Actor/Component/MobBodyRotationComponent.h"
 #include "World/Actor/Component/MobEffectsComponent.h"
 #include "World/Actor/Component/MobHurtTimeComponent.h"
@@ -25,6 +27,7 @@
 #include "World/Actor/Component/PassengerComponent.h"
 #include "World/Actor/Component/PlayerFlagComponents.h"
 #include "World/Actor/Component/PortalCooldownDurationComponent.h"
+#include "World/Actor/Component/ScanForDolphinTimerComponent.h"
 #include "World/Actor/Component/TagsComponent.h"
 #include "World/Actor/Component/VehicleComponent.h"
 #include "World/Actor/Component/WasHandledBySculkCatalystFlagComponent.h"
@@ -36,7 +39,7 @@
 #include "World/Actor/Movement/ActorMovementSystem.h"
 #include "World/Actor/Movement/ActorMovementTickNeededComponent.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
-#include "World/Actor/Movement/BoatMovementInputComponent.h"
+#include "World/Actor/Component/VehicleInputIntentComponent.h"
 #include "World/Actor/Movement/MobMovementFrictionSystem.h"
 #include "World/Actor/Component/PushActorsRequestComponent.h"
 #include "World/Actor/Movement/PostMoveTravelVelocitySystem.h"
@@ -1457,12 +1460,9 @@ namespace {
         {
             TransferProbeSlime mob(63, SlimeActor::IDENTIFIER);
             auto &ride = mob.getRideControl();
-            ride.mInput.mReceived = true;
-            ride.mInput.mForward = 0.5f;
-            ride.mDashChargeTicks = 3;
-            ride.mDashCooldownEndTick = 42;
-            ride.mBoostTicks = 8;
-            ride.mBoostMultiplier = 1.5f;
+            ride.mIntent = Vector3f(0.5f, 0.0f, 1.0f);
+            mob.entity().emplace<DashCooldownTimerComponent>(42);
+            mob.entity().emplace<BoostableComponent>(3, 8, 1.5f);
             const Vector3f target(16.0f, 64.0f, 8.0f);
             mob.getNavigation().moveTo(target, 0.25f);
             mob.getMoveControl().setWantedPosition(target, 0.25f);
@@ -1479,9 +1479,11 @@ namespace {
                                 && &mob.getJumpControl() == &entity.get<JumpControlComponent>().mJumpControl
                                 && entity.all_of<BodyControlComponent>() && &mob.getRideControl() == &ride,
                         "a mob control accessor did not read the entity's component");
-                require(ride.mInput.mReceived && ride.mInput.mForward == 0.5f && ride.mDashChargeTicks == 3
-                                && ride.mDashCooldownEndTick == 42 && ride.mBoostTicks == 8,
-                        "membership changed a staged ride input or timer");
+                const auto *boost = entity.try_get<BoostableComponent>();
+                require(ride.mIntent == Vector3f(0.5f, 0.0f, 1.0f)
+                                && entity.get<DashCooldownTimerComponent>().mTicks == 42 && boost != nullptr
+                                && boost->mTicks == 3 && boost->mDuration == 8 && boost->mSpeedMultiplier == 1.5f,
+                        "membership changed a ride intent or timer");
                 const MoveControl &move = mob.getMoveControl();
                 require(!mob.getNavigation().isDone() && move.hasWanted() && move.getWantedPosition() == target
                                 && mob.getLookControl().hasLookAt(),
@@ -1519,14 +1521,11 @@ namespace {
 
             SlimeActor restored(64, SlimeActor::IDENTIFIER);
             restored.loadNbt(mob.saveNbt());
-            const auto &loaded = restored.getRideControl();
-            require(!loaded.mInput.mReceived && loaded.mDashChargeTicks == -1 && loaded.mDashCooldownEndTick == -1
-                            && loaded.mBoostTicks == 0 && loaded.mBoostMultiplier == 1.0f,
-                    "transient ride controls persisted in NBT");
+            require(restored.getRideControl().mIntent == Vector3f(), "transient ride controls persisted in NBT");
 
             RideControlSystem::reset(mob);
-            require(&mob.getRideControl() == &ride && !ride.mInput.mReceived && ride.mDashChargeTicks == -1
-                            && ride.mDashCooldownEndTick == 42 && ride.mBoostTicks == 8 && ride.mBoostMultiplier == 1.5f,
+            require(&mob.getRideControl() == &ride && ride.mIntent == Vector3f()
+                            && mob.entity().all_of<DashCooldownTimerComponent, BoostableComponent>(),
                     "reset changed the control reference or failed to preserve the dash cooldown and boost");
         }
     }
@@ -1951,6 +1950,11 @@ namespace {
         player.gainRaidOmenAt(Vector3i(7, 8, 9));
         player.getFogStack().push_back({"minecraft:fog_hell", "tag"});
         player.getWardenSpawnTracker().increase();
+        player.setInputLocked(6, true);
+        player.getSwimAmount().mCurrent = 0.5f;
+        player.getSneakSpeed().mInputMultiplier = 0.6f;
+        player.getDolphinScan().mTicks = 7;
+        player.trackGlideStart(12);
         player.moveToLevel(level);
         const entt::handle self = player.getLevelEntity();
         require(self.get<ActorGameTypeComponent>().mGameType == player.getGameType() && player.isCreative()
@@ -1959,6 +1963,12 @@ namespace {
                         && player.getCooldownRemaining("minecraft:shield", 60) == 50 && player.isSleeping()
                         && player.getFogStack().size() == 1 && player.getWardenSpawnTracker().mLevel == 1,
                 "a world change lost some of the player's state");
+        require(player.isInputLocked(6) && player.getSwimAmount().mCurrent == 0.5f
+                        && player.getSneakSpeed().mInputMultiplier == 0.6f && player.getDolphinScan().mTicks == 7
+                        && player.trackGlideStart(99) == 12,
+                "a world change lost some of the player's movement");
+        player.endGlide();
+        require(player.trackGlideStart(99) == 99, "a new glide kept the start of the last one");
         player.clearSleeping();
         require(!self.all_of<PlayerIsSleepingFlagComponent>() && !player.isWatchingEndCredits(),
                 "a woken player kept its sleeping flag");
@@ -2016,7 +2026,7 @@ namespace {
             entity.emplace<PostMoveMobAiRequestComponent>(uint64_t{3});
             entity.emplace<PushActorsRequestComponent>(int64_t{5}, position);
             entity.emplace<ActorMovementTickNeededComponent>();
-            entity.emplace<BoatMovementInputComponent>(int64_t{42});
+            entity.emplace<VehicleInputIntentComponent>(int64_t{42});
 
             actor.moveToLevel(nether);
             require(actor.getLevelEntity() == entity, "a dimension change inside a world replaced the entity");
@@ -2025,7 +2035,7 @@ namespace {
                             && !actor.isIn(overworld) && !actor.sharesLevelWith(neighbour),
                     "the dimension component did not follow the level");
             require(!entity.any_of<PostMoveMobAiRequestComponent, PushActorsRequestComponent,
-                                   ActorMovementTickNeededComponent, BoatMovementInputComponent>(),
+                                   ActorMovementTickNeededComponent, VehicleInputIntentComponent>(),
                     "requests queued in the old dimension survived the change");
             Vector3f taken;
             require(&actor.getPosition() == positionReference && actor.getPosition() == position

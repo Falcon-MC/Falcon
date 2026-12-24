@@ -14,6 +14,8 @@ enum class ActorFlag : int {
     Powered = 9,
     Ignited = 10,
     Baby = 11,
+    // an arrow shot at full draw leaves a trail
+    Critical = 13,
     CanShowName = 14,
     Silent = 17,
     // a spider pushed against a wall on its way somewhere
@@ -44,6 +46,9 @@ enum class ActorFlag : int {
     HasCollision = 48,
     HasGravity = 49,
     Dancing = 51,
+    // a thrown trident shows the glint of its enchantments, and turns its shaft on its way back
+    Enchanted = 52,
+    ReturnTrident = 53,
     SpinAttack = 56,
     Swimming = 57,
     Bribed = 58,
@@ -68,6 +73,8 @@ enum class ActorFlag : int {
     WantsToWake = 77,
     // a trader holds up what it would give for the item a player holds
     TradeInterest = 78,
+    // at a door, minecraft:annotation.break_door
+    BreakingObstruction = 80,
     IsIllagerCaptain = 82,
     Stunned = 83,
     Roaring = 84,
@@ -119,6 +126,9 @@ public:
     static const int32_t OWNER_DATA_ID = 5;
     static const int32_t TARGET_DATA_ID = 6;
     static const int32_t JUMP_DURATION_DATA_ID = 10;
+    // how far each paddle of a boat has rowed
+    static const int32_t ROW_TIME_LEFT_DATA_ID = 13;
+    static const int32_t ROW_TIME_RIGHT_DATA_ID = 14;
     static const int32_t CARRIED_BLOCK_DATA_ID = 23;
     static const int32_t SCALE_DATA_ID = 38;
     static const int32_t MARK_VARIANT_DATA_ID = 43;
@@ -126,7 +136,7 @@ public:
     static const int32_t CONTAINER_STRENGTH_DATA_ID = 46;
     static const int32_t STRENGTH_DATA_ID = 75;
     static const int32_t MAX_STRENGTH_DATA_ID = 76;
-    static const int32_t ALWAYS_SHOW_NAME_TAG_DATA_ID = 80;
+    static const int32_t ALWAYS_SHOW_NAME_TAG_DATA_ID = 81;
     static const int32_t EATING_COUNTER_DATA_ID = 91;
     static const int32_t PLAYER_FLAGS_DATA_ID = 26;
     static const int32_t BED_POSITION_DATA_ID = 28;

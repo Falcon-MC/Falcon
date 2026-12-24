@@ -26,7 +26,7 @@ const ItemStack &FurnaceInventory::getContainerItem(int slot) const {
     return mItems[(size_t) slot];
 }
 
-void FurnaceInventory::setContainerItem(int slot, ItemStack item) {
+void FurnaceInventory::_setContainerItem(int slot, ItemStack item) {
     if (slot < 0 || slot >= SIZE)
         return;
 

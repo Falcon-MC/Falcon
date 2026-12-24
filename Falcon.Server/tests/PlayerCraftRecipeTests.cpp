@@ -97,10 +97,28 @@ namespace {
 
         const std::vector<CreativeItemData> creative;
         ItemStack crafted = ItemStack::air();
-        const ItemStackResponseEntry entry = ItemStackRequestHandler::execute(
-                inventory, request, creative, owner.getRecipeOutputs(), owner.getRecipeSourceIndices(), false, false,
-                nullptr, nullptr, &owner.getCodecContext(), nullptr, 0, false, nullptr, false, nullptr, nullptr,
-                nullptr, nullptr, nullptr, &crafted);
+        ItemStackRequestContext requestContext;
+        requestContext.mInventory = &inventory;
+        requestContext.mCreativeItems = &creative;
+        requestContext.mRecipeOutputs = &owner.getRecipeOutputs();
+        requestContext.mRecipeSourceIndices = &owner.getRecipeSourceIndices();
+        requestContext.mCraftingTableOpen = false;
+        requestContext.mFurnaceOpen = false;
+        requestContext.mOpenContainer = nullptr;
+        requestContext.mOutDroppedItems = nullptr;
+        requestContext.mCodecContext = &owner.getCodecContext();
+        requestContext.mOutBundles = nullptr;
+        requestContext.mPlayerXpLevel = 0;
+        requestContext.mCreativeMode = false;
+        requestContext.mOutEnchantLevelsConsumed = nullptr;
+        requestContext.mAnvilOpen = false;
+        requestContext.mOutAnvilLevelsConsumed = nullptr;
+        requestContext.mOutAnvilUsed = nullptr;
+        requestContext.mCartographyMaps = nullptr;
+        requestContext.mOutCartographyLock = nullptr;
+        requestContext.mStonecutterRecipes = nullptr;
+        requestContext.mOutCraftedRecipeItem = &crafted;
+        const ItemStackResponseEntry entry = ItemStackRequestHandler::execute(requestContext, request);
 
         require(entry.mResult == ItemStackRequestHandler::RESULT_OK, "a valid grid craft was refused");
         require(!crafted.isAir() && crafted.mDefinition != nullptr
@@ -140,8 +158,14 @@ namespace {
         shortBatch.setItem(6, makeItem(owner, ingredient, 1));
 
         const auto executeBatch = [&](PlayerInventory &target, const ItemStackRequest &craftRequest) {
-            return ItemStackRequestHandler::execute(target, craftRequest, creative, owner.getRecipeOutputs(),
-                                                    owner.getRecipeSourceIndices(), false, false);
+        ItemStackRequestContext requestContext;
+        requestContext.mInventory = &target;
+        requestContext.mCreativeItems = &creative;
+        requestContext.mRecipeOutputs = &owner.getRecipeOutputs();
+        requestContext.mRecipeSourceIndices = &owner.getRecipeSourceIndices();
+        requestContext.mCraftingTableOpen = false;
+        requestContext.mFurnaceOpen = false;
+        return ItemStackRequestHandler::execute(requestContext, craftRequest);
         };
         require(executeBatch(batchInventory, batch).mResult == ItemStackRequestHandler::RESULT_OK,
                 "recipe book batch with an empty crafting grid was refused");
@@ -200,8 +224,17 @@ namespace {
         honey.setItem(5, makeItem(owner, "minecraft:honey_bottle", 8));
         PlayerInventory invalidRemainder = honey;
         const auto executeHoney = [&](PlayerInventory &target) {
-            return ItemStackRequestHandler::execute(target, withRemainder, creative, owner.getRecipeOutputs(),
-                                                    sources, true, false, nullptr, nullptr, &owner.getCodecContext());
+        ItemStackRequestContext requestContext2;
+        requestContext2.mInventory = &target;
+        requestContext2.mCreativeItems = &creative;
+        requestContext2.mRecipeOutputs = &owner.getRecipeOutputs();
+        requestContext2.mRecipeSourceIndices = &sources;
+        requestContext2.mCraftingTableOpen = true;
+        requestContext2.mFurnaceOpen = false;
+        requestContext2.mOpenContainer = nullptr;
+        requestContext2.mOutDroppedItems = nullptr;
+        requestContext2.mCodecContext = &owner.getCodecContext();
+        return ItemStackRequestHandler::execute(requestContext2, withRemainder);
         };
         require(executeHoney(honey).mResult == ItemStackRequestHandler::RESULT_OK && honey.getItem(5).isAir()
                         && honey.getItem(0).mCount == 2
@@ -229,10 +262,28 @@ namespace {
         forged.mActions.push_back(swap);
         forged.mActions.push_back(consume);
         forged.mActions.push_back(take);
-        const ItemStackResponseEntry refused = ItemStackRequestHandler::execute(
-                swapped, forged, creative, owner.getRecipeOutputs(), owner.getRecipeSourceIndices(), false, false,
-                nullptr, nullptr, &owner.getCodecContext(), nullptr, 0, false, nullptr, false, nullptr, nullptr,
-                nullptr, nullptr, nullptr, nullptr);
+        ItemStackRequestContext requestContext2;
+        requestContext2.mInventory = &swapped;
+        requestContext2.mCreativeItems = &creative;
+        requestContext2.mRecipeOutputs = &owner.getRecipeOutputs();
+        requestContext2.mRecipeSourceIndices = &owner.getRecipeSourceIndices();
+        requestContext2.mCraftingTableOpen = false;
+        requestContext2.mFurnaceOpen = false;
+        requestContext2.mOpenContainer = nullptr;
+        requestContext2.mOutDroppedItems = nullptr;
+        requestContext2.mCodecContext = &owner.getCodecContext();
+        requestContext2.mOutBundles = nullptr;
+        requestContext2.mPlayerXpLevel = 0;
+        requestContext2.mCreativeMode = false;
+        requestContext2.mOutEnchantLevelsConsumed = nullptr;
+        requestContext2.mAnvilOpen = false;
+        requestContext2.mOutAnvilLevelsConsumed = nullptr;
+        requestContext2.mOutAnvilUsed = nullptr;
+        requestContext2.mCartographyMaps = nullptr;
+        requestContext2.mOutCartographyLock = nullptr;
+        requestContext2.mStonecutterRecipes = nullptr;
+        requestContext2.mOutCraftedRecipeItem = nullptr;
+        const ItemStackResponseEntry refused = ItemStackRequestHandler::execute(requestContext2, forged);
         require(refused.mResult != ItemStackRequestHandler::RESULT_OK,
                 "a craft paid with another item than its ingredient was accepted");
         require(swapped.getItem(0).isAir() && !swapped.getItem(5).isAir()
@@ -244,10 +295,28 @@ namespace {
         empty.mRequestId = -2;
         ItemStack none = ItemStack::air();
         PlayerInventory spare;
-        ItemStackRequestHandler::execute(spare, empty, creative, owner.getRecipeOutputs(),
-                                         owner.getRecipeSourceIndices(), false, false, nullptr, nullptr,
-                                         &owner.getCodecContext(), nullptr, 0, false, nullptr, false, nullptr, nullptr,
-                                         nullptr, nullptr, nullptr, &none);
+                ItemStackRequestContext requestContext3;
+        requestContext3.mInventory = &spare;
+        requestContext3.mCreativeItems = &creative;
+        requestContext3.mRecipeOutputs = &owner.getRecipeOutputs();
+        requestContext3.mRecipeSourceIndices = &owner.getRecipeSourceIndices();
+        requestContext3.mCraftingTableOpen = false;
+        requestContext3.mFurnaceOpen = false;
+        requestContext3.mOpenContainer = nullptr;
+        requestContext3.mOutDroppedItems = nullptr;
+        requestContext3.mCodecContext = &owner.getCodecContext();
+        requestContext3.mOutBundles = nullptr;
+        requestContext3.mPlayerXpLevel = 0;
+        requestContext3.mCreativeMode = false;
+        requestContext3.mOutEnchantLevelsConsumed = nullptr;
+        requestContext3.mAnvilOpen = false;
+        requestContext3.mOutAnvilLevelsConsumed = nullptr;
+        requestContext3.mOutAnvilUsed = nullptr;
+        requestContext3.mCartographyMaps = nullptr;
+        requestContext3.mOutCartographyLock = nullptr;
+        requestContext3.mStonecutterRecipes = nullptr;
+        requestContext3.mOutCraftedRecipeItem = &none;
+        ItemStackRequestHandler::execute(requestContext3, empty);
         require(none.isAir(), "a request with no craft still reported a crafted item");
     }
 }

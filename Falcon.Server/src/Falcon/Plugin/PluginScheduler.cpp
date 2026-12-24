@@ -1,6 +1,7 @@
 #include "Falcon/Plugin/PluginScheduler.h"
 
 #include "Core/Debug/BedrockLog.h"
+#include "Core/Threading/ThreadName.h"
 #include "Falcon/Plugin/LoadedPlugin.h"
 #include "Falcon/Plugin/PluginApiGuard.h"
 
@@ -39,9 +40,6 @@ PluginScheduler::~PluginScheduler() {
 
 uint64_t PluginScheduler::schedule(LoadedPlugin &plugin, FalconTask task, void *userData, uint64_t delayTicks,
                                    uint64_t periodTicks) {
-    if (!accepts(plugin))
-        return 0;
-
     auto entry = std::make_shared<Task>();
     entry->mId = mNextId++;
     entry->mPlugin = &plugin;
@@ -49,6 +47,9 @@ uint64_t PluginScheduler::schedule(LoadedPlugin &plugin, FalconTask task, void *
     entry->mUserData = userData;
     entry->mPeriod = periodTicks;
     std::lock_guard<std::mutex> lock(mTasksMutex);
+    // under the lock: a stopPlugin on another thread must not slip in between the check and the push
+    if (!accepts(plugin))
+        return 0;
     entry->mNextTick = mCurrentTick + std::max<uint64_t>(delayTicks, 1);
     mTasks.push_back(entry);
     return entry->mId;
@@ -86,7 +87,7 @@ bool PluginScheduler::cancel(uint64_t id, const LoadedPlugin *caller) {
     return true;
 }
 
-void PluginScheduler::stopPlugin(LoadedPlugin &plugin, bool runCompletions) {
+bool PluginScheduler::stopPlugin(LoadedPlugin &plugin, bool runCompletions) {
     plugin.mStopping = true;
     {
         std::lock_guard<std::mutex> lock(mTasksMutex);
@@ -97,6 +98,7 @@ void PluginScheduler::stopPlugin(LoadedPlugin &plugin, bool runCompletions) {
     }
 
     std::deque<AsyncJob> owed;
+    bool finished = true;
     {
         std::unique_lock<std::mutex> lock(mState->mMutex);
         const auto take = [&plugin, &owed](std::deque<AsyncJob> &jobs) {
@@ -113,6 +115,7 @@ void PluginScheduler::stopPlugin(LoadedPlugin &plugin, bool runCompletions) {
         if (!mState->mJobFinished.wait_for(lock, JOB_WAIT,
                                            [this, &plugin] { return mState->mRunningPlugin != &plugin; })) {
             // its completion is dropped when it ends: the plugin has torn down what it would use
+            finished = false;
             mState->mStopped.insert(&plugin);
             LOG_ERROR(LogAreaID::Server, "[%s] An asynchronous task is still running after %lld seconds",
                       plugin.mDescription.mName.c_str(), (long long) JOB_WAIT.count());
@@ -120,10 +123,11 @@ void PluginScheduler::stopPlugin(LoadedPlugin &plugin, bool runCompletions) {
         take(mState->mCompleted);
     }
 
-    if (!runCompletions)
-        return;
-    for (const AsyncJob &job: owed)
-        _runCompletion(job);
+    if (runCompletions) {
+        for (const AsyncJob &job: owed)
+            _runCompletion(job);
+    }
+    return finished;
 }
 
 void PluginScheduler::tick() {
@@ -187,6 +191,8 @@ void PluginScheduler::shutdown() {
         if (finished) {
             mWorker.join();
         } else {
+            // safe to leave behind: any plugin it still runs inside was detained (kept alive) by
+            // _disable/_release, and this State is shared with the worker
             LOG_ERROR(LogAreaID::Server, "An asynchronous plugin task is still running at shutdown: it is left behind");
             mWorker.detach();
         }
@@ -218,6 +224,7 @@ void PluginScheduler::_runCompletion(const AsyncJob &job) {
 }
 
 void PluginScheduler::_workerLoop(std::shared_ptr<State> state) {
+    falcon::setCurrentThreadName("Falcon-Async");
     for (;;) {
         AsyncJob job;
         {
@@ -231,6 +238,7 @@ void PluginScheduler::_workerLoop(std::shared_ptr<State> state) {
             state->mPending.pop_front();
             state->mRunningId = job.mId;
             state->mRunningPlugin = job.mPlugin;
+            job.mPlugin->mRunningJobs.fetch_add(1, std::memory_order_relaxed);
         }
 
         {
@@ -242,6 +250,8 @@ void PluginScheduler::_workerLoop(std::shared_ptr<State> state) {
             std::lock_guard<std::mutex> lock(state->mMutex);
             state->mRunningId = 0;
             state->mRunningPlugin = nullptr;
+            // last touch of the plugin: a teardown waiting on the counter may free it after this
+            job.mPlugin->mRunningJobs.fetch_sub(1, std::memory_order_release);
             if (state->mStopped.erase(job.mPlugin) == 0)
                 state->mCompleted.push_back(std::move(job));
         }

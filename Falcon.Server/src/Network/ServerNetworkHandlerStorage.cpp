@@ -84,7 +84,7 @@ void ServerNetworkHandler::_loadPlayerData(ServerPlayer &player) {
     World &defaultWorld = mWorlds.getDefault();
     player.moveToLevel(defaultWorld.getOverworld());
     player.setPosition(defaultWorld.getOverworld().getSpawnPositionForPlayer());
-    player.setOp(mOps.isOp(player.getXuid()));
+    player.setOpLevel(mOps.getLevel(player.getXuid()));
 
     player.setUniqueId(allocateActorUniqueId());
 

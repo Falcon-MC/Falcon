@@ -1,6 +1,8 @@
 #include "World/Level/Block/TurtleEggBlock.h"
 
+#include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/BlockClassRegistry.h"
+#include "World/Level/Block/BlockSupport.h"
 #include "World/Level/Block/EggHelpers.h"
 #include "World/Level/Block/Systems/RandomTickSystem.h"
 #include "World/Level/Level.h"
@@ -36,6 +38,12 @@ namespace {
         }
 
         return 1;
+    }
+
+    BlockState withEggs(const BlockState &state, int32_t count) {
+        Tag states = state.mStates;
+        states.putString(EGG_COUNT, EGG_COUNTS[count - 1]);
+        return BlockState(state.mName, states);
     }
 
     using VectorMath::centerOf;
@@ -80,9 +88,7 @@ void TurtleEggBlock::breakEgg(ServerNetworkHandler &owner, Level &level, const V
         return;
     }
 
-    Tag states = state.mStates;
-    states.putString(EGG_COUNT, EGG_COUNTS[count - 2]);
-    level.setBlock(position, BlockState(state.mName, states), true);
+    level.setBlock(position, withEggs(state, count - 1), true);
 }
 
 void TurtleEggBlock::hatch(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
@@ -97,4 +103,35 @@ void TurtleEggBlock::hatch(ServerNetworkHandler &owner, Level &level, const Vect
                                (float) position.z + 0.3f);
         owner.spawnBabyActor(level, TURTLE, spawnAt, BABY_SCALE);
     }
+}
+
+bool TurtleEggBlock::canPlaceAt(Level &level, const Vector3i &position, int blockFace) const {
+    (void) blockFace;
+    const BlockState below = level.getBlockState(position.x, position.y - 1, position.z);
+    return !matches(below.mName) && below.mName != BlockNames::MAGMA && BlockSupport::canHold(below);
+}
+
+PlacementMergeResult TurtleEggBlock::mergePlacement(Level &level, const Vector3i &clickedPosition, int blockFace,
+                                                    const Vector3f &clickPosition, Vector3i &position,
+                                                    BlockState &state) const {
+    (void) blockFace;
+    (void) clickPosition;
+    for (const Vector3i &at: {clickedPosition, position}) {
+        const BlockState existing = level.getBlockState(at.x, at.y, at.z);
+        if (!matches(existing.mName) || eggCount(existing) >= EGG_COUNT_VALUES)
+            continue;
+        state = withEggs(existing, eggCount(existing) + 1);
+        position = at;
+        return PlacementMergeResult::Merged;
+    }
+    return PlacementMergeResult::None;
+}
+
+BlockState TurtleEggBlock::getStateLeftByPlayer(Level &level, const ServerPlayer &player, const Vector3i &position,
+                                                const ItemStack &tool) const {
+    const BlockState eggs = level.getBlockState(position.x, position.y, position.z);
+    const int32_t count = eggCount(eggs);
+    if (player.isCreative() || count <= 1)
+        return Block::getStateLeftByPlayer(level, player, position, tool);
+    return withEggs(eggs, count - 1);
 }

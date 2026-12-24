@@ -207,6 +207,7 @@ void RangedAttackGoal::_tickBurst(ServerNetworkHandler &owner, MobActor &mob, Ac
 
     MobShooter::shootAt(owner, mob, target);
     if (mSettings.mChargeShootTriggerTicks <= 0) {
+        MobAnger::restart(mob);
         mAttackTime = _intervalFor(distanceSquared);
         if (mSettings.mSwing)
             owner.broadcastActorEvent(mob, EntityEventType::ArmSwing);

@@ -30,6 +30,11 @@ public:
 
     static bool isTrader(const MobActor &mob);
 
+    // a villager that traded keeps its profession for good
+    bool hasTraded() const {
+        return mTier > 0 || mExperience > 0;
+    }
+
     // rolls the table when there are no offers yet or the table changed, like a new profession; nullptr without
     // a table
     MerchantOffers *getOffers(ServerNetworkHandler &owner, MobActor &mob);
@@ -37,6 +42,9 @@ public:
     const MerchantOffers *peekOffers() const {
         return mOffers.get();
     }
+
+    // offers not made yet count as in stock
+    bool hasSupply(const MobActor &mob) const;
 
     // every use comes back; a save not read yet is resupplied once it is
     void resupply();

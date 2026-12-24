@@ -5,6 +5,8 @@
 #include "World/Actor/ActorDamageSource.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/Hostile/ShulkerActor.h"
+#include "World/Actor/Misc/ItemActor.h"
+#include "World/Level/Block/Systems/FallingBlockSystem.h"
 #include "World/Level/Block/Systems/PistonSystem.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Chunk/LevelChunk.h"
@@ -189,6 +191,16 @@ namespace {
         require(shulker.getPeek() == ShulkerActor::PEEK_OPEN, "a shulker with a target is not open wide, peek "
                                                                       + std::to_string(shulker.getPeek()));
 
+        // the shell takes 20 ticks to open, and the box follows it up to a block higher
+        const float opening = shulker.getBoxStretch().y;
+        require(opening > 0.0f && opening < 0.1f, "the box jumped with the shell: " + std::to_string(opening));
+        for (int32_t tick = 0; tick < 20; ++tick) {
+            shulker.setTarget(arena.mOwner, cow.getRuntimeId());
+            arena.tick();
+        }
+        require(std::fabs(shulker.getBoxStretch().y - 1.0f) < 0.001f && shulker.getBoxStretch().x == 0.0f,
+                "the box of an open shulker goes up by " + std::to_string(shulker.getBoxStretch().y));
+
         shulker.clearTarget();
         int32_t closedAfter = -1;
         for (int32_t tick = 0; tick < 200 && closedAfter < 0; ++tick) {
@@ -329,6 +341,24 @@ namespace {
         arena.clear(shulker);
         arena.clear(loaded);
     }
+
+    // sand that falls on a shulker breaks and drops, it does not settle on it
+    void sandOnShell(Arena &arena) {
+        arena.stone(28, 99, 28);
+        ShulkerActor &shulker = arena.shulker(Vector3f(28.5f, 100.0f, 28.5f));
+        arena.tick();
+        FallingBlockSystem::spawnFallingBlock(arena.mOwner, *arena.mLevel, Vector3i(28, 103, 28),
+                                              BlockState("minecraft:sand"));
+        arena.tick(20);
+        require(arena.mLevel->getBlockState(28, 101, 28).mName == "minecraft:air", "the sand settled on the shulker");
+        bool dropped = false;
+        for (const auto &entry: arena.mOwner.getActors()) {
+            const auto *item = dynamic_cast<const ItemActor *>(entry.second.get());
+            dropped = dropped || (item != nullptr && item->getPosition().x > 26.0f && item->getPosition().z > 26.0f);
+        }
+        require(dropped, "the sand that broke on the shulker dropped nothing");
+        arena.clear(shulker);
+    }
 }
 
 int main() {
@@ -347,6 +377,7 @@ int main() {
         blockedShell(arena);
         strandedTeleport(arena);
         peek(arena);
+        sandOnShell(arena);
         shellArmour(arena);
         fireTeleport(arena);
         bulletDuplication(arena);

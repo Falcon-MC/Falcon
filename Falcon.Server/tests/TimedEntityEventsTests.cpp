@@ -8,6 +8,7 @@
 #include "World/Actor/Definition/LookedAtSensor.h"
 #include "World/Actor/Component/EntitySensorComponent.h"
 #include "World/Actor/Component/LookedAtComponent.h"
+#include "World/Actor/Component/TargetNearbyComponent.h"
 #include "World/Actor/Mob/Passive/CowActor.h"
 #include "World/Actor/Movement/MovementConstants.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -222,6 +223,43 @@ namespace {
                 }
             }
         })";
+        std::ofstream(directory / "entities" / "despawn.json") << R"({
+            "minecraft:entity": {
+                "description": {"identifier": "test:despawn"},
+                "components": {"minecraft:despawn": {
+                    "despawn_from_distance": {"min_distance": 8, "max_distance": 20},
+                    "despawn_from_chance": false,
+                    "min_range_inactivity_timer": 1
+                }},
+                "component_groups": {
+                    "filtered": {"minecraft:despawn": {
+                        "filters": {"test": "distance_to_nearest_player", "operator": ">", "value": 10}
+                    }}
+                }
+            }
+        })";
+        std::ofstream(directory / "entities" / "land.json") << R"({
+            "minecraft:entity": {
+                "description": {"identifier": "test:on_land"},
+                "components": {
+                    "minecraft:drying_out_timer": {
+                        "total_time": 0.25, "water_bottle_refill_time": 0.1, "dried_out_event": "test:dried",
+                        "recover_after_dried_out_event": "test:recovered", "stopped_drying_out_event": "test:stopped"
+                    },
+                    "minecraft:inside_block_notifier": {"block_list": [{
+                        "block": "minecraft:web", "entered_block_event": "test:entered",
+                        "exited_block_event": "test:exited"
+                    }]}
+                },
+                "events": {
+                    "test:dried": {"add": {"component_groups": ["dried_mark"]}},
+                    "test:recovered": {"remove": {"component_groups": ["dried_mark"]}},
+                    "test:stopped": {"add": {"component_groups": ["stopped_mark"]}},
+                    "test:entered": {"add": {"component_groups": ["web_mark"]}},
+                    "test:exited": {"remove": {"component_groups": ["web_mark"]}}
+                }
+            }
+        })";
         BehaviorPack pack;
         pack.mPath = directory.string();
         EntityDefinitions::loadPacks({pack});
@@ -292,14 +330,14 @@ namespace {
 
         cow.moveToLevel(arena.mLevel);
         auto first = cow.getLevelEntity();
-        const auto &state = first.get<EntitySensorComponent>();
-        require(state.mEntityCooldowns == std::vector<int32_t>{3, 0} && state.mTargetInsideRange,
+        require(first.get<EntitySensorComponent>().mEntityCooldowns == std::vector<int32_t>{3, 0}
+                        && first.get<TargetNearbyComponent>().mInsideRange,
                 "attachment lost the detached sensor state");
         {
             Level destination("sensor-transfer", 1);
             destination.setWorldId(arena.mLevel.getWorldId());
             cow.moveToLevel(destination);
-            require(!first && cow.getLevelEntity().get<EntitySensorComponent>().mTargetInsideRange,
+            require(!first && cow.getLevelEntity().get<TargetNearbyComponent>().mInsideRange,
                     "transfer lost the target hysteresis state");
         }
 
@@ -453,60 +491,59 @@ namespace {
             return cow.getLevelEntity().get<LookedAtComponent>();
         };
         const auto expectDwell = [&](int32_t ticks) {
-            require(state().mLookTicks.size() == 1 && state().mLookTicks.at(looker.getRuntimeId()) == ticks,
+            require(state().mLookTicks == ticks,
                     "the qualifying player lost dwell time or the closer filtered player passed");
         };
 
         sensor.tick(arena.mOwner, cow);
-        require(!cow.getLevelEntity() && cow.hasComponentGroup("not_seen_mark") && !cow.hasComponentGroup("seen_mark"),
-                "the first detached scan fired before the minimum dwell");
+        require(!cow.getLevelEntity() && !cow.hasComponentGroup("not_seen_mark") && !cow.hasComponentGroup("seen_mark"),
+                "the first detached look fired an event before the minimum dwell");
         cow.moveToLevel(arena.mLevel);
-        expectDwell(2);
-
-        ServerTickProbe::advance(arena.mOwner, 1);
-        sensor.tick(arena.mOwner, cow);
-        expectDwell(2);
+        expectDwell(1);
         {
             Level temporary("looked-at-transfer", 1);
             temporary.setWorldId(arena.mLevel.getWorldId());
             cow.moveToLevel(temporary);
-            ServerTickProbe::advance(arena.mOwner, 1);
             sensor.tick(arena.mOwner, cow);
-            expectDwell(4);
+            expectDwell(2);
         }
         require(!cow.getLevelEntity(), "level teardown left the sensor attached");
         cow.moveToLevel(arena.mLevel);
+
+        looker.setRotation(Vector3f(0.0f, 180.0f, 0.0f));
+        sensor.tick(arena.mOwner, cow);
+        expectDwell(0);
+        require(cow.hasComponentGroup("not_seen_mark"), "nobody looking fired no event");
+        looker.setRotation(Vector3f(0.0f, 0.0f, 0.0f));
+        for (int tick = 0; tick < 5; ++tick)
+            sensor.tick(arena.mOwner, cow);
+        expectDwell(5);
+        require(!cow.hasComponentGroup("seen_mark"), "a look shorter than the minimum dwell fired the event");
 
         Level destination("looked-at-target-event", 1);
         destination.setWorldId(arena.mLevel.getWorldId());
         auto &targeting = arena.mOwner.getEventBus().before().mActorTarget;
         const uint32_t subscription = targeting.subscribe([&](ActorTargetBeforeEvent &) { cow.moveToLevel(destination); });
-        ServerTickProbe::advance(arena.mOwner, 2);
         sensor.tick(arena.mOwner, cow);
         targeting.unsubscribe(subscription);
-        expectDwell(6);
-        require(cow.getLevelEntity().registry() == &destination.getActorRegistry() && state().mStopped
+        expectDwell(0);
+        require(cow.getLevelEntity().registry() == &destination.getActorRegistry() && state().mCooldown == 2
                         && cow.getTarget(arena.mOwner) == &looker && cow.hasComponentGroup("seen_mark"),
-                "targeting after the dwell threshold lost the stopped state or looked-at event during transfer");
+                "targeting after the dwell threshold lost the cooldown or the looked-at event during transfer");
 
-        looker.setRotation(Vector3f(0.0f, 180.0f, 0.0f));
-        ServerTickProbe::advance(arena.mOwner, 2);
-        sensor.tick(arena.mOwner, cow);
-        expectDwell(6);
+        for (int tick = 0; tick < 4; ++tick)
+            sensor.tick(arena.mOwner, cow);
+        expectDwell(0);
 
-        looker.setRotation(Vector3f(0.0f, 0.0f, 0.0f));
         cow.clearTarget();
         cow.addComponentGroup("replacement");
         sensor.tick(arena.mOwner, cow);
-        expectDwell(2);
-        require(!state().mStopped && state().mNextScanTick == arena.mOwner.getCurrentTick() + 2,
-                "a replacement sensor kept the previous stop flag or cooldown");
-        for (int scan = 0; scan < 2; ++scan) {
-            ServerTickProbe::advance(arena.mOwner, 2);
+        expectDwell(1);
+        for (int tick = 0; tick < 5; ++tick)
             sensor.tick(arena.mOwner, cow);
-        }
-        expectDwell(6);
-        require(cow.getTarget(arena.mOwner) == nullptr, "the never-target sensor selected a player");
+        expectDwell(0);
+        require(state().mCooldown == 2 && cow.getTarget(arena.mOwner) == nullptr,
+                "the never-target sensor selected a player or did not cool down");
 
         cow.removeComponentGroup("replacement");
         cow.removeComponentGroup("sensing");
@@ -515,7 +552,77 @@ namespace {
                 "removing the effective sensor kept its dwell state");
         cow.addComponentGroup("sensing");
         sensor.tick(arena.mOwner, cow);
-        expectDwell(2);
+        expectDwell(1);
+    }
+
+    void despawnFollowsTheDefinition() {
+        Arena arena;
+        const Vector3f origin(0.5f, 100.0f, 0.5f);
+        const NetworkIdentifier id("despawn-player", 720);
+        auto &player = arena.mOwner.getPlayers().try_emplace(id, id, 720).first->second;
+        player.moveToLevel(arena.mLevel);
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.setGameType((int32_t) GameType::Survival);
+        const auto wait = [&](CowActor &cow, float distance, int32_t ticks) {
+            player.setPosition(Vector3f(origin.x + distance, origin.y, origin.z));
+            for (int32_t tick = 0; tick < ticks && !cow.isExpired(); ++tick) {
+                cow.setPosition(origin);
+                arena.advance(cow, 1);
+            }
+            return cow.isExpired();
+        };
+
+        CowActor idle(501, "test:despawn");
+        idle.moveToLevel(arena.mLevel);
+        idle.setPersistent(false);
+        require(!wait(idle, 5.0f, 40) && idle.getInactivityTicks() == 0, "a mob near a player went or grew idle");
+        require(!wait(idle, 15.0f, 19), "a mob went before its inactivity timer");
+        require(wait(idle, 15.0f, 1), "an idle mob away from the player stayed");
+
+        CowActor distant(502, "test:despawn");
+        distant.moveToLevel(arena.mLevel);
+        require(!wait(distant, 25.0f, 30), "a persistent mob went");
+        distant.setPersistent(false);
+        require(wait(distant, 25.0f, 1), "a mob past the maximum distance stayed");
+
+        // the filters alone decide, a persistent mob included
+        CowActor filtered(503, "test:despawn");
+        filtered.moveToLevel(arena.mLevel);
+        filtered.addComponentGroup("filtered");
+        require(!wait(filtered, 5.0f, 30), "a mob went against its filters");
+        require(wait(filtered, 11.0f, 1), "a mob whose filters hold stayed");
+    }
+
+    void driesOutAndFeelsBlocks() {
+        Arena arena;
+        const Vector3f origin(0.5f, 100.0f, 0.5f);
+        CowActor cow(501, "test:on_land");
+        cow.getAttributes() = ActorAttributes::createActorDefaults();
+        cow.applyDefaults(arena.mOwner.getProperties().getDifficulty());
+        cow.moveToLevel(arena.mLevel);
+        const auto wait = [&](int32_t ticks) {
+            for (int32_t tick = 0; tick < ticks; ++tick) {
+                cow.setPosition(origin);
+                arena.advance(cow, 1);
+            }
+        };
+        wait(4);
+        require(!cow.hasComponentGroup("dried_mark"), "the mob dried out before its time");
+        wait(1);
+        require(cow.hasComponentGroup("dried_mark"), "the mob did not dry out");
+        cow.onWaterSplashed(arena.mOwner);
+        require(!cow.hasComponentGroup("dried_mark"), "a splash of water did not help the mob");
+        wait(2);
+        require(cow.hasComponentGroup("dried_mark"), "the mob did not dry out again after the splash");
+
+        arena.mLevel.setBlockState(0, 100, 0, BlockState("minecraft:web"));
+        wait(1);
+        require(cow.hasComponentGroup("web_mark"), "entering the block fired no event");
+        arena.mLevel.setBlockState(0, 100, 0, BlockState("minecraft:water"));
+        wait(1);
+        require(!cow.hasComponentGroup("web_mark"), "leaving the block fired no event");
+        require(cow.hasComponentGroup("stopped_mark"), "water did not stop the timer");
     }
 
     void effectAuraDeadlineFollowsTheActor() {
@@ -668,6 +775,8 @@ int main() {
         transferAndOrder();
         sensorTransferAndOrder();
         lookedAtDwellFollowsTheActor();
+        despawnFollowsTheDefinition();
+        driesOutAndFeelsBlocks();
         effectAuraDeadlineFollowsTheActor();
         cooldownTransferAndGroupReplacement();
         cooldownDefaultsAndPhaseOrder();

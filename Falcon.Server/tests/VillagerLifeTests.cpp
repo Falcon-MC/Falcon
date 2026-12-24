@@ -126,7 +126,7 @@ namespace {
     void childrenPlay(Arena &arena) {
         MobActor &adult = arena.villager(Vector3f(6.5f, 64.0f, -6.5f), "adult");
         MobActor &child = arena.villager(Vector3f(7.5f, 64.0f, -6.5f), "baby");
-        arena.villager(Vector3f(9.5f, 64.0f, -6.5f), "baby");
+        MobActor &friendly = arena.villager(Vector3f(9.5f, 64.0f, -6.5f), "baby");
         PlayGoal::Settings settings;
         settings.mSpeed = 0.3f;
         settings.mFollowDistance = 2.0f;
@@ -143,10 +143,16 @@ namespace {
         goal.start(arena.mOwner, child);
         goal.tick(arena.mOwner, child);
         require(!child.getNavigation().isDone(), "the child did not chase its friend");
+        require(child.isChasingDuringPlay(), "the child did not say it chases");
+        PlayGoal chased(settings);
+        chased.start(arena.mOwner, friendly);
+        require(!friendly.isChasingDuringPlay(), "a child chased the one that runs after it");
+        chased.stop(arena.mOwner, friendly);
         for (int32_t tick = 1; tick < 40; ++tick)
             goal.tick(arena.mOwner, child);
         require(!goal.canContinueToUse(arena.mOwner, child), "the play outlasted its duration");
         goal.stop(arena.mOwner, child);
+        require(!child.isChasingDuringPlay(), "the child went on chasing after its play");
     }
 }
 

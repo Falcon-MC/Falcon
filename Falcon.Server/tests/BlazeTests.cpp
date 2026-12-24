@@ -3,6 +3,7 @@
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Projectile/ProjectileActor.h"
+#include "World/Actor/Projectile/ProjectileHitSystem.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
@@ -117,14 +118,19 @@ namespace {
         Arena arena(DimensionType::Nether);
         MobActor &blaze = arena.spawn("minecraft:blaze", Vector3f(0.5f, 64.0f, 0.5f), "minecraft:entity_spawned");
         MobActor &skeleton = arena.spawn("minecraft:wither_skeleton", Vector3f(4.5f, 64.0f, 0.5f), "minecraft:entity_spawned");
-        auto *ball = dynamic_cast<SnowballActor *>(
-                arena.mOwner.spawnActor(arena.mLevel, "minecraft:snowball", Vector3f(0.5f, 65.0f, 1.5f)));
+        ServerActor *ball = arena.mOwner.spawnActor(arena.mLevel, "minecraft:snowball", Vector3f(0.5f, 65.0f, 1.5f));
         require(ball != nullptr, "no snowball");
+        const auto strike = [&](MobActor &target) {
+            ProjectileHit hit;
+            hit.mPosition = target.getPosition();
+            hit.mTarget = &target;
+            ProjectileHitSystem::strike(arena.mOwner, *ball, hit);
+        };
         const float blazeBefore = blaze.getHealth();
-        ball->onHitActor(arena.mOwner, blaze.getPosition(), blaze);
+        strike(blaze);
         require(blazeBefore - blaze.getHealth() == 3.0f, "a snowball did not deal 3 to the blaze");
         const float skeletonBefore = skeleton.getHealth();
-        ball->onHitActor(arena.mOwner, skeleton.getPosition(), skeleton);
+        strike(skeleton);
         require(skeleton.getHealth() == skeletonBefore, "a snowball hurt a mob other than a blaze");
     }
 }

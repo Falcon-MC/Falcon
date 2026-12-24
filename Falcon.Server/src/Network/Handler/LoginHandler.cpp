@@ -777,8 +777,9 @@ void LoginHandler::sendStartGame(ServerNetworkHandler &owner, ServerPlayer &play
     startGame.mDifficulty = (int32_t) owner.getProperties().getDifficulty();
     startGame.mDefaultSpawn = world.getSpawnPosition();
     startGame.mCommandsEnabled = owner.getProperties().getAllowCheats();
-    // a world without commands keeps its achievements: the client then reports them to Xbox Live itself
-    startGame.mAchievementsDisabled = owner.getProperties().getAllowCheats();
+    // a world without commands keeps its achievements: the client then reports them to Xbox Live itself;
+    // a world opened in creative hides them too
+    startGame.mAchievementsDisabled = owner.getProperties().getAllowCheats() || world.hasBeenLoadedInCreative();
     const auto *offer = player.getResourcePackOffer();
     startGame.mTexturePacksRequired = offer != nullptr ? offer->mRequired : owner.getProperties().getTexturePackRequired();
     startGame.mDefaultPlayerPermission = owner.getProperties().getDefaultPlayerPermissionLevel();
@@ -934,7 +935,7 @@ PlayerAbilityData LoginHandler::buildAbilities(ServerNetworkHandler &owner, cons
     data.mUniqueActorId = player.getUniqueId();
     data.mPlayerPermission = (uint8_t) (player.isOp() ? PlayerPermission::Operator
                                                       : owner.getProperties().getDefaultPlayerPermissionLevel());
-    data.mCommandPermission = (uint8_t) (player.isOp() ? CommandPermission::GameDirectors : CommandPermission::Any);
+    data.mCommandPermission = (uint8_t) player.getOpLevel();
     data.mAbilityLayers.push_back(layer);
     return data;
 }
@@ -1684,8 +1685,11 @@ void LoginHandler::sendAvailableCommands(ServerNetworkHandler &owner, ServerPlay
     AvailableCommandsPacket availableCommands;
 
     for (Command *command: owner.getCommands().getCommands()) {
-        const auto group = owner.getPluginManager().getPermissions().commandPermission(player, *command);
-        if (!group.value_or(player.getCommandPermission() >= command->getRequiredPermission()))
+        auto &permissions = owner.getPluginManager().getPermissions();
+        const auto group = permissions.commandPermission(player, *command);
+        const CommandPermission effective =
+                std::max(player.getCommandPermission(), permissions.groupLevelGrant(player));
+        if (!group.value_or(effective >= command->getRequiredPermission()))
             continue;
 
         CommandData data;

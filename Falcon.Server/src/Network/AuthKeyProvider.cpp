@@ -21,6 +21,7 @@
 #endif
 
 #include "Core/Debug/BedrockLog.h"
+#include "Core/Threading/ThreadName.h"
 #include "Core/Net/HttpsClient.h"
 #include "Network/ConnectionRequest.h"
 
@@ -324,6 +325,7 @@ bool AuthKeyProvider::_fetch(std::map<std::string, EVP_PKEY *> &outKeys, std::st
 }
 
 void AuthKeyProvider::_worker() {
+    falcon::setCurrentThreadName("Falcon-Auth");
     for (;;) {
         std::unique_lock<std::mutex> guard(mMutex);
 

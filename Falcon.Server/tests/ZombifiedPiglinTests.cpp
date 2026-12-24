@@ -88,7 +88,8 @@ namespace {
         return arena.spawn("minecraft:zombie_pigman", position, "spawn_adult");
     }
 
-    // a blow angers the whole group in the box grown by broadcast_range 20, busy or not; each angered one passes it on
+    // a blow angers the group in the box grown by broadcast_range 20, but one already after something; each angered one
+    // passes it on
     void groupAnger() {
         Arena arena(DimensionType::Nether);
         ServerPlayer &player = arena.player(1, Vector3f(0.5f, 64.0f, 0.5f));
@@ -110,7 +111,7 @@ namespace {
                 "the hurt zombified piglin is not angry at the player");
         require(near.getTarget(arena.mOwner) == &player, "a zombified piglin 19 blocks off stayed calm");
         require(corner.getTarget(arena.mOwner) == &player, "the box corner 19 blocks off on both axes stayed calm");
-        require(busy.getTarget(arena.mOwner) == &player, "a zombified piglin chasing a pig kept the pig");
+        require(busy.getTarget(arena.mOwner) == &pig, "a zombified piglin chasing a pig left the pig");
         require(far.getTarget(arena.mOwner) == nullptr, "a zombified piglin 24 blocks off was angered");
 
         // the anger is a component group: it survives a reload

@@ -110,11 +110,9 @@ namespace {
         Arena arena;
         arena.mLevel.setBlockState(5, 100, 0, BlockState("minecraft:stone"));
         ServerActor &pig = arena.spawn("minecraft:pig", Vector3f(3.0f, 100.0f, 0.5f));
-        auto *charge = dynamic_cast<WindChargeActor *>(
-                &arena.spawn("minecraft:wind_charge_projectile", Vector3f(4.6f, 100.5f, 0.5f)));
-        require(charge != nullptr, "the wind charge is not a WindChargeActor");
-        charge->setMotion(Vector3f(1.5f, 0.0f, 0.0f));
-        charge->setProjectile(true);
+        ServerActor &charge = arena.spawn("minecraft:wind_charge_projectile", Vector3f(4.6f, 100.5f, 0.5f));
+        charge.setMotion(Vector3f(1.5f, 0.0f, 0.0f));
+        charge.setProjectile(true);
         arena.mOwner.tickActors();
         require(pig.getMotion().x < 0.0f, "a charge striking a wall did not push the pig beside it");
     }

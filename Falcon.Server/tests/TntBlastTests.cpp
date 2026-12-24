@@ -3,8 +3,10 @@
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/Packets/LevelEventPacket.h"
 #include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Misc/PrimedTntActor.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Level/Block/BlockState.h"
 #include "World/Level/Block/TntBlock.h"
@@ -132,8 +134,35 @@ namespace {
             for (int32_t z = -1; z <= 1; z++)
                 level.setBlockState(x, (int32_t) FLOOR + 1, z + 4, BlockState("minecraft:dirt"));
         }
+        // the explosion has its own effects: a player near it is not sent those of each block
+        const NetworkIdentifier viewerId("viewer", 1);
+        ServerPlayer &viewer = owner.getPlayers().try_emplace(viewerId, viewerId, 1).first->second;
+        viewer.moveToLevel(level);
+        viewer.setPosition(Vector3f(8.5f, FLOOR + 40.0f, 8.5f));
+        viewer.setLoginState(ServerPlayer::LoginState::Spawned);
+        viewer.rememberSentChunk(0);
+        int32_t brokenBlockEffects = 0;
+        owner.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &, std::string &bytes) {
+            ReadOnlyBinaryStream header(bytes);
+            unsigned char sender = 0, recipient = 0;
+            if (Packet::peekId(header, sender, recipient) != MinecraftPacketIds::LevelEvent)
+                return false;
+            ReadOnlyBinaryStream body(bytes);
+            LevelEventPacket packet;
+            packet.readHeader(body);
+            packet.read(body, owner.getCodecContext());
+            brokenBlockEffects += packet.mEventId == LevelEventPacket::Event::ParticleDestroy ? 1 : 0;
+            return false;
+        });
         Explosion breaking(owner, level, Vector3f(0.5f, FLOOR + 1.5f, 2.5f), SIZE, nullptr, true);
         require(breaking.explode(), "the breaking explosion did not run");
+        require(brokenBlockEffects == 0, "an explosion sent the effects of a block broken by hand");
+        BlockActionHandler::destroyBlock(owner, level, Vector3i(2, (int32_t) FLOOR - 1, 2),
+                                         level.getBlockState(2, (int32_t) FLOOR - 1, 2), false, ItemStack::air());
+        require(brokenBlockEffects == 1, "a broken block has no effects left");
+        level.setBlockState(2, (int32_t) FLOOR - 1, 2, BlockState("minecraft:obsidian"));
+        owner.getNetworkHandler().setOutboundFilter(nullptr);
+        owner.getPlayers().erase(viewerId);
         require(level.getBlockState(0, (int32_t) FLOOR + 1, 4).mName == "minecraft:air", "the dirt survived");
         require(level.getBlockState(0, (int32_t) FLOOR - 1, 2).mName == "minecraft:obsidian", "the obsidian broke");
 

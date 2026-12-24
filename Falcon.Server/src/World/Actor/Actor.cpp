@@ -20,7 +20,7 @@
 #include "World/Actor/Component/VehicleComponent.h"
 #include "World/Actor/Mob/Component/PostMoveMobAiRequestComponent.h"
 #include "World/Actor/Movement/ActorMovementTickNeededComponent.h"
-#include "World/Actor/Movement/BoatMovementInputComponent.h"
+#include "World/Actor/Component/VehicleInputIntentComponent.h"
 #include "World/Actor/Component/PushActorsRequestComponent.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/ServerActor.h"
@@ -264,6 +264,7 @@ template bool Actor::hasKind<ThrownTridentFlagComponent>() const;
 template bool Actor::hasKind<FireworksRocketFlagComponent>() const;
 template bool Actor::hasKind<MinecartFlagComponent>() const;
 template bool Actor::hasKind<BoatFlagComponent>() const;
+template bool Actor::hasKind<BreaksFallingBlocksFlagComponent>() const;
 template void Actor::_addKind<PlayerComponent>();
 template void Actor::_addKind<ItemActorFlagComponent>();
 template void Actor::_addKind<MobFlagComponent>();
@@ -274,6 +275,7 @@ template void Actor::_addKind<ThrownTridentFlagComponent>();
 template void Actor::_addKind<FireworksRocketFlagComponent>();
 template void Actor::_addKind<MinecartFlagComponent>();
 template void Actor::_addKind<BoatFlagComponent>();
+template void Actor::_addKind<BreaksFallingBlocksFlagComponent>();
 
 entt::handle Actor::_entity() const {
     return entt::handle(*mRegistry, mEntity);
@@ -306,8 +308,8 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
         destination.emplace<ActorUniqueIDComponent>(entity, *mUniqueIdComponent);
         copyKinds<PlayerComponent, ItemActorFlagComponent, MobFlagComponent, PaintingFlagComponent,
                   ExperienceOrbFlagComponent, ProjectileFlagComponent, ThrownTridentFlagComponent,
-                  FireworksRocketFlagComponent, MinecartFlagComponent, BoatFlagComponent>(source, mEntity, destination,
-                                                                                         entity);
+                  FireworksRocketFlagComponent, MinecartFlagComponent, BoatFlagComponent,
+                  BreaksFallingBlocksFlagComponent>(source, mEntity, destination, entity);
         copyComponent<ActorLimitedLifetimeComponent>(source, mEntity, destination, entity);
         copyComponent<DeathTickingComponent>(source, mEntity, destination, entity);
         copyComponent<PassengerComponent>(source, mEntity, destination, entity);
@@ -380,7 +382,7 @@ void Actor::setDimension(DimensionType dimension) {
 void Actor::_changeDimension(DimensionType dimension) {
     const entt::handle entity = _entity();
     // requests queued in the old dimension go, as they do when the actor changes registry
-    entity.remove<PostMoveMobAiRequestComponent, PushActorsRequestComponent, BoatMovementInputComponent,
+    entity.remove<PostMoveMobAiRequestComponent, PushActorsRequestComponent, VehicleInputIntentComponent,
                   ActorMovementTickNeededComponent, HasTeleportedFlagComponent, ForceSendMotionPacketComponent>();
     entity.replace<DimensionTypeComponent>(dimension);
 }

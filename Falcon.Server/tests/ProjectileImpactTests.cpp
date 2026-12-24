@@ -7,6 +7,8 @@
 #include "World/Actor/MobEffect.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/Projectile/ProjectileActor.h"
+#include "World/Actor/Projectile/ProjectileHitSystem.h"
+#include "World/Actor/Projectile/ProjectileOnHit.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
@@ -60,7 +62,7 @@ namespace {
         }
     };
 
-    // a thrown projectile only hits from its third tick: held still for two, then sent along +z
+    // held still for two ticks, then sent along +z
     ServerActor &launch(Arena &arena, const char *identifier, const Vector3f &from) {
         ServerActor &projectile = arena.spawn(identifier, from);
         projectile.setProjectile(true);
@@ -121,15 +123,14 @@ namespace {
         require(dealt >= 6.0f, "a ghast fireball's impact dealt less than 6: " + std::to_string(dealt));
 
         ServerActor &fireball = launch(arena, "minecraft:fireball", Vector3f(50.5f, 100.4f, 4.5f));
-        auto *held = dynamic_cast<ThrownProjectileActor *>(&fireball);
-        require(held != nullptr, "the ghast fireball has no hit handling");
-        for (int32_t tick = 0; tick < 20 && !held->isHeldAfterHit(); ++tick)
+        ServerActor *held = &fireball;
+        for (int32_t tick = 0; tick < 20 && !held->getProjectileData().mHeldAfterHit; ++tick)
             arena.mOwner.tickActors();
-        require(held->isHeldAfterHit(), "the ghast fireball did not stop to explode");
+        require(held->getProjectileData().mHeldAfterHit, "the ghast fireball did not stop to explode");
         held->setDimension(DimensionType::Nether);
-        require(!held->getLevelEntity() && held->isHeldAfterHit(), "detach cleared the pending impact");
+        require(!held->getLevelEntity() && held->getProjectileData().mHeldAfterHit, "detach cleared the pending impact");
         held->moveToLevel(level);
-        require(held->isHeldAfterHit(), "reattaching the projectile dropped its pending impact");
+        require(held->getProjectileData().mHeldAfterHit, "reattaching the projectile dropped its pending impact");
         arena.mOwner.tickActors();
         int32_t dirt = 0;
         for (int32_t y = 99; y <= 102; ++y) {
@@ -139,13 +140,20 @@ namespace {
         require(dirt < 12, "the ghast fireball's explosion broke nothing");
     }
 
+    bool strike(Arena &arena, ServerActor &projectile, const Vector3f &position, Actor &target) {
+        ProjectileHit hit;
+        hit.mPosition = position;
+        hit.mTarget = &target;
+        return ProjectileHitSystem::strike(arena.mOwner, projectile, hit);
+    }
+
     // a thrown trident has its own death message, still a projectile hit; an arrow keeps the arrow message
     void tridentDeathMessage(Arena &arena) {
         auto *cow = dynamic_cast<MobActor *>(&arena.spawn("minecraft:cow", Vector3f(80.5f, 100.0f, 6.5f)));
         require(cow != nullptr, "the cow is no mob");
         ServerActor &trident = arena.spawn("minecraft:thrown_trident", Vector3f(80.5f, 100.4f, 5.5f));
         require(dynamic_cast<ThrownTridentActor *>(&trident) != nullptr, "no thrown trident class");
-        arena.mOwner.onArrowProjectileHitTarget(trident, Vector3f(80.5f, 100.4f, 6.2f), *cow);
+        strike(arena, trident, Vector3f(80.5f, 100.4f, 6.2f), *cow);
         require(cow->getLastHurtSource().mDeathMessageKey == "death.attack.trident",
                 "a trident hit gave " + cow->getLastHurtSource().mDeathMessageKey);
         require(cow->getLastHurtSource().mCause == "projectile", "a trident hit lost the projectile cause");
@@ -153,9 +161,72 @@ namespace {
         auto *other = dynamic_cast<MobActor *>(&arena.spawn("minecraft:cow", Vector3f(84.5f, 100.0f, 6.5f)));
         ServerActor &arrow = arena.spawn("minecraft:arrow", Vector3f(84.5f, 100.4f, 5.5f));
         arrow.setMotion(Vector3f(0.0f, 0.0f, 3.0f));
-        arena.mOwner.onArrowProjectileHitTarget(arrow, Vector3f(84.5f, 100.4f, 6.2f), *other);
+        strike(arena, arrow, Vector3f(84.5f, 100.4f, 6.2f), *other);
         require(other->getLastHurtSource().mDeathMessageKey == "death.attack.arrow",
                 "an arrow hit gave " + other->getLastHurtSource().mDeathMessageKey);
+    }
+
+    ServerActor &shoot(Arena &arena, const char *identifier, const Vector3f &from, float speed) {
+        ServerActor &projectile = arena.spawn(identifier, from);
+        projectile.setMotion(Vector3f(0.0f, 0.0f, speed));
+        return projectile;
+    }
+
+    // no tick passes before a projectile can hit
+    void pointBlank(Arena &arena) {
+        for (int32_t y = 99; y <= 102; ++y)
+            arena.mLevel->setBlockState(60, y, 2, BlockState("minecraft:stone"));
+        ServerActor &arrow = shoot(arena, "minecraft:arrow", Vector3f(60.5f, 100.5f, 1.0f), 3.0f);
+        arena.mOwner.tickActors();
+        require(arrow.getProjectileData().mStuck && std::fabs(arrow.getPosition().z - 2.0f) < 0.001f,
+                "an arrow shot a block away from a wall went through it, z " + std::to_string(arrow.getPosition().z));
+    }
+
+    // a level of piercing hurts the actor behind too, then the arrow is used up
+    void piercing(Arena &arena) {
+        ServerActor &near = arena.spawn("minecraft:cow", Vector3f(64.5f, 100.0f, 4.5f));
+        ServerActor &behind = arena.spawn("minecraft:cow", Vector3f(64.5f, 100.0f, 6.5f));
+        const float health = near.getHealth();
+        ServerActor &arrow = shoot(arena, "minecraft:arrow", Vector3f(64.5f, 100.5f, 3.9f), 2.2f);
+        arrow.setPiercing(1);
+        const int64_t id = arrow.getUniqueId();
+        arena.mOwner.tickActors();
+        // the speed of 2.2 times 2, rounded up
+        require(health - near.getHealth() == 5.0f && health - behind.getHealth() == 5.0f,
+                "a piercing arrow dealt " + std::to_string(health - near.getHealth()) + " and "
+                        + std::to_string(health - behind.getHealth()));
+        require(!arena.alive(id), "a piercing arrow outlived its two hits");
+    }
+
+    // 8 whatever its speed, once; the trident stays and drops
+    void tridentDamage(Arena &arena) {
+        ServerActor &cow = arena.spawn("minecraft:cow", Vector3f(68.5f, 100.0f, 4.5f));
+        const float health = cow.getHealth();
+        ServerActor &trident = shoot(arena, "minecraft:thrown_trident", Vector3f(68.5f, 100.5f, 3.9f), 2.5f);
+        const int64_t id = trident.getUniqueId();
+        arena.mOwner.tickActors();
+        require(health - cow.getHealth() == 8.0f, "a trident dealt " + std::to_string(health - cow.getHealth()));
+        require(arena.alive(id), "a trident was used up by its hit");
+        require(std::fabs(trident.getMotion().z) < 0.1f, "a trident flew on through the cow");
+        arena.mOwner.tickActors();
+        require(health - cow.getHealth() == 8.0f, "a trident hurt the cow twice");
+    }
+
+    // an arrow that hurts nobody is thrown back
+    void arrowBounces(Arena &arena) {
+        const Vector3f standing(72.5f, 100.0f, 4.5f);
+        ServerActor &cow = arena.spawn("minecraft:cow", standing);
+        shoot(arena, "minecraft:arrow", Vector3f(72.5f, 100.5f, 3.9f), 1.0f);
+        arena.mOwner.tickActors();
+        const float health = cow.getHealth();
+        cow.setPosition(standing);
+        cow.setMotion(Vector3f());
+        ServerActor &second = shoot(arena, "minecraft:arrow", Vector3f(72.5f, 100.5f, 3.9f), 1.0f);
+        const int64_t id = second.getUniqueId();
+        arena.mOwner.tickActors();
+        require(cow.getHealth() == health, "a second arrow as strong hurt the cow in its window");
+        require(arena.alive(id) && second.getMotion().z < 0.0f, "an arrow that did not hurt was not thrown back");
+        arena.mOwner.removeActor(id);
     }
 
     void llamaSpit(Arena &arena) {
@@ -166,7 +237,7 @@ namespace {
 
     void shulkerBullet(Arena &arena) {
         ServerActor *cow = nullptr;
-        const float dealt = hitCow(arena, "minecraft:shulker_bullet", 30.5f, cow);
+        const float dealt = hitCow(arena, "minecraft:shulker_bullet", 30.5f, cow, 100.9f);
         require(dealt == 4.0f, "a shulker bullet did not deal 4, dealt " + std::to_string(dealt));
         require(cow->hasEffect(MobEffectId::Levitation), "a shulker bullet did not make the cow levitate");
     }
@@ -396,6 +467,10 @@ int main() {
         ghastFireball(arena);
         llamaSpit(arena);
         tridentDeathMessage(arena);
+        pointBlank(arena);
+        piercing(arena);
+        tridentDamage(arena);
+        arrowBounces(arena);
         shulkerBullet(arena);
         breezeWindCharge(arena);
         iceBall(arena);

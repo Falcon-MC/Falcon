@@ -274,6 +274,13 @@ void MobEconomy::_generate(ServerNetworkHandler &owner, MobActor &mob, const std
     mTablePath = path;
 }
 
+bool MobEconomy::hasSupply(const MobActor &mob) const {
+    if (!isTrader(mob))
+        return false;
+    return mOffers == nullptr || std::any_of(mOffers->mOffers.begin(), mOffers->mOffers.end(),
+                                             [](const MerchantOffer &offer) { return !offer.isOutOfStock(); });
+}
+
 void MobEconomy::resupply() {
     if (mHasSavedOffers) {
         mResupplyPending = true;

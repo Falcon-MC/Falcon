@@ -5,12 +5,43 @@
 #include <algorithm>
 #include <fstream>
 
+std::optional<CommandPermission> opLevelFromName(const std::string &name) {
+    if (name == "any")
+        return CommandPermission::Any;
+    if (name == "gamedirectors")
+        return CommandPermission::GameDirectors;
+    if (name == "admin")
+        return CommandPermission::Admin;
+    if (name == "host")
+        return CommandPermission::Host;
+    if (name == "owner")
+        return CommandPermission::Owner;
+    return std::nullopt;
+}
+
+std::optional<std::string> opLevelName(CommandPermission level) {
+    switch (level) {
+        case CommandPermission::Any:
+            return "any";
+        case CommandPermission::GameDirectors:
+            return "gamedirectors";
+        case CommandPermission::Admin:
+            return "admin";
+        case CommandPermission::Host:
+            return "host";
+        case CommandPermission::Owner:
+            return "owner";
+        default:
+            return std::nullopt;
+    }
+}
+
 OpList::OpList(const std::string &path) : mPath(path) {
     reload();
 }
 
 void OpList::reload() {
-    mNames.clear();
+    mEntries.clear();
 
     std::ifstream file(mPath);
     if (!file.is_open())
@@ -26,43 +57,65 @@ void OpList::reload() {
 
         const size_t separator = line.find('\t');
         const std::string name = StringUtil::toLowerCase(line.substr(0, separator));
-        if (!name.empty())
-            mNames[name] = separator == std::string::npos ? std::string() : line.substr(separator + 1);
+        if (name.empty())
+            continue;
+
+        Entry entry;
+        if (separator != std::string::npos) {
+            const size_t levelStart = line.find('\t', separator + 1);
+            entry.mXuid = levelStart == std::string::npos
+                                 ? line.substr(separator + 1)
+                                 : line.substr(separator + 1, levelStart - separator - 1);
+            if (levelStart != std::string::npos) {
+                const CommandPermission parsed = opLevelFromName(StringUtil::toLowerCase(
+                        line.substr(levelStart + 1))).value_or(CommandPermission::GameDirectors);
+                entry.mLevel = parsed;
+            }
+        }
+        mEntries[name] = entry;
     }
 }
 
+CommandPermission OpList::getLevel(const std::string &xuid) const {
+    if (xuid.empty())
+        return CommandPermission::Any;
+
+    const auto found = std::find_if(mEntries.begin(), mEntries.end(),
+                                    [&xuid](const auto &entry) { return entry.second.mXuid == xuid; });
+    return found == mEntries.end() ? CommandPermission::Any : found->second.mLevel;
+}
+
 bool OpList::isOp(const std::string &xuid) const {
-    return !xuid.empty() && std::any_of(mNames.begin(), mNames.end(),
-                                      [&xuid](const auto &entry) { return entry.second == xuid; });
+    return getLevel(xuid) != CommandPermission::Any;
 }
 
 std::vector<std::string> OpList::getNames() const {
     std::vector<std::string> names;
-    names.reserve(mNames.size());
+    names.reserve(mEntries.size());
 
-    for (const auto &entry: mNames)
+    for (const auto &entry: mEntries)
         names.push_back(entry.first);
 
     return names;
 }
 
-void OpList::addOp(const std::string &name, const std::string &xuid) {
+void OpList::addOp(const std::string &name, const std::string &xuid, CommandPermission level) {
     if (xuid.empty())
         return;
 
     const std::string lowered = StringUtil::toLowerCase(name);
-    const auto found = mNames.find(lowered);
-    if (found != mNames.end() && found->second == xuid)
+    const auto found = mEntries.find(lowered);
+    if (found != mEntries.end() && found->second.mXuid == xuid && found->second.mLevel == level)
         return;
 
-    mNames[lowered] = xuid;
+    mEntries[lowered] = {xuid, level};
     _save();
 }
 
 void OpList::removeOp(const std::string &name, const std::string &xuid) {
     const std::string lowered = StringUtil::toLowerCase(name);
-    if (std::erase_if(mNames, [&](const auto &entry) {
-            return xuid.empty() ? entry.first == lowered : entry.second == xuid;
+    if (std::erase_if(mEntries, [&](const auto &entry) {
+            return xuid.empty() ? entry.first == lowered : entry.second.mXuid == xuid;
         }) != 0)
         _save();
 }
@@ -72,10 +125,16 @@ void OpList::_save() const {
     if (!file.is_open())
         return;
 
-    for (const auto &entry: mNames) {
+    for (const auto &entry: mEntries) {
         file << entry.first;
-        if (!entry.second.empty())
-            file << '\t' << entry.second;
+        const std::optional<std::string> level = opLevelName(entry.second.mLevel);
+        // gamedirectors is the file default: keep the historical two-column lines when it holds
+        const bool ranked = level && entry.second.mLevel != CommandPermission::GameDirectors;
+        // the rank is the third column: the xuid keeps its own, even empty
+        if (ranked || !entry.second.mXuid.empty())
+            file << '\t' << entry.second.mXuid;
+        if (ranked)
+            file << '\t' << *level;
         file << "\n";
     }
 }
