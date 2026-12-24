@@ -803,7 +803,7 @@ Nothing in Falcon yet:
   - `BucketableComponent`: flag: a bucket catches the mob [C]. `MobBucket` lists the six mobs and their buckets. Not needed: an empty flag, `MobActor::_tryBucket` asks `MobBucket`.
   - `CanJoinRaidComponent`: can join a raid [N]. To create.
   - `CanSeeInvisibleFlagComponent`: flag: sees invisible actors [N]. To create.
-  - `DanceComponent`: dancing to a jukebox [N]. To create.
+  - `DanceComponent`: the range a parrot (3.46) or an allay (10) hears a jukebox from, and the jukebox it dances to [C]. a constant of the two classes, `MobDance` looks for a playing jukebox. Not needed: the dance itself is an actor flag.
   - `DryingOutTimerComponent`: `minecraft:drying_out_timer` [J]. To create.
   - `ExecuteEventOnBlockRequestComponent`: per tick: run a block's event; removed at the end of the tick [C]. To create.
   - `FireEventCaravanChangedRequestComponent`: request: caravan changed event [N]. To create.
@@ -811,7 +811,7 @@ Nothing in Falcon yet:
   - `GeneticsComponent`: `minecraft:genetics`: a main and a hidden allele per gene [C]. `GeneticsComponent` (`mGenes`). Same name.
   - `GiveableComponent`: `minecraft:giveable`: per trigger, the tick it takes an item again [C]. `GiveableComponent` (`mNextGives`). Same name.
   - `GroupSizeComponent`: `minecraft:group_size` [J]. To create.
-  - `GrowsCropComponent`: `minecraft:grows_crop` [J]. To create.
+  - `GrowsCropComponent`: `minecraft:grows_crop`: the charges left and the plant grown last [C]. `GrowsCropComponent` (`mCharges`, `mChance`, `mLastCrop`), present while the component is active. Same name; cave vines are not grown yet.
   - `HideComponent`: hiding (villagers at a raid) [N]. To create.
   - `InsideBlockNotifierComponent`: `minecraft:inside_block_notifier` [J]. To create.
   - `InsomniaComponent`: `minecraft:insomnia` [J]. To create.
@@ -820,10 +820,10 @@ Nothing in Falcon yet:
   - `JoinRaidQueuedFlagComponent`: flag: queued to join a raid [N]. To create.
   - `ManagedWanderingTraderComponent`: flag: the trader the schedule sent [C]. `WanderingTraderSchedule` keeps the unique id of its trader. Not needed: the game only adds it, nothing reads it.
   - `MingleComponent`: villagers mingling [N]. To create.
-  - `OfferFlowerTickComponent`: iron golem flower offering [N]. To create.
+  - `OfferFlowerTickComponent`: the ticks a golem has held a flower out, present only then: the mob that takes the flower removes it [C]. `OfferFlowerTickComponent` (`mTicks`). Same name.
   - `OnUseItemComponent`: reacts to an item used on it [N]. To create.
   - `PeekComponent`: `minecraft:peek` [J]. To create.
-  - `PersistSitComponent`: keeps sitting [N]. To create.
+  - `PersistSitComponent`: flag: the mob goes on sitting once loaded [C]. `continue_sitting_on_reload` is read in the definition by `MobActor::saveNbt` and `loadNbt`. Not needed: an empty flag of the definition.
   - `PreferredPathComponent`: `minecraft:preferred_path` [J]. To create.
   - `ResetTargetRequestComponent`: per tick: drop the target; removed at the end of the tick [C]. To create.
   - `RollCounterComponent`: roll counter (panda) [N]. To create.

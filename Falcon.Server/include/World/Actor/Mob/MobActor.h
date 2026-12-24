@@ -34,6 +34,7 @@
 #include "World/Actor/Component/LookedAtComponent.h"
 #include "World/Actor/Component/AgeableComponent.h"
 #include "World/Actor/Component/BreedableComponent.h"
+#include "World/Actor/Component/GrowsCropComponent.h"
 #include "World/Actor/Component/InteractComponent.h"
 #include "World/Actor/Component/MountTamingComponent.h"
 #include "World/Actor/Component/SitComponent.h"
@@ -963,6 +964,10 @@ private:
 
     void _tickGrowth(ServerNetworkHandler &owner);
 
+    void _syncGrowsCrop();
+
+    void _tickGrowsCrop(ServerNetworkHandler &owner);
+
     void _tickSensors(ServerNetworkHandler &owner);
 
     void _tickEntitySensor(ServerNetworkHandler &owner);
@@ -1124,6 +1129,8 @@ private:
     BreedableComponent *mBreedableComponent = nullptr;
     AgeableComponent *mAgeableComponent = nullptr;
     InteractComponent *mInteract = nullptr;
+    // only while minecraft:grows_crop is active
+    GrowsCropComponent *mGrowsCrop = nullptr;
     SitComponent *mSitComponent = nullptr;
     MountTamingComponent *mMountTamingComponent = nullptr;
     // the game sends the owner as synched actor data, with no component

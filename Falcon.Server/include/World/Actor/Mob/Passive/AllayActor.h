@@ -37,7 +37,6 @@ public:
     }
 
 private:
-    bool _hearsJukebox(Level &level) const;
     bool _isInFavoriteLevel() const;
 
     void handleGameEvent(Level &level, const GameEvent &event, const GameEventContext &context) override;

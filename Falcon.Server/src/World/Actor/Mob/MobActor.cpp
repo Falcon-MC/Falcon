@@ -34,6 +34,7 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/Block.h"
 #include "World/Level/Block/BlockState.h"
+#include "World/Level/Block/CropBlock.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Block/Systems/CopperSystem.h"
 #include "World/Level/Block/Systems/LiquidBlocksFetch.h"
@@ -89,6 +90,9 @@ namespace {
     const char *const FOOD_PARTICLE = "food";
     // the level event that shows the particle its data names
     const int32_t PARTICLE_EVENT = 2009;
+    const int32_t CROP_GROWTH_EVENT = 2005;
+    const char *const GROWS_CROP_COMPONENT = "minecraft:grows_crop";
+    const float DEFAULT_GROWS_CROP_CHARGES = 10.0f;
     const int32_t PAUSE_GROWTH_PARTICLE = 99;
     const int32_t RESET_GROWTH_PARTICLE = 100;
     const int32_t DYE_EVENT = 1065;
@@ -634,6 +638,47 @@ void MobActor::_tickLifecycle(ServerNetworkHandler &owner) {
         _syncOwner(owner);
 
     _tickGrowth(owner);
+    if (mGrowsCrop != nullptr && mGrowsCrop->mCharges > 0)
+        _tickGrowsCrop(owner);
+}
+
+void MobActor::_syncGrowsCrop() {
+    const json::Value *component = getComponent(GROWS_CROP_COMPONENT);
+    if (component == nullptr) {
+        if (mGrowsCrop != nullptr)
+            _entity().remove<GrowsCropComponent>();
+        mGrowsCrop = nullptr;
+    } else if (mGrowsCrop == nullptr) {
+        mGrowsCrop = &_entity().emplace<GrowsCropComponent>();
+        mGrowsCrop->mCharges = (int32_t) numberIn(component, "charges", DEFAULT_GROWS_CROP_CHARGES);
+        mGrowsCrop->mChance = numberIn(component, "chance", 0.0f);
+    }
+}
+
+// a bee full of pollen grows the plant at its feet or the one below by a stage
+void MobActor::_tickGrowsCrop(ServerNetworkHandler &owner) {
+    const Vector3f &feet = getPosition();
+    const Vector3i block((int32_t) std::floor(feet.x), (int32_t) std::floor(feet.y), (int32_t) std::floor(feet.z));
+    Level &level = owner.getLevelFor(*this);
+    for (int32_t depth = 0; depth < 2; ++depth) {
+        const Vector3i position(block.x, block.y - depth, block.z);
+        const BlockState *found = mGrowsCrop->mLastCrop == position
+                                          ? nullptr
+                                          : level.peekBlockPtr(position.x, position.y, position.z);
+        const auto *crop = found == nullptr ? nullptr : dynamic_cast<const CropBlock *>(VanillaBlocks::fromState(*found));
+        if (crop == nullptr)
+            continue;
+
+        const BlockState state = *found;
+        if (std::uniform_real_distribution<float>(0.0f, 1.0f)(lifecycleRandom()) > mGrowsCrop->mChance
+            || !crop->growBy(level, position, state, 1, nullptr))
+            return;
+        owner.broadcastLevelEvent(level, CROP_GROWTH_EVENT,
+                                  Vector3f((float) position.x, (float) position.y, (float) position.z), 0);
+        mGrowsCrop->mLastCrop = position;
+        --mGrowsCrop->mCharges;
+        return;
+    }
 }
 
 void MobActor::_tickLove(ServerNetworkHandler &owner) {
@@ -1201,6 +1246,8 @@ void MobActor::_copyComponentsTo(entt::handle destination) const {
     destination.emplace<BreedableComponent>(*mBreedableComponent);
     destination.emplace<AgeableComponent>(*mAgeableComponent);
     destination.emplace<InteractComponent>(*mInteract);
+    if (mGrowsCrop != nullptr)
+        destination.emplace<GrowsCropComponent>(*mGrowsCrop);
     if (const auto *bribe = source.try_get<BribeableComponent>())
         destination.emplace<BribeableComponent>(*bribe);
     if (const auto *giveable = source.try_get<GiveableComponent>())
@@ -1262,6 +1309,7 @@ void MobActor::_bindComponents() noexcept {
     mBreedableComponent = &entity.get<BreedableComponent>();
     mAgeableComponent = &entity.get<AgeableComponent>();
     mInteract = &entity.get<InteractComponent>();
+    mGrowsCrop = entity.try_get<GrowsCropComponent>();
     mSitComponent = &entity.get<SitComponent>();
     mMountTamingComponent = &entity.get<MountTamingComponent>();
     mBreathing = &entity.get<BreathableComponent>();
@@ -3129,6 +3177,7 @@ void MobActor::_syncBody(ServerNetworkHandler &owner) {
     mBodyGroups = groups;
     mBodySynced = true;
 
+    _syncGrowsCrop();
     _setFlag(owner, ActorFlag::Baby, getComponent("minecraft:is_baby") != nullptr);
     _setFlag(owner, ActorFlag::Sheared, getComponent("minecraft:is_sheared") != nullptr);
     _setFlag(owner, ActorFlag::BodyRotationBlocked, getComponent(BODY_ROTATION_BLOCKED_COMPONENT) != nullptr);
