@@ -56,11 +56,12 @@ World *ServerNetworkHandler::loadWorld(const std::string &name, bool create, int
     if (!WorldManager::isValidName(name))
         return nullptr;
 
-    if (!create && !WorldManager::exists(name))
+    const std::string stored = WorldManager::findOnDisk(name);
+    if (!create && stored.empty())
         return nullptr;
 
     try {
-        return &_openWorld(name, seed);
+        return &_openWorld(stored.empty() ? name : stored, seed);
     } catch (const std::exception &exception) {
         LOG_ERROR(LogAreaID::Server, "Could not load world %s: %s", name.c_str(), exception.what());
         return nullptr;
