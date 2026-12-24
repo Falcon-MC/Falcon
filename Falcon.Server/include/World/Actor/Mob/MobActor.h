@@ -582,6 +582,10 @@ public:
         return true;
     }
 
+    bool hasTarget() const {
+        return mTargetRuntimeId != 0;
+    }
+
     Actor *getTarget(ServerNetworkHandler &owner) const;
 
     bool canTarget(const Actor &actor) const;

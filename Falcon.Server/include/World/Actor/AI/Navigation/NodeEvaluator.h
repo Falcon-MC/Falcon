@@ -156,7 +156,9 @@ private:
     bool mInWater = false;
     bool mAvoidsWater = false;
     bool mFireImmune = false;
-    bool mStandsOnMagma = false;
+    bool mCrossesFire = false;
+    // on magma or a lit campfire already: more of them does not hold the mob back
+    bool mStandsOnHot = false;
     bool mBreaksBlocks = false;
     // bees and allays squeeze out of the blocks they rest on
     bool mSqueezesOut = false;
