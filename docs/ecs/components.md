@@ -702,7 +702,7 @@ Matches Falcon state:
 | `ShareableComponent` | ai | `minecraft:shareables` [J] | `MobShareables` (stateless, reads the definition) | to create |
 | `SitComponent` | ai | `minecraft:sittable` [J] | `MobTamingStateComponent::mSitting` | split from `MobTamingStateComponent` |
 | `SneezeComponent` | ai | panda sneeze [N] | `SneezeGoal` | to create |
-| `SpawnActorComponent` | ai | `minecraft:spawn_entity` [J] | `MobEntitySpawnerComponent` (`MobEntitySpawner`) | rename from `MobEntitySpawnerComponent` |
+| `SpawnActorComponent` | ai | `minecraft:spawn_entity`: per entry, the ticks before the next spawn and whether a single use is spent [C] | `SpawnActorComponent` (`MobEntitySpawner`, shared as a spawn can move the mob to another world) | same name |
 | `SphericalLookControlComponent` | ai | `minecraft:spherical_look_control` [J], a beta component no vanilla mob has: turns the head along one arc | none: not read from packs | to create |
 | `SuspectTrackingComponent` | ai | warden suspects [N] | `MobActor::mSuspectPosition`, `mSuspectTick` | to create |
 | `TameableComponent` | ai | `minecraft:tameable`: the chance and the items, copied from the definition [C] | read in the definition by `MobActor::_tryTame`; the owner is synched actor data | not needed: it holds nothing that changes |

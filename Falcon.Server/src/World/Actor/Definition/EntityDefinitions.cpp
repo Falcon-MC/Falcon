@@ -362,6 +362,8 @@ namespace {
             if (const auto *count = data.get("num_to_spawn"))
                 entry.mCount = std::max(1, count->integer(1));
             entry.mSingleUse = boolean(data.get("single_use"), false);
+            entry.mBorn = textOf(data, "spawn_method", "born") == "born";
+            entry.mLeashed = boolean(data.get("should_leash"), false);
             return entry;
         };
 

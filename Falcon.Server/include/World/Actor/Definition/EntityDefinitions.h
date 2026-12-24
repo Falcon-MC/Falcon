@@ -264,6 +264,9 @@ public:
             int32_t mMaximumWait = 0;
             int32_t mCount = 1;
             bool mSingleUse = false;
+            // spawn_method born: the mob gets on what it spawned when it can ride it
+            bool mBorn = true;
+            bool mLeashed = false;
         };
 
         std::vector<Entry> mEntries;

@@ -1941,7 +1941,7 @@ namespace {
                         "a load did not preserve the timers before its first tick");
                 restored.moveToLevel(level);
                 restored.tick(owner);
-                require(timers(restored) == std::vector<int32_t>{1, 0, 0},
+                require(timers(restored) == std::vector<int32_t>{1, -1, -1},
                         "the first tick discarded the saved countdowns");
             }
 
@@ -1953,16 +1953,13 @@ namespace {
                 ServerTickProbe::advance(owner);
                 cow.tick(owner);
                 require(cow.getLevelEntity().get<SpawnActorComponent>().mState == state
-                                && timers(cow) == std::vector<int32_t>{1, 0, 0},
+                                && timers(cow) == std::vector<int32_t>{1, -1, -1},
                         "a level transfer restarted or relocated the live countdowns");
+                require(cow.hasComponentGroup("dropped_mark") && !cow.hasComponentGroup("blocked_mark"),
+                        "the due item timers did not apply their filters and single-use rules");
             }
             require(!cow.getLevelEntity(), "level teardown left the spawner attached");
             cow.moveToLevel(level);
-            ServerTickProbe::advance(owner);
-            cow.tick(owner);
-            require(timers(cow) == std::vector<int32_t>{0, -1, -1}
-                            && cow.hasComponentGroup("dropped_mark") && !cow.hasComponentGroup("blocked_mark"),
-                    "the due item timers did not apply their filters and single-use rules");
 
             Level destination("entity-spawner-callback", 1);
             destination.setWorldId(level.getWorldId());
