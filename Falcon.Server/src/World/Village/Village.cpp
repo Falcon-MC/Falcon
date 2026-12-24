@@ -4,6 +4,7 @@
 #include "World/Actor/ActorClassRegistry.h"
 #include "World/Actor/Movement/MovementPhysics.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Mob/Component/MobEconomy.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/BlockState.h"
 #include "World/Level/Block/BlockSupport.h"
@@ -597,7 +598,8 @@ void Village::_claimJobSite(ServerNetworkHandler &owner, int64_t id) {
         return;
 
     // a villager having traded only takes its preferred profession's job site
-    // TODO: track trades; every villager takes the weighted roll for now
+    const std::string preferred = mob->getEconomy().hasTraded() ? mob->getEconomy().professionFromTable()
+                                                                : std::string();
     PoiQueue &queue = mUnclaimed[(size_t) PoiType::JobSite];
     std::vector<std::shared_ptr<PoiInstance>> candidates;
     uint32_t totalWeight = 0;
@@ -605,6 +607,10 @@ void Village::_claimJobSite(ServerNetworkHandler &owner, int64_t id) {
         std::shared_ptr<PoiInstance> poi = it->lock();
         if (poi == nullptr || isFull(*poi)) {
             it = queue.erase(it);
+            continue;
+        }
+        if (!preferred.empty() && poi->mName != preferred) {
+            ++it;
             continue;
         }
 

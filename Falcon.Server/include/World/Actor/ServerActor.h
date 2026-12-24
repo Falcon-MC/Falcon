@@ -16,6 +16,7 @@
 #include "Protocol/Types/EntityDataMap.h"
 #include "Protocol/Types/ItemStack.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -298,6 +299,27 @@ public:
         return mMovesSent;
     }
 
+    // players holding this actor spawned: kept in phase with their getVisibleActors()
+    const std::vector<ServerPlayer *> &getViewers() const {
+        return mViewers;
+    }
+
+    void addViewer(ServerPlayer *viewer) {
+        if (viewer == nullptr || std::find(mViewers.begin(), mViewers.end(), viewer) != mViewers.end())
+            return;
+        mViewers.push_back(viewer);
+    }
+
+    void removeViewer(const ServerPlayer *viewer) {
+        for (size_t i = 0; i < mViewers.size(); ++i) {
+            if (mViewers[i] == viewer) {
+                mViewers[i] = mViewers.back();
+                mViewers.pop_back();
+                return;
+            }
+        }
+    }
+
     const char *getIdentifier() const override {
         return mDefinitionIdentifier->mIdentifier.c_str();
     }
@@ -537,6 +559,7 @@ private:
     Vector3f mSyncedRotation;
     bool mMovementSynced = false;
     std::unordered_map<uint64_t, MoveSent> mMovesSent;
+    std::vector<ServerPlayer *> mViewers;
     const CustomActorDefinition *mDefinition = nullptr;
     // the shooter or owner: the game sends it as synched actor data, it has no component
     int64_t mOwnerUniqueId = -1;
@@ -556,4 +579,9 @@ private:
 
     ActorPropertyValues mPropertyValues;
     std::unordered_map<std::string, DynamicPropertyValue> mDynamicProperties;
+
+    friend class ServerNetworkHandler;
+    bool mActorIndexTracked = false;
+    int64_t mActorIndexKey = 0;
+    size_t mActorIndexSlot = 0;
 };

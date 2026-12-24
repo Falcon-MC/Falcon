@@ -1,4 +1,5 @@
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Actor/Player/Achievement.h"
 #include "World/Actor/Player/FogStack.h"
 #include "World/Actor/Player/PlayerInventoryComponent.h"
 #include "Network/ConnectionRequest.h"
@@ -39,6 +40,7 @@
 #include "Scripting/Binding/ScriptRaycast.h"
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "Server/Localization.h"
+#include "Server/Translatable.h"
 #include "World/Item/ItemProperties.h"
 
 #include <entt/entity/handle.hpp>
@@ -915,6 +917,14 @@ void ServerPlayer::sendTranslation(const std::string &key, const std::vector<std
     mSender->sendPacketTo(mId, text);
 }
 
+void ServerPlayer::sendTranslatable(const Translatable &translatable) {
+    if (translatable.mClientSide)
+        sendTranslation(translatable.mKey,
+                        Localization::getInstance().clientParameters(translatable, getLocaleId()));
+    else
+        sendMessage(Localization::getInstance().resolveTranslatable(translatable, getLocaleId()));
+}
+
 void ServerPlayer::sendTip(const std::string &message) {
     if (mSender == nullptr)
         return;
@@ -1052,6 +1062,16 @@ void ServerPlayer::resetTitle() {
     mSender->sendPacketTo(mId, packet);
 }
 
+void ServerPlayer::awardAchievement(const std::string &id) {
+    const Achievement::Entry *entry = Achievement::entry(id);
+    if (entry == nullptr || mAchievements.count(id) != 0)
+        return;
+    for (const char *requirement: entry->prerequisites)
+        if (!mAchievements.count(requirement))
+            return;
+    mAchievements.insert(id);
+}
+
 Tag ServerPlayer::saveNbt(const std::string &levelName) const {
     Tag data = Tag::ofCompound();
 
@@ -1073,6 +1093,12 @@ Tag ServerPlayer::saveNbt(const std::string &levelName) const {
     data.putInt(TAG_GAME_MODE, mGameType);
     data.putInt(TAG_TIME_SINCE_REST, mTimeSinceRest);
     data.putBool("HasSeenCredits", mSeenEndCredits);
+    if (!mAchievements.empty()) {
+        Tag achievements = Tag::ofCompound();
+        for (const std::string &earned: mAchievements)
+            achievements.putByte(earned, 1);
+        data.put("Achievements", std::move(achievements));
+    }
     data.putLong(TAG_FIRST_PLAYED, mFirstPlayed == 0 ? currentTimeMillis() : mFirstPlayed);
     data.putLong(TAG_LAST_PLAYED, currentTimeMillis());
     data.putString(TAG_LAST_KNOWN_XUID, mXuid);
@@ -1196,6 +1222,15 @@ void ServerPlayer::loadNbt(const Tag &data, const PacketCodecContext &context) {
     mGameType = data.getInt(TAG_GAME_MODE, mGameType);
     mTimeSinceRest = data.getInt(TAG_TIME_SINCE_REST, mTimeSinceRest);
     mSeenEndCredits = data.getBool("HasSeenCredits");
+    mAchievements.clear();
+    const Tag *achievements = data.get("Achievements");
+    if (achievements != nullptr && achievements->isCompound()) {
+        const std::vector<std::string> &ids = achievements->getKeys();
+        const std::vector<Tag> &flags = achievements->getValues();
+        for (size_t index = 0; index < ids.size() && index < flags.size(); ++index)
+            if (flags[index].asByte() != 0)
+                mAchievements.insert(ids[index]);
+    }
     mFirstPlayed = data.getLong(TAG_FIRST_PLAYED, 0);
 
     mHasSpawnPoint = data.contains(TAG_SPAWN_BLOCK_X) || data.contains(TAG_SPAWN_X);

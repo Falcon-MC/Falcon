@@ -47,10 +47,18 @@ private:
     Path mPath;
     PathOptions mOptions;
     Vector3f mTarget;
+    // the target the current path was built for; the goals re-call moveTo every tick,
+    // a target within the drift threshold keeps the existing path
+    Vector3f mPathTarget;
     Vector3f mLastPosition;
     float mSpeed = 0.0f;
     bool mHasTarget = false;
     bool mNeedsPath = false;
     int32_t mStuckTicks = 0;
     int32_t mRepaths = 0;
+    // the free-moving classification is expensive; refreshed on block change or every 20 ticks
+    bool mFreeMoving = false;
+    bool mFreeMovingValid = false;
+    int64_t mFreeMovingBlock = INT64_MIN;
+    int64_t mFreeMovingTick = -1;
 };

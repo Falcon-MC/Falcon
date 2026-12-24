@@ -759,7 +759,7 @@ private:
             return mMob._equippableItem(slot);
         }
 
-        void setContainerItem(int slot, ItemStack item) override {
+        void _setContainerItem(int slot, ItemStack item) override {
             mMob._setEquippableItem(slot, std::move(item));
         }
 
@@ -830,6 +830,7 @@ private:
     void _syncTarget(ServerNetworkHandler &owner);
 
     void _markComponentsChanged();
+    void _refreshTickSystemsMask();
     ActorSize _resolveDefinitionSize(const ActorSize &fallback) const;
 
     void _tickLifecycle(ServerNetworkHandler &owner);
@@ -982,6 +983,8 @@ private:
     bool mHeardBell = false;
     bool mGoalsRegistered = false;
     bool mGoalsDirty = false;
+    bool mTickSystemsDirty = true;
+    uint32_t mTickSystemsMask = 0;
     bool mBehaviorsRemoved = false;
     bool mBodyDirty = true;
     float mScale = 1.0f;
@@ -1026,6 +1029,8 @@ private:
     int64_t mLastHurtTick = INT64_MIN / 2;
     uint64_t mLastHurtBy = 0;
     uint64_t mLastHurtMob = 0;
+    // the player whose item started a cure, kept until the cure transforms
+    int64_t mCurerId = -1;
     int64_t mTargetCaptainId = 0;
     ActorDamageSource mLastHurtSource;
     uint32_t mHurtCount = 0;
