@@ -118,10 +118,39 @@ namespace {
     int execute(ServerNetworkHandler &server, PlayerInventory &inventory, const ItemStackRequest &request,
                 int32_t levels, BeaconChoice &choice) {
         choice = BeaconChoice();
-        return ItemStackRequestHandler::execute(
-                       inventory, request, {}, {}, {}, false, false, nullptr, nullptr, &server.getCodecContext(),
-                       nullptr, 0, false, nullptr, false, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
-                       nullptr, nullptr, nullptr, 0, false, nullptr, levels, &choice)
+        ItemStackRequestContext requestContext;
+        requestContext.mInventory = &inventory;
+        const std::vector<CreativeItemData> emptyCreativeitems;
+        requestContext.mCreativeItems = &emptyCreativeitems;
+        const std::vector<ItemStack> emptyRecipeoutputs;
+        requestContext.mRecipeOutputs = &emptyRecipeoutputs;
+        const std::vector<uint32_t> emptyRecipesourceindices;
+        requestContext.mRecipeSourceIndices = &emptyRecipesourceindices;
+        requestContext.mCraftingTableOpen = false;
+        requestContext.mFurnaceOpen = false;
+        requestContext.mOpenContainer = nullptr;
+        requestContext.mOutDroppedItems = nullptr;
+        requestContext.mCodecContext = &server.getCodecContext();
+        requestContext.mOutBundles = nullptr;
+        requestContext.mPlayerXpLevel = 0;
+        requestContext.mCreativeMode = false;
+        requestContext.mOutEnchantLevelsConsumed = nullptr;
+        requestContext.mAnvilOpen = false;
+        requestContext.mOutAnvilLevelsConsumed = nullptr;
+        requestContext.mOutAnvilUsed = nullptr;
+        requestContext.mCartographyMaps = nullptr;
+        requestContext.mOutCartographyLock = nullptr;
+        requestContext.mStonecutterRecipes = nullptr;
+        requestContext.mOutCraftedRecipeItem = nullptr;
+        requestContext.mTradeOffers = nullptr;
+        requestContext.mOutTrade = nullptr;
+        requestContext.mSmithingRecipes = nullptr;
+        requestContext.mClientProtocol = 0;
+        requestContext.mGrindstoneOpen = false;
+        requestContext.mOutGrindstoneXpCost = nullptr;
+        requestContext.mBeaconLevels = levels;
+        requestContext.mOutBeacon = &choice;
+        return ItemStackRequestHandler::execute(requestContext, request)
                 .mResult;
     }
 

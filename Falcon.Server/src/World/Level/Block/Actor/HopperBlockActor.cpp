@@ -284,14 +284,6 @@ bool HopperBlockActor::tick(ServerNetworkHandler &owner) {
     if (changed) {
         mTransferCooldown = COOLDOWN_TICKS;
 
-        owner.refreshContainerViewers(mPosition);
-        owner.refreshContainerViewers(Vector3i(mPosition.x, mPosition.y + 1, mPosition.z));
-
-        const int facing = facingOf(state);
-        if (facing >= 0 && facing < 6)
-            owner.refreshContainerViewers(Vector3i(mPosition.x + FACE_OFFSETS[facing][0],
-                                                   mPosition.y + FACE_OFFSETS[facing][1],
-                                                   mPosition.z + FACE_OFFSETS[facing][2]));
     }
     return true;
 }
