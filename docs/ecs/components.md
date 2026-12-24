@@ -463,9 +463,9 @@ Matches Falcon state:
 | `PushableByEntityComponent` | collision | `minecraft:pushable` [J] | `PushableByEntity.h`, `MobActor::getPushPresets` | to create |
 | `PushedByComponent` | collision | what pushed it [N] | `ActorPushSystem` | to create |
 | `WasOnGroundFlagComponent` | collision | flag: was on the ground [N] | `ServerPlayer::mTicksSinceInAir` | to create |
-| `FallDamageResultComponent` | combat | per tick: fall damage computed by the move; removed at the end of the tick [C] | `Actor::computeFallDamage` | to create |
+| `FallDamageResultComponent` | combat | per tick: the fall that hurt and where it ended, for telemetry and the checks of a player's move; removed at the end of the tick [C] | `Actor::computeFallDamage` | not needed: the landing hurts at once |
 | `MobIsSuffocatingFlagComponent` | combat | flag: in a wall for long enough: hurt by 2 in the same tick [C] | `ServerNetworkHandler::_suffocates` | not needed: asked and answered in the same tick |
-| `PostImpulseFallDamagePreventionComponent` | combat | no fall damage after an impulse [N] | `ServerPlayer::mWindImpulseHeight` | to create |
+| `PostImpulseFallDamagePreventionComponent` | combat | where a wind burst threw the player from and the ticks since: only a fall below that height hurts; it ends on a landing higher up, a swim or a teleport, and after 40 ticks on the first landing, climb, glide, ride or bath [C] | `PostImpulseFallDamagePreventionComponent` (`mStartHeight`, `mTicks`), `PostImpulseFallDamageSystem`; a mace leaves it alone, `MaceItem` starts the fall again | same name |
 | `AntiCheatRewindFlagComponent` | input | flag: the server rewinds this player's movement [N] | `PlayerMovementValidator` | to create |
 | `ClientAcceptanceThresholdsComponent` | input | how far the server accepts the client's position [N] | Movement/Components/`ClientAcceptanceThresholdsComponent.h` (`mBudget`, `mCooldown`) | same name, not in the registry |
 | `MoveInputComponent` | input | the move vector and keys of the input [N] | `PlayerMovementRegistry` pool, `ServerPlayer::mInputState` | same name, not in the registry |
@@ -541,7 +541,7 @@ Nothing in Falcon yet:
   - `VerticalCollisionFlagComponent`: hit something vertically [N]. To create.
 
 - **combat**
-  - `CurrentlyImmuneToFallDamageComponent`: no fall damage right now [N]. To create.
+  - `CurrentlyImmuneToFallDamageComponent`: flag: the fall ends without a landing: no damage, no event, nothing trampled; a fox has it from its pounce to the ground [C]. Same name.
   - `CushionSurvivalComponent`: a landing that a cushioning block softened [N]. To create.
   - `GlidingCollisionDamageComponent`: damage from hitting a wall while gliding [N]. To create.
 

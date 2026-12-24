@@ -270,10 +270,11 @@ void ActorMovementSystem::_finish(ServerNetworkHandler &owner, ServerActor &acto
     if (!actor.hasKind<MobFlagComponent>())
         _syncMovement(owner, actor);
 
-    BlockContactSystem::land(owner, actor, landingFallDistance);
+    if (landingFallDistance <= 0.0f || actor.isImmuneToFallDamage())
+        return;
 
-    if (landingFallDistance > 0.0f)
-        actor.causeFallDamage(owner, landingFallDistance);
+    BlockContactSystem::land(owner, actor, landingFallDistance);
+    actor.causeFallDamage(owner, landingFallDistance);
 }
 
 Vector3f ActorMovementSystem::_bounce(Level &level, const ServerActor &actor, const PhysicsComponent &physics,

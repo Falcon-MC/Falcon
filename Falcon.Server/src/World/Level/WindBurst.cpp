@@ -5,6 +5,7 @@
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "World/Actor/Movement/MovementConstants.h"
+#include "World/Actor/Movement/PostImpulseFallDamageSystem.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Level/Block/Block.h"
@@ -169,7 +170,7 @@ void WindBurst::burst(ServerNetworkHandler &owner, Level &level, const Vector3f 
         player.applyServerMotion(owner, Vector3f(current.x + direction.x * push, current.y + direction.y * push,
                                                  current.z + direction.z * push));
         if (settings.mNegatesFallDamage)
-            player.setWindImpulseHeight(feet.y);
+            PostImpulseFallDamageSystem::start(player);
     }
 
     for (auto &entry: owner.getActorMap()) {

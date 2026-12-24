@@ -8,6 +8,7 @@
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Movement/ActorMovementTickNeededComponent.h"
 #include "World/Actor/Movement/BoatMovementInputComponent.h"
+#include "World/Actor/Movement/PostImpulseFallDamageSystem.h"
 #include "World/Actor/Movement/RideControlSystem.h"
 #include "World/Actor/Vehicle/BoatActor.h"
 #include "World/Actor/Vehicle/MinecartActor.h"
@@ -303,6 +304,7 @@ void ServerNetworkHandler::_tickPlayer(ServerPlayer &player) {
     _handleVoidDamage(player);
     _handleSuffocationDamage(player);
     const bool inWater = MovementHandler::tickFluidEffects(*this, player);
+    PostImpulseFallDamageSystem::tick(*this, player);
     BlockContactSystem::tick(*this, player);
     player.keepPreviousPosition();
 

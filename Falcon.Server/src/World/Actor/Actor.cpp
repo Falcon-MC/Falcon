@@ -5,6 +5,7 @@
 #include "World/Actor/Component/ActorIsKnockedBackOnDeathFlagComponent.h"
 #include "World/Actor/Component/ActorLimitedLifetimeComponent.h"
 #include "World/Actor/Component/BlockMovementSlowdownMultiplierComponent.h"
+#include "World/Actor/Component/CurrentlyImmuneToFallDamageComponent.h"
 #include "World/Actor/Component/DeathTickingComponent.h"
 #include "World/Actor/Component/ExhaustionComponent.h"
 #include "World/Actor/Component/ForceSendMotionPacketComponent.h"
@@ -322,7 +323,8 @@ void Actor::_moveToRegistry(entt::registry &destination, DimensionType dimension
         destination.emplace<MobHurtTimeComponent>(entity, *mHurtTimeComponent);
         destination.emplace<PortalCooldownDurationComponent>(entity, *mPortalCooldown);
         copyKinds<IsDeadFlagComponent, WasHandledBySculkCatalystFlagComponent,
-                  ActorIsKnockedBackOnDeathFlagComponent>(source, mEntity, destination, entity);
+                  ActorIsKnockedBackOnDeathFlagComponent, CurrentlyImmuneToFallDamageComponent>(
+                source, mEntity, destination, entity);
         copyComponent<OnFireComponent>(source, mEntity, destination, entity);
         copyComponent<BlockMovementSlowdownMultiplierComponent>(source, mEntity, destination, entity);
         destination.emplace<AABBShapeComponent>(entity, size);
@@ -459,6 +461,14 @@ bool Actor::hasHorizontalCollision() const {
 
 void Actor::setHorizontalCollision(bool collision) {
     setFlagComponent<HorizontalCollisionFlagComponent>(*mRegistry, mEntity, collision);
+}
+
+bool Actor::isImmuneToFallDamage() const {
+    return mRegistry->all_of<CurrentlyImmuneToFallDamageComponent>(mEntity);
+}
+
+void Actor::setImmuneToFallDamage(bool immune) {
+    setFlagComponent<CurrentlyImmuneToFallDamageComponent>(*mRegistry, mEntity, immune);
 }
 
 void Actor::makeStuckInBlock(const Vector3f &multiplier) {

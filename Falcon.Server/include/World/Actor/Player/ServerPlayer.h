@@ -347,16 +347,6 @@ public:
         return getGameType() == (int32_t) GameType::Spectator;
     }
 
-    // where a wind burst that spares the fall threw the player from: a landing above it hurts nothing, one
-    // below counts the fall from there
-    const std::optional<float> &getWindImpulseHeight() const {
-        return mWindImpulseHeight;
-    }
-
-    void setWindImpulseHeight(std::optional<float> height) {
-        mWindImpulseHeight = height;
-    }
-
     int64_t getLastActiveTick() const {
         return mLastActiveTick;
     }
@@ -1480,7 +1470,6 @@ protected:
 private:
     void _followDefinitionScale();
 
-    std::optional<float> mWindImpulseHeight;
     float _applyAttackerModifiers(float damage) const;
 
     bool _isCriticalHit() const;

@@ -322,6 +322,11 @@ public:
 
     void setHorizontalCollision(bool collision);
 
+    // the next landing is skipped: no damage, no event, nothing trampled
+    bool isImmuneToFallDamage() const;
+
+    void setImmuneToFallDamage(bool immune);
+
     // several blocks slow the next move by their lowest factor on each axis; the fall starts again
     void makeStuckInBlock(const Vector3f &multiplier);
 
