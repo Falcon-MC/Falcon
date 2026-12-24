@@ -910,6 +910,7 @@ private:
         bool mClimbsLadders = false;
         bool mClimbsWalls = false;
         bool mBlockClimber = false;
+        bool mYawFollowsHead = false;
         bool mDefinitionFriction = false;
         float mBounciness = 0.0f;
         float mFrictionModifier = 1.0f;

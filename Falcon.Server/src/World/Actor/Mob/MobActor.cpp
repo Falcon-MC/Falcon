@@ -190,6 +190,7 @@ namespace {
     const char *const NO_CAUSE = "none";
     const int32_t HURT_TICKS = 10;
     const char *const BODY_ROTATION_BLOCKED_COMPONENT = "minecraft:body_rotation_blocked";
+    const char *const YAW_FOLLOWS_HEAD_COMPONENT = "minecraft:entity_rotation_always_follows_head";
     const char *const IS_ILLAGER_CAPTAIN_COMPONENT = "minecraft:is_illager_captain";
     const char *const IS_STUNNED_COMPONENT = "minecraft:is_stunned";
     const char *const RAVAGER_BLOCKED_COMPONENT = "minecraft:ravager_blocked";
@@ -1763,6 +1764,7 @@ const MobActor::DefinitionPhysics &MobActor::_getDefinitionPhysics() const {
     definition.mClimbsLadders = getComponent(CAN_CLIMB_COMPONENT) != nullptr;
     definition.mClimbsWalls = _component(ComponentId::NavigationClimb) != nullptr;
     definition.mBlockClimber = getComponent(BLOCK_CLIMBER_COMPONENT) != nullptr;
+    definition.mYawFollowsHead = getComponent(YAW_FOLLOWS_HEAD_COMPONENT) != nullptr;
 
     const json::Value *bounciness = getComponent(BOUNCINESS_COMPONENT);
     const json::Value *friction = getComponent(FRICTION_MODIFIER_COMPONENT);
@@ -4079,6 +4081,12 @@ void MobActor::tickControls(ServerNetworkHandler &owner) {
 }
 
 void MobActor::_tickBodyControl() {
+    if (_getDefinitionPhysics().mYawFollowsHead) {
+        const Vector3f look = getRotation();
+        const float body = getBodyRotation();
+        setRotation(Vector3f(look.x, look.z, look.z));
+        setBodyRotation(body);
+    }
     if (hasBodyControl())
         mBodyControl->mBodyControl.tick(*this);
 

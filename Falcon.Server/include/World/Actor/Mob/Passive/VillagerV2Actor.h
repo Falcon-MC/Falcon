@@ -26,6 +26,9 @@ public:
         return true;
     }
 
+    // asleep it does not travel: neither gravity nor a push moves it off its bed
+    void tickMovement(ServerNetworkHandler &owner) override;
+
     // a sleeping villager is only woken up
     bool onInteract(ServerNetworkHandler &owner, ServerPlayer &player) override;
 
