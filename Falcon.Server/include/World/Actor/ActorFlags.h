@@ -16,6 +16,8 @@ enum class ActorFlag : int {
     Baby = 11,
     CanShowName = 14,
     Silent = 17,
+    // a spider pushed against a wall on its way somewhere
+    WallClimbing = 18,
     CanClimb = 19,
     CanWalk = 22,
     // a pet lying on its owner's bed

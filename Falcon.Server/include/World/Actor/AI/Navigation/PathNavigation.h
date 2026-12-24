@@ -1,10 +1,13 @@
 #pragma once
 
 #include "World/Actor/AI/Navigation/Path.h"
+#include "World/Actor/AI/Navigation/PathFollower.h"
 #include "World/Actor/AI/Navigation/PathOptions.h"
 #include "Core/Math/Vector3f.h"
+#include "Core/Math/Vector3i.h"
 
 #include <cstdint>
+#include <optional>
 #include <utility>
 
 class MobActor;
@@ -13,24 +16,32 @@ class ServerNetworkHandler;
 
 class PathNavigation {
 public:
+    // the path is searched on the navigation's next tick; the mob keeps following the one it has until then, and after
+    // when there is no way to the target
     void moveTo(const Vector3f &target, float speed);
 
     void stop(MobActor &mob);
 
     bool isDone() const {
-        return !mHasTarget;
+        return !mNeedsPath && mPath.isDone();
     }
 
     const Path *getPath() const {
-        return mHasTarget && !mNeedsPath ? &mPath : nullptr;
+        return mNeedsPath || mPath.isDone() ? nullptr : &mPath;
     }
 
     void setOptions(PathOptions options) {
         mOptions = std::move(options);
+        mFollower = nullptr;
     }
 
     const PathOptions &getOptions() const {
         return mOptions;
+    }
+
+    // minecraft:navigation.fly holds its mob in the air while it follows a path
+    bool suspendsGravity() const {
+        return mSuspendsGravity;
     }
 
     void tick(ServerNetworkHandler &owner, MobActor &mob);
@@ -42,15 +53,24 @@ private:
 
     void _tick(ServerNetworkHandler &owner, MobActor &mob, MoveControl &moveControl);
 
-    void _checkStuck(const MobActor &mob, MoveControl &moveControl, bool freeMoving);
+    void _search(PathFollower::Step &step);
+
+    // drops the end of the path under an open sky, by day, for a mob that is out of the sun
+    void _keepOutOfTheSun(PathFollower::Step &step);
+
+    void _follow(PathFollower::Step &step, MoveControl &moveControl);
 
     Path mPath;
     PathOptions mOptions;
+    // of the mob's component, looked up when first needed
+    const PathFollower *mFollower = nullptr;
     Vector3f mTarget;
-    Vector3f mLastPosition;
+    float mTargetSpeed = 0.0f;
     float mSpeed = 0.0f;
-    bool mHasTarget = false;
     bool mNeedsPath = false;
-    int32_t mStuckTicks = 0;
-    int32_t mRepaths = 0;
+    bool mSuspendsGravity = false;
+    std::optional<Vector3i> mDestination;
+    int32_t mTick = 0;
+    int32_t mCheckTick = 0;
+    Vector3f mCheckPosition;
 };

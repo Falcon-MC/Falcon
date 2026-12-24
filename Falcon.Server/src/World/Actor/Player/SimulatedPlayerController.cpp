@@ -40,7 +40,7 @@ namespace {
     const float MOVING_BUILD_DISTANCE_MS = 900.0f;
     const float MINIMUM_BUILD_DELAY_MS = 100.0f;
     const int64_t BUILD_CATCH_UP_MS = 180;
-    // PathNavigation's stuck rule: the walk stops after this many ticks without moving
+    // the walk stops after this many ticks without moving
     const int32_t NAVIGATION_STUCK_TICKS = 40;
     const float NAVIGATION_STUCK_DISTANCE_SQUARED = 1.0e-4f;
     // a navigated entity is followed to within a block (SimulatedPlayer.navigateToEntity)

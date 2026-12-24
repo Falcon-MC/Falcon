@@ -1,30 +1,30 @@
 #include "World/Actor/AI/Navigation/PathNavigation.h"
 
 #include "World/Actor/AI/Navigation/PathFinder.h"
+#include "World/Actor/AI/Navigation/PathTerrain.h"
 #include "World/Actor/Mob/MobActor.h"
-#include "World/Level/Block/Systems/LiquidBlocksFetch.h"
+#include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Core/Math/VectorMath.h"
 
-#include <cmath>
+#include <cstddef>
+#include <utility>
 
 namespace {
-    const int32_t STUCK_TICKS = 40;
-    const int32_t MAX_REPATHS = 3;
-    const float STUCK_DISTANCE_SQUARED = 1.0e-4f;
-    // a partial path must bring the mob at least this much closer to an unreachable target
-    const float PARTIAL_PATH_MIN_GAIN = 1.0f;
+    // light the sky loses at dusk or in a thunderstorm: no sun to avoid from there on
+    const int32_t NIGHT_DARKENING = 4;
+    // feet a hair under a block's top still stand on it
+    const float FEET_ROUNDING = 0.05f;
 
-    using VectorMath::distanceSquared;
+    bool isUnderTheSky(Level &level, int32_t x, int32_t y, int32_t z) {
+        return y >= level.getHeightAt(x, z);
+    }
 }
 
 void PathNavigation::moveTo(const Vector3f &target, float speed) {
     mTarget = target;
-    mSpeed = speed;
-    mHasTarget = true;
+    mTargetSpeed = speed;
     mNeedsPath = true;
-    mStuckTicks = 0;
-    mRepaths = 0;
 }
 
 void PathNavigation::stop(MobActor &mob) {
@@ -32,8 +32,8 @@ void PathNavigation::stop(MobActor &mob) {
 }
 
 void PathNavigation::_stop(MoveControl &moveControl) {
-    mHasTarget = false;
     mNeedsPath = false;
+    mSuspendsGravity = false;
     mPath.clear();
     moveControl.stop();
 }
@@ -43,72 +43,103 @@ void PathNavigation::tick(ServerNetworkHandler &owner, MobActor &mob) {
 }
 
 void PathNavigation::_tick(ServerNetworkHandler &owner, MobActor &mob, MoveControl &moveControl) {
-    if (!mHasTarget)
-        return;
+    ++mTick;
+    if (mFollower == nullptr)
+        mFollower = &PathFollower::of(mob);
 
-    if (mNeedsPath) {
-        Level &level = owner.getLevelFor(mob);
-        const bool direct = PathFinder::get().findDirectPath(level, mob, mTarget, mOptions, mPath);
-        if (!direct && !PathFinder::tryReserveSearch(owner.getCurrentTick()))
-            return;
+    PathFollower::Step step{owner, owner.getLevelFor(mob), mob, mOptions, mPath, mDestination, std::nullopt};
+    if (mNeedsPath)
+        _search(step);
+    mFollower->prepare(step);
 
-        mNeedsPath = false;
-        moveControl.stop();
-        if (!direct && !PathFinder::get().findPath(level, mob, mTarget, mOptions, mPath)) {
-            _stop(moveControl);
-            return;
-        }
-
-        // out of reach (above a wall, across water): at the closest point a new partial path only sends the mob
-        // back and forth; wait for the target to move
-        if (!mPath.reachesTarget()) {
-            const float here = std::sqrt(distanceSquared(mob.getPosition(), mTarget));
-            const float there = std::sqrt(distanceSquared(mPath.last(), mTarget));
-            if (there > here - PARTIAL_PATH_MIN_GAIN) {
-                _stop(moveControl);
-                return;
-            }
-        }
-
-        mLastPosition = mob.getPosition();
-        mStuckTicks = 0;
+    std::optional<Vector3f> target;
+    if (mPath.isDone()) {
+        target = mFollower->aimWithoutPath(step);
+    } else {
+        _follow(step, moveControl);
+        if (!mPath.isDone())
+            target = mFollower->aim(step);
     }
+    mSuspendsGravity = mFollower->suspendsGravity() && !mPath.isDone();
 
-    if (!moveControl.hasWanted()) {
-        if (mPath.isDone()) {
-            _stop(moveControl);
-            return;
-        }
-
-        moveControl.setWantedPosition(mPath.current(), mSpeed);
-        mPath.advance();
-    }
-
-    const bool freeMoving = mOptions.isVolumetric()
-                            || (mOptions.swimsThroughWater()
-                                && LiquidBlocksFetch::at(owner.getLevelFor(mob), mob.getPosition()).water);
-    _checkStuck(mob, moveControl, freeMoving);
+    if (target.has_value())
+        moveControl.setWantedPosition(*target, mSpeed);
 }
 
-void PathNavigation::_checkStuck(const MobActor &mob, MoveControl &moveControl, bool freeMoving) {
-    const Vector3f position = mob.getPosition();
-    const float dx = position.x - mLastPosition.x;
-    const float dy = freeMoving ? position.y - mLastPosition.y : 0.0f;
-    const float dz = position.z - mLastPosition.z;
-    mLastPosition = position;
+void PathNavigation::_search(PathFollower::Step &step) {
+    MobActor &mob = step.mMob;
+    // a climber sets off even without a path
+    const bool keepsDestination = mFollower->keepsDestination();
+    if (keepsDestination) {
+        mDestination = PathTerrain::blockAt(mTarget);
+        mSpeed = mTargetSpeed;
+    }
 
-    if (dx * dx + dy * dy + dz * dz > STUCK_DISTANCE_SQUARED) {
-        mStuckTicks = 0;
+    if (!mFollower->canUpdate(step)) {
+        // the game refuses the request and its goals ask again: ours do not hear of it, a falling mob keeps it until
+        // it lands
+        mNeedsPath = !keepsDestination && mFollower->searchesOnGround() && mob.hasGravity() && !mob.isRiding();
         return;
     }
 
-    if (++mStuckTicks < STUCK_TICKS)
+    if (!PathFinder::tryReserveSearch(step.mOwner.getCurrentTick()))
         return;
 
-    mStuckTicks = 0;
-    if (++mRepaths > MAX_REPATHS) {
+    mNeedsPath = false;
+    Path path;
+    if (mob.getFlags().get(ActorFlag::PlayingDead)
+        || !PathFinder::get().findPath(step.mLevel, mob, mTarget, mOptions, path))
+        return;
+
+    // the same path again: the mob keeps its place on it
+    if (mPath.isDone() || mPath.getWaypoints() != path.getWaypoints())
+        mPath = std::move(path);
+    if (mOptions.mAvoidSun)
+        _keepOutOfTheSun(step);
+    if (mPath.isEmpty())
+        return;
+
+    mSpeed = mTargetSpeed;
+    mCheckTick = mTick;
+    mCheckPosition = mFollower->position(step);
+}
+
+void PathNavigation::_keepOutOfTheSun(PathFollower::Step &step) {
+    Level &level = step.mLevel;
+    if (!level.hasSkyLight() || level.getSkyLightSubtracted() >= NIGHT_DARKENING)
+        return;
+
+    const Vector3f &feet = step.mMob.getPosition();
+    const Vector3i block = PathTerrain::blockAt(Vector3f(feet.x, feet.y + FEET_ROUNDING, feet.z));
+    if (isUnderTheSky(level, block.x, block.y, block.z))
+        return;
+
+    const float width = step.mMob.getSize().mWidth;
+    for (size_t index = 0; index < mPath.size(); ++index) {
+        const Vector3i point = PathTerrain::blockOfPoint(mPath.at(index), width);
+        if (isUnderTheSky(level, point.x, point.y, point.z)) {
+            // the last point in the shade goes too
+            mPath.truncate(index == 0 ? 0 : index - 1);
+            return;
+        }
+    }
+}
+
+void PathNavigation::_follow(PathFollower::Step &step, MoveControl &moveControl) {
+    if (!mFollower->canUpdate(step)) {
+        mFollower->drift(step);
+        return;
+    }
+
+    const Vector3f position = mFollower->position(step);
+    const bool heldByDoor = mFollower->update(step, position);
+    if (mTick - mCheckTick <= mFollower->checkTicks())
+        return;
+
+    // stuck: the goal finds the navigation done and asks for another path if it still wants one
+    const float distance = mFollower->checkDistance();
+    if (!heldByDoor && VectorMath::distanceSquared(mCheckPosition, position) < distance * distance)
         _stop(moveControl);
-        return;
-    }
-    mNeedsPath = true;
+    mCheckTick = mTick;
+    mCheckPosition = position;
 }

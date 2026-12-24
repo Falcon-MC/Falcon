@@ -65,6 +65,14 @@ public:
         return mWaypoints.size();
     }
 
+    // drops the points past the first `size`; a longer size changes nothing
+    void truncate(size_t size) {
+        if (size >= mWaypoints.size())
+            return;
+        mWaypoints.erase(mWaypoints.begin() + (std::ptrdiff_t) size, mWaypoints.end());
+        mTypes.erase(mTypes.begin() + (std::ptrdiff_t) size, mTypes.end());
+    }
+
     const Vector3f &at(size_t index) const {
         return mWaypoints[index];
     }
