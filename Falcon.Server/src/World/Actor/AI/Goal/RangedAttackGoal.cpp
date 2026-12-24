@@ -145,7 +145,7 @@ void RangedAttackGoal::_move(MobActor &mob, const Actor &target, float distanceS
                                                 : 0.0f;
     if (distanceSquared > radius * radius || mSeeTime < mSettings.mTargetInSightTicks
         || (mSettings.mFollowTarget && distanceSquared > followRadius)) {
-        _follow(mob, targetPosition);
+        _follow(mob, target);
         return;
     }
 
@@ -160,7 +160,8 @@ void RangedAttackGoal::_move(MobActor &mob, const Actor &target, float distanceS
 }
 
 // the game repaths to the actor every tick; a new path only when the target changes block keeps the cost down
-void RangedAttackGoal::_follow(MobActor &mob, const Vector3f &targetPosition) {
+void RangedAttackGoal::_follow(MobActor &mob, const Actor &target) {
+    const Vector3f targetPosition = target.getPosition();
     const int32_t blockX = (int32_t) std::floor(targetPosition.x);
     const int32_t blockY = (int32_t) std::floor(targetPosition.y);
     const int32_t blockZ = (int32_t) std::floor(targetPosition.z);
