@@ -35,8 +35,8 @@ ActorAttributes ActorAttributes::createPlayerDefaults() {
     ActorAttributes attributes;
     attributes._add("minecraft:health", 0.0f, 20.0f, 20.0f);
     attributes._add("minecraft:player.hunger", 0.0f, 20.0f, 20.0f);
-    attributes._add("minecraft:player.saturation", 0.0f, 20.0f, 20.0f);
-    attributes._add("minecraft:player.exhaustion", 0.0f, 5.0f, 0.0f);
+    attributes._add("minecraft:player.saturation", 0.0f, 20.0f, 5.0f);
+    attributes._add("minecraft:player.exhaustion", 0.0f, 20.0f, 0.0f);
     attributes._add("minecraft:player.level", 0.0f, 24791.0f, 0.0f);
     attributes._add("minecraft:player.experience", 0.0f, 1.0f, 0.0f);
     attributes._add("minecraft:movement", 0.0f, unbounded, 0.1f);
@@ -97,6 +97,15 @@ std::vector<AttributeData> ActorAttributes::getPlayerUpdate(bool sprinting) cons
         break;
     }
     return attributes;
+}
+
+void ActorAttributes::resetToDefault(const std::string &name) {
+    for (AttributeData &attribute: mAttributes) {
+        if (attribute.mName == name) {
+            attribute.mValue = attribute.mDefaultValue;
+            return;
+        }
+    }
 }
 
 void ActorAttributes::addMaximum(const std::string &name, float amount) {

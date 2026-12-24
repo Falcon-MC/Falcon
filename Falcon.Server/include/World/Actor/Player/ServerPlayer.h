@@ -10,6 +10,7 @@
 #include "World/Actor/Component/ActorItemCooldownsComponent.h"
 #include "World/Actor/Component/BreathableComponent.h"
 #include "World/Actor/Component/DynamicPropertiesComponent.h"
+#include "World/Actor/Component/ExhaustionComponent.h"
 #include "World/Actor/Component/FogCommandComponent.h"
 #include "World/Actor/Component/ItemInUseComponent.h"
 #include "World/Actor/Component/PropertyComponent.h"
@@ -945,6 +946,10 @@ public:
         return mItemInUse->mItem;
     }
 
+    const ExhaustionComponent &getExhaustionCosts() const {
+        return *mExhaustionCosts;
+    }
+
     ChunkStreamState &getChunkStreamState() {
         return mChunkStreamState;
     }
@@ -1504,6 +1509,7 @@ private:
     MapRequestQueue mMapRequests;
     std::string mLocale;
     ItemInUseComponent *mItemInUse = nullptr;
+    ExhaustionComponent *mExhaustionCosts = nullptr;
     int32_t mSpinAttackTicks = 0;
     ChunkStreamState mChunkStreamState;
     bool mAwaitingDimensionAck = false;

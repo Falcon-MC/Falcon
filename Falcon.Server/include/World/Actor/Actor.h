@@ -647,6 +647,8 @@ protected:
     MovementGameEventState mMovementGameEventState;
     void _changeFood(float food);
 
+    void _tickExhaustion(int difficulty);
+
     static inline HealFilter sHealFilter;
     static inline HealListener sHealListener;
     static inline HealthListener sHealthListener;
@@ -674,7 +676,6 @@ protected:
     // never reset: the peaceful food and health cadence
     int mHungerTicks = 0;
     bool mHungerEnabled = true;
-    int mDifficulty = 2;
     bool mPendingStarveDamage = false;
 
 private:

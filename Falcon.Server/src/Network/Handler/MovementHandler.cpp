@@ -134,10 +134,6 @@ namespace {
     const float PLAYER_HEIGHT = 1.8f;
     const float GROUND_PROBE_DEPTH = 0.5f;
     const float AABB_EPSILON = 0.001f;
-    const float SPRINT_EXHAUSTION_PER_BLOCK = 0.1f;
-    const float SWIM_EXHAUSTION_PER_BLOCK = 0.01f;
-    const float JUMP_EXHAUSTION = 0.05f;
-    const float SPRINT_JUMP_EXHAUSTION = 0.2f;
     const char *TURTLE_HELMET = "minecraft:turtle_helmet";
     const int TURTLE_HELMET_TICKS = 200;
     const int DROWNING_AIR = -20;
@@ -289,14 +285,16 @@ void MovementHandler::handleMovement(ServerNetworkHandler &owner, ServerPlayer &
 
     const LiquidContact water = liquidContact(level, player, feetPosition);
     if (!player.wasRecentlyTeleported()) {
+        const ExhaustionComponent &costs = player.getExhaustionCosts();
         const float distance = std::sqrt(requestedX * requestedX + requestedY * requestedY + requestedZ * requestedZ);
         const float horizontalDistance = std::sqrt(requestedX * requestedX + requestedZ * requestedZ);
         if (water.eyeInWater)
-            player.exhaust(distance * SWIM_EXHAUSTION_PER_BLOCK);
+            player.exhaust(distance * costs.mSwim);
         else if (water.feetInWater)
-            player.exhaust(horizontalDistance * SWIM_EXHAUSTION_PER_BLOCK);
-        else if (onGround && player.getFlags().get(ActorFlag::Sprinting))
-            player.exhaust(horizontalDistance * SPRINT_EXHAUSTION_PER_BLOCK);
+            player.exhaust(horizontalDistance * costs.mSwim);
+        else if (onGround)
+            player.exhaust(horizontalDistance
+                           * (player.getFlags().get(ActorFlag::Sprinting) ? costs.mSprint : costs.mWalk));
     }
 
     if (onGround)
@@ -723,7 +721,8 @@ void MovementHandler::handlePlayerAuthInput(ServerNetworkHandler &owner, const N
         const PlayerBlockActionData &action = packet.mPlayerActions[index];
         if (action.mAction == PlayerActionType::Jump) {
             if (!liquidContact(owner.getLevelFor(player), player, player.getPosition()).eyeInWater)
-                player.exhaust(player.getFlags().get(ActorFlag::Sprinting) ? SPRINT_JUMP_EXHAUSTION : JUMP_EXHAUSTION);
+                player.exhaust(player.getFlags().get(ActorFlag::Sprinting) ? player.getExhaustionCosts().mSprintJump
+                                                                           : player.getExhaustionCosts().mJump);
         } else if (action.mAction == PlayerActionType::StartUsingItem) {
             startsUsingItem = true;
         }

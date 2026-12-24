@@ -128,6 +128,33 @@ namespace {
 
     constexpr float MAX_REACH = 8.0f;
     constexpr float FACING_MIN_DISTANCE = 1.0e-4f;
+    constexpr const char *PLAYER_IDENTIFIER = "minecraft:player";
+
+    // minecraft:exhaustion_values, a behavior pack's player.json included
+    ExhaustionComponent exhaustionCosts() {
+        ExhaustionComponent costs;
+        const json::Value *definition = EntityDefinitions::find(PLAYER_IDENTIFIER);
+        const json::Value *components = definition == nullptr ? nullptr : definition->get("components");
+        const json::Value *values = components == nullptr ? nullptr : components->get("minecraft:exhaustion_values");
+        if (values == nullptr)
+            return costs;
+
+        const auto read = [values](const char *name, float &cost) {
+            const json::Value *value = values->get(name);
+            if (value != nullptr)
+                cost = (float) value->number(cost);
+        };
+        read("heal", costs.mHeal);
+        read("jump", costs.mJump);
+        read("sprint_jump", costs.mSprintJump);
+        read("mine", costs.mMine);
+        read("attack", costs.mAttack);
+        read("walk", costs.mWalk);
+        read("sprint", costs.mSprint);
+        read("swim", costs.mSwim);
+        read("lunge", costs.mLunge);
+        return costs;
+    }
 
     template <typename Flag>
     void setFlag(entt::handle entity, bool value) {
@@ -237,7 +264,7 @@ int ServerPlayer::getArmorFireProtection() const {
 }
 
 const std::vector<ActorPropertyDescription> *ServerPlayer::getPropertySchema() {
-    static const std::string IDENTIFIER = "minecraft:player";
+    static const std::string IDENTIFIER = PLAYER_IDENTIFIER;
     const CustomActorDefinition *definition = CustomContentRegistry::getInstance().getActorDefinition(IDENTIFIER);
     if (definition != nullptr)
         return &definition->mProperties;
@@ -258,6 +285,7 @@ void ServerPlayer::_copyComponentsTo(entt::handle destination) const {
     destination.emplace<UserEntityIdentifierComponent>(*mIdentity);
     destination.emplace<ActorGameTypeComponent>(*mGameType);
     destination.emplace<AbilitiesComponent>(*mAbilities);
+    destination.emplace<ExhaustionComponent>(*mExhaustionCosts);
     destination.emplace<ItemInUseComponent>(*mItemInUse);
     destination.emplace<ActorItemCooldownsComponent>(*mCooldowns);
     destination.emplace<SleepCounterComponent>(*mSleepCounter);
@@ -278,6 +306,7 @@ void ServerPlayer::_bindComponents() noexcept {
     mIdentity = &entity.get<UserEntityIdentifierComponent>();
     mGameType = &entity.get<ActorGameTypeComponent>();
     mAbilities = &entity.get<AbilitiesComponent>();
+    mExhaustionCosts = &entity.get<ExhaustionComponent>();
     mItemInUse = &entity.get<ItemInUseComponent>();
     mCooldowns = &entity.get<ActorItemCooldownsComponent>();
     mSleepCounter = &entity.get<SleepCounterComponent>();
@@ -298,6 +327,7 @@ ServerPlayer::ServerPlayer(const NetworkIdentifier &id, uint64_t runtimeId, Pack
     entity.emplace<UserEntityIdentifierComponent>();
     entity.emplace<ActorGameTypeComponent>();
     entity.emplace<AbilitiesComponent>();
+    entity.emplace<ExhaustionComponent>(exhaustionCosts());
     entity.emplace<ItemInUseComponent>();
     entity.emplace<ActorItemCooldownsComponent>();
     entity.emplace<SleepCounterComponent>();
@@ -533,6 +563,8 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
                             .withArmorEfficiency(armorEfficiency)
                             .withKnockbackLevel(knockbackLevelOf(*this, weapon)));
             const bool hurt = target.getHealth() < healthBefore;
+            if (hurt)
+                exhaust(mExhaustionCosts->mAttack);
             if (hurt && critical)
                 broadcastAnimation(owner, target, AnimatePacket::Action::CriticalHit);
             if (hurt && magic)
@@ -607,8 +639,6 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
                                                                                          : 2;
     if (result == DamageResult::Blocked) {
         owner.damagePlayerHeldItem(*this, owner.getScriptEngine().onItemHitEntity(*this, *victim, false, weaponWear));
-        exhaust(0.1f);
-        owner._sendAttributes(*this);
         return true;
     }
 
@@ -616,6 +646,7 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
         heldType->onPostAttack(owner, *this, *victim, effectiveDamage, held);
 
     owner.damagePlayerHeldItem(*this, owner.getScriptEngine().onItemHitEntity(*this, *victim, true, weaponWear));
+    exhaust(mExhaustionCosts->mAttack);
 
     if (victim->isDead())
         return true;
@@ -624,9 +655,6 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
     victim->onMeleeEnchantmentHit(held);
     if (wasOnFire != victim->isOnFire())
         owner._sendEntityData(*victim);
-
-    exhaust(0.1f);
-    owner._sendAttributes(*this);
 
     if (_isCriticalHit())
         broadcastAnimation(owner, *victim, AnimatePacket::Action::CriticalHit);

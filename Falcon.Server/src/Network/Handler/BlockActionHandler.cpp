@@ -748,7 +748,7 @@ void BlockActionHandler::breakBlock(ServerNetworkHandler &owner, ServerPlayer &p
         owner.spawnExperienceOrbs(level, orbPosition, experience);
     }
 
-    player.exhaust(0.005f);
+    player.exhaust(player.getExhaustionCosts().mMine);
 }
 
 void BlockActionHandler::spawnBlockDrops(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
