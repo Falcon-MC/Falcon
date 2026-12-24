@@ -24,6 +24,7 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/Player/ExperienceValues.h"
 #include "World/Level/Block/BlockShape.h"
+#include "World/Level/Block/Systems/LiquidBlocksFetch.h"
 #include "World/Level/Block/Systems/PistonSystem.h"
 #include "World/Item/ItemData.h"
 #include "World/Item/VanillaItems.h"
@@ -187,8 +188,19 @@ namespace {
         }
     }
 
-    // situational: this tick's airborne and in-water slowdowns; without them the fastest the break can take
-    double calculateBreakSeconds(ServerPlayer &player, const BlockData *blockData, bool situational = true) {
+    bool hasEyesInWater(Level &level, const ServerPlayer &player) {
+        const ActorFlags &flags = player.getFlags();
+        return LiquidBlocksFetch::at(level, player.getPosition(),
+                                     flags.get(ActorFlag::Swimming) || flags.get(ActorFlag::Gliding)
+                                             || flags.get(ActorFlag::Crawling),
+                                     flags.get(ActorFlag::Sneaking) ? MovementPhysics::PLAYER_SNEAKING_HEIGHT
+                                                                    : MovementPhysics::PLAYER_HEIGHT,
+                                     player.getScale())
+                .eyeSubmerged;
+    }
+
+    // with a level, this tick's airborne and in-water slowdowns; without one the fastest the break can take
+    double calculateBreakSeconds(ServerPlayer &player, const BlockData *blockData, Level *level = nullptr) {
         if (blockData == nullptr) {
             return 0.05;
         }
@@ -256,7 +268,7 @@ namespace {
 
         int32_t hasteLevel = haste == nullptr ? 0 : haste->level();
         if (conduit != nullptr)
-            hasteLevel = std::max(hasteLevel, legacyEffects ? conduit->level() : 2);
+            hasteLevel = std::max(hasteLevel, conduit->level());
 
         // older clients apply both the dig-speed attribute and the separate effect bonus
         if (hasteLevel > 0) {
@@ -268,26 +280,25 @@ namespace {
             speedMultiplier *= std::pow(legacyEffects ? 0.21 : 0.3, (double) fatigue->level());
 
         seconds /= (double) speedMultiplier;
-        if (!situational)
+        if (level == nullptr)
             return seconds;
 
         // the client's rate this tick: no grace after landing
         if (player.isRiding() || (!player.isOnGround() && !player.isFlying()))
             seconds *= 5.0;
 
-        const bool inWater = player.getFlags().get(ActorFlag::Swimming);
         const bool hasAquaAffinity = ItemEnchantments::getLevel(
                                              player.getInventory().getArmor(PlayerInventory::ARMOR_HEAD),
                                              EnchantmentIds::AQUA_AFFINITY)
                                      > 0;
-        if (inWater && !hasAquaAffinity)
-            seconds *= conduit != nullptr && blockHardness >= 0.5 ? 2.5 : 5.0;
+        if (!hasAquaAffinity && hasEyesInWater(*level, player))
+            seconds *= 5.0;
 
         return seconds;
     }
 
-    double calculateBreakProgressPerTick(ServerPlayer &player, const BlockData *blockData) {
-        const double seconds = calculateBreakSeconds(player, blockData);
+    double calculateBreakProgressPerTick(Level &level, ServerPlayer &player, const BlockData *blockData) {
+        const double seconds = calculateBreakSeconds(player, blockData, &level);
         if (seconds < 0.0)
             return 0.0;
         if (seconds <= 0.0)
@@ -299,7 +310,7 @@ namespace {
     // the fastest the break can take: the state at the finish would hold a jump or a step into water on the last tick
     // to a 5x time; those slowdowns already count through the progress, added each tick at that tick's rate
     int64_t expectedBreakTicks(ServerPlayer &player, const BlockData *blockData) {
-        const double seconds = calculateBreakSeconds(player, blockData, false);
+        const double seconds = calculateBreakSeconds(player, blockData);
         if (seconds < 0.0)
             return std::numeric_limits<int64_t>::max();
 
@@ -1002,7 +1013,7 @@ void BlockActionHandler::startBreakingBlock(ServerNetworkHandler &owner, ServerP
     if (!canHeldItemBreakBlocks(player) || (creative && !isBreakableInCreative(player, state.mName)))
         return;
 
-    const double breakSpeed = creative ? 1.0 : calculateBreakProgressPerTick(player, blockData);
+    const double breakSpeed = creative ? 1.0 : calculateBreakProgressPerTick(level, player, blockData);
 
     if (breakSpeed <= 0.0) {
         return;
@@ -1050,7 +1061,7 @@ void BlockActionHandler::continueBreakingBlock(ServerNetworkHandler &owner, Serv
     }
 
     const BlockData *blockData = BlockDataTable::find(state.mName.c_str());
-    const double newBreakSpeed = calculateBreakProgressPerTick(player, blockData);
+    const double newBreakSpeed = calculateBreakProgressPerTick(level, player, blockData);
 
     if (newBreakSpeed <= 0.0) {
         stopBreakingBlock(owner, player);
