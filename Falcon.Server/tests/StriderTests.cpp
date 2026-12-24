@@ -4,6 +4,7 @@
 #include "World/Actor/AI/Goal/RiseToLiquidLevelGoal.h"
 #include "World/Actor/AI/Navigation/Path.h"
 #include "World/Actor/AI/Navigation/PathFinder.h"
+#include "World/Actor/AI/Navigation/PathOptions.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Movement/RideControlSystem.h"
@@ -207,6 +208,7 @@ namespace {
             }
         }
         MobActor &strider = arena.spawn("minecraft:strider", Vector3f(0.5f, 64.0f, 2.5f), "spawn_adult");
+        strider.getNavigation().setOptions(PathOptions::read(strider));
         BaseMoveToBlockGoal::Settings settings;
         settings.mSpeed = 0.16f;
         settings.mSearchRange = 16;

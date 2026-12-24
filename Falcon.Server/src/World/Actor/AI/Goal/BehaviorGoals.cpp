@@ -1521,7 +1521,8 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
                                             std::move(supports), ticks,
                                             sound == nullptr ? "lay_egg" : sound->string(),
                                             cloneOf(component.get("on_lay")),
-                                            animation == nullptr || animation->boolean(true));
+                                            animation == nullptr || animation->boolean(true),
+                                            isFlagSet(component, "allow_laying_from_below"));
     }
 
     if (behavior == "stomp_turtle_egg")
