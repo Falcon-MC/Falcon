@@ -746,7 +746,7 @@ public:
     void removeSimulatedPlayer(const NetworkIdentifier &id);
 
     // pick block: selects the stack in the hotbar, swaps it in from the inventory, or puts it there in creative
-    void pickItem(ServerPlayer &player, ItemStack item, int hotbarSlot);
+    void pickItem(ServerPlayer &player, ItemStack item, int shownSlots);
 
     // a simulated player's dead: the respawn a client asks for
     void respawnSimulatedPlayer(ServerPlayer &player);

@@ -23,6 +23,7 @@ public:
     void handle(const NetworkIdentifier &id, NetworkPacketHandler &handler) const override;
 
     uint64_t mRuntimeActorId;
-    int32_t mHotbarSlot;
+    // how many hotbar slots the client shows
+    int32_t mMaxSlots;
     bool mWithData;
 };
