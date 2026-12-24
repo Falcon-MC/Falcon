@@ -13,4 +13,7 @@ namespace CameraPresetRegistry {
     const std::vector<CameraPreset> &getPresets();
 
     int runtimeId(const std::string &identifier);
+
+    // the control schemes a camera allows, the one it brings first; none for an unknown camera
+    std::vector<ControlScheme> controlSchemes(const std::string &identifier);
 }

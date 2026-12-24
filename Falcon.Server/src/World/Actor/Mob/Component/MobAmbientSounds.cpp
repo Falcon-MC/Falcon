@@ -2,8 +2,13 @@
 
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Types/EntityDataMap.h"
+#include "World/Actor/Component/AmbientSoundServerComponent.h"
+#include "World/Actor/Component/HeartbeatServerComponent.h"
 #include "World/Actor/Definition/Molang.h"
 #include "World/Actor/Mob/MobActor.h"
+
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -50,10 +55,11 @@ namespace {
         return entry;
     }
 
-    void send(ServerNetworkHandler &owner, MobActor &mob, const EntityDataEntry &entry) {
-        EntityDataMap metadata;
-        metadata.mEntries.push_back(entry);
-        owner.sendActorMetadata(mob, metadata);
+    void appendAmbient(EntityDataMap &metadata, const EntityDefinitions::AmbientSoundInterval &ambient,
+                       const std::string &event) {
+        metadata.mEntries.push_back(floatEntry(MobAmbientSounds::AMBIENT_INTERVAL_DATA_ID, ambient.mSeconds));
+        metadata.mEntries.push_back(floatEntry(MobAmbientSounds::AMBIENT_RANGE_DATA_ID, ambient.mRange));
+        metadata.mEntries.push_back(stringEntry(MobAmbientSounds::AMBIENT_EVENT_DATA_ID, event));
     }
 }
 
@@ -68,44 +74,64 @@ std::string MobAmbientSounds::ambientEventOf(const MobActor &mob) {
 }
 
 void MobAmbientSounds::tick(ServerNetworkHandler &owner, MobActor &mob) {
-    if (!mStarted) {
-        // the spawn metadata carries the first values
-        mStarted = true;
-        mHeartbeatTicks = heartbeatTicksOf(mob);
-        mAmbientEvent = ambientEventOf(mob);
-    }
+    const entt::handle entity = mob._entity();
+    // on its first tick the viewers have just got its spawn data
+    const bool wasSeen = mob.getLifetimeTicks() > 1;
+    EntityDataMap changes;
 
+    auto *beat = entity.try_get<HeartbeatServerComponent>();
     if (const auto *heartbeat = mob._fields<EntityDefinitions::Heartbeat>(ComponentId::Heartbeat)) {
         const int32_t ticks = heartbeatTicks(*heartbeat, mob);
-        if (ticks != mHeartbeatTicks) {
-            mHeartbeatTicks = ticks;
-            send(owner, mob, intEntry(HEARTBEAT_INTERVAL_DATA_ID, ticks));
+        if (beat == nullptr || beat->mIntervalTicks != ticks) {
+            if (beat != nullptr || wasSeen)
+                changes.mEntries.push_back(intEntry(HEARTBEAT_INTERVAL_DATA_ID, ticks));
+            entity.emplace_or_replace<HeartbeatServerComponent>(HeartbeatServerComponent{ticks});
+        }
+    } else if (beat != nullptr) {
+        entity.remove<HeartbeatServerComponent>();
+    }
+
+    auto *state = entity.try_get<AmbientSoundServerComponent>();
+    const auto *source = mob._component(ComponentId::AmbientSoundInterval);
+    if (source == nullptr) {
+        if (state != nullptr)
+            entity.remove<AmbientSoundServerComponent>();
+    } else {
+        const auto &ambient = std::get<EntityDefinitions::AmbientSoundInterval>(source->mFields);
+        if (state == nullptr || state->mSource != source->mJson) {
+            const bool isNew = state != nullptr || wasSeen;
+            state = &entity.emplace_or_replace<AmbientSoundServerComponent>();
+            state->mSource = source->mJson;
+            state->mEvent = ambientEvent(ambient, mob);
+            if (isNew)
+                appendAmbient(changes, ambient, state->mEvent);
+        } else if (++state->mTicks > ambient.mIntervalTicks) {
+            // the event name is picked again once per interval
+            state->mTicks = 0;
+            const std::string &event = ambientEvent(ambient, mob);
+            if (event != state->mEvent) {
+                state->mEvent = event;
+                changes.mEntries.push_back(stringEntry(AMBIENT_EVENT_DATA_ID, event));
+            }
         }
     }
 
-    const auto *ambient = mob._fields<EntityDefinitions::AmbientSoundInterval>(ComponentId::AmbientSoundInterval);
-    if (ambient == nullptr)
-        return;
-    // the event name is picked again once per interval
-    if (++mAmbientTicks <= ambient->mIntervalTicks)
-        return;
-    mAmbientTicks = 0;
-    const std::string &event = ambientEvent(*ambient, mob);
-    if (event == mAmbientEvent)
-        return;
-    mAmbientEvent = event;
-    send(owner, mob, stringEntry(AMBIENT_EVENT_DATA_ID, event));
+    if (!changes.mEntries.empty())
+        owner.sendActorMetadata(mob, changes);
 }
 
-void MobAmbientSounds::fillSpawnMetadata(const MobActor &mob, EntityDataMap &metadata) const {
-    if (const auto *heartbeat = mob._fields<EntityDefinitions::Heartbeat>(ComponentId::Heartbeat))
-        metadata.mEntries.push_back(
-                intEntry(HEARTBEAT_INTERVAL_DATA_ID, mStarted ? mHeartbeatTicks : heartbeatTicks(*heartbeat, mob)));
+void MobAmbientSounds::fillSpawnMetadata(const MobActor &mob, EntityDataMap &metadata) {
+    if (const auto *heartbeat = mob._fields<EntityDefinitions::Heartbeat>(ComponentId::Heartbeat)) {
+        const auto *beat = mob._entity().try_get<HeartbeatServerComponent>();
+        metadata.mEntries.push_back(intEntry(HEARTBEAT_INTERVAL_DATA_ID,
+                                             beat != nullptr ? beat->mIntervalTicks : heartbeatTicks(*heartbeat, mob)));
+    }
 
-    const auto *ambient = mob._fields<EntityDefinitions::AmbientSoundInterval>(ComponentId::AmbientSoundInterval);
-    if (ambient == nullptr)
+    const auto *source = mob._component(ComponentId::AmbientSoundInterval);
+    if (source == nullptr)
         return;
-    metadata.mEntries.push_back(floatEntry(AMBIENT_INTERVAL_DATA_ID, ambient->mSeconds));
-    metadata.mEntries.push_back(floatEntry(AMBIENT_RANGE_DATA_ID, ambient->mRange));
-    metadata.mEntries.push_back(stringEntry(AMBIENT_EVENT_DATA_ID, mStarted ? mAmbientEvent : ambientEvent(*ambient, mob)));
+    const auto &ambient = std::get<EntityDefinitions::AmbientSoundInterval>(source->mFields);
+    const auto *state = mob._entity().try_get<AmbientSoundServerComponent>();
+    const bool isSampled = state != nullptr && state->mSource == source->mJson;
+    appendAmbient(metadata, ambient, isSampled ? state->mEvent : ambientEvent(ambient, mob));
 }

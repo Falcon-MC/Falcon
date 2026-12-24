@@ -58,8 +58,6 @@ private:
     void _collectCandidates(Level &level, const SpawnSite &site, int32_t difficulty,
                             std::vector<Candidate> &candidates, int32_t &totalWeight);
 
-    void _despawn(ServerNetworkHandler &owner, Level &level, const std::vector<Vector3f> &players);
-
     void _tickChunk(ServerNetworkHandler &owner, Level &level, int32_t chunkX, int32_t chunkZ, int32_t difficulty,
                     int32_t &mobCount, const std::vector<Vector3f> &players);
 

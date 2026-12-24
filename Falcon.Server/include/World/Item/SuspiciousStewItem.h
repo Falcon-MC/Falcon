@@ -10,9 +10,5 @@ public:
 
     static bool matches(const std::string &identifier);
 
-    bool canAlwaysEat() const override {
-        return true;
-    }
-
     void onConsumed(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item) const override;
 };

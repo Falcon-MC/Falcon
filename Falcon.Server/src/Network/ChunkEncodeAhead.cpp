@@ -1,4 +1,5 @@
 #include "Network/ChunkEncodeAhead.h"
+#include "Core/Threading/ThreadName.h"
 
 #include "Network/Handler/ChunkStreamHandler.h"
 #include "Network/ServerNetworkHandler.h"
@@ -183,6 +184,8 @@ std::string ChunkEncodeAhead::encode(const Job &job) {
 }
 
 void ChunkEncodeAhead::_work() {
+    // a pool counts workers, not threads: one name for all, the index would need a per-thread slot
+    falcon::setCurrentThreadName("Falcon-Encode");
     std::unique_lock<std::mutex> lock(mMutex);
     while (true) {
         mWake.wait(lock, [this]() { return mStopping || mNext < mJobs.size(); });

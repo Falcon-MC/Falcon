@@ -8,20 +8,19 @@ FALCON_REGISTER_ITEM_CUSTOM(
 
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
-#include "Core/Math/MathConstants.h"
 #include "World/Item/ElytraItem.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/LevelSoundEventPacket.h"
+#include "Protocol/Packets/MovementEffectPacket.h"
 #include "Protocol/Types/ItemDefinition.h"
 #include "Protocol/Types/StartGameTypes.h"
 
-#include <cmath>
+#include <algorithm>
 #include <random>
 #include <utility>
 
 namespace {
     const char *FIREWORK_ACTOR = "minecraft:fireworks_rocket";
-    const float ELYTRA_BOOST_SPEED = 2.0f;
     const char *FIREWORKS_TAG = "Fireworks";
     const char *EXPLOSIONS_TAG = "Explosions";
     const char *FLIGHT_TAG = "Flight";
@@ -62,10 +61,14 @@ namespace {
         return data;
     }
 
-    int32_t rollLifetime() {
+    // also how long the rocket carries a glider
+    int32_t rollLifetime(const Tag &data) {
         static std::mt19937 generator{std::random_device{}()};
-        std::uniform_int_distribution<int32_t> extra(0, 11);
-        return 30 + extra(generator);
+        std::uniform_int_distribution<int32_t> first(0, 5);
+        std::uniform_int_distribution<int32_t> second(0, 6);
+        const Tag *fireworks = data.get(FIREWORKS_TAG);
+        const int32_t flight = fireworks == nullptr ? 0 : (int32_t) (uint8_t) fireworks->getByte(FLIGHT_TAG);
+        return 10 + 10 * flight + first(generator) + second(generator);
     }
 
     float gaussianDrift() {
@@ -83,27 +86,21 @@ bool FireworkRocketItem::onUse(ServerNetworkHandler &owner, ServerPlayer &player
     if (!player.getFlags().get(ActorFlag::Gliding) || !ElytraItem::isWearingElytra(player))
         return false;
 
-    const Vector3f rotation = player.getRotation();
-    const float pitch = rotation.x * MathConstants::DEGREES_TO_RADIANS_F;
-    const float yaw = rotation.y * MathConstants::DEGREES_TO_RADIANS_F;
-
-    player.setMotion(Vector3f(-std::sin(yaw) * std::cos(pitch) * ELYTRA_BOOST_SPEED,
-                              -std::sin(pitch) * ELYTRA_BOOST_SPEED,
-                              std::cos(yaw) * std::cos(pitch) * ELYTRA_BOOST_SPEED));
-    player.scheduleKnockback(player.getMotion());
-    const int64_t inputTick = player.getMovementInputs().lastProcessedTick();
-    if (inputTick >= 0)
-        player.getMovementValidator().onMovementEffect((uint64_t) inputTick);
-    owner.sendActorMotion(player);
-
     ServerActor *rocket = owner.spawnActor(owner.getLevelFor(player), FIREWORK_ACTOR, player.getPosition());
     if (rocket != nullptr) {
         rocket->setProjectile(true);
         rocket->setOwnerUniqueId(player.getUniqueId());
-        rocket->getProjectileData().mFireworkLifetime = rollLifetime();
         rocket->getProjectileData().mFireworkData = buildFireworkData(item);
+        const int32_t lifetime = rollLifetime(rocket->getProjectileData().mFireworkData);
+        rocket->getProjectileData().mFireworkLifetime = lifetime;
         owner.syncActorFirework(*rocket);
         rocket->getProjectileData().mFireworkAttached = true;
+
+        // the client boosts itself from the input it clicked on, the one after the last received here, but it does
+        // not know for how long
+        const ServerPlayerMovementComponent &inputs = player.getMovementInputs();
+        player.startMovementEffect(owner, MovementEffectType::GlideBoost, lifetime,
+                                   std::max(inputs.lastReceivedTick(), inputs.lastProcessedTick()));
     }
 
     owner.playLevelSound(owner.getLevelFor(player), LevelSoundEvent::LAUNCH, player.getPosition(), "minecraft:player");
@@ -161,8 +158,8 @@ ServerActor *FireworkRocketItem::launch(ServerNetworkHandler &owner, Level &leve
 
     rocket->setProjectile(true);
     rocket->setMotion(Vector3f(gaussianDrift(), 0.05f, gaussianDrift()));
-    rocket->getProjectileData().mFireworkLifetime = rollLifetime();
     rocket->getProjectileData().mFireworkData = buildFireworkData(item);
+    rocket->getProjectileData().mFireworkLifetime = rollLifetime(rocket->getProjectileData().mFireworkData);
     owner.syncActorFirework(*rocket);
 
     owner.playLevelSound(level, LevelSoundEvent::LAUNCH, position);

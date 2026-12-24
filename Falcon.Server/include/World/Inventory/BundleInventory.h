@@ -11,8 +11,8 @@ class PlayerInventory;
 class BundleInventory : public Container {
 public:
     static constexpr int SIZE = 64;
-    static constexpr int MAX_FILL = 64;
-    static constexpr int NESTED_BUNDLE_WEIGHT = 4;
+    // what a full stack weighs, whatever its size
+    static constexpr int STACK_WEIGHT = 64;
 
     static const char *TAG_BUNDLE_ID;
     static const char *TAG_STORAGE_CONTENT;
@@ -36,6 +36,8 @@ public:
 
     static int getTotalWeight(const std::vector<ItemStack> &contents, const PacketCodecContext &context);
 
+    static int getWeightLimit(const ItemStack &bundle);
+
     static bool prepareBundleIds(PlayerInventory &inventory, std::vector<int> &outTouchedSlots);
 
     static bool prepareBundleIds(Container &container);
@@ -50,7 +52,7 @@ public:
 
     const ItemStack &getContainerItem(int slot) const override;
 
-    void setContainerItem(int slot, ItemStack item) override;
+    void _setContainerItem(int slot, ItemStack item) override;
 
     const std::vector<ItemStack> &getContents() const {
         return mContents;

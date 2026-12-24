@@ -86,7 +86,7 @@ public:
         return getItem(slot);
     }
 
-    void setContainerItem(int slot, ItemStack item) override {
+    void _setContainerItem(int slot, ItemStack item) override {
         setItem(slot, std::move(item));
     }
 
@@ -230,6 +230,9 @@ public:
     const ItemStack *resolveSlot(ContainerSlotType container, int slot) const;
 
     int getFirstEmptySlot() const;
+
+    // armor, loom, beacon and enchanting slots take only their kind of item
+    bool canHoldInSlotType(ContainerSlotType container, int slot, const ItemStack &item) const override;
 
     bool addItem(const ItemStack &item);
 

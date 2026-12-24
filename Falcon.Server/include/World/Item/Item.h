@@ -1,9 +1,9 @@
 #pragma once
 
+#include "Protocol/Types/ItemStack.h"
 #include "World/Level/Block/Block.h"
 #include "World/Item/Components/ItemComponents.h"
 #include "World/Item/ItemData.h"
-#include "World/Item/ItemCooldowns.h"
 #include "World/Item/ItemTypes.h"
 
 #include <cstdint>
@@ -27,6 +27,12 @@ public:
         (void) item;
         (void) attacker;
         return 0.0f;
+    }
+
+    // the damage cause of a hit this attacker makes now, null for a plain one
+    virtual const char *getAttackCause(const ServerPlayer &attacker) const {
+        (void) attacker;
+        return nullptr;
     }
 
     virtual float getArmorEfficiency(const ItemStack &item) const {
@@ -130,6 +136,14 @@ public:
         return true;
     }
 
+    // the attack button of an item that attacks by itself, at a block, an entity or nothing; false: a plain swing
+    virtual bool onUseAsAttack(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item) const {
+        (void) owner;
+        (void) player;
+        (void) item;
+        return false;
+    }
+
     virtual bool onStartUsing(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item) const {
         (void) owner;
         (void) player;
@@ -161,10 +175,6 @@ public:
     }
 
     virtual bool isConsumable() const {
-        return false;
-    }
-
-    virtual bool canAlwaysEat() const {
         return false;
     }
 
@@ -205,10 +215,8 @@ public:
               mMaxStackSize(data.mMaxStackSize), mIsBlock(false), mMaxDurability(data.mMaxDurability),
               mToolType(data.mToolType), mToolTier(data.mToolTier), mHarvestLevel(data.mHarvestLevel),
               mAttackDamage(data.mAttackDamage), mArmorSlot(data.mArmorSlot), mArmorTier(data.mArmorTier),
-              mArmorPoints(data.mArmorPoints), mArmorToughness(data.mArmorToughness), mNutrition(data.mNutrition),
-              mSaturation(data.mSaturation) {
-        initializeComponents();
-    }
+              mArmorPoints(data.mArmorPoints), mArmorToughness(data.mArmorToughness),
+              mComponents(ItemDataTable::getComponents(data.mIdentifier)) {}
 
     int32_t getTypeId() const {
         return mTypeId;
@@ -301,12 +309,12 @@ public:
 
     int32_t getNutrition() const {
         const auto *component = mComponents.get<FoodItemComponent>();
-        return component == nullptr ? mNutrition : component->getNutrition();
+        return component == nullptr ? 0 : component->getNutrition();
     }
 
     float getSaturation() const {
         const auto *component = mComponents.get<FoodItemComponent>();
-        return component == nullptr ? mSaturation : component->getSaturation();
+        return component == nullptr ? 0.0f : component->getSaturation();
     }
 
     bool isEdible() const {
@@ -338,6 +346,7 @@ public:
     }
 
 private:
+    // a block or an item of a pack: a vanilla item has its own in the item table
     void initializeComponents() {
         auto &displayName = mComponents.emplace<DisplayNameItemComponent>();
         displayName.mValue = mName;
@@ -347,45 +356,6 @@ private:
 
         auto &damage = mComponents.emplace<DamageItemComponent>();
         damage.mDamage = mAttackDamage;
-
-        if (mMaxDurability > 0) {
-            auto &durability = mComponents.emplace<DurabilityItemComponent>();
-            durability.mMaxDurability = mMaxDurability;
-        }
-
-        if (mToolType != ToolType::None) {
-            auto &digger = mComponents.emplace<DiggerItemComponent>();
-            digger.mToolType = mToolType;
-            digger.mTier = mToolTier;
-            digger.mHarvestLevel = mHarvestLevel;
-        }
-
-        if (mArmorSlot != ArmorSlot::None) {
-            auto &armor = mComponents.emplace<ArmorItemComponent>();
-            armor.mSlot = mArmorSlot;
-            armor.mTier = mArmorTier;
-            armor.mPoints = mArmorPoints;
-            armor.mToughness = mArmorToughness;
-
-            auto &wearable = mComponents.emplace<WearableItemComponent>();
-            wearable.mSlot = mArmorSlot;
-        }
-
-        if (mNutrition > 0) {
-            auto &food = mComponents.emplace<FoodItemComponent>();
-            food.mNutrition = mNutrition;
-            food.mSaturation = mSaturation;
-        }
-
-        const int cooldown = ItemCooldowns::getDuration(mIdentifier);
-        if (cooldown > 0) {
-            auto &component = mComponents.emplace<CooldownItemComponent>();
-            component.mCategory = ItemCooldowns::getCategory(mIdentifier);
-            component.mDurationTicks = cooldown;
-        }
-
-        if (mIdentifier.find("netherite") != std::string::npos || mIdentifier == "minecraft:ancient_debris")
-            mComponents.emplace<FireResistantItemComponent>();
     }
 
     int32_t mTypeId;
@@ -403,7 +373,5 @@ private:
     int32_t mArmorTier = 0;
     int32_t mArmorPoints = 0;
     int32_t mArmorToughness = 0;
-    int32_t mNutrition = 0;
-    float mSaturation = 0.0f;
     ItemComponents mComponents;
 };

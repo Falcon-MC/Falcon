@@ -59,3 +59,14 @@ bool CocoaBlock::canSurvive(Level &level, const Vector3i &position, const BlockS
     const Vector3i log = PlacementOrientation::relativePosition(position, side);
     return level.peekBlockPtr(log.x, log.y, log.z) == nullptr || canPlaceAt(level, position, side ^ 1);
 }
+
+bool CocoaBlock::onFertilizedBy(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                const BlockState &state, ServerPlayer *player, bool rapid) const {
+    (void) owner;
+    const int32_t age = state.mStates.getInt(AGE, 0);
+    if (age >= MAX_COCOA_AGE)
+        return false;
+    return BlockChangeSystem::change(level, position,
+                                     DecorationSupport::withState(state, AGE, rapid ? MAX_COCOA_AGE : age + 1),
+                                     BlockChangeCause::Grow, true, player);
+}

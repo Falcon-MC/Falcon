@@ -8,6 +8,7 @@
 #include "World/Actor/Component/ForceSendMotionPacketComponent.h"
 #include "World/Actor/Component/HasAutoSteppedComponent.h"
 #include "World/Actor/Component/HasTeleportedFlagComponent.h"
+#include "World/Actor/Component/PersistentComponent.h"
 #include "World/Actor/DamageCause.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/Molang.h"
@@ -108,7 +109,21 @@ ServerActor::ServerActor(uint64_t runtimeId, const std::string &identifier)
           mDefinitionIdentifier(&_entity().emplace<ActorDefinitionIdentifierComponent>(identifier)),
           mDirtyData(&_entity().emplace<ActorDataDirtyFlagsComponent>()),
           mPropertyComponent(&_entity().emplace<PropertyComponent>()),
-          mDynamicPropertiesComponent(&_entity().emplace<DynamicPropertiesComponent>()) {}
+          mDynamicPropertiesComponent(&_entity().emplace<DynamicPropertiesComponent>()) {
+    // the natural spawner takes it back
+    _entity().emplace<PersistentComponent>();
+}
+
+bool ServerActor::isPersistent() const {
+    return _entity().all_of<PersistentComponent>() || !mNameTag.empty();
+}
+
+void ServerActor::setPersistent(bool persistent) {
+    if (persistent)
+        _entity().emplace_or_replace<PersistentComponent>();
+    else
+        _entity().remove<PersistentComponent>();
+}
 
 void ServerActor::setLimitedLife(int32_t ticks) {
     if (ticks >= 0)
@@ -147,6 +162,8 @@ void ServerActor::_copyComponentsTo(entt::handle destination) const {
         destination.emplace<BuoyancyComponent>(*buoyancy);
     if (discardsFriction())
         destination.emplace<DiscardFrictionFlagComponent>();
+    if (_entity().all_of<PersistentComponent>())
+        destination.emplace<PersistentComponent>();
 }
 
 void ServerActor::_bindComponents() noexcept {
@@ -361,7 +378,7 @@ bool ServerActor::hurt(ServerNetworkHandler &owner, float amount, const ActorDam
     if (source != nullptr)
         source->recordAttacked(getRuntimeId(), owner.getCurrentTick());
     else if (auto *mobAttacker = dynamic_cast<MobActor *>(attacker); mobAttacker != nullptr && mobAttacker != this)
-        mobAttacker->setLastHurtMob(getRuntimeId());
+        mobAttacker->setLastHurtMob(getRuntimeId(), owner.getCurrentTick());
 
     const bool cooling = getNoDamageTicks() > 0 && !DamageCause::ignoresHurtTime(damageSource);
 
@@ -520,6 +537,15 @@ const ProjectileData &ServerActor::getProjectileData() const {
     return _projectileComponent().mData;
 }
 
+void ServerActor::setPiercing(int32_t level) {
+    if (level <= 0)
+        return;
+    ProjectileComponent &projectile = getProjectileComponent();
+    projectile.mData.mPiercingLevel = level;
+    projectile.mData.mHitsLeft = level + 1;
+    projectile.mMultipleTargets = true;
+}
+
 const ProjectileComponent &ServerActor::getProjectileComponent() const {
     return _projectileConfig();
 }
@@ -586,7 +612,7 @@ Tag ServerActor::saveNbt() const {
     data.put("Attributes", attributesTag(getAttributes()));
     if (!mNameTag.empty())
         data.putString("CustomName", mNameTag);
-    data.putByte("Persistent", mPersistent ? 1 : 0);
+    data.putByte("Persistent", _entity().all_of<PersistentComponent>() ? 1 : 0);
     // the game's key for any actor's owner: a mob saved after this writes its tamer over it
     data.putLong("OwnerNew", getOwnerUniqueId());
     saveTags(data);
@@ -656,7 +682,7 @@ void ServerActor::loadNbt(const Tag &data) {
     }
 
     mNameTag = data.getString("CustomName", data.getString("NameTag", mNameTag));
-    mPersistent = data.getByte("Persistent", 1) != 0;
+    setPersistent(data.getByte("Persistent", 1) != 0);
     setOwnerUniqueId(data.getLong("OwnerNew", getOwnerUniqueId()));
 
     loadTags(data);

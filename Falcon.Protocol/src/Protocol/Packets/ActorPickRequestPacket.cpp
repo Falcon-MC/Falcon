@@ -3,16 +3,16 @@
 #include "Protocol/NetworkPacketHandler.h"
 
 ActorPickRequestPacket::ActorPickRequestPacket()
-        : mRuntimeActorId(0), mMaxSlots(0), mWithData(false) {}
+        : mUniqueActorId(0), mMaxSlots(0), mWithData(false) {}
 
 void ActorPickRequestPacket::write(BinaryStream &stream, const PacketCodecContext &context) const {
-    stream.putLLong(mRuntimeActorId);
+    stream.putLLong(mUniqueActorId);
     stream.putByte((unsigned char) mMaxSlots);
     stream.putBool(mWithData);
 }
 
 void ActorPickRequestPacket::read(ReadOnlyBinaryStream &stream, const PacketCodecContext &context) {
-    mRuntimeActorId = stream.getLLong();
+    mUniqueActorId = stream.getLLong();
     mMaxSlots = stream.getByte();
     mWithData = stream.getBool();
 }

@@ -2,7 +2,9 @@
 #include "Protocol/Types/StartGameTypes.h"
 #include "Server/PropertiesSettings.h"
 #include "Server/ServerPaths.h"
+#include "World/Actor/AI/Navigation/DoorAnnotations.h"
 #include "World/Actor/AI/Navigation/PathFinder.h"
+#include "World/Actor/AI/Navigation/PathOptions.h"
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/MobActor.h"
@@ -168,6 +170,16 @@ namespace {
                         && raider.getNavigation().getOptions().mBreaksDoors,
                 "a raid vindicator cannot break doors");
         require(!wanderer.getNavigation().getOptions().mBreaksDoors, "a wandering vindicator breaks doors");
+        const PathOptions &options = raider.getNavigation().getOptions();
+        require(options.mBreakDoorTicks == 600
+                        && DoorAnnotations::canBreak(arena.mOwner, arena.mLevel, options,
+                                                     BlockState("minecraft:wooden_door")),
+                "a raid vindicator does not break a door in thirty seconds on normal");
+        require(!DoorAnnotations::canBreak(arena.mOwner, arena.mLevel, options, BlockState("minecraft:iron_door")),
+                "a raid vindicator breaks an iron door");
+        require(!DoorAnnotations::canBreak(arena.mOwner, arena.mLevel, PathOptions(),
+                                           BlockState("minecraft:wooden_door")),
+                "without min_difficulty a door breaks on normal");
         require(raider.getComponent("minecraft:persistent") != nullptr, "a raid vindicator can despawn");
     }
 }

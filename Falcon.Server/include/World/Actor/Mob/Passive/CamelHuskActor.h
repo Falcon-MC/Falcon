@@ -8,10 +8,8 @@ public:
 
     using PassiveActor::PassiveActor;
 
-    static constexpr float RIDE_SPRINT_MULTIPLIER = 2.5f;
-
-    float getRideSprintMultiplier() const override {
-        return RIDE_SPRINT_MULTIPLIER;
+    bool sprintsUnderRider() const override {
+        return true;
     }
 
     ActorSize getSize() const override {

@@ -6,6 +6,7 @@
 #include "World/Actor/Definition/EntityFilter.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Actor/RideSystem.h"
 #include "Network/ServerNetworkHandler.h"
 
 #include <algorithm>
@@ -182,9 +183,17 @@ void EntityEvents::fireTriggers(ServerNetworkHandler &owner, Actor &actor, const
 
 void EntityEvents::fireSensor(ServerNetworkHandler &owner, Actor &actor,
                               const EntityDefinitions::EnvironmentSensor &sensor) {
+    const ServerPlayer *player = playerOf(actor);
+    if (player != nullptr && player->isSpectator())
+        return;
+
+    // the other of its filters and events is what the actor rides; looked up again as an event can dismount it
+    const auto vehicle = [&]() -> Actor * {
+        return actor.isRiding() ? RideSystem::resolve(owner, actor.getVehicleId()) : nullptr;
+    };
     for (const auto &trigger: sensor.mTriggers) {
-        if (trigger.mFilter == nullptr || EntityFilter::test(*trigger.mFilter, owner, actor))
-            fireTrigger(owner, actor, trigger.mTrigger);
+        if (trigger.mFilter == nullptr || EntityFilter::test(*trigger.mFilter, owner, actor, vehicle()))
+            fireTrigger(owner, actor, trigger.mTrigger, vehicle());
     }
 }
 

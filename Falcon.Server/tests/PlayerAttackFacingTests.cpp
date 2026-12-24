@@ -1,10 +1,16 @@
+#include "Network/Handler/BadPacketHandler.h"
+#include "Network/Handler/InventoryHandler.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/Packets/InventoryTransactionPacket.h"
 #include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/ActorAttributes.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Item/EnchantmentData.h"
+#include "World/Item/ItemEnchantments.h"
+#include "World/Item/VanillaItems.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
@@ -74,6 +80,87 @@ namespace {
                 "a hit without damage sounds like one that lands");
         owner.getNetworkHandler().setOutboundFilter(nullptr);
     }
+
+    // the attack button with a spear: a jab that hurts standing still, and the push and sound of Lunge
+    void jabWithSpear() {
+        ServerNetworkHandler owner("Jab", "", 1);
+        Level &level = owner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
+        level.setOwner(&owner);
+        level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+
+        auto *pig = dynamic_cast<MobActor *>(owner.spawnActor(level, "minecraft:pig", Vector3f(8.5f, 64.0f, 8.5f)));
+        require(pig != nullptr, "pig did not spawn");
+
+        const NetworkIdentifier id("jab", 100);
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 100).first->second;
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.moveToLevel(level);
+        player.setPosition(Vector3f(8.5f, 64.0f, 6.5f));
+        player.setRotation(Vector3f(34.0f, 0.0f, 0.0f));
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        ItemStack spear = owner.createItemStack("minecraft:iron_spear", 1);
+        ItemEnchantments::write(spear, {{EnchantmentIds::LUNGE, 3}});
+        player.getInventory().setItemInHand(spear);
+
+        InventoryTransactionPacket attack;
+        attack.mTransactionType = InventoryTransactionType::ItemUse;
+        attack.mActionType = 3;
+        attack.mBlockFace = 255;
+        attack.mHotbarSlot = player.getInventory().getSelectedSlot();
+        std::string reason;
+        require(!BadPacketHandler::inspect(player, attack, reason), "a jab in the air is a bad packet");
+
+        const float health = pig->getHealth();
+        InventoryHandler::handleTransaction(owner, player, attack);
+        require(pig->getHealth() < health, "the jab did not hurt");
+        // 0.5 and 0.4 a level, ahead
+        require(player.getMotion().z > 1.6f && player.getMotion().z < 1.8f, "lunge did not push the player");
+
+        // the spear is still cooling down
+        player.setMotion(Vector3f());
+        InventoryHandler::handleTransaction(owner, player, attack);
+        require(player.getMotion().z == 0.0f, "lunge pushed again during the cooldown");
+    }
+
+    // whether a sprinting player holding the charge hurts a pig that far ahead, after that many ticks of use
+    bool chargeHurts(float pigDistance, float step, int32_t elapsedTicks) {
+        ServerNetworkHandler owner("Charge", "", 1);
+        Level &level = owner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
+        level.setOwner(&owner);
+        level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+
+        const float z = 6.5f;
+        auto *pig = dynamic_cast<MobActor *>(
+                owner.spawnActor(level, "minecraft:pig", Vector3f(8.5f, 64.0f, z + step + pigDistance)));
+        require(pig != nullptr, "pig did not spawn");
+
+        const NetworkIdentifier id("charge", 100);
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 100).first->second;
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.moveToLevel(level);
+        player.setRotation(Vector3f(17.5f, 0.0f, 0.0f));
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        const ItemStack spear = owner.createItemStack("minecraft:iron_spear", 1);
+        player.getInventory().setItemInHand(spear);
+        player.setPosition(Vector3f(8.5f, 64.0f, z));
+        player.keepPreviousPosition();
+        player.setPosition(Vector3f(8.5f, 64.0f, z + step));
+
+        const float health = pig->getHealth();
+        VanillaItems::fromIdentifier("minecraft:iron_spear")->onUsingTick(owner, player, spear, elapsedTicks);
+        return pig->getHealth() < health;
+    }
+
+    // the iron spear charges after 12 ticks, for 225, from 2 to 4.5 blocks, at 4.6 blocks a second or more
+    void chargeWithSpear() {
+        const float sprint = 0.28f;
+        require(chargeHurts(3.7f, sprint, 20), "a charge missed a pig in its reach");
+        require(!chargeHurts(6.0f, sprint, 20), "a charge reached past 4.5 blocks");
+        require(!chargeHurts(0.6f, sprint, 20), "a charge hit closer than 2 blocks");
+        require(!chargeHurts(3.7f, 0.21f, 20), "a walking player charged");
+        require(!chargeHurts(3.7f, sprint, 5), "a charge hurt before its delay");
+        require(!chargeHurts(3.7f, sprint, 300), "a charge hurt past its time");
+    }
 }
 
 int main() {
@@ -87,6 +174,8 @@ int main() {
         ServerPaths::setRoot(directory);
         EntityDefinitions::initialize();
         attackFromInsideBox();
+        jabWithSpear();
+        chargeWithSpear();
         std::cout << "player attack facing checks passed\n";
     } catch (const std::exception &error) {
         std::cout << error.what() << '\n';

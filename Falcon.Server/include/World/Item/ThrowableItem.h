@@ -12,8 +12,7 @@ public:
     // the game does for data-driven projectiles
     enum class DispenseMode { None, Shoot, ShootWithClick };
 
-    ThrowableItem(const Item &base, std::string entityIdentifier, float launchPower, int32_t cooldownTicks,
-                  DispenseMode dispenseMode);
+    ThrowableItem(const Item &base, std::string entityIdentifier, DispenseMode dispenseMode);
 
     bool onUse(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item) const override;
 
@@ -26,6 +25,5 @@ protected:
     std::string mEntityIdentifier;
     // scales the projectile definition's power
     float mLaunchPower;
-    int32_t mCooldownTicks;
     DispenseMode mDispenseMode;
 };

@@ -107,6 +107,11 @@ namespace {
         return actor.hasKind<MobFlagComponent>() ? static_cast<const MobActor *>(&actor) : nullptr;
     }
 
+    bool isOnLeadOf(const Actor &actor, const Actor &holder) {
+        const MobActor *mob = mobOf(actor);
+        return mob != nullptr && mob->getLeash().isLeashed() && mob->getLeash().getHolderId() == holder.getUniqueId();
+    }
+
     const ServerPlayer *playerOf(const Actor &actor) {
         return actor.hasKind<PlayerComponent>() ? static_cast<const ServerPlayer *>(&actor)
                                                                   : nullptr;
@@ -393,7 +398,8 @@ struct EntityFilter::Test {
         InCaravan,
         IsInVillage,
         IsRaider,
-        Unsupported,
+        HasTradeSupply,
+        IsLeashedTo,
         IsBlock,
         IsWaterlogged
     };
@@ -534,9 +540,9 @@ namespace {
             {"in_caravan", FilterTestType::InCaravan},
             {"is_in_village", FilterTestType::IsInVillage},
             {"is_raider", FilterTestType::IsRaider},
-            {"has_trade_supply", FilterTestType::Unsupported},
+            {"has_trade_supply", FilterTestType::HasTradeSupply},
             {"trusts", FilterTestType::Trusts},
-            {"is_leashed_to", FilterTestType::Unsupported},
+            {"is_leashed_to", FilterTestType::IsLeashedTo},
             {"is_block", FilterTestType::IsBlock},
             {"is_waterlogged", FilterTestType::IsWaterlogged}};
 
@@ -1260,8 +1266,12 @@ namespace {
                                             && mob->getDweller().getRole() == DwellerRole::Hostile,
                                     filter);
             }
-            case FilterTestType::Unsupported:
-                return applyBoolean(false, filter);
+            case FilterTestType::HasTradeSupply: {
+                const MobActor *mob = mobOf(*target);
+                return applyBoolean(mob != nullptr && mob->getEconomy().hasSupply(*mob), filter);
+            }
+            case FilterTestType::IsLeashedTo:
+                return applyBoolean(isOnLeadOf(self, *target) || isOnLeadOf(*target, self), filter);
             default:
                 return testAtBlock(filter, owner, *target);
         }

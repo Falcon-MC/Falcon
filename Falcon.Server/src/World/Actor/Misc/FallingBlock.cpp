@@ -1,6 +1,8 @@
 #include "World/Actor/Misc/FallingBlock.h"
 
 #include "World/Actor/ActorClassRegistry.h"
+#include "World/Actor/Component/ActorKindComponents.h"
+#include "World/Actor/Component/ActorOwnerComponent.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/BlockData.h"
 #include "World/Level/Block/IcicleBlock.h"
@@ -13,6 +15,9 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/PlaySoundPacket.h"
 #include "World/Level/Block/BlockNames.h"
+#include "Core/Math/AxisAlignedBB.h"
+
+#include <entt/entity/registry.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -33,6 +38,16 @@ namespace {
     const char *DRIPSTONE_DEATH_KEY = "death.attack.stalagmite";
     const char *ICICLE_DEATH_KEY = "death.attack.fallingBlock";
     const float ICICLE_DAMAGE_OFFSET = 1.0f;
+
+    AxisAlignedBB boxOf(const ServerActor &actor) {
+        const Vector3f position = actor.getPosition();
+        const ActorSize size = actor.getSize();
+        const Vector3f stretch = actor.getBoxStretch();
+        const float half = size.mWidth * 0.5f;
+        return AxisAlignedBB(position.x - half, position.y, position.z - half, position.x + half,
+                             position.y + size.mHeight, position.z + half)
+                .addCoord(stretch.x, stretch.y, stretch.z);
+    }
 }
 
 FallingBlock::FallingBlock(uint64_t runtimeId, const BlockState &blockState)
@@ -49,6 +64,18 @@ Vector3i FallingBlock::_restingPosition() const {
 
     return Vector3i((int32_t) std::lround(position.x - 0.5f), (int32_t) std::lround(position.y),
                     (int32_t) std::lround(position.z - 0.5f));
+}
+
+bool FallingBlock::_meetsBreaker(const Level &level) const {
+    const AxisAlignedBB box = boxOf(*this);
+    const entt::registry &registry = level.getActorRegistry();
+    const auto breakers = registry.view<const BreaksFallingBlocksFlagComponent, const ActorOwnerComponent>();
+    for (const auto [entity, owner]: breakers.each()) {
+        const auto &actor = static_cast<const ServerActor &>(*owner.mActor);
+        if (actor.isAlive() && !actor.isExpired() && actor.sharesLevelWith(*this) && box.intersectsWith(boxOf(actor)))
+            return true;
+    }
+    return false;
 }
 
 void FallingBlock::fillSpawnMetadata(EntityDataMap &metadata) const {
@@ -117,6 +144,15 @@ void FallingBlock::tick(ServerNetworkHandler &owner) {
     updateFallDistance();
 
     const Vector3i currentPosition = _restingPosition();
+
+    if (_meetsBreaker(level)) {
+        // only a layer of snow stays whole, and lies down where it was stopped
+        if (mBlockState.mName == BlockNames::SNOW_LAYER)
+            _land(owner, currentPosition);
+        else
+            _destroy(owner, currentPosition, true);
+        return;
+    }
 
     if (mBreakOnLava) {
         const BlockState below = level.getBlockState(currentPosition.x, currentPosition.y - 1, currentPosition.z);
