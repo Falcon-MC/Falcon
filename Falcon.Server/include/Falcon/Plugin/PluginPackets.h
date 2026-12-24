@@ -22,6 +22,9 @@ public:
     static void followBlocks(ServerNetworkHandler &owner, const NetworkIdentifier &id, const std::string &data,
                              bool fromPlugin);
 
+    // a packet of a plugin, header included; false when another plugin held it back
+    static bool send(ServerNetworkHandler &owner, const NetworkIdentifier &id, std::string packet);
+
 private:
     static bool _dispatch(PluginManager &manager, uint32_t type, const NetworkIdentifier &id, std::string &data,
                           bool *rewritten);

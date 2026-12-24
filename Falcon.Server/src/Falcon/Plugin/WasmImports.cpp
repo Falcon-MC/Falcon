@@ -926,6 +926,20 @@ namespace {
                     call.resultS32(read && target != nullptr
                                    && api().playerSendPacket(target, packetId, data.data(), (uint32_t) data.size()) != 0);
                 }},
+                {"players", "player-send-block", "Iiiiiiiiii:i", [](Call &call) {
+                    FalconPlayer *target = player(call.u64(0));
+                    std::string name;
+                    std::string states;
+                    bool hasStates = false;
+                    const bool read = call.string(5, name) && optionalString(call, 7, hasStates, states);
+                    call.resultS32(read && target != nullptr
+                                   && api().playerSendBlock(target, blockPos(call, 1), call.u32(4), name.c_str(),
+                                                            hasStates ? states.c_str() : nullptr) != 0);
+                }},
+                {"players", "player-reset-block", "Iiii:i", [](Call &call) {
+                    FalconPlayer *target = player(call.u64(0));
+                    call.resultS32(target != nullptr && api().playerResetBlock(target, blockPos(call, 1)) != 0);
+                }},
                 {"players", "player-play-sound", "IiiFFFff:", [](Call &call) {
                     FalconPlayer *target = player(call.u64(0));
                     std::string sound;

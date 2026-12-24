@@ -250,6 +250,18 @@ namespace {
         return (uint32_t) state.getHash();
     }
 
+    int playerSendBlock(FalconPlayer *target, FalconBlockPos position, uint32_t layer, const char *name,
+                        const char *statesJson) {
+        BlockState state;
+        if (name == nullptr || !resolveState(withNamespace(name), statesJson, state))
+            return 0;
+        return BlockActionHandler::sendBlockTo(owner(), *player(target), toVector3i(position), state, layer) ? 1 : 0;
+    }
+
+    int playerResetBlock(FalconPlayer *target, FalconBlockPos position) {
+        return BlockActionHandler::resetBlockFor(owner(), *player(target), toVector3i(position)) ? 1 : 0;
+    }
+
     int serverItemInfo(const char *identifier, FalconItemInfo *out) {
         if (identifier == nullptr || out == nullptr)
             return 0;
@@ -629,6 +641,8 @@ void PluginServerApi::fillWorld(FalconServerApi &api) {
     api.levelGetBlockLayer = FALCON_API_GUARD(levelGetBlockLayer);
     api.levelSetBlockLayer = FALCON_API_GUARD(levelSetBlockLayer);
     api.serverBlockNetworkId = FALCON_API_GUARD(serverBlockNetworkId);
+    api.playerSendBlock = FALCON_API_GUARD(playerSendBlock);
+    api.playerResetBlock = FALCON_API_GUARD(playerResetBlock);
     api.serverItemInfo = FALCON_API_GUARD(serverItemInfo);
     api.serverBlockInfo = FALCON_API_GUARD(serverBlockInfo);
     api.levelBreakBlock = FALCON_API_GUARD(levelBreakBlock);

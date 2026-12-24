@@ -40,6 +40,7 @@
 #include "Network/Handler/NetworkHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Falcon/Plugin/PluginBlock.h"
+#include "Falcon/Plugin/PluginPackets.h"
 #include "Protocol/BlockStateHasher.h"
 #include "Protocol/Packets/ActorEventPacket.h"
 #include "Protocol/Packets/LevelEventPacket.h"
@@ -617,6 +618,33 @@ void BlockActionHandler::broadcastBlockActorData(ServerNetworkHandler &owner, Le
     data.mData = blockActor.getSpawnCompound();
     broadcastToViewers(owner, level,
                        Vector3f((float) position.x + 0.5f, (float) position.y + 0.5f, (float) position.z + 0.5f), data);
+}
+
+bool BlockActionHandler::sendBlockTo(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,
+                                     const BlockState &state, uint32_t layer) {
+    const Level &level = owner.getLevelFor(player);
+    if (layer >= ShownBlocks::LAYER_COUNT || position.y < level.getMinY() || position.y > level.getMaxY()
+        || !player.getSentChunks().contains(ChunkStreamHandler::packChunk(position.x >> 4, position.z >> 4)))
+        return false;
+
+    UpdateBlockPacket update;
+    update.mBlockPosition = position;
+    update.mRuntimeId = (uint32_t) state.getHash();
+    update.mFlags = UpdateBlockPacket::Flag::All;
+    update.mDataLayer = layer;
+    BinaryStream stream;
+    update.writeWithHeader(stream, owner.getCodecContext(player.getNetworkIdentifier()));
+    return PluginPackets::send(owner, player.getNetworkIdentifier(), stream.getBuffer());
+}
+
+bool BlockActionHandler::resetBlockFor(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position) {
+    Level &level = owner.getLevelFor(player);
+    for (uint32_t layer = 0; layer < ShownBlocks::LAYER_COUNT; ++layer) {
+        const BlockState *state = level.peekBlockPtr(position.x, position.y, position.z, (int) layer);
+        if (state == nullptr || !sendBlockTo(owner, player, position, *state, layer))
+            return false;
+    }
+    return true;
 }
 
 bool BlockActionHandler::isNearPlayer(const ServerPlayer &player, const Vector3f &position) {

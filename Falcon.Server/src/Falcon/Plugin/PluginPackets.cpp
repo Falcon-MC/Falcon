@@ -147,6 +147,18 @@ void PluginPackets::followBlocks(ServerNetworkHandler &owner, const NetworkIdent
         player.awaitMovementChange();
 }
 
+bool PluginPackets::send(ServerNetworkHandler &owner, const NetworkIdentifier &id, std::string packet) {
+    if (!owner.isTransportReady())
+        return false;
+
+    // the raw send skips the outbound filter: other plugins still see this packet go out
+    if (!onSend(PluginManager::getInstance(), id, packet))
+        return false;
+    followBlocks(owner, id, packet, true);
+    owner.getNetworkHandler().send(id, packet);
+    return true;
+}
+
 bool PluginPackets::_dispatch(PluginManager &manager, uint32_t type, const NetworkIdentifier &id, std::string &data,
                               bool *rewritten) {
     ReadOnlyBinaryStream stream(data);
