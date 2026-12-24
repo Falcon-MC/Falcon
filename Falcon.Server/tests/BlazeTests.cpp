@@ -8,6 +8,7 @@
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
 
+#include <cmath>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -70,6 +71,8 @@ namespace {
     // ranged_mode: burst_shots 3, burst_interval 0.3 s
     void volley() {
         Arena arena(DimensionType::Nether);
+        for (int32_t z = 9; z <= 14; z++)
+            arena.mLevel.setBlockState(0, 63, z, BlockState("minecraft:stone"));
         arena.player(1, Vector3f(0.5f, 64.0f, 0.5f));
         MobActor &blaze = arena.spawn("minecraft:blaze", Vector3f(0.5f, 64.0f, 12.5f), "minecraft:entity_spawned");
         require(blaze.hasComponentGroup("ranged_mode") || blaze.hasComponentGroup("mode_switcher"),
@@ -98,6 +101,18 @@ namespace {
         require(before - blaze.getHealth() == 1.0f, "water did not hurt the blaze by 1");
     }
 
+    // without a target it floats down
+    void floatsDown() {
+        Arena arena(DimensionType::Nether);
+        MobActor &blaze = arena.spawn("minecraft:blaze", Vector3f(0.5f, 70.0f, 0.5f), "minecraft:entity_spawned");
+        blaze.setMotion(Vector3f(0.0f, 0.0f, 0.0f));
+        for (int32_t tick = 0; tick < 20; tick++)
+            blaze.tickMovement(arena.mOwner);
+        // 0.6 kept before the move, then 0.08 of gravity and 2% of drag
+        require(std::fabs(blaze.getMotion().y + 0.0784f / (1.0f - 0.6f * 0.98f)) < 0.001f,
+                "the blaze falls at " + std::to_string(blaze.getMotion().y));
+    }
+
     void snowball() {
         Arena arena(DimensionType::Nether);
         MobActor &blaze = arena.spawn("minecraft:blaze", Vector3f(0.5f, 64.0f, 0.5f), "minecraft:entity_spawned");
@@ -118,6 +133,7 @@ int main() {
     try {
         EntityDefinitions::initialize();
         volley();
+        floatsDown();
         water();
         snowball();
     } catch (const std::exception &error) {
