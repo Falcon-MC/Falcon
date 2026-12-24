@@ -7,10 +7,7 @@
 #include "Core/Event/GameEvents.h"
 #include "World/Inventory/InventoryManager.h"
 #include "World/Item/Item.h"
-#include "World/Item/EnchantedGoldenAppleItem.h"
-#include "World/Item/GoldenAppleItem.h"
 #include "World/Item/ItemData.h"
-#include "World/Item/ItemNetworkIdTable.h"
 #include "World/Item/ItemProperties.h"
 #include "World/Item/PackShooter.h"
 #include "World/Item/StringToItemParser.h"
@@ -35,14 +32,6 @@ namespace {
     // eating shows and sounds every fourth tick left, from this one on
     const int64_t EATING_EVENT_TICKS_LEFT = 25;
     const int64_t EATING_EVENT_INTERVAL_TICKS = 4;
-
-    const Tag *vanillaComponents(const ItemStack &item) {
-        if (item.isAir() || item.mDefinition == nullptr)
-            return nullptr;
-
-        const ItemNetworkIdEntry *entry = ItemNetworkIdTable::find(item.mDefinition->getIdentifier());
-        return entry == nullptr ? nullptr : entry->mComponents.get("components");
-    }
 
     const Item *itemTypeOf(const ItemStack &item) {
         if (item.isAir() || item.mDefinition == nullptr)
@@ -87,30 +76,17 @@ namespace {
         return itemType != nullptr && itemType->isConsumable();
     }
 
-    const Tag *vanillaFood(const ItemStack &item) {
-        const Tag *components = vanillaComponents(item);
-        return components == nullptr ? nullptr : components->get("minecraft:food");
-    }
-
     bool canAlwaysConsume(const ItemStack &item) {
         if (const auto *food = customFood(item))
             return food->mCanAlwaysEat;
 
         const FoodItemComponent *food = findFoodComponent(item);
-        if (food == nullptr || food->canAlwaysEat())
-            return true;
-
-        const Tag *vanilla = vanillaFood(item);
-        if (vanilla != nullptr && vanilla->getByte("can_always_eat", 0) != 0)
-            return true;
-
-        const Item *itemType = itemTypeOf(item);
-        return itemType != nullptr && itemType->canAlwaysEat();
+        return food == nullptr || food->canAlwaysEat();
     }
 
     std::string usingConvertsTo(const ItemStack &item) {
-        const Tag *food = vanillaFood(item);
-        std::string name = food == nullptr ? std::string() : food->getString("using_converts_to");
+        const FoodItemComponent *food = findFoodComponent(item);
+        std::string name = food == nullptr ? std::string() : food->getUsingConvertsTo();
         if (name.empty()) {
             const Item *itemType = itemTypeOf(item);
             name = itemType == nullptr ? std::string() : itemType->getUsingConvertsTo();
@@ -124,17 +100,17 @@ namespace {
 }
 
 int64_t ServerNetworkHandler::useDurationTicksFor(const ItemStack &item) {
-    if (!item.isAir() && item.mDefinition != nullptr) {
-        const CustomItemDefinition *custom =
-                CustomContentRegistry::getInstance().findItem(item.mDefinition->getIdentifier());
-        if (custom != nullptr && custom->mHasUseModifiers && custom->mUseDuration > 0.0f)
-            return std::llround(custom->mUseDuration * 20.0f);
-    }
+    if (item.isAir() || item.mDefinition == nullptr)
+        return DEFAULT_USE_DURATION_TICKS;
 
-    const Tag *components = vanillaComponents(item);
-    const Tag *duration = components == nullptr ? nullptr : components->get("minecraft:use_duration");
-    if (duration != nullptr && duration->asInt() > 0)
-        return duration->asInt();
+    const std::string &identifier = item.mDefinition->getIdentifier();
+    const CustomItemDefinition *custom = CustomContentRegistry::getInstance().findItem(identifier);
+    if (custom != nullptr && custom->mHasUseModifiers && custom->mUseDuration > 0.0f)
+        return std::llround(custom->mUseDuration * 20.0f);
+
+    const auto *modifiers = ItemDataTable::getComponents(identifier).get<UseModifiersItemComponent>();
+    if (modifiers != nullptr && modifiers->getDuration() > 0.0f)
+        return std::llround(modifiers->getDuration() * 20.0f);
     return DEFAULT_USE_DURATION_TICKS;
 }
 
@@ -167,31 +143,15 @@ bool ServerNetworkHandler::applyFood(ServerPlayer &player, const ItemStack &item
         return false;
 
     player.consumeFood(food->getNutrition(), food->getSaturation());
-    for (const FoodEffect &effect: food->getEffects())
-        addEffect(player, (MobEffectId) effect.mEffectId, effect.mAmplifier, effect.mDurationTicks);
 
-    const Tag *vanilla = vanillaFood(item);
-    const Tag *effects = vanilla == nullptr ? nullptr : vanilla->get("effects");
-    const Item *type = itemTypeOf(item);
-    // golden apples apply their effects in onConsumed
-    if (effects != nullptr && effects->isList() && dynamic_cast<const GoldenAppleItem *>(type) == nullptr
-        && dynamic_cast<const EnchantedGoldenAppleItem *>(type) == nullptr) {
-        static std::mt19937 random(std::random_device{}());
-        std::uniform_real_distribution<float> chance(0.0f, 1.0f);
-        for (const Tag &effect: effects->getList()) {
-            const int32_t id = effect.getInt("id");
-            const int32_t seconds = effect.getInt("duration");
-            if (isKnownMobEffect(id) && seconds > 0 && chance(random) < effect.getFloat("chance", 1.0f))
-                addEffect(player, (MobEffectId) id, effect.getInt("amplifier"), seconds * 20);
-        }
+    static std::mt19937 random(std::random_device{}());
+    std::uniform_real_distribution<float> chance(0.0f, 1.0f);
+    for (const FoodEffect &effect: food->getEffects()) {
+        if (chance(random) < effect.mChance)
+            addEffect(player, (MobEffectId) effect.mEffectId, effect.mAmplifier, effect.mDurationTicks);
     }
-
-    // cured effects (poison for the honey bottle) come only from the vanilla components
-    const Tag *removed = vanilla == nullptr ? nullptr : vanilla->get("remove_effects");
-    if (removed != nullptr && removed->isList()) {
-        for (const Tag &effect: removed->getList())
-            player.removeEffect((MobEffectId) effect.asInt());
-    }
+    for (const int32_t effect: food->getRemovedEffects())
+        player.removeEffect((MobEffectId) effect);
     return true;
 }
 

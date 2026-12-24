@@ -13,9 +13,8 @@
 namespace {
     struct ThrowableDefinition {
         const char *mIdentifier;
+        // empty: the item's minecraft:projectile
         const char *mProjectile;
-        float mLaunchPower;
-        int32_t mCooldownTicks;
         ThrowableItem::DispenseMode mDispenseMode;
     };
 
@@ -24,13 +23,13 @@ namespace {
     // snowball, egg, experience bottle and ice bomb; the ender pearl keeps its own dispense; ice ball and wind charge
     // are items made of components: their minecraft:throwable launch power scales the projectile's
     const ThrowableDefinition THROWABLES[] = {
-            {"minecraft:ice_ball", "minecraft:ice_ball", 1.0f, 0, Mode::ShootWithClick},
-            {"minecraft:snowball", "minecraft:snowball", 1.0f, 0, Mode::Shoot},
-            {"minecraft:egg", "minecraft:egg", 1.0f, 0, Mode::Shoot},
-            {"minecraft:ender_pearl", "minecraft:ender_pearl", 1.0f, 20, Mode::None},
-            {"minecraft:experience_bottle", "minecraft:xp_bottle", 1.0f, 0, Mode::Shoot},
-            {"minecraft:wind_charge", "minecraft:wind_charge_projectile", 1.5f, 10, Mode::ShootWithClick},
-            {"minecraft:ice_bomb", "minecraft:ice_bomb", 1.0f, 10, Mode::Shoot}};
+            {"minecraft:ice_ball", "", Mode::ShootWithClick},
+            {"minecraft:snowball", "minecraft:snowball", Mode::Shoot},
+            {"minecraft:egg", "minecraft:egg", Mode::Shoot},
+            {"minecraft:ender_pearl", "minecraft:ender_pearl", Mode::None},
+            {"minecraft:experience_bottle", "minecraft:xp_bottle", Mode::Shoot},
+            {"minecraft:wind_charge", "", Mode::ShootWithClick},
+            {"minecraft:ice_bomb", "minecraft:ice_bomb", Mode::Shoot}};
 
     const ThrowableDefinition *findThrowable(const std::string &identifier) {
         for (const ThrowableDefinition &definition: THROWABLES) {
@@ -46,14 +45,17 @@ FALCON_REGISTER_ITEM_CUSTOM(
         ThrowableItem, 10, [](const std::string &identifier) { return findThrowable(identifier) != nullptr; },
         [](const Item &item) -> std::unique_ptr<Item> {
             const ThrowableDefinition *definition = findThrowable(item.getIdentifier());
-            return std::make_unique<ThrowableItem>(item, definition->mProjectile, definition->mLaunchPower,
-                                                   definition->mCooldownTicks, definition->mDispenseMode);
+            const auto *projectile = item.getComponent<ProjectileItemComponent>();
+            return std::make_unique<ThrowableItem>(
+                    item, projectile == nullptr ? definition->mProjectile : projectile->getProjectileType(),
+                    definition->mDispenseMode);
         });
 
-ThrowableItem::ThrowableItem(const Item &base, std::string entityIdentifier, float launchPower, int32_t cooldownTicks,
-                             DispenseMode dispenseMode)
-        : Item(base), mEntityIdentifier(std::move(entityIdentifier)), mLaunchPower(launchPower),
-          mCooldownTicks(cooldownTicks), mDispenseMode(dispenseMode) {}
+ThrowableItem::ThrowableItem(const Item &base, std::string entityIdentifier, DispenseMode dispenseMode)
+        : Item(base), mEntityIdentifier(std::move(entityIdentifier)), mLaunchPower(1.0f), mDispenseMode(dispenseMode) {
+    if (const auto *throwable = base.getComponent<ThrowableItemComponent>())
+        mLaunchPower = throwable->getLaunchPower();
+}
 
 bool ThrowableItem::onUse(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item) const {
     if (player.hasItemCooldown(item, owner.getCurrentTick()))
@@ -66,9 +68,7 @@ bool ThrowableItem::onUse(ServerNetworkHandler &owner, ServerPlayer &player, con
 
     owner.playLevelSound(owner.getLevelFor(player), LevelSoundEvent::THROW, player.getPosition(), "minecraft:player");
 
-    if (mCooldownTicks > 0)
-        player.startItemCooldown(item, owner.getCurrentTick(), mCooldownTicks);
-
+    player.startItemCooldown(item, owner.getCurrentTick());
     player.consumeOneHeldItem();
     return true;
 }

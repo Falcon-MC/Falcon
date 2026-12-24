@@ -16,7 +16,6 @@
 #include "World/Item/Components/ItemComponents.h"
 #include "World/Item/CraftingRecipeTable.h"
 #include "World/Item/EnchantmentData.h"
-#include "World/Item/ItemCooldowns.h"
 #include "World/Item/ItemData.h"
 #include "World/Item/ItemEnchantments.h"
 #include "World/Item/ItemNetworkIdTable.h"
@@ -147,12 +146,6 @@ namespace {
         return toString(ctx, value);
     }
 
-    const Tag *vanillaComponent(const std::string &identifier, const char *name) {
-        const ItemNetworkIdEntry *entry = ItemNetworkIdTable::find(identifier);
-        const Tag *components = entry == nullptr ? nullptr : entry->mComponents.get("components");
-        return components == nullptr ? nullptr : components->get(name);
-    }
-
     // the item component NBT stores numbers as whatever the JSON held: byte, int or float
     double numberIn(const Tag *component, const char *key, double fallback) {
         const Tag *value = component == nullptr ? nullptr : component->get(key);
@@ -203,8 +196,6 @@ namespace {
     }
 
     int32_t maxDurabilityOf(const ScriptItemData &data) {
-        if (const Tag *durability = vanillaComponent(data.mTypeId, "minecraft:durability"))
-            return (int32_t) numberIn(durability, "max_durability", 0.0);
         if (const DurabilityItemComponent *component = gameComponents(data).get<DurabilityItemComponent>())
             return component->getMaxDurability();
         const CustomItemDefinition *custom = customOf(data);
@@ -212,11 +203,6 @@ namespace {
     }
 
     bool cooldownOf(const ScriptItemData &data, std::string &category, int32_t &ticks) {
-        if (const Tag *cooldown = vanillaComponent(data.mTypeId, "minecraft:cooldown")) {
-            category = cooldown->getString("category");
-            ticks = (int32_t) (numberIn(cooldown, "duration", 0.0) * 20.0 + 0.5);
-            return true;
-        }
         if (const CooldownItemComponent *component = gameComponents(data).get<CooldownItemComponent>()) {
             category = component->getCategory();
             ticks = component->getDurationTicks();
@@ -238,19 +224,11 @@ namespace {
     };
 
     bool foodOf(const ScriptItemData &data, FoodValues &food) {
-        if (const Tag *vanilla = vanillaComponent(data.mTypeId, "minecraft:food")) {
-            food.mNutrition = (int32_t) numberIn(vanilla, "nutrition", 0.0);
-            food.mSaturationModifier = (float) numberIn(vanilla, "saturation_modifier", 0.0);
-            food.mCanAlwaysEat = numberIn(vanilla, "can_always_eat", 0.0) != 0.0;
-            const Tag *converts = vanilla->get("using_converts_to");
-            if (converts != nullptr && converts->getType() == Tag::Type::String)
-                food.mUsingConvertsTo = converts->asString();
-            return true;
-        }
         if (const FoodItemComponent *component = gameComponents(data).get<FoodItemComponent>()) {
             food.mNutrition = component->getNutrition();
-            food.mSaturationModifier = component->getSaturation();
+            food.mSaturationModifier = component->getSaturationModifier();
             food.mCanAlwaysEat = component->canAlwaysEat();
+            food.mUsingConvertsTo = component->getUsingConvertsTo();
             return true;
         }
         const CustomItemDefinition *custom = customOf(data);
@@ -847,7 +825,7 @@ namespace {
     // "item." + description id + ".name"
     // item description ids only: block ids and per-class overrides are not mapped
     JSValue itemGetLocalizationKey(JSContext *ctx, ScriptApi &api, ScriptItemData &data, int, JSValueConst *) {
-        if (const Tag *name = vanillaComponent(data.mTypeId, "minecraft:display_name"))
+        if (const Tag *name = ItemNetworkIdTable::findComponent(data.mTypeId, "minecraft:display_name"))
             return string(ctx, name->getString("value"));
         ItemStack stack;
         const bool block = gameStack(api, data, stack) && stack.mBlockDefinition != nullptr;
@@ -1285,8 +1263,7 @@ namespace {
         if (id == "minecraft:dyeable")
             return isDyeable(data) ? "ItemDyeableComponent" : nullptr;
         if (id == "minecraft:compostable")
-            return vanillaComponent(data.mTypeId, "minecraft:compostable") != nullptr ? "ItemCompostableComponent"
-                                                                                      : nullptr;
+            return gameComponents(data).has<CompostableItemComponent>() ? "ItemCompostableComponent" : nullptr;
         // the item of a pack block: the game no longer hands it out on vanilla items
         if (id == "minecraft:block_dynamic_properties") {
             ItemStack stack;
@@ -1433,7 +1410,7 @@ namespace {
     void damageChanceRange(const ScriptItemData &data, int32_t &min, int32_t &max) {
         min = 100;
         max = 100;
-        const Tag *durability = vanillaComponent(data.mTypeId, "minecraft:durability");
+        const Tag *durability = ItemNetworkIdTable::findComponent(data.mTypeId, "minecraft:durability");
         const Tag *chance = durability == nullptr ? nullptr : durability->get("damage_chance");
         if (chance != nullptr) {
             min = (int32_t) numberIn(chance, "min", min);
@@ -1523,8 +1500,8 @@ namespace {
     }
 
     JSValue compostableGetChance(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
-        const Tag *compostable = vanillaComponent(componentData(ctx, thisVal).mTypeId, "minecraft:compostable");
-        return JS_NewInt32(ctx, (int32_t) numberIn(compostable, "composting_chance", 0.0));
+        const auto *compostable = gameComponents(componentData(ctx, thisVal)).get<CompostableItemComponent>();
+        return JS_NewInt32(ctx, compostable == nullptr ? 0 : (int32_t) compostable->getChance());
     }
 
     JSValue rgbObject(JSContext *ctx, uint32_t rgb) {
@@ -2089,7 +2066,7 @@ namespace {
         const ScriptContainerRef *ref = api->native<ScriptContainerRef>(thisVal);
         if (ref == nullptr || ref->mKind != ScriptContainerRef::Kind::Item || ref->mItem == nullptr)
             return JS_UNDEFINED;
-        const Tag *storage = vanillaComponent(ref->mItem->mTypeId, "minecraft:storage_item");
+        const Tag *storage = ItemNetworkIdTable::findComponent(ref->mItem->mTypeId, "minecraft:storage_item");
         if (storage == nullptr)
             return JS_UNDEFINED;
         const auto names = [&](const char *key) {
@@ -2107,9 +2084,8 @@ namespace {
         JS_SetPropertyStr(ctx, rules, "bannedItems", stringArray(ctx, names("banned_items")));
         JS_SetPropertyStr(ctx, rules, "allowNestedStorageItems",
                           JS_NewBool(ctx, numberIn(storage, "allow_nested_storage_items", 0.0) != 0.0));
-        if (const Tag *limit = vanillaComponent(ref->mItem->mTypeId, "minecraft:storage_weight_limit"))
-            JS_SetPropertyStr(ctx, rules, "weightLimit",
-                              JS_NewInt32(ctx, (int32_t) numberIn(limit, "max_weight_limit", 0.0)));
+        if (const auto *limit = gameComponents(*ref->mItem).get<StorageWeightLimitItemComponent>())
+            JS_SetPropertyStr(ctx, rules, "weightLimit", JS_NewInt32(ctx, limit->getLimit()));
         return rules;
     }
 
@@ -2142,8 +2118,9 @@ namespace {
         const ScriptContainerRef *ref = api->native<ScriptContainerRef>(container);
         if (ref == nullptr || ref->mKind != ScriptContainerRef::Kind::Item || item.isAir())
             return JS_UNDEFINED;
-        const Tag *storage = ref->mItem == nullptr ? nullptr
-                                                   : vanillaComponent(ref->mItem->mTypeId, "minecraft:storage_item");
+        const Tag *storage = ref->mItem == nullptr
+                                     ? nullptr
+                                     : ItemNetworkIdTable::findComponent(ref->mItem->mTypeId, "minecraft:storage_item");
         if (storage == nullptr)
             return JS_UNDEFINED;
         const char *reason = nullptr;

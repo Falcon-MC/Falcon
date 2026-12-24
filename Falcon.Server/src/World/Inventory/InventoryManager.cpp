@@ -21,6 +21,7 @@
 #include "World/Item/CraftingRecipeTable.h"
 #include "World/Item/EnchantmentHelper.h"
 #include "World/Item/FurnaceExperience.h"
+#include "World/Item/ItemData.h"
 #include "World/Inventory/CraftingManager.h"
 #include "World/Level/Level.h"
 #include "World/Level/Block/Inventory/CraftingTableInventory.h"
@@ -446,6 +447,8 @@ namespace {
         const std::string id = item.mDefinition->getIdentifier();
         if (const CustomItemDefinition *custom = CustomContentRegistry::getInstance().findItem(id))
             return custom->mHasFuel ? (int) std::lround(custom->mFuelDuration * 20.0f) : 0;
+        if (const auto *fuel = ItemDataTable::getComponents(id).get<FuelItemComponent>())
+            return fuel->getBurnTimeTicks();
         struct FuelDefinition {
             const char *mIdentifier;
             int mTicks;

@@ -265,8 +265,9 @@ namespace {
         out->armorSlot = (uint32_t) data->mArmorSlot;
         out->armorPoints = data->mArmorPoints;
         out->armorToughness = data->mArmorToughness;
-        out->nutrition = data->mNutrition;
-        out->saturation = data->mSaturation;
+        const auto *food = ItemDataTable::getComponents(data->mIdentifier).get<FoodItemComponent>();
+        out->nutrition = food == nullptr ? 0 : food->getNutrition();
+        out->saturation = food == nullptr ? 0.0f : food->getSaturation();
         return 1;
     }
 

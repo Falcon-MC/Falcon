@@ -3,6 +3,7 @@
 #include "World/Inventory/ItemStackNbt.h"
 #include "World/Inventory/PlayerInventory.h"
 #include "World/Item/BundleItem.h"
+#include "World/Item/ItemData.h"
 #include "World/Level/Block/ContainerBlock.h"
 
 #include <atomic>
@@ -120,15 +121,17 @@ int BundleInventory::getWeight(const ItemStack &item, const PacketCodecContext &
     }
 
     if (isBundle(item)) {
-        return getTotalWeight(readContents(item, context), context) + NESTED_BUNDLE_WEIGHT;
+        const auto *own = ItemDataTable::getComponents(item.mDefinition->getIdentifier())
+                                  .get<StorageWeightModifierItemComponent>();
+        return getTotalWeight(readContents(item, context), context) + (own == nullptr ? 0 : (int) own->getModifier());
     }
 
     const int maxStackSize = PlayerInventory::getMaxStackSize(item);
     if (maxStackSize <= 0) {
-        return MAX_FILL;
+        return STACK_WEIGHT;
     }
 
-    return (MAX_FILL / maxStackSize) * item.mCount;
+    return (STACK_WEIGHT / maxStackSize) * item.mCount;
 }
 
 int BundleInventory::getTotalWeight(const std::vector<ItemStack> &contents, const PacketCodecContext &context) {
@@ -137,6 +140,16 @@ int BundleInventory::getTotalWeight(const std::vector<ItemStack> &contents, cons
         weight += getWeight(item, context);
     }
     return weight;
+}
+
+int BundleInventory::getWeightLimit(const ItemStack &bundle) {
+    if (!isBundle(bundle)) {
+        return 0;
+    }
+
+    const auto *limit =
+            ItemDataTable::getComponents(bundle.mDefinition->getIdentifier()).get<StorageWeightLimitItemComponent>();
+    return limit == nullptr ? 0 : limit->getLimit();
 }
 
 bool BundleInventory::prepareBundleIds(PlayerInventory &inventory, std::vector<int> &outTouchedSlots) {

@@ -8,8 +8,8 @@
 #include "World/Actor/ServerActor.h"
 #include "World/Inventory/ItemStackNbt.h"
 #include "World/Item/EnchantmentData.h"
+#include "World/Item/ItemData.h"
 #include "World/Item/ItemEnchantments.h"
-#include "World/Item/ItemNetworkIdTable.h"
 #include "World/Item/RangedWeaponHelpers.h"
 
 #include <algorithm>
@@ -66,15 +66,12 @@ namespace {
             return true;
         }
 
-        const ItemNetworkIdEntry *entry = ItemNetworkIdTable::find(item);
-        const Tag *components = entry == nullptr ? nullptr : entry->mComponents.get("components");
-        const Tag *projectile = components == nullptr ? nullptr : components->get("minecraft:projectile");
+        const auto *projectile = ItemDataTable::getComponents(item).get<ProjectileItemComponent>();
         if (projectile == nullptr)
             return false;
 
-        out.mEntity = entityOf(projectile->getString("projectile_entity"));
-        const Tag *critical = projectile->get("minimum_critical_power");
-        out.mMinimumCriticalPower = critical == nullptr ? 0.0f : critical->asFloat();
+        out.mEntity = projectile->getProjectileType();
+        out.mMinimumCriticalPower = projectile->getMinimumCriticalPower();
         return !out.mEntity.empty();
     }
 
