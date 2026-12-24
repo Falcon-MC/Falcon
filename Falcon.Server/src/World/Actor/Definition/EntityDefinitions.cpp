@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <deque>
 #include <unordered_map>
+#include <utility>
 
 namespace {
     using ComponentId = EntityDefinitions::ComponentId;
@@ -35,7 +36,9 @@ namespace {
                                       "minecraft:movement.basic", "minecraft:movement.amphibious",
                                       "minecraft:movement.fly", "minecraft:movement.generic",
                                       "minecraft:movement.hover", "minecraft:movement.jump",
-                                      "minecraft:movement.skip", "minecraft:movement.sway", "minecraft:jump.static",
+                                      "minecraft:movement.skip", "minecraft:movement.sway",
+                                      "minecraft:movement.glide", "minecraft:movement.dolphin",
+                                      "minecraft:jump.static",
                                       "minecraft:navigation.generic", "minecraft:navigation.walk",
                                       "minecraft:navigation.swim", "minecraft:navigation.climb",
                                       "minecraft:ageable", "minecraft:breedable", "minecraft:is_baby",
@@ -123,6 +126,56 @@ namespace {
 
     bool boolean(const json::Value *value, bool fallback) {
         return value == nullptr ? fallback : value->boolean(fallback);
+    }
+
+    EntityDefinitions::MovementControl::Kind movementKind(ComponentId id) {
+        using Kind = EntityDefinitions::MovementControl::Kind;
+        switch (id) {
+            case ComponentId::MovementGeneric:
+                return Kind::Generic;
+            case ComponentId::MovementSway:
+                return Kind::Sway;
+            case ComponentId::MovementSkip:
+                return Kind::Skip;
+            case ComponentId::MovementJump:
+                return Kind::Jump;
+            case ComponentId::MovementGlide:
+                return Kind::Glide;
+            case ComponentId::MovementFly:
+                return Kind::Fly;
+            case ComponentId::MovementHover:
+                return Kind::Hover;
+            case ComponentId::MovementAmphibious:
+                return Kind::Amphibious;
+            case ComponentId::MovementDolphin:
+                return Kind::Dolphin;
+            default:
+                return Kind::Basic;
+        }
+    }
+
+    // a number, two numbers, or a range whose keys changed with the format
+    void compileJumpDelay(const json::Value *delay, EntityDefinitions::MovementControl &movement) {
+        if (delay == nullptr)
+            return;
+
+        float &minimum = movement.mMinimumJumpDelay;
+        float &maximum = movement.mMaximumJumpDelay;
+        if (delay->isObject()) {
+            const auto *least = delay->get("min");
+            const auto *most = delay->get("max");
+            minimum = number(least != nullptr ? least : delay->get("range_min")).value_or(0.0f);
+            maximum = number(most != nullptr ? most : delay->get("range_max")).value_or(0.0f);
+        } else if (delay->isArray()) {
+            if (delay->mArray.size() != 2)
+                return;
+            minimum = number(delay->mArray[0].get()).value_or(0.0f);
+            maximum = number(delay->mArray[1].get()).value_or(0.0f);
+        } else {
+            minimum = maximum = number(delay).value_or(0.0f);
+        }
+        if (minimum > maximum)
+            std::swap(minimum, maximum);
     }
 
     int32_t truncatedCount(const json::Value *value, int32_t fallback) {
@@ -704,9 +757,17 @@ namespace {
             case ComponentId::MovementHover:
             case ComponentId::MovementJump:
             case ComponentId::MovementSkip:
-            case ComponentId::MovementSway: {
+            case ComponentId::MovementSway:
+            case ComponentId::MovementGlide:
+            case ComponentId::MovementDolphin: {
                 auto &movement = result.mFields.emplace<EntityDefinitions::MovementControl>();
+                movement.mKind = movementKind((ComponentId) id);
                 movement.mMaxTurn = number(data.get("max_turn")).value_or(movement.mMaxTurn);
+                compileJumpDelay(data.get("jump_delay"), movement);
+                movement.mStartSpeed = number(data.get("start_speed")).value_or(movement.mStartSpeed);
+                movement.mTurningSpeed = number(data.get("speed_when_turning")).value_or(movement.mTurningSpeed);
+                movement.mSwayAmplitude = number(data.get("sway_amplitude")).value_or(movement.mSwayAmplitude);
+                movement.mSwayFrequency = number(data.get("sway_frequency")).value_or(movement.mSwayFrequency);
                 break;
             }
             case ComponentId::StaticJump: {

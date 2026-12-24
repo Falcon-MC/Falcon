@@ -1466,7 +1466,7 @@ namespace {
             mob.getNavigation().moveTo(target, 0.25f);
             mob.getMoveControl().setWantedPosition(target, 0.25f);
             mob.getLookControl().setLookAt(target);
-            mob.getJumpControl().jump(1.0f);
+            mob.getJumpControl().jump();
 
             // the controls are values on the entity: the accessors follow it, the ride control stays in the mob
             const auto verify = [&] {
@@ -1546,10 +1546,10 @@ namespace {
         void tick(ServerNetworkHandler &owner, MobActor &mob) override {
             mPhases.push_back(MobPhase::Goals);
             if (auto *peer = static_cast<MobActor *>(owner.getActor(mPeer)))
-                require(!peer->getMoveControl().isMoving(),
-                        "another mob ran a control before all goals finished");
+                require(peer->getRotation().y == 0.0f, "another mob ran a control before all goals finished");
             const auto position = mob.getPosition();
-            mob.getMoveControl().setWantedPosition(Vector3f(position.x + 0.1f, position.y, position.z), 1.0f);
+            // east and one step up: the move control turns the mob, then asks how high it can step
+            mob.getMoveControl().setWantedPosition(Vector3f(position.x + 0.9f, position.y + 1.0f, position.z), 1.0f);
             mob.getJumpControl().jump();
             if (mAction)
                 mAction(owner, mob);
@@ -1569,16 +1569,16 @@ namespace {
         }
 
         PhysicsComponent getPhysics() const override {
+            if (mOnPhysicsCheck)
+                mOnPhysicsCheck();
             PhysicsComponent physics;
             physics.mHasGravity = false;
             physics.mHasCollision = false;
             return physics;
         }
 
-        bool hasGravity() const override {
-            if (mOnGravityCheck)
-                mOnGravityCheck();
-            return false;
+        std::optional<EntityDefinitions::MovementControl> getBuiltInMovement() const override {
+            return EntityDefinitions::MovementControl();
         }
 
         void tickMovement(ServerNetworkHandler &owner) override {
@@ -1594,7 +1594,7 @@ namespace {
 
         Level *mDestination = nullptr;
         OrderedGoal::Action mOnGoal;
-        std::function<void()> mOnGravityCheck;
+        std::function<void()> mOnPhysicsCheck;
 
     protected:
         void registerGoals(GoalSelector &selector) override {
@@ -1625,7 +1625,7 @@ namespace {
 
             owner.tickActors();
             if (transfer) {
-                require(first.getDimension() == DimensionType::Nether && !first.getMoveControl().isMoving(),
+                require(first.getDimension() == DimensionType::Nether && first.getRotation().y == 0.0f,
                         "a mob transferred in the push phase still ran an AI control");
                 require(std::count(phases.begin(), phases.end(), MobPhase::Goals) == 1,
                         "the AI queue ran a goal for an invalidated level membership");
@@ -1638,10 +1638,9 @@ namespace {
             require(first.getPosition().x == 2.0f && second.getPosition().x == 2.3f
                             && first.isJumping() && second.isJumping(),
                     "controls changed the previous phase's displacement or skipped the jump request");
-            require(first.getRotation().y == 0.0f && !first.getMoveControl().hasWanted(),
-                    "body control ran before move control cleared its reached destination");
-            require(first.getFlags().get(ActorFlag::Moving) && second.getFlags().get(ActorFlag::Moving),
-                    "managed movement did not publish the MoveControl state");
+            // east is -90 degrees, 30 at most on each tick
+            require(first.getRotation().y == -30.0f && second.getRotation().y == -30.0f,
+                    "the move control did not turn the mobs towards their destination");
         }
     }
 
@@ -1659,7 +1658,7 @@ namespace {
                                         : world.getLevel(DimensionType::Nether);
         bool inControlPhase = false;
         mob.mOnGoal = [&](ServerNetworkHandler &, MobActor &) { inControlPhase = true; };
-        mob.mOnGravityCheck = [&] {
+        mob.mOnPhysicsCheck = [&] {
             if (inControlPhase) {
                 inControlPhase = false;
                 mob.moveToLevel(destination);
@@ -1672,10 +1671,9 @@ namespace {
                         && mob.getLevelEntity().registry() == &destination.getActorRegistry()
                         && &mob.getMoveControl() == &mob.getLevelEntity().get<MoveControlComponent>().mMoveControl,
                 "move control lost its component during a synchronous level transfer");
-        require(mob.getMoveControl().isMoving() && mob.getMotion().x > 0.0f,
+        require(!inControlPhase && mob.getMoveControl().hasWanted() && mob.getRotation().y == -30.0f,
                 "transfer interrupted the in-progress move control");
-        require(!mob.isJumping() && !mob.getFlags().get(ActorFlag::Moving),
-                "a transferred mob still ran jump control or moving-flag sync in its old request");
+        require(!mob.isJumping(), "a transferred mob still ran jump control in its old request");
     }
 
     void managedMobWithoutGoalsStillRunsTargetSyncAndControls() {

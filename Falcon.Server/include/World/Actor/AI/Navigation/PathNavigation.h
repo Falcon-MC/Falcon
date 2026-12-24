@@ -44,6 +44,11 @@ public:
         return mSuspendsGravity;
     }
 
+    // until the next path: a rabbit stands still between two hops
+    void setSpeed(float speed) {
+        mSpeed = speed;
+    }
+
     void tick(ServerNetworkHandler &owner, MobActor &mob);
 
 private:

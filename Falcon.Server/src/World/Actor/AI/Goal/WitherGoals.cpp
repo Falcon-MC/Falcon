@@ -114,7 +114,7 @@ std::unique_ptr<Goal> WitherGoals::create(const MobActor &mob, const std::string
 
     if (behavior == "wither_random_attack_pos_goal")
         return std::make_unique<WitherRandomAttackPosGoal>(
-                mob.getMovementSpeed() * numberOf(component, "speed_multiplier", 1.0f),
+                numberOf(component, "speed_multiplier", 1.0f),
                 (int32_t) numberOf(component, "xz_dist", DEFAULT_HORIZONTAL_RANGE),
                 (int32_t) numberOf(component, "y_dist", DEFAULT_VERTICAL_RANGE));
 

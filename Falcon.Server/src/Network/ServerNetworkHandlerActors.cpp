@@ -2269,14 +2269,13 @@ void ServerNetworkHandler::_applyPostMoveMobAi(std::vector<int64_t> &expired) {
     runControlPhase([this](MobActor &mob) {
         MoveControl move = mob.getMoveControl();
         JumpControl jump = mob.getJumpControl();
-        move._tick(*this, mob, jump, mob.getNavigation().getOptions());
+        move.tick(*this, mob, jump);
         mob.getMoveControl() = move;
         mob.getJumpControl() = jump;
     });
     runControlPhase([this](MobActor &mob) { mob.getJumpControl().tick(*this, mob); });
     runControlPhase([](MobActor &mob) { mob.getLookControl().tick(mob); });
     runControlPhase([this](MobActor &mob) {
-        BodyControl::faceMove(mob, mob.getMoveControl());
         mob._tickBodyControl();
         mob._syncMoveControl(*this, mob.getMoveControl());
     });

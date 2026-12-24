@@ -194,10 +194,12 @@ namespace {
     // bounds the slots a pack lists
     const int32_t MAX_EQUIPPABLE_SLOTS = 64;
     const float INACTIVITY_PLAYER_RANGE_SQUARED = 32.0f * 32.0f;
-    constexpr ComponentId MOVEMENT_COMPONENTS[] = {ComponentId::MovementBasic, ComponentId::MovementAmphibious,
-                                                   ComponentId::MovementFly, ComponentId::MovementGeneric,
-                                                   ComponentId::MovementHover, ComponentId::MovementJump,
-                                                   ComponentId::MovementSkip, ComponentId::MovementSway};
+    // a definition with several keeps the first in the game's order
+    constexpr ComponentId MOVEMENT_COMPONENTS[] = {ComponentId::MovementBasic, ComponentId::MovementGeneric,
+                                                   ComponentId::MovementSway, ComponentId::MovementSkip,
+                                                   ComponentId::MovementJump, ComponentId::MovementGlide,
+                                                   ComponentId::MovementFly, ComponentId::MovementHover,
+                                                   ComponentId::MovementAmphibious, ComponentId::MovementDolphin};
     const double SIGHT_STEP = 0.25;
     const float SIGHT_EYE_RATIO = 0.85f;
     using MovementPhysics::PLAYER_EYE_HEIGHT;
@@ -524,7 +526,7 @@ void MobActor::_registerGoals(ServerNetworkHandler &owner) {
 
     mGoalGroups = groups;
     PathOptions options = PathOptions::read(*this);
-    getMoveControl().setFlying(options.mMode == NavigationMode::Fly);
+    getMoveControl().setDefinition(_getDefinitionPhysics().mMovement);
     getNavigation().setOptions(std::move(options));
 
     GoalSelector next;
@@ -781,7 +783,7 @@ void MobActor::_tickInactivity(ServerNetworkHandler &owner) {
 }
 
 float MobActor::getMaxTurn() const {
-    return _getDefinitionPhysics().mMovement.mMaxTurn;
+    return _getDefinitionPhysics().mMovement.value_or(EntityDefinitions::MovementControl()).mMaxTurn;
 }
 
 float MobActor::getJumpPower() const {
@@ -1438,12 +1440,17 @@ const MobActor::DefinitionPhysics &MobActor::_getDefinitionPhysics() const {
     definition.mHasCollision = collision == nullptr || collision->boolean(true);
     const json::Value *gravity = physics == nullptr ? nullptr : physics->get("has_gravity");
     definition.mHasGravity = gravity == nullptr || gravity->boolean(true);
+    definition.mMovement = getBuiltInMovement();
     for (const ComponentId kind: MOVEMENT_COMPONENTS) {
         if (const auto *movement = _fields<EntityDefinitions::MovementControl>(kind)) {
             definition.mMovement = *movement;
             break;
         }
     }
+    // the hover control takes the gravity away on every tick
+    if (definition.mMovement.has_value()
+        && definition.mMovement->mKind == EntityDefinitions::MovementControl::Kind::Hover)
+        definition.mHasGravity = false;
     if (const auto *jump = _fields<EntityDefinitions::StaticJump>(ComponentId::StaticJump))
         definition.mJump = *jump;
     else if (getComponent(DYNAMIC_JUMP_COMPONENT) != nullptr)
@@ -3482,7 +3489,6 @@ void MobActor::_tickGoalSelector(ServerNetworkHandler &owner) {
 }
 
 void MobActor::tickControls(ServerNetworkHandler &owner) {
-    BodyControl::faceMove(*this, getMoveControl());
     getMoveControl().tick(owner, *this, getJumpControl());
     getJumpControl().tick(owner, *this);
     getLookControl().tick(*this);

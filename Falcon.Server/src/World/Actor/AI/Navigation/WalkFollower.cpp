@@ -272,6 +272,7 @@ std::optional<Vector3f> GenericFollower::aim(Step &step) const {
     const PathNodeType type = path.getType(path.getIndex());
     if (type == PathNodeType::Breach) {
         _setFlag(step, ActorFlag::Sprinting, true);
+        step.mMob.getMoveControl().requestBreach();
         path.advance();
     } else if (type == PathNodeType::Water) {
         if (!mob.isOnGround() && PathTerrain::blockAt(mob.getPosition()) == block)

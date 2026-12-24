@@ -10,6 +10,12 @@ public:
 
     bool onInteract(ServerNetworkHandler &owner, ServerPlayer &player) override;
 
+    std::optional<EntityDefinitions::MovementControl> getBuiltInMovement() const override {
+        EntityDefinitions::MovementControl movement;
+        movement.mKind = EntityDefinitions::MovementControl::Kind::Dolphin;
+        return movement;
+    }
+
     ActorSize getSize() const override {
         return nominalSizeOr({0.9f, 0.6f});
     }

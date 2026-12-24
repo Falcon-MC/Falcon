@@ -233,7 +233,7 @@ namespace {
         }
         MobActor &dolphin = arena.spawn("minecraft:dolphin", Vector3f(1.5f, 100.0f, 1.5f));
         dolphin.getNavigation().setOptions(PathOptions::read(dolphin));
-        SwimUpForBreathGoal goal(dolphin.getMovementSpeed() * 1.4f, 4, 16, LiquidMaterial::Water);
+        SwimUpForBreathGoal goal(1.4f, 4, 16, LiquidMaterial::Water);
         require(!goal.canUse(arena.mOwner, dolphin), "a dolphin with full supply tried to surface");
         dolphin.setAirSupply(150);
         require(!goal.canUse(arena.mOwner, dolphin), "the shallow-water breathing threshold should be exclusive");
@@ -260,7 +260,7 @@ namespace {
         dolphin.startDefinition(arena.mOwner);
         dolphin.getNavigation().setOptions(PathOptions::read(dolphin));
         require(dolphin.getNavigation().getOptions().mCanBreach, "dolphin navigation does not allow breaching");
-        RandomSwimGoal goal(dolphin.getMovementSpeed(), 1, 0, 1, 40);
+        RandomSwimGoal goal(1.0f, 1, 0, 1, 40);
         require(!goal.canUse(arena.mOwner, dolphin), "a dolphin tried to breach through a solid ceiling");
         for (int32_t x = 1; x <= 3; ++x) {
             for (int32_t z = 1; z <= 3; ++z)
@@ -544,7 +544,7 @@ namespace {
         fox.setOnGround(true);
 
         BaseMoveToBlockGoal::Settings move;
-        move.mSpeed = fox.getMovementSpeed();
+        move.mSpeed = 1.0f;
         move.mSearchRange = 6;
         move.mSearchHeight = 2;
         move.mGoalRadius = 0.8f;
@@ -608,7 +608,7 @@ namespace {
         MobActor &panda = arena.spawn("minecraft:panda", Vector3f(2.5f, 100.0f, 2.5f));
         panda.setOnGround(true);
         auto foods = json::parse(R"([{"name":"minecraft:bamboo"},{"name":"minecraft:cake"}])");
-        SnackGoal snack(BehaviorItems(foods.get()), panda.getMovementSpeed(), 10, 10, 1.0f);
+        SnackGoal snack(BehaviorItems(foods.get()), 1.0f, 10, 10, 1.0f);
         ItemActor *bamboo = arena.mOwner.dropItem(*arena.mLevel, panda.getPosition(),
                                                  arena.mOwner.createItemStack("minecraft:bamboo", 4), {}, 0);
         require(bamboo != nullptr && snack.canUse(arena.mOwner, panda), "the panda ignored nearby bamboo");
@@ -769,6 +769,52 @@ namespace {
         require(navigation.isDone() && !cow.getMoveControl().hasWanted(), "a stuck walk went on past its check");
     }
 
+    void walkersTurnAndPickUpSpeed(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 0; x <= 10; ++x) {
+            for (int32_t z = 0; z <= 2; ++z)
+                arena.mLevel->setBlockState(x, 99, z, BlockState("minecraft:stone"));
+        }
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 1.5f));
+        cow.setOnGround(true);
+        cow.setRotation(Vector3f());
+        const Vector3f end(8.5f, 100.0f, 1.5f);
+        cow.getNavigation().setOptions(PathOptions());
+        cow.getNavigation().moveTo(end, 1.0f);
+        PathFinder::tryReserveSearch(-1);
+        cow.getNavigation().tick(arena.mOwner, cow);
+        require(cow.getNavigation().getPath() != nullptr, "the walk found no path");
+
+        MoveControl &control = cow.getMoveControl();
+        JumpControl jump;
+        control.setDefinition(EntityDefinitions::MovementControl());
+        const auto walk = [&](const Vector3f &wanted) {
+            control.setWantedPosition(wanted, 1.0f);
+            control.tick(arena.mOwner, cow, jump);
+        };
+        const auto isNear = [](float value, float expected) { return std::fabs(value - expected) < 0.0001f; };
+
+        // east is -90 degrees: 30 at most on the first tick; the speed starts at a tenth of the cow's 0.25
+        walk(end);
+        require(isNear(cow.getRotation().y, -30.0f), "a cow turned faster than its turn rate");
+        require(isNear(cow.getTravelSpeed(), 0.025f) && isNear(cow.getLocalMoveVelocity().z, 0.025f),
+                "a cow did not start at a tenth of its speed, forward");
+        // ten times slower than asked, it turns twice as fast
+        walk(end);
+        require(isNear(cow.getRotation().y, -90.0f), "a cow did not turn faster while it sped up");
+        require(isNear(cow.getTravelSpeed(), 0.05f), "a cow did not gain a tenth of its speed");
+
+        // half a block from the end: half the speed
+        cow.setPosition(Vector3f(8.0f, 100.0f, 1.5f));
+        walk(end);
+        require(isNear(cow.getTravelSpeed(), 0.125f), "a cow did not slow down at the end of its path");
+
+        // 0.2 blocks away, under the root of 0.1: arrived
+        cow.setPosition(Vector3f(8.3f, 100.0f, 1.5f));
+        walk(end);
+        require(!control.hasWanted() && cow.getLocalMoveVelocity().z == 0.0f, "a cow went on past its destination");
+    }
+
     void breedingMobsCanReachEggSitesFromUnderwater(const std::filesystem::path &directory) {
         Arena arena(directory);
         for (int32_t x = 0; x < 8; ++x) {
@@ -867,7 +913,7 @@ namespace {
         frog.startDefinition(arena.mOwner);
         frog.getNavigation().setOptions(PathOptions::read(frog));
         BaseMoveToBlockGoal::Settings move;
-        move.mSpeed = frog.getMovementSpeed();
+        move.mSpeed = 1.0f;
         move.mSearchRange = 6;
         move.mSearchHeight = 2;
         move.mGoalRadius = 0.5f;
@@ -1895,6 +1941,7 @@ int main() {
         wideMobsAcceptPointsFromFarther(directory);
         swimmersCutStraightThroughWater(directory);
         stuckWalksEnd(directory);
+        walkersTurnAndPickUpSpeed(directory);
         lazyPandaRestingPoses(directory);
         frogspawnHatches(directory);
         effectImmunity(directory);
