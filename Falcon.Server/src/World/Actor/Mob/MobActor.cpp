@@ -10,12 +10,14 @@
 #include "Network/Handler/BlockActionHandler.h"
 #include "World/Actor/AI/Control/BodyControl.h"
 #include "World/Actor/AI/Goal/BehaviorGoals.h"
+#include "World/Actor/Component/ActorDataJumpDurationComponent.h"
 #include "World/Actor/Component/BribeableComponent.h"
 #include "World/Actor/Component/GeneticsComponent.h"
 #include "World/Actor/Component/GiveableComponent.h"
 #include "World/Actor/Component/OnEquipmentChangedComponent.h"
 #include "World/Actor/Component/TrustComponent.h"
 #include "World/Actor/Component/GoalSelectorComponent.h"
+#include "World/Actor/Component/JumpTicksComponent.h"
 #include "World/Actor/Component/MaxAutoStepComponent.h"
 #include "World/Actor/Component/MobIsJumpingFlagComponent.h"
 #include "World/Actor/AI/Goal/BehaviorItems.h"
@@ -550,6 +552,7 @@ void MobActor::tick(ServerNetworkHandler &owner) {
         tickControls(owner);
     }
     ServerActor::tick(owner);
+    _tickHopAnimation();
     mTrail.tick(owner, *this);
     MovementGameEvents::track(owner, *this);
     RideSystem::syncPassengerPositions(owner, *this);
@@ -1274,6 +1277,10 @@ void MobActor::_copyComponentsTo(entt::handle destination) const {
     destination.emplace<MobJumpComponent>(*mJump);
     if (isJumping())
         destination.emplace<MobIsJumpingFlagComponent>();
+    if (const auto *hop = source.try_get<JumpTicksComponent>()) {
+        destination.emplace<JumpTicksComponent>(*hop);
+        destination.emplace<ActorDataJumpDurationComponent>(source.get<ActorDataJumpDurationComponent>());
+    }
     if (const auto *sensor = source.try_get<EntitySensorComponent>())
         destination.emplace<EntitySensorComponent>(*sensor);
     if (const auto *lookedAt = source.try_get<LookedAtComponent>())
@@ -1520,6 +1527,31 @@ void MobActor::_updateMaxAutoStep(Level &level) {
     if (isOnGround() && MovementPhysics::jumpFactor(level, getPosition()) < 1.0f)
         step = definition.mJumpPreventedAutoStep;
     _entity().get_or_emplace<MaxAutoStepComponent>().mMaxStep = step;
+}
+
+void MobActor::startHopAnimation(int8_t ticks) {
+    const entt::handle entity = _entity();
+    entity.emplace_or_replace<JumpTicksComponent>();
+    // a hop as long as the one still drawn is not told again
+    auto &duration = entity.get_or_emplace<ActorDataJumpDurationComponent>();
+    if (duration.mTicks == ticks)
+        return;
+    duration.mTicks = ticks;
+    markDataDirty(ActorFlags::JUMP_DURATION_DATA_ID);
+}
+
+void MobActor::_tickHopAnimation() {
+    const entt::handle entity = _entity();
+    auto *hop = entity.try_get<JumpTicksComponent>();
+    if (hop == nullptr)
+        return;
+
+    if (hop->mTicks < entity.get<ActorDataJumpDurationComponent>().mTicks) {
+        hop->mTicks++;
+        return;
+    }
+    entity.remove<JumpTicksComponent, ActorDataJumpDurationComponent>();
+    markDataDirty(ActorFlags::JUMP_DURATION_DATA_ID);
 }
 
 void MobActor::_tickFlopping(ServerNetworkHandler &owner) {
@@ -3365,6 +3397,15 @@ void MobActor::_appendDirtyData(EntityDataMap &metadata) const {
         if (_isDataDirty(id))
             _appendBoxData(metadata, id);
     }
+    if (!_isDataDirty(ActorFlags::JUMP_DURATION_DATA_ID))
+        return;
+
+    const auto *duration = _entity().try_get<ActorDataJumpDurationComponent>();
+    EntityDataEntry entry;
+    entry.mId = ActorFlags::JUMP_DURATION_DATA_ID;
+    entry.mFormat = EntityDataFormat::Byte;
+    entry.mByteValue = duration == nullptr ? (int8_t) 0 : duration->mTicks;
+    metadata.mEntries.push_back(entry);
 }
 
 void MobActor::fillSpawnMetadata(EntityDataMap &metadata) const {

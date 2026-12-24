@@ -168,12 +168,12 @@ void GenericMoveControl::_swim(ServerNetworkHandler &owner, MobActor &mob, MoveC
 
 SkipMoveControl::HopData SkipMoveControl::_hopData(const MobActor &mob, Hop hop) {
     if (hop == Hop::None)
-        return {0.0f, 0.0f, 30};
+        return {0.0f, 0.0f, 30, 1};
     // over an obstacle: no component sets this one
     if (hop == Hop::Jump)
-        return {1.0f, 0.4f, 14};
+        return {1.0f, 0.4f, 14, 5};
 
-    HopData data = hop == Hop::Fast ? HopData{1.75f, 0.15f, 1} : HopData{0.8f, 0.25f, 15};
+    HopData data = hop == Hop::Fast ? HopData{1.75f, 0.15f, 1, 15} : HopData{0.8f, 0.25f, 15, 18};
     const json::Value *component = mob.getComponent(DYNAMIC_JUMP_COMPONENT);
     const json::Value *fields =
             component == nullptr ? nullptr : component->get(hop == Hop::Fast ? "fast_skip_data" : "regular_skip_data");
@@ -186,6 +186,8 @@ SkipMoveControl::HopData SkipMoveControl::_hopData(const MobActor &mob, Hop hop)
         data.mPower = (float) height->number(data.mPower);
     if (const json::Value *delay = fields->get("jump_delay"))
         data.mDelay = (int32_t) delay->number(data.mDelay);
+    if (const json::Value *animation = fields->get("animation_duration"))
+        data.mAnimation = (int8_t) animation->number(data.mAnimation);
     return data;
 }
 
@@ -196,6 +198,7 @@ void SkipMoveControl::_hop(MobActor &mob, MoveControl &control, JumpControl &jum
     mob.getNavigation().setSpeed(data.mSpeed * HOP_SPEED_FACTOR);
     control.setSpeed(data.mSpeed * HOP_SPEED_FACTOR);
     jumpControl.hop(data.mPower);
+    mob.startHopAnimation(data.mAnimation);
 }
 
 void SkipMoveControl::tick(ServerNetworkHandler &owner, MobActor &mob, MoveControl &control,
