@@ -199,6 +199,67 @@ namespace {
         return true;
     }
 
+    CustomBlockTransformation readTransformation(const json::Value &value) {
+        CustomBlockTransformation transformation;
+        transformation.mDeclared = true;
+        readVec3(value.get("translation"), transformation.mTranslation);
+        readVec3(value.get("scale"), transformation.mScale);
+        readVec3(value.get("scale_pivot"), transformation.mScalePivot);
+        readVec3(value.get("rotation_pivot"), transformation.mRotationPivot);
+
+        // the nearest quarter turn, like the game
+        float degrees[3] = {0.0f, 0.0f, 0.0f};
+        readVec3(value.get("rotation"), degrees);
+        for (int axis = 0; axis < 3; ++axis)
+            transformation.mRotation[axis] = (int32_t) (std::lround(degrees[axis] / 90.0f) & 3);
+        return transformation;
+    }
+
+    void applyBlockTraits(const json::Value &components, bool voxelShapes, CustomBlockTraits &traits) {
+        parseBox(components.get("minecraft:collision_box"), traits.mCollision, voxelShapes);
+
+        const json::Value *transformation = components.get("minecraft:transformation");
+        if (transformation != nullptr && transformation->isObject())
+            traits.mTransformation = readTransformation(*transformation);
+
+        const json::Value *emission = components.get("minecraft:light_emission");
+        if (emission != nullptr)
+            traits.mLightEmission = std::clamp(emission->integer(0), 0, 15);
+
+        const json::Value *dampening = components.get("minecraft:light_dampening");
+        if (dampening != nullptr)
+            traits.mLightDampening = std::clamp(dampening->integer(15), 0, 15);
+    }
+
+    bool changesTraits(const json::Value &components) {
+        return components.get("minecraft:collision_box") != nullptr
+               || components.get("minecraft:transformation") != nullptr
+               || components.get("minecraft:light_emission") != nullptr
+               || components.get("minecraft:light_dampening") != nullptr;
+    }
+
+    // worked out once: collisions and light ask for them all the time
+    void resolveStateTraits(CustomBlockDefinition &block) {
+        std::vector<std::pair<std::string, std::unique_ptr<json::Value>>> changes;
+        for (const CustomBlockPermutation &permutation: block.mPermutations) {
+            std::unique_ptr<json::Value> components = json::parse(permutation.mComponents);
+            if (components != nullptr && components->isObject() && changesTraits(*components))
+                changes.emplace_back(permutation.mCondition, std::move(components));
+        }
+
+        block.mStateTraits.clear();
+        if (changes.empty())
+            return;
+        for (const Tag &states: CustomContentRegistry::permutationsOf(block)) {
+            CustomBlockTraits traits = block;
+            for (const auto &[condition, components]: changes) {
+                if (Molang::evaluateForBlock(condition, states).isTrue())
+                    applyBlockTraits(*components, block.mVoxelShapeCollision, traits);
+            }
+            block.mStateTraits.emplace(BlockStateHasher::hash(block.mIdentifier, states), std::move(traits));
+        }
+    }
+
     // each member is a material, or the name of the one a face borrows
     void readMaterialInstances(const json::Value &instances, CustomBlockDefinition &definition) {
         definition.mMaterials.clear();
@@ -272,9 +333,7 @@ namespace {
             definition.mHasExplosionResistance = true;
         }
 
-        const json::Value *light = components.get("minecraft:light_emission");
-        if (light != nullptr)
-            definition.mLightEmission = light->integer(0);
+        applyBlockTraits(components, definition.mVoxelShapeCollision, definition);
 
         const json::Value *friction = components.get("minecraft:friction");
         if (friction != nullptr) {
@@ -286,7 +345,6 @@ namespace {
         if (material != nullptr && material->isObject())
             readMaterialInstances(*material, definition);
 
-        parseBox(components.get("minecraft:collision_box"), definition.mCollision, definition.mVoxelShapeCollision);
         parseBox(components.get("minecraft:selection_box"), definition.mSelection, false);
 
         const json::Value *geometry = components.get("minecraft:geometry");
@@ -1786,6 +1844,7 @@ void CustomContentRegistry::_registerBlock(const CustomBlockDefinition &block, I
     stored.mVanillaBlockId = mNextBlockRuntimeId++;
     const Tag states = defaultStatesOf(stored);
     stored.mNetworkHash = BlockStateHasher::hash(stored.mIdentifier, states);
+    resolveStateTraits(stored);
     if (stored.mNeighborDirections != 0)
         mNeighborListeners[stored.mIdentifier] = stored.mNeighborDirections;
 
@@ -1888,6 +1947,27 @@ namespace {
         return geometry;
     }
 
+    Tag transformationComponent(const CustomBlockTransformation &transformation) {
+        Tag component = Tag::ofCompound();
+        component.putFloat("TX", transformation.mTranslation[0]);
+        component.putFloat("TY", transformation.mTranslation[1]);
+        component.putFloat("TZ", transformation.mTranslation[2]);
+        component.putInt("RX", transformation.mRotation[0]);
+        component.putInt("RY", transformation.mRotation[1]);
+        component.putInt("RZ", transformation.mRotation[2]);
+        component.putFloat("RXP", transformation.mRotationPivot[0]);
+        component.putFloat("RYP", transformation.mRotationPivot[1]);
+        component.putFloat("RZP", transformation.mRotationPivot[2]);
+        component.putFloat("SX", transformation.mScale[0]);
+        component.putFloat("SY", transformation.mScale[1]);
+        component.putFloat("SZ", transformation.mScale[2]);
+        component.putFloat("SXP", transformation.mScalePivot[0]);
+        component.putFloat("SYP", transformation.mScalePivot[1]);
+        component.putFloat("SZP", transformation.mScalePivot[2]);
+        component.putByte("hasJsonVersionBeforeValidation", 0);
+        return component;
+    }
+
     Tag materialComponent(const CustomBlockMaterial &material) {
         const int8_t FACE_DIMMING = 1 << 0;
         const int8_t ISOTROPIC = 1 << 1;
@@ -1959,7 +2039,7 @@ namespace {
         components.put("minecraft:destructible_by_mining", destructibleByMining);
 
         Tag lightDampening = Tag::ofCompound();
-        lightDampening.putByte("lightLevel", 15);
+        lightDampening.putByte("lightLevel", (int8_t) block.mLightDampening);
         components.put("minecraft:light_dampening", lightDampening);
 
         Tag lightEmission = Tag::ofCompound();
@@ -1970,6 +2050,8 @@ namespace {
 
         components.put("minecraft:geometry", geometryComponent(block.mGeometry));
         components.put("minecraft:material_instances", materialInstancesComponent(block));
+        if (block.mTransformation.mDeclared)
+            components.put("minecraft:transformation", transformationComponent(block.mTransformation));
         components.put("minecraft:collision_box", collisionBoxComponent(block.mCollision));
         components.put("minecraft:selection_box", selectionBoxComponent(block.mSelection));
 

@@ -1,5 +1,6 @@
 #include "World/Level/Block/BlockLightProperties.h"
 
+#include "Scripting/Content/CustomContentRegistry.h"
 #include "World/Level/Block/BlockData.h"
 #include "World/Level/Block/BlockIdentifier.h"
 #include "World/Level/Block/BlockNames.h"
@@ -50,10 +51,18 @@ namespace {
         return -1;
     }
 
+    // a block of a pack, a script or a plugin: what its components say, opaque without them
+    int32_t customLight(const CustomBlockTraits &traits) {
+        const int32_t packed = traits.mLightEmission | (traits.mLightDampening << FILTER_SHIFT);
+        return traits.mLightDampening < FULL_FILTER ? packed | TRANSPARENT_BIT : packed;
+    }
+
     int32_t compute(const BlockState &state) {
         const BlockData *data = BlockDataTable::find(state.mName.c_str());
-        if (data == nullptr)
-            return TRANSPARENT_BIT;
+        if (data == nullptr) {
+            const CustomBlockDefinition *custom = CustomContentRegistry::getInstance().findBlock(state.mName);
+            return custom == nullptr ? TRANSPARENT_BIT : customLight(custom->traitsOf(state.getHash()));
+        }
 
         int filter = lightFilterOverride(state);
         if (filter < 0)
