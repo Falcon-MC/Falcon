@@ -25,6 +25,8 @@
 !/Falcon.Server/**
 !/Falcon.Shared
 !/Falcon.Shared/**
+!/plugins
+!/plugins/**
 /Falcon.Server/allowlist.json
 /Falcon.Server/banned-ips.json
 /Falcon.Server/banned-players.json

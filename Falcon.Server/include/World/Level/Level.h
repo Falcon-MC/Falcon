@@ -533,6 +533,10 @@ public:
         return mChunks.size();
     }
 
+    size_t getBlockActorCount() const {
+        return mBlockActors.size();
+    }
+
     int32_t getBlock(int32_t x, int32_t y, int32_t z);
 
     BlockState getBlockState(int32_t x, int32_t y, int32_t z);
