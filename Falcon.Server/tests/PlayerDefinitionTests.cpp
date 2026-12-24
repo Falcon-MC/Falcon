@@ -90,6 +90,7 @@ namespace {
             "normal":{"minecraft:health":{"value":20,"max":20}},
             "timed":{"minecraft:timer":{"time":0.1,"looping":false,"time_down_event":{"event":"test:timed_out"}}},
             "blessed":{"minecraft:spell_effects":{"add_effects":[{"effect":"speed","duration":10}]}},
+            "big":{"minecraft:scale":{"value":2}},
             "allowed":{},"refused":{},"late":{},"commanded":{})";
 
     const char *const EVENTS = R"(
@@ -102,6 +103,8 @@ namespace {
             "test:start_timer":{"add":{"component_groups":["timed"]}},
             "test:timed_out":{"add":{"component_groups":["late"]}},
             "test:bless":{"add":{"component_groups":["blessed"]}},
+            "test:grow":{"add":{"component_groups":["big"]}},
+            "test:shrink":{"remove":{"component_groups":["big"]}},
             "test:command":{"queue_command":{"command":["tag @s add marked","event entity @s test:commanded"]}},
             "test:commanded":{"add":{"component_groups":["commanded"]}})";
 
@@ -165,6 +168,11 @@ namespace {
 
         fire("test:bless");
         require(player.hasEffect(MobEffectId::Speed), "the spell effects of a group were not given");
+
+        fire("test:grow");
+        require(player.getScale() == 2.0f, "a group did not change the scale");
+        fire("test:shrink");
+        require(player.getScale() == 1.0f, "a removed group kept its scale");
 
         // a tenth of a second is two ticks
         fire("test:start_timer");
