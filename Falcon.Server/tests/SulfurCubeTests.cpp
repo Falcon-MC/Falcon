@@ -428,10 +428,11 @@ namespace {
     // BuoyancyFloat with the bobbing timer of
     void checkBuoyancy() {
         const auto component = json::parse(R"({"base_buoyancy":1.0,"apply_gravity":false,"movement_type":"bobbing",
+            "can_auto_step_from_liquid":true,
             "liquid_blocks":["minecraft:water","minecraft:flowing_water","minecraft:lava","minecraft:flowing_lava"]})");
         const BuoyancySettings settings = BuoyancySystem::read(component.get());
         require(settings.mEnabled && settings.mWater && settings.mLava && !settings.mApplyGravity
-                        && settings.mMovement == BuoyancyMovement::Bobbing,
+                        && settings.mMovement == BuoyancyMovement::Bobbing && settings.mStepsFromLiquid,
                 "the buoyant component parses");
 
         std::mt19937 random(1);

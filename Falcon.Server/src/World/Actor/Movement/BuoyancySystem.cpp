@@ -41,6 +41,9 @@ BuoyancySettings BuoyancySystem::read(const json::Value *component) {
     const json::Value *gravity = component->get("apply_gravity");
     settings.mApplyGravity = gravity == nullptr || gravity->boolean(true);
 
+    const json::Value *steps = component->get("can_auto_step_from_liquid");
+    settings.mStepsFromLiquid = steps != nullptr && steps->boolean(false);
+
     const json::Value *waves = component->get("simulate_waves");
     settings.mMovement = waves == nullptr || waves->boolean(true) ? BuoyancyMovement::Waves : BuoyancyMovement::None;
     const json::Value *movement = component->get("movement_type");

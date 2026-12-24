@@ -94,8 +94,9 @@ void ActorMovementSystem::_travelMob(ServerNetworkHandler &owner, MobActor &mob)
     ActorMoveResult result;
     if (physics.mHasCollision) {
         // a lava walker holds its height in lava: it steps onto the bank as from the ground
-        result = ActorCollisionSystem::move(level, box, motion, physics.mStepHeight,
-                                            travel.mGrounded || travel.mLavaWalking, &mob);
+        const bool steps = travel.mGrounded || travel.mLavaWalking
+                           || (physics.mBuoyancy.mStepsFromLiquid && buoyancy.floats());
+        result = ActorCollisionSystem::move(level, box, motion, physics.mStepHeight, steps, &mob);
     } else {
         box = box.offset(motion.x, motion.y, motion.z);
         result.mRequested = motion;
@@ -162,8 +163,9 @@ void ActorMovementSystem::_travel(ServerNetworkHandler &owner, ServerActor &acto
     ActorMoveResult result;
     if (physics.mHasCollision) {
         // a lava walker holds its height in lava: it steps onto the bank as from the ground
-        const bool grounded = actor.isOnGround() || (physics.mWalksInLava && feet.lava);
-        result = ActorCollisionSystem::move(level, box, motion, physics.mStepHeight, grounded, &actor);
+        const bool steps = actor.isOnGround() || (physics.mWalksInLava && feet.lava)
+                           || (physics.mBuoyancy.mStepsFromLiquid && buoyancy.floats());
+        result = ActorCollisionSystem::move(level, box, motion, physics.mStepHeight, steps, &actor);
     } else {
         box = box.offset(motion.x, motion.y, motion.z);
         result.mRequested = motion;
