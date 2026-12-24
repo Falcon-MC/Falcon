@@ -343,6 +343,11 @@ bool ServerPlayer::_attackProjectile(ServerNetworkHandler &owner, ServerActor &t
     return projectile->onMeleeHit(owner, *this);
 }
 
+void ServerPlayer::_reportAttackSwing(ServerNetworkHandler &owner) {
+    mInputState.mAttackSwingReported = true;
+    owner.getScriptEngine().onPlayerSwingStart(*this, "Attack");
+}
+
 bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRuntimeId, bool checkReach) {
     ActorEventPacket swing;
     swing.mRuntimeActorId = getRuntimeId();
@@ -385,7 +390,7 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
             if (checkReach && !_isFacing(owner, target.getPosition(), size.mWidth, size.mHeight))
                 return false;
 
-            owner.getScriptEngine().onPlayerSwingStart(*this, "Attack");
+            _reportAttackSwing(owner);
             if (_attackCancelled(owner, target))
                 return false;
             owner.getScriptEngine().onEntityHitEntity(*this, target);
@@ -451,7 +456,7 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
     if (checkReach && !_isFacing(owner, victim->getPosition(), victim->getBodyWidth(), victim->getBodyHeight()))
         return false;
 
-    owner.getScriptEngine().onPlayerSwingStart(*this, "Attack");
+    _reportAttackSwing(owner);
     if (_attackCancelled(owner, *victim))
         return false;
     owner.getScriptEngine().onEntityHitEntity(*this, *victim);

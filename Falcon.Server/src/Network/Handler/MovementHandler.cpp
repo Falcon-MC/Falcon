@@ -496,8 +496,14 @@ static void recordInput(ServerNetworkHandler &owner, ServerPlayer &player, const
         scripts.onPlayerButtonInput(player, "Jump", jump);
     if (sneakChanged)
         scripts.onPlayerButtonInput(player, "Sneak", sneak);
+    // a swing at the air has its flag and one at an entity its attack; one at a block the player can't mine, as in
+    // adventure, only its animation, sent before the input of the same tick
+    const bool swungAtBlock = state.mAttackSwing && !state.mAttackSwingReported;
+    state.mAttackSwing = false;
+    state.mAttackSwingReported = false;
     if (packet.hasInputFlag((int32_t) PlayerAuthInputData::MissedSwing)
-        && allowPlayerState(owner.getEventBus().before().mPlayerMissSwing, player))
+                ? allowPlayerState(owner.getEventBus().before().mPlayerMissSwing, player)
+                : swungAtBlock)
         scripts.onPlayerSwingStart(player, "Attack");
 }
 
