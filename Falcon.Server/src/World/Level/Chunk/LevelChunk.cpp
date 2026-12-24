@@ -1,5 +1,7 @@
 #include "World/Level/Chunk/LevelChunk.h"
+#include "World/Level/Block/BlockLightProperties.h"
 #include "World/Level/Block/BlockNames.h"
+#include "World/Level/Block/LiquidView.h"
 
 static_assert(LightStorage::SECTION_COUNT == LevelChunk::SUB_CHUNK_COUNT && LightStorage::MIN_Y == LevelChunk::MIN_Y,
               "LightStorage sections must match the chunk sub-chunks");
@@ -10,6 +12,12 @@ static_assert(LightStorage::SECTION_COUNT == LevelChunk::SUB_CHUNK_COUNT && Ligh
 #include <atomic>
 #include <bit>
 #include <stdexcept>
+
+namespace {
+    bool holdsSkyLight(const BlockState &state) {
+        return BlockLightProperties::holdsSkyLight(BlockLightProperties::packed(state));
+    }
+}
 
 uint64_t LevelChunkInstance::next() {
     static std::atomic<uint64_t> counter(0);
@@ -27,9 +35,9 @@ void LevelChunk::invalidateNetworkCaches() {
     std::vector<std::string>().swap(mSubChunkNetworkCache);
     std::vector<uint8_t>().swap(mSubChunkNetworkValid);
     std::unordered_map<const BlockNetworkIdMap *, std::vector<std::string>>().swap(mTranslatedSubChunkCache);
-    std::vector<int32_t>().swap(mTopHeightsCache);
+    mSkyHeightsCache = LevelChunkSkyHeights();
     std::string().swap(mNetworkAnchorCache);
-    mTopHeightsValid = false;
+    mSkyHeightsValid = false;
     mNetworkAnchorValid = false;
 }
 
@@ -261,7 +269,7 @@ void LevelChunk::_invalidatePrimaryBlockWrite(int index) {
         mSubChunkNetworkValid[(size_t) index] = 0;
     for (auto &translated: mTranslatedSubChunkCache)
         translated.second[(size_t) index].clear();
-    mTopHeightsValid = false;
+    mSkyHeightsValid = false;
     mNetworkAnchorValid = false;
     mDirty = true;
 }
@@ -288,6 +296,7 @@ void LevelChunk::setBlock(int x, int32_t y, int z, int layer, const BlockState &
     } else {
         mSubChunks[index].setBlock(x, y & 15, z, layer, state);
     }
+    mSkyHeightsValid = false;
     if (!mSubChunkNetworkValid.empty())
         mSubChunkNetworkValid[(size_t) index] = 0;
     for (auto &translated: mTranslatedSubChunkCache)
@@ -571,13 +580,13 @@ const std::string &LevelChunk::encodeSubChunkNetwork(int index, const BlockNetwo
     return cached;
 }
 
-const std::vector<int32_t> &LevelChunk::getTopBlockHeights() const {
+const LevelChunkSkyHeights &LevelChunk::getSkyHeights() const {
     _ensureUnpacked();
-    if (mTopHeightsValid)
-        return mTopHeightsCache;
+    if (mSkyHeightsValid)
+        return mSkyHeightsCache;
 
-    std::vector<int32_t> heights((size_t) 256, MIN_Y - 1);
-    size_t remaining = heights.size();
+    LevelChunkSkyHeights heights{std::vector<int32_t>((size_t) 256, MIN_Y), std::vector<int32_t>((size_t) 256, MIN_Y)};
+    size_t remaining = heights.mRender.size();
 
     for (int index = SUB_CHUNK_COUNT - 1; index >= 0 && remaining > 0; index--) {
         const SubChunk &subChunk = mSubChunks[(size_t) index];
@@ -585,27 +594,38 @@ const std::vector<int32_t> &LevelChunk::getTopBlockHeights() const {
             continue;
 
         const int32_t baseY = MIN_Y + index * 16;
+        const bool waterlogged = !subChunk.isLayerEmpty(1);
 
         for (int z = 0; z < 16; z++) {
             for (int x = 0; x < 16; x++) {
                 const size_t slot = (size_t) ((z << 4) | x);
-                if (heights[slot] != MIN_Y - 1)
+                int32_t &light = heights.mLight[slot];
+                int32_t &render = heights.mRender[slot];
+                if (render != MIN_Y)
                     continue;
 
                 for (int localY = 15; localY >= 0; localY--) {
-                    if (subChunk.getBlock(x, localY, z).mName == BlockNames::AIR)
+                    const BlockState &block = subChunk.getBlock(x, localY, z);
+                    const BlockState &extra = waterlogged ? subChunk.getBlock(x, localY, z, 1) : block;
+                    const bool blockHolds = holdsSkyLight(block);
+                    const bool extraHolds = holdsSkyLight(extra);
+                    if (!blockHolds && !extraHolds)
                         continue;
 
-                    heights[slot] = baseY + localY;
-                    remaining--;
-                    break;
+                    if (light == MIN_Y)
+                        light = baseY + localY + 1;
+                    if ((blockHolds && !LiquidView(block).isWater()) || (extraHolds && !LiquidView(extra).isWater())) {
+                        render = baseY + localY + 1;
+                        remaining--;
+                        break;
+                    }
                 }
             }
         }
     }
 
-    mTopHeightsCache = std::move(heights);
-    mTopHeightsValid = true;
+    mSkyHeightsCache = std::move(heights);
+    mSkyHeightsValid = true;
 
-    return mTopHeightsCache;
+    return mSkyHeightsCache;
 }

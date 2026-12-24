@@ -61,6 +61,13 @@ struct LevelChunkNetworkSnapshot {
     size_t copiedBytes() const;
 };
 
+// the height the sky lights each column down to, [z][x]: one above the highest block that holds its light back
+struct LevelChunkSkyHeights {
+    std::vector<int32_t> mLight;
+    // the same through water
+    std::vector<int32_t> mRender;
+};
+
 // main thread once resident; workers only see copies; network encodings cached per sub-chunk
 class LevelChunk {
 public:
@@ -151,7 +158,7 @@ public:
     // cached per translation; main thread only: filled here, cleared by setBlock without a lock
     const std::string &encodeSubChunkNetwork(int index, const BlockNetworkIdMap &blockIds) const;
 
-    const std::vector<int32_t> &getTopBlockHeights() const;
+    const LevelChunkSkyHeights &getSkyHeights() const;
 
     void invalidateNetworkCaches();
 
@@ -343,9 +350,9 @@ private:
     mutable std::vector<std::string> mSubChunkNetworkCache;
     mutable std::vector<uint8_t> mSubChunkNetworkValid;
     mutable std::unordered_map<const BlockNetworkIdMap *, std::vector<std::string>> mTranslatedSubChunkCache;
-    mutable std::vector<int32_t> mTopHeightsCache;
+    mutable LevelChunkSkyHeights mSkyHeightsCache;
     mutable std::string mNetworkAnchorCache;
-    mutable bool mTopHeightsValid = false;
+    mutable bool mSkyHeightsValid = false;
     mutable bool mNetworkAnchorValid = false;
     LevelChunkInstance mInstance;
     uint32_t mNetworkRevision = 0;

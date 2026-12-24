@@ -252,6 +252,10 @@ public:
         return getBool("client-side-chunk-generation-enabled");
     }
 
+    bool getSubChunkRequestsEnabled() const {
+        return getBool("sub-chunk-requests-enabled");
+    }
+
     // Comma-separated structure names, as StructureFeature registers them.
     std::string getClientSideChunkGenerationServerStructures() const {
         return getString("client-side-chunk-generation-server-structures");

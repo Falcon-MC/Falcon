@@ -1130,7 +1130,8 @@ void ServerNetworkHandler::tick(bool paused) {
 
     if (!mChunkEncodeAheadMade) {
         mChunkEncodeAheadMade = true;
-        if (mProperties.getChunkEncodeThreads() > 0) {
+        // chunks sent section by section are not encoded whole
+        if (mProperties.getChunkEncodeThreads() > 0 && !mProperties.getSubChunkRequestsEnabled()) {
             try {
                 mChunkEncodeAhead =
                         std::make_unique<ChunkEncodeAhead>((unsigned) mProperties.getChunkEncodeThreads());

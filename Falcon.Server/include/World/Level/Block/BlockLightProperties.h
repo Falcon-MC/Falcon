@@ -20,6 +20,11 @@ namespace BlockLightProperties {
         return (packed & (1 << 16)) != 0;
     }
 
+    // whether the sky stops lighting a column in full at this block: the heightmap is above it
+    inline bool holdsSkyLight(int32_t packed) {
+        return lightFilter(packed) > 1 || diffusesSkyLight(packed);
+    }
+
     inline bool isTransparent(int32_t packed) {
         return (packed & (1 << 17)) != 0;
     }

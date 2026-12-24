@@ -34,8 +34,7 @@ namespace {
 
     int skyHeightInSection(const SubChunk &section, int x, int z) {
         for (int y = 15; y >= 0; --y) {
-            const int32_t packed = BlockLightProperties::packed(section.getBlock(x, y, z));
-            if (BlockLightProperties::lightFilter(packed) > 1 || BlockLightProperties::diffusesSkyLight(packed))
+            if (BlockLightProperties::holdsSkyLight(BlockLightProperties::packed(section.getBlock(x, y, z))))
                 return y + 1;
         }
         return 0;
