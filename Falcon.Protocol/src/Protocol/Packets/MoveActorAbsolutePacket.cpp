@@ -7,6 +7,11 @@ namespace {
     const int FLAG_TELEPORTED = 0x2;
     const int FLAG_FORCE_MOVE = 0x4;
     const int FLAG_FORCE_COMPLETION = 0x8;
+
+    // through an int: a negative angle converted straight to a byte is undefined, 0 on arm
+    unsigned char angleByte(float degrees) {
+        return (unsigned char) (int) (degrees * 256.0f / 360.0f);
+    }
 }
 
 MoveActorAbsolutePacket::MoveActorAbsolutePacket() = default;
@@ -23,9 +28,9 @@ void MoveActorAbsolutePacket::write(BinaryStream &stream, const PacketCodecConte
 
     stream.putVector3f(mPosition);
 
-    stream.putByte((unsigned char) (mRotation.x * 256.0f / 360.0f));
-    stream.putByte((unsigned char) (mRotation.y * 256.0f / 360.0f));
-    stream.putByte((unsigned char) (mRotation.z * 256.0f / 360.0f));
+    stream.putByte(angleByte(mRotation.x));
+    stream.putByte(angleByte(mRotation.y));
+    stream.putByte(angleByte(mRotation.z));
 }
 
 void MoveActorAbsolutePacket::read(ReadOnlyBinaryStream &stream, const PacketCodecContext &context) {
