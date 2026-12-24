@@ -612,28 +612,28 @@ Matches Falcon state:
 | `ControlSchemeComponent` | input | the player's control scheme [N] | `ServerPlayer::mControlScheme` | to create |
 | `PlayerActionComponent` | input | the player actions of this tick [N] | `PlayerAction` packet handling | to create |
 | `PlayerInputModeComponent` | input | the input mode [N] | `ServerPlayer::mInputState.mInputMode` | to create |
-| `ServerPlayerComponent` | kind | flag: server player [N] | `ServerPlayer` class | to create |
-| `SimulatedPlayerFlagComponent` | kind | flag: gametest simulated player [N] | `ServerPlayer::isSimulated` (`mSimulated`) | to create |
+| `ServerPlayerComponent` | kind | flag: server player [N] | every player here is a server one: `PlayerComponent` | not needed: the same entities as `PlayerComponent` |
+| `SimulatedPlayerFlagComponent` | kind | flag: gametest simulated player, for the systems that move it without a client [C] | `ServerPlayer::isSimulated`, true when it has its controller (`mSimulated`) | not needed: the controller says it |
 | `ServerPlayerMovementSyncComponent` | network | movement sync state [N] | `ServerPlayer` pending move members | to create |
 | `AbilitiesComponent` | player | the abilities in layers, the top one that sets an ability wins: base, spectator, loading screen and others [C] | `AbilitiesComponent`: the flight, the flight a plugin allows and the flying speed; `LoginHandler::buildAbilities` works the other abilities out from the game mode and the operator status | same name |
 | `AbilitiesDirtyComponent` | player | flag: abilities changed and must be sent [N] | `ServerNetworkHandler` sends the abilities where it changes them | not needed: nothing waits for a pass |
 | `AbilitiesRequestComponent` | player | request: the client asked for an ability change [N] | the `RequestAbility` handler checks and sets the flight at once | not needed: nothing waits for a pass |
 | `ActorGameTypeComponent` | player | the game mode [C] | `ActorGameTypeComponent` | same name |
 | `ActorItemCooldownsComponent` | player | by category, always with a namespace: the ticks left and the whole duration, all counted down each tick [C] | `ActorItemCooldownsComponent`, with the tick each category ends on | same name |
-| `ArmorFlyEnabledFlagComponent` | player | flag: the armor allows gliding [N] | `ElytraItem::tickGliding` | to create |
-| `ArmorVisibilityChangeRequestComponent` | player | request: show or hide armor [N] | `InventoryHandler::tickHiddenArmor`, `ServerPlayer::mArmorRevealEndTick` | to create |
+| `ArmorFlyEnabledFlagComponent` | player | flag: the worn chest piece allows gliding; the start and the end of a glide read it [C] | `ElytraItem::tickGliding` reads the chest piece itself | not needed: a copy of the equipment |
+| `ArmorVisibilityChangeRequestComponent` | player | request: the client hides or shows its armor; the next pass sets the synched flag [C] | `InventoryHandler::setArmorHidden`, with the packet; `tickHiddenArmor` hides it again some time after a hit | not needed: nothing waits for a pass |
 | `BrushEffectsCooldownComponent` | player | the tick brushing sounds and shows again after, eight past the last time [C] | `BrushEffectsCooldownComponent` | same name |
 | `ExhaustionComponent` | player | `minecraft:exhaustion_values`: what healing, a jump, a sprint jump, mining, an attack, a block walked, sprinted or swum and a lunge cost; its damage value is read by nothing [C] | `ExhaustionComponent`; the exhaustion itself is an attribute | same name |
 | `FogCommandComponent` | player | the /fog stack [N] | `FogCommandComponent`, `ServerPlayer::getFogStack` | same name |
 | `GainedRaidOmenAtPositionComponent` | player | where the raid omen was gained; the raid takes it and removes the component [C] | `GainedRaidOmenAtPositionComponent` | same name |
 | `IsShowingCreditsFlagComponent` | player | flag: watching the end credits [C] | `IsShowingCreditsFlagComponent` | same name |
 | `ItemInUseComponent` | player | the item in use and its ticks left; there only while it is used [C] | `ItemInUseComponent`: the item, its slot and hand and the tick it started on; always there, the `UsingItem` flag says whether it is used | same name |
-| `LoadingStateComponent` | player | loading state of the player [N] | `ServerPlayer::mLoginState` | to create |
+| `LoadingStateComponent` | player | how far the client's own loading is [C] | the steps of a login are `ServerPlayer::mLoginState` | not needed: client only |
 | `PermissionFlyFlagComponent` | player | flag: may fly by permission [N] | `ServerPlayer::canToggleFlight`, from the game mode and the plugin's choice | not needed: a copy of the mayfly ability |
-| `PlayerChangeDimensionRequestComponent` | player | request: change dimension [N] | `ServerNetworkHandlerDimensions.cpp` | to create |
-| `PlayerDestroyProgressCacheComponent` | player | block breaking progress [N] | `ServerPlayer` breaking members, `BlockActionHandler` | to create |
+| `PlayerChangeDimensionRequestComponent` | player | request: change dimension; one of its systems makes a rider leave its vehicle [C] | `ServerNetworkHandler::changePlayerLevel`, at once | not needed: nothing waits for a pass |
+| `PlayerDestroyProgressCacheComponent` | player | the last block dug and the item in hand, with the hardness and whether the item harvests it: they are not worked out again while neither changes [C] | `calculateBreakSeconds` in `BlockActionHandler.cpp` works them out each tick; the progress of the break is in `ServerPlayer` | not needed: a cache, no state |
 | `PlayerIsSleepingFlagComponent` | player | flag: sleeping [C] | `PlayerIsSleepingFlagComponent` | same name |
-| `ServerPlayerInitialLoadingComponent` | player | loading after the login [N] | `ServerPlayer::mLoginState` | to create |
+| `ServerPlayerInitialLoadingComponent` | player | flag: the loading screen of the login is up; unlike the others it follows no dimension change [C] | `ServerPlayer::mLoginState`; the screen of a dimension change is `isAwaitingDimensionAck` | not needed: a step of `mLoginState` |
 | `ServerPlayerTeleportingFlagComponent` | player | flag: teleported, the chunk of the destination not there yet [N] | `ServerPlayerTeleportingFlagComponent`: the client did not acknowledge the teleport yet | same name |
 | `SleepCounterComponent` | player | ticks asleep up to 100, now and before; awake it goes on to 110 for the fade of the screen, then 0 [C] | `SleepCounterComponent`, asleep only | same name |
 | `UnlockedRecipesServerComponent` | player | the unlocked recipes [N] | `UnlockedRecipesServerComponent::mUnlocks` (`PlayerRecipeUnlocks`) | same name |
@@ -650,14 +650,14 @@ Nothing in Falcon yet:
   - `PlayerPositionModeComponent`: how the next position is sent [N]. To create.
 
 - **player**
-  - `ItemStackNetManagerEnabledComponent`: server-authoritative inventory on [N]. To create.
-  - `PlayerDimensionTransferSaveSuspensionComponent`: saves held during a dimension change [N]. To create.
-  - `PlayerSaveSuspensionComponent`: saves held [N]. To create.
-  - `ServerPlayerInteractComponent`: interaction state [N]. To create.
-  - `ServerPlayerInventoryTransactionComponent`: queued inventory transactions [N]. To create.
-  - `ShouldAwardWhoNeedsRocketsAchievementFlagComponent`: flag: achievement pending [N]. To create.
-  - `ShouldStopEmotingRequestComponent`: request: stop the emote [N]. To create.
-  - `SkipPlayerTickSystemFlagComponent`: flag: skip the player tick [N]. To create.
+  - `ItemStackNetManagerEnabledComponent`: flag: server-authoritative inventory on [N]. Not needed: always on in Falcon.
+  - `PlayerDimensionTransferSaveSuspensionComponent`: flag: the player is not saved during a dimension change [N]. Not needed: Falcon changes dimension between two saves.
+  - `PlayerSaveSuspensionComponent`: flag: the saves of the player are held [N]. Not needed: nothing in Falcon holds them.
+  - `ServerPlayerInteractComponent`: the interactions held until the movement of their tick is replayed [N]. Not needed: Falcon handles them as they come.
+  - `ServerPlayerInventoryTransactionComponent`: the item transactions held until the movement of their tick is replayed [N]. Not needed: Falcon handles them as they come.
+  - `ShouldAwardWhoNeedsRocketsAchievementFlagComponent`: flag: thrown up by wind and not landed yet, for an achievement [N]. Not needed: Falcon awards no achievement.
+  - `ShouldStopEmotingRequestComponent`: request: the local player stops its emote as it moves, telemetry included [C]. Not needed: client only.
+  - `SkipPlayerTickSystemFlagComponent`: flag: the movement replay already ticked this player [N]. Not needed: one function ticks a player, once.
 
 ### Combat, effects, AI, projectiles and vehicles
 
