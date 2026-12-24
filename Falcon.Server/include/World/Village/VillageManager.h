@@ -5,6 +5,7 @@
 #include "World/Village/PoiInstance.h"
 #include "World/Village/PoiScanner.h"
 #include "World/Village/Village.h"
+#include "World/Village/WanderingTraderSchedule.h"
 
 #include <array>
 #include <cstdint>
@@ -83,6 +84,7 @@ private:
     void _fileOther(const std::shared_ptr<PoiInstance> &poi);
 
     std::vector<std::shared_ptr<Village>> mVillages;
+    WanderingTraderSchedule mTraderSchedule;
     std::array<PoiMap, Village::POI_TYPE_COUNT> mPois;
     std::deque<int64_t> mScanQueue;
     PoiScanner mScanner;
