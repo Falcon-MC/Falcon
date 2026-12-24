@@ -185,6 +185,8 @@ namespace {
     Tag propertySchemaTag(const std::string &identifier, const std::vector<ActorPropertyDescription> &schema) {
         Tag properties = Tag::ofList(Tag::Type::Compound);
         for (const ActorPropertyDescription &property: schema) {
+            if (!property.mClientSync)
+                continue;
             Tag entry = Tag::ofCompound();
             entry.putString("name", property.mName);
 
@@ -223,7 +225,8 @@ namespace {
 
     void sendPropertySchema(ServerNetworkHandler &owner, const ServerPlayer &player, const std::string &identifier,
                             const std::vector<ActorPropertyDescription> &schema) {
-        if (schema.empty())
+        if (std::none_of(schema.begin(), schema.end(),
+                         [](const ActorPropertyDescription &property) { return property.mClientSync; }))
             return;
 
         SyncActorPropertyPacket packet;
