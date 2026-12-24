@@ -737,6 +737,7 @@ namespace {
         MobActor &dolphin = arena.spawn("minecraft:dolphin", Vector3f(1.5f, 101.0f, 1.5f));
         dolphin.startDefinition(arena.mOwner);
         HandmadePath open;
+        open.mOptions = PathOptions::read(dolphin);
         for (int32_t x = 1; x <= 5; ++x)
             open.mPath.add(Vector3f((float) x + 0.5f, 101.0f, 1.5f), PathNodeType::Water);
         HandmadePath blocked = open;
