@@ -8,6 +8,9 @@ public:
 
     static bool matches(const std::string &identifier);
 
+    bool onInteract(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,
+                    const BlockState &state) const override;
+
     bool isClimbable() const override {
         return true;
     }
