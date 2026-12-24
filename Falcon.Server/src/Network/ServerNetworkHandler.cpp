@@ -1766,6 +1766,10 @@ double ServerNetworkHandler::getMillisecondsPerTick() const {
     return total / (double) mTickDurationSamples.size();
 }
 
+double ServerNetworkHandler::getLastTickMilliseconds() const {
+    return mTickDurationSamples.empty() ? 0.0 : mTickDurationSamples.back();
+}
+
 double ServerNetworkHandler::getPeakMillisecondsPerTick() const {
     double peak = 0.0;
     for (double sample: mTickDurationSamples) {
