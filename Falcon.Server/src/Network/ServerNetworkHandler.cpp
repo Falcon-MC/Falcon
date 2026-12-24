@@ -3223,14 +3223,14 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const ActorPickRe
     Actor *target = nullptr;
     ItemStack picked;
     for (const std::unique_ptr<ItemActor> &actor: mItemEntities) {
-        if (actor->isRemoved() || actor->getRuntimeId() != packet.mRuntimeActorId)
+        if (actor->isRemoved() || actor->getUniqueId() != packet.mUniqueActorId)
             continue;
         target = actor.get();
         picked = actor->getItem();
         break;
     }
     if (target == nullptr) {
-        ServerActor *actor = getActorByRuntimeId(packet.mRuntimeActorId);
+        ServerActor *actor = getActor(packet.mUniqueActorId);
         if (actor == nullptr || actor->isDead())
             return;
         target = actor;
