@@ -49,6 +49,7 @@
 #include "World/Item/CraftingRecipeTable.h"
 #include "World/Item/ItemProperties.h"
 #include "World/Item/SpawnEggItem.h"
+#include "World/Item/BucketItem.h"
 
 #include <entt/entity/handle.hpp>
 #include <entt/entity/registry.hpp>
@@ -61,6 +62,16 @@
 #include <utility>
 
 namespace {
+    // per-mob subsystems that only tick when their component exists, so standard mobs skip the lookups
+    enum TickSystemBits : uint32_t {
+        TICK_TRANSFORMATION = 1u << 0,
+        TICK_TIMER = 1u << 1,
+        TICK_BREAK_BLOCKS = 1u << 2,
+        TICK_DAMAGE_OVER_TIME = 1u << 3,
+        TICK_SCHEDULER = 1u << 4,
+        TICK_SHAKING = 1u << 5,
+    };
+
     const float FALL_BLOCK_PROBE_DEPTH = 0.2f;
     const float FALL_BIG_DAMAGE = 4.0f;
     const char *const FALL_SOUND = "fall";
@@ -394,7 +405,11 @@ void MobActor::tick(ServerNetworkHandler &owner) {
     startDefinition(owner);
     spawnPendingRiders(owner);
 
-    _tickTransformation(owner);
+    if (mTickSystemsDirty)
+        _refreshTickSystemsMask();
+
+    if ((mTickSystemsMask & TICK_TRANSFORMATION) != 0)
+        _tickTransformation(owner);
     if (mTransformed)
         return;
 
@@ -411,20 +426,28 @@ void MobActor::tick(ServerNetworkHandler &owner) {
     _tickLifecycle(owner);
     if (aiEnabled)
         _tickSensors(owner);
+    // sensors and lifecycle events add components mid-tick: a stale mask would delay its systems a tick
+    if (mTickSystemsDirty)
+        _refreshTickSystemsMask();
     MobEquipmentChanged::tick(owner, *this);
     if (aiEnabled && !hasOwnAreaAttack())
         mAreaAttack.tick(owner, *this);
     if (!mExplode.tick(owner, *this))
         return;
     _tickSpellEffects();
-    _tickTimer(owner);
-    _tickBreakBlocks(owner);
-    _tickDamageOverTime(owner);
-    _tickScheduler(owner);
+    if ((mTickSystemsMask & TICK_TIMER) != 0)
+        _tickTimer(owner);
+    if ((mTickSystemsMask & TICK_BREAK_BLOCKS) != 0)
+        _tickBreakBlocks(owner);
+    if ((mTickSystemsMask & TICK_DAMAGE_OVER_TIME) != 0)
+        _tickDamageOverTime(owner);
+    if ((mTickSystemsMask & TICK_SCHEDULER) != 0)
+        _tickScheduler(owner);
     _tickAttackCooldown(owner);
     _tickBreathing(owner);
     _tickFlopping(owner);
-    _tickShaking(owner);
+    if ((mTickSystemsMask & TICK_SHAKING) != 0)
+        _tickShaking(owner);
     _tickCelebration(owner);
     mAnger.tick(owner, *this);
     mAngerLevel.tick(owner, *this);
@@ -1672,6 +1695,7 @@ void MobActor::_passTradesTo(ServerNetworkHandler &owner, MobActor &into, bool k
             into.mEconomy.syncTier();
     }
     into.mEconomy.inheritOffers(owner, into, mEconomy, *this);
+    into.mEconomy.inheritGossip(mEconomy);
 
     if (!curesIntoTrader())
         return;
@@ -1687,6 +1711,12 @@ void MobActor::_passTradesTo(ServerNetworkHandler &owner, MobActor &into, bool k
         return;
 
     into.mEconomy.applyCure(into);
+    // the game thanks the player who cured it: a big one on the cured villager, a small one too
+    if (mCurerId >= 0) {
+        into.mEconomy.addGossip(mCurerId, MobEconomy::MajorPositive, 20);
+        into.mEconomy.addGossip(mCurerId, MobEconomy::MinorPositive, 25);
+        mCurerId = -1;
+    }
     const Vector3f centre = into.getPosition();
     // the box reaches 16 blocks on every axis: the radius covers its corners
     owner.forEachActorNear(centre, CURE_REACH * std::sqrt(3.0f), [&](ServerActor &actor) {
@@ -2179,6 +2209,8 @@ bool MobActor::_tryInteract(ServerNetworkHandler &owner, ServerPlayer &player) {
 
         mInteractCooldown = (int32_t) (numberIn(interaction, "cooldown", 0.0f) * TICKS_PER_SECOND);
 
+        if (curesIntoTrader())
+            mCurerId = player.getUniqueId();
         EntityEvents::fireTrigger(owner, *this, onInteract, &player);
         return true;
     }
@@ -2488,13 +2520,34 @@ bool MobActor::_tryHeal(ServerNetworkHandler &owner, ServerPlayer &player, const
         return false;
 
     for (const std::unique_ptr<json::Value> &item: items->mArray) {
-        // TODO: feed item effects and result_item, the parrot's cookie and the nautilus' buckets
-        if (item->get("effects") != nullptr || item->get("result_item") != nullptr
-            || !BehaviorItems(item.get()).contains(held))
+        if (!BehaviorItems(item.get()).contains(held))
             continue;
 
-        used = true;
         heal(numberIn(item.get(), "heal_amount", 0.0f));
+        const json::Value *effects = item->get("effects");
+        if (effects != nullptr && effects->isArray()) {
+            for (const std::unique_ptr<json::Value> &entry: effects->mArray) {
+                const json::Value *name = entry->get("name");
+                MobEffectId id;
+                if (name == nullptr || !parseMobEffect(name->string(), id))
+                    continue;
+                const float chance = numberIn(entry.get(), "chance", 1.0f);
+                if (chance < 1.0f && std::uniform_real_distribution<float>(0.0f, 1.0f)(lifecycleRandom()) >= chance)
+                    continue;
+                // healable effect durations are in seconds
+                owner.addEffect(*this, id, (int32_t) numberIn(entry.get(), "amplifier", 0.0f),
+                                secondsToTicks(numberIn(entry.get(), "duration", 0.0f)));
+            }
+        }
+
+        // the nautilus' buckets and the like give an emptied one back
+        const json::Value *result = item->get("result_item");
+        if (result != nullptr && BucketItem::applyResult(owner, player, held, result->string().c_str())) {
+            owner.syncActorAttributes(*this);
+            return true;
+        }
+
+        used = true;
         owner.syncActorAttributes(*this);
         return true;
     }
@@ -3040,13 +3093,33 @@ void MobActor::removeComponentGroup(const std::string &group) {
 void MobActor::_markComponentsChanged() {
     mDefinitionState->mComponentsDirty = true;
     mGoalsDirty = true;
+    mTickSystemsDirty = true;
     mBodyDirty = true;
+
     if (mDefinitionSizeFallback)
         setNominalSize(_resolveDefinitionSize(*mDefinitionSizeFallback));
 }
 
 void MobActor::markBorn() {
     mBorn = true;
+}
+
+void MobActor::_refreshTickSystemsMask() {
+    mTickSystemsDirty = false;
+    uint32_t mask = 0;
+    if (getComponent(ComponentId::Transformation) != nullptr || mTransformationComponent != nullptr)
+        mask |= TICK_TRANSFORMATION;
+    if (_component(ComponentId::Timer) != nullptr || _entity().all_of<TimerComponent>())
+        mask |= TICK_TIMER;
+    if (getComponent(ComponentId::BreakBlocks) != nullptr || mBreakBlocksComponent != nullptr)
+        mask |= TICK_BREAK_BLOCKS;
+    if (_component(ComponentId::DamageOverTime) != nullptr || _entity().all_of<DamageOverTimeComponent>())
+        mask |= TICK_DAMAGE_OVER_TIME;
+    if (_component(ComponentId::Scheduler) != nullptr || _entity().all_of<SchedulerComponent>())
+        mask |= TICK_SCHEDULER;
+    if (getComponent(ComponentId::IsShaking) != nullptr || getFlags().get(ActorFlag::Shaking))
+        mask |= TICK_SHAKING;
+    mTickSystemsMask = mask;
 }
 
 bool MobActor::fireBlockEvent(ServerNetworkHandler &owner, const Vector3i &position, const std::string &event) {
@@ -3295,6 +3368,10 @@ void MobActor::onDamaged(ServerNetworkHandler &owner, Actor *attacker) {
     mAnger.onHurt(owner, *this, attacker != this ? attacker : nullptr);
     mDweller.onHurt(owner, *this, attacker != this ? attacker : nullptr);
 
+    // a player attack sticks in the village's memory; the player who lands the fatal one spreads it in kill
+    if (attacker != this && attacker != nullptr && attacker->isPlayer() && MobEconomy::isTrader(*this))
+        mEconomy.addGossip(static_cast<ServerPlayer *>(attacker)->getUniqueId(), MobEconomy::MinorNegative, 25);
+
     Actor *other = attacker != this ? attacker : nullptr;
     EntityEvents::fireTrigger(owner, *this, getComponent(ON_HURT_COMPONENT), other);
     if (other != nullptr && other->isPlayer())
@@ -3452,6 +3529,26 @@ void MobActor::kill(ServerNetworkHandler &owner, ServerPlayer *source, int32_t l
     mHitTransformation.clear();
 
     mDweller.onDeath(*this, source);
+
+    if (source != nullptr && !isPlayer() && EntityFilter::hasFamily(*this, "monster"))
+        source->awardAchievement("monsterHunter");
+
+    // the murder spreads: villagers around remember the player who did it
+    if (source != nullptr && MobEconomy::isTrader(*this)) {
+        mEconomy.addGossip(source->getUniqueId(), MobEconomy::MajorNegative, 25);
+        const Vector3f &centre = getPosition();
+        owner.forEachActorNear(centre, 16.0f * std::sqrt(3.0f), [&](ServerActor &actor) {
+            MobActor *villager = dynamic_cast<MobActor *>(&actor);
+            if (villager == nullptr || villager == this || !MobEconomy::isTrader(*villager)
+                || !villager->sharesLevelWith(*this))
+                return;
+            const Vector3f &position = villager->getPosition();
+            if (std::fabs(position.x - centre.x) > 16.0f || std::fabs(position.y - centre.y) > 16.0f
+                || std::fabs(position.z - centre.z) > 16.0f)
+                return;
+            villager->mEconomy.addGossip(source->getUniqueId(), MobEconomy::MajorNegative, 25);
+        });
+    }
 
     MobActor *killer = mLastHurtBy == 0 ? nullptr : dynamic_cast<MobActor *>(findActor(owner, mLastHurtBy));
     if (killer != nullptr)

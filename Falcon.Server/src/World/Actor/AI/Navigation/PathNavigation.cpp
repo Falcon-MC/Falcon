@@ -14,6 +14,11 @@ namespace {
     const float STUCK_DISTANCE_SQUARED = 1.0e-4f;
     // a partial path must bring the mob at least this much closer to an unreachable target
     const float PARTIAL_PATH_MIN_GAIN = 1.0f;
+    // a wandering or approaching target within this keeps the path it already has; the goals
+    // re-call moveTo every tick and a full A* per mob per tick starves the 4-searches budget
+    const float REPATH_DRIFT_SQUARED = 1.0f;
+    // a stationary mob's liquid contact can still change as fluids tick
+    const int64_t FREE_MOVING_REFRESH_TICKS = 20;
 
     using VectorMath::distanceSquared;
 }
@@ -21,10 +26,13 @@ namespace {
 void PathNavigation::moveTo(const Vector3f &target, float speed) {
     mTarget = target;
     mSpeed = speed;
-    mHasTarget = true;
-    mNeedsPath = true;
     mStuckTicks = 0;
     mRepaths = 0;
+    if (mHasTarget && !mNeedsPath && !mPath.isDone()
+        && distanceSquared(target, mPathTarget) <= REPATH_DRIFT_SQUARED)
+        return;
+    mHasTarget = true;
+    mNeedsPath = true;
 }
 
 void PathNavigation::stop(MobActor &mob) {
@@ -34,6 +42,7 @@ void PathNavigation::stop(MobActor &mob) {
 void PathNavigation::_stop(MoveControl &moveControl) {
     mHasTarget = false;
     mNeedsPath = false;
+    mFreeMovingValid = false;
     mPath.clear();
     moveControl.stop();
 }
@@ -70,6 +79,7 @@ void PathNavigation::_tick(ServerNetworkHandler &owner, MobActor &mob, MoveContr
             }
         }
 
+        mPathTarget = mTarget;
         mLastPosition = mob.getPosition();
         mStuckTicks = 0;
     }
@@ -84,10 +94,22 @@ void PathNavigation::_tick(ServerNetworkHandler &owner, MobActor &mob, MoveContr
         mPath.advance();
     }
 
-    const bool freeMoving = mOptions.isVolumetric()
-                            || (mOptions.swimsThroughWater()
-                                && LiquidBlocksFetch::at(owner.getLevelFor(mob), mob.getPosition()).water);
-    _checkStuck(mob, moveControl, freeMoving);
+    // free-moving only decides whether vertical drift counts as progress; the contact scan is
+    // heavy, so it runs on block change or every 20 ticks instead of every tick
+    const Vector3f &position = mob.getPosition();
+    const int64_t block = (int64_t) ((int32_t) std::floor(position.x) & 0x3FFFFFF) << 38
+                          | (int64_t) ((int32_t) std::floor(position.z) & 0x3FFFFFF) << 12
+                          | (int64_t) ((int32_t) std::floor(position.y) & 0xFFF);
+    const int64_t tick = owner.getCurrentTick();
+    if (!mFreeMovingValid || block != mFreeMovingBlock || tick - mFreeMovingTick >= FREE_MOVING_REFRESH_TICKS) {
+        mFreeMoving = mOptions.isVolumetric()
+                      || (mOptions.swimsThroughWater()
+                          && LiquidBlocksFetch::at(owner.getLevelFor(mob), position).water);
+        mFreeMovingValid = true;
+        mFreeMovingBlock = block;
+        mFreeMovingTick = tick;
+    }
+    _checkStuck(mob, moveControl, mFreeMoving);
 }
 
 void PathNavigation::_checkStuck(const MobActor &mob, MoveControl &moveControl, bool freeMoving) {

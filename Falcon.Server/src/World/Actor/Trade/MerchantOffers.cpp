@@ -48,7 +48,8 @@ namespace {
     }
 }
 
-void MerchantOffer::updatePrice(int32_t lowCureDiscount, int32_t highCureDiscount, bool hero, int32_t heroAmplifier) {
+void MerchantOffer::updatePrice(int32_t lowCureDiscount, int32_t highCureDiscount, bool hero, int32_t heroAmplifier,
+                                int32_t gossipDiscount) {
     if (mBuyA.isAir())
         return;
 
@@ -60,7 +61,8 @@ void MerchantOffer::updatePrice(int32_t lowCureDiscount, int32_t highCureDiscoun
 
     const int32_t cure = lowCureDiscount + HIGH_CURE_WEIGHT * highCureDiscount;
     const int32_t demand = std::max(0, (int32_t) std::floor((float) (mBuyCountA * mDemand) * mPriceMultiplierA));
-    const int32_t price = demand + (int32_t) (mPriceMultiplierA * (float) cure) + heroDiscount + mBuyCountA;
+    const int32_t price = demand + (int32_t) (mPriceMultiplierA * (float) cure) + heroDiscount + gossipDiscount
+                          + mBuyCountA;
     mBuyA.mCount = std::min(std::max(1, price), PlayerInventory::getMaxStackSize(mBuyA));
 }
 

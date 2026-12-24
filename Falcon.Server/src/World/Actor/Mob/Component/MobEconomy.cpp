@@ -14,6 +14,8 @@
 #include "Protocol/Types/EntityDataMap.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdlib>
 #include <utility>
 #include <vector>
 
@@ -30,6 +32,19 @@ namespace {
     const char *TAG_TRADE_EXPERIENCE = "TradeExperience";
     const char *TAG_PERSISTING_OFFERS = "persistingOffers";
     const char *TAG_PERSISTING_RICHES = "persistingRiches";
+    const char *TAG_GOSSIP = "gossip";
+    const char *TAG_HAS_TRADED = "HasTraded";
+
+    // per gossip type, in Gossip order: the value decayed each in-game day and the multiplier on the
+    // reputation sum
+    constexpr int32_t GOSSIP_DECAY[MobEconomy::GossipCount] = {0, 1, 20, 10, 2};
+    constexpr int32_t GOSSIP_MAX[MobEconomy::GossipCount] = {20, 200, 200, 100, 25};
+    constexpr int32_t GOSSIP_MULTIPLIER[MobEconomy::GossipCount] = {5, 1, -1, -5, 1};
+    // what a sharing villager loses per type when it passes a rumour on
+    constexpr int32_t GOSSIP_PENALTY[MobEconomy::GossipCount] = {100, 5, 20, 10, 20};
+    constexpr int32_t GOSSIP_SPREAD_TICKS = 20;
+    constexpr float GOSSIP_SPREAD_REACH = 2.0f;
+    const int32_t GOSSIP_TRADING_GAIN = 2;
     const int32_t DEFAULT_LOW_CURED_DISCOUNT = -25;
     const int32_t DEFAULT_HIGH_CURED_DISCOUNT = -20;
     const int32_t DEFAULT_NEARBY_CURED_DISCOUNT = -20;
@@ -328,8 +343,10 @@ bool MobEconomy::startTrading(ServerNetworkHandler &owner, MobActor &mob, Server
     const int32_t highCure = clampCureDiscount(
             mHighTierCuredDiscount, maxCuredDiscount(component, 1, DEFAULT_MAX_HIGH_CURED_DISCOUNT));
     const MobEffectInstance *hero = player.getEffect(MobEffectId::VillageHero);
+    const int32_t playerReputation = reputation(player.getUniqueId());
     for (MerchantOffer &offer: offers->mOffers)
-        offer.updatePrice(lowCure, highCure, hero != nullptr, hero == nullptr ? 0 : hero->mAmplifier);
+        offer.updatePrice(lowCure, highCure, hero != nullptr, hero == nullptr ? 0 : hero->mAmplifier,
+                          -(int32_t) (offer.mPriceMultiplierA * (float) playerReputation));
     syncTier();
 
     mTradingPlayer = player.getUniqueId();
@@ -374,6 +391,9 @@ void MobEconomy::onTrade(ServerNetworkHandler &owner, MobActor &mob, int32_t off
 
     MerchantOffer &offer = mOffers->mOffers[(size_t) offerIndex];
     offer.mUses += crafts;
+    mHasTraded = true;
+    if (mTradingPlayer != NO_PLAYER)
+        addGossip(mTradingPlayer, Trading, GOSSIP_TRADING_GAIN);
 
     Level &level = owner.getLevelFor(mob);
     const bool withPlayer = _isTrading(owner, mob);
@@ -406,6 +426,28 @@ void MobEconomy::onTrade(ServerNetworkHandler &owner, MobActor &mob, int32_t off
 }
 
 void MobEconomy::tick(ServerNetworkHandler &owner, MobActor &mob) {
+    if (--mGossipSpreadCountdown <= 0) {
+        mGossipSpreadCountdown = GOSSIP_SPREAD_TICKS;
+        if (!mGossip.empty()) {
+            // the game shares with whoever stands within two blocks on the horizontal axes
+            owner.forEachActorNear(mob.getPosition(), GOSSIP_SPREAD_REACH * std::sqrt(2.0f), [&](ServerActor &actor) {
+                MobActor *villager = dynamic_cast<MobActor *>(&actor);
+                if (villager == nullptr || villager == &mob || !MobEconomy::isTrader(*villager)
+                    || !villager->sharesLevelWith(mob))
+                    return;
+                const Vector3f &position = villager->getPosition();
+                const Vector3f &centre = mob.getPosition();
+                if (std::fabs(position.x - centre.x) > GOSSIP_SPREAD_REACH
+                    || std::fabs(position.z - centre.z) > GOSSIP_SPREAD_REACH)
+                    return;
+                villager->getEconomy().spreadGossipTo(*this);
+            });
+        }
+    }
+    if (--mGossipDecayCountdown <= 0) {
+        mGossipDecayCountdown = GOSSIP_DECAY_TICKS;
+        decayGossip();
+    }
     if (mTierUpCountdown <= 0 || _isTrading(owner, mob) || --mTierUpCountdown != 0)
         return;
 
@@ -414,6 +456,68 @@ void MobEconomy::tick(ServerNetworkHandler &owner, MobActor &mob) {
         village->changeStanding(mTierUpPlayer, TIER_UP_STANDING);
     mTierUpPlayer = NO_PLAYER;
     owner.addEffect(mob, MobEffectId::Regeneration, 0, TIER_UP_REGENERATION_TICKS);
+}
+
+void MobEconomy::addGossip(int64_t player, Gossip type, int32_t value) {
+    PlayerGossip &gossip = mGossip[player];
+    gossip.values[type] = std::min(gossip.values[type] + value, GOSSIP_MAX[type]);
+}
+
+void MobEconomy::inheritGossip(const MobEconomy &from) {
+    mGossip = from.mGossip;
+    mGossipDecayCountdown = from.mGossipDecayCountdown;
+}
+
+void MobEconomy::spreadGossipTo(MobEconomy &other) const {
+    for (const auto &[player, values]: mGossip) {
+        PlayerGossip &target = other.mGossip[player];
+        for (int32_t type = 0; type < GossipCount; ++type)
+            target.values[type] = std::max(target.values[type], values.values[type] - GOSSIP_PENALTY[type]);
+    }
+}
+
+int32_t MobEconomy::reputation(int64_t player) const {
+    const auto existing = mGossip.find(player);
+    if (existing == mGossip.end())
+        return 0;
+    int32_t total = 0;
+    for (int32_t type = 0; type < GossipCount; ++type)
+        total += existing->second.values[type] * GOSSIP_MULTIPLIER[type];
+    return total;
+}
+
+// the game ties a profession to its job site block; the trade table's file name carries the same name
+// ("economy_trades/farmer_trades.json"), with a few spellings that differ
+std::string MobEconomy::professionFromTable() const {
+    if (mTablePath.empty())
+        return std::string();
+
+    size_t slash = mTablePath.find_last_of('/');
+    std::string file = slash == std::string::npos ? mTablePath : mTablePath.substr(slash + 1);
+    const std::string suffix = "_trades.json";
+    if (file.size() <= suffix.size() || file.compare(file.size() - suffix.size(), suffix.size(), suffix) != 0)
+        return std::string();
+    file.resize(file.size() - suffix.size());
+
+    static const std::unordered_map<std::string, std::string> renames = {
+            {"leather_worker", "leatherworker"}, {"stone_mason", "mason"},
+            {"tool_smith", "toolsmith"},         {"weapon_smith", "weaponsmith"},
+            // the game misspells the shepherd's job site
+            {"shepherd", "sheperd"},
+    };
+    const auto renamed = renames.find(file);
+    return renamed != renames.end() ? renamed->second : file;
+}
+
+void MobEconomy::decayGossip() {    for (auto it = mGossip.begin(); it != mGossip.end();) {
+        PlayerGossip &gossip = it->second;
+        for (int32_t type = 0; type < GossipCount; ++type)
+            gossip.values[type] = std::max(0, gossip.values[type] - GOSSIP_DECAY[type]);
+        bool empty = true;
+        for (const int32_t value: gossip.values)
+            empty = empty && value == 0;
+        it = empty ? mGossip.erase(it) : std::next(it);
+    }
 }
 
 void MobEconomy::_syncMetadata(ServerNetworkHandler &owner, MobActor &mob) const {
@@ -528,6 +632,17 @@ void MobEconomy::saveNbt(Tag &data) const {
     data.putInt(TAG_NEARBY_CURED_DISCOUNT_TIME_STAMP, mNearbyCuredDiscountTimeStamp);
     data.putInt(TAG_TRADE_TIER, mTier);
     data.putInt(TAG_TRADE_EXPERIENCE, mExperience);
+    data.putBool(TAG_HAS_TRADED, mHasTraded);
+    if (!mGossip.empty()) {
+        Tag gossip = Tag::ofCompound();
+        for (const auto &entry: mGossip) {
+            Tag values = Tag::ofList(Tag::Type::Int);
+            for (const int32_t value: entry.second.values)
+                values.addToList(Tag::ofInt(value));
+            gossip.put(std::to_string(entry.first), std::move(values));
+        }
+        data.put(TAG_GOSSIP, std::move(gossip));
+    }
 }
 
 void MobEconomy::savePersistingNbt(Tag &data, bool trader) const {
@@ -556,6 +671,22 @@ void MobEconomy::loadNbt(const Tag &data) {
     mNearbyCuredDiscountTimeStamp = data.getInt(TAG_NEARBY_CURED_DISCOUNT_TIME_STAMP, 0);
     mTier = data.getInt(TAG_TRADE_TIER, 0);
     mExperience = data.getInt(TAG_TRADE_EXPERIENCE, 0);
+    mHasTraded = data.getBool(TAG_HAS_TRADED, false);
+    mGossip.clear();
+    mGossipDecayCountdown = GOSSIP_DECAY_TICKS;
+    const Tag *gossip = data.get(TAG_GOSSIP);
+    if (gossip != nullptr && gossip->isCompound()) {
+        const std::vector<std::string> &keys = gossip->getKeys();
+        const std::vector<Tag> &values = gossip->getValues();
+        for (size_t index = 0; index < keys.size() && index < values.size(); ++index) {
+            if (!values[index].isList() || values[index].getListType() != Tag::Type::Int)
+                continue;
+            PlayerGossip &player = mGossip[std::strtoll(keys[index].c_str(), nullptr, 10)];
+            const std::vector<Tag> &list = values[index].getList();
+            for (int32_t type = 0; type < GossipCount && (size_t) type < list.size(); ++type)
+                player.values[type] = list[(size_t) type].asInt();
+        }
+    }
     // both or neither, like the game reads them
     const Tag *persisting = data.get(TAG_PERSISTING_OFFERS);
     mHasPersistingOffers = persisting != nullptr && persisting->isCompound()

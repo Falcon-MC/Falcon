@@ -17,6 +17,7 @@
 #include "Core/Event/GameEvents.h"
 #include "Core/Math/MathConstants.h"
 #include "World/Inventory/InventoryManager.h"
+#include "World/Inventory/TemporaryContainer.h"
 #include "World/Item/DamageAbsorption.h"
 #include "World/Item/ItemData.h"
 #include "World/Item/ItemDurability.h"
@@ -474,12 +475,16 @@ void ServerNetworkHandler::_dropInventoryOnDeath(ServerPlayer &player) {
     const Vector3f position = player.getPosition();
     const Vector3f dropPosition(position.x, position.y + ITEM_DROP_HEIGHT, position.z);
 
+    // everything is gathered first and dropped only once the inventory is cleared: dropping while extracting
+    // would leave both the world copy and the saved copy on any interruption in between
+    std::vector<ItemStack> toDrop;
     const auto dropOnDeath = [&](const ItemStack &item) {
+        if (item.isAir() || item.mCount <= 0)
+            return;
         if (ItemEnchantments::getLevel(item, EnchantmentIds::VANISHING) > 0)
             return;
 
-        dropItem(level, dropPosition, item, ItemActorHandler::randomDropAroundMotion(),
-                 ItemActorHandler::DEATH_DROP_PICKUP_DELAY);
+        toDrop.push_back(item);
     };
 
     std::vector<std::pair<int, ItemStack>> keptItems;
@@ -510,66 +515,8 @@ void ServerNetworkHandler::_dropInventoryOnDeath(ServerPlayer &player) {
         dropOnDeath(bodyArmor);
     dropOnDeath(inventory.getCursor());
 
-    for (int slot = 0; slot < PlayerInventory::CRAFTING_SIZE; ++slot)
-        dropOnDeath(inventory.getCraftingItem(slot));
-
-    for (int slot = 0; slot < PlayerInventory::CRAFTING_TABLE_SIZE; ++slot)
-        dropOnDeath(inventory.getCraftingTableItem(slot));
-
-    for (int slot = 0; slot < PlayerInventory::ANVIL_SIZE; ++slot) {
-        dropOnDeath(inventory.getAnvilItem(slot));
-        inventory.setAnvilItem(slot, ItemStack::air());
-    }
-
-    for (int slot = 0; slot < PlayerInventory::CARTOGRAPHY_SIZE; ++slot) {
-        dropOnDeath(inventory.getCartographyItem(slot));
-        inventory.setCartographyItem(slot, ItemStack::air());
-    }
-
-    for (const ItemStack &item: inventory.takeChemistryItems())
+    for (const ItemStack &item: TemporaryContainer::takeAll(inventory, TemporaryContainer::Scope::PlayerDied))
         dropOnDeath(item);
-
-    for (int slot = 0; slot < PlayerInventory::TRADE_SIZE; ++slot) {
-        dropOnDeath(inventory.getTradeItem(slot));
-        inventory.setTradeItem(slot, ItemStack::air());
-    }
-
-    for (int index = 0; index < PlayerInventory::GRINDSTONE_SIZE; ++index) {
-        const ItemStack &item = inventory.getGrindstoneItem(index);
-        if (!item.isAir())
-            dropOnDeath(item);
-        inventory.setGrindstoneItem(index, ItemStack::air());
-    }
-
-    for (int index = 0; index < PlayerInventory::SMITHING_SIZE; ++index) {
-        const ItemStack &item = inventory.getSmithingItem(index);
-        if (!item.isAir())
-            dropOnDeath(item);
-        inventory.setSmithingItem(index, ItemStack::air());
-    }
-
-    for (int index = 0; index < PlayerInventory::LOOM_SIZE; ++index) {
-        const ItemStack &item = inventory.getLoomItem(index);
-        if (!item.isAir())
-            dropOnDeath(item);
-        inventory.setLoomItem(index, ItemStack::air());
-    }
-
-    dropOnDeath(inventory.getStonecutterInput());
-    inventory.setStonecutterInput(ItemStack::air());
-
-    dropOnDeath(inventory.getBeaconPayment());
-    inventory.setBeaconPayment(ItemStack::air());
-
-    // clear() leaves the enchanting slots alone
-    for (const ContainerSlotType type: {ContainerSlotType::EnchantingInput, ContainerSlotType::EnchantingMaterial}) {
-        ItemStack *slot = inventory.resolveSlot(type, 0);
-        if (slot == nullptr)
-            continue;
-
-        dropOnDeath(*slot);
-        *slot = ItemStack::air();
-    }
 
     inventory.clear();
     inventory.setSelectedSlot(0);
@@ -582,6 +529,10 @@ void ServerNetworkHandler::_dropInventoryOnDeath(ServerPlayer &player) {
         inventory.setOffhand(offhand);
     if (keepBodyArmor)
         inventory.setBodyArmor(bodyArmor);
+
+    for (const ItemStack &item: toDrop)
+        dropItem(level, dropPosition, item, ItemActorHandler::randomDropAroundMotion(),
+                 ItemActorHandler::DEATH_DROP_PICKUP_DELAY);
 
     _sendInventory(player);
 }
@@ -677,9 +628,12 @@ void ServerNetworkHandler::_respawnPlayer(ServerPlayer &player) {
     // the other players still show the dead body, red and lying down: they get the player again, alive at the
     // spawn
     despawnPlayerForViewers(player);
-    for (auto &entry: mPlayers) {
-        if (&entry.second != &player)
-            spawnPlayerTo(entry.second, player);
+    // on a cross-dimension respawn the spawn waits for the client's dimension ack like the player's own view
+    if (!player.isAwaitingDimensionAck()) {
+        for (auto &entry: mPlayers) {
+            if (&entry.second != &player)
+                spawnPlayerTo(entry.second, player);
+        }
     }
 
     const Vector3f eyePosition(spawn.x, spawn.y + PLAYER_BASE_OFFSET, spawn.z);

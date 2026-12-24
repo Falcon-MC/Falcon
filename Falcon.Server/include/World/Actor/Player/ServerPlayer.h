@@ -30,6 +30,7 @@
 #include "World/Actor/MobEffect.h"
 #include "World/Actor/Player/PlayerAcknowledgements.h"
 #include "Server/Debug/DebugHud.h"
+#include "Server/Localization.h"
 #include "World/Actor/Player/PlayerBossBars.h"
 #include "World/Actor/Player/PlayerRaidState.h"
 #include "World/Actor/Player/SimulatedPlayerController.h"
@@ -303,8 +304,14 @@ public:
         return mLocale;
     }
 
+    // cached canonical id for mLocale; invalid until setLocale runs (login)
+    Localization::LocaleId getLocaleId() const {
+        return mLocaleId;
+    }
+
     void setLocale(const std::string &locale) {
         mLocale = locale;
+        mLocaleId = Localization::getInstance().resolveLocale(locale);
     }
 
     std::string localize(const std::string &key, const std::vector<std::string> &parameters = {}) const;
@@ -843,6 +850,9 @@ public:
 
     void sendTranslation(const std::string &key, const std::vector<std::string> &parameters = {});
 
+    // vanilla keys go out as TextPacket::Translation (client translates), the rest resolve here
+    void sendTranslatable(const Translatable &translatable);
+
     void sendTip(const std::string &message);
 
     void sendPopup(const std::string &message);
@@ -946,6 +956,13 @@ public:
     void markEndCreditsSeen() {
         mSeenEndCredits = true;
     }
+
+    bool hasAchievement(const std::string &id) const {
+        return mAchievements.count(id) != 0;
+    }
+
+    // records a vanilla achievement when its prerequisites are earned; the client tracks its own display
+    void awardAchievement(const std::string &id);
 
     bool isAwaitingDimensionAck() const {
         return mAwaitingDimensionAck;
@@ -1376,8 +1393,43 @@ public:
         return mVisiblePlayers;
     }
 
+    const std::vector<ServerPlayer *> &getViewers() const {
+        return mViewers;
+    }
+
+    void addViewer(ServerPlayer *viewer) {
+        if (viewer == nullptr || viewer == this)
+            return;
+        if (std::find(mViewers.begin(), mViewers.end(), viewer) == mViewers.end())
+            mViewers.push_back(viewer);
+    }
+
+    void removeViewer(const ServerPlayer *viewer) {
+        for (size_t i = 0; i < mViewers.size(); ++i) {
+            if (mViewers[i] == viewer) {
+                mViewers[i] = mViewers.back();
+                mViewers.pop_back();
+                return;
+            }
+        }
+    }
+
+    void clearViewers() {
+        mViewers.clear();
+    }
+
     bool hasMovedSinceBroadcast() const {
-        return getPosition() != mBroadcastPosition || getRotation() != mBroadcastRotation;
+        const Vector3f pos = getPosition();
+        const Vector3f rot = getRotation();
+        const float dx = pos.x - mBroadcastPosition.x;
+        const float dy = pos.y - mBroadcastPosition.y;
+        const float dz = pos.z - mBroadcastPosition.z;
+        if (dx * dx + dy * dy + dz * dz > 1.0e-6f)
+            return true;
+        const float drx = rot.x - mBroadcastRotation.x;
+        const float dry = rot.y - mBroadcastRotation.y;
+        const float drz = rot.z - mBroadcastRotation.z;
+        return drx * drx + dry * dry + drz * drz > 0.0625f;
     }
 
     void markMoveBroadcast() {
@@ -1489,6 +1541,7 @@ private:
     int32_t mMapNameIndex = 0;
     MapRequestQueue mMapRequests;
     std::string mLocale;
+    Localization::LocaleId mLocaleId = Localization::kInvalidLocale;
     int64_t mItemUseStartTick = 0;
     int mItemUseSlot = -1;
     bool mItemUseOffhand = false;
@@ -1498,6 +1551,7 @@ private:
     bool mAwaitingDimensionAck = false;
     bool mWatchingEndCredits = false;
     bool mSeenEndCredits = false;
+    std::unordered_set<std::string> mAchievements;
     static constexpr int32_t DEEP_SLEEP_TICKS = 100;
 
     bool mSleeping = false;
@@ -1561,7 +1615,20 @@ private:
     ItemView mItemView;
     bool mItemViewChunksDirty = true;
     std::unordered_set<uint64_t> mVisiblePlayers;
+    // reverse of mVisiblePlayers: viewers that currently have this player spawned
+    std::vector<ServerPlayer *> mViewers;
     std::unordered_set<std::string> mHiddenPlayers;
+    struct ActorViewState {
+        uint32_t mWorld = 0;
+        DimensionType mDimension = DimensionType::Overworld;
+        int32_t mChunkX = 0;
+        int32_t mChunkZ = 0;
+        uint64_t mIndexSerial = 0;
+        size_t mVisibleCount = 0;
+        bool mValid = false;
+    };
+    ActorViewState mActorView;
+    friend class ServerNetworkHandler;
     Vector3f mBroadcastPosition;
     Vector3f mBroadcastRotation;
     size_t mSentChunkCount = 0;
