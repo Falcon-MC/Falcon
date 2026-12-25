@@ -18,7 +18,8 @@ class PathFinder {
 public:
     // the game's budget, 140 nodes with the start; a search expands its start on top of its budget
     static constexpr int32_t MAX_EXPANSIONS = 139;
-    static constexpr int32_t MAX_SEARCHES_PER_TICK = 4;
+    // the game has no such limit, a path asked for is searched at once: here it keeps a huge crowd from holding a tick
+    static constexpr int32_t MAX_SEARCHES_PER_TICK = 16;
 
     // one search's bounds
     struct Limits {

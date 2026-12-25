@@ -71,9 +71,11 @@ private:
 
     void _stop(MoveControl &moveControl);
 
-    void _tick(ServerNetworkHandler &owner, MobActor &mob, MoveControl &moveControl);
+    // false when the tick had no search left for the path it wants
+    bool _tick(ServerNetworkHandler &owner, MobActor &mob, MoveControl &moveControl);
 
-    void _search(PathFollower::Step &step);
+    // false when the tick has no search left
+    bool _search(PathFollower::Step &step);
 
     // drops the end of the path under an open sky, by day, for a mob that is out of the sun
     void _keepOutOfTheSun(PathFollower::Step &step);
