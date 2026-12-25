@@ -72,10 +72,17 @@ namespace {
 
         request.mActions.insert(request.mActions.end(), actions.begin(), actions.end());
 
-        return ItemStackRequestHandler::execute(inventory, request, creativeItems(), {}, {}, false, false, nullptr,
-                                                dropped, nullptr, nullptr, 0, true)
-                       .mResult
-               == ItemStackRequestHandler::RESULT_OK;
+        const std::vector<CreativeItemData> creative = creativeItems();
+        const std::vector<ItemStack> recipeOutputs;
+        const std::vector<uint32_t> recipeSourceIndices;
+        ItemStackRequestContext context;
+        context.mInventory = &inventory;
+        context.mCreativeItems = &creative;
+        context.mRecipeOutputs = &recipeOutputs;
+        context.mRecipeSourceIndices = &recipeSourceIndices;
+        context.mOutDroppedItems = dropped;
+        context.mCreativeMode = true;
+        return ItemStackRequestHandler::execute(context, request).mResult == ItemStackRequestHandler::RESULT_OK;
     }
 
     bool holds(const PlayerInventory &inventory, int slot, int count) {
