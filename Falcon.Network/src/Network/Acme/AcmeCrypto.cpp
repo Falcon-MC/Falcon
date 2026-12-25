@@ -1,7 +1,7 @@
 #include "Network/Acme/AcmeCrypto.h"
 
 #include "Network/Crypto/Base64.h"
-#include "Network/Crypto/OpenSslPtr.h"
+#include "Network/Crypto/OpenSslObjects.h"
 #include "Network/JsonText.h"
 
 #include <openssl/bio.h>
@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cctype>
 #include <ctime>
+#include <utility>
 #include <vector>
 
 namespace acme {
@@ -75,27 +76,20 @@ namespace acme {
         }
     }
 
-    EcKey::EcKey(evp_pkey_st *key) : mKey(key) {
-    }
-
-    EcKey::~EcKey() {
-        EVP_PKEY_free(mKey);
+    EcKey::EcKey(crypto::PkeyPtr key) : mKey(std::move(key)) {
     }
 
     std::shared_ptr<EcKey> EcKey::generate() {
-        EVP_PKEY *key = nullptr;
-        EVP_PKEY_CTX *context = EVP_PKEY_CTX_new_id(EVP_PKEY_EC, nullptr);
-        const bool generated = context != nullptr && EVP_PKEY_keygen_init(context) == 1
-                               && EVP_PKEY_CTX_set_ec_paramgen_curve_nid(context, NID_X9_62_prime256v1) == 1
-                               && EVP_PKEY_keygen(context, &key) == 1;
-        EVP_PKEY_CTX_free(context);
-
-        if (!generated) {
-            EVP_PKEY_free(key);
+        EVP_PKEY *made = nullptr;
+        const crypto::PkeyCtxPtr context(EVP_PKEY_CTX_new_id(EVP_PKEY_EC, nullptr));
+        const bool generated = context != nullptr && EVP_PKEY_keygen_init(context.get()) == 1
+                               && EVP_PKEY_CTX_set_ec_paramgen_curve_nid(context.get(), NID_X9_62_prime256v1) == 1
+                               && EVP_PKEY_keygen(context.get(), &made) == 1;
+        crypto::PkeyPtr key(made);
+        if (!generated)
             return nullptr;
-        }
 
-        return std::shared_ptr<EcKey>(new EcKey(key));
+        return std::shared_ptr<EcKey>(new EcKey(std::move(key)));
     }
 
     std::shared_ptr<EcKey> EcKey::fromPem(const std::string &pem) {
@@ -107,7 +101,7 @@ namespace acme {
         if (key == nullptr || EVP_PKEY_base_id(key.get()) != EVP_PKEY_EC || EVP_PKEY_bits(key.get()) != 256)
             return nullptr;
 
-        return std::shared_ptr<EcKey>(new EcKey(key.release()));
+        return std::shared_ptr<EcKey>(new EcKey(std::move(key)));
     }
 
     std::string EcKey::toPem() const {
@@ -116,19 +110,19 @@ namespace acme {
             return std::string();
 
         std::string pem;
-        if (PEM_write_bio_PrivateKey(bio.get(), mKey, nullptr, nullptr, 0, nullptr, nullptr) == 1)
+        if (PEM_write_bio_PrivateKey(bio.get(), mKey.get(), nullptr, nullptr, 0, nullptr, nullptr) == 1)
             pem = bioText(bio.get());
         return pem;
     }
 
     std::string EcKey::jwk() const {
-        const int length = i2d_PUBKEY(mKey, nullptr);
+        const int length = i2d_PUBKEY(mKey.get(), nullptr);
         if (length <= (int) P256_POINT_SIZE)
             return std::string();
 
         std::vector<unsigned char> der((size_t) length);
         unsigned char *cursor = der.data();
-        if (i2d_PUBKEY(mKey, &cursor) != length)
+        if (i2d_PUBKEY(mKey.get(), &cursor) != length)
             return std::string();
 
         const unsigned char *point = der.data() + der.size() - P256_POINT_SIZE;
@@ -153,7 +147,7 @@ namespace acme {
 
         size_t length = 0;
         std::vector<unsigned char> der;
-        bool signedData = EVP_DigestSignInit(context.get(), nullptr, EVP_sha256(), nullptr, mKey) == 1
+        bool signedData = EVP_DigestSignInit(context.get(), nullptr, EVP_sha256(), nullptr, mKey.get()) == 1
                           && EVP_DigestSign(context.get(), nullptr, &length, (const unsigned char *) data.data(),
                                             data.size()) == 1;
         if (signedData) {
@@ -208,7 +202,7 @@ namespace acme {
 
         crypto::MdCtxPtr context(EVP_MD_CTX_new());
         const bool verified = context != nullptr
-                              && EVP_DigestVerifyInit(context.get(), nullptr, EVP_sha256(), nullptr, mKey) == 1
+                              && EVP_DigestVerifyInit(context.get(), nullptr, EVP_sha256(), nullptr, mKey.get()) == 1
                               && EVP_DigestVerify(context.get(), der.data(), der.size(),
                                                   (const unsigned char *) data.data(), data.size()) == 1;
         return verified;

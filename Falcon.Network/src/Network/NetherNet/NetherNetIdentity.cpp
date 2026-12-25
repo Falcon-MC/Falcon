@@ -244,21 +244,16 @@ namespace nethernet {
     bool Identity::generate(const std::string &domain) {
         mPrivateKey.reset();
 
-        EVP_PKEY_CTX *context = EVP_PKEY_CTX_new_id(EVP_PKEY_EC, nullptr);
-        if (context == nullptr)
+        EVP_PKEY *made = nullptr;
+        const crypto::PkeyCtxPtr context(EVP_PKEY_CTX_new_id(EVP_PKEY_EC, nullptr));
+        const bool generated = context != nullptr && EVP_PKEY_keygen_init(context.get()) == 1
+                               && EVP_PKEY_CTX_set_ec_paramgen_curve_nid(context.get(), NID_secp384r1) == 1
+                               && EVP_PKEY_keygen(context.get(), &made) == 1;
+        crypto::PkeyPtr key(made);
+        if (!generated)
             return false;
 
-        EVP_PKEY *key = nullptr;
-        if (EVP_PKEY_keygen_init(context) != 1 ||
-            EVP_PKEY_CTX_set_ec_paramgen_curve_nid(context, NID_secp384r1) != 1 ||
-            EVP_PKEY_keygen(context, &key) != 1) {
-            EVP_PKEY_CTX_free(context);
-            EVP_PKEY_free(key);
-            return false;
-        }
-
-        EVP_PKEY_CTX_free(context);
-        mPrivateKey.reset(key);
+        mPrivateKey = std::move(key);
         mDomain = domain;
         return issueToken();
     }
