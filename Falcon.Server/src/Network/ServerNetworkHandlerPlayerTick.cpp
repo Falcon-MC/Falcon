@@ -113,8 +113,6 @@ bool ServerNetworkHandler::_applyPendingPlayerMove(ServerPlayer &player) {
                                                                            player.getPosition(), &player));
             // no fall hurts it, its critical hits and its mace still count one
             MovementHandler::trackFall(player, wasOnGround, player.getPosition().y - previous.y);
-            if (player.isOnGround())
-                player.setWindImpulseHeight(std::nullopt);
         }
         player.clearPendingMove();
         return true;
