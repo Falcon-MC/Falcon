@@ -2299,15 +2299,6 @@ void Level::setBlockStateAtLayer(int32_t x, int32_t y, int32_t z, int layer, con
         mBlockWatcher(x, y, z);
 }
 
-void Level::setBlock(int32_t x, int32_t y, int32_t z, int32_t blockHash) {
-    if (blockHash == mGenerator->getAirHash()) {
-        setBlockState(x, y, z, VanillaBlocks::AIR().toBlockState());
-        return;
-    }
-
-    setBlockState(x, y, z, VanillaBlocks::STONE().toBlockState());
-}
-
 LiquidInfo Level::getLiquidInfo(int32_t x, int32_t y, int32_t z, const ShownBlocks *shown) {
     return mLiquidPhysics.getLiquidInfo(x, y, z, shown);
 }

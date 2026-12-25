@@ -15,13 +15,28 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+class ServerTickProbe {
+public:
+    static void runMainThreadTasks(ServerNetworkHandler &owner) {
+        std::vector<std::function<void()>> tasks;
+        {
+            std::lock_guard<std::mutex> lock(owner.mMainThreadTaskMutex);
+            tasks.swap(owner.mMainThreadTasks);
+        }
+        for (const std::function<void()> &task: tasks)
+            task();
+    }
+};
 
 namespace {
     void require(bool condition, const std::string &message) {
@@ -36,12 +51,13 @@ namespace {
 
     // changes every rule of the stable GameRules class once the world loads
     const char *const RULES = R"JS(
-import { GameRule, system, world } from "@minecraft/server";
+import { GameRule, LocationInUnloadedChunkError, system, world } from "@minecraft/server";
 
 const names = Object.values(GameRule);
 const wrong = [];
 const events = [];
 let loads = 0;
+let kept;
 
 world.afterEvents.gameRuleChange.subscribe((event) => {
     events.push(event.rule);
@@ -58,7 +74,21 @@ world.afterEvents.worldLoad.subscribe(() => {
             wrong.push(name);
     }
 });
-system.afterEvents.scriptEventReceive.subscribe(() => {
+system.afterEvents.scriptEventReceive.subscribe((event) => {
+    if (event.id === "rules:keep") {
+        kept = world.getAllPlayers()[0].dimension;
+        return;
+    }
+    if (event.id === "rules:kept") {
+        let read = "read";
+        try {
+            kept.heightRange;
+        } catch (error) {
+            read = error instanceof LocationInUnloadedChunkError ? "unloaded" : String(error);
+        }
+        world.setDynamicProperty("kept", read);
+        return;
+    }
     world.setDynamicProperty("rules", JSON.stringify({ loads: String(loads), wrong: wrong.join(","),
         names: names.join(","), events: events.join(",") }));
 });
@@ -174,6 +204,21 @@ system.afterEvents.scriptEventReceive.subscribe(() => {
             require(!second->getOverworld().getGameRules().getBool("pvp"), "pvp changed in another world");
 
             requireCommandTypes(owner);
+
+            // a dimension a script kept does not turn into the default world's once its own is unloaded
+            player.setLoginState(ServerPlayer::LoginState::Spawned);
+            player.moveToLevel(later->getOverworld());
+            engine.emitScriptEvent("rules:keep", "");
+            player.moveToLevel(second->getOverworld());
+            std::string error;
+            require(owner.unloadWorld("Later", error), "could not unload the later world: " + error);
+            ServerTickProbe::runMainThreadTasks(owner);
+            require(owner.getWorlds().find("Later") == nullptr, "the later world stayed loaded");
+            engine.emitScriptEvent("rules:kept", "");
+            const auto kept = owner.getWorldDynamicProperties().find("kept");
+            require(kept != owner.getWorldDynamicProperties().end() && kept->second.mString == "unloaded",
+                    "a dimension of an unloaded world gave: "
+                            + (kept == owner.getWorldDynamicProperties().end() ? std::string() : kept->second.mString));
 
             engine.shutdown();
             owner.getNetworkHandler().setSendHook(nullptr);

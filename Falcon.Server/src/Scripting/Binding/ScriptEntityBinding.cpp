@@ -777,7 +777,8 @@ namespace {
     JSValue entitySetNameplateRenderDistance(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
         const EntityTarget target = entityOf(ctx, thisVal);
         double distance = 0.0;
-        if (argc < 1 || !JS_IsNumber(argv[0]) || JS_ToFloat64(ctx, &distance, argv[0]) != 0)
+        if (argc < 1 || !JS_IsNumber(argv[0]) || JS_ToFloat64(ctx, &distance, argv[0]) != 0
+            || !std::isfinite((float) distance))
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
         if (target.mActor->getNameplateRenderDistance() == (float) distance)
             return JS_UNDEFINED;
@@ -955,8 +956,12 @@ namespace {
         return vector3(ctx, motion.x, motion.y, motion.z);
     }
 
-    void setMotion(const EntityTarget &target, const Vector3f &motion) {
+    // false when a value is not finite: the physics and the clients never get over one
+    bool setMotion(const EntityTarget &target, const Vector3f &motion) {
+        if (!std::isfinite(motion.x) || !std::isfinite(motion.y) || !std::isfinite(motion.z))
+            return false;
         ScriptActorActions::setMotion(target.mApi->host(), *target.mActor, motion);
+        return true;
     }
 
     JSValue entityClearVelocity(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
@@ -971,7 +976,8 @@ namespace {
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
 
         const Vector3f &motion = target.mActor->getMotion();
-        setMotion(target, Vector3f(motion.x + (float) x, motion.y + (float) y, motion.z + (float) z));
+        if (!setMotion(target, Vector3f(motion.x + (float) x, motion.y + (float) y, motion.z + (float) z)))
+            return JS_ThrowTypeError(ctx, "Native type conversion failed.");
         return JS_UNDEFINED;
     }
 
@@ -1003,7 +1009,8 @@ namespace {
         }
 
         const Vector3f &motion = target.mActor->getMotion();
-        setMotion(target, Vector3f(motion.x + (float) dx, (float) vertical, motion.z + (float) dz));
+        if (!setMotion(target, Vector3f(motion.x + (float) dx, (float) vertical, motion.z + (float) dz)))
+            return JS_ThrowTypeError(ctx, "Native type conversion failed.");
         return JS_UNDEFINED;
     }
 

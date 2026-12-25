@@ -669,6 +669,8 @@ public:
         bool mBlocked = false;
         // Entity and Player members check the entity still exists first
         bool mEntity = false;
+        // Dimension and Block members check their world is still loaded first
+        bool mPlace = false;
         // on the constructor: no bound object
         bool mStatic = false;
         // the opaque type the native reads: a script can graft any object onto any prototype

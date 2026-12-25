@@ -152,6 +152,18 @@ namespace {
         return acceptsAny;
     }
 
+    // a Dimension or a Block kept by a script after its world went away would read and change the default one
+    bool isWorldLoaded(ScriptApi &api, const ScriptNative *native) {
+        uint32_t worldId = 0;
+        if (const auto *dimension = dynamic_cast<const ScriptDimensionRef *>(native))
+            worldId = dimension->mWorldId;
+        else if (const auto *block = dynamic_cast<const ScriptBlockRef *>(native))
+            worldId = block->mWorldId;
+        else
+            return true;
+        return api.host().getWorlds().find(worldId) != nullptr;
+    }
+
     // native dispatch: private constructor, privilege, bound object, live entity, then the native
     JSValue bindingTrampoline(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv, int magic) {
         ScriptApi *api = ScriptApi::fromContext(ctx);
@@ -182,6 +194,14 @@ namespace {
             const std::string member = binding.mName.substr(binding.mName.rfind(':') + 1);
             if (api->resolveEntity(*ref) == nullptr && member != "isValid")
                 return api->throwInvalidEntity(bindingAction(binding.mKind), member, *ref);
+        }
+
+        if (binding.mPlace && !binding.mStatic && !isWorldLoaded(*api, native)) {
+            const std::string member = binding.mName.substr(binding.mName.rfind(':') + 1);
+            if (member != "isValid" && member != "id")
+                return api->throwError("LocationInUnloadedChunkError", std::string("Failed to ")
+                                       + bindingAction(binding.mKind) + " '" + member
+                                       + "' because its world has been unloaded.");
         }
 
         // Component members stay readable on a dead component, as isValid reports it
@@ -786,6 +806,7 @@ bool ScriptApi::method(JSValueConst target, const char *cls, const char *name, J
     binding.mEarly = mSurface.isEarly(key);
     binding.mBlocked = mSurface.isBlocked(key);
     binding.mEntity = std::strcmp(cls, "Entity") == 0 || std::strcmp(cls, "Player") == 0;
+    binding.mPlace = std::strcmp(cls, "Dimension") == 0 || std::strcmp(cls, "Block") == 0;
     const int index = _addBinding(binding);
     JS_SetPropertyStr(mContext, target, name,
                       JS_NewCFunctionMagic(mContext, bindingTrampoline, name, length, JS_CFUNC_generic_magic, index));
@@ -806,6 +827,7 @@ bool ScriptApi::methodMagic(JSValueConst target, const char *cls, const char *na
     binding.mEarly = mSurface.isEarly(key);
     binding.mBlocked = mSurface.isBlocked(key);
     binding.mEntity = std::strcmp(cls, "Entity") == 0 || std::strcmp(cls, "Player") == 0;
+    binding.mPlace = std::strcmp(cls, "Dimension") == 0 || std::strcmp(cls, "Block") == 0;
     const int index = _addBinding(binding);
     JS_SetPropertyStr(mContext, target, name,
                       JS_NewCFunctionMagic(mContext, bindingTrampoline, name, length, JS_CFUNC_generic_magic, index));
@@ -841,6 +863,7 @@ bool ScriptApi::property(JSValueConst target, const char *cls, const char *name,
     read.mFunction = getter;
     read.mEarly = mSurface.isEarly(key);
     read.mEntity = entity;
+    read.mPlace = std::strcmp(cls, "Dimension") == 0 || std::strcmp(cls, "Block") == 0;
     JSValue getterValue = JS_NewCFunctionMagic(mContext, bindingTrampoline, name, 0, JS_CFUNC_generic_magic,
                                                _addBinding(read));
 

@@ -606,7 +606,8 @@ namespace {
 
     JSValue blockGetIsValid(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
         const ScriptBlockRef *block = blockOf(ctx, thisVal);
-        return JS_NewBool(ctx, blockLevel(ctx, *block).peekBlockPtr(block->mX, block->mY, block->mZ) != nullptr);
+        return JS_NewBool(ctx, ScriptApi::fromContext(ctx)->host().getWorlds().find(block->mWorldId) != nullptr
+                          && blockLevel(ctx, *block).peekBlockPtr(block->mX, block->mY, block->mZ) != nullptr);
     }
 
     JSValue blockGetLocation(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
