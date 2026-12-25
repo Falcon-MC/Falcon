@@ -17,244 +17,33 @@ concurrency:
 
 permissions:
   contents: read
+  actions: write
 
-# content keeps hits across runner images whose compiler mtime differs.
-env:
-  CCACHE_COMPILERCHECK: content
-  CCACHE_MAXSIZE: "2G"
-
+# A free account runs 20 jobs at once, 5 of them on macOS: the machines that compile are shared out to stay under it.
 jobs:
-  build:
-    name: Build ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
-    # to delete the caches this one replaces
-    permissions:
-      contents: read
-      actions: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: linux-x64
-            os: ubuntu-22.04
-            shell: bash
-          - name: windows-x64
-            os: windows-2022
-            shell: msys2 {0}
-            jobs: 4
-          - name: macos-arm64
-            os: macos-15
-            shell: bash
-    defaults:
-      run:
-        shell: ${{ matrix.shell }}
+  linux:
+    name: Linux
+    uses: ./.github/workflows/platform.yml
+    with:
+      platform: linux-x64
+      runner: ubuntu-22.04
+      shards: '[1, 2, 3, 4, 5, 6]'
+      tests: true
 
-    steps:
-      - uses: actions/checkout@v4
+  windows:
+    name: Windows
+    uses: ./.github/workflows/platform.yml
+    with:
+      platform: windows-x64
+      runner: windows-2022
+      shell: msys2 {0}
+      shards: '[1, 2, 3, 4, 5, 6]'
+      jobs: '4'
 
-      - name: Report the upstream change
-        if: github.event_name == 'repository_dispatch'
-        run: echo "Rebuilding after ${{ github.event.client_payload.repository }}@${{ github.event.client_payload.sha }}"
-
-      - name: Prepare the build
-        id: prepare
-        uses: ./.github/actions/prepare-build
-        with:
-          platform: ${{ matrix.name }}
-
-      - name: Configure
-        run: |
-          ccache -z
-          options=()
-          if [ "$(uname)" = Darwin ]; then
-            options+=(-DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)")
-          fi
-          cmake -S . -B build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
-            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-            "${options[@]}"
-
-      # What is saved, and when. The repository has 10 GB of cache: past it GitHub throws away caches that are still
-      # used, and everything compiles again. So only dev writes, one cache of each kind a platform is kept, and
-      # - the dependencies are saved when one of them moved, not on every push;
-      # - the objects are saved without the ones no build used this time, and not when nothing new was compiled.
-      - name: Save the dependencies
-        if: github.ref == 'refs/heads/dev' && steps.prepare.outputs.dependencies-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            build/_deps/*-src
-            build/_deps/*-subbuild
-          key: ${{ steps.prepare.outputs.dependencies-key }}
-
-      - name: Build
-        id: build
-        run: |
-          cmake --build build --parallel ${{ matrix.jobs }}
-          ccache --show-stats
-
-      - name: Check the executable runs without MSYS2
-        if: matrix.os == 'windows-2022'
-        run: |
-          # a dll of the toolchain imported by the exe is missing on a machine without MSYS2
-          if objdump -p build/Falcon.Server/FalconServer.exe | grep -iE "DLL Name: lib"; then
-            echo "FalconServer.exe needs dlls from MSYS2"
-            exit 1
-          fi
-
-      # after a failed build too: what did compile is not compiled again by the push that fixes it
-      - name: Trim the compiled objects
-        id: objects
-        if: github.ref == 'refs/heads/dev' && !cancelled() && steps.build.outcome != 'skipped'
-        run: |
-          compiled="$(ccache --print-stats | awk '$1 == "cache_miss" { print $2 }')"
-          ccache --evict-older-than "$(( $(date +%s) - BUILD_STARTED ))s"
-          ccache --show-stats
-          echo "$compiled objects compiled"
-          if [ "${compiled:-0}" -ge 20 ]; then
-            echo "save=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Save the compiled objects
-        if: ${{ !cancelled() && steps.objects.outputs.save == 'true' }}
-        uses: actions/cache/save@v4
-        with:
-          path: .ccache
-          key: ci-ccache-${{ matrix.name }}-${{ github.sha }}
-
-      - name: Delete the caches these replace
-        if: github.ref == 'refs/heads/dev' && !cancelled()
-        continue-on-error: true
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          bash .github/scripts/prune-caches.sh "ci-ccache-${{ matrix.name }}-"
-          bash .github/scripts/prune-caches.sh "ci-deps-${{ matrix.name }}-"
-
-  tests:
-    name: Tests linux-x64
-    runs-on: ubuntu-22.04
-
-    steps:
-      - uses: actions/checkout@v4
-
-      # read only: the linux build job is the one that saves
-      - name: Prepare the build
-        uses: ./.github/actions/prepare-build
-        with:
-          platform: linux-x64
-
-      # the embedded checks are off by default: without this job no test ever runs in ci
-      - name: Build and run the embedded tests
-        run: |
-          cmake -S . -B build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
-            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-            -DFALCON_BUILD_EMBEDDED_TESTS=ON \
-            -DFALCON_SHARED_BUILD_TESTS=ON \
-            -DFALCON_PROTOCOL_BUILD_TESTS=ON \
-            -DFALCON_NETWORK_BUILD_TESTS=ON
-          cmake --build build --parallel
-          ctest --test-dir build/Falcon.Shared --output-on-failure --parallel 2
-          ctest --test-dir build/Falcon.Protocol --output-on-failure --parallel 2
-          ctest --test-dir build/Falcon.Network --output-on-failure --parallel 2
-          # embedded-lifecycle depends on timing and fails now and then on slow runners: it runs in its own step below
-          ctest --test-dir build/Falcon.Server --output-on-failure --parallel 2 -E '^embedded-lifecycle$'
-
-      - name: Run the embedded lifecycle test (optional)
-        continue-on-error: true
-        run: ctest --test-dir build/Falcon.Server --output-on-failure -R '^embedded-lifecycle$'
-
-  internal-plugins:
-    name: Internal plugins linux-x64
-    runs-on: ubuntu-22.04
-    continue-on-error: true
-
-    steps:
-      - uses: actions/checkout@v4
-
-      # read only: the linux build job is the one that saves
-      - name: Prepare the build
-        uses: ./.github/actions/prepare-build
-        with:
-          platform: linux-x64
-
-      - name: Build the server and the internal example plugins
-        run: |
-          cmake -S . -B build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
-            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-            -DFALCON_BUILD_INTERNAL_PLUGINS=ON
-          cmake --build build --parallel
-
-      - name: Build the example plugin against the packaged SDK
-        run: |
-          set -euo pipefail
-          cmake -DFALCON_BUILD_DIR=build -DFALCON_SOURCE_DIR=. -DFALCON_SDK_OUTPUT=sdk -DFALCON_SDK_PLATFORM=linux \
-            -DFALCON_SDK_VERSION=ci -P Falcon.Server/cmake/FalconPackageSDK.cmake
-          du -sh sdk
-          cmake -S build/_deps/falcon_plugin_api-src -B sdk-build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-            -DFALCON_PLUGIN_API_BUILD_EXAMPLES=OFF \
-            -DFALCON_PLUGIN_API_BUILD_INTERNAL_EXAMPLES=ON \
-            -DFALCON_SDK_DIR="$PWD/sdk"
-          cmake --build sdk-build --parallel
-
-      - name: Load the example plugin in the server
-        run: |
-          set -euo pipefail
-          mkdir -p run/plugins/GardenPlugin
-          cp sdk-build/examples/internal/GardenPlugin/libGardenPlugin.so run/plugins/GardenPlugin/
-          cp build/_deps/falcon_plugin_api-src/examples/internal/GardenPlugin/plugin.json run/plugins/GardenPlugin/
-          bash .github/scripts/load-plugin.sh run build/Falcon.Server/FalconServer \
-            "Loaded internal plugin GardenPlugin" "Enabled plugin GardenPlugin"
-
-  java-plugins:
-    name: Java plugins linux-x64
-    runs-on: ubuntu-22.04
-    continue-on-error: true
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Use the Java of the runner
-        run: |
-          echo "JAVA_HOME=$JAVA_HOME_25_X64" >> "$GITHUB_ENV"
-          echo "$JAVA_HOME_25_X64/bin" >> "$GITHUB_PATH"
-
-      # read only: the linux build job is the one that saves
-      - name: Prepare the build
-        uses: ./.github/actions/prepare-build
-        with:
-          platform: linux-x64
-
-      - name: Build the server
-        run: |
-          cmake -S . -B build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
-            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-          cmake --build build --parallel
-
-      - name: Build the example Java plugin
-        run: |
-          set -euo pipefail
-          api=build/_deps/falcon_plugin_api-src
-          mvn -B -f "$api/java/pom.xml" install
-          mvn -B -f "$api/examples/java/HelloPlugin/pom.xml" package
-          mkdir -p run/plugins/.java run/plugins/HelloPlugin
-          cp "$api"/java/target/falcon-plugin-api-*.jar run/plugins/.java/
-          cp "$api/examples/java/HelloPlugin/target/HelloPlugin.jar" run/plugins/HelloPlugin/
-          cp "$api/examples/java/HelloPlugin/plugin.json" run/plugins/HelloPlugin/
-          ls run/plugins/.java run/plugins/HelloPlugin
-
-      - name: Load the example Java plugin in the server
-        run: |
-          set -euo pipefail
-          bash .github/scripts/load-plugin.sh run build/Falcon.Server/FalconServer \
-            "Loaded Java plugin HelloPlugin" "Enabled plugin HelloPlugin"
+  macos:
+    name: macOS
+    uses: ./.github/workflows/platform.yml
+    with:
+      platform: macos-arm64
+      runner: macos-15
+      shards: '[1, 2, 3, 4]'

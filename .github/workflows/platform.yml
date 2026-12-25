@@ -1,0 +1,293 @@
+name: Build one platform
+
+# How a platform is built in a few minutes: several machines compile a share of the objects each, then hand them over as
+# compiler cache entries. The jobs that follow restore them all, so for them compiling is only looking them up.
+on:
+  workflow_call:
+    inputs:
+      platform:
+        description: linux-x64, windows-x64 or macos-arm64
+        type: string
+        required: true
+      runner:
+        type: string
+        required: true
+      shell:
+        type: string
+        default: bash
+      shards:
+        description: The machines that compile, as a json list from 1
+        type: string
+        required: true
+      jobs:
+        description: How many compilers a machine runs at once, as many as ninja likes when empty
+        type: string
+        default: ''
+      tests:
+        description: Build and run the tests, and load the example plugins
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# content keeps hits across runner images whose compiler mtime differs.
+env:
+  CCACHE_COMPILERCHECK: content
+  CCACHE_MAXSIZE: "2G"
+  # the objects of the tests are the server's own: they are compiled once for every job
+  TEST_OPTIONS: >-
+    -DFALCON_BUILD_EMBEDDED_TESTS=ON -DFALCON_TESTS_SHARE_SERVER=OFF -DFALCON_SHARED_BUILD_TESTS=ON
+    -DFALCON_PROTOCOL_BUILD_TESTS=ON -DFALCON_NETWORK_BUILD_TESTS=ON
+
+jobs:
+  compile:
+    name: Compile ${{ matrix.shard }}
+    runs-on: ${{ inputs.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.shards) }}
+    defaults:
+      run:
+        shell: ${{ inputs.shell }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prepare the build
+        id: prepare
+        uses: ./.github/actions/prepare-build
+        with:
+          platform: ${{ inputs.platform }}
+
+      - name: Configure
+        run: |
+          mkdir -p .ccache
+          find .ccache -type f | sort > objects-before.txt
+          bash .github/scripts/configure.sh ${{ inputs.tests && env.TEST_OPTIONS || '' }}
+
+      # What is saved, and when. The repository has 10 GB of cache: past it GitHub throws away caches that are still
+      # used, and everything compiles again. So only dev writes, one cache of each kind a platform is kept, and
+      # - the dependencies are saved when one of them moved, not on every push;
+      # - the objects are saved without the ones no build used this time, and not when nothing new was compiled.
+      - name: Save the dependencies
+        if: github.ref == 'refs/heads/dev' && matrix.shard == 1 && steps.prepare.outputs.dependencies-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            build/_deps/*-src
+            build/_deps/*-subbuild
+          key: ${{ steps.prepare.outputs.dependencies-key }}
+
+      - name: Choose the objects of this machine
+        shell: bash
+        run: python3 .github/scripts/shard-objects.py build ${{ matrix.shard }}/${{ strategy.job-total }}
+
+      # -k 0: every compile error of the push shows in one run
+      - name: Compile them
+        run: |
+          set -o pipefail
+          jobs="${{ inputs.jobs }}"
+          ninja -C build -f shard.ninja -k 0 ${jobs:+-j "$jobs"} shard | tee compile.log
+          ccache --show-stats
+
+      - name: Show the errors on the commit
+        if: failure()
+        shell: bash
+        run: bash .github/scripts/show-errors.sh compile.log
+
+      - name: Pack what is new
+        if: ${{ !cancelled() }}
+        run: |
+          find .ccache -type f | sort > objects-after.txt
+          comm -13 objects-before.txt objects-after.txt | grep -vE '/stats$|/CACHEDIR|\.lock' > objects-new.txt || true
+          wc -l objects-new.txt
+          tar cf objects-${{ matrix.shard }}.tar -T objects-new.txt
+
+      - name: Hand them over
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: objects-${{ inputs.platform }}-${{ matrix.shard }}
+          path: objects-${{ matrix.shard }}.tar
+          compression-level: 0
+          retention-days: 1
+
+  build:
+    name: Build
+    needs: compile
+    # after a failed compilation too: what did compile is saved, and not compiled again by the push that fixes it
+    if: ${{ !cancelled() }}
+    runs-on: ${{ inputs.runner }}
+    # to delete the caches this one replaces
+    permissions:
+      contents: read
+      actions: write
+    defaults:
+      run:
+        shell: ${{ inputs.shell }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prepare the build
+        uses: ./.github/actions/prepare-build
+        with:
+          platform: ${{ inputs.platform }}
+          compiled: 'true'
+
+      - name: Configure
+        run: bash .github/scripts/configure.sh
+
+      - name: Build
+        id: build
+        run: |
+          cmake --build build --parallel ${{ inputs.jobs }}
+          ccache --show-stats
+
+      - name: Check the executable runs without MSYS2
+        if: runner.os == 'Windows'
+        run: |
+          # a dll of the toolchain imported by the exe is missing on a machine without MSYS2
+          if objdump -p build/Falcon.Server/FalconServer.exe | grep -iE "DLL Name: lib"; then
+            echo "FalconServer.exe needs dlls from MSYS2"
+            exit 1
+          fi
+
+      # The objects of the tests are not used here, so age tells what no build needs: older than the last three days.
+      - name: Trim the compiled objects
+        id: objects
+        if: github.ref == 'refs/heads/dev' && !cancelled() && steps.build.outcome != 'skipped'
+        run: |
+          ccache --evict-older-than 3d
+          ccache --show-stats
+          if [ "$(cat objects-handed-over.txt)" -ge 20 ]; then
+            echo "save=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Save the compiled objects
+        if: ${{ !cancelled() && steps.objects.outputs.save == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: ci-ccache-${{ inputs.platform }}-${{ github.sha }}
+
+      - name: Delete the caches these replace
+        if: github.ref == 'refs/heads/dev' && !cancelled()
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash .github/scripts/prune-caches.sh "ci-ccache-${{ inputs.platform }}-"
+          bash .github/scripts/prune-caches.sh "ci-deps-${{ inputs.platform }}-"
+
+  tests:
+    name: Tests ${{ matrix.shard }}
+    needs: compile
+    if: inputs.tests
+    runs-on: ${{ inputs.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prepare the build
+        uses: ./.github/actions/prepare-build
+        with:
+          platform: ${{ inputs.platform }}
+          compiled: 'true'
+
+      - name: Build the tests
+        run: |
+          bash .github/scripts/configure.sh $TEST_OPTIONS -DFALCON_BUILD_SERVER_EXECUTABLE=OFF \
+            -DFALCON_TEST_SHARD=${{ matrix.shard }}/${{ strategy.job-total }}
+          cmake --build build --parallel
+          ccache --show-stats
+
+      - name: Run the tests
+        run: |
+          if [ "${{ matrix.shard }}" = 1 ]; then
+            ctest --test-dir build/Falcon.Shared --output-on-failure --parallel 2
+            ctest --test-dir build/Falcon.Protocol --output-on-failure --parallel 2
+            ctest --test-dir build/Falcon.Network --output-on-failure --parallel 2
+          fi
+          # embedded-lifecycle depends on timing and fails now and then on slow runners: it runs in its own step below
+          ctest --test-dir build/Falcon.Server --output-on-failure --parallel 2 -E '^embedded-lifecycle$'
+
+      - name: Run the embedded lifecycle test (optional)
+        continue-on-error: true
+        run: ctest --test-dir build/Falcon.Server --output-on-failure -R '^embedded-lifecycle$'
+
+  plugins:
+    name: Plugins
+    needs: compile
+    if: inputs.tests
+    runs-on: ${{ inputs.runner }}
+    continue-on-error: true
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use the Java of the runner
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_25_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_25_X64/bin" >> "$GITHUB_PATH"
+
+      - name: Prepare the build
+        uses: ./.github/actions/prepare-build
+        with:
+          platform: ${{ inputs.platform }}
+          compiled: 'true'
+
+      - name: Build the server and the internal example plugins
+        run: |
+          bash .github/scripts/configure.sh -DFALCON_BUILD_INTERNAL_PLUGINS=ON
+          cmake --build build --parallel
+
+      - name: Build the example plugin against the packaged SDK
+        run: |
+          set -euo pipefail
+          cmake -DFALCON_BUILD_DIR=build -DFALCON_SOURCE_DIR=. -DFALCON_SDK_OUTPUT=sdk -DFALCON_SDK_PLATFORM=linux \
+            -DFALCON_SDK_VERSION=ci -P Falcon.Server/cmake/FalconPackageSDK.cmake
+          du -sh sdk
+          cmake -S build/_deps/falcon_plugin_api-src -B sdk-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DFALCON_PLUGIN_API_BUILD_EXAMPLES=OFF \
+            -DFALCON_PLUGIN_API_BUILD_INTERNAL_EXAMPLES=ON \
+            -DFALCON_SDK_DIR="$PWD/sdk"
+          cmake --build sdk-build --parallel
+
+      - name: Load the internal example plugin in the server
+        run: |
+          set -euo pipefail
+          mkdir -p run-internal/plugins/GardenPlugin
+          cp sdk-build/examples/internal/GardenPlugin/libGardenPlugin.so run-internal/plugins/GardenPlugin/
+          cp build/_deps/falcon_plugin_api-src/examples/internal/GardenPlugin/plugin.json \
+            run-internal/plugins/GardenPlugin/
+          bash .github/scripts/load-plugin.sh run-internal build/Falcon.Server/FalconServer \
+            "Loaded internal plugin GardenPlugin" "Enabled plugin GardenPlugin"
+
+      - name: Build the example Java plugin
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          api=build/_deps/falcon_plugin_api-src
+          mvn -B -f "$api/java/pom.xml" install
+          mvn -B -f "$api/examples/java/HelloPlugin/pom.xml" package
+          mkdir -p run-java/plugins/.java run-java/plugins/HelloPlugin
+          cp "$api"/java/target/falcon-plugin-api-*.jar run-java/plugins/.java/
+          cp "$api/examples/java/HelloPlugin/target/HelloPlugin.jar" run-java/plugins/HelloPlugin/
+          cp "$api/examples/java/HelloPlugin/plugin.json" run-java/plugins/HelloPlugin/
+          ls run-java/plugins/.java run-java/plugins/HelloPlugin
+
+      - name: Load the example Java plugin in the server
+        if: ${{ !cancelled() }}
+        run: |
+          bash .github/scripts/load-plugin.sh run-java build/Falcon.Server/FalconServer \
+            "Loaded Java plugin HelloPlugin" "Enabled plugin HelloPlugin"
