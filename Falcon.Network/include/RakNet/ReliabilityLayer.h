@@ -174,6 +174,8 @@ namespace RakNet {
         size_t splitPacketBufferedBytes = 0;
 
         std::map<uint32_t, InternalPacket *> orderingHeap[NUMBER_OF_ORDERED_STREAMS];
+        // bytes held by ordered messages waiting on a gap
+        size_t orderedBufferedBytes = 0;
         OrderingIndexType orderedWriteIndex[NUMBER_OF_ORDERED_STREAMS];
         OrderingIndexType orderedReadIndex[NUMBER_OF_ORDERED_STREAMS];
         OrderingIndexType sequencedWriteIndex[NUMBER_OF_ORDERED_STREAMS];

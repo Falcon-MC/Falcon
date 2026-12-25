@@ -9,8 +9,13 @@ namespace RakNet {
     // a peer sends its large messages one after the other: nothing honest comes near these
     static const size_t MAX_PENDING_SPLIT_MESSAGES = 16;
     static const size_t MAX_PENDING_SPLIT_BYTES = 16 * 1024 * 1024;
-    // ordered packets waiting on a gap: an honest peer never leaves more than a burst's worth open
-    static const size_t MAX_PENDING_ORDERED_MESSAGES = 512;
+    // ordered messages waiting on a gap, all channels together: more than a lost datagram holds back during a join
+    static const size_t MAX_PENDING_ORDERED_BYTES = 16 * 1024 * 1024;
+
+    // with the structure: a peer can send messages of one byte
+    static size_t HeldBytes(const InternalPacket &internalPacket) {
+        return sizeof(InternalPacket) + internalPacket.data.size();
+    }
 
     void DatagramHeaderFormat::Serialize(BitStream *out) const {
         if (isACK) {
@@ -192,6 +197,7 @@ namespace RakNet {
                 delete entry.second;
             orderingHeap[i].clear();
         }
+        orderedBufferedBytes = 0;
 
         acknowledgements.Clear();
         naks.Clear();
@@ -764,15 +770,17 @@ namespace RakNet {
                 return;
             }
 
-            // a peer advancing its ordering index without filling the gap would grow the heap
-            // unbounded: past the bounds the peer is dropped, not served
-            if (orderingHeap[channel].size() >= MAX_PENDING_ORDERED_MESSAGES) {
+            // messages behind a gap that is never filled are held forever: past the bound the peer is dropped,
+            // not served
+            const size_t heldBytes = HeldBytes(*internalPacket);
+            if (orderedBufferedBytes + heldBytes > MAX_PENDING_ORDERED_BYTES) {
                 delete internalPacket;
                 deadConnection = true;
                 return;
             }
 
             orderingHeap[channel][internalPacket->orderingIndex.val] = internalPacket;
+            orderedBufferedBytes += heldBytes;
             return;
         }
 
@@ -789,6 +797,7 @@ namespace RakNet {
 
             InternalPacket *internalPacket = it->second;
             heap.erase(it);
+            orderedBufferedBytes -= HeldBytes(*internalPacket);
 
             orderedReadIndex[orderingChannel]++;
             highestSequencedReadIndex[orderingChannel] = uint24_t(0);
