@@ -17,6 +17,7 @@ FALCON_REGISTER_ITEM_CUSTOM(
 #include "Protocol/Types/ItemStack.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
+#include "World/Actor/Movement/PostImpulseFallDamageSystem.h"
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/Systems/LiquidBlocksFetch.h"
 #include "World/Level/Level.h"
@@ -129,7 +130,7 @@ void MaceItem::smash(ServerNetworkHandler &owner, ServerPlayer &attacker, Actor 
     Vector3f motion = attacker.getVelocityToPush();
     motion.y = 0.0f;
     attacker.applyServerMotion(owner, motion);
-    attacker.setWindImpulseHeight(std::min(attacker.getWindImpulseHeight().value_or(position.y), position.y));
+    PostImpulseFallDamageSystem::startAtLowest(attacker);
 
     pushNearby(owner, attacker, victim);
 }
@@ -171,7 +172,7 @@ void MaceItem::pushNearby(ServerNetworkHandler &owner, const ServerPlayer &attac
 
 void MaceItem::applyWindBurst(ServerNetworkHandler &owner, ServerPlayer &attacker, int32_t level) {
     // unlike the smash and a wind charge, the launch spares no landing: only the next hit does
-    attacker.setWindImpulseHeight(std::nullopt);
+    PostImpulseFallDamageSystem::stop(attacker);
 
     WindBurst::Settings settings;
     settings.mPower = WIND_BURST_POWER;

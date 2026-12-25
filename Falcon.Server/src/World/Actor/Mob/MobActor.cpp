@@ -3903,7 +3903,7 @@ void MobActor::markBorn() {
 void MobActor::_refreshTickSystemsMask() {
     mTickSystemsDirty = false;
     uint32_t mask = 0;
-    if (getComponent(ComponentId::Transformation) != nullptr || mTransformationComponent != nullptr)
+    if (getComponent(ComponentId::Transformation) != nullptr || _entity().all_of<TransformationComponent>())
         mask |= TICK_TRANSFORMATION;
     if (getComponent(ComponentId::IsShaking) != nullptr || getFlags().get(ActorFlag::Shaking))
         mask |= TICK_SHAKING;

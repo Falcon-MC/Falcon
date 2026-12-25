@@ -4,6 +4,7 @@
 #include "World/Actor/ActorAttributes.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Movement/PostImpulseFallDamageSystem.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Item/EnchantmentData.h"
 #include "World/Item/ItemEnchantments.h"
@@ -101,11 +102,11 @@ namespace {
     void stopsTheFall() {
         Arena arena;
         arena.hit(1.0f);
-        require(arena.mPlayer->getMotion().y < 0.0f && !arena.mPlayer->getWindImpulseHeight().has_value(),
+        require(arena.mPlayer->getMotion().y < 0.0f && !PostImpulseFallDamageSystem::startHeight(*arena.mPlayer).has_value(),
                 "a hit too short to smash stopped the fall");
         arena.hit(6.0f);
         require(arena.mPlayer->getMotion().y == 0.0f, "the smash did not stop the fall");
-        require(arena.mPlayer->getWindImpulseHeight() == 102.0f, "the landing does not count from the hit");
+        require(PostImpulseFallDamageSystem::startHeight(*arena.mPlayer) == 102.0f, "the landing does not count from the hit");
     }
 
     void pushesAround() {
@@ -137,7 +138,7 @@ namespace {
         Arena arena;
         arena.holdMace({{EnchantmentIds::WIND_BURST, 1}});
         arena.hit(3.0f);
-        require(!arena.mPlayer->getWindImpulseHeight().has_value(), "the landing after a launch does not hurt");
+        require(!PostImpulseFallDamageSystem::startHeight(*arena.mPlayer).has_value(), "the landing after a launch does not hurt");
     }
 
     void countsTheFall() {
