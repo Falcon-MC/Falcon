@@ -45,6 +45,22 @@ namespace {
                 "generated properties omit the ACME settings");
     }
 
+    // the first start and the setup wizard write the same file: a description over each setting, no former name
+    void checkContents(const std::filesystem::path &directory) {
+        for (const PropertyDefinition &definition: PropertiesSettings::getDefinitions())
+            if (definition.mDescription == nullptr || definition.mDescription[0] == '\0')
+                throw std::runtime_error(std::string("no description for ") + definition.mKey);
+
+        const std::string contents = PropertiesSettings::getContents({{"max-players", "42"}, {"simulation", "true"}});
+        require(contents.find("\nmax-players=42\n") != std::string::npos, "a chosen value was not written");
+        require(contents.find("\nview-distance=32\n") != std::string::npos, "a setting left alone lost its default");
+        require(contents.find("\nsimulation=") == std::string::npos, "a former name was written");
+
+        const PropertiesSettings read = settings(directory, contents);
+        require(read.getMaxPlayers() == 42, "the written file is not read back");
+        require(read.getInvalidProperties().empty(), "the written file has values the server refuses");
+    }
+
     void checkValues(const std::filesystem::path &directory) {
         auto configured = settings(directory, "signaling-certificate=certs/fullchain.pem\n"
                                               "signaling-private-key=/etc/falcon/privkey.pem\n"
@@ -88,6 +104,7 @@ int main() {
     try {
         std::filesystem::create_directories(directory);
         checkDefaults();
+        checkContents(directory);
         checkValues(directory);
     } catch (const std::exception &error) {
         std::clog << "Signaling properties regression failed: " << error.what() << '\n';

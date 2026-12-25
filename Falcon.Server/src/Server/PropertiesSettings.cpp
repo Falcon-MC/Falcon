@@ -57,111 +57,191 @@ namespace {
 
 const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
     static const std::vector<PropertyDefinition> definitions = {
-            {"server-name", "Falcon Server", PropertyKind::String, 0, 0, nullptr},
-            {"language", "en_US", PropertyKind::String, 0, 0, nullptr},
-            {"gamemode", "survival", PropertyKind::Enum, 0, 0, "survival,creative,adventure,spectator"},
-            {"force-gamemode", "false", PropertyKind::Bool, 0, 0, nullptr},
-            {"difficulty", "easy", PropertyKind::Enum, 0, 0, "peaceful,easy,normal,hard"},
-            {"allow-cheats", "true", PropertyKind::Bool, 0, 0, nullptr},
-            {"max-players", "10", PropertyKind::Int, 1, UNBOUNDED, nullptr},
-            {"online-mode", "true", PropertyKind::Bool, 0, 0, nullptr},
-            {"network-encryption", "true", PropertyKind::Bool, 0, 0, nullptr},
-            {"allow-list", "false", PropertyKind::Bool, 0, 0, nullptr},
-            {"server-port", "19132", PropertyKind::Int, 1, 65535, nullptr},
-            {"server-portv6", "19133", PropertyKind::Int, 1, 65535, nullptr},
-            {"enable-redstone", "true", PropertyKind::Bool, 0, 0, nullptr},
-            {"enable-mob-ai", "true", PropertyKind::Bool, 0, 0, nullptr},
-            {"enable-natural-spawning", "true", PropertyKind::Bool, 0, 0, nullptr},
-            {"enable-nether", "true", PropertyKind::Bool, 0, 0, nullptr},
-            {"enable-end", "true", PropertyKind::Bool, 0, 0, nullptr},
-            {"enable-lan-visibility", "true", PropertyKind::Bool, 0, 0, nullptr},
-            {"view-distance", "32", PropertyKind::Int, 4, 96, nullptr},
-            {"tick-distance", "4", PropertyKind::Int, 4, 12, nullptr},
-            {"server-performance-warning-threshold-ms", "125", PropertyKind::Int, -UNBOUNDED - 1, UNBOUNDED, nullptr},
-            {"server-performance-warning-cooldown-minutes", "2", PropertyKind::Int, 0, UNBOUNDED, nullptr},
-            {"player-idle-timeout", "30", PropertyKind::Int, 0, UNBOUNDED, nullptr},
-            {"max-threads", "8", PropertyKind::Int, 0, 256, nullptr},
-            // Falcon only: threads encoding the tick's chunk packets beside the main thread before the players' tick;
-            // 0 encodes each at its send
-            {"chunk-encode-threads", "0", PropertyKind::Int, 0, 64, nullptr},
-            {"autosave-interval", "6000", PropertyKind::Int, 0, UNBOUNDED, nullptr},
-            {"level-name", "Bedrock level", PropertyKind::String, 0, 0, nullptr},
-            {"level-seed", "", PropertyKind::String, 0, 0, nullptr},
-            {"worlds-autoload", "", PropertyKind::String, 0, 0, nullptr},
-            {"default-player-permission-level", "member", PropertyKind::Enum, 0, 0, "visitor,member,operator"},
-            {"op-permission-level", "operator", PropertyKind::Enum, 0, 0, "operator,admin,host,owner"},
-            {"texturepack-required", "false", PropertyKind::Bool, 0, 0, nullptr},
-            {"content-log-file-enabled", "false", PropertyKind::Bool, 0, 0, nullptr},
-            {"content-log-console-output-enabled", "false", PropertyKind::Bool, 0, 0, nullptr},
-            {"content-log-level", "info", PropertyKind::Enum, 0, 0, "error,warning,info,verbose"},
-            {"compression-threshold", "1", PropertyKind::Int, 0, 65535, nullptr},
-            {"compression-algorithm", "zlib", PropertyKind::Enum, 0, 0, "zlib,snappy"},
-            {"any-version", "false", PropertyKind::Bool, 0, 0, nullptr},
-            {"chat-restriction", "None", PropertyKind::Enum, 0, 0, "None,Dropped,Disabled"},
-            {"disable-player-interaction", "false", PropertyKind::Bool, 0, 0, nullptr},
-            {"client-side-chunk-generation-enabled", "false", PropertyKind::Bool, 0, 0, nullptr},
-            // Falcon only: structures whose chunks stay on the server under client side generation, because
-            // Falcon does not generate them exactly yet and the client's copy would differ from the server's.
+            {"server-name", "Falcon Server", PropertyKind::String, 0, 0, nullptr,
+             "name shown in the server list"},
+            {"language", "en_US", PropertyKind::String, 0, 0, nullptr,
+             "language of the server's messages"},
+            {"gamemode", "survival", PropertyKind::Enum, 0, 0, "survival,creative,adventure,spectator",
+             "game mode players start in"},
+            {"force-gamemode", "false", PropertyKind::Bool, 0, 0, nullptr,
+             "on, players are put back into the server's game mode at every join"},
+            {"difficulty", "easy", PropertyKind::Enum, 0, 0, "peaceful,easy,normal,hard",
+             "world difficulty"},
+            {"allow-cheats", "true", PropertyKind::Bool, 0, 0, nullptr,
+             "on, cheat commands are available to players allowed to use them, and nobody earns achievements"},
+            {"max-players", "10", PropertyKind::Int, 1, UNBOUNDED, nullptr,
+             "players connected at once, above it joins are refused"},
+            {"online-mode", "true", PropertyKind::Bool, 0, 0, nullptr,
+             "on, players must authenticate with Xbox Live"},
+            {"network-encryption", "true", PropertyKind::Bool, 0, 0, nullptr,
+             "on, the traffic of every client is encrypted after the login; off, only that of signed logins is"},
+            {"allow-list", "false", PropertyKind::Bool, 0, 0, nullptr,
+             "on, only the players of allowlist.json may join"},
+            {"server-port", "19132", PropertyKind::Int, 1, 65535, nullptr,
+             "port the players connect on"},
+            {"server-portv6", "19133", PropertyKind::Int, 1, 65535, nullptr,
+             "accepted for the files of the official server, no effect yet: Falcon listens on server-port alone"},
+            {"enable-redstone", "true", PropertyKind::Bool, 0, 0, nullptr,
+             "off, redstone stops simulating"},
+            {"enable-mob-ai", "true", PropertyKind::Bool, 0, 0, nullptr,
+             "off, mobs stop acting"},
+            {"enable-natural-spawning", "true", PropertyKind::Bool, 0, 0, nullptr,
+             "off, mobs stop spawning by themselves"},
+            {"enable-nether", "true", PropertyKind::Bool, 0, 0, nullptr,
+             "off, nether portals still light but take nobody to the Nether"},
+            {"enable-end", "true", PropertyKind::Bool, 0, 0, nullptr,
+             "off, end portals still open but take nobody to the End"},
+            {"enable-lan-visibility", "true", PropertyKind::Bool, 0, 0, nullptr,
+             "accepted for the files of the official server, no effect yet"},
+            {"view-distance", "32", PropertyKind::Int, 4, 96, nullptr,
+             "chunks sent around each player"},
+            {"tick-distance", "4", PropertyKind::Int, 4, 12, nullptr,
+             "chunks simulated around each player"},
+            {"server-performance-warning-threshold-ms", "125", PropertyKind::Int, -UNBOUNDED - 1, UNBOUNDED, nullptr,
+             "tick length in milliseconds past which the players are warned, 0 or less never warns"},
+            {"server-performance-warning-cooldown-minutes", "2", PropertyKind::Int, 0, UNBOUNDED, nullptr,
+             "minutes before the players are warned again"},
+            {"player-idle-timeout", "30", PropertyKind::Int, 0, UNBOUNDED, nullptr,
+             "minutes of idleness before a player is kicked, 0 never kicks"},
+            {"max-threads", "8", PropertyKind::Int, 0, 256, nullptr,
+             "threads loading and generating chunks, 0 picks by itself"},
+            {"chunk-encode-threads", "0", PropertyKind::Int, 0, 64, nullptr,
+             "Falcon only: threads encoding chunk packets beside the main thread, 0 leaves it to the main thread"},
+            {"autosave-interval", "6000", PropertyKind::Int, 0, UNBOUNDED, nullptr,
+             "ticks between two autosaves, 0 disables"},
+            {"level-name", "Bedrock level", PropertyKind::String, 0, 0, nullptr,
+             "folder of the default world under worlds/"},
+            {"level-seed", "", PropertyKind::String, 0, 0, nullptr,
+             "seed of a new world, empty for a random one"},
+            {"worlds-autoload", "", PropertyKind::String, 0, 0, nullptr,
+             "extra world folders loaded at startup, comma separated"},
+            {"default-player-permission-level", "member", PropertyKind::Enum, 0, 0, "visitor,member,operator",
+             "permission of the players who are not operators"},
+            {"op-permission-level", "operator", PropertyKind::Enum, 0, 0, "operator,admin,host,owner",
+             "highest rank /op may grant"},
+            {"texturepack-required", "false", PropertyKind::Bool, 0, 0, nullptr,
+             "on, players must accept the server's resource packs to join"},
+            {"content-log-file-enabled", "false", PropertyKind::Bool, 0, 0, nullptr,
+             "on, what the server's packs and scripts log is also written to a file of the logs folder"},
+            {"content-log-console-output-enabled", "false", PropertyKind::Bool, 0, 0, nullptr,
+             "off, the server says so at startup; what packs and scripts log is shown in the console either way"},
+            {"content-log-level", "info", PropertyKind::Enum, 0, 0, "error,warning,info,verbose",
+             "least serious message written to the content log file"},
+            {"compression-threshold", "1", PropertyKind::Int, 0, 65535, nullptr,
+             "size in bytes from which packets are compressed, 0 or 1 compresses them all"},
+            {"compression-algorithm", "zlib", PropertyKind::Enum, 0, 0, "zlib,snappy",
+             "algorithm compressing the packets"},
+            {"any-version", "false", PropertyKind::Bool, 0, 0, nullptr,
+             "on, clients of other protocol versions may join; only with allow-unofficial-clients on too"},
+            {"chat-restriction", "None", PropertyKind::Enum, 0, 0, "None,Dropped,Disabled",
+             "what clients are told about chat: None leaves it open, Dropped drops the players' messages, Disabled "
+             "hides it; the server itself drops nothing"},
+            {"disable-player-interaction", "false", PropertyKind::Bool, 0, 0, nullptr,
+             "on, clients are told to ignore the other players when they interact with the world"},
+            {"client-side-chunk-generation-enabled", "false", PropertyKind::Bool, 0, 0, nullptr,
+             "on, clients generate their chunks locally and the server sends fewer"},
             {"client-side-chunk-generation-server-structures",
-             "village,temple,shipwreck,monument,ancient_city,trial_chambers", PropertyKind::String, 0, 0, nullptr},
-            {"block-network-ids-are-hashes", "true", PropertyKind::Bool, 0, 0, nullptr},
-            // Falcon only: clients ask for a chunk section by section, as from the game's own server, instead of
-            // getting it whole
-            {"sub-chunk-requests-enabled", "false", PropertyKind::Bool, 0, 0, nullptr},
-            {"disable-custom-skins", "false", PropertyKind::Bool, 0, 0, nullptr},
-            {"allow-unofficial-clients", "false", PropertyKind::Bool, 0, 0, nullptr},
-            // the game's client sends no identity when it joins from the LAN worlds list, and the game takes it
-            {"allow-lan-without-identity", "true", PropertyKind::Bool, 0, 0, nullptr},
-            {"emit-server-telemetry", "false", PropertyKind::Bool, 0, 0, nullptr},
-            {"check-version-updates", "true", PropertyKind::Bool, 0, 0, nullptr},
-            {"disable-client-vibrant-visuals", "true", PropertyKind::Bool, 0, 0, nullptr},
-            {"skin-change-cooldown", "30", PropertyKind::Int, 0, UNBOUNDED, nullptr},
-            {"spawn-protection", "16", PropertyKind::Int, 0, UNBOUNDED, nullptr},
-            // Replays player movement server-side and corrects clients that diverge. Packet validity checks do not
-            // depend on it. server-authoritative-movement-strict only tightens this simulation.
-            {"movement-simulation", "false", PropertyKind::Bool, 0, 0, nullptr},
+             "village,temple,shipwreck,monument,ancient_city,trial_chambers", PropertyKind::String, 0, 0, nullptr,
+             "Falcon only: structures whose chunks stay on the server under client side generation, because Falcon "
+             "does not generate them exactly yet"},
+            {"block-network-ids-are-hashes", "true", PropertyKind::Bool, 0, 0, nullptr,
+             "on, clients are told that block network ids are hashes of the block states"},
+            {"sub-chunk-requests-enabled", "false", PropertyKind::Bool, 0, 0, nullptr,
+             "Falcon only: clients ask for a chunk section by section, as from the game's own server, instead of "
+             "getting it whole"},
+            {"disable-custom-skins", "false", PropertyKind::Bool, 0, 0, nullptr,
+             "on, clients are told not to show custom skins"},
+            {"allow-unofficial-clients", "false", PropertyKind::Bool, 0, 0, nullptr,
+             "off, a client that does not behave as the game does is refused or removed"},
+            {"allow-lan-without-identity", "true", PropertyKind::Bool, 0, 0, nullptr,
+             "on, players of the local network may join without proving their identity: the game sends no proof from "
+             "the LAN worlds list"},
+            {"emit-server-telemetry", "false", PropertyKind::Bool, 0, 0, nullptr,
+             "on, the server reports its version, system, player count and check counts to the Falcon service"},
+            {"check-version-updates", "true", PropertyKind::Bool, 0, 0, nullptr,
+             "off, the server does not ask GitHub which Falcon release is the latest"},
+            {"disable-client-vibrant-visuals", "true", PropertyKind::Bool, 0, 0, nullptr,
+             "on, clients are told not to use vibrant visuals"},
+            {"skin-change-cooldown", "30", PropertyKind::Int, 0, UNBOUNDED, nullptr,
+             "seconds a player waits between two skin changes"},
+            {"spawn-protection", "16", PropertyKind::Int, 0, UNBOUNDED, nullptr,
+             "blocks around the spawn where only operators build; 0 still protects the column of the spawn itself"},
+            {"movement-simulation", "false", PropertyKind::Bool, 0, 0, nullptr,
+             "on, the server replays player movement and corrects the clients that diverge"},
             // former name of movement-simulation: still read, no longer generated
-            {"simulation", "true", PropertyKind::Bool, 0, 0, nullptr},
-            {"server-authoritative-movement-strict", "false", PropertyKind::Bool, 0, 0, nullptr},
-            {"server-authoritative-dismount-strict", "false", PropertyKind::Bool, 0, 0, nullptr},
-            {"server-authoritative-entity-interactions-strict", "false", PropertyKind::Bool, 0, 0, nullptr},
-            {"server-authoritative-block-breaking", "false", PropertyKind::Bool, 0, 0, nullptr},
-            {"server-authoritative-block-breaking-range-scalar", "1.5", PropertyKind::Float, 1, 0, nullptr},
-            {"server-authoritative-block-breaking-pick-range-scalar", "1.5", PropertyKind::Float, 0, 0, nullptr},
-            {"server-build-radius-ratio", "Disabled", PropertyKind::String, 0, 0, nullptr},
-            {"player-position-acceptance-threshold", "0.5", PropertyKind::Float, 0, 0, nullptr},
-            // 1.26.10 movement settings: -1 for both policy limits
-            {"player-tick-throttled-input-batch-size", "-1", PropertyKind::Int, -1, UNBOUNDED, nullptr},
-            {"player-tick-throttled-max-tick-credits", "-1", PropertyKind::Int, -1, UNBOUNDED, nullptr},
-            {"player-movement-action-direction-threshold", "0.85", PropertyKind::Float, 0, 0, nullptr},
-            {"allow-inbound-script-debugging", "false", PropertyKind::Bool, 0, 0, nullptr},
-            {"allow-outbound-script-debugging", "false", PropertyKind::Bool, 0, 0, nullptr},
-            {"script-debugger-auto-attach", "disabled", PropertyKind::String, 0, 0, nullptr},
-            {"disable-persona", "false", PropertyKind::Bool, 0, 0, nullptr},
-            {"fluid-budget-ms", "20", PropertyKind::Int, -1, UNBOUNDED, nullptr},
-            {"auto-compaction-interval", "360", PropertyKind::Int, 0, UNBOUNDED, nullptr},
-            {"max-inbound-packets-per-second", "2500", PropertyKind::Int, 0, UNBOUNDED, nullptr},
-            {"max-commands-per-second", "10", PropertyKind::Int, 0, UNBOUNDED, nullptr},
-            {"max-chat-messages-per-second", "2", PropertyKind::Int, 0, UNBOUNDED, nullptr},
-            {"max-form-responses-per-second", "20", PropertyKind::Int, 0, UNBOUNDED, nullptr},
-            {"max-movement-packets-per-second", "40", PropertyKind::Int, 0, UNBOUNDED, nullptr},
-            {"max-chat-message-length", "512", PropertyKind::Int, 0, UNBOUNDED, nullptr},
-            {"wasm-plugin-memory-mb", "64", PropertyKind::Int, 1, 4096, nullptr},
-            {"wasm-plugin-fuel", "10000000", PropertyKind::Int, 1, UNBOUNDED, nullptr},
-            {"wasm-plugin-disk-mb", "64", PropertyKind::Int, 1, 65536, nullptr},
-            {"transport", "nethernet", PropertyKind::Enum, 0, 0, "nethernet"},
-            // Falcon only: PEM chain and key for https on the signaling port; the game tries https before http
-            {"signaling-certificate", "", PropertyKind::String, 0, 0, nullptr},
-            {"signaling-private-key", "", PropertyKind::String, 0, 0, nullptr},
-            // Falcon only: second signaling listener, 0 for none; the game probes 443 and 80 beside port 19132 only
-            {"signaling-extra-port", "0", PropertyKind::Int, 0, 65535, nullptr},
-            // Falcon only: domain the players type, empty for no ACME; the certificate lands in certificates/
-            {"signaling-acme-domain", "", PropertyKind::String, 0, 0, nullptr},
-            {"signaling-acme-email", "", PropertyKind::String, 0, 0, nullptr},
+            {"simulation", "true", PropertyKind::Bool, 0, 0, nullptr,
+             "former name of movement-simulation, still read, no longer generated"},
+            {"server-authoritative-movement-strict", "false", PropertyKind::Bool, 0, 0, nullptr,
+             "on, movement-simulation corrects smaller differences too; no effect without it"},
+            {"server-authoritative-dismount-strict", "false", PropertyKind::Bool, 0, 0, nullptr,
+             "on, the server decides where a player lands when leaving a mount"},
+            {"server-authoritative-entity-interactions-strict", "false", PropertyKind::Bool, 0, 0, nullptr,
+             "accepted for the files of the official server, no effect yet"},
+            {"server-authoritative-block-breaking", "false", PropertyKind::Bool, 0, 0, nullptr,
+             "on, the server breaks the block when its own count of the progress is done"},
+            {"server-authoritative-block-breaking-range-scalar", "1.5", PropertyKind::Float, 1, 0, nullptr,
+             "multiplier of the reach allowed for block breaking, above 1; only with "
+             "server-authoritative-block-breaking on"},
+            {"server-authoritative-block-breaking-pick-range-scalar", "1.5", PropertyKind::Float, 0, 0, nullptr,
+             "the official server's name for server-authoritative-block-breaking-range-scalar"},
+            {"server-build-radius-ratio", "Disabled", PropertyKind::String, 0, 0, nullptr,
+             "share of the view the server builds itself under client side generation, from 0 to 1; Disabled follows "
+             "the hardware of each client"},
+            {"player-position-acceptance-threshold", "0.5", PropertyKind::Float, 0, 0, nullptr,
+             "squared distance in blocks a client may drift before movement-simulation corrects it"},
+            {"player-tick-throttled-input-batch-size", "-1", PropertyKind::Int, -1, UNBOUNDED, nullptr,
+             "movement inputs a late player may have waiting, the oldest are dropped past it; -1 for no limit"},
+            {"player-tick-throttled-max-tick-credits", "-1", PropertyKind::Int, -1, UNBOUNDED, nullptr,
+             "ticks a late player may catch up on, -1 for no limit"},
+            {"player-movement-action-direction-threshold", "0.85", PropertyKind::Float, 0, 0, nullptr,
+             "how straight a player must look at what they attack, from 0 to 1"},
+            {"allow-inbound-script-debugging", "false", PropertyKind::Bool, 0, 0, nullptr,
+             "accepted for the files of the official server, no effect yet"},
+            {"allow-outbound-script-debugging", "false", PropertyKind::Bool, 0, 0, nullptr,
+             "accepted for the files of the official server, no effect yet"},
+            {"script-debugger-auto-attach", "disabled", PropertyKind::String, 0, 0, nullptr,
+             "accepted for the files of the official server, no effect yet"},
+            {"disable-persona", "false", PropertyKind::Bool, 0, 0, nullptr,
+             "accepted for the files of the official server, no effect yet"},
+            {"fluid-budget-ms", "20", PropertyKind::Int, -1, UNBOUNDED, nullptr,
+             "accepted for the files of the official server, no effect yet"},
+            {"auto-compaction-interval", "360", PropertyKind::Int, 0, UNBOUNDED, nullptr,
+             "seconds between two compactions of the world's database, done when the world is quiet; 0 never compacts"},
+            {"max-inbound-packets-per-second", "2500", PropertyKind::Int, 0, UNBOUNDED, nullptr,
+             "packets one client may send per second before it is disconnected, 0 for no limit"},
+            {"max-commands-per-second", "10", PropertyKind::Int, 0, UNBOUNDED, nullptr,
+             "commands one player may run per second, 0 for no limit"},
+            {"max-chat-messages-per-second", "2", PropertyKind::Int, 0, UNBOUNDED, nullptr,
+             "chat messages one player may send per second, 0 for no limit"},
+            {"max-form-responses-per-second", "20", PropertyKind::Int, 0, UNBOUNDED, nullptr,
+             "form responses one player may send per second, 0 for no limit"},
+            {"max-movement-packets-per-second", "40", PropertyKind::Int, 0, UNBOUNDED, nullptr,
+             "movement packets one player may send per second, 0 for no limit"},
+            {"max-chat-message-length", "512", PropertyKind::Int, 0, UNBOUNDED, nullptr,
+             "bytes of a chat message, a longer one is dropped; 0 for no limit"},
+            {"wasm-plugin-memory-mb", "64", PropertyKind::Int, 1, 4096, nullptr,
+             "memory one WebAssembly plugin may use, in megabytes"},
+            {"wasm-plugin-fuel", "10000000", PropertyKind::Int, 1, UNBOUNDED, nullptr,
+             "fuel units one call into a WebAssembly plugin may burn"},
+            {"wasm-plugin-disk-mb", "64", PropertyKind::Int, 1, 65536, nullptr,
+             "disk space the data folder of one WebAssembly plugin may use, in megabytes"},
+            {"transport", "nethernet", PropertyKind::Enum, 0, 0, "nethernet",
+             "network transport the players connect over"},
+            {"signaling-certificate", "", PropertyKind::String, 0, 0, nullptr,
+             "Falcon only: PEM chain and key for https on the signaling port; the game tries https before http"},
+            {"signaling-private-key", "", PropertyKind::String, 0, 0, nullptr,
+             "private key matching signaling-certificate"},
+            {"signaling-extra-port", "0", PropertyKind::Int, 0, 65535, nullptr,
+             "Falcon only: second signaling listener, 0 for none; the game tries 443 and 80 by itself only when "
+             "server-port is 19132"},
+            {"signaling-acme-domain", "", PropertyKind::String, 0, 0, nullptr,
+             "Falcon only: domain the players type, empty for no ACME; the certificate lands in certificates/"},
+            {"signaling-acme-email", "", PropertyKind::String, 0, 0, nullptr,
+             "contact email of the ACME account"},
             {"signaling-acme-directory", "https://acme-v02.api.letsencrypt.org/directory", PropertyKind::String, 0, 0,
-             nullptr},
-            // tls-alpn-01 answers on TCP 443, http-01 on TCP 80
-            {"signaling-acme-challenge", "tls-alpn-01", PropertyKind::Enum, 0, 0, "tls-alpn-01,http-01"}};
+             nullptr, "ACME directory the certificate is requested from"},
+            {"signaling-acme-challenge", "tls-alpn-01", PropertyKind::Enum, 0, 0, "tls-alpn-01,http-01",
+             "tls-alpn-01 answers on TCP 443, http-01 on TCP 80"}};
 
     return definitions;
 }
@@ -180,21 +260,28 @@ const PropertyDefinition *PropertiesSettings::findDefinition(const std::string &
     return found == byKey.end() ? nullptr : found->second;
 }
 
-std::string PropertiesSettings::getDefaultContents() {
+std::string PropertiesSettings::getContents(const std::unordered_map<std::string, std::string> &values) {
     std::string contents;
 
     for (const PropertyDefinition &definition: getDefinitions()) {
         // BDS spelling and former names accepted on input, never generated alongside
-        if (std::string(definition.mKey) == "server-authoritative-block-breaking-pick-range-scalar"
-            || std::string(definition.mKey) == "simulation")
+        const std::string key = definition.mKey;
+        if (key == "server-authoritative-block-breaking-pick-range-scalar" || key == "simulation")
             continue;
-        contents += definition.mKey;
-        contents += "=";
-        contents += definition.mDefault;
+
+        const auto value = values.find(key);
+        contents += "# ";
+        contents += definition.mDescription;
+        contents += "\n" + key + "=";
+        contents += value == values.end() ? definition.mDefault : value->second;
         contents += "\n";
     }
 
     return contents;
+}
+
+std::string PropertiesSettings::getDefaultContents() {
+    return getContents({});
 }
 
 PropertiesSettings::PropertiesSettings() : mLoaded(false) {}

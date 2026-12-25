@@ -22,6 +22,8 @@ struct PropertyDefinition {
     int mMinimum;
     int mMaximum;
     const char *mValues;
+    // one line, plain words: written above the key in the generated server.properties
+    const char *mDescription;
 };
 
 // BDS-style server.properties; unknown keys kept: a rewrite doesn't lose settings this build ignores
@@ -30,6 +32,9 @@ public:
     static const std::vector<PropertyDefinition> &getDefinitions();
 
     static const PropertyDefinition *findDefinition(const std::string &key);
+
+    // a whole server.properties: every setting under its description, at its default when values lacks it
+    static std::string getContents(const std::unordered_map<std::string, std::string> &values);
 
     static std::string getDefaultContents();
 
