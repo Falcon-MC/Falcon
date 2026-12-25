@@ -22,6 +22,8 @@ struct PropertyDefinition {
     int mMinimum;
     int mMaximum;
     const char *mValues;
+    // one line, plain words: written above the key in the generated server.properties
+    const char *mDescription;
 };
 
 // BDS-style server.properties; unknown keys kept: a rewrite doesn't lose settings this build ignores

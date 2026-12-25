@@ -571,6 +571,7 @@ bool SetupWizard::save() {
     }
 
     for (const PropertyDefinition &definition: PropertiesSettings::getDefinitions()) {
+        file << "# " << definition.mDescription << "\n";
         const auto it = mValues.find(definition.mKey);
         file << definition.mKey << "=" << (it == mValues.end() ? definition.mDefault : it->second) << "\n";
     }
