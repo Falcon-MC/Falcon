@@ -1100,7 +1100,7 @@ void ScriptApi::_bindTickingAreas() {
     method(manager, "TickingAreaManager", "removeAllTickingAreas", tickingRemoveAll, 0);
     method(manager, "TickingAreaManager", "removeTickingArea", tickingRemove, 1);
     if (mSurface.has("TickingAreaManager"))
-        mTickingAreas = makeInstance("TickingAreaManager", new ScriptNative());
+        mTickingAreas = makeInstance("TickingAreaManager", std::make_unique<ScriptNative>());
 }
 
 JSValue ScriptApi::queryEntities(JSValueConst options, const Level *level, bool playersOnly) {
@@ -1162,10 +1162,10 @@ void ScriptApi::_bindSystem() {
     if (mSurface.has("SystemInfo")) {
         JSValue info = defineClass("SystemInfo");
         property(info, "SystemInfo", "memoryTier", systemInfoGetMemoryTier);
-        mSystemInfo = makeInstance("SystemInfo", new ScriptNative());
+        mSystemInfo = makeInstance("SystemInfo", std::make_unique<ScriptNative>());
     }
 
-    mSystem = makeInstance("System", new ScriptNative());
+    mSystem = makeInstance("System", std::make_unique<ScriptNative>());
     if (mSurface.has("system"))
         mServerExports.emplace_back("system", JS_DupValue(mContext, mSystem));
 }
@@ -1211,10 +1211,10 @@ void ScriptApi::_bindWorld() {
         for (int i = 0; i < (int) (sizeof(GAME_RULES) / sizeof(GAME_RULES[0])); ++i)
             propertyMagic(rules, "GameRules", GAME_RULES[i], gameRulesGet, i, gameRulesSet);
         property(rules, "GameRules", "playerWaypoints", gameRulesGetPlayerWaypoints, gameRulesSetPlayerWaypoints);
-        mGameRules = makeInstance("GameRules", new ScriptNative());
+        mGameRules = makeInstance("GameRules", std::make_unique<ScriptNative>());
     }
 
-    mWorld = makeInstance("World", new ScriptNative());
+    mWorld = makeInstance("World", std::make_unique<ScriptNative>());
     if (mSurface.has("world"))
         mServerExports.emplace_back("world", JS_DupValue(mContext, mWorld));
 }

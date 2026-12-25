@@ -1312,7 +1312,7 @@ namespace {
             className = "ItemCustomComponentInstance";
         if (className == nullptr)
             return JS_UNDEFINED;
-        ScriptItemRef *component = new ScriptItemRef();
+        auto component = std::make_unique<ScriptItemRef>();
         component->mComponentId = id;
         if (std::strcmp(className, "ItemBookComponent") == 0
             || std::strcmp(className, "ItemBlockDynamicPropertiesComponent") == 0
@@ -1324,7 +1324,7 @@ namespace {
         } else {
             component->mItem = item->mItem;
         }
-        return api->makeInstance(className, component);
+        return api->makeInstance(className, std::move(component));
     }
 
     JSValue itemStackGetComponent(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
@@ -1548,9 +1548,9 @@ namespace {
     }
 
     JSValue makeNamed(ScriptApi &api, const char *className, const std::string &name) {
-        ScriptNamedRef *ref = new ScriptNamedRef();
+        auto ref = std::make_unique<ScriptNamedRef>();
         ref->mName = name;
-        return api.makeInstance(className, ref);
+        return api.makeInstance(className, std::move(ref));
     }
 
     std::string potionEffectId(int32_t potionId) {
@@ -1978,13 +1978,13 @@ namespace {
 
     JSValue makeContainer(ScriptApi &api, ScriptContainerRef::Kind kind, const ScriptEntityRef *entity,
                           const std::shared_ptr<ScriptItemData> &item) {
-        ScriptContainerRef *ref = new ScriptContainerRef();
+        auto ref = std::make_unique<ScriptContainerRef>();
         ref->mKind = kind;
         ref->mIsContainer = true;
         if (entity != nullptr)
             ref->mEntity = *entity;
         ref->mItem = item;
-        return api.makeInstance("Container", ref);
+        return api.makeInstance("Container", std::move(ref));
     }
 
     JSValue itemInventoryGetContainer(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
@@ -2223,10 +2223,10 @@ namespace {
             return invalidContainer(ctx);
         if (JS_IsException(checkSlot(ctx, view, slot)))
             return JS_EXCEPTION;
-        ScriptContainerRef *ref = new ScriptContainerRef(*api->native<ScriptContainerRef>(thisVal));
+        auto ref = std::make_unique<ScriptContainerRef>(*api->native<ScriptContainerRef>(thisVal));
         ref->mIsContainer = false;
         ref->mSlot = slot;
-        return api->makeInstance("ContainerSlot", ref);
+        return api->makeInstance("ContainerSlot", std::move(ref));
     }
 
     // an ItemStack's amount goes up to 255 for any item: a slot keeps no more than the item's max stack size
@@ -2496,11 +2496,11 @@ namespace {
         const std::string name = argc >= 1 ? toString(ctx, argv[0]) : std::string();
         if (equipmentIndex(name) < 0)
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
-        ScriptContainerRef *slot = new ScriptContainerRef();
+        auto slot = std::make_unique<ScriptContainerRef>();
         slot->mEntity = ref->mEntity;
         slot->mKind = ScriptContainerRef::Kind::Equipment;
         slot->mEquipmentSlot = name;
-        return api->makeInstance("ContainerSlot", slot);
+        return api->makeInstance("ContainerSlot", std::move(slot));
     }
 
     // every armor container slot, body included, and no base armor
@@ -2609,11 +2609,11 @@ JSValue ScriptApi::makeContainerComponent(Actor &actor, const ScriptEntityRef &r
             continue;
         if (!mSurface.has(component.mClass) || !hasContainerComponent(actor, component.mKind))
             return JS_UNDEFINED;
-        ScriptContainerRef *part = new ScriptContainerRef();
+        auto part = std::make_unique<ScriptContainerRef>();
         part->mEntity = ref;
         part->mComponentId = component.mId;
         part->mKind = component.mKind;
-        return makeInstance(component.mClass, part);
+        return makeInstance(component.mClass, std::move(part));
     }
     return JS_UNDEFINED;
 }
@@ -2622,7 +2622,7 @@ JSValue ScriptApi::makeBlockContainer(Level &level, const Vector3i &position) {
     BlockActor *blockActor = level.getBlockActors().find(position);
     if (blockActor == nullptr || blockActor->getContainer() == nullptr)
         return JS_UNDEFINED;
-    ScriptContainerRef *ref = new ScriptContainerRef();
+    auto ref = std::make_unique<ScriptContainerRef>();
     ref->mKind = ScriptContainerRef::Kind::Block;
     ref->mIsContainer = true;
     ref->mWorldId = level.getWorldId();
@@ -2630,7 +2630,7 @@ JSValue ScriptApi::makeBlockContainer(Level &level, const Vector3i &position) {
     ref->mX = position.x;
     ref->mY = position.y;
     ref->mZ = position.z;
-    return makeInstance("Container", ref);
+    return makeInstance("Container", std::move(ref));
 }
 
 std::vector<std::string> ScriptApi::containerComponentIds() {

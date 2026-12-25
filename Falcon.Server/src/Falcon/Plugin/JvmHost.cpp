@@ -238,10 +238,12 @@ namespace {
         if (work == nullptr)
             return 0;
 
-        auto *call = new AsyncCall{work, done, userData};
-        const uint64_t id = PluginServerApi::get().runAsync(plugin, &runAsyncWork, &runAsyncDone, call);
+        std::unique_ptr<AsyncCall> call = std::make_unique<AsyncCall>(AsyncCall{work, done, userData});
+        const uint64_t id = PluginServerApi::get().runAsync(plugin, &runAsyncWork, &runAsyncDone, call.get());
         if (id == 0)
-            delete call;
+            return 0;
+        // the done callback owns the call from here
+        call.release();
         return id;
     }
 

@@ -1728,9 +1728,9 @@ namespace {
 
     JSValue playerGetInputInfo(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
         const EntityTarget target = entityOf(ctx, thisVal);
-        ScriptInputInfoRef *info = new ScriptInputInfoRef();
+        auto info = std::make_unique<ScriptInputInfoRef>();
         info->mHandle = (uint32_t) target.mRef->mId;
-        return target.mApi->makeInstance("InputInfo", info);
+        return target.mApi->makeInstance("InputInfo", std::move(info));
     }
 
     ServerPlayer *inputOwner(JSContext *ctx, JSValueConst thisVal) {
@@ -1926,10 +1926,10 @@ namespace {
 
     JSValue playerGetClientSystemInfo(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
         const EntityTarget target = entityOf(ctx, thisVal);
-        ScriptPlayerPart *part = new ScriptPlayerPart();
+        auto part = std::make_unique<ScriptPlayerPart>();
         part->mHandle = (uint32_t) target.mRef->mId;
         part->mSlot = "clientSystemInfo";
-        return target.mApi->makeInstance("ClientSystemInfo", part);
+        return target.mApi->makeInstance("ClientSystemInfo", std::move(part));
     }
 
     ServerPlayer *clientInfoOwner(JSContext *ctx, JSValueConst thisVal) {
@@ -2087,9 +2087,9 @@ namespace {
     }
 
     JSValue makeNamed(ScriptApi *api, const char *className, const std::string &name) {
-        ScriptNamedRef *ref = new ScriptNamedRef();
+        auto ref = std::make_unique<ScriptNamedRef>();
         ref->mName = name;
-        return api->makeInstance(className, ref);
+        return api->makeInstance(className, std::move(ref));
     }
 
     std::vector<MobEffectId> knownEffects() {
@@ -2240,9 +2240,9 @@ namespace {
 
     JSValue makePlayerPart(JSContext *ctx, JSValueConst thisVal, const char *className) {
         const EntityTarget target = entityOf(ctx, thisVal);
-        ScriptPlayerPart *part = new ScriptPlayerPart();
+        auto part = std::make_unique<ScriptPlayerPart>();
         part->mHandle = (uint32_t) target.mRef->mId;
-        return target.mApi->makeInstance(className, part);
+        return target.mApi->makeInstance(className, std::move(part));
     }
 
     JSValue playerGetOnScreenDisplay(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
@@ -2801,9 +2801,9 @@ namespace {
     }
 
     JSValue splineConstructor(JSContext *ctx, JSValueConst, int, JSValueConst *, bool linear) {
-        auto *spline = new ScriptSplineRef();
+        auto spline = std::make_unique<ScriptSplineRef>();
         spline->mLinear = linear;
-        return ScriptApi::fromContext(ctx)->makeInstance(linear ? "LinearSpline" : "CatmullRomSpline", spline);
+        return ScriptApi::fromContext(ctx)->makeInstance(linear ? "LinearSpline" : "CatmullRomSpline", std::move(spline));
     }
 
     JSValue catmullRomConstructor(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
@@ -3082,14 +3082,14 @@ std::string ScriptApi::effectTypeId(MobEffectId id) {
 }
 
 JSValue ScriptApi::makeEffect(Actor &actor, MobEffectId id) {
-    ScriptEffectRef *ref = new ScriptEffectRef();
+    auto ref = std::make_unique<ScriptEffectRef>();
     JSValue entity = makeEntity(actor);
     const ScriptEntityRef *entityRef = native<ScriptEntityRef>(entity);
     if (entityRef != nullptr)
         ref->mEntity = *entityRef;
     JS_FreeValue(mContext, entity);
     ref->mEffectId = (int32_t) id;
-    return makeInstance("Effect", ref);
+    return makeInstance("Effect", std::move(ref));
 }
 
 std::string ScriptApi::damageCauseName(const ActorDamageSource &source) {
@@ -3135,9 +3135,9 @@ JSValue ScriptApi::makeDamageSource(const ActorDamageSource &source) {
 }
 
 JSValue ScriptApi::makeHealSource(const char *cause) {
-    ScriptNamedRef *ref = new ScriptNamedRef();
+    auto ref = std::make_unique<ScriptNamedRef>();
     ref->mName = cause;
-    return makeInstance("EntityHealSource", ref);
+    return makeInstance("EntityHealSource", std::move(ref));
 }
 
 namespace {

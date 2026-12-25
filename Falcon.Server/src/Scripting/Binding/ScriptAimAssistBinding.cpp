@@ -175,12 +175,10 @@ namespace {
     }
 
     JSValue categorySettingsConstructor(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
-        ScriptAimAssistCategorySettingsRef *ref = new ScriptAimAssistCategorySettingsRef();
-        if (argc < 1 || !readString(ctx, argv[0], ref->mIdentifier)) {
-            delete ref;
+        auto ref = std::make_unique<ScriptAimAssistCategorySettingsRef>();
+        if (argc < 1 || !readString(ctx, argv[0], ref->mIdentifier))
             return typeError(ctx);
-        }
-        return ScriptApi::fromContext(ctx)->makeInstance("AimAssistCategorySettings", ref);
+        return ScriptApi::fromContext(ctx)->makeInstance("AimAssistCategorySettings", std::move(ref));
     }
 
     JSValue categorySettingsGetIdentifier(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
@@ -241,12 +239,10 @@ namespace {
     }
 
     JSValue presetSettingsConstructor(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
-        ScriptAimAssistPresetSettingsRef *ref = new ScriptAimAssistPresetSettingsRef();
-        if (argc < 1 || !readString(ctx, argv[0], ref->mIdentifier)) {
-            delete ref;
+        auto ref = std::make_unique<ScriptAimAssistPresetSettingsRef>();
+        if (argc < 1 || !readString(ctx, argv[0], ref->mIdentifier))
             return typeError(ctx);
-        }
-        return ScriptApi::fromContext(ctx)->makeInstance("AimAssistPresetSettings", ref);
+        return ScriptApi::fromContext(ctx)->makeInstance("AimAssistPresetSettings", std::move(ref));
     }
 
     JSValue presetSettingsGetIdentifier(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
@@ -341,9 +337,9 @@ namespace {
     }
 
     JSValue makeHandle(JSContext *ctx, const char *className, const std::string &identifier) {
-        ScriptAimAssistRef *ref = new ScriptAimAssistRef();
+        auto ref = std::make_unique<ScriptAimAssistRef>();
         ref->mIdentifier = identifier;
-        return ScriptApi::fromContext(ctx)->makeInstance(className, ref);
+        return ScriptApi::fromContext(ctx)->makeInstance(className, std::move(ref));
     }
 
     JSValue handleGetIdentifier(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
@@ -516,7 +512,7 @@ namespace {
     }
 
     JSValue worldGetAimAssist(JSContext *ctx, JSValueConst, int, JSValueConst *) {
-        return ScriptApi::fromContext(ctx)->makeInstance("AimAssistRegistry", new ScriptRegistryRef());
+        return ScriptApi::fromContext(ctx)->makeInstance("AimAssistRegistry", std::make_unique<ScriptRegistryRef>());
     }
 
     // PlayerAimAssist
@@ -526,9 +522,9 @@ namespace {
         const ScriptEntityRef *ref = api->native<ScriptEntityRef>(thisVal);
         if (ref == nullptr)
             return typeError(ctx);
-        ScriptPlayerAimAssistRef *aimAssist = new ScriptPlayerAimAssistRef();
+        auto aimAssist = std::make_unique<ScriptPlayerAimAssistRef>();
         aimAssist->mEntity = *ref;
-        return api->makeInstance("PlayerAimAssist", aimAssist);
+        return api->makeInstance("PlayerAimAssist", std::move(aimAssist));
     }
 
     ServerPlayer *aimAssistOwner(JSContext *ctx, JSValueConst thisVal) {

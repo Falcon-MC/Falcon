@@ -1291,7 +1291,7 @@ namespace ScriptNetBinding {
             }
             JSValue headers = JS_NewArray(ctx);
             uint32_t index = 0;
-            ScriptNetBody *body = new ScriptNetBody();
+            auto body = std::make_unique<ScriptNetBody>();
             for (const auto &header: response.mHeaders) {
                 if (body->mContentType.empty() && iequals(header.first, "Content-Type"))
                     body->mContentType = header.second;
@@ -1304,7 +1304,7 @@ namespace ScriptNetBinding {
             body->mBytes = std::move(response.mBody);
             callHook(api, "httpDone",
                      {JS_NewUint32(ctx, done.mId), JS_NewInt32(ctx, response.mStatus), headers, text,
-                      api.makeOpaque(body)});
+                      api.makeOpaque(std::move(body))});
         }
 
         std::vector<uint32_t> finished;

@@ -481,9 +481,9 @@ namespace {
     }
 
     JSValue makeBiomeType(ScriptApi &api, const std::string &name) {
-        ScriptNamedRef *ref = new ScriptNamedRef();
+        auto ref = std::make_unique<ScriptNamedRef>();
         ref->mName = biomeTypeId(name);
-        return api.makeInstance("BiomeType", ref);
+        return api.makeInstance("BiomeType", std::move(ref));
     }
 
     std::vector<std::string> biomeTags(ScriptApi &api, const std::string &id) {
@@ -558,9 +558,9 @@ namespace {
     }
 
     JSValue makeDimensionType(ScriptApi &api, const std::string &id) {
-        ScriptNamedRef *ref = new ScriptNamedRef();
+        auto ref = std::make_unique<ScriptNamedRef>();
         ref->mName = id;
-        return api.makeInstance("DimensionType", ref);
+        return api.makeInstance("DimensionType", std::move(ref));
     }
 
     JSValue dimensionTypeGetTypeId(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {

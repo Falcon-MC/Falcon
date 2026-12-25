@@ -65,7 +65,7 @@ namespace {
     }
 
     JSValue molangConstructor(JSContext *ctx, JSValueConst, int, JSValueConst *) {
-        return ScriptApi::fromContext(ctx)->makeInstance("MolangVariableMap", new ScriptMolangMap());
+        return ScriptApi::fromContext(ctx)->makeInstance("MolangVariableMap", std::make_unique<ScriptMolangMap>());
     }
 
     JSValue molangSetFloat(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {

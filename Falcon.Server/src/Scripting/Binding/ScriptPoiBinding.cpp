@@ -50,17 +50,17 @@ namespace {
     }
 
     JSValue makeType(ScriptApi &api, uint16_t id) {
-        ScriptPoiType *type = new ScriptPoiType();
+        auto type = std::make_unique<ScriptPoiType>();
         type->mId = id;
-        return api.makeInstance("PoiBlockType", type);
+        return api.makeInstance("PoiBlockType", std::move(type));
     }
 
     JSValue makePoiInstance(ScriptApi &api, const PoiManager::Entry &entry) {
-        ScriptPoiInstance *instance = new ScriptPoiInstance();
+        auto instance = std::make_unique<ScriptPoiInstance>();
         instance->mPosition = entry.mPosition;
         instance->mType = entry.mType;
         instance->mTickets = entry.mTickets;
-        return api.makeInstance("PoiBlockInstance", instance);
+        return api.makeInstance("PoiBlockInstance", std::move(instance));
     }
 
     JSValue blockPosition(JSContext *ctx, const Vector3i &position) {
@@ -246,21 +246,21 @@ namespace {
     JSValue managerGetBlocks(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
         ScriptApi *api = apiOf(ctx);
         const ScriptPoiDimension *dimension = api->native<ScriptPoiDimension>(thisVal);
-        ScriptPoiDimension *blocks = new ScriptPoiDimension();
+        auto blocks = std::make_unique<ScriptPoiDimension>();
         if (dimension != nullptr) {
             blocks->mWorldId = dimension->mWorldId;
             blocks->mDimension = dimension->mDimension;
         }
-        return api->makeInstance("PoiBlockManager", blocks);
+        return api->makeInstance("PoiBlockManager", std::move(blocks));
     }
 
     JSValue dimensionGetPoiManager(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
         ScriptApi *api = apiOf(ctx);
         const Level &level = api->levelOf(thisVal);
-        ScriptPoiDimension *manager = new ScriptPoiDimension();
+        auto manager = std::make_unique<ScriptPoiDimension>();
         manager->mWorldId = level.getWorldId();
         manager->mDimension = level.getDimensionType();
-        return api->makeInstance("PoiManager", manager);
+        return api->makeInstance("PoiManager", std::move(manager));
     }
 
     JSValue blocksList(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv, bool inRange) {

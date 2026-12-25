@@ -1039,10 +1039,10 @@ void ScriptEngine::onCustomBlockNamedTick(Level &level, const Vector3i &position
             continue;
 
         _arm();
-        ScriptNamedTickEvent *data = new ScriptNamedTickEvent();
+        auto data = std::make_unique<ScriptNamedTickEvent>();
         data->mNamespace = eventNamespace;
         data->mEventName = eventName;
-        JSValue event = api->makeInstance("BlockComponentNamedTickEvent", data);
+        JSValue event = api->makeInstance("BlockComponentNamedTickEvent", std::move(data));
         api->fillBlockEvent(event, level, position);
         api->fireComponents(true, uses, "onNamedTick", event);
         JS_FreeValue(api->context(), event);
@@ -1063,9 +1063,9 @@ void ScriptEngine::onCustomBlockNeighborChanged(Level &level, const Vector3i &po
             continue;
 
         _arm();
-        ScriptNeighborChangedEvent *data = new ScriptNeighborChangedEvent();
+        auto data = std::make_unique<ScriptNeighborChangedEvent>();
         data->mChanges = changes;
-        JSValue event = api->makeInstance("BlockComponentNeighborChangedAfterEvent", data);
+        JSValue event = api->makeInstance("BlockComponentNeighborChangedAfterEvent", std::move(data));
         api->fillBlockEvent(event, level, position);
         api->fireComponents(true, uses, "onNeighborChanged", event);
         JS_FreeValue(api->context(), event);

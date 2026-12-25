@@ -111,9 +111,9 @@ namespace {
             return typeError(ctx);
         if (!ref->mState->mHasDuration)
             return JS_UNDEFINED;
-        ScriptSoundRef *info = new ScriptSoundRef();
+        auto info = std::make_unique<ScriptSoundRef>();
         info->mState = ref->mState;
-        return api->makeInstance("SoundDurationInfo", info);
+        return api->makeInstance("SoundDurationInfo", std::move(info));
     }
 
     JSValue soundStop(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
@@ -362,9 +362,9 @@ namespace {
         JSValue result = JS_NewArray(ctx);
         uint32_t index = 0;
         for (const ScriptSoundDefinition *definition: api->host().getScriptEngine().sounds().definitions(filter)) {
-            ScriptSoundDefinitionRef *ref = new ScriptSoundDefinitionRef();
+            auto ref = std::make_unique<ScriptSoundDefinitionRef>();
             ref->mEventId = definition->mEventId;
-            JS_SetPropertyUint32(ctx, result, index++, api->makeInstance("SoundDefinition", ref));
+            JS_SetPropertyUint32(ctx, result, index++, api->makeInstance("SoundDefinition", std::move(ref)));
         }
         return result;
     }
@@ -490,9 +490,9 @@ JSValue ScriptApi::playSound(Level &level, ServerPlayer *recipient, const std::s
         mTrackedSounds.push_back(state);
     }
 
-    ScriptSoundRef *ref = new ScriptSoundRef();
+    auto ref = std::make_unique<ScriptSoundRef>();
     ref->mState = std::move(state);
-    return makeInstance("SoundInstance", ref);
+    return makeInstance("SoundInstance", std::move(ref));
 }
 
 // finite sounds with a duration complete once every loop played; endless ones stop once scripts drop them
@@ -633,9 +633,9 @@ JSValue ScriptApi::playMusicInstance(ServerPlayer *recipient, const std::string 
         mTrackedSounds.push_back(state);
     }
 
-    ScriptSoundRef *ref = new ScriptSoundRef();
+    auto ref = std::make_unique<ScriptSoundRef>();
     ref->mState = std::move(state);
-    return makeInstance("SoundInstance", ref);
+    return makeInstance("SoundInstance", std::move(ref));
 }
 
 void ScriptApi::_bindSounds() {
@@ -666,7 +666,7 @@ void ScriptApi::_bindSounds() {
 
     JSValue registry = defineClass("SoundDefinitionRegistry");
     method(registry, "SoundDefinitionRegistry", "getDefinitions", registryGetDefinitions, 1);
-    mSoundDefinitionRegistry = makeInstance("SoundDefinitionRegistry", new ScriptRegistryRef());
+    mSoundDefinitionRegistry = makeInstance("SoundDefinitionRegistry", std::make_unique<ScriptRegistryRef>());
     property(prototypeOf("World"), "World", "soundDefinitionRegistry", worldGetSoundDefinitionRegistry);
 
     for (const char *owner: {"World", "Player"}) {

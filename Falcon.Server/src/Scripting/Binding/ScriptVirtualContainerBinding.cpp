@@ -94,11 +94,11 @@ namespace {
             return outOfBounds(*api, "title length", (double) title.size(), 0,
                                (double) VirtualContainer::MAX_TITLE_LENGTH);
 
-        ScriptContainerRef *ref = new ScriptContainerRef();
+        auto ref = std::make_unique<ScriptContainerRef>();
         ref->mKind = ScriptContainerRef::Kind::Virtual;
         ref->mIsContainer = true;
         ref->mVirtual = std::make_shared<VirtualContainer>(size, title, api);
-        return api->makeInstance("VirtualContainer", ref);
+        return api->makeInstance("VirtualContainer", std::move(ref));
     }
 
     JSValue containerGetTitle(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
@@ -172,11 +172,11 @@ JSValue ScriptApi::virtualContainerObject(const std::shared_ptr<VirtualContainer
     const auto found = mVirtualContainerObjects.find(container.get());
     if (found != mVirtualContainerObjects.end())
         return JS_DupValue(mContext, found->second);
-    ScriptContainerRef *ref = new ScriptContainerRef();
+    auto ref = std::make_unique<ScriptContainerRef>();
     ref->mKind = ScriptContainerRef::Kind::Virtual;
     ref->mIsContainer = true;
     ref->mVirtual = container;
-    return makeInstance("VirtualContainer", ref);
+    return makeInstance("VirtualContainer", std::move(ref));
 }
 
 void ScriptApi::rememberVirtualContainer(const VirtualContainer *container, JSValueConst object) {
@@ -221,7 +221,7 @@ void ScriptApi::_bindVirtualContainers() {
 
     JSValue manager = defineClass("VirtualContainerManager");
     method(manager, "VirtualContainerManager", "create", managerCreate, 1);
-    mVirtualContainerManager = makeInstance("VirtualContainerManager", new ScriptNative());
+    mVirtualContainerManager = makeInstance("VirtualContainerManager", std::make_unique<ScriptNative>());
     property(prototypeOf("World"), "World", "virtualContainerManager", worldGetVirtualContainerManager);
 
     JSValue container = defineClass("VirtualContainer");

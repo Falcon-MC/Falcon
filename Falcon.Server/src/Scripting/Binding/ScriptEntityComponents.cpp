@@ -427,12 +427,12 @@ namespace {
         uint32_t index = 0;
         for (const std::shared_ptr<ScriptRecordRef> &child:
              record == nullptr ? std::vector<std::shared_ptr<ScriptRecordRef>>() : record->mChildren)
-            JS_SetPropertyUint32(ctx, array, index++, api->makeInstance("FeedItemEffect", new ScriptRecordRef(*child)));
+            JS_SetPropertyUint32(ctx, array, index++, api->makeInstance("FeedItemEffect", std::make_unique<ScriptRecordRef>(*child)));
         return array;
     }
 
-    ScriptRecordRef *recordOf(const json::Value &object, const char *const *numbers, const char *const *strings) {
-        ScriptRecordRef *record = new ScriptRecordRef();
+    auto recordOf(const json::Value &object, const char *const *numbers, const char *const *strings) {
+        auto record = std::make_unique<ScriptRecordRef>();
         for (; *numbers != nullptr; ++numbers) {
             const json::Value *value = object.get(*numbers);
             if (value != nullptr && value->isNumber())
@@ -468,14 +468,14 @@ namespace {
         for (const json::Value *seat: list) {
             if (!seat->isObject())
                 continue;
-            ScriptRecordRef *record = recordOf(*seat, NUMBERS, STRINGS);
+            auto record = recordOf(*seat, NUMBERS, STRINGS);
             record->mNumbers["lock_rider_rotation"] = numberField(*seat, "lock_rider_rotation", 181.0);
             const json::Value *position = seat->get("position");
             if (position != nullptr && position->isArray() && position->mArray.size() >= 3) {
                 for (int axis = 0; axis < 3; ++axis)
                     record->mVector[axis] = (float) position->mArray[axis]->number(0.0);
             }
-            JS_SetPropertyUint32(ctx, array, index++, target.mApi->makeInstance("Seat", record));
+            JS_SetPropertyUint32(ctx, array, index++, target.mApi->makeInstance("Seat", std::move(record)));
         }
         return array;
     }
@@ -496,7 +496,7 @@ namespace {
         for (const std::unique_ptr<json::Value> &item: items->mArray) {
             if (!item->isObject())
                 continue;
-            ScriptRecordRef *record = recordOf(*item, NUMBERS, STRINGS);
+            auto record = recordOf(*item, NUMBERS, STRINGS);
             const json::Value *effects = item->get("effects");
             if (effects != nullptr && effects->isArray()) {
                 for (const std::unique_ptr<json::Value> &effect: effects->mArray) {
@@ -504,7 +504,7 @@ namespace {
                         record->mChildren.emplace_back(recordOf(*effect, EFFECT_NUMBERS, EFFECT_STRINGS));
                 }
             }
-            JS_SetPropertyUint32(ctx, array, index++, target.mApi->makeInstance("FeedItem", record));
+            JS_SetPropertyUint32(ctx, array, index++, target.mApi->makeInstance("FeedItem", std::move(record)));
         }
         return array;
     }
@@ -529,9 +529,9 @@ namespace {
         static const char *const STRINGS[] = {"item", "result_item", nullptr};
         uint32_t index = 0;
         for (const json::Value *item: list) {
-            ScriptRecordRef *record = nullptr;
+            std::unique_ptr<ScriptRecordRef> record;
             if (item->isString()) {
-                record = new ScriptRecordRef();
+                record = std::make_unique<ScriptRecordRef>();
                 record->mStrings["item"] = item->mString;
                 record->mNumbers["growth"] = MobActor::DEFAULT_FEED_GROWTH;
             } else if (item->isObject()) {
@@ -540,7 +540,7 @@ namespace {
             } else {
                 continue;
             }
-            JS_SetPropertyUint32(ctx, array, index++, target.mApi->makeInstance("EntityDefinitionFeedItem", record));
+            JS_SetPropertyUint32(ctx, array, index++, target.mApi->makeInstance("EntityDefinitionFeedItem", std::move(record)));
         }
         return array;
     }
@@ -552,9 +552,9 @@ namespace {
             return JS_EXCEPTION;
         const json::Value *growUp = fieldOf(target, "grow_up");
         const json::Value *event = growUp == nullptr ? nullptr : growUp->get("event");
-        ScriptNamedRef *ref = new ScriptNamedRef();
+        auto ref = std::make_unique<ScriptNamedRef>();
         ref->mName = event != nullptr && event->isString() ? event->mString : std::string();
-        return target.mApi->makeInstance("Trigger", ref);
+        return target.mApi->makeInstance("Trigger", std::move(ref));
     }
 
     JSValue tameableGetTameItems(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
@@ -1204,10 +1204,10 @@ JSValue ScriptApi::makeEntityComponent(Actor &actor, const ScriptEntityRef &ref,
     if (component == nullptr || !mSurface.has(component->mClass) || !hasComponent(actor, *component))
         return JS_UNDEFINED;
 
-    ScriptEntityPart *part = new ScriptEntityPart();
+    auto part = std::make_unique<ScriptEntityPart>();
     part->mEntity = ref;
     part->mComponentId = id;
-    return makeInstance(component->mClass, part);
+    return makeInstance(component->mClass, std::move(part));
 }
 
 std::vector<std::string> ScriptApi::entityComponentIds(Actor &actor) {

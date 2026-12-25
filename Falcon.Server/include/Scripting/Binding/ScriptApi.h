@@ -24,6 +24,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 
@@ -168,7 +169,20 @@ public:
     }
 
     // an instance of an official class; owns data
-    JSValue makeInstance(const std::string &className, ScriptNative *data);
+    template <typename T>
+    JSValue makeInstance(const std::string &className, std::unique_ptr<T> data) {
+        static_assert(std::is_base_of_v<ScriptNative, T>, "makeInstance owns a ScriptNative subclass");
+        JSValue prototype = prototypeOf(className);
+        if (JS_IsUndefined(prototype))
+            prototype = defineClass(className);
+
+        JSValue object = JS_NewObjectProtoClass(mContext, prototype, mNativeClassId);
+        data->mHandleCounts = mHandleCounts;
+        data->mHandleCount = &(*mHandleCounts)[className];
+        ++*data->mHandleCount;
+        JS_SetOpaque(object, data.release());
+        return object;
+    }
 
     // the params JSON of the custom component the block binds where it stands
     std::optional<std::string> customBlockComponent(Level &level, const Vector3i &position, const std::string &id);
@@ -516,7 +530,13 @@ public:
     bool emitPacketSend(const char *packetId, const std::vector<ServerPlayer *> &recipients);
 
     // an object of no official class holding data for the natives
-    JSValue makeOpaque(ScriptNative *data);
+    template <typename T>
+    JSValue makeOpaque(std::unique_ptr<T> data) {
+        static_assert(std::is_base_of_v<ScriptNative, T>, "makeOpaque owns a ScriptNative subclass");
+        JSValue object = JS_NewObjectClass(mContext, (int) mNativeClassId);
+        JS_SetOpaque(object, data.release());
+        return object;
+    }
 
     // { classes, make } of the error bootstrap
     JSValue errors() const {
