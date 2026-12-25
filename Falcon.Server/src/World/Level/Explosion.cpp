@@ -861,12 +861,21 @@ void Explosion::_finishApart() {
 }
 
 bool Explosion::explodeB() {
-    _damageEntities();
-    _destroyBlocks();
-    _ignite();
-    _playEffects();
-    Actor *source = mSourceActor == nullptr ? nullptr : mOwner.getEntity(mSourceActor->getUniqueId());
-    mLevel.postGameEvent(GameEvents::EXPLODE, mSource, source);
+    {
+        // the sky light of a column is worked out once, not once per block dug out of it
+        struct SkyLightScope {
+            Level &mLevel;
+            explicit SkyLightScope(Level &level) : mLevel(level) { mLevel.beginSkyLightBatch(); }
+            ~SkyLightScope() { mLevel.endSkyLightBatch(); }
+        } skyLight(mLevel);
+
+        _damageEntities();
+        _destroyBlocks();
+        _ignite();
+        _playEffects();
+        Actor *source = mSourceActor == nullptr ? nullptr : mOwner.getEntity(mSourceActor->getUniqueId());
+        mLevel.postGameEvent(GameEvents::EXPLODE, mSource, source);
+    }
     mOwner.getScriptEngine().onExplosion(mLevel, mSourceActor, mDestroyed);
     return true;
 }
