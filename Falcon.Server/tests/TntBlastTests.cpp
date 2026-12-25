@@ -191,9 +191,12 @@ namespace {
         level.setBlockState(lit.x, lit.y, lit.z, BlockState("minecraft:tnt"));
         level.setBlockState(lit.x, lit.y + 1, lit.z, lever);
         level.setActiveColumns({BlockTickingQueue::column(lit.x >> 4, lit.z >> 4)});
+        // only a level that knows its server tells a block its neighbour is gone: a server not started leaves it unset
+        level.setOwner(&owner);
         TntBlock::prime(owner, level, lit, 1000);
         require(level.getBlockState(lit.x, lit.y, lit.z).mName == "minecraft:air", "the lit tnt stayed a block");
         level.tickBlockUpdates();
+        level.setOwner(nullptr);
         level.setActiveColumns({});
         require(level.getBlockState(lit.x, lit.y + 1, lit.z).mName == "minecraft:air", "a lever hangs from lit tnt");
 
