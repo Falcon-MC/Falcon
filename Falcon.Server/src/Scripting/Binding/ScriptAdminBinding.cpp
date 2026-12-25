@@ -562,8 +562,7 @@ namespace {
             return JS_TRUE;
         if (player->isOp())
             return JS_FALSE;
-        api.host().getOpList().addOp(player->getName(), player->getXuid());
-        api.host().setPlayerOp(*player, true);
+        api.host().recordPlayerOpLevel(*player, CommandPermission::GameDirectors);
         return JS_TRUE;
     }
 
@@ -572,9 +571,7 @@ namespace {
         ServerPlayer *player = argc < 1 ? nullptr : api.resolvePlayer(argv[0]);
         if (player == nullptr)
             return JS_UNDEFINED;
-        if (!player->getXuid().empty())
-            api.host().getOpList().removeOp(player->getName(), player->getXuid());
-        api.host().setPlayerOp(*player, false);
+        api.host().recordPlayerOpLevel(*player, CommandPermission::Any);
         return JS_UNDEFINED;
     }
 
@@ -659,9 +656,9 @@ namespace {
             ServerPlayer &player = entry.second;
             if (!player.isSpawned())
                 continue;
-            const bool op = host.getOpList().isOp(player.getXuid());
-            if (op != player.isOp())
-                host.setPlayerOp(player, op);
+            const CommandPermission level = host.resolveOpLevel(player);
+            if (level != player.getOpLevel())
+                host.setPlayerOpLevel(player, level);
         }
         return JS_UNDEFINED;
     }

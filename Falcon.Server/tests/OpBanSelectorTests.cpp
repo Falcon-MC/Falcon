@@ -5,6 +5,7 @@
 #include "Server/Commands/DeopCommand.h"
 #include "Server/Commands/OpCommand.h"
 #include "Server/OpList.h"
+#include "Server/PropertiesSettings.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Level.h"
@@ -101,6 +102,51 @@ namespace {
         owner.getOpList().removeOp("Steve", "1000");
     }
 
+    // a name in the list only makes an operator of the account that comes with it
+    void namesGoToTheirAccount(ServerNetworkHandler &owner) {
+        ServerPlayer *player = owner.getPlayerByExactName("Steve");
+        require(player != nullptr, "Steve left");
+
+        owner.getOpList().addOp("Steve");
+        player->setXuid("");
+        require(owner.resolveOpLevel(*player) == CommandPermission::Any, "a name nobody verified made an operator");
+        player->setXuid("1000");
+        require(owner.resolveOpLevel(*player) == CommandPermission::GameDirectors, "a listed name did nothing");
+        player->setXuid("3000");
+        require(owner.resolveOpLevel(*player) == CommandPermission::Any, "a second account took the same line");
+        owner.getOpList().removeOp("Steve");
+        player->setXuid("1000");
+    }
+
+    // without online-mode a name is all the server knows: op keeps it, unless an account holds it
+    void namesAreEnoughWithoutOnlineMode() {
+        ServerNetworkHandler owner("Op names", "", 1);
+        PropertiesSettings settings;
+        settings.setProperty("online-mode", "false");
+        owner.setProperties(settings);
+
+        const NetworkIdentifier id("names", 1);
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 1).first->second;
+        player.setName("Bob");
+        player.moveToLevel(owner.getWorlds().getDefault().getLevel(DimensionType::Overworld));
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+
+        OpCommand op(owner);
+        DeopCommand deop(owner);
+        run(op, {"Bob"});
+        require(OpList(ServerPaths::file("ops.txt")).getNameLevel("Bob") == CommandPermission::GameDirectors,
+                "op did not write a player without an account");
+        require(owner.resolveOpLevel(player) == CommandPermission::GameDirectors, "the operator is lost on rejoining");
+        run(deop, {"Bob"});
+        require(owner.resolveOpLevel(player) == CommandPermission::Any, "deop left the name in the list");
+
+        owner.getOpList().addOp("Bob", "1001");
+        require(owner.resolveOpLevel(player) == CommandPermission::Any, "a name took the rank of an account");
+        run(op, {"Bob"});
+        run(deop, {"Bob"});
+        require(owner.getOpList().isOp("1001"), "a player without an account changed the rank of one");
+    }
+
     // the client is offered a selector for deop, not only the names in the op list
     void deopAdvertisesASelector(ServerNetworkHandler &owner) {
         DeopCommand deop(owner);
@@ -150,10 +196,14 @@ int main() {
     try {
         std::filesystem::create_directories(directory);
         ServerPaths::setRoot(directory);
-        ServerNetworkHandler owner("Op selectors", "", 1);
-        selectorsNamePlayers(owner);
-        deopAdvertisesASelector(owner);
-        banSelectorBansEveryone(owner);
+        {
+            ServerNetworkHandler owner("Op selectors", "", 1);
+            selectorsNamePlayers(owner);
+            namesGoToTheirAccount(owner);
+            deopAdvertisesASelector(owner);
+            banSelectorBansEveryone(owner);
+        }
+        namesAreEnoughWithoutOnlineMode();
         std::cout << "op and ban selector checks passed\n";
     } catch (const std::exception &error) {
         std::cout << error.what() << '\n';

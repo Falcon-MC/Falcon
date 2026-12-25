@@ -96,6 +96,44 @@ namespace {
         require(!reloaded.isOp("1001"), "revoking a renamed account left its rank active");
     }
 
+    // the setup wizard and a line typed by hand only know a name: the first verified account that has it takes it
+    void operatorNamesWaitForTheirAccount(const std::filesystem::path &directory) {
+        const std::string path = (directory / "ops.txt").string();
+        {
+            std::ofstream file(path);
+            file << "Steve\nHost\t\thost\n";
+        }
+
+        OpList ops(path);
+        ops.addOp("Alex");
+        OpList reloaded(path);
+        require(reloaded.getNameLevel("ALEX") == CommandPermission::GameDirectors, "a name alone was not kept");
+        require(reloaded.getNameLevel("Host") == CommandPermission::Host, "a name alone lost its rank");
+
+        reloaded.bindXuid("Steve", "");
+        require(reloaded.getNameLevel("Steve") == CommandPermission::GameDirectors,
+                "a player without an account took the line");
+        reloaded.bindXuid("Steve", "1001");
+        reloaded.bindXuid("Steve", "2002");
+        reloaded.bindXuid("Nobody", "3003");
+        OpList bound(path);
+        require(bound.isOp("1001") && !bound.isOp("2002") && !bound.isOp("3003"),
+                "the line did not go to the first account that came with its name");
+        require(bound.getNameLevel("Steve") == CommandPermission::Any, "the name still opens the line of an account");
+
+        // one line for an account, whatever its name was
+        bound.addOp("Renamed", "1001", CommandPermission::Admin);
+        require(bound.getLevel("1001") == CommandPermission::Admin && bound.getNames().size() == 3,
+                "a renamed account kept its old line");
+
+        bound.removeOp("Renamed", "");
+        require(bound.isOp("1001"), "a player without an account revoked one");
+        bound.removeOp("Alex", "4004");
+        require(bound.getNameLevel("Alex") == CommandPermission::Any, "the line of a name alone was not removed");
+        bound.removeOp("Renamed");
+        require(!bound.isOp("1001"), "revoking a name left its account an operator");
+    }
+
     void operatorsCarryTheirRank(const std::filesystem::path &directory) {
         const std::string path = (directory / "ops.txt").string();
         {
@@ -234,6 +272,7 @@ int main() {
         transportIdentityMatchesLoginKey();
         rakNetEndpointIsPartOfSessionIdentity();
         operatorsFollowTheAccount(directory);
+        operatorNamesWaitForTheirAccount(directory);
         operatorsCarryTheirRank(directory);
         bansFollowTheAccount(directory);
         playerNamesNeverLeaveTheDirectory(directory);

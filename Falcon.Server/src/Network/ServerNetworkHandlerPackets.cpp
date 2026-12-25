@@ -428,11 +428,7 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const RequestPerm
     const bool op = packet.mPermissions == PlayerPermission::Operator;
     if (op == target->isOp())
         return;
-    if (op)
-        mOps.addOp(target->getName(), target->getXuid());
-    else if (!target->getXuid().empty())
-        mOps.removeOp(target->getName(), target->getXuid());
-    setPlayerOp(*target, op);
+    recordPlayerOpLevel(*target, op ? CommandPermission::GameDirectors : CommandPermission::Any);
 }
 
 void ServerNetworkHandler::handle(const NetworkIdentifier &id, const BookEditPacket &packet) {

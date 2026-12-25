@@ -2539,6 +2539,26 @@ void ServerNetworkHandler::setPlayerOpLevel(ServerPlayer &player, CommandPermiss
         player.sendTranslation("commands.deop.success", {player.getName()});
 }
 
+void ServerNetworkHandler::recordPlayerOpLevel(ServerPlayer &player, CommandPermission level) {
+    // with online-mode on, a player without an account got in as an exception: their name is not proven
+    if (level == CommandPermission::Any)
+        mOps.removeOp(player.getName(), player.getXuid());
+    else if (!player.getXuid().empty() || !mProperties.getOnlineMode())
+        mOps.addOp(player.getName(), player.getXuid(), level);
+
+    setPlayerOpLevel(player, level);
+}
+
+CommandPermission ServerNetworkHandler::resolveOpLevel(const ServerPlayer &player) {
+    if (mProperties.getOnlineMode()) {
+        mOps.bindXuid(player.getName(), player.getXuid());
+        return mOps.getLevel(player.getXuid());
+    }
+
+    const CommandPermission level = mOps.getLevel(player.getXuid());
+    return level == CommandPermission::Any ? mOps.getNameLevel(player.getName()) : level;
+}
+
 void ServerNetworkHandler::queueConsoleCommand(const std::string &commandLine) {
     std::lock_guard<std::mutex> lock(mConsoleQueueMutex);
     mConsoleQueue.push(commandLine);

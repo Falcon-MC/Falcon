@@ -89,6 +89,21 @@ bool OpList::isOp(const std::string &xuid) const {
     return getLevel(xuid) != CommandPermission::Any;
 }
 
+CommandPermission OpList::getNameLevel(const std::string &name) const {
+    const auto found = mEntries.find(StringUtil::toLowerCase(name));
+    return found == mEntries.end() || !found->second.mXuid.empty() ? CommandPermission::Any : found->second.mLevel;
+}
+
+void OpList::bindXuid(const std::string &name, const std::string &xuid) {
+    if (xuid.empty())
+        return;
+
+    const std::string lowered = StringUtil::toLowerCase(name);
+    const auto found = mEntries.find(lowered);
+    if (found != mEntries.end() && found->second.mXuid.empty())
+        _record(lowered, {xuid, found->second.mLevel});
+}
+
 std::vector<std::string> OpList::getNames() const {
     std::vector<std::string> names;
     names.reserve(mEntries.size());
@@ -100,24 +115,37 @@ std::vector<std::string> OpList::getNames() const {
 }
 
 void OpList::addOp(const std::string &name, const std::string &xuid, CommandPermission level) {
-    if (xuid.empty())
-        return;
-
     const std::string lowered = StringUtil::toLowerCase(name);
     const auto found = mEntries.find(lowered);
-    if (found != mEntries.end() && found->second.mXuid == xuid && found->second.mLevel == level)
-        return;
+    if (found != mEntries.end()) {
+        const Entry &known = found->second;
+        if ((known.mXuid == xuid && known.mLevel == level) || (xuid.empty() && !known.mXuid.empty()))
+            return;
+    }
 
-    mEntries[lowered] = {xuid, level};
-    _save();
+    _record(lowered, {xuid, level});
+}
+
+void OpList::removeOp(const std::string &name) {
+    if (mEntries.erase(StringUtil::toLowerCase(name)) != 0)
+        _save();
 }
 
 void OpList::removeOp(const std::string &name, const std::string &xuid) {
     const std::string lowered = StringUtil::toLowerCase(name);
     if (std::erase_if(mEntries, [&](const auto &entry) {
-            return xuid.empty() ? entry.first == lowered : entry.second.mXuid == xuid;
+            return entry.second.mXuid.empty() ? entry.first == lowered : entry.second.mXuid == xuid;
         }) != 0)
         _save();
+}
+
+void OpList::_record(const std::string &name, const Entry &entry) {
+    // a renamed account keeps one line, or its old rank could win over the new one
+    if (!entry.mXuid.empty())
+        std::erase_if(mEntries, [&](const auto &other) { return other.second.mXuid == entry.mXuid; });
+
+    mEntries[name] = entry;
+    _save();
 }
 
 void OpList::_save() const {

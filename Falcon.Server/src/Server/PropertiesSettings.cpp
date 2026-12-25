@@ -72,7 +72,7 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
             {"max-players", "10", PropertyKind::Int, 1, UNBOUNDED, nullptr,
              "players connected at once, above it joins are refused"},
             {"online-mode", "true", PropertyKind::Bool, 0, 0, nullptr,
-             "on, players must authenticate with Xbox Live"},
+             "on, players must authenticate with Xbox Live; off, anyone can take any name, an operator's too"},
             {"network-encryption", "true", PropertyKind::Bool, 0, 0, nullptr,
              "on, the traffic of every client is encrypted after the login; off, only that of signed logins is"},
             {"allow-list", "false", PropertyKind::Bool, 0, 0, nullptr,
@@ -154,8 +154,8 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
             {"allow-unofficial-clients", "false", PropertyKind::Bool, 0, 0, nullptr,
              "off, a client that does not behave as the game does is refused or removed"},
             {"allow-lan-without-identity", "true", PropertyKind::Bool, 0, 0, nullptr,
-             "on, players of the local network may join without proving their identity: the game sends no proof from "
-             "the LAN worlds list"},
+             "on, connections from the local network may leave out the proof the game does not send from the LAN "
+             "worlds list; online-mode still checks who the player is"},
             {"emit-server-telemetry", "false", PropertyKind::Bool, 0, 0, nullptr,
              "on, the server reports its version, system, player count and check counts to the Falcon service"},
             {"check-version-updates", "true", PropertyKind::Bool, 0, 0, nullptr,

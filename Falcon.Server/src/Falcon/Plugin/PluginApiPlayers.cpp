@@ -223,14 +223,8 @@ namespace {
     }
 
     void playerSetOperator(FalconPlayer *target, int operator_) {
-        ServerPlayer *value = player(target);
-        const bool isOp = operator_ != 0;
-        // an empty xuid removes the entry by name
-        if (isOp)
-            owner().getOpList().addOp(value->getName(), value->getXuid());
-        else
-            owner().getOpList().removeOp(value->getName(), value->getXuid());
-        owner().setPlayerOp(*value, isOp);
+        owner().recordPlayerOpLevel(*player(target), operator_ != 0 ? CommandPermission::GameDirectors
+                                                                    : CommandPermission::Any);
     }
 }
 

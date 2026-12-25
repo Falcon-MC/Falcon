@@ -21,11 +21,8 @@ bool DeopCommand::execute(CommandOrigin &sender, const std::vector<std::string> 
             return false;
         }
         for (ServerPlayer *target: targets) {
-            const std::string name = target->getName();
-            if (!target->getXuid().empty())
-                mHandler.getOpList().removeOp(name, target->getXuid());
-            mHandler.setPlayerOp(*target, false);
-            sender.sendTranslation("commands.deop.success", {name});
+            mHandler.recordPlayerOpLevel(*target, CommandPermission::Any);
+            sender.sendTranslation("commands.deop.success", {target->getName()});
         }
         return true;
     }
@@ -33,10 +30,8 @@ bool DeopCommand::execute(CommandOrigin &sender, const std::vector<std::string> 
     ServerPlayer *target = mHandler.getPlayerByExactName(arguments[0]);
     if (target == nullptr)
         mHandler.getOpList().removeOp(arguments[0]);
-    else if (!target->getXuid().empty())
-        mHandler.getOpList().removeOp(target->getName(), target->getXuid());
-    if (target != nullptr)
-        mHandler.setPlayerOp(*target, false);
+    else
+        mHandler.recordPlayerOpLevel(*target, CommandPermission::Any);
 
     sender.sendTranslation("commands.deop.success", {arguments[0]});
     return true;
