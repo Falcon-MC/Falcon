@@ -16,6 +16,8 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "World/Level/Block/BlockNames.h"
+#include "Core/Event/EventBus.h"
+#include "Scripting/ScriptEngine.h"
 
 #include <map>
 #include <unordered_map>

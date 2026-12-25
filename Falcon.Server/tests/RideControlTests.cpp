@@ -10,6 +10,7 @@
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/Misc/CushionActor.h"
 #include "World/Level/World.h"
+#include "World/Level/WorldManager.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Server/ServerPaths.h"
 #include "Scripting/BehaviorPackManager.h"
@@ -33,8 +34,9 @@ namespace {
         ActorCategory getCategory() const override {
             return ActorCategory::Passive;
         }
+        // as every mob: the box of its definition, times its scale
         ActorSize getSize() const override {
-            return {1.0f, 1.0f};
+            return definitionSize({1.0f, 1.0f});
         }
         float getDefaultMaxHealth() const override {
             return 20.0f;
@@ -86,10 +88,6 @@ public:
 
     static bool holdsControlItem(const MobActor &mob, const ServerPlayer &player) {
         return RideControlSystem::_holdsControlItem(mob, player);
-    }
-
-    static void giveScale(MobActor &mob, float scale) {
-        mob.mBoxData->mScale = scale;
     }
 
     static const VehicleInputIntentComponent *staged(const MobActor &mob) {
@@ -275,7 +273,8 @@ namespace {
                     {"position":[0,1]},
                     {"position":[7,8,false], "min_rider_count":2, "max_rider_count":"invalid"}
                 ]
-            }}
+            }},
+            "big": {"minecraft:scale": {"value": 2}}
         })");
         const auto events = json::parse(R"({
             "test:joined":{"add":{"component_groups":["layout"]}},
@@ -297,7 +296,7 @@ namespace {
         near(mount.getSeatOffset(2, 2).x, 7.0f, "a malformed rider maximum did not use the rider count");
         near(mount.getSeatOffset(2, 2).z, 0.0f, "a malformed seat coordinate did not fall back to zero");
 
-        RideControlProbe::giveScale(mount, 2.0f);
+        mount.addComponentGroup("big");
         mount.setRotation(Vector3f(0.0f, 90.0f, 0.0f));
         RideSystem::syncPassengerPositions(owner, mount);
         near(one.getPosition().x, 12.0f, "live scale or yaw did not apply to the rider's X position");

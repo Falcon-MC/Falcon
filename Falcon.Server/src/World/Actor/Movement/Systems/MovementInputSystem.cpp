@@ -5,6 +5,7 @@
 #include "World/Inventory/PlayerInventory.h"
 #include "World/Item/EnchantmentData.h"
 #include "World/Item/ItemEnchantments.h"
+#include "World/Level/Level.h"
 
 #include <algorithm>
 #include <cmath>

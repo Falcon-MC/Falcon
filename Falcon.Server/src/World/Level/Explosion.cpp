@@ -24,6 +24,9 @@
 #include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Protocol/Types/ItemStack.h"
 #include "World/Level/Block/BlockNames.h"
+#include "Core/Event/EventBus.h"
+#include "Scripting/ScriptEngine.h"
+#include "Server/PropertiesSettings.h"
 
 #include <algorithm>
 #include <chrono>

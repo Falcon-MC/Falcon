@@ -5,10 +5,13 @@
 
 #include <chrono>
 #include "Network/ServerNetworkHandler.h"
+#include "Network/ServerNetworkHandlerState.h"
 #include "World/Level/Explosion.h"
 #include "World/Level/LevelSoundEventIds.h"
 #include "World/Level/Vibration/GameEvent.h"
 #include "World/Level/Block/Systems/DetectorSystem.h"
+#include "World/Actor/Misc/FallingBlock.h"
+#include "World/Actor/Misc/PrimedTntActor.h"
 
 #include "World/Actor/Definition/KnockbackRules.h"
 #include "World/Actor/ActorClassRegistry.h"

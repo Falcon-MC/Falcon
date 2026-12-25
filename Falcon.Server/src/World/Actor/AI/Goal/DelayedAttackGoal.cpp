@@ -4,6 +4,7 @@
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
+#include "World/Level/Level.h"
 
 #include <algorithm>
 

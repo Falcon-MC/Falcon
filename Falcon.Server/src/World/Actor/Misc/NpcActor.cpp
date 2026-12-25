@@ -6,6 +6,7 @@
 #include "World/Actor/ActorClassRegistry.h"
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
+#include "World/Actor/Player/ServerPlayer.h"
 
 FALCON_REGISTER_ACTOR(NpcActor, NpcActor::IDENTIFIER);
 

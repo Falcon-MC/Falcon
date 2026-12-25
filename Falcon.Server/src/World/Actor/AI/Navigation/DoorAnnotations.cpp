@@ -1,5 +1,6 @@
 #include "World/Actor/AI/Navigation/DoorAnnotations.h"
 
+#include "Core/Event/Event.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/LevelEventPacket.h"

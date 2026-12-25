@@ -2,6 +2,7 @@
 #include "Server/PropertiesSettings.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
+#include "World/Actor/ServerActor.h"
 #include "World/Actor/Spawn/NaturalSpawner.h"
 #include "World/Actor/Spawn/SpawnRules.h"
 #include "World/Actor/Spawn/StructureSpawnOverrides.h"
@@ -10,6 +11,7 @@
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
+#include "World/Level/WorldManager.h"
 
 #include <algorithm>
 #include <chrono>

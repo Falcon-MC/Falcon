@@ -1,7 +1,9 @@
 #include "Network/Handler/BookHandler.h"
 
+#include "Core/Event/EventBus.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/BookEditPacket.h"
+#include "World/Actor/Player/ServerPlayer.h"
 
 #include <algorithm>
 #include <string>

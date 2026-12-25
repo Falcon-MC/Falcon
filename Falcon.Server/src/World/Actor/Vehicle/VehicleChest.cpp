@@ -8,6 +8,7 @@
 #include "World/Level/Storage/Loot/LootItems.h"
 #include "World/Level/Storage/Loot/LootTable.h"
 #include "World/Level/Storage/Loot/LootTableRegistry.h"
+#include "World/Level/Level.h"
 #include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Core/Json/Json.h"

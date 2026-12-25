@@ -12,6 +12,7 @@
 #include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Protocol/Types/ItemDefinition.h"
 #include "Core/Math/VectorMath.h"
+#include "Core/Event/EventBus.h"
 
 #include <algorithm>
 #include <memory>

@@ -2,6 +2,7 @@
 
 #include "World/Actor/Player/ServerPlayer.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Server/BanList.h"
 
 BanCommand::BanCommand(ServerNetworkHandler &handler)
         : Command("ban", "commands.ban.description", "/ban <player> [reason]"), mHandler(handler) {}

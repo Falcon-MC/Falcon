@@ -6,6 +6,7 @@
 #include "Server/ServerPaths.h"
 #include "World/Actor/ActorAttributes.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Actor/Misc/ItemActor.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/Actor/ItemFrameBlockActor.h"
 #include "World/Level/Chunk/LevelChunk.h"

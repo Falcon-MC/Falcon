@@ -25,6 +25,7 @@
 #include "World/Level/WorldManager.h"
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "Scripting/VanillaTexts.h"
+#include "Scripting/ScriptEngine.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Network/Handler/NetworkHandler.h"
 

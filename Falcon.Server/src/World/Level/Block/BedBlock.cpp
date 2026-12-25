@@ -24,6 +24,7 @@
 #include "World/Level/Block/BlockNames.h"
 #include "Protocol/BlockStateHasher.h"
 #include "Protocol/Packets/LevelEventPacket.h"
+#include "Core/Event/EventBus.h"
 
 namespace {
     const char *HEAD_PIECE_BIT = "head_piece_bit";

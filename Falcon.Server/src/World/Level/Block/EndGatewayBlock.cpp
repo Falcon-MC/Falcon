@@ -1,6 +1,7 @@
 #include "World/Level/Block/EndGatewayBlock.h"
 
 #include "Network/ServerNetworkHandler.h"
+#include "World/Actor/Actor.h"
 #include "World/Level/Block/Actor/EndGatewayBlockActor.h"
 #include "World/Level/Block/BlockClassRegistry.h"
 #include "World/Level/Level.h"

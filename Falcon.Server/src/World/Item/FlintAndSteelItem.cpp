@@ -12,6 +12,7 @@ FALCON_REGISTER_ITEM_CUSTOM(
 #include "World/Item/FireStarterHelpers.h"
 #include "World/Level/Block/CandleBlock.h"
 #include "World/Level/Level.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Protocol/Types/StartGameTypes.h"

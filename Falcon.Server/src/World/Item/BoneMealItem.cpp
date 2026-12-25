@@ -27,6 +27,7 @@ FALCON_REGISTER_ITEM(BoneMealItem, 100);
 #include "Core/Math/VectorMath.h"
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/DispenseSource.h"
+#include "World/Actor/Player/ServerPlayer.h"
 
 #include <chrono>
 #include <cmath>

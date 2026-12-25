@@ -1,6 +1,9 @@
 #include "Server/Commands/OpCommand.h"
 
 #include "Network/ServerNetworkHandler.h"
+#include "Server/OpList.h"
+#include "Server/PropertiesSettings.h"
+#include "World/Actor/Player/ServerPlayer.h"
 
 #include <algorithm>
 

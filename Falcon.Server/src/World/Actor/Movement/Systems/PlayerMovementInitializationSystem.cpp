@@ -2,6 +2,7 @@
 #include "World/Actor/Movement/PlayerMovementContext.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Server/PropertiesSettings.h"
 
 using namespace MovementPhysics;
 

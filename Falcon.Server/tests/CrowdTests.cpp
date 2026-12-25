@@ -6,6 +6,7 @@
 #include "Protocol/Types/SerializedSkin.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Level.h"
+#include "World/Level/WorldManager.h"
 
 #include <functional>
 #include <memory>

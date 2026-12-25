@@ -21,6 +21,7 @@
 #include "World/Level/LevelGen/Biome/BiomeIds.h"
 #include "World/Level/Storage/Loot/LootFunction.h"
 #include "World/Level/World.h"
+#include "World/Level/WorldManager.h"
 #include "World/Village/Village.h"
 
 #include <algorithm>

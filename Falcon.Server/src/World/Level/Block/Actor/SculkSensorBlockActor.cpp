@@ -1,6 +1,7 @@
 #include "World/Level/Block/Actor/SculkSensorBlockActor.h"
 
 #include "Network/ServerNetworkHandler.h"
+#include "World/Actor/Actor.h"
 #include "World/Level/Block/Actor/BlockActorClassRegistry.h"
 #include "World/Level/Block/SculkSensorBlock.h"
 #include "World/Level/Level.h"

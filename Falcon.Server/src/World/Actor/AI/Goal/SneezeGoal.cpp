@@ -3,6 +3,7 @@
 #include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Level/Level.h"
 
 #include <algorithm>
 #include <random>

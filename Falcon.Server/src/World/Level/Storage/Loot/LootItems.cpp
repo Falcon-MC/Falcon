@@ -9,6 +9,7 @@
 #include "World/Inventory/Container.h"
 #include "World/Item/ItemData.h"
 #include "World/Level/Storage/Loot/LegacyItemMapper.h"
+#include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
 
 #include <cmath>

@@ -3,10 +3,16 @@
 #include "Core/Debug/BedrockLog.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/TransferPacket.h"
+#include "Resources/ResourcePackManager.h"
 #include "Scripting/Binding/ScriptApi.h"
+#include "Scripting/ScriptEngine.h"
 #include "Scripting/ScriptPackConfiguration.h"
+#include "Server/AllowList.h"
+#include "Server/OpList.h"
+#include "Server/PropertiesSettings.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Level/WorldManager.h"
 
 #include <cctype>
 #include <cmath>

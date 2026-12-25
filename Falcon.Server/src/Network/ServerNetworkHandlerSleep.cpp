@@ -1,4 +1,5 @@
 #include "Network/ServerNetworkHandler.h"
+#include "Network/ServerNetworkHandlerState.h"
 
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Movement/MovementConstants.h"

@@ -1,6 +1,7 @@
 #include "Server/Commands/PardonCommand.h"
 
 #include "Network/ServerNetworkHandler.h"
+#include "Server/BanList.h"
 
 PardonCommand::PardonCommand(ServerNetworkHandler &handler)
         : Command("pardon", "Removes a player from the ban list", "/pardon <player>", {"unban"}), mHandler(handler) {}

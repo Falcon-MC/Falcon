@@ -7,6 +7,7 @@
 #include "Protocol/Packets/StructureTemplateDataResponsePacket.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/RideSystem.h"
+#include "World/Actor/ServerActor.h"
 #include "World/Level/Block/Actor/StructureBlockActor.h"
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/VanillaBlocks.h"
@@ -46,6 +47,8 @@
 #include "World/Level/LevelGen/Structure/StructureTemplate.h"
 #include "World/Level/LevelGen/Structure/StructureTerrain.h"
 #include "World/Level/LevelGen/Structure/VillageStructure.h"
+#include "World/Level/WorldManager.h"
+#include "Scripting/ScriptEngine.h"
 
 #include <algorithm>
 #include <array>

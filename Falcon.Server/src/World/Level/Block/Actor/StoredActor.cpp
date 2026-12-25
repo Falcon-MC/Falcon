@@ -2,6 +2,7 @@
 
 #include "Network/ServerNetworkHandler.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Level/Level.h"
 
 ServerActor *StoredActor::restore(ServerNetworkHandler &owner, Level &level, const std::string &identifier,
                                   const Tag &saved, const Vector3f &position,

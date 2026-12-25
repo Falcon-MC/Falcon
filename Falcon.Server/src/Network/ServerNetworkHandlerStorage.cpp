@@ -1,4 +1,7 @@
 #include "Network/ServerNetworkHandler.h"
+#include "Network/ServerNetworkHandlerState.h"
+#include "World/Actor/Misc/FallingBlock.h"
+#include "World/Actor/Misc/PrimedTntActor.h"
 
 #include "World/Actor/ActorClassRegistry.h"
 #include "World/Actor/Misc/ItemActor.h"

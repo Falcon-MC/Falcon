@@ -1,6 +1,7 @@
 #include "Server/Commands/FunctionCommand.h"
 
 #include "Network/ServerNetworkHandler.h"
+#include "Server/Commands/CommandMap.h"
 #include "Server/Functions/FunctionManager.h"
 
 FunctionCommand::FunctionCommand(ServerNetworkHandler &handler)

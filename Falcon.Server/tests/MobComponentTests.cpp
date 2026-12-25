@@ -54,7 +54,9 @@
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
+#include "World/Level/WorldManager.h"
 #include "World/Level/Vibration/GameEvent.h"
+#include "Core/Event/EventBus.h"
 
 #include <entt/entity/handle.hpp>
 #include <entt/entity/registry.hpp>
@@ -1427,6 +1429,13 @@ namespace {
         require(!reloaded.hasComponentGroup("baby") && reloaded.hasComponentGroup("grown")
                         && reloaded.saveNbt().getInt("AgeTicks", -1) == 0,
                 "the active growth event missed its tick or failed to reset the saved age");
+        // a baby able to breed waits a whole cooldown once it is grown, 60 seconds by default
+        Tag grown = reloaded.saveNbt();
+        reloaded.onInteract(arena.mOwner, player);
+        require(grown.getInt("BreedCooldown", 0) == 1200 && !reloaded.isInLove(),
+                "a mob that just grew up did not wait before breeding");
+        grown.putInt("BreedCooldown", 0);
+        reloaded.loadNbt(grown);
 
         reloaded.addComponentGroup("gated");
         reloaded.onInteract(arena.mOwner, player);
@@ -1696,10 +1705,12 @@ namespace {
         cow.tickMovement(arena.mOwner);
         require(cow.getPosition().y < 110.0f, "a group giving gravity back did not make the entity fall");
 
+        // a fish has no gravity: what pulls it down out of the water is in its tick, before its travel
         MobActor &cod = arena.spawn("minecraft:cod", Vector3f(0.5f, 110.0f, 0.5f));
+        cod.removeBehaviors(arena.mOwner);
         cod.setMotion(Vector3f(0.0f, 0.0f, 0.0f));
         for (int tick = 0; tick < 5; ++tick)
-            cod.tickMovement(arena.mOwner);
+            cod.tick(arena.mOwner);
         require(cod.getPosition().y < 110.0f, "a fish out of the water floats in the air");
         EntityDefinitions::loadPacks({});
     }

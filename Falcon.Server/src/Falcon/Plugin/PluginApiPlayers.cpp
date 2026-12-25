@@ -8,6 +8,7 @@
 #include "Protocol/Codec/ProtocolCodec.h"
 #include "Protocol/Codec/ProtocolCodecRegistry.h"
 #include "World/Level/Level.h"
+#include "Server/OpList.h"
 
 #include <cctype>
 #include <cmath>

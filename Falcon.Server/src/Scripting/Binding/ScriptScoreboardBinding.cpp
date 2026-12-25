@@ -1,6 +1,7 @@
 #include "Scripting/Binding/ScriptApi.h"
 
 #include "Network/ServerNetworkHandler.h"
+#include "World/Actor/Actor.h"
 
 #include <climits>
 #include <cmath>

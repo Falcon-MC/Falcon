@@ -8,6 +8,7 @@
 #include "Server/Commands/CommandEnums.h"
 #include "Server/Commands/CommandMap.h"
 #include "Server/Commands/ScriptCommandOrigin.h"
+#include "Server/PropertiesSettings.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/VanillaActorTable.h"

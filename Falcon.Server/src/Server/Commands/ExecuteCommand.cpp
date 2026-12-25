@@ -12,6 +12,8 @@
 #include "Network/ServerNetworkHandler.h"
 #include "World/Actor/Movement/MovementConstants.h"
 #include "World/Level/Block/BlockNames.h"
+#include "World/Level/World.h"
+#include "World/Scores/Scoreboard.h"
 
 #include <algorithm>
 #include <climits>

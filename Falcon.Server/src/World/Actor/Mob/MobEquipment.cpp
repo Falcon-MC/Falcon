@@ -23,6 +23,7 @@
 #include "Protocol/Packets/MobArmorEquipmentPacket.h"
 #include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Protocol/Packets/MobEquipmentPacket.h"
+#include "Core/Event/EventBus.h"
 
 #include <algorithm>
 #include <random>

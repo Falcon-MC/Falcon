@@ -5,6 +5,7 @@
 #include "Network/Handler/LoginHandler.h"
 #include "Network/Handler/InventoryHandler.h"
 #include "Protocol/Packets/ItemStackRequestPacket.h"
+#include "Protocol/Packets/CraftingDataPacket.h"
 #include "Protocol/ProtocolInfo.h"
 #include "World/Level/Block/SmithingTableBlock.h"
 #include "World/Level/Block/VanillaBlocks.h"
@@ -12,6 +13,7 @@
 #include "World/Inventory/ItemStackRequestHandler.h"
 #include "World/Level/Level.h"
 #include "World/Level/WorldManager.h"
+#include "Scripting/ScriptEngine.h"
 
 #include <algorithm>
 #include <array>

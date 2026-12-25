@@ -1,4 +1,5 @@
 #include "Network/ServerNetworkHandler.h"
+#include "Network/ServerNetworkHandlerState.h"
 
 #include "Core/Debug/BedrockLog.h"
 #include "World/Level/Storage/AutoCompaction.h"

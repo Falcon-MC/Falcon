@@ -3,6 +3,7 @@
 #include "Server/ServerPaths.h"
 #include "World/Actor/ActorAttributes.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Actor/ServerActor.h"
 #include "World/Inventory/ItemStackNbt.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"

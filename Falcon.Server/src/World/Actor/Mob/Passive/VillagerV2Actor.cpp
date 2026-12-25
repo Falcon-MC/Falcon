@@ -1,6 +1,7 @@
 #include "World/Actor/Mob/Passive/VillagerV2Actor.h"
 
 #include "World/Actor/ActorClassRegistry.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "World/Item/Item.h"
 #include "World/Item/VanillaItems.h"
 #include "Network/ServerNetworkHandler.h"

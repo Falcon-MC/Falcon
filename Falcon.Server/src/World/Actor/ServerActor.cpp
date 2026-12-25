@@ -30,6 +30,8 @@
 #include "Protocol/Packets/ActorEventPacket.h"
 #include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Scripting/Content/CustomContentRegistry.h"
+#include "Scripting/ScriptEngine.h"
+#include "Core/Event/EventBus.h"
 
 #include <entt/entity/handle.hpp>
 #include <entt/entity/registry.hpp>

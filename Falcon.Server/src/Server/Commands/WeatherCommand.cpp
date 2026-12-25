@@ -1,6 +1,7 @@
 #include "Server/Commands/WeatherCommand.h"
 
 #include "World/Level/Level.h"
+#include "World/Level/World.h"
 #include "Network/ServerNetworkHandler.h"
 
 namespace {

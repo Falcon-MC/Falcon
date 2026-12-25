@@ -7,7 +7,9 @@
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/RideSystem.h"
+#include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Scripting/ScriptEngine.h"
 
 #include <algorithm>
 #include <cmath>

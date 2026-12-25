@@ -20,6 +20,7 @@
 #include "World/Level/LevelGen/Biome/BiomeIds.h"
 #include "World/Level/LightSystem.h"
 #include "World/Level/World.h"
+#include "World/Level/WorldManager.h"
 
 #include <algorithm>
 #include <chrono>

@@ -2,6 +2,7 @@
 #include "Server/Commands/CommandOrigin.h"
 #include "Server/Commands/FillCommand.h"
 #include "Server/Commands/SetBlockCommand.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/BlockState.h"
 #include "World/Level/Block/LiquidProperties.h"
 #include "World/Level/Block/VanillaBlocks.h"

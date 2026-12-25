@@ -5,11 +5,13 @@
 #include "Protocol/Packets/StructureBlockUpdatePacket.h"
 #include "Protocol/Packets/StructureTemplateDataRequestPacket.h"
 #include "Protocol/Packets/StructureTemplateDataResponsePacket.h"
+#include "Scripting/ScriptEngine.h"
 #include "Scripting/ScriptStructureRegistry.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/Actor/StructureBlockActor.h"
 #include "World/Level/Block/StructureBlock.h"
 #include "World/Level/Level.h"
+#include "World/Level/WorldManager.h"
 
 #include <algorithm>
 #include <array>
