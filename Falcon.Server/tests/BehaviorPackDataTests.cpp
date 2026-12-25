@@ -73,8 +73,10 @@ namespace {
         require(localization.translate("fr_FR", "pack.test.greeting", {}) == "pack.test.greeting",
                 "translations from an unloaded pack survived");
 
-        localization.registerSource(7, "en_US", "plugin.test.welcome=Welcome %1$s, this is %2$s\nplugin.test.spawn=the spawn\n");
-        localization.registerSource(7, "fr-FR", "plugin.test.welcome=%2$s: bienvenue %1$s\n");
+        const uint32_t source = localization.openSource();
+        localization.registerSource(source, "en_US",
+                                    "plugin.test.welcome=Welcome %1$s, this is %2$s\nplugin.test.spawn=the spawn\n");
+        localization.registerSource(source, "fr-FR", "plugin.test.welcome=%2$s: bienvenue %1$s\n");
         const auto french = localization.resolveLocale("fr_FR");
         const Translatable welcome = Translatable::server(
                 "plugin.test.welcome",
@@ -90,7 +92,7 @@ namespace {
         require(localization.clientParameters(joined, french)
                         == std::vector<std::string>{"%item.apple.name", "the spawn: bienvenue Alex"},
                 "a message the client translates was sent with the wrong parameters");
-        localization.unregisterSource(7);
+        localization.unregisterSource(source);
         require(localization.resolveTranslatable(welcome, french) == "plugin.test.welcome",
                 "the texts of a plugin survived it");
 

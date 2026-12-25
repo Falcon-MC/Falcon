@@ -29,10 +29,11 @@ public:
     // also loads languages/*.lang overrides from the server root (highest priority)
     void loadPackTexts(const std::vector<BehaviorPack> &packs);
 
-    // a plugin's own .lang texts, under a number of its choice: the same language again replaces the first one.
-    // Packs and the server's languages folder go before them, the smallest number before the others
-    void registerSource(uint32_t namespaceId, const std::string &locale, const std::string &content);
-    void unregisterSource(uint32_t namespaceId);
+    // a plugin's own .lang texts: it opens one source for them all, and the same language again replaces the first
+    // one. Packs and the server's languages folder go before them, the first source opened before the others
+    uint32_t openSource();
+    void registerSource(uint32_t source, const std::string &locale, const std::string &content);
+    void unregisterSource(uint32_t source);
 
     static void setServerLocale(const std::string &locale);
 
@@ -118,6 +119,7 @@ private:
     LocaleEntries mPackLanguages;
     LocaleEntries mDiskLanguages;
     std::map<uint32_t, LocaleEntries> mPluginSources;
+    uint32_t mOpenedSources = 0;
 
     static std::string sServerLocale;
 };

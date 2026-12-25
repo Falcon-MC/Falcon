@@ -116,12 +116,16 @@ void Localization::_mergeContent(LocaleEntries &target, const std::string &local
         entries.insert_or_assign(key, std::move(value));
 }
 
-void Localization::registerSource(const uint32_t namespaceId, const std::string &locale, const std::string &content) {
-    mPluginSources[namespaceId].insert_or_assign(normalizeLocale(locale), _parse(content));
+uint32_t Localization::openSource() {
+    return ++mOpenedSources;
 }
 
-void Localization::unregisterSource(const uint32_t namespaceId) {
-    mPluginSources.erase(namespaceId);
+void Localization::registerSource(const uint32_t source, const std::string &locale, const std::string &content) {
+    mPluginSources[source].insert_or_assign(normalizeLocale(locale), _parse(content));
+}
+
+void Localization::unregisterSource(const uint32_t source) {
+    mPluginSources.erase(source);
 }
 
 void Localization::setServerLocale(const std::string &locale) {
@@ -333,7 +337,7 @@ const std::string *Localization::_findText(const LocaleId id, const std::string_
                 return &text->second;
         }
 
-        for (const auto &[namespaceId, languages]: mPluginSources) {
+        for (const auto &[source, languages]: mPluginSources) {
             if (const auto plugin = languages.find(name); plugin != languages.end()) {
                 if (const auto text = plugin->second.find(key); text != plugin->second.end())
                     return &text->second;
