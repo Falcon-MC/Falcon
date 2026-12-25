@@ -18,6 +18,7 @@
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Chunk/SubChunk.h"
 #include "Network/Handler/BlockActionHandler.h"
+#include "Network/Handler/NetworkHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "World/Level/Particle/BlockExplodeParticle.h"
 #include "World/Level/Particle/ExplodeParticle.h"
@@ -861,12 +862,19 @@ void Explosion::_finishApart() {
 }
 
 bool Explosion::explodeB() {
+    // a crater costs one light pass per column and one network flush, not one per block; the
+    // script callback stays outside both: it answers with packets of its own
+    NetworkHandler &network = mOwner.getNetworkHandler();
+    network.cork();
+    mLevel.beginSkyLightBatch();
     _damageEntities();
     _destroyBlocks();
     _ignite();
     _playEffects();
     Actor *source = mSourceActor == nullptr ? nullptr : mOwner.getEntity(mSourceActor->getUniqueId());
     mLevel.postGameEvent(GameEvents::EXPLODE, mSource, source);
+    mLevel.endSkyLightBatch();
+    network.uncork();
     mOwner.getScriptEngine().onExplosion(mLevel, mSourceActor, mDestroyed);
     return true;
 }
