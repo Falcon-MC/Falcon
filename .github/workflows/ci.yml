@@ -252,11 +252,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ninja-build ccache zlib1g-dev libssl-dev
 
-      - name: Install Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 22
+      - name: Use the Java of the runner
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_25_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_25_X64/bin" >> "$GITHUB_PATH"
 
       # the linux build job's cache, read only: the four linux jobs compile the same objects, and one cache
       # per job filled the repository's 10 GB and evicted each other
