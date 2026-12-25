@@ -1,6 +1,7 @@
 #include "World/Level/Vibration/VibrationListener.h"
 
 #include "Core/Json/Json.h"
+#include "Core/Math/VectorMath.h"
 #include "Network/ServerNetworkHandler.h"
 #include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
@@ -185,8 +186,11 @@ void VibrationListener::handleGameEvent(Level &level, const GameEvent &event, co
 
     if (event.has(GameEvent::IGNORED_WHILE_SNEAKING) && context.mSource != nullptr) {
         const Actor *responsible = responsibleActor(level, *context.mSource);
-        if (responsible != nullptr && responsible->getFlags().get(ActorFlag::Sneaking))
+        if (responsible != nullptr && responsible->getFlags().get(ActorFlag::Sneaking)) {
+            mConfig.onSneakIgnored(level, *context.mSource,
+                                   VectorMath::distanceSquared(context.mPosition, _center()));
             return;
+        }
     }
 
     if (!event.has(GameEvent::IGNORES_DAMPER) && context.mSource != nullptr && isDamper(*context.mSource))

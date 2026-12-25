@@ -12,6 +12,7 @@
 #include "World/Actor/Mob/Component/MobShooter.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Actor/Movement/MovementConstants.h"
+#include "World/Actor/Player/PlayerAchievements.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/Projectile/ProjectileActor.h"
 #include "World/Level/Block/Block.h"
@@ -77,9 +78,7 @@ namespace {
     const int32_t SUMMON_PARTICLE_COUNT = 120;
 
     // the players in this box around the new wither get the achievement
-    const float ACHIEVEMENT_RANGE = 50.5f;
-    const float ACHIEVEMENT_RANGE_Z = 51.75f;
-    const int32_t SPAWN_THE_WITHER_ACHIEVEMENT = 62;
+    const Vector3f WITNESS_REACH(50.5f, 50.5f, 51.75f);
     // the low byte of the wither's actor type, as the boss killed event carries it
     const int32_t WITHER_ACTOR_TYPE = 52;
     // the hurt cooldown the game gives the wither at spawn and the skeletons it summons
@@ -1014,7 +1013,7 @@ bool WitherActor::trySummon(ServerNetworkHandler &owner, Level &level, const Vec
             level.setBlock(cellAt(match, row, column), air, true);
     }
 
-    wither->_awardSpawnAchievement(owner);
+    PlayerAchievements::awardAround(owner, level, wither->getPosition(), WITNESS_REACH, AchievementId::SpawnTheWither);
 
     std::mt19937 random(std::random_device{}());
     std::uniform_real_distribution<float> unit(0.0f, 1.0f);
@@ -1025,24 +1024,6 @@ bool WitherActor::trySummon(ServerNetworkHandler &owner, Level &level, const Vec
         owner.broadcastLevelEvent(level, PARTICLE_EVENT, Vector3f(x, y, z), SUMMON_PARTICLE);
     }
     return true;
-}
-
-void WitherActor::_awardSpawnAchievement(ServerNetworkHandler &owner) {
-    const Vector3f position = getPosition();
-    owner.forEachPlayerNear(position, ACHIEVEMENT_RANGE_Z, [&](ServerPlayer &player) {
-        const Vector3f other = aimPosition(player);
-        if (!player.isSpawned() || !player.sharesLevelWith(*this) || std::fabs(other.x - position.x) > ACHIEVEMENT_RANGE
-            || std::fabs(other.y - position.y) > ACHIEVEMENT_RANGE
-            || std::fabs(other.z - position.z) > ACHIEVEMENT_RANGE_Z)
-            return;
-
-        LegacyTelemetryEventPacket packet;
-        packet.mUniqueActorId = player.getUniqueId();
-        packet.mUsePlayerId = true;
-        packet.mEventData.mType = EventDataType::AchievementAwarded;
-        packet.mEventData.mAchievementId = SPAWN_THE_WITHER_ACHIEVEMENT;
-        owner.sendPacketTo(player.getNetworkIdentifier(), packet);
-    });
 }
 
 void WitherActor::_sendBossKilled(ServerNetworkHandler &owner) {

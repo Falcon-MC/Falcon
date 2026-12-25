@@ -1,6 +1,7 @@
 #include "World/Level/Block/BeehiveBlock.h"
 
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Player/PlayerAchievements.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/Actor/BeehiveBlockActor.h"
 #include "World/Level/Block/BlockClassRegistry.h"
@@ -95,6 +96,8 @@ bool BeehiveBlock::onInteract(ServerNetworkHandler &owner, ServerPlayer &player,
         if (!BucketItem::applyResult(owner, player, held, HONEY_BOTTLE))
             return false;
         owner.playLevelSound(level, LevelSoundEvent::BOTTLE_FILL, center);
+        if (isCalmedBySmoke(level, position))
+            PlayerAchievements::award(owner, player, AchievementId::BeeOurGuest);
     } else {
         return false;
     }

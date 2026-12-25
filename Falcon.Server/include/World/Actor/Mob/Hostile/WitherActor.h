@@ -184,8 +184,6 @@ private:
 
     void _clearBossBar(ServerNetworkHandler &owner);
 
-    void _awardSpawnAchievement(ServerNetworkHandler &owner);
-
     // the boss killed event, to every player who damaged it
     void _sendBossKilled(ServerNetworkHandler &owner);
 

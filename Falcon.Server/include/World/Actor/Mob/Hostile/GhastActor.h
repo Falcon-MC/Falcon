@@ -20,6 +20,8 @@ public:
         return {0.0f, 0.5f, 0.5f, 0.2f};
     }
 
+    void onDamageLanding(ServerNetworkHandler &owner, float amount, const ActorDamageSource &source) override;
+
     bool preventsSleep() const override {
         return false;
     }

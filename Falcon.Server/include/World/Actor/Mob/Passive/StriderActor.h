@@ -2,6 +2,8 @@
 
 #include "World/Actor/Mob/Passive/PassiveActor.h"
 
+#include <optional>
+
 class StriderActor : public PassiveActor {
 public:
     static constexpr const char *IDENTIFIER = "minecraft:strider";
@@ -13,6 +15,8 @@ public:
     }
 
     using PassiveActor::PassiveActor;
+
+    void tick(ServerNetworkHandler &owner) override;
 
     ActorSize getSize() const override {
         return definitionSize({0.9f, 1.7f});
@@ -31,4 +35,10 @@ public:
         physics.mStepHeight = STEP_HEIGHT;
         return physics;
     }
+
+private:
+    void _tickLavaRide(ServerNetworkHandler &owner);
+
+    // where its rider set out on the lava of the overworld
+    std::optional<Vector3f> mLavaRideStart;
 };

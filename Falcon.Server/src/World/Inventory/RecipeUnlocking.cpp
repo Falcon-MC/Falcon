@@ -3,6 +3,7 @@
 #include "Network/Handler/LoginHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/UnlockedRecipesPacket.h"
+#include "World/Actor/Player/PlayerAchievements.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/Systems/LiquidBlocksFetch.h"
 #include "World/Level/GameRules.h"
@@ -182,6 +183,9 @@ void RecipeUnlockSystem::tick(ServerNetworkHandler &owner, ServerPlayer &player)
         changed[slot] = seen.first != nullptr;
         anyChanged = true;
     }
+    // the one place that sees every change of the slots, whoever makes it
+    if (anyChanged)
+        PlayerAchievements::onInventoryChanged(owner, player);
 
     if (unlocks.mKnownUnlocked >= index.getUnlockable().size())
         return;

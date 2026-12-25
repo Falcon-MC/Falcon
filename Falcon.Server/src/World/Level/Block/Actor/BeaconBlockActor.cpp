@@ -4,6 +4,7 @@
 #include "Network/ServerNetworkHandler.h"
 #include "World/Actor/MobEffect.h"
 #include "World/Actor/Movement/MovementConstants.h"
+#include "World/Actor/Player/PlayerAchievements.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/BlockLightProperties.h"
 #include "World/Level/Block/BlockNames.h"
@@ -30,6 +31,8 @@ namespace {
 
     // how many effects each level gives: the secondary only at the top
     const int32_t EFFECT_COUNTS[BeaconBlockActor::MAX_LEVELS] = {1, 1, 1, 2};
+
+    const Vector3f WITNESS_REACH(10.0f, 7.0f, 10.0f);
 
     const float RANGES[BeaconBlockActor::MAX_LEVELS] = {20.0f, 30.0f, 40.0f, 50.0f};
 
@@ -181,8 +184,10 @@ void BeaconBlockActor::_update(ServerNetworkHandler &owner, Level &level) {
     const int32_t previous = mLevels;
     const bool complete = measurePyramid(level, mPosition, mLevels);
 
+    const Vector3f corner((float) mPosition.x, (float) mPosition.y, (float) mPosition.z);
+    if (previous < MAX_LEVELS && mLevels == MAX_LEVELS)
+        PlayerAchievements::awardAround(owner, level, corner, WITNESS_REACH, AchievementId::Beaconator);
     if ((previous > 0) != (mLevels > 0)) {
-        const Vector3f corner((float) mPosition.x, (float) mPosition.y, (float) mPosition.z);
         owner.playLevelSound(level, mLevels > 0 ? "beacon.activate" : "beacon.deactivate", corner);
     }
 

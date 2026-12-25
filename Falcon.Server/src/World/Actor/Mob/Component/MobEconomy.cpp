@@ -8,6 +8,7 @@
 #include "World/Level/Level.h"
 #include "World/Level/Storage/Loot/LootItems.h"
 #include "World/Actor/MobEffect.h"
+#include "World/Actor/Player/PlayerAchievements.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/UpdateTradePacket.h"
@@ -382,6 +383,9 @@ void MobEconomy::onTrade(ServerNetworkHandler &owner, MobActor &mob, int32_t off
 
     MerchantOffer &offer = mOffers->mOffers[(size_t) offerIndex];
     offer.mUses += crafts;
+    ServerPlayer *trader = findTradingPlayer(owner);
+    if (trader != nullptr && offer.mBuyA.mCount < offer.mBuyCountA)
+        PlayerAchievements::award(owner, *trader, AchievementId::BuyLowSellHigh);
 
     Level &level = owner.getLevelFor(mob);
     const bool withPlayer = _isTrading(owner, mob);

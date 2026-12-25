@@ -31,6 +31,8 @@ public:
     void onSignalReceive(Level &level, const Vector3i &position, const GameEvent &event, Actor *source, float distance,
                          uint32_t range, Actor *projectileOwner) override;
 
+    void onSneakIgnored(Level &level, Actor &sneaker, float distanceSquared) override;
+
     bool requiresAdjacentChunksToBeTicking() const override {
         return true;
     }

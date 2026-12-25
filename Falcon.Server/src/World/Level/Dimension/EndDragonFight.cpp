@@ -5,6 +5,8 @@
 #include "World/Actor/Misc/EndCrystalActor.h"
 #include "World/Actor/Mob/Hostile/EnderDragon.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
+#include "World/Actor/Player/PlayerAchievements.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/Actor/EndGatewayBlockActor.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Dimension/EndGatewayExit.h"
@@ -845,6 +847,10 @@ void EndDragonFight::_finishRespawn(ServerNetworkHandler &owner, Level &level) {
     mDragonKilled = false;
     _initializeDragon(owner, level);
     _resetSpikeCrystals(owner, level);
+    for (auto &entry: owner.getPlayers()) {
+        if (entry.second.isIn(level))
+            PlayerAchievements::award(owner, entry.second, AchievementId::TheEndAgain);
+    }
 
     for (const int64_t uniqueId: mRespawnCrystals) {
         EndCrystalActor *crystal = dynamic_cast<EndCrystalActor *>(owner.getActor(uniqueId));

@@ -28,6 +28,13 @@ public:
     virtual void onSignalReceive(Level &level, const Vector3i &position, const GameEvent &event, Actor *source,
                                  float distance, uint32_t range, Actor *projectileOwner) = 0;
 
+    // a sneaking actor made it: the listener hears nothing
+    virtual void onSneakIgnored(Level &level, Actor &sneaker, float distanceSquared) {
+        (void) level;
+        (void) sneaker;
+        (void) distanceSquared;
+    }
+
     // the signal waits at the listener until the 3x3 chunks around it tick
     virtual bool requiresAdjacentChunksToBeTicking() const {
         return false;

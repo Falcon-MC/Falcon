@@ -8,6 +8,7 @@
 #include "World/Actor/MobEffect.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Actor/Movement/MovementConstants.h"
+#include "World/Actor/Player/PlayerAchievements.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/BlockMaterial.h"
 #include "World/Level/Block/BlockNames.h"
@@ -168,8 +169,12 @@ void ConduitBlockActor::_update(ServerNetworkHandler &owner, Level &level) {
     mHunting = frameBlocks >= HUNTING_FRAME;
     if (frameBlocks >= ACTIVE_FRAME) {
         mActive = true;
-        if (!wasActive)
+        if (!wasActive) {
+            const float reach = (float) mEffectRange;
             owner.playLevelSound(level, "conduit.activate", corner);
+            PlayerAchievements::awardAround(owner, level, corner, Vector3f(reach, reach, reach),
+                                            AchievementId::Moskstraumen);
+        }
         _applyEffects(owner, level);
         _attack(owner, level);
     }

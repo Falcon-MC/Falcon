@@ -8,6 +8,7 @@
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/Vehicle/BoatActor.h"
 #include "World/Actor/Vehicle/MinecartActor.h"
+#include "World/Actor/Player/PlayerAchievements.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/Block.h"
 #include "World/Level/Block/FrostedIceBlock.h"
@@ -372,6 +373,9 @@ bool MovementHandler::tickFluidEffects(ServerNetworkHandler &owner, ServerPlayer
     const bool fireResistance = player.hasEffect(MobEffectId::FireResistance);
     if (contact.lava || fireContact.fire)
         ignitePlayer(owner, player, contact.lava ? contact.lavaBlock : fireContact.fireBlock);
+
+    if (contact.lava && fireResistance)
+        PlayerAchievements::award(owner, player, AchievementId::StayinFrosty);
 
     if (!creative && !fireResistance) {
         if (contact.lava)

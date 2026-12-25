@@ -2,6 +2,9 @@
 
 #include "Network/ServerNetworkHandler.h"
 #include "World/Actor/Actor.h"
+#include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Player/PlayerAchievements.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/Actor/BlockActorClassRegistry.h"
 #include "World/Level/Level.h"
 #include "World/Level/Particle/GenericLevelEventParticle.h"
@@ -54,6 +57,10 @@ void SculkCatalystBlockActor::handleGameEvent(Level &level, const GameEvent &eve
         mSpreader.addCursors(Vector3i((int32_t) std::floor(feet.x), (int32_t) std::floor(feet.y),
                                       (int32_t) std::floor(feet.z)),
                              experience);
+        const MobActor *mob = dynamic_cast<const MobActor *>(dead);
+        ServerPlayer *killer = mob == nullptr ? nullptr : MobActor::findPlayer(*owner, mob->getLastHurtBy());
+        if (killer != nullptr)
+            PlayerAchievements::award(*owner, *killer, AchievementId::ItSpreads);
     }
     bloom(level);
     dead->setHandledBySculkCatalyst();

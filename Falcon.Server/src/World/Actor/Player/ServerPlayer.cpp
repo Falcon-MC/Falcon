@@ -1344,6 +1344,7 @@ Tag ServerPlayer::saveNbt(const std::string &levelName) const {
     data.put("DynamicProperties", serializeDynamicProperties(mDynamicPropertiesComponent->mValues));
     saveTags(data);
     getRecipeUnlocks().save(data);
+    mAchievements.save(data);
     FogStack::save(mFog->mStack, data);
 
     return data;
@@ -1367,6 +1368,7 @@ void ServerPlayer::loadNbt(const Tag &data, const PacketCodecContext &context) {
 
     loadTags(data);
     getRecipeUnlocks().load(data);
+    mAchievements.load(data);
     mWardenTracker->mTracker.load(data);
     FogStack::load(mFog->mStack, data);
 

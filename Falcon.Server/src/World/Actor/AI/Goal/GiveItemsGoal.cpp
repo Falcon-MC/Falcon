@@ -6,6 +6,7 @@
 #include "World/Actor/Definition/EntityEvents.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Mob/Passive/AllayActor.h"
+#include "World/Actor/Player/PlayerAchievements.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Level.h"
 
@@ -14,6 +15,7 @@
 
 namespace {
     constexpr int32_t UPDATE_TICKS = 10;
+    constexpr const char *CAKE = "minecraft:cake";
 
     int firstOccupiedSlot(const MobEquipment &equipment) {
         for (int slot = 0; slot < equipment.getInventorySize(); ++slot) {
@@ -94,6 +96,9 @@ void GiveItemsGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
         mob.getEquipment().setInventoryItem(slot, std::move(items));
         return;
     }
+    ServerPlayer *friendly = mTargetNoteBlock ? mob.getOwner(owner) : nullptr;
+    if (friendly != nullptr && items.mDefinition != nullptr && items.mDefinition->getIdentifier() == CAKE)
+        PlayerAchievements::award(owner, *friendly, AchievementId::BirthdaySong);
     mob.playDefinitionSound(owner, mSound);
     EntityEvents::fireTriggers(owner, mob, mOnThrow.get(), recipient);
 }

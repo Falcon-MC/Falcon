@@ -6,6 +6,7 @@
 #include "World/Level/Block/Actor/FurnaceBlockActor.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/Systems/RedstoneSystem.h"
+#include "World/Actor/Player/PlayerAchievements.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/ServerActor.h"
 #include "Scripting/ScriptEngine.h"
@@ -601,6 +602,15 @@ namespace {
         return furnaceItemsEqual(left, right);
     }
 
+    // everyone with the furnace open as the kelp block catches
+    void awardKelpFuel(ServerNetworkHandler &owner, const Level &level, const Vector3i &position) {
+        for (auto &entry: owner.getPlayers()) {
+            const InventoryManager &manager = entry.second.getInventoryManager();
+            if (manager.isFurnaceOpen() && manager.getFurnacePosition() == position && entry.second.isIn(level))
+                PlayerAchievements::award(owner, entry.second, AchievementId::AlternativeFuel);
+        }
+    }
+
     bool tickFurnaceState(ServerNetworkHandler &owner, const Vector3i &position, FurnaceBlockActor &state) {
         Level *level = state.getLevel();
         if (level == nullptr || !FurnaceBlock::matches(level->getBlockState(position.x, position.y, position.z))) {
@@ -646,6 +656,8 @@ namespace {
             if (duration > 0 && fuel.mCount > 0) {
                 state.mBurnTime = duration;
                 state.mMaxBurnTime = duration;
+                if (fuel.mDefinition != nullptr && fuel.mDefinition->getIdentifier() == "minecraft:dried_kelp_block")
+                    awardKelpFuel(owner, *level, position);
                 --fuel.mCount;
                 if (fuel.mCount <= 0) {
                     if (fuel.mDefinition != nullptr && fuel.mDefinition->getIdentifier() == "minecraft:lava_bucket") {

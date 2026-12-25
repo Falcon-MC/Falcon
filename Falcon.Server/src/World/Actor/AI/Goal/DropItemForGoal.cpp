@@ -3,6 +3,8 @@
 #include "World/Actor/Definition/EntityEvents.h"
 #include "World/Actor/Definition/EntityFilter.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Mob/Passive/CatActor.h"
+#include "World/Actor/Player/PlayerAchievements.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/BlockData.h"
 #include "World/Level/Block/BlockNames.h"
@@ -209,4 +211,9 @@ void DropItemForGoal::_drop(ServerNetworkHandler &owner, MobActor &mob) {
     for (const ItemStack &stack: mob.rollLoot(owner, mOffer.mLootTable))
         owner.dropItem(level, mob.getPosition(), stack, ItemActorHandler::randomDropMotion(),
                        mOffer.mPickupDelayTicks);
+
+    // the morning gift of a cat
+    auto *receiver = dynamic_cast<ServerPlayer *>(actorByRuntimeId(owner, mReceiverId));
+    if (receiver != nullptr && dynamic_cast<const CatActor *>(&mob) != nullptr)
+        PlayerAchievements::award(owner, *receiver, AchievementId::WhereHaveYouBeen);
 }

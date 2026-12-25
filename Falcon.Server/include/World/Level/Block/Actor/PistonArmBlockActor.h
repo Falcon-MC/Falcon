@@ -57,6 +57,23 @@ public:
         return mFacing;
     }
 
+    // a piston that has not moved yet: the arm is drawn in
+    void rest(bool sticky, int facing) {
+        mSticky = sticky;
+        mFacing = facing;
+        mProgress = 0.0f;
+        mLastProgress = 0.0f;
+    }
+
+    // a plain piston facing it pushed it here
+    void setPushedByPiston(bool pushed) {
+        mPushedByPiston = pushed;
+    }
+
+    bool wasPushedByPiston() const {
+        return mPushedByPiston;
+    }
+
 private:
     std::vector<Vector3i> mAttachedBlocks;
     float mProgress = 1.0f;
@@ -67,4 +84,5 @@ private:
     bool mSticky = false;
     bool mExtending = false;
     bool mFinished = true;
+    bool mPushedByPiston = false;
 };

@@ -12,8 +12,10 @@
 #include "World/Actor/ActorDamageSource.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/KnockbackRules.h"
+#include "World/Actor/Mob/Hostile/WitchActor.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/MobEffect.h"
+#include "World/Actor/Player/PlayerAchievements.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/Projectile/ProjectileActor.h"
 #include "World/Actor/Projectile/ProjectileOnHit.h"
@@ -368,11 +370,18 @@ namespace {
             if (share > 0.0f)
                 reached.emplace_back(actor.getUniqueId(), share);
         });
+        const std::vector<PotionEffect> effects = getPotionEffects(potionId);
+        const bool poisons = std::any_of(effects.begin(), effects.end(),
+                                         [](const PotionEffect &effect) { return effect.mId == MobEffectId::Poison; });
+        auto *thrower = poisons ? dynamic_cast<ServerPlayer *>(owner.getEntity(projectile.getOwnerUniqueId()))
+                                : nullptr;
         for (const auto &[uniqueId, share]: reached) {
             Actor *actor = owner.getEntity(uniqueId);
             if (actor == nullptr)
                 continue;
             givePotion(owner, *actor, potionId, share, share);
+            if (thrower != nullptr && dynamic_cast<WitchActor *>(actor) != nullptr)
+                PlayerAchievements::award(owner, *thrower, AchievementId::TasteOfYourOwnMedicine);
             if (potionId == WATER_POTION && actor->hasKind<MobFlagComponent>())
                 static_cast<MobActor &>(*actor).onWaterSplashed(owner);
         }

@@ -41,6 +41,7 @@
 #include "Protocol/Types/AdventureSettingData.h"
 #include "Protocol/Types/SerializedSkin.h"
 #include "World/Actor/MobEffect.h"
+#include "World/Actor/Player/PlayerAchievements.h"
 #include "World/Actor/Player/PlayerAcknowledgements.h"
 #include "Server/Debug/DebugHud.h"
 #include "World/Actor/Player/PlayerBossBars.h"
@@ -909,6 +910,10 @@ public:
 
     const PlayerRecipeUnlocks &getRecipeUnlocks() const {
         return mUnlockedRecipes->mUnlocks;
+    }
+
+    PlayerAchievements &getAchievements() {
+        return mAchievements;
     }
 
     PlayerBossBars &getBossBars() {
@@ -1802,6 +1807,7 @@ private:
     float mDefinitionScale = 1.0f;
     PlayerRaidState mRaidState;
     PlayerBossBars mBossBars;
+    PlayerAchievements mAchievements;
     UnlockedRecipesServerComponent *mUnlockedRecipes = nullptr;
     bool mHiddenHudElements[HUD_ELEMENT_COUNT] = {};
     ClientInputLockComponent *mInputLock = nullptr;

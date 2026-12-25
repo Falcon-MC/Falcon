@@ -13,6 +13,7 @@
 #include "World/Actor/Definition/EntityFilter.h"
 #include "World/Actor/Mob/MobOffspring.h"
 #include "World/Actor/RideSystem.h"
+#include "World/Actor/Player/PlayerAchievements.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/Systems/CopperSystem.h"
 #include "World/Inventory/InventoryManager.h"
@@ -819,6 +820,7 @@ bool MobActor::_tryBucket(ServerNetworkHandler &owner, ServerPlayer &player, con
     }
     player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, inventory.getSelectedSlot());
     owner.playLevelSound(owner.getLevelFor(*this), MobBucket::FILL_SOUND, getPosition(), getIdentifier());
+    PlayerAchievements::onMobBucketed(owner, player, *this);
     _swingArm(owner, player);
     despawn();
     return true;
@@ -986,6 +988,7 @@ bool MobActor::_tryBribe(ServerNetworkHandler &owner, ServerPlayer &player, cons
     if (!getFlags().get(ActorFlag::Bribed)) {
         _entity().emplace<BribeableComponent>().mBribeTicks = BRIBE_TICKS;
         _setFlag(owner, ActorFlag::Bribed, true);
+        PlayerAchievements::award(owner, player, AchievementId::Echolocation);
     }
     return true;
 }

@@ -3,6 +3,9 @@
 #include "World/Actor/Definition/EntityEvents.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Mob/MobOffspring.h"
+#include "World/Actor/Mob/Passive/MuleActor.h"
+#include "World/Actor/Player/PlayerAchievements.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/BlockPlacementFilter.h"
 #include "World/Level/Block/BlockState.h"
 #include "World/Level/Level.h"
@@ -55,6 +58,11 @@ namespace {
         if (half >= SMALL_HALF_SIZE || partnerHalf >= SMALL_HALF_SIZE)
             return mob.boxDistanceTo(partner) <= LARGE_BREED_GAP;
         return std::sqrt(mob.distanceSquaredTo(partner)) - (half + partnerHalf) <= SMALL_BREED_GAP;
+    }
+
+    ServerPlayer *breederOf(ServerNetworkHandler &owner, const MobActor &mob, const MobActor &partner) {
+        auto *breeder = dynamic_cast<ServerPlayer *>(owner.getEntity(mob.getLoveCause()));
+        return breeder != nullptr ? breeder : dynamic_cast<ServerPlayer *>(owner.getEntity(partner.getLoveCause()));
     }
 
     bool hasEnvironment(Level &level, const Vector3f &position,
@@ -203,7 +211,10 @@ void BreedGoal::_breed(ServerNetworkHandler &owner, MobActor &mob, MobActor &par
     std::uniform_real_distribution<float> roll(0.0f, 1.0f);
     int32_t babies = 0;
     do {
-        MobOffspring::create(owner, mob, partner, babyType);
+        if (dynamic_cast<MuleActor *>(MobOffspring::create(owner, mob, partner, babyType)) != nullptr) {
+            if (ServerPlayer *breeder = breederOf(owner, mob, partner))
+                PlayerAchievements::award(owner, *breeder, AchievementId::ArtificialSelection);
+        }
         _dropExperience(owner, mob);
     } while (++babies < MAX_BABIES && roll(breedRandom()) < extraBabyChance);
 }

@@ -2,6 +2,8 @@
 
 #include "Network/ServerNetworkHandler.h"
 #include "World/Actor/Actor.h"
+#include "World/Actor/Player/PlayerAchievements.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/Actor/BlockActorClassRegistry.h"
 #include "World/Level/Block/SculkSensorBlock.h"
 #include "World/Level/Level.h"
@@ -14,6 +16,7 @@ FALCON_REGISTER_BLOCK_ACTOR(CalibratedSculkSensorBlockActor);
 
 namespace {
     const char *TAG_LISTENER = "VibrationListener";
+    const float SNEAK_DISTANCE = 2.5f;
 
     Vector3i blockOf(const Vector3f &position) {
         return Vector3i((int32_t) std::floor(position.x), (int32_t) std::floor(position.y),
@@ -65,6 +68,13 @@ bool SculkSensorBlockActor::shouldListen(Level &level, const GameEvent &event, c
 
     const BlockState *state = level.peekBlockPtr(mPosition.x, mPosition.y, mPosition.z);
     return state != nullptr && SculkSensorBlock::phaseOf(*state) == SculkSensorBlock::PHASE_INACTIVE;
+}
+
+void SculkSensorBlockActor::onSneakIgnored(Level &level, Actor &sneaker, float distanceSquared) {
+    auto *player = dynamic_cast<ServerPlayer *>(&sneaker);
+    ServerNetworkHandler *owner = level.getOwner();
+    if (player != nullptr && owner != nullptr && distanceSquared <= SNEAK_DISTANCE * SNEAK_DISTANCE)
+        PlayerAchievements::award(*owner, *player, AchievementId::SneakCloseToSculkSensor);
 }
 
 // 15 at the sensor, down to 1 at the edge of its range

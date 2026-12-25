@@ -2,6 +2,8 @@
 
 #include "World/Actor/Actor.h"
 #include "World/Actor/ActorFlags.h"
+#include "World/Actor/Player/PlayerAchievements.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/BlockClassRegistry.h"
 
 FALCON_REGISTER_BLOCK(ScaffoldingBlock, 370);
@@ -13,6 +15,7 @@ FALCON_REGISTER_BLOCK(ScaffoldingBlock, 370);
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/DecorationSupport.h"
 #include "World/Level/Level.h"
 #include "Network/Handler/BlockActionHandler.h"
+#include "Network/ServerNetworkHandler.h"
 
 using namespace PlacementHelpers;
 
@@ -79,6 +82,16 @@ void ScaffoldingBlock::onPlacing(ServerNetworkHandler &owner, Level &level, cons
     if (states.contains(BOTTOM))
         states.putByte(BOTTOM, showsBottom(belowOf(level, position), state.mName) ? 1 : 0);
     state = BlockState(state.mName, states);
+}
+
+void ScaffoldingBlock::onPlaced(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,
+                                const BlockState &state, const ItemStack &usedItem, int blockFace) const {
+    (void) state;
+    (void) usedItem;
+    (void) blockFace;
+
+    if (position.y == owner.getLevelFor(player).getMaxY())
+        PlayerAchievements::award(owner, player, AchievementId::TopOfTheWorld);
 }
 
 void ScaffoldingBlock::onNeighbourChanged(ServerNetworkHandler &owner, Level &level, const Vector3i &position,

@@ -3,6 +3,7 @@
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Movement/ActorCollisionSystem.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
+#include "World/Actor/Player/PlayerAchievements.h"
 #include "World/Level/Block/Actor/PistonArmBlockActor.h"
 #include "World/Level/Block/Block.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
@@ -316,6 +317,38 @@ bool PistonSystem::_checkState(ServerNetworkHandler &owner, Level &level, const 
     return false;
 }
 
+namespace {
+    const Vector3f INCEPTION_REACH(32.0f, 32.0f, 32.0f);
+
+    // a piston pushes a sticky one that faces it, then the sticky one pulls it back
+    void trackInception(ServerNetworkHandler &owner, Level &level, const Vector3i &position, const BlockState &piston,
+                        bool extending, const std::vector<Vector3i> &toMove) {
+        const bool sticky = PistonSystem::isSticky(piston.mName);
+        const int opposite = RedstoneFace::opposite(PistonSystem::getPistonFace(piston));
+        const PistonArmBlockActor *arm = level.getBlockActors().find<PistonArmBlockActor>(position);
+        for (const Vector3i &source: toMove) {
+            const BlockState moved = stateAt(level, source);
+            if (!PistonSystem::isPiston(moved.mName))
+                continue;
+
+            const bool facing = PistonSystem::getPistonFace(moved) == opposite;
+            if (PistonSystem::isSticky(moved.mName)) {
+                const bool pushedByPiston = !sticky && extending && facing;
+                auto *pushed = level.getBlockActors().find<PistonArmBlockActor>(source);
+                if (pushed == nullptr && pushedByPiston) {
+                    pushed = &level.getBlockActors().getOrCreate<PistonArmBlockActor>(source);
+                    pushed->rest(true, opposite);
+                }
+                if (pushed != nullptr)
+                    pushed->setPushedByPiston(pushedByPiston);
+            } else if (sticky && !extending && facing && arm != nullptr && arm->wasPushedByPiston()) {
+                const Vector3f center((float) source.x, (float) source.y, (float) source.z);
+                PlayerAchievements::awardAround(owner, level, center, INCEPTION_REACH, AchievementId::Inception);
+            }
+        }
+    }
+}
+
 bool PistonSystem::_doMove(ServerNetworkHandler &owner, Level &level, const Vector3i &position, const BlockState &state,
                            bool extending) {
     const int face = getPistonFace(state);
@@ -352,6 +385,8 @@ bool PistonSystem::_doMove(ServerNetworkHandler &owner, Level &level, const Vect
         const BlockState broken = level.getBlockState(destroyed.x, destroyed.y, destroyed.z);
         BlockActionHandler::destroyBlock(owner, level, destroyed, broken, true, ItemStack::air(), nullptr, &position);
     }
+
+    trackInception(owner, level, position, state, extending, toMove);
 
     // lifted out now (actors detached, container screens closed), placed when the arm animation ends in
     // tick(); the client draws them meanwhile from the arm's data

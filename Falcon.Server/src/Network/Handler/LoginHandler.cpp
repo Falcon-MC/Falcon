@@ -19,6 +19,7 @@
 #include "World/Actor/VanillaActorTable.h"
 #include "World/Actor/Player/FogStack.h"
 #include "World/Actor/Player/PlayerAbility.h"
+#include "World/Actor/Player/PlayerAchievements.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Item/CraftingRecipeTable.h"
@@ -790,7 +791,7 @@ void LoginHandler::sendStartGame(ServerNetworkHandler &owner, ServerPlayer &play
     startGame.mCommandsEnabled = owner.getProperties().getAllowCheats();
     // a world without commands keeps its achievements: the client then reports them to Xbox Live itself;
     // a world opened in creative hides them too
-    startGame.mAchievementsDisabled = owner.getProperties().getAllowCheats() || world.hasBeenLoadedInCreative();
+    startGame.mAchievementsDisabled = PlayerAchievements::areDisabled(owner, player);
     const auto *offer = player.getResourcePackOffer();
     startGame.mTexturePacksRequired = offer != nullptr ? offer->mRequired : owner.getProperties().getTexturePackRequired();
     startGame.mDefaultPlayerPermission = owner.getProperties().getDefaultPlayerPermissionLevel();

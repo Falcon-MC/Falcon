@@ -511,6 +511,11 @@ public:
         return mBreedableComponent->mLoveTicks > 0;
     }
 
+    // the unique id of the player who last fed it for love, -1 for none
+    int64_t getLoveCause() const {
+        return mBreedableComponent->mLoveCause;
+    }
+
     void finishBreeding(ServerNetworkHandler &owner);
 
     virtual int32_t getVariant() const;

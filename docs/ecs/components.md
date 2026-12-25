@@ -655,7 +655,7 @@ Nothing in Falcon yet:
   - `PlayerSaveSuspensionComponent`: flag: the saves of the player are held [N]. Not needed: nothing in Falcon holds them.
   - `ServerPlayerInteractComponent`: the interactions held until the movement of their tick is replayed [N]. Not needed: Falcon handles them as they come.
   - `ServerPlayerInventoryTransactionComponent`: the item transactions held until the movement of their tick is replayed [N]. Not needed: Falcon handles them as they come.
-  - `ShouldAwardWhoNeedsRocketsAchievementFlagComponent`: flag: thrown up by wind and not landed yet, for an achievement [N]. Not needed: Falcon awards no achievement.
+  - `ShouldAwardWhoNeedsRocketsAchievementFlagComponent`: flag: thrown up by wind and not landed yet, for an achievement [N]. Not needed: Falcon does not award that one.
   - `ShouldStopEmotingRequestComponent`: request: the local player stops its emote as it moves, telemetry included [C]. Not needed: client only.
   - `SkipPlayerTickSystemFlagComponent`: flag: the movement replay already ticked this player [N]. Not needed: one function ticks a player, once.
 

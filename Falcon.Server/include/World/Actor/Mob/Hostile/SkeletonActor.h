@@ -19,4 +19,6 @@ public:
     float getDefaultMaxHealth() const override {
         return 20.0f;
     }
+
+    void kill(ServerNetworkHandler &owner, ServerPlayer *source = nullptr, int32_t lootingLevel = 0) override;
 };

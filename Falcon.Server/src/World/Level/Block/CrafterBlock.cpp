@@ -3,6 +3,9 @@
 #include "World/Inventory/GridRecipes.h"
 
 #include "Network/ServerNetworkHandler.h"
+#include "World/Actor/Movement/ActorPushSystem.h"
+#include "World/Actor/Player/PlayerAchievements.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "World/Inventory/CraftingManager.h"
 #include "World/Item/CraftingRecipeTable.h"
@@ -16,6 +19,7 @@
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
 
+#include <algorithm>
 #include <vector>
 
 // before ContainerBlock, which matches the crafter too
@@ -42,6 +46,19 @@ namespace {
 
     const int FACE_OFFSETS[6][3] = {{0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {-1, 0, 0}, {1, 0, 0}};
     const int DOWN = 0;
+    // from the middle of the crafter to the sides of the box its witnesses touch
+    const float WITNESS_REACH = 8.5f;
+
+    void awardWitnesses(ServerNetworkHandler &owner, const Level &level, const Vector3i &position) {
+        const Vector3f center((float) position.x + 0.5f, (float) position.y + 0.5f, (float) position.z + 0.5f);
+        const AxisAlignedBB box(center.x - WITNESS_REACH, center.y - WITNESS_REACH, center.z - WITNESS_REACH,
+                                center.x + WITNESS_REACH, center.y + WITNESS_REACH, center.z + WITNESS_REACH);
+        owner.forEachPlayerNear(center, WITNESS_REACH + 1.0f, [&](ServerPlayer &player) {
+            if (!player.isCreative() && player.isIn(level)
+                && ActorPushSystem::boundingBoxOf(player).intersectsWith(box))
+                PlayerAchievements::award(owner, player, AchievementId::CraftersCraftingCrafters);
+        });
+    }
 
     // an unknown orientation reads as south_up, as the game clamps it to the last one
     int facingOf(const BlockState &state) {
@@ -163,6 +180,10 @@ void CrafterBlock::onScheduledUpdate(ServerNetworkHandler &owner, Level &level, 
         return;
     }
     CartographyRecipes::applyExpansion(expansion, mapsOf(owner.getWorldOf(level).getOverworld()));
+    if (std::any_of(results.begin(), results.end(), [](const ItemStack &result) {
+            return result.mDefinition != nullptr && matches(result.mDefinition->getIdentifier());
+        }))
+        awardWitnesses(owner, level, position);
 
     const int facing = facingOf(state);
     const Vector3i front(position.x + FACE_OFFSETS[facing][0], position.y + FACE_OFFSETS[facing][1],

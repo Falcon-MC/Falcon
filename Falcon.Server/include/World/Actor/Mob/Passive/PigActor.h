@@ -16,6 +16,8 @@ public:
         return 10.0f;
     }
 
+    void onDamageLanding(ServerNetworkHandler &owner, float amount, const ActorDamageSource &source) override;
+
     AABBRelativeSizeUpdateComponent getPointShares() const override {
         return ANIMAL_POINTS;
     }

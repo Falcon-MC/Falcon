@@ -4,6 +4,7 @@
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Movement/RideControlSystem.h"
 #include "World/Actor/Misc/ItemActor.h"
+#include "World/Actor/Player/PlayerAchievements.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "Core/Event/GameEvents.h"
 #include "World/Inventory/InventoryManager.h"
@@ -314,6 +315,7 @@ bool ServerNetworkHandler::_equipHeldArmor(ServerPlayer &player, const Item &ite
     InventoryHandler::sendHeldItem(*this, player);
 
     playLevelSound(getLevelFor(player), LevelSoundEvent::ARMOR_EQUIP_GENERIC, player.getPosition(), "minecraft:player");
+    PlayerAchievements::onArmorChanged(*this, player);
     EventSignal<PlayerArmorChangeAfterEvent> &armorChange = mEventBus.after().mPlayerArmorChange;
     if (armorChange.hasSubscribers()) {
         PlayerArmorChangeAfterEvent armorEvent(player, before);

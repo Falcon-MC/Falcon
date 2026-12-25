@@ -3,6 +3,7 @@
 #include "Core/Debug/BedrockLog.h"
 #include "Core/Event/EventBus.h"
 #include "World/Actor/ServerActor.h"
+#include "World/Actor/Player/PlayerAchievements.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Inventory/InventoryManager.h"
 #include "World/Actor/Mob/MobActor.h"
@@ -789,6 +790,7 @@ void InventoryHandler::handleItemStackRequest(ServerNetworkHandler &owner, const
     }
 
     player.getInventoryManager().storeFurnaceView(owner);
+    PlayerAchievements::onArmorChanged(owner, player);
     EventSignal<PlayerArmorChangeAfterEvent> &armorChange = owner.getEventBus().after().mPlayerArmorChange;
     if (armorChange.hasSubscribers()) {
         PlayerArmorChangeAfterEvent armorEvent(player, armorBefore);
