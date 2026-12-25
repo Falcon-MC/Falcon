@@ -428,7 +428,8 @@ void startServer(const ServerSettings &settings) {
                                                                                                          : "raknet",
                                              properties.getMaxPlayers());
 
-    VersionChecker::checkForUpdatesAsync();
+    if (properties.getCheckVersionUpdates())
+        VersionChecker::checkForUpdatesAsync();
 
     ServerNetworkHandler &networkHandler = host.getHandler();
     std::signal(SIGINT, requestShutdown);

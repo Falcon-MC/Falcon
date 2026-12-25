@@ -283,6 +283,11 @@ public:
         return getBool("emit-server-telemetry");
     }
 
+    // off, the server does not ask GitHub which Falcon release is the latest
+    bool getCheckVersionUpdates() const {
+        return getBool("check-version-updates");
+    }
+
     // off, a client that does not behave as the game does is refused or removed
     bool getAllowUnofficialClients() const {
         return getBool("allow-unofficial-clients");
