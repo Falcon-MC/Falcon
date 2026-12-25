@@ -47,6 +47,8 @@ jobs:
   compile:
     name: Compile ${{ matrix.shard }}
     runs-on: ${{ inputs.runner }}
+    # a share is only a head start: the jobs that follow compile what is missing, and fail if it does not compile
+    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
