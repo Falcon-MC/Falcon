@@ -1,0 +1,75 @@
+name: Prepare a build
+description: Installs the compiler, then restores the dependencies and the compiled objects the last dev build saved.
+
+inputs:
+  platform:
+    description: linux-x64, windows-x64 or macos-arm64
+    required: true
+
+outputs:
+  dependencies-key:
+    description: The name of the copy of the dependencies this commit needs
+    value: ${{ steps.key.outputs.dependencies }}
+  dependencies-hit:
+    description: true when that very copy was restored
+    value: ${{ steps.dependencies.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install Linux dependencies
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y ninja-build ccache zlib1g-dev libssl-dev
+
+    - name: Install macOS dependencies
+      if: runner.os == 'macOS'
+      shell: bash
+      run: brew install ninja ccache openssl@3
+
+    - name: Install MSYS2
+      if: runner.os == 'Windows'
+      uses: msys2/setup-msys2@v2
+      with:
+        msystem: MINGW64
+        update: false
+
+    - name: Cache the pinned MSYS2 packages
+      if: runner.os == 'Windows'
+      uses: actions/cache@v4
+      with:
+        path: .msys2-packages
+        key: msys2-toolchain-${{ hashFiles('.github/msys2/toolchain.txt') }}
+
+    - name: Install the pinned MSYS2 toolchain
+      if: runner.os == 'Windows'
+      shell: msys2 {0}
+      run: bash .github/msys2/install.sh .msys2-packages
+
+    - name: Name the copy of the dependencies
+      id: key
+      shell: bash
+      run: |
+        echo "dependencies=ci-deps-${{ inputs.platform }}-$(bash .github/scripts/dependencies-key.sh)" >> "$GITHUB_OUTPUT"
+        echo "CCACHE_DIR=${{ github.workspace }}/.ccache" >> "$GITHUB_ENV"
+        echo "BUILD_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+
+    # about 700 MB a platform: cloned and unpacked again in every job otherwise
+    - name: Restore the dependencies
+      id: dependencies
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          build/_deps/*-src
+          build/_deps/*-subbuild
+        key: ${{ steps.key.outputs.dependencies }}
+        restore-keys: ci-deps-${{ inputs.platform }}-
+
+    - name: Restore the compiled objects
+      uses: actions/cache/restore@v4
+      with:
+        path: .ccache
+        key: ci-ccache-${{ inputs.platform }}-${{ github.sha }}
+        restore-keys: ci-ccache-${{ inputs.platform }}-
