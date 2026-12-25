@@ -447,7 +447,7 @@ bool ScriptApi::runCustomCommand(const ScriptCustomCommand &command, CommandOrig
         return refuse("commands.generic.usage", {command.getUsage()});
 
     // CustomCommandOrigin: an entity or player, a command block, else the server
-    JSValue origin = makeInstance("CustomCommandOrigin", new ScriptNative());
+    JSValue origin = makeInstance("CustomCommandOrigin", std::make_unique<ScriptNative>());
     Actor *entity = sender.getEntity();
     Level *blockLevel = nullptr;
     Vector3i block;
@@ -514,7 +514,7 @@ JSValue ScriptApi::runCommand(Level &level, Actor *entity, const std::string &co
     const ScriptActorActions::CommandRun run = ScriptActorActions::runCommand(mHost, level, entity, commandLine);
     if (run.mError)
         return throwError("CommandError", run.mMessage);
-    JSValue result = makeInstance("CommandResult", new ScriptNative());
+    JSValue result = makeInstance("CommandResult", std::make_unique<ScriptNative>());
     JS_DefinePropertyValueStr(mContext, result, "successCount", JS_NewInt32(mContext, run.mSuccessCount),
                               JS_PROP_ENUMERABLE);
     return result;
@@ -579,7 +579,7 @@ void ScriptApi::_bindCommands() {
     JSValue registry = defineClass("CustomCommandRegistry");
     method(registry, "CustomCommandRegistry", "registerCommand", registryRegisterCommand, 2);
     method(registry, "CustomCommandRegistry", "registerEnum", registryRegisterEnum, 2);
-    mCommandRegistry = makeInstance("CustomCommandRegistry", new ScriptRegistryRef());
+    mCommandRegistry = makeInstance("CustomCommandRegistry", std::make_unique<ScriptRegistryRef>());
     if (mSurface.has("CustomCommandOrigin"))
         defineClass("CustomCommandOrigin");
 }

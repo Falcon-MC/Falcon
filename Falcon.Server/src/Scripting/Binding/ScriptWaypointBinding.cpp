@@ -192,9 +192,9 @@ namespace {
 
     // the waypoint object, the constructor arguments already read into state
     JSValue makeWaypoint(JSContext *ctx, const char *className, std::shared_ptr<ScriptWaypointState> state) {
-        ScriptWaypointRef *ref = new ScriptWaypointRef();
+        auto ref = std::make_unique<ScriptWaypointRef>();
         ref->mState = std::move(state);
-        return ScriptApi::fromContext(ctx)->makeInstance(className, ref);
+        return ScriptApi::fromContext(ctx)->makeInstance(className, std::move(ref));
     }
 
     bool readDimensionLocation(JSContext *ctx, JSValueConst value, ScriptWaypointState &state) {

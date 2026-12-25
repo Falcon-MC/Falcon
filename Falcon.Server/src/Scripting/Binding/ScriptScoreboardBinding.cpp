@@ -47,16 +47,16 @@ namespace {
     }
 
     JSValue makeObjective(ScriptApi &api, const ScoreboardObjective &objective) {
-        ScriptObjectiveRef *ref = new ScriptObjectiveRef();
+        auto ref = std::make_unique<ScriptObjectiveRef>();
         ref->mName = objective.mName;
         ref->mSerial = objective.mSerial;
-        return api.makeInstance("ScoreboardObjective", ref);
+        return api.makeInstance("ScoreboardObjective", std::move(ref));
     }
 
     JSValue makeIdentity(ScriptApi &api, const ScoreboardIdentity &identity) {
-        ScriptIdentityRef *ref = new ScriptIdentityRef();
+        auto ref = std::make_unique<ScriptIdentityRef>();
         ref->mIdentity = identity;
-        return api.makeInstance("ScoreboardIdentity", ref);
+        return api.makeInstance("ScoreboardIdentity", std::move(ref));
     }
 
     // null once removed, or once another objective took the name
@@ -313,10 +313,10 @@ namespace {
                 JS_SetPropertyUint32(ctx, list, index++, makeIdentity(api, *identity));
                 continue;
             }
-            ScriptIdentityRef *ref = new ScriptIdentityRef();
+            auto ref = std::make_unique<ScriptIdentityRef>();
             ref->mIdentity = *identity;
             ref->mScore = score.second;
-            JS_SetPropertyUint32(ctx, list, index++, api.makeInstance("ScoreboardScoreInfo", ref));
+            JS_SetPropertyUint32(ctx, list, index++, api.makeInstance("ScoreboardScoreInfo", std::move(ref)));
         }
         return list;
     }
@@ -424,7 +424,7 @@ void ScriptApi::_bindScoreboard() {
         method(board, "Scoreboard", "getParticipants", boardGetParticipants, 0);
         method(board, "Scoreboard", "removeObjective", boardRemoveObjective, 1);
         method(board, "Scoreboard", "setObjectiveAtDisplaySlot", boardSetDisplay, 2);
-        mScoreboard = makeInstance("Scoreboard", new ScriptNative());
+        mScoreboard = makeInstance("Scoreboard", std::make_unique<ScriptNative>());
     }
 
     if (mSurface.has("ScoreboardObjective")) {

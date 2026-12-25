@@ -168,7 +168,7 @@ public:
     }
 
     // an instance of an official class; owns data
-    JSValue makeInstance(const std::string &className, ScriptNative *data);
+    JSValue makeInstance(const std::string &className, std::unique_ptr<ScriptNative> data);
 
     // the params JSON of the custom component the block binds where it stands
     std::optional<std::string> customBlockComponent(Level &level, const Vector3i &position, const std::string &id);
@@ -516,7 +516,7 @@ public:
     bool emitPacketSend(const char *packetId, const std::vector<ServerPlayer *> &recipients);
 
     // an object of no official class holding data for the natives
-    JSValue makeOpaque(ScriptNative *data);
+    JSValue makeOpaque(std::unique_ptr<ScriptNative> data);
 
     // { classes, make } of the error bootstrap
     JSValue errors() const {

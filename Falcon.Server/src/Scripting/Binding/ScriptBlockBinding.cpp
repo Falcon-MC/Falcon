@@ -1747,7 +1747,7 @@ namespace {
         if (!hasStonecutterOpen(at, *player))
             return JS_UNDEFINED;
 
-        ScriptRecipeCraftingContext *context = new ScriptRecipeCraftingContext();
+        auto context = std::make_unique<ScriptRecipeCraftingContext>();
         context->mHandle = (uint32_t) ref->mId;
         context->mWindowId = player->getInventoryManager().getStonecutterWindowId();
         context->mBlock.mWorldId = at.mLevel->getWorldId();
@@ -1755,7 +1755,7 @@ namespace {
         context->mBlock.mX = at.mPosition.x;
         context->mBlock.mY = at.mPosition.y;
         context->mBlock.mZ = at.mPosition.z;
-        return at.mApi->makeInstance("RecipeCraftingContext", context);
+        return at.mApi->makeInstance("RecipeCraftingContext", std::move(context));
     }
 
     // the player of a context whose window is still the open one, else null
@@ -2102,10 +2102,10 @@ JSValue ScriptEntityStorage::entities(ScriptApi &api, const BlockEntityStorage &
     uint32_t index = 0;
     // UniqueID and Definition of every entity of this module's bucket
     for (const Tag &entity: *entities) {
-        ScriptEntityStorageInfo *info = new ScriptEntityStorageInfo();
+        auto info = std::make_unique<ScriptEntityStorageInfo>();
         info->mUniqueId = std::to_string(BlockEntityStorage::uniqueIdOf(entity));
         info->mDefinitionId = entity.getString("Definition");
-        JS_SetPropertyUint32(ctx, list, index++, api.makeInstance("BlockEntityStorageInfo", info));
+        JS_SetPropertyUint32(ctx, list, index++, api.makeInstance("BlockEntityStorageInfo", std::move(info)));
     }
     return list;
 }
@@ -2243,14 +2243,14 @@ JSValue ScriptApi::makeBlockComponent(Level &level, const Vector3i &position, co
         && dynamic_cast<ChiseledBookshelfBlockActor *>(level.getBlockActors().find(position)) != nullptr)
         return JS_UNDEFINED;
 
-    ScriptBlockPart *part = new ScriptBlockPart();
+    auto part = std::make_unique<ScriptBlockPart>();
     part->mBlock.mWorldId = level.getWorldId();
     part->mBlock.mDimension = level.getDimensionType();
     part->mBlock.mX = position.x;
     part->mBlock.mY = position.y;
     part->mBlock.mZ = position.z;
     part->mComponentId = id;
-    return makeInstance(cls, part);
+    return makeInstance(cls, std::move(part));
 }
 
 void ScriptApi::_bindBlockSurface() {

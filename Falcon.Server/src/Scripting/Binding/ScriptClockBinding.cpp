@@ -244,25 +244,25 @@ JSValue ScriptApi::makeClock(const std::string &name) {
     if (existing != mClockObjects.end())
         return JS_DupValue(mContext, existing->second);
 
-    ScriptClockRef *ref = new ScriptClockRef();
+    auto ref = std::make_unique<ScriptClockRef>();
     ref->mClock = name;
-    JSValue object = makeInstance("WorldClock", ref);
+    JSValue object = makeInstance("WorldClock", std::move(ref));
     mClockObjects[name] = JS_DupValue(mContext, object);
     return object;
 }
 
 JSValue ScriptApi::makeTimeMarker(const std::string &clock, const std::string &marker) {
-    ScriptClockRef *ref = new ScriptClockRef();
+    auto ref = std::make_unique<ScriptClockRef>();
     ref->mClock = clock;
     ref->mMarker = marker;
-    return makeInstance("TimeMarker", ref);
+    return makeInstance("TimeMarker", std::move(ref));
 }
 
 void ScriptApi::_bindClocks() {
     if (mSurface.has("WorldClockRegistry")) {
         JSValue registry = defineClass("WorldClockRegistry");
         method(registry, "WorldClockRegistry", "registerClock", registryRegisterClock, 2);
-        mClockRegistry = makeInstance("WorldClockRegistry", new ScriptRegistryRef());
+        mClockRegistry = makeInstance("WorldClockRegistry", std::make_unique<ScriptRegistryRef>());
     }
 
     if (mSurface.has("WorldClock")) {

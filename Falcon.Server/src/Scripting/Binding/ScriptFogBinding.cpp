@@ -232,9 +232,9 @@ namespace {
         const ScriptEntityRef *ref = api->native<ScriptEntityRef>(thisVal);
         if (ref == nullptr)
             return typeError(ctx);
-        ScriptFogRef *fog = new ScriptFogRef();
+        auto fog = std::make_unique<ScriptFogRef>();
         fog->mEntity = *ref;
-        return api->makeInstance("FogSettings", fog);
+        return api->makeInstance("FogSettings", std::move(fog));
     }
 }
 

@@ -501,9 +501,9 @@ namespace {
 }
 
 JSValue ScriptApi::makeStructure(const std::string &identifier) {
-    ScriptStructureRef *ref = new ScriptStructureRef();
+    auto ref = std::make_unique<ScriptStructureRef>();
     ref->mId = identifier;
-    return makeInstance("Structure", ref);
+    return makeInstance("Structure", std::move(ref));
 }
 
 namespace {
@@ -535,6 +535,6 @@ void ScriptApi::_bindStructures() {
     method(manager, "StructureManager", "place", managerPlace, 4);
     method(manager, "StructureManager", "placeJigsaw", managerPlaceJigsaw, 6);
     method(manager, "StructureManager", "placeJigsawStructure", managerPlaceJigsawStructure, 4);
-    mStructureManager = makeInstance("StructureManager", new ScriptNative());
+    mStructureManager = makeInstance("StructureManager", std::make_unique<ScriptNative>());
     property(mWorld, "World", "structureManager", structureManagerGetter);
 }

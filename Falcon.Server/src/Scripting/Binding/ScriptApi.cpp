@@ -284,9 +284,9 @@ namespace {
     JSValue triggerConstructor(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
         if (argc < 1 || !JS_IsString(argv[0]))
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
-        ScriptNamedRef *ref = new ScriptNamedRef();
+        auto ref = std::make_unique<ScriptNamedRef>();
         ref->mName = toString(ctx, argv[0]);
-        return ScriptApi::fromContext(ctx)->makeInstance("Trigger", ref);
+        return ScriptApi::fromContext(ctx)->makeInstance("Trigger", std::move(ref));
     }
 
     JSValue triggerGetEventName(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
@@ -966,7 +966,7 @@ JSValue ScriptApi::constructorOf(const std::string &className) const {
     return it == mClasses.end() ? JS_UNDEFINED : it->second.mConstructor;
 }
 
-JSValue ScriptApi::makeInstance(const std::string &className, ScriptNative *data) {
+JSValue ScriptApi::makeInstance(const std::string &className, std::unique_ptr<ScriptNative> data) {
     JSValue prototype = prototypeOf(className);
     if (JS_IsUndefined(prototype))
         prototype = defineClass(className);
@@ -975,7 +975,8 @@ JSValue ScriptApi::makeInstance(const std::string &className, ScriptNative *data
     data->mHandleCounts = mHandleCounts;
     data->mHandleCount = &(*mHandleCounts)[className];
     ++*data->mHandleCount;
-    JS_SetOpaque(object, data);
+    // the finalizer of the class frees it with the object
+    JS_SetOpaque(object, data.release());
     return object;
 }
 
@@ -1102,7 +1103,7 @@ JSValue ScriptApi::makePlayer(ServerPlayer &player) {
     if (cached != mPlayerObjects.end())
         return JS_DupValue(mContext, cached->second);
 
-    ScriptEntityRef *ref = new ScriptEntityRef();
+    auto ref = std::make_unique<ScriptEntityRef>();
     ref->mKind = ScriptEntityRef::Kind::Player;
     ref->mId = handle;
     ref->mEntityId = std::to_string(player.getUniqueId());
@@ -1113,9 +1114,9 @@ JSValue ScriptApi::makePlayer(ServerPlayer &player) {
         ref->mHandleCounts = mHandleCounts;
         ref->mHandleCount = &(*mHandleCounts)["SimulatedPlayer"];
         ++*ref->mHandleCount;
-        JS_SetOpaque(object, ref);
+        JS_SetOpaque(object, ref.release());
     } else {
-        object = makeInstance("Player", ref);
+        object = makeInstance("Player", std::move(ref));
     }
     mPlayerObjects[handle] = JS_DupValue(mContext, object);
     return object;
@@ -1127,12 +1128,12 @@ JSValue ScriptApi::makeActor(ServerActor &actor) {
     if (cached != mActorObjects.end())
         return JS_DupValue(mContext, cached->second);
 
-    ScriptEntityRef *ref = new ScriptEntityRef();
+    auto ref = std::make_unique<ScriptEntityRef>();
     ref->mKind = ScriptEntityRef::Kind::Actor;
     ref->mId = runtimeId;
     ref->mEntityId = std::to_string(actor.getUniqueId());
     ref->mTypeId = actor.getTypeId();
-    JSValue object = makeInstance("Entity", ref);
+    JSValue object = makeInstance("Entity", std::move(ref));
     mActorObjects[runtimeId] = JS_DupValue(mContext, object);
     return object;
 }
@@ -1150,12 +1151,12 @@ JSValue ScriptApi::makeEntity(Actor &actor) {
     if (item == nullptr)
         return JS_UNDEFINED;
 
-    ScriptEntityRef *ref = new ScriptEntityRef();
+    auto ref = std::make_unique<ScriptEntityRef>();
     ref->mKind = ScriptEntityRef::Kind::Item;
     ref->mId = (int64_t) item->getRuntimeId();
     ref->mEntityId = std::to_string(item->getUniqueId());
     ref->mTypeId = ItemActor::IDENTIFIER;
-    return makeInstance("Entity", ref);
+    return makeInstance("Entity", std::move(ref));
 }
 
 void ScriptApi::forgetEntity(uint64_t runtimeId) {
@@ -1199,30 +1200,30 @@ JSValue ScriptApi::makeDimension(const Level &level) {
     if (cached != mDimensionObjects.end())
         return JS_DupValue(mContext, cached->second);
 
-    ScriptDimensionRef *ref = new ScriptDimensionRef();
+    auto ref = std::make_unique<ScriptDimensionRef>();
     ref->mWorldId = level.getWorldId();
     ref->mDimension = level.getDimensionType();
-    JSValue object = makeInstance("Dimension", ref);
+    JSValue object = makeInstance("Dimension", std::move(ref));
     mDimensionObjects[key] = JS_DupValue(mContext, object);
     return object;
 }
 
 JSValue ScriptApi::makeBlock(const Level &level, int32_t x, int32_t y, int32_t z) {
-    ScriptBlockRef *ref = new ScriptBlockRef();
+    auto ref = std::make_unique<ScriptBlockRef>();
     ref->mDimension = level.getDimensionType();
     ref->mWorldId = level.getWorldId();
     ref->mX = x;
     ref->mY = y;
     ref->mZ = z;
-    return makeInstance("Block", ref);
+    return makeInstance("Block", std::move(ref));
 }
 
 JSValue ScriptApi::makeItemStack(const std::string &typeId, int32_t amount) {
-    ScriptItemRef *ref = new ScriptItemRef();
+    auto ref = std::make_unique<ScriptItemRef>();
     ref->mItem = std::make_shared<ScriptItemData>();
     ref->mItem->mTypeId = typeId;
     ref->mItem->mAmount = amount;
-    return makeInstance("ItemStack", ref);
+    return makeInstance("ItemStack", std::move(ref));
 }
 
 JSValue ScriptApi::makeItem(const ItemStack &item) {
@@ -1568,7 +1569,7 @@ JSValue ScriptApi::makeComponentParameters(const std::string &paramsJson) {
             params = JS_UNDEFINED;
         }
     }
-    JSValue parameters = makeInstance("CustomComponentParameters", new ScriptNative());
+    JSValue parameters = makeInstance("CustomComponentParameters", std::make_unique<ScriptNative>());
     JS_DefinePropertyValueStr(mContext, parameters, "params", params, JS_PROP_ENUMERABLE);
     return parameters;
 }
@@ -1681,7 +1682,7 @@ void ScriptApi::shutdown() {
 }
 
 JSValue ScriptApi::_makeSignalHolder(const char *className, const char *signalOwner, const char *keyPrefix) {
-    JSValue holder = makeInstance(className, new ScriptNative());
+    JSValue holder = makeInstance(className, std::make_unique<ScriptNative>());
     const std::string prefix = std::string(signalOwner) + ".";
 
     for (const ScriptSignalEntry *signal: ScriptSurface::signalsOf(signalOwner)) {
@@ -1698,9 +1699,9 @@ JSValue ScriptApi::_makeSignalHolder(const char *className, const char *signalOw
         if (signal->mEventClass[0] != '\0')
             defineClass(signal->mEventClass);
 
-        ScriptSignalRef *ref = new ScriptSignalRef();
+        auto ref = std::make_unique<ScriptSignalRef>();
         ref->mKey = std::string(keyPrefix) + property;
-        JS_DefinePropertyValueStr(mContext, holder, property, makeInstance(signal->mSignalClass, ref),
+        JS_DefinePropertyValueStr(mContext, holder, property, makeInstance(signal->mSignalClass, std::move(ref)),
                                   JS_PROP_ENUMERABLE);
     }
     return holder;
@@ -1739,14 +1740,15 @@ void ScriptApi::_bindRegistries() {
         JSValue prototype = defineClass(name);
         method(prototype, name, "registerCustomComponent", registryRegister, 2);
 
-        ScriptRegistryRef *ref = new ScriptRegistryRef();
-        ref->mBlocks = std::strcmp(name, "BlockComponentRegistry") == 0;
-        (ref->mBlocks ? mBlockRegistry : mItemRegistry) = makeInstance(name, ref);
+        const bool blocks = std::strcmp(name, "BlockComponentRegistry") == 0;
+        auto ref = std::make_unique<ScriptRegistryRef>();
+        ref->mBlocks = blocks;
+        (blocks ? mBlockRegistry : mItemRegistry) = makeInstance(name, std::move(ref));
     }
     if (mSurface.has("DimensionRegistry")) {
         JSValue prototype = defineClass("DimensionRegistry");
         method(prototype, "DimensionRegistry", "registerCustomDimension", registryRegisterDimension, 1);
-        mDimensionRegistry = makeInstance("DimensionRegistry", new ScriptRegistryRef());
+        mDimensionRegistry = makeInstance("DimensionRegistry", std::make_unique<ScriptRegistryRef>());
     }
     // exported classes: packs import them for instanceof
     for (const char *name: CUSTOM_COMPONENT_CLASSES) {
@@ -2103,9 +2105,9 @@ ScriptNetService &ScriptApi::netService() {
     return *mNetService;
 }
 
-JSValue ScriptApi::makeOpaque(ScriptNative *data) {
+JSValue ScriptApi::makeOpaque(std::unique_ptr<ScriptNative> data) {
     JSValue object = JS_NewObjectClass(mContext, (int) mNativeClassId);
-    JS_SetOpaque(object, data);
+    JS_SetOpaque(object, data.release());
     return object;
 }
 
