@@ -233,11 +233,8 @@ jobs:
           mkdir -p run/plugins/GardenPlugin
           cp sdk-build/examples/internal/GardenPlugin/libGardenPlugin.so run/plugins/GardenPlugin/
           cp build/_deps/falcon_plugin_api-src/examples/internal/GardenPlugin/plugin.json run/plugins/GardenPlugin/
-          cd run
-          timeout --signal=INT --kill-after=30 120 ../build/Falcon.Server/FalconServer --no-wizard < /dev/null \
-            | tee console.log || true
-          grep -q "Loaded internal plugin GardenPlugin" console.log server.log
-          grep -q "Enabled plugin GardenPlugin" console.log server.log
+          bash .github/scripts/load-plugin.sh run build/Falcon.Server/FalconServer \
+            "Loaded internal plugin GardenPlugin" "Enabled plugin GardenPlugin"
 
   java-plugins:
     name: Java plugins linux-x64
@@ -292,8 +289,5 @@ jobs:
       - name: Load the example Java plugin in the server
         run: |
           set -euo pipefail
-          cd run
-          timeout --signal=INT --kill-after=30 120 ../build/Falcon.Server/FalconServer --no-wizard < /dev/null \
-            | tee console.log || true
-          grep -q "Loaded Java plugin HelloPlugin" console.log server.log
-          grep -q "Enabled plugin HelloPlugin" console.log server.log
+          bash .github/scripts/load-plugin.sh run build/Falcon.Server/FalconServer \
+            "Loaded Java plugin HelloPlugin" "Enabled plugin HelloPlugin"
