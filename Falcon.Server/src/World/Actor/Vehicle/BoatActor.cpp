@@ -206,7 +206,7 @@ const EntityDefinitions::Rideable *BoatActor::_rideable() const {
 }
 
 // a sunk boat has no seat
-size_t BoatActor::_seatCount() const {
+size_t BoatActor::getSeatCount() const {
     if (mWater == Water::Sunk)
         return 0;
     const auto *rideable = _rideable();
@@ -224,7 +224,7 @@ Vector3f BoatActor::getSeatOffset(size_t index, size_t passengerCount) const {
 }
 
 bool BoatActor::_canSeat(float riderWidth) const {
-    if (mExpired || getPassengers().size() >= _seatCount())
+    if (mExpired || getPassengers().size() >= getSeatCount())
         return false;
     const json::Value *rideable = componentsOf(getTypeId());
     rideable = rideable == nullptr ? nullptr : rideable->get(RIDEABLE);
@@ -632,7 +632,7 @@ void BoatActor::_tickWater(ServerNetworkHandler &owner) {
 
 // pull_in_entities: a mob bumping a boat with a free seat climbs in, unless a player steers it
 void BoatActor::_pullInMobs(ServerNetworkHandler &owner) {
-    if (getPassengers().size() >= _seatCount() || _controller(owner) != nullptr)
+    if (getPassengers().size() >= getSeatCount() || _controller(owner) != nullptr)
         return;
 
     const AxisAlignedBB box = ActorPushSystem::boundingBoxOf(*this);

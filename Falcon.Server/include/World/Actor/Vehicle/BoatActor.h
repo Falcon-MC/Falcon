@@ -55,6 +55,8 @@ public:
 
     ActorSize getSize() const override;
 
+    size_t getSeatCount() const override;
+
     Vector3f getSeatOffset(size_t index, size_t passengerCount) const override;
 
     const EntityDefinitions::Rideable::Seat *getSeat(size_t index, size_t passengerCount) const override;
@@ -112,7 +114,6 @@ private:
     // of the can_ride group the spawn event adds by variant
     const EntityDefinitions::Rideable *_rideable() const;
 
-    size_t _seatCount() const;
 
     bool _canSeat(float riderWidth) const;
 

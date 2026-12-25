@@ -2382,9 +2382,13 @@ const EntityDefinitions::Rideable::Seat *MobActor::getSeat(size_t index, size_t 
     return rideable == nullptr ? nullptr : rideable->seatFor(index, passengerCount);
 }
 
-void MobActor::_dropSeatlessRiders(ServerNetworkHandler &owner) {
+size_t MobActor::getSeatCount() const {
     const auto *rideable = _rideable();
-    const size_t seats = rideable == nullptr ? 0 : rideable->mSeatCount;
+    return rideable == nullptr ? 0 : rideable->mSeatCount;
+}
+
+void MobActor::_dropSeatlessRiders(ServerNetworkHandler &owner) {
+    const size_t seats = getSeatCount();
     const bool lost = seats < mSeatCount;
     mSeatCount = seats;
     if (!lost || getPassengers().size() <= seats)
