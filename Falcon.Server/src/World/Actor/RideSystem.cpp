@@ -30,6 +30,8 @@ namespace {
     constexpr int32_t SEAT_CAMERA_RADIUS = 134;
     constexpr int32_t SEAT_CAMERA_SMOOTHING = 135;
     constexpr float DEGREES_TO_RADIANS = 0.017453292519943295f;
+    // a player sits this much lower than it stands, as humanoid mobs do with a height of their own
+    constexpr float PLAYER_RIDING_HEIGHT = -0.4f;
     // past half a turn: no limit
     constexpr float NO_ROTATION_LIMIT = 181.0f;
 
@@ -137,7 +139,7 @@ namespace {
     // position (eyes for a player) there; our positions are feet based: the server side keeps the bare seat
     float heightOffsetOf(const Actor &passenger) {
         if (dynamic_cast<const ServerPlayer *>(&passenger) != nullptr)
-            return PlayerMovementSimulator::PLAYER_BASE_OFFSET;
+            return PlayerMovementSimulator::PLAYER_BASE_OFFSET + PLAYER_RIDING_HEIGHT;
 
         if (const MobActor *mob = dynamic_cast<const MobActor *>(&passenger))
             return mob->getFlags().get(ActorFlag::Baby) ? 0.0f : mob->getAdultRidingHeight();

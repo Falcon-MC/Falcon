@@ -307,7 +307,7 @@ namespace {
 
         const NetworkIdentifier id;
         ServerPlayer player(id, 2003);
-        near(RideSystem::syncedSeatOf(mount, player, 0, 2).y, 4.0f + 1.62f,
+        near(RideSystem::syncedSeatOf(mount, player, 0, 2).y, 4.0f + 1.22f,
              "synced seat did not add the player height after scaling");
 
         Level &nether = world.getLevel(DimensionType::Nether);
@@ -431,13 +431,13 @@ namespace {
         const auto seats = json::parse(R"({"minecraft:rideable":{"seats":{"position":[0.0,1.1,-0.2]}}})");
         RideControlProbe::components(mount, *seats);
         const Vector3f riderSeat = RideSystem::syncedSeatOf(mount, rider, 0, 1);
-        near(riderSeat.y, 1.1f + 1.62f, "Player seat omitted the player height offset");
+        near(riderSeat.y, 1.1f + 1.22f, "Player seat omitted the player height offset");
         near(riderSeat.z, -0.2f, "Player seat moved horizontally");
         TestMount mobPassenger(1003);
         near(RideSystem::syncedSeatOf(mount, mobPassenger, 0, 1).y, 1.1f, "Mob seat gained a height offset");
         // minecraft:cushion seats its rider at [0, 0.0625, 0] and lets it off on top of its 0.249 tall box
         CushionActor cushion(1004, CushionActor::IDENTIFIER);
-        near(RideSystem::syncedSeatOf(cushion, rider, 0, 1).y, 0.0625f + 1.62f, "Cushion seat left the vanilla height");
+        near(RideSystem::syncedSeatOf(cushion, rider, 0, 1).y, 0.0625f + 1.22f, "Cushion seat left the vanilla height");
         near(cushion.getDismountPosition(0, 1).y - cushion.getPosition().y, 0.249f, "Cushion dismount left its top");
         const auto airGroups = json::parse(R"({
             "tuned_camera": {"minecraft:free_camera_controlled": {"strafe_speed_modifier": false,
