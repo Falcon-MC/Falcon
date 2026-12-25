@@ -966,6 +966,20 @@ JSValue ScriptApi::constructorOf(const std::string &className) const {
     return it == mClasses.end() ? JS_UNDEFINED : it->second.mConstructor;
 }
 
+JSValue ScriptApi::makeInstance(const std::string &className, std::unique_ptr<ScriptNative> data) {
+    JSValue prototype = prototypeOf(className);
+    if (JS_IsUndefined(prototype))
+        prototype = defineClass(className);
+
+    JSValue object = JS_NewObjectProtoClass(mContext, prototype, mNativeClassId);
+    data->mHandleCounts = mHandleCounts;
+    data->mHandleCount = &(*mHandleCounts)[className];
+    ++*data->mHandleCount;
+    // the finalizer of the class frees it with the object
+    JS_SetOpaque(object, data.release());
+    return object;
+}
+
 JSValue ScriptApi::makeEvent(const std::string &signalKey) {
     const ScriptSignalEntry *signal = ScriptSurface::findSignal(signalKey);
     if (signal == nullptr || signal->mEventClass[0] == '\0')
@@ -1726,7 +1740,6 @@ void ScriptApi::_bindRegistries() {
         JSValue prototype = defineClass(name);
         method(prototype, name, "registerCustomComponent", registryRegister, 2);
 
-        // ref->mBlocks must be read before the move: the branch target picks from a moved-out unique_ptr
         const bool blocks = std::strcmp(name, "BlockComponentRegistry") == 0;
         auto ref = std::make_unique<ScriptRegistryRef>();
         ref->mBlocks = blocks;
@@ -2090,6 +2103,12 @@ ScriptNetService &ScriptApi::netService() {
     if (mNetService == nullptr)
         mNetService = std::make_unique<ScriptNetService>();
     return *mNetService;
+}
+
+JSValue ScriptApi::makeOpaque(std::unique_ptr<ScriptNative> data) {
+    JSValue object = JS_NewObjectClass(mContext, (int) mNativeClassId);
+    JS_SetOpaque(object, data.release());
+    return object;
 }
 
 bool ScriptApi::emitPacketReceive(const char *packetId, size_t size, ServerPlayer *sender) {

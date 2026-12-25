@@ -427,11 +427,13 @@ namespace {
         uint32_t index = 0;
         for (const std::shared_ptr<ScriptRecordRef> &child:
              record == nullptr ? std::vector<std::shared_ptr<ScriptRecordRef>>() : record->mChildren)
-            JS_SetPropertyUint32(ctx, array, index++, api->makeInstance("FeedItemEffect", std::make_unique<ScriptRecordRef>(*child)));
+            JS_SetPropertyUint32(ctx, array, index++,
+                                 api->makeInstance("FeedItemEffect", std::make_unique<ScriptRecordRef>(*child)));
         return array;
     }
 
-    auto recordOf(const json::Value &object, const char *const *numbers, const char *const *strings) {
+    std::unique_ptr<ScriptRecordRef> recordOf(const json::Value &object, const char *const *numbers,
+                                              const char *const *strings) {
         auto record = std::make_unique<ScriptRecordRef>();
         for (; *numbers != nullptr; ++numbers) {
             const json::Value *value = object.get(*numbers);
@@ -540,7 +542,8 @@ namespace {
             } else {
                 continue;
             }
-            JS_SetPropertyUint32(ctx, array, index++, target.mApi->makeInstance("EntityDefinitionFeedItem", std::move(record)));
+            JS_SetPropertyUint32(ctx, array, index++,
+                                 target.mApi->makeInstance("EntityDefinitionFeedItem", std::move(record)));
         }
         return array;
     }

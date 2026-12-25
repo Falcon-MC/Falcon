@@ -2803,7 +2803,8 @@ namespace {
     JSValue splineConstructor(JSContext *ctx, JSValueConst, int, JSValueConst *, bool linear) {
         auto spline = std::make_unique<ScriptSplineRef>();
         spline->mLinear = linear;
-        return ScriptApi::fromContext(ctx)->makeInstance(linear ? "LinearSpline" : "CatmullRomSpline", std::move(spline));
+        return ScriptApi::fromContext(ctx)->makeInstance(linear ? "LinearSpline" : "CatmullRomSpline",
+                                                         std::move(spline));
     }
 
     JSValue catmullRomConstructor(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
