@@ -659,7 +659,7 @@ namespace {
             ServerPlayer &player = entry.second;
             if (!player.isSpawned())
                 continue;
-            const bool op = host.getOpList().isOp(player.getXuid());
+            const bool op = host.getOpList().isOp(player.getName(), player.getXuid());
             if (op != player.isOp())
                 host.setPlayerOp(player, op);
         }

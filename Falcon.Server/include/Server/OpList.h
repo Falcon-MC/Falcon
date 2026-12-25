@@ -19,6 +19,11 @@ public:
     // the rank of the recorded account, Any when the account is not an operator
     CommandPermission getLevel(const std::string &xuid) const;
 
+    // an online player resolves through its xuid; a player without one (offline mode) through
+    // its name, the only identity the server has for it
+    CommandPermission getLevel(const std::string &name, const std::string &xuid) const;
+    bool isOp(const std::string &name, const std::string &xuid) const;
+
     std::vector<std::string> getNames() const;
 
     // an explicit grant goes to whoever holds the name now: the account on record is replaced

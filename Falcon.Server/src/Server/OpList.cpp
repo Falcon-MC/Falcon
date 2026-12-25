@@ -85,8 +85,22 @@ CommandPermission OpList::getLevel(const std::string &xuid) const {
     return found == mEntries.end() ? CommandPermission::Any : found->second.mLevel;
 }
 
+CommandPermission OpList::getLevel(const std::string &name, const std::string &xuid) const {
+    // online: the account decides, the name proves nothing; offline: no account exists, the
+    // name the player logged in with is the only identity and the only record kept
+    if (!xuid.empty())
+        return getLevel(xuid);
+
+    const auto found = mEntries.find(StringUtil::toLowerCase(name));
+    return found == mEntries.end() ? CommandPermission::Any : found->second.mLevel;
+}
+
 bool OpList::isOp(const std::string &xuid) const {
     return getLevel(xuid) != CommandPermission::Any;
+}
+
+bool OpList::isOp(const std::string &name, const std::string &xuid) const {
+    return getLevel(name, xuid) != CommandPermission::Any;
 }
 
 std::vector<std::string> OpList::getNames() const {
@@ -100,9 +114,7 @@ std::vector<std::string> OpList::getNames() const {
 }
 
 void OpList::addOp(const std::string &name, const std::string &xuid, CommandPermission level) {
-    if (xuid.empty())
-        return;
-
+    // an empty xuid still persists: offline players have none, their name is the record
     const std::string lowered = StringUtil::toLowerCase(name);
     const auto found = mEntries.find(lowered);
     if (found != mEntries.end() && found->second.mXuid == xuid && found->second.mLevel == level)
