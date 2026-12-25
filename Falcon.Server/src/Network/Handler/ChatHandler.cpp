@@ -6,38 +6,64 @@
 #include "Network/Handler/NetworkHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/TextPacket.h"
+#include "Server/Localization.h"
+#include "Server/MessageChannels.h"
 
 void ChatHandler::broadcastChat(ServerNetworkHandler &owner, ServerPlayer &player, const std::string &message) {
+    MessageChannels &channels = owner.getChannels();
+    const std::string channel = channels.chatOf(player);
+    std::vector<ServerPlayer *> audience;
+    if (!channel.empty()) {
+        if (!channels.reaches(channel, player)) {
+            channels.setChat(player, "");
+            player.sendMessage(Localization::getInstance().translate(player.getLocale(), "falcon.chat.channelClosed",
+                                                                     {channel}));
+            return;
+        }
+        audience = channels.audience(channel);
+    }
+
     PlayerChatBeforeEvent before(player, message);
+    before.mTargets = channel.empty() ? nullptr : &audience;
+    before.mChannel = channel;
     owner.getEventBus().before().mChatSend.emit(before);
     if (before.isCancelled())
         return;
 
     const std::string &finalMessage = before.mMessage;
 
-    LOG_INFO(LogAreaID::Server, "<%s> %s", player.getName().c_str(), StringUtil::printable(finalMessage, 512).c_str());
+    const std::string place = channel.empty() ? std::string() : "[" + channel + "] ";
+    LOG_INFO(LogAreaID::Server, "%s<%s> %s", place.c_str(), player.getName().c_str(),
+             StringUtil::printable(finalMessage, 512).c_str());
 
     const ServerPlayer::ChatStyle &style = player.getChatStyle();
     TextPacket chat;
     chat.mType = TextPacket::Type::Chat;
-    chat.mSourceName = style.mNamePrefix + player.getName() + style.mNameSuffix;
+    chat.mSourceName = channels.prefixOf(channel) + style.mNamePrefix + player.getName() + style.mNameSuffix;
     chat.mMessage = style.mMessagePrefix + finalMessage;
+
+    if (channel.empty()) {
+        for (auto &entry: owner.getPlayers()) {
+            if (entry.second.isSpawned())
+                audience.push_back(&entry.second);
+        }
+    }
 
     const bool individualHooks = owner.getNetworkHandler().hasSendHook();
     std::vector<NetworkIdentifier> recipients;
     if (!individualHooks)
-        recipients.reserve(owner.getPlayers().size());
-    for (auto &entry: owner.getPlayers()) {
-        if (!entry.second.isSpawned())
-            continue;
+        recipients.reserve(audience.size());
+    for (const ServerPlayer *recipient: audience) {
         if (individualHooks)
-            owner.getNetworkHandler().send(entry.second.getNetworkIdentifier(), chat, owner.getCodecContext());
+            owner.getNetworkHandler().send(recipient->getNetworkIdentifier(), chat, owner.getCodecContext());
         else
-            recipients.push_back(entry.second.getNetworkIdentifier());
+            recipients.push_back(recipient->getNetworkIdentifier());
     }
     if (!individualHooks)
         owner.getNetworkHandler().sendToMany(recipients, chat, owner.getCodecContext());
 
     PlayerChatAfterEvent after(player, finalMessage);
+    after.mTargets = channel.empty() ? nullptr : &audience;
+    after.mChannel = channel;
     owner.getEventBus().after().mChatSend.emit(after);
 }

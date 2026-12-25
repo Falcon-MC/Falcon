@@ -11,6 +11,7 @@ class Actor;
 class Command;
 class Level;
 class ServerPlayer;
+struct Translatable;
 
 class CommandOrigin {
 public:
@@ -45,6 +46,9 @@ public:
     virtual std::string getLocale() const;
 
     void sendLocalized(const std::string &key, const std::vector<std::string> &parameters = {});
+
+    // in the sender's language, as ServerPlayer::sendTranslatable; whole for a sender without a client
+    void sendTranslatable(const Translatable &translatable);
 
     virtual CommandPermission getCommandPermission() const = 0;
 

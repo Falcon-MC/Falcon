@@ -44,6 +44,8 @@ falcon.disconnect.bannedReason=Isäntä on estänyt sinut. Syy: %1$s
 falcon.disconnect.flyingDisabled=Lentäminen ei ole sallittua tällä palvelimella
 falcon.disconnect.timedOut=Aikakatkaisu: asiakas lakkasi vastaamasta.
 
+falcon.chat.channelClosed=Et voi enää keskustella kanavalla %1$s. Viestiäsi ei lähetetty, ja keskustelusi on taas julkinen.
+
 falcon.commands.status.performance=TPS: %1$s, MSPT: %2$s (huippu %3$s)
 falcon.commands.status.players=Pelaajia paikalla: %1$s/%2$s
 

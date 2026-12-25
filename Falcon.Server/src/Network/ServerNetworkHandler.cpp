@@ -566,6 +566,7 @@ void ServerNetworkHandler::erasePlayer(const NetworkIdentifier &id) {
         }
         if (mNetworkHandler != nullptr)
             mNetworkHandler->setSessionCodecContext(id, nullptr);
+        mChannels.forgetPlayer(player->second);
         mPlayers.erase(player);
     }
 }
@@ -2522,6 +2523,7 @@ void ServerNetworkHandler::kickNotAllowListedPlayers() {
 
 void ServerNetworkHandler::setPlayerOpLevel(ServerPlayer &player, CommandPermission level) {
     player.setOpLevel(level);
+    mChannels.refresh();
     _sendAbilities(player);
 
     if (player.isSpawned())
@@ -3375,12 +3377,21 @@ void ServerNetworkHandler::broadcastTranslation(const std::string &key, const st
 }
 
 void ServerNetworkHandler::broadcastTranslated(const Translatable &translatable) {
-    const Localization &localization = Localization::getInstance();
-    std::unordered_map<Localization::LocaleId, std::vector<NetworkIdentifier>> byLocale;
+    std::vector<ServerPlayer *> players;
+    players.reserve(mPlayers.size());
     for (auto &entry: mPlayers) {
         if (entry.second.isSpawned())
-            byLocale[localization.resolveLocale(entry.second.getLocale())].push_back(entry.first);
+            players.push_back(&entry.second);
     }
+    sendTranslated(players, translatable);
+}
+
+void ServerNetworkHandler::sendTranslated(const std::vector<ServerPlayer *> &players,
+                                          const Translatable &translatable) {
+    const Localization &localization = Localization::getInstance();
+    std::unordered_map<Localization::LocaleId, std::vector<NetworkIdentifier>> byLocale;
+    for (const ServerPlayer *player: players)
+        byLocale[localization.resolveLocale(player->getLocale())].push_back(player->getNetworkIdentifier());
 
     for (const auto &[locale, recipients]: byLocale) {
         TextPacket text;

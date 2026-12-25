@@ -4,6 +4,7 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "Core/Debug/BedrockLog.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Server/Localization.h"
 #include "Falcon/Plugin/InternalPluginLoader.h"
 #include "Falcon/Plugin/JvmHost.h"
 #include "Falcon/Plugin/PluginApiHelpers.h"
@@ -477,6 +478,8 @@ void PluginManager::_release(LoadedPlugin &plugin) {
     _removeSubscriptions([&plugin](const Subscription &entry) { return entry.mPlugin == &plugin; });
     _updateSubscribedTypes();
     mPermissions->clearPlugin(plugin);
+    mOwner.getChannels().clearPlugin(plugin);
+    Localization::getInstance().unregisterSource(plugin.mTranslationSource);
     mServices.removePlugin(plugin);
     mOwner.getResourcePacks().replacePluginPacks(plugin.mDescription.mName, {}, false);
     PluginContentRegistry::getInstance().removePlugin(plugin);
@@ -758,8 +761,8 @@ void PluginManager::_hookEventBus() {
     }, true);
 
     mChatHook = bus.before().mChatSend.subscribe([this](PlayerChatBeforeEvent &source) {
-        // the plugin chat event is the public chat only
-        if (source.mTargets != nullptr)
+        // a private message is no chat, what is said in a channel is
+        if (source.mTargets != nullptr && source.mChannel.empty())
             return;
 
         PluginEvent event;
@@ -768,6 +771,7 @@ void PluginManager::_hookEventBus() {
         event.mCancelled = source.isCancelled();
         event.mPlayer = &source.mSender;
         event.mMessage = &source.mMessage;
+        event.mChatChannel = source.mChannel;
         dispatch(event);
         source.setCancelled(event.mCancelled);
     }, true);

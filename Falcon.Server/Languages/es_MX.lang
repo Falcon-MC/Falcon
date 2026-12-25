@@ -44,6 +44,8 @@ falcon.disconnect.bannedReason=El anfitrión te ha prohibido la entrada. Motivo:
 falcon.disconnect.flyingDisabled=No se permite volar en este servidor
 falcon.disconnect.timedOut=Tiempo de espera agotado: el cliente dejó de responder.
 
+falcon.chat.channelClosed=Ya no puedes escribir en %1$s. Tu mensaje no se envió y tu chat vuelve a ser público.
+
 falcon.commands.status.performance=TPS: %1$s, MSPT: %2$s (máximo %3$s)
 falcon.commands.status.players=Jugadores conectados: %1$s/%2$s
 

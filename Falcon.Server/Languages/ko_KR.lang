@@ -44,6 +44,8 @@ falcon.disconnect.bannedReason=호스트에 의해 차단되었습니다. 사유
 falcon.disconnect.flyingDisabled=이 서버에서는 비행이 허용되지 않습니다
 falcon.disconnect.timedOut=시간 초과: 클라이언트가 응답하지 않습니다.
 
+falcon.chat.channelClosed=더 이상 %1$s에서 채팅할 수 없습니다. 메시지가 전송되지 않았으며 채팅이 다시 전체 공개로 바뀌었습니다.
+
 falcon.commands.status.performance=TPS: %1$s, MSPT: %2$s(최대 %3$s)
 falcon.commands.status.players=접속 중인 플레이어: %1$s/%2$s
 

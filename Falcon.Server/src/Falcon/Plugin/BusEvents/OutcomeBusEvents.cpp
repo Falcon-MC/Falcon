@@ -43,6 +43,7 @@ void PluginBusEvents::hookOutcome(PluginManager &plugins, EventBus &bus) {
                         event.mPlayer = &source.mSender;
                         event.mMessage = &message;
                         event.mState = source.mTargets != nullptr;
+                        event.mChatChannel = source.mChannel;
                         plugins.dispatch(event);
                     });
 

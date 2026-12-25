@@ -3,6 +3,7 @@
 #include "Server/Commands/Command.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "Server/Localization.h"
+#include "Server/Translatable.h"
 
 std::string CommandOrigin::getLocale() const {
     return Localization::getServerLocale();
@@ -10,6 +11,15 @@ std::string CommandOrigin::getLocale() const {
 
 void CommandOrigin::sendLocalized(const std::string &key, const std::vector<std::string> &parameters) {
     sendMessage(Localization::getInstance().translate(getLocale(), key, parameters));
+}
+
+void CommandOrigin::sendTranslatable(const Translatable &translatable) {
+    const Localization &localization = Localization::getInstance();
+    const Localization::LocaleId locale = localization.resolveLocale(getLocale());
+    if (translatable.mClientSide && isPlayer())
+        sendTranslation(translatable.mKey, localization.clientParameters(translatable, locale));
+    else
+        sendMessage(localization.resolveTranslatable(translatable, locale));
 }
 
 Vector3f CommandOrigin::getPosition() {

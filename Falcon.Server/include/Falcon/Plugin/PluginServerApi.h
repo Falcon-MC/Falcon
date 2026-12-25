@@ -51,4 +51,6 @@ public:
     static void fillAdmin(FalconServerApi &api);
 
     static void fillPresentation(FalconServerApi &api);
+
+    static void fillMessages(FalconServerApi &api);
 };

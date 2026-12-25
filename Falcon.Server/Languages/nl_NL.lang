@@ -44,6 +44,8 @@ falcon.disconnect.bannedReason=Je bent door de host gebanned. Reden: %1$s
 falcon.disconnect.flyingDisabled=Vliegen is niet toegestaan op deze server
 falcon.disconnect.timedOut=Time-out: de client reageert niet meer.
 
+falcon.chat.channelClosed=Je kunt niet meer chatten in %1$s. Je bericht is niet verzonden en je chat is weer openbaar.
+
 falcon.commands.status.performance=TPS: %1$s, MSPT: %2$s (piek %3$s)
 falcon.commands.status.players=Spelers online: %1$s/%2$s
 

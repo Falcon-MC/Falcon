@@ -297,6 +297,43 @@ namespace {
         returnList(call, result, handles.data(), (uint32_t) handles.size(), sizeof(uint32_t), alignof(uint32_t));
     }
 
+    // list<message-part>: the kind on one byte, the number of parameters, the text; the parts point into the texts
+    struct GuestMessage {
+        static constexpr uint32_t ENTRY = 16;
+        static constexpr uint32_t MAX_PARTS = 256;
+
+        std::vector<std::string> mTexts;
+        std::vector<FalconMessagePart> mParts;
+
+        GuestMessage() = default;
+        GuestMessage(const GuestMessage &) = delete;
+        GuestMessage &operator=(const GuestMessage &) = delete;
+
+        // a list too long is read as an empty one, which every function refuses
+        bool read(Call &call, size_t index) {
+            const uint32_t count = call.u32(index + 1) > MAX_PARTS ? 0 : call.u32(index + 1);
+            std::vector<uint8_t> records;
+            if (!bytes(call, call.u32(index), count * ENTRY, records))
+                return false;
+
+            mTexts.resize(count);
+            mParts.resize(count);
+            for (uint32_t part = 0; part < count; ++part) {
+                const uint8_t *record = records.data() + (size_t) part * ENTRY;
+                uint32_t fields[3] = {};
+                std::memcpy(fields, record + 4, sizeof(fields));
+                if (!call.readString(fields[1], fields[2], mTexts[part]))
+                    return false;
+                mParts[part] = FalconMessagePart{record[0], fields[0], mTexts[part].c_str()};
+            }
+            return true;
+        }
+
+        uint32_t count() const {
+            return (uint32_t) mParts.size();
+        }
+    };
+
     // the most a loot roll gives back: tables roll far fewer stacks
     constexpr uint32_t MAX_LOOT = 256;
 
@@ -2117,6 +2154,10 @@ namespace {
                     FalconEvent *current = event(call);
                     call.returnOptionalString(0, current == nullptr ? nullptr : api().eventMessage(current));
                 }},
+                {"event", "event-chat-channel", "i:", [](Call &call) {
+                    FalconEvent *current = event(call);
+                    call.returnOptionalString(0, current == nullptr ? nullptr : api().eventChatChannel(current));
+                }},
                 {"event", "event-set-message", "ii:", [](Call &call) {
                     FalconEvent *current = event(call);
                     std::string message;
@@ -2535,6 +2576,13 @@ namespace {
                     if (call.string(0, message) && sender != nullptr)
                         api().senderSendMessage(sender, message.c_str());
                 }},
+                {"commands", "sender-send-translated", "ii:i", [](Call &call) {
+                    FalconCommandSender *sender = call.plugin().getSender();
+                    GuestMessage message;
+                    const bool read = message.read(call, 0);
+                    call.resultS32(read && sender != nullptr
+                                   && api().senderSendTranslated(sender, message.mParts.data(), message.count()) != 0);
+                }},
                 {"commands", "sender-has-permission", "ii:i", [](Call &call) {
                     FalconCommandSender *sender = call.plugin().getSender();
                     std::string node;
@@ -2563,6 +2611,98 @@ namespace {
                         api().cancelTask(id);
                 }},
 
+                {"messages", "register-translations", "iiii:i", [](Call &call) {
+                    std::string locale;
+                    std::string content;
+                    const bool read = call.string(0, locale) && call.string(2, content);
+                    call.resultS32(read && api().registerTranslations(self(call), locale.c_str(), content.c_str()) != 0);
+                }},
+                {"messages", "translate", "iiiii:", [](Call &call) {
+                    std::string locale;
+                    GuestMessage message;
+                    if (call.string(0, locale) && message.read(call, 2))
+                        call.returnOptionalString(4, api().translate(locale.c_str(), message.mParts.data(),
+                                                                     message.count()));
+                }},
+                {"messages", "player-send-translated", "Iii:i", [](Call &call) {
+                    FalconPlayer *target = player(call.u64(0));
+                    GuestMessage message;
+                    const bool read = message.read(call, 1);
+                    call.resultS32(read && target != nullptr
+                                   && api().playerSendTranslated(target, message.mParts.data(), message.count()) != 0);
+                }},
+                {"messages", "broadcast-translated", "ii:i", [](Call &call) {
+                    GuestMessage message;
+                    const bool read = message.read(call, 0);
+                    call.resultS32(read && api().broadcastTranslated(message.mParts.data(), message.count()) != 0);
+                }},
+                {"messages", "register-channel", "iiiiiiii:i", [](Call &call) {
+                    std::string name;
+                    std::string permission;
+                    std::string prefix;
+                    bool hasPermission = false;
+                    bool hasPrefix = false;
+                    const bool read = call.string(0, name) && optionalString(call, 2, hasPermission, permission)
+                                      && optionalString(call, 5, hasPrefix, prefix);
+                    call.resultS32(read && api().registerChannel(self(call), name.c_str(), permission.c_str(),
+                                                                 prefix.c_str()) != 0);
+                }},
+                {"messages", "unregister-channel", "ii:i", [](Call &call) {
+                    std::string name;
+                    const bool read = call.string(0, name);
+                    call.resultS32(read && api().unregisterChannel(self(call), name.c_str()) != 0);
+                }},
+                {"messages", "channel-count", ":i", [](Call &call) {
+                    call.resultS32((int32_t) api().channelCount());
+                }},
+                {"messages", "channel-name", "ii:", [](Call &call) {
+                    call.returnOptionalString(1, api().channelName(call.u32(0)));
+                }},
+                {"messages", "channel-add-player", "iiI:i", [](Call &call) {
+                    FalconPlayer *target = player(call.u64(2));
+                    std::string channel;
+                    const bool read = call.string(0, channel);
+                    call.resultS32(read && target != nullptr && api().channelAddPlayer(channel.c_str(), target) != 0);
+                }},
+                {"messages", "channel-remove-player", "iiI:i", [](Call &call) {
+                    FalconPlayer *target = player(call.u64(2));
+                    std::string channel;
+                    const bool read = call.string(0, channel);
+                    call.resultS32(read && target != nullptr
+                                   && api().channelRemovePlayer(channel.c_str(), target) != 0);
+                }},
+                {"messages", "channel-has-player", "iiI:i", [](Call &call) {
+                    FalconPlayer *target = player(call.u64(2));
+                    std::string channel;
+                    const bool read = call.string(0, channel);
+                    call.resultS32(read && target != nullptr && api().channelHasPlayer(channel.c_str(), target) != 0);
+                }},
+                {"messages", "channel-send-message", "iiii:i", [](Call &call) {
+                    std::string channel;
+                    std::string message;
+                    const bool read = call.string(0, channel) && call.string(2, message);
+                    call.resultS32(read ? api().channelSendMessage(channel.c_str(), message.c_str()) : -1);
+                }},
+                {"messages", "channel-send-translated", "iiii:i", [](Call &call) {
+                    std::string channel;
+                    GuestMessage message;
+                    const bool read = call.string(0, channel) && message.read(call, 2);
+                    call.resultS32(read ? api().channelSendTranslated(channel.c_str(), message.mParts.data(),
+                                                                      message.count())
+                                        : -1);
+                }},
+                {"messages", "player-set-chat-channel", "Iiii:i", [](Call &call) {
+                    FalconPlayer *target = player(call.u64(0));
+                    std::string channel;
+                    bool present = false;
+                    const bool read = optionalString(call, 1, present, channel);
+                    call.resultS32(read && target != nullptr
+                                   && api().playerSetChatChannel(target, channel.c_str()) != 0);
+                }},
+                {"messages", "player-chat-channel", "Ii:", [](Call &call) {
+                    FalconPlayer *target = player(call.u64(0));
+                    call.returnOptionalString(1, target == nullptr ? nullptr : api().playerChatChannel(target));
+                }},
                 {"permissions", "register-permission", "iii:i", [](Call &call) {
                     uint32_t defaultValue = 0;
                     std::string node;

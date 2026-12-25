@@ -44,6 +44,8 @@ falcon.disconnect.bannedReason=A házigazda kitiltott téged. Indok: %1$s
 falcon.disconnect.flyingDisabled=Ezen a szerveren nem engedélyezett a repülés
 falcon.disconnect.timedOut=Időtúllépés: a kliens nem válaszolt.
 
+falcon.chat.channelClosed=Már nem írhatsz ide: %1$s. Az üzeneted nem lett elküldve, és a csevegésed ismét nyilvános.
+
 falcon.commands.status.performance=TPS: %1$s, MSPT: %2$s (csúcs %3$s)
 falcon.commands.status.players=Online játékosok: %1$s/%2$s
 

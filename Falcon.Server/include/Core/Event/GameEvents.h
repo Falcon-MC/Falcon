@@ -15,8 +15,10 @@ class ServerPlayer;
 struct PlayerChatBeforeEvent : public CancellableEvent {
     ServerPlayer &mSender;
     std::string mMessage;
-    // a message sent to these players only (/tell); broadcast chat leaves it null
+    // a message sent to these players only (/tell, a channel); broadcast chat leaves it null
     const std::vector<ServerPlayer *> *mTargets = nullptr;
+    // the channel it is said in, empty for the public chat and /tell
+    std::string mChannel;
 
     PlayerChatBeforeEvent(ServerPlayer &sender, std::string message) : mSender(sender), mMessage(std::move(message)) {}
 };
@@ -25,6 +27,7 @@ struct PlayerChatAfterEvent : public Event {
     ServerPlayer &mSender;
     std::string mMessage;
     const std::vector<ServerPlayer *> *mTargets = nullptr;
+    std::string mChannel;
 
     PlayerChatAfterEvent(ServerPlayer &sender, std::string message) : mSender(sender), mMessage(std::move(message)) {}
 };

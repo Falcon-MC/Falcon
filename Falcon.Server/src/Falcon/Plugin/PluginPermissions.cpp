@@ -26,6 +26,7 @@ bool PluginPermissions::registerPermission(const std::string &node, FalconPermis
         return false;
     if (owner != nullptr)
         mDefaultOwners[node] = owner;
+    ++mRevision;
     return true;
 }
 
@@ -68,6 +69,7 @@ void PluginPermissions::setPermission(LoadedPlugin &plugin, const ServerPlayer &
     if (node.empty())
         return;
     mPlayers[player.getName()][node][&plugin] = value;
+    ++mRevision;
 }
 
 void PluginPermissions::unsetPermission(LoadedPlugin &plugin, const ServerPlayer &player, const std::string &node) {
@@ -80,6 +82,7 @@ void PluginPermissions::unsetPermission(LoadedPlugin &plugin, const ServerPlayer
         return;
 
     values->second.erase(&plugin);
+    ++mRevision;
     if (values->second.empty())
         attachments->second.erase(values);
     if (attachments->second.empty())
@@ -87,6 +90,7 @@ void PluginPermissions::unsetPermission(LoadedPlugin &plugin, const ServerPlayer
 }
 
 void PluginPermissions::clearPlugin(LoadedPlugin &plugin) {
+    ++mRevision;
     for (auto it = mDefaultOwners.begin(); it != mDefaultOwners.end();) {
         if (it->second != &plugin) {
             ++it;
@@ -235,6 +239,7 @@ bool PluginPermissions::Groups::save(const std::filesystem::path &path) const {
 }
 
 bool PluginPermissions::reloadGroups() {
+    ++mRevision;
     mGroupsLoaded = false;
     std::ifstream file(mGroupsPath);
     if (!file) {
@@ -286,6 +291,7 @@ bool PluginPermissions::reloadGroups() {
 }
 
 bool PluginPermissions::updateGroups(const std::vector<std::string> &arguments) {
+    ++mRevision;
     if (arguments.empty())
         return false;
     if (arguments == std::vector<std::string>{"reload"})

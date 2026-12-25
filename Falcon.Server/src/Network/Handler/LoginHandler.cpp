@@ -1774,6 +1774,7 @@ void LoginHandler::removeFromPlayerList(ServerNetworkHandler &owner, ServerPlaye
 
 void LoginHandler::handleSetLocalPlayerAsInitialized(ServerNetworkHandler &owner, ServerPlayer &player) {
     player.setLoginState(ServerPlayer::LoginState::Spawned);
+    owner.getChannels().refresh();
     player.markActive(owner.getCurrentTick());
     player.grantSpawnInvulnerability();
     BonusChest::placeIfPending(owner, owner.getWorldFor(player).getOverworld());

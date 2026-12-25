@@ -44,6 +44,8 @@ falcon.disconnect.bannedReason=Vous êtes banni(e) par l'hôte. Raison : %1$s
 falcon.disconnect.flyingDisabled=Le vol n'est pas autorisé sur ce serveur
 falcon.disconnect.timedOut=Délai dépassé : le client ne répond plus.
 
+falcon.chat.channelClosed=Vous ne pouvez plus écrire dans %1$s. Votre message n'a pas été envoyé et votre clavardage est de nouveau public.
+
 falcon.commands.status.performance=TPS : %1$s, MSPT : %2$s (pic %3$s)
 falcon.commands.status.players=Joueurs en ligne : %1$s/%2$s
 
