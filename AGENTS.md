@@ -99,6 +99,10 @@ separate `Falcon-MC` repositories. Never edit their copies under `build/_deps`.
   class `matches()`. Systems call virtual methods and never compare identifiers to find out what something is.
 - **Generic over specific.** Prefer `BlockActor::getContainer()` to a chest-only accessor. A function whose
   name contains a concrete type usually has a generic form.
+- **One job per class.** A new feature gets a class or a system of its own, and `ServerNetworkHandler` or `MobActor`
+  only calls it. Do not add to those two what can live elsewhere.
+- **Take only what you use.** A function that needs a level or a player takes a `Level` or a `ServerPlayer`, not the
+  whole `ServerNetworkHandler`. A header forward declares the types it only names.
 - **Damage.** All player damage goes through `ServerNetworkHandler::hurt` with a `DamageSource`. It handles
   gamerules, the invulnerability window, shields, armor, effects and the totem.
 - **Threads.** Game state belongs to the main thread. Chunk workers and the network thread only exchange
@@ -120,11 +124,14 @@ separate `Falcon-MC` repositories. Never edit their copies under `build/_deps`.
 - **Match the surrounding file.** Consistency with neighbouring code beats your preferred style.
 - **Search before writing.** Look for an existing helper or system first. A duplicated helper is a review
   comment every time.
+- **Abstract at the third copy.** Reuse the helper that exists, always. A new base class, interface or template waits
+  until three places need it.
 - **Prefer early returns** over nested conditions.
 - **Comments explain why, never what.** See [Code comments](#code-comments).
 - **Fail gracefully on client input.** A malformed packet must never crash the server; reject it and move on.
 - **Know the hot paths.** Ticking, chunk streaming, fluids and packet handling run every tick. Avoid
-  allocations and full scans there, and measure with `/profiler` before claiming a speedup.
+  allocations and full scans there, and measure with `/profiler` before claiming a speedup. Speed comes before elegance
+  there: no wrapper or indirection added for the design alone.
 
 ---
 

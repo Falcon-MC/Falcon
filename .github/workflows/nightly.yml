@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 # the settings of the ci: ccache puts how it checks the compiler in every hash, and a build that checks it another
 # way finds none of the objects the ci saved
@@ -25,14 +26,14 @@ env:
 jobs:
   prepare:
     name: Resolve the nightly
-    # only a dev whose whole CI passed: a red dev keeps the last good nightly
-    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'push'
     # a newer passing dev replaces the nightly still resolving or building
     concurrency:
       group: nightly-build
       cancel-in-progress: true
     runs-on: ubuntu-22.04
     outputs:
+      passed: ${{ steps.ci.outputs.passed }}
       sha: ${{ steps.resolve.outputs.sha }}
       version: ${{ steps.resolve.outputs.version }}
     steps:
@@ -40,6 +41,14 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
+
+      # only a dev that builds everywhere and passes its tests: a red dev keeps the last good nightly
+      - name: Check what the CI found
+        id: ci
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+        run: echo "passed=$([ -z "$RUN" ] && echo true || bash .github/scripts/ci-passed.sh "$RUN")" >> "$GITHUB_OUTPUT"
 
       - name: Resolve commit and version
         id: resolve
@@ -64,6 +73,7 @@ jobs:
   build:
     name: Build ${{ matrix.name }}
     needs: prepare
+    if: needs.prepare.outputs.passed == 'true'
     concurrency:
       group: nightly-build-${{ matrix.name }}
       cancel-in-progress: true
