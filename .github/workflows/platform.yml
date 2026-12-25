@@ -87,9 +87,15 @@ jobs:
       # -k 0: every compile error of the push shows in one run
       - name: Compile them
         run: |
+          set -o pipefail
           jobs="${{ inputs.jobs }}"
-          ninja -C build -f shard.ninja -k 0 ${jobs:+-j "$jobs"} shard
+          ninja -C build -f shard.ninja -k 0 ${jobs:+-j "$jobs"} shard | tee compile.log
           ccache --show-stats
+
+      - name: Show the errors on the commit
+        if: failure()
+        shell: bash
+        run: bash .github/scripts/show-errors.sh compile.log
 
       - name: Pack what is new
         if: ${{ !cancelled() }}
@@ -227,11 +233,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 22
+      - name: Use the Java of the runner
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_25_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_25_X64/bin" >> "$GITHUB_PATH"
 
       - name: Prepare the build
         uses: ./.github/actions/prepare-build
