@@ -163,6 +163,7 @@ if(NOT FALCON_USE_CONAN)
     FetchContent_Declare(
         stb_image
         URL https://raw.githubusercontent.com/nothings/stb/4e9b368bfc071e97206ea5c6adba68dd0cbf8897/stb_image.h
+            https://cdn.jsdelivr.net/gh/nothings/stb@4e9b368bfc071e97206ea5c6adba68dd0cbf8897/stb_image.h
         URL_HASH SHA256=594c2fe35d49488b4382dbfaec8f98366defca819d916ac95becf3e75f4200b3
         DOWNLOAD_NO_EXTRACT TRUE
     )
