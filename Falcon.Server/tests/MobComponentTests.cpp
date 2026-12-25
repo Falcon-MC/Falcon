@@ -67,6 +67,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 class ServerTickProbe {
 public:
@@ -770,6 +771,43 @@ namespace {
         require(!navigation.isDone(), "a stuck walk ended before its check");
         navigation.tick(arena.mOwner, cow);
         require(navigation.isDone() && !cow.getMoveControl().hasWanted(), "a stuck walk went on past its check");
+    }
+
+    // every cow asks again each tick, as a mob with no way to its target does
+    void crowdsShareThePathSearches(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        for (int32_t x = 0; x < 28; ++x) {
+            for (int32_t z = 0; z < 16; ++z)
+                arena.mLevel->setBlockState(x, 99, z, BlockState("minecraft:stone"));
+        }
+
+        const int32_t turns = 3;
+        const int32_t row = 12;
+        std::vector<MobActor *> cows;
+        for (int32_t index = 0; index < turns * PathFinder::MAX_SEARCHES_PER_TICK; ++index) {
+            const Vector3f position(2.5f + 2.0f * (float) (index % row), 100.0f, 2.5f + 2.0f * (float) (index / row));
+            MobActor &cow = arena.spawn("minecraft:cow", position);
+            cow.removeBehaviors(arena.mOwner);
+            cows.push_back(&cow);
+        }
+        for (int32_t tick = 0; tick < 5; ++tick) {
+            ServerTickProbe::advance(arena.mOwner);
+            arena.mOwner.tickActors();
+        }
+        for (const MobActor *cow: cows)
+            require(cow->isOnGround(), "a cow of the crowd does not stand on the floor");
+
+        PathFinder::tryReserveSearch(-1);
+        for (int32_t turn = 0; turn < turns; ++turn) {
+            for (MobActor *cow: cows) {
+                const Vector3f position = cow->getPosition();
+                cow->getNavigation().moveTo(Vector3f(position.x, position.y, position.z + 4.0f), 1.0f);
+            }
+            ServerTickProbe::advance(arena.mOwner);
+            arena.mOwner.tickActors();
+        }
+        for (const MobActor *cow: cows)
+            require(!cow->getNavigation().getFollowedPath().isEmpty(), "a mob of a crowd never had its path searched");
     }
 
     void walkersTurnAndPickUpSpeed(const std::filesystem::path &directory) {
@@ -2086,6 +2124,7 @@ int main() {
         wideMobsAcceptPointsFromFarther(directory);
         swimmersCutStraightThroughWater(directory);
         stuckWalksEnd(directory);
+        crowdsShareThePathSearches(directory);
         walkersTurnAndPickUpSpeed(directory);
         lazyPandaRestingPoses(directory);
         frogspawnHatches(directory);
