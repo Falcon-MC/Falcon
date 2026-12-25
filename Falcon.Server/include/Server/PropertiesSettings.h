@@ -33,6 +33,9 @@ public:
 
     static const PropertyDefinition *findDefinition(const std::string &key);
 
+    // a whole server.properties: every setting under its description, at its default when values lacks it
+    static std::string getContents(const std::unordered_map<std::string, std::string> &values);
+
     static std::string getDefaultContents();
 
     PropertiesSettings();
