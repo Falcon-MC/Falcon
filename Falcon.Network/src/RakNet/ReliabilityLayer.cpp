@@ -9,6 +9,8 @@ namespace RakNet {
     // a peer sends its large messages one after the other: nothing honest comes near these
     static const size_t MAX_PENDING_SPLIT_MESSAGES = 16;
     static const size_t MAX_PENDING_SPLIT_BYTES = 16 * 1024 * 1024;
+    // ordered packets waiting on a gap: an honest peer never leaves more than a burst's worth open
+    static const size_t MAX_PENDING_ORDERED_MESSAGES = 512;
 
     void DatagramHeaderFormat::Serialize(BitStream *out) const {
         if (isACK) {
@@ -759,6 +761,14 @@ namespace RakNet {
 
             if (orderingHeap[channel].find(internalPacket->orderingIndex.val) != orderingHeap[channel].end()) {
                 delete internalPacket;
+                return;
+            }
+
+            // a peer advancing its ordering index without filling the gap would grow the heap
+            // unbounded: past the bounds the peer is dropped, not served
+            if (orderingHeap[channel].size() >= MAX_PENDING_ORDERED_MESSAGES) {
+                delete internalPacket;
+                deadConnection = true;
                 return;
             }
 
