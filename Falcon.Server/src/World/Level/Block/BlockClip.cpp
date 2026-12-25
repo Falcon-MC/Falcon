@@ -1,5 +1,6 @@
 #include "World/Level/Block/BlockClip.h"
 
+#include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/BlockShape.h"
 #include "World/Level/Level.h"
 
@@ -66,7 +67,9 @@ bool BlockClip::clip(Level &level, const Vector3f &from, const Vector3f &to, con
         next[axis] = (boundary - origin[axis]) / delta[axis];
     }
 
-    const auto neighbours = [&level](int32_t x, int32_t y, int32_t z) { return level.peekBlockPtr(x, y, z); };
+    const BlockShape::Neighbours neighbours = [&level](int32_t x, int32_t y, int32_t z) {
+        return level.peekBlockPtr(x, y, z);
+    };
     std::vector<AxisAlignedBB> boxes;
     for (int32_t steps = 0; steps <= MAX_STEPS; ++steps) {
         if (cell[1] >= level.getMinY() && cell[1] <= level.getMaxY()) {
@@ -75,7 +78,8 @@ bool BlockClip::clip(Level &level, const Vector3f &from, const Vector3f &to, con
                 return false;
 
             const bool wet = water && level.getLiquidInfo(cell[0], cell[1], cell[2]).water;
-            if (wet || BlockShape::hasCollision(*state, actor)) {
+            // the boxes alone decide, as for a body: a door, a cauldron or a lantern has some without being solid
+            if (wet || state->mName != BlockNames::AIR) {
                 boxes.clear();
                 if (wet)
                     boxes.push_back(AxisAlignedBB((float) cell[0], (float) cell[1], (float) cell[2],

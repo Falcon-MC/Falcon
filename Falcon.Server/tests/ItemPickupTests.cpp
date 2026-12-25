@@ -1,5 +1,6 @@
 #include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Server/ServerPaths.h"
 #include "World/Actor/ActorAttributes.h"
 #include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -9,6 +10,8 @@
 #include "World/Level/World.h"
 #include "World/Level/WorldManager.h"
 
+#include <chrono>
+#include <filesystem>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -121,17 +124,53 @@ namespace {
         require(owner.getItemEntities().empty(), "neither player picked up the contested item");
         require(first.getInventory().getItem(0).mCount == 1, "pickup changed the existing player priority");
     }
+
+    void unloadedChunkTakesEveryItem() {
+        ServerNetworkHandler owner("Item unload", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        require(level.openStorage(ServerPaths::getRoot().string()), "could not open the item storage");
+        level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+        level.insertChunk(LevelChunk(1, 0)).setPopulated(true);
+
+        const ItemStack stack = owner.createItemStack("minecraft:diamond", 1);
+        const auto drop = [&](float x) {
+            require(owner.dropItem(level, Vector3f(x, 100.0f, 1.0f), stack, Vector3f(), 0) != nullptr,
+                    "could not drop the item");
+        };
+        for (int i = 0; i < 32; ++i)
+            drop(1.0f);
+        drop(17.0f);
+        owner.updateActorVisibility();
+        // dropped after the last look at the items, as between two ticks
+        drop(2.0f);
+
+        require(owner.saveActorsForChunk(level, 0, 0, true), "the chunk was not saved");
+        require(owner.getItemEntities().size() == 1, "unloading the chunk kept its items or took those next to it");
+        owner.updateActorVisibility();
+        owner.loadActorsForChunk(level, 0, 0);
+        require(owner.getItemEntities().size() == 34, "the unloaded items did not come back once each");
+    }
 }
 
 int main() {
+    const auto originalRoot = ServerPaths::getRoot();
+    const auto directory = std::filesystem::temp_directory_path()
+            / ("falcon-item-pickup-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    int result = 0;
     try {
+        std::filesystem::create_directories(directory);
+        ServerPaths::setRoot(directory);
         partiallyFullInventoryPicksUpAvailableItems();
         restoredItemsKeepUniqueIds();
         contestedPickupKeepsPlayerOrderAcrossChunks();
+        unloadedChunkTakesEveryItem();
         std::cout << "item pickup regressions passed\n";
-        return 0;
     } catch (const std::exception &error) {
         std::cout << error.what() << '\n';
-        return 1;
+        result = 1;
     }
+    ServerPaths::setRoot(originalRoot);
+    std::error_code ignored;
+    std::filesystem::remove_all(directory, ignored);
+    return result;
 }

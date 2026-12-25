@@ -33,6 +33,9 @@ public:
     static double advanceTimer(double timer, const BuoyancySettings &settings, const Vector3f &velocity,
                                std::mt19937 &random);
 
+    // apply_gravity of minecraft:buoyant: a tick of the pull, before the lift
+    static float pullDown(float velocityY);
+
     // BuoyancyFloat: the vertical speed of an actor floating in one of its liquids
     // leashed: a rising leashed actor keeps part of its own speed
     static float floatVelocity(float velocityY, float positionY, double timer, const BuoyancySettings &settings,
