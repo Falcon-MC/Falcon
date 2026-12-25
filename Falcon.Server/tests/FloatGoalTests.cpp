@@ -568,6 +568,9 @@ namespace {
         const Vector3f middle((float) POOL_X + 0.5f, 97.0f, 0.5f);
         auto &squid = dynamic_cast<SquidActor &>(arena.spawn("minecraft:squid", middle));
         squid.tick(arena.mOwner);
+        squid.tickMovement(arena.mOwner);
+        // kept by the squid apart from its rotation: no reset takes back the lean of these first ticks
+        const float lean = squid.getRotation().x;
 
         squid.setPosition(middle);
         squid.setMotion(Vector3f());
@@ -576,7 +579,8 @@ namespace {
         squid.tickMovement(arena.mOwner);
         require(std::fabs(squid.getMotion().x - 0.022f) < 0.0001f && std::fabs(squid.getMotion().z) < 0.0001f,
                 "a squid did not take 22% of its direction a tick");
-        require(std::fabs(squid.getRotation().x + 9.0f) < 0.01f && std::fabs(squid.getRotation().y + 9.0f) < 0.01f,
+        require(std::fabs(squid.getRotation().x - (lean + (-90.0f - lean) * 0.1f)) < 0.01f
+                        && std::fabs(squid.getRotation().y + 9.0f) < 0.01f,
                 "a squid did not turn a tenth of the way to its course");
 
         SquidIdleGoal idle;
