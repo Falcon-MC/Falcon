@@ -55,14 +55,13 @@ void PathNavigation::tick(ServerNetworkHandler &owner, MobActor &mob) {
     _tick(owner, mob, mob.getMoveControl());
 }
 
-void PathNavigation::_tick(ServerNetworkHandler &owner, MobActor &mob, MoveControl &moveControl) {
+bool PathNavigation::_tick(ServerNetworkHandler &owner, MobActor &mob, MoveControl &moveControl) {
     ++mTick;
     if (mFollower == nullptr)
         mFollower = &PathFollower::of(mob);
 
     PathFollower::Step step{owner, owner.getLevelFor(mob), mob, mOptions, mPath, mDestination, std::nullopt, mEndRadius};
-    if (mNeedsPath)
-        _search(step);
+    const bool searched = !mNeedsPath || _search(step);
     mFollower->prepare(step);
 
     std::optional<Vector3f> target;
@@ -77,9 +76,10 @@ void PathNavigation::_tick(ServerNetworkHandler &owner, MobActor &mob, MoveContr
 
     if (target.has_value())
         moveControl.setWantedPosition(*target, mSpeed);
+    return searched;
 }
 
-void PathNavigation::_search(PathFollower::Step &step) {
+bool PathNavigation::_search(PathFollower::Step &step) {
     MobActor &mob = step.mMob;
     // a climber sets off even without a path
     const bool keepsDestination = mFollower->keepsDestination();
@@ -92,17 +92,17 @@ void PathNavigation::_search(PathFollower::Step &step) {
         // the game refuses the request and its goals ask again: ours do not hear of it, a falling mob keeps it until
         // it lands
         mNeedsPath = !keepsDestination && mFollower->searchesOnGround() && mob.hasGravity() && !mob.isRiding();
-        return;
+        return true;
     }
 
     if (!PathFinder::tryReserveSearch(step.mOwner.getCurrentTick()))
-        return;
+        return false;
 
     mNeedsPath = false;
     Path path;
     if (mob.getFlags().get(ActorFlag::PlayingDead)
         || !PathFinder::get().findPath(step.mLevel, mob, mTarget, mOptions, path, mTargetIsActor))
-        return;
+        return true;
 
     // the same path again: the mob keeps its place on it
     if (mPath.isDone() || mPath.getWaypoints() != path.getWaypoints())
@@ -110,13 +110,14 @@ void PathNavigation::_search(PathFollower::Step &step) {
     if (mOptions.mAvoidSun)
         _keepOutOfTheSun(step);
     if (mPath.isEmpty())
-        return;
+        return true;
 
     mSpeed = mTargetSpeed;
     mEndRadius = mTargetEndRadius;
     step.mEndRadius = mEndRadius;
     mCheckTick = mTick;
     mCheckPosition = mFollower->position(step);
+    return true;
 }
 
 void PathNavigation::_keepOutOfTheSun(PathFollower::Step &step) {

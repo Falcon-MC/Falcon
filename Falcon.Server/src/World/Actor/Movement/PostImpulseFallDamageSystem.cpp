@@ -39,14 +39,31 @@ void PostImpulseFallDamageSystem::start(ServerPlayer &player) {
         entity.emplace_or_replace<PostImpulseFallDamagePreventionComponent>(player.getPosition().y, 0);
 }
 
-float PostImpulseFallDamageSystem::fallDistance(const ServerPlayer &player) {
-    const float distance = player.getFallDistance();
+void PostImpulseFallDamageSystem::startAtLowest(ServerPlayer &player) {
+    const float height = player.getPosition().y;
+    if (const entt::handle entity = player.getLevelEntity())
+        entity.emplace_or_replace<PostImpulseFallDamagePreventionComponent>(
+                std::min(startHeight(player).value_or(height), height), 0);
+}
+
+void PostImpulseFallDamageSystem::stop(ServerPlayer &player) {
+    if (const entt::handle entity = player.getLevelEntity())
+        entity.remove<PostImpulseFallDamagePreventionComponent>();
+}
+
+std::optional<float> PostImpulseFallDamageSystem::startHeight(const ServerPlayer &player) {
     const entt::const_handle entity = player.getLevelEntity();
     const auto *impulse = entity ? entity.try_get<PostImpulseFallDamagePreventionComponent>() : nullptr;
-    if (impulse == nullptr)
+    return impulse == nullptr ? std::nullopt : std::optional(impulse->mStartHeight);
+}
+
+float PostImpulseFallDamageSystem::fallDistance(const ServerPlayer &player) {
+    const float distance = player.getFallDistance();
+    const std::optional<float> start = startHeight(player);
+    if (!start.has_value())
         return distance;
 
-    return std::clamp(impulse->mStartHeight - player.getPosition().y, 0.0f, std::max(0.0f, distance));
+    return std::clamp(*start - player.getPosition().y, 0.0f, std::max(0.0f, distance));
 }
 
 void PostImpulseFallDamageSystem::tick(ServerNetworkHandler &owner, ServerPlayer &player) {

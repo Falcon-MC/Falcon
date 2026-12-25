@@ -1608,6 +1608,8 @@ private:
     std::vector<MobAiLevel> mPostMoveMobAiLevels;
     std::vector<MobAiEntry> mPostMoveMobAi;
     uint64_t mPostMoveMobAiRun = 0;
+    // the first mob the last tick had no path search left for, 0 for none
+    int64_t mNextPathSearcher = 0;
     bool mActorMapExposed = false;
     std::unordered_map<uint64_t, int64_t> mActorUniqueIdsByRuntimeId;
     std::unordered_set<int64_t> mVehiclesWithPendingPassengers;
