@@ -496,6 +496,23 @@ public:
 
     static const CompiledDefinition *findCompiled(const json::Value *definition);
 
+    // a component given to one actor alone, over its definition; "null" as its text hides the definition's own
+    struct OwnComponent {
+        std::string mName;
+        std::string mText;
+        // as a component group holds it: {name: value}, empty for one that hides
+        std::unique_ptr<json::Value> mGroup;
+        // the json of a component that hides is null
+        ComponentGroup mCompiled;
+    };
+
+    static constexpr size_t MAX_OWN_COMPONENT_TEXT = 32 * 1024;
+
+    // one per name and text, kept until the server stops as the definitions are: goals and components hold pointers
+    // into its json. nullptr for a name without a namespace, a text too long or neither a json object nor null, or
+    // once all of them together take too much memory; one read from a save is never refused for that
+    static const OwnComponent *internOwn(const std::string &name, const std::string &text, bool saved = false);
+
     static std::shared_ptr<const Rideable> compileRideable(const json::Value &data);
 
     static void initialize();

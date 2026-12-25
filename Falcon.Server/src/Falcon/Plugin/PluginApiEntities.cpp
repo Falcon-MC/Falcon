@@ -494,6 +494,61 @@ namespace {
         return 1;
     }
 
+    int entitySetComponent(FalconEntity *target, const char *name, const char *json) {
+        if (!hasText(name))
+            return 0;
+        const std::string text = json == nullptr ? "null" : json;
+        if (auto *mob = dynamic_cast<MobActor *>(entity(target)))
+            return mob->giveComponent(name, text) ? 1 : 0;
+        ServerPlayer *playerValue = asPlayer(entity(target));
+        return playerValue != nullptr && playerValue->giveComponent(name, text) ? 1 : 0;
+    }
+
+    int entityRemoveComponent(FalconEntity *target, const char *name) {
+        if (!hasText(name))
+            return 0;
+        if (auto *mob = dynamic_cast<MobActor *>(entity(target)))
+            return mob->takeComponentBack(name) ? 1 : 0;
+        ServerPlayer *playerValue = asPlayer(entity(target));
+        return playerValue != nullptr && playerValue->takeComponentBack(name) ? 1 : 0;
+    }
+
+    int entityHasComponent(FalconEntity *target, const char *name) {
+        if (!hasText(name))
+            return 0;
+        if (const auto *mob = dynamic_cast<const MobActor *>(entity(target)))
+            return mob->getComponent(name) != nullptr ? 1 : 0;
+        const ServerPlayer *playerValue = asPlayer(entity(target));
+        return playerValue != nullptr && playerValue->getDefinition().getComponent(name) != nullptr ? 1 : 0;
+    }
+
+    const std::vector<const EntityDefinitions::OwnComponent *> &ownComponentsOf(FalconEntity *target) {
+        static const std::vector<const EntityDefinitions::OwnComponent *> none;
+        if (const auto *mob = dynamic_cast<const MobActor *>(entity(target)))
+            return mob->getOwnComponents();
+        const ServerPlayer *playerValue = asPlayer(entity(target));
+        return playerValue == nullptr ? none : playerValue->getDefinition().getOwnComponents();
+    }
+
+    const char *entityOwnComponent(FalconEntity *target, const char *name) {
+        if (!hasText(name))
+            return nullptr;
+        for (const auto *component: ownComponentsOf(target)) {
+            if (component->mName == name)
+                return hold(component->mText);
+        }
+        return nullptr;
+    }
+
+    uint32_t entityOwnComponentCount(FalconEntity *target) {
+        return (uint32_t) ownComponentsOf(target).size();
+    }
+
+    const char *entityOwnComponentName(FalconEntity *target, uint32_t index) {
+        const auto &components = ownComponentsOf(target);
+        return index < components.size() ? hold(components[index]->mName) : nullptr;
+    }
+
     // a float keeps the digits it needs, as a script number prints
     std::string numberText(double value) {
         char text[32];
@@ -659,6 +714,12 @@ void PluginServerApi::fillEntities(FalconServerApi &api) {
     api.levelQueryEntities = FALCON_API_GUARD(levelQueryEntities);
     api.entityState = FALCON_API_GUARD(entityState);
     api.entityTriggerEvent = FALCON_API_GUARD(entityTriggerEvent);
+    api.entitySetComponent = FALCON_API_GUARD(entitySetComponent);
+    api.entityRemoveComponent = FALCON_API_GUARD(entityRemoveComponent);
+    api.entityHasComponent = FALCON_API_GUARD(entityHasComponent);
+    api.entityOwnComponent = FALCON_API_GUARD(entityOwnComponent);
+    api.entityOwnComponentCount = FALCON_API_GUARD(entityOwnComponentCount);
+    api.entityOwnComponentName = FALCON_API_GUARD(entityOwnComponentName);
     api.entityProperty = FALCON_API_GUARD(entityProperty);
     api.entitySetProperty = FALCON_API_GUARD(entitySetProperty);
     api.entityResetProperty = FALCON_API_GUARD(entityResetProperty);

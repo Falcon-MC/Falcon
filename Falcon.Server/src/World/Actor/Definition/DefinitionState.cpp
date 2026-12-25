@@ -9,6 +9,9 @@ namespace {
     const char *const TAG_DEFINITIONS = "definitions";
     const char ADDED_PREFIX = '+';
     const char *const SPELL_EFFECTS_COMPONENT = "minecraft:spell_effects";
+    const char *const TAG_OWN_COMPONENTS = "FalconComponents";
+    const char *const TAG_NAME = "Name";
+    const char *const TAG_DATA = "Data";
 }
 
 bool DefinitionState::hasGroup(const std::string &group) const {
@@ -69,4 +72,65 @@ bool DefinitionState::loadGroups(const Tag &data, const std::string &identifier)
             mComponentGroups.push_back(std::move(group));
     }
     return true;
+}
+
+bool DefinitionState::give(const EntityDefinitions::OwnComponent &component) {
+    if (findOwn(component.mName) == &component)
+        return false;
+
+    takeBack(component.mName);
+    mOwnComponents.push_back(&component);
+    mComponentsDirty = true;
+    return true;
+}
+
+const EntityDefinitions::OwnComponent *DefinitionState::takeBack(const std::string &name) {
+    const EntityDefinitions::OwnComponent *component = findOwn(name);
+    if (component == nullptr)
+        return nullptr;
+
+    std::erase(mOwnComponents, component);
+    mComponentsDirty = true;
+    // given again, its effects come again
+    if (component->mGroup->get(SPELL_EFFECTS_COMPONENT) == mSpellEffects)
+        mSpellEffects = nullptr;
+    return component;
+}
+
+const EntityDefinitions::OwnComponent *DefinitionState::findOwn(const std::string &name) const {
+    const auto found = std::find_if(mOwnComponents.begin(), mOwnComponents.end(),
+                                    [&name](const auto *component) { return component->mName == name; });
+    return found == mOwnComponents.end() ? nullptr : *found;
+}
+
+void DefinitionState::saveOwn(Tag &data) const {
+    if (mOwnComponents.empty())
+        return;
+
+    std::vector<Tag> components;
+    components.reserve(mOwnComponents.size());
+    for (const auto *own: mOwnComponents) {
+        Tag component = Tag::ofCompound();
+        component.putString(TAG_NAME, own->mName);
+        component.putString(TAG_DATA, own->mText);
+        components.push_back(std::move(component));
+    }
+    data.put(TAG_OWN_COMPONENTS, Tag::ofList(Tag::Type::Compound, std::move(components)));
+}
+
+void DefinitionState::loadOwn(const Tag &data) {
+    mOwnComponents.clear();
+    mComponentsDirty = true;
+    const Tag *components = data.get(TAG_OWN_COMPONENTS);
+    if (components == nullptr || !components->isList())
+        return;
+
+    for (const Tag &entry: components->getList()) {
+        if (!entry.isCompound())
+            continue;
+        const auto *own = EntityDefinitions::internOwn(entry.getString(TAG_NAME, std::string()),
+                                                       entry.getString(TAG_DATA, std::string()), true);
+        if (own != nullptr)
+            give(*own);
+    }
 }

@@ -48,6 +48,16 @@ public:
 
     const json::Value *removeComponentGroup(const std::string &group);
 
+    // a component for this player alone, as MobActor::giveComponent
+    bool giveComponent(const std::string &name, const std::string &text);
+
+    // what was given, as a group holds it; nullptr when nothing was
+    const json::Value *takeComponentBack(const std::string &name);
+
+    const std::vector<const EntityDefinitions::OwnComponent *> &getOwnComponents() const {
+        return mState.mOwnComponents;
+    }
+
     // every attribute the active components set
     void applyAttributes(ActorAttributes &attributes) const;
 
