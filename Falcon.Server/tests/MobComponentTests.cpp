@@ -1703,10 +1703,12 @@ namespace {
         cow.tickMovement(arena.mOwner);
         require(cow.getPosition().y < 110.0f, "a group giving gravity back did not make the entity fall");
 
+        // a fish has no gravity: what pulls it down out of the water is in its tick, before its travel
         MobActor &cod = arena.spawn("minecraft:cod", Vector3f(0.5f, 110.0f, 0.5f));
+        cod.removeBehaviors(arena.mOwner);
         cod.setMotion(Vector3f(0.0f, 0.0f, 0.0f));
         for (int tick = 0; tick < 5; ++tick)
-            cod.tickMovement(arena.mOwner);
+            cod.tick(arena.mOwner);
         require(cod.getPosition().y < 110.0f, "a fish out of the water floats in the air");
         EntityDefinitions::loadPacks({});
     }
