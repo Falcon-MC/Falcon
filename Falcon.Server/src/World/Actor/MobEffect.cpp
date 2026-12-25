@@ -531,11 +531,10 @@ bool FreezingMobEffect::isVulnerable(const Actor &actor) {
 void MobEffectManager::refreshDerivedAttributes() {
     ActorAttributes &attributes = mActor.getAttributes();
     attributes.set(MOVEMENT, (attributes.getDefault(MOVEMENT) + mMovementSpeedBonus) * movementSpeedMultiplier());
+    // the effects set and clear these flags as they come and go: without one, they belong to scripts and plugins
     if (has(MobEffectId::Invisibility))
         mActor.getFlags().set(ActorFlag::Invisible, true);
-    else
-        mActor.getFlags().set(ActorFlag::Invisible, false);
-    if (!has(MobEffectId::Levitation))
-        mActor.getFlags().set(ActorFlag::HasGravity, true);
+    if (has(MobEffectId::Levitation))
+        mActor.getFlags().set(ActorFlag::HasGravity, false);
     mAttributesDirty = true;
 }

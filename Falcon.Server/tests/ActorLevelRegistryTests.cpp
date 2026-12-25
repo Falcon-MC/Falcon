@@ -327,6 +327,13 @@ namespace {
                 "level teardown lost attributes or a running effect");
         require(actor.removeEffect(MobEffectId::Invisibility) && !actor.getFlags().get(ActorFlag::Invisible),
                 "the detached effect manager could not update its owner");
+        actor.getFlags().set(ActorFlag::Invisible, true);
+        actor.getFlags().set(ActorFlag::HasGravity, false);
+        require(actor.addEffect({MobEffectId::Speed, 20, 0}) && actor.removeEffect(MobEffectId::Speed)
+                        && actor.getFlags().get(ActorFlag::Invisible) && !actor.getFlags().get(ActorFlag::HasGravity),
+                "an unrelated effect took back what a plugin had set");
+        actor.getFlags().set(ActorFlag::Invisible, false);
+        actor.getFlags().set(ActorFlag::HasGravity, true);
         actor.moveToLevel(first);
         require(actor.getLevelEntity().get<MobEffectsComponent>().mEffects.size() == 1,
                 "reentering a world lost the remaining effect");
