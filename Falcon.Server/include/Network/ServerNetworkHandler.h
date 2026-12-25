@@ -805,11 +805,14 @@ public:
 
     void setPlayerGameMode(ServerPlayer &player, int gameMode);
 
-    void setPlayerOp(ServerPlayer &player, bool isOp) {
-        setPlayerOpLevel(player, isOp ? CommandPermission::GameDirectors : CommandPermission::Any);
-    }
-
+    // for this session only
     void setPlayerOpLevel(ServerPlayer &player, CommandPermission level);
+
+    // for good: the op list keeps the rank, or forgets the player when it is Any
+    void recordPlayerOpLevel(ServerPlayer &player, CommandPermission level);
+
+    // the rank the op list gives to the player
+    CommandPermission resolveOpLevel(const ServerPlayer &player);
 
     OpList &getOpList() {
         return mOps;

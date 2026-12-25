@@ -1,7 +1,6 @@
 #include "Server/Commands/OpCommand.h"
 
 #include "Network/ServerNetworkHandler.h"
-#include "Server/OpList.h"
 #include "Server/PropertiesSettings.h"
 #include "World/Actor/Player/ServerPlayer.h"
 
@@ -31,10 +30,8 @@ bool OpCommand::execute(CommandOrigin &sender, const std::vector<std::string> &a
             return false;
         }
         for (ServerPlayer *target: targets) {
-            const std::string name = target->getName();
-            mHandler.getOpList().addOp(name, target->getXuid(), grant);
-            mHandler.setPlayerOpLevel(*target, grant);
-            sender.sendTranslation("commands.op.success", {name});
+            mHandler.recordPlayerOpLevel(*target, grant);
+            sender.sendTranslation("commands.op.success", {target->getName()});
         }
         return true;
     }
@@ -45,8 +42,7 @@ bool OpCommand::execute(CommandOrigin &sender, const std::vector<std::string> &a
         return false;
     }
 
-    mHandler.getOpList().addOp(target->getName(), target->getXuid(), grant);
-    mHandler.setPlayerOpLevel(*target, grant);
+    mHandler.recordPlayerOpLevel(*target, grant);
     sender.sendTranslation("commands.op.success", {target->getName()});
     return true;
 }
