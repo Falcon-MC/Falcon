@@ -45,5 +45,7 @@ jobs:
     uses: ./.github/workflows/platform.yml
     with:
       platform: macos-arm64
+      # they compile for Apple silicon too, and GitHub is less short of them than of arm Macs
       runner: macos-15-intel
-      shards: '[1, 2, 3, 4]'
+      fallback: macos-15
+      shards: '[1, 2]'

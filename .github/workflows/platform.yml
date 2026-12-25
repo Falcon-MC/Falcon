@@ -12,6 +12,10 @@ on:
       runner:
         type: string
         required: true
+      fallback:
+        description: The machine the build asks for every other time, when GitHub had none of the first kind
+        type: string
+        default: ''
       shell:
         type: string
         default: bash
@@ -124,7 +128,7 @@ jobs:
     needs: compile
     # after a failed compilation too: what did compile is saved, and not compiled again by the push that fixes it
     if: ${{ !cancelled() }}
-    runs-on: ${{ inputs.runner }}
+    runs-on: ${{ inputs.fallback != '' && contains(fromJSON('["2", "4"]'), github.run_attempt) && inputs.fallback || inputs.runner }}
     # to delete the caches this one replaces
     permissions:
       contents: read

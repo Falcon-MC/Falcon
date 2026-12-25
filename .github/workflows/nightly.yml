@@ -77,7 +77,8 @@ jobs:
     concurrency:
       group: nightly-build-${{ matrix.name }}
       cancel-in-progress: true
-    runs-on: ${{ matrix.os }}
+    # an arm Mac every other time: see ask-again.yml
+    runs-on: ${{ matrix.os == 'macos-15-intel' && contains(fromJSON('["2", "4"]'), github.run_attempt) && 'macos-15' || matrix.os }}
     strategy:
       fail-fast: true
       matrix:

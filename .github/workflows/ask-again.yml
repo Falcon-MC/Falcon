@@ -1,0 +1,27 @@
+name: Ask again for a machine
+
+# GitHub is short of Macs until early next year: it cancels a job it found none for in fifteen minutes, before anything
+# of it ran. Such a job is asked again, five times at most, in turn on the Intel and on the arm Macs.
+on:
+  workflow_run:
+    workflows: [CI, Nightly, Release]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+jobs:
+  ask:
+    name: Ask again
+    # a run somebody cancelled ends as cancelled, not as a failure
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 5
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ask again for the job that had no machine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/ask-again.sh ${{ github.event.workflow_run.id }}
