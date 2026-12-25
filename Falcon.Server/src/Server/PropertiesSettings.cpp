@@ -113,6 +113,7 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
             // the game's client sends no identity when it joins from the LAN worlds list, and the game takes it
             {"allow-lan-without-identity", "true", PropertyKind::Bool, 0, 0, nullptr},
             {"emit-server-telemetry", "false", PropertyKind::Bool, 0, 0, nullptr},
+            {"check-version-updates", "true", PropertyKind::Bool, 0, 0, nullptr},
             {"disable-client-vibrant-visuals", "true", PropertyKind::Bool, 0, 0, nullptr},
             {"skin-change-cooldown", "30", PropertyKind::Int, 0, UNBOUNDED, nullptr},
             {"spawn-protection", "16", PropertyKind::Int, 0, UNBOUNDED, nullptr},
