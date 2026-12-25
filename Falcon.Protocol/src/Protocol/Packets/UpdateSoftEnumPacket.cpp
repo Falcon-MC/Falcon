@@ -17,7 +17,7 @@ void UpdateSoftEnumPacket::write(BinaryStream &stream, const PacketCodecContext 
 void UpdateSoftEnumPacket::read(ReadOnlyBinaryStream &stream, const PacketCodecContext &context) {
     mSoftEnum.mName = stream.getString();
 
-    uint32_t count = stream.getUnsignedVarInt();
+    uint32_t count = stream.getArrayLength();
     mSoftEnum.mValues.clear();
     mSoftEnum.mValues.reserve(count);
     for (uint32_t i = 0; i < count; i++) {

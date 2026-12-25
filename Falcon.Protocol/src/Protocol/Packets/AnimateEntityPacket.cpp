@@ -26,7 +26,7 @@ void AnimateEntityPacket::read(ReadOnlyBinaryStream &stream, const PacketCodecCo
     mController = stream.getString();
     mBlendOutTime = stream.getLFloat();
 
-    uint32_t count = stream.getUnsignedVarInt();
+    uint32_t count = stream.getArrayLength();
     mRuntimeActorIds.reserve(count);
     for (uint32_t i = 0; i < count; i++) {
         mRuntimeActorIds.push_back(stream.getUnsignedVarLong());

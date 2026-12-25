@@ -30,7 +30,7 @@ void GraphicsOverrideParameterPacket::write(BinaryStream &stream, const PacketCo
 }
 
 void GraphicsOverrideParameterPacket::read(ReadOnlyBinaryStream &stream, const PacketCodecContext &context) {
-    uint32_t count = stream.getUnsignedVarInt();
+    uint32_t count = stream.getArrayLength();
     mValues.clear();
     mValues.reserve(count);
     for (uint32_t i = 0; i < count; i++) {

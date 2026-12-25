@@ -6,6 +6,7 @@
 #include "Core/Utility/EncodingSettings.h"
 #include "Core/Utility/UUID.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 
@@ -34,7 +35,7 @@ public:
     }
 
     void setOffset(size_t offset) {
-        mOffset = offset;
+        mOffset = std::min(offset, mBuffer.size());
     }
 
     void rewind() {

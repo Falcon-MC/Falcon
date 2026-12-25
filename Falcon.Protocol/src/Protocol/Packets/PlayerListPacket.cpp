@@ -57,7 +57,7 @@ void PlayerListPacket::write(BinaryStream &stream, const PacketCodecContext &con
 }
 
 void PlayerListPacket::read(ReadOnlyBinaryStream &stream, const PacketCodecContext &context) {
-    const uint32_t length = stream.getUnsignedVarInt();
+    const uint32_t length = stream.getArrayLength();
 
     mEntries.clear();
     mEntries.reserve(length);

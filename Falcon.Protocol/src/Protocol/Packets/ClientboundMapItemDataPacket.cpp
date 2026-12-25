@@ -2,6 +2,8 @@
 
 #include "Protocol/NetworkPacketHandler.h"
 
+#include <algorithm>
+
 ClientboundMapItemDataPacket::ClientboundMapItemDataPacket() = default;
 
 void ClientboundMapItemDataPacket::write(BinaryStream &stream, const PacketCodecContext &context) const {
@@ -90,7 +92,7 @@ void ClientboundMapItemDataPacket::read(ReadOnlyBinaryStream &stream, const Pack
 
     mHasTrackedActorIds = stream.getBool();
     if (mHasTrackedActorIds) {
-        uint32_t length = stream.getUnsignedVarInt();
+        uint32_t length = stream.getArrayLength();
         mTrackedActorIds.reserve(length);
         for (uint32_t i = 0; i < length; i++) {
             mTrackedActorIds.push_back(stream.getVarLong());
@@ -104,7 +106,7 @@ void ClientboundMapItemDataPacket::read(ReadOnlyBinaryStream &stream, const Pack
 
     mHasTrackedObjects = stream.getBool();
     if (mHasTrackedObjects) {
-        uint32_t length = stream.getUnsignedVarInt();
+        uint32_t length = stream.getArrayLength();
         mTrackedObjects.reserve(length);
         for (uint32_t i = 0; i < length; i++) {
             MapTrackedObject object;
@@ -121,7 +123,7 @@ void ClientboundMapItemDataPacket::read(ReadOnlyBinaryStream &stream, const Pack
 
     mHasDecorations = stream.getBool();
     if (mHasDecorations) {
-        uint32_t length = stream.getUnsignedVarInt();
+        uint32_t length = stream.getArrayLength();
         mDecorations.reserve(length);
         for (uint32_t i = 0; i < length; i++) {
             MapDecoration decoration;
@@ -158,7 +160,8 @@ void ClientboundMapItemDataPacket::read(ReadOnlyBinaryStream &stream, const Pack
     mHasColors = stream.getBool();
     if (mHasColors) {
         uint32_t length = stream.getUnsignedVarInt();
-        mColors.reserve(length);
+        // a whole map is longer than the limit of a list: only as many as the packet can hold
+        mColors.reserve(std::min<size_t>(length, stream.getRemainingLength() / sizeof(uint32_t)));
         for (uint32_t i = 0; i < length; i++) {
             mColors.push_back((int32_t) stream.getLInt());
         }
