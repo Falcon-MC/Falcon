@@ -42,7 +42,12 @@ jobs:
           LAST="$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)"
           LAST="${LAST#v}"
           IFS=. read -r MAJOR MINOR PATCH <<< "${LAST:-1.0.0}"
-          VERSION="${MAJOR}.${MINOR}.$((PATCH + 1))-nightly.$(git rev-list --count HEAD)"
+          # the release being prepared, until it is out; then the patch after it
+          NEXT=1.1.0
+          if [ "$(printf '%s\n%s\n' "${LAST:-1.0.0}" "$NEXT" | sort -V | tail -n 1)" != "$NEXT" ] || [ "$LAST" = "$NEXT" ]; then
+            NEXT="${MAJOR}.${MINOR}.$((PATCH + 1))"
+          fi
+          VERSION="${NEXT}-nightly.$(git rev-list --count HEAD)"
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Nightly $VERSION from $SHA"
