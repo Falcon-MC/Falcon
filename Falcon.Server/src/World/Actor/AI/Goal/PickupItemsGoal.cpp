@@ -8,6 +8,7 @@
 #include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Core/Math/VectorMath.h"
+#include "Scripting/ScriptEngine.h"
 
 #include <algorithm>
 

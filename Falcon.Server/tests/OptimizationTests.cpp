@@ -4,11 +4,14 @@
 #include "Network/Handler/ChunkStreamHandler.h"
 #include "Server/Commands/ServerCommandOrigin.h"
 #include "Server/Commands/ExecuteCommandOrigin.h"
+#include "Server/Commands/CommandMap.h"
 #include "Core/Debug/BedrockLog.h"
 #include "Core/Debug/ContentLogEndPoint.h"
 #include "Protocol/Packets/CommandRequestPacket.h"
 #include "Protocol/Packets/SetActorMotionPacket.h"
 #include "World/Actor/Misc/ItemActor.h"
+#include "World/Actor/Player/ServerPlayer.h"
+#include "World/Actor/ServerActor.h"
 #include "World/Level/Block/BlockLightProperties.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/Systems/LiquidBlocksFetch.h"
@@ -21,6 +24,7 @@
 #include "World/Level/LevelGen/DimensionFactory.h"
 #include "World/Level/LevelGen/GeneratorChunkSource.h"
 #include "World/Level/LightSystem.h"
+#include "World/Level/WorldManager.h"
 
 #include <algorithm>
 #include <atomic>

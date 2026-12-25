@@ -18,6 +18,7 @@ FALCON_REGISTER_ITEM_CUSTOM(
 #include "Protocol/Packets/LevelEventPacket.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "World/Level/Block/DispenseSource.h"
+#include "World/Actor/Player/ServerPlayer.h"
 
 #include <random>
 

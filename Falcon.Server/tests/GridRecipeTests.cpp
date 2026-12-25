@@ -11,6 +11,7 @@
 #include "World/Level/Block/Actor/ContainerBlockActor.h"
 #include "World/Level/Block/CrafterBlock.h"
 #include "World/Level/Map/MapItemSavedData.h"
+#include "World/Level/Level.h"
 
 #include <cstdint>
 #include <iostream>

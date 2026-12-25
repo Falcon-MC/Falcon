@@ -1,3 +1,4 @@
+#include "Core/Event/EventBus.h"
 #include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Server/ServerPaths.h"

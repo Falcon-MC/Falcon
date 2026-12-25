@@ -5,9 +5,12 @@
 #include "Protocol/Packets/SetDisplayObjectivePacket.h"
 #include "Protocol/Packets/SetScorePacket.h"
 #include "Protocol/Packets/SetScoreboardIdentityPacket.h"
+#include "Server/Commands/CommandMap.h"
 #include "Server/Commands/CommandOrigin.h"
 #include "Server/ServerPaths.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Storage/LevelStorage.h"
+#include "World/Level/WorldManager.h"
 #include "World/Scores/Scoreboard.h"
 
 #include <chrono>

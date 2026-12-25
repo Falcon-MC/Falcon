@@ -4,6 +4,7 @@
 #include "World/Actor/Definition/EntityFilter.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
+#include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
 
 #include <cfloat>

@@ -10,6 +10,7 @@
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Level/Level.h"
 
 #include <utility>
 #include <vector>

@@ -18,6 +18,7 @@ FALCON_REGISTER_BLOCK(DispenserBlock, 45);
 #include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Core/Math/VectorMath.h"
+#include "Core/Event/EventBus.h"
 
 #include <random>
 

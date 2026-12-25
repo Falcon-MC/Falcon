@@ -5,8 +5,10 @@
 #include "Scripting/Binding/ScriptApi.h"
 #include "Scripting/ScriptEngine.h"
 #include "Server/ServerPaths.h"
+#include "World/Actor/ServerActor.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/World.h"
+#include "World/Level/WorldManager.h"
 
 #include <chrono>
 #include <filesystem>

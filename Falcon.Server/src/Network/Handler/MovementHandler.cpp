@@ -33,6 +33,7 @@
 #include "Protocol/Types/StartGameTypes.h"
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/BlockView.h"
+#include "Core/Event/EventBus.h"
 
 #include <algorithm>
 #include <cmath>

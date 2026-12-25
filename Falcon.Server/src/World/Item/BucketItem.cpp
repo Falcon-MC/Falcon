@@ -24,6 +24,7 @@
 #include "Protocol/Types/ItemUseTransaction.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "World/Level/Block/BlockNames.h"
+#include "Core/Event/EventBus.h"
 
 #include <string>
 #include <vector>

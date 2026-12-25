@@ -11,7 +11,9 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Types/BlockDefinition.h"
 #include "Core/Math/VectorMath.h"
+#include "Core/Event/EventBus.h"
 #include "World/Level/Block/BlockNames.h"
+#include "World/Level/World.h"
 
 #include <algorithm>
 #include <cmath>

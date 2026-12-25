@@ -8,6 +8,7 @@
 #include "World/Actor/Component/PushActorsRequestComponent.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Types/StartGameTypes.h"
 

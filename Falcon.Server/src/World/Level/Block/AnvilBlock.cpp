@@ -9,6 +9,7 @@ FALCON_REGISTER_BLOCK(AnvilBlock, 10);
 #include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
 #include "World/Level/Block/BlockNames.h"
+#include "World/Actor/Player/ServerPlayer.h"
 
 #include <random>
 

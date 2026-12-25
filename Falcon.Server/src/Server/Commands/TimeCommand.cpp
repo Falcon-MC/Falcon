@@ -2,6 +2,7 @@
 
 #include "Network/ServerNetworkHandler.h"
 #include "World/Level/Level.h"
+#include "World/Level/World.h"
 
 #include <cctype>
 #include <cerrno>

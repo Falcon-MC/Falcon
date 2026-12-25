@@ -22,6 +22,7 @@ FALCON_REGISTER_ITEM_CUSTOM(
 #include "World/Level/Block/Systems/LiquidBlocksFetch.h"
 #include "World/Level/Level.h"
 #include "World/Level/WindBurst.h"
+#include "Core/Event/Event.h"
 
 #include <algorithm>
 #include <cmath>

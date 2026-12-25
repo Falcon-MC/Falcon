@@ -7,6 +7,7 @@
 #include "Core/Color/DyeColor.h"
 #include "Core/Math/AxisAlignedBB.h"
 #include "Core/Math/VectorMath.h"
+#include "Core/Event/EventBus.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "World/Actor/AI/Control/BodyControl.h"
 #include "World/Actor/AI/Goal/BehaviorGoals.h"
@@ -93,6 +94,7 @@
 #include "World/Item/ItemProperties.h"
 #include "World/Item/MobBucket.h"
 #include "World/Item/SpawnEggItem.h"
+#include "Scripting/ScriptEngine.h"
 
 #include <entt/entity/handle.hpp>
 #include <entt/entity/registry.hpp>

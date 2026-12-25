@@ -10,6 +10,7 @@
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/Misc/CushionActor.h"
 #include "World/Level/World.h"
+#include "World/Level/WorldManager.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Server/ServerPaths.h"
 #include "Scripting/BehaviorPackManager.h"

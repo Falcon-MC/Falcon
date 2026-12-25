@@ -43,6 +43,9 @@
 #include "World/Actor/Movement/MobMovementFrictionSystem.h"
 #include "World/Actor/Component/PushActorsRequestComponent.h"
 #include "World/Actor/Movement/PostMoveTravelVelocitySystem.h"
+#include "World/Actor/Player/ServerPlayer.h"
+#include "World/Level/WorldManager.h"
+#include "Core/Event/EventBus.h"
 
 #include "World/Actor/Movement/PreMoveTravelVelocitySystem.h"
 #include "World/Actor/Movement/PushableByEntity.h"

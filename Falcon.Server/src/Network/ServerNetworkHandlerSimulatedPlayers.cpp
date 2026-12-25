@@ -1,4 +1,5 @@
 #include "Network/ServerNetworkHandler.h"
+#include "Network/ServerNetworkHandlerState.h"
 
 #include "Core/Event/GameEvents.h"
 #include "Network/Handler/LoginHandler.h"

@@ -8,6 +8,7 @@
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/Systems/RedstoneSystem.h"
 #include "World/Level/Block/Systems/StructureBlockSystem.h"
+#include "World/Level/World.h"
 
 FALCON_REGISTER_BLOCK(StructureBlock, 30);
 

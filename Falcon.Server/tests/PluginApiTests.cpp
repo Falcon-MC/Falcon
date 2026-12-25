@@ -7,6 +7,7 @@
 #include "Falcon/Plugin/PluginServerApi.h"
 #include "Falcon/Plugin/WasmHost.h"
 #include "Core/Archive/ZipArchive.h"
+#include "Core/Event/EventBus.h"
 #include "Network/Handler/ChunkStreamHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/AvailableCommandsPacket.h"
@@ -29,6 +30,7 @@
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
 #include "World/Level/WorldManager.h"
+#include "Resources/ResourcePackManager.h"
 
 #include <wasmtime.h>
 

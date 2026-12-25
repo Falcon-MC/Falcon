@@ -3,6 +3,7 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Scripting/ScriptEngine.h"
 
+#include <algorithm>
 #include <climits>
 #include <cmath>
 

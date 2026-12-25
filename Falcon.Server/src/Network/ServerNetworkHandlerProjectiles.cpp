@@ -1,4 +1,5 @@
 #include "Network/ServerNetworkHandler.h"
+#include "Network/ServerNetworkHandlerState.h"
 
 #include "Core/Math/AxisAlignedBB.h"
 #include "Core/Math/MathConstants.h"

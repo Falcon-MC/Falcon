@@ -3,6 +3,7 @@
 #include "Network/ServerNetworkHandler.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/ServerActor.h"
+#include "World/Scores/Scoreboard.h"
 
 #include <algorithm>
 #include <cerrno>

@@ -1,4 +1,5 @@
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/Packets/CraftingDataPacket.h"
 #include "World/Inventory/CraftingManager.h"
 #include "World/Item/CraftingRecipeTable.h"
 #include "World/Level/Block/Actor/ContainerBlockActor.h"

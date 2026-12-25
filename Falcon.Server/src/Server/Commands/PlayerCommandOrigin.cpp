@@ -4,6 +4,7 @@
 #include "Network/ServerNetworkHandler.h"
 #include "World/Level/Level.h"
 #include "Falcon/Plugin/PluginManager.h"
+#include "Server/Commands/Command.h"
 
 PlayerCommandOrigin::PlayerCommandOrigin(ServerNetworkHandler &handler, ServerPlayer &player,
                                          const CommandOriginData &origin)

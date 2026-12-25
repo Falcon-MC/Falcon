@@ -13,8 +13,10 @@ FALCON_REGISTER_ITEM_CUSTOM(
 #include "World/Item/EnchantmentData.h"
 #include "World/Item/ItemEnchantments.h"
 #include "World/Item/RangedWeaponHelpers.h"
+#include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/LevelSoundEventPacket.h"
+#include "Scripting/ScriptEngine.h"
 
 using namespace RangedWeaponHelpers;
 

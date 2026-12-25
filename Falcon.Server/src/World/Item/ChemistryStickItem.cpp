@@ -6,6 +6,7 @@
 #include "World/Item/ItemClassRegistry.h"
 #include "World/Item/ItemData.h"
 #include "World/Item/VanillaItems.h"
+#include "World/Level/World.h"
 
 #include <optional>
 

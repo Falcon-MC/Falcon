@@ -3,8 +3,11 @@
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "Core/Debug/BedrockLog.h"
+#include "Core/Event/EventBus.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Server/Localization.h"
+#include "Server/Commands/CommandMap.h"
+#include "Server/MessageChannels.h"
 #include "Falcon/Plugin/InternalPluginLoader.h"
 #include "Falcon/Plugin/JvmHost.h"
 #include "Falcon/Plugin/PluginApiHelpers.h"
@@ -14,6 +17,7 @@
 #include "Falcon/Plugin/PluginPackets.h"
 #include "Falcon/Plugin/PluginServerApi.h"
 #include "Falcon/Plugin/WasmHost.h"
+#include "Resources/ResourcePackManager.h"
 
 #include <algorithm>
 #include <atomic>

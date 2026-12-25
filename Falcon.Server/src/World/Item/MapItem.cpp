@@ -6,6 +6,7 @@ FALCON_REGISTER_ITEM(MapItem, 100);
 
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Actor/ServerActor.h"
 #include "World/Item/ExplorationMaps.h"
 #include "World/Level/Block/Actor/ItemFrameBlockActor.h"
 #include "World/Level/Chunk/LevelChunk.h"
@@ -15,6 +16,7 @@ FALCON_REGISTER_ITEM(MapItem, 100);
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "World/Level/Block/BlockNames.h"
+#include "World/Level/Biome/BiomeRegistry.h"
 
 #include <cmath>
 #include <unordered_map>

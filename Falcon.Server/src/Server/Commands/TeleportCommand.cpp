@@ -1,7 +1,9 @@
 #include "Server/Commands/TeleportCommand.h"
 
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Core/Event/EventBus.h"
 
 #include <cerrno>
 #include <cmath>

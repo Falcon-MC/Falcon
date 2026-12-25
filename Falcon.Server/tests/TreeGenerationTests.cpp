@@ -1,6 +1,7 @@
 #include "Core/Debug/BedrockLog.h"
 #include "Network/ServerNetworkHandler.h"
 #include "World/Level/World.h"
+#include "World/Level/WorldManager.h"
 #include "World/Level/Block/SaplingBlock.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Item/VanillaItems.h"

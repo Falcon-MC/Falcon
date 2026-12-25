@@ -5,6 +5,7 @@
 #include "World/Actor/Trade/TradeTableRegistry.h"
 #include "World/Inventory/PlayerInventory.h"
 #include "World/Level/LevelGen/Random/GameRandom.h"
+#include "World/Level/Level.h"
 #include "World/Level/Storage/Loot/LootItems.h"
 #include "World/Actor/MobEffect.h"
 #include "World/Actor/Player/ServerPlayer.h"

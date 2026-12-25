@@ -23,6 +23,7 @@
 #include "World/Level/Level.h"
 #include "World/Level/LevelGen/Biome/BiomeIds.h"
 #include "World/Level/World.h"
+#include "World/Level/WorldManager.h"
 #include "World/Village/PoiBlueprint.h"
 #include "World/Village/PoiInstance.h"
 #include "World/Village/Village.h"

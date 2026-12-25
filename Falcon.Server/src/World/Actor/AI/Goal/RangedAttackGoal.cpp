@@ -6,6 +6,7 @@
 #include "World/Actor/Mob/Component/MobShooter.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Item/CrossbowItem.h"
+#include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/LevelSoundEventPacket.h"
 

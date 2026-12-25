@@ -1,5 +1,6 @@
 #include "World/Level/Block/Actor/EndGatewayBlockActor.h"
 
+#include "Core/Event/EventBus.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandler.h"

@@ -29,12 +29,14 @@
 #include "World/Level/Block/WaterBlock.h"
 #include "World/Level/Block/LavaBlock.h"
 #include "World/Level/Block/Systems/LiquidBlocksFetch.h"
+#include "World/Level/Level.h"
 #include "World/Item/ItemEnchantments.h"
 #include "World/Item/ElytraItem.h"
 #include "Protocol/Packets/MovementEffectPacket.h"
 #include "Protocol/Packets/PlayerAuthInputPacket.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "Core/Debug/BedrockLog.h"
+#include "Core/Event/EventBus.h"
 
 #include <entt/entity/handle.hpp>
 #include <entt/entity/registry.hpp>

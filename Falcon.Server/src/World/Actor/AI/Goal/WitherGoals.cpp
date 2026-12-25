@@ -3,6 +3,7 @@
 #include "World/Actor/AI/Goal/RandomGroundPosition.h"
 #include "World/Actor/Mob/Hostile/WitherActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
 
 #include <cmath>

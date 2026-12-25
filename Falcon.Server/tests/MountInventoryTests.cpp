@@ -1,3 +1,4 @@
+#include "Core/Event/EventBus.h"
 #include "Falcon/Plugin/LoadedPlugin.h"
 #include "Falcon/Plugin/PluginApiHelpers.h"
 #include "Falcon/Plugin/PluginManager.h"
@@ -24,6 +25,7 @@
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
+#include "World/Level/WorldManager.h"
 
 #include <entt/entity/handle.hpp>
 #include <entt/entity/registry.hpp>

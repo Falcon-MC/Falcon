@@ -1,6 +1,8 @@
 #include "Server/Commands/DeopCommand.h"
 
 #include "Network/ServerNetworkHandler.h"
+#include "Server/OpList.h"
+#include "World/Actor/Player/ServerPlayer.h"
 
 DeopCommand::DeopCommand(ServerNetworkHandler &handler)
         : Command("deop", "commands.deop.description", "/deop <player>"), mHandler(handler) {}

@@ -5,6 +5,7 @@
 #include "World/Item/EnchantmentData.h"
 #include "World/Item/ItemEnchantments.h"
 #include "World/Item/ItemProperties.h"
+#include "World/Level/Level.h"
 #include "Scripting/Binding/ScriptBlockActions.h"
 #include "Network/Handler/InventoryHandler.h"
 #include "Network/ServerNetworkHandler.h"

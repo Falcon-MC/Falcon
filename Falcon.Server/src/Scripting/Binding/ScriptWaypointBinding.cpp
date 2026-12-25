@@ -5,6 +5,7 @@
 #include "World/Actor/Actor.h"
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Level/Level.h"
 #include "Protocol/Types/StartGameTypes.h"
 
 #include <cmath>

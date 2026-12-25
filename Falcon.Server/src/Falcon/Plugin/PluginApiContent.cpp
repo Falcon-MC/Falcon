@@ -6,6 +6,9 @@
 #include "Falcon/Plugin/PluginApiHelpers.h"
 #include "Falcon/Plugin/PluginContentRegistry.h"
 #include "Scripting/Content/CustomContentRegistry.h"
+#include "Protocol/Types/BlockDefinitionRegistry.h"
+#include "Protocol/Types/ItemDefinitionRegistry.h"
+#include "Resources/ResourcePackManager.h"
 
 #include <algorithm>
 #include <string>

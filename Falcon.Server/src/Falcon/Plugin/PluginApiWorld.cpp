@@ -2,6 +2,7 @@
 #include "Falcon/Plugin/PluginWorldEventData.h"
 
 #include "World/Actor/ServerActor.h"
+#include "World/Actor/Misc/ItemActor.h"
 #include "World/Level/Block/BlockPaletteRegistry.h"
 #include "Server/Commands/SetBlockCommand.h"
 #include "Core/Json/Json.h"
@@ -20,6 +21,7 @@
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Block/BlockData.h"
+#include "World/Level/WorldManager.h"
 #include "World/Item/ItemData.h"
 
 #include <algorithm>

@@ -1,5 +1,6 @@
 #include <chrono>
 #include "Network/ServerNetworkHandler.h"
+#include "Network/ServerNetworkHandlerState.h"
 #include "Server/CameraPresetRegistry.h"
 #include "World/Level/LevelGen/Structure/JigsawStructures.h"
 #include "World/Level/LevelGen/Overworld/Feature/OverworldRulePlacer.h"
@@ -499,12 +500,40 @@ void ServerNetworkHandler::boundSkin(SerializedSkin &skin) {
     normalizeSkin(skin);
 }
 
+ServerNetworkHandler::State::State(ServerNetworkHandler &owner)
+        : mCodecContext(mBlockDefinitions, mItemDefinitions), mPlayerData(ServerPaths::file("players")),
+          mOps(ServerPaths::file("ops.txt")), mAllowList(ServerPaths::file("allowlist.json")),
+          mBanList(ServerPaths::file("banned-players.json")), mIpBanList(ServerPaths::file("banned-ips.json")),
+          mChannels(owner) {}
+
 ServerNetworkHandler::ServerNetworkHandler(const std::string &serverName, const std::string &subName, int maxPlayers,
                                            TransportLayer transport)
-        : mCodecContext(mBlockDefinitions, mItemDefinitions), mMaxPlayers(maxPlayers), mIsListening(false),
-          mNextRuntimeId(1), mPlayerData(ServerPaths::file("players")), mOps(ServerPaths::file("ops.txt")),
-          mAllowList(ServerPaths::file("allowlist.json")), mBanList(ServerPaths::file("banned-players.json")),
-          mIpBanList(ServerPaths::file("banned-ips.json")) {
+        : mMaxPlayers(maxPlayers), mIsListening(false), mNextRuntimeId(1), mState(std::make_unique<State>(*this)),
+          mBlockDefinitions(mState->mBlockDefinitions), mItemDefinitions(mState->mItemDefinitions),
+          mCodecContext(mState->mCodecContext), mProtocolContexts(mState->mProtocolContexts),
+          mProperties(mState->mProperties), mScriptGameRules(mState->mScriptGameRules), mWorlds(mState->mWorlds),
+          mBiomes(mState->mBiomes), mCreativeGroups(mState->mCreativeGroups), mCreativeItems(mState->mCreativeItems),
+          mCachedCraftingData(mState->mCachedCraftingData), mRecipeOutputs(mState->mRecipeOutputs),
+          mVanillaRecipeIds(mState->mVanillaRecipeIds), mRecipeUnlockIndex(mState->mRecipeUnlockIndex),
+          mStonecutterRecipeIndices(mState->mStonecutterRecipeIndices), mPlayerData(mState->mPlayerData),
+          mOps(mState->mOps), mAllowList(mState->mAllowList), mBanList(mState->mBanList),
+          mIpBanList(mState->mIpBanList), mResourcePacks(mState->mResourcePacks), mCommands(mState->mCommands),
+          mPlayers(mState->mPlayers), mPlayerMovementRegistry(mState->mPlayerMovementRegistry),
+          mActors(mState->mActors), mActorIndex(mState->mActorIndex), mPlayerIndex(mState->mPlayerIndex),
+          mPlayersByRuntimeId(mState->mPlayersByRuntimeId), mPlayerVisibility(mState->mPlayerVisibility),
+          mActorUniqueIdsByRuntimeId(mState->mActorUniqueIdsByRuntimeId),
+          mVehiclesWithPendingPassengers(mState->mVehiclesWithPendingPassengers),
+          mNaturalSpawner(mState->mNaturalSpawner), mRateLimiters(mState->mRateLimiters),
+          mLeaveReasons(mState->mLeaveReasons), mLoginDeadlines(mState->mLoginDeadlines),
+          mClientProbes(mState->mClientProbes), mLingeringClouds(mState->mLingeringClouds),
+          mWorldDynamicProperties(mState->mWorldDynamicProperties), mScoreboard(mState->mScoreboard),
+          mModalFormCallbacks(mState->mModalFormCallbacks), mDataDrivenScreens(mState->mDataDrivenScreens),
+          mItemEntities(mState->mItemEntities), mChunkAdmissions(mState->mChunkAdmissions),
+          mProfiler(mState->mProfiler), mEventBus(mState->mEventBus), mScriptEngine(mState->mScriptEngine),
+          mBehaviorPacks(mState->mBehaviorPacks), mFunctions(mState->mFunctions),
+          mSharedLoginPackets(mState->mSharedLoginPackets), mChunkPacketCache(mState->mChunkPacketCache),
+          mLoginsAwaitingKeys(mState->mLoginsAwaitingKeys), mLoginProgress(mState->mLoginProgress),
+          mChannels(mState->mChannels) {
     mPlayerMovementRegistry = std::make_unique<PlayerMovementRegistry>();
     _reserveSimulatedSpawns();
     mWorlds.add("Bedrock level", DEFAULT_VIEW_DISTANCE, 0);
@@ -541,6 +570,22 @@ ServerNetworkHandler::ServerNetworkHandler(const std::string &serverName, const 
     mFunctions.setPermissions(&mPluginManager->getPermissions());
 }
 
+Level &ServerNetworkHandler::getLevel() {
+    return mWorlds.getDefault().getOverworld();
+}
+
+World &ServerNetworkHandler::getWorldOf(const Level *level) {
+    return level == nullptr ? mWorlds.getDefault() : getWorldOf(*level);
+}
+
+const std::vector<BehaviorPack> &ServerNetworkHandler::getBehaviorPacks() const {
+    return mBehaviorPacks.getPacks();
+}
+
+std::shared_ptr<const SharedPacket> &ServerNetworkHandler::getSharedLoginPacket(SharedLoginPacket kind, int protocol) {
+    return mSharedLoginPackets[std::make_pair((int) kind, protocol)];
+}
+
 PlayerMovementRegistry &ServerNetworkHandler::getPlayerMovementRegistry() {
     return *mPlayerMovementRegistry;
 }
@@ -569,6 +614,16 @@ void ServerNetworkHandler::erasePlayer(const NetworkIdentifier &id) {
         mChannels.forgetPlayer(player->second);
         mPlayers.erase(player);
     }
+}
+
+const std::vector<ServerPlayer *> *ServerNetworkHandler::_indexedPlayers(int32_t chunkX, int32_t chunkZ) const {
+    const auto bucket = mPlayerIndex.find(_actorIndexKey(chunkX, chunkZ));
+    return bucket == mPlayerIndex.end() ? nullptr : &bucket->second;
+}
+
+const std::vector<ServerActor *> *ServerNetworkHandler::_indexedActors(int32_t chunkX, int32_t chunkZ) const {
+    const auto bucket = mActorIndex.find(_actorIndexKey(chunkX, chunkZ));
+    return bucket == mActorIndex.end() ? nullptr : &bucket->second;
 }
 
 void ServerNetworkHandler::_refreshPlayerIndex() {

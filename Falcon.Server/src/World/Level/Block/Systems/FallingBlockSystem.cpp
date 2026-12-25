@@ -11,6 +11,7 @@
 #include "Protocol/Packets/LevelEventPacket.h"
 #include "Protocol/Packets/UpdateBlockPacket.h"
 #include "Core/Math/VectorMath.h"
+#include "Core/Event/Event.h"
 #include "World/Level/Block/BlockNames.h"
 
 #include <unordered_set>

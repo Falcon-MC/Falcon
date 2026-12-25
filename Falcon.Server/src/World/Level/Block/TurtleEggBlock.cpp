@@ -1,6 +1,7 @@
 #include "World/Level/Block/TurtleEggBlock.h"
 
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Actor/ServerActor.h"
 #include "World/Level/Block/BlockClassRegistry.h"
 #include "World/Level/Block/BlockSupport.h"
 #include "World/Level/Block/EggHelpers.h"

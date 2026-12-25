@@ -2,6 +2,7 @@
 
 #include "Network/ServerNetworkHandler.h"
 #include "World/Actor/ActorClassRegistry.h"
+#include "World/Level/Level.h"
 
 FALCON_REGISTER_ACTOR(BreezeActor, BreezeActor::IDENTIFIER);
 

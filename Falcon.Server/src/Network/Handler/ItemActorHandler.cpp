@@ -11,6 +11,7 @@
 #include "World/Level/Block/LavaBlock.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "Core/Math/MathConstants.h"
+#include "Core/Event/EventBus.h"
 #include "World/Inventory/InventoryManager.h"
 #include "World/Inventory/PlayerInventory.h"
 #include "World/Item/ItemData.h"
@@ -26,6 +27,7 @@
 #include "Protocol/Packets/TakeItemActorPacket.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "Scripting/Content/CustomContentRegistry.h"
+#include "Scripting/ScriptEngine.h"
 
 #include <algorithm>
 #include <cmath>

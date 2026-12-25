@@ -49,7 +49,9 @@
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "Core/Math/VectorMath.h"
+#include "Core/Event/EventBus.h"
 #include "World/Level/Block/BlockNames.h"
+#include "Scripting/ScriptEngine.h"
 
 #include <algorithm>
 #include <cmath>

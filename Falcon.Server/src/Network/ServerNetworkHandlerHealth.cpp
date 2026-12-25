@@ -1,4 +1,5 @@
 #include "Network/ServerNetworkHandler.h"
+#include "Network/ServerNetworkHandlerState.h"
 #include "Network/Handler/InventoryHandler.h"
 
 #include "World/Level/Vibration/GameEvent.h"

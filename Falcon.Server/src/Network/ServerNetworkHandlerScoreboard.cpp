@@ -1,4 +1,5 @@
 #include "Network/ServerNetworkHandler.h"
+#include "Network/ServerNetworkHandlerState.h"
 
 #include "Core/Debug/BedrockLog.h"
 #include "Protocol/Packets/RemoveObjectivePacket.h"

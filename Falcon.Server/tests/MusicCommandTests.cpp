@@ -2,6 +2,7 @@
 #include "Server/Commands/CommandOrigin.h"
 #include "Server/Commands/MusicCommand.h"
 #include "Server/ServerPaths.h"
+#include "World/Actor/Player/ServerPlayer.h"
 
 #include <chrono>
 #include <filesystem>

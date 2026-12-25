@@ -7,6 +7,7 @@
 #include "World/Level/Block/BlockState.h"
 #include "World/Level/Block/BlockShape.h"
 #include "Core/Color/DyeColor.h"
+#include "Core/Event/Event.h"
 #include "World/Level/Level.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/ServerNetworkHandler.h"

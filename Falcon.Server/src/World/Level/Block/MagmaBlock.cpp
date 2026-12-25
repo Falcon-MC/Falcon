@@ -5,6 +5,7 @@
 #include "World/Level/Block/BubbleColumnBlock.h"
 #include "World/Level/Block/LiquidProperties.h"
 #include "World/Level/Block/Systems/LiquidPhysicsSystem.h"
+#include "World/Level/Level.h"
 #include "World/Item/EnchantmentData.h"
 #include "World/Item/ItemEnchantments.h"
 #include "Network/ServerNetworkHandler.h"

@@ -1,6 +1,7 @@
 #include "Server/Commands/SeedCommand.h"
 
 #include "World/Level/Level.h"
+#include "World/Level/World.h"
 #include "Network/ServerNetworkHandler.h"
 
 SeedCommand::SeedCommand(ServerNetworkHandler &handler)

@@ -3,6 +3,7 @@
 #include "World/Actor/Movement/PlayerMovementPipeline.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/Movement/MovementConstants.h"
+#include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
 
 #include <algorithm>

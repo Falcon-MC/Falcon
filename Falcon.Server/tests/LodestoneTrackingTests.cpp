@@ -7,6 +7,7 @@
 #include "World/Level/Level.h"
 #include "World/Level/PositionTrackingDB.h"
 #include "World/Level/World.h"
+#include "World/Level/WorldManager.h"
 
 #include <chrono>
 #include <filesystem>

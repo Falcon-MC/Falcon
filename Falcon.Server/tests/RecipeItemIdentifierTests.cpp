@@ -5,6 +5,7 @@
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
+#include "World/Level/WorldManager.h"
 #include "World/Inventory/CraftingManager.h"
 #include "World/Item/CraftingRecipeTable.h"
 

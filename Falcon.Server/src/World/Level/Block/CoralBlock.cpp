@@ -11,6 +11,8 @@
 #include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
 #include "World/Level/Block/BlockIdentifier.h"
+#include "World/Actor/Player/ServerPlayer.h"
+#include "Core/Event/EventBus.h"
 
 FALCON_REGISTER_BLOCK(CoralBlock, 185);
 

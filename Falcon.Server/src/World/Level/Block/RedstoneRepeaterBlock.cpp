@@ -6,6 +6,7 @@ FALCON_REGISTER_BLOCK(RedstoneRepeaterBlock, 100);
 
 #include "World/Level/Block/Systems/RedstoneSystem.h"
 #include "World/Level/Level.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "Network/ServerNetworkHandler.h"
 
 namespace {

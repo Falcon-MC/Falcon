@@ -47,6 +47,7 @@
 #include "Protocol/Packets/MobEquipmentPacket.h"
 #include "Protocol/Types/ContainerSlotType.h"
 #include "Scripting/Content/CustomContentRegistry.h"
+#include "Core/Event/EventBus.h"
 
 #include <algorithm>
 #include <cmath>

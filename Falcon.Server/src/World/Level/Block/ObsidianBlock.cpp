@@ -7,6 +7,7 @@
 #include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/LevelSoundEventPacket.h"
+#include "Core/Event/EventBus.h"
 
 #include <string>
 #include <vector>
