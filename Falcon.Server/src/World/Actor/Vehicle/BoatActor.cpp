@@ -62,8 +62,6 @@ namespace {
     const char *const LEAD_ITEM = "minecraft:lead";
 
 
-    // half a mob's gravity: at 0.08 the buoyancy rise cap settles at -0.02 and sinks
-    const float GRAVITY = 0.04f;
     // minecraft:hurt_on_condition: lava, 4 a tick
     const float LAVA_DAMAGE = 4.0f;
     // minecraft:timer of the column down group: the boat sinks after three seconds over it
@@ -786,11 +784,11 @@ void BoatActor::_step(ServerNetworkHandler &owner, bool steered, bool pushActors
     const BuoyancyContact contact = BuoyancySystem::contact(level, getPosition(), buoyancy);
     if (contact.floats()) {
         if (buoyancy.mApplyGravity)
-            motion.y -= GRAVITY;
+            motion.y = BuoyancySystem::pullDown(motion.y);
         motion.y = BuoyancySystem::floatVelocity(motion.y, getPosition().y, getBuoyancyTimer(), buoyancy, contact,
                                                  getFlags().get(ActorFlag::Leashed));
     } else if (!result.mOnGround) {
-        motion.y -= GRAVITY;
+        motion.y = BuoyancySystem::pullDown(motion.y);
     }
     setMotion(motion);
     if (buoyancy.mEnabled)

@@ -9,6 +9,9 @@
 #include <cmath>
 
 namespace {
+    // half the gravity of a mob: with 0.08 the lift never catches up, and what floats goes down
+    const float GRAVITY = 0.04f;
+    const float GRAVITY_DRAG = 0.98f;
     const float SUBMERGED_SHIFT = 0.1f;
     const float BUOYANCY_SCALE = 0.9f;
     const float VERTICAL_DRAG = 0.7f;
@@ -103,6 +106,10 @@ double BuoyancySystem::advanceTimer(double timer, const BuoyancySettings &settin
     if (settings.mBigWaveProbability >= std::uniform_real_distribution<float>(0.0f, 1.0f)(random))
         speed *= settings.mBigWaveSpeed;
     return timer + speed * TICK_SECONDS;
+}
+
+float BuoyancySystem::pullDown(float velocityY) {
+    return (velocityY - GRAVITY) * GRAVITY_DRAG;
 }
 
 float BuoyancySystem::floatVelocity(float velocityY, float positionY, double timer, const BuoyancySettings &settings,

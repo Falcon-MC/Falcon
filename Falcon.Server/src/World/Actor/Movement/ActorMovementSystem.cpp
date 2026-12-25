@@ -232,7 +232,7 @@ void ActorMovementSystem::_travel(ServerNetworkHandler &owner, ServerActor &acto
         Vector3f after = state.mPositionDelta;
         if (buoyancy.floats()) {
             if (physics.mBuoyancy.mApplyGravity)
-                after.y -= physics.mGravity;
+                after.y = BuoyancySystem::pullDown(after.y);
             after.y = BuoyancySystem::floatVelocity(after.y, state.mPosition.y, actor.getBuoyancyTimer(),
                                                     physics.mBuoyancy, buoyancy,
                                                     actor.getFlags().get(ActorFlag::Leashed));
