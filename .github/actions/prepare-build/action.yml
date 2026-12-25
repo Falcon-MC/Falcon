@@ -30,7 +30,7 @@ runs:
     - name: Install macOS dependencies
       if: runner.os == 'macOS'
       shell: bash
-      run: brew install ninja ccache openssl@3
+      run: bash .github/scripts/macos-tools.sh
 
     - name: Install MSYS2
       if: runner.os == 'Windows'

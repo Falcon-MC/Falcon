@@ -4,7 +4,9 @@ set -euo pipefail
 
 options=("$@")
 if [ "$(uname)" = Darwin ]; then
-    options+=("-DOPENSSL_ROOT_DIR=$(brew --prefix openssl@3)")
+    macos=$(bash .github/scripts/macos-options.sh)
+    # shellcheck disable=SC2206
+    options+=($macos)
 fi
 ccache -z > /dev/null
 cmake -S . -B build -G Ninja \
