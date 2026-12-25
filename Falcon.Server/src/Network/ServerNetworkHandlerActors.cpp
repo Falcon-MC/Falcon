@@ -2061,7 +2061,25 @@ void ServerNetworkHandler::_applyPostMoveMobAi(std::vector<int64_t> &expired) {
     const auto runControlPhase = [&](const auto &tick) {
         runPhase([&](const MobAiEntry &, MobActor &mob) { tick(mob); });
     };
-    runControlPhase([this](MobActor &mob) { mob.getNavigation()._tick(*this, mob, mob.getMoveControl()); });
+    // round robin: always from the first mob of the map, the ones that ask for a path every tick would take every
+    // search and the rest of a crowd would stand still
+    size_t firstSearcher = 0;
+    if (mNextPathSearcher != 0) {
+        const auto next = std::find_if(mPostMoveMobAi.begin(), mPostMoveMobAi.end(), [this](const MobAiEntry &queued) {
+            return queued.mUniqueId == mNextPathSearcher;
+        });
+        if (next != mPostMoveMobAi.end())
+            firstSearcher = (size_t) (next - mPostMoveMobAi.begin());
+        mNextPathSearcher = 0;
+    }
+    const size_t mobCount = mPostMoveMobAi.size();
+    for (size_t turn = 0; turn < mobCount; ++turn) {
+        const MobAiEntry &queued = mPostMoveMobAi[(firstSearcher + turn) % mobCount];
+        auto *mob = ready(queued);
+        if (mob != nullptr && !mob->getNavigation()._tick(*this, *mob, mob->getMoveControl())
+            && mNextPathSearcher == 0)
+            mNextPathSearcher = queued.mUniqueId;
+    }
     // a mob hook inside the move (its gravity check) can send it to another world, which moves its controls: the
     // move runs on copies, written back to the controls the mob has after it
     runControlPhase([this](MobActor &mob) {
