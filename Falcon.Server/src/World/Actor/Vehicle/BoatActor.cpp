@@ -17,7 +17,6 @@
 #include "World/Actor/Movement/ActorCollisionSystem.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Actor/Movement/BuoyancySystem.h"
-#include "World/Actor/Movement/PhysicsComponent.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Inventory/PlayerInventory.h"
 #include "Protocol/Types/ItemDefinition.h"
@@ -785,11 +784,11 @@ void BoatActor::_step(ServerNetworkHandler &owner, bool steered, bool pushActors
     const BuoyancyContact contact = BuoyancySystem::contact(level, getPosition(), buoyancy);
     if (contact.floats()) {
         if (buoyancy.mApplyGravity)
-            motion.y -= PhysicsComponent::DEFAULT_GRAVITY;
+            motion.y = BuoyancySystem::pullDown(motion.y);
         motion.y = BuoyancySystem::floatVelocity(motion.y, getPosition().y, getBuoyancyTimer(), buoyancy, contact,
                                                  getFlags().get(ActorFlag::Leashed));
     } else if (!result.mOnGround) {
-        motion.y -= PhysicsComponent::DEFAULT_GRAVITY;
+        motion.y = BuoyancySystem::pullDown(motion.y);
     }
     setMotion(motion);
     if (buoyancy.mEnabled)

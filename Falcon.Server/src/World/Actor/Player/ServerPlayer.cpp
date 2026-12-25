@@ -185,11 +185,14 @@ namespace {
         owner.sendToActorViewers(actor, packet, true);
     }
 
+    // the client shows as many particles as the packet says: none for 0
+    const float HIT_PARTICLES = 55.0f;
+
     void broadcastAnimation(ServerNetworkHandler &owner, const Actor &actor, AnimatePacket::Action action) {
         AnimatePacket packet;
         packet.mAction = action;
         packet.mRuntimeActorId = actor.getRuntimeId();
-        packet.mData = 0.0f;
+        packet.mData = HIT_PARTICLES;
         packet.mSwingSource.clear();
 
         owner.sendToActorViewers(actor, packet, true);
