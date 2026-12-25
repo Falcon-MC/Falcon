@@ -4,11 +4,8 @@
 
 RakPeerHelper::RakPeerHelper(IPSupportInterface *ipSupportInterface) : mIPSupportInterface(ipSupportInterface) {}
 
-RakNet::StartupResult RakPeerHelper::peerStartup(RakNet::RakPeerInterface *rakPeer,
+RakNet::StartupResult RakPeerHelper::peerStartup(RakNet::RakPeerInterface &rakPeer,
                                                  const ConnectionDefinition &definition, PeerPurpose purpose) {
-    if (rakPeer == nullptr)
-        return RakNet::INVALID_SOCKET_DESCRIPTORS;
-
     RakNet::SocketDescriptor socketDescriptor(definition.mPort, "::");
     socketDescriptor.socketFamily = AF_INET6;
     if (!definition.mIPv4Address.empty() && definition.mIPv4Address != ConnectionDefinition::ANY_IPV4_ADDRESS) {
@@ -20,10 +17,10 @@ RakNet::StartupResult RakPeerHelper::peerStartup(RakNet::RakPeerInterface *rakPe
                                         ? (unsigned int) definition.mMaxNumConnections
                                         : 1u;
 
-    const RakNet::StartupResult result = rakPeer->Startup(maxConnections, &socketDescriptor, 1);
+    const RakNet::StartupResult result = rakPeer.Startup(maxConnections, &socketDescriptor, 1);
 
     if (result == RakNet::RAKNET_STARTED) {
-        rakPeer->SetMaximumIncomingConnections(
+        rakPeer.SetMaximumIncomingConnections(
                 purpose == PeerPurpose::Server ? (unsigned short) definition.mMaxNumConnections : 0);
 
         if (mIPSupportInterface != nullptr)

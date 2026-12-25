@@ -80,12 +80,8 @@ namespace RakNet {
         return generator() | 0x8000000000000000ULL;
     }
 
-    RakPeerInterface *RakPeerInterface::GetInstance() {
-        return new RakPeer();
-    }
-
-    void RakPeerInterface::DestroyInstance(RakPeerInterface *instance) {
-        delete instance;
+    std::shared_ptr<RakPeerInterface> RakPeerInterface::GetInstance() {
+        return std::make_shared<RakPeer>();
     }
 
     namespace {
@@ -215,8 +211,6 @@ namespace RakNet {
 
         {
             std::lock_guard<std::mutex> guard(packetQueueMutex);
-            for (Packet *packet: packetQueue)
-                DeallocatePacket(packet);
             packetQueue.clear();
         }
     }
@@ -244,39 +238,26 @@ namespace RakNet {
         offlinePingResponse.assign((const unsigned char *) data, (const unsigned char *) data + length);
     }
 
-    Packet *RakPeer::AllocPacket(unsigned int dataSize, const SystemAddress &systemAddress, const RakNetGUID &guid) {
-        Packet *packet = new Packet();
-        packet->data = new unsigned char[dataSize];
-        packet->length = dataSize;
-        packet->bitSize = BYTES_TO_BITS(dataSize);
+    void RakPeer::PushBackPacket(std::vector<unsigned char> data, const SystemAddress &systemAddress,
+                                 const RakNetGUID &guid) {
+        auto packet = std::make_unique<Packet>();
+        packet->length = (unsigned int) data.size();
+        packet->bitSize = BYTES_TO_BITS(packet->length);
+        packet->data = std::move(data);
         packet->systemAddress = systemAddress;
         packet->guid = guid;
-        packet->deleteData = true;
-        packet->wasGeneratedLocally = false;
-        return packet;
-    }
 
-    void RakPeer::DeallocatePacket(Packet *packet) {
-        if (!packet)
-            return;
-
-        if (packet->deleteData)
-            delete[] packet->data;
-        delete packet;
-    }
-
-    void RakPeer::PushBackPacket(Packet *packet) {
         std::lock_guard<std::mutex> guard(packetQueueMutex);
-        packetQueue.push_back(packet);
+        packetQueue.push_back(std::move(packet));
     }
 
-    Packet *RakPeer::Receive() {
+    std::unique_ptr<Packet> RakPeer::Receive() {
         std::lock_guard<std::mutex> guard(packetQueueMutex);
 
         if (packetQueue.empty())
             return nullptr;
 
-        Packet *packet = packetQueue.front();
+        std::unique_ptr<Packet> packet = std::move(packetQueue.front());
         packetQueue.pop_front();
         return packet;
     }
@@ -527,9 +508,7 @@ namespace RakNet {
             }
         }
 
-        Packet *packet = AllocPacket(1, systemAddress, UNASSIGNED_RAKNET_GUID);
-        packet->data[0] = reason;
-        PushBackPacket(packet);
+        PushBackPacket({reason}, systemAddress, UNASSIGNED_RAKNET_GUID);
     }
 
     void RakPeer::UpdateConnectionAttempts(TimeMS time) {
@@ -545,9 +524,7 @@ namespace RakNet {
                 const SystemAddress systemAddress = it->systemAddress;
                 it = connectionAttempts.erase(it);
 
-                Packet *packet = AllocPacket(1, systemAddress, UNASSIGNED_RAKNET_GUID);
-                packet->data[0] = ID_CONNECTION_ATTEMPT_FAILED;
-                PushBackPacket(packet);
+                PushBackPacket({ID_CONNECTION_ATTEMPT_FAILED}, systemAddress, UNASSIGNED_RAKNET_GUID);
                 continue;
             }
 
@@ -699,8 +676,12 @@ namespace RakNet {
                     return true;
                 }
 
-                if (remoteSystem)
+                // the same address with another guid: the player came back before the old connection timed out
+                if (remoteSystem) {
+                    if (remoteSystem->connectMode == IS_CONNECTED)
+                        PushBackPacket({ID_CONNECTION_LOST}, remoteSystem->systemAddress, remoteSystem->guid);
                     remoteSystemList.erase(systemAddress);
+                }
 
                 if (NumberOfConnectionsUnlocked() >= maximumIncomingConnections
                     || !HasHalfOpenRoomFor(systemAddress)) {
@@ -904,32 +885,22 @@ namespace RakNet {
             return;
 
         for (;;) {
-            InternalPacket *internalPacket = remoteSystem->reliabilityLayer.Receive();
+            const std::unique_ptr<InternalPacket> internalPacket = remoteSystem->reliabilityLayer.Receive();
             if (!internalPacket)
                 break;
 
-            if (ParseConnectedMessage(remoteSystem, internalPacket, time)) {
-                delete internalPacket;
-                continue;
-            }
-
-            Packet *packet = AllocPacket(BITS_TO_BYTES(internalPacket->dataBitLength), remoteSystem->systemAddress,
-                                         remoteSystem->guid);
-            memcpy(packet->data, internalPacket->data.data(), packet->length);
-            packet->bitSize = internalPacket->dataBitLength;
-
-            delete internalPacket;
-            PushBackPacket(packet);
+            if (!ParseConnectedMessage(remoteSystem, *internalPacket, time))
+                PushBackPacket(std::move(internalPacket->data), remoteSystem->systemAddress, remoteSystem->guid);
         }
     }
 
-    bool RakPeer::ParseConnectedMessage(RemoteSystemStruct *remoteSystem, InternalPacket *internalPacket, TimeMS time) {
-        if (internalPacket->data.empty())
+    bool RakPeer::ParseConnectedMessage(RemoteSystemStruct *remoteSystem, InternalPacket &internalPacket, TimeMS time) {
+        if (internalPacket.data.empty())
             return true;
 
-        const unsigned char messageId = internalPacket->data[0];
+        const unsigned char messageId = internalPacket.data[0];
 
-        BitStream in(internalPacket->data.data(), BITS_TO_BYTES(internalPacket->dataBitLength), false);
+        BitStream in(internalPacket.data.data(), BITS_TO_BYTES(internalPacket.dataBitLength), false);
         in.IgnoreBytes(1);
 
         switch (messageId) {
@@ -997,9 +968,7 @@ namespace RakNet {
 
                 remoteSystem->lastPingTime = time - 500;
 
-                Packet *packet = AllocPacket(1, remoteSystem->systemAddress, remoteSystem->guid);
-                packet->data[0] = ID_CONNECTION_REQUEST_ACCEPTED;
-                PushBackPacket(packet);
+                PushBackPacket({ID_CONNECTION_REQUEST_ACCEPTED}, remoteSystem->systemAddress, remoteSystem->guid);
                 return true;
             }
 
@@ -1009,9 +978,7 @@ namespace RakNet {
 
                 remoteSystem->connectMode = IS_CONNECTED;
 
-                Packet *packet = AllocPacket(1, remoteSystem->systemAddress, remoteSystem->guid);
-                packet->data[0] = ID_NEW_INCOMING_CONNECTION;
-                PushBackPacket(packet);
+                PushBackPacket({ID_NEW_INCOMING_CONNECTION}, remoteSystem->systemAddress, remoteSystem->guid);
                 return true;
             }
 
@@ -1040,9 +1007,7 @@ namespace RakNet {
                 remoteSystem->connectMode = IS_DISCONNECTED;
                 remoteSystem->reliabilityLayer.KillConnection();
 
-                Packet *packet = AllocPacket(1, remoteSystem->systemAddress, remoteSystem->guid);
-                packet->data[0] = ID_DISCONNECTION_NOTIFICATION;
-                PushBackPacket(packet);
+                PushBackPacket({ID_DISCONNECTION_NOTIFICATION}, remoteSystem->systemAddress, remoteSystem->guid);
                 return true;
             }
 
@@ -1091,9 +1056,7 @@ namespace RakNet {
 
                 if (stalled || remoteSystem->reliabilityLayer.IsDeadConnection()) {
                     if (remoteSystem->connectMode == IS_CONNECTED) {
-                        Packet *packet = AllocPacket(1, remoteSystem->systemAddress, remoteSystem->guid);
-                        packet->data[0] = ID_CONNECTION_LOST;
-                        PushBackPacket(packet);
+                        PushBackPacket({ID_CONNECTION_LOST}, remoteSystem->systemAddress, remoteSystem->guid);
                     }
 
                     it = remoteSystemList.erase(it);

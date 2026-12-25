@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -162,9 +163,7 @@ namespace RakNet {
         RakNetGUID guid;
         unsigned int length;
         BitSize_t bitSize;
-        unsigned char *data;
-        bool deleteData;
-        bool wasGeneratedLocally;
+        std::vector<unsigned char> data;
     };
 
     struct SocketDescriptor {

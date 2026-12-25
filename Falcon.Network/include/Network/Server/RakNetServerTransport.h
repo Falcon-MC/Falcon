@@ -3,14 +3,16 @@
 #include "Network/Server/ServerTransport.h"
 #include "RakNet/RakPeerInterface.h"
 
+#include <memory>
+
 class RakNetServerTransport : public ServerTransport {
 public:
-    RakNetServerTransport(RakNet::RakPeerInterface *rakPeer, const RakNet::RakNetGUID &guid);
+    RakNetServerTransport(const std::shared_ptr<RakNet::RakPeerInterface> &rakPeer, const RakNet::RakNetGUID &guid);
 
 protected:
     void _closeTransport() override;
 
 private:
-    RakNet::RakPeerInterface *mRakPeer;
+    std::weak_ptr<RakNet::RakPeerInterface> mRakPeer;
     RakNet::RakNetGUID mGuid;
 };

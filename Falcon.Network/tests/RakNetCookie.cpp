@@ -1,3 +1,4 @@
+#include "Network/RakNetRemotePeer.h"
 #include "RakNet/RakPeer.h"
 #include "RakNet/MessageIdentifiers.h"
 
@@ -123,15 +124,22 @@ namespace {
         bool accepted = false;
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
         while (!accepted && std::chrono::steady_clock::now() < deadline) {
-            while (Packet *packet = client.Receive()) {
+            while (const auto packet = client.Receive()) {
                 if (packet->data[0] == ID_CONNECTION_REQUEST_ACCEPTED)
                     accepted = true;
-                client.DeallocatePacket(packet);
             }
-            while (Packet *packet = server->Receive())
-                server->DeallocatePacket(packet);
+            while (server->Receive() != nullptr) {}
         }
         require(accepted, "two peers no longer connect");
+    }
+
+    void checkSessionOutlivesItsPeer() {
+        std::shared_ptr<RakPeerInterface> peer = RakPeerInterface::GetInstance();
+        RakNetRemotePeer session(peer, NetworkIdentifier(RakNetGUID(1), SystemAddress("127.0.0.1", 19132)));
+        peer.reset();
+        session.sendPacket("late", NetworkPeer::Reliability::Reliable, Compressibility::Compressible);
+        require(session.getMtuSize() == 0 && session.getNetworkStatus().mAveragePing == 0,
+                "a session answered for a peer that is gone");
     }
 }
 
@@ -140,6 +148,7 @@ int main() {
         checkCookieIsRequired();
         checkHalfOpenLimit();
         checkPeersStillConnect();
+        checkSessionOutlivesItsPeer();
     } catch (const std::exception &error) {
         std::cerr << error.what() << std::endl;
         return 1;

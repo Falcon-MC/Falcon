@@ -1,9 +1,11 @@
 #include "Network/Server/RakNetServerTransport.h"
 
-RakNetServerTransport::RakNetServerTransport(RakNet::RakPeerInterface *rakPeer, const RakNet::RakNetGUID &guid)
+RakNetServerTransport::RakNetServerTransport(const std::shared_ptr<RakNet::RakPeerInterface> &rakPeer,
+                                             const RakNet::RakNetGUID &guid)
         : mRakPeer(rakPeer), mGuid(guid) {
 }
 
 void RakNetServerTransport::_closeTransport() {
-    mRakPeer->CloseConnection(mGuid, true);
+    if (const std::shared_ptr<RakNet::RakPeerInterface> rakPeer = mRakPeer.lock())
+        rakPeer->CloseConnection(mGuid, true);
 }

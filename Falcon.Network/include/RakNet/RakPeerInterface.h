@@ -3,6 +3,7 @@
 #include "RakNet/PacketPriority.h"
 #include "RakNet/RakNetTypes.h"
 
+#include <memory>
 #include <string>
 
 namespace RakNet {
@@ -30,9 +31,8 @@ namespace RakNet {
         virtual uint32_t Send(const char *data, int length, PacketPriority priority, PacketReliability reliability,
                               char orderingChannel, const AddressOrGUID systemIdentifier, bool broadcast) = 0;
 
-        virtual Packet *Receive() = 0;
-
-        virtual void DeallocatePacket(Packet *packet) = 0;
+        // null when nothing waits
+        virtual std::unique_ptr<Packet> Receive() = 0;
 
         virtual void CloseConnection(const AddressOrGUID target, bool sendDisconnectionNotification,
                                      unsigned char orderingChannel = 0,
@@ -56,9 +56,8 @@ namespace RakNet {
 
         virtual void SetTimeoutTime(TimeMS timeMS, const SystemAddress target) = 0;
 
-        static RakPeerInterface *GetInstance();
-
-        static void DestroyInstance(RakPeerInterface *instance);
+        // whoever starts the peer owns it: the connections it made only watch it
+        static std::shared_ptr<RakPeerInterface> GetInstance();
     };
 
 }

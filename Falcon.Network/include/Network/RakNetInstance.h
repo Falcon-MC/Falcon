@@ -38,7 +38,7 @@ public:
         return mServerLocator;
     }
 
-    RakNet::RakPeerInterface *getPeer() const {
+    const std::shared_ptr<RakNet::RakPeerInterface> &getPeer() const {
         return mRakPeer;
     }
 
@@ -54,15 +54,15 @@ public:
     unsigned short getBoundPort() const;
 
 private:
-    void _onNewIncomingConnection(const RakNet::Packet *packet);
+    void _onNewIncomingConnection(const RakNet::Packet &packet);
 
-    void _onConnectionClosed(const RakNet::Packet *packet, DisconnectFailReason reason);
+    void _onConnectionClosed(const RakNet::Packet &packet, DisconnectFailReason reason);
 
-    void _onDataReceived(const RakNet::Packet *packet);
+    void _onDataReceived(const RakNet::Packet &packet);
 
-    NetworkIdentifier _createNetworkIdentifier(const RakNet::Packet *packet) const;
+    NetworkIdentifier _createNetworkIdentifier(const RakNet::Packet &packet) const;
 
-    RakNet::RakPeerInterface *mRakPeer;
+    std::shared_ptr<RakNet::RakPeerInterface> mRakPeer;
     RakPeerHelper mHelper;
     RakNetServerLocator mServerLocator;
     ConnectionDefinition mConnectionDefinition;

@@ -5,11 +5,12 @@
 #include "RakNet/RakPeerInterface.h"
 
 #include <deque>
+#include <memory>
 #include <mutex>
 
 class RakNetRemotePeer : public NetworkPeer {
 public:
-    RakNetRemotePeer(RakNet::RakPeerInterface *rakPeer, const NetworkIdentifier &id);
+    RakNetRemotePeer(const std::shared_ptr<RakNet::RakPeerInterface> &rakPeer, const NetworkIdentifier &id);
 
     void sendPacket(const std::string &data, Reliability reliability, Compressibility compressibility) override;
 
@@ -28,7 +29,8 @@ public:
 private:
     static RakNet::PacketReliability _toRakNetReliability(Reliability reliability);
 
-    RakNet::RakPeerInterface *mRakPeer;
+    // the session can outlive the peer that made it
+    std::weak_ptr<RakNet::RakPeerInterface> mRakPeer;
     NetworkIdentifier mId;
 
     mutable std::mutex mMutex;

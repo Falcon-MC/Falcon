@@ -53,7 +53,7 @@ private:
 
     void _markClosed(DisconnectFailReason reason);
 
-    RakNet::RakPeerInterface *mRakPeer;
+    std::shared_ptr<RakNet::RakPeerInterface> mRakPeer;
     RakPeerHelper mHelper;
     std::shared_ptr<RakNetRemotePeer> mPeer;
     NetworkIdentifier mServerId;

@@ -177,26 +177,17 @@ namespace RakNet {
         for (int i = 0; i < NUMBER_OF_PRIORITIES; i++)
             sendPacketSet[i].clear();
 
-        for (size_t i = 0; i < outputQueue.size(); i++)
-            delete outputQueue[i];
         outputQueue.clear();
 
         resendBuffer.clear();
         datagramHistory.clear();
 
-        for (auto &channel: splitPacketChannelList) {
-            for (auto &entry: channel.second)
-                delete entry.second;
-        }
         splitPacketChannelList.clear();
         splitPacketExpectedCount.clear();
         splitPacketBufferedBytes = 0;
 
-        for (int i = 0; i < NUMBER_OF_ORDERED_STREAMS; i++) {
-            for (auto &entry: orderingHeap[i])
-                delete entry.second;
+        for (int i = 0; i < NUMBER_OF_ORDERED_STREAMS; i++)
             orderingHeap[i].clear();
-        }
         orderedBufferedBytes = 0;
 
         acknowledgements.Clear();
@@ -259,7 +250,8 @@ namespace RakNet {
         out->WriteAlignedBytes(internalPacket->data.data(), BITS_TO_BYTES(internalPacket->dataBitLength));
     }
 
-    InternalPacket *ReliabilityLayer::CreateInternalPacketFromBitStream(BitStream *in, TimeMS time) {
+    ReliabilityLayer::ReceivedPacketPtr ReliabilityLayer::CreateInternalPacketFromBitStream(BitStream *in,
+                                                                                            TimeMS time) {
         in->AlignReadToByteBoundary();
 
         unsigned char flags;
@@ -276,7 +268,7 @@ namespace RakNet {
         if (!in->Read(dataBitLength))
             return nullptr;
 
-        InternalPacket *internalPacket = new InternalPacket();
+        ReceivedPacketPtr internalPacket = std::make_unique<InternalPacket>();
         internalPacket->reliability = reliability;
         internalPacket->dataBitLength = dataBitLength;
         internalPacket->creationTime = time;
@@ -305,20 +297,16 @@ namespace RakNet {
                 ok = false;
         }
 
-        if (!ok || internalPacket->orderingChannel >= NUMBER_OF_ORDERED_STREAMS) {
-            delete internalPacket;
+        if (!ok || internalPacket->orderingChannel >= NUMBER_OF_ORDERED_STREAMS)
             return nullptr;
-        }
 
         in->AlignReadToByteBoundary();
 
         const unsigned int dataByteLength = BITS_TO_BYTES(dataBitLength);
         internalPacket->data.resize(dataByteLength);
 
-        if (dataByteLength > 0 && !in->Read((char *) internalPacket->data.data(), dataByteLength)) {
-            delete internalPacket;
+        if (dataByteLength > 0 && !in->Read((char *) internalPacket->data.data(), dataByteLength))
             return nullptr;
-        }
 
         return internalPacket;
     }
@@ -676,25 +664,24 @@ namespace RakNet {
         OnDatagramReceived(header.datagramNumber);
 
         while (in.GetNumberOfUnreadBits() > 0) {
-            InternalPacket *internalPacket = CreateInternalPacketFromBitStream(&in, time);
+            ReceivedPacketPtr internalPacket = CreateInternalPacketFromBitStream(&in, time);
             if (!internalPacket)
                 break;
 
-            HandleReceivedPacket(internalPacket, time);
+            HandleReceivedPacket(std::move(internalPacket), time);
         }
 
         return true;
     }
 
-    void ReliabilityLayer::HandleReceivedPacket(InternalPacket *internalPacket, TimeMS time) {
-        if (IsReliable(internalPacket->reliability) &&
-            IsOlderPacketDuplicate(internalPacket->reliableMessageNumber)) {
-            delete internalPacket;
+    void ReliabilityLayer::HandleReceivedPacket(ReceivedPacketPtr internalPacket, TimeMS time) {
+        if (IsReliable(internalPacket->reliability) && IsOlderPacketDuplicate(internalPacket->reliableMessageNumber))
             return;
-        }
 
         if (internalPacket->splitPacketCount > 0) {
             const SplitPacketIdType id = internalPacket->splitPacketId;
+            const SplitPacketIndexType index = internalPacket->splitPacketIndex;
+            const SplitPacketIndexType count = internalPacket->splitPacketCount;
             const size_t fragmentBytes = BITS_TO_BYTES(internalPacket->dataBitLength);
 
             // fragments of messages that never complete are held forever: past the bounds the peer is
@@ -702,7 +689,6 @@ namespace RakNet {
             if ((splitPacketChannelList.find(id) == splitPacketChannelList.end()
                  && splitPacketChannelList.size() >= MAX_PENDING_SPLIT_MESSAGES)
                 || splitPacketBufferedBytes + fragmentBytes > MAX_PENDING_SPLIT_BYTES) {
-                delete internalPacket;
                 deadConnection = true;
                 return;
             }
@@ -711,21 +697,15 @@ namespace RakNet {
             auto expectedIt = splitPacketExpectedCount.find(id);
 
             if (expectedIt == splitPacketExpectedCount.end())
-                splitPacketExpectedCount[id] = internalPacket->splitPacketCount;
-            else if (expectedIt->second != internalPacket->splitPacketCount) {
-                delete internalPacket;
+                splitPacketExpectedCount[id] = count;
+            else if (expectedIt->second != count)
                 return;
-            }
 
-            if (channel.find(internalPacket->splitPacketIndex) != channel.end()) {
-                delete internalPacket;
+            if (!channel.try_emplace(index, std::move(internalPacket)).second)
                 return;
-            }
-
-            channel[internalPacket->splitPacketIndex] = internalPacket;
             splitPacketBufferedBytes += fragmentBytes;
 
-            if (channel.size() < internalPacket->splitPacketCount)
+            if (channel.size() < count)
                 return;
 
             internalPacket = BuildPacketFromSplitPacketList(id, time);
@@ -733,58 +713,51 @@ namespace RakNet {
                 return;
         }
 
-        if (IsSequenced(internalPacket->reliability)) {
-            const unsigned char channel = internalPacket->orderingChannel;
+        const unsigned char channel = internalPacket->orderingChannel;
+        const uint32_t orderingIndex = internalPacket->orderingIndex.val;
 
-            if (internalPacket->orderingIndex.val < orderedReadIndex[channel].val ||
-                (internalPacket->orderingIndex.val == orderedReadIndex[channel].val &&
-                 internalPacket->sequencingIndex.val < highestSequencedReadIndex[channel].val)) {
-                delete internalPacket;
+        if (IsSequenced(internalPacket->reliability)) {
+            const uint32_t sequencingIndex = internalPacket->sequencingIndex.val;
+            if (orderingIndex < orderedReadIndex[channel].val
+                || (orderingIndex == orderedReadIndex[channel].val
+                    && sequencingIndex < highestSequencedReadIndex[channel].val))
                 return;
-            }
 
             orderedReadIndex[channel] = internalPacket->orderingIndex;
-            highestSequencedReadIndex[channel] = uint24_t(internalPacket->sequencingIndex.val + 1);
-            PushToOutputQueue(internalPacket);
+            highestSequencedReadIndex[channel] = uint24_t(sequencingIndex + 1);
+            outputQueue.push_back(std::move(internalPacket));
             return;
         }
 
-        if (IsOrdered(internalPacket->reliability)) {
-            const unsigned char channel = internalPacket->orderingChannel;
-
-            if (internalPacket->orderingIndex.val < orderedReadIndex[channel].val) {
-                delete internalPacket;
-                return;
-            }
-
-            if (internalPacket->orderingIndex.val == orderedReadIndex[channel].val) {
-                orderedReadIndex[channel]++;
-                highestSequencedReadIndex[channel] = uint24_t(0);
-                PushToOutputQueue(internalPacket);
-                ReleaseOrderedPackets(channel);
-                return;
-            }
-
-            if (orderingHeap[channel].find(internalPacket->orderingIndex.val) != orderingHeap[channel].end()) {
-                delete internalPacket;
-                return;
-            }
-
-            // messages behind a gap that is never filled are held forever: past the bound the peer is dropped,
-            // not served
-            const size_t heldBytes = HeldBytes(*internalPacket);
-            if (orderedBufferedBytes + heldBytes > MAX_PENDING_ORDERED_BYTES) {
-                delete internalPacket;
-                deadConnection = true;
-                return;
-            }
-
-            orderingHeap[channel][internalPacket->orderingIndex.val] = internalPacket;
-            orderedBufferedBytes += heldBytes;
+        if (!IsOrdered(internalPacket->reliability)) {
+            outputQueue.push_back(std::move(internalPacket));
             return;
         }
 
-        PushToOutputQueue(internalPacket);
+        if (orderingIndex < orderedReadIndex[channel].val)
+            return;
+
+        if (orderingIndex == orderedReadIndex[channel].val) {
+            orderedReadIndex[channel]++;
+            highestSequencedReadIndex[channel] = uint24_t(0);
+            outputQueue.push_back(std::move(internalPacket));
+            ReleaseOrderedPackets(channel);
+            return;
+        }
+
+        if (orderingHeap[channel].find(orderingIndex) != orderingHeap[channel].end())
+            return;
+
+        // messages behind a gap that is never filled are held forever: past the bound the peer is dropped,
+        // not served
+        const size_t heldBytes = HeldBytes(*internalPacket);
+        if (orderedBufferedBytes + heldBytes > MAX_PENDING_ORDERED_BYTES) {
+            deadConnection = true;
+            return;
+        }
+
+        orderingHeap[channel].emplace(orderingIndex, std::move(internalPacket));
+        orderedBufferedBytes += heldBytes;
     }
 
     void ReliabilityLayer::ReleaseOrderedPackets(unsigned char orderingChannel) {
@@ -795,31 +768,30 @@ namespace RakNet {
             if (it == heap.end())
                 break;
 
-            InternalPacket *internalPacket = it->second;
+            orderedBufferedBytes -= HeldBytes(*it->second);
+            outputQueue.push_back(std::move(it->second));
             heap.erase(it);
-            orderedBufferedBytes -= HeldBytes(*internalPacket);
 
             orderedReadIndex[orderingChannel]++;
             highestSequencedReadIndex[orderingChannel] = uint24_t(0);
-            PushToOutputQueue(internalPacket);
         }
     }
 
-    InternalPacket *ReliabilityLayer::BuildPacketFromSplitPacketList(SplitPacketIdType id, TimeMS time) {
+    ReliabilityLayer::ReceivedPacketPtr ReliabilityLayer::BuildPacketFromSplitPacketList(SplitPacketIdType id,
+                                                                                         TimeMS time) {
         auto channelIt = splitPacketChannelList.find(id);
         if (channelIt == splitPacketChannelList.end())
             return nullptr;
 
         auto &channel = channelIt->second;
+        const InternalPacket &first = *channel.begin()->second;
 
-        InternalPacket *first = channel.begin()->second;
-
-        InternalPacket *merged = new InternalPacket();
-        merged->reliability = first->reliability;
-        merged->orderingChannel = first->orderingChannel;
-        merged->orderingIndex = first->orderingIndex;
-        merged->sequencingIndex = first->sequencingIndex;
-        merged->reliableMessageNumber = first->reliableMessageNumber;
+        ReceivedPacketPtr merged = std::make_unique<InternalPacket>();
+        merged->reliability = first.reliability;
+        merged->orderingChannel = first.orderingChannel;
+        merged->orderingIndex = first.orderingIndex;
+        merged->sequencingIndex = first.sequencingIndex;
+        merged->reliableMessageNumber = first.reliableMessageNumber;
         merged->creationTime = time;
         merged->splitPacketCount = 0;
 
@@ -830,10 +802,8 @@ namespace RakNet {
         merged->data.reserve(totalBytes);
         splitPacketBufferedBytes -= totalBytes < splitPacketBufferedBytes ? totalBytes : splitPacketBufferedBytes;
 
-        for (auto &entry: channel) {
+        for (auto &entry: channel)
             merged->data.insert(merged->data.end(), entry.second->data.begin(), entry.second->data.end());
-            delete entry.second;
-        }
 
         merged->dataBitLength = BYTES_TO_BITS((BitSize_t) merged->data.size());
 
@@ -843,15 +813,11 @@ namespace RakNet {
         return merged;
     }
 
-    void ReliabilityLayer::PushToOutputQueue(InternalPacket *internalPacket) {
-        outputQueue.push_back(internalPacket);
-    }
-
-    InternalPacket *ReliabilityLayer::Receive() {
+    std::unique_ptr<InternalPacket> ReliabilityLayer::Receive() {
         if (outputQueue.empty())
             return nullptr;
 
-        InternalPacket *internalPacket = outputQueue.front();
+        ReceivedPacketPtr internalPacket = std::move(outputQueue.front());
         outputQueue.pop_front();
         return internalPacket;
     }

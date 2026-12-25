@@ -96,7 +96,8 @@ namespace RakNet {
 
         void Update(RakNetSocket2 *socket, const SystemAddress &systemAddress, int MTUSize, TimeMS time);
 
-        InternalPacket *Receive();
+        // null when nothing waits
+        std::unique_ptr<InternalPacket> Receive();
 
         bool IsOutgoingDataWaiting() const;
 
@@ -121,7 +122,10 @@ namespace RakNet {
         }
 
     private:
+        // sent: the send queue and the resend buffer hold the same message
         typedef std::shared_ptr<InternalPacket> InternalPacketPtr;
+        // received: one place at a time
+        typedef std::unique_ptr<InternalPacket> ReceivedPacketPtr;
 
         struct DatagramHistoryEntry {
             TimeMS timeSent;
@@ -142,7 +146,7 @@ namespace RakNet {
 
         void WriteToBitStreamFromInternalPacket(BitStream *out, const InternalPacketPtr &internalPacket) const;
 
-        InternalPacket *CreateInternalPacketFromBitStream(BitStream *in, TimeMS time);
+        ReceivedPacketPtr CreateInternalPacketFromBitStream(BitStream *in, TimeMS time);
 
         void HandleAcknowledgement(const RangeList &ranges, TimeMS time);
 
@@ -150,11 +154,9 @@ namespace RakNet {
 
         void OnDatagramReceived(DatagramSequenceNumberType datagramNumber);
 
-        void HandleReceivedPacket(InternalPacket *internalPacket, TimeMS time);
+        void HandleReceivedPacket(ReceivedPacketPtr internalPacket, TimeMS time);
 
-        InternalPacket *BuildPacketFromSplitPacketList(SplitPacketIdType splitPacketId, TimeMS time);
-
-        void PushToOutputQueue(InternalPacket *internalPacket);
+        ReceivedPacketPtr BuildPacketFromSplitPacketList(SplitPacketIdType splitPacketId, TimeMS time);
 
         void ReleaseOrderedPackets(unsigned char orderingChannel);
 
@@ -163,17 +165,17 @@ namespace RakNet {
         void UpdateRTT(TimeMS rtt);
 
         std::deque<InternalPacketPtr> sendPacketSet[NUMBER_OF_PRIORITIES];
-        std::deque<InternalPacket *> outputQueue;
+        std::deque<ReceivedPacketPtr> outputQueue;
 
         std::map<uint32_t, InternalPacketPtr> resendBuffer;
         std::map<uint32_t, DatagramHistoryEntry> datagramHistory;
 
-        std::map<SplitPacketIdType, std::map<SplitPacketIndexType, InternalPacket *> > splitPacketChannelList;
+        std::map<SplitPacketIdType, std::map<SplitPacketIndexType, ReceivedPacketPtr> > splitPacketChannelList;
         std::map<SplitPacketIdType, SplitPacketIndexType> splitPacketExpectedCount;
         // bytes held by fragments of messages not complete yet
         size_t splitPacketBufferedBytes = 0;
 
-        std::map<uint32_t, InternalPacket *> orderingHeap[NUMBER_OF_ORDERED_STREAMS];
+        std::map<uint32_t, ReceivedPacketPtr> orderingHeap[NUMBER_OF_ORDERED_STREAMS];
         // bytes held by ordered messages waiting on a gap
         size_t orderedBufferedBytes = 0;
         OrderingIndexType orderedWriteIndex[NUMBER_OF_ORDERED_STREAMS];

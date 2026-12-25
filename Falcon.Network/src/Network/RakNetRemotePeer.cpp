@@ -1,6 +1,7 @@
 #include "Network/RakNetRemotePeer.h"
 
-RakNetRemotePeer::RakNetRemotePeer(RakNet::RakPeerInterface *rakPeer, const NetworkIdentifier &id)
+RakNetRemotePeer::RakNetRemotePeer(const std::shared_ptr<RakNet::RakPeerInterface> &rakPeer,
+                                   const NetworkIdentifier &id)
         : mRakPeer(rakPeer), mId(id) {}
 
 RakNet::PacketReliability RakNetRemotePeer::_toRakNetReliability(Reliability reliability) {
@@ -19,11 +20,12 @@ RakNet::PacketReliability RakNetRemotePeer::_toRakNetReliability(Reliability rel
 void RakNetRemotePeer::sendPacket(const std::string &data, Reliability reliability, Compressibility compressibility) {
     (void) compressibility;
 
-    if (data.empty() || mRakPeer == nullptr)
+    const std::shared_ptr<RakNet::RakPeerInterface> rakPeer = mRakPeer.lock();
+    if (data.empty() || rakPeer == nullptr)
         return;
 
-    mRakPeer->Send(data.data(), (int) data.size(), RakNet::MEDIUM_PRIORITY, _toRakNetReliability(reliability), 0,
-                   mId.getSystemAddress(), false);
+    rakPeer->Send(data.data(), (int) data.size(), RakNet::MEDIUM_PRIORITY, _toRakNetReliability(reliability), 0,
+                  mId.getSystemAddress(), false);
 }
 
 NetworkPeer::DataStatus RakNetRemotePeer::receivePacket(std::string &outData) {
@@ -38,18 +40,19 @@ NetworkPeer::DataStatus RakNetRemotePeer::receivePacket(std::string &outData) {
 }
 
 uint16_t RakNetRemotePeer::getMtuSize() const {
-    if (mRakPeer == nullptr)
+    const std::shared_ptr<RakNet::RakPeerInterface> rakPeer = mRakPeer.lock();
+    if (rakPeer == nullptr)
         return 0;
 
-    const int mtu = mRakPeer->GetMTUSize(mId.getSystemAddress());
+    const int mtu = rakPeer->GetMTUSize(mId.getSystemAddress());
     return mtu > 0 ? (uint16_t) mtu : 0;
 }
 
 NetworkPeer::NetworkStatus RakNetRemotePeer::getNetworkStatus() const {
     NetworkStatus status;
 
-    if (mRakPeer != nullptr) {
-        const int ping = mRakPeer->GetAveragePing(mId.getSystemAddress());
+    if (const std::shared_ptr<RakNet::RakPeerInterface> rakPeer = mRakPeer.lock()) {
+        const int ping = rakPeer->GetAveragePing(mId.getSystemAddress());
         if (ping >= 0) {
             status.mCurrentPing = ping;
             status.mAveragePing = ping;

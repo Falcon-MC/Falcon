@@ -26,7 +26,7 @@ public:
 
     explicit RakPeerHelper(IPSupportInterface *ipSupportInterface);
 
-    RakNet::StartupResult peerStartup(RakNet::RakPeerInterface *rakPeer, const ConnectionDefinition &definition,
+    RakNet::StartupResult peerStartup(RakNet::RakPeerInterface &rakPeer, const ConnectionDefinition &definition,
                                       PeerPurpose purpose);
 
 private:

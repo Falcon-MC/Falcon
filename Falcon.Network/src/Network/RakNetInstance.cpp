@@ -11,8 +11,6 @@ RakNetInstance::RakNetInstance(RakPeerHelper::IPSupportInterface &ipSupport, boo
 
 RakNetInstance::~RakNetInstance() {
     disconnect();
-    RakNet::RakPeerInterface::DestroyInstance(mRakPeer);
-    mRakPeer = nullptr;
 }
 
 bool RakNetInstance::host(const ConnectionDefinition &definition) {
@@ -21,7 +19,7 @@ bool RakNetInstance::host(const ConnectionDefinition &definition) {
 
     mConnectionDefinition = definition;
 
-    const RakNet::StartupResult result = mHelper.peerStartup(mRakPeer, definition,
+    const RakNet::StartupResult result = mHelper.peerStartup(*mRakPeer, definition,
                                                              mIsServer ? RakPeerHelper::PeerPurpose::Server
                                                                        : RakPeerHelper::PeerPurpose::Client);
     if (result != RakNet::RAKNET_STARTED)
@@ -61,8 +59,8 @@ void RakNetInstance::announceServer(const PingedCompatibleServer &announcement) 
     mServerLocator.announceServer(announcement, mConnectionDefinition.mPort, mConnectionDefinition.mPortV6);
 }
 
-NetworkIdentifier RakNetInstance::_createNetworkIdentifier(const RakNet::Packet *packet) const {
-    return NetworkIdentifier(packet->guid, packet->systemAddress);
+NetworkIdentifier RakNetInstance::_createNetworkIdentifier(const RakNet::Packet &packet) const {
+    return NetworkIdentifier(packet.guid, packet.systemAddress);
 }
 
 std::shared_ptr<NetworkPeer> RakNetInstance::getPeerForUser(const NetworkIdentifier &id) {
@@ -70,7 +68,7 @@ std::shared_ptr<NetworkPeer> RakNetInstance::getPeerForUser(const NetworkIdentif
     return it == mRemotePeers.end() ? nullptr : it->second;
 }
 
-void RakNetInstance::_onNewIncomingConnection(const RakNet::Packet *packet) {
+void RakNetInstance::_onNewIncomingConnection(const RakNet::Packet &packet) {
     const NetworkIdentifier id = _createNetworkIdentifier(packet);
 
     if (mRemotePeers.find(id) != mRemotePeers.end())
@@ -96,7 +94,7 @@ bool RakNetInstance::closeConnection(const NetworkIdentifier &id) {
     return true;
 }
 
-void RakNetInstance::_onConnectionClosed(const RakNet::Packet *packet, DisconnectFailReason reason) {
+void RakNetInstance::_onConnectionClosed(const RakNet::Packet &packet, DisconnectFailReason reason) {
     const NetworkIdentifier id = _createNetworkIdentifier(packet);
 
     if (mRemotePeers.erase(id) == 0)
@@ -106,12 +104,12 @@ void RakNetInstance::_onConnectionClosed(const RakNet::Packet *packet, Disconnec
         mCallbacks->onConnectionClosed(id, reason, toString(reason));
 }
 
-void RakNetInstance::_onDataReceived(const RakNet::Packet *packet) {
+void RakNetInstance::_onDataReceived(const RakNet::Packet &packet) {
     auto it = mRemotePeers.find(_createNetworkIdentifier(packet));
     if (it == mRemotePeers.end())
         return;
 
-    it->second->onDataReceived(packet->data, packet->length);
+    it->second->onDataReceived(packet.data.data(), packet.length);
 }
 
 void RakNetInstance::runEvents() {
@@ -119,28 +117,26 @@ void RakNetInstance::runEvents() {
         return;
 
     for (;;) {
-        RakNet::Packet *packet = mRakPeer->Receive();
+        const std::unique_ptr<RakNet::Packet> packet = mRakPeer->Receive();
         if (packet == nullptr)
             break;
 
         switch (packet->data[0]) {
             case RakNet::ID_NEW_INCOMING_CONNECTION:
-                _onNewIncomingConnection(packet);
+                _onNewIncomingConnection(*packet);
                 break;
 
             case RakNet::ID_DISCONNECTION_NOTIFICATION:
-                _onConnectionClosed(packet, DisconnectFailReason::Disconnected);
+                _onConnectionClosed(*packet, DisconnectFailReason::Disconnected);
                 break;
 
             case RakNet::ID_CONNECTION_LOST:
-                _onConnectionClosed(packet, DisconnectFailReason::Timeout);
+                _onConnectionClosed(*packet, DisconnectFailReason::Timeout);
                 break;
 
             default:
-                _onDataReceived(packet);
+                _onDataReceived(*packet);
                 break;
         }
-
-        mRakPeer->DeallocatePacket(packet);
     }
 }

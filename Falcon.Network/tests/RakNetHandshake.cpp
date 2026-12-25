@@ -56,8 +56,7 @@ namespace {
                 } else if (id & 0x80) {
                     require(reliability.HandleSocketReceiveFromConnectedPlayer(received.data, received.bytesRead,
                         GetTimeMS()), "decode datagram");
-                    while (auto raw = reliability.Receive()) {
-                        std::unique_ptr<InternalPacket> packet(raw);
+                    while (const auto packet = reliability.Receive()) {
                         if (packet->data[0] == ID_CONNECTION_REQUEST && !acceptedSent) {
                             require(packet->reliability == RELIABLE,
                                 "connection request consumed an ordered stream index");
@@ -101,10 +100,9 @@ namespace {
             }
             if (!address.IsUnassigned())
                 reliability.Update(&server, address, Mtu, GetTimeMS());
-            while (auto packet = client.Receive()) {
+            while (const auto packet = client.Receive()) {
                 if (packet->data[0] == ID_CONNECTION_REQUEST_ACCEPTED)
                     connectedReported = true;
-                client.DeallocatePacket(packet);
             }
             if (incomingReceived && connectedReported)
                 break;

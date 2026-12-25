@@ -58,9 +58,7 @@ namespace RakNet {
         uint32_t Send(const char *data, int length, PacketPriority priority, PacketReliability reliability,
                       char orderingChannel, const AddressOrGUID systemIdentifier, bool broadcast) override;
 
-        Packet *Receive() override;
-
-        void DeallocatePacket(Packet *packet) override;
+        std::unique_ptr<Packet> Receive() override;
 
         void CloseConnection(const AddressOrGUID target, bool sendDisconnectionNotification,
                              unsigned char orderingChannel = 0,
@@ -118,7 +116,7 @@ namespace RakNet {
 
         void ProcessConnectedPacket(RemoteSystemStruct *remoteSystem, const RNS2RecvStruct &recvStruct, TimeMS time);
 
-        bool ParseConnectedMessage(RemoteSystemStruct *remoteSystem, InternalPacket *internalPacket, TimeMS time);
+        bool ParseConnectedMessage(RemoteSystemStruct *remoteSystem, InternalPacket &internalPacket, TimeMS time);
 
         unsigned short NumberOfConnectionsUnlocked() const;
 
@@ -138,9 +136,8 @@ namespace RakNet {
 
         void SendOfflineMessage(const BitStream &bitStream, const SystemAddress &systemAddress);
 
-        void PushBackPacket(Packet *packet);
-
-        Packet *AllocPacket(unsigned int dataSize, const SystemAddress &systemAddress, const RakNetGUID &guid);
+        void PushBackPacket(std::vector<unsigned char> data, const SystemAddress &systemAddress,
+                            const RakNetGUID &guid);
 
         static bool IsOfflineMessageMagic(const unsigned char *data, unsigned int length, unsigned int offset);
 
@@ -158,7 +155,7 @@ namespace RakNet {
         RemoteSystemList remoteSystemList;
 
         std::mutex packetQueueMutex;
-        std::deque<Packet *> packetQueue;
+        std::deque<std::unique_ptr<Packet>> packetQueue;
 
         std::vector<unsigned char> offlinePingResponse;
         std::mutex offlinePingResponseMutex;

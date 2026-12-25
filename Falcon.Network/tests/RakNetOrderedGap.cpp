@@ -62,7 +62,7 @@ namespace {
 
             peer.send(first, 0, 1000);
             for (; next < end; ++next) {
-                const std::unique_ptr<RakNet::InternalPacket> packet(layer.Receive());
+                const std::unique_ptr<RakNet::InternalPacket> packet = layer.Receive();
                 require(packet != nullptr && packet->orderingIndex.val == next, "a message was lost or out of order");
             }
         }

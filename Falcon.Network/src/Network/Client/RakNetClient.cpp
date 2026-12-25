@@ -50,8 +50,6 @@ RakNetClient::RakNetClient()
 
 RakNetClient::~RakNetClient() {
     close();
-    RakNet::RakPeerInterface::DestroyInstance(mRakPeer);
-    mRakPeer = nullptr;
 }
 
 bool RakNetClient::_resolve(const std::string &host, std::string &outAddress) {
@@ -100,7 +98,7 @@ bool RakNetClient::connect(const std::string &host, unsigned short port, unsigne
     definition.mPort = 0;
     definition.mMaxNumConnections = 1;
 
-    if (mHelper.peerStartup(mRakPeer, definition, RakPeerHelper::PeerPurpose::Client) != RakNet::RAKNET_STARTED) {
+    if (mHelper.peerStartup(*mRakPeer, definition, RakPeerHelper::PeerPurpose::Client) != RakNet::RAKNET_STARTED) {
         outError = "could not start the RakNet peer";
         return false;
     }
@@ -137,7 +135,7 @@ bool RakNetClient::connect(const std::string &host, unsigned short port, unsigne
             return false;
         }
 
-        RakNet::Packet *packet = mRakPeer->Receive();
+        const std::unique_ptr<RakNet::Packet> packet = mRakPeer->Receive();
         if (packet == nullptr) {
             std::this_thread::sleep_for(std::chrono::milliseconds(CONNECT_POLL_MS));
             continue;
@@ -150,7 +148,6 @@ bool RakNetClient::connect(const std::string &host, unsigned short port, unsigne
             mPeer = std::make_shared<RakNetRemotePeer>(mRakPeer, mServerId);
             mCloseReason.store(DisconnectFailReason::Unknown);
             mConnected.store(true);
-            mRakPeer->DeallocatePacket(packet);
             return true;
         }
 
@@ -160,8 +157,6 @@ bool RakNetClient::connect(const std::string &host, unsigned short port, unsigne
                             messageId == RakNet::ID_INCOMPATIBLE_PROTOCOL_VERSION ||
                             messageId == RakNet::ID_CONNECTION_BANNED ||
                             messageId == RakNet::ID_IP_RECENTLY_CONNECTED;
-
-        mRakPeer->DeallocatePacket(packet);
 
         if (failed) {
             outError = describeFailure(messageId);
@@ -176,7 +171,7 @@ void RakNetClient::runEvents() {
         return;
 
     for (;;) {
-        RakNet::Packet *packet = mRakPeer->Receive();
+        const std::unique_ptr<RakNet::Packet> packet = mRakPeer->Receive();
         if (packet == nullptr)
             break;
 
@@ -197,11 +192,9 @@ void RakNetClient::runEvents() {
 
             default:
                 if (mPeer != nullptr && packet->guid == mServerId.getGuid())
-                    mPeer->onDataReceived(packet->data, packet->length);
+                    mPeer->onDataReceived(packet->data.data(), packet->length);
                 break;
         }
-
-        mRakPeer->DeallocatePacket(packet);
     }
 }
 
