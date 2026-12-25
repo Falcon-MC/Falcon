@@ -24,6 +24,7 @@
 #include "Protocol/Types/CommandOriginData.h"
 #include "Server/AllowList.h"
 #include "Server/BanList.h"
+#include "Server/MessageChannels.h"
 #include "Server/OpList.h"
 #include "Core/Event/EventBus.h"
 #include "Scripting/BehaviorPackManager.h"
@@ -207,6 +208,10 @@ public:
 
     PluginManager &getPluginManager() {
         return *mPluginManager;
+    }
+
+    MessageChannels &getChannels() {
+        return mChannels;
     }
 
     // the same bytes for every player of a protocol: encoded and compressed once
@@ -868,6 +873,8 @@ public:
 
     // to everyone, each in their language: one text and one encoding a language
     void broadcastTranslated(const Translatable &translatable);
+
+    void sendTranslated(const std::vector<ServerPlayer *> &players, const Translatable &translatable);
 
     void broadcastWorldTime(World &world);
 
@@ -1746,5 +1753,6 @@ private:
             mLoginProgress;
     std::chrono::steady_clock::time_point mNextLoginSweep;
 
+    MessageChannels mChannels{*this};
     std::unique_ptr<PluginManager> mPluginManager;
 };

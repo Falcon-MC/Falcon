@@ -466,6 +466,7 @@ if(FALCON_BUILD_EMBEDDED_TESTS)
     falcon_add_test(session-hardening FalconSessionHardeningTests tests/SessionHardeningTests.cpp)
     falcon_add_test(image-maps FalconImageMapTests tests/ImageMapTests.cpp)
     falcon_add_test(plugin-api FalconPluginApiTests tests/PluginApiTests.cpp)
+    falcon_add_test(message-channels FalconMessageChannelsTests tests/MessageChannelsTests.cpp)
     falcon_add_test(client-attestation FalconClientAttestationTests tests/ClientAttestationTests.cpp)
     falcon_add_test(wasm-files FalconWasmFilesTests tests/WasmFilesTests.cpp)
     falcon_add_test(client-side-generation FalconClientSideGenerationTests tests/ClientSideGenerationTests.cpp

@@ -44,6 +44,8 @@ falcon.disconnect.bannedReason=Hostiteľ vám zakázal prístup. Dôvod: %1$s
 falcon.disconnect.flyingDisabled=Lietanie nie je na tomto serveri povolené
 falcon.disconnect.timedOut=Časový limit vypršal: klient prestal odpovedať.
 
+falcon.chat.channelClosed=V kanáli %1$s už nemôžeš písať. Tvoja správa nebola odoslaná a tvoj chat je opäť verejný.
+
 falcon.commands.status.performance=TPS: %1$s, MSPT: %2$s (špička %3$s)
 falcon.commands.status.players=Hráči online: %1$s/%2$s
 

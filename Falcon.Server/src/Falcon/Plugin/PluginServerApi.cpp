@@ -290,6 +290,7 @@ namespace {
         PluginServerApi::fillActors(api);
         PluginServerApi::fillAdmin(api);
         PluginServerApi::fillPresentation(api);
+        PluginServerApi::fillMessages(api);
         return api;
     }
 }

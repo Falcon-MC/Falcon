@@ -44,6 +44,8 @@ falcon.disconnect.bannedReason=Du är blockerad av värden. Orsak: %1$s
 falcon.disconnect.flyingDisabled=Det är inte tillåtet att flyga på den här servern
 falcon.disconnect.timedOut=Tidsgränsen överskreds: klienten slutade svara.
 
+falcon.chat.channelClosed=Du kan inte längre chatta i %1$s. Ditt meddelande skickades inte och din chatt är offentlig igen.
+
 falcon.commands.status.performance=TPS: %1$s, MSPT: %2$s (topp %3$s)
 falcon.commands.status.players=Spelare online: %1$s/%2$s
 

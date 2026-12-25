@@ -33,6 +33,8 @@ struct LoadedPlugin {
     // recipes it added, and vanilla recipes it turned off: both undone when it stops
     std::vector<std::string> mRecipes;
     std::vector<std::string> mDisabledRecipes;
+    // its texts in Localization, 0 until it gives some
+    uint32_t mTranslationSource = 0;
     std::unordered_set<uint64_t> mSimulatedPlayers;
     std::shared_ptr<void> mInstance;
     // read by the async worker

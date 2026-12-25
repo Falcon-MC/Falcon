@@ -44,6 +44,8 @@ struct PluginEvent {
     std::string *mMessage = nullptr;
     // the join or leave message is still the game's own translation
     bool mMessageDefault = false;
+    // a chat message: the channel it is said in, empty for the public chat
+    std::string mChatChannel;
     Actor *mEntity = nullptr;
     Actor *mAttacker = nullptr;
     Vector3i mBlockPosition;

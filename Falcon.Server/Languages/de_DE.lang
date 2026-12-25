@@ -44,6 +44,8 @@ falcon.disconnect.bannedReason=Du wurdest durch den Host gesperrt. Grund: %1$s
 falcon.disconnect.flyingDisabled=Fliegen ist auf diesem Server nicht erlaubt
 falcon.disconnect.timedOut=Zeitüberschreitung: Der Client hat nicht geantwortet.
 
+falcon.chat.channelClosed=Du kannst nicht mehr in %1$s schreiben. Deine Nachricht wurde nicht gesendet und dein Chat ist wieder öffentlich.
+
 falcon.commands.status.performance=TPS: %1$s, MSPT: %2$s (Spitze %3$s)
 falcon.commands.status.players=Spieler online: %1$s/%2$s
 

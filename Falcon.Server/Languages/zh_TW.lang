@@ -44,6 +44,8 @@ falcon.disconnect.bannedReason=你已被主持人封鎖。原因：%1$s
 falcon.disconnect.flyingDisabled=此伺服器不允許飛行
 falcon.disconnect.timedOut=逾時：用戶端已停止回應。
 
+falcon.chat.channelClosed=你無法再在 %1$s 中聊天。你的訊息未送出，聊天已恢復為公開。
+
 falcon.commands.status.performance=TPS：%1$s，MSPT：%2$s（峰值 %3$s）
 falcon.commands.status.players=線上玩家：%1$s/%2$s
 

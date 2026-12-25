@@ -44,6 +44,8 @@ falcon.disconnect.bannedReason=Домакинът ви блокира. Прич�
 falcon.disconnect.flyingDisabled=Летенето не е разрешено на този сървър
 falcon.disconnect.timedOut=Времето за отговор на клиента изтече.
 
+falcon.chat.channelClosed=Вече не можете да пишете в %1$s. Съобщението ви не беше изпратено и чатът ви отново е публичен.
+
 falcon.commands.status.performance=TPS: %1$s, MSPT: %2$s (пик %3$s)
 falcon.commands.status.players=Играчи онлайн: %1$s/%2$s
 

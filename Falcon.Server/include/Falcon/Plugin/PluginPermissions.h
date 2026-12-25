@@ -45,6 +45,11 @@ public:
     std::vector<std::string> groupNames() const;
     std::optional<bool> commandPermission(const ServerPlayer &player, const Command &command) const;
 
+    // changes with every permission, attachment or group: an answer kept from hasPermission is good until then
+    uint64_t getRevision() const {
+        return mRevision;
+    }
+
     // the highest rank granted through falcon.level.<rank> nodes, Any when none holds
     CommandPermission groupLevelGrant(const ServerPlayer &player) const;
 
@@ -67,6 +72,7 @@ private:
 
     std::optional<bool> _groupPermission(const ServerPlayer &player, const std::string &node) const;
 
+    uint64_t mRevision = 0;
     std::filesystem::path mGroupsPath;
     Groups mGroups;
     bool mGroupsLoaded = false;

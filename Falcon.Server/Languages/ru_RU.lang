@@ -44,6 +44,8 @@ falcon.disconnect.bannedReason=Вас заблокировал организа�
 falcon.disconnect.flyingDisabled=Полеты на этом сервере запрещены
 falcon.disconnect.timedOut=Время ожидания истекло: клиент перестал отвечать.
 
+falcon.chat.channelClosed=Вы больше не можете писать в %1$s. Сообщение не отправлено, ваш чат снова общий.
+
 falcon.commands.status.performance=TPS: %1$s, MSPT: %2$s (пик %3$s)
 falcon.commands.status.players=Игроков в сети: %1$s/%2$s
 

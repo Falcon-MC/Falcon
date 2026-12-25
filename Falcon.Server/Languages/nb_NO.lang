@@ -44,6 +44,8 @@ falcon.disconnect.bannedReason=Du er utestengt av verten. Årsak: %1$s
 falcon.disconnect.flyingDisabled=Det er ikke tillatt å fly på denne serveren
 falcon.disconnect.timedOut=Tidsavbrudd: klienten sluttet å svare.
 
+falcon.chat.channelClosed=Du kan ikke lenger chatte i %1$s. Meldingen din ble ikke sendt, og chatten din er offentlig igjen.
+
 falcon.commands.status.performance=TPS: %1$s, MSPT: %2$s (topp %3$s)
 falcon.commands.status.players=Spillere pålogget: %1$s/%2$s
 

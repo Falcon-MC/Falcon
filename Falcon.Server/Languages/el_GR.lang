@@ -44,6 +44,8 @@ falcon.disconnect.bannedReason=Έχεις αποκλειστεί από τον �
 falcon.disconnect.flyingDisabled=Η πτήση δεν επιτρέπεται σε αυτόν τον διακομιστή
 falcon.disconnect.timedOut=Λήξη χρόνου: ο πελάτης δεν απάντησε.
 
+falcon.chat.channelClosed=Δεν μπορείτε πλέον να γράψετε στο %1$s. Το μήνυμά σας δεν στάλθηκε και η συνομιλία σας είναι ξανά δημόσια.
+
 falcon.commands.status.performance=TPS: %1$s, MSPT: %2$s (μέγιστο %3$s)
 falcon.commands.status.players=Συνδεδεμένοι παίκτες: %1$s/%2$s
 

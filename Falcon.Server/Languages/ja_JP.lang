@@ -44,6 +44,8 @@ falcon.disconnect.bannedReason=ホストにより、接続を禁止されまし�
 falcon.disconnect.flyingDisabled=このサーバーでは飛行が許可されていません
 falcon.disconnect.timedOut=タイムアウト: クライアントが応答しなくなりました。
 
+falcon.chat.channelClosed=%1$s ではチャットできなくなりました。メッセージは送信されず、チャットは全体向けに戻りました。
+
 falcon.commands.status.performance=TPS: %1$s、MSPT: %2$s (ピーク %3$s)
 falcon.commands.status.players=オンラインのプレイヤー: %1$s/%2$s
 

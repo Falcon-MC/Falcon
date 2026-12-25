@@ -44,6 +44,8 @@ falcon.disconnect.bannedReason=Você foi banido pelo anfitrião. Motivo: %1$s
 falcon.disconnect.flyingDisabled=Voar não é permitido neste servidor
 falcon.disconnect.timedOut=Tempo esgotado: o cliente parou de responder.
 
+falcon.chat.channelClosed=Você não pode mais conversar em %1$s. Sua mensagem não foi enviada e seu chat voltou a ser público.
+
 falcon.commands.status.performance=TPS: %1$s, MSPT: %2$s (pico %3$s)
 falcon.commands.status.players=Jogadores online: %1$s/%2$s
 
