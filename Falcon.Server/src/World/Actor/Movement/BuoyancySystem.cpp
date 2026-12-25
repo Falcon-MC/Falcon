@@ -83,7 +83,9 @@ BuoyancyContact BuoyancySystem::contact(Level &level, const Vector3f &position, 
     const BlockState *above = level.peekBlockPtr(x, y + 1, z);
     const bool liquidAbove = above != nullptr && _isFloatLiquid(settings, *above);
     result.mSubmerged = liquidAbove;
-    result.mSurface = !liquidAbove && position.y < (float) y + 1.0f - LiquidView(*feet).getFluidHeightPercent();
+    // liquid height starts at 1/9 for source blocks: match LiquidBlocksFetch to keep equilibrium inside the block
+    const float liquidTop = (float) y + 1.0f - (LiquidView(*feet).getFluidHeightPercent() - 0.1111111f);
+    result.mSurface = !liquidAbove && position.y < liquidTop;
     return result;
 }
 
