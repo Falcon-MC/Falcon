@@ -11,23 +11,21 @@ namespace {
     const size_t IV_KEY_BYTES = 12;
     const uint8_t IV_COUNTER_START = 2;
 
-    evp_cipher_ctx_st *createCipher(const EncryptionKey &key) {
+    crypto::CipherCtxPtr createCipher(const EncryptionKey &key) {
         uint8_t iv[16] = {};
         std::memcpy(iv, key.data(), IV_KEY_BYTES);
         iv[15] = IV_COUNTER_START;
 
-        EVP_CIPHER_CTX *cipher = EVP_CIPHER_CTX_new();
+        crypto::CipherCtxPtr cipher(EVP_CIPHER_CTX_new());
         if (cipher == nullptr)
             return nullptr;
 
-        if (EVP_EncryptInit_ex(cipher, EVP_aes_256_ctr(), nullptr, key.data(), iv) != 1) {
-            EVP_CIPHER_CTX_free(cipher);
+        if (EVP_EncryptInit_ex(cipher.get(), EVP_aes_256_ctr(), nullptr, key.data(), iv) != 1)
             return nullptr;
-        }
         return cipher;
     }
 
-    bool applyKeyStream(evp_cipher_ctx_st *cipher, char *data, size_t length) {
+    bool applyKeyStream(EVP_CIPHER_CTX *cipher, char *data, size_t length) {
         int written = 0;
         return EVP_EncryptUpdate(cipher, (unsigned char *) data, &written, (const unsigned char *) data,
                                  (int) length) == 1
@@ -41,10 +39,6 @@ EncryptedNetworkPeer::EncryptedNetworkPeer(std::shared_ptr<NetworkPeer> peer, bo
 }
 
 EncryptedNetworkPeer::~EncryptedNetworkPeer() {
-    EVP_CIPHER_CTX_free(mEncryptCipher);
-    EVP_CIPHER_CTX_free(mDecryptCipher);
-    EVP_MD_CTX_free(mSendDigest);
-    EVP_MD_CTX_free(mReceiveDigest);
     OPENSSL_cleanse(mKey.data(), mKey.size());
 }
 
@@ -55,23 +49,17 @@ bool EncryptedNetworkPeer::enableEncryption(const EncryptionKey &key) {
     if (!mPeer->encryptsGamePackets())
         return true;
 
-    mSendDigest = EVP_MD_CTX_new();
-    mReceiveDigest = EVP_MD_CTX_new();
-    mEncryptCipher = createCipher(key);
-    mDecryptCipher = createCipher(key);
-    if (mSendDigest == nullptr || mReceiveDigest == nullptr || mEncryptCipher == nullptr
-        || mDecryptCipher == nullptr) {
-        EVP_CIPHER_CTX_free(mEncryptCipher);
-        EVP_CIPHER_CTX_free(mDecryptCipher);
-        EVP_MD_CTX_free(mSendDigest);
-        EVP_MD_CTX_free(mReceiveDigest);
-        mEncryptCipher = nullptr;
-        mDecryptCipher = nullptr;
-        mSendDigest = nullptr;
-        mReceiveDigest = nullptr;
+    crypto::MdCtxPtr sendDigest(EVP_MD_CTX_new());
+    crypto::MdCtxPtr receiveDigest(EVP_MD_CTX_new());
+    crypto::CipherCtxPtr encryptCipher = createCipher(key);
+    crypto::CipherCtxPtr decryptCipher = createCipher(key);
+    if (sendDigest == nullptr || receiveDigest == nullptr || encryptCipher == nullptr || decryptCipher == nullptr)
         return false;
-    }
 
+    mSendDigest = std::move(sendDigest);
+    mReceiveDigest = std::move(receiveDigest);
+    mEncryptCipher = std::move(encryptCipher);
+    mDecryptCipher = std::move(decryptCipher);
     mKey = key;
     mSendCounter = 0;
     mReceiveCounter = 0;
@@ -90,12 +78,12 @@ void EncryptedNetworkPeer::sendPacket(const std::string &data, Reliability relia
         return;
 
     uint8_t checksum[CHECKSUM_SIZE];
-    if (!_checksum(mSendDigest, mSendCounter++, data.data() + offset, data.size() - offset, checksum))
+    if (!_checksum(mSendDigest.get(), mSendCounter++, data.data() + offset, data.size() - offset, checksum))
         return;
 
     mSendBuffer.assign(data);
     mSendBuffer.append((const char *) checksum, CHECKSUM_SIZE);
-    if (!applyKeyStream(mEncryptCipher, &mSendBuffer[offset], mSendBuffer.size() - offset))
+    if (!applyKeyStream(mEncryptCipher.get(), &mSendBuffer[offset], mSendBuffer.size() - offset))
         return;
 
     mPeer->sendPacket(mSendBuffer, reliability, compressibility);
@@ -115,14 +103,14 @@ NetworkPeer::DataStatus EncryptedNetworkPeer::receivePacket(std::string &outData
     if (mReceiveCounter == 0 && mPlainTextGrace)
         return _receiveFirst(outData, offset);
 
-    if (!applyKeyStream(mDecryptCipher, &outData[offset], outData.size() - offset)) {
+    if (!applyKeyStream(mDecryptCipher.get(), &outData[offset], outData.size() - offset)) {
         mFailed = true;
         return DataStatus::NoData;
     }
 
     const size_t payloadSize = outData.size() - offset - CHECKSUM_SIZE;
     uint8_t expected[CHECKSUM_SIZE];
-    if (!_checksum(mReceiveDigest, mReceiveCounter++, outData.data() + offset, payloadSize, expected)
+    if (!_checksum(mReceiveDigest.get(), mReceiveCounter++, outData.data() + offset, payloadSize, expected)
         || CRYPTO_memcmp(expected, outData.data() + offset + payloadSize, CHECKSUM_SIZE) != 0) {
         mFailed = true;
         return DataStatus::NoData;
@@ -139,9 +127,8 @@ NetworkPeer::DataStatus EncryptedNetworkPeer::receivePacket(std::string &outData
  * consuming the key stream.
  */
 NetworkPeer::DataStatus EncryptedNetworkPeer::_receiveFirst(std::string &outData, size_t offset) {
-    EVP_CIPHER_CTX *trial = EVP_CIPHER_CTX_new();
-    if (trial == nullptr || EVP_CIPHER_CTX_copy(trial, mDecryptCipher) != 1) {
-        EVP_CIPHER_CTX_free(trial);
+    crypto::CipherCtxPtr trial(EVP_CIPHER_CTX_new());
+    if (trial == nullptr || EVP_CIPHER_CTX_copy(trial.get(), mDecryptCipher.get()) != 1) {
         mFailed = true;
         return DataStatus::NoData;
     }
@@ -149,16 +136,13 @@ NetworkPeer::DataStatus EncryptedNetworkPeer::_receiveFirst(std::string &outData
     std::string decrypted = outData;
     const size_t payloadSize = decrypted.size() - offset - CHECKSUM_SIZE;
     uint8_t expected[CHECKSUM_SIZE];
-    const bool valid = applyKeyStream(trial, &decrypted[offset], decrypted.size() - offset)
-                       && _checksum(mReceiveDigest, 0, decrypted.data() + offset, payloadSize, expected)
+    const bool valid = applyKeyStream(trial.get(), &decrypted[offset], decrypted.size() - offset)
+                       && _checksum(mReceiveDigest.get(), 0, decrypted.data() + offset, payloadSize, expected)
                        && CRYPTO_memcmp(expected, decrypted.data() + offset + payloadSize, CHECKSUM_SIZE) == 0;
-    if (!valid) {
-        EVP_CIPHER_CTX_free(trial);
+    if (!valid)
         return DataStatus::HasData;
-    }
 
-    EVP_CIPHER_CTX_free(mDecryptCipher);
-    mDecryptCipher = trial;
+    mDecryptCipher = std::move(trial);
     mReceiveCounter = 1;
     decrypted.resize(offset + payloadSize);
     outData = std::move(decrypted);

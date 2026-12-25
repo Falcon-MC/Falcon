@@ -1,10 +1,10 @@
 #pragma once
 
+#include "Network/Crypto/OpenSslPtr.h"
+
 #include <cstdint>
 #include <memory>
 #include <string>
-
-struct evp_pkey_st;
 
 namespace acme {
 
@@ -14,8 +14,6 @@ namespace acme {
         static std::shared_ptr<EcKey> generate();
 
         static std::shared_ptr<EcKey> fromPem(const std::string &pem);
-
-        ~EcKey();
 
         EcKey(const EcKey &) = delete;
 
@@ -33,14 +31,14 @@ namespace acme {
 
         bool verifyEs256(const std::string &data, const std::string &signature) const;
 
-        evp_pkey_st *get() const {
-            return mKey;
+        EVP_PKEY *get() const {
+            return mKey.get();
         }
 
     private:
-        explicit EcKey(evp_pkey_st *key);
+        explicit EcKey(crypto::PkeyPtr key);
 
-        evp_pkey_st *mKey;
+        crypto::PkeyPtr mKey;
     };
 
     std::string sha256(const std::string &data);
