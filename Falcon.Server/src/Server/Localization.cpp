@@ -5,6 +5,7 @@
 #include "LanguageFiles.h"
 #include "Scripting/BehaviorPackManager.h"
 #include "Server/ServerPaths.h"
+#include "Server/Translatable.h"
 
 #include <algorithm>
 #include <cctype>
@@ -13,6 +14,7 @@
 
 namespace {
     constexpr size_t MAX_RESOLVED_LOCALES = 256;
+    constexpr int MAX_NESTED_MESSAGES = 8;
 
     std::string trim(const std::string &value) {
         size_t start = 0;
@@ -112,6 +114,18 @@ void Localization::_mergeContent(LocaleEntries &target, const std::string &local
     Entries &entries = target[locale];
     for (auto &[key, value]: _parse(content))
         entries.insert_or_assign(key, std::move(value));
+}
+
+uint32_t Localization::openSource() {
+    return ++mOpenedSources;
+}
+
+void Localization::registerSource(const uint32_t source, const std::string &locale, const std::string &content) {
+    mPluginSources[source].insert_or_assign(normalizeLocale(locale), _parse(content));
+}
+
+void Localization::unregisterSource(const uint32_t source) {
+    mPluginSources.erase(source);
 }
 
 void Localization::setServerLocale(const std::string &locale) {
@@ -253,6 +267,41 @@ std::string Localization::translate(const std::string &locale, const std::string
     return translate(resolveLocale(locale), key, views);
 }
 
+std::string Localization::resolveTranslatable(const Translatable &translatable, const LocaleId locale) const {
+    return _resolveTranslatable(translatable, locale, 0);
+}
+
+std::vector<std::string> Localization::clientParameters(const Translatable &translatable, const LocaleId locale) const {
+    std::vector<std::string> parameters;
+    parameters.reserve(translatable.mParams.size());
+    for (const TranslatableParam &param: translatable.mParams) {
+        if (param.mNested == nullptr)
+            parameters.push_back(param.mText);
+        else if (param.mNested->mClientSide)
+            parameters.push_back("%" + param.mNested->mKey);
+        else
+            parameters.push_back(resolveTranslatable(*param.mNested, locale));
+    }
+    return parameters;
+}
+
+std::string Localization::_resolveTranslatable(const Translatable &translatable, const LocaleId locale,
+                                                const int depth) const {
+    if (depth > MAX_NESTED_MESSAGES)
+        return translatable.mKey;
+
+    std::vector<std::string> storage;
+    std::vector<std::string_view> parameters;
+    storage.reserve(translatable.mParams.size());
+    parameters.reserve(translatable.mParams.size());
+    for (const TranslatableParam &param: translatable.mParams) {
+        storage.push_back(param.mNested == nullptr ? param.mText : _resolveTranslatable(*param.mNested, locale, depth + 1));
+        parameters.push_back(storage.back());
+    }
+
+    return translate(locale, translatable.mKey, parameters);
+}
+
 std::string Localization::_inlineKey(const LocaleId locale, const std::string_view text, const size_t start,
                                      size_t &end) const {
     end = start;
@@ -275,7 +324,7 @@ std::string Localization::_inlineKey(const LocaleId locale, const std::string_vi
 
 const std::string *Localization::_findText(const LocaleId id, const std::string_view key) const {
     for (const LocaleId candidate: fallbackChain(id)) {
-        // the disk and pack texts are kept by normalized locale, the registry keeps the canonical case
+        // the disk, pack and plugin texts are kept by normalized locale, the registry keeps the canonical case
         const std::string name = normalizeLocale(localeName(candidate));
 
         if (const auto disk = mDiskLanguages.find(name); disk != mDiskLanguages.end()) {
@@ -286,6 +335,13 @@ const std::string *Localization::_findText(const LocaleId id, const std::string_
         if (const auto pack = mPackLanguages.find(name); pack != mPackLanguages.end()) {
             if (const auto text = pack->second.find(key); text != pack->second.end())
                 return &text->second;
+        }
+
+        for (const auto &[source, languages]: mPluginSources) {
+            if (const auto plugin = languages.find(name); plugin != languages.end()) {
+                if (const auto text = plugin->second.find(key); text != plugin->second.end())
+                    return &text->second;
+            }
         }
 
         if (const Entries *embedded = _embeddedEntries(candidate); embedded != nullptr) {

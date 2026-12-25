@@ -7,6 +7,7 @@
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/ServerAnimations.h"
 #include "Server/Localization.h"
+#include "Server/Translatable.h"
 #include "Core/Threading/CpuCount.h"
 #include "World/Level/Block/SignEditing.h"
 #include "World/Level/Block/Actor/FlowerPotBlockActor.h"
@@ -3371,6 +3372,29 @@ void ServerNetworkHandler::broadcastTranslation(const std::string &key, const st
             recipients.push_back(entry.first);
     }
     mNetworkHandler->sendToMany(recipients, text, mCodecContext);
+}
+
+void ServerNetworkHandler::broadcastTranslated(const Translatable &translatable) {
+    const Localization &localization = Localization::getInstance();
+    std::unordered_map<Localization::LocaleId, std::vector<NetworkIdentifier>> byLocale;
+    for (auto &entry: mPlayers) {
+        if (entry.second.isSpawned())
+            byLocale[localization.resolveLocale(entry.second.getLocale())].push_back(entry.first);
+    }
+
+    for (const auto &[locale, recipients]: byLocale) {
+        TextPacket text;
+        if (translatable.mClientSide) {
+            text.mType = TextPacket::Type::Translation;
+            text.mMessage = translatable.mKey;
+            text.mParameters = localization.clientParameters(translatable, locale);
+            text.mNeedsTranslation = true;
+        } else {
+            text.mType = TextPacket::Type::Raw;
+            text.mMessage = localization.resolveTranslatable(translatable, locale);
+        }
+        mNetworkHandler->sendToMany(recipients, text, mCodecContext);
+    }
 }
 
 void ServerNetworkHandler::broadcastWorldTime(World &world) {

@@ -84,6 +84,7 @@ class VirtualContainer;
 struct BlockClipHit;
 struct KnockbackPreset;
 struct ActorRegistryLifetime;
+struct Translatable;
 
 struct QueuedActorCommand {
     uint64_t mExecutor = 0;
@@ -864,6 +865,9 @@ public:
     void broadcastSystemMessage(const std::string &message);
 
     void broadcastTranslation(const std::string &key, const std::vector<std::string> &parameters = {});
+
+    // to everyone, each in their language: one text and one encoding a language
+    void broadcastTranslated(const Translatable &translatable);
 
     void broadcastWorldTime(World &world);
 

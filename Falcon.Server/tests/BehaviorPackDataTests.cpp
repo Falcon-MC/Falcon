@@ -5,6 +5,7 @@
 #include "Server/Localization.h"
 #include "Server/ServerHost.h"
 #include "Server/ServerPaths.h"
+#include "Server/Translatable.h"
 #include "World/Actor/Definition/EntityEvents.h"
 #include "World/Actor/Spawn/NaturalSpawner.h"
 #include "World/Actor/Spawn/SpawnRules.h"
@@ -71,6 +72,29 @@ namespace {
         localization.loadPackTexts({});
         require(localization.translate("fr_FR", "pack.test.greeting", {}) == "pack.test.greeting",
                 "translations from an unloaded pack survived");
+
+        const uint32_t source = localization.openSource();
+        localization.registerSource(source, "en_US",
+                                    "plugin.test.welcome=Welcome %1$s, this is %2$s\nplugin.test.spawn=the spawn\n");
+        localization.registerSource(source, "fr-FR", "plugin.test.welcome=%2$s: bienvenue %1$s\n");
+        const auto french = localization.resolveLocale("fr_FR");
+        const Translatable welcome = Translatable::server(
+                "plugin.test.welcome",
+                {Translatable::raw("Alex"), Translatable::nested(Translatable::server("plugin.test.spawn"))});
+        require(localization.resolveTranslatable(welcome, localization.resolveLocale("en_US"))
+                        == "Welcome Alex, this is the spawn",
+                "a plugin message did not take its nested message");
+        require(localization.resolveTranslatable(welcome, french) == "the spawn: bienvenue Alex",
+                "a plugin message was not translated, or its missing part not taken in English");
+        const Translatable joined = Translatable::vanilla(
+                "multiplayer.player.joined",
+                {Translatable::nested(Translatable::vanilla("item.apple.name")), Translatable::nested(welcome)});
+        require(localization.clientParameters(joined, french)
+                        == std::vector<std::string>{"%item.apple.name", "the spawn: bienvenue Alex"},
+                "a message the client translates was sent with the wrong parameters");
+        localization.unregisterSource(source);
+        require(localization.resolveTranslatable(welcome, french) == "plugin.test.welcome",
+                "the texts of a plugin survived it");
 
         const auto cameras = pack / "cameras" / "presets";
         std::filesystem::create_directories(cameras);
