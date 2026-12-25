@@ -9,11 +9,8 @@ ActorMoveResult ActorCollisionSystem::move(const BlockView &blocks, AxisAlignedB
                                            float stepHeight, bool wasOnGround, const Actor *actor) {
     ActorMoveResult result;
     result.mRequested = delta;
-    if (delta.x == 0.0f && delta.y == 0.0f && delta.z == 0.0f) {
-        result.mOnGround = wasOnGround;
-        return result;
-    }
 
+    // no early return for a move of zero: the box may stand in a block put there since
     const AxisAlignedBB original = box;
     Vector3f moved = _resolve(blocks, box, delta, actor, &result.mStartedInside);
 

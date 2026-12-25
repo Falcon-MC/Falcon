@@ -149,6 +149,11 @@ public:
         return mWorldTick;
     }
 
+    // rises with every block written, no two levels share a value; chunks that load or leave do not count
+    uint64_t getBlockRevision() const {
+        return mBlockRevision;
+    }
+
     void tickTime() {
         ++mWorldTick;
         if (!mTimePaused && mGameRules.getBool("dodaylightcycle"))
@@ -919,6 +924,7 @@ private:
     std::unique_ptr<ChunkWorker> mChunkWorker;
     int64_t mTime = 0;
     int64_t mWorldTick = 0;
+    uint64_t mBlockRevision = 0;
     bool mTimePaused = false;
     bool mRaining = false;
     int32_t mRainTime = 0;
