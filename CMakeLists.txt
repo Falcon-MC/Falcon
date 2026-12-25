@@ -104,6 +104,39 @@ add_subdirectory(Falcon.Shared)
 add_subdirectory(Falcon.Protocol)
 add_subdirectory(Falcon.Network)
 
+# the C++ library is a good part of what most files read: precompiled, a target reads it once. ccache caches nothing of
+# such a build without the settings in .github/workflows/ci.yml, so behind a launcher it takes them to turn this on
+set(FALCON_PRECOMPILED_STD_DEFAULT ON)
+if(CMAKE_CXX_COMPILER_LAUNCHER AND NOT DEFINED ENV{CCACHE_PCH_EXTSUM})
+    set(FALCON_PRECOMPILED_STD_DEFAULT OFF)
+endif()
+option(FALCON_PRECOMPILED_STD "Precompile the headers of the C++ library" ${FALCON_PRECOMPILED_STD_DEFAULT})
+
+function(falcon_precompile_std target)
+    if(NOT FALCON_PRECOMPILED_STD)
+        return()
+    endif()
+    set(headers algorithm array atomic bitset cctype chrono cmath condition_variable cstddef cstdint cstdio cstdlib
+            cstring deque functional future iterator map memory mutex optional queue random span sstream stdexcept
+            string string_view thread typeinfo unordered_map unordered_set utility variant vector)
+    list(TRANSFORM headers REPLACE "(.+)" "<\\1>")
+    target_precompile_headers(${target} PRIVATE ${headers})
+    # clang writes the dates of the headers in the file and refuses it once they change, as they do in a restored cache
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        target_compile_options(${target} PRIVATE "SHELL:-Xclang -fno-pch-timestamp")
+        set(extension pch)
+    else()
+        set(extension gch)
+    endif()
+    # what ccache hashes in place of the file, whose bytes differ from one machine to the next
+    get_target_property(binaryDir ${target} BINARY_DIR)
+    file(WRITE "${binaryDir}/CMakeFiles/${target}.dir/cmake_pch.hxx.${extension}.sum"
+            "${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION} ${headers}\n")
+endfunction()
+
+falcon_precompile_std(FalconProtocol)
+falcon_precompile_std(FalconNetwork)
+
 FetchContent_Declare(
     falcon_block_state_updater
     GIT_REPOSITORY https://github.com/Falcon-MC/BlockStateUpdater.git
