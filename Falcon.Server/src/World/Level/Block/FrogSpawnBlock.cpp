@@ -2,6 +2,8 @@
 
 #include "Core/Math/VectorMath.h"
 #include "Network/ServerNetworkHandler.h"
+#include "World/Actor/Player/ServerPlayer.h"
+#include "World/Actor/ServerActor.h"
 #include "World/Level/Block/BlockClassRegistry.h"
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/Systems/BlockChangeSystem.h"

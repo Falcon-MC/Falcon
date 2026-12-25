@@ -1,6 +1,7 @@
 #include "World/Actor/Mob/Passive/SheepActor.h"
 
 #include "World/Actor/ActorClassRegistry.h"
+#include "World/Level/Level.h"
 #include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandler.h"
 

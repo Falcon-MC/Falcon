@@ -19,6 +19,8 @@
 #include "Protocol/Types/EntityDataMap.h"
 #include "World/Actor/Movement/MovementConstants.h"
 #include "Core/Math/VectorMath.h"
+#include "Core/Event/EventBus.h"
+#include "Server/PropertiesSettings.h"
 
 #include <algorithm>
 #include <cmath>

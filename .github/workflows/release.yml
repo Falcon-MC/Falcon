@@ -28,6 +28,15 @@ concurrency:
 permissions:
   contents: write
 
+# the settings of the ci: ccache puts how it checks the compiler in every hash, and a build that checks it another
+# way finds none of the objects the ci saved
+env:
+  CCACHE_COMPILERCHECK: content
+  CCACHE_MAXSIZE: "2G"
+  # precompiled headers: ccache skips such files without the first, and hashes the .sum cmake writes with the second
+  CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime,include_file_ctime
+  CCACHE_PCH_EXTSUM: "true"
+
 jobs:
   prepare:
     name: Resolve version and changelog

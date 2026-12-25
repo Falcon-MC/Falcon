@@ -8,6 +8,7 @@
 #include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Types/ItemDefinition.h"
+#include "Core/Event/EventBus.h"
 
 #include <algorithm>
 #include <memory>

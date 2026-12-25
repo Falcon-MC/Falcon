@@ -12,6 +12,7 @@
 #include "World/Level/Level.h"
 #include "World/Level/Vibration/GameEvent.h"
 #include "Core/Math/VectorMath.h"
+#include "Core/Event/EventBus.h"
 #include "Protocol/Packets/SetActorDataPacket.h"
 #include "Protocol/Packets/SetActorLinkPacket.h"
 

@@ -1,3 +1,4 @@
+#include "Core/Event/EventBus.h"
 #include "Falcon/Plugin/LoadedPlugin.h"
 #include "Falcon/Plugin/PluginApiHelpers.h"
 #include "Falcon/Plugin/PluginManager.h"
@@ -24,6 +25,7 @@
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
+#include "World/Level/WorldManager.h"
 
 #include <entt/entity/handle.hpp>
 #include <entt/entity/registry.hpp>
@@ -439,7 +441,10 @@ namespace {
                 && &horse.getEquipment() == &horse.entity().get<ActorEquipmentComponent>().mEquipment
                 && horse.getInventoryStrength() == 4,
                 "detaching lost live cargo or legacy strength");
-        require(!saved.contains("Strength"), "the horse saved a strength without a matching definition");
+        // no definition gives a bred llama its strength back: what was loaded or inherited is saved without one
+        require(saved.getInt("Strength", -1) == 4, "a strength without a matching definition was not saved again");
+        require(!EquipmentTransferProbe(9604, HorseActor::IDENTIFIER).saveNbt().contains("Strength"),
+                "a horse that never had a strength saved one");
     }
 
     void equipmentEventsAndTransformation(Arena &arena, const std::filesystem::path &directory) {

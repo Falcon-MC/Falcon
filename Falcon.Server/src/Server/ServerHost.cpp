@@ -21,9 +21,11 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Network/TransportFactory.h"
 #include "Scripting/Content/CustomContentRegistry.h"
+#include "Scripting/BehaviorPackManager.h"
 #include "Server/Localization.h"
 #include "Server/PropertiesSettings.h"
 #include "Server/ServerPaths.h"
+#include "Server/AllowList.h"
 
 #include <algorithm>
 #include <ctime>

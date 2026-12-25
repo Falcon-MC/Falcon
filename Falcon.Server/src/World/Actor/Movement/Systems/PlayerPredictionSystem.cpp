@@ -8,6 +8,7 @@
 #include "World/Actor/Movement/PlayerMovementSimulator.h"
 #include "World/Level/Block/Systems/LiquidBlocksFetch.h"
 #include "Core/Debug/BedrockLog.h"
+#include "Server/PropertiesSettings.h"
 
 using namespace MovementPhysics;
 

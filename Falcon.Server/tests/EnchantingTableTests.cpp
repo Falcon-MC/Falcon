@@ -4,6 +4,7 @@
 #include "World/Item/EnchantmentData.h"
 #include "World/Item/EnchantmentHelper.h"
 #include "World/Item/ItemEnchantments.h"
+#include "World/Level/Level.h"
 
 #include <cstdint>
 #include <iostream>

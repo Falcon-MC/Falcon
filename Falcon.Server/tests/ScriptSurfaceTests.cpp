@@ -1,5 +1,6 @@
 #include "Core/Debug/BedrockLog.h"
 #include "Core/Debug/ILogEndPoint.h"
+#include "Core/Event/Event.h"
 #include "Core/Json/Json.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Scripting/BehaviorPackManager.h"
@@ -7,6 +8,8 @@
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "Scripting/ScriptEngine.h"
 #include "Server/ServerPaths.h"
+#include "World/Actor/Movement/BlockCollisionEngine.h"
+#include "World/Level/Level.h"
 
 #include <chrono>
 #include <cstdlib>

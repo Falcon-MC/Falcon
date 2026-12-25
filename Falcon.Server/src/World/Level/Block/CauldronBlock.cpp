@@ -1,5 +1,6 @@
 #include "World/Level/Block/CauldronBlock.h"
 
+#include "Core/Event/EventBus.h"
 #include "Core/Math/VectorMath.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/Handler/InventoryHandler.h"

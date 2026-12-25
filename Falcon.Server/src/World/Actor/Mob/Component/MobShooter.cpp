@@ -7,6 +7,7 @@
 #include "World/Actor/Projectile/ProjectileActor.h"
 #include "World/Actor/Projectile/ProjectileComponent.h"
 #include "World/Item/PotionEffects.h"
+#include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Server/PropertiesSettings.h"
 

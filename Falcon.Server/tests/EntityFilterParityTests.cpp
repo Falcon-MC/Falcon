@@ -16,6 +16,7 @@
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
+#include "World/Level/WorldManager.h"
 
 #include <entt/entity/handle.hpp>
 #include <entt/entity/registry.hpp>
@@ -86,8 +87,26 @@ namespace {
                 return field != nullptr && field->isNumber() ? number == (float) field->number()
                                                               : !number.has_value();
             };
-            require(compiled.size() == (data == nullptr ? 0 : data->mKeys.size()), "component group size changed");
-            for (size_t i = 0; i < compiled.size(); ++i) {
+            const size_t declared = data == nullptr ? 0 : data->mKeys.size();
+            // minecraft:pushable also gives the two components that took its place, unless told otherwise
+            std::vector<std::string> given;
+            if (const auto *pushable = data == nullptr ? nullptr : data->get("minecraft:pushable")) {
+                const auto gives = [&](const char *setting, const char *component) {
+                    const auto *value = pushable->get(setting);
+                    if ((value == nullptr || value->boolean(true)) && data->get(component) == nullptr)
+                        given.push_back(component);
+                };
+                gives("is_pushable", "minecraft:pushable_by_entity");
+                gives("is_pushable_by_piston", "minecraft:pushable_by_block");
+            }
+            require(compiled.size() == declared + given.size(), "component group size changed");
+            for (size_t i = 0; i < given.size(); ++i) {
+                const auto &entry = compiled[declared + i];
+                require(entry.mId == Definitions::findComponentId(given[i]) && entry.mJson != nullptr
+                                && entry.mJson->isObject() && entry.mJson->mKeys.empty(),
+                        "minecraft:pushable did not give a plain " + given[i]);
+            }
+            for (size_t i = 0; i < declared; ++i) {
                 const auto &entry = compiled[i];
                 const std::string &name = data->mKeys[i];
                 const auto *raw = data->get(name);

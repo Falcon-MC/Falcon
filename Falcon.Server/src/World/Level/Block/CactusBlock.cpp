@@ -7,6 +7,7 @@
 #include "World/Level/Block/Systems/RandomTickSystem.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/DecorationSupport.h"
 #include "World/Level/Level.h"
+#include "World/Actor/Actor.h"
 #include "Network/ServerNetworkHandler.h"
 
 FALCON_REGISTER_BLOCK(CactusBlock, 311);

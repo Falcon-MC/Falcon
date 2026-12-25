@@ -13,6 +13,7 @@ FALCON_REGISTER_BLOCK(ChestBlock, 40);
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Core/Event/EventBus.h"
 
 namespace {
     const char *CHEST = "minecraft:chest";

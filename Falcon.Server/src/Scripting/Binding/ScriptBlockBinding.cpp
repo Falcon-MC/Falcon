@@ -5,6 +5,7 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Scripting/Binding/ScriptEntityStorage.h"
 #include "Scripting/Content/CustomContentRegistry.h"
+#include "Scripting/ScriptEngine.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Inventory/Container.h"
@@ -43,6 +44,7 @@
 #include "World/Level/Level.h"
 #include "World/Level/Map/MapColors.h"
 #include "World/Level/Block/BlockNames.h"
+#include "World/Level/Biome/BiomeRegistry.h"
 #include "World/Level/Vibration/VibrationProperties.h"
 
 #include <algorithm>

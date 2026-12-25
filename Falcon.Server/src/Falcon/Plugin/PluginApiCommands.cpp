@@ -7,6 +7,7 @@
 #include "Network/Handler/LoginHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Codec/ProtocolCodecRegistry.h"
+#include "Protocol/Packets/CraftingDataPacket.h"
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "Server/Commands/CommandMap.h"
 #include "Server/Commands/PlayerCommandOrigin.h"

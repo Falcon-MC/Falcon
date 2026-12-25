@@ -1,6 +1,7 @@
 #include "Scripting/Binding/ScriptNetBinding.h"
 
 #include "Core/Archive/Gzip.h"
+#include "Core/Event/Event.h"
 #include "Core/NBT/NbtIo.h"
 #include "Core/Net/NetUri.h"
 #include "Core/Utility/ReadOnlyBinaryStream.h"
@@ -9,6 +10,7 @@
 #include "Scripting/Net/ScriptNetService.h"
 #include "Scripting/ScriptEngine.h"
 #include "Scripting/ScriptStructureRegistry.h"
+#include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Structure/McStructure.h"
 
 #include <algorithm>

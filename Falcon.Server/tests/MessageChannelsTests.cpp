@@ -1,3 +1,4 @@
+#include "Core/Event/EventBus.h"
 #include "Core/Event/GameEvents.h"
 #include "Falcon/Plugin/LoadedPlugin.h"
 #include "Falcon/Plugin/PluginManager.h"
@@ -8,6 +9,7 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
+#include "World/Level/WorldManager.h"
 
 #include <algorithm>
 #include <cstdint>

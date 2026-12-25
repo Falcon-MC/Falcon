@@ -22,16 +22,20 @@
 #include "Core/Debug/BedrockLog.h"
 #include "Core/Threading/ThreadName.h"
 #include "Server/WorldGenMetrics.h"
+#include "Server/PropertiesSettings.h"
 #include "Core/Threading/LiveSet.h"
+#include "Core/Event/EventBus.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Actor/ServerActor.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Chunk/ChunkWorkerLimits.h"
 #include "World/Level/Chunk/SubChunk.h"
 #include "World/Level/Block/LiquidView.h"
+#include "World/Level/World.h"
 
 #include <entt/entity/registry.hpp>
 
@@ -97,6 +101,12 @@ namespace {
 
     // rises whenever a chunk leaves a level: a remembered chunk is good only for the epoch it was found in
     std::atomic<uint64_t> gChunkEpoch{1};
+
+    // a range for each level: one built at the address of another must not repeat its revisions
+    uint64_t firstBlockRevision() {
+        static std::atomic<uint64_t> levels{0};
+        return levels.fetch_add(1, std::memory_order_relaxed) << 32;
+    }
 
     // a view source walks its bounds in rows of x when it does not shuffle
     bool inViewOrder(int64_t left, int64_t right) {
@@ -185,6 +195,7 @@ Level::Level(const std::string &name, int viewDistance, int64_t seed, DimensionT
           mGenerator(DimensionFactory::createGenerator(dimension, seed)), mLiquidPhysics(*this),
           mOwnedActorRegistry(std::move(ownedActorRegistry)),
           mActorRegistry(actorRegistry != nullptr ? actorRegistry : mOwnedActorRegistry.get()) {
+    mBlockRevision = firstBlockRevision();
     liveLevels().add(this);
 }
 
@@ -249,6 +260,7 @@ Level &Level::operator=(Level &&other) noexcept {
     mViewDistance = other.mViewDistance;
     mTime = other.mTime;
     mWorldTick = other.mWorldTick;
+    mBlockRevision = firstBlockRevision();
     mSeed = other.mSeed;
     mDimension = other.mDimension;
     mWorldId = other.mWorldId;
@@ -1004,6 +1016,7 @@ void Level::_applyGeneratedChanges(const std::vector<GeneratedBlockChange> &chan
         const int32_t previousLight = BlockLightProperties::packed(previous);
         const int32_t nextLight = BlockLightProperties::packed(*change.mState);
         chunk->setBlock(localX, change.mY, localZ, change.mLayer, *change.mState);
+        ++mBlockRevision;
         std::pair<LevelChunk *, std::bitset<256>> &touched = touchedColumns[key];
         touched.first = chunk;
 
@@ -2217,6 +2230,7 @@ void Level::setBlockState(int32_t x, int32_t y, int32_t z, const BlockState &sta
     // interned: still the old block once the chunk holds the new one
     const BlockState &previous = chunk.getBlock(x & 15, y, z & 15);
     chunk.setBlock(x & 15, y, z & 15, state);
+    ++mBlockRevision;
     if (previous.mName != state.mName) {
         mBlockActors.onBlockReplaced(Vector3i(x, y, z));
         removeForeignBlockActor(Vector3i(x, y, z), state, true);
@@ -2279,6 +2293,7 @@ void Level::setBlockStateAtLayer(int32_t x, int32_t y, int32_t z, int layer, con
 
     const BlockState &previous = chunk.getBlock(x & 15, y, z & 15, layer);
     chunk.setBlock(x & 15, y, z & 15, layer, state);
+    ++mBlockRevision;
     mLiquidPhysics.onBlockChanged(Vector3i(x, y, z), layer, previous);
     if (mBlockWatcher)
         mBlockWatcher(x, y, z);

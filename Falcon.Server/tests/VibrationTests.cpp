@@ -1,3 +1,4 @@
+#include "Core/Event/EventBus.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandler.h"
@@ -28,6 +29,7 @@
 #include "World/Level/Vibration/VibrationListener.h"
 #include "World/Level/Vibration/VibrationProperties.h"
 #include "World/Level/World.h"
+#include "World/Level/WorldManager.h"
 
 #include <iostream>
 #include <memory>

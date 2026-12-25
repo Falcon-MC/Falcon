@@ -5,7 +5,7 @@
 #include "Network/Handler/ChatHandler.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/Handler/ItemActorHandler.h"
-#include "Network/ServerNetworkHandler.h"
+#include "Network/ServerNetworkHandlerState.h"
 #include "Protocol/Packets/MovePlayerPacket.h"
 #include "Protocol/Packets/SetActorMotionPacket.h"
 #include "Protocol/Packets/UpdateBlockPacket.h"
@@ -17,6 +17,7 @@
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
+#include "World/Level/WorldManager.h"
 
 #include <chrono>
 #include <cstdint>

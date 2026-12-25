@@ -18,6 +18,7 @@
 #include "Scripting/Binding/ScriptAdminBinding.h"
 #include "Scripting/Binding/ScriptNetBinding.h"
 #include "Scripting/Net/ScriptNetService.h"
+#include "Scripting/ScriptEngine.h"
 
 #include <algorithm>
 #include <cmath>

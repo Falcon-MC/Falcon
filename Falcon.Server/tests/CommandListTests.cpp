@@ -1,5 +1,6 @@
 #include "Network/Handler/LoginHandler.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Server/Commands/CommandMap.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/ActorAttributes.h"
 #include "World/Actor/Player/ServerPlayer.h"

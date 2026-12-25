@@ -11,6 +11,7 @@
 #include "World/Level/Level.h"
 #include "World/Level/WindBurst.h"
 #include "World/Level/World.h"
+#include "World/Level/WorldManager.h"
 
 #include <chrono>
 #include <cmath>

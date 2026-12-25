@@ -2,6 +2,7 @@
 
 #include "Core/Text/StringUtil.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Server/AllowList.h"
 
 namespace {
     CommandParamData makeActionParameter(const std::string &enumName, const std::vector<std::string> &actions) {

@@ -6,6 +6,7 @@
 #include "World/Actor/Movement/MovementConstants.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Level/Block/BlockClassRegistry.h"
+#include "World/Level/Level.h"
 
 #include <entt/entity/handle.hpp>
 #include <entt/entity/registry.hpp>

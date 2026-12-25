@@ -6,6 +6,7 @@
 #include "Scripting/ScriptPackConfiguration.h"
 #include "Scripting/ScriptEngine.h"
 #include "Server/ServerPaths.h"
+#include "World/Actor/DynamicPropertyValue.h"
 
 #include <chrono>
 #include <filesystem>

@@ -1,6 +1,7 @@
 #include "World/Actor/Misc/EndCrystalActor.h"
 
 #include "World/Actor/ActorClassRegistry.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Dimension/EndDragonFight.h"
 #include "World/Level/Explosion.h"
 #include "World/Level/Level.h"

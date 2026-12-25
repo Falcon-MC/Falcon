@@ -10,6 +10,7 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/MapCreateLockedCopyPacket.h"
 #include "Protocol/Packets/MapInfoRequestPacket.h"
+#include "Server/PropertiesSettings.h"
 
 #include <algorithm>
 #include <vector>

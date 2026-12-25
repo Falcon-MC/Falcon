@@ -192,6 +192,10 @@ set_source_files_properties(${FALCON_LEVELGEN_SOURCES} PROPERTIES COMPILE_OPTION
 file(GLOB_RECURSE FALCON_MAP_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/World/Level/Map/*.cpp")
 set_source_files_properties(${FALCON_MAP_SOURCES} PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 
+falcon_precompile_std(FalconCore)
+# a precompiled header is only good for the flags it was made with
+set_source_files_properties(${FALCON_LEVELGEN_SOURCES} ${FALCON_MAP_SOURCES} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+
 include(cmake/FalconLegacyHeaders.cmake)
 
 find_package(ZLIB REQUIRED)
@@ -251,7 +255,7 @@ if(FALCON_BUILD_EMBEDDED_TESTS)
     enable_testing()
     # one shared copy of the server for every test: linking the objects into each of them made about
     # 150 executables of 60 MB, 10 GB of build folder for the same code
-    if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    if(NOT FALCON_TESTS_SHARE_SERVER OR (WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU"))
         # not on mingw: a dll of the whole server passes the 65535 exports of a pe file, and the -static
         # tests would each carry a C++ runtime of their own beside the dll's
         add_library(FalconTestCore INTERFACE)
@@ -261,8 +265,28 @@ if(FALCON_BUILD_EMBEDDED_TESTS)
         add_library(FalconTestCore SHARED)
         target_link_libraries(FalconTestCore PUBLIC FalconCore)
     endif()
+    # "2/3": only the second third of the tests, so that several machines share them. An executable stays whole, with
+    # every test registered on it
+    set(FALCON_TEST_SHARD "1/1" CACHE STRING "Which part of the embedded tests to build and register")
+    string(REPLACE "/" ";" FALCON_TEST_SHARD_PARTS "${FALCON_TEST_SHARD}")
+    list(GET FALCON_TEST_SHARD_PARTS 0 FALCON_TEST_SHARD_INDEX)
+    list(GET FALCON_TEST_SHARD_PARTS 1 FALCON_TEST_SHARD_COUNT)
+    function(falcon_in_test_shard target result)
+        string(MD5 hash "${target}")
+        string(SUBSTRING "${hash}" 0 6 hash)
+        math(EXPR shard "0x${hash} % ${FALCON_TEST_SHARD_COUNT} + 1")
+        if(shard EQUAL FALCON_TEST_SHARD_INDEX)
+            set(${result} TRUE PARENT_SCOPE)
+        else()
+            set(${result} FALSE PARENT_SCOPE)
+        endif()
+    endfunction()
     # every test gets a timeout: a server that never stops would hold the ci job until its own limit
     function(falcon_register_test name target)
+        falcon_in_test_shard(${target} mine)
+        if(NOT mine)
+            return()
+        endif()
         cmake_parse_arguments(PARSE_ARGV 2 FALCON_TEST "" "TIMEOUT" "ARGS")
         if(FALCON_TEST_UNPARSED_ARGUMENTS)
             message(FATAL_ERROR "falcon_register_test(${name}): unknown arguments ${FALCON_TEST_UNPARSED_ARGUMENTS}")
@@ -275,6 +299,10 @@ if(FALCON_BUILD_EMBEDDED_TESTS)
     endfunction()
     function(falcon_add_test name target source)
         add_executable(${target} ${source})
+        falcon_in_test_shard(${target} mine)
+        if(NOT mine)
+            set_target_properties(${target} PROPERTIES EXCLUDE_FROM_ALL TRUE)
+        endif()
         target_link_libraries(${target} PRIVATE FalconTestCore)
         if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
             target_link_options(${target} PRIVATE -static -fuse-ld=lld)

@@ -4,6 +4,7 @@
 #include "Server/ServerPaths.h"
 #include "World/Actor/ActorClassRegistry.h"
 #include "World/Actor/Misc/PaintingActor.h"
+#include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Item/PaintingItem.h"
 #include "World/Level/Block/BlockSupport.h"
@@ -11,6 +12,7 @@
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
+#include "World/Level/WorldManager.h"
 
 #include <chrono>
 #include <filesystem>

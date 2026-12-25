@@ -1,5 +1,6 @@
 #include "Scripting/Binding/ScriptApi.h"
 
+#include "Core/Event/EventBus.h"
 #include "Network/Handler/ChunkStreamHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/ClientboundUpdateSoundDataPacket.h"

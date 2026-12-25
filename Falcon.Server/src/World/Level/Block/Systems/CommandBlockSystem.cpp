@@ -9,6 +9,7 @@
 #include "World/Actor/Vehicle/MinecartActor.h"
 #include "Core/Debug/BedrockLog.h"
 #include "World/Level/Level.h"
+#include "World/Level/World.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/BlockActorDataPacket.h"

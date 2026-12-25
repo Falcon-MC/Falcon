@@ -8,6 +8,7 @@ FALCON_REGISTER_ITEM(BundleItem, 20);
 #include "World/Inventory/BundleInventory.h"
 #include "World/Inventory/InventoryManager.h"
 #include "World/Inventory/PlayerInventory.h"
+#include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Protocol/Types/ItemStack.h"

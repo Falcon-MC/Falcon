@@ -7,6 +7,7 @@
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Mob/Passive/AllayActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Level/Level.h"
 
 #include <cmath>
 #include <utility>

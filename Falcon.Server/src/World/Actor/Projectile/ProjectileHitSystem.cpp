@@ -1,5 +1,6 @@
 #include "World/Actor/Projectile/ProjectileHitSystem.h"
 
+#include "Core/Event/EventBus.h"
 #include "Core/Json/Json.h"
 #include "Core/Math/MathConstants.h"
 #include "Core/Math/VectorMath.h"

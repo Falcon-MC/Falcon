@@ -11,6 +11,7 @@
 #include "World/Level/Block/LavaBlock.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "Core/Math/MathConstants.h"
+#include "Core/Event/EventBus.h"
 #include "World/Inventory/InventoryManager.h"
 #include "World/Inventory/PlayerInventory.h"
 #include "World/Item/ItemData.h"
@@ -26,6 +27,7 @@
 #include "Protocol/Packets/TakeItemActorPacket.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "Scripting/Content/CustomContentRegistry.h"
+#include "Scripting/ScriptEngine.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1115,33 +1117,15 @@ void ItemActorHandler::saveItemsInChunk(ServerNetworkHandler &owner, Level &leve
 }
 
 void ItemActorHandler::unloadItemsInChunk(ServerNetworkHandler &owner, Level &level, int32_t chunkX, int32_t chunkZ) {
-    ensureViewerIndex();
-    // the viewer index is keyed by column alone: two levels can share one, the level test below keeps this honest
-    const auto bucket = itemsByColumn.find(ChunkStreamHandler::packChunk(chunkX, chunkZ));
-    if (bucket == itemsByColumn.end())
-        return;
-
-    std::unordered_set<const ItemActor *> removed;
-    for (const ItemActor *item: bucket->second) {
-        if (!isItemInChunk(*item, level, chunkX, chunkZ))
-            continue;
-        broadcastItemActorRemove(owner, *item);
-        removed.insert(item);
-    }
-    if (removed.empty())
-        return;
-
+    // from the list itself: the viewer index is of the last tick, it misses newer items and may name erased ones
     std::vector<std::unique_ptr<ItemActor>> &actors = owner.getItemEntities();
-    std::erase_if(actors, [&](const std::unique_ptr<ItemActor> &actor) {
-        return removed.contains(actor.get());
-    });
-    // the index outlives this tick: no dangling pointer may survive in it
-    for (auto it = bucket->second.begin(); it != bucket->second.end();) {
-        if (removed.contains(*it))
-            it = bucket->second.erase(it);
-        else
-            ++it;
+    std::vector<std::unique_ptr<ItemActor>> unloaded;
+    for (std::unique_ptr<ItemActor> &actor: actors) {
+        if (isItemInChunk(*actor, level, chunkX, chunkZ))
+            unloaded.push_back(std::move(actor));
     }
-    for (const ItemActor *item: removed)
-        itemsById.erase(item->getRuntimeId());
+    // before the sends: a send callback can change the list
+    std::erase(actors, nullptr);
+    for (const std::unique_ptr<ItemActor> &actor: unloaded)
+        broadcastItemActorRemove(owner, *actor);
 }

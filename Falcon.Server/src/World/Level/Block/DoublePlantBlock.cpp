@@ -11,6 +11,7 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Types/ItemStack.h"
 #include "World/Level/Block/BlockNames.h"
+#include "World/Actor/Player/ServerPlayer.h"
 
 FALCON_REGISTER_BLOCK(DoublePlantBlock, 240);
 

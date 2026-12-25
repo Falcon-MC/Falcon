@@ -4,6 +4,7 @@
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Actor/Misc/ItemActor.h"
 #include "Core/Math/AxisAlignedBB.h"
+#include "Core/Event/EventBus.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Level/Block/Actor/FurnaceBlockActor.h"

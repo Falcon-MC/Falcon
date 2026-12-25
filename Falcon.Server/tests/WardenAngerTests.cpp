@@ -8,6 +8,7 @@
 #include "World/Level/Level.h"
 #include "World/Level/Vibration/GameEvent.h"
 #include "World/Level/World.h"
+#include "World/Level/WorldManager.h"
 
 #include <chrono>
 #include <filesystem>

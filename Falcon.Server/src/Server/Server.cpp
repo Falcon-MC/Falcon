@@ -5,11 +5,15 @@
 #include "Core/Threading/ThreadName.h"
 #include "Core/Debug/ContentLogEndPoint.h"
 #include "Core/Debug/FileLogEndPoint.h"
+#include "Core/Event/EventBus.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Resources/PackOptimizer.h"
 #include "Server/ServerHost.h"
 #include "Server/ServerTelemetry.h"
 #include "Server/SetupWizard.h"
+#include "Server/Commands/CommandMap.h"
+#include "Server/PropertiesSettings.h"
+#include "World/Actor/Player/ServerPlayer.h"
 
 #ifdef __APPLE__
 #include <pthread.h>

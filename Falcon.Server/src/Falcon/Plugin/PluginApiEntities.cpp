@@ -13,6 +13,7 @@
 #include "Scripting/Binding/ScriptApi.h"
 #include "World/Actor/ActorPropertyStore.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "Core/Event/EventBus.h"
 
 #include <algorithm>
 #include <cmath>

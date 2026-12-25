@@ -4,6 +4,7 @@
 #include "World/Level/Block/Systems/CopperSystem.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Scripting/Content/CustomContentRegistry.h"
+#include "Scripting/ScriptEngine.h"
 #include "World/Level/Level.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Chunk/SubChunk.h"

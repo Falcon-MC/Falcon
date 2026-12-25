@@ -17,6 +17,7 @@
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
+#include "World/Level/WorldManager.h"
 #include "World/Level/Block/BlockNames.h"
 #include "World/Village/PoiBlueprint.h"
 #include "World/Village/PoiInstance.h"

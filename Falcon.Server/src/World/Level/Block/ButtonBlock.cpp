@@ -8,7 +8,10 @@ FALCON_REGISTER_BLOCK(ButtonBlock, 90);
 #include "World/Level/Block/Components/PlacementOrientation.h"
 #include "World/Level/Block/Systems/RedstoneSystem.h"
 #include "World/Level/Level.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Core/Event/EventBus.h"
+#include "Scripting/ScriptEngine.h"
 
 namespace {
     const char *BUTTON_SUFFIX = "_button";

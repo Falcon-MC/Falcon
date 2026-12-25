@@ -1,6 +1,7 @@
 #include "Server/Commands/ParticleCommand.h"
 
 #include "Network/ServerNetworkHandler.h"
+#include "World/Level/Level.h"
 
 ParticleCommand::ParticleCommand(ServerNetworkHandler &handler)
         : Command("particle", "commands.particle.description", "/particle <effect> [position]"), mHandler(handler) {}

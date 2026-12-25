@@ -1,9 +1,12 @@
 #include "World/Level/Block/BigDripleafBlock.h"
 
+#include "Core/Event/EventBus.h"
 #include "Core/Math/VectorMath.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "World/Actor/Actor.h"
+#include "World/Actor/Player/ServerPlayer.h"
+#include "World/Actor/ServerActor.h"
 #include "World/Inventory/PlayerInventory.h"
 #include "World/Level/Block/BlockClassRegistry.h"
 #include "World/Level/Block/BlockNames.h"

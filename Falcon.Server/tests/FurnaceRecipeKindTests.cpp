@@ -1,10 +1,12 @@
 #include "Network/Handler/LoginHandler.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/Packets/CraftingDataPacket.h"
 #include "World/Inventory/InventoryManager.h"
 #include "World/Level/Block/Actor/FurnaceBlockActor.h"
 #include "World/Level/Block/Inventory/FurnaceInventory.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
+#include "World/Level/WorldManager.h"
 
 #include <iostream>
 #include <stdexcept>

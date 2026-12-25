@@ -9,6 +9,7 @@
 #include "World/Level/Block/Block.h"
 #include "World/Level/Block/BlockTypeIds.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Server/PropertiesSettings.h"
 
 using namespace MovementPhysics;
 
