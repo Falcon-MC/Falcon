@@ -63,6 +63,13 @@ namespace {
             mob->setOnGround(true);
             return *mob;
         }
+
+        // one cow in twenty spawns as a calf, half the size
+        MobActor &grownCow() {
+            MobActor &cow = standing("minecraft:cow");
+            cow.removeComponentGroup("minecraft:cow_baby");
+            return cow;
+        }
     };
 
     // yaw 0 faces +z; a positive side goes to the left of it
@@ -307,7 +314,7 @@ namespace {
         Arena arena;
         arena.mLevel.setBlockState(3, 64, 0, BlockState("minecraft:stone"));
         arena.mLevel.setBlockState(3, 65, 0, BlockState("minecraft:stone"));
-        MobActor &cow = arena.standing("minecraft:cow");
+        MobActor &cow = arena.grownCow();
         cow.setPosition(Vector3f(4.6f, 64.0f, 0.5f));
         for (int32_t tick = 0; tick < 12; tick++) {
             cow.setMotion(Vector3f(-0.2f, 0.0f, 0.0f));
@@ -319,7 +326,7 @@ namespace {
     // 0.55 deep from the side, 1 from above: the side it is
     void leavesABlockPutOnIt() {
         Arena arena;
-        MobActor &cow = arena.standing("minecraft:cow");
+        MobActor &cow = arena.grownCow();
         cow.setPosition(Vector3f(0.9f, 64.0f, 0.5f));
         arena.mLevel.setBlockState(0, 64, 0, BlockState("minecraft:stone"));
         cow.tickMovement(arena.mOwner);
@@ -339,7 +346,7 @@ namespace {
         });
 
         arena.fill(64, 64, "minecraft:water");
-        MobActor &cow = arena.standing("minecraft:cow");
+        MobActor &cow = arena.grownCow();
         cow.setOnGround(false);
         cow.setMotion(Vector3f(0.0f, -0.5f, 0.0f));
         cow.tickMovement(arena.mOwner);

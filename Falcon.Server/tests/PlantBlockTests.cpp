@@ -279,11 +279,12 @@ namespace {
                 "the sugar cane stayed in the air");
         require(arena.dropped("minecraft:sunflower") == 1, "a flower washed from below did not drop once");
 
-        ground(56);
-        flower(Vector3i(56, 100, 0));
-        flood(Vector3i(56, 102, 0));
-        require(arena.at(Vector3i(56, 100, 0)).mName != "minecraft:sunflower"
-                        && arena.at(Vector3i(56, 101, 0)).mName != "minecraft:sunflower",
+        // not at 56: a liquid waits for every chunk 8 blocks around it, and nothing is loaded from 64 on
+        ground(54);
+        flower(Vector3i(54, 100, 0));
+        flood(Vector3i(54, 102, 0));
+        require(arena.at(Vector3i(54, 100, 0)).mName != "minecraft:sunflower"
+                        && arena.at(Vector3i(54, 101, 0)).mName != "minecraft:sunflower",
                 "a flower washed from above kept a half");
         require(arena.dropped("minecraft:sunflower") == 2, "a flower washed from above did not drop once");
     }
