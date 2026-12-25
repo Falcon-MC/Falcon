@@ -33,6 +33,9 @@ permissions:
 env:
   CCACHE_COMPILERCHECK: content
   CCACHE_MAXSIZE: "2G"
+  # precompiled headers: ccache skips such files without the first, and hashes the .sum cmake writes with the second
+  CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime,include_file_ctime
+  CCACHE_PCH_EXTSUM: "true"
 
 jobs:
   prepare:

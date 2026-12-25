@@ -192,6 +192,10 @@ set_source_files_properties(${FALCON_LEVELGEN_SOURCES} PROPERTIES COMPILE_OPTION
 file(GLOB_RECURSE FALCON_MAP_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/World/Level/Map/*.cpp")
 set_source_files_properties(${FALCON_MAP_SOURCES} PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 
+falcon_precompile_std(FalconCore)
+# a precompiled header is only good for the flags it was made with
+set_source_files_properties(${FALCON_LEVELGEN_SOURCES} ${FALCON_MAP_SOURCES} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+
 include(cmake/FalconLegacyHeaders.cmake)
 
 find_package(ZLIB REQUIRED)
